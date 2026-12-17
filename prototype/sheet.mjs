@@ -1,5 +1,6 @@
 // Fixed placement experiment. This is not a general schematic layout solver.
 import { createHash } from 'node:crypto';
+import { profile } from './kicad.mjs';
 import { panel } from './panel.mjs';
 
 const mm = n => Number((n * 1.27).toFixed(3));
@@ -100,10 +101,10 @@ export function sheet(pinList) {
   note('motor','J3   /   Winding A: pins 1–2. Winding B: pins 3–4.',150,121,1.35,true);
   note('harness','Verify the mating view before connecting the motor.',150,126);
   if (pins.size !== pinList.length || seen.size !== pins.size) throw Error('Unexpected or duplicate pin');
-  const sch = `(kicad_sch (version 20260306) (generator "copperline_trial") (uuid "${root}") (paper "A4")
+  const sch = `(kicad_sch (version ${profile.schematic}) (generator "copperline_trial") (uuid "${root}") (paper "A4")
     (title_block (title "Panel interface / connectivity trial") (rev "P1") (company "Copperline"))
     (lib_symbols ${library.join('\n')})\n${objects.join('\n')}
     (sheet_instances (path "/" (page "1"))))\n`;
-  const lib = `(kicad_symbol_lib (version 20241209) (generator "copperline_trial")\n${library.join('\n').replaceAll('"Trial:Panel_', '"Panel_')})\n`;
+  const lib = `(kicad_symbol_lib (version ${profile.symbol}) (generator "copperline_trial")\n${library.join('\n').replaceAll('"Trial:Panel_', '"Panel_')})\n`;
   return {sch, lib};
 }

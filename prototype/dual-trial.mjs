@@ -1,20 +1,29 @@
 // Run with a new output directory. Nothing is written into an existing design.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { kicad } from './kicad.mjs';
 import { deepStrictEqual, equal, throws } from 'node:assert/strict';
 import { join, resolve } from 'node:path';
-import { records } from './dual.tsx';
 import { adapt, importGraph } from './dual-import.mjs';
 import { draw } from './dual-sheets.mjs';
 import { checkPitch, expected, groups, verifyXml } from './dual-check.mjs';
 
-const [binary, output, base, cli = 'kicad-cli'] = process.argv.slice(2);
-const dir = resolve(output);
-const exe = resolve(binary);
+const [binary, output, share, cli] = process.argv.slice(2);
+const probe = binary === '--probe';
+if (probe && process.argv.length !== 3) {
+  throw new Error('--probe accepts no project or output arguments');
+}
+const tools = kicad({cli,share,probe});
+const base = tools.info.share;
+const build = join(import.meta.dir,'build');
+const dir = probe ? join(build,`kicad-check-${Date.now()}`) : resolve(output);
+const importer = process.platform==='win32' ? 'importer.exe' : 'importer';
+const exe = probe ? join(build,importer) : resolve(binary);
+const { records } = await import('./dual.tsx');
 const file = name => join(dir, name);
 const write = (name, value) => writeFileSync(file(name), value, {flag:'wx'});
-const run = (...args) => execFileSync(cli, args, {encoding:'utf8', timeout:30000});
 mkdirSync(dir);
+write('toolchain.json',JSON.stringify(tools.info,null,2));
+process.stdout.write(`KiCad ${tools.info.version} (${tools.info.status}): ${tools.info.cli}\n`);
 write('source.json',JSON.stringify(records,null,2));
 const warnings = records.filter(row=>row.type.endsWith('_warning'));
 write('warnings.json',JSON.stringify(warnings,null,2));
@@ -60,15 +69,16 @@ const sch = file('dual.kicad_sch');
 function verify(stage) {
   const netlist = file(`${stage}.xml`);
   const report = file(`${stage}.erc.json`);
-  run('sch','export','netlist','--format','kicadxml','-o',netlist,sch);
-  run('sch','erc','--format','json','-o',report,sch);
+  tools.netlist(sch,netlist);
+  tools.erc(sch,report);
   verifyXml(readFileSync(netlist,'utf8'));
   const sheets = JSON.parse(readFileSync(report,'utf8')).sheets;
   equal(sheets.length,3);
   deepStrictEqual(sheets.flatMap(s=>s.violations),[]);
 }
 verify('before');
-run('sch','upgrade','--force',sch);
+tools.resaveCopy(sch);
 verify('after');
-run('sch','export','pdf','-o',file('dual.pdf'),sch);
+tools.pdf(sch,file('dual.pdf'));
+equal(readFileSync(file('dual.pdf')).subarray(0,5).toString(), '%PDF-');
 process.stdout.write(`PASS: 5 parts, 16 pins, 6 nets, 3 sheets, 1 multi-unit IC. ${warnings.length} builder warnings. See ${dir}\n`);

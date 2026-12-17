@@ -1,32 +1,34 @@
 // Run only on our own synthetic fixture or a reviewed, local Circuit JSON file.
 import { deepStrictEqual, equal, throws } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { kicad } from './kicad.mjs';
+import { generate } from './generate.mjs';
 import { readFileSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { synthetic } from './panel.mjs';
 
 const [binary, folder, external] = process.argv.slice(2);
 const exe = resolve(binary);
-const cli = process.env.KICAD_CLI ?? 'kicad-cli';
+const tools = kicad();
 const run = (command, args) => execFileSync(command, args, {encoding:'utf8', timeout:30000});
 const bun = (script, args) => run(process.execPath, [join(import.meta.dir, script), exe, ...args]);
 const sch = join(folder, 'panel.kicad_sch');
 const start = performance.now();
-bun('generate.mjs', external ? [folder, external] : [folder]);
+generate(exe,folder,external);
 const generated = performance.now();
 function check(dir) {
   const design = join(dir, 'panel.kicad_sch');
   const xml = join(dir, 'nets.xml');
   const erc = join(dir, 'erc.json');
-  run(cli, ['sch','export','netlist','--format','kicadxml','-o',xml,design]);
-  run(cli, ['sch','erc','--format','json','--exit-code-violations','-o',erc,design]);
+  tools.netlist(design,xml);
+  tools.erc(design,erc,true);
   const sheets = JSON.parse(readFileSync(erc, 'utf8')).sheets;
   equal(sheets.length, 1);
   deepStrictEqual(sheets[0].violations, []);
   return xml;
 }
 const xml = check(folder);
-run(cli, ['sch','export','pdf','-o',join(folder,'panel.pdf'),sch]);
+tools.pdf(sch,join(folder,'panel.pdf'));
 const exported = performance.now();
 process.stdout.write(bun('verify.mjs',[xml]));
 
@@ -37,7 +39,7 @@ for (const name of ['panel.kicad_pro','panel.kicad_sch','Trial.kicad_sym','sym-l
   copyFileSync(join(folder, name), join(edit, name));
 }
 const copy = join(edit, 'panel.kicad_sch');
-run(cli, ['sch', 'upgrade', '--force', copy]);
+tools.resaveCopy(copy);
 const before = readFileSync(copy,'utf8');
 const annotated = before.replace('Dry contacts close', 'Operator note: dry contacts close');
 if (before === annotated) throw Error('Expected note not found');
@@ -64,5 +66,6 @@ for (let i=0; i<105; ++i) {
   if (i>=5) durations.push(performance.now()-t);
 }
 durations.sort((a,b)=>a-b);
-process.stdout.write(JSON.stringify({ input:external ?? 'synthetic', generation_ms: generated-start,
-  generation_and_kicad_ms:exported-start, importer_process_ms: {runs:100, p50:durations[49], p95:durations[94]} },null,2)+'\n');
+const timings = { input:external ?? 'synthetic', generation_ms: generated-start,
+  generation_and_kicad_ms:exported-start, importer_process_ms: {runs:100, p50:durations[49], p95:durations[94]} };
+process.stdout.write(`${JSON.stringify(timings,null,2)}\n`);

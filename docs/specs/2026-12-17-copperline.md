@@ -6,9 +6,24 @@ Read the [architecture](../architecture.md), [glossary](../../GLOSSARY.md), [pro
 
 ## Scope and authority
 
-Start with two- and four-layer panel electronics: power supplies, connectors, switches, encoders, displays and controllers. Preserve faceplate dimensions, fixed controls and human edits. Produce normal, editable KiCad 10 projects. Pin the supported KiCad build and library revisions before accepting a project for writing.
+**Prerequisite:** Install a supported KiCad release (initial target: KiCad 10), including `kicad-cli` and the official symbol and footprint libraries. Copperline does not require the GUI to be running. Check the installation and library access before opening a design session. Report missing or incompatible dependencies as an environment error. Do not change design files or generate substitute symbols to bypass this error.
+
+Start with two- and four-layer panel electronics: power supplies, connectors, switches, encoders, displays and controllers. Preserve faceplate dimensions, fixed controls and human edits. Produce normal, editable KiCad projects. Record the selected KiCad build and library revisions before accepting a project for writing.
 
 The AI agent interprets the brief and proposes a circuit. Copperline validates structured inputs, computes constraints, generates files and records evidence. A human engineer approves designs and exceptions. Neither an agent nor a successful tool run can grant approval. Do not claim RF, high-speed, EMC, regulatory or safety certification from these checks.
+
+## Changing KiCad versions
+
+Installing a new KiCad release must not change an existing project. Engineers should not need to edit paths in scripts or change a global default.
+
+1. **Inspect.** Show the project’s recorded version, available installations, selected CLI, library revisions and supported operations. Prefer the recorded toolchain. If it is missing, name the missing dependency and offer compatible choices. Never silently select the newest release.
+2. **Preview.** Select a target once for the project. For a verified patch with unchanged formats and libraries, check compatibility without rewriting the design. Otherwise, stage the full hierarchy, project settings, rules, local libraries and tables in a separate directory. Never open the original for conversion.
+3. **Review.** Show changed files, library substitutions, new or removed findings and affected approvals. Compare the source and target pin graphs, symbol identities, fields, fitted states and rendered sheets. A conflicting change or an incomplete comparison blocks adoption.
+4. **Adopt or keep the original.** Require explicit confirmation of the exact preview. Record the target in the verified copy. Retain the original revision and its toolchain selection. A changed input, lock or toolchain requires a new preview.
+
+A missing source installation may use matching, previously verified baseline evidence. Without either, allow inspection only. Never treat a missing library as a reason to generate replacement symbols. Keep unknown newer formats read-only. To go back, reopen the retained revision with its original toolchain. Do not attempt a lossy downgrade.
+
+Phase 1 must not migrate a schematic independently of an existing board if that would break project compatibility. Report the unsupported scope and keep the project unchanged.
 
 ## Interactive performance
 
@@ -55,9 +70,22 @@ A pass at this operating point says nothing about other loads, transients or tem
 4. Check the manufacturer's pin table against symbol pins and footprint pads. Include exposed pads, alternate packages, multiple units, polarity, unconnected pins and supply pins. Distinguish recommended operating limits from absolute maximum ratings. Record the page or table behind each critical value. A changed part record invalidates its sign-off.
 5. Optionally query the JLCPCB API for exact part matches and available stock. Record quantity needed for the build, provider ID, timestamp and any available price, currency, quantity break or assembly information. Verify supported fields and access terms before implementing the adapter. Report stale, ambiguous, offline or unavailable results as unknown, never as zero stock or success. Never order or silently substitute a part. Recheck any proposed replacement.
 
+#### Symbol selection and creation
+
+For a new part, **reuse a verified KiCad symbol first. Generate one only if no compatible symbol exists.**
+
+1. Search the installed official KiCad symbol libraries. Consider aliases, package variants and standard generic symbols where applicable. A name match alone is not proof of compatibility.
+2. Check each candidate against the exact part record and footprint. Verify pin numbers, functions, electrical types, polarity, exposed pads, supply pins and unit assignments. Reuse a compatible definition without changing it. Set part-specific fields on the instance.
+3. If the search completes without a compatible definition, Copperline creates a native, editable symbol from verified manufacturer data. Group pins by function on the KiCad grid. Preserve physical numbering and the relationship between units and the package. Never guess missing pins or use a drawing-only placeholder.
+4. Write the fallback to a project-local `.kicad_sym` library. Register it in the project's `sym-lib-table` with a project-relative path. Never write to global or vendor libraries. Include the local library and table in the handoff.
+5. Record the selected library ID, source revision, content hash, pin map and reason for generation. Show the symbol and pin comparison for review. Apply the same part checks to both paths. Block schematic approval if the mapping is unresolved.
+6. Preserve an existing reviewed selection, including a hand-edited project symbol. On a repeat run, reuse it without duplication. If evidence changes or a new stock symbol becomes available, show the difference before any replacement.
+
+An incomplete search, conflicting pin evidence or an ambiguous package is not a confirmed library miss. Report the reason and request resolution. Symbol generation does not authorize footprint creation or part substitution.
+
 ### 2. Generate a reviewable schematic
 
-Apply the [human review and editing requirements](schematic-editing.md). Stock KiCad must be sufficient for a human to trace, edit and save the circuit. A local change must stay local. The next generation must preserve unrelated user geometry, notes, identities and fitted states.
+Apply the [approved layout style](schematic-editing.md#approved-phase-1-layout-style) and the [human editing rules](schematic-editing.md#edit-ownership-and-recovery). Stock KiCad must be sufficient for a human to trace, edit and save the circuit. A local change must stay local. The next generation must preserve unrelated user geometry, notes, identities and fitted states.
 
 - Group components by function. Prefer left-to-right signal flow, power above and ground below. Use hierarchical sheets for large blocks. Place decoupling beside the pin it serves. Label inter-block nets explicitly.
 - Route short orthogonal wires on the symbol grid. Avoid four-way junctions, hidden connections, overlapping text, near-miss wires and labels that accidentally merge nets. Only mark intentionally unused pins as no-connect.
@@ -120,13 +148,21 @@ Block approval for an unresolved mandatory result. Never turn an exception into 
 
 | ID | Test | Expected result |
 | --- | --- | --- |
-| H1–H6 | Run the [human editing exercises](schematic-editing.md#acceptance-tests-for-phase-1) on representative projects. | A person can trace each path, edit it in KiCad and regenerate without losing work. |
+| H1–H8 | Run the [human editing exercises](schematic-editing.md#acceptance-tests-for-phase-1) on representative projects. | A person can trace each path, edit it in KiCad and regenerate without losing work. |
 | P1 | Replay each interactive benchmark with and without cached work. | Results match full recomputation. Report latency, memory and end-to-end costs separately. |
 | S1 | Import a reviewed circuit twice offline, then change one pin in a repeated block. | Stable identities and connections on replay. Only the intended connection changes. Unsupported input fails explicitly. |
 | S2 | Swap two footprint pads or move a label to the wrong net. | Pin mapping or independent netlist comparison blocks approval, even if ERC passes. |
 | S3 | Remove a required model, then supply a model that exceeds a limit. | Draft allowed. First result NOT CHECKED, second FAIL. Neither grants approval. |
 | S4 | Use a stale stock response or disable network access. | No substitution or fabricated availability. Electrical checks still run offline. |
 | S5 | Change copper thickness or a data sheet revision after approval. | Affected evidence becomes stale. The old handoff cannot start layout. |
+| S6 | Remove the CLI, use an incompatible version or make the official libraries unreadable. | Report an environment error. No design or library writes and no fallback generation. |
+| S7 | Resolve a standard generic part and a supported multi-unit IC alongside an incompatible near match. | Reuse compatible stock symbols. Reject the near match. Do not generate duplicate symbols or modify installed libraries. |
+| S8 | Supply a verified part with no compatible stock symbol. Generate twice, move the project and reopen it in stock KiCad. | One local definition resolves without rescue. The expected pins, units and pad map survive ERC, netlist comparison and re-save. |
+| S9 | Remove a required pin from the evidence, then test a manually edited local symbol. | Report the evidence gap and block approval. Never invent the pin or overwrite the engineer's work. |
+| K1 | Install a second KiCad release, reorder PATH and relocate the project. | The recorded version still wins. A missing or ambiguous installation produces recovery instructions, not a silent switch. |
+| K2 | Select a verified patch with unchanged file formats and libraries. | No schematic or library rewrite. Recheck tool-dependent evidence and record the exact selected build. |
+| K3 | Preview an upgrade with a nested sheet, multi-unit part and project-local symbol. | After reopening, the copy resolves without rescue. Pin sets, IDs, fields and fitted states match. Original files stay byte-identical. |
+| K4 | Test an unsupported version, changed pin map, missing library, stale preview and interrupted conversion. | Refuse adoption. Preserve original files and the previous selection. No regenerated replacement symbols or inherited approvals. |
 | B1 | Route below a required minimum, then below the preferred width but above the minimum. | Only the first violates that limit. Test each supported layer and copper combination. |
 | B2 | Replace a known DRC violation with a new one of the same count. | Detect the new violation. A baseline does not authorize release. |
 | B3 | Move a locked connector, interrupt routing or omit a drill file. | Refuse the change or release. Preserve user files and the last good package. |

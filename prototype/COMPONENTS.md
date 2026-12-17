@@ -4,7 +4,7 @@ This prototype applies the [overview style](OVERVIEW.md) to selected A4 child sh
 
 ## Run
 
-Build the executables as in the [prototype guide](README.md). Set `KICAD_CLI` to the KiCad 10 executable. Select the folder that contains the approved overview copy. Supply a new output directory and the child file stems, without extensions.
+Build the executables as in the [prototype guide](README.md). Check the [selected KiCad installation](README.md#check-a-kicad-upgrade) before starting. Select the folder that contains the approved overview copy. Supply a new output directory and the child file stems, without extensions.
 
 ```sh
 bun prototype/component-trial.mjs prototype/build/spacing.exe path/to/approved-copy prototype/build/details switches motor

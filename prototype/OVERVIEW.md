@@ -4,7 +4,7 @@ This disposable experiment changes the root sheet of a copy. It does not place i
 
 ## Run locally
 
-Build both executables as described in the [prototype guide](README.md). Set `KICAD_CLI` to the KiCad 10 executable. Use a new output directory. The input directory and root schematic must have the same base name.
+Build both executables as described in the [prototype guide](README.md). Check the [selected KiCad installation](README.md#check-a-kicad-upgrade) before starting. Use a new output directory. The input directory and root schematic must have the same base name.
 
 ```sh
 bun prototype/overview.mjs prototype/build/order.exe prototype/build/new-review path/to/project

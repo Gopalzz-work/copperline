@@ -10,11 +10,27 @@ From the repository root in Git Bash, use CMake, Ninja, GCC, the libjq developme
 cmake -S prototype -B prototype/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
 cmake --build prototype/build
 ctest --test-dir prototype/build --output-on-failure
-export KICAD_CLI='C:/Program Files/KiCad/10.0/bin/kicad-cli.exe'
+bun --no-install prototype/kicad.mjs
 bun prototype/trial.mjs prototype/build/importer.exe prototype/build/demo
 ```
 
 Open `prototype/build/demo/panel.pdf` to review the drawing. Open `panel.kicad_pro` in that directory to edit it. Keep `Trial.kicad_sym` and `sym-lib-table` with the schematic. The `edit/` subdirectory contains the separate change experiment. The trial refuses to overwrite an existing directory.
+
+## Check a KiCad upgrade
+
+Run `bun --no-install prototype/kicad.mjs` to see the selected executable, version, data directory and support status. The check reads sample symbol and footprint files. It does not open a project. Exit 7 means the installation is incomplete or not qualified.
+
+On Windows, the prototype tries the supported series under Program Files first. Otherwise it looks for `kicad-cli` on PATH. To test a different trusted installation, set `KICAD_CLI` to its absolute executable path for one command. The library root defaults to `share/kicad` under the same installation. Set `KICAD_SHARE` only for a nonstandard layout.
+
+After building the importer and installing the locked trial dependencies, run this from the repository root in Git Bash. Replace the example path with your candidate:
+
+```sh
+KICAD_CLI='/absolute/path/to/kicad-cli' bun --no-install prototype/dual-trial.mjs --probe
+```
+
+Without the override, this tests the default installation. The probe accepts no project argument. It creates a new `prototype/build/kicad-check-*` directory containing the toolchain report, a three-sheet fixture, ERC results, exported netlists and a PDF. It verifies connectivity, footprints, hierarchy and multiple units before and after a KiCad re-save. A probe never changes the default selection or upgrades a user project.
+
+Only KiCad 10.0.8 is qualified for these trials. Other stable versions can run the probe, but normal trials refuse them. To qualify a patch, rerun the fixture and regression suite, then review the tested versions in [the shared adapter](kicad.mjs). Change format dates or command options only when the evidence requires it. The [project migration workflow](../docs/specs/2026-12-17-copperline.md#changing-kicad-versions) is a product requirement, not a shipped command.
 
 ## What ran
 
@@ -33,8 +49,7 @@ Use only trusted examples. The importer accepts one explicit net per numbered pi
 Run the CMake steps above first. Use the locked dependencies in `prototype/` and the standard KiCad 10 symbol and footprint libraries. Start from the repository root with a fresh output path. Run only the trusted fixture, not arbitrary agent-supplied code.
 
 ```sh
-bun --no-install prototype/dual-trial.mjs prototype/build/importer.exe \
-  prototype/build/dual-review 'C:/Program Files/KiCad/10.0/share/kicad' "$KICAD_CLI"
+bun --no-install prototype/dual-trial.mjs prototype/build/importer.exe prototype/build/dual-review
 ```
 
 Open `dual.pdf` or `dual.kicad_pro` in that output directory. Keep `divider.kicad_sch` with the root schematic. Inspect `source.json` for the original builder output and `mapping.json` for the path-to-reference mapping. The two XML netlists and ERC reports show the results before and after KiCad re-saved the project.

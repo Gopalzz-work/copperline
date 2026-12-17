@@ -1,16 +1,13 @@
 // Read-only inputs. All KiCad commands run on fresh copies, never on the source.
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { copyLibraries, inspect } from './project-checks.mjs';
+import { copyLibraries, inspect, tools } from './project-checks.mjs';
 import { basename, join, resolve } from 'node:path';
 import { overview } from './overview-layout.mjs';
 
 const [exe,output,...sources] = process.argv.slice(2);
 assert(exe && output && sources.length,'overview.mjs order.exe NEW_DIRECTORY SOURCE...');
 const dir = resolve(output);
-const cli = process.env.KICAD_CLI ?? 'kicad-cli';
-const run = (...args) => execFileSync(cli,args,{timeout:60000,encoding:'utf8'});
 const read = path=>readFileSync(path,'utf8');
 const write = (path,data)=>writeFileSync(path,data,{flag:'wx'});
 const save = (path,data)=>write(path,JSON.stringify(data,null,2));
@@ -43,11 +40,11 @@ function compare(source) {
   writeFileSync(join(after,root),result);
   const trial = inspect(after,root,'candidate');
   for (const folder of [before,after]) {
-    run('sch','export','pdf','-o',join(folder,'review.pdf'),join(folder,root));
+    tools.pdf(join(folder,root),join(folder,'review.pdf'));
   }
   assert.deepEqual(trial,baseline,'Netlist, sheet count or ERC changed');
   writeFileSync(join(resaved,root),result);
-  run('sch','upgrade','--force',join(resaved,root));
+  tools.resaveCopy(join(resaved,root));
   assert.deepEqual(inspect(resaved,root,'reopened'),baseline,'Re-save changed the netlist or ERC');
   for (const file of files.filter(f=>f.endsWith('.kicad_sch') && f!==root)) {
     assert(readFileSync(join(before,file)).equals(readFileSync(join(after,file))),`Child changed: ${file}`);

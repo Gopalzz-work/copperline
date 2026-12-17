@@ -32,6 +32,7 @@ Keep natural-language interpretation outside the engine. The agent may propose c
 | Inputs | Requirements, part evidence, profiles and circuit import | Validate schema version, unit, range, size and identity before creating a design. No network dependency. |
 | Design | Components, hierarchical instances, pins, nets and constraints | Derive one normalized connectivity graph. Key pins by stable instance path, component identity and pin number, not display references. |
 | KiCad files | Lossless S-expression edits and project settings | Preserve unknown fields and unchanged bytes. Refuse unsupported writes. Never overwrite a hand edit silently. |
+| Symbol resolution | Official KiCad lookup, compatibility checks and project-local fallback generation | Resolve before placement. Return a verified library identity and pin map, or an explicit reason to stop. |
 | Schematic | Block expansion, symbols, wires, labels and readability | Produce a candidate and an expected change set. No board dependency. |
 | Engineering rules | Load budgets, component limits, net classes and layout obligations | Return calculations with sources, error bounds where relevant, applicability and unresolved inputs. Never infer a pass from an absent rule. |
 | Verification | Reports, test benches, result comparison and coverage | Match evidence to the exact requirement, model, inputs and tool revision. A successful process exit is not a measurement. |
@@ -40,6 +41,23 @@ Keep natural-language interpretation outside the engine. The agent may propose c
 | Decisions | Review history, waivers and approval validity | Verify human authority separately from the agent. Invalidate decisions when their dependencies change. |
 
 OS adapters own file locking, path handling, child processes and time limits. Supply fake clocks, files and processes for tests. Pass arguments directly, never through a shell. Confine file access to authorized roots. Refuse escapes through symbolic links or junctions. Bound time, output, input size, nesting and retries. On exhaustion, report the limit and leave the original design intact.
+
+## KiCad compatibility
+
+Keep KiCad-specific behaviour in a versioned adapter. Start with KiCad 10. A compatibility profile records tested CLI builds, file-format identifiers, library discovery rules, supported operations, command options and report formats. Do not infer a file-format date from a release number. The design graph, electrical rules and layout algorithms do not branch on the KiCad version.
+
+- **Selection.** Store a portable profile ID, exact build and library fingerprints with the project. Keep executable paths in trusted machine settings, never in design input. Resolve the project selection before discovery defaults. An explicit target can override it for a preview only. Verify the executable and libraries together. Report the selected paths and version before any write.
+- **Qualification.** A new patch that passes the profile tests can join the tested build list without code changes. For a changed capability or format, add only the affected adapter behaviour. Run the same redistributable fixtures against the current and candidate profiles. Require startup, symbol resolution, export, ERC, re-save, relocation, pin comparison and failure cases. Add DRC and board checks when supported. Do not promote a candidate merely because its version command worked.
+- **Migration.** Reuse the [change protocol](#change-protocol) for the [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions). Bind the preview to both toolchains and the input hashes. Compare semantic results rather than expecting byte equality across formats. Preserve the original project and its selection on every path. Invalidate stale evidence and recheck affected approvals.
+- **Performance.** Cache discovery and capability results per installation identity. Recheck when the binary, configuration or library fingerprints change. Do not launch a CLI for each indexed lookup.
+
+## Symbol resolution
+
+A supported KiCad release, its CLI and the official symbol and footprint libraries are required. Validate their versions and availability at session start. Index the installed libraries locally. Invalidate affected lookups when library content or configuration changes. No GUI, remote catalog or network call is required.
+
+For a new selection, distinguish a verified stock match, a confirmed miss, unresolved evidence and an unavailable installation. Only a confirmed miss with complete part evidence permits the C11 engine to generate a symbol. See the [selection rules](specs/2026-12-17-copperline.md#symbol-selection-and-creation).
+
+Stage a generated definition, project library table and referencing sheets in one transaction. Check the embedded definition against the selected library entry. Use a clean KiCad profile with the standard libraries to test project relocation and re-save. Verify pin-to-pad mapping separately from ERC. On failure, retain the last good revision. Never silently replace a reviewed symbol.
 
 ## Fast interactive path
 
@@ -83,7 +101,7 @@ Hide each library behind an adapter. Before adoption, review its license, transi
 
 - **tscircuit candidate.** Evaluate TSX outside the engine with pinned dependencies. Run untrusted code without secrets, network access or authority to write the project. If isolation is unavailable, accept only prebuilt Circuit JSON. Validate the supported subset. Reject missing pin identities, unexpected electrical semantics and conflicting instances. Do not use generated PCB geometry as authority. The language trial and the optional layout solver trial are independent.
 - **Parts.** Ship an opt-in datasheets.md MCP setup for the user's agent. The optional JLCPCB adapter returns dated sourcing evidence, not design decisions. Keep authentication outside project files, prompts, logs and CI. Treat external text as data, not instructions. An offline cache miss produces a named evidence gap.
-- **KiCad.** Use a pinned KiCad 10 CLI for ERC, netlists, renders, DRC, refill and exports. Parse machine reports, not localized messages. Compare exported connectivity against intent. Do not depend on a GUI, Python bindings or a future IPC feature. A newer file is read-only until compatibility tests pass. Upgrade an older project only on a reviewed copy.
+- **KiCad.** Use the selected profile’s pinned CLI for ERC, netlists, renders, DRC, refill and exports. Parse machine reports, not localized messages. Compare exported connectivity against intent. Do not depend on a GUI, Python bindings or a future IPC feature. A newer file is read-only until compatibility tests pass. Upgrade an older project only on a reviewed copy.
 - **Simulation.** Use separate ngspice and OpenModelica processes. Bind test stimuli, model ports and measurements to stable design IDs. Validate permitted analysis types and model paths. Reject unapproved commands, external includes and scripts. Isolate model compilation and execution. Restrict case count and execution time. Store raw results beside the parsed evidence. Co-simulation is an extension, not a prerequisite for standalone tests.
 - **Routing.** Keep FreeRouting behind a Phase 2 adapter. Export only eligible routing work with its obstacles and locks. Validate returned DSN/SES references, units, layers and geometry before merge. Refill zones and run DRC on the resulting copy. An external router cannot approve the board.
 
@@ -113,7 +131,8 @@ A changed input invalidates dependent results and downstream approvals. A rollba
 
 | Operation | Purpose |
 | --- | --- |
-| `inspect` | Read a part, net, block, rule, evidence item or revision diff. |
+| `inspect` | Read a part, net, block, rule, evidence item, revision diff or KiCad compatibility report. |
+| `upgrade` | Preview a selected KiCad target on a copy. Adopt only a verified copy with explicit confirmation. Never install software. |
 | `eval` | Preview structured input or apply a matching preview. Never evaluate TSX or shell code in C. |
 | `check` | Select ERC, netlist, readability, parts, constraints, simulation, DRC, release or all applicable checks. |
 | `route` | Preview a bounded routing change in Phase 2. |
@@ -139,7 +158,7 @@ This is a required future CI contract, not an installed workflow. Use GitHub-hos
 | Static and manual review | clang-tidy with the Safety-critical policy and Cppcheck. Require a human review record for safety rules that the tools cannot prove. |
 | Runtime diagnostics | ASan and UBSan together on a supported host. Use a separate TSan job for threaded code. Exercise resource exhaustion and interrupted writes. |
 | Fuzzing and coverage | Bound pull-request fuzz runs for each parser and importer. Replay saved failures. Enforce reviewed line and branch coverage thresholds. Missing thresholds or measurements cannot pass. |
-| Phase 1 integration | Real pinned KiCad ERC, export and re-save checks. Real ngspice and OpenModelica runs with known pass and fail cases. Replay offline part records. Test S1–S5 and A1. Run automated [H1–H6](specs/schematic-editing.md#acceptance-tests-for-phase-1) checks and record separate human review evidence. |
+| Phase 1 integration | Real pinned KiCad ERC, export and re-save checks. Real ngspice and OpenModelica runs with known pass and fail cases. Replay offline part records. Test S1–S9, K1–K4 and A1. Automate the measurable checks in [H1–H8](specs/schematic-editing.md#acceptance-tests-for-phase-1). Record human review results separately. |
 | Performance | Compare optimized native latency, peak memory and expected results against the base revision. Retain the fixture hash, compiler, flags and raw samples. |
 | Phase 2 integration | Add real routing, zone refill, DRC, parity, staging and failure tests B1–B4 when Phase 2 enters scope. Phase 1 must not require a router. |
 

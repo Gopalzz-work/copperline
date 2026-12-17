@@ -1,11 +1,10 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
+import { kicad } from './kicad.mjs';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const read = path=>readFileSync(path,'utf8');
-const cli = process.env.KICAD_CLI ?? 'kicad-cli';
-const run = (...args) => execFileSync(cli,args,{timeout:60000,encoding:'utf8'});
+export const tools = kicad();
 
 export function copyLibraries(source,folder,name) {
   const lib = join(source,'lib');
@@ -39,8 +38,8 @@ function parseGraph(xml) {
 export function inspect(folder,root,stage) {
   const prefix = join(folder,stage);
   const schematic = join(folder,root);
-  run('sch','export','netlist','--format','kicadxml','-o',`${prefix}.xml`,schematic);
-  run('sch','erc','--format','json','-o',`${prefix}.erc.json`,schematic);
+  tools.netlist(schematic,`${prefix}.xml`);
+  tools.erc(schematic,`${prefix}.erc.json`);
   const graph = parseGraph(read(`${prefix}.xml`));
   const {sheets} = JSON.parse(read(`${prefix}.erc.json`));
   const issues = sheets.flatMap(s=>s.violations.map(v=>JSON.stringify([

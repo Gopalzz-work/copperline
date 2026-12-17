@@ -21,6 +21,7 @@ foreach(target IN ITEMS importer order spacing)
   endif()
 endforeach()
 enable_testing()
+add_test(NAME kicad_selection COMMAND "${BUN}" "${CMAKE_CURRENT_SOURCE_DIR}/kicad-test.mjs")
 add_test(NAME component_contract COMMAND "${BUN}" "${CMAKE_CURRENT_SOURCE_DIR}/component-test.mjs" $<TARGET_FILE:spacing>)
 add_test(NAME spacing_contract COMMAND "${BUN}" "${CMAKE_CURRENT_SOURCE_DIR}/spacing-test.mjs"
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:spacing>")

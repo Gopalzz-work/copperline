@@ -1,17 +1,15 @@
 // Run only on trusted single-level projects. Never save back into the source.
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { all, one, parse, property, uuid, encode } from './overview-model.mjs';
-import { copyLibraries, inspect } from './project-checks.mjs';
+import { copyLibraries, inspect, tools } from './project-checks.mjs';
 import { layout } from './component-layout.mjs';
 
 const [binary,input,output,...selection]=process.argv.slice(2);
 assert(binary && input && output && selection.length,'component-trial.mjs spacing.exe SOURCE NEW_DIRECTORY SHEET...');
 const source=resolve(input);
 const dir=resolve(output);
-const cli=process.env.KICAD_CLI ?? 'kicad-cli';
 const read=p=>readFileSync(p,'utf8');
 const save=(name,obj)=>writeFileSync(join(dir,name),JSON.stringify(obj,null,2),{flag:'wx'});
 const files=readdirSync(source,{withFileTypes:true}).filter(e=>e.isFile()).map(e=>e.name);
@@ -87,12 +85,11 @@ function verify(folder,stage) {
   assert.deepEqual(now.issues,baseline.issues,'ERC changed');
   assert.equal(now.pages,baseline.pages);
 }
-const run=(...args)=>execFileSync(cli,['sch',...args],{timeout:60000,encoding:'utf8'});
 for (const folder of [before,after]) {
-  run('export','pdf','--draw-hop-over','--exclude-pdf-property-popups','--exclude-pdf-hierarchical-links','-o',join(folder,'review.pdf'),join(folder,root));
+  tools.pdf(join(folder,root),join(folder,'review.pdf'),['--draw-hop-over','--exclude-pdf-property-popups','--exclude-pdf-hierarchical-links']);
 }
 verify(after,'candidate');
-run('upgrade','--force',join(resaved,root));
+tools.resaveCopy(join(resaved,root));
 verify(resaved,'reopened');
 for (const file of chosen) {
   assert.deepEqual(manifest(read(join(resaved,file))),manifest(read(join(before,file))),`Changed after re-save: ${file}`);

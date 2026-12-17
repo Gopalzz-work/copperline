@@ -2,6 +2,19 @@
 
 A person must be able to understand, change and verify a Copperline schematic in stock KiCad without the AI agent, TSX toolchain or network. A review PDF complements the native schematic. It cannot replace it.
 
+## Approved Phase 1 layout style
+
+Use the approved overview and A4 detail sheets as the visual reference for new drawings. Apply the same style to an existing sheet only within the requested edit scope. Approval of the style does not approve a circuit, a fabrication package or the prototype algorithms.
+
+- **Overview.** Order the main blocks by signal flow. Align adjacent ports and draw continuous wires where possible. Route longer feedback paths in separate lanes below the blocks. Include a controller pin index.
+- **Detail sheets.** Put the functional title and sheet path at the top. Keep the circuit in the main area, the pin and net index on the right, and engineering notes below. Leave the title block clear.
+- **Component groups.** Align equivalent channels. Keep the symbol body and pin spacing fixed. Adjust the wire lengths to make room for references, values and edits. Group test points in a labeled row when that makes them easier to find.
+- **Review copy.** Derive the pin index from the KiCad netlist for that revision. Mark open pins and parts not fitted. Show existing ERC errors separately from new findings. Never infer a junction from a visual crossing.
+
+If the content does not fit, report a layout conflict. Do not shrink text, move locked items or change electrical connections to make it fit.
+
+The local reference trials are `93fc757` (overview) and `e933a36` (component layout). They covered two overviews and ten A4 detail sheets. The two A3 carrier sheets were unchanged. The trials did not establish general placement quality or faster human review.
+
 ## What to improve
 
 The comparison used temporary copies of the local `elevator-trim` and `flap-indicator` projects under `Cessna_182T/30_electrical`. KiCad 10.0.8 rendered eight trim sheets and six flap sheets. The working copies contained local edits. These are visual observations, not findings from ERC or a claim that the circuits are wrong.
@@ -70,5 +83,7 @@ Use original, redistributable fixtures that exercise the same patterns. Keep the
 | H4 | Change one filter value in one of two similar channels. | Only that channel and its dependent evidence change. The other channel and unrelated sheets remain byte-identical. |
 | H5 | Introduce an overlapping value, false junction, repeated reference and stale pin table, one at a time. | Each fault produces a finding with a sheet and object. No readability score can cancel the fault. |
 | H6 | Open, save and reopen in stock KiCad. Export the full project for review. | No rescue prompt or missing project-local symbol. Connectivity and reviewed geometry survive. All sheet destinations resolve. |
+| H7 | Lay out a controller, repeated input channels and a driver twice from identical inputs. | Both runs give the same geometry. The reviewer can follow the main and feedback paths. The detail sheets use the approved regions without overlaps. |
+| H8 | Reformat a sheet with an existing open pin and an unfitted part. Export, re-save and check it again. | The pin index agrees with the exported netlist. Symbol and pin identities, fitted states, connectivity and ERC findings stay unchanged. A new violation fails the check. |
 
 For a comparative review, give engineers equivalent, unfamiliar tasks on the baseline and candidate drawings. Alternate the order. Record wrong answers, time to a correct answer, sheet changes and unintended edits. Require correct traces and zero lost edits first. Then compare median time and sheet changes. Report measured improvements, not an assumed multiplier.

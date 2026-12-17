@@ -2,10 +2,13 @@
 
 Copperline is a proposed Python-free KiCad engine for AI agents. The first deliverable is a schematic that an engineer can inspect and edit in KiCad. The second is a PCB and a verified manufacturing package. The documents describe the target, not shipped software.
 
+**Prerequisite:** A supported KiCad installation (initial target: KiCad 10) with `kicad-cli` and the official symbol and footprint libraries. Copperline [uses stock symbols first](specs/2026-12-17-copperline.md#symbol-selection-and-creation) and creates missing symbols in the project library.
+
 ## Start here
 
 | Question | Read |
 | --- | --- |
+| How do I change KiCad versions without risking a project? | [Upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |
 | How should a person trace or change a circuit? | [Schematic review and editing](specs/schematic-editing.md) |
 | Where do the C11 engine and external tools meet? | [Architecture](architecture.md) |

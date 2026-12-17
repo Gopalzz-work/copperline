@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { profile } from './kicad.mjs';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 
 const xy = (x,y) => `${Number((x*1.27).toFixed(3))} ${Number((y*1.27).toFixed(3))}`;
@@ -51,7 +52,7 @@ function instance(ref,unit,lib,part,x,y,dx,dy,pins,refs) {
 }
 
 function page(id,title,symbols,objects) {
-  return `(kicad_sch (version 20260306) (generator "copperline_trial") (uuid "${id}") (paper "A4")
+  return `(kicad_sch (version ${profile.schematic}) (generator "copperline_trial") (uuid "${id}") (paper "A4")
     (title_block (title "${title}") (company "Copperline / design trial") (rev "P1"))
     (lib_symbols ${symbols.join('\n')})\n${objects.join('\n')}
     ${id===root?'(sheet_instances (path "/" (page "1")))':''})\n`;
