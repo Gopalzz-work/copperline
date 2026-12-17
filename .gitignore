@@ -1,0 +1,13 @@
+# Local agent configuration and private review copies
+/.pi/*
+!/.pi/prompts/
+/.pi/prompts/*
+!/.pi/prompts/implement-spec.md
+/.review-*/
+/.c-cpp-bench.json
+/build/
+/.ci-fixture/
+# Ignored artifacts left when switching from the prototype branch.
+/prototype/build*/
+/prototype/node_modules/
+/prototype/.cache/

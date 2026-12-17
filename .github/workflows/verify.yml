@@ -1,0 +1,223 @@
+name: Copperline verification
+on:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        compiler: [clang, gcc]
+        mode: [Debug, Release]
+        exclude:
+          - os: macos-15
+            compiler: gcc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      CC: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - &trial
+        name: Check out the pinned prototype as a separate test fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943
+          path: .ci-fixture
+          sparse-checkout: prototype
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjq-dev ninja-build
+      - if: runner.os == 'macOS'
+        run: |
+          brew install jq ninja
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix jq)" >> "$GITHUB_ENV"
+      - name: Check the bundled verifier on the host
+        if: matrix.mode == 'Release'
+        run: |
+          cmake -S .agents/skills/c-cpp-project/tools -B checker -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build checker
+          ctest --test-dir checker --no-tests=error --output-on-failure
+          ./checker/c-cpp local --project .
+      - run: |
+          cmake -S .ci-fixture/prototype -B native -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.mode }}
+          cmake --build native
+          ctest --test-dir native --no-tests=error --output-on-failure \
+            --output-junit functional.xml
+          bun --no-install .github/checks/ctest.mjs native/functional.xml
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.mode }}
+          path: native/functional.xml
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Debug, Release, ASan]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - *trial
+      - name: Install signed MSYS2 UCRT64 jq package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:MSYSTEM = 'UCRT64'
+          $bash = 'C:\msys64\usr\bin\bash.exe'
+          # Start a new shell after a possible core update.
+          & $bash -lc 'pacman -Syu --noconfirm'
+          & $bash -lc 'pacman -Syu --noconfirm'
+          $pkg = 'mingw-w64-ucrt-x86_64-jq'
+          & $bash -lc "pacman -S --needed --noconfirm $pkg"
+      - name: MSVC build and contracts
+        run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
+      - name: Install qualified KiCad and run the three-sheet fixture
+        if: matrix.mode == 'Release'
+        run: |
+          ./.github/checks/kicad.ps1
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-${{ matrix.mode }}
+          path: |
+            native/functional.xml
+            native/dual/*.json
+            native/dual/*.xml
+            native/dual/*.pdf
+          if-no-files-found: error
+
+  engineering:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [verify, coverage, fuzz, performance, simulate]
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - *trial
+      - name: Prepare hosted tools
+        run: |
+          mkdir evidence
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libjq-dev clang libclang-rt-dev
+          clang --version
+          cmake --version
+      - name: Safety-critical lint, Cppcheck, ASan and UBSan
+        if: matrix.check == 'verify'
+        run: |
+          sudo apt-get install -y clang-tidy cppcheck
+          clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
+            -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
+          cppcheck --std=c11 --enable=warning,performance,portability \
+            --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
+            .github/checks/native-time.c
+          bash .github/checks/verify.sh
+      - if: matrix.check == 'coverage'
+        run: |
+          sudo apt-get install -y llvm
+          bash .github/checks/coverage.sh
+      - if: matrix.check == 'fuzz'
+        run: |
+          sudo apt-get install -y afl++
+          bash .github/checks/fuzz.sh
+      - name: Check out the prototype baseline
+        if: matrix.check == 'performance'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: reference
+          ref: bd0a222010e2ea9bc270e31c754611c621063ef5
+      - if: matrix.check == 'performance'
+        run: |
+          bun --no-install .github/checks/performance-test.mjs
+          clang -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 -O2 \
+            -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -Wvla \
+            -Wstrict-prototypes \
+            .github/checks/native-time.c -o native-time
+          cmake -S reference/prototype -B baseline -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake -S .ci-fixture/prototype -B candidate -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          for dir in baseline candidate; do
+            cmake --build "$dir" --target importer
+            cp "$dir/compile_commands.json" "evidence/$dir.json"
+          done
+          {
+            git rev-parse HEAD
+            git -C reference rev-parse HEAD
+            git -C .ci-fixture rev-parse HEAD
+            clang --version
+            lscpu
+          } > evidence/revisions.txt
+          bun --no-install .github/checks/performance.mjs
+      - name: ngspice and OpenModelica reference circuits
+        if: matrix.check == 'simulate'
+        run: |
+          curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc |
+            sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
+          key=/usr/share/keyrings/openmodelica.gpg
+          repo=https://build.openmodelica.org/apt
+          echo "deb [arch=amd64 signed-by=$key] $repo noble stable" |
+            sudo tee /etc/apt/sources.list.d/openmodelica.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends omc ngspice
+          bash .github/checks/simulate.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.check }}
+          path: |
+            evidence/
+            fuzz/*/default/crashes/
+            fuzz/*/default/hangs/
+          if-no-files-found: error
+
+  required:
+    name: Copperline required checks
+    needs: [portable, windows, engineering]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Reject failure, cancellation or skipped jobs
+        env:
+          PORTABLE: ${{ needs.portable.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          ENGINEERING: ${{ needs.engineering.result }}
+        run: |
+          test "$PORTABLE" = success
+          test "$WINDOWS" = success
+          test "$ENGINEERING" = success

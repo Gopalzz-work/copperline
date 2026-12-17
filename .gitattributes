@@ -1,0 +1,6 @@
+# Preserve snapshot checksums and shell scripts across Windows and Linux.
+.agents/skills/c-cpp-project/** text eol=lf
+.clang-tidy text eol=lf
+*.sh text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf

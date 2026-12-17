@@ -1,0 +1,11 @@
+SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note
+
+The original c-cpp-skills code, templates and documentation use the GNU
+General Public License version 2 only. See LICENSE and Linux-syscall-note.
+The note concerns normal Linux system calls. It does not grant a general
+exception for plugins, embedding or linking.
+
+Third-party material retains its own terms. The abridged SEI CERT C
+material in skills/secure-c/references (references/secure-c/references
+in installed snapshots) includes CC BY 4.0 text and MIT code examples.
+See the corresponding secure-c/NOTICE.md and per-file notices.
