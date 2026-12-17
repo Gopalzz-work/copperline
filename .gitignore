@@ -1,0 +1,7 @@
+# Local agent configuration and private review copies
+/.pi/*
+!/.pi/prompts/
+/.pi/prompts/*
+!/.pi/prompts/implement-spec.md
+/.review-*/
+/.c-cpp-bench.json

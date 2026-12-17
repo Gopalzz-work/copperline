@@ -21,6 +21,7 @@ Use printable ASCII paths without quotes. Use forward slashes in the configurati
 | --- | --- |
 | `compare` | Check paired timings, output hashes and peak memory. See [benchmarks](benchmarks.md). |
 | `doctor` | Inventory only. Missing tools are advisory. A version does not prove runtime support. |
+| `local` | Follow the project verification profile. Default: full `verify`. Opt-in: functional `test`. |
 | `check` | Normal host build, CTest, lint, configured style and selected boards. |
 | `test` | Normal host build and a nonempty passing CTest run. |
 | `lint` | Build, clang-tidy, Cppcheck, optional cognitive complexity and style checks. |
@@ -38,6 +39,15 @@ Use printable ASCII paths without quotes. Use forward slashes in the configurati
 | `verify` | Run check, host sanitizers and configured extra checks. List manual reviews separately. |
 
 See [extra checks](advanced.md) for the settings and limitations. See [agent use](agents.md) for compact reporting. Standalone `compare` and `focus` are not part of `verify`.
+
+## Where verification runs
+
+Use `c-cpp local --project DIR --json` from a trusted checkout. Select the directory containing `.c-cpp.json`, not a nested CMake directory. The JSON report names the requested command and the effective `pipeline`.
+
+- Omit `verification` or set it to `"local"` for full verification on this computer.
+- Set `"verification": "github-hosted"` for a host-only CMake project with a separate GitHub-hosted workflow. Local work requires the normal build and a nonempty passing CTest suite. A missing host, configured boards or an unknown value make the setting invalid.
+- A functional pass returns exit 0 for that scope only. The report marks GITHUB-HOSTED as SKIPPED. The CLI does not contact GitHub, install a workflow, change branch protection or grant permission to merge. Require all hosted checks for the reviewed revision and a separate human review.
+- Explicit `verify`, `check`, `test` and specialist commands keep their original meanings. Run `verify` in a supported hosted toolchain, never `local` as the full gate. The benchmark setting `profile` is independent.
 
 ## Source ownership
 

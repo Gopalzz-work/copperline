@@ -23,6 +23,20 @@ Human brief ──► AI agent ──► requirements.json + proposed circuit
                  └─ bench results → human production approval
 ```
 
+## What runs on the prototype branch
+
+The [trial build](../prototype/CMakeLists.txt) produces three independent C11 executables, not the unified engine in the diagram. Bun runs the adapters and tests. The [trial guide](../prototype/README.md) lists the commands and required tools.
+
+| Executable | Responsibility | Limits of the evidence |
+| --- | --- | --- |
+| [importer](../prototype/importer.c) | Read a flat Circuit JSON subset with libjq and emit pin-to-net pairs. | The [TSX adapter](../prototype/dual-import.mjs) resolves repeated names before import. The [writer](../prototype/dual-sheets.mjs) supplies graphical unit mappings. |
+| [order](../prototype/order.c) | Choose a bounded ordering of overview blocks. | The [overview adapter](../prototype/overview-layout.mjs) places ports and draws connections for supported hierarchies. |
+| [spacing](../prototype/spacing.c) | Expand free wire intervals while keeping symbol pin spacing fixed. | The [component adapter](../prototype/component-layout.mjs) handles selected families of existing A4 sheets, not arbitrary circuits. |
+
+The [KiCad adapter](../prototype/kicad.mjs) centralizes discovery, release checks, format identifiers and CLI calls. The [project checks](../prototype/project-checks.mjs) compare netlists and ERC reports on copies. Normal trials accept KiCad 10.0.8. The [probe](../prototype/dual-trial.mjs) uses a disposable fixture and does not migrate projects.
+
+The remaining sections describe the production target. The prototype's use of libjq, tscircuit, React and Bun does not select production dependencies.
+
 ## Ownership and interfaces
 
 Keep natural-language interpretation outside the engine. The agent may propose changes and request checks. It cannot execute arbitrary commands through the engine. The CLI and MCP call the same operations and return the same result categories.
@@ -149,7 +163,13 @@ Apply the project [Safety-critical policy](../.clang-tidy) to owned code. The bu
 
 ## Verification on GitHub-hosted runners
 
-This is a required future CI contract, not an installed workflow. Use GitHub-hosted runners only. Run the same checks locally where supported. Require all mandatory jobs on the reviewed revision before merge. Use read-only repository permissions, pinned dependencies and synthetic or redistributable fixtures. Never require supplier credentials or private boards for pull requests.
+The [prototype workflow](../.github/workflows/verify.yml) runs only on GitHub-hosted runners. Local work uses the [functional profile](specs/2026-12-17-verification-profile.md), plus KiCad trials and visual inspection when applicable. Require all mandatory jobs on the reviewed revision and human review before merge. Use read-only repository permissions and synthetic or redistributable fixtures. Never require supplier credentials or private boards for pull requests.
+
+The prototype checks three C programs. They include the build matrix, Linux static analysis and sanitizers, Windows ASan, coverage, bounded AFL++ runs, a cold importer comparison and the three-sheet KiCad 10.0.8 trial. The simulator job checks two reference dividers with ngspice and OpenModelica. It does not test a Copperline simulation adapter. Actions and the KiCad installer are pinned. OS packages come from the configured repositories and can change.
+
+The initial per-file floors are 75% line and 55% branch coverage. The cold importer comparison uses 31 alternating pairs against prototype revision `bd0a222` with the same compiler and fixture. It rejects output changes, median or p95 above 125% of baseline plus 1 ms, and peak RSS more than 1 MiB above baseline. These are provisional prototype limits, not release budgets. Review them against hosted results. Do not claim a speedup from this test.
+
+**Production contract.** Add the following evidence as the corresponding features enter scope. Passing the prototype workflow does not satisfy the production contract.
 
 | Job | Required evidence |
 | --- | --- |

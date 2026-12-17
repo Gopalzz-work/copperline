@@ -5,12 +5,13 @@
 #include <string.h>
 
 static const char usage[] =
-    "c-cpp <doctor|check|lint|format|test|sanitize|coverage|fuzz|firmware|verify|compare|"
+    "c-cpp <doctor|local|check|lint|format|test|sanitize|coverage|fuzz|firmware|verify|compare|"
     "memory|profile|prove|simulate|mutate|focus> [--project DIR] [--file SOURCE] [--json]";
 
 static const char help[] =
     "First time? Run c-cpp doctor to check your tools.\n"
     "  doctor     List available tools. Missing optional tools are OK.\n"
+    "  local      Run verify by default, or test for the github-hosted profile.\n"
     "  test       Build and run the tests in a trusted CMake project.\n"
     "  check      Test, lint, check style and compile configured boards.\n"
     "  verify     Run check plus host sanitizers and configured extra checks.\n"
@@ -27,7 +28,7 @@ bool named(const Run *r, const char *name)
 
 static bool valid(const Run *r)
 {
-    return (bool)(named(r, "doctor") || named(r, "check") || named(r, "verify")
+    return (bool)(named(r, "local") || named(r, "doctor") || named(r, "check") || named(r, "verify")
         || named(r, "test") || named(r, "format") || named(r, "lint")
         || named(r, "sanitize") || named(r, "coverage") || named(r, "fuzz")
         || named(r, "firmware") || named(r, "compare") || named(r, "memory")
@@ -102,6 +103,11 @@ static void note(Run *r, const char *name, bool required, const char *message)
 
 static bool run_checks(Run *r)
 {
+    /* Only the explicit local entry point delegates. Never narrow verify or check. */
+    r->local_request = named(r, "local");
+    if (r->local_request) {
+        r->command = r->cfg.github_hosted ? "test" : "verify";
+    }
     bool suite = (bool)(named(r, "verify") || named(r, "check"));
     if (named(r, "doctor")) {
         doctor(r);
@@ -124,6 +130,9 @@ static bool run_checks(Run *r)
         }
         if (!r->used) {
             note(r, "TARGET", true, "No applicable project. Check --project and .c-cpp.json. Run c-cpp --help.");
+        }
+        if (r->local_request && r->cfg.github_hosted) {
+            note(r, "GITHUB-HOSTED", false, "Functional tests only. Hosted checks required before merge.");
         }
         if (named(r, "verify")) {
             note(r, "POWER OF TEN", false, "Manual review required");
@@ -148,7 +157,9 @@ static const char *status(const Step *s)
 
 static bool report(FILE *f, const Run *r, bool ok)
 {
-    if (!f || !r || fputs("{\"command\":", f) == EOF || !json_string(f, r->command)
+    if (!f || !r || fputs("{\"command\":", f) == EOF
+        || (r->local_request && fputs("\"local\",\"pipeline\":", f) == EOF)
+        || !json_string(f, r->command)
         || fputs(",\"root\":", f) == EOF || !json_string(f, r->root)
         || fputs(",\"directory\":", f) == EOF || !json_string(f, r->dir)
         || fputs(ok ? ",\"ok\":true" : ",\"ok\":false", f) == EOF

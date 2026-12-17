@@ -12,6 +12,20 @@ Start with two- and four-layer panel electronics: power supplies, connectors, sw
 
 The AI agent interprets the brief and proposes a circuit. Copperline validates structured inputs, computes constraints, generates files and records evidence. A human engineer approves designs and exceptions. Neither an agent nor a successful tool run can grant approval. Do not claim RF, high-speed, EMC, regulatory or safety certification from these checks.
 
+## Implementation and independent review
+
+The [Phase 1 specification](https://github.com/Gopalzz-work/copperline/issues/1) and its native sub-issues define the work.
+Use the [Copperline ticket workflow](../../.agents/skills/copperline-spec/SKILL.md) for `/implement-spec` and `/skill:implement-spec`.
+The coordinator selects eligible tickets from the live dependency graph. Keep production work separate from prototype experiments.
+
+- Assign each unblocked ticket or correction to a fresh [Copperline implementer](../../.agents/agents/copperline-implementer.md).
+  Map each criterion to a functional test, including refusal and recovery cases.
+- Give a separate [read-only reviewer](../../.agents/agents/copperline-reviewer.md) the exact candidate diff and evidence.
+  Require a new review after changes and a final review of the complete integration diff.
+  A missing role, incomplete review or unresolved defect blocks integration.
+- Separate local functional results from [mandatory GitHub-hosted verification](../architecture.md#verification-on-github-hosted-runners).
+  Neither a local pass nor an agent review authorizes production merge, engineering approval or a waiver.
+
 ## Changing KiCad versions
 
 Installing a new KiCad release must not change an existing project. Engineers should not need to edit paths in scripts or change a global default.
@@ -148,6 +162,8 @@ Block approval for an unresolved mandatory result. Never turn an exception into 
 
 | ID | Test | Expected result |
 | --- | --- | --- |
+| W1 | Request a blocked ticket, then an eligible ticket. | No work starts on the blocked ticket. Only the eligible ticket reaches a fresh Copperline implementer. |
+| W2 | Omit the candidate diff, change a reviewed revision or withhold hosted results. | The reviewer reports incomplete input, the new diff requires review, and missing mandatory hosted evidence blocks production merge. |
 | H1–H8 | Run the [human editing exercises](schematic-editing.md#acceptance-tests-for-phase-1) on representative projects. | A person can trace each path, edit it in KiCad and regenerate without losing work. |
 | P1 | Replay each interactive benchmark with and without cached work. | Results match full recomputation. Report latency, memory and end-to-end costs separately. |
 | S1 | Import a reviewed circuit twice offline, then change one pin in a repeated block. | Stable identities and connections on replay. Only the intended connection changes. Unsupported input fails explicitly. |

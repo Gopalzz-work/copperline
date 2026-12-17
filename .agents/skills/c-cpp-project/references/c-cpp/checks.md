@@ -1,6 +1,6 @@
 # Local C and C++ checks
 
-Use project commands first. Substitute actual paths for the quoted shell variables below. Keep build directories separate for each target, compiler and sanitizer. Use only trusted build definitions.
+Use project commands first. For the [github-hosted profile](verification.md), run section 1 locally. Run diagnostics on hosted runners. Keep the two results separate. Substitute actual paths for the quoted shell variables below. Keep build directories separate for each target, compiler and sanitizer. Use only trusted build definitions.
 
 ## 1. Compile and test without instrumentation
 

@@ -20,4 +20,4 @@ Host tests only: ASan + UBSan together, TSan separately for threads.
 
 Use RAII in C++. Test lifetime, cancellation and shutdown.
 
-For trusted builds, use the [native CLI](references/c-cpp/verification.md) in tools/. Run `c-cpp verify` after you build it. Read only failed logs.
+For trusted builds, build the [native CLI](references/c-cpp/verification.md) in tools/. Run `c-cpp local` at the project root. Default: full verification. With `github-hosted` in .c-cpp.json, run only functional tests locally. Require separate hosted verification before merge. Read only failed logs.

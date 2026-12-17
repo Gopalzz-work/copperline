@@ -60,6 +60,7 @@ typedef struct {
     Path host;
     Path preset;
     bool threaded;
+    bool github_hosted;
     unsigned complexity;
     Path objects[OBJECTS];
     size_t count;
@@ -103,6 +104,7 @@ typedef struct {
     Step steps[STEPS];
     size_t used;
     bool fault;
+    bool local_request;
     const char *command;
     Path focus;
 } Run;

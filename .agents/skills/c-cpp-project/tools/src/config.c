@@ -259,6 +259,20 @@ static bool exclusions(Run *r)
     return true;
 }
 
+static bool verification(const Json *j, Config *c)
+{
+    const size_t id = field(j, 1, "verification");
+    const char *policy = string_at(j, id);
+    if (!id || (policy && strcmp(policy, "local") == 0)) {
+        return true;
+    }
+    if (!policy || strcmp(policy, "github-hosted") != 0 || !*c->host || c->nboards) {
+        return false;
+    }
+    c->github_hosted = true;
+    return true;
+}
+
 bool settings(Run *r)
 {
     if (!r || !*r->root) {
@@ -273,7 +287,7 @@ bool settings(Run *r)
         return false;
     }
     if (!decode(j) || !allowed(j, 1, " host preset threaded coverage fuzz boards complexity "
-                               "memory profile simulate mutation proof exclude ")) {
+                               "memory profile simulate mutation proof exclude verification ")) {
         return false;
     }
     size_t id = field(j, 1, "host");
@@ -288,5 +302,6 @@ bool settings(Run *r)
         return false;
     }
     return (bool)(options(j, &r->cfg) && specialist(j, &r->cfg)
-                  && boards(j, &r->cfg, field(j, 1, "boards"), r->root) && exclusions(r));
+                  && boards(j, &r->cfg, field(j, 1, "boards"), r->root)
+                  && verification(j, &r->cfg) && exclusions(r));
 }
