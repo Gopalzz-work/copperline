@@ -1,0 +1,20 @@
+// Candidate input for a trusted, offline builder. Not yet run against tscircuit.
+// All components are abstract pin groups. This trial does not specify footprints.
+import { RootCircuit } from 'tscircuit';
+import { panel } from './panel.mjs';
+
+const circuit = new RootCircuit();
+circuit.add(
+  <board routingDisabled>
+    {panel.map(([ref, , pins]) => (
+      <chip key={ref} name={ref} pinLabels={Object.fromEntries(
+        pins.map((_, i) => [`pin${i + 1}`, `P${i + 1}`])
+      )} />
+    ))}
+    {panel.flatMap(([ref, , pins]) => pins.map((net, i) => (
+      <trace key={`${ref}.${i + 1}`} from={`.${ref} > .pin${i + 1}`} to={`net.${net}`} />
+    )))}
+  </board>
+);
+await circuit.renderUntilSettled();
+await Bun.write('prototype/build/from-tsx.json', JSON.stringify(circuit.getCircuitJson()));
