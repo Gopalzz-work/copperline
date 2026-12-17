@@ -1,4 +1,4 @@
-// Compare cold importer runs on the same runner. This is not a warm engine SLA.
+// Compare unmodified release binaries. The control reuses the baseline executable.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -6,37 +6,76 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { panel, synthetic } from '../../prototype/panel.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
-const input = JSON.stringify(synthetic()).padEnd(1048576);
+const builds = { baseline: './baseline/importer', control: './baseline/importer', candidate: './candidate/importer' };
+const groups = 240;
+
+// Each of the six orders occurs equally often. Record the seed and actual order for replay.
+export function schedule(seed) {
+  const orders = [];
+  for (const first of Object.keys(builds)) {
+    const rest = Object.keys(builds).filter(name => name !== first);
+    orders.push([first, ...rest], [first, ...rest.toReversed()]);
+  }
+  return Array.from({ length: groups }, (_, i) => ({ key: hash(`${seed}:${i}`), order: orders[i % orders.length] }))
+    .sort((a, b) => a.key.localeCompare(b.key)).map(row => row.order);
+}
+
+export function stats(rows) {
+  equal(rows.length, groups, 'incomplete sample count');
+  const times = rows.map(row => row.us).sort((a, b) => a - b);
+  const quantile = p => times[Math.ceil(p * times.length) - 1];
+  return { median: quantile(0.5), p95: quantile(0.95), peak: Math.max(...rows.map(row => row.kib)) };
+}
+
+function compare(label, reference, measured) {
+  for (const metric of ['median', 'p95']) {
+    const limit = reference[metric] * 1.25 + 1000;
+    ok(measured[metric] <= limit, `${label} ${metric}: ${measured[metric]} us exceeds ${limit} us`);
+  }
+  ok(measured.peak <= reference.peak + 1024, `${label} peak memory exceeds baseline + 1 MiB`);
+}
+
+export function check({ baseline, control, candidate }) {
+  compare('unstable control', baseline, control);
+  compare('unstable control', control, baseline);
+  compare('candidate', baseline, candidate);
+}
+
 const expected = panel.flatMap(([ref, , nets]) =>
   nets.map((net, pin) => `${ref}.${pin + 1} ${net}`)).sort();
-const samples = { baseline: [], candidate: [] };
 
-function sample(build) {
+function sample(name) {
   const start = process.hrtime.bigint();
-  const result = spawnSync('/usr/bin/time', ['-f', '%M', '-o', 'peak.txt', `./${build}/importer`],
-    { input, encoding: 'utf8', timeout: 5000 });
-  const us = Number((process.hrtime.bigint() - start) / 1000n);
+  const result = spawnSync('./native-time', [builds[name]], { encoding: 'utf8', timeout: 7000 });
+  const outerUs = Number((process.hrtime.bigint() - start) / 1000n);
   if (result.error) throw result.error;
-  equal(result.status, 0, result.stderr);
+  equal(result.status, 0, `${name} failed: ${result.stderr}`);
   deepStrictEqual(result.stdout.trim().split('\n').sort(), expected);
-  const kib = Number(readFileSync('peak.txt', 'utf8'));
-  ok(Number.isSafeInteger(kib) && kib > 0 && us > 0);
-  return { us, kib, digest: hash(result.stdout) };
+  ok(/^\d+ \d+ \d+\n$/.test(result.stderr), 'missing or invalid native timing');
+  const [us, cpuUs, kib] = result.stderr.trim().split(' ').map(Number);
+  ok([us, cpuUs, kib, outerUs].every(value => Number.isSafeInteger(value) && value > 0));
+  return { us, cpuUs, outerUs, kib, digest: hash(result.stdout) };
 }
 
-const names = Object.keys(samples);
-for (const name of names) sample(name);
-for (let pair = 0; pair < 31; ++pair) {
-  for (const name of pair % 2 ? names.toReversed() : names) {
-    samples[name].push(sample(name));
-    equal(samples[name][pair].digest, samples.baseline[0].digest);
+if (import.meta.main) {
+  const input = JSON.stringify(synthetic()).padEnd(1048576);
+  writeFileSync('fixture.json', input, { flag: 'wx' });
+  const seed = process.env.GITHUB_RUN_ID ?? 'development';
+  const order = schedule(seed);
+  const samples = { baseline: [], control: [], candidate: [] };
+  const binaries = Object.fromEntries(Object.entries(builds).map(([name, path]) => [name, hash(readFileSync(path))]));
+  const digest = sample('baseline').digest;
+  equal(sample('candidate').digest, digest);
+  for (const group of order) {
+    for (const name of group) {
+      const row = sample(name);
+      equal(row.digest, digest);
+      samples[name].push(row);
+    }
   }
+  const summary = Object.fromEntries(Object.entries(samples).map(([name, rows]) => [name, stats(rows)]));
+  const report = { input: hash(input), binaries, seed, order, samples, summary };
+  writeFileSync('evidence/timings.json', JSON.stringify(report, null, 2));
+  process.stdout.write(`${JSON.stringify(summary)}\n`);
+  check(summary);
 }
-writeFileSync('evidence/timings.json', JSON.stringify({ input: hash(input), samples }, null, 2));
-const times = name => samples[name].map(s => s.us).sort((a,b) => a-b);
-const peak = name => Math.max(...samples[name].map(s => s.kib));
-// Allow process launch jitter and one MiB of page accounting variation.
-for (const index of [15, 29]) {
-  ok(times('candidate')[index] <= times('baseline')[index] * 1.25 + 1000, `latency regression at rank ${index+1}`);
-}
-ok(peak('candidate') <= peak('baseline') + 1024, 'peak memory regression');

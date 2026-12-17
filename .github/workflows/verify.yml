@@ -121,6 +121,11 @@ jobs:
         if: matrix.check == 'verify'
         run: |
           sudo apt-get install -y clang-tidy cppcheck
+          clang-tidy .github/checks/native-time.c --config-file=.clang-tidy \
+            -- -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4
+          cppcheck --std=c11 --enable=warning,performance,portability \
+            --error-exitcode=1 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 \
+            .github/checks/native-time.c
           bash .github/checks/verify.sh
       - if: matrix.check == 'coverage'
         run: |
@@ -139,7 +144,11 @@ jobs:
           ref: bd0a222010e2ea9bc270e31c754611c621063ef5
       - if: matrix.check == 'performance'
         run: |
-          sudo apt-get install -y time
+          bun --no-install .github/checks/performance-test.mjs
+          clang -std=c11 -D_DEFAULT_SOURCE -DHAVE_LINUX_WAIT4 -O2 \
+            -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -Wvla \
+            -Wstrict-prototypes \
+            .github/checks/native-time.c -o native-time
           cmake -S reference/prototype -B baseline -G Ninja \
             -DCMAKE_BUILD_TYPE=Release
           cmake -S prototype -B candidate -G Ninja -DCMAKE_BUILD_TYPE=Release
