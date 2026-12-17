@@ -27,9 +27,14 @@ For every bug fix, follow [the CI regression property rule](docs/agents/regressi
 
 ### Agent PRs
 
-For authorized AI-authored PRs, use the dedicated GitHub App for both the branch push and PR creation.
+Use the dedicated GitHub App to open authorized agent PRs and push all branch updates, including merges from `main`.
 If the App is unavailable, stop. Do not publish as the human reviewer.
 Leave registration, private key storage and human approval to the maintainer.
+
+GitHub uses the base branch's `.github/CODEOWNERS` to request review from `Gopalzz-work` for all files.
+When opening a non-draft PR, marking it ready or pushing a new revision, check the review requests.
+If `Gopalzz-work` has neither a pending request nor an approval for the current head, request review through the App.
+Do not request a review on a draft or duplicate a pending request. Report any request failure.
 
 Require independent human approval and passing CI for the latest PR revision.
 CodeRabbit is optional. Request a review only if the maintainer asks. Do not block a merge on CodeRabbit.
