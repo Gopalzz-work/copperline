@@ -1,0 +1,132 @@
+# yaml-language-server: $schema=https://cubic.dev/schema/cubic-repository-config.schema.json
+
+# cubic.yaml
+# This file configures AI review behavior, ignore patterns, PR descriptions, and custom rules.
+# Place this file in your repository root to version-control your AI review settings.
+# Settings defined here take precedence over UI-configured settings.
+# See https://docs.cubic.dev/configure/cubic-yaml for documentation.
+
+version: 1
+reviews:
+  senior_reviewers:
+    - Gopalzz-work
+  enabled: true
+  sensitivity: high
+  incremental_commits: true
+  check_drafts: false
+  architecture_diagrams: true
+  external_contributors_require_manual_review: false
+  resolve_threads_when_addressed: true
+  merge_confidence_summary: true
+  auto_approve_behavior: shadow
+  auto_approve: low_risk_only
+  auto_approve_rules:
+    exclude_external_contributors: true
+    allow_open_issues: none
+  ultrareview: automatic
+  auto_ultrareview: high_risk_only
+pr_descriptions:
+  generate: false
+  cubic_review_link: true
+  skip_if_author_description: false
+issues:
+  fix_with_cubic_buttons: true
+  pr_comment_fixes: true
+  fix_commits_to_pr: true
+  coding_agent_provider: cubic
+  coding_agent_instructions: |-
+    Check bounds, overflow, ownership, error paths and shutdown. Bound retries and hidden work.
+    Skip third-party files, generated output and .c-cpp.json exclusions. Read callers and tests. Reproduce failures first. For a review, report findings without edits.
+
+    Check bounds, overflow, ownership, error paths and shutdown. Bound retries and hidden work.
+    For firmware or critical code, use fixed capacity after initialization. Apply the Power of Ten and MISRA review. A clean analyzer run cannot establish compliance.
+    Run c-cpp local at the project root. Default: full verification. For "verification": "github-hosted", only the normal build and functional tests run locally. Require separate hosted evidence before merge.
+    Build and test with strict warnings. For full verification run clang-tidy with the project's configuration and matching compile database.
+    For full verification run ASan + UBSan in host tests only. Run TSan separately for threads. Compile firmware for the actual board without uploading.
+    Check failure paths, ownership and maintenance cost. For speed or memory goals, measure against a baseline. Never trade correctness for speed.
+    Report failures and gaps by target. Keep instrumentation out of release builds.
+    For trusted projects with the CLI, use verification. For one changed source, see focused checks. Inspect only failed logs.
+
+    Open only what you need: check commands, examples, CERT C, C11 ports.
+
+# -----------------------------------------------------------------------------
+# Sample configuration (commented out). Uncomment the sections you need.
+# -----------------------------------------------------------------------------
+# version: 1
+# reviews:
+#   enabled: true
+#   sensitivity: medium
+#   incremental_commits: true
+#   check_drafts: true
+#   architecture_diagrams: false
+#   external_contributors_require_manual_review: false
+#   resolve_threads_when_addressed: true
+#   merge_confidence_summary: false
+#   auto_approve_behavior: disabled # disabled | shadow | live
+#   auto_approve: disabled # disabled | always | low_risk_only | custom
+#   auto_approve_custom_prompt: |
+#     Only approve docs and tests.
+#   auto_approve_rules:
+#     exclude_external_contributors: true
+#     allow_open_issues: none # none | p3 | p2_and_p3 | p1_to_p3 | all
+#     exclude: # changed-file globs that block auto-approval
+#       - "**/migrations/**"
+#     only_files: # every changed path must match at least one glob
+#       - docs/**
+#     # exclude_* blocks on any match; only_* is an allowlist the PR must match.
+#     exclude_authors:
+#       - "*[bot]"
+#     only_authors:
+#       - renovate[bot]
+#     exclude_labels: # labels match exactly, everything else is a glob
+#       - do-not-auto-approve
+#     only_labels: []
+#     exclude_head_branches: []
+#     only_head_branches: []
+#     exclude_base_branches: []
+#     only_base_branches:
+#       - main
+#     exclude_titles:
+#       - "WIP:*"
+#     only_titles: []
+#   ultrareview: manual # disabled | manual | automatic
+#   auto_ultrareview: disabled # disabled | high_risk_only | custom
+#   auto_ultrareview_custom_prompt: |
+#     Run an ultrareview when auth or payment flows change.
+#   auto_ultrareview_file_patterns:
+#     - "**/migrations/**"
+#   custom_instructions: "Add any reviewer guidance here."
+#   ignore:
+#     files:
+#       - docs/**
+#       - "**/*.md"
+#     head_branches:
+#       - feature/*
+#     base_branches:
+#       - release/*
+#     pr_labels:
+#       - WIP
+#     pr_titles:
+#       - "draft:*"
+#     max_changed_lines: 5000
+#   custom_rules:
+#     - name: Example rule name
+#       description: Explain what should be enforced.
+#       include:
+#         - "src/**/*.ts"
+#       exclude:
+#         - "**/*.spec.ts"
+#     - name: Enforce style guide
+#       description: Enforce the repository style guide.
+#       file_paths:
+#         - docs/style-guide.md
+#         - docs/review-rules.md
+# pr_descriptions:
+#   generate: true
+#   instructions: "Summaries should highlight risk and testing steps."
+#   skip_if_author_description: false # true skips generation when the author wrote a description
+# issues:
+#   fix_with_cubic_buttons: true
+#   pr_comment_fixes: true
+#   fix_commits_to_pr: false
+#   coding_agent_provider: cubic # cubic | cursor_cloud_agent
