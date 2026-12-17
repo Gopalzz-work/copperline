@@ -1,0 +1,13 @@
+file(REMOVE_RECURSE "${PREFIX}" "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --prefix "${PREFIX}"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+  message(FATAL_ERROR "Production install failed: ${output} ${error}")
+endif()
+if(NOT EXISTS "${EXECUTABLE}")
+  message(FATAL_ERROR "Missing installed executable: ${EXECUTABLE}")
+endif()
+if(IS_DIRECTORY "${EXECUTABLE}")
+  message(FATAL_ERROR "Installed executable is a directory: ${EXECUTABLE}")
+endif()

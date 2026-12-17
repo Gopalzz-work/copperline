@@ -1,0 +1,861 @@
+#include "toolchain.h"
+#include "json_parse.h"
+#include "platform/platform.h"
+#include "text.h"
+
+typedef struct {
+    char out[256];
+    size_t out_len;
+    int exit_code;
+    CpSpawnResult result;
+} ProbeResult;
+
+static size_t text_len(const char *text, size_t cap)
+{
+    size_t len = 0U;
+    if (text == NULL) {
+        return 0U;
+    }
+    while (len < cap && text[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
+static void copy_text(char *dst, size_t cap, const char *src)
+{
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    if (!cp_copy(dst, cap, src)) {
+        dst[0] = '\0';
+    }
+}
+
+static void set_input_error(CpError *error, const char *reason,
+                            const char *message, const char *recovery)
+{
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", reason, message, recovery);
+}
+
+static void set_env_error(CpError *error, const char *reason,
+                          const char *message, const char *recovery)
+{
+    cp_error_set(error, CP_STATUS_ENV, "environment", reason, message, recovery);
+}
+
+static void set_timeout_error(CpError *error)
+{
+    cp_error_set(error, CP_STATUS_TIMEOUT, "timeout", "timeout",
+        "kicad-cli did not answer within the subprocess time budget.",
+        "Check the selected kicad-cli executable or increase COPPERLINE_KICAD_TIMEOUT_MS within 100..60000 ms.");
+}
+
+static void set_tool_error(CpError *error, const char *message)
+{
+    cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", "probe_failed", message,
+        "Run kicad-cli version --format plain manually and install the tested KiCad build.");
+}
+
+static void format_tested_version(char out[CP_ERROR_CAP], const char *before,
+                                  const char *after)
+{
+    CpText text;
+    cp_text_init(&text, out, CP_ERROR_CAP);
+    cp_text_add(&text, before);
+    cp_text_add(&text, cp_adapter_tested_version());
+    cp_text_add(&text, after);
+    if (text.failed) {
+        out[0] = '\0';
+    }
+}
+
+static bool fingerprint_valid(const char *value)
+{
+    const char prefix[] = "fnv1a64:";
+    if (value == NULL || text_len(value, 32U) != 24U) {
+        return false;
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        if (value[i] != prefix[i]) {
+            return false;
+        }
+    }
+    return cp_is_hex(value + 8U, 16U, 16U);
+}
+
+static bool profile_fields_present(const JsonFacts *facts)
+{
+    return (bool)(facts->has_schema && facts->has_adapter && facts->has_profile_id
+        && facts->has_build_version && facts->has_build_commit
+        && facts->has_symbols_fp && facts->has_footprints_fp);
+}
+
+bool cp_recorded_profile_parse(const char *text, size_t len,
+                               RecordedProfile *profile, CpError *error)
+{
+    JsonFacts facts;
+    cp_json_facts_init(&facts);
+    RecordedProfile empty = {false, {0}, {0}, {0}, {0}, {0}, {0}, {0}};
+    if (profile == NULL || error == NULL) {
+        return false;
+    }
+    *profile = empty;
+    if (!cp_json_parse(text, len, &facts)) {
+        set_input_error(error, "invalid_profile",
+            "copperline-toolchain.json is not valid JSON.",
+            "Repair or remove the recorded toolchain profile; use the documented schema.");
+        return false;
+    }
+    if (!facts.root_object || facts.invalid || facts.duplicate
+        || !profile_fields_present(&facts)
+        || !cp_text_is(facts.schema, "copperline.toolchain.v1")
+        || !cp_text_is(facts.adapter, "kicad")
+        || !fingerprint_valid(facts.symbols_fingerprint)
+        || !fingerprint_valid(facts.footprints_fingerprint)) {
+        set_input_error(error, "invalid_profile",
+            "copperline-toolchain.json has invalid or missing fields.",
+            "Provide schema copperline.toolchain.v1 with adapter, profile_id, build and library fingerprints.");
+        return false;
+    }
+    if (!cp_adapter_parse_version(facts.build_version,
+                                  text_len(facts.build_version, CP_VERSION_CAP),
+                                  profile->build_version)
+        || !cp_adapter_parse_commit(facts.build_commit,
+                                    text_len(facts.build_commit, CP_COMMIT_CAP),
+                                    profile->build_commit)) {
+        set_input_error(error, "invalid_profile",
+            "copperline-toolchain.json records an invalid build.",
+            "Record the exact KiCad version X.Y.Z and source commit in the profile.");
+        return false;
+    }
+    copy_text(profile->schema, sizeof profile->schema, facts.schema);
+    copy_text(profile->adapter, sizeof profile->adapter, facts.adapter);
+    copy_text(profile->profile_id, sizeof profile->profile_id, facts.profile_id);
+    copy_text(profile->symbols_fingerprint, sizeof profile->symbols_fingerprint,
+              facts.symbols_fingerprint);
+    copy_text(profile->footprints_fingerprint, sizeof profile->footprints_fingerprint,
+              facts.footprints_fingerprint);
+    profile->present = true;
+    return true;
+}
+
+static bool parse_timeout_env(unsigned *timeout_ms, CpError *error)
+{
+    char value[CP_ENV_CAP];
+    if (!cp_platform_env_get("COPPERLINE_KICAD_TIMEOUT_MS", value, sizeof value)) {
+        *timeout_ms = CP_DEFAULT_TIMEOUT_MS;
+        return true;
+    }
+    size_t len = text_len(value, sizeof value);
+    if (len == 0U || len > 6U) {
+        set_env_error(error, "invalid_setting",
+            "COPPERLINE_KICAD_TIMEOUT_MS is not a valid timeout.",
+            "Set COPPERLINE_KICAD_TIMEOUT_MS between 100 and 60000 milliseconds.");
+        return false;
+    }
+    unsigned parsed = 0U;
+    for (size_t i = 0U; i < len; ++i) {
+        if (value[i] < '0' || value[i] > '9') {
+            set_env_error(error, "invalid_setting",
+                "COPPERLINE_KICAD_TIMEOUT_MS is not numeric.",
+                "Set COPPERLINE_KICAD_TIMEOUT_MS between 100 and 60000 milliseconds.");
+            return false;
+        }
+        parsed = parsed * 10U + (unsigned)(value[i] - '0');
+    }
+    if (parsed < CP_MIN_TIMEOUT_MS || parsed > CP_MAX_TIMEOUT_MS) {
+        set_env_error(error, "invalid_setting",
+            "COPPERLINE_KICAD_TIMEOUT_MS is outside the permitted range.",
+            "Set COPPERLINE_KICAD_TIMEOUT_MS between 100 and 60000 milliseconds.");
+        return false;
+    }
+    *timeout_ms = parsed;
+    return true;
+}
+
+static bool load_cli_setting(CpToolchain *tc, CpError *error)
+{
+    char value[CP_ENV_CAP];
+    if (!cp_platform_env_get("KICAD_CLI", value, sizeof value)) {
+        return true;
+    }
+    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+        || !cp_copy(tc->explicit_cli, CP_PATH_CAP, value)) {
+        set_env_error(error, "invalid_setting",
+            "KICAD_CLI must be a trusted absolute executable path.",
+            "Set KICAD_CLI to an absolute path such as the installed KiCad bin directory.");
+        return false;
+    }
+    tc->has_explicit_cli = true;
+    tc->explicit_missing = cp_platform_path_kind(tc->explicit_cli) != CP_FS_FILE;
+    return true;
+}
+
+static bool load_share_setting(CpToolchain *tc, CpError *error)
+{
+    char value[CP_ENV_CAP];
+    if (!cp_platform_env_get("KICAD_SHARE", value, sizeof value)) {
+        return true;
+    }
+    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+        || !cp_copy(tc->explicit_share, CP_PATH_CAP, value)) {
+        set_env_error(error, "invalid_setting",
+            "KICAD_SHARE must be a trusted absolute library directory.",
+            "Set KICAD_SHARE to the matching KiCad share/kicad directory.");
+        return false;
+    }
+    tc->has_explicit_share = true;
+    return true;
+}
+
+static bool load_settings(CpToolchain *tc, CpError *error)
+{
+    tc->candidate_count = 0U;
+    tc->selected_index = -1;
+    tc->selection_reason[0] = '\0';
+    tc->has_explicit_cli = false;
+    tc->has_explicit_share = false;
+    tc->explicit_missing = false;
+    tc->explicit_cli[0] = '\0';
+    tc->explicit_share[0] = '\0';
+    if (!parse_timeout_env(&tc->timeout_ms, error)) {
+        return false;
+    }
+    if (!load_cli_setting(tc, error)) {
+        return false;
+    }
+    return load_share_setting(tc, error);
+}
+
+static void report_missing(CpLibReport *report)
+{
+    report->status = CP_LIB_MISSING;
+    report->table_format = 0U;
+    report->sample_format = 0U;
+    report->sample_bytes = 0ULL;
+    report->table_format_ok = false;
+    report->sample_format_ok = false;
+    report->sample_found = false;
+    report->fingerprint_valid = false;
+    report->fingerprint[0] = '\0';
+}
+
+static void init_candidate(CpCandidate *candidate)
+{
+    candidate->path[0] = '\0';
+    candidate->library_root[0] = '\0';
+    candidate->source[0] = '\0';
+    candidate->explicit_setting = false;
+    candidate->exists = false;
+    candidate->probe_failed = false;
+    candidate->timed_out = false;
+    candidate->version[0] = '\0';
+    candidate->commit[0] = '\0';
+    candidate->exact_build[0] = '\0';
+    candidate->compatibility[0] = '\0';
+    candidate->supported = false;
+    candidate->libraries_checked = false;
+    report_missing(&candidate->symbols);
+    report_missing(&candidate->footprints);
+    candidate->selected = false;
+    candidate->recorded_match = false;
+}
+
+enum { CS_MACHINE = 0, CS_PATH = 1, CS_STANDARD = 2 };
+
+static void add_candidate(CpToolchain *tc, const char *path, bool standard_root,
+                          bool explicit_setting)
+{
+    const char *source = "path";
+    if (explicit_setting) {
+        source = "machine_setting";
+    } else if (standard_root) {
+        source = "standard_root";
+    }
+    char canonical_path[CP_PATH_CAP];
+    if (path == NULL || tc->candidate_count >= CP_MAX_CANDIDATES) {
+        return;
+    }
+    const char *use = path;
+    if (cp_platform_canonical(canonical_path, path)) {
+        use = canonical_path;
+    }
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (cp_platform_paths_equal(tc->candidates[i].path, use)) {
+            return;
+        }
+    }
+    CpCandidate *candidate = &tc->candidates[tc->candidate_count];
+    init_candidate(candidate);
+    if (!cp_copy(candidate->path, CP_PATH_CAP, use)
+        || !cp_copy(candidate->source, sizeof candidate->source, source)) {
+        return;
+    }
+    candidate->explicit_setting = explicit_setting;
+    candidate->exists = cp_platform_path_kind(use) == CP_FS_FILE;
+    if (tc->has_explicit_share) {
+        copy_text(candidate->library_root, CP_PATH_CAP, tc->explicit_share);
+    } else if (!cp_adapter_derive_share(use, candidate->library_root)) {
+        candidate->library_root[0] = '\0';
+    }
+    tc->candidate_count++;
+}
+
+static void sort_candidates(CpToolchain *tc)
+{
+    for (size_t i = 1U; i < tc->candidate_count; ++i) {
+        CpCandidate held = tc->candidates[i];
+        size_t pos = i;
+        while (pos > 0U
+               && cp_string_compare(tc->candidates[pos - 1U].path, held.path) > 0) {
+            tc->candidates[pos] = tc->candidates[pos - 1U];
+            pos--;
+        }
+        tc->candidates[pos] = held;
+    }
+}
+
+static void collect_candidates(CpToolchain *tc)
+{
+    if (tc->has_explicit_cli && !tc->explicit_missing) {
+        add_candidate(tc, tc->explicit_cli, false, true);
+    }
+    CpDiscoveredCli found[CP_MAX_DISCOVERY];
+    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY);
+    for (size_t i = 0U; i < count; ++i) {
+        if (found[i].path[0] != '\0'
+            && cp_platform_path_kind(found[i].path) == CP_FS_FILE) {
+            add_candidate(tc, found[i].path, cp_text_is(found[i].source, "standard_root"), false);
+        }
+    }
+    sort_candidates(tc);
+}
+
+static void run_probe(const char *cli, const char *format, unsigned timeout_ms,
+                      ProbeResult *probe)
+{
+    const char *argv[5] = {cli, "version", "--format", format, NULL};
+    probe->out_len = 0U;
+    probe->out[0] = '\0';
+    probe->exit_code = 0;
+    probe->result = cp_platform_spawn_capture(argv, timeout_ms, probe->out,
+                                              sizeof probe->out, &probe->out_len,
+                                              &probe->exit_code);
+}
+
+static bool probe_plain(CpCandidate *candidate, unsigned timeout_ms)
+{
+    ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
+    run_probe(candidate->path, "plain", timeout_ms, &probe);
+    if (probe.result == CP_SPAWN_TIMEOUT) {
+        candidate->timed_out = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "timeout");
+        return false;
+    }
+    if (probe.result != CP_SPAWN_OK
+        || !cp_adapter_parse_version(probe.out, probe.out_len, candidate->version)) {
+        candidate->probe_failed = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "probe_failed");
+        return false;
+    }
+    return true;
+}
+
+static bool probe_commit(CpCandidate *candidate, unsigned timeout_ms)
+{
+    ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
+    run_probe(candidate->path, "commit", timeout_ms, &probe);
+    if (probe.result == CP_SPAWN_TIMEOUT) {
+        candidate->timed_out = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "timeout");
+        return false;
+    }
+    if (probe.result != CP_SPAWN_OK
+        || !cp_adapter_parse_commit(probe.out, probe.out_len, candidate->commit)) {
+        candidate->probe_failed = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "probe_failed");
+        return false;
+    }
+    return true;
+}
+
+static void probe_candidate(CpCandidate *candidate, unsigned timeout_ms)
+{
+    if (!candidate->exists) {
+        candidate->probe_failed = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "missing");
+        return;
+    }
+    if (!probe_plain(candidate, timeout_ms) || !probe_commit(candidate, timeout_ms)) {
+        return;
+    }
+    CpText text;
+    cp_text_init(&text, candidate->exact_build, sizeof candidate->exact_build);
+    cp_text_add(&text, candidate->version);
+    cp_text_char(&text, '+');
+    cp_text_add(&text, candidate->commit);
+    if (text.failed) {
+        candidate->probe_failed = true;
+        copy_text(candidate->compatibility, sizeof candidate->compatibility, "probe_failed");
+        return;
+    }
+    CpBuildId build = {candidate->version, candidate->commit};
+    cp_adapter_classify(&build, candidate->compatibility, &candidate->supported);
+}
+
+static void check_candidate_libraries(CpCandidate *candidate)
+{
+    candidate->libraries_checked = true;
+    if (candidate->library_root[0] == '\0') {
+        report_missing(&candidate->symbols);
+        report_missing(&candidate->footprints);
+        return;
+    }
+    cp_adapter_check_library(candidate->library_root, true, &candidate->symbols);
+    cp_adapter_check_library(candidate->library_root, false, &candidate->footprints);
+}
+
+static void probe_all(CpToolchain *tc)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        CpCandidate *candidate = &tc->candidates[i];
+        probe_candidate(candidate, tc->timeout_ms);
+        if (candidate->supported) {
+            check_candidate_libraries(candidate);
+        }
+    }
+}
+
+static bool library_ok(const CpCandidate *candidate)
+{
+    return (bool)(candidate->libraries_checked
+                  && candidate->symbols.status == CP_LIB_OK
+                  && candidate->footprints.status == CP_LIB_OK);
+}
+
+static const char *library_status_word(CpLibStatus status)
+{
+    switch (status) {
+    case CP_LIB_OK:
+        return "ok";
+    case CP_LIB_MISSING:
+        return "missing";
+    case CP_LIB_UNREADABLE:
+        return "unreadable";
+    case CP_LIB_EMPTY:
+        return "empty";
+    case CP_LIB_FORMAT:
+        return "format_mismatch";
+    case CP_LIB_SAMPLE:
+        return "sample_missing";
+    case CP_LIB_LIMIT:
+        return "limit_exceeded";
+    default:
+        return "unknown";
+    }
+}
+
+static const char *library_reason(CpLibStatus status)
+{
+    if (status == CP_LIB_MISSING) {
+        return "missing_library";
+    }
+    if (status == CP_LIB_UNREADABLE) {
+        return "unreadable_library";
+    }
+    if (status == CP_LIB_EMPTY) {
+        return "empty_library";
+    }
+    if (status == CP_LIB_FORMAT) {
+        return "library_format";
+    }
+    if (status == CP_LIB_SAMPLE) {
+        return "library_sample";
+    }
+    return "library_limit";
+}
+
+static void set_library_error(const CpCandidate *candidate, CpError *error)
+{
+    CpLibStatus primary = candidate->symbols.status != CP_LIB_OK
+        ? candidate->symbols.status : candidate->footprints.status;
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "Official KiCad libraries are not usable at ");
+    cp_text_add(&text, candidate->library_root);
+    cp_text_add(&text, " (symbols: ");
+    cp_text_add(&text, library_status_word(candidate->symbols.status));
+    cp_text_add(&text, ", footprints: ");
+    cp_text_add(&text, library_status_word(candidate->footprints.status));
+    cp_text_add(&text, ").");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    char recovery[CP_ERROR_CAP];
+    format_tested_version(recovery,
+        "Install the official KiCad ",
+        " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    set_env_error(error, library_reason(primary), message, recovery);
+}
+
+static bool has_any_timeout(const CpToolchain *tc);
+
+static void selected(CpToolchain *tc, size_t index, const char *reason)
+{
+    tc->selected_index = (int)index;
+    tc->candidates[index].selected = true;
+    copy_text(tc->selection_reason, sizeof tc->selection_reason, reason);
+}
+
+static bool recorded_matches(const CpCandidate *candidate, const RecordedProfile *recorded)
+{
+    if (!candidate->supported || !library_ok(candidate)) {
+        return false;
+    }
+    if (!cp_text_is(candidate->version, recorded->build_version)
+        || !cp_hex_equals_ci(candidate->commit, recorded->build_commit)) {
+        return false;
+    }
+    return (bool)(candidate->symbols.fingerprint_valid
+                  && candidate->footprints.fingerprint_valid
+                  && cp_text_is(candidate->symbols.fingerprint,
+                                recorded->symbols_fingerprint)
+                  && cp_text_is(candidate->footprints.fingerprint,
+                                recorded->footprints_fingerprint));
+}
+
+static bool recorded_build_matches(const CpCandidate *candidate,
+                                   const RecordedProfile *recorded)
+{
+    return (bool)(candidate->supported
+                  && cp_text_is(candidate->version, recorded->build_version)
+                  && cp_hex_equals_ci(candidate->commit, recorded->build_commit));
+}
+
+static void set_recorded_missing_error(const CpToolchain *tc, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "Recorded KiCad toolchain ");
+    cp_text_add(&text, tc->recorded.build_version);
+    cp_text_add(&text, "+");
+    cp_text_add(&text, tc->recorded.build_commit);
+    cp_text_add(&text, " is not available. Copperline did not select another installation.");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    set_env_error(error, "recorded_missing", message,
+        "Install the recorded KiCad build with matching libraries, or select a compatible installation explicitly. Copperline never changes project or global settings.");
+}
+
+static void set_library_mismatch_error(const CpCandidate *candidate,
+                                       const RecordedProfile *recorded, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "Recorded library fingerprints do not match ");
+    cp_text_add(&text, candidate->library_root);
+    cp_text_add(&text, " (recorded symbols ");
+    cp_text_add(&text, recorded->symbols_fingerprint);
+    cp_text_add(&text, ", installed ");
+    cp_text_add(&text, candidate->symbols.fingerprint);
+    cp_text_add(&text, ").");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    set_env_error(error, "library_mismatch", message,
+        "Restore the recorded libraries or record a new reviewed toolchain profile on a copy. Copperline does not rewrite project or library files.");
+}
+
+typedef struct {
+    size_t matches;
+    size_t first_match;
+    size_t build_index;
+    bool have_build;
+} RecordedScan;
+
+static void scan_recorded(const CpToolchain *tc, RecordedScan *scan)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        const CpCandidate *candidate = &tc->candidates[i];
+        if (recorded_matches(candidate, &tc->recorded)) {
+            scan->first_match = scan->matches == 0U ? i : scan->first_match;
+            scan->matches++;
+        }
+        if (!scan->have_build && recorded_build_matches(candidate, &tc->recorded)) {
+            scan->build_index = i;
+            scan->have_build = true;
+        }
+    }
+}
+
+static bool select_recorded(CpToolchain *tc, CpError *error)
+{
+    if (!cp_text_is(tc->recorded.profile_id, cp_adapter_profile_id())) {
+        set_env_error(error, "unsupported_version",
+            "Recorded toolchain profile is not supported by this Copperline adapter.",
+            "Use a toolchain profile compatible with the kicad-10 adapter.");
+        return false;
+    }
+    RecordedScan scan = {0U, 0U, 0U, false};
+    scan_recorded(tc, &scan);
+    if (scan.matches == 1U) {
+        tc->candidates[scan.first_match].recorded_match = true;
+        selected(tc, scan.first_match, "recorded_profile");
+        return true;
+    }
+    if (scan.matches > 1U) {
+        set_env_error(error, "ambiguous_toolchain",
+            "Multiple installations match the recorded KiCad toolchain.",
+            "Set KICAD_CLI to one trusted executable path or remove extra copies. Copperline does not pick automatically.");
+        return false;
+    }
+    if (scan.have_build) {
+        const CpCandidate *candidate = &tc->candidates[scan.build_index];
+        if (!library_ok(candidate)) {
+            set_library_error(candidate, error);
+            return false;
+        }
+        set_library_mismatch_error(candidate, &tc->recorded, error);
+        return false;
+    }
+    if (has_any_timeout(tc)) {
+        set_timeout_error(error);
+        return false;
+    }
+    set_recorded_missing_error(tc, error);
+    return false;
+}
+
+static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "KiCad build ");
+    cp_text_add(&text, candidate->exact_build);
+    cp_text_add(&text, " is not the tested build ");
+    cp_text_add(&text, cp_adapter_tested_version());
+    cp_text_add(&text, "+");
+    cp_text_add(&text, cp_adapter_tested_commit());
+    cp_text_add(&text, ".");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    char recovery[CP_ERROR_CAP];
+    CpText rec;
+    cp_text_init(&rec, recovery, sizeof recovery);
+    cp_text_add(&rec, "Install the tested KiCad build (");
+    cp_text_add(&rec, cp_adapter_tested_version());
+    cp_text_add(&rec, ", commit ");
+    cp_text_add(&rec, cp_adapter_tested_commit());
+    cp_text_add(&rec, ") or use a qualified profile.");
+    if (rec.failed) {
+        recovery[0] = '\0';
+    }
+    set_env_error(error, "unsupported_version", message, recovery);
+}
+
+static bool select_explicit(CpToolchain *tc, CpError *error)
+{
+    size_t index = 0U;
+    bool found = false;
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (tc->candidates[i].explicit_setting) {
+            index = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        set_env_error(error, "missing_cli",
+            "KICAD_CLI did not resolve to a readable executable.",
+            "Set KICAD_CLI to a trusted absolute kicad-cli path.");
+        return false;
+    }
+    CpCandidate *candidate = &tc->candidates[index];
+    if (candidate->timed_out) {
+        set_timeout_error(error);
+        return false;
+    }
+    if (candidate->probe_failed || !candidate->exists) {
+        char message[CP_ERROR_CAP];
+        CpText text;
+        cp_text_init(&text, message, sizeof message);
+        cp_text_add(&text, "kicad-cli version probe failed: ");
+        cp_text_add(&text, candidate->path);
+        if (text.failed) {
+            message[0] = '\0';
+        }
+        if (tc->explicit_missing || !candidate->exists) {
+            char recovery[CP_ERROR_CAP];
+            format_tested_version(recovery,
+                "Set KICAD_CLI to a trusted absolute kicad-cli path and install KiCad ",
+                ".");
+            set_env_error(error, "missing_cli", message, recovery);
+            return false;
+        }
+        set_tool_error(error, message);
+        return false;
+    }
+    if (!candidate->supported) {
+        set_unsupported_explicit_error(candidate, error);
+        return false;
+    }
+    if (!library_ok(candidate)) {
+        set_library_error(candidate, error);
+        return false;
+    }
+    selected(tc, index, "machine_setting");
+    return true;
+}
+
+static bool has_any_timeout(const CpToolchain *tc)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (tc->candidates[i].timed_out) {
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    size_t compatible_count;
+    size_t compatible_index;
+    size_t supported_index;
+    size_t unsupported_index;
+    bool have_supported;
+    bool have_unsupported;
+    bool have_failed;
+} AutoScan;
+
+static void scan_auto(const CpToolchain *tc, AutoScan *scan)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        const CpCandidate *candidate = &tc->candidates[i];
+        if (candidate->supported && library_ok(candidate)) {
+            scan->compatible_index = scan->compatible_count == 0U ? i : scan->compatible_index;
+            scan->compatible_count++;
+        }
+        if (!scan->have_supported && candidate->supported) {
+            scan->supported_index = i;
+            scan->have_supported = true;
+        }
+        if (!scan->have_unsupported && !candidate->supported
+            && cp_text_is(candidate->compatibility, "unsupported")) {
+            scan->unsupported_index = i;
+            scan->have_unsupported = true;
+        }
+        if (!scan->have_failed && candidate->probe_failed) {
+            scan->have_failed = true;
+        }
+    }
+}
+
+static void set_unsupported_auto_error(const CpToolchain *tc, const AutoScan *scan,
+                                       CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "KiCad build ");
+    cp_text_add(&text, tc->candidates[scan->unsupported_index].exact_build);
+    cp_text_add(&text, " is not supported; tested build is ");
+    cp_text_add(&text, cp_adapter_tested_version());
+    cp_text_add(&text, "+");
+    cp_text_add(&text, cp_adapter_tested_commit());
+    cp_text_add(&text, ".");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    char recovery[CP_ERROR_CAP];
+    format_tested_version(recovery,
+        "Install KiCad ",
+        " with the official libraries, or use a qualified Copperline profile.");
+    set_env_error(error, "unsupported_version", message, recovery);
+}
+
+static bool select_auto(CpToolchain *tc, CpError *error)
+{
+    AutoScan scan = {0U, 0U, 0U, 0U, false, false, false};
+    scan_auto(tc, &scan);
+    if (scan.compatible_count == 1U) {
+        selected(tc, scan.compatible_index, "single_available");
+        return true;
+    }
+    if (scan.compatible_count > 1U) {
+        set_env_error(error, "ambiguous_toolchain",
+            "Multiple compatible KiCad installations are available.",
+            "Set KICAD_CLI to one trusted executable path or record a toolchain profile. Copperline never picks a release automatically.");
+        return false;
+    }
+    if (has_any_timeout(tc)) {
+        set_timeout_error(error);
+        return false;
+    }
+    if (scan.have_supported) {
+        set_library_error(&tc->candidates[scan.supported_index], error);
+        return false;
+    }
+    if (scan.have_unsupported) {
+        set_unsupported_auto_error(tc, &scan, error);
+        return false;
+    }
+    if (scan.have_failed) {
+        set_tool_error(error, "Installed kicad-cli candidates failed the version probe.");
+        return false;
+    }
+    char recovery[CP_ERROR_CAP];
+    format_tested_version(recovery,
+        "Install KiCad ",
+        " with kicad-cli and the official libraries, or set KICAD_CLI and KICAD_SHARE to trusted absolute paths.");
+    set_env_error(error, "missing_cli",
+        "No supported KiCad installation was found.", recovery);
+    return false;
+}
+
+static void set_explicit_missing_error(const CpToolchain *tc, CpError *error)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "KICAD_CLI points to a missing or unreadable executable: ");
+    cp_text_add(&text, tc->explicit_cli);
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    char recovery[CP_ERROR_CAP];
+    format_tested_version(recovery,
+        "Set KICAD_CLI to a trusted absolute kicad-cli path or install KiCad ",
+        ".");
+    set_env_error(error, "missing_cli", message, recovery);
+}
+
+bool cp_toolchain_resolve(CpToolchain *tc, CpError *error)
+{
+    if (tc == NULL || error == NULL) {
+        return false;
+    }
+    cp_error_clear(error);
+    if (!load_settings(tc, error)) {
+        return false;
+    }
+    collect_candidates(tc);
+    probe_all(tc);
+    if (tc->explicit_missing) {
+        set_explicit_missing_error(tc, error);
+        return false;
+    }
+    if (tc->has_explicit_cli) {
+        return select_explicit(tc, error);
+    }
+    if (tc->recorded.present) {
+        return select_recorded(tc, error);
+    }
+    return select_auto(tc, error);
+}

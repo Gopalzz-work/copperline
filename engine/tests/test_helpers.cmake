@@ -1,0 +1,227 @@
+if(WIN32)
+  set(CP_PATH_SEP ";")
+else()
+  set(CP_PATH_SEP ":")
+endif()
+
+function(cp_fail message)
+  message(FATAL_ERROR "${message}")
+endfunction()
+
+function(cp_assert_eq actual expected label)
+  if(NOT "${actual}" STREQUAL "${expected}")
+    message(FATAL_ERROR "${label}: expected '${expected}', got '${actual}'")
+  endif()
+endfunction()
+
+function(cp_assert_on value label)
+  if(NOT "${value}" STREQUAL "ON")
+    message(FATAL_ERROR "${label}: expected ON, got '${value}'")
+  endif()
+endfunction()
+
+function(cp_assert_off value label)
+  if(NOT "${value}" STREQUAL "OFF")
+    message(FATAL_ERROR "${label}: expected OFF, got '${value}'")
+  endif()
+endfunction()
+
+function(cp_assert_match value regex label)
+  if(NOT "${value}" MATCHES "${regex}")
+    message(FATAL_ERROR "${label}: '${value}' does not match ${regex}")
+  endif()
+endfunction()
+
+function(cp_json_get out_var err_var json)
+  string(JSON value ERROR_VARIABLE error GET "${json}" ${ARGN})
+  set(${out_var} "${value}" PARENT_SCOPE)
+  set(${err_var} "${error}" PARENT_SCOPE)
+endfunction()
+
+function(cp_json_type out_var err_var json)
+  string(JSON value ERROR_VARIABLE error TYPE "${json}" ${ARGN})
+  set(${out_var} "${value}" PARENT_SCOPE)
+  set(${err_var} "${error}" PARENT_SCOPE)
+endfunction()
+
+function(cp_run workdir out_var err_var res_var)
+  execute_process(COMMAND ${ARGN}
+    WORKING_DIRECTORY "${workdir}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 30)
+  set(${out_var} "${output}" PARENT_SCOPE)
+  set(${err_var} "${error}" PARENT_SCOPE)
+  set(${res_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(cp_make_empty directory)
+  file(REMOVE_RECURSE "${directory}")
+  file(MAKE_DIRECTORY "${directory}")
+endfunction()
+
+function(cp_prepare_project destination)
+  file(REMOVE_RECURSE "${destination}")
+  file(COPY "${FIXTURES}/inspect-mini/" DESTINATION "${destination}")
+endfunction()
+
+function(cp_prepare_recorded_project destination)
+  cp_prepare_project("${destination}")
+  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+    "${destination}/copperline-toolchain.json" ONLY_IF_DIFFERENT)
+endfunction()
+
+function(cp_snapshot directory out_var)
+  file(GLOB_RECURSE entries LIST_DIRECTORIES true RELATIVE "${directory}"
+    "${directory}/*")
+  list(SORT entries)
+  set(signature "")
+  foreach(entry IN LISTS entries)
+    if(IS_DIRECTORY "${directory}/${entry}")
+      string(APPEND signature "D:${entry}\n")
+    else()
+      file(SHA256 "${directory}/${entry}" digest)
+      string(APPEND signature "F:${entry}:${digest}\n")
+    endif()
+  endforeach()
+  set(${out_var} "${signature}" PARENT_SCOPE)
+endfunction()
+
+function(cp_assert_unchanged before after label)
+  if(NOT "${before}" STREQUAL "${after}")
+    message(FATAL_ERROR "${label}: input files changed\nBEFORE:\n${before}\nAFTER:\n${after}")
+  endif()
+endfunction()
+
+function(cp_install_stub destination version commit)
+  file(REMOVE_RECURSE "${destination}")
+  file(MAKE_DIRECTORY "${destination}/bin")
+  file(MAKE_DIRECTORY "${destination}/share/kicad")
+  configure_file("${STUB_EXE}" "${destination}/bin/kicad-cli${EXE_SUFFIX}" COPYONLY)
+  if(UNIX)
+    file(CHMOD "${destination}/bin/kicad-cli${EXE_SUFFIX}" PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE
+      GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+  endif()
+  file(COPY "${FIXTURES}/synthetic-kicad/share/kicad/"
+    DESTINATION "${destination}/share/kicad")
+  file(WRITE "${destination}/bin/stub-version.txt" "${version}\n")
+  file(WRITE "${destination}/bin/stub-commit.txt" "${commit}\n")
+endfunction()
+
+function(cp_stub_cli out_var directory)
+  set(${out_var} "${directory}/bin/kicad-cli${EXE_SUFFIX}" PARENT_SCOPE)
+endfunction()
+
+function(cp_stub_share out_var directory)
+  set(${out_var} "${directory}/share/kicad" PARENT_SCOPE)
+endfunction()
+
+function(cp_expect_error result json code category reason label)
+  cp_assert_eq("${result}" "${code}" "${label}: exit code")
+  cp_json_get(ok okerr "${json}" "ok")
+  cp_assert_eq("${ok}" "OFF" "${label}: ok")
+  cp_json_get(got_category cat_err "${json}" "error" "category")
+  cp_assert_eq("${got_category}" "${category}" "${label}: category")
+  cp_json_get(got_reason reason_err "${json}" "error" "reason")
+  cp_assert_eq("${got_reason}" "${reason}" "${label}: reason")
+  cp_json_get(recovery recovery_err "${json}" "error" "recovery")
+  if("${recovery}" STREQUAL "")
+    message(FATAL_ERROR "${label}: recovery must be actionable")
+  endif()
+endfunction()
+
+function(cp_run_stub stub_dir empty_dir workdir out_var err_var res_var)
+  cp_stub_cli(stub_cli "${stub_dir}")
+  cp_stub_share(stub_share "${stub_dir}")
+  cp_run("${workdir}" out err result
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${empty_dir}"
+    "ProgramFiles=${empty_dir}"
+    "KICAD_CLI=${stub_cli}"
+    "KICAD_SHARE=${stub_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" ${ARGN})
+  set(${out_var} "${out}" PARENT_SCOPE)
+  set(${err_var} "${err}" PARENT_SCOPE)
+  set(${res_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(cp_run_no_cli empty_dir workdir out_var err_var res_var)
+  cp_run("${workdir}" out err result
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${empty_dir}"
+    "ProgramFiles=${empty_dir}"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" ${ARGN})
+  set(${out_var} "${out}" PARENT_SCOPE)
+  set(${err_var} "${err}" PARENT_SCOPE)
+  set(${res_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+function(cp_json_assert_eq json expected label)
+  string(JSON value ERROR_VARIABLE error GET "${json}" ${ARGN})
+  if(NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND")
+    message(FATAL_ERROR "${label}: JSON path error: ${error}")
+  endif()
+  if(NOT "${value}" STREQUAL "${expected}")
+    message(FATAL_ERROR "${label}: expected '${expected}', got '${value}'")
+  endif()
+endfunction()
+
+function(cp_json_assert_on json label)
+  string(JSON value ERROR_VARIABLE error GET "${json}" ${ARGN})
+  if((NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND") OR NOT "${value}" STREQUAL "ON")
+    message(FATAL_ERROR "${label}: expected JSON true, error='${error}' value='${value}'")
+  endif()
+endfunction()
+
+function(cp_json_assert_off json label)
+  string(JSON value ERROR_VARIABLE error GET "${json}" ${ARGN})
+  if((NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND") OR NOT "${value}" STREQUAL "OFF")
+    message(FATAL_ERROR "${label}: expected JSON false, error='${error}' value='${value}'")
+  endif()
+endfunction()
+
+function(cp_json_assert_type json expected label)
+  string(JSON value ERROR_VARIABLE error TYPE "${json}" ${ARGN})
+  if((NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND") OR NOT "${value}" STREQUAL "${expected}")
+    message(FATAL_ERROR "${label}: expected JSON type ${expected}, error='${error}' value='${value}'")
+  endif()
+endfunction()
+
+function(cp_json_assert_match json regex label)
+  string(JSON value ERROR_VARIABLE error GET "${json}" ${ARGN})
+  if(NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND")
+    message(FATAL_ERROR "${label}: JSON path error: ${error}")
+  endif()
+  if(NOT "${value}" MATCHES "${regex}")
+    message(FATAL_ERROR "${label}: '${value}' does not match ${regex}")
+  endif()
+endfunction()
+
+function(cp_json_length json out_var)
+  string(JSON value ERROR_VARIABLE error LENGTH "${json}" ${ARGN})
+  if(NOT error STREQUAL "" AND NOT error STREQUAL "NOTFOUND")
+    message(FATAL_ERROR "JSON length error for ${ARGN}: ${error}")
+  endif()
+  set(${out_var} "${value}" PARENT_SCOPE)
+endfunction()
+
+function(cp_json_find_cli out_var json substring)
+  string(JSON len ERROR_VARIABLE error LENGTH "${json}" "toolchain" "available")
+  set(index "-1")
+  if((error STREQUAL "" OR error STREQUAL "NOTFOUND") AND len GREATER 0)
+    math(EXPR last "${len}-1")
+    foreach(i RANGE 0 ${last})
+      string(JSON cli GET "${json}" "toolchain" "available" ${i} "cli")
+      if(cli MATCHES "${substring}")
+        set(index "${i}")
+      endif()
+    endforeach()
+  endif()
+  set(${out_var} "${index}" PARENT_SCOPE)
+endfunction()

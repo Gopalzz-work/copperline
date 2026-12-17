@@ -134,9 +134,12 @@ jobs:
         run: |
           mkdir evidence
           sudo apt-get update
-          sudo apt-get install -y ninja-build libjq-dev clang libclang-rt-dev
+          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
+      - name: Install exact KiCad 10.0.8 for production verification
+        if: matrix.check == 'verify'
+        run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
         run: |
@@ -211,9 +214,45 @@ jobs:
             fuzz/*/default/hangs/
           if-no-files-found: error
 
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install exact KiCad 10.0.8 and official libraries
+        run: bash .github/checks/kicad-linux.sh
+      - name: Prepare production build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build jq libjq-dev
+      - name: Build, install and verify the production inspection CLI
+        run: bash .github/checks/verify.sh
+      - name: Confirm production evidence names the candidate revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          cmake -DMODE=check \
+            -DMANIFEST="$(pwd)/evidence/production/manifest.json" \
+            -DEXPECTED_REVISION="$CANDIDATE_REVISION" \
+            -DRESULT="$(pwd)/evidence/production/final-gate.json" \
+            -P .github/checks/production-evidence.cmake
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: production-evidence
+          path: |
+            evidence/local.json
+            evidence/production/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, windows, engineering]
+    needs: [portable, windows, engineering, production]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -223,7 +262,9 @@ jobs:
           PORTABLE: ${{ needs.portable.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
+          PRODUCTION: ${{ needs.production.result }}
         run: |
           test "$PORTABLE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
+          test "$PRODUCTION" = success

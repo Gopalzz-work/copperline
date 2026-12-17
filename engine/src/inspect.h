@@ -1,0 +1,65 @@
+#ifndef COPPERLINE_INSPECT_H
+#define COPPERLINE_INSPECT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "kicad_adapter.h"
+#include "sexpr.h"
+#include "status.h"
+#include "toolchain.h"
+
+typedef enum {
+    CP_SELECT_NONE = 0,
+    CP_SELECT_PART = 1,
+    CP_SELECT_NET = 2
+} CpSelectionKind;
+
+typedef struct {
+    char name[CP_NAME_CAP];
+    char file[CP_SHEET_FILE_CAP];
+    char uuid[CP_UUID_CAP];
+    char file_uuid[CP_UUID_CAP];
+    char page[16];
+    char path[CP_INSTANCE_CAP];
+    int parent_index;
+    unsigned format_version;
+} CpSheetRecord;
+
+typedef struct {
+    char root_dir[CP_PATH_CAP];
+    char project_path[CP_PATH_CAP];
+    char root_sheet_path[CP_PATH_CAP];
+    char project_name[CP_NAME_CAP];
+    char project_filename[CP_NAME_CAP];
+    char root_file[CP_SHEET_FILE_CAP];
+    unsigned project_version;
+    unsigned schematic_format;
+    CpToolchain toolchain;
+    CpSheetRecord sheets[CP_MAX_SHEETS];
+    size_t sheet_count;
+    ParsedPart parts[CP_MAX_PARTS];
+    int part_sheet[CP_MAX_PARTS];
+    size_t part_count;
+    ParsedLabel labels[CP_MAX_LABELS];
+    int label_sheet[CP_MAX_LABELS];
+    size_t label_count;
+    char net_names[CP_MAX_NETS][CP_NAME_CAP];
+    size_t net_count;
+    CpSelectionKind selection_kind;
+    char selection_query[CP_NAME_CAP];
+    bool selection_found;
+    int selected_part_index;
+    CpError error;
+    char sheet_buffer[CP_MAX_SHEET_BYTES + 1];
+} CpContext;
+
+typedef struct {
+    const char *project_path;
+    const char *part_query;
+    const char *net_query;
+} CpInspectRequest;
+
+void cp_context_init(CpContext *context);
+int cp_inspect_run(CpContext *context, const CpInspectRequest *request);
+
+#endif

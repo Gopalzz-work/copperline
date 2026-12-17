@@ -4,3 +4,5 @@
 *.sh text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+# Keep fixture bytes stable across platforms for library fingerprints and snapshots.
+fixtures/** -text

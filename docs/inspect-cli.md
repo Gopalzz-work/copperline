@@ -1,0 +1,217 @@
+# Inspection CLI
+
+The first production slice is the read-only `copperline inspect` command. It inspects one local KiCad 10 project and reports the project inventory, a selected part or net, and the resolved KiCad toolchain.
+
+`copperline` is portable ISO C11. Platform operations live in the Windows and POSIX adapters. The command needs no Python runtime, network connection, running KiCad GUI or board file. It does not write project files, recorded profiles or official library files. It does not generate symbols.
+
+## Command
+
+```text
+copperline inspect <project-dir-or-file> [--part REF] [--net NAME]
+copperline --version
+copperline --help
+```
+
+`<project-dir-or-file>` is a directory with one `.kicad_pro` file, a `.kicad_pro` path or a `.kicad_sch` path. A `.kicad_sch` path uses the sibling `<name>.kicad_pro` and expects a hierarchical root named `<name>.kicad_sch` inside the same canonical directory.
+
+`--part` and `--net` are optional and mutually exclusive. `--part REF` selects a placed component by reference. `--net NAME` selects a net label name. A query that matches nothing is a successful inspection with `"found": false`.
+
+The command writes one compact JSON document to standard output and writes no progress text to standard error.
+
+## Adapter profile
+
+The versioned adapter is `kicad`, adapter version `1`, profile ID `kicad-10`.
+
+| Item | Value |
+| --- | --- |
+| Report schema | `copperline.inspect.v1` |
+| Recorded profile schema | `copperline.toolchain.v1` |
+| Tested KiCad CLI version | `10.0.8` |
+| Tested KiCad source commit | `e432beac2668303194ba2040274f9e5efe773fc0` |
+| Tested exact build | `10.0.8+e432beac2668303194ba2040274f9e5efe773fc0` |
+| Schematic format identifier | `20260306` |
+| Symbol library format identifier | `20251024` |
+| Footprint format identifier | `20260206` |
+| Library table format identifier | `7` |
+| Supported operations | `inspect_project`, `inspect_sheets`, `inspect_part`, `inspect_net` |
+
+The adapter checks these identifiers directly. It never derives a format identifier from a release number. Electrical and layout logic receive no release comparison.
+
+A `10.0.8` CLI with another source commit is reported as `unverified_build` and is not supported. Another version is `unsupported`. Automatic selection never selects an unsupported or unverified build, and never selects the newest release.
+
+## Trusted machine settings
+
+Paths in settings are trusted machine settings. They never come from design input.
+
+| Setting | Rules |
+| --- | --- |
+| `KICAD_CLI` | Absolute path to a readable executable. An explicit valid executable overrides the recorded profile and automatic selection for a read-only preview. A missing or invalid value produces an environment error. |
+| `KICAD_SHARE` | Absolute path to a trusted `share/kicad` library directory. It is used for library checks of discovered installations. |
+| `COPPERLINE_KICAD_TIMEOUT_MS` | Decimal subprocess timeout from `100` to `60000` milliseconds. Default `10000`. |
+
+Discovery scans canonicalized executable paths and removes duplicates. It scans `PATH` entries and these default locations:
+
+- Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
+- POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
+
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle maps to `SharedSupport` or `Resources/kicad`.
+
+## Selection rules
+
+1. Validate trusted settings, project location and `copperline-toolchain.json` when present.
+2. Probe each candidate with `kicad-cli version --format plain` and `kicad-cli version --format commit`. Each probe uses the bounded subprocess timeout and stdout capture budget.
+3. If `KICAD_CLI` is a valid explicit executable, select it with `selection_reason: "machine_setting"`. It must be supported and have usable libraries. This is the explicit read-only preview override.
+4. Otherwise, when `copperline-toolchain.json` is present, select the one installation that matches the recorded exact build and both recorded library fingerprints, with `selection_reason: "recorded_profile"`.
+   - No matching installation gives reason `recorded_missing`.
+   - A matching build with a different library fingerprint gives reason `library_mismatch`.
+   - More than one match gives reason `ambiguous_toolchain`.
+5. Otherwise, select the one compatible supported installation with `selection_reason: "single_available"`.
+   - More than one compatible installation gives reason `ambiguous_toolchain`.
+   - No compatible installation gives `missing_library`, `unsupported_version`, `probe_failed` or `missing_cli` as applicable.
+
+Recovery text tells the operator how to correct the environment. The command never changes project files or global settings. Missing installations never become a missing-part result.
+
+## Recorded profile
+
+Store the portable profile in the project root as `copperline-toolchain.json`. It contains no executable or library paths.
+
+```json
+{
+  "schema": "copperline.toolchain.v1",
+  "adapter": "kicad",
+  "profile_id": "kicad-10",
+  "build": {
+    "version": "10.0.8",
+    "commit": "e432beac2668303194ba2040274f9e5efe773fc0"
+  },
+  "libraries": {
+    "symbols": { "fingerprint": "fnv1a64:017782bc0b8fe57c" },
+    "footprints": { "fingerprint": "fnv1a64:ac4e8c6b11d70a54" }
+  }
+}
+```
+
+The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
+
+## Library checks and fingerprints
+
+For each supported candidate, the adapter checks the official symbol and footprint libraries before the project is inspected. It checks two template tables and two known stock entries:
+
+| Set | Table | Stock entry |
+| --- | --- | --- |
+| Symbols | `template/sym-lib-table` | `symbols/Device.kicad_sym`, requiring `(symbol "R"` |
+| Footprints | `template/fp-lib-table` | `footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod`, requiring `(footprint "R_0603_1608Metric"` |
+
+The table format must be `7`. Symbol format must be `20251024` and footprint format `20260206`.
+
+The library fingerprint is FNV-1a 64-bit over the exact bytes of the template table followed immediately by the exact bytes of the stock entry. Initial state is `14695981039346656037` (`0xcbf29ce484222325`). The prime is `1099511628211` (`0x100000001b3`). Each byte XORs into the state and then multiplies it modulo 2^64. Output is lowercase `fnv1a64:` followed by 16 hex digits.
+
+The redistributable synthetic fixture produces:
+
+- `fnv1a64:017782bc0b8fe57c` for symbols.
+- `fnv1a64:ac4e8c6b11d70a54` for footprints.
+
+Library statuses are `ok`, `missing`, `unreadable`, `empty`, `format_mismatch`, `sample_missing` and `limit_exceeded`. A missing or unreadable library produces exit `7`. The command does not generate substitute symbols.
+
+## Machine-readable result
+
+The top-level schema is `copperline.inspect.v1`. Success has `"ok": true`; failure has `"ok": false` and an `error` object. `toolchain` is reported on success and on failure. Both documents contain `"operation": "inspect"`.
+
+### Success fields
+
+| Field | Content |
+| --- | --- |
+| `schema` | `copperline.inspect.v1` |
+| `ok` | `true` |
+| `operation` | `inspect` |
+| `project` | `name`, canonical `directory`, `project_file`, `project_version` from `meta.version`, `schematic_format`, `root_sheet`, `sheet_count`, `parts_count`, `nets_count` |
+| `sheets` | Ordered inventory: `index`, `name`, `file`, `uuid` (instance UUID), `file_uuid`, `page`, instance `path`, `parent_index`, `format_version` |
+| `selection` | `null` without a query; otherwise the part or net object described below |
+| `toolchain` | Toolchain report described below |
+| `summary` | One concise human-readable summary line |
+
+Part selection fields: `kind: "part"`, `query`, `found`. When found: `reference`, `value`, `library_id`, `footprint`, `unit`, `uuid`, `sheet_index`, `sheet`, `sheet_file`.
+
+Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `occurrences` with `sheet_index`, `sheet`, `file` and `kind` (`local_label`, `global_label`, `hierarchical_label` or `power`).
+
+### Toolchain fields
+
+| Field | Content |
+| --- | --- |
+| `adapter`, `adapter_version`, `profile_id`, `report_schema` | Versioned adapter identity |
+| `timeout_ms` | Effective subprocess timeout |
+| `recorded` | `null` or the recorded `schema`, `adapter`, `profile_id`, `build` (`version`, `commit`, `exact_build`) and `libraries` (`symbols.fingerprint`, `footprints.fingerprint`) |
+| `available` | Candidate objects discovered during this invocation, sorted by canonical executable path |
+| `selected` | The selected candidate object or `null` |
+| `selection_reason` | `recorded_profile`, `machine_setting`, `single_available`, or empty when nothing was selected |
+| `supported_operations` | Versioned list of supported operation identifiers |
+| `formats` | `schematic`, `symbol`, `footprint`, `library_table` identifiers |
+
+Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `machine_setting`), `explicit`, `exists`, `probe_failed`, `timed_out`, `version`, `commit`, `exact_build`, `compatibility` (`supported`, `unsupported`, `unverified_build`, `timeout`, `probe_failed` or `missing`), `supported`, `compatible`, `libraries_checked`, `recorded_match`, `selected`. When `libraries_checked` is true, `libraries` has `symbols` and `footprints` objects: `status`, `root`, `table`, `sample_id`, `sample_path`, `sample_bytes`, `table_format`, `sample_format`, `table_format_ok`, `sample_format_ok`, `sample_found` and `fingerprint` (or `null`).
+
+### Error fields
+
+`error` has `category`, `code`, `reason`, `message` and `recovery`. `recovery` is always non-empty and actionable. Categories map to exit codes:
+
+| Exit | Category | Meaning |
+| --- | --- | --- |
+| `0` | — | Success |
+| `1` | — | Internal error or output write failure |
+| `2` | `invalid_input` | Missing or invalid project, profile, sheet, query, limit or usage |
+| `4` | `unsupported_format` | Schematic format identifier is not in the active adapter profile |
+| `5` | `external_tool_failure` | A discovered or explicit `kicad-cli` probe failed or returned malformed output |
+| `6` | `timeout` | A `kicad-cli` subprocess exceeded the timeout budget |
+| `7` | `environment` | Missing CLI, invalid setting, unsupported version, ambiguous installation, missing/unreadable/mismatched library or recorded build unavailable |
+
+Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
+
+## Budgets and validation
+
+All budgets are fixed storage limits. Validation stays active in release builds. There is no recursion, variable-length array or critical-path dynamic allocation. Checks stop at the first exceeded budget with exit `2` and reason `limit_exceeded`, or with exit `7` for a library read budget.
+
+| Budget | Value |
+| --- | --- |
+| Canonical path | 1024 bytes |
+| Environment value | 8192 bytes |
+| Name, library ID, footprint, UUID, version, commit | 128, 128, 192, 64, 32, 64 bytes |
+| Instance path, sheet file path | 512 bytes each |
+| Error message, recovery, summary | 512 bytes each |
+| `.kicad_pro` read | 65536 bytes |
+| Schematic sheet read | 131072 bytes, maximum 32 sheets |
+| Recorded profile read | 8192 bytes |
+| Library template table read | 262144 bytes |
+| Stock symbol or footprint read | 8388608 bytes |
+| JSON nesting | 32 levels |
+| S-expression nesting | 32 levels; symbol/sheet instance nesting 15 levels |
+| S-expression tokens per document or group loop | 262144 |
+| Inventory | 128 parts, 256 labels, 64 unique nets |
+| Candidate installations | 8 candidates from 16 discovered paths |
+| Directory scan names | 128 entries |
+| `PATH` entries scanned | 64 per platform adapter |
+| Subprocess arguments | 8 arguments |
+| Subprocess stdout capture | 256 bytes |
+| Subprocess command line (Windows) | 8192 bytes |
+| Subprocess timeout | 100 to 60000 ms; default 10000 ms |
+
+Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate queried JSON keys are rejected.
+
+The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and kills the process group on timeout. Temporary capture files are outside the project and library trees.
+
+## Redistributable fixture
+
+`fixtures/inspect-mini/` contains a two-sheet hierarchical project with no board file:
+
+- Project version `3`, root schematic format `20260306`.
+- Root sheet `inspect-mini.kicad_sch` and child sheet `power.kicad_sch`.
+- Parts `R1` (`10k`) and `R2` (`4k7`).
+- Nets `VCC`, `SIGNAL` and `GND`; `VCC` has a global label and a hierarchical label.
+
+`fixtures/synthetic-kicad/share/kicad/` provides a minimal redistributable library layout for toolchain failure tests. `fixtures/toolchain-recorded.json` records the synthetic fingerprints for relocation and K1 tests.
+
+## Verification target
+
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. The default configure requires KiCad `10.0.8` (`COPPERLINE_REAL_KICAD_TESTS=ON`) and locates the executable and share directory automatically or through `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE`. `-DCOPPERLINE_REAL_KICAD_TESTS=OFF` permits synthetic-only development builds.
+
+`cmake --install` installs the CLI to `bin/`. CTest uses fixture setup/cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
+
+`.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, test report hash and JUnit report, then requires all mandatory cases to run once and pass. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence and absent evidence. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.

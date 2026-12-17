@@ -8,6 +8,8 @@
 - Added the Safety-critical policy and functional checks for the bundled C11 verifier.
 - Added GitHub-hosted checks with a separate pinned prototype fixture. These checks do not establish safety compliance.
 - Added `/implement-spec` with a Copperline implementer and a separate read-only reviewer.
+- Added the portable C11 `copperline inspect` command for read-only inspection of local KiCad 10 projects, with Windows and POSIX adapters, bounded parsing and subprocess timeouts. [Issue #2](https://github.com/Gopalzz-work/copperline/issues/2).
+- Added the production CMake target, install rule, named CTest cases, redistributable KiCad fixtures, KiCad prerequisite checks S6/K1 and the revision-bound hosted production evidence gate with failure proofs.
 
 ### Changed
 

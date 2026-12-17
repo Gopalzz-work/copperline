@@ -1,37 +1,203 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Do not let fixture results stand in for a new production target.
-untested=$(git ls-files -- prototype .ci-fixture '*CMakeLists.txt' '*.c' '*.h' '*.cpp' '*.hpp' \
-  ':!.agents/skills/c-cpp-project/tools/**' ':!.github/checks/native-time.c')
-if [[ -n "$untested" ]]; then
-  echo 'Add the production target to local and hosted verification before merging:' >&2
-  printf '%s\n' "$untested" >&2
-  exit 1
-fi
-jq -e '.host == ".agents/skills/c-cpp-project/tools" and .verification == "github-hosted" and
+cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+native_pwd() { pwd -W 2>/dev/null || pwd; }
+native_dir() { (cd -P "$1" && native_pwd); }
+native_path() {
+  local dir base
+  dir=$(dirname "$1")
+  base=$(basename "$1")
+  printf '%s/%s\n' "$(native_dir "$dir")" "$base"
+}
+
+# Positive production scope. The foundation-only rejection is gone: require the
+# owned engine sources, portable adapter, fixtures and production host.
+test -f CMakeLists.txt
+grep -q 'project(copperline' CMakeLists.txt
+test -f engine/include/copperline/copperline.h
+for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
+  report.c text.c platform/win32.c platform/posix.c; do
+  test -f "engine/src/$src"
+done
+grep -q 'copperline.inspect.v1' engine/src/kicad_adapter.c
+grep -q 'kicad-10' engine/src/kicad_adapter.c
+grep -q '20260306' engine/src/kicad_adapter.c
+grep -q '20251024' engine/src/kicad_adapter.c
+grep -q '20260206' engine/src/kicad_adapter.c
+test -f fixtures/inspect-mini/inspect-mini.kicad_pro
+test -f fixtures/inspect-mini/inspect-mini.kicad_sch
+test -f fixtures/inspect-mini/power.kicad_sch
+test -f fixtures/toolchain-recorded.json
+test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
+test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
+test -f .github/checks/production-evidence.cmake
+test -f .github/checks/production-evidence-test.cmake
+
+jq -e '.host == "." and .verification == "github-hosted" and
   (.exclude // [] | length == 0)' .c-cpp.json
 cmp .clang-tidy .agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml
-cmake -S .agents/skills/c-cpp-project/tools -B checker -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build checker
-ctest --test-dir checker --no-tests=error --output-on-failure
-./checker/c-cpp local --project . --json > evidence/local.json
+
+revision=$(git rev-parse HEAD)
+expected_revision="${CANDIDATE_REVISION:-$revision}"
+if [[ "$revision" != "$expected_revision" ]]; then
+  echo "Checked-out revision $revision is not the candidate revision $expected_revision" >&2
+  exit 1
+fi
+
+mkdir -p evidence/production
+work="$(mktemp -d)"
+cleanup() { rm -rf -- "$work"; }
+trap cleanup EXIT
+
+# 1. Build the bundled verifier and prove .c-cpp.json uses the production host.
+cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build/checker
+ctest --test-dir build/checker --no-tests=error --output-on-failure
+./build/checker/c-cpp local --project . --json > evidence/local.json
 jq -e '.ok and .pipeline == "test" and
+  any(.results[]; .name == "normal" and .status == "PASS" and
+    (.detail | test("^([9]|[1-9][0-9]+) source entries$"))) and
   any(.results[]; .name == "TEST" and .status == "PASS") and
-  any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' evidence/local.json
-# Apply the candidate analyzer policy, not a policy from the fixture revision.
-cp .clang-tidy .ci-fixture/prototype/.clang-tidy
-status=0
-./checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?
-jq . evidence/verification.json
-run=$(jq -er '.directory' evidence/verification.json)
-cp "$run"/*.log evidence/
-test "$status" -eq 0
-jq -e '
-  .command == "verify" and .ok == true and
-  ([.results[] | select(.required and .status == "PASS") | .name] as $passed |
-    (["normal","TEST","CLANG-TIDY","CPPCHECK","asan","ASAN + UBSAN"] - $passed | length) == 0)
-' evidence/verification.json
-for target in importer order spacing; do
-  jq -e --arg file "/prototype/$target.c" 'any(.[]; .file | endswith($file))' \
-    "$run/owned/compile_commands.json"
+  any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
+  evidence/local.json
+normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
+test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
+grep -q 'engine/src/main.c' "$normal_log"
+grep -q 'engine/src/inspect.c' "$normal_log"
+grep -q 'engine/src/toolchain.c' "$normal_log"
+grep -q 'engine/src/kicad_adapter.c' "$normal_log"
+for case in installed_inspect_synthetic installed_input_preservation \
+  installed_s6_missing_cli installed_s6_unsupported_version \
+  installed_s6_missing_symbols installed_s6_missing_footprints \
+  installed_s6_unreadable_libraries installed_k1_recorded_selection \
+  installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
+  installed_limits installed_unsupported_format installed_timeout \
+  installed_external_tool_failure installed_real_kicad; do
+  grep -q -- "-- PASS $case" "$test_log"
 done
+
+# 2. Build the production target from clean output directories, then install it
+#    outside the build and source trees and test the installed executable.
+rm -rf build/verify
+cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
+cmake --build build/verify
+jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 8' \
+  build/verify/compile_commands.json
+for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
+  report.c text.c; do
+  grep -q "engine/src/$src" build/verify/compile_commands.json
+done
+
+install_prefix="$work/install"
+cmake --install build/verify --prefix "$(native_dir "$work")/install"
+exe="$install_prefix/bin/copperline"
+if [[ -f "$exe.exe" ]]; then
+  exe="$exe.exe"
+fi
+if [[ ! -f "$exe" || ! -x "$exe" ]]; then
+  echo "Installed production executable is missing: $exe" >&2
+  exit 1
+fi
+"$exe" --version
+
+fixture_copy="$work/fixture"
+clean_cwd="$work/cwd"
+mkdir -p "$fixture_copy" "$clean_cwd" "$work/empty"
+cp -R fixtures/inspect-mini/. "$fixture_copy/"
+(
+  cd "$fixture_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/fixture.sha256.before"
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" inspect "$(native_dir "$fixture_copy")" --part R1 \
+    > "$work/installed-inspect.json"
+)
+cp "$work/installed-inspect.json" evidence/production/installed-inspect.json
+jq -e '.schema == "copperline.inspect.v1" and .ok and
+  .project.sheet_count == 2 and .project.parts_count == 2 and
+  .selection.reference == "R1" and .selection.value == "10k" and
+  .toolchain.selected.version == "10.0.8" and
+  .toolchain.selected.libraries.symbols.status == "ok" and
+  .toolchain.selected.libraries.footprints.status == "ok"' \
+  evidence/production/installed-inspect.json
+(
+  cd "$fixture_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/fixture.sha256.after"
+cmp "$work/fixture.sha256.before" "$work/fixture.sha256.after"
+unexpected=$(find "$fixture_copy" \( -name '*.kicad_pcb' -o -name '*.kicad_prl' \) -print -quit)
+if [[ -n "$unexpected" ]]; then
+  echo "Installed inspection created an unexpected file: $unexpected" >&2
+  exit 1
+fi
+
+# 3. Run the named production CTest cases and require the exact mandatory set.
+junit="$(native_dir "$PWD/evidence/production")/junit.xml"
+ctest --test-dir build/verify --no-tests=error --output-on-failure \
+  --output-junit "$junit"
+
+retained_dir="$PWD/evidence/production/install/bin"
+mkdir -p "$retained_dir"
+retained_exe="$retained_dir/$(basename "$exe")"
+cp "$exe" "$retained_exe"
+if [[ ! -x "$retained_exe" ]]; then
+  echo "Retained production executable is missing: $retained_exe" >&2
+  exit 1
+fi
+manifest="$(native_dir "$PWD/evidence/production")/manifest.json"
+gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
+cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
+  -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
+  -DCOMMAND_TEXT="ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
+  -P .github/checks/production-evidence.cmake
+cmake -DMODE=check -DMANIFEST="$manifest" \
+  -DEXPECTED_REVISION="$expected_revision" -DRESULT="$gate_result" \
+  -P .github/checks/production-evidence.cmake
+
+# 4. Demonstrate each required failure condition and retain the records.
+mkdir -p evidence/production/failures
+gate_script="$(native_dir "$PWD/.github/checks")/production-evidence.cmake"
+proof_command="cmake -DMANIFEST=evidence/production/manifest.json -DEXPECTED_REVISION=$expected_revision -DOUT_DIR=evidence/production/failures -DOUT_JSON=evidence/production/failure-proofs.json -DGATE_SCRIPT=$gate_script -P .github/checks/production-evidence-test.cmake"
+cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
+  -DOUT_DIR="$(native_dir "$PWD/evidence/production/failures")" \
+  -DOUT_JSON="$(native_dir "$PWD/evidence/production")/failure-proofs.json" \
+  -DGATE_SCRIPT="$gate_script" \
+  -DSUMMARY_COMMAND="$proof_command" \
+  -P .github/checks/production-evidence-test.cmake
+jq -e '.ok and (.cases | length) == 8 and
+  ([.cases[] | select(.passed != true)] | length) == 0 and
+  ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
+  ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_mandatory_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
+  ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and
+  ([.cases[] | select(.name == "absent_evidence" and .reason == "absent_evidence")] | length) == 1' \
+  evidence/production/failure-proofs.json
+
+# Keep the prototype analyzer regression gate when its pinned fixture is present.
+# It is additional evidence, never a substitute for the production gate above.
+if [[ -d .ci-fixture/prototype ]]; then
+  cp .clang-tidy .ci-fixture/prototype/.clang-tidy
+  status=0
+  ./build/checker/c-cpp verify --project .ci-fixture/prototype --json > evidence/verification.json || status=$?
+  jq . evidence/verification.json
+  run=$(jq -er '.directory' evidence/verification.json)
+  cp "$run"/*.log evidence/
+  test "$status" -eq 0
+  jq -e '
+    .command == "verify" and .ok == true and
+    ([.results[] | select(.required and .status == "PASS") | .name] as $passed |
+      (["normal","TEST","CLANG-TIDY","CPPCHECK","asan","ASAN + UBSAN"] - $passed | length) == 0)
+  ' evidence/verification.json
+  for target in importer order spacing; do
+    jq -e --arg file "/prototype/$target.c" 'any(.[]; .file | endswith($file))' \
+      "$run/owned/compile_commands.json"
+  done
+fi
