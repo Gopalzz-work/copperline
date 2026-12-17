@@ -17,6 +17,7 @@ try {
     Copy-Item -LiteralPath $source -Destination $profileDir.FullName
   }
   bun --no-install .ci-fixture/prototype/kicad.mjs
+  bun --no-install .github/checks/panel-properties.mjs $Build
   bun --no-install .ci-fixture/prototype/dual-trial.mjs "$Build/importer.exe" "$Build/dual"
   if ((Get-Content "$Build/dual/toolchain.json" -Raw | ConvertFrom-Json).version -ne '10.0.8') {
     throw 'Unexpected KiCad release'

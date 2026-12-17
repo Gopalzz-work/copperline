@@ -2,23 +2,30 @@ import { deepStrictEqual, equal, notDeepStrictEqual, throws } from 'node:assert/
 import { check, schedule, stats } from './performance.mjs';
 
 const order = schedule('fixture');
-deepStrictEqual(order, schedule('fixture'));
 notDeepStrictEqual(order, schedule('another run'));
-equal(order.length, 240);
-const counts = new Map();
-for (const group of order) {
-  deepStrictEqual(group.toSorted(), ['baseline', 'candidate', 'control']);
-  const key = group.join(',');
-  counts.set(key, (counts.get(key) ?? 0) + 1);
+for (let seed = 0; seed < 32; ++seed) {
+  const groups = schedule(String(seed));
+  deepStrictEqual(groups, schedule(String(seed)));
+  equal(groups.length, 240);
+  const counts = new Map();
+  for (const group of groups) {
+    deepStrictEqual(group.toSorted(), ['baseline', 'candidate', 'control']);
+    const key = group.join(',');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  equal(counts.size, 6);
+  for (const count of counts.values()) equal(count, 40);
 }
-equal(counts.size, 6);
-for (const count of counts.values()) equal(count, 40);
 
 const data = (us, kib = 4096) => order.map(() => ({ us, kib, outerUs: us + 100 }));
 const baseline = stats(data(10000));
-const noisyParent = data(10000);
-for (let i = 0; i < noisyParent.length; i += 6) noisyParent[i].outerUs += 20000;
-check({ baseline, control: baseline, candidate: stats(noisyParent) });
+for (const period of [1, 2, 6, 12, 31]) {
+  for (let phase = 0; phase < period; ++phase) {
+    const noisyParent = data(10000);
+    for (let i = phase; i < noisyParent.length; i += period) noisyParent[i].outerUs += 20000;
+    check({ baseline, control: baseline, candidate: stats(noisyParent) });
+  }
+}
 check({ baseline, control: baseline, candidate: stats(data(13500, 5120)) });
 throws(() => check({ baseline, control: stats(data(20000)), candidate: baseline }), /control/);
 throws(() => check({ baseline, control: stats(data(5000)), candidate: baseline }), /control/);

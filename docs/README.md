@@ -15,6 +15,9 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How should a person trace or change a circuit? | [Schematic review and editing](specs/schematic-editing.md) |
 | Where do the C11 engine and external tools meet? | [Architecture](architecture.md) |
 | How fast should interactive changes be? | [Proposed performance budgets](architecture.md#performance-acceptance) |
+| How does a verified dependency release another ticket? | [Integration progress](../.agents/skills/copperline-spec/progress.md) |
+| How do we prevent repeat defects? | [CI regression properties](agents/regression-properties.md) |
+| What protects main and scopes diagnostics? | [Guardrails](specs/2026-12-17-integration-guardrails.md) and [plan](plans/2026-12-17-integration-guardrails.md) |
 | What must pass before merge? | [Local and hosted profiles](specs/2026-12-17-verification-profile.md), [implementation plan](plans/2026-12-17-verification-profile.md) and [GitHub-hosted checks](architecture.md#verification-on-github-hosted-runners) |
 | What do the project terms mean? | [Glossary](../GLOSSARY.md) |
 

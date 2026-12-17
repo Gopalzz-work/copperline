@@ -5,6 +5,7 @@
 !/.pi/prompts/implement-spec.md
 /.review-*/
 /.c-cpp-bench.json
+/.copperline-progress.json
 /build/
 /.ci-fixture/
 # Ignored artifacts left when switching from the prototype branch.

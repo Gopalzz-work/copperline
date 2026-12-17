@@ -23,6 +23,8 @@ For `/implement-spec`, `/skill:implement-spec`, or a Copperline ticket review, r
 Use `copperline-implementer` for each ticket and fix. Use a fresh, read-only `copperline-reviewer` for each candidate and the integration diff.
 Stop if either required role is unavailable. Keep the coordinator separate from the reviewer.
 
+For every bug fix, follow [the CI regression property rule](docs/agents/regression-properties.md).
+
 ### Issue tracker
 
 Use GitHub Issues in `Gopalzz-work/copperline`.
