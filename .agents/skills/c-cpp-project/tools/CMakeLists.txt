@@ -27,7 +27,7 @@ else()
   set(platform src/platform/posix.c)
   if(APPLE)
     # Darwin's strict X/Open namespace hides mkdtemp and O_NOFOLLOW.
-    set_source_files_properties(${platform} PROPERTIES COMPILE_DEFINITIONS "_DARWIN_C_SOURCE")
+    set_source_files_properties(${platform} PROPERTIES COMPILE_DEFINITIONS "_DARWIN_C_SOURCE;DARWIN_GROUP_CHECK")
   else()
     set_source_files_properties(${platform} PROPERTIES COMPILE_DEFINITIONS "_XOPEN_SOURCE=700")
   endif()

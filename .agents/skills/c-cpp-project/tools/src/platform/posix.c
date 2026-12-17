@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef DARWIN_GROUP_CHECK
+#include <sys/sysctl.h>
+#include <sys/proc.h>
+#endif
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -71,6 +75,20 @@ bool change_dir(const char *path)
     return absolute(path) && chdir(path) == 0;
 }
 
+#ifdef DARWIN_GROUP_CHECK
+/* Darwin ignores zombies when signalling a group. Only accept EPERM if the
+ * complete group consists of our already exited, unreaped child. */
+static bool only_exited_leader(pid_t pid)
+{
+    int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pid};
+    struct kinfo_proc members[2] = {0};
+    size_t bytes = sizeof members;
+    return sysctl(query, 4U, members, &bytes, NULL, 0) == 0
+        && bytes == sizeof members[0] && members[0].kp_proc.p_pid == pid
+        && members[0].kp_proc.p_stat == SZOMB;
+}
+#endif
+
 static bool monitor(pid_t pid, unsigned seconds)
 {
     if (pid <= 0 || !seconds || seconds > 300U) {
@@ -102,14 +120,20 @@ static bool monitor(pid_t pid, unsigned seconds)
         }
     }
     /* Keep the leader unreaped until its group is stopped. This prevents PID reuse. */
-    if (kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
-        return false;
+    bool stopped = (bool)(kill(-pid, SIGKILL) == 0 || errno == ESRCH);
+#ifdef DARWIN_GROUP_CHECK
+    if (!stopped && finished && errno == EPERM) {
+        stopped = only_exited_leader(pid);
+    }
+#endif
+    if (!stopped) {
+        perror(finished ? "Cannot confirm process group cleanup after exit" : "Cannot stop running process group");
     }
     for (unsigned tick = 0; tick < 50U; ++tick) {
         int status = 0;
         pid_t result = waitpid(pid, &status, WNOHANG);
         if (result == pid) {
-            return finished && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            return stopped && finished && WIFEXITED(status) && WEXITSTATUS(status) == 0;
         }
         if ((result < 0 && errno != EINTR) || (nanosleep(&delay, NULL) && errno != EINTR)) {
             break;

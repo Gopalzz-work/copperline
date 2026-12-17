@@ -53,6 +53,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build checker
           ctest --test-dir checker --no-tests=error --output-on-failure
+          ./checker/c-cpp local --project .
       - run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.mode }}
