@@ -150,6 +150,19 @@ cp_json_assert_eq("${out5}" "0" "missing net occurrence count"
 cp_json_length("${out5}" missing_occ_len "selection" "occurrences")
 cp_assert_eq("${missing_occ_len}" "0" "missing net occurrences")
 
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out6 err6 res6
+  inspect "${base}/project/inspect-mini.kicad_pro" --part R1)
+cp_assert_eq("${res6}" "0" "direct .kicad_pro exit (${err6})")
+cp_json_assert_on("${out6}" "direct .kicad_pro ok" "ok")
+cp_json_assert_eq("${out6}" "inspect-mini" "direct .kicad_pro project" "project" "name")
+cp_json_assert_eq("${out6}" "R1" "direct .kicad_pro selection" "selection" "reference")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out7 err7 res7
+  inspect "${base}/project/inspect-mini.kicad_sch" --part R1)
+cp_assert_eq("${res7}" "0" "direct .kicad_sch exit (${err7})")
+cp_json_assert_on("${out7}" "direct .kicad_sch ok" "ok")
+cp_json_assert_eq("${out7}" "inspect-mini" "direct .kicad_sch project" "project" "name")
+cp_json_assert_eq("${out7}" "R1" "direct .kicad_sch selection" "selection" "reference")
+
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "synthetic inspection")
 message(STATUS "PASS installed_inspect_synthetic")

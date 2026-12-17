@@ -151,6 +151,16 @@ if(BUILD_TESTING)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  set(_cp_discovery_probe "")
+  if(WIN32)
+    add_executable(copperline-discovery-probe engine/tests/discovery_probe.c)
+    target_link_libraries(copperline-discovery-probe PRIVATE copperline_core)
+    target_include_directories(copperline-discovery-probe PRIVATE engine/src)
+    set_target_properties(copperline-discovery-probe PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    set(_cp_discovery_probe "$<TARGET_FILE:copperline-discovery-probe>")
+  endif()
+
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
@@ -201,6 +211,7 @@ if(BUILD_TESTING)
         "-DWORK=${COPPERLINE_TEST_WORK}"
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 60

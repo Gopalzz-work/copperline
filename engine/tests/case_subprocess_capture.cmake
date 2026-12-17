@@ -66,6 +66,7 @@ cp_install_stub("${base}/flood-stub" "10.0.8"
   "e432beac2668303194ba2040274f9e5efe773fc0")
 file(WRITE "${base}/flood-stub/bin/stub-flood" "flood\n")
 cp_snapshot("${base}/flood-stub" flood_before)
+file(REMOVE "${base}/flood-count.txt")
 string(TIMESTAMP flood_start "%s")
 cp_run("${base}/cwd" out4 err4 res4
   "${CMAKE_COMMAND}" -E env
@@ -73,14 +74,23 @@ cp_run("${base}/cwd" out4 err4 res4
   "ProgramFiles=${base}/empty"
   "KICAD_CLI=${base}/flood-stub/bin/kicad-cli${EXE_SUFFIX}"
   "KICAD_SHARE=${base}/flood-stub/share/kicad"
-  "COPPERLINE_KICAD_TIMEOUT_MS=800"
+  "COPPERLINE_KICAD_TIMEOUT_MS=5000"
+  "COPPERLINE_TEST_FLOOD_LOG=${base}/flood-count.txt"
   "${CLI}" inspect "${base}/project" --part R1)
 string(TIMESTAMP flood_stop "%s")
 math(EXPR flood_elapsed "${flood_stop}-${flood_start}")
 cp_expect_error("${res4}" "${out4}" "5" "external_tool_failure" "probe_failed"
   "continuous output budget")
-if(flood_elapsed GREATER 3)
-  message(FATAL_ERROR "Continuous output was not bounded promptly: ${flood_elapsed}s")
+if(flood_elapsed GREATER 2)
+  message(FATAL_ERROR "Continuous output was not stopped while the child ran: ${flood_elapsed}s of the 5s timeout")
+endif()
+if(NOT EXISTS "${base}/flood-count.txt")
+  message(FATAL_ERROR "Flood stub did not record its output progress")
+endif()
+file(STRINGS "${base}/flood-count.txt" flood_lines)
+list(LENGTH flood_lines flood_chunks)
+if(flood_chunks LESS 1 OR flood_chunks GREATER 127)
+  message(FATAL_ERROR "Flood stub was not stopped near the capture budget: ${flood_chunks} chunks")
 endif()
 cp_json_find_cli(flood_idx "${out4}" "/flood-stub/bin/kicad-cli")
 if(flood_idx LESS 0)

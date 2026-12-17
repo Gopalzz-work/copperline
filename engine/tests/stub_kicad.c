@@ -58,15 +58,34 @@ static int print_oversize(void)
     return fputc('\n', stdout) == EOF ? 1 : 0;
 }
 
+static int record_flood(const char *path)
+{
+    FILE *log = fopen(path, "ab");
+    if (log == NULL) {
+        return 1;
+    }
+    bool ok = (bool)(fputc('x', log) != EOF && fputc('\n', log) != EOF);
+    if (fclose(log) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 1;
+}
+
 static int print_flood(void)
 {
     static const char chunk[] =
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+    char log_path[CP_PATH_CAP] = {0};
+    bool log_enabled = (bool)(cp_platform_env_get("COPPERLINE_TEST_FLOOD_LOG",
+        log_path, sizeof log_path) == CP_ENV_OK);
     for (unsigned i = 0U; i < 2000U; ++i) {
         if (fputs(chunk, stdout) == EOF || fflush(stdout) != 0) {
             return 1;
         }
-        cp_platform_sleep_ms(1U);
+        if (log_enabled && record_flood(log_path) != 0) {
+            return 1;
+        }
+        cp_platform_sleep_ms(5U);
     }
     return 0;
 }

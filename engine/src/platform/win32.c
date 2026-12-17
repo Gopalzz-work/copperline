@@ -6,7 +6,6 @@
 
 enum {
     WIN_PATH_MAX = CP_PATH_CAP,
-    WIN_LIST_MAX = 32,
     WIN_SCAN_MAX = 64,
     WIN_MAX_ARGS = 8,
     WIN_LINE_CAP = 8192
@@ -213,15 +212,36 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
+static void mark_limit(bool *flag)
+{
+    if (flag != NULL) {
+        *flag = true;
+    }
+}
+
+static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
+                           const char *value, size_t start, size_t end,
+                           size_t *scanned, bool *limit_exceeded)
+{
+    if (end <= start) {
+        return false;
+    }
+    if (*scanned >= WIN_SCAN_MAX) {
+        mark_limit(limit_exceeded);
+        return true;
+    }
+    try_path_entry(out, max, count, value, start, end);
+    (*scanned)++;
+    return false;
+}
+
 static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
                       bool *limit_exceeded)
 {
     char value[CP_ENV_CAP];
     CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
     if (env == CP_ENV_OVER_LIMIT) {
-        if (limit_exceeded != NULL) {
-            *limit_exceeded = true;
-        }
+        mark_limit(limit_exceeded);
         return;
     }
     if (env != CP_ENV_OK) {
@@ -229,26 +249,19 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
     size_t start = 0U;
     size_t scanned = 0U;
-    for (size_t i = 0U; i < CP_ENV_CAP && scanned < WIN_SCAN_MAX; ++i) {
+    for (size_t i = 0U; i < CP_ENV_CAP; ++i) {
         char c = value[i];
         if (c != ';' && c != '\0') {
             continue;
         }
-        if (i > start) {
-            try_path_entry(out, max, count, value, start, i);
-            scanned++;
+        if (path_scan_step(out, max, count, value, start, i, &scanned,
+                           limit_exceeded)) {
+            return;
         }
         if (c == '\0') {
             return;
         }
         start = i + 1U;
-    }
-}
-
-static void mark_truncated(bool *truncated)
-{
-    if (truncated != NULL) {
-        *truncated = true;
     }
 }
 
@@ -267,7 +280,7 @@ static bool collect_entry(WIN32_FIND_DATAA *entry,
     }
     scan->seen++;
     if (scan->seen > max) {
-        mark_truncated(truncated);
+        mark_limit(truncated);
         return false;
     }
     if (cp_copy(names[scan->count], CP_NAME_CAP, entry->cFileName)) {
@@ -353,9 +366,7 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
     char candidate[CP_PATH_CAP];
     CpEnvResult env = cp_platform_env_get("ProgramFiles", base, sizeof base);
     if (env == CP_ENV_OVER_LIMIT) {
-        if (limit_exceeded != NULL) {
-            *limit_exceeded = true;
-        }
+        mark_limit(limit_exceeded);
         return;
     }
     if (env != CP_ENV_OK || !cp_platform_is_absolute(base)
@@ -366,9 +377,13 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
         && cp_platform_path_kind(candidate) == CP_FS_FILE) {
         add_found(out, max, count, candidate, true);
     }
-    char names[WIN_LIST_MAX][CP_NAME_CAP];
+    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     bool truncated = false;
-    size_t listed = cp_platform_list_names(root, names, WIN_LIST_MAX, &truncated);
+    size_t listed = cp_platform_list_names(root, names, CP_MAX_SCAN_ENTRIES, &truncated);
+    if (truncated) {
+        mark_limit(limit_exceeded);
+        return;
+    }
     for (size_t i = 0U; i < listed; ++i) {
         char directory[CP_PATH_CAP];
         if (cp_path_join(directory, root, names[i])
@@ -390,6 +405,9 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
         return 0U;
     }
     scan_path(out, max, &count, limit_exceeded);
+    if (limit_exceeded != NULL && *limit_exceeded) {
+        return count;
+    }
     scan_program_files(out, max, &count, limit_exceeded);
     return count;
 }
@@ -613,8 +631,12 @@ static CpSpawnResult wait_process(HANDLE job, PROCESS_INFORMATION *info,
     if (!cp_platform_clock_ms(&wait.start)) {
         step = WAIT_STEP_FAILED;
     }
-    while (step == WAIT_STEP_RUNNING) {
+    unsigned ticks = timeout_ms / 2U + 4U;
+    for (unsigned tick = 0U; tick < ticks && step == WAIT_STEP_RUNNING; ++tick) {
         step = wait_step(&wait);
+    }
+    if (step == WAIT_STEP_RUNNING) {
+        step = WAIT_STEP_TIMEOUT;
     }
     CpSpawnResult result = wait_outcome(step, info->hProcess);
     DWORD code = 1U;

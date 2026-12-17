@@ -364,7 +364,7 @@ static void map_sexpr_error(CpContext *context, CpSexprStatus status)
     if (status == CP_SEXPR_DEPTH || status == CP_SEXPR_TOKENS
         || status == CP_SEXPR_LIMIT) {
         fail_input(context, "limit_exceeded",
-            "Schematic nesting, token count or inventory exceeds the documented budgets.");
+            "Schematic nesting, token count, field length or inventory exceeds the documented budgets.");
         return;
     }
     fail_input(context, "malformed_sheet",

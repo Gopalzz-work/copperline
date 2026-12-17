@@ -186,15 +186,36 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
+static void mark_limit(bool *flag)
+{
+    if (flag != NULL) {
+        *flag = true;
+    }
+}
+
+static bool path_scan_step(CpDiscoveredCli *out, size_t max, size_t *count,
+                           const char *value, size_t start, size_t end,
+                           size_t *scanned, bool *limit_exceeded)
+{
+    if (end <= start) {
+        return false;
+    }
+    if (*scanned >= POSIX_SCAN_MAX) {
+        mark_limit(limit_exceeded);
+        return true;
+    }
+    try_path_entry(out, max, count, value, start, end);
+    (*scanned)++;
+    return false;
+}
+
 static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
                       bool *limit_exceeded)
 {
     char value[CP_ENV_CAP];
     CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
     if (env == CP_ENV_OVER_LIMIT) {
-        if (limit_exceeded != NULL) {
-            *limit_exceeded = true;
-        }
+        mark_limit(limit_exceeded);
         return;
     }
     if (env != CP_ENV_OK) {
@@ -202,14 +223,14 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
     size_t start = 0U;
     size_t scanned = 0U;
-    for (size_t i = 0U; i < CP_ENV_CAP && scanned < POSIX_SCAN_MAX; ++i) {
+    for (size_t i = 0U; i < CP_ENV_CAP; ++i) {
         char c = value[i];
         if (c != ':' && c != '\0') {
             continue;
         }
-        if (i > start) {
-            try_path_entry(out, max, count, value, start, i);
-            scanned++;
+        if (path_scan_step(out, max, count, value, start, i, &scanned,
+                           limit_exceeded)) {
+            return;
         }
         if (c == '\0') {
             return;

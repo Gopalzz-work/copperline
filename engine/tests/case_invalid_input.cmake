@@ -120,4 +120,16 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out11 err11 res11
 cp_expect_error("${res11}" "${out11}" "2" "invalid_input" "usage" "missing part value")
 cp_snapshot("${base}/usage-project" usage_after)
 cp_assert_unchanged("${usage_before}" "${usage_after}" "usage preservation")
+
+string(ASCII 195 169 nonascii_suffix)
+set(nonascii_path "${base}/nonascii-${nonascii_suffix}")
+cp_prepare_project("${nonascii_path}")
+cp_snapshot("${nonascii_path}" nonascii_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out12 err12 res12
+  inspect "${nonascii_path}" --part R1)
+cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
+  "non-ASCII project path")
+cp_snapshot("${nonascii_path}" nonascii_after)
+cp_assert_unchanged("${nonascii_before}" "${nonascii_after}"
+  "non-ASCII path preservation")
 message(STATUS "PASS installed_invalid_input")

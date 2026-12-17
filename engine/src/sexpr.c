@@ -267,8 +267,12 @@ static bool sp_token_text(Sp *p, const SpToken *token, char *out, size_t cap)
         if (!sp_text_char(p, token, &i, &c)) {
             return false;
         }
-        if (!sp_char_ok(c) || used + 1U >= cap) {
+        if (!sp_char_ok(c)) {
             p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        if (used + 1U >= cap) {
+            p->error = CP_SEXPR_LIMIT;
             return false;
         }
         out[used] = c;

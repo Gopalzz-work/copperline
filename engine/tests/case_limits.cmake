@@ -180,6 +180,290 @@ cp_snapshot("${base}/many-installs" many_installs_after)
 cp_assert_unchanged("${many_installs_before}" "${many_installs_after}"
   "candidate installation preservation")
 
+# Exactly 8 candidate installations stay inside the candidate budget.
+cp_prepare_recorded_project("${base}/eight-installs")
+set(standard_candidates 0)
+if(NOT WIN32)
+  foreach(std_cli "/usr/bin/kicad-cli" "/usr/local/bin/kicad-cli"
+                  "/opt/kicad/bin/kicad-cli" "/snap/bin/kicad-cli"
+                  "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
+    if(EXISTS "${std_cli}")
+      math(EXPR standard_candidates "${standard_candidates}+1")
+    endif()
+  endforeach()
+endif()
+if(standard_candidates GREATER 7)
+  message(FATAL_ERROR "Unexpected standard KiCad candidate count: ${standard_candidates}")
+endif()
+math(EXPR path_candidates "8 - ${standard_candidates}")
+if(path_candidates LESS 1)
+  message(FATAL_ERROR "No PATH candidate budget remains: ${path_candidates}")
+endif()
+set(eight_path "")
+foreach(i RANGE 1 ${path_candidates})
+  if(i EQUAL path_candidates)
+    cp_install_stub("${base}/eight-${i}" "10.0.8"
+      "e432beac2668303194ba2040274f9e5efe773fc0")
+  else()
+    cp_install_stub("${base}/eight-${i}" "11.0.0"
+      "0123456789abcdef0123456789abcdef01234567")
+  endif()
+  if(NOT "${eight_path}" STREQUAL "")
+    string(APPEND eight_path "${CP_PATH_SEP}")
+  endif()
+  string(APPEND eight_path "${base}/eight-${i}/bin")
+endforeach()
+string(REPLACE ";" "\\;" eight_env "PATH=${eight_path}")
+if(WIN32)
+  if(NOT EXISTS "${DISCOVERY_PROBE}")
+    message(FATAL_ERROR "Missing Windows discovery probe executable: ${DISCOVERY_PROBE}")
+  endif()
+  cp_run("${base}/cwd" out_eight err_eight res_eight
+    "${CMAKE_COMMAND}" -E env
+    "${eight_env}"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/empty" "${base}/eight-installs")
+  cp_assert_eq("${res_eight}" "0" "eight candidate installations exit (${err_eight})")
+  cp_assert_match("${out_eight}" "available=8"
+    "eight candidate installations reported")
+  cp_assert_match("${out_eight}" "reason=single_available"
+    "eight candidate selection reason")
+  cp_assert_match("${out_eight}" "selected=.*eight-${path_candidates}/bin/kicad-cli"
+    "eight candidate selected stub")
+else()
+  cp_run("${base}/cwd" out_eight err_eight res_eight
+    "${CMAKE_COMMAND}" -E env
+    "${eight_env}"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/eight-installs" --part R1)
+  cp_assert_eq("${res_eight}" "0" "eight candidate installations exit (${err_eight})")
+  cp_json_assert_on("${out_eight}" "eight candidate installations ok" "ok")
+  cp_json_length("${out_eight}" eight_avail "toolchain" "available")
+  cp_assert_eq("${eight_avail}" "8" "eight candidate installations reported")
+  cp_json_assert_eq("${out_eight}" "recorded_profile"
+    "eight candidate selection reason" "toolchain" "selection_reason")
+  cp_json_assert_match("${out_eight}" "eight-${path_candidates}/bin/kicad-cli"
+    "eight candidate selected stub" "toolchain" "selected" "cli")
+endif()
+
+# 64 PATH entries are scanned; 65 entries stop with limit_exceeded.
+cp_prepare_recorded_project("${base}/path-budget-project")
+foreach(i RANGE 1 64)
+  file(MAKE_DIRECTORY "${base}/path-pad-${i}")
+endforeach()
+set(path64 "")
+foreach(i RANGE 1 63)
+  if(NOT "${path64}" STREQUAL "")
+    string(APPEND path64 "${CP_PATH_SEP}")
+  endif()
+  string(APPEND path64 "${base}/path-pad-${i}")
+endforeach()
+string(APPEND path64 "${CP_PATH_SEP}${base}/stub/bin")
+string(REPLACE ";" "\\;" path64_env "PATH=${path64}")
+cp_run("${base}/cwd" out_p64 err_p64 res_p64
+  "${CMAKE_COMMAND}" -E env
+  "${path64_env}"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI="
+  "KICAD_SHARE="
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" inspect "${base}/path-budget-project" --part R1)
+cp_assert_eq("${res_p64}" "0" "64 PATH entries exit (${err_p64})")
+cp_json_assert_on("${out_p64}" "64 PATH entries ok" "ok")
+cp_json_assert_eq("${out_p64}" "recorded_profile"
+  "64 PATH entries selection reason" "toolchain" "selection_reason")
+cp_json_assert_match("${out_p64}" "stub/bin/kicad-cli"
+  "64 PATH entries selected stub" "toolchain" "selected" "cli")
+set(path65 "")
+foreach(i RANGE 1 64)
+  if(NOT "${path65}" STREQUAL "")
+    string(APPEND path65 "${CP_PATH_SEP}")
+  endif()
+  string(APPEND path65 "${base}/path-pad-${i}")
+endforeach()
+string(APPEND path65 "${CP_PATH_SEP}${base}/stub/bin")
+string(REPLACE ";" "\\;" path65_env "PATH=${path65}")
+cp_run("${base}/cwd" out_p65 err_p65 res_p65
+  "${CMAKE_COMMAND}" -E env
+  "${path65_env}"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI="
+  "KICAD_SHARE="
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" inspect "${base}/path-budget-project" --part R1)
+cp_expect_error("${res_p65}" "${out_p65}" "2" "invalid_input" "limit_exceeded"
+  "65 PATH entries")
+
+# Windows standard-root discovery honors the 128-entry directory budget.
+if(WIN32)
+  cp_prepare_project("${base}/win-discovery")
+  set(win_kicad "${base}/progfiles/KiCad")
+  file(MAKE_DIRECTORY "${win_kicad}")
+  foreach(i RANGE 1 40)
+    file(MAKE_DIRECTORY "${win_kicad}/a${i}")
+  endforeach()
+  cp_install_stub("${win_kicad}/zz-kicad" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  if(NOT EXISTS "${DISCOVERY_PROBE}")
+    message(FATAL_ERROR "Missing Windows discovery probe executable: ${DISCOVERY_PROBE}")
+  endif()
+  cp_run("${base}/cwd" out_win err_win res_win
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/progfiles" "${base}/win-discovery")
+  cp_assert_eq("${res_win}" "0"
+    "Windows discovery after 32 entries exit (${err_win})")
+  cp_assert_match("${out_win}" "selected=.*zz-kicad/bin/kicad-cli"
+    "Windows discovery selected candidate")
+  cp_assert_match("${out_win}" "reason=single_available"
+    "Windows discovery selection reason")
+
+  cp_prepare_project("${base}/win-discovery-many")
+  set(win_many_kicad "${base}/progfiles-many/KiCad")
+  file(MAKE_DIRECTORY "${win_many_kicad}")
+  foreach(i RANGE 1 130)
+    file(MAKE_DIRECTORY "${win_many_kicad}/a${i}")
+  endforeach()
+  cp_install_stub("${win_many_kicad}/zz-kicad" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  cp_run("${base}/cwd" out_win_many err_win_many res_win_many
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/progfiles-many" "${base}/win-discovery-many")
+  cp_assert_eq("${res_win_many}" "2"
+    "Windows discovery directory budget exit (${err_win_many})")
+  cp_assert_match("${out_win_many}" "category=invalid_input"
+    "Windows discovery directory budget category")
+  cp_assert_match("${out_win_many}" "reason=limit_exceeded"
+    "Windows discovery directory budget reason")
+endif()
+
+# Field lengths at the accepted maximum succeed and one byte over is a limit.
+function(cp_write_limit_sheet name lib_id reference value footprint inst_path sheet_file)
+  cp_prepare_project("${base}/${name}")
+  set(content "(kicad_sch\n\t(version 20260306)\n\t(uuid \"11111111-1111-4111-8111-111111111111\")\n")
+  if(NOT "${lib_id}" STREQUAL "")
+    string(APPEND content "\t(symbol\n\t\t(lib_id \"${lib_id}\")\n\t\t(property \"Reference\" \"${reference}\")\n\t\t(property \"Value\" \"${value}\")\n\t\t(property \"Footprint\" \"${footprint}\")\n\t\t(uuid \"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\")\n")
+    if(NOT "${inst_path}" STREQUAL "")
+      string(APPEND content "\t\t(instances\n\t\t\t(project \"inspect-mini\"\n\t\t\t\t(path \"${inst_path}\"\n\t\t\t\t\t(reference \"R1\")\n\t\t\t\t\t(unit 1)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n")
+    endif()
+    string(APPEND content "\t)\n")
+  endif()
+  if(NOT "${sheet_file}" STREQUAL "")
+    string(APPEND content "\t(sheet\n\t\t(uuid \"22222222-2222-4222-8222-222222222222\")\n\t\t(property \"Sheetname\" \"Power\")\n\t\t(property \"Sheetfile\" \"${sheet_file}\")\n\t)\n")
+  endif()
+  string(APPEND content ")\n")
+  file(WRITE "${base}/${name}/inspect-mini.kicad_sch" "${content}")
+endfunction()
+
+string(REPEAT "R" 127 ref_ok)
+string(REPEAT "R" 128 ref_over)
+string(REPEAT "V" 127 value_ok)
+string(REPEAT "V" 128 value_over)
+string(REPEAT "L" 120 lib_tail_ok)
+string(REPEAT "L" 121 lib_tail_over)
+set(lib_ok "Device:${lib_tail_ok}")
+set(lib_over "Device:${lib_tail_over}")
+string(REPEAT "F" 191 footprint_ok)
+string(REPEAT "F" 192 footprint_over)
+string(REPEAT "P" 510 path_tail_ok)
+string(REPEAT "P" 511 path_tail_over)
+set(path_ok "/${path_tail_ok}")
+set(path_over "/${path_tail_over}")
+string(REPEAT "S" 511 sheet_ok)
+string(REPEAT "S" 512 sheet_over)
+string(LENGTH "${ref_ok}" ref_ok_len)
+string(LENGTH "${lib_ok}" lib_ok_len)
+string(LENGTH "${footprint_ok}" footprint_ok_len)
+string(LENGTH "${path_ok}" path_ok_len)
+string(LENGTH "${sheet_ok}" sheet_ok_len)
+cp_assert_eq("${ref_ok_len}" "127" "reference accepted length")
+cp_assert_eq("${lib_ok_len}" "127" "lib_id accepted length")
+cp_assert_eq("${footprint_ok_len}" "191" "footprint accepted length")
+cp_assert_eq("${path_ok_len}" "511" "instance path accepted length")
+cp_assert_eq("${sheet_ok_len}" "511" "sheet file accepted length")
+
+cp_write_limit_sheet("field-ref-ok" "Device:R" "${ref_ok}" "1k" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f1 err_f1 res_f1
+  inspect "${base}/field-ref-ok" --part "${ref_ok}")
+cp_assert_eq("${res_f1}" "0" "reference at max exit (${err_f1})")
+cp_json_assert_eq("${out_f1}" "${ref_ok}" "reference at max value"
+  "selection" "reference")
+
+cp_write_limit_sheet("field-value-ok" "Device:R" "R1" "${value_ok}" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f2 err_f2 res_f2
+  inspect "${base}/field-value-ok" --part R1)
+cp_assert_eq("${res_f2}" "0" "value at max exit (${err_f2})")
+cp_json_assert_eq("${out_f2}" "${value_ok}" "value at max value"
+  "selection" "value")
+
+cp_write_limit_sheet("field-footprint-ok" "Device:R" "R1" "1k" "${footprint_ok}" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f3 err_f3 res_f3
+  inspect "${base}/field-footprint-ok" --part R1)
+cp_assert_eq("${res_f3}" "0" "footprint at max exit (${err_f3})")
+cp_json_assert_eq("${out_f3}" "${footprint_ok}" "footprint at max value"
+  "selection" "footprint")
+
+cp_write_limit_sheet("field-lib-ok" "${lib_ok}" "R1" "1k" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f4 err_f4 res_f4
+  inspect "${base}/field-lib-ok" --part R1)
+cp_assert_eq("${res_f4}" "0" "lib_id at max exit (${err_f4})")
+cp_json_assert_eq("${out_f4}" "${lib_ok}" "lib_id at max value"
+  "selection" "library_id")
+
+cp_write_limit_sheet("field-path-ok" "Device:R" "R1" "1k" "FP" "${path_ok}" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f5 err_f5 res_f5
+  inspect "${base}/field-path-ok" --part R1)
+cp_assert_eq("${res_f5}" "0" "instance path at max exit (${err_f5})")
+cp_json_assert_on("${out_f5}" "instance path at max ok" "ok")
+
+cp_write_limit_sheet("field-ref-over" "Device:R" "${ref_over}" "1k" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f6 err_f6 res_f6
+  inspect "${base}/field-ref-over" --part R1)
+cp_expect_error("${res_f6}" "${out_f6}" "2" "invalid_input" "limit_exceeded"
+  "reference over max")
+
+cp_write_limit_sheet("field-value-over" "Device:R" "R1" "${value_over}" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f7 err_f7 res_f7
+  inspect "${base}/field-value-over" --part R1)
+cp_expect_error("${res_f7}" "${out_f7}" "2" "invalid_input" "limit_exceeded"
+  "value over max")
+
+cp_write_limit_sheet("field-footprint-over" "Device:R" "R1" "1k" "${footprint_over}" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f8 err_f8 res_f8
+  inspect "${base}/field-footprint-over" --part R1)
+cp_expect_error("${res_f8}" "${out_f8}" "2" "invalid_input" "limit_exceeded"
+  "footprint over max")
+
+cp_write_limit_sheet("field-lib-over" "${lib_over}" "R1" "1k" "FP" "" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f9 err_f9 res_f9
+  inspect "${base}/field-lib-over" --part R1)
+cp_expect_error("${res_f9}" "${out_f9}" "2" "invalid_input" "limit_exceeded"
+  "lib_id over max")
+
+cp_write_limit_sheet("field-path-over" "Device:R" "R1" "1k" "FP" "${path_over}" "")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f10 err_f10 res_f10
+  inspect "${base}/field-path-over" --part R1)
+cp_expect_error("${res_f10}" "${out_f10}" "2" "invalid_input" "limit_exceeded"
+  "instance path over max")
+
+cp_write_limit_sheet("field-sheet-over" "" "" "" "" "" "${sheet_over}")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f11 err_f11 res_f11
+  inspect "${base}/field-sheet-over" --part R1)
+cp_expect_error("${res_f11}" "${out_f11}" "2" "invalid_input" "limit_exceeded"
+  "sheet file over max")
+
 # Long PATH entries of 1022 and 1023 characters stay bounded in discovery.
 if(WIN32)
   set(long_abs "C:/")
