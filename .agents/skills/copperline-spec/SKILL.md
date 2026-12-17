@@ -46,6 +46,7 @@ Apply the following project rules to that workflow.
 - At the end, apply `code-review` and request a fresh `copperline-reviewer` for the entire integration diff.
   Report local results, GitHub checks for the exact revision and required human decisions separately.
   Missing mandatory evidence blocks merge to the production branch and ticket completion.
+  Publish authorized AI branches and PRs as the dedicated GitHub App.
   Keep the PR free of auto-close directives. After human review, merge and verification, obtain permission to comment and close.
   Record CLOSED only after confirming GitHub state. Follow the [regression property rule](../../../docs/agents/regression-properties.md) for every fix.
 
