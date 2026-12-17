@@ -46,6 +46,13 @@ jobs:
         run: |
           brew install jq ninja
           echo "CMAKE_PREFIX_PATH=$(brew --prefix jq)" >> "$GITHUB_ENV"
+      - name: Check the bundled verifier on the host
+        if: matrix.mode == 'Release'
+        run: |
+          cmake -S .agents/skills/c-cpp-project/tools -B checker -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build checker
+          ctest --test-dir checker --no-tests=error --output-on-failure
       - run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.mode }}
