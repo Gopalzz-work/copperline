@@ -44,10 +44,10 @@ export function check({ baseline, control, candidate }) {
 const expected = panel.flatMap(([ref, , nets]) =>
   nets.map((net, pin) => `${ref}.${pin + 1} ${net}`)).sort();
 
-function sample(name) {
-  const start = process.hrtime.bigint();
-  const result = spawnSync('./native-time', [builds[name]], { encoding: 'utf8', timeout: 7000 });
-  const outerUs = Number((process.hrtime.bigint() - start) / 1000n);
+export function sample(name, run = spawnSync, now = process.hrtime.bigint) {
+  const start = now();
+  const result = run('./native-time', [builds[name]], { encoding: 'utf8', timeout: 7000 });
+  const outerUs = Number((now() - start) / 1000n);
   if (result.error) throw result.error;
   equal(result.status, 0, `${name} failed: ${result.stderr}`);
   deepStrictEqual(result.stdout.trim().split('\n').sort(), expected);

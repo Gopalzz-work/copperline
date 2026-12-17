@@ -23,9 +23,10 @@ const inputs = { branch, tip, progress, viewer: 'coordinator', tickets: [first, 
   ancestor: (a,b) => chain.includes(a) && chain.indexOf(a) <= chain.indexOf(b),
   ticketTrailer: sha => `Copperline-Ticket: #${sha[0]}`,
   evidence: () => ({ run, checks: [check] }) };
-const select = overrides => eligible(3, { ...inputs, ...overrides });
+const select = overrides => eligible(3, { ...inputs, ...overrides }).blockedBy;
 const blocked = [2];
-deepStrictEqual(eligible(2, { ...inputs, progress: null, blockers: [] }), []);
+deepStrictEqual(eligible(2, { ...inputs, progress: null, blockers: [] }), { eligible: true, blockedBy: [] });
+deepStrictEqual(eligible(3, { ...inputs, progress: null }), { eligible: false, blockedBy: [2] });
 deepStrictEqual(select({ progress: null }), blocked);
 deepStrictEqual(select({}), []);
 deepStrictEqual(select({ blockers: [{ ...first, state: 'closed' }], tickets: [first, ticket(3)], progress: null }), []);
@@ -77,6 +78,27 @@ throws(() => select({ blockers: [] }));
 throws(() => select({ blockers: [{ ...first, state: 'unknown' }] }));
 throws(() => select({ tickets: [first, { ...next, assignees: [{ login: 'other' }] }] }));
 throws(() => select({ tickets: [first, { ...next, labels: [] }] }));
-throws(() => select({ progress: { ...progress, records: { 3: { state: 'IMPLEMENTING' } } } }));
+// Recheck dependencies without releasing a second worker or changing the record.
+for (const state of ['IMPLEMENTING', 'REVIEWED', 'INTEGRATED', 'VERIFIED']) {
+  const active = { ...progress, records: { ...progress.records, 3: { state } } };
+  const original = JSON.stringify(active);
+  const refresh = overrides => eligible(3, { ...inputs, progress: active, ...overrides }, 'refresh');
+  throws(() => select({ progress: active }), /Already dispatched/);
+  deepStrictEqual(refresh({}), { eligible: false, dependenciesMet: true, blockedBy: [] });
+  const paused = { eligible: false, dependenciesMet: false, blockedBy: [2] };
+  deepStrictEqual(refresh({ blockers: [{ ...first, updated_at: 'changed' }] }), paused);
+  deepStrictEqual(refresh({ tip: '9'.repeat(40) }), paused);
+  deepStrictEqual(refresh({ evidence: () => ({ run, checks: [] }) }), paused);
+  throws(() => refresh({ blockers: [] }), /Incomplete dependency graph/);
+  throws(() => refresh({ tickets: [first, { ...next, labels: [] }] }), /Not ready/);
+  throws(() => refresh({ evidence: () => { throw Error('GitHub offline'); } }), /offline/);
+  deepStrictEqual(JSON.stringify(active), original);
+}
+for (const state of ['READY', 'CLOSED', 'other']) {
+  const inactive = { ...progress, records: { 3: { state } } };
+  throws(() => eligible(3, { ...inputs, progress: inactive }, 'refresh'), /active ticket/);
+}
+throws(() => eligible(3, inputs, 'refresh'), /active ticket/);
+throws(() => eligible(3, inputs, 'invalid'), /mode/);
 throws(() => select({ evidence: () => { throw Error('GitHub offline'); } }));
-process.stdout.write('PASS: ticket selection, open dependencies, review, ancestry and hosted evidence\n');
+process.stdout.write('PASS: ticket dispatch, active refresh, open dependencies, review, ancestry and hosted evidence\n');

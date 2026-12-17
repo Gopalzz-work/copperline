@@ -40,7 +40,21 @@ function verifiedSibling(issue, child, { progress, ancestor, ticketTrailer, tip 
     && ancestor(record.sha, tip) && ticketTrailer(record.sha) === `Copperline-Ticket: #${issue.number}`;
 }
 
-export function eligible(number, context) {
+export function eligible(number, context, mode = 'dispatch') {
+  const own = context.progress?.records?.[number];
+  if (mode === 'refresh') {
+    ok(['IMPLEMENTING', 'REVIEWED', 'INTEGRATED', 'VERIFIED'].includes(own?.state),
+      'Refresh requires an active ticket');
+  } else {
+    equal(mode, 'dispatch', 'Unknown eligibility mode');
+    ok(!own || own.state === 'READY', 'Already dispatched or needs reconciliation');
+  }
+  const blockedBy = pendingBlockers(number, context);
+  if (mode === 'refresh') return { eligible: false, dependenciesMet: !blockedBy.length, blockedBy };
+  return { eligible: !blockedBy.length, blockedBy };
+}
+
+function pendingBlockers(number, context) {
   const { tip, progress, viewer, tickets, blockers, evidence } = context;
   const children = new Map(tickets.map(issue => [issue.number, issue]));
   equal(children.size, tickets.length, 'Duplicate sub-issue');
@@ -48,8 +62,6 @@ export function eligible(number, context) {
   ok(target?.repository_url === project && target.state === 'open', 'Expected an open child of #1');
   ok(target.labels.some(label => label.name === 'ready-for-agent'), 'Not ready for an agent');
   ok(target.assignees.every(user => user.login === viewer), 'Conflicting assignee');
-  const own = progress?.records?.[number];
-  ok(!own || own.state === 'READY', 'Already dispatched or needs reconciliation');
   ok(blockers.every(issue => ['open', 'closed'].includes(issue.state) && Number.isSafeInteger(issue.number)),
     'Unknown blocker status');
   const links = new Set(blockers.map(issue => `${issue.repository_url}#${issue.number}`));
@@ -69,8 +81,7 @@ function command(tool, ...args) {
   return execFileSync(tool, args, { encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024 }).trim();
 }
 
-function select(number) {
-  ok(Number.isSafeInteger(number) && number > 1, 'Usage: eligibility.mjs TICKET_NUMBER');
+function select(number, mode) {
   equal(command('gh', 'repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'), repo);
   equal(command('git', 'rev-parse', '--show-prefix'), '', 'Run at the repository root');
   equal(command('git', 'ls-files', '--', '.copperline-progress.json'), '', 'Refuse a tracked progress record');
@@ -90,21 +101,26 @@ function select(number) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const blockedBy = eligible(number, { branch, tip, progress, tickets,
+  const decision = eligible(number, { branch, tip, progress, tickets,
     viewer: command('gh', 'api', 'user', '--jq', '.login'),
     blockers: pages(`issues/${number}/dependencies/blocked_by?per_page=100`),
     ancestor: (a, b) => command('git', 'merge-base', a, b) === a,
     ticketTrailer: sha => command('git', 'log', '-1', '--format=%(trailers:key=Copperline-Ticket)', sha),
     evidence: (run, head) => ({ run: api(`actions/runs/${run}`),
       checks: pages(`commits/${head}/check-runs?per_page=100`).map(page => page.check_runs).flat() }),
-  });
+  }, mode);
   equal(command('git', 'branch', '--show-current'), branch, 'Integration branch changed. Retry.');
   equal(command('git', 'rev-parse', 'HEAD'), tip, 'Integration tip changed. Retry.');
-  return { number, branch, tip, eligible: !blockedBy.length, blockedBy };
+  return { number, branch, tip, ...decision };
 }
 
 if (import.meta.main) {
-  const result = select(Number(process.argv[2]));
+  const args = process.argv.slice(2);
+  const refresh = args[0] === '--refresh';
+  const number = Number(args.at(-1));
+  ok(args.length === (refresh ? 2 : 1) && Number.isSafeInteger(number) && number > 1,
+    'Usage: eligibility.mjs [--refresh] TICKET_NUMBER');
+  const result = select(number, refresh ? 'refresh' : 'dispatch');
   process.stdout.write(`${JSON.stringify(result)}\n`);
-  if (!result.eligible) process.exitCode = 1;
+  if (!(refresh ? result.dependenciesMet : result.eligible)) process.exitCode = 1;
 }

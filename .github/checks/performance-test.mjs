@@ -1,5 +1,6 @@
 import { deepStrictEqual, equal, notDeepStrictEqual, throws } from 'node:assert/strict';
-import { check, schedule, stats } from './performance.mjs';
+import { check, sample, schedule, stats } from './performance.mjs';
+import { panel } from '../../.ci-fixture/prototype/panel.mjs';
 
 const order = schedule('fixture');
 notDeepStrictEqual(order, schedule('another run'));
@@ -15,6 +16,17 @@ for (let seed = 0; seed < 32; ++seed) {
   }
   equal(counts.size, 6);
   for (const count of counts.values()) equal(count, 40);
+}
+
+// Drive the producer, not just the statistic. The native measurement is fixed.
+const stdout = panel.flatMap(([ref, , pins]) =>
+  pins.map((net, i) => `${ref}.${i + 1} ${net}\n`)).join('');
+const run = () => ({ status: 0, stdout, stderr: '1234 900 4096\n' });
+for (const elapsed of [1240, 5000, 25000]) {
+  const ticks = [7000n, 7000n + BigInt(elapsed) * 1000n];
+  const row = sample('candidate', run, () => ticks.shift());
+  equal(row.outerUs, elapsed);
+  equal(row.us, 1234);
 }
 
 const data = (us, kib = 4096) => order.map(() => ({ us, kib, outerUs: us + 100 }));

@@ -53,7 +53,13 @@ If the record is lost, reconstruct it only from identified commits, reviews and 
 
 Run `bun --no-install .agents/skills/copperline-spec/eligibility.mjs 3` at the integration root. Substitute the requested child number.
 The command is read-only. Check the returned branch and SHA before starting the worktree.
-Run it again if Git or GitHub changes. Never dispatch from an error or an incomplete graph.
+Repeat the dispatch check for unassigned work if Git or GitHub changes. Never dispatch from an error or an incomplete graph.
+
+For IMPLEMENTING, REVIEWED, INTEGRATED or VERIFIED, use
+`bun --no-install .agents/skills/copperline-spec/eligibility.mjs --refresh 3` instead.
+This read-only check returns `eligible: false` even when all dependencies are satisfied.
+Require exit 0, `dependenciesMet: true`, and the current branch and tip. Otherwise pause the affected work.
+Do not reset a ticket to READY to check it. A refresh does not renew review or verification evidence.
 
 A closed blocker needs no local exception. For an open blocker, require a VERIFIED sibling from the same spec,
 a matching issue timestamp, review and functional evidence, and a commit after the base that is still in the tip's ancestry.
