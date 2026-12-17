@@ -239,7 +239,8 @@ bool cp_adapter_derive_share(const char *cli, char out[CP_PATH_CAP])
     char bin_dir[CP_PATH_CAP];
     char dir_name[CP_NAME_CAP];
     char root[CP_PATH_CAP];
-    if (!cp_path_dirname(bin_dir, cli) || !cp_path_basename(dir_name, bin_dir)) {
+    if (!cp_path_dirname(bin_dir, cli)
+        || cp_path_basename(dir_name, bin_dir) != CP_PATH_NAME_OK) {
         return false;
     }
     if (cp_text_is(dir_name, "bin")) {

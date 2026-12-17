@@ -132,4 +132,16 @@ cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
 cp_snapshot("${nonascii_path}" nonascii_after)
 cp_assert_unchanged("${nonascii_before}" "${nonascii_after}"
   "non-ASCII path preservation")
+
+cp_prepare_project("${base}/ascii-project-nonascii-file")
+file(RENAME "${base}/ascii-project-nonascii-file/inspect-mini.kicad_pro"
+  "${base}/ascii-project-nonascii-file/inspect-mini-${nonascii_suffix}.kicad_pro")
+cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out13 err13 res13
+  inspect "${base}/ascii-project-nonascii-file" --part R1)
+cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
+  "invalid_project_path" "non-ASCII project file name")
+cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_after)
+cp_assert_unchanged("${nonascii_file_before}" "${nonascii_file_after}"
+  "non-ASCII file name preservation")
 message(STATUS "PASS installed_invalid_input")

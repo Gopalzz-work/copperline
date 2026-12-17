@@ -150,8 +150,8 @@ static bool locate_directory(CpContext *context, const char *canonical,
                                            &truncated);
     if (truncated) {
         set_input_error(error, "limit_exceeded",
-            "The project directory exceeds the documented 128-entry scan budget.",
-            "Move the project into a directory with at most 128 entries.");
+            "The project directory exceeds the documented entry count or entry name length budget.",
+            "Move the project into a directory with at most 128 entries and shorter entry names.");
         return false;
     }
     size_t found = 0U;
@@ -191,7 +191,14 @@ static bool locate_project_file(CpContext *context, const char *canonical,
                                 CpError *error)
 {
     char base[CP_NAME_CAP];
-    if (!cp_path_basename(base, canonical)) {
+    CpPathNameResult name_result = cp_path_basename(base, canonical);
+    if (name_result == CP_PATH_NAME_LIMIT) {
+        set_input_error(error, "limit_exceeded",
+            "Project file name exceeds the documented name length budget.",
+            "Pass a path with a shorter KiCad project file name.");
+        return false;
+    }
+    if (name_result != CP_PATH_NAME_OK) {
         set_input_error(error, "invalid_project_path", "Project path has no file name.",
             "Pass a path to a KiCad project directory or .kicad_pro file.");
         return false;
@@ -237,10 +244,34 @@ static bool locate_project_file(CpContext *context, const char *canonical,
     return true;
 }
 
+static bool project_file_ready(CpContext *context, CpError *error)
+{
+    CpFileKind kind = cp_platform_path_kind(context->project_path);
+    if (kind == CP_FS_FILE) {
+        return true;
+    }
+    if (kind == CP_FS_ERROR) {
+        set_input_error(error, "invalid_project_path",
+            "The project file path contains unsupported characters or is not usable.",
+            "Provide a KiCad project directory with one printable .kicad_pro file name.");
+        return false;
+    }
+    set_input_error(error, "missing_project",
+        "The project .kicad_pro file is missing.",
+        "Provide a KiCad project directory with its .kicad_pro file.");
+    return false;
+}
+
 static bool locate_project(CpContext *context, const char *input, CpError *error)
 {
     char canonical[CP_PATH_CAP];
-    if (!cp_printable(input) || !cp_platform_canonical(canonical, input)) {
+    if (!cp_printable(input)) {
+        set_input_error(error, "invalid_project_path",
+            "Project path contains characters outside the supported printable range.",
+            "Pass the path to a local KiCad project directory or .kicad_pro file.");
+        return false;
+    }
+    if (!cp_platform_canonical(canonical, input)) {
         set_input_error(error, "missing_project",
             "Project path does not exist or cannot be resolved.",
             "Pass the path to a local KiCad project directory or .kicad_pro file.");
@@ -261,10 +292,7 @@ static bool locate_project(CpContext *context, const char *input, CpError *error
     if (!located) {
         return false;
     }
-    if (cp_platform_path_kind(context->project_path) != CP_FS_FILE) {
-        set_input_error(error, "missing_project",
-            "The project .kicad_pro file is missing.",
-            "Provide a KiCad project directory with its .kicad_pro file.");
+    if (!project_file_ready(context, error)) {
         return false;
     }
     char canonical_project[CP_PATH_CAP];
@@ -351,9 +379,17 @@ static bool load_project_meta(CpContext *context, CpError *error)
         return false;
     }
     context->project_version = facts.project_version;
-    if (!cp_path_basename(context->project_filename, context->project_path)) {
-        set_input_error(error, "malformed_project", "Project file name is not valid.",
-            "Provide a valid KiCad project path.");
+    CpPathNameResult name_result =
+        cp_path_basename(context->project_filename, context->project_path);
+    if (name_result != CP_PATH_NAME_OK) {
+        if (name_result == CP_PATH_NAME_LIMIT) {
+            set_input_error(error, "limit_exceeded",
+                "Project file name exceeds the documented name length budget.",
+                "Provide a valid KiCad project path with a shorter project file name.");
+        } else {
+            set_input_error(error, "malformed_project", "Project file name is not valid.",
+                "Provide a valid KiCad project path.");
+        }
         return false;
     }
     return true;

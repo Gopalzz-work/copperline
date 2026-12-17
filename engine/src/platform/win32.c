@@ -283,9 +283,11 @@ static bool collect_entry(WIN32_FIND_DATAA *entry,
         mark_limit(truncated);
         return false;
     }
-    if (cp_copy(names[scan->count], CP_NAME_CAP, entry->cFileName)) {
-        scan->count++;
+    if (!cp_copy(names[scan->count], CP_NAME_CAP, entry->cFileName)) {
+        mark_limit(truncated);
+        return false;
     }
+    scan->count++;
     return true;
 }
 

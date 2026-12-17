@@ -902,8 +902,8 @@ bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *er
     collect_candidates(tc);
     if (tc->limit_exceeded) {
         set_input_error(error, "limit_exceeded",
-            "KiCad discovery exceeded the documented environment or candidate budget.",
-            "Shorten trusted environment values and keep at most 8 candidate installations on PATH or standard paths.");
+            "KiCad discovery exceeded the documented environment, candidate or directory-entry budget.",
+            "Shorten trusted environment values, use shorter PATH or standard directory entry names, and keep at most 8 candidate installations.");
         return false;
     }
     probe_all(tc, project_root);

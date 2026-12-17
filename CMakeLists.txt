@@ -148,6 +148,14 @@ if(BUILD_TESTING)
 
   add_executable(copperline-unit-tests engine/tests/test_text.c)
   target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
+  if(NOT WIN32)
+    target_compile_definitions(copperline-unit-tests PRIVATE COPPERLINE_POSIX_TEST=1)
+    if(APPLE)
+      target_compile_definitions(copperline-unit-tests PRIVATE _DARWIN_C_SOURCE)
+    else()
+      target_compile_definitions(copperline-unit-tests PRIVATE _XOPEN_SOURCE=700)
+    endif()
+  endif()
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 

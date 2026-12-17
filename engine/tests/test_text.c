@@ -1,9 +1,17 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/cp_limits.h"
+#include "../src/platform/platform.h"
 #include "../src/sexpr.h"
 #include "../src/status.h"
 #include "../src/text.h"
+#ifdef COPPERLINE_POSIX_TEST
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 enum { GUARD_BYTES = 16 };
 
@@ -318,6 +326,158 @@ static int run_sexpr_field_tests(void)
     return run_accept_tests(&buffers) + run_over_tests(&buffers);
 }
 
+static int expect_basename(const char *path, CpPathNameResult expected,
+                           const char *expected_name, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char out[CP_NAME_CAP];
+    fill_bytes(out, sizeof out, 0xCCU);
+    if (cp_path_basename(out, path) != expected) {
+        return fail_text(label, "basename result differs");
+    }
+    if (expected == CP_PATH_NAME_OK
+        && (expected_name == NULL || strcmp(out, expected_name) != 0)) {
+        return fail_text(label, "basename text differs");
+    }
+    return 0;
+}
+
+static int run_basename_tests(void)
+{
+    char path[CP_PATH_CAP];
+    char expected[CP_NAME_CAP];
+    int failures = 0;
+    for (size_t i = 0U; i < 127U; ++i) {
+        path[1U + i] = 'b';
+        expected[i] = 'b';
+    }
+    path[0] = '/';
+    path[128] = '\0';
+    expected[127] = '\0';
+    failures += expect_basename(path, CP_PATH_NAME_OK, expected,
+                                "basename 127 bytes accepted");
+    path[1U + 127U] = 'c';
+    path[129] = '\0';
+    failures += expect_basename(path, CP_PATH_NAME_LIMIT, NULL,
+                                "basename 128 bytes over limit");
+    failures += expect_basename("/", CP_PATH_NAME_INVALID, NULL,
+                                "root path has no basename");
+    failures += expect_basename("", CP_PATH_NAME_INVALID, NULL,
+                                "empty path basename");
+    failures += expect_basename("name", CP_PATH_NAME_OK, "name",
+                                "relative basename accepted");
+    return failures;
+}
+
+#ifdef COPPERLINE_POSIX_TEST
+static int close_test_fd(int fd, const char *label)
+{
+    if (close(fd) != 0) {
+        return fail_text(label, "close failed");
+    }
+    return 0;
+}
+
+static int count_entries(const char *directory, size_t *count, const char *label)
+{
+    DIR *dir = opendir(directory);
+    if (dir == NULL) {
+        return fail_text(label, "opendir failed");
+    }
+    size_t found = 0U;
+    for (unsigned step = 0U; step < 8U; ++step) {
+        struct dirent *entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
+        if (entry == NULL) {
+            break;
+        }
+        if (!cp_text_is(entry->d_name, ".") && !cp_text_is(entry->d_name, "..")) {
+            found++;
+        }
+    }
+    if (closedir(dir) != 0) {
+        return fail_text(label, "closedir failed");
+    }
+    *count = found;
+    return 0;
+}
+
+static int prepare_fd_limit_trap(struct rlimit *original, const char *label)
+{
+    int guard = open("/dev/null", O_RDONLY);
+    if (guard < 0) {
+        return fail_text(label, "open /dev/null failed");
+    }
+    if (guard != 3) {
+        if (dup2(guard, 3) < 0) {
+            return fail_text(label, "dup2 fd3 failed");
+        }
+        if (close(guard) != 0) {
+            return fail_text(label, "close guard failed");
+        }
+    }
+    if (fcntl(STDIN_FILENO, F_GETFD) >= 0 && close(STDIN_FILENO) != 0) {
+        return fail_text(label, "close stdin failed");
+    }
+    if (getrlimit(RLIMIT_NOFILE, original) != 0) {
+        return fail_text(label, "getrlimit failed");
+    }
+    struct rlimit limited = *original;
+    limited.rlim_cur = (rlim_t)4;
+    if (setrlimit(RLIMIT_NOFILE, &limited) != 0) {
+        return fail_text(label, "setrlimit failed");
+    }
+    return 0;
+}
+
+static int run_posix_capture_cleanup_test(void)
+{
+    const char *label = "capture cleanup";
+    char temp_dir[] = "/tmp/copperline-capture-XXXXXX";
+    if (mkdtemp(temp_dir) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    if (setenv("TMPDIR", temp_dir, 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+        return fail_text(label, "setenv failed");
+    }
+    struct rlimit original = {0, 0};
+    if (prepare_fd_limit_trap(&original, label) != 0) {
+        return 1;
+    }
+    const char *argv[] = {"/bin/echo", "capture", NULL};
+    char out[16] = {0};
+    size_t out_len = 0U;
+    int exit_code = -1;
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U,
+        "/nonexistent/project-root", "/nonexistent/library-root",
+        out, sizeof out, &out_len, &exit_code);
+    int restore = 0;
+    if (setrlimit(RLIMIT_NOFILE, &original) != 0) {
+        restore = fail_text(label, "restore rlimit failed");
+    }
+    int close_result = close_test_fd(3, label);
+    if (close_result != 0) {
+        restore = close_result;
+    }
+    if (restore != 0) {
+        return restore;
+    }
+    if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
+        || out[0] != '\0') {
+        return fail_text(label, "spawn capture did not fail as expected");
+    }
+    size_t entries = 1U;
+    if (count_entries(temp_dir, &entries, label) != 0) {
+        return 1;
+    }
+    if (entries != 0U) {
+        return fail_text(label, "capture file remained in TMPDIR");
+    }
+    if (rmdir(temp_dir) != 0) {
+        return fail_text(label, "rmdir failed");
+    }
+    return 0;
+}
+#endif
+
 int main(void)
 {
     char base[CP_PATH_CAP + 1];
@@ -360,6 +520,10 @@ int main(void)
     failures += expect_false(base, "x", "base1024 no terminator");
 
     failures += run_sexpr_field_tests();
+    failures += run_basename_tests();
+#ifdef COPPERLINE_POSIX_TEST
+    failures += run_posix_capture_cleanup_test();
+#endif
 
     if (failures != 0) {
         return 1;

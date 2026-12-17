@@ -254,6 +254,46 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
     return count;
 }
 
+typedef struct {
+    size_t count;
+    size_t seen;
+} NameScan;
+
+static bool collect_entry(const char *name, char names[][CP_NAME_CAP], size_t max,
+                          NameScan *scan, bool *truncated)
+{
+    if (cp_text_is(name, ".") || cp_text_is(name, "..")) {
+        return true;
+    }
+    scan->seen++;
+    if (scan->seen > max) {
+        mark_limit(truncated);
+        return false;
+    }
+    if (!cp_copy(names[scan->count], CP_NAME_CAP, name)) {
+        mark_limit(truncated);
+        return false;
+    }
+    scan->count++;
+    return true;
+}
+
+static size_t collect_names(DIR *dir, char names[][CP_NAME_CAP], size_t max,
+                            bool *truncated)
+{
+    NameScan scan = {0U, 0U};
+    struct dirent *entry = NULL;
+    for (;;) {
+        /* The single-threaded launcher does not share the directory stream. */
+        entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
+        if (entry == NULL
+            || !collect_entry(entry->d_name, names, max, &scan, truncated)) {
+            break;
+        }
+    }
+    return scan.count;
+}
+
 static void insert_list_name(char names[][CP_NAME_CAP], size_t index)
 {
     char held[CP_NAME_CAP];
@@ -286,25 +326,7 @@ size_t cp_platform_list_names(const char *directory,
     if (dir == NULL) {
         return 0U;
     }
-    size_t count = 0U;
-    size_t seen = 0U;
-    struct dirent *entry = NULL;
-    /* The single-threaded launcher does not share the directory stream. */
-    while ((entry = readdir(dir)) != NULL) { // NOLINT(concurrency-mt-unsafe)
-        if (cp_text_is(entry->d_name, ".") || cp_text_is(entry->d_name, "..")) {
-            continue;
-        }
-        seen++;
-        if (seen > max) {
-            if (truncated != NULL) {
-                *truncated = true;
-            }
-            break;
-        }
-        if (cp_copy(names[count], CP_NAME_CAP, entry->d_name)) {
-            count++;
-        }
-    }
+    size_t count = collect_names(dir, names, max, truncated);
     if (closedir(dir) != 0) {
         if (truncated != NULL) {
             *truncated = false;
@@ -320,6 +342,18 @@ size_t cp_platform_list_names(const char *directory,
 static void close_quiet(int fd)
 {
     if (fd >= 0 && close(fd) == 0) {
+        return;
+    }
+}
+
+static void discard_capture(int fd, const char *pattern, int saved_errno)
+{
+    close_quiet(fd);
+    bool removed = (bool)(unlink(pattern) == 0);
+    errno = saved_errno;
+    if (!removed) {
+        /* The capture command never ran. A failed unlink leaves the empty
+         * capture file, but the caller still receives -1 and the fcntl errno. */
         return;
     }
 }
@@ -365,8 +399,8 @@ static int create_capture_fd(const char *project_root, const char *library_root)
     if (fd <= STDERR_FILENO) {
         int moved = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
         if (moved < 0) {
-            close_quiet(fd);
-            unlink(pattern);
+            int saved_errno = errno;
+            discard_capture(fd, pattern, saved_errno);
             return -1;
         }
         close_quiet(fd);

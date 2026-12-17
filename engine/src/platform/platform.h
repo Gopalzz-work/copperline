@@ -42,6 +42,8 @@ bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
                                   bool *limit_exceeded);
+/* List at most max entries. Set *truncated when more than max entries exist or
+ * an entry name does not fit in CP_NAME_CAP, and stop scanning. */
 size_t cp_platform_list_names(const char *directory,
                               char names[][CP_NAME_CAP], size_t max,
                               bool *truncated);

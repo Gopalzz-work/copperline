@@ -347,6 +347,54 @@ if(WIN32)
     "Windows discovery directory budget category")
   cp_assert_match("${out_win_many}" "reason=limit_exceeded"
     "Windows discovery directory budget reason")
+
+  # Windows ProgramFiles/KiCad entry names honor the 127-byte and 128-byte limits.
+  string(REPEAT "n" 127 win_pf_name_ok)
+  string(REPEAT "m" 128 win_pf_name_over)
+  cp_prepare_project("${base}/win-name-discovery")
+  set(win_pf_ok "${base}/pfok/KiCad")
+  file(MAKE_DIRECTORY "${win_pf_ok}/${win_pf_name_ok}/bin")
+  configure_file("${STUB_EXE}"
+    "${win_pf_ok}/${win_pf_name_ok}/bin/kicad-cli${EXE_SUFFIX}" COPYONLY)
+  file(WRITE "${win_pf_ok}/${win_pf_name_ok}/bin/stub-version.txt" "10.0.8\n")
+  file(WRITE "${win_pf_ok}/${win_pf_name_ok}/bin/stub-commit.txt"
+    "e432beac2668303194ba2040274f9e5efe773fc0\n")
+  cp_run("${base}/cwd" out_pf_ok err_pf_ok res_pf_ok
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/pfok" "${base}/win-name-discovery")
+  cp_assert_eq("${res_pf_ok}" "0"
+    "Windows ProgramFiles 127-byte entry exit (${err_pf_ok})")
+  cp_assert_match("${out_pf_ok}" "ok=true"
+    "Windows ProgramFiles 127-byte entry ok")
+  cp_assert_match("${out_pf_ok}" "reason=single_available"
+    "Windows ProgramFiles 127-byte entry reason")
+  cp_assert_match("${out_pf_ok}" "selected=.*/pfok/KiCad/"
+    "Windows ProgramFiles 127-byte entry selected candidate")
+
+  set(win_pf_over "${base}/pfover/KiCad")
+  file(MAKE_DIRECTORY "${win_pf_over}/${win_pf_name_over}/bin")
+  configure_file("${STUB_EXE}"
+    "${win_pf_over}/${win_pf_name_over}/bin/kicad-cli${EXE_SUFFIX}" COPYONLY)
+  file(WRITE "${win_pf_over}/${win_pf_name_over}/bin/stub-version.txt" "10.0.8\n")
+  file(WRITE "${win_pf_over}/${win_pf_name_over}/bin/stub-commit.txt"
+    "e432beac2668303194ba2040274f9e5efe773fc0\n")
+  cp_run("${base}/cwd" out_pf_over err_pf_over res_pf_over
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/pfover" "${base}/win-name-discovery")
+  cp_assert_eq("${res_pf_over}" "2"
+    "Windows ProgramFiles 128-byte entry exit (${err_pf_over})")
+  cp_assert_match("${out_pf_over}" "category=invalid_input"
+    "Windows ProgramFiles 128-byte entry category")
+  cp_assert_match("${out_pf_over}" "reason=limit_exceeded"
+    "Windows ProgramFiles 128-byte entry reason")
 endif()
 
 # Field lengths at the accepted maximum succeed and one byte over is a limit.
@@ -463,6 +511,78 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f11 err_f11 res_f11
   inspect "${base}/field-sheet-over" --part R1)
 cp_expect_error("${res_f11}" "${out_f11}" "2" "invalid_input" "limit_exceeded"
   "sheet file over max")
+
+# Project file and directory entry names: 127 bytes accepted, 128 bytes limit.
+string(REPEAT "a" 117 proj_stem_ok)
+set(proj_file_ok "${proj_stem_ok}.kicad_pro")
+set(sheet_root_ok "${proj_stem_ok}.kicad_sch")
+string(REPEAT "b" 118 proj_stem_over)
+set(proj_file_over "${proj_stem_over}.kicad_pro")
+set(sheet_root_over "${proj_stem_over}.kicad_sch")
+string(LENGTH "${proj_file_ok}" proj_file_ok_len)
+string(LENGTH "${proj_file_over}" proj_file_over_len)
+cp_assert_eq("${proj_file_ok_len}" "127" "accepted project file name length")
+cp_assert_eq("${proj_file_over_len}" "128" "overlong project file name length")
+
+cp_prepare_project("${base}/project-name-ok")
+file(RENAME "${base}/project-name-ok/inspect-mini.kicad_pro"
+  "${base}/project-name-ok/${proj_file_ok}")
+file(RENAME "${base}/project-name-ok/inspect-mini.kicad_sch"
+  "${base}/project-name-ok/${sheet_root_ok}")
+cp_snapshot("${base}/project-name-ok" project_name_ok_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n1 err_n1 res_n1
+  inspect "${base}/project-name-ok" --part R1)
+cp_assert_eq("${res_n1}" "0"
+  "127-byte project file directory exit (${err_n1})")
+cp_json_assert_on("${out_n1}" "127-byte project file directory ok" "ok")
+cp_json_assert_eq("${out_n1}" "${proj_stem_ok}"
+  "127-byte project file directory name" "project" "name")
+cp_json_assert_eq("${out_n1}" "${proj_file_ok}"
+  "127-byte project file directory file" "project" "project_file")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n2 err_n2 res_n2
+  inspect "${base}/project-name-ok/${proj_file_ok}" --part R1)
+cp_assert_eq("${res_n2}" "0" "127-byte project file path exit (${err_n2})")
+cp_json_assert_on("${out_n2}" "127-byte project file path ok" "ok")
+cp_snapshot("${base}/project-name-ok" project_name_ok_after)
+cp_assert_unchanged("${project_name_ok_before}" "${project_name_ok_after}"
+  "127-byte project name preservation")
+
+cp_prepare_project("${base}/project-name-over")
+file(RENAME "${base}/project-name-over/inspect-mini.kicad_pro"
+  "${base}/project-name-over/${proj_file_over}")
+file(RENAME "${base}/project-name-over/inspect-mini.kicad_sch"
+  "${base}/project-name-over/${sheet_root_over}")
+cp_snapshot("${base}/project-name-over" project_name_over_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n3 err_n3 res_n3
+  inspect "${base}/project-name-over" --part R1)
+cp_expect_error("${res_n3}" "${out_n3}" "2" "invalid_input" "limit_exceeded"
+  "128-byte project file directory")
+cp_snapshot("${base}/project-name-over" project_name_over_after)
+cp_assert_unchanged("${project_name_over_before}" "${project_name_over_after}"
+  "128-byte project name preservation")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n4 err_n4 res_n4
+  inspect "${base}/project-name-over/${proj_file_over}" --part R1)
+cp_expect_error("${res_n4}" "${out_n4}" "2" "invalid_input" "limit_exceeded"
+  "128-byte project file path")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n5 err_n5 res_n5
+  inspect "${base}/project-name-over/${sheet_root_over}" --part R1)
+cp_expect_error("${res_n5}" "${out_n5}" "2" "invalid_input" "limit_exceeded"
+  "128-byte project sheet path")
+
+string(REPEAT "d" 127 long_dir_ok)
+string(REPEAT "d" 128 long_dir_over)
+cp_prepare_project("${base}/project-dir-ok")
+file(MAKE_DIRECTORY "${base}/project-dir-ok/${long_dir_ok}")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n6 err_n6 res_n6
+  inspect "${base}/project-dir-ok" --part R1)
+cp_assert_eq("${res_n6}" "0" "127-byte directory entry exit (${err_n6})")
+cp_json_assert_on("${out_n6}" "127-byte directory entry ok" "ok")
+cp_prepare_project("${base}/project-dir-over")
+file(MAKE_DIRECTORY "${base}/project-dir-over/${long_dir_over}")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n7 err_n7 res_n7
+  inspect "${base}/project-dir-over" --part R1)
+cp_expect_error("${res_n7}" "${out_n7}" "2" "invalid_input" "limit_exceeded"
+  "128-byte directory entry")
 
 # Long PATH entries of 1022 and 1023 characters stay bounded in discovery.
 if(WIN32)

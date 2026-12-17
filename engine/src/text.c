@@ -189,21 +189,35 @@ bool cp_path_dirname(char out[CP_PATH_CAP], const char *path)
     return out[0] != '\0';
 }
 
-bool cp_path_basename(char out[CP_NAME_CAP], const char *path)
+CpPathNameResult cp_path_basename(char out[CP_NAME_CAP], const char *path)
 {
     if (out == NULL || path == NULL || path[0] == '\0') {
-        return false;
+        return CP_PATH_NAME_INVALID;
     }
+    out[0] = '\0';
     size_t start = 0U;
-    for (size_t i = 0U; path[i] != '\0' && i < CP_PATH_CAP; ++i) {
+    for (size_t i = 0U; i < CP_PATH_CAP && path[i] != '\0'; ++i) {
         if (path[i] == '/') {
             start = i + 1U;
         }
     }
-    if (path[start] == '\0') {
-        return false;
+    if (start >= CP_PATH_CAP || path[start] == '\0') {
+        return CP_PATH_NAME_INVALID;
     }
-    return cp_copy(out, CP_NAME_CAP, path + start);
+    size_t len = 0U;
+    while (start + len < CP_PATH_CAP && path[start + len] != '\0') {
+        len++;
+    }
+    if (start + len >= CP_PATH_CAP || len >= CP_NAME_CAP) {
+        return CP_PATH_NAME_LIMIT;
+    }
+    if (len == 0U) {
+        return CP_PATH_NAME_INVALID;
+    }
+    for (size_t i = 0U; i <= len; ++i) {
+        out[i] = path[start + i];
+    }
+    return CP_PATH_NAME_OK;
 }
 
 bool cp_printable(const char *text)

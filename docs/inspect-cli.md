@@ -193,6 +193,8 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Subprocess command line (Windows) | 8192 bytes |
 | Subprocess timeout | 100 to 60000 ms; default 10000 ms |
 
+Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget.
+
 Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate queried JSON keys are rejected.
 
 The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and kills the process group on timeout. Temporary capture files are outside the project and library trees.
