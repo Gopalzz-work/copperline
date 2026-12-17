@@ -100,6 +100,7 @@ void cp_context_init(CpContext *context)
     context->toolchain.has_explicit_share = false;
     context->toolchain.explicit_missing = false;
     context->toolchain.timeout_ms = CP_DEFAULT_TIMEOUT_MS;
+    context->toolchain.limit_exceeded = false;
     context->sheet_count = 0U;
     context->part_count = 0U;
     context->label_count = 0U;
@@ -144,7 +145,15 @@ static bool locate_directory(CpContext *context, const char *canonical,
                              CpError *error)
 {
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
-    size_t listed = cp_platform_list_names(canonical, names, CP_MAX_SCAN_ENTRIES);
+    bool truncated = false;
+    size_t listed = cp_platform_list_names(canonical, names, CP_MAX_SCAN_ENTRIES,
+                                           &truncated);
+    if (truncated) {
+        set_input_error(error, "limit_exceeded",
+            "The project directory exceeds the documented 128-entry scan budget.",
+            "Move the project into a directory with at most 128 entries.");
+        return false;
+    }
     size_t found = 0U;
     char chosen[CP_NAME_CAP] = {0};
     for (size_t i = 0U; i < listed; ++i) {
@@ -322,8 +331,19 @@ static bool load_project_meta(CpContext *context, CpError *error)
     }
     JsonFacts facts;
     cp_json_facts_init(&facts);
-    if (!cp_json_parse(context->sheet_buffer, len, &facts)
-        || !facts.root_object || facts.invalid || facts.duplicate
+    if (!cp_json_parse(context->sheet_buffer, len, &facts)) {
+        if (facts.limit_exceeded) {
+            set_input_error(error, "limit_exceeded",
+                "The project .kicad_pro file exceeds the documented 32-level JSON nesting budget.",
+                "Simplify the project file or remove excessive nesting.");
+        } else {
+            set_input_error(error, "malformed_project",
+                "The project .kicad_pro file is malformed or lacks meta.version.",
+                "Provide a valid KiCad project JSON file.");
+        }
+        return false;
+    }
+    if (!facts.root_object || facts.invalid || facts.duplicate
         || !facts.has_project_version) {
         set_input_error(error, "malformed_project",
             "The project .kicad_pro file is malformed or lacks meta.version.",
@@ -634,7 +654,8 @@ int cp_inspect_run(CpContext *context, const CpInspectRequest *request)
     }
     if (!locate_project(context, request->project_path, &context->error)
         || !load_recorded_profile(context, &context->error)
-        || !cp_toolchain_resolve(&context->toolchain, &context->error)
+        || !cp_toolchain_resolve(&context->toolchain, context->root_dir,
+                                 &context->error)
         || !load_project_meta(context, &context->error)
         || !inspect_sheets(context)) {
         return (int)context->error.status;

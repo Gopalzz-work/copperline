@@ -1,0 +1,100 @@
+include("${SCRIPTS}/test_helpers.cmake")
+
+set(base "${WORK}/subprocess-capture")
+cp_make_empty("${base}")
+cp_make_empty("${base}/empty")
+cp_make_empty("${base}/cwd")
+cp_prepare_project("${base}/project")
+cp_snapshot("${base}/project" project_before)
+
+# A diagnostic on stderr must not enter the stdout capture or budget.
+cp_install_stub("${base}/warn-stub" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/warn-stub/bin/stub-warn" "warn\n")
+cp_run_stub("${base}/warn-stub" "${base}/empty" "${base}/cwd" out1 err1 res1
+  inspect "${base}/project" --part R1)
+cp_assert_eq("${res1}" "0" "stderr warning inspect exit (${err1})")
+if(NOT "${err1}" STREQUAL "")
+  message(FATAL_ERROR "stderr warning leaked to CLI stderr: ${err1}")
+endif()
+cp_json_assert_on("${out1}" "stderr warning ok" "ok")
+cp_json_assert_eq("${out1}" "10.0.8" "stderr warning version"
+  "toolchain" "selected" "version")
+cp_json_assert_eq("${out1}" "e432beac2668303194ba2040274f9e5efe773fc0"
+  "stderr warning commit" "toolchain" "selected" "commit")
+cp_json_assert_eq("${out1}" "R1" "stderr warning selection"
+  "selection" "reference")
+
+# Malformed probe stdout is an external tool failure.
+cp_install_stub("${base}/garbage-stub" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/garbage-stub/bin/stub-garbage" "garbage\n")
+cp_run_stub("${base}/garbage-stub" "${base}/empty" "${base}/cwd" out2 err2 res2
+  inspect "${base}/project" --part R1)
+cp_expect_error("${res2}" "${out2}" "5" "external_tool_failure" "probe_failed"
+  "malformed probe stdout")
+cp_json_find_cli(garbage_idx "${out2}" "/garbage-stub/bin/kicad-cli")
+if(garbage_idx LESS 0)
+  message(FATAL_ERROR "Expected garbage stub candidate in available list")
+endif()
+cp_json_assert_on("${out2}" "garbage probe failed"
+  "toolchain" "available" ${garbage_idx} "probe_failed")
+cp_json_assert_eq("${out2}" "probe_failed" "garbage compatibility"
+  "toolchain" "available" ${garbage_idx} "compatibility")
+cp_json_assert_type("${out2}" "NULL" "garbage selected null"
+  "toolchain" "selected")
+
+# Oversized probe stdout exceeds the 256-byte capture budget.
+cp_install_stub("${base}/oversize-stub" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/oversize-stub/bin/stub-oversize" "oversize\n")
+cp_run_stub("${base}/oversize-stub" "${base}/empty" "${base}/cwd" out3 err3 res3
+  inspect "${base}/project" --part R1)
+cp_expect_error("${res3}" "${out3}" "5" "external_tool_failure" "probe_failed"
+  "oversized probe stdout")
+cp_json_find_cli(over_idx "${out3}" "/oversize-stub/bin/kicad-cli")
+if(over_idx LESS 0)
+  message(FATAL_ERROR "Expected oversize stub candidate in available list")
+endif()
+cp_json_assert_on("${out3}" "oversize probe failed"
+  "toolchain" "available" ${over_idx} "probe_failed")
+cp_json_assert_off("${out3}" "oversize not timed out"
+  "toolchain" "available" ${over_idx} "timed_out")
+
+# Continuous output must be stopped by the capture budget before the timeout.
+cp_install_stub("${base}/flood-stub" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/flood-stub/bin/stub-flood" "flood\n")
+cp_snapshot("${base}/flood-stub" flood_before)
+string(TIMESTAMP flood_start "%s")
+cp_run("${base}/cwd" out4 err4 res4
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${base}/flood-stub/bin/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE=${base}/flood-stub/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS=800"
+  "${CLI}" inspect "${base}/project" --part R1)
+string(TIMESTAMP flood_stop "%s")
+math(EXPR flood_elapsed "${flood_stop}-${flood_start}")
+cp_expect_error("${res4}" "${out4}" "5" "external_tool_failure" "probe_failed"
+  "continuous output budget")
+if(flood_elapsed GREATER 3)
+  message(FATAL_ERROR "Continuous output was not bounded promptly: ${flood_elapsed}s")
+endif()
+cp_json_find_cli(flood_idx "${out4}" "/flood-stub/bin/kicad-cli")
+if(flood_idx LESS 0)
+  message(FATAL_ERROR "Expected flood stub candidate in available list")
+endif()
+cp_json_assert_on("${out4}" "flood probe failed"
+  "toolchain" "available" ${flood_idx} "probe_failed")
+cp_json_assert_off("${out4}" "flood not classified as timeout"
+  "toolchain" "available" ${flood_idx} "timed_out")
+cp_snapshot("${base}/flood-stub" flood_after)
+cp_assert_unchanged("${flood_before}" "${flood_after}"
+  "flood stub preservation")
+
+cp_snapshot("${base}/project" project_after)
+cp_assert_unchanged("${project_before}" "${project_after}"
+  "subprocess capture project preservation")
+message(STATUS "PASS installed_subprocess_capture")

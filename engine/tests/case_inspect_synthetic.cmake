@@ -120,6 +120,36 @@ cp_json_assert_eq("${out2}" "global_label" "first occurrence kind"
 cp_json_assert_eq("${out2}" "power.kicad_sch" "second occurrence file"
   "selection" "occurrences" 1 "file")
 
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out3 err3 res3
+  inspect "${base}/project")
+cp_assert_eq("${res3}" "0" "inspect without query exit (${err3})")
+cp_json_assert_on("${out3}" "inspect without query ok" "ok")
+cp_json_assert_type("${out3}" "NULL" "selection null without query" "selection")
+cp_json_assert_match("${out3}" "Project inspect-mini version 3" "no query summary"
+  "summary")
+
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out4 err4 res4
+  inspect "${base}/project" --part MISSING)
+cp_assert_eq("${res4}" "0" "missing part query exit (${err4})")
+cp_json_assert_on("${out4}" "missing part query ok" "ok")
+cp_json_assert_eq("${out4}" "part" "missing part kind" "selection" "kind")
+cp_json_assert_eq("${out4}" "MISSING" "missing part query" "selection" "query")
+cp_json_assert_off("${out4}" "missing part found" "selection" "found")
+cp_json_assert_match("${out4}" "Part not found: MISSING" "missing part summary"
+  "summary")
+
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out5 err5 res5
+  inspect "${base}/project" --net MISSING)
+cp_assert_eq("${res5}" "0" "missing net query exit (${err5})")
+cp_json_assert_on("${out5}" "missing net query ok" "ok")
+cp_json_assert_eq("${out5}" "net" "missing net kind" "selection" "kind")
+cp_json_assert_eq("${out5}" "MISSING" "missing net query" "selection" "query")
+cp_json_assert_off("${out5}" "missing net found" "selection" "found")
+cp_json_assert_eq("${out5}" "0" "missing net occurrence count"
+  "selection" "occurrence_count")
+cp_json_length("${out5}" missing_occ_len "selection" "occurrences")
+cp_assert_eq("${missing_occ_len}" "0" "missing net occurrences")
+
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "synthetic inspection")
 message(STATUS "PASS installed_inspect_synthetic")

@@ -38,6 +38,20 @@ static void set_input_error(CpError *error, const char *reason,
     cp_error_set(error, CP_STATUS_INPUT, "invalid_input", reason, message, recovery);
 }
 
+static void set_env_limit_error(CpError *error, const char *name)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, name);
+    cp_text_add(&text, " exceeds the 8192-byte environment value budget.");
+    if (text.failed) {
+        message[0] = '\0';
+    }
+    set_input_error(error, "limit_exceeded", message,
+        "Shorten the trusted machine setting or remove it and use a supported KiCad installation.");
+}
+
 static void set_env_error(CpError *error, const char *reason,
                           const char *message, const char *recovery)
 {
@@ -102,9 +116,15 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
     }
     *profile = empty;
     if (!cp_json_parse(text, len, &facts)) {
-        set_input_error(error, "invalid_profile",
-            "copperline-toolchain.json is not valid JSON.",
-            "Repair or remove the recorded toolchain profile; use the documented schema.");
+        if (facts.limit_exceeded) {
+            set_input_error(error, "limit_exceeded",
+                "copperline-toolchain.json exceeds the documented 32-level JSON nesting budget.",
+                "Simplify the recorded toolchain profile or remove excessive nesting.");
+        } else {
+            set_input_error(error, "invalid_profile",
+                "copperline-toolchain.json is not valid JSON.",
+                "Repair or remove the recorded toolchain profile; use the documented schema.");
+        }
         return false;
     }
     if (!facts.root_object || facts.invalid || facts.duplicate
@@ -143,7 +163,13 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
 static bool parse_timeout_env(unsigned *timeout_ms, CpError *error)
 {
     char value[CP_ENV_CAP];
-    if (!cp_platform_env_get("COPPERLINE_KICAD_TIMEOUT_MS", value, sizeof value)) {
+    CpEnvResult env = cp_platform_env_get("COPPERLINE_KICAD_TIMEOUT_MS", value,
+                                          sizeof value);
+    if (env == CP_ENV_OVER_LIMIT) {
+        set_env_limit_error(error, "COPPERLINE_KICAD_TIMEOUT_MS");
+        return false;
+    }
+    if (env != CP_ENV_OK) {
         *timeout_ms = CP_DEFAULT_TIMEOUT_MS;
         return true;
     }
@@ -177,7 +203,12 @@ static bool parse_timeout_env(unsigned *timeout_ms, CpError *error)
 static bool load_cli_setting(CpToolchain *tc, CpError *error)
 {
     char value[CP_ENV_CAP];
-    if (!cp_platform_env_get("KICAD_CLI", value, sizeof value)) {
+    CpEnvResult env = cp_platform_env_get("KICAD_CLI", value, sizeof value);
+    if (env == CP_ENV_OVER_LIMIT) {
+        set_env_limit_error(error, "KICAD_CLI");
+        return false;
+    }
+    if (env != CP_ENV_OK) {
         return true;
     }
     if (!cp_printable(value) || !cp_platform_is_absolute(value)
@@ -195,7 +226,12 @@ static bool load_cli_setting(CpToolchain *tc, CpError *error)
 static bool load_share_setting(CpToolchain *tc, CpError *error)
 {
     char value[CP_ENV_CAP];
-    if (!cp_platform_env_get("KICAD_SHARE", value, sizeof value)) {
+    CpEnvResult env = cp_platform_env_get("KICAD_SHARE", value, sizeof value);
+    if (env == CP_ENV_OVER_LIMIT) {
+        set_env_limit_error(error, "KICAD_SHARE");
+        return false;
+    }
+    if (env != CP_ENV_OK) {
         return true;
     }
     if (!cp_printable(value) || !cp_platform_is_absolute(value)
@@ -219,6 +255,7 @@ static bool load_settings(CpToolchain *tc, CpError *error)
     tc->explicit_missing = false;
     tc->explicit_cli[0] = '\0';
     tc->explicit_share[0] = '\0';
+    tc->limit_exceeded = false;
     if (!parse_timeout_env(&tc->timeout_ms, error)) {
         return false;
     }
@@ -274,7 +311,7 @@ static void add_candidate(CpToolchain *tc, const char *path, bool standard_root,
         source = "standard_root";
     }
     char canonical_path[CP_PATH_CAP];
-    if (path == NULL || tc->candidate_count >= CP_MAX_CANDIDATES) {
+    if (path == NULL) {
         return;
     }
     const char *use = path;
@@ -285,6 +322,10 @@ static void add_candidate(CpToolchain *tc, const char *path, bool standard_root,
         if (cp_platform_paths_equal(tc->candidates[i].path, use)) {
             return;
         }
+    }
+    if (tc->candidate_count >= CP_MAX_CANDIDATES) {
+        tc->limit_exceeded = true;
+        return;
     }
     CpCandidate *candidate = &tc->candidates[tc->candidate_count];
     init_candidate(candidate);
@@ -322,7 +363,11 @@ static void collect_candidates(CpToolchain *tc)
         add_candidate(tc, tc->explicit_cli, false, true);
     }
     CpDiscoveredCli found[CP_MAX_DISCOVERY];
-    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY);
+    bool env_limit = false;
+    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit);
+    if (env_limit) {
+        tc->limit_exceeded = true;
+    }
     for (size_t i = 0U; i < count; ++i) {
         if (found[i].path[0] != '\0'
             && cp_platform_path_kind(found[i].path) == CP_FS_FILE) {
@@ -333,21 +378,25 @@ static void collect_candidates(CpToolchain *tc)
 }
 
 static void run_probe(const char *cli, const char *format, unsigned timeout_ms,
+                      const char *project_root, const char *library_root,
                       ProbeResult *probe)
 {
     const char *argv[5] = {cli, "version", "--format", format, NULL};
     probe->out_len = 0U;
     probe->out[0] = '\0';
     probe->exit_code = 0;
-    probe->result = cp_platform_spawn_capture(argv, timeout_ms, probe->out,
+    probe->result = cp_platform_spawn_capture(argv, timeout_ms, project_root,
+                                              library_root, probe->out,
                                               sizeof probe->out, &probe->out_len,
                                               &probe->exit_code);
 }
 
-static bool probe_plain(CpCandidate *candidate, unsigned timeout_ms)
+static bool probe_plain(CpCandidate *candidate, unsigned timeout_ms,
+                        const char *project_root)
 {
     ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
-    run_probe(candidate->path, "plain", timeout_ms, &probe);
+    run_probe(candidate->path, "plain", timeout_ms, project_root,
+              candidate->library_root, &probe);
     if (probe.result == CP_SPAWN_TIMEOUT) {
         candidate->timed_out = true;
         copy_text(candidate->compatibility, sizeof candidate->compatibility, "timeout");
@@ -362,10 +411,12 @@ static bool probe_plain(CpCandidate *candidate, unsigned timeout_ms)
     return true;
 }
 
-static bool probe_commit(CpCandidate *candidate, unsigned timeout_ms)
+static bool probe_commit(CpCandidate *candidate, unsigned timeout_ms,
+                         const char *project_root)
 {
     ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
-    run_probe(candidate->path, "commit", timeout_ms, &probe);
+    run_probe(candidate->path, "commit", timeout_ms, project_root,
+              candidate->library_root, &probe);
     if (probe.result == CP_SPAWN_TIMEOUT) {
         candidate->timed_out = true;
         copy_text(candidate->compatibility, sizeof candidate->compatibility, "timeout");
@@ -380,14 +431,16 @@ static bool probe_commit(CpCandidate *candidate, unsigned timeout_ms)
     return true;
 }
 
-static void probe_candidate(CpCandidate *candidate, unsigned timeout_ms)
+static void probe_candidate(CpCandidate *candidate, unsigned timeout_ms,
+                            const char *project_root)
 {
     if (!candidate->exists) {
         candidate->probe_failed = true;
         copy_text(candidate->compatibility, sizeof candidate->compatibility, "missing");
         return;
     }
-    if (!probe_plain(candidate, timeout_ms) || !probe_commit(candidate, timeout_ms)) {
+    if (!probe_plain(candidate, timeout_ms, project_root)
+        || !probe_commit(candidate, timeout_ms, project_root)) {
         return;
     }
     CpText text;
@@ -416,11 +469,11 @@ static void check_candidate_libraries(CpCandidate *candidate)
     cp_adapter_check_library(candidate->library_root, false, &candidate->footprints);
 }
 
-static void probe_all(CpToolchain *tc)
+static void probe_all(CpToolchain *tc, const char *project_root)
 {
     for (size_t i = 0U; i < tc->candidate_count; ++i) {
         CpCandidate *candidate = &tc->candidates[i];
-        probe_candidate(candidate, tc->timeout_ms);
+        probe_candidate(candidate, tc->timeout_ms, project_root);
         if (candidate->supported) {
             check_candidate_libraries(candidate);
         }
@@ -747,7 +800,8 @@ static void scan_auto(const CpToolchain *tc, AutoScan *scan)
             scan->have_supported = true;
         }
         if (!scan->have_unsupported && !candidate->supported
-            && cp_text_is(candidate->compatibility, "unsupported")) {
+            && (cp_text_is(candidate->compatibility, "unsupported")
+                || cp_text_is(candidate->compatibility, "unverified_build"))) {
             scan->unsupported_index = i;
             scan->have_unsupported = true;
         }
@@ -836,7 +890,7 @@ static void set_explicit_missing_error(const CpToolchain *tc, CpError *error)
     set_env_error(error, "missing_cli", message, recovery);
 }
 
-bool cp_toolchain_resolve(CpToolchain *tc, CpError *error)
+bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
 {
     if (tc == NULL || error == NULL) {
         return false;
@@ -846,7 +900,13 @@ bool cp_toolchain_resolve(CpToolchain *tc, CpError *error)
         return false;
     }
     collect_candidates(tc);
-    probe_all(tc);
+    if (tc->limit_exceeded) {
+        set_input_error(error, "limit_exceeded",
+            "KiCad discovery exceeded the documented environment or candidate budget.",
+            "Shorten trusted environment values and keep at most 8 candidate installations on PATH or standard paths.");
+        return false;
+    }
+    probe_all(tc, project_root);
     if (tc->explicit_missing) {
         set_explicit_missing_error(tc, error);
         return false;

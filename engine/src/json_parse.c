@@ -288,6 +288,7 @@ static bool jp_literal(Jp *p, const char *literal)
 static bool jp_push(Jp *p, bool object, JsonFacts *facts)
 {
     if (p->depth >= CP_MAX_JSON_DEPTH) {
+        facts->limit_exceeded = true;
         return false;
     }
     if (p->depth == 0U) {
@@ -551,6 +552,7 @@ void cp_json_facts_init(JsonFacts *facts)
     facts->root_object = false;
     facts->invalid = false;
     facts->duplicate = false;
+    facts->limit_exceeded = false;
     facts->has_project_version = false;
     facts->project_version = 0U;
     facts->has_project_filename = false;
@@ -588,6 +590,7 @@ bool cp_json_parse(const char *text, size_t len, JsonFacts *facts)
         }
     }
     if (!done) {
+        facts->limit_exceeded = true;
         return false;
     }
     jp_skip_ws(&parser);

@@ -9,6 +9,7 @@ typedef struct {
     bool root_object;
     bool invalid;
     bool duplicate;
+    bool limit_exceeded;
     bool has_project_version;
     unsigned project_version;
     bool has_project_filename;

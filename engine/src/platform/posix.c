@@ -77,21 +77,28 @@ bool cp_platform_is_within(const char *root, const char *path)
     return (bool)(path[i] == '\0' || path[i] == '/' || root[i - 1U] == '/');
 }
 
-bool cp_platform_env_get(const char *key, char *out, size_t cap)
+CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
 {
     if (key == NULL || out == NULL || cap == 0U) {
-        return false;
+        return CP_ENV_ABSENT;
     }
     const char *value = getenv(key); // NOLINT(concurrency-mt-unsafe)
     if (value == NULL || value[0] == '\0') {
         out[0] = '\0';
-        return false;
+        return CP_ENV_ABSENT;
     }
-    if (!cp_copy(out, cap, value)) {
+    size_t length = 0U;
+    while (length < cap && value[length] != '\0') {
+        length++;
+    }
+    if (length >= cap) {
         out[0] = '\0';
-        return false;
+        return CP_ENV_OVER_LIMIT;
     }
-    return true;
+    for (size_t i = 0U; i <= length; ++i) {
+        out[i] = value[i];
+    }
+    return CP_ENV_OK;
 }
 
 bool cp_platform_clock_ms(uint64_t *now)
@@ -179,10 +186,18 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
-static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count)
+static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
+                      bool *limit_exceeded)
 {
     char value[CP_ENV_CAP];
-    if (!cp_platform_env_get("PATH", value, sizeof value)) {
+    CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
+    if (env == CP_ENV_OVER_LIMIT) {
+        if (limit_exceeded != NULL) {
+            *limit_exceeded = true;
+        }
+        return;
+    }
+    if (env != CP_ENV_OK) {
         return;
     }
     size_t start = 0U;
@@ -203,14 +218,18 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count)
     }
 }
 
-size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max)
+size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
+                                  bool *limit_exceeded)
 {
     size_t count = 0U;
+    if (limit_exceeded != NULL) {
+        *limit_exceeded = false;
+    }
     if (out == NULL || max == 0U) {
         return 0U;
     }
     scan_standard(out, max, &count);
-    scan_path(out, max, &count);
+    scan_path(out, max, &count, limit_exceeded);
     return count;
 }
 
@@ -233,8 +252,12 @@ static void insert_list_name(char names[][CP_NAME_CAP], size_t index)
 }
 
 size_t cp_platform_list_names(const char *directory,
-                              char names[][CP_NAME_CAP], size_t max)
+                              char names[][CP_NAME_CAP], size_t max,
+                              bool *truncated)
 {
+    if (truncated != NULL) {
+        *truncated = false;
+    }
     if (directory == NULL || names == NULL || max == 0U || !cp_printable(directory)) {
         return 0U;
     }
@@ -243,17 +266,28 @@ size_t cp_platform_list_names(const char *directory,
         return 0U;
     }
     size_t count = 0U;
+    size_t seen = 0U;
     struct dirent *entry = NULL;
     /* The single-threaded launcher does not share the directory stream. */
-    while (count < max && (entry = readdir(dir)) != NULL) { // NOLINT(concurrency-mt-unsafe)
+    while ((entry = readdir(dir)) != NULL) { // NOLINT(concurrency-mt-unsafe)
         if (cp_text_is(entry->d_name, ".") || cp_text_is(entry->d_name, "..")) {
             continue;
+        }
+        seen++;
+        if (seen > max) {
+            if (truncated != NULL) {
+                *truncated = true;
+            }
+            break;
         }
         if (cp_copy(names[count], CP_NAME_CAP, entry->d_name)) {
             count++;
         }
     }
     if (closedir(dir) != 0) {
+        if (truncated != NULL) {
+            *truncated = false;
+        }
         return 0U;
     }
     for (size_t i = 1U; i < count; ++i) {
@@ -269,21 +303,53 @@ static void close_quiet(int fd)
     }
 }
 
-static int create_capture_fd(void)
+static bool path_in_forbidden(const char *forbidden, const char *path)
+{
+    if (forbidden == NULL || forbidden[0] == '\0' || path == NULL) {
+        return false;
+    }
+    char canonical[CP_PATH_CAP];
+    const char *use = forbidden;
+    if (cp_platform_canonical(canonical, forbidden)) {
+        use = canonical;
+    }
+    return cp_platform_is_within(use, path);
+}
+
+static int create_capture_fd(const char *project_root, const char *library_root)
 {
     char directory[CP_ENV_CAP];
+    char canonical[CP_PATH_CAP];
     char pattern[CP_PATH_CAP];
     const char *base = "/tmp";
-    if (cp_platform_env_get("TMPDIR", directory, sizeof directory)
-        && cp_platform_is_absolute(directory)) {
+    CpEnvResult env = cp_platform_env_get("TMPDIR", directory, sizeof directory);
+    if (env == CP_ENV_OVER_LIMIT) {
+        return -1;
+    }
+    if (env == CP_ENV_OK && cp_platform_is_absolute(directory)) {
         base = directory;
     }
-    if (!cp_path_join(pattern, base, "copperline-out-XXXXXX")) {
+    if (!cp_platform_canonical(canonical, base)
+        || path_in_forbidden(project_root, canonical)
+        || path_in_forbidden(library_root, canonical)) {
+        return -1;
+    }
+    if (!cp_path_join(pattern, canonical, "copperline-out-XXXXXX")) {
         return -1;
     }
     int fd = mkstemp(pattern);
     if (fd < 0) {
         return -1;
+    }
+    if (fd <= STDERR_FILENO) {
+        int moved = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
+        if (moved < 0) {
+            close_quiet(fd);
+            unlink(pattern);
+            return -1;
+        }
+        close_quiet(fd);
+        fd = moved;
     }
     if (unlink(pattern) != 0) {
         close_quiet(fd);
@@ -351,10 +417,20 @@ typedef struct {
     unsigned timeout_ms;
     uint64_t start;
     int exit_code;
+    int output_fd;
+    size_t out_cap;
 } WaitState;
 
 static int wait_tick(WaitState *wait, int *status)
 {
+    struct stat info = {0};
+    if (fstat(wait->output_fd, &info) != 0 || !S_ISREG(info.st_mode)
+        || info.st_size < 0) {
+        return -1;
+    }
+    if ((unsigned long long)info.st_size >= (unsigned long long)wait->out_cap) {
+        return 3;
+    }
     pid_t result = waitpid(wait->pid, status, WNOHANG);
     if (result == wait->pid) {
         return 1;
@@ -369,13 +445,13 @@ static int wait_tick(WaitState *wait, int *status)
     if (now - wait->start >= (uint64_t)wait->timeout_ms) {
         return 0;
     }
-    cp_platform_sleep_ms(5U);
+    cp_platform_sleep_ms(2U);
     return 2;
 }
 
 static int wait_loop(WaitState *wait, int *status)
 {
-    unsigned ticks = wait->timeout_ms / 5U + 4U;
+    unsigned ticks = wait->timeout_ms / 2U + 4U;
     for (unsigned tick = 0U; tick < ticks; ++tick) {
         int step = wait_tick(wait, status);
         if (step != 2) {
@@ -407,6 +483,9 @@ static CpSpawnResult wait_child(pid_t pid, WaitState *wait)
     }
     kill_group(pid);
     bool reaped = reap_bounded(pid, &status);
+    if (outcome == 3 && reaped) {
+        return CP_SPAWN_TOO_LARGE;
+    }
     return (bool)(outcome == 0 && reaped) ? CP_SPAWN_TIMEOUT : CP_SPAWN_FAILED;
 }
 
@@ -457,6 +536,7 @@ static bool copy_args(char storage[POSIX_MAX_ARGS][CP_PATH_CAP],
 }
 
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
+    const char *project_root, const char *library_root,
     char *out, size_t out_cap, size_t *out_len, int *exit_code)
 {
     if (argv == NULL || argv[0] == NULL || out == NULL || out_len == NULL
@@ -472,7 +552,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     if (!copy_args(storage, args, argv)) {
         return CP_SPAWN_FAILED;
     }
-    int fd = create_capture_fd();
+    int fd = create_capture_fd(project_root, library_root);
     if (fd < 0) {
         return CP_SPAWN_FAILED;
     }
@@ -481,7 +561,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
         close_quiet(fd);
         return CP_SPAWN_FAILED;
     }
-    WaitState wait = {pid, timeout_ms, 0U, 0};
+    WaitState wait = {pid, timeout_ms, 0U, 0, fd, out_cap};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }

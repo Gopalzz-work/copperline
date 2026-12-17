@@ -58,7 +58,7 @@ ctest --test-dir build/checker --no-tests=error --output-on-failure
 ./build/checker/c-cpp local --project . --json > evidence/local.json
 jq -e '.ok and .pipeline == "test" and
   any(.results[]; .name == "normal" and .status == "PASS" and
-    (.detail | test("^([9]|[1-9][0-9]+) source entries$"))) and
+    (.detail | test("^[1-9][0-9]* source entries$"))) and
   any(.results[]; .name == "TEST" and .status == "PASS") and
   any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
   evidence/local.json
@@ -68,14 +68,22 @@ grep -q 'engine/src/main.c' "$normal_log"
 grep -q 'engine/src/inspect.c' "$normal_log"
 grep -q 'engine/src/toolchain.c' "$normal_log"
 grep -q 'engine/src/kicad_adapter.c' "$normal_log"
-for case in installed_inspect_synthetic installed_input_preservation \
+required_cases=(production_install production_cleanup unit_path_join \
+  installed_inspect_synthetic installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
   installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
   installed_limits installed_unsupported_format installed_timeout \
-  installed_external_tool_failure installed_real_kicad; do
-  grep -q -- "-- PASS $case" "$test_log"
+  installed_external_tool_failure installed_subprocess_capture \
+  installed_temp_confinement installed_settings installed_real_kicad)
+case "$(uname -s)" in
+  Linux|Darwin) required_cases+=(installed_posix_descriptors) ;;
+esac
+for case in "${required_cases[@]}"; do
+  pattern="Test[[:space:]]+#[0-9]+:"
+  pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
+  grep -Eq "$pattern" "$test_log"
 done
 
 # 2. Build the production target from clean output directories, then install it

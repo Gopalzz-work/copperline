@@ -41,7 +41,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjq-dev ninja-build
+          sudo apt-get install -y libjq-dev ninja-build jq
       - if: runner.os == 'macOS'
         run: |
           brew install jq ninja
@@ -53,7 +53,36 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build checker
           ctest --test-dir checker --no-tests=error --output-on-failure
-          ./checker/c-cpp local --project .
+          ./checker/c-cpp local --project . --json > local-portable.json
+          json=local-portable.json
+          jq -e '.ok and .pipeline == "test" and
+            any(.results[]; .name == "normal" and .status == "PASS" and
+              (.detail | test("^[1-9][0-9]* source entries$"))) and
+            any(.results[]; .name == "TEST" and .status == "PASS") and
+            any(.results[]; .name == "GITHUB-HOSTED" and
+              .status == "SKIPPED")' "$json"
+          normal_log=$(jq -r '.results[]
+            | select(.name=="normal") | .log' "$json")
+          test_log=$(jq -r '.results[] | select(.name=="TEST") | .log' "$json")
+          for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
+            json_parse.c report.c text.c; do
+            grep -q "engine/src/$src" "$normal_log"
+          done
+          for case in production_install production_cleanup unit_path_join \
+            installed_inspect_synthetic installed_input_preservation \
+            installed_s6_missing_cli installed_s6_unsupported_version \
+            installed_s6_missing_symbols installed_s6_missing_footprints \
+            installed_s6_unreadable_libraries \
+            installed_k1_recorded_selection installed_k1_recorded_missing \
+            installed_k1_ambiguous installed_invalid_input installed_limits \
+            installed_unsupported_format installed_timeout \
+            installed_external_tool_failure \
+            installed_subprocess_capture installed_temp_confinement \
+            installed_settings installed_posix_descriptors; do
+            pattern="Test[[:space:]]+#[0-9]+:"
+            pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
+            grep -Eq "$pattern" "$test_log"
+          done
           bash .github/checks/verifier-properties.sh
       - run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
@@ -219,7 +248,8 @@ jobs:
     timeout-minutes: 30
     env:
       CC: gcc
-      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -141,6 +141,10 @@ bool cp_path_join(char out[CP_PATH_CAP], const char *base, const char *name)
         len++;
     }
     if (len > 0U && out[len - 1U] != '/') {
+        if (len + 1U >= CP_PATH_CAP) {
+            out[0] = '\0';
+            return false;
+        }
         out[len] = '/';
         out[len + 1U] = '\0';
         len++;

@@ -13,6 +13,7 @@ set(EVIDENCE_SCHEMA "copperline.production-evidence.v1")
 set(REQUIRED_CASES
   production_install
   production_cleanup
+  unit_path_join
   installed_inspect_synthetic
   installed_input_preservation
   installed_s6_missing_cli
@@ -28,8 +29,15 @@ set(REQUIRED_CASES
   installed_unsupported_format
   installed_timeout
   installed_external_tool_failure
+  installed_subprocess_capture
+  installed_temp_confinement
+  installed_settings
+  installed_posix_descriptors
   installed_real_kicad
 )
+if(WIN32)
+  list(REMOVE_ITEM REQUIRED_CASES installed_posix_descriptors)
+endif()
 
 function(cp_escape out_var input)
   set(value "${input}")

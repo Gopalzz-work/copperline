@@ -48,6 +48,42 @@ static int print_line(const char *text)
     return 0;
 }
 
+static int print_oversize(void)
+{
+    for (unsigned i = 0U; i < 400U; ++i) {
+        if (fputc('A', stdout) == EOF) {
+            return 1;
+        }
+    }
+    return fputc('\n', stdout) == EOF ? 1 : 0;
+}
+
+static int print_flood(void)
+{
+    static const char chunk[] =
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+    for (unsigned i = 0U; i < 2000U; ++i) {
+        if (fputs(chunk, stdout) == EOF || fflush(stdout) != 0) {
+            return 1;
+        }
+        cp_platform_sleep_ms(1U);
+    }
+    return 0;
+}
+
+static int warn_stderr(void)
+{
+    for (unsigned i = 0U; i < 400U; ++i) {
+        if (fputc('W', stderr) == EOF) {
+            return 1;
+        }
+    }
+    if (fputs("\nwarning: stub diagnostic line\n", stderr) == EOF) {
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 1 || argv == NULL || argv[0] == NULL) {
@@ -69,6 +105,20 @@ int main(int argc, char **argv)
             return 1;
         }
         return 3;
+    }
+    if (marker_present(directory, "stub-garbage")) {
+        return print_line("not-a-version");
+    }
+    if (marker_present(directory, "stub-oversize")) {
+        return print_oversize();
+    }
+    if (marker_present(directory, "stub-flood")) {
+        return print_flood();
+    }
+    if (marker_present(directory, "stub-warn")) {
+        if (warn_stderr() != 0) {
+            return 1;
+        }
     }
     if (argc != 4 || !cp_text_is(argv[1], "version")
         || !cp_text_is(argv[2], "--format")) {

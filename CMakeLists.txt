@@ -48,61 +48,95 @@ set_target_properties(copperline PROPERTIES
 include(GNUInstallDirs)
 install(TARGETS copperline RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-option(COPPERLINE_REAL_KICAD_TESTS
-  "Require a tested KiCad installation and run the real-library CTest cases" ON)
+set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
+  "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
+set_property(CACHE COPPERLINE_REAL_KICAD_TESTS PROPERTY STRINGS AUTO ON OFF)
 set(COPPERLINE_KICAD_CLI "" CACHE FILEPATH "Trusted kicad-cli executable for real tests")
 set(COPPERLINE_KICAD_SHARE "" CACHE PATH "Trusted KiCad share/kicad library directory for real tests")
 
-if(COPPERLINE_REAL_KICAD_TESTS)
-  if(NOT COPPERLINE_KICAD_CLI)
-    if(WIN32)
-      file(TO_CMAKE_PATH "$ENV{ProgramFiles}" _program_files)
-      if(NOT _program_files)
-        set(_program_files "C:/Program Files")
-      endif()
-      file(GLOB _kicad_candidates "${_program_files}/KiCad/*/bin/kicad-cli.exe")
-      list(LENGTH _kicad_candidates _kicad_count)
-      if(_kicad_count EQUAL 1)
-        list(GET _kicad_candidates 0 COPPERLINE_KICAD_CLI)
-      elseif(_kicad_count GREATER 1)
-        message(FATAL_ERROR "Multiple KiCad installations found. Set -DCOPPERLINE_KICAD_CLI=... to the tested build.")
-      endif()
+if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "AUTO"
+   AND NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "ON"
+   AND NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
+  message(FATAL_ERROR "COPPERLINE_REAL_KICAD_TESTS must be AUTO, ON or OFF.")
+endif()
+
+set(_cp_real_kicad OFF)
+if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
+  set(_cp_cli "")
+  set(_cp_problem "")
+  if(COPPERLINE_KICAD_CLI)
+    if(EXISTS "${COPPERLINE_KICAD_CLI}")
+      set(_cp_cli "${COPPERLINE_KICAD_CLI}")
     else()
-      find_program(_kicad_program kicad-cli
-        PATHS /usr/bin /usr/local/bin /opt/kicad/bin
-              /Applications/KiCad/KiCad.app/Contents/MacOS
-        NO_DEFAULT_PATH)
-      if(_kicad_program)
-        set(COPPERLINE_KICAD_CLI "${_kicad_program}")
-      endif()
+      set(_cp_problem "KiCad executable does not exist: ${COPPERLINE_KICAD_CLI}.")
+    endif()
+  elseif(WIN32)
+    file(TO_CMAKE_PATH "$ENV{ProgramFiles}" _program_files)
+    if(NOT _program_files)
+      set(_program_files "C:/Program Files")
+    endif()
+    file(GLOB _kicad_candidates "${_program_files}/KiCad/*/bin/kicad-cli.exe")
+    list(LENGTH _kicad_candidates _kicad_count)
+    if(_kicad_count EQUAL 1)
+      list(GET _kicad_candidates 0 _cp_cli)
+    elseif(_kicad_count GREATER 1)
+      set(_cp_problem "Multiple KiCad installations found.")
+    else()
+      set(_cp_problem "No KiCad 10.0.8 installation found.")
+    endif()
+  else()
+    find_program(_kicad_program kicad-cli
+      PATHS /usr/bin /usr/local/bin /opt/kicad/bin
+            /Applications/KiCad/KiCad.app/Contents/MacOS
+      NO_DEFAULT_PATH)
+    if(_kicad_program)
+      set(_cp_cli "${_kicad_program}")
+    else()
+      set(_cp_problem "No KiCad 10.0.8 installation found.")
     endif()
   endif()
-  if(NOT COPPERLINE_KICAD_CLI OR NOT EXISTS "${COPPERLINE_KICAD_CLI}")
-    message(FATAL_ERROR "Real KiCad tests require a tested kicad-cli executable. Install KiCad 10.0.8 or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
-  endif()
-  if(NOT COPPERLINE_KICAD_SHARE)
-    get_filename_component(_kicad_bin_dir "${COPPERLINE_KICAD_CLI}" DIRECTORY)
-    get_filename_component(_kicad_root "${_kicad_bin_dir}" DIRECTORY)
-    set(_share "${_kicad_root}/share/kicad")
-    if(NOT EXISTS "${_share}")
-      get_filename_component(_contents_dir "${_kicad_bin_dir}" DIRECTORY)
-      if(EXISTS "${_contents_dir}/SharedSupport")
-        set(_share "${_contents_dir}/SharedSupport")
-      endif()
+  set(_cp_probe_ok FALSE)
+  set(_cp_version "")
+  if(_cp_cli)
+    execute_process(COMMAND "${_cp_cli}" version --format plain
+      RESULT_VARIABLE _kicad_probe
+      OUTPUT_VARIABLE _cp_probe_version
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+      TIMEOUT 10)
+    set(_cp_version "${_cp_probe_version}")
+    if("${_kicad_probe}" STREQUAL "0" AND "${_cp_version}" STREQUAL "10.0.8")
+      set(_cp_probe_ok TRUE)
+    elseif(_cp_problem STREQUAL "")
+      set(_cp_problem "Real tests require KiCad 10.0.8; found '${_cp_version}' at ${_cp_cli}.")
     endif()
-    set(COPPERLINE_KICAD_SHARE "${_share}")
   endif()
-  execute_process(COMMAND "${COPPERLINE_KICAD_CLI}" version --format plain
-    RESULT_VARIABLE _kicad_probe
-    OUTPUT_VARIABLE _kicad_version
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-    TIMEOUT 10)
-  if(NOT "${_kicad_probe}" STREQUAL "0" OR NOT "${_kicad_version}" STREQUAL "10.0.8")
-    message(FATAL_ERROR "Real tests require KiCad 10.0.8; found '${_kicad_version}' at ${COPPERLINE_KICAD_CLI}. Set -DCOPPERLINE_KICAD_CLI=... or -DCOPPERLINE_REAL_KICAD_TESTS=OFF.")
+  if(_cp_probe_ok)
+    if(NOT COPPERLINE_KICAD_SHARE)
+      get_filename_component(_kicad_bin_dir "${_cp_cli}" DIRECTORY)
+      get_filename_component(_kicad_root "${_kicad_bin_dir}" DIRECTORY)
+      set(_share "${_kicad_root}/share/kicad")
+      if(NOT EXISTS "${_share}")
+        get_filename_component(_contents_dir "${_kicad_bin_dir}" DIRECTORY)
+        if(EXISTS "${_contents_dir}/SharedSupport")
+          set(_share "${_contents_dir}/SharedSupport")
+        endif()
+      endif()
+      set(COPPERLINE_KICAD_SHARE "${_share}")
+    endif()
+    set(COPPERLINE_KICAD_CLI "${_cp_cli}")
+    file(TO_CMAKE_PATH "${COPPERLINE_KICAD_CLI}" COPPERLINE_KICAD_CLI)
+    file(TO_CMAKE_PATH "${COPPERLINE_KICAD_SHARE}" COPPERLINE_KICAD_SHARE)
+    set(_cp_real_kicad ON)
+    message(STATUS "Using KiCad 10.0.8 real tests: ${COPPERLINE_KICAD_CLI}")
+  elseif(COPPERLINE_REAL_KICAD_TESTS STREQUAL "ON")
+    if(_cp_problem STREQUAL "")
+      set(_cp_problem "No KiCad 10.0.8 installation found.")
+    endif()
+    message(FATAL_ERROR "${_cp_problem} Install KiCad 10.0.8 or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
+  else()
+    message(STATUS "KiCad 10.0.8 real tests disabled (${_cp_problem}); running synthetic-only tests.")
   endif()
-  file(TO_CMAKE_PATH "${COPPERLINE_KICAD_CLI}" COPPERLINE_KICAD_CLI)
-  file(TO_CMAKE_PATH "${COPPERLINE_KICAD_SHARE}" COPPERLINE_KICAD_SHARE)
 endif()
 
 include(CTest)
@@ -111,6 +145,15 @@ if(BUILD_TESTING)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
   set_target_properties(copperline-kicad-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-unit-tests engine/tests/test_text.c)
+  target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
+  set_target_properties(copperline-unit-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
+  set_tests_properties(unit_path_join PROPERTIES
+    TIMEOUT 30 LABELS "production;unit;mandatory")
 
   if(WIN32)
     set(_temp_base "$ENV{TEMP}")
@@ -179,8 +222,14 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_unsupported_format case_unsupported_format.cmake)
   copperline_add_installed_case(installed_timeout case_timeout.cmake)
   copperline_add_installed_case(installed_external_tool_failure case_external_tool_failure.cmake)
+  copperline_add_installed_case(installed_subprocess_capture case_subprocess_capture.cmake)
+  copperline_add_installed_case(installed_temp_confinement case_temp_confinement.cmake)
+  copperline_add_installed_case(installed_settings case_settings.cmake)
+  if(NOT WIN32)
+    copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
+  endif()
 
-  if(COPPERLINE_REAL_KICAD_TESTS)
+  if(_cp_real_kicad)
     add_test(NAME installed_real_kicad
       COMMAND ${CMAKE_COMMAND}
         "-DCLI=${COPPERLINE_INSTALLED_CLI}"

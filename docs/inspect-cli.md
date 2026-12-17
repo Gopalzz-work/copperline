@@ -210,7 +210,7 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. The default configure requires KiCad `10.0.8` (`COPPERLINE_REAL_KICAD_TESTS=ON`) and locates the executable and share directory automatically or through `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE`. `-DCOPPERLINE_REAL_KICAD_TESTS=OFF` permits synthetic-only development builds.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require KiCad 10.0.8, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory.
 
 `cmake --install` installs the CLI to `bin/`. CTest uses fixture setup/cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 

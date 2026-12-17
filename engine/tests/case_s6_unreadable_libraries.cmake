@@ -51,4 +51,85 @@ cp_assert_unchanged("${footprints_stub_before}" "${footprints_stub_after}"
 
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "unreadable library preservation")
+
+# Empty template table reports empty_library.
+cp_install_stub("${base}/stub-empty" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/stub-empty/share/kicad/template/sym-lib-table" "")
+cp_snapshot("${base}/stub-empty" empty_stub_before)
+cp_run_stub("${base}/stub-empty" "${base}/empty" "${base}/cwd" out_e err_e res_e
+  inspect "${base}/project")
+cp_expect_error("${res_e}" "${out_e}" "7" "environment" "empty_library"
+  "empty symbols table")
+cp_json_find_cli(idx_e "${out_e}" "/stub-empty/bin/kicad-cli")
+if(idx_e LESS 0)
+  message(FATAL_ERROR "Expected empty stub candidate in available list")
+endif()
+cp_json_assert_eq("${out_e}" "empty" "empty symbols status"
+  "toolchain" "available" ${idx_e} "libraries" "symbols" "status")
+cp_snapshot("${base}/stub-empty" empty_stub_after)
+cp_assert_unchanged("${empty_stub_before}" "${empty_stub_after}"
+  "empty library preservation")
+
+# A wrong library table format reports format_mismatch.
+cp_install_stub("${base}/stub-format" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(READ "${base}/stub-format/share/kicad/template/sym-lib-table" table)
+string(REPLACE "(version 7)" "(version 8)" table "${table}")
+file(WRITE "${base}/stub-format/share/kicad/template/sym-lib-table" "${table}")
+cp_run_stub("${base}/stub-format" "${base}/empty" "${base}/cwd" out_f err_f res_f
+  inspect "${base}/project")
+cp_expect_error("${res_f}" "${out_f}" "7" "environment" "library_format"
+  "format mismatch")
+cp_json_find_cli(idx_f "${out_f}" "/stub-format/bin/kicad-cli")
+if(idx_f LESS 0)
+  message(FATAL_ERROR "Expected format stub candidate in available list")
+endif()
+cp_json_assert_eq("${out_f}" "format_mismatch" "format mismatch status"
+  "toolchain" "available" ${idx_f} "libraries" "symbols" "status")
+cp_json_assert_eq("${out_f}" "8" "format mismatch table format"
+  "toolchain" "available" ${idx_f} "libraries" "symbols" "table_format")
+cp_json_assert_off("${out_f}" "format mismatch not ok"
+  "toolchain" "available" ${idx_f} "libraries" "symbols" "table_format_ok")
+
+# A stock symbol without the required marker reports sample_missing.
+cp_install_stub("${base}/stub-sample" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(READ "${base}/stub-sample/share/kicad/symbols/Device.kicad_sym" symbol)
+string(REPLACE "(symbol \"R\"" "(symbol \"RENAMED\"" symbol "${symbol}")
+file(WRITE "${base}/stub-sample/share/kicad/symbols/Device.kicad_sym" "${symbol}")
+cp_run_stub("${base}/stub-sample" "${base}/empty" "${base}/cwd" out_s err_s res_s
+  inspect "${base}/project")
+cp_expect_error("${res_s}" "${out_s}" "7" "environment" "library_sample"
+  "sample missing")
+cp_json_find_cli(idx_s "${out_s}" "/stub-sample/bin/kicad-cli")
+if(idx_s LESS 0)
+  message(FATAL_ERROR "Expected sample stub candidate in available list")
+endif()
+cp_json_assert_eq("${out_s}" "sample_missing" "sample missing status"
+  "toolchain" "available" ${idx_s} "libraries" "symbols" "status")
+cp_json_assert_off("${out_s}" "sample missing marker"
+  "toolchain" "available" ${idx_s} "libraries" "symbols" "sample_found")
+cp_json_assert_type("${out_s}" "NULL" "sample missing fingerprint"
+  "toolchain" "available" ${idx_s} "libraries" "symbols" "fingerprint")
+
+# A table over the 262144-byte read budget reports limit_exceeded.
+cp_install_stub("${base}/stub-table-limit" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+string(REPEAT " " 262145 padding)
+file(APPEND "${base}/stub-table-limit/share/kicad/template/sym-lib-table" "${padding}")
+cp_run_stub("${base}/stub-table-limit" "${base}/empty" "${base}/cwd"
+  out_l err_l res_l inspect "${base}/project")
+cp_expect_error("${res_l}" "${out_l}" "7" "environment" "library_limit"
+  "table read limit")
+cp_json_find_cli(idx_l "${out_l}" "/stub-table-limit/bin/kicad-cli")
+if(idx_l LESS 0)
+  message(FATAL_ERROR "Expected table-limit stub candidate in available list")
+endif()
+cp_json_assert_eq("${out_l}" "limit_exceeded" "table limit status"
+  "toolchain" "available" ${idx_l} "libraries" "symbols" "status")
+
+cp_snapshot("${base}/project" after_limit)
+cp_assert_unchanged("${before}" "${after_limit}"
+  "library status tests project preservation")
 message(STATUS "PASS installed_s6_unreadable_libraries")

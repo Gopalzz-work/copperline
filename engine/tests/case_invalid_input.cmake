@@ -83,6 +83,8 @@ if(sheet_link_result STREQUAL "0")
     "symlink sheet escape")
   cp_snapshot("${base}/symlink-sheet" symlink_after)
   cp_assert_unchanged("${symlink_before}" "${symlink_after}" "symlink sheet preservation")
+else()
+  message(STATUS "SKIP symlink sheet escape: file(CREATE_LINK SYMBOLIC) result '${sheet_link_result}' on this host")
 endif()
 
 cp_prepare_project("${base}/symlink-profile")
@@ -99,6 +101,8 @@ if(profile_link_result STREQUAL "0")
   cp_snapshot("${base}/symlink-profile" symlink_profile_after)
   cp_assert_unchanged("${symlink_profile_before}" "${symlink_profile_after}"
     "symlink profile preservation")
+else()
+  message(STATUS "SKIP symlink profile escape: file(CREATE_LINK SYMBOLIC) result '${profile_link_result}' on this host")
 endif()
 
 cp_prepare_project("${base}/usage-project")

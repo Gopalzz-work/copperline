@@ -126,17 +126,21 @@ bool cp_platform_is_within(const char *root, const char *path)
                   || root[i - 1U] == '/' || root[i - 1U] == '\\');
 }
 
-bool cp_platform_env_get(const char *key, char *out, size_t cap)
+CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
 {
     if (key == NULL || out == NULL || cap == 0U || cap > 65535U) {
-        return false;
+        return CP_ENV_ABSENT;
     }
     DWORD count = GetEnvironmentVariableA(key, out, (DWORD)cap);
-    if (count == 0U || count >= (DWORD)cap) {
+    if (count == 0U) {
         out[0] = '\0';
-        return false;
+        return CP_ENV_ABSENT;
     }
-    return out[0] != '\0';
+    if (count >= (DWORD)cap) {
+        out[0] = '\0';
+        return CP_ENV_OVER_LIMIT;
+    }
+    return out[0] != '\0' ? CP_ENV_OK : CP_ENV_ABSENT;
 }
 
 bool cp_platform_clock_ms(uint64_t *now)
@@ -209,10 +213,18 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
-static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count)
+static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
+                      bool *limit_exceeded)
 {
     char value[CP_ENV_CAP];
-    if (!cp_platform_env_get("PATH", value, sizeof value)) {
+    CpEnvResult env = cp_platform_env_get("PATH", value, sizeof value);
+    if (env == CP_ENV_OVER_LIMIT) {
+        if (limit_exceeded != NULL) {
+            *limit_exceeded = true;
+        }
+        return;
+    }
+    if (env != CP_ENV_OK) {
         return;
     }
     size_t start = 0U;
@@ -233,27 +245,51 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count)
     }
 }
 
-static bool add_entry_name(const WIN32_FIND_DATAA *entry,
-                           char names[][CP_NAME_CAP], size_t *count)
+static void mark_truncated(bool *truncated)
 {
-    if (entry->cFileName[0] == '.') {
+    if (truncated != NULL) {
+        *truncated = true;
+    }
+}
+
+typedef struct {
+    size_t count;
+    size_t seen;
+} NameScan;
+
+static bool collect_entry(WIN32_FIND_DATAA *entry,
+                          char names[][CP_NAME_CAP], size_t max,
+                          NameScan *scan, bool *truncated)
+{
+    if (cp_text_is(entry->cFileName, ".")
+        || cp_text_is(entry->cFileName, "..")) {
+        return true;
+    }
+    scan->seen++;
+    if (scan->seen > max) {
+        mark_truncated(truncated);
         return false;
     }
-    return cp_copy(names[*count], CP_NAME_CAP, entry->cFileName);
+    if (cp_copy(names[scan->count], CP_NAME_CAP, entry->cFileName)) {
+        scan->count++;
+    }
+    return true;
 }
 
 static size_t collect_names(HANDLE find, WIN32_FIND_DATAA *entry,
-                            char names[][CP_NAME_CAP], size_t max)
+                            char names[][CP_NAME_CAP], size_t max,
+                            bool *truncated)
 {
-    size_t count = 0U;
-    bool more = true;
-    while (more && count < max) {
-        if (add_entry_name(entry, names, &count)) {
-            count++;
+    NameScan scan = {0U, 0U};
+    for (;;) {
+        if (!collect_entry(entry, names, max, &scan, truncated)) {
+            break;
         }
-        more = FindNextFileA(find, entry) != 0;
+        if (FindNextFileA(find, entry) == 0) {
+            break;
+        }
     }
-    return count;
+    return scan.count;
 }
 
 static void insert_name(char names[][CP_NAME_CAP], size_t index)
@@ -282,10 +318,15 @@ static void sort_names(char names[][CP_NAME_CAP], size_t count)
 }
 
 size_t cp_platform_list_names(const char *directory,
-                              char names[][CP_NAME_CAP], size_t max)
+                              char names[][CP_NAME_CAP], size_t max,
+                              bool *truncated)
 {
     char pattern[CP_PATH_CAP];
-    if (!cp_path_join(pattern, directory, "*")) {
+    if (truncated != NULL) {
+        *truncated = false;
+    }
+    if (directory == NULL || names == NULL || max == 0U
+        || !cp_path_join(pattern, directory, "*")) {
         return 0U;
     }
     WIN32_FIND_DATAA entry;
@@ -293,21 +334,32 @@ size_t cp_platform_list_names(const char *directory,
     if (find == INVALID_HANDLE_VALUE) {
         return 0U;
     }
-    size_t count = collect_names(find, &entry, names, max);
+    size_t count = collect_names(find, &entry, names, max, truncated);
     if (!FindClose(find)) {
+        if (truncated != NULL) {
+            *truncated = false;
+        }
         return 0U;
     }
     sort_names(names, count);
     return count;
 }
 
-static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count)
+static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
+                               bool *limit_exceeded)
 {
     char base[CP_ENV_CAP];
     char root[CP_PATH_CAP];
     char candidate[CP_PATH_CAP];
-    if (!cp_platform_env_get("ProgramFiles", base, sizeof base)
-        || !cp_platform_is_absolute(base) || !cp_path_join(root, base, "KiCad")) {
+    CpEnvResult env = cp_platform_env_get("ProgramFiles", base, sizeof base);
+    if (env == CP_ENV_OVER_LIMIT) {
+        if (limit_exceeded != NULL) {
+            *limit_exceeded = true;
+        }
+        return;
+    }
+    if (env != CP_ENV_OK || !cp_platform_is_absolute(base)
+        || !cp_path_join(root, base, "KiCad")) {
         return;
     }
     if (cp_path_join(candidate, root, "bin/kicad-cli.exe")
@@ -315,7 +367,8 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count)
         add_found(out, max, count, candidate, true);
     }
     char names[WIN_LIST_MAX][CP_NAME_CAP];
-    size_t listed = cp_platform_list_names(root, names, WIN_LIST_MAX);
+    bool truncated = false;
+    size_t listed = cp_platform_list_names(root, names, WIN_LIST_MAX, &truncated);
     for (size_t i = 0U; i < listed; ++i) {
         char directory[CP_PATH_CAP];
         if (cp_path_join(directory, root, names[i])
@@ -326,14 +379,18 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count)
     }
 }
 
-size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max)
+size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
+                                  bool *limit_exceeded)
 {
     size_t count = 0U;
+    if (limit_exceeded != NULL) {
+        *limit_exceeded = false;
+    }
     if (out == NULL || max == 0U) {
         return 0U;
     }
-    scan_path(out, max, &count);
-    scan_program_files(out, max, &count);
+    scan_path(out, max, &count, limit_exceeded);
+    scan_program_files(out, max, &count, limit_exceeded);
     return count;
 }
 
@@ -391,12 +448,34 @@ static bool build_line(char *buffer, size_t cap, const char *const *argv)
     return false;
 }
 
-static HANDLE open_capture_file(void)
+static bool path_in_forbidden(const char *forbidden, const char *path)
+{
+    if (forbidden == NULL || forbidden[0] == '\0' || path == NULL) {
+        return false;
+    }
+    char canonical[CP_PATH_CAP];
+    const char *use = forbidden;
+    if (cp_platform_canonical(canonical, forbidden)) {
+        use = canonical;
+    }
+    return cp_platform_is_within(use, path);
+}
+
+static HANDLE open_capture_file(const char *project_root, const char *library_root)
 {
     char temporary[WIN_PATH_MAX];
+    char canonical[CP_PATH_CAP];
     char name[WIN_PATH_MAX];
     DWORD length = GetTempPathA(WIN_PATH_MAX, temporary);
     if (length == 0U || length >= WIN_PATH_MAX || !cp_printable(temporary)) {
+        return INVALID_HANDLE_VALUE;
+    }
+    const char *base = temporary;
+    if (cp_platform_canonical(canonical, temporary)) {
+        base = canonical;
+    }
+    if (path_in_forbidden(project_root, base)
+        || path_in_forbidden(library_root, base)) {
         return INVALID_HANDLE_VALUE;
     }
     if (GetTempFileNameA(temporary, "cpl", 0U, name) == 0U) {
@@ -412,10 +491,10 @@ static HANDLE open_capture_file(void)
     return handle;
 }
 
-static HANDLE open_nul(void)
+static HANDLE open_nul(DWORD access)
 {
     SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
-    return CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    return CreateFileA("NUL", access, FILE_SHARE_READ | FILE_SHARE_WRITE,
                        &security, OPEN_EXISTING, 0U, NULL);
 }
 
@@ -423,10 +502,13 @@ static bool start_process(const char *exe, char *line, HANDLE output,
                           HANDLE *job_out, PROCESS_INFORMATION *info)
 {
     HANDLE job = CreateJobObjectW(NULL, NULL);
-    HANDLE input = open_nul();
-    if (job == NULL || input == INVALID_HANDLE_VALUE) {
+    HANDLE input = open_nul(GENERIC_READ);
+    HANDLE error_sink = open_nul(GENERIC_WRITE);
+    if (job == NULL || input == INVALID_HANDLE_VALUE
+        || error_sink == INVALID_HANDLE_VALUE) {
         close_quiet(job);
         close_quiet(input);
+        close_quiet(error_sink);
         return false;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
@@ -436,7 +518,7 @@ static bool start_process(const char *exe, char *line, HANDLE output,
     startup.dwFlags = STARTF_USESTDHANDLES;
     startup.hStdInput = input;
     startup.hStdOutput = output;
-    startup.hStdError = output;
+    startup.hStdError = error_sink;
     bool ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation,
         &limits, (DWORD)sizeof limits) != 0;
     if (ok) {
@@ -444,6 +526,7 @@ static bool start_process(const char *exe, char *line, HANDLE output,
             CREATE_SUSPENDED | CREATE_NO_WINDOW, NULL, NULL, &startup, info) != 0;
     }
     close_quiet(input);
+    close_quiet(error_sink);
     if (ok) {
         ok = AssignProcessToJobObject(job, info->hProcess) != 0;
     }
@@ -461,34 +544,92 @@ static bool start_process(const char *exe, char *line, HANDLE output,
     return true;
 }
 
-static CpSpawnResult wait_process(HANDLE job, PROCESS_INFORMATION *info,
-                                  unsigned timeout_ms, int *exit_code)
+typedef enum {
+    WAIT_STEP_RUNNING = 0,
+    WAIT_STEP_EXITED = 1,
+    WAIT_STEP_TIMEOUT = 2,
+    WAIT_STEP_TOO_LARGE = 3,
+    WAIT_STEP_FAILED = 4
+} WaitStep;
+
+typedef struct {
+    HANDLE process;
+    HANDLE output;
+    size_t out_cap;
+    uint64_t start;
+    unsigned timeout_ms;
+} WaitState;
+
+static WaitStep wait_step(const WaitState *wait)
 {
-    DWORD waited = WaitForSingleObject(info->hProcess, timeout_ms);
+    LARGE_INTEGER size = {0};
+    if (GetFileSizeEx(wait->output, &size) == 0 || size.QuadPart < 0) {
+        return WAIT_STEP_FAILED;
+    }
+    if ((unsigned long long)size.QuadPart >= (unsigned long long)wait->out_cap) {
+        return WAIT_STEP_TOO_LARGE;
+    }
+    uint64_t now = 0U;
+    if (!cp_platform_clock_ms(&now) || now < wait->start) {
+        return WAIT_STEP_FAILED;
+    }
+    if (now - wait->start >= (uint64_t)wait->timeout_ms) {
+        return WAIT_STEP_TIMEOUT;
+    }
+    uint64_t remaining = (uint64_t)wait->timeout_ms - (now - wait->start);
+    DWORD slice = remaining > 2U ? 2U : (DWORD)remaining;
+    DWORD waited = WaitForSingleObject(wait->process, slice);
+    if (waited == WAIT_OBJECT_0) {
+        return WAIT_STEP_EXITED;
+    }
+    return waited == WAIT_TIMEOUT ? WAIT_STEP_RUNNING : WAIT_STEP_FAILED;
+}
+
+static CpSpawnResult wait_outcome(WaitStep step, HANDLE process)
+{
     CpSpawnResult result = CP_SPAWN_OK;
-    if (waited == WAIT_TIMEOUT) {
-        terminate_quiet(info->hProcess);
-        waited = WaitForSingleObject(info->hProcess, 5000U);
-        result = waited == WAIT_OBJECT_0 ? CP_SPAWN_TIMEOUT : CP_SPAWN_FAILED;
-    } else if (waited != WAIT_OBJECT_0) {
-        terminate_quiet(info->hProcess);
+    if (step == WAIT_STEP_TIMEOUT) {
+        result = CP_SPAWN_TIMEOUT;
+    } else if (step == WAIT_STEP_TOO_LARGE) {
+        result = CP_SPAWN_TOO_LARGE;
+    } else if (step == WAIT_STEP_FAILED) {
         result = CP_SPAWN_FAILED;
     }
+    if (step != WAIT_STEP_EXITED) {
+        terminate_quiet(process);
+        if (WaitForSingleObject(process, 5000U) != WAIT_OBJECT_0) {
+            result = CP_SPAWN_FAILED;
+        }
+    }
+    return result;
+}
+
+static CpSpawnResult wait_process(HANDLE job, PROCESS_INFORMATION *info,
+                                  unsigned timeout_ms, HANDLE output,
+                                  size_t out_cap, int *exit_code)
+{
+    WaitState wait = {info->hProcess, output, out_cap, 0U, timeout_ms};
+    WaitStep step = WAIT_STEP_RUNNING;
+    if (!cp_platform_clock_ms(&wait.start)) {
+        step = WAIT_STEP_FAILED;
+    }
+    while (step == WAIT_STEP_RUNNING) {
+        step = wait_step(&wait);
+    }
+    CpSpawnResult result = wait_outcome(step, info->hProcess);
     DWORD code = 1U;
     bool got_code = GetExitCodeProcess(info->hProcess, &code) != 0;
     close_quiet(info->hThread);
     close_quiet(info->hProcess);
     close_quiet(job);
+    if (result != CP_SPAWN_OK) {
+        return result;
+    }
     if (!got_code) {
         return CP_SPAWN_FAILED;
     }
-    if (result == CP_SPAWN_OK) {
-        *exit_code = (int)code;
-        if (code != 0U) {
-            result = CP_SPAWN_EXIT;
-        }
-    }
-    return result;
+    *exit_code = (int)code;
+    return code != 0U ? CP_SPAWN_EXIT : CP_SPAWN_OK;
 }
 
 static CpSpawnResult read_capture(HANDLE handle, char *out, size_t cap,
@@ -524,6 +665,7 @@ static CpSpawnResult read_capture(HANDLE handle, char *out, size_t cap,
 }
 
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
+    const char *project_root, const char *library_root,
     char *out, size_t out_cap, size_t *out_len, int *exit_code)
 {
     if (argv == NULL || argv[0] == NULL || out == NULL || out_len == NULL
@@ -538,7 +680,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     if (!build_line(line, sizeof line, argv)) {
         return CP_SPAWN_FAILED;
     }
-    HANDLE output = open_capture_file();
+    HANDLE output = open_capture_file(project_root, library_root);
     if (output == INVALID_HANDLE_VALUE) {
         return CP_SPAWN_FAILED;
     }
@@ -548,7 +690,8 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
         close_quiet(output);
         return CP_SPAWN_FAILED;
     }
-    CpSpawnResult result = wait_process(job, &info, timeout_ms, exit_code);
+    CpSpawnResult result = wait_process(job, &info, timeout_ms, output, out_cap,
+                                        exit_code);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
         bool read_ok = true;
         CpSpawnResult read_res = read_capture(output, out, out_cap, out_len, &read_ok);

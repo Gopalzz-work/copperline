@@ -29,6 +29,7 @@ typedef struct {
     char explicit_cli[CP_PATH_CAP];
     char explicit_share[CP_PATH_CAP];
     unsigned timeout_ms;
+    bool limit_exceeded;
 } CpToolchain;
 
 /* Parse copperline-toolchain.json. Malformed fields are invalid input (exit 2). */
@@ -36,6 +37,7 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
                                RecordedProfile *profile, CpError *error);
 
 /* Resolve and select the toolchain before opening any design file. */
-bool cp_toolchain_resolve(CpToolchain *toolchain, CpError *error);
+bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
+                          CpError *error);
 
 #endif
