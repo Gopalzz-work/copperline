@@ -11,7 +11,10 @@ Review only. Use Simplified Technical English. Do not edit, execute code, merge,
 1. Verify the supplied scope, revision, diff and evidence. Read `CLAUDE.md`, `GLOSSARY.md`, the relevant ADRs,
    `docs/specs/2026-12-17-copperline.md` and `docs/architecture.md`. Inspect changed files, callers and tests.
    If the diff or required source is unavailable, return INCOMPLETE. Ask the coordinator for the missing item.
-2. Trace every acceptance criterion to observable behaviour and a test. Check negative cases and the actual target.
+2. For ticket integration, verify that the candidate tip has one `Copperline-Ticket` trailer for the assigned issue.
+   Trace every acceptance criterion to observable behaviour and a test. Check negative cases and the actual target.
+   For a fix, require a [CI regression property](../../docs/agents/regression-properties.md) that fails on the previous behaviour.
+   Treat missing coverage or a test that can pass without exercising the defect as a blocking finding.
    For C, read `.agents/skills/c-cpp-project/SKILL.md` and its manual review guide.
    Check bounds, ownership, failure recovery, release validation, portability and critical-path allocation.
    Review Power of Ten, CERT C and applicable MISRA guidance. Do not infer compliance from tools.

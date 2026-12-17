@@ -1,0 +1,7 @@
+{
+  "ignore": [
+    "/.agents/skills/c-cpp-project/**",
+    "/.ci-fixture/**",
+    "/build/**"
+  ]
+}

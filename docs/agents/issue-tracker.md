@@ -39,10 +39,15 @@ Count open blockers with:
 
 `gh api repos/{owner}/{repo}/issues/<number> --jq .issue_dependencies_summary.blocked_by`
 
-An issue is unblocked when all its blockers are closed.
+GitHub reports an issue as unblocked when its blockers are closed. For Phase 1 scheduling only,
+the coordinator can also use a [verified integration dependency](../../.agents/skills/copperline-spec/progress.md).
+Never close an issue or remove a dependency just to release a dependent ticket.
 
-If native relationships are unavailable, use these lines
-at the start of the issue body:
+Phase 1 requires native GitHub sub-issues and dependencies for dispatch and for active ticket checks.
+If GitHub cannot supply the complete graph, pause affected work until the native links can be verified.
+Issue text is not scheduling evidence.
+
+Outside Phase 1 only, if native relationships are unavailable, use these lines at the start of the issue body:
 
 - `Part of #<parent>`
 - `Blocked by: #<number>, #<number>`

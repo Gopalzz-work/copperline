@@ -1,0 +1,10 @@
+# Use the CMake database for the component being edited, not another target's flags.
+If:
+  PathMatch: \.agents/skills/c-cpp-project/tools/.*
+CompileFlags:
+  CompilationDatabase: build/checker
+---
+If:
+  PathExclude: [\.agents/.*, \.github/.*, \.ci-fixture/.*, build/.*]
+CompileFlags:
+  CompilationDatabase: build/engine

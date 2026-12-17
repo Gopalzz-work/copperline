@@ -16,7 +16,9 @@ The AI agent interprets the brief and proposes a circuit. Copperline validates s
 
 The [Phase 1 specification](https://github.com/Gopalzz-work/copperline/issues/1) and its native sub-issues define the work.
 Use the [Copperline ticket workflow](../../.agents/skills/copperline-spec/SKILL.md) for `/implement-spec` and `/skill:implement-spec`.
-The coordinator selects eligible tickets from the live dependency graph. Keep production work separate from prototype experiments.
+The coordinator selects eligible tickets from the live graph and the [integration progress record](../../.agents/skills/copperline-spec/progress.md).
+A verified commit on the same integration branch can satisfy an open Phase 1 dependency for scheduling only.
+Preserve GitHub relationships and keep production work separate from prototype experiments.
 
 - Assign each unblocked ticket or correction to a fresh [Copperline implementer](../../.agents/agents/copperline-implementer.md).
   Map each criterion to a functional test, including refusal and recovery cases.
@@ -162,8 +164,9 @@ Block approval for an unresolved mandatory result. Never turn an exception into 
 
 | ID | Test | Expected result |
 | --- | --- | --- |
-| W1 | Request a blocked ticket, then an eligible ticket. | No work starts on the blocked ticket. Only the eligible ticket reaches a fresh Copperline implementer. |
+| W1 | Request an open dependency before integration, after integration and after verification. Change the tip or invalidate the evidence. | Only verified work on the same integration can satisfy an open dependency. Stale, missing or foreign evidence blocks dispatch. The issue stays open. |
 | W2 | Omit the candidate diff, change a reviewed revision or withhold hosted results. | The reviewer reports incomplete input, the new diff requires review, and missing mandatory hosted evidence blocks production merge. |
+| W3 | Replay a fixed defect and vary the input or environment. | A required [CI property](../agents/regression-properties.md) catches the old defect and passes on the fix. |
 | H1–H8 | Run the [human editing exercises](schematic-editing.md#acceptance-tests-for-phase-1) on representative projects. | A person can trace each path, edit it in KiCad and regenerate without losing work. |
 | P1 | Replay each interactive benchmark with and without cached work. | Results match full recomputation. Report latency, memory and end-to-end costs separately. |
 | S1 | Import a reviewed circuit twice offline, then change one pin in a repeated block. | Stable identities and connections on replay. Only the intended connection changes. Unsupported input fails explicitly. |
