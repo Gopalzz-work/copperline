@@ -12,7 +12,7 @@ export const property = (node,key) => all(node,'property').find(p=>value(p[1])==
 export const uuid = node => value(one(node,'uuid')[1]);
 export const compare = (a,b) => a.localeCompare(b,'en',{numeric:true});
 
-function parse(source) {
+export function parse(source) {
   const stack = [[]];
   for (const [atom] of source.matchAll(/"(?:\\.|[^"\\])*"|[()]|[^()\s"]+/gs)) {
     assert(stack.length<=64 && stack.length>0, 'Unsupported nesting');
