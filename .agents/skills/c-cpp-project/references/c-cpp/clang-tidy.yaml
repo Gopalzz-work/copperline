@@ -1,0 +1,33 @@
+# Safety-critical: Power of Ten and MISRA guidance, not proof of compliance.
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  concurrency-*,
+  cppcoreguidelines-avoid-goto,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  cppcoreguidelines-no-malloc,
+  readability-braces-around-statements,
+  readability-misleading-indentation,
+  performance-no-int-to-ptr,
+  cppcoreguidelines-avoid-non-const-global-variables,
+  cppcoreguidelines-no-suspend-with-lock,
+  cppcoreguidelines-pro-type-vararg,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  readability-implicit-bool-conversion,
+  readability-isolate-declaration,
+  misc-no-recursion,
+  readability-function-size
+WarningsAsErrors: '*'
+SystemHeaders: false
+CheckOptions:
+  readability-function-size.LineThreshold: '60'
+  bugprone-unused-return-value.CheckedFunctions: '.*'
+  bugprone-unused-return-value.AllowCastToVoid: 'false'
+  readability-function-size.NestingThreshold: '3'
+  bugprone-assert-side-effect.CheckFunctionCalls: 'true'
+  readability-function-size.StatementThreshold: '60'
