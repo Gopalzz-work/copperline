@@ -628,7 +628,19 @@ cp_assert_eq("${res10}" "7" "long KICAD_SHARE exit")
 cp_json_assert_eq("${out10}" "environment" "long KICAD_SHARE category"
   "error" "category")
 
-# Create a canonical 1023-character directory where the host permits it.
+# Create a canonical 1023-character directory where the host permits it. On
+# hosts with PATH_MAX=1024, files inside it must use relative paths.
+function(cp_long_dir_sha256 directory name out_var)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${directory}"
+      "${CMAKE_COMMAND}" -E sha256sum "${name}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  if(NOT result EQUAL 0 OR NOT output MATCHES "^([0-9a-fA-F]+)")
+    message(FATAL_ERROR "Cannot hash ${name} inside canonical 1023 directory: ${error}")
+  endif()
+  set(${out_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+endfunction()
+
 set(long_dir "")
 if(UNIX)
   file(REAL_PATH "${base}" real_base)
@@ -649,15 +661,29 @@ if(UNIX)
     string(LENGTH "${long_dir}" current_len)
   endwhile()
   if(current_len EQUAL 1023)
-    file(MAKE_DIRECTORY "${long_dir}")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${long_dir}"
+      RESULT_VARIABLE make_result OUTPUT_VARIABLE make_out
+      ERROR_VARIABLE make_err)
+    if(NOT make_result EQUAL 0)
+      message(STATUS "Cannot create canonical 1023 directory on this host: ${make_err}")
+      set(long_dir "")
+    endif()
   else()
     set(long_dir "")
   endif()
 endif()
 if(UNIX AND NOT "${long_dir}" STREQUAL "" AND IS_DIRECTORY "${long_dir}")
-  file(COPY_FILE "${FIXTURES}/inspect-mini/inspect-mini.kicad_pro"
-    "${long_dir}/inspect-mini.kicad_pro")
-  file(SHA256 "${long_dir}/inspect-mini.kicad_pro" long_project_before)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${long_dir}"
+      "${CMAKE_COMMAND}" -E copy
+      "${FIXTURES}/inspect-mini/inspect-mini.kicad_pro" "inspect-mini.kicad_pro"
+    RESULT_VARIABLE copy_result OUTPUT_VARIABLE copy_out
+    ERROR_VARIABLE copy_err)
+  if(NOT copy_result EQUAL 0)
+    message(FATAL_ERROR "Cannot place fixture in canonical 1023 directory: ${copy_err}")
+  endif()
+  cp_long_dir_sha256("${long_dir}" "inspect-mini.kicad_pro" long_project_before)
   cp_run("${base}/cwd" out11 err11 res11
     "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty"
@@ -668,7 +694,7 @@ if(UNIX AND NOT "${long_dir}" STREQUAL "" AND IS_DIRECTORY "${long_dir}")
     "${CLI}" inspect "${long_dir}" --part R1)
   cp_expect_error("${res11}" "${out11}" "2" "invalid_input"
     "invalid_project_path" "canonical 1023 directory")
-  file(SHA256 "${long_dir}/inspect-mini.kicad_pro" long_project_after)
+  cp_long_dir_sha256("${long_dir}" "inspect-mini.kicad_pro" long_project_after)
   cp_assert_eq("${long_project_after}" "${long_project_before}"
     "canonical 1023 directory preservation")
   cp_run("${base}/cwd" out12 err12 res12
@@ -681,8 +707,23 @@ if(UNIX AND NOT "${long_dir}" STREQUAL "" AND IS_DIRECTORY "${long_dir}")
     "${CLI}" inspect "${base}/json-deep-ok" --part R1)
   cp_expect_error("${res12}" "${out12}" "7" "environment" "unreadable_library"
     "existing 1023 KICAD_SHARE")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E chdir "${long_dir}"
+      "${CMAKE_COMMAND}" -E rm "inspect-mini.kicad_pro"
+    RESULT_VARIABLE remove_result OUTPUT_VARIABLE remove_out
+    ERROR_VARIABLE remove_err)
+  if(NOT remove_result EQUAL 0)
+    message(FATAL_ERROR "Cannot remove fixture from canonical 1023 directory: ${remove_err}")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E rm -r "${long_dir}"
+    RESULT_VARIABLE rmdir_result OUTPUT_VARIABLE rmdir_out
+    ERROR_VARIABLE rmdir_err)
+  if(NOT rmdir_result EQUAL 0)
+    message(FATAL_ERROR "Cannot remove canonical 1023 directory: ${rmdir_err}")
+  endif()
 else()
-  message(STATUS "SKIP canonical 1023 directory checks on this platform; unit_path_join covers the boundary with guard bytes")
+  message(STATUS "SKIP canonical 1023 directory checks on this platform or host; unit_path_join covers the boundary with guard bytes")
 endif()
 
 message(STATUS "PASS installed_limits")

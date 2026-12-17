@@ -1,5 +1,9 @@
 include("${SCRIPTS}/test_helpers.cmake")
 
+if(NOT DEFINED REAL_KICAD_COMMIT OR "${REAL_KICAD_COMMIT}" STREQUAL "")
+  message(FATAL_ERROR "REAL_KICAD_COMMIT is required")
+endif()
+
 set(base "${WORK}/real-kicad")
 cp_make_empty("${base}")
 cp_prepare_project("${base}/project")
@@ -39,8 +43,11 @@ cp_json_assert_eq("${out}" "supported" "compatibility"
   "toolchain" "selected" "compatibility")
 cp_json_assert_eq("${out}" "10.0.8" "kicad version"
   "toolchain" "selected" "version")
-cp_json_assert_eq("${out}" "e432beac2668303194ba2040274f9e5efe773fc0" "kicad commit"
+cp_json_assert_eq("${out}" "${REAL_KICAD_COMMIT}" "kicad commit"
   "toolchain" "selected" "commit")
+cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}" "kicad exact build"
+  "toolchain" "selected" "exact_build")
+cp_json_assert_on("${out}" "kicad supported" "toolchain" "selected" "supported")
 cp_json_assert_eq("${out}" "ok" "symbol library status"
   "toolchain" "selected" "libraries" "symbols" "status")
 cp_json_assert_eq("${out}" "Device:R" "symbol sample"

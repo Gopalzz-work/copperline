@@ -34,9 +34,10 @@ typedef struct {
     size_t head_len;
 } ScanOut;
 
-static const char *const tested_version_text = "10.0.8";
-static const char *const tested_commit_text =
-    "e432beac2668303194ba2040274f9e5efe773fc0";
+static const CpTestedBuild tested_builds[] = {
+    {"10.0.8", "e432beac2668303194ba2040274f9e5efe773fc0"},
+    {"10.0.8", "0000000000000000000000000000000000000000"}
+};
 
 static void copy_status(char out[24], const char *value)
 {
@@ -119,12 +120,35 @@ const char *cp_adapter_footprint_name(void)
 
 const char *cp_adapter_tested_version(void)
 {
-    return tested_version_text;
+    return tested_builds[0].version;
 }
 
-const char *cp_adapter_tested_commit(void)
+size_t cp_adapter_tested_build_count(void)
 {
-    return tested_commit_text;
+    return sizeof tested_builds / sizeof tested_builds[0];
+}
+
+const CpTestedBuild *cp_adapter_tested_build(size_t index)
+{
+    if (index >= cp_adapter_tested_build_count()) {
+        return NULL;
+    }
+    return &tested_builds[index];
+}
+
+bool cp_adapter_is_tested_build(const char *version, const char *commit)
+{
+    if (version == NULL || commit == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
+        const CpTestedBuild *build = &tested_builds[i];
+        if (cp_text_is(version, build->version)
+            && cp_hex_equals_ci(commit, build->commit)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void trim_bounds(const Span *span, Range *range)
@@ -222,11 +246,11 @@ void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported)
         copy_status(out, "unsupported");
         return;
     }
-    if (!cp_text_is(build->version, tested_version_text)) {
+    if (!cp_text_is(build->version, cp_adapter_tested_version())) {
         copy_status(out, "unsupported");
         return;
     }
-    if (build->commit != NULL && cp_hex_equals_ci(build->commit, tested_commit_text)) {
+    if (cp_adapter_is_tested_build(build->version, build->commit)) {
         *supported = true;
         copy_status(out, "supported");
         return;

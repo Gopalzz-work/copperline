@@ -27,8 +27,7 @@ The versioned adapter is `kicad`, adapter version `1`, profile ID `kicad-10`.
 | Report schema | `copperline.inspect.v1` |
 | Recorded profile schema | `copperline.toolchain.v1` |
 | Tested KiCad CLI version | `10.0.8` |
-| Tested KiCad source commit | `e432beac2668303194ba2040274f9e5efe773fc0` |
-| Tested exact build | `10.0.8+e432beac2668303194ba2040274f9e5efe773fc0` |
+| Tested KiCad builds | `10.0.8+e432beac2668303194ba2040274f9e5efe773fc0` (official build) and `10.0.8+0000000000000000000000000000000000000000` (Ubuntu 24.04 KiCad PPA package build) |
 | Schematic format identifier | `20260306` |
 | Symbol library format identifier | `20251024` |
 | Footprint format identifier | `20260206` |
@@ -37,7 +36,7 @@ The versioned adapter is `kicad`, adapter version `1`, profile ID `kicad-10`.
 
 The adapter checks these identifiers directly. It never derives a format identifier from a release number. Electrical and layout logic receive no release comparison.
 
-A `10.0.8` CLI with another source commit is reported as `unverified_build` and is not supported. Another version is `unsupported`. Automatic selection never selects an unsupported or unverified build, and never selects the newest release.
+Both listed `10.0.8` builds are `supported`. A `10.0.8` CLI with another source commit is reported as `unverified_build` and is not supported. Another version is `unsupported`. Automatic selection never selects an unsupported or unverified build, and never selects the newest release.
 
 ## Trusted machine settings
 
@@ -91,7 +90,7 @@ Store the portable profile in the project root as `copperline-toolchain.json`. I
 }
 ```
 
-The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
+The recorded build must name one of the tested `10.0.8` builds, using its exact commit. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
 
 ## Library checks and fingerprints
 
@@ -212,8 +211,8 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require KiCad 10.0.8, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
-`cmake --install` installs the CLI to `bin/`. CTest uses fixture setup/cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
+`cmake --install` installs the CLI to `bin/`. CTest uses fixture setup/cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 
 `.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, test report hash and JUnit report, then requires all mandatory cases to run once and pass. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence and absent evidence. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.

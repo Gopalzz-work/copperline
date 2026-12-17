@@ -46,11 +46,38 @@ fi
 "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get update
 "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${files[@]}"
 
-test "$(kicad-cli version --format plain)" = '10.0.8'
-test "$(kicad-cli version --format commit)" = 'e432beac2668303194ba2040274f9e5efe773fc0'
-test -x /usr/bin/kicad-cli
-test -f /usr/share/kicad/template/sym-lib-table
-test -f /usr/share/kicad/template/fp-lib-table
-test -f /usr/share/kicad/symbols/Device.kicad_sym
-test -f /usr/share/kicad/footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod
-kicad-cli version --format plain
+if ! plain="$(kicad-cli version --format plain)"; then
+  echo 'kicad-cli version --format plain failed' >&2
+  exit 1
+fi
+if ! commit="$(kicad-cli version --format commit)"; then
+  echo "kicad-cli version --format commit failed (plain: '$plain')" >&2
+  exit 1
+fi
+if [[ "$plain" != '10.0.8' ]]; then
+  echo "Ubuntu 24.04 KiCad package version mismatch: expected '10.0.8', got '$plain' (commit '$commit')" >&2
+  exit 1
+fi
+# The Ubuntu 24.04 KiCad PPA package does not embed a source commit.
+if [[ "$commit" != '0000000000000000000000000000000000000000' ]]; then
+  echo "Ubuntu 24.04 KiCad package commit mismatch: expected 40 zeros, got '$commit' (plain '$plain')" >&2
+  exit 1
+fi
+assert_executable() {
+  if [[ ! -x "$1" ]]; then
+    echo "Required KiCad executable is missing or not executable: $1" >&2
+    exit 1
+  fi
+}
+assert_file() {
+  if [[ ! -f "$1" ]]; then
+    echo "Required KiCad file is missing: $1" >&2
+    exit 1
+  fi
+}
+assert_executable /usr/bin/kicad-cli
+assert_file /usr/share/kicad/template/sym-lib-table
+assert_file /usr/share/kicad/template/fp-lib-table
+assert_file /usr/share/kicad/symbols/Device.kicad_sym
+assert_file /usr/share/kicad/footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod
+printf '%s\n' "$plain"

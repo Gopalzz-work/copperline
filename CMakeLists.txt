@@ -97,6 +97,11 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
   endif()
   set(_cp_probe_ok FALSE)
   set(_cp_version "")
+  set(_cp_commit "")
+  # Keep this tested build list in sync with engine/src/kicad_adapter.c.
+  set(_cp_tested_commits
+    "e432beac2668303194ba2040274f9e5efe773fc0"
+    "0000000000000000000000000000000000000000")
   if(_cp_cli)
     execute_process(COMMAND "${_cp_cli}" version --format plain
       RESULT_VARIABLE _kicad_probe
@@ -105,10 +110,24 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
       ERROR_QUIET
       TIMEOUT 10)
     set(_cp_version "${_cp_probe_version}")
-    if("${_kicad_probe}" STREQUAL "0" AND "${_cp_version}" STREQUAL "10.0.8")
-      set(_cp_probe_ok TRUE)
-    elseif(_cp_problem STREQUAL "")
-      set(_cp_problem "Real tests require KiCad 10.0.8; found '${_cp_version}' at ${_cp_cli}.")
+    if(NOT "${_kicad_probe}" STREQUAL "0" OR NOT "${_cp_version}" STREQUAL "10.0.8")
+      if(_cp_problem STREQUAL "")
+        set(_cp_problem "Real tests require KiCad 10.0.8; found '${_cp_version}' at ${_cp_cli}.")
+      endif()
+    else()
+      execute_process(COMMAND "${_cp_cli}" version --format commit
+        RESULT_VARIABLE _kicad_commit_probe
+        OUTPUT_VARIABLE _cp_probe_commit
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        TIMEOUT 10)
+      string(TOLOWER "${_cp_probe_commit}" _cp_commit)
+      if("${_kicad_commit_probe}" STREQUAL "0"
+         AND "${_cp_commit}" IN_LIST _cp_tested_commits)
+        set(_cp_probe_ok TRUE)
+      elseif(_cp_problem STREQUAL "")
+        set(_cp_problem "Real tests require a tested KiCad 10.0.8 build (commit e432beac2668303194ba2040274f9e5efe773fc0 or 0000000000000000000000000000000000000000); found commit '${_cp_commit}' at ${_cp_cli}.")
+      endif()
     endif()
   endif()
   if(_cp_probe_ok)
@@ -127,8 +146,9 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     set(COPPERLINE_KICAD_CLI "${_cp_cli}")
     file(TO_CMAKE_PATH "${COPPERLINE_KICAD_CLI}" COPPERLINE_KICAD_CLI)
     file(TO_CMAKE_PATH "${COPPERLINE_KICAD_SHARE}" COPPERLINE_KICAD_SHARE)
+    set(COPPERLINE_KICAD_COMMIT "${_cp_commit}")
     set(_cp_real_kicad ON)
-    message(STATUS "Using KiCad 10.0.8 real tests: ${COPPERLINE_KICAD_CLI}")
+    message(STATUS "Using tested KiCad 10.0.8 real tests: ${COPPERLINE_KICAD_CLI} (commit ${COPPERLINE_KICAD_COMMIT})")
   elseif(COPPERLINE_REAL_KICAD_TESTS STREQUAL "ON")
     if(_cp_problem STREQUAL "")
       set(_cp_problem "No KiCad 10.0.8 installation found.")
@@ -227,6 +247,7 @@ if(BUILD_TESTING)
   endfunction()
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
+  copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
   copperline_add_installed_case(installed_input_preservation case_input_preservation.cmake)
   copperline_add_installed_case(installed_s6_missing_cli case_s6_missing_cli.cmake)
   copperline_add_installed_case(installed_s6_unsupported_version case_s6_unsupported_version.cmake)
@@ -258,6 +279,7 @@ if(BUILD_TESTING)
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
         "-DREAL_JSON=${CMAKE_BINARY_DIR}/test-evidence/real-kicad-inspect.json"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_kicad.cmake")
     set_tests_properties(installed_real_kicad PROPERTIES

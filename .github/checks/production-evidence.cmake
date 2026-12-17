@@ -15,6 +15,7 @@ set(REQUIRED_CASES
   production_cleanup
   unit_path_join
   installed_inspect_synthetic
+  installed_tested_builds
   installed_input_preservation
   installed_s6_missing_cli
   installed_s6_unsupported_version

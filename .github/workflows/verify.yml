@@ -53,23 +53,84 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build checker
           ctest --test-dir checker --no-tests=error --output-on-failure
-          ./checker/c-cpp local --project . --json > local-portable.json
           json=local-portable.json
-          jq -e '.ok and .pipeline == "test" and
+          print_log_file() {
+            local label="$1"
+            local path="$2"
+            if [[ -n "$path" && -f "$path" ]]; then
+              echo "--- ${label}: ${path} ---" >&2
+              cat "$path" >&2 || true
+            else
+              echo "--- ${label}: missing or unreadable: ${path} ---" >&2
+            fi
+          }
+          print_failure_context() {
+            local message="$1"
+            echo "::error::${message}" >&2
+            if [[ -f "$json" && -s "$json" ]]; then
+              echo "--- c-cpp local JSON report ---" >&2
+              cat "$json" >&2 || true
+              if jq -e . "$json" >/dev/null 2>&1; then
+                echo "--- c-cpp result summary ---" >&2
+                jq -r '(.results // [])[] |
+                  "\(.name): \(.status) required=\(.required) " +
+                  "detail=\(.detail) log=\(.log)"' "$json" >&2 || true
+                for name in normal TEST; do
+                  log_path=$(jq -r --arg name "$name" \
+                    '(.results // [])[] | select(.name == $name) |
+                     .log // empty' "$json" || true)
+                  if [[ -n "$log_path" ]]; then
+                    print_log_file "$name log" "$log_path"
+                  fi
+                done
+              else
+                echo "local-portable.json is not valid JSON" >&2
+              fi
+            else
+              echo "local-portable.json is missing or empty" >&2
+            fi
+          }
+          set +e
+          ./checker/c-cpp local --project . --json \
+            > "$json" 2> local-portable.err
+          status=$?
+          set -e
+          if [[ -s local-portable.err ]]; then
+            echo "--- c-cpp local stderr ---" >&2
+            cat local-portable.err >&2
+          fi
+          if [[ $status -ne 0 ]]; then
+            print_failure_context "c-cpp local exited with status $status"
+            exit 1
+          fi
+          if ! jq -e '.ok and .pipeline == "test" and
             any(.results[]; .name == "normal" and .status == "PASS" and
               (.detail | test("^[1-9][0-9]* source entries$"))) and
             any(.results[]; .name == "TEST" and .status == "PASS") and
             any(.results[]; .name == "GITHUB-HOSTED" and
-              .status == "SKIPPED")' "$json"
+              .status == "SKIPPED")' "$json" >/dev/null; then
+            print_failure_context "c-cpp local report assertions failed"
+            exit 1
+          fi
           normal_log=$(jq -r '.results[]
             | select(.name=="normal") | .log' "$json")
           test_log=$(jq -r '.results[] | select(.name=="TEST") | .log' "$json")
+          if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
+            print_failure_context \
+              "c-cpp local did not produce normal or TEST logs"
+            exit 1
+          fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c report.c text.c; do
-            grep -q "engine/src/$src" "$normal_log"
+            if ! grep -q "engine/src/$src" "$normal_log"; then
+              print_failure_context \
+                "normal log is missing owned source entry: engine/src/$src"
+              exit 1
+            fi
           done
           for case in production_install production_cleanup unit_path_join \
-            installed_inspect_synthetic installed_input_preservation \
+            installed_inspect_synthetic installed_tested_builds \
+            installed_input_preservation \
             installed_s6_missing_cli installed_s6_unsupported_version \
             installed_s6_missing_symbols installed_s6_missing_footprints \
             installed_s6_unreadable_libraries \
@@ -81,9 +142,16 @@ jobs:
             installed_settings installed_posix_descriptors; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
-            grep -Eq "$pattern" "$test_log"
+            if ! grep -Eq "$pattern" "$test_log"; then
+              print_failure_context \
+                "TEST log is missing passed mandatory case: $case"
+              exit 1
+            fi
           done
-          bash .github/checks/verifier-properties.sh
+          if ! bash .github/checks/verifier-properties.sh; then
+            echo "::error::verifier host properties failed" >&2
+            exit 1
+          fi
       - run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.mode }}

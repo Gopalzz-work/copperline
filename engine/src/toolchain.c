@@ -68,7 +68,23 @@ static void set_timeout_error(CpError *error)
 static void set_tool_error(CpError *error, const char *message)
 {
     cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", "probe_failed", message,
-        "Run kicad-cli version --format plain manually and install the tested KiCad build.");
+        "Run kicad-cli version --format plain manually and install a tested KiCad build.");
+}
+
+static void append_tested_builds(CpText *text)
+{
+    for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
+        const CpTestedBuild *build = cp_adapter_tested_build(i);
+        if (build == NULL) {
+            continue;
+        }
+        if (i > 0U) {
+            cp_text_add(text, " or ");
+        }
+        cp_text_add(text, build->version);
+        cp_text_char(text, '+');
+        cp_text_add(text, build->commit);
+    }
 }
 
 static void format_tested_version(char out[CP_ERROR_CAP], const char *before,
@@ -691,21 +707,19 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     cp_text_init(&text, message, sizeof message);
     cp_text_add(&text, "KiCad build ");
     cp_text_add(&text, candidate->exact_build);
-    cp_text_add(&text, " is not the tested build ");
-    cp_text_add(&text, cp_adapter_tested_version());
-    cp_text_add(&text, "+");
-    cp_text_add(&text, cp_adapter_tested_commit());
-    cp_text_add(&text, ".");
+    cp_text_add(&text, " is not a tested build (tested: ");
+    append_tested_builds(&text);
+    cp_text_add(&text, ").");
     if (text.failed) {
         message[0] = '\0';
     }
     char recovery[CP_ERROR_CAP];
     CpText rec;
     cp_text_init(&rec, recovery, sizeof recovery);
-    cp_text_add(&rec, "Install the tested KiCad build (");
+    cp_text_add(&rec, "Install a tested KiCad ");
     cp_text_add(&rec, cp_adapter_tested_version());
-    cp_text_add(&rec, ", commit ");
-    cp_text_add(&rec, cp_adapter_tested_commit());
+    cp_text_add(&rec, " build (");
+    append_tested_builds(&rec);
     cp_text_add(&rec, ") or use a qualified profile.");
     if (rec.failed) {
         recovery[0] = '\0';
@@ -819,10 +833,8 @@ static void set_unsupported_auto_error(const CpToolchain *tc, const AutoScan *sc
     cp_text_init(&text, message, sizeof message);
     cp_text_add(&text, "KiCad build ");
     cp_text_add(&text, tc->candidates[scan->unsupported_index].exact_build);
-    cp_text_add(&text, " is not supported; tested build is ");
-    cp_text_add(&text, cp_adapter_tested_version());
-    cp_text_add(&text, "+");
-    cp_text_add(&text, cp_adapter_tested_commit());
+    cp_text_add(&text, " is not supported; tested builds are ");
+    append_tested_builds(&text);
     cp_text_add(&text, ".");
     if (text.failed) {
         message[0] = '\0';

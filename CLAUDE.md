@@ -28,6 +28,8 @@ For every bug fix, follow [the CI regression property rule](docs/agents/regressi
 ### Agent PRs
 
 Use the dedicated GitHub App to open authorized agent PRs and push all branch updates, including merges from `main`.
+This workstation's App is `Gopalzz-Agent-Publisher`.
+Before reporting the App unavailable, check the previous session record and the external credential folder (`%USERPROFILE%/.config/gopal-agent-pr` on Windows or `~/.config/gopal-agent-pr` on POSIX) for `client-id` and `app.pem`. Never print, copy or commit those files. Check the live installation scope and access. Use a short-lived repository-scoped installation token and revoke it after the operation.
 If the App is unavailable, stop. Do not publish as the human reviewer.
 Leave registration, private key storage and human approval to the maintainer.
 

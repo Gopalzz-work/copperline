@@ -52,6 +52,12 @@ typedef struct {
     const char *commit;
 } CpBuildId;
 
+/* Versioned tested build list for the kicad-10 adapter. */
+typedef struct {
+    const char *version;
+    const char *commit;
+} CpTestedBuild;
+
 const char *cp_adapter_profile_id(void);
 const char *cp_adapter_report_schema(void);
 unsigned cp_adapter_schematic_format(void);
@@ -65,7 +71,9 @@ const char *cp_adapter_symbol_name(void);
 const char *cp_adapter_footprint_id(void);
 const char *cp_adapter_footprint_name(void);
 const char *cp_adapter_tested_version(void);
-const char *cp_adapter_tested_commit(void);
+size_t cp_adapter_tested_build_count(void);
+const CpTestedBuild *cp_adapter_tested_build(size_t index);
+bool cp_adapter_is_tested_build(const char *version, const char *commit);
 bool cp_adapter_parse_version(const char *text, size_t len, char out[CP_VERSION_CAP]);
 bool cp_adapter_parse_commit(const char *text, size_t len, char out[CP_COMMIT_CAP]);
 void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported);

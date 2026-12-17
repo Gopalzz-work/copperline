@@ -69,7 +69,7 @@ grep -q 'engine/src/inspect.c' "$normal_log"
 grep -q 'engine/src/toolchain.c' "$normal_log"
 grep -q 'engine/src/kicad_adapter.c' "$normal_log"
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_input_preservation \
+  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
