@@ -1,0 +1,85 @@
+# CodeRabbit v2: https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Use concise technical English. Prioritize reproducible defects over style.
+  State the failing case, impact and smallest useful regression test.
+  Distinguish missing evidence from a confirmed failure.
+
+reviews:
+  profile: assertive
+  disable_cache: true
+  assess_linked_issues: true
+  review_status: true
+  # Advisory only. A bot review is not human approval or a passing CI run.
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+    approve_on_skipped_review: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    auto_pause_after_reviewed_commits: 0
+    base_branches:
+      - "^integration/.+$"
+  path_filters:
+    - "!**/build/**"
+    - "!**/cmake-build-*/**"
+    - "!**/node_modules/**"
+    - "!**/third_party/**"
+    - "!**/vendor/**"
+    - "!**/generated/**"
+    - "!.pi/mcp.json"
+    - "!.ci-fixture/**"
+    - "!.copperline-progress.json"
+    - "!.agents/skills/c-cpp-project/references/secure-c/references/cert/**"
+
+  path_instructions:
+    - path: "**/*.{c,h}"
+      instructions: >-
+        For owned code, check ISO C11 portability, bounded input and loops,
+        overflow, cleanup and validation in release builds. Keep OS calls in
+        adapters. Flag recursion, VLAs and allocation on initialized critical
+        paths. Use Power of Ten, CERT C and MISRA guidance without claiming
+        certification. For the bundled verifier, review integration and
+        provenance rather than requesting local rewrites of its sources.
+    - path: "**/*.{c,h,js,mjs,tsx,kicad_*}"
+      instructions: >-
+        For KiCad operations, check toolchain selection, pin and pad identity,
+        hierarchy, independent connectivity and preservation of human edits.
+        A missing library is not a confirmed symbol miss. Require evidence
+        before project-local generation. Look for writes to original designs
+        during inspection or migration, stale approvals and unsafe recovery.
+        Clean ERC or DRC alone does not establish design correctness.
+    - path: ".github/**"
+      instructions: >-
+        Require pinned actions, GitHub-hosted runners, least privilege and
+        redistributable fixtures. Check that required jobs reject missing,
+        empty, skipped, failed or stale evidence. Prototype results must not
+        qualify production code. Check that every bug fix has a required CI
+        property that fails on the old behaviour and varies relevant inputs.
+    - path: ".agents/skills/copperline-spec/**"
+      instructions: >-
+        Check ticket identity, review evidence, commit ancestry and the
+        required GitHub Actions check for the exact integration tip. An open
+        dependency may release work only within the verified integration.
+        Scheduling must not close issues, bypass review or authorize a merge.
+    - path: ".agents/agents/**"
+      instructions: >-
+        Keep implementation and review independent. Preserve read-only
+        reviewer tools, fresh contexts and human-only engineering decisions.
+
+knowledge_base:
+  automatic_linking_mode: disabled
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "CLAUDE.md"
+      - "docs/agents/regression-properties.md"
+      - "docs/adr/0010-critical-c11-checks.md"

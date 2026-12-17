@@ -23,6 +23,17 @@ For `/implement-spec`, `/skill:implement-spec`, or a Copperline ticket review, r
 Use `copperline-implementer` for each ticket and fix. Use a fresh, read-only `copperline-reviewer` for each candidate and the integration diff.
 Stop if either required role is unavailable. Keep the coordinator separate from the reviewer.
 
+For every bug fix, follow [the CI regression property rule](docs/agents/regression-properties.md).
+
+### Agent PRs
+
+For authorized AI-authored PRs, use the dedicated GitHub App for both the branch push and PR creation.
+If the App is unavailable, stop. Do not publish as the human reviewer.
+Leave registration, private key storage and human approval to the maintainer.
+
+Require independent human approval and passing CI for the latest PR revision.
+CodeRabbit is optional. Request a review only if the maintainer asks. Do not block a merge on CodeRabbit.
+
 ### Issue tracker
 
 Use GitHub Issues in `Gopalzz-work/copperline`.
