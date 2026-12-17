@@ -1,5 +1,9 @@
 {
   "name": "copperline-schematic-trial",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "react": "19.3.1",
+    "tscircuit": "0.0.3366"
+  }
 }

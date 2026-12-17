@@ -1,4 +1,4 @@
-// Candidate input for a trusted, offline builder. Not yet run against tscircuit.
+// Connectivity-only panel. Expect missing-footprint errors. See dual.tsx for a packaged example.
 // All components are abstract pin groups. This trial does not specify footprints.
 import { RootCircuit } from 'tscircuit';
 import { panel } from './panel.mjs';

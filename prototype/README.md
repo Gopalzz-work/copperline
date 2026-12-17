@@ -1,6 +1,6 @@
 # Disposable schematic trial
 
-**Verdict: the narrow import and editing experiment passed. The TSX decision is open.** The tested input was synthetic, not an export from tscircuit. This drawing contains abstract modules and no verified physical parts. Do not fabricate it.
+**Verdict: TSX passed a narrow connectivity trial with an explicit adapter.** The original panel test used synthetic input. The second test uses the installed tscircuit builder, real part numbers and stock KiCad symbols. Neither design is for fabrication.
 
 ## Run the offline trial
 
@@ -28,14 +28,26 @@ Open `prototype/build/demo/panel.pdf` to review the drawing. Open `panel.kicad_p
 
 Use only trusted examples. The importer accepts one explicit net per numbered pin, unique flat references, ASCII tokens, up to 1 MiB of input, 4,096 records and 512 entries per index. It uses linear lookups. It does not validate the entire schema, hierarchy, duplicate JSON keys or real packages. libjq can allocate dynamically. The trial does not establish bounded allocation, library suitability, simulator coverage or safety compliance.
 
-The [tscircuit builder](https://github.com/tscircuit/docs/blob/main/docs/guides/running-tscircuit/programmatically-building-circuits.md) is not installed here. `panel.tsx.example` only passed a syntax build with external dependencies. To try the real builder, review the template and install the dependencies yourself. Run only this trusted example in an isolated environment without credentials. Keep the resulting dependency versions for review.
+## Real TSX, repeated sheets and a dual op amp
+
+Run the CMake steps above first. Use the locked dependencies in `prototype/` and the standard KiCad 10 symbol and footprint libraries. Start from the repository root with a fresh output path. Run only the trusted fixture, not arbitrary agent-supplied code.
 
 ```sh
-bun add --cwd prototype --exact tscircuit react
-cp prototype/panel.tsx.example prototype/build/panel.tsx
-cp prototype/panel.mjs prototype/build/panel.mjs
-bun --no-install prototype/build/panel.tsx
-bun prototype/trial.mjs prototype/build/importer.exe prototype/build/real prototype/build/from-tsx.json
+bun --no-install prototype/dual-trial.mjs prototype/build/importer.exe \
+  prototype/build/dual-review 'C:/Program Files/KiCad/10.0/share/kicad' "$KICAD_CLI"
 ```
 
-The last command takes the external file explicitly. It must not substitute synthetic data on failure. Inspect any unsupported record, selector or pin difference before changing the importer. Repeat with hierarchy and a multi-unit symbol before adopting TSX.
+Open `dual.pdf` or `dual.kicad_pro` in that output directory. Keep `divider.kicad_sch` with the root schematic. Inspect `source.json` for the original builder output and `mapping.json` for the path-to-reference mapping. The two XML netlists and ERC reports show the results before and after KiCad re-saved the project.
+
+### Evidence and limitations
+
+Tested with Bun 1.4.5, tscircuit 0.0.3366, React 19.3.1 and KiCad 10.0.8. The [builder](https://github.com/tscircuit/docs/blob/main/docs/guides/running-tscircuit/programmatically-building-circuits.md) produced no errors or warnings for `dual.tsx`. Both exported netlists matched the independent oracle: five physical parts, 16 pins and six nets. All three pages passed ERC twice.
+
+- **Part identity.** Four [Yageo RC0603FR-0710KL](https://eb.yageo.com/irj/servlet/prt/portal/prtroot/B2B.HomePage) resistors and one [TI LM2904P](https://www.ti.com/product/LM2904/part-details/LM2904P) retain their MPNs, values and mapped KiCad footprints. The adapter compares pin numbers, pad types, pin-to-pin distances and drill sizes with the installed footprints. It does not prove orientation, pad outlines, tolerance, availability or electrical performance.
+- **Hierarchy.** The builder represents both dividers with local R1 and R2 names. The flat C11 importer rejected these duplicate names without the adapter. The adapter maps LEFT to R1/R2 and RIGHT to R3/R4. KiCad uses one shared child file with two instance paths. Editing that file changes both instances. Changing only RIGHT/R2 pin 1 in the input affected only R4.1. The fixed writer correctly refused to short it to the original net.
+- **Multiple units.** The TSX input represents U1 as one eight-pin package. The KiCad adapter supplies the mapping for U1A (1–3), U1B (5–7) and U1C (4 and 8). It checks those numbers against the installed LM2904 symbol. The exported netlist contains one U1. This does not prove that TSX represents independent graphical units itself.
+- **Negative cases.** The trial reverses record order, mutates one connection and rejects duplicate instance names, an inconsistent resistance, missing pads, altered pad spacing and builder errors.
+
+The original `panel.tsx.example` also ran. Its abstract blocks caused twelve missing-footprint errors. Only the projected connectivity records matched the panel oracle. Do not discard builder errors in a production importer.
+
+**Recommendation:** keep TSX as a candidate authoring format. Preserve instance paths and explicit symbol-unit mappings in Copperline. The trial uses a fixed drawing, named nets and one hierarchy level. Test arbitrary connections, deeper hierarchies and human edits before adopting a general importer.
