@@ -107,38 +107,55 @@ static bool close_spec_name(const char *src, char name[CP_NAME_CAP], size_t *pos
     return true;
 }
 
-static bool close_fault(const CpPlatformFile *file)
+static bool close_spec_role(const char *spec, const CpPlatformFile *file,
+                            size_t *pos)
 {
-    char spec[CP_TEST_CLOSE_SPEC_CAP] = {0};
-    char name[CP_NAME_CAP] = {0};
-    if (file == NULL || cp_platform_env_get("COPPERLINE_TEST_FAIL_CLOSE", spec,
-                                            sizeof spec) != CP_ENV_OK) {
-        return false;
-    }
     const char *role = file->writable ? "destination" : "source";
     size_t role_len = file->writable ? 11U : 6U;
     if (!close_spec_prefix(spec, role, role_len)) {
         return false;
     }
-    unsigned wanted = 1U;
-    size_t pos = role_len;
+    *pos = role_len;
+    return true;
+}
+
+static bool close_spec_parse(const char *spec, size_t pos,
+                             const CpPlatformFile *file, unsigned *wanted)
+{
+    *wanted = 1U;
+    if (spec[pos] == '\0') {
+        return true;
+    }
+    if (spec[pos] != ':') {
+        return false;
+    }
+    pos++;
+    char name[CP_NAME_CAP] = {0};
+    if (!close_spec_name(spec, name, &pos)) {
+        return false;
+    }
     if (spec[pos] == ':') {
         pos++;
-        if (!close_spec_name(spec, name, &pos)) {
-            return false;
-        }
-        if (spec[pos] == ':') {
-            pos++;
-            if (!close_spec_count(&spec[pos], &wanted)) {
-                return false;
-            }
-        } else if (spec[pos] != '\0') {
-            return false;
-        }
-        if (name[0] != '\0' && !cp_text_is(file->name, name)) {
+        if (!close_spec_count(&spec[pos], wanted)) {
             return false;
         }
     } else if (spec[pos] != '\0') {
+        return false;
+    }
+    return (bool)(name[0] == '\0' || cp_text_is(file->name, name));
+}
+
+static bool close_fault(const CpPlatformFile *file)
+{
+    char spec[CP_TEST_CLOSE_SPEC_CAP] = {0};
+    if (file == NULL || cp_platform_env_get("COPPERLINE_TEST_FAIL_CLOSE", spec,
+                                            sizeof spec) != CP_ENV_OK) {
+        return false;
+    }
+    size_t pos = 0U;
+    unsigned wanted = 1U;
+    if (!close_spec_role(spec, file, &pos)
+        || !close_spec_parse(spec, pos, file, &wanted)) {
         return false;
     }
     cp_test_close_matches++;
@@ -984,6 +1001,18 @@ CpDirResult cp_platform_mkdir(const char *path)
     return GetLastError() == ERROR_ALREADY_EXISTS ? CP_DIR_EXISTS : CP_DIR_ERROR;
 }
 
+static void dispose_new_handle(HANDLE handle)
+{
+    FILE_DISPOSITION_INFO disposition = {0};
+    disposition.DeleteFile = TRUE;
+    if (SetFileInformationByHandle(handle, FileDispositionInfo, &disposition,
+                                   (DWORD)sizeof disposition) == 0) {
+        close_quiet(handle);
+        return;
+    }
+    close_quiet(handle);
+}
+
 CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
                                      const char *path)
 {
@@ -1000,7 +1029,7 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // 
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
         file->name[0] = '\0';
     }
-    HANDLE handle = CreateFileA(path, GENERIC_WRITE, 0U, NULL, CREATE_NEW,
+    HANDLE handle = CreateFileA(path, GENERIC_WRITE | DELETE, 0U, NULL, CREATE_NEW,
                                 FILE_ATTRIBUTE_NORMAL, NULL);
     if (handle == INVALID_HANDLE_VALUE) {
         return CP_FILE_UNREADABLE;
@@ -1011,7 +1040,7 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // 
         && (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
                                             | FILE_ATTRIBUTE_DEVICE)) == 0U);
     if (!regular || !handle_within_root(handle, root)) {
-        close_quiet(handle);
+        dispose_new_handle(handle);
         return CP_FILE_UNREADABLE;
     }
     file->handle = handle;

@@ -914,6 +914,79 @@ static int cleanup_capture_fixture(CaptureFixture *fx, bool hook_ok)
     return failures;
 }
 
+static int run_file_create_disposal_test(void) // NOLINT(readability-function-size)
+{
+    const char *label = "windows file create disposal";
+    char root[CP_PATH_CAP] = {0};
+    char outside[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(root) || !copy_in_place(root)
+        || !make_temp_dir(outside)) {
+        remove_quiet(root, true);
+        remove_quiet(outside, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char link[CP_PATH_CAP];
+    char nested[CP_PATH_CAP];
+    char inside[CP_PATH_CAP];
+    char existing[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(link, root, "link")
+        || !cp_path_join(nested, link, "created.tmp")
+        || !cp_path_join(inside, root, "inside.tmp")
+        || !cp_path_join(existing, root, "existing.tmp")
+        || !cp_path_join(keep, outside, "keep.txt")
+        || !write_file(keep, "keep")
+        || CreateDirectoryA(link, NULL) == 0
+        || !create_junction(link, outside)) {
+        failures = fail_text(label, "nested fixture setup failed");
+    }
+    CpPlatformFile file;
+    if (failures == 0
+        && cp_platform_file_create(&file, root, nested) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "escaping create was not rejected");
+    }
+    if (failures == 0
+        && GetFileAttributesA(nested) != INVALID_FILE_ATTRIBUTES) {
+        failures = fail_text(label, "rejected nested file was not disposed");
+    }
+    if (failures == 0 && !write_file(existing, "old")) {
+        failures = fail_text(label, "exclusive fixture write failed");
+    }
+    if (failures == 0
+        && cp_platform_file_create(&file, root, existing) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "exclusive create accepted existing file");
+    }
+    if (failures == 0 && !read_file(root, existing, "old")) {
+        failures = fail_text(label, "existing file changed on refusal");
+    }
+    if (failures == 0 && !read_file(NULL, keep, "keep")) {
+        failures = fail_text(label, "unowned sibling file changed");
+    }
+    if (failures == 0
+        && cp_platform_file_create(&file, root, inside) != CP_FILE_OK) {
+        failures = fail_text(label, "inside create failed");
+    }
+    if (failures == 0
+        && cp_platform_file_write(&file, "abc", 3U) != CP_FILE_OK) {
+        failures = fail_text(label, "inside write failed");
+    }
+    if (failures == 0 && !cp_platform_file_close(&file)) {
+        failures = fail_text(label, "inside close failed");
+    }
+    if (failures == 0 && !read_file(root, inside, "abc")) {
+        failures = fail_text(label, "inside content differs");
+    }
+    remove_quiet(nested, false);
+    remove_quiet(inside, false);
+    remove_quiet(existing, false);
+    remove_quiet(keep, false);
+    remove_quiet(link, true);
+    remove_quiet(outside, true);
+    remove_quiet(root, true);
+    return failures;
+}
+
 static int run_capture_redirect_probe(CaptureFixture *fx)
 {
     const char *label = "capture temp redirection";
@@ -977,6 +1050,7 @@ int main(int argc, char **argv)
     failures += run_normalize_prefix_test();
     failures += run_open_confinement_test();
     failures += run_case_confinement_test();
+    failures += run_file_create_disposal_test();
     failures += run_capture_redirect_test();
     failures += run_spawn_args_test();
     if (failures != 0) {

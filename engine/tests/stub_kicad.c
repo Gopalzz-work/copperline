@@ -485,7 +485,7 @@ static bool stage_root_for_sheet(const char *sheet_path, char out[CP_PATH_CAP])
     return true;
 }
 
-static int write_stub_text(const char *path, const char *text)
+static int write_stub_text(const char *path, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
 {
     FILE *file = fopen(path, "wb");
     if (file == NULL) {

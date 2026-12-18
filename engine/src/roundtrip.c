@@ -666,39 +666,51 @@ static bool rt_cleanup_unlink(const char *path, CpEntryKind kind)
     return false;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_cleanup_list(const char *dir, char names[][CP_NAME_CAP],
+                            size_t *listed, unsigned *work)
+{
+    CpScanStatus scan = cp_platform_list_names(dir, names,
+                                               CP_MAX_SCAN_ENTRIES, listed);
+    if (scan != CP_SCAN_OK) {
+        return false;
+    }
+    *work += (unsigned)*listed;
+    if (*work > RT_CLEAN_MAX_ENTRIES) {
+        return false;
+    }
+    cp_name_sort(names, *listed);
+    return true;
+}
+
+static int rt_cleanup_entry(const char *dir, const char *name,
+                            char subdir[CP_PATH_CAP])
+{
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(path, dir, name)) {
+        return -1;
+    }
+    CpEntryKind kind = cp_platform_entry_kind(path);
+    if (kind == CP_ENTRY_NONE) {
+        return 0;
+    }
+    if (kind == CP_ENTRY_DIR) {
+        return cp_copy(subdir, CP_PATH_CAP, path) ? 1 : -1;
+    }
+    return rt_cleanup_unlink(path, kind) ? 0 : -1;
+}
+
 static int rt_cleanup_scan_dir(const char *dir, char subdir[CP_PATH_CAP],
                                unsigned *work)
 {
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
-    CpScanStatus scan = cp_platform_list_names(dir, names,
-                                               CP_MAX_SCAN_ENTRIES, &listed);
-    if (scan != CP_SCAN_OK) {
+    if (!rt_cleanup_list(dir, names, &listed, work)) {
         return -1;
     }
-    *work += (unsigned)listed;
-    if (*work > RT_CLEAN_MAX_ENTRIES) {
-        return -1;
-    }
-    cp_name_sort(names, listed);
     for (size_t i = 0U; i < listed; ++i) {
-        char path[CP_PATH_CAP];
-        if (!cp_path_join(path, dir, names[i])) {
-            return -1;
-        }
-        CpEntryKind kind = cp_platform_entry_kind(path);
-        if (kind == CP_ENTRY_NONE) {
-            continue;
-        }
-        if (kind == CP_ENTRY_DIR) {
-            if (!cp_copy(subdir, CP_PATH_CAP, path)) {
-                return -1;
-            }
-            return 1;
-        }
-        if (!rt_cleanup_unlink(path, kind)) {
-            return -1;
+        int step = rt_cleanup_entry(dir, names[i], subdir);
+        if (step != 0) {
+            return step;
         }
     }
     return 0;
@@ -711,6 +723,24 @@ static bool rt_cleanup_push(CleanStack *state, const char *subdir)
         return false;
     }
     state->depth++;
+    return true;
+}
+
+static bool rt_cleanup_step(CleanStack *state)
+{
+    char subdir[CP_PATH_CAP];
+    int step = rt_cleanup_scan_dir(state->stack[state->depth - 1U], subdir,
+                                   &state->work);
+    if (step < 0) {
+        return false;
+    }
+    if (step > 0) {
+        return rt_cleanup_push(state, subdir);
+    }
+    if (!cp_platform_rmdir(state->stack[state->depth - 1U])) {
+        return false;
+    }
+    state->depth--;
     return true;
 }
 
@@ -731,22 +761,9 @@ static bool rt_cleanup_tree(const char *stage_root)
         return false;
     }
     while (state.depth > 0U) {
-        char subdir[CP_PATH_CAP];
-        int step = rt_cleanup_scan_dir(state.stack[state.depth - 1U], subdir,
-                                       &state.work);
-        if (step < 0) {
+        if (!rt_cleanup_step(&state)) {
             return false;
         }
-        if (step > 0) {
-            if (!rt_cleanup_push(&state, subdir)) {
-                return false;
-            }
-            continue;
-        }
-        if (!cp_platform_rmdir(state.stack[state.depth - 1U])) {
-            return false;
-        }
-        state.depth--;
     }
     return true;
 }
@@ -1791,11 +1808,10 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     if (!cp_platform_rename(stage_root, dest)) {
         if (!rt_cleanup_tree(stage_root)) {
             rt_set_cleanup_failed(&context->error);
-        } else {
-            rt_set_io(&context->error, "publish_failed",
-                "Cannot publish the complete copy to its destination.");
+            return false;
         }
-        return false;
+        return rt_set_io(&context->error, "publish_failed",
+            "Cannot publish the complete copy to its destination.");
     }
     rt_sort_changed(result);
     rt_build_summary(result);

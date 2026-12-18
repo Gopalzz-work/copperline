@@ -30,118 +30,65 @@ static unsigned cp_test_events; // NOLINT(cppcoreguidelines-avoid-non-const-glob
 static unsigned cp_test_eintr_remaining; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_close_matches; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_write_eintr_remaining; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
+void cp_test_set_write_eintr(unsigned count);
+void cp_test_set_short_writes(unsigned count);
 unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
-bool cp_test_close_fault(const CpPlatformFile *file);
-
-void cp_test_reset_faults(void)
+static bool close_spec_role(const char *spec, const CpPlatformFile *file,
+                            size_t *pos)
 {
-    cp_test_events = 0U;
-    cp_test_eintr_remaining = 0U;
-    cp_test_file_closes = 0U;
-    cp_test_close_matches = 0U;
-}
-
-void cp_test_reset_file_close_count(void)
-{
-    cp_test_file_closes = 0U;
-}
-
-unsigned cp_test_file_close_count(void)
-{
-    return cp_test_file_closes;
-}
-
-void cp_test_set_eintr(unsigned count)
-{
-    cp_test_eintr_remaining = count;
-}
-
-unsigned cp_test_capture_events(void)
-{
-    return cp_test_events;
-}
-
-static bool close_spec_prefix(const char *spec, const char *role, size_t len)
-{
-    for (size_t i = 0U; i < len; ++i) {
-        if (spec[i] != role[i]) {
-            return false;
-        }
-    }
-    return (bool)(spec[len] == '\0' || spec[len] == ':');
-}
-
-static bool close_spec_count(const char *text, unsigned *count)
-{
-    unsigned value = 0U;
-    size_t digits = 0U;
-    for (; text[digits] >= '0' && text[digits] <= '9'; ++digits) {
-        value = value * 10U + (unsigned)(text[digits] - '0');
-        if (value > 10000U) {
-            return false;
-        }
-    }
-    if (digits == 0U || text[digits] != '\0' || value == 0U) {
-        return false;
-    }
-    *count = value;
-    return true;
-}
-
-static bool close_spec_name(const char *src, char name[CP_NAME_CAP], size_t *pos)
-{
-    size_t at = *pos;
-    size_t len = 0U;
-    while (src[at] != '\0' && src[at] != ':') {
-        if (len + 1U >= CP_NAME_CAP) {
-            return false;
-        }
-        name[len] = src[at];
-        len++;
-        at++;
-    }
-    name[len] = '\0';
-    *pos = at;
-    return true;
-}
-
-bool cp_test_close_fault(const CpPlatformFile *file)
-{
-    char spec[CP_TEST_CLOSE_SPEC_CAP] = {0};
-    char name[CP_NAME_CAP] = {0};
-    if (file == NULL || cp_platform_env_get("COPPERLINE_TEST_FAIL_CLOSE", spec,
-                                            sizeof spec) != CP_ENV_OK) {
-        return false;
-    }
     const char *role = file->writable ? "destination" : "source";
     size_t role_len = file->writable ? 11U : 6U;
     if (!close_spec_prefix(spec, role, role_len)) {
         return false;
     }
-    unsigned wanted = 1U;
-    size_t pos = role_len;
+    *pos = role_len;
+    return true;
+}
+
+static bool close_spec_parse(const char *spec, size_t pos,
+                             const CpPlatformFile *file, unsigned *wanted)
+{
+    *wanted = 1U;
+    if (spec[pos] == '\0') {
+        return true;
+    }
+    if (spec[pos] != ':') {
+        return false;
+    }
+    pos++;
+    char name[CP_NAME_CAP] = {0};
+    if (!close_spec_name(spec, name, &pos)) {
+        return false;
+    }
     if (spec[pos] == ':') {
         pos++;
-        if (!close_spec_name(spec, name, &pos)) {
-            return false;
-        }
-        if (spec[pos] == ':') {
-            pos++;
-            if (!close_spec_count(&spec[pos], &wanted)) {
-                return false;
-            }
-        } else if (spec[pos] != '\0') {
-            return false;
-        }
-        if (name[0] != '\0' && !cp_text_is(file->name, name)) {
+        if (!close_spec_count(&spec[pos], wanted)) {
             return false;
         }
     } else if (spec[pos] != '\0') {
+        return false;
+    }
+    return (bool)(name[0] == '\0' || cp_text_is(file->name, name));
+}
+
+bool cp_test_close_fault(const CpPlatformFile *file)
+{
+    char spec[CP_TEST_CLOSE_SPEC_CAP] = {0};
+    if (file == NULL || cp_platform_env_get("COPPERLINE_TEST_FAIL_CLOSE", spec,
+                                            sizeof spec) != CP_ENV_OK) {
+        return false;
+    }
+    size_t pos = 0U;
+    unsigned wanted = 1U;
+    if (!close_spec_role(spec, file, &pos)
+        || !close_spec_parse(spec, pos, file, &wanted)) {
         return false;
     }
     cp_test_close_matches++;
@@ -636,7 +583,21 @@ static ssize_t write_chunk_retry(int fd, const char *data, size_t len)
 {
     ssize_t part = -1;
     for (unsigned attempt = 0U; attempt < POSIX_READ_EINTR_MAX; ++attempt) {
-        part = write(fd, data, len);
+#ifdef COPPERLINE_TEST_FAULTS
+        if (cp_test_write_eintr_remaining > 0U) {
+            cp_test_write_eintr_remaining--;
+            errno = EINTR;
+            continue;
+        }
+#endif
+        size_t want = len;
+#ifdef COPPERLINE_TEST_FAULTS
+        if (cp_test_short_writes > 0U && want > 1U) {
+            cp_test_short_writes--;
+            want = want / 2U;
+        }
+#endif
+        part = write(fd, data, want);
         if (part >= 0 || errno != EINTR) {
             break;
         }
