@@ -130,6 +130,9 @@ jobs:
           done
           for case in production_install production_cleanup unit_path_join \
             installed_inspect_synthetic installed_tested_builds \
+            unit_profile_data fuzz_replay unit_coverage_gate \
+            unit_junit_check unit_qualification_gate unit_workflow_policy \
+            unit_script_policy installed_qualification \
             installed_input_preservation \
             installed_s6_missing_cli installed_s6_unsupported_version \
             installed_s6_missing_symbols installed_s6_missing_footprints \
@@ -167,9 +170,51 @@ jobs:
           path: native/functional.xml
           if-no-files-found: error
 
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        compiler: [gcc, clang]
+        mode: [Debug, Release]
+        exclude:
+          - os: macos-15
+            compiler: gcc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CC: ${{ matrix.compiler }}
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y ninja-build
+          else
+            brew install ninja
+          fi
+      - name: Build and test the owned engine
+        run: bash .github/checks/engine-matrix.sh ${{ matrix.mode }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: >-
+            engine-${{ matrix.os }}-${{ matrix.compiler }}-${{ matrix.mode }}
+          path: evidence/matrix/
+          if-no-files-found: error
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 40
+    env:
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
     strategy:
       fail-fast: false
       matrix:
@@ -177,11 +222,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.5
       - *trial
+      - name: Test revision guard failure proofs
+        run: ./.github/checks/revision-guard-test.ps1
+      - name: Test PowerShell Actions wrapper exit propagation
+        run: ./.github/checks/revision-guard-wrapper-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -202,7 +252,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-engine-${{ matrix.mode }}
-          path: engine-build/functional.xml
+          path: evidence/matrix/
           if-no-files-found: error
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
@@ -226,13 +276,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [verify, coverage, fuzz, performance, simulate]
+        check:
+          - verify
+          - engine-static
+          - engine-sanitize
+          - engine-tsan
+          - engine-coverage
+          - engine-fuzz
+          - engine-qualify
+          - coverage
+          - fuzz
+          - performance
+          - simulate
     env:
       CC: clang
       CXX: clang++
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -255,6 +319,9 @@ jobs:
       - name: Test verify failure diagnostics properties
         if: matrix.check == 'verify'
         run: bash .github/checks/verify-diagnostics-test.sh
+      - name: Test revision guard failure proofs
+        if: matrix.check == 'verify'
+        run: bash .github/checks/revision-guard-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
@@ -315,6 +382,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends omc ngspice
           bash .github/checks/simulate.sh
+      - if: matrix.check == 'engine-static'
+        run: |
+          sudo apt-get install -y clang-tidy cppcheck
+          bash .github/checks/engine-static.sh
+      - if: matrix.check == 'engine-sanitize'
+        run: bash .github/checks/engine-sanitize.sh
+      - if: matrix.check == 'engine-tsan'
+        run: |
+          bash .github/checks/engine-tsan-test.sh
+          bash .github/checks/engine-tsan.sh
+          bash .github/checks/engine-tsan.sh --force
+      - if: matrix.check == 'engine-coverage'
+        run: |
+          sudo apt-get install -y llvm
+          bash .github/checks/engine-coverage.sh
+      - if: matrix.check == 'engine-fuzz'
+        run: |
+          sudo apt-get install -y afl++
+          bash .github/checks/engine-fuzz-test.sh
+          bash .github/checks/engine-fuzz.sh
+      - if: matrix.check == 'engine-qualify'
+        run: bash .github/checks/engine-qualify.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -323,6 +412,8 @@ jobs:
             evidence/
             fuzz/*/default/crashes/
             fuzz/*/default/hangs/
+            fuzz/engine/*/default/crashes/
+            fuzz/engine/*/default/hangs/
           if-no-files-found: error
 
   production:
@@ -366,7 +457,7 @@ jobs:
 
   required:
     name: Copperline required checks
-    needs: [portable, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -374,11 +465,13 @@ jobs:
       - name: Reject failure, cancellation or skipped jobs
         env:
           PORTABLE: ${{ needs.portable.result }}
+          ENGINE: ${{ needs.engine.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
         run: |
           test "$PORTABLE" = success
+          test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success

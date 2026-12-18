@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "kicad_adapter.h"
+#include "copperline_build_profile.h"
 #include "platform/platform.h"
 #include "text.h"
 
@@ -12,11 +13,6 @@ typedef struct {
     size_t start;
     size_t end;
 } Range;
-
-static const CpTestedBuild tested_builds[] = {
-    {"10.0.8", "e432beac2668303194ba2040274f9e5efe773fc0"},
-    {"10.0.8", "0000000000000000000000000000000000000000"}
-};
 
 static void copy_status(char out[24], const char *value)
 {
@@ -99,12 +95,12 @@ const char *cp_adapter_footprint_name(void)
 
 const char *cp_adapter_tested_version(void)
 {
-    return tested_builds[0].version;
+    return COPPERLINE_TESTED_VERSION;
 }
 
 size_t cp_adapter_tested_build_count(void)
 {
-    return sizeof tested_builds / sizeof tested_builds[0];
+    return sizeof cp_profile_builds / sizeof cp_profile_builds[0];
 }
 
 const CpTestedBuild *cp_adapter_tested_build(size_t index)
@@ -112,7 +108,7 @@ const CpTestedBuild *cp_adapter_tested_build(size_t index)
     if (index >= cp_adapter_tested_build_count()) {
         return NULL;
     }
-    return &tested_builds[index];
+    return &cp_profile_builds[index];
 }
 
 bool cp_adapter_is_tested_build(const char *version, const char *commit)
@@ -121,7 +117,7 @@ bool cp_adapter_is_tested_build(const char *version, const char *commit)
         return false;
     }
     for (size_t i = 0U; i < cp_adapter_tested_build_count(); ++i) {
-        const CpTestedBuild *build = &tested_builds[i];
+        const CpTestedBuild *build = &cp_profile_builds[i];
         if (cp_text_is(version, build->version)
             && cp_hex_equals_ci(commit, build->commit)) {
             return true;
