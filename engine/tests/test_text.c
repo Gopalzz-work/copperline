@@ -1,0 +1,719 @@
+#include <stdio.h>
+#include <string.h>
+#include "../src/cp_limits.h"
+#include "../src/json_parse.h"
+#include "../src/platform/platform.h"
+#include "../src/sexpr.h"
+#include "../src/status.h"
+#include "../src/text.h"
+
+enum { GUARD_BYTES = 16 };
+
+typedef struct {
+    unsigned char before[GUARD_BYTES];
+    char out[CP_PATH_CAP];
+    unsigned char after[GUARD_BYTES];
+} GuardedPath;
+
+typedef struct {
+    char ref_ok[CP_NAME_CAP];
+    char ref_over[CP_NAME_CAP + 1U];
+    char value_ok[CP_NAME_CAP];
+    char value_over[CP_NAME_CAP + 1U];
+    char lib_ok[CP_LIB_ID_CAP];
+    char lib_over[CP_LIB_ID_CAP + 1U];
+    char footprint_ok[CP_FOOTPRINT_CAP];
+    char footprint_over[CP_FOOTPRINT_CAP + 1U];
+    char path_ok[CP_INSTANCE_CAP];
+    char path_over[CP_INSTANCE_CAP + 1U];
+    char sheet_ok[CP_SHEET_FILE_CAP];
+    char sheet_over[CP_SHEET_FILE_CAP + 1U];
+} FieldBuffers;
+
+static void fill_bytes(void *dst, size_t len, unsigned char value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    unsigned char *bytes = dst;
+    for (size_t i = 0U; i < len; ++i) {
+        bytes[i] = value;
+    }
+}
+
+static void copy_prefix(char *dst, const char *prefix, size_t len)
+{
+    for (size_t i = 0U; i < len; ++i) {
+        dst[i] = prefix[i];
+    }
+}
+
+static int fail_text(const char *label, const char *what)
+{
+    if (fputs("FAIL ", stderr) == EOF || fputs(label, stderr) == EOF
+        || fputs(": ", stderr) == EOF || fputs(what, stderr) == EOF
+        || fputc('\n', stderr) == EOF) {
+        return 1;
+    }
+    return 1;
+}
+
+static int fail_status(const char *label, CpSexprStatus expected,
+                       CpSexprStatus got)
+{
+    char detail[128] = {0};
+    CpText text;
+    cp_text_init(&text, detail, sizeof detail);
+    cp_text_add(&text, "expected status ");
+    cp_text_uint(&text, (unsigned long long)expected);
+    cp_text_add(&text, ", got ");
+    cp_text_uint(&text, (unsigned long long)got);
+    if (text.failed) {
+        return fail_text(label, "status mismatch");
+    }
+    return fail_text(label, detail);
+}
+
+static int guard_intact(const GuardedPath *guarded)
+{
+    for (size_t i = 0U; i < GUARD_BYTES; ++i) {
+        if (guarded->before[i] != 0xA5U || guarded->after[i] != 0x5AU) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void guard_prepare(GuardedPath *guarded)
+{
+    fill_bytes(guarded->before, sizeof guarded->before, 0xA5U);
+    fill_bytes(guarded->out, sizeof guarded->out, 0xCCU);
+    fill_bytes(guarded->after, sizeof guarded->after, 0x5AU);
+}
+
+static void fill_base(char *base, size_t length, char value, int trailing_slash) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (size_t i = 0U; i < length; ++i) {
+        base[i] = value;
+    }
+    if (trailing_slash != 0 && length > 0U) {
+        base[length - 1U] = '/';
+    }
+    base[length] = '\0';
+}
+
+static int expect_false(const char *base, const char *name, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    GuardedPath guarded;
+    guard_prepare(&guarded);
+    if (cp_path_join(guarded.out, base, name)) {
+        return fail_text(label, "expected false");
+    }
+    if (!guard_intact(&guarded)) {
+        return fail_text(label, "guard bytes changed");
+    }
+    return 0;
+}
+
+static int expect_true(const char *base, const char *name, const char *expected, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *label)
+{
+    GuardedPath guarded;
+    guard_prepare(&guarded);
+    if (!cp_path_join(guarded.out, base, name)) {
+        return fail_text(label, "expected true");
+    }
+    if (!guard_intact(&guarded)) {
+        return fail_text(label, "guard bytes changed");
+    }
+    if (strcmp(guarded.out, expected) != 0) {
+        return fail_text(label, "unexpected result");
+    }
+    return 0;
+}
+
+static int build_symbol_text(char *out, size_t cap, const char *lib_id,
+                             const char *reference, const char *value,
+                             const char *footprint, const char *inst_path)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, "(kicad_sch (version 20260306) (uuid \"11111111-1111-4111-8111-111111111111\")\n");
+    cp_text_add(&text, "(symbol (lib_id \"");
+    cp_text_add(&text, lib_id);
+    cp_text_add(&text, "\") (property \"Reference\" \"");
+    cp_text_add(&text, reference);
+    cp_text_add(&text, "\") (property \"Value\" \"");
+    cp_text_add(&text, value);
+    cp_text_add(&text, "\") (property \"Footprint\" \"");
+    cp_text_add(&text, footprint);
+    cp_text_add(&text, "\") (uuid \"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\")");
+    if (inst_path != NULL) {
+        cp_text_add(&text, " (instances (project \"p\" (path \"");
+        cp_text_add(&text, inst_path);
+        cp_text_add(&text, "\" (reference \"R1\") (unit 1))))");
+    }
+    cp_text_add(&text, ")\n)\n");
+    return text.failed ? 1 : 0;
+}
+
+static int build_sheet_text(char *out, size_t cap, const char *sheet_file)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, "(kicad_sch (version 20260306) (uuid \"11111111-1111-4111-8111-111111111111\")\n");
+    cp_text_add(&text, "(sheet (uuid \"22222222-2222-4222-8222-222222222222\")");
+    cp_text_add(&text, " (property \"Sheetname\" \"Power\") (property \"Sheetfile\" \"");
+    cp_text_add(&text, sheet_file);
+    cp_text_add(&text, "\"))\n)\n");
+    return text.failed ? 1 : 0;
+}
+
+static int parse_symbol_fields(const char *lib_id, const char *reference,
+                               const char *value, const char *footprint,
+                               const char *inst_path, CpSexprStatus expected,
+                               const char *label)
+{
+    char text[4096];
+    ParsedChildSheet children[2];
+    ParsedPart parts[2];
+    ParsedLabel labels[2];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 2U;
+    result.labels = labels;
+    result.label_cap = 2U;
+    if (build_symbol_text(text, sizeof text, lib_id, reference, value,
+                          footprint, inst_path) != 0) {
+        return fail_text(label, "fixture text too long");
+    }
+    size_t len = strlen(text);
+    CpSexprStatus status = cp_sheet_parse(text, len,
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != expected) {
+        return fail_status(label, expected, status);
+    }
+    if (expected == CP_SEXPR_OK) {
+        if (result.part_count != 1U) {
+            return fail_text(label, "expected one part");
+        }
+        if (strcmp(result.parts[0].reference, reference) != 0
+            || strcmp(result.parts[0].value, value) != 0
+            || strcmp(result.parts[0].library_id, lib_id) != 0
+            || strcmp(result.parts[0].footprint, footprint) != 0) {
+            return fail_text(label, "parsed fields differ");
+        }
+    }
+    return 0;
+}
+
+static int parse_sheet_file(const char *sheet_file, CpSexprStatus expected,
+                            const char *label)
+{
+    char text[2048];
+    ParsedChildSheet children[2];
+    ParsedPart parts[2];
+    ParsedLabel labels[2];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 2U;
+    result.labels = labels;
+    result.label_cap = 2U;
+    if (build_sheet_text(text, sizeof text, sheet_file) != 0) {
+        return fail_text(label, "fixture text too long");
+    }
+    size_t len = strlen(text);
+    CpSexprStatus status = cp_sheet_parse(text, len,
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != expected) {
+        return fail_status(label, expected, status);
+    }
+    if (expected == CP_SEXPR_OK) {
+        if (result.child_count != 1U
+            || strcmp(result.children[0].file, sheet_file) != 0) {
+            return fail_text(label, "parsed sheet file differs");
+        }
+    }
+    return 0;
+}
+
+static void init_field_buffers(FieldBuffers *buffers)
+{
+    fill_bytes(buffers->ref_ok, sizeof buffers->ref_ok - 1U, (unsigned char)'R');
+    buffers->ref_ok[sizeof buffers->ref_ok - 1U] = '\0';
+    fill_bytes(buffers->ref_over, sizeof buffers->ref_over - 1U, (unsigned char)'R');
+    buffers->ref_over[sizeof buffers->ref_over - 1U] = '\0';
+    fill_bytes(buffers->value_ok, sizeof buffers->value_ok - 1U, (unsigned char)'V');
+    buffers->value_ok[sizeof buffers->value_ok - 1U] = '\0';
+    fill_bytes(buffers->value_over, sizeof buffers->value_over - 1U, (unsigned char)'V');
+    buffers->value_over[sizeof buffers->value_over - 1U] = '\0';
+    copy_prefix(buffers->lib_ok, "Device:", 7U);
+    fill_bytes(buffers->lib_ok + 7U, sizeof buffers->lib_ok - 8U, (unsigned char)'L');
+    buffers->lib_ok[sizeof buffers->lib_ok - 1U] = '\0';
+    copy_prefix(buffers->lib_over, "Device:", 7U);
+    fill_bytes(buffers->lib_over + 7U, sizeof buffers->lib_over - 8U, (unsigned char)'L');
+    buffers->lib_over[sizeof buffers->lib_over - 1U] = '\0';
+    fill_bytes(buffers->footprint_ok, sizeof buffers->footprint_ok - 1U,
+               (unsigned char)'F');
+    buffers->footprint_ok[sizeof buffers->footprint_ok - 1U] = '\0';
+    fill_bytes(buffers->footprint_over, sizeof buffers->footprint_over - 1U,
+               (unsigned char)'F');
+    buffers->footprint_over[sizeof buffers->footprint_over - 1U] = '\0';
+    buffers->path_ok[0] = '/';
+    fill_bytes(buffers->path_ok + 1U, sizeof buffers->path_ok - 2U,
+               (unsigned char)'P');
+    buffers->path_ok[sizeof buffers->path_ok - 1U] = '\0';
+    buffers->path_over[0] = '/';
+    fill_bytes(buffers->path_over + 1U, sizeof buffers->path_over - 2U,
+               (unsigned char)'P');
+    buffers->path_over[sizeof buffers->path_over - 1U] = '\0';
+    fill_bytes(buffers->sheet_ok, sizeof buffers->sheet_ok - 1U, (unsigned char)'S');
+    buffers->sheet_ok[sizeof buffers->sheet_ok - 1U] = '\0';
+    fill_bytes(buffers->sheet_over, sizeof buffers->sheet_over - 1U,
+               (unsigned char)'S');
+    buffers->sheet_over[sizeof buffers->sheet_over - 1U] = '\0';
+}
+
+static int run_accept_tests(const FieldBuffers *b)
+{
+    int failures = 0;
+    failures += parse_symbol_fields("Device:R", b->ref_ok, "1k", "FP", NULL,
+        CP_SEXPR_OK, "reference at max");
+    failures += parse_symbol_fields("Device:R", "R1", b->value_ok, "FP", NULL,
+        CP_SEXPR_OK, "value at max");
+    failures += parse_symbol_fields(b->lib_ok, "R1", "1k", "FP", NULL,
+        CP_SEXPR_OK, "lib_id at max");
+    failures += parse_symbol_fields("Device:R", "R1", "1k", b->footprint_ok, NULL,
+        CP_SEXPR_OK, "footprint at max");
+    failures += parse_symbol_fields("Device:R", "R1", "1k", "FP", b->path_ok,
+        CP_SEXPR_OK, "instance path at max");
+    failures += parse_sheet_file(b->sheet_ok, CP_SEXPR_OK, "sheet file at max");
+    return failures;
+}
+
+static int run_over_tests(const FieldBuffers *b)
+{
+    int failures = 0;
+    failures += parse_symbol_fields("Device:R", b->ref_over, "1k", "FP", NULL,
+        CP_SEXPR_LIMIT, "reference over max");
+    failures += parse_symbol_fields("Device:R", "R1", b->value_over, "FP", NULL,
+        CP_SEXPR_LIMIT, "value over max");
+    failures += parse_symbol_fields(b->lib_over, "R1", "1k", "FP", NULL,
+        CP_SEXPR_LIMIT, "lib_id over max");
+    failures += parse_symbol_fields("Device:R", "R1", "1k", b->footprint_over, NULL,
+        CP_SEXPR_LIMIT, "footprint over max");
+    failures += parse_symbol_fields("Device:R", "R1", "1k", "FP", b->path_over,
+        CP_SEXPR_LIMIT, "instance path over max");
+    failures += parse_sheet_file(b->sheet_over, CP_SEXPR_LIMIT, "sheet file over max");
+    failures += parse_symbol_fields("Device:R", "R\x7f", "1k", "FP", NULL,
+        CP_SEXPR_FIELD, "invalid field character");
+    failures += parse_symbol_fields("Device:R", "R\x80", "1k", "FP", NULL,
+        CP_SEXPR_MALFORMED, "invalid utf8 field");
+    return failures;
+}
+
+static int run_sexpr_field_tests(void)
+{
+    FieldBuffers buffers;
+    init_field_buffers(&buffers);
+    return run_accept_tests(&buffers) + run_over_tests(&buffers);
+}
+
+static int expect_basename(const char *path, CpPathNameResult expected,
+                           const char *expected_name, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char out[CP_NAME_CAP];
+    fill_bytes(out, sizeof out, 0xCCU);
+    if (cp_path_basename(out, path) != expected) {
+        return fail_text(label, "basename result differs");
+    }
+    if (expected == CP_PATH_NAME_OK
+        && (expected_name == NULL || strcmp(out, expected_name) != 0)) {
+        return fail_text(label, "basename text differs");
+    }
+    return 0;
+}
+
+static int run_basename_tests(void)
+{
+    char path[CP_PATH_CAP];
+    char expected[CP_NAME_CAP];
+    int failures = 0;
+    for (size_t i = 0U; i < 127U; ++i) {
+        path[1U + i] = 'b';
+        expected[i] = 'b';
+    }
+    path[0] = '/';
+    path[128] = '\0';
+    expected[127] = '\0';
+    failures += expect_basename(path, CP_PATH_NAME_OK, expected,
+                                "basename 127 bytes accepted");
+    path[1U + 127U] = 'c';
+    path[129] = '\0';
+    failures += expect_basename(path, CP_PATH_NAME_LIMIT, NULL,
+                                "basename 128 bytes over limit");
+    failures += expect_basename("/", CP_PATH_NAME_INVALID, NULL,
+                                "root path has no basename");
+    failures += expect_basename("", CP_PATH_NAME_INVALID, NULL,
+                                "empty path basename");
+    failures += expect_basename("name", CP_PATH_NAME_OK, "name",
+                                "relative basename accepted");
+    return failures;
+}
+
+static int check_cond(int value, const char *label, const char *what)
+{
+    if (value == 0) {
+        return fail_text(label, what);
+    }
+    return 0;
+}
+
+static int json_parse_run(const char *text, CpJsonSchema schema, JsonFacts *facts,
+                          bool expected, const char *label)
+{
+    bool ok = cp_json_parse(text, strlen(text), schema, facts);
+    return check_cond(ok == expected, label, "parse result differs");
+}
+
+static int run_json_utf8_tests(void)
+{
+    const char *label = "json utf8 ignored strings";
+    JsonFacts facts;
+    int failures = 0;
+    failures += json_parse_run(
+        "{\"meta\":{\"version\":2},\"note\":\"\xC3\xA9\"}",
+        CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(facts.has_project_version && facts.project_version == 2U
+        && !facts.invalid, label, "valid utf8 ignored field rejected");
+    failures += json_parse_run(
+        "{\"meta\":{\"version\":2},\"note\":\"\xFF\"}",
+        CP_JSON_PROJECT, &facts, false, label);
+    failures += json_parse_run(
+        "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\","
+        "\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\","
+        "\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},"
+        "\"libraries\":{\"symbols\":{\"fingerprint\":"
+        "\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
+        "\"fnv1a64:ac4e8c6b11d70a54\"}},\"note\":\"\xC3\xA9\"}",
+        CP_JSON_PROFILE, &facts, true, "profile utf8 ignored string");
+    failures += check_cond(facts.has_schema && !facts.invalid,
+        "profile utf8 ignored string", "valid profile utf8 rejected");
+    failures += json_parse_run(
+        "{\"schema\":\"copperline.toolchain.v1\",\"note\":\"\xFF\"}",
+        CP_JSON_PROFILE, &facts, false, "profile invalid utf8 ignored string");
+    failures += check_cond(cp_utf8_valid("a\xC3\xA9", 3U)
+        && !cp_utf8_valid("a\xFF", 2U) && !cp_utf8_valid("\xED\xA0\x80", 3U)
+        && !cp_utf8_valid("\xC0\xAF", 2U),
+        "utf8 validator", "utf8 validator boundary differs");
+    return failures;
+}
+
+static int build_profile_with_extra(char *out, size_t cap, const char *extra)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text,
+        "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\","
+        "\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\","
+        "\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},"
+        "\"libraries\":{\"symbols\":{\"fingerprint\":"
+        "\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
+        "\"fnv1a64:ac4e8c6b11d70a54\"}}");
+    cp_text_add(&text, extra);
+    cp_text_char(&text, '}');
+    return text.failed ? fail_text("profile fixture", "text overflow") : 0;
+}
+
+static int run_json_key_tests(void)
+{
+    const char *label = "json key boundaries";
+    JsonFacts facts;
+    int failures = json_parse_run("{\"meta\":{\"version\":1}}",
+        CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(facts.has_project_version && !facts.invalid, label,
+                           "nested version rejected");
+    failures += json_parse_run("{\"meta.version\":1}", CP_JSON_PROJECT,
+                               &facts, true, label);
+    failures += check_cond(!facts.has_project_version, label,
+                           "dotted key matched meta.version");
+    failures += json_parse_run("{\"meta\":{\"version\":3},\"schema\":123,"
+        "\"adapter\":true,\"build\":{\"version\":false},\"libraries\":[]}",
+        CP_JSON_PROJECT, &facts, true, "project schema isolation");
+    failures += check_cond(facts.has_project_version && !facts.invalid
+        && !facts.duplicate, "project schema isolation",
+        "profile fields changed project validation");
+    char profile[1024] = {0};
+    failures += build_profile_with_extra(profile, sizeof profile,
+        ",\"meta\":{\"version\":\"note\"},\"extra\":1");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true,
+                               "profile schema isolation");
+    failures += check_cond(facts.has_build_version && !facts.invalid
+        && !facts.duplicate, "profile schema isolation",
+        "unknown profile fields changed validation");
+    failures += build_profile_with_extra(profile, sizeof profile,
+        ",\"extra\":1,\"extra\":2");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true,
+                               "profile unknown duplicate");
+    failures += check_cond(!facts.duplicate, "profile unknown duplicate",
+                           "unknown duplicate key rejected");
+    failures += json_parse_run("{\"meta.version\":\"x\","
+        "\"libraries.symbols.fingerprint\":\"y\"}", CP_JSON_PROFILE,
+        &facts, true, "profile dotted substitute");
+    failures += check_cond(!facts.has_symbols_fp && !facts.has_build_version,
+        "profile dotted substitute", "dotted key matched nested field");
+    return failures;
+}
+
+static int run_json_duplicate_tests(void)
+{
+    const char *label = "json duplicate queried keys";
+    static const char *const duplicates[] = {
+        "{\"meta\":{\"version\":1,\"version\":null}}",
+        "{\"meta\":{\"version\":1,\"version\":2}}",
+        "{\"meta\":{\"version\":1,\"version\":\"2\"}}",
+        "{\"meta\":{\"version\":1,\"version\":true}}",
+        "{\"meta\":{\"version\":1,\"version\":{}}}",
+        "{\"meta\":{\"version\":1,\"version\":[]}}",
+        "{\"meta\":{\"version\":1},\"meta\":{}}"
+    };
+    JsonFacts facts;
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof duplicates / sizeof duplicates[0]; ++i) {
+        failures += json_parse_run(duplicates[i], CP_JSON_PROJECT, &facts,
+                                   true, label);
+        failures += check_cond((int)facts.duplicate, label,
+                               "duplicate value type missed");
+    }
+    failures += json_parse_run("{\"meta\":{\"version\":1,\"note\":1,"
+        "\"note\":2}}", CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(!facts.duplicate, label,
+                           "unknown duplicate key rejected");
+    char profile[1024] = {0};
+    failures += build_profile_with_extra(profile, sizeof profile,
+                                         ",\"build\":{}");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true, label);
+    failures += check_cond((int)facts.duplicate, label,
+                           "duplicate container key missed");
+    failures += json_parse_run("{\"meta\":{\"version\":{}}}",
+        CP_JSON_PROJECT, &facts, true, "json leaf container");
+    failures += check_cond(facts.invalid && !facts.has_project_version,
+        "json leaf container", "container leaf was accepted");
+    failures += json_parse_run("{\"meta\":{\"version\":null}}",
+        CP_JSON_PROJECT, &facts, true, "json leaf null");
+    failures += check_cond((int)facts.invalid, "json leaf null",
+                           "null leaf was accepted");
+    return failures;
+}
+
+static int parse_raw_sheet(const char *text, CpSexprStatus expected,
+                           const char *label)
+{
+    ParsedChildSheet children[2];
+    ParsedPart parts[2];
+    ParsedLabel labels[4];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 2U;
+    result.labels = labels;
+    result.label_cap = 4U;
+    CpSexprStatus status = cp_sheet_parse(text, strlen(text),
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != expected) {
+        return fail_status(label, expected, status);
+    }
+    return 0;
+}
+
+static int run_sexpr_semantics_tests(void)
+{
+    int failures = 0;
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(note \"\xC3\xA9\"))", CP_SEXPR_OK, "sexpr valid utf8 ignored");
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(note \"\xFF\"))", CP_SEXPR_MALFORMED, "sexpr invalid utf8 ignored");
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(uuid \"22222222-2222-4222-8222-222222222222\"))",
+        CP_SEXPR_MALFORMED, "sexpr duplicate root uuid");
+    return failures;
+}
+
+static int check_power_result(const char *text, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    ParsedChildSheet children[2];
+    ParsedPart parts[4];
+    ParsedLabel labels[4];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 4U;
+    result.labels = labels;
+    result.label_cap = 4U;
+    CpSexprStatus status = cp_sheet_parse(text, strlen(text),
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != CP_SEXPR_OK) {
+        return fail_status(label, CP_SEXPR_OK, status);
+    }
+    int failures = 0;
+    failures += check_cond(result.part_count == 1U
+        && strcmp(result.parts[0].reference, "U1") == 0, label,
+        "IC with power pins was misclassified");
+    failures += check_cond(result.label_count == 2U
+        && strcmp(result.labels[0].name, "GND") == 0
+        && strcmp(result.labels[1].name, "+3V3") == 0
+        && result.labels[0].kind == CP_LABEL_POWER
+        && result.labels[1].kind == CP_LABEL_POWER, label,
+        "power net labels differ");
+    return failures;
+}
+
+static int run_power_semantics_test(void)
+{
+    const char *label = "power symbol semantics";
+    const char *defs =
+        "(lib_symbols "
+        "(symbol \"power:GND\" (power) (symbol \"GND_1_1\" "
+        "(pin power_in line (at 0 0 270) (length 0) (name \"GND\") "
+        "(number \"1\")))) "
+        "(symbol \"power:PWR_FLAG\" (power) (symbol \"PWR_FLAG_1_1\" "
+        "(pin power_out line (at 0 0 90) (length 0) (name \"pwr\") "
+        "(number \"1\")))) "
+        "(symbol \"Custom:+3V3\" (power) (symbol \"+3V3_1_1\" "
+        "(pin power_in line (at 0 0 90) (length 0) (name \"+3V3\") "
+        "(number \"1\")))) "
+        "(symbol \"Device:IC\" (pin power_in line) (pin passive line)))";
+    const char *gnd =
+        "(symbol (lib_id \"power:GND\") (property \"Reference\" \"#PWR01\") "
+        "(property \"Value\" \"GND\") (uuid \"a1\"))";
+    const char *rest =
+        "(symbol (lib_id \"power:PWR_FLAG\") (property \"Reference\" \"#FLG01\") "
+        "(property \"Value\" \"PWR_FLAG\") (uuid \"a2\"))"
+        "(symbol (lib_id \"Custom:+3V3\") (property \"Reference\" \"#PWR02\") "
+        "(property \"Value\" \"+3V3\") (uuid \"a3\"))"
+        "(symbol (lib_id \"Device:IC\") (property \"Reference\" \"U1\") "
+        "(property \"Value\" \"IC\") (uuid \"a4\"))";
+    char text[4096];
+    char before[4096];
+    CpText t;
+    cp_text_init(&t, text, sizeof text);
+    cp_text_add(&t, "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")");
+    cp_text_add(&t, defs);
+    cp_text_add(&t, gnd);
+    cp_text_add(&t, rest);
+    cp_text_add(&t, ")");
+    if (t.failed) {
+        return fail_text(label, "fixture overflow");
+    }
+    CpText b;
+    cp_text_init(&b, before, sizeof before);
+    cp_text_add(&b, "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")");
+    cp_text_add(&b, gnd);
+    cp_text_add(&b, defs);
+    cp_text_add(&b, rest);
+    cp_text_add(&b, ")");
+    if (b.failed) {
+        return fail_text(label, "fixture overflow");
+    }
+    int failures = check_power_result(text, label);
+    failures += check_power_result(before,
+        "power placement before definitions");
+    return failures;
+}
+
+static int run_name_scan_tests(void)
+{
+    const char *label = "directory scan status";
+    char names[4][CP_NAME_CAP];
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    int failures = check_cond(cp_name_scan_add(&scan, "a.kicad_pro", names, 4U)
+        && cp_name_scan_status(&scan) == CP_SCAN_OK && scan.count == 1U,
+        label, "normal end did not complete");
+    cp_name_scan_init(&scan);
+    bool added = cp_name_scan_add(&scan, "a.kicad_pro", names, 4U);
+    cp_name_scan_fail(&scan);
+    failures += check_cond(added && cp_name_scan_status(&scan) == CP_SCAN_ERROR,
+                           label, "read failure not reported");
+    cp_name_scan_init(&scan);
+    bool first = cp_name_scan_add(&scan, "a.kicad_pro", names, 1U);
+    bool second = cp_name_scan_add(&scan, "b.kicad_pro", names, 1U);
+    failures += check_cond(first && !second
+        && cp_name_scan_status(&scan) == CP_SCAN_TRUNCATED,
+        label, "truncation not distinct from failure");
+    return failures;
+}
+
+int main(void)
+{
+    char base[CP_PATH_CAP + 1];
+    int failures = 0;
+
+    fill_base(base, 1023U, 'a', 0);
+    failures += expect_false(base, "kicad-cli", "base1023 no slash kicad-cli");
+    failures += expect_false(base, "x", "base1023 no slash x");
+    failures += expect_false(base, "template/sym-lib-table",
+                             "base1023 no slash table");
+
+    fill_base(base, 1023U, 'a', 1);
+    failures += expect_false(base, "x", "base1023 trailing slash");
+
+    fill_base(base, 1022U, 'a', 0);
+    failures += expect_false(base, "x", "base1022 no slash");
+    failures += expect_false(base, "kicad-cli", "base1022 no slash kicad-cli");
+
+    fill_base(base, 1022U, 'a', 1);
+    {
+        char expected[CP_PATH_CAP];
+        copy_prefix(expected, base, 1022U);
+        expected[1022] = 'x';
+        expected[1023] = '\0';
+        failures += expect_true(base, "x", expected, "base1022 trailing slash x");
+    }
+    failures += expect_false(base, "xy", "base1022 trailing slash two chars");
+
+    fill_base(base, 1021U, 'a', 0);
+    {
+        char expected[CP_PATH_CAP];
+        copy_prefix(expected, base, 1021U);
+        expected[1021] = '/';
+        expected[1022] = 'x';
+        expected[1023] = '\0';
+        failures += expect_true(base, "x", expected, "base1021 no slash x");
+    }
+
+    fill_base(base, 1024U, 'a', 0);
+    failures += expect_false(base, "x", "base1024 no terminator");
+
+    failures += run_sexpr_field_tests();
+    failures += run_basename_tests();
+    failures += run_json_utf8_tests();
+    failures += run_json_key_tests();
+    failures += run_json_duplicate_tests();
+    failures += run_sexpr_semantics_tests();
+    failures += run_power_semantics_test();
+    failures += run_name_scan_tests();
+
+    if (failures != 0) {
+        return 1;
+    }
+    if (puts("PASS unit_path_join") == EOF) {
+        return 1;
+    }
+    return 0;
+}

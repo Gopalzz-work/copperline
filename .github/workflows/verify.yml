@@ -41,7 +41,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjq-dev ninja-build
+          sudo apt-get install -y libjq-dev ninja-build jq
       - if: runner.os == 'macOS'
         run: |
           brew install jq ninja
@@ -53,8 +53,106 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build checker
           ctest --test-dir checker --no-tests=error --output-on-failure
-          ./checker/c-cpp local --project .
-          bash .github/checks/verifier-properties.sh
+          json=local-portable.json
+          print_log_file() {
+            local label="$1"
+            local path="$2"
+            if [[ -n "$path" && -f "$path" ]]; then
+              echo "--- ${label}: ${path} ---" >&2
+              cat "$path" >&2 || true
+            else
+              echo "--- ${label}: missing or unreadable: ${path} ---" >&2
+            fi
+          }
+          print_failure_context() {
+            local message="$1"
+            echo "::error::${message}" >&2
+            if [[ -f "$json" && -s "$json" ]]; then
+              echo "--- c-cpp local JSON report ---" >&2
+              cat "$json" >&2 || true
+              if jq -e . "$json" >/dev/null 2>&1; then
+                echo "--- c-cpp result summary ---" >&2
+                jq -r '(.results // [])[] |
+                  "\(.name): \(.status) required=\(.required) " +
+                  "detail=\(.detail) log=\(.log)"' "$json" >&2 || true
+                for name in normal TEST; do
+                  log_path=$(jq -r --arg name "$name" \
+                    '(.results // [])[] | select(.name == $name) |
+                     .log // empty' "$json" || true)
+                  if [[ -n "$log_path" ]]; then
+                    print_log_file "$name log" "$log_path"
+                  fi
+                done
+              else
+                echo "local-portable.json is not valid JSON" >&2
+              fi
+            else
+              echo "local-portable.json is missing or empty" >&2
+            fi
+          }
+          set +e
+          ./checker/c-cpp local --project . --json \
+            > "$json" 2> local-portable.err
+          status=$?
+          set -e
+          if [[ -s local-portable.err ]]; then
+            echo "--- c-cpp local stderr ---" >&2
+            cat local-portable.err >&2
+          fi
+          if [[ $status -ne 0 ]]; then
+            print_failure_context "c-cpp local exited with status $status"
+            exit 1
+          fi
+          if ! jq -e '.ok and .pipeline == "test" and
+            any(.results[]; .name == "normal" and .status == "PASS" and
+              (.detail | test("^[1-9][0-9]* source entries$"))) and
+            any(.results[]; .name == "TEST" and .status == "PASS") and
+            any(.results[]; .name == "GITHUB-HOSTED" and
+              .status == "SKIPPED")' "$json" >/dev/null; then
+            print_failure_context "c-cpp local report assertions failed"
+            exit 1
+          fi
+          normal_log=$(jq -r '.results[]
+            | select(.name=="normal") | .log' "$json")
+          test_log=$(jq -r '.results[] | select(.name=="TEST") | .log' "$json")
+          if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
+            print_failure_context \
+              "c-cpp local did not produce normal or TEST logs"
+            exit 1
+          fi
+          for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
+            json_parse.c report.c text.c; do
+            if ! grep -q "engine/src/$src" "$normal_log"; then
+              print_failure_context \
+                "normal log is missing owned source entry: engine/src/$src"
+              exit 1
+            fi
+          done
+          for case in production_install production_cleanup unit_path_join \
+            installed_inspect_synthetic installed_tested_builds \
+            installed_input_preservation \
+            installed_s6_missing_cli installed_s6_unsupported_version \
+            installed_s6_missing_symbols installed_s6_missing_footprints \
+            installed_s6_unreadable_libraries \
+            installed_k1_recorded_selection installed_k1_recorded_missing \
+            installed_k1_ambiguous installed_invalid_input installed_limits \
+            installed_unsupported_format installed_timeout \
+            installed_external_tool_failure \
+            installed_subprocess_capture installed_temp_confinement \
+            installed_settings installed_posix_descriptors \
+            unit_cmake_config unit_posix_faults; do
+            pattern="Test[[:space:]]+#[0-9]+:"
+            pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
+            if ! grep -Eq "$pattern" "$test_log"; then
+              print_failure_context \
+                "TEST log is missing passed mandatory case: $case"
+              exit 1
+            fi
+          done
+          if ! bash .github/checks/verifier-properties.sh; then
+            echo "::error::verifier host properties failed" >&2
+            exit 1
+          fi
       - run: |
           cmake -S .ci-fixture/prototype -B native -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ matrix.mode }}
@@ -96,6 +194,16 @@ jobs:
           & $bash -lc "pacman -S --needed --noconfirm $pkg"
       - name: MSVC build and contracts
         run: ./.github/checks/msvc.ps1 -Mode ${{ matrix.mode }} -Build native
+      - name: Build and test the owned engine
+        if: matrix.mode != 'ASan'
+        run: ./.github/checks/msvc-engine.ps1 -Mode ${{ matrix.mode }}
+      - name: Upload Windows engine test report
+        if: always() && matrix.mode != 'ASan'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-engine-${{ matrix.mode }}
+          path: engine-build/functional.xml
+          if-no-files-found: error
       - name: Install qualified KiCad and run the three-sheet fixture
         if: matrix.mode == 'Release'
         run: |
@@ -134,13 +242,19 @@ jobs:
         run: |
           mkdir evidence
           sudo apt-get update
-          sudo apt-get install -y ninja-build libjq-dev clang libclang-rt-dev
+          sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
+      - name: Install exact KiCad 10.0.8 for production verification
+        if: matrix.check == 'verify'
+        run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
         if: matrix.check == 'verify'
         run: |
           bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs
+      - name: Test verify failure diagnostics properties
+        if: matrix.check == 'verify'
+        run: bash .github/checks/verify-diagnostics-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
@@ -211,9 +325,48 @@ jobs:
             fuzz/*/default/hangs/
           if-no-files-found: error
 
+  production:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install exact KiCad 10.0.8 and official libraries
+        run: bash .github/checks/kicad-linux.sh
+      - name: Prepare production build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build jq libjq-dev
+      - name: Build, install and verify the production inspection CLI
+        run: bash .github/checks/verify.sh
+      - name: Confirm production evidence names the candidate revision
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          cmake -DMODE=check \
+            -DMANIFEST="$(pwd)/evidence/production/manifest.json" \
+            -DEXPECTED_REVISION="$CANDIDATE_REVISION" \
+            -DRESULT="$(pwd)/evidence/production/final-gate.json" \
+            -P .github/checks/production-evidence.cmake
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: production-evidence
+          path: |
+            evidence/local.json
+            evidence/local.err
+            evidence/local-diagnostics.log
+            evidence/production/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, windows, engineering]
+    needs: [portable, windows, engineering, production]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -223,7 +376,9 @@ jobs:
           PORTABLE: ${{ needs.portable.result }}
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
+          PRODUCTION: ${{ needs.production.result }}
         run: |
           test "$PORTABLE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
+          test "$PRODUCTION" = success

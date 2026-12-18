@@ -1,0 +1,43 @@
+#ifndef COPPERLINE_TOOLCHAIN_H
+#define COPPERLINE_TOOLCHAIN_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "kicad_adapter.h"
+#include "status.h"
+
+typedef struct {
+    bool present;
+    char schema[48];
+    char adapter[32];
+    char profile_id[48];
+    char build_version[CP_VERSION_CAP];
+    char build_commit[CP_COMMIT_CAP];
+    char symbols_fingerprint[32];
+    char footprints_fingerprint[32];
+} RecordedProfile;
+
+typedef struct {
+    RecordedProfile recorded;
+    CpCandidate candidates[CP_MAX_CANDIDATES];
+    size_t candidate_count;
+    int selected_index;
+    char selection_reason[32];
+    bool has_explicit_cli;
+    bool has_explicit_share;
+    bool explicit_missing;
+    char explicit_cli[CP_PATH_CAP];
+    char explicit_share[CP_PATH_CAP];
+    unsigned timeout_ms;
+    bool limit_exceeded;
+} CpToolchain;
+
+/* Parse copperline-toolchain.json. Malformed fields are invalid input (exit 2). */
+bool cp_recorded_profile_parse(const char *text, size_t len,
+                               RecordedProfile *profile, CpError *error);
+
+/* Resolve and select the toolchain before opening any design file. */
+bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
+                          CpError *error);
+
+#endif
