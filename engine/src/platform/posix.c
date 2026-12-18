@@ -16,7 +16,41 @@
 /* POSIX owns this declaration. The single-threaded launcher never writes through it. */
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64 };
+enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16 };
+
+#ifdef COPPERLINE_TEST_FAULTS
+enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
+       CP_TEST_EV_UNLINK_OK = 4U };
+static unsigned cp_test_events; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_eintr_remaining; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void cp_test_reset_faults(void);
+void cp_test_set_eintr(unsigned count);
+unsigned cp_test_capture_events(void);
+
+void cp_test_reset_faults(void)
+{
+    cp_test_events = 0U;
+    cp_test_eintr_remaining = 0U;
+}
+
+void cp_test_set_eintr(unsigned count)
+{
+    cp_test_eintr_remaining = count;
+}
+
+unsigned cp_test_capture_events(void)
+{
+    return cp_test_events;
+}
+#endif
+
+static void close_quiet(int fd)
+{
+    if (fd >= 0 && close(fd) == 0) {
+        return;
+    }
+}
 
 CpFileKind cp_platform_path_kind(const char *path)
 {
@@ -70,7 +104,7 @@ bool cp_platform_is_within(const char *root, const char *path)
     }
     size_t i = 0U;
     for (; root[i] != '\0'; ++i) {
-        if (path[i] != root[i]) {
+        if (path[i] == '\0' || path[i] != root[i]) {
             return false;
         }
     }
@@ -134,6 +168,7 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
     char canonical_path[CP_PATH_CAP];
     const char *source = standard_root ? "standard_root" : "path";
     if (out == NULL || count == NULL || *count >= max || path == NULL
+        || !cp_printable(path) || !cp_platform_is_absolute(path)
         || !cp_platform_canonical(canonical_path, path)) {
         return;
     }
@@ -142,10 +177,9 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
             return;
         }
     }
-    if (!cp_copy(out[*count].path, CP_PATH_CAP, canonical_path)) {
-        return;
-    }
-    if (!cp_copy(out[*count].source, sizeof out[*count].source, source)) {
+    if (!cp_copy(out[*count].path, CP_PATH_CAP, canonical_path)
+        || !cp_copy(out[*count].invoke_path, CP_PATH_CAP, path)
+        || !cp_copy(out[*count].source, sizeof out[*count].source, source)) {
         return;
     }
     (*count)++;
@@ -240,11 +274,14 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
 }
 
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
-                                  bool *limit_exceeded)
+                                  bool *limit_exceeded, bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
 {
     size_t count = 0U;
     if (limit_exceeded != NULL) {
         *limit_exceeded = false;
+    }
+    if (scan_error != NULL) {
+        *scan_error = false;
     }
     if (out == NULL || max == 0U) {
         return 0U;
@@ -254,108 +291,168 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
     return count;
 }
 
-typedef struct {
-    size_t count;
-    size_t seen;
-} NameScan;
-
-static bool collect_entry(const char *name, char names[][CP_NAME_CAP], size_t max,
-                          NameScan *scan, bool *truncated)
+static bool dir_step(DIR *dir, char names[][CP_NAME_CAP], size_t max,
+                     CpNameScan *scan)
 {
-    if (cp_text_is(name, ".") || cp_text_is(name, "..")) {
-        return true;
-    }
-    scan->seen++;
-    if (scan->seen > max) {
-        mark_limit(truncated);
+    /* The single-threaded launcher does not share the directory stream. */
+    errno = 0;
+    struct dirent *entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
+    if (entry == NULL) {
+        if (errno != 0) {
+            cp_name_scan_fail(scan);
+        }
         return false;
     }
-    if (!cp_copy(names[scan->count], CP_NAME_CAP, name)) {
-        mark_limit(truncated);
-        return false;
-    }
-    scan->count++;
-    return true;
+    return cp_name_scan_add(scan, entry->d_name, names, max);
 }
 
-static size_t collect_names(DIR *dir, char names[][CP_NAME_CAP], size_t max,
-                            bool *truncated)
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count)
 {
-    NameScan scan = {0U, 0U};
-    struct dirent *entry = NULL;
-    for (;;) {
-        /* The single-threaded launcher does not share the directory stream. */
-        entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
-        if (entry == NULL
-            || !collect_entry(entry->d_name, names, max, &scan, truncated)) {
-            break;
-        }
-    }
-    return scan.count;
-}
-
-static void insert_list_name(char names[][CP_NAME_CAP], size_t index)
-{
-    char held[CP_NAME_CAP];
-    if (!cp_copy(held, sizeof held, names[index])) {
-        return;
-    }
-    size_t pos = index;
-    while (pos > 0U && cp_string_compare(names[pos - 1U], held) > 0) {
-        if (!cp_copy(names[pos], CP_NAME_CAP, names[pos - 1U])) {
-            return;
-        }
-        pos--;
-    }
-    if (!cp_copy(names[pos], CP_NAME_CAP, held)) {
-        return;
-    }
-}
-
-size_t cp_platform_list_names(const char *directory,
-                              char names[][CP_NAME_CAP], size_t max,
-                              bool *truncated)
-{
-    if (truncated != NULL) {
-        *truncated = false;
+    if (count != NULL) {
+        *count = 0U;
     }
     if (directory == NULL || names == NULL || max == 0U || !cp_printable(directory)) {
-        return 0U;
+        return CP_SCAN_ERROR;
     }
     DIR *dir = opendir(directory);
     if (dir == NULL) {
-        return 0U;
+        return CP_SCAN_ERROR;
     }
-    size_t count = collect_names(dir, names, max, truncated);
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    while (dir_step(dir, names, max, &scan)) {
+        continue;
+    }
     if (closedir(dir) != 0) {
-        if (truncated != NULL) {
-            *truncated = false;
+        cp_name_scan_fail(&scan);
+    }
+    CpScanStatus status = cp_name_scan_status(&scan);
+    if (status == CP_SCAN_OK) {
+        cp_name_sort(names, scan.count);
+        if (count != NULL) {
+            *count = scan.count;
         }
-        return 0U;
     }
-    for (size_t i = 1U; i < count; ++i) {
-        insert_list_name(names, i);
-    }
-    return count;
+    return status;
 }
 
-static void close_quiet(int fd)
+static bool fd_path_within(int fd, const char *root)
 {
-    if (fd >= 0 && close(fd) == 0) {
-        return;
+    char resolved[4096] = {0};
+#ifdef __APPLE__
+    if (fcntl(fd, F_GETPATH, resolved) != 0) {
+        return false;
     }
+#else
+    char proc[64] = {0};
+    CpText text;
+    cp_text_init(&text, proc, sizeof proc);
+    cp_text_add(&text, "/proc/self/fd/");
+    cp_text_uint(&text, (unsigned long long)(unsigned int)fd);
+    if (text.failed) {
+        return false;
+    }
+    ssize_t length = readlink(proc, resolved, sizeof resolved - 1U);
+    if (length <= 0 || (size_t)length >= sizeof resolved - 1U) {
+        return false;
+    }
+    resolved[length] = '\0';
+#endif
+    if (!cp_platform_is_absolute(resolved)) {
+        return false;
+    }
+    return cp_platform_is_within(root, resolved);
+}
+
+CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
+                                   const char *path)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    if (!cp_printable(path)) {
+        return CP_FILE_UNREADABLE;
+    }
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        return (errno == ENOENT || errno == ENOTDIR) ? CP_FILE_MISSING
+                                                     : CP_FILE_UNREADABLE;
+    }
+    struct stat info = {0};
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close_quiet(fd);
+        return CP_FILE_UNREADABLE;
+    }
+    if (root != NULL && root[0] != '\0' && !fd_path_within(fd, root)) {
+        close_quiet(fd);
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = fd;
+    return CP_FILE_OK;
+}
+
+static ssize_t read_bounded_retry(int fd, char *buffer, size_t cap)
+{
+    for (unsigned attempt = 0U; attempt < POSIX_READ_EINTR_MAX; ++attempt) {
+#ifdef COPPERLINE_TEST_FAULTS
+        if (cp_test_eintr_remaining > 0U) {
+            cp_test_eintr_remaining--;
+            errno = EINTR;
+            continue;
+        }
+#endif
+        ssize_t got = read(fd, buffer, cap);
+        if (got >= 0) {
+            return got;
+        }
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+    errno = EINTR;
+    return -1;
+}
+
+CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
+                                   size_t cap, size_t *got)
+{
+    if (got != NULL) {
+        *got = 0U;
+    }
+    if (file == NULL || file->fd < 0 || buffer == NULL || cap == 0U || got == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    ssize_t result = read_bounded_retry(file->fd, buffer, cap);
+    if (result < 0) {
+        return CP_FILE_UNREADABLE;
+    }
+    *got = (size_t)result;
+    return CP_FILE_OK;
+}
+
+bool cp_platform_file_close(CpPlatformFile *file)
+{
+    if (file == NULL || file->fd < 0) {
+        return false;
+    }
+    int result = close(file->fd);
+    file->fd = -1;
+    return result == 0;
 }
 
 static void discard_capture(int fd, const char *pattern, int saved_errno)
 {
     close_quiet(fd);
-    bool removed = (bool)(unlink(pattern) == 0);
-    errno = saved_errno;
-    if (!removed) {
-        /* The capture command never ran. A failed unlink leaves the empty
-         * capture file, but the caller still receives -1 and the fcntl errno. */
-        return;
+    if (unlink(pattern) == 0) {
+#ifdef COPPERLINE_TEST_FAULTS
+        cp_test_events |= CP_TEST_EV_UNLINK_OK;
+#endif
     }
+    errno = saved_errno;
 }
 
 static bool path_in_forbidden(const char *forbidden, const char *path)
@@ -363,12 +460,14 @@ static bool path_in_forbidden(const char *forbidden, const char *path)
     if (forbidden == NULL || forbidden[0] == '\0' || path == NULL) {
         return false;
     }
-    char canonical[CP_PATH_CAP];
-    const char *use = forbidden;
-    if (cp_platform_canonical(canonical, forbidden)) {
-        use = canonical;
+    if (cp_platform_path_kind(forbidden) != CP_FS_DIR) {
+        return false;
     }
-    return cp_platform_is_within(use, path);
+    char canonical[CP_PATH_CAP];
+    if (!cp_platform_canonical(canonical, forbidden)) {
+        return true;
+    }
+    return cp_platform_is_within(canonical, path);
 }
 
 static int create_capture_fd(const char *project_root, const char *library_root)
@@ -397,9 +496,15 @@ static int create_capture_fd(const char *project_root, const char *library_root)
         return -1;
     }
     if (fd <= STDERR_FILENO) {
+#ifdef COPPERLINE_TEST_FAULTS
+        cp_test_events |= CP_TEST_EV_MKSTEMP_LOW;
+#endif
         int moved = fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
         if (moved < 0) {
             int saved_errno = errno;
+#ifdef COPPERLINE_TEST_FAULTS
+            cp_test_events |= CP_TEST_EV_DUPFD_FAIL;
+#endif
             discard_capture(fd, pattern, saved_errno);
             return -1;
         }
@@ -450,6 +555,17 @@ static void kill_group(pid_t pid)
     if (kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
         return;
     }
+}
+
+static bool wait_group_empty(pid_t pid)
+{
+    for (unsigned i = 0U; i < 100U; ++i) {
+        if (kill(-pid, 0) != 0 && errno == ESRCH) {
+            return true;
+        }
+        cp_platform_sleep_ms(2U);
+    }
+    return (bool)(kill(-pid, 0) != 0 && errno == ESRCH);
 }
 
 static bool reap_bounded(pid_t pid, int *status)
@@ -534,14 +650,17 @@ static CpSpawnResult wait_child(pid_t pid, WaitState *wait)
     int status = 0;
     int outcome = wait_loop(wait, &status);
     if (outcome == 1) {
-        return wait_result(wait, status);
+        kill_group(pid);
+        return wait_group_empty(pid) ? wait_result(wait, status) : CP_SPAWN_FAILED;
     }
     kill_group(pid);
     bool reaped = reap_bounded(pid, &status);
-    if (outcome == 3 && reaped) {
+    bool settled = wait_group_empty(pid);
+    if (outcome == 3 && reaped && settled) {
         return CP_SPAWN_TOO_LARGE;
     }
-    return (bool)(outcome == 0 && reaped) ? CP_SPAWN_TIMEOUT : CP_SPAWN_FAILED;
+    return (bool)(outcome == 0 && reaped && settled) ? CP_SPAWN_TIMEOUT
+                                                     : CP_SPAWN_FAILED;
 }
 
 static CpSpawnResult read_capture(int fd, char *out, size_t cap, size_t *out_len)
@@ -558,10 +677,7 @@ static CpSpawnResult read_capture(int fd, char *out, size_t cap, size_t *out_len
     }
     size_t used = 0U;
     while (used < (size_t)info.st_size) {
-        ssize_t got = read(fd, out + used, (size_t)info.st_size - used);
-        if (got < 0 && errno == EINTR) {
-            continue;
-        }
+        ssize_t got = read_bounded_retry(fd, out + used, (size_t)info.st_size - used);
         if (got <= 0) {
             return CP_SPAWN_FAILED;
         }

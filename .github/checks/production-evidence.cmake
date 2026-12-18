@@ -1,7 +1,7 @@
 # Check or record evidence for the production inspection target.
 # Usage:
-#   cmake -DMODE=record -DEXE=... -DREPORT=... -DMANIFEST=... -DREVISION=... \
-#         [-DCOMMAND_TEXT=...] -P .github/checks/production-evidence.cmake
+#   cmake -DMODE=record -DEXE=... -DREPORT=... -DBINDING=... -DMANIFEST=... \
+#         -DREVISION=... [-DCOMMAND_TEXT=...] -P .github/checks/production-evidence.cmake
 #   cmake -DMODE=check -DMANIFEST=... -DEXPECTED_REVISION=... [-DRESULT=...] \
 #         -P .github/checks/production-evidence.cmake
 
@@ -35,9 +35,11 @@ set(REQUIRED_CASES
   installed_settings
   installed_posix_descriptors
   installed_real_kicad
+  unit_cmake_config
+  unit_posix_faults
 )
 if(WIN32)
-  list(REMOVE_ITEM REQUIRED_CASES installed_posix_descriptors)
+  list(REMOVE_ITEM REQUIRED_CASES installed_posix_descriptors unit_posix_faults)
 endif()
 
 function(cp_escape out_var input)
@@ -82,7 +84,7 @@ function(cp_attr out_var tag attribute)
 endfunction()
 
 if(MODE STREQUAL "record")
-  foreach(required EXE REPORT MANIFEST REVISION)
+  foreach(required EXE REPORT BINDING MANIFEST REVISION)
     if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
       message(FATAL_ERROR "record requires -D${required}=...")
     endif()
@@ -93,10 +95,24 @@ if(MODE STREQUAL "record")
   if(NOT EXISTS "${REPORT}" OR IS_DIRECTORY "${REPORT}")
     cp_fail("absent_evidence" "Test report is missing: ${REPORT}")
   endif()
+  if(NOT EXISTS "${BINDING}" OR IS_DIRECTORY "${BINDING}")
+    cp_fail("absent_evidence" "Executable binding is missing: ${BINDING}")
+  endif()
+  file(READ "${BINDING}" binding_text)
+  string(STRIP "${binding_text}" tested_sha)
+  string(LENGTH "${tested_sha}" tested_sha_len)
+  if(NOT tested_sha MATCHES "^[0-9a-f]+$" OR NOT tested_sha_len EQUAL 64)
+    cp_fail("invalid_evidence" "Executable binding does not contain a SHA256 digest: ${BINDING}")
+  endif()
   get_filename_component(exe_abs "${EXE}" ABSOLUTE)
   get_filename_component(report_abs "${REPORT}" ABSOLUTE)
+  get_filename_component(binding_abs "${BINDING}" ABSOLUTE)
   file(SHA256 "${exe_abs}" exe_sha)
   file(SHA256 "${report_abs}" report_sha)
+  file(SHA256 "${binding_abs}" binding_sha)
+  if(NOT tested_sha STREQUAL exe_sha)
+    cp_fail("executable_report_mismatch" "Executable binding does not match the tested executable: ${tested_sha} != ${exe_sha}")
+  endif()
   string(TIMESTAMP created_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
   set(command_text "ctest --no-tests=error --output-on-failure --output-junit ${report_abs}")
   if(DEFINED COMMAND_TEXT AND NOT "${COMMAND_TEXT}" STREQUAL "")
@@ -107,10 +123,13 @@ if(MODE STREQUAL "record")
   cp_escape(command_e "${command_text}")
   cp_escape(exe_e "${exe_abs}")
   cp_escape(exe_sha_e "${exe_sha}")
+  cp_escape(tested_sha_e "${tested_sha}")
+  cp_escape(binding_e "${binding_abs}")
+  cp_escape(binding_sha_e "${binding_sha}")
   cp_escape(report_e "${report_abs}")
   cp_escape(report_sha_e "${report_sha}")
   cp_escape(created_e "${created_utc}")
-  file(WRITE "${MANIFEST}" "{\n  \"schema\": \"${schema_e}\",\n  \"revision\": \"${revision_e}\",\n  \"command\": \"${command_e}\",\n  \"executable\": \"${exe_e}\",\n  \"executable_sha256\": \"${exe_sha_e}\",\n  \"report\": \"${report_e}\",\n  \"report_sha256\": \"${report_sha_e}\",\n  \"created_utc\": \"${created_e}\"\n}\n")
+  file(WRITE "${MANIFEST}" "{\n  \"schema\": \"${schema_e}\",\n  \"revision\": \"${revision_e}\",\n  \"command\": \"${command_e}\",\n  \"executable\": \"${exe_e}\",\n  \"executable_sha256\": \"${exe_sha_e}\",\n  \"tested_executable_sha256\": \"${tested_sha_e}\",\n  \"binding\": \"${binding_e}\",\n  \"binding_sha256\": \"${binding_sha_e}\",\n  \"report\": \"${report_e}\",\n  \"report_sha256\": \"${report_sha_e}\",\n  \"created_utc\": \"${created_e}\"\n}\n")
   message(STATUS "Recorded production evidence for ${REVISION}: ${MANIFEST}")
   return()
 endif()
@@ -133,6 +152,9 @@ cp_json_get(revision "${manifest}" "revision")
 cp_json_get(command "${manifest}" "command")
 cp_json_get(executable "${manifest}" "executable")
 cp_json_get(manifest_exe_sha "${manifest}" "executable_sha256")
+cp_json_get(manifest_tested_sha "${manifest}" "tested_executable_sha256")
+cp_json_get(binding "${manifest}" "binding")
+cp_json_get(manifest_binding_sha "${manifest}" "binding_sha256")
 cp_json_get(report "${manifest}" "report")
 cp_json_get(manifest_report_sha "${manifest}" "report_sha256")
 if(NOT schema STREQUAL EVIDENCE_SCHEMA
@@ -140,6 +162,9 @@ if(NOT schema STREQUAL EVIDENCE_SCHEMA
    OR command STREQUAL "__MISSING__"
    OR executable STREQUAL "__MISSING__"
    OR manifest_exe_sha STREQUAL "__MISSING__"
+   OR manifest_tested_sha STREQUAL "__MISSING__"
+   OR binding STREQUAL "__MISSING__"
+   OR manifest_binding_sha STREQUAL "__MISSING__"
    OR report STREQUAL "__MISSING__"
    OR manifest_report_sha STREQUAL "__MISSING__")
   cp_fail("invalid_evidence" "Production evidence manifest is malformed or uses an unknown schema.")
@@ -158,6 +183,22 @@ execute_process(COMMAND "${executable}" --version
   RESULT_VARIABLE version_result OUTPUT_VARIABLE version_out ERROR_VARIABLE version_err TIMEOUT 10)
 if(NOT "${version_result}" STREQUAL "0" OR NOT "${version_out}" MATCHES "^copperline ")
   cp_fail("missing_executable" "Installed executable did not run: ${version_out} ${version_err}")
+endif()
+if(NOT EXISTS "${binding}" OR IS_DIRECTORY "${binding}")
+  cp_fail("absent_evidence" "Executable binding is absent: ${binding}")
+endif()
+file(SHA256 "${binding}" actual_binding_sha)
+if(NOT actual_binding_sha STREQUAL manifest_binding_sha)
+  cp_fail("stale_evidence" "Executable binding changed after evidence was recorded.")
+endif()
+file(READ "${binding}" binding_text)
+string(STRIP "${binding_text}" binding_digest)
+string(LENGTH "${binding_digest}" binding_len)
+if(NOT binding_len EQUAL 64 OR NOT binding_digest MATCHES "^[0-9a-f]+$"
+   OR NOT manifest_tested_sha STREQUAL manifest_exe_sha
+   OR NOT manifest_tested_sha STREQUAL actual_exe_sha
+   OR NOT binding_digest STREQUAL manifest_tested_sha)
+  cp_fail("executable_report_mismatch" "Test report binding does not match the retained executable.")
 endif()
 if(NOT EXISTS "${report}" OR IS_DIRECTORY "${report}")
   cp_fail("absent_evidence" "Required test report is absent: ${report}")

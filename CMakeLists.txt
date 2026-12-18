@@ -35,6 +35,7 @@ add_library(copperline_core STATIC
   engine/src/toolchain.c
   engine/src/inspect.c
   engine/src/report.c
+  engine/src/platform/list_common.c
   ${COPPERLINE_PLATFORM_SOURCE})
 target_include_directories(copperline_core PUBLIC engine/include PRIVATE engine/src)
 set_target_properties(copperline_core PROPERTIES
@@ -46,6 +47,7 @@ set_target_properties(copperline PROPERTIES
   C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 include(GNUInstallDirs)
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake)
 install(TARGETS copperline RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
@@ -132,15 +134,7 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
   endif()
   if(_cp_probe_ok)
     if(NOT COPPERLINE_KICAD_SHARE)
-      get_filename_component(_kicad_bin_dir "${_cp_cli}" DIRECTORY)
-      get_filename_component(_kicad_root "${_kicad_bin_dir}" DIRECTORY)
-      set(_share "${_kicad_root}/share/kicad")
-      if(NOT EXISTS "${_share}")
-        get_filename_component(_contents_dir "${_kicad_bin_dir}" DIRECTORY)
-        if(EXISTS "${_contents_dir}/SharedSupport")
-          set(_share "${_contents_dir}/SharedSupport")
-        endif()
-      endif()
+      copperline_derive_share("${_cp_cli}" _share)
       set(COPPERLINE_KICAD_SHARE "${_share}")
     endif()
     set(COPPERLINE_KICAD_CLI "${_cp_cli}")
@@ -163,21 +157,37 @@ include(CTest)
 if(BUILD_TESTING)
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
+  if(WIN32)
+    target_compile_definitions(copperline-kicad-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
+  elseif(APPLE)
+    target_compile_definitions(copperline-kicad-stub PRIVATE _DARWIN_C_SOURCE)
+  else()
+    target_compile_definitions(copperline-kicad-stub PRIVATE _XOPEN_SOURCE=700)
+  endif()
   set_target_properties(copperline-kicad-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-unit-tests engine/tests/test_text.c)
   target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
-  if(NOT WIN32)
-    target_compile_definitions(copperline-unit-tests PRIVATE COPPERLINE_POSIX_TEST=1)
-    if(APPLE)
-      target_compile_definitions(copperline-unit-tests PRIVATE _DARWIN_C_SOURCE)
-    else()
-      target_compile_definitions(copperline-unit-tests PRIVATE _XOPEN_SOURCE=700)
-    endif()
-  endif()
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  if(NOT WIN32)
+    add_executable(copperline-posix-fault-tests
+      engine/tests/test_posix_faults.c
+      engine/src/platform/posix.c
+      engine/src/platform/list_common.c
+      engine/src/text.c)
+    target_include_directories(copperline-posix-fault-tests PRIVATE engine/src)
+    target_compile_definitions(copperline-posix-fault-tests PRIVATE COPPERLINE_TEST_FAULTS=1)
+    if(APPLE)
+      target_compile_definitions(copperline-posix-fault-tests PRIVATE _DARWIN_C_SOURCE)
+    else()
+      target_compile_definitions(copperline-posix-fault-tests PRIVATE _XOPEN_SOURCE=700)
+    endif()
+    set_target_properties(copperline-posix-fault-tests PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  endif()
 
   set(_cp_discovery_probe "")
   if(WIN32)
@@ -192,42 +202,96 @@ if(BUILD_TESTING)
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
+  if(NOT WIN32)
+    add_test(NAME unit_posix_faults
+      COMMAND $<TARGET_FILE:copperline-posix-fault-tests>)
+    set_tests_properties(unit_posix_faults PROPERTIES
+      TIMEOUT 30 LABELS "production;unit;mandatory")
+  endif()
 
   if(WIN32)
     set(_temp_base "$ENV{TEMP}")
+    if(NOT _temp_base)
+      set(_temp_base "$ENV{TMP}")
+    endif()
+    if(NOT _temp_base)
+      set(_temp_base "/tmp")
+    endif()
+    file(TO_CMAKE_PATH "${_temp_base}" _temp_base)
+    unset(COPPERLINE_TEST_ROOT)
+    foreach(_try RANGE 1 4)
+      string(RANDOM LENGTH 24 ALPHABET "0123456789abcdef" _rand)
+      set(_candidate "${_temp_base}/copperline-test-${_rand}")
+      if(NOT EXISTS "${_candidate}")
+        file(MAKE_DIRECTORY "${_candidate}")
+        set(COPPERLINE_TEST_ROOT "${_candidate}")
+        break()
+      endif()
+    endforeach()
+    if(NOT COPPERLINE_TEST_ROOT)
+      message(FATAL_ERROR "Cannot create a private Copperline test directory.")
+    endif()
   else()
     set(_temp_base "$ENV{TMPDIR}")
+    if(NOT _temp_base)
+      set(_temp_base "/tmp")
+    endif()
+    file(TO_CMAKE_PATH "${_temp_base}" _temp_base)
+    find_program(COPPERLINE_MKTEMP_EXECUTABLE mktemp)
+    if(NOT COPPERLINE_MKTEMP_EXECUTABLE)
+      message(FATAL_ERROR "mktemp is required to create a private Copperline test directory.")
+    endif()
+    execute_process(COMMAND "${COPPERLINE_MKTEMP_EXECUTABLE}" -d
+        "${_temp_base}/copperline-test-XXXXXXXX"
+      RESULT_VARIABLE _mktemp_result
+      OUTPUT_VARIABLE COPPERLINE_TEST_ROOT
+      ERROR_VARIABLE _mktemp_error
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _mktemp_result EQUAL 0 OR NOT IS_DIRECTORY "${COPPERLINE_TEST_ROOT}")
+      message(FATAL_ERROR "Cannot create a private Copperline test directory: ${_mktemp_error}")
+    endif()
   endif()
-  if(NOT _temp_base)
-    set(_temp_base "/tmp")
-  endif()
-  file(TO_CMAKE_PATH "${_temp_base}" _temp_base)
-  string(SHA256 _build_hash "${CMAKE_BINARY_DIR}")
-  string(SUBSTRING "${_build_hash}" 0 12 _build_tag)
-  set(COPPERLINE_TEST_ROOT "${_temp_base}/copperline-test-${_build_tag}")
+  file(WRITE "${COPPERLINE_TEST_ROOT}/.copperline-test-marker"
+    "${CMAKE_BINARY_DIR}\n")
   set(COPPERLINE_TEST_INSTALL "${COPPERLINE_TEST_ROOT}/install")
   set(COPPERLINE_TEST_WORK "${COPPERLINE_TEST_ROOT}/work")
   set(COPPERLINE_INSTALLED_CLI
-    "${COPPERLINE_TEST_INSTALL}/bin/copperline${CMAKE_EXECUTABLE_SUFFIX}")
+    "${COPPERLINE_TEST_INSTALL}/${CMAKE_INSTALL_BINDIR}/copperline${CMAKE_EXECUTABLE_SUFFIX}")
   file(WRITE "${CMAKE_BINARY_DIR}/copperline-test-root.txt"
     "${COPPERLINE_TEST_ROOT}\n${COPPERLINE_TEST_INSTALL}\n${COPPERLINE_INSTALLED_CLI}\n")
 
   add_test(NAME production_install
     COMMAND ${CMAKE_COMMAND}
       "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DROOT=${COPPERLINE_TEST_ROOT}"
       "-DPREFIX=${COPPERLINE_TEST_INSTALL}"
       "-DWORK_DIR=${COPPERLINE_TEST_WORK}"
       "-DEXECUTABLE=${COPPERLINE_INSTALLED_CLI}"
+      "-DCONFIG=$<CONFIG>"
+      "-DBINDING=${CMAKE_BINARY_DIR}/test-evidence/installed-executable.sha256"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/install_fixture.cmake")
   set_tests_properties(production_install PROPERTIES
     FIXTURES_SETUP installed_cli TIMEOUT 60 LABELS "production;installed")
 
   add_test(NAME production_cleanup
     COMMAND ${CMAKE_COMMAND}
+      "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
       "-DROOT=${COPPERLINE_TEST_ROOT}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/cleanup_fixture.cmake")
   set_tests_properties(production_cleanup PROPERTIES
     FIXTURES_CLEANUP installed_cli TIMEOUT 30 LABELS "production;installed")
+
+  add_test(NAME unit_cmake_config
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_cmake_config.cmake")
+  set_tests_properties(unit_cmake_config PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 180
+    LABELS "production;installed;mandatory")
 
   function(copperline_add_installed_case name script)
     add_test(NAME ${name}
@@ -242,7 +306,7 @@ if(BUILD_TESTING)
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
-      FIXTURES_REQUIRED installed_cli TIMEOUT 60
+      FIXTURES_REQUIRED installed_cli TIMEOUT 180
       LABELS "production;installed;mandatory")
   endfunction()
 
@@ -283,7 +347,7 @@ if(BUILD_TESTING)
         "-DREAL_JSON=${CMAKE_BINARY_DIR}/test-evidence/real-kicad-inspect.json"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_kicad.cmake")
     set_tests_properties(installed_real_kicad PROPERTIES
-      FIXTURES_REQUIRED installed_cli TIMEOUT 60
+      FIXTURES_REQUIRED installed_cli TIMEOUT 180
       LABELS "production;installed;mandatory;real-kicad")
   endif()
 endif()

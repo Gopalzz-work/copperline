@@ -13,27 +13,6 @@ typedef struct {
     size_t end;
 } Range;
 
-typedef struct {
-    const char *marker;
-    size_t marker_len;
-    size_t max_bytes;
-    uint64_t hash;
-    unsigned long long bytes;
-    char head[512];
-    size_t head_len;
-    char tail[128];
-    size_t tail_len;
-    bool found;
-} ScanState;
-
-typedef struct {
-    uint64_t hash;
-    unsigned long long bytes;
-    bool marker_found;
-    char head[512];
-    size_t head_len;
-} ScanOut;
-
 static const CpTestedBuild tested_builds[] = {
     {"10.0.8", "e432beac2668303194ba2040274f9e5efe773fc0"},
     {"10.0.8", "0000000000000000000000000000000000000000"}
@@ -258,6 +237,26 @@ void cp_adapter_classify(const CpBuildId *build, char out[24], bool *supported)
     copy_status(out, "unverified_build");
 }
 
+static bool share_files_present(const char *share)
+{
+    char table[CP_PATH_CAP];
+    char sample[CP_PATH_CAP];
+    if (cp_platform_path_kind(share) != CP_FS_DIR) {
+        return false;
+    }
+    if (!cp_adapter_symbol_paths(share, table, sample)
+        || cp_platform_path_kind(table) != CP_FS_FILE
+        || cp_platform_path_kind(sample) != CP_FS_FILE) {
+        return false;
+    }
+    if (!cp_adapter_footprint_paths(share, table, sample)
+        || cp_platform_path_kind(table) != CP_FS_FILE
+        || cp_platform_path_kind(sample) != CP_FS_FILE) {
+        return false;
+    }
+    return true;
+}
+
 bool cp_adapter_derive_share(const char *cli, char out[CP_PATH_CAP])
 {
     char bin_dir[CP_PATH_CAP];
@@ -276,16 +275,25 @@ bool cp_adapter_derive_share(const char *cli, char out[CP_PATH_CAP])
     }
     char contents[CP_PATH_CAP];
     char support[CP_PATH_CAP];
+    char resources[CP_PATH_CAP];
     if (!cp_path_dirname(contents, bin_dir)
-        || !cp_path_join(support, contents, "SharedSupport")) {
+        || !cp_path_join(support, contents, "SharedSupport")
+        || !cp_path_join(resources, contents, "Resources/kicad")) {
         return false;
     }
-    if (cp_platform_path_kind(support) == CP_FS_DIR) {
+    bool have_support = (bool)(cp_platform_path_kind(support) == CP_FS_DIR);
+    bool have_resources = (bool)(cp_platform_path_kind(resources) == CP_FS_DIR);
+    if (have_support && share_files_present(support)) {
         return cp_copy(out, CP_PATH_CAP, support);
     }
-    if (cp_path_join(out, contents, "Resources/kicad")
-        && cp_platform_path_kind(out) == CP_FS_DIR) {
-        return true;
+    if (have_resources && share_files_present(resources)) {
+        return cp_copy(out, CP_PATH_CAP, resources);
+    }
+    if (have_support) {
+        return cp_copy(out, CP_PATH_CAP, support);
+    }
+    if (have_resources) {
+        return cp_copy(out, CP_PATH_CAP, resources);
     }
     return cp_copy(out, CP_PATH_CAP, support);
 }
@@ -314,217 +322,405 @@ static bool library_paths(const char *share, bool symbols, char table[CP_PATH_CA
     return cp_adapter_footprint_paths(share, table, sample);
 }
 
-static size_t text_length(const char *text, size_t cap)
+typedef enum {
+    TK_LPAREN = 0,
+    TK_RPAREN = 1,
+    TK_ATOM = 2,
+    TK_STRING = 3
+} TokenKind;
+
+typedef struct {
+    const char *root;
+    const char *root_name;
+    const char *child_symbol;
+} LexSpec;
+
+typedef struct {
+    const LexSpec *spec;
+    unsigned depth;
+    bool bad;
+    bool finished;
+    bool root_head_pending;
+    bool root_name_pending;
+    bool root_seen;
+    bool child_head_pending;
+    bool version_digits;
+    bool version_close;
+    bool version_found;
+    unsigned version_value;
+    bool symbol_name_pending;
+    bool sample_found;
+    bool in_string;
+    bool string_escape;
+    bool in_atom;
+    char token[CP_NAME_CAP];
+    size_t token_len;
+    bool token_truncated;
+    bool token_has_escape;
+} LexState;
+
+typedef struct {
+    uint64_t hash;
+    unsigned long long bytes;
+    bool structure_ok;
+    bool version_found;
+    unsigned version;
+    bool sample_found;
+} ScanOut;
+
+static void lex_clear_token(LexState *lex)
 {
-    size_t len = 0U;
-    if (text == NULL) {
-        return 0U;
-    }
-    while (len < cap && text[len] != '\0') {
-        len++;
-    }
-    return len;
+    lex->token_len = 0U;
+    lex->token[0] = '\0';
+    lex->token_truncated = false;
+    lex->token_has_escape = false;
 }
 
-static bool region_matches(const Span *span, size_t at, const char *needle)
+static void lex_append(LexState *lex, char c)
 {
-    size_t i = 0U;
-    while (needle[i] != '\0') {
-        if (at + i >= span->len || span->data[at + i] != needle[i]) {
+    if (lex->token_len + 1U < sizeof lex->token) {
+        lex->token[lex->token_len] = c;
+        lex->token_len++;
+        lex->token[lex->token_len] = '\0';
+    } else {
+        lex->token_truncated = true;
+    }
+}
+
+static bool lex_token_is(const LexState *lex, const char *expected)
+{
+    if (lex->token_truncated || lex->token_has_escape || expected == NULL) {
+        return false;
+    }
+    return cp_text_is(lex->token, expected);
+}
+
+static bool parse_token_uint(const LexState *lex, unsigned *value)
+{
+    if (lex->token_len == 0U || lex->token_len > 9U || lex->token_truncated) {
+        return false;
+    }
+    unsigned result = 0U;
+    for (size_t i = 0U; i < lex->token_len; ++i) {
+        char c = lex->token[i];
+        if (c < '0' || c > '9') {
             return false;
         }
-        i++;
+        result = result * 10U + (unsigned)(c - '0');
+    }
+    *value = result;
+    return true;
+}
+
+static void lex_consume_token(LexState *lex, bool is_string)
+{
+    if (lex->root_head_pending) {
+        lex->root_head_pending = false;
+        if (is_string || !lex_token_is(lex, lex->spec->root)) {
+            lex->bad = true;
+            return;
+        }
+        lex->root_seen = true;
+        if (lex->spec->root_name != NULL) {
+            lex->root_name_pending = true;
+        }
+        return;
+    }
+    if (lex->root_name_pending) {
+        lex->root_name_pending = false;
+        if (!is_string) {
+            lex->bad = true;
+            return;
+        }
+        lex->sample_found = lex_token_is(lex, lex->spec->root_name);
+        return;
+    }
+    if (lex->version_digits) {
+        lex->version_digits = false;
+        if (is_string || !parse_token_uint(lex, &lex->version_value)) {
+            lex->bad = true;
+            return;
+        }
+        lex->version_close = true;
+        return;
+    }
+    if (lex->version_close) {
+        lex->bad = true;
+        return;
+    }
+    if (lex->symbol_name_pending) {
+        lex->symbol_name_pending = false;
+        if (!is_string) {
+            lex->bad = true;
+            return;
+        }
+        if (lex_token_is(lex, lex->spec->child_symbol)) {
+            lex->sample_found = true;
+        }
+        return;
+    }
+    if (lex->child_head_pending) {
+        lex->child_head_pending = false;
+        if (is_string) {
+            return;
+        }
+        if (lex->depth == 2U && lex_token_is(lex, "version")) {
+            lex->version_digits = true;
+        } else if (lex->depth == 2U && lex->spec->child_symbol != NULL
+                   && lex_token_is(lex, "symbol")) {
+            lex->symbol_name_pending = true;
+        }
+    }
+}
+
+static bool lex_flush_atom(LexState *lex)
+{
+    if (!lex->in_atom) {
+        return true;
+    }
+    lex->in_atom = false;
+    lex->token[lex->token_len] = '\0';
+    lex_consume_token(lex, false);
+    lex_clear_token(lex);
+    return (bool)(!lex->bad);
+}
+
+static bool lex_close_string(LexState *lex)
+{
+    lex->in_string = false;
+    lex->string_escape = false;
+    lex->token[lex->token_len] = '\0';
+    lex_consume_token(lex, true);
+    lex_clear_token(lex);
+    return (bool)(!lex->bad);
+}
+
+static bool lex_string_char(LexState *lex, unsigned char c)
+{
+    if (lex->string_escape) {
+        lex->string_escape = false;
+        lex->token_has_escape = true;
+        if (c != '"' && c != '\\' && c != 'n' && c != 'r' && c != 't') {
+            lex->bad = true;
+            return false;
+        }
+        return true;
+    }
+    if (c == (unsigned char)'"') {
+        return lex_close_string(lex);
+    }
+    if (c == (unsigned char)'\\') {
+        lex->string_escape = true;
+        return true;
+    }
+    if (c < 32U) {
+        lex->bad = true;
+        return false;
+    }
+    lex_append(lex, (char)c);
+    return true;
+}
+
+static bool lex_open_paren(LexState *lex)
+{
+    if (lex->finished || lex->version_digits || lex->version_close
+        || lex->symbol_name_pending || lex->root_head_pending
+        || lex->root_name_pending) {
+        lex->bad = true;
+        return false;
+    }
+    lex->depth++;
+    if (lex->depth > CP_MAX_SEXPR_DEPTH) {
+        lex->bad = true;
+        return false;
+    }
+    if (lex->depth == 1U) {
+        if (lex->root_seen) {
+            lex->bad = true;
+            return false;
+        }
+        lex->root_seen = true;
+        lex->root_head_pending = true;
+    } else if (lex->depth == 2U) {
+        lex->child_head_pending = true;
     }
     return true;
 }
 
-static bool find_substring(const Span *span, const char *needle)
+static bool lex_close_paren(LexState *lex)
 {
-    for (size_t i = 0U; i < span->len; ++i) {
-        if (region_matches(span, i, needle)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void scan_head(ScanState *state, const char *chunk, size_t got)
-{
-    if (state->head_len >= sizeof state->head) {
-        return;
-    }
-    size_t take = sizeof state->head - state->head_len;
-    if (take > got) {
-        take = got;
-    }
-    for (size_t i = 0U; i < take; ++i) {
-        state->head[state->head_len + i] = chunk[i];
-    }
-    state->head_len += take;
-}
-
-static void scan_marker(ScanState *state, const char *chunk, size_t got)
-{
-    char window[4096 + 128];
-    size_t used = 0U;
-    for (size_t i = 0U; i < state->tail_len; ++i) {
-        window[used] = state->tail[i];
-        used++;
-    }
-    for (size_t i = 0U; i < got; ++i) {
-        window[used] = chunk[i];
-        used++;
-    }
-    Span span = {window, used};
-    if (find_substring(&span, state->marker)) {
-        state->found = true;
-    }
-    size_t keep = state->marker_len > 0U ? state->marker_len - 1U : 0U;
-    if (keep >= sizeof state->tail) {
-        keep = sizeof state->tail - 1U;
-    }
-    if (keep > used) {
-        keep = used;
-    }
-    for (size_t i = 0U; i < keep; ++i) {
-        state->tail[i] = window[used - keep + i];
-    }
-    state->tail_len = keep;
-}
-
-static bool scan_chunk(ScanState *state, const char *chunk, size_t got)
-{
-    state->bytes += (unsigned long long)got;
-    if (state->bytes > (unsigned long long)state->max_bytes) {
+    if (lex->depth == 0U || lex->root_head_pending || lex->root_name_pending
+        || lex->version_digits || lex->symbol_name_pending) {
+        lex->bad = true;
         return false;
     }
-    scan_head(state, chunk, got);
-    cp_hash_fnv1a_update(&state->hash, (const unsigned char *)chunk, got);
-    if (state->marker_len > 0U) {
-        scan_marker(state, chunk, got);
+    if (lex->version_close) {
+        lex->version_close = false;
+        lex->version_found = true;
+    }
+    lex->child_head_pending = false;
+    lex->depth--;
+    if (lex->depth == 0U) {
+        lex->finished = true;
+    }
+    return true;
+}
+
+static bool lex_emit_paren(LexState *lex, bool opening)
+{
+    if (!lex_flush_atom(lex)) {
+        return false;
+    }
+    if (opening) {
+        return lex_open_paren(lex);
+    }
+    return lex_close_paren(lex);
+}
+
+static bool lex_feed_byte(LexState *lex, unsigned char c)
+{
+    if (lex->finished) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            return true;
+        }
+        lex->bad = true;
+        return false;
+    }
+    if (lex->in_string) {
+        return lex_string_char(lex, c);
+    }
+    if (c == (unsigned char)'(') {
+        return lex_emit_paren(lex, true);
+    }
+    if (c == (unsigned char)')') {
+        return lex_emit_paren(lex, false);
+    }
+    if (c == (unsigned char)'"') {
+        if (!lex_flush_atom(lex)) {
+            return false;
+        }
+        lex->in_string = true;
+        lex_clear_token(lex);
+        return true;
+    }
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        return lex_flush_atom(lex);
+    }
+    if (c < 32U) {
+        lex->bad = true;
+        return false;
+    }
+    lex->in_atom = true;
+    lex_append(lex, (char)c);
+    return true;
+}
+
+static void lex_init(LexState *lex, const LexSpec *spec)
+{
+    lex->spec = spec;
+    lex->depth = 0U;
+    lex->bad = false;
+    lex->finished = false;
+    lex->root_head_pending = false;
+    lex->root_name_pending = false;
+    lex->root_seen = false;
+    lex->child_head_pending = false;
+    lex->version_digits = false;
+    lex->version_close = false;
+    lex->version_found = false;
+    lex->version_value = 0U;
+    lex->symbol_name_pending = false;
+    lex->sample_found = false;
+    lex->in_string = false;
+    lex->string_escape = false;
+    lex->in_atom = false;
+    lex_clear_token(lex);
+}
+
+static bool lex_feed(LexState *lex, const char *chunk, size_t got)
+{
+    for (size_t i = 0U; i < got; ++i) {
+        if (!lex_feed_byte(lex, (unsigned char)chunk[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool lex_finish(LexState *lex)
+{
+    if (lex->in_string || lex->string_escape) {
+        return false;
+    }
+    if (!lex_flush_atom(lex)) {
+        return false;
+    }
+    if (lex->bad || !lex->finished || lex->depth != 0U || !lex->root_seen
+        || lex->root_head_pending || lex->root_name_pending
+        || lex->version_digits || lex->version_close || lex->symbol_name_pending) {
+        return false;
     }
     return true;
 }
 
 static CpLibStatus scan_stream(const char *path, size_t max_bytes,
-                               const char *marker, ScanOut *out)
+                               const LexSpec *spec, uint64_t initial_hash,
+                               ScanOut *out)
 {
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) {
-        return cp_platform_path_kind(path) == CP_FS_NONE
-            ? CP_LIB_MISSING : CP_LIB_UNREADABLE;
+    CpPlatformFile file;
+    CpFileResult opened = cp_platform_file_open(&file, NULL, path);
+    if (opened == CP_FILE_MISSING) {
+        return CP_LIB_MISSING;
     }
-    ScanState state = {marker, 0U, max_bytes, out->hash, 0ULL, {0}, 0U,
-                       {0}, 0U, false};
-    state.marker_len = marker != NULL ? text_length(marker, 64U) : 0U;
-    if (state.marker_len >= sizeof state.tail) {
-        state.marker_len = 0U;
+    if (opened != CP_FILE_OK) {
+        return CP_LIB_UNREADABLE;
     }
+    LexState lex;
+    lex_init(&lex, spec);
+    uint64_t hash = initial_hash;
+    unsigned long long bytes = 0ULL;
     char chunk[4096];
     CpLibStatus status = CP_LIB_OK;
-    for (;;) {
-        size_t got = fread(chunk, 1U, sizeof chunk, file);
+    for (size_t step = 0U; step <= max_bytes; ++step) {
+        size_t got = 0U;
+        if (cp_platform_file_read(&file, chunk, sizeof chunk, &got) != CP_FILE_OK) {
+            status = CP_LIB_UNREADABLE;
+            break;
+        }
         if (got == 0U) {
             break;
         }
-        if (!scan_chunk(&state, chunk, got)) {
+        bytes += (unsigned long long)got;
+        if (bytes > (unsigned long long)max_bytes) {
             status = CP_LIB_LIMIT;
             break;
         }
-        if (got < sizeof chunk) {
+        cp_hash_fnv1a_update(&hash, (const unsigned char *)chunk, got);
+        if (!lex_feed(&lex, chunk, got)) {
+            status = CP_LIB_FORMAT;
             break;
         }
     }
-    if (status == CP_LIB_OK && ferror(file) != 0) {
-        status = CP_LIB_UNREADABLE;
-    }
-    bool closed = fclose(file) == 0;
+    bool closed = cp_platform_file_close(&file);
     if (status != CP_LIB_OK) {
         return status;
     }
     if (!closed) {
         return CP_LIB_UNREADABLE;
     }
-    if (state.bytes == 0U) {
+    if (bytes == 0ULL) {
         return CP_LIB_EMPTY;
     }
-    out->hash = state.hash;
-    out->bytes = state.bytes;
-    out->marker_found = state.found;
-    out->head_len = state.head_len;
-    for (size_t i = 0U; i < state.head_len; ++i) {
-        out->head[i] = state.head[i];
+    if (!lex_finish(&lex)) {
+        return CP_LIB_FORMAT;
     }
+    out->hash = hash;
+    out->bytes = bytes;
+    out->structure_ok = true;
+    out->version_found = lex.version_found;
+    out->version = lex.version_value;
+    out->sample_found = lex.sample_found;
     return CP_LIB_OK;
-}
-
-static bool starts_with_at(const Span *span, size_t at, const char *word)
-{
-    size_t i = 0U;
-    while (word[i] != '\0') {
-        if (at + i >= span->len || span->data[at + i] != word[i]) {
-            return false;
-        }
-        i++;
-    }
-    return true;
-}
-
-static bool parse_version_group(const Span *span, size_t at, unsigned *out)
-{
-    size_t i = at + 1U;
-    while (i < span->len && (span->data[i] == ' ' || span->data[i] == '\t')) {
-        i++;
-    }
-    if (!starts_with_at(span, i, "version")) {
-        return false;
-    }
-    i += 7U;
-    if (i >= span->len || (span->data[i] != ' ' && span->data[i] != '\t')) {
-        return false;
-    }
-    while (i < span->len && (span->data[i] == ' ' || span->data[i] == '\t')) {
-        i++;
-    }
-    unsigned value = 0U;
-    unsigned digits = 0U;
-    while (i < span->len && span->data[i] >= '0' && span->data[i] <= '9') {
-        if (digits >= 9U) {
-            return false;
-        }
-        value = value * 10U + (unsigned)(span->data[i] - '0');
-        digits++;
-        i++;
-    }
-    if (digits == 0U) {
-        return false;
-    }
-    *out = value;
-    return true;
-}
-
-static bool parse_sexpr_version(const char *data, size_t len, unsigned *out)
-{
-    Span span = {data, len};
-    for (size_t i = 0U; i < len; ++i) {
-        if (data[i] == '(' && parse_version_group(&span, i, out)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool head_has_root(const ScanOut *out, bool symbols)
-{
-    Span head = {out->head, out->head_len};
-    const char *root = symbols ? "sym_lib_table" : "fp_lib_table";
-    for (size_t i = 0U; i < head.len; ++i) {
-        if (head.data[i] != ' ' && head.data[i] != '\t' && head.data[i] != '\r'
-            && head.data[i] != '\n') {
-            return (bool)(head.data[i] == '(' && region_matches(&head, i + 1U, root));
-        }
-    }
-    return false;
 }
 
 static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *report,
@@ -536,17 +732,18 @@ static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *rep
         report->status = CP_LIB_UNREADABLE;
         return report->status;
     }
-    CpLibStatus status = scan_stream(table, CP_MAX_TABLE_BYTES, NULL, table_out);
+    LexSpec spec = {symbols ? "sym_lib_table" : "fp_lib_table", NULL, NULL};
+    CpLibStatus status = scan_stream(table, CP_MAX_TABLE_BYTES, &spec,
+                                     14695981039346656037ULL, table_out);
     report->status = status;
     if (status != CP_LIB_OK) {
         return status;
     }
-    if (!head_has_root(table_out, symbols)
-        || !parse_sexpr_version(table_out->head, table_out->head_len,
-                                &report->table_format)) {
+    if (!table_out->structure_ok || !table_out->version_found) {
         report->status = CP_LIB_FORMAT;
         return report->status;
     }
+    report->table_format = table_out->version;
     if (report->table_format != cp_adapter_table_format()) {
         report->status = CP_LIB_FORMAT;
         return report->status;
@@ -564,20 +761,22 @@ static CpLibStatus check_sample(const char *share, bool symbols, CpLibReport *re
         report->status = CP_LIB_UNREADABLE;
         return report->status;
     }
-    sample_out->hash = initial_hash;
-    const char *marker = symbols ? "(symbol \"R\"" : "(footprint \"R_0603_1608Metric\"";
-    CpLibStatus status = scan_stream(sample, CP_MAX_SAMPLE_BYTES, marker, sample_out);
+    LexSpec spec = symbols
+        ? (LexSpec){"kicad_symbol_lib", NULL, cp_adapter_symbol_name()}
+        : (LexSpec){"footprint", cp_adapter_footprint_name(), NULL};
+    CpLibStatus status = scan_stream(sample, CP_MAX_SAMPLE_BYTES, &spec,
+                                     initial_hash, sample_out);
     report->status = status;
     if (status != CP_LIB_OK) {
         return status;
     }
     report->sample_bytes = sample_out->bytes;
-    report->sample_found = sample_out->marker_found;
-    if (!parse_sexpr_version(sample_out->head, sample_out->head_len,
-                             &report->sample_format)) {
+    report->sample_found = sample_out->sample_found;
+    if (!sample_out->structure_ok || !sample_out->version_found) {
         report->status = CP_LIB_FORMAT;
         return report->status;
     }
+    report->sample_format = sample_out->version;
     unsigned expected = symbols ? cp_adapter_symbol_format()
                                 : cp_adapter_footprint_format();
     if (report->sample_format != expected) {
@@ -614,12 +813,12 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
         report->status = CP_LIB_UNREADABLE;
         return;
     }
-    ScanOut table_out = {14695981039346656037ULL, 0ULL, false, {0}, 0U};
+    ScanOut table_out = {14695981039346656037ULL, 0ULL, false, false, 0U, false};
     CpLibStatus table_status = check_table(share, symbols, report, &table_out);
     if (table_status != CP_LIB_OK) {
         return;
     }
-    ScanOut sample_out = {table_out.hash, 0ULL, false, {0}, 0U};
+    ScanOut sample_out = {table_out.hash, 0ULL, false, false, 0U, false};
     if (check_sample(share, symbols, report, table_out.hash, &sample_out) != CP_LIB_OK) {
         return;
     }

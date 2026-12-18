@@ -53,7 +53,7 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 - Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
 - POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
 
-When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle maps to `SharedSupport` or `Resources/kicad`.
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers a usable `Contents/SharedSupport` and falls back to `Contents/Resources/kicad` when `SharedSupport` is absent or empty.
 
 ## Selection rules
 
@@ -101,7 +101,7 @@ For each supported candidate, the adapter checks the official symbol and footpri
 | Symbols | `template/sym-lib-table` | `symbols/Device.kicad_sym`, requiring `(symbol "R"` |
 | Footprints | `template/fp-lib-table` | `footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod`, requiring `(footprint "R_0603_1608Metric"` |
 
-The table format must be `7`. Symbol format must be `20251024` and footprint format `20260206`.
+Each table and stock entry must be a regular file and a structurally complete S-expression document. The table format must be `7`. Symbol format must be `20251024` and footprint format `20260206`.
 
 The library fingerprint is FNV-1a 64-bit over the exact bytes of the template table followed immediately by the exact bytes of the stock entry. Initial state is `14695981039346656037` (`0xcbf29ce484222325`). The prime is `1099511628211` (`0x100000001b3`). Each byte XORs into the state and then multiplies it modulo 2^64. Output is lowercase `fnv1a64:` followed by 16 hex digits.
 
@@ -196,7 +196,7 @@ Name budgets are buffer capacities that include the terminating null byte, so th
 
 Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate queried JSON keys are rejected.
 
-The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and kills the process group on timeout. Temporary capture files are outside the project and library trees.
+The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and settles the owned process group before returning a probe result. Temporary capture files are outside the project and library trees, and containment compares canonical paths.
 
 ## Redistributable fixture
 
@@ -213,6 +213,6 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
-`cmake --install` installs the CLI to `bin/`. CTest uses fixture setup/cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
+`cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 
-`.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, test report hash and JUnit report, then requires all mandatory cases to run once and pass. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence and absent evidence. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.
+`.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, CTest executable binding, test report hash and JUnit report, then requires all mandatory cases to run once and pass for the bound executable. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence, absent evidence, an executable binding mismatch and stale gate-result reuse. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.

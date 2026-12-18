@@ -1,17 +1,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/cp_limits.h"
+#include "../src/json_parse.h"
 #include "../src/platform/platform.h"
 #include "../src/sexpr.h"
 #include "../src/status.h"
 #include "../src/text.h"
-#ifdef COPPERLINE_POSIX_TEST
-#include <dirent.h>
-#include <fcntl.h>
-#include <stdlib.h>
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
 
 enum { GUARD_BYTES = 16 };
 
@@ -314,8 +308,10 @@ static int run_over_tests(const FieldBuffers *b)
     failures += parse_symbol_fields("Device:R", "R1", "1k", "FP", b->path_over,
         CP_SEXPR_LIMIT, "instance path over max");
     failures += parse_sheet_file(b->sheet_over, CP_SEXPR_LIMIT, "sheet file over max");
-    failures += parse_symbol_fields("Device:R", "R\x80", "1k", "FP", NULL,
+    failures += parse_symbol_fields("Device:R", "R\x7f", "1k", "FP", NULL,
         CP_SEXPR_FIELD, "invalid field character");
+    failures += parse_symbol_fields("Device:R", "R\x80", "1k", "FP", NULL,
+        CP_SEXPR_MALFORMED, "invalid utf8 field");
     return failures;
 }
 
@@ -368,115 +364,273 @@ static int run_basename_tests(void)
     return failures;
 }
 
-#ifdef COPPERLINE_POSIX_TEST
-static int close_test_fd(int fd, const char *label)
+static int check_cond(int value, const char *label, const char *what)
 {
-    if (close(fd) != 0) {
-        return fail_text(label, "close failed");
+    if (value == 0) {
+        return fail_text(label, what);
     }
     return 0;
 }
 
-static int count_entries(const char *directory, size_t *count, const char *label)
+static int json_parse_run(const char *text, CpJsonSchema schema, JsonFacts *facts,
+                          bool expected, const char *label)
 {
-    DIR *dir = opendir(directory);
-    if (dir == NULL) {
-        return fail_text(label, "opendir failed");
+    bool ok = cp_json_parse(text, strlen(text), schema, facts);
+    return check_cond(ok == expected, label, "parse result differs");
+}
+
+static int run_json_utf8_tests(void)
+{
+    const char *label = "json utf8 ignored strings";
+    JsonFacts facts;
+    int failures = 0;
+    failures += json_parse_run(
+        "{\"meta\":{\"version\":2},\"note\":\"\xC3\xA9\"}",
+        CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(facts.has_project_version && facts.project_version == 2U
+        && !facts.invalid, label, "valid utf8 ignored field rejected");
+    failures += json_parse_run(
+        "{\"meta\":{\"version\":2},\"note\":\"\xFF\"}",
+        CP_JSON_PROJECT, &facts, false, label);
+    failures += json_parse_run(
+        "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\","
+        "\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\","
+        "\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},"
+        "\"libraries\":{\"symbols\":{\"fingerprint\":"
+        "\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
+        "\"fnv1a64:ac4e8c6b11d70a54\"}},\"note\":\"\xC3\xA9\"}",
+        CP_JSON_PROFILE, &facts, true, "profile utf8 ignored string");
+    failures += check_cond(facts.has_schema && !facts.invalid,
+        "profile utf8 ignored string", "valid profile utf8 rejected");
+    failures += json_parse_run(
+        "{\"schema\":\"copperline.toolchain.v1\",\"note\":\"\xFF\"}",
+        CP_JSON_PROFILE, &facts, false, "profile invalid utf8 ignored string");
+    failures += check_cond(cp_utf8_valid("a\xC3\xA9", 3U)
+        && !cp_utf8_valid("a\xFF", 2U) && !cp_utf8_valid("\xED\xA0\x80", 3U)
+        && !cp_utf8_valid("\xC0\xAF", 2U),
+        "utf8 validator", "utf8 validator boundary differs");
+    return failures;
+}
+
+static int build_profile_with_extra(char *out, size_t cap, const char *extra)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text,
+        "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\","
+        "\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\","
+        "\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},"
+        "\"libraries\":{\"symbols\":{\"fingerprint\":"
+        "\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":"
+        "\"fnv1a64:ac4e8c6b11d70a54\"}}");
+    cp_text_add(&text, extra);
+    cp_text_char(&text, '}');
+    return text.failed ? fail_text("profile fixture", "text overflow") : 0;
+}
+
+static int run_json_key_tests(void)
+{
+    const char *label = "json key boundaries";
+    JsonFacts facts;
+    int failures = json_parse_run("{\"meta\":{\"version\":1}}",
+        CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(facts.has_project_version && !facts.invalid, label,
+                           "nested version rejected");
+    failures += json_parse_run("{\"meta.version\":1}", CP_JSON_PROJECT,
+                               &facts, true, label);
+    failures += check_cond(!facts.has_project_version, label,
+                           "dotted key matched meta.version");
+    failures += json_parse_run("{\"meta\":{\"version\":3},\"schema\":123,"
+        "\"adapter\":true,\"build\":{\"version\":false},\"libraries\":[]}",
+        CP_JSON_PROJECT, &facts, true, "project schema isolation");
+    failures += check_cond(facts.has_project_version && !facts.invalid
+        && !facts.duplicate, "project schema isolation",
+        "profile fields changed project validation");
+    char profile[1024] = {0};
+    failures += build_profile_with_extra(profile, sizeof profile,
+        ",\"meta\":{\"version\":\"note\"},\"extra\":1");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true,
+                               "profile schema isolation");
+    failures += check_cond(facts.has_build_version && !facts.invalid
+        && !facts.duplicate, "profile schema isolation",
+        "unknown profile fields changed validation");
+    failures += build_profile_with_extra(profile, sizeof profile,
+        ",\"extra\":1,\"extra\":2");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true,
+                               "profile unknown duplicate");
+    failures += check_cond(!facts.duplicate, "profile unknown duplicate",
+                           "unknown duplicate key rejected");
+    failures += json_parse_run("{\"meta.version\":\"x\","
+        "\"libraries.symbols.fingerprint\":\"y\"}", CP_JSON_PROFILE,
+        &facts, true, "profile dotted substitute");
+    failures += check_cond(!facts.has_symbols_fp && !facts.has_build_version,
+        "profile dotted substitute", "dotted key matched nested field");
+    return failures;
+}
+
+static int run_json_duplicate_tests(void)
+{
+    const char *label = "json duplicate queried keys";
+    static const char *const duplicates[] = {
+        "{\"meta\":{\"version\":1,\"version\":null}}",
+        "{\"meta\":{\"version\":1,\"version\":2}}",
+        "{\"meta\":{\"version\":1,\"version\":true}}",
+        "{\"meta\":{\"version\":1,\"version\":{}}}",
+        "{\"meta\":{\"version\":1,\"version\":[]}}",
+        "{\"meta\":{\"version\":1},\"meta\":{}}"
+    };
+    JsonFacts facts;
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof duplicates / sizeof duplicates[0]; ++i) {
+        failures += json_parse_run(duplicates[i], CP_JSON_PROJECT, &facts,
+                                   true, label);
+        failures += check_cond((int)facts.duplicate, label,
+                               "duplicate value type missed");
     }
-    size_t found = 0U;
-    for (unsigned step = 0U; step < 8U; ++step) {
-        struct dirent *entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
-        if (entry == NULL) {
-            break;
-        }
-        if (!cp_text_is(entry->d_name, ".") && !cp_text_is(entry->d_name, "..")) {
-            found++;
-        }
+    failures += json_parse_run("{\"meta\":{\"version\":1,\"note\":1,"
+        "\"note\":2}}", CP_JSON_PROJECT, &facts, true, label);
+    failures += check_cond(!facts.duplicate, label,
+                           "unknown duplicate key rejected");
+    char profile[1024] = {0};
+    failures += build_profile_with_extra(profile, sizeof profile,
+                                         ",\"build\":{}");
+    failures += json_parse_run(profile, CP_JSON_PROFILE, &facts, true, label);
+    failures += check_cond((int)facts.duplicate, label,
+                           "duplicate container key missed");
+    failures += json_parse_run("{\"meta\":{\"version\":{}}}",
+        CP_JSON_PROJECT, &facts, true, "json leaf container");
+    failures += check_cond(facts.invalid && !facts.has_project_version,
+        "json leaf container", "container leaf was accepted");
+    failures += json_parse_run("{\"meta\":{\"version\":null}}",
+        CP_JSON_PROJECT, &facts, true, "json leaf null");
+    failures += check_cond((int)facts.invalid, "json leaf null",
+                           "null leaf was accepted");
+    return failures;
+}
+
+static int parse_raw_sheet(const char *text, CpSexprStatus expected,
+                           const char *label)
+{
+    ParsedChildSheet children[2];
+    ParsedPart parts[2];
+    ParsedLabel labels[4];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 2U;
+    result.labels = labels;
+    result.label_cap = 4U;
+    CpSexprStatus status = cp_sheet_parse(text, strlen(text),
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != expected) {
+        return fail_status(label, expected, status);
     }
-    if (closedir(dir) != 0) {
-        return fail_text(label, "closedir failed");
-    }
-    *count = found;
     return 0;
 }
 
-static int prepare_fd_limit_trap(struct rlimit *original, const char *label)
+static int run_sexpr_semantics_tests(void)
 {
-    int guard = open("/dev/null", O_RDONLY);
-    if (guard < 0) {
-        return fail_text(label, "open /dev/null failed");
-    }
-    if (guard != 3) {
-        if (dup2(guard, 3) < 0) {
-            return fail_text(label, "dup2 fd3 failed");
-        }
-        if (close(guard) != 0) {
-            return fail_text(label, "close guard failed");
-        }
-    }
-    if (fcntl(STDIN_FILENO, F_GETFD) >= 0 && close(STDIN_FILENO) != 0) {
-        return fail_text(label, "close stdin failed");
-    }
-    if (getrlimit(RLIMIT_NOFILE, original) != 0) {
-        return fail_text(label, "getrlimit failed");
-    }
-    struct rlimit limited = *original;
-    limited.rlim_cur = (rlim_t)4;
-    if (setrlimit(RLIMIT_NOFILE, &limited) != 0) {
-        return fail_text(label, "setrlimit failed");
-    }
-    return 0;
+    int failures = 0;
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(note \"\xC3\xA9\"))", CP_SEXPR_OK, "sexpr valid utf8 ignored");
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(note \"\xFF\"))", CP_SEXPR_MALFORMED, "sexpr invalid utf8 ignored");
+    failures += parse_raw_sheet(
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\") "
+        "(uuid \"22222222-2222-4222-8222-222222222222\"))",
+        CP_SEXPR_MALFORMED, "sexpr duplicate root uuid");
+    return failures;
 }
 
-static int run_posix_capture_cleanup_test(void)
+static int run_power_semantics_test(void)
 {
-    const char *label = "capture cleanup";
-    char temp_dir[] = "/tmp/copperline-capture-XXXXXX";
-    if (mkdtemp(temp_dir) == NULL) {
-        return fail_text(label, "mkdtemp failed");
+    const char *label = "power symbol semantics";
+    char text[4096];
+    CpText t;
+    cp_text_init(&t, text, sizeof text);
+    cp_text_add(&t,
+        "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")"
+        "(lib_symbols "
+        "(symbol \"power:GND\" (power) (symbol \"GND_1_1\" "
+        "(pin power_in line (at 0 0 270) (length 0) (name \"GND\") "
+        "(number \"1\")))) "
+        "(symbol \"power:PWR_FLAG\" (power) (symbol \"PWR_FLAG_1_1\" "
+        "(pin power_out line (at 0 0 90) (length 0) (name \"pwr\") "
+        "(number \"1\")))) "
+        "(symbol \"Custom:+3V3\" (power) (symbol \"+3V3_1_1\" "
+        "(pin power_in line (at 0 0 90) (length 0) (name \"+3V3\") "
+        "(number \"1\")))) "
+        "(symbol \"Device:IC\" (pin power_in line) (pin passive line)))"
+        "(symbol (lib_id \"power:GND\") (property \"Reference\" \"#PWR01\") "
+        "(property \"Value\" \"GND\") (uuid \"a1\"))"
+        "(symbol (lib_id \"power:PWR_FLAG\") (property \"Reference\" \"#FLG01\") "
+        "(property \"Value\" \"PWR_FLAG\") (uuid \"a2\"))"
+        "(symbol (lib_id \"Custom:+3V3\") (property \"Reference\" \"#PWR02\") "
+        "(property \"Value\" \"+3V3\") (uuid \"a3\"))"
+        "(symbol (lib_id \"Device:IC\") (property \"Reference\" \"U1\") "
+        "(property \"Value\" \"IC\") (uuid \"a4\")))");
+    if (t.failed) {
+        return fail_text(label, "fixture overflow");
     }
-    if (setenv("TMPDIR", temp_dir, 1) != 0) { // NOLINT(concurrency-mt-unsafe)
-        return fail_text(label, "setenv failed");
+    ParsedChildSheet children[2];
+    ParsedPart parts[4];
+    ParsedLabel labels[4];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 2U;
+    result.parts = parts;
+    result.part_cap = 4U;
+    result.labels = labels;
+    result.label_cap = 4U;
+    CpSexprStatus status = cp_sheet_parse(text, strlen(text),
+        "/11111111-1111-4111-8111-111111111111", &result);
+    if (status != CP_SEXPR_OK) {
+        return fail_status(label, CP_SEXPR_OK, status);
     }
-    struct rlimit original = {0, 0};
-    if (prepare_fd_limit_trap(&original, label) != 0) {
-        return 1;
-    }
-    const char *argv[] = {"/bin/echo", "capture", NULL};
-    char out[16] = {0};
-    size_t out_len = 0U;
-    int exit_code = -1;
-    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U,
-        "/nonexistent/project-root", "/nonexistent/library-root",
-        out, sizeof out, &out_len, &exit_code);
-    int restore = 0;
-    if (setrlimit(RLIMIT_NOFILE, &original) != 0) {
-        restore = fail_text(label, "restore rlimit failed");
-    }
-    int close_result = close_test_fd(3, label);
-    if (close_result != 0) {
-        restore = close_result;
-    }
-    if (restore != 0) {
-        return restore;
-    }
-    if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
-        || out[0] != '\0') {
-        return fail_text(label, "spawn capture did not fail as expected");
-    }
-    size_t entries = 1U;
-    if (count_entries(temp_dir, &entries, label) != 0) {
-        return 1;
-    }
-    if (entries != 0U) {
-        return fail_text(label, "capture file remained in TMPDIR");
-    }
-    if (rmdir(temp_dir) != 0) {
-        return fail_text(label, "rmdir failed");
-    }
-    return 0;
+    int failures = 0;
+    failures += check_cond(result.part_count == 1U
+        && strcmp(result.parts[0].reference, "U1") == 0, label,
+        "IC with power pins was misclassified");
+    failures += check_cond(result.label_count == 2U
+        && strcmp(result.labels[0].name, "GND") == 0
+        && strcmp(result.labels[1].name, "+3V3") == 0
+        && result.labels[0].kind == CP_LABEL_POWER
+        && result.labels[1].kind == CP_LABEL_POWER, label,
+        "power net labels differ");
+    return failures;
 }
-#endif
+
+static int run_name_scan_tests(void)
+{
+    const char *label = "directory scan status";
+    char names[4][CP_NAME_CAP];
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    int failures = check_cond(cp_name_scan_add(&scan, "a.kicad_pro", names, 4U)
+        && cp_name_scan_status(&scan) == CP_SCAN_OK && scan.count == 1U,
+        label, "normal end did not complete");
+    cp_name_scan_init(&scan);
+    bool added = cp_name_scan_add(&scan, "a.kicad_pro", names, 4U);
+    cp_name_scan_fail(&scan);
+    failures += check_cond(added && cp_name_scan_status(&scan) == CP_SCAN_ERROR,
+                           label, "read failure not reported");
+    cp_name_scan_init(&scan);
+    bool first = cp_name_scan_add(&scan, "a.kicad_pro", names, 1U);
+    bool second = cp_name_scan_add(&scan, "b.kicad_pro", names, 1U);
+    failures += check_cond(first && !second
+        && cp_name_scan_status(&scan) == CP_SCAN_TRUNCATED,
+        label, "truncation not distinct from failure");
+    return failures;
+}
 
 int main(void)
 {
@@ -521,9 +675,12 @@ int main(void)
 
     failures += run_sexpr_field_tests();
     failures += run_basename_tests();
-#ifdef COPPERLINE_POSIX_TEST
-    failures += run_posix_capture_cleanup_test();
-#endif
+    failures += run_json_utf8_tests();
+    failures += run_json_key_tests();
+    failures += run_json_duplicate_tests();
+    failures += run_sexpr_semantics_tests();
+    failures += run_power_semantics_test();
+    failures += run_name_scan_tests();
 
     if (failures != 0) {
         return 1;

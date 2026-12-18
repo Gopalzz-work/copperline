@@ -93,4 +93,37 @@ cp_json_assert_eq("${out3}" "10.0.9" "recorded build remains reported"
   "toolchain" "recorded" "build" "version")
 cp_snapshot("${base}/project" after3)
 cp_assert_unchanged("${before}" "${after3}" "explicit preview preservation")
+
+# A footprint-only fingerprint mismatch reports the footprint field and values.
+cp_prepare_project("${base}/project-footprint-mismatch")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/project-footprint-mismatch/copperline-toolchain.json"
+  ONLY_IF_DIFFERENT)
+file(READ "${base}/project-footprint-mismatch/copperline-toolchain.json"
+  fp_profile)
+string(REPLACE "fnv1a64:ac4e8c6b11d70a54" "fnv1a64:ac4e8c6b11d70a55"
+  fp_profile "${fp_profile}")
+file(WRITE "${base}/project-footprint-mismatch/copperline-toolchain.json"
+  "${fp_profile}")
+cp_install_stub("${base}/fp-mismatch" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_run("${base}/cwd" out_fp err_fp res_fp
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/fp-mismatch/bin"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI="
+  "KICAD_SHARE=${base}/fp-mismatch/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" inspect "${base}/project-footprint-mismatch" --part R1)
+cp_expect_error("${res_fp}" "${out_fp}" "7" "environment"
+  "library_mismatch" "footprint-only fingerprint mismatch")
+string(JSON fp_message GET "${out_fp}" "error" "message")
+cp_assert_match("${fp_message}" "footprints"
+  "footprint mismatch identifies footprints")
+cp_assert_match("${fp_message}" "ac4e8c6b11d70a55"
+  "footprint mismatch reports recorded fingerprint")
+cp_assert_match("${fp_message}" "ac4e8c6b11d70a54"
+  "footprint mismatch reports installed fingerprint")
+cp_json_assert_type("${out_fp}" "NULL" "footprint mismatch selected null"
+  "toolchain" "selected")
 message(STATUS "PASS installed_k1_recorded_missing")

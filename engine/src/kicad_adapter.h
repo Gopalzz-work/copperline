@@ -29,6 +29,7 @@ typedef struct {
 
 typedef struct {
     char path[CP_PATH_CAP];
+    char launch_path[CP_PATH_CAP];
     char library_root[CP_PATH_CAP];
     char source[24];
     bool explicit_setting;

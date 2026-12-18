@@ -27,11 +27,43 @@ typedef struct {
 } JFrame;
 
 typedef struct {
+    const char *path;
+    bool leaf;
+} JpKeyPath;
+
+enum { JP_MAX_QUERIED = 11 };
+
+/* 0x1F cannot occur in a valid JSON key, so it preserves key boundaries. */
+static const JpKeyPath project_paths[] = {
+    {"meta", false},
+    {"meta\037version", true},
+    {"meta\037filename", true}
+};
+
+static const JpKeyPath profile_paths[] = {
+    {"schema", true},
+    {"adapter", true},
+    {"profile_id", true},
+    {"build", false},
+    {"build\037version", true},
+    {"build\037commit", true},
+    {"libraries", false},
+    {"libraries\037symbols", false},
+    {"libraries\037symbols\037fingerprint", true},
+    {"libraries\037footprints", false},
+    {"libraries\037footprints\037fingerprint", true}
+};
+
+typedef struct {
     const char *text;
     size_t len;
     size_t pos;
     unsigned depth;
     JpState state;
+    CpJsonSchema schema;
+    const JpKeyPath *paths;
+    size_t path_count;
+    bool seen[JP_MAX_QUERIED];
     JFrame frames[CP_MAX_JSON_DEPTH];
 } Jp;
 
@@ -179,6 +211,7 @@ static bool jp_string(Jp *p, char *out, size_t cap, bool *fits)
         return false;
     }
     p->pos++;
+    size_t start = p->pos;
     if (out != NULL && cap > 0U) {
         out[0] = '\0';
     }
@@ -187,7 +220,10 @@ static bool jp_string(Jp *p, char *out, size_t cap, bool *fits)
             return false;
         }
     }
-    if (!state.closed) {
+    if (!state.closed || p->pos < start + 1U) {
+        return false;
+    }
+    if (!cp_utf8_valid(p->text + start, p->pos - 1U - start)) {
         return false;
     }
     *fits = state.fits;
@@ -312,7 +348,7 @@ static bool jp_path(const Jp *p, char *out, size_t cap)
             return false;
         }
         if (i > 0U) {
-            cp_text_char(&text, '.');
+            cp_text_char(&text, '\037');
         }
         cp_text_add(&text, frame->key);
     }
@@ -354,10 +390,10 @@ static void capture_uint(JsonFacts *facts, bool *has, unsigned *dst,
 
 static void capture_project(JsonFacts *facts, const char *path, const JValue *value)
 {
-    if (cp_text_is(path, "meta.version")) {
+    if (cp_text_is(path, "meta\037version")) {
         capture_uint(facts, &facts->has_project_version,
                            &facts->project_version, value);
-    } else if (cp_text_is(path, "meta.filename")) {
+    } else if (cp_text_is(path, "meta\037filename")) {
         capture_string(facts, &facts->has_project_filename,
                              facts->project_filename, CP_NAME_CAP, value);
     }
@@ -372,26 +408,30 @@ static void capture_profile(JsonFacts *facts, const char *path, const JValue *va
     } else if (cp_text_is(path, "profile_id")) {
         capture_string(facts, &facts->has_profile_id, facts->profile_id,
                              sizeof facts->profile_id, value);
-    } else if (cp_text_is(path, "build.version")) {
+    } else if (cp_text_is(path, "build\037version")) {
         capture_string(facts, &facts->has_build_version, facts->build_version,
                              sizeof facts->build_version, value);
-    } else if (cp_text_is(path, "build.commit")) {
+    } else if (cp_text_is(path, "build\037commit")) {
         capture_string(facts, &facts->has_build_commit, facts->build_commit,
                              sizeof facts->build_commit, value);
-    } else if (cp_text_is(path, "libraries.symbols.fingerprint")) {
+    } else if (cp_text_is(path, "libraries\037symbols\037fingerprint")) {
         capture_string(facts, &facts->has_symbols_fp, facts->symbols_fingerprint,
                              sizeof facts->symbols_fingerprint, value);
-    } else if (cp_text_is(path, "libraries.footprints.fingerprint")) {
+    } else if (cp_text_is(path, "libraries\037footprints\037fingerprint")) {
         capture_string(facts, &facts->has_footprints_fp,
                              facts->footprints_fingerprint,
                              sizeof facts->footprints_fingerprint, value);
     }
 }
 
-static void capture_value(JsonFacts *facts, const char *path, const JValue *value)
+static void capture_by_schema(JsonFacts *facts, CpJsonSchema schema, const char *path,
+                              const JValue *value)
 {
-    capture_project(facts, path, value);
-    capture_profile(facts, path, value);
+    if (schema == CP_JSON_PROJECT) {
+        capture_project(facts, path, value);
+    } else if (schema == CP_JSON_PROFILE) {
+        capture_profile(facts, path, value);
+    }
 }
 
 static bool jp_scalar(Jp *p, JsonFacts *facts)
@@ -402,31 +442,68 @@ static bool jp_scalar(Jp *p, JsonFacts *facts)
     char str[CP_NAME_CAP];
     JValue value = {JV_LITERAL, NULL, false, false, 0U};
     char c = p->text[p->pos];
+    bool ok = false;
     if (c == '"') {
         value.kind = JV_STRING;
         value.str = str;
-        if (!jp_string(p, str, sizeof str, &value.fits)) {
-            return false;
-        }
+        ok = jp_string(p, str, sizeof str, &value.fits);
     } else if (c == '-' || jp_digit(c)) {
         value.kind = JV_NUMBER;
-        if (!jp_number(p, &value.unsigned_ok, &value.number)) {
-            return false;
-        }
+        ok = jp_number(p, &value.unsigned_ok, &value.number);
     } else if (c == 't') {
-        return jp_literal(p, "true");
+        ok = jp_literal(p, "true");
     } else if (c == 'f') {
-        return jp_literal(p, "false");
+        ok = jp_literal(p, "false");
     } else if (c == 'n') {
-        return jp_literal(p, "null");
-    } else {
+        ok = jp_literal(p, "null");
+    }
+    if (!ok) {
         return false;
     }
     char path[160];
     if (jp_path(p, path, sizeof path)) {
-        capture_value(facts, path, &value);
+        capture_by_schema(facts, p->schema, path, &value);
     }
     return true;
+}
+
+static int jp_find_path(const Jp *p, const char *path)
+{
+    for (size_t i = 0U; i < p->path_count; ++i) {
+        if (cp_text_is(path, p->paths[i].path)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void jp_note_key(Jp *p, JsonFacts *facts)
+{
+    char path[160];
+    if (p->paths == NULL || !jp_path(p, path, sizeof path)) {
+        return;
+    }
+    int index = jp_find_path(p, path);
+    if (index < 0) {
+        return;
+    }
+    if (p->seen[(size_t)index]) {
+        facts->duplicate = true;
+    } else {
+        p->seen[(size_t)index] = true;
+    }
+}
+
+static void jp_container_value(Jp *p, JsonFacts *facts)
+{
+    char path[160];
+    if (p->paths == NULL || !jp_path(p, path, sizeof path)) {
+        return;
+    }
+    int index = jp_find_path(p, path);
+    if (index >= 0 && p->paths[(size_t)index].leaf) {
+        facts->invalid = true;
+    }
 }
 
 static bool jp_start_value(Jp *p, JsonFacts *facts)
@@ -436,6 +513,7 @@ static bool jp_start_value(Jp *p, JsonFacts *facts)
     }
     char c = p->text[p->pos];
     if (c == '{') {
+        jp_container_value(p, facts);
         p->pos++;
         if (!jp_push(p, true, facts)) {
             return false;
@@ -444,6 +522,7 @@ static bool jp_start_value(Jp *p, JsonFacts *facts)
         return true;
     }
     if (c == '[') {
+        jp_container_value(p, facts);
         p->pos++;
         if (!jp_push(p, false, facts)) {
             return false;
@@ -458,7 +537,7 @@ static bool jp_start_value(Jp *p, JsonFacts *facts)
     return true;
 }
 
-static bool jp_key(Jp *p)
+static bool jp_key(Jp *p, JsonFacts *facts)
 {
     if (p->pos >= p->len) {
         return false;
@@ -477,6 +556,7 @@ static bool jp_key(Jp *p)
     if (!jp_string(p, frame->key, sizeof frame->key, &frame->key_ok)) {
         return false;
     }
+    jp_note_key(p, facts);
     p->state = JP_COLON;
     return true;
 }
@@ -528,7 +608,7 @@ static bool jp_step(Jp *p, JsonFacts *facts, bool *done)
         return jp_start_value(p, facts);
     case JP_OBJ_FIRST:
     case JP_OBJ_KEY:
-        return jp_key(p);
+        return jp_key(p, facts);
     case JP_COLON:
         if (p->text[p->pos] != ':') {
             return false;
@@ -573,16 +653,27 @@ void cp_json_facts_init(JsonFacts *facts)
     facts->footprints_fingerprint[0] = '\0';
 }
 
-bool cp_json_parse(const char *text, size_t len, JsonFacts *facts)
+bool cp_json_parse(const char *text, size_t len, CpJsonSchema schema,
+                   JsonFacts *facts)
 {
-    Jp parser = {NULL, 0U, 0U, 0U, JP_VALUE, {{false, false, {0}}}};
-    if (text == NULL || facts == NULL || len == 0U) {
+    Jp parser = {NULL, 0U, 0U, 0U, JP_VALUE, schema, NULL, 0U, {false},
+                 {{false, false, {0}}}};
+    if (text == NULL || facts == NULL || len == 0U
+        || (schema != CP_JSON_PROJECT && schema != CP_JSON_PROFILE)) {
         return false;
     }
     cp_json_facts_init(facts);
     parser.text = text;
     parser.len = len;
     parser.state = JP_VALUE;
+    parser.schema = schema;
+    if (schema == CP_JSON_PROJECT) {
+        parser.paths = project_paths;
+        parser.path_count = sizeof project_paths / sizeof project_paths[0];
+    } else {
+        parser.paths = profile_paths;
+        parser.path_count = sizeof profile_paths / sizeof profile_paths[0];
+    }
     bool done = false;
     for (size_t step = 0U; step < CP_MAX_TOKENS && !done; ++step) {
         if (!jp_step(&parser, facts, &done)) {

@@ -236,6 +236,80 @@ bool cp_printable(const char *text)
     return false;
 }
 
+static bool utf8_cont(unsigned char c)
+{
+    return (bool)(c >= 0x80U && c <= 0xBFU);
+}
+
+static bool utf8_three(const unsigned char *bytes, size_t left, unsigned char second,
+                       unsigned char max_second)
+{
+    return (bool)(left >= 3U && bytes[1] >= second && bytes[1] <= max_second
+                  && utf8_cont(bytes[2]));
+}
+
+static bool utf8_sequence(const unsigned char *bytes, size_t left, size_t *width)
+{
+    unsigned char lead = bytes[0];
+    if (lead < 0x80U) {
+        *width = 1U;
+        return true;
+    }
+    if (lead >= 0xC2U && lead <= 0xDFU) {
+        *width = 2U;
+        return (bool)(left >= 2U && utf8_cont(bytes[1]));
+    }
+    if (lead == 0xE0U) {
+        *width = 3U;
+        return utf8_three(bytes, left, 0xA0U, 0xBFU);
+    }
+    if (lead >= 0xE1U && lead <= 0xECU) {
+        *width = 3U;
+        return utf8_three(bytes, left, 0x80U, 0xBFU);
+    }
+    if (lead == 0xEDU) {
+        *width = 3U;
+        return utf8_three(bytes, left, 0x80U, 0x9FU);
+    }
+    if (lead >= 0xEEU && lead <= 0xEFU) {
+        *width = 3U;
+        return utf8_three(bytes, left, 0x80U, 0xBFU);
+    }
+    if (lead == 0xF0U) {
+        *width = 4U;
+        return (bool)(left >= 4U && bytes[1] >= 0x90U && bytes[1] <= 0xBFU
+                      && utf8_cont(bytes[2]) && utf8_cont(bytes[3]));
+    }
+    if (lead >= 0xF1U && lead <= 0xF3U) {
+        *width = 4U;
+        return (bool)(left >= 4U && utf8_cont(bytes[1]) && utf8_cont(bytes[2])
+                      && utf8_cont(bytes[3]));
+    }
+    if (lead == 0xF4U) {
+        *width = 4U;
+        return (bool)(left >= 4U && bytes[1] >= 0x80U && bytes[1] <= 0x8FU
+                      && utf8_cont(bytes[2]) && utf8_cont(bytes[3]));
+    }
+    return false;
+}
+
+bool cp_utf8_valid(const char *text, size_t len)
+{
+    if (text == NULL && len != 0U) {
+        return false;
+    }
+    const unsigned char *bytes = (const unsigned char *)text;
+    size_t pos = 0U;
+    while (pos < len) {
+        size_t width = 0U;
+        if (!utf8_sequence(bytes + pos, len - pos, &width) || width == 0U) {
+            return false;
+        }
+        pos += width;
+    }
+    return true;
+}
+
 static bool component_ok(const char *name, size_t start, size_t len)
 {
     if (len == 0U) {

@@ -104,6 +104,58 @@ cp_snapshot("${base}/flood-stub" flood_after)
 cp_assert_unchanged("${flood_before}" "${flood_after}"
   "flood stub preservation")
 
+# A worker left behind by a successful child must not survive after exit.
+if(UNIX AND NOT WIN32)
+  cp_install_stub("${base}/leave-stub" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  file(WRITE "${base}/leave-stub/bin/stub-leave-worker" "leave\n")
+  set(leave_pid_file "${base}/leave-worker.pid")
+  file(REMOVE "${leave_pid_file}")
+  cp_run("${base}/cwd" out5 err5 res5
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/leave-stub/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/leave-stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS=2000"
+    "COPPERLINE_TEST_WORKER_PID=${leave_pid_file}"
+    "${CLI}" inspect "${base}/project" --part R1)
+  cp_assert_eq("${res5}" "0" "leave worker inspect exit (${err5})")
+  cp_json_assert_eq("${out5}" "10.0.8" "leave worker selected version"
+    "toolchain" "selected" "version")
+  cp_json_assert_eq("${out5}" "R1" "leave worker selection"
+    "selection" "reference")
+  if(NOT EXISTS "${leave_pid_file}")
+    message(FATAL_ERROR "Leave-worker mode did not record a child pid")
+  endif()
+  file(STRINGS "${leave_pid_file}" leave_pid LIMIT_COUNT 1)
+  set(leave_alive TRUE)
+  set(leave_attempt 0)
+  while(leave_attempt LESS 40 AND leave_alive)
+    execute_process(COMMAND /bin/sh -c "kill -0 ${leave_pid} 2>/dev/null"
+      RESULT_VARIABLE leave_kill)
+    if(leave_kill EQUAL 0)
+      if(EXISTS "/proc/${leave_pid}/stat")
+        file(READ "/proc/${leave_pid}/stat" leave_stat)
+        string(REGEX MATCH "\\) Z " leave_zombie "${leave_stat}")
+        if(NOT leave_zombie STREQUAL "")
+          set(leave_kill 1)
+        endif()
+      endif()
+    endif()
+    if(leave_kill EQUAL 0)
+      execute_process(COMMAND /bin/sh -c "sleep 0.05")
+    else()
+      set(leave_alive FALSE)
+    endif()
+    math(EXPR leave_attempt "${leave_attempt}+1")
+  endwhile()
+  if(leave_alive)
+    execute_process(COMMAND /bin/sh -c "kill -9 ${leave_pid} 2>/dev/null")
+    message(FATAL_ERROR "Leave-worker descendant ${leave_pid} survived CLI exit")
+  endif()
+endif()
+
 cp_snapshot("${base}/project" project_after)
 cp_assert_unchanged("${project_before}" "${project_after}"
   "subprocess capture project preservation")

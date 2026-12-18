@@ -8,7 +8,8 @@ enum {
     WIN_PATH_MAX = CP_PATH_CAP,
     WIN_SCAN_MAX = 64,
     WIN_MAX_ARGS = 8,
-    WIN_LINE_CAP = 8192
+    WIN_LINE_CAP = 8192,
+    WIN_FINAL_CAP = 4096
 };
 
 static void close_quiet(HANDLE handle)
@@ -29,6 +30,74 @@ static char lower_slash(char c)
 {
     char value = c == '\\' ? '/' : c;
     return (char)(value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value);
+}
+
+static wchar_t wide_lower(wchar_t c)
+{
+    return (wchar_t)(c >= L'A' && c <= L'Z' ? c + (L'a' - L'A') : c);
+}
+
+static bool wide_prefix_unc(const wchar_t *full)
+{
+    static const wchar_t expected[4] = {L'U', L'N', L'C', L'\\'};
+    for (size_t i = 0U; i < 4U; ++i) {
+        if (wide_lower(full[4U + i]) != wide_lower(expected[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool normalize_final_unc(const wchar_t *full, DWORD count,
+                                char out[CP_PATH_CAP])
+{
+    size_t pos = 2U;
+    if (count <= 8U || pos >= CP_PATH_CAP) {
+        return false;
+    }
+    out[0] = '/';
+    out[1] = '/';
+    for (DWORD i = 8U; i < count; ++i) {
+        wchar_t wide = full[i];
+        if (wide < 32 || wide > 126 || wide == L'"') {
+            return false;
+        }
+        if (pos + 1U >= CP_PATH_CAP) {
+            return false;
+        }
+        out[pos] = wide == L'\\' ? '/' : (char)wide;
+        pos++;
+    }
+    out[pos] = '\0';
+    return cp_platform_is_absolute(out);
+}
+
+static bool normalize_final_path(const wchar_t *full, DWORD count,
+                                 char out[CP_PATH_CAP])
+{
+    if (out == NULL || count < 7U || count >= WIN_FINAL_CAP
+        || full[0] != L'\\' || full[1] != L'\\' || full[2] != L'?'
+        || full[3] != L'\\') {
+        return false;
+    }
+    if (full[4] == L'U' || full[4] == L'u') {
+        if (!wide_prefix_unc(full)) {
+            return false;
+        }
+        return normalize_final_unc(full, count, out);
+    }
+    if (full[5] != L':' || full[4] < 32 || full[4] > 126 || full[4] == L'"') {
+        return false;
+    }
+    for (DWORD i = 4U; i < count; ++i) {
+        wchar_t wide = full[i];
+        if (wide < 32 || wide > 126 || wide == L'"') {
+            return false;
+        }
+        out[i - 4U] = wide == L'\\' ? '/' : (char)wide;
+    }
+    out[count - 4U] = '\0';
+    return cp_platform_is_absolute(out);
 }
 
 CpFileKind cp_platform_path_kind(const char *path)
@@ -56,7 +125,7 @@ bool cp_platform_is_absolute(const char *path)
     if (!cp_printable(path)) {
         return false;
     }
-    if (path[0] == '\\' && path[1] == '\\') {
+    if ((path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/')) {
         return true;
     }
     return (bool)(path[1] == ':' && (path[2] == '/' || path[2] == '\\'));
@@ -73,22 +142,14 @@ bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path)
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
-    wchar_t full[WIN_PATH_MAX];
-    DWORD count = GetFinalPathNameByHandleW(handle, full, WIN_PATH_MAX,
+    wchar_t full[WIN_FINAL_CAP];
+    DWORD count = GetFinalPathNameByHandleW(handle, full, WIN_FINAL_CAP,
                                             FILE_NAME_NORMALIZED);
     bool closed = CloseHandle(handle) != 0;
-    if (!closed || count < 7U || count >= WIN_PATH_MAX || full[5] != L':') {
+    if (!closed || count == 0U || count >= WIN_FINAL_CAP) {
         return false;
     }
-    for (DWORD i = 4U; i < count; ++i) {
-        wchar_t wide = full[i];
-        if (wide < 32 || wide > 126 || wide == L'"') {
-            return false;
-        }
-        out[i - 4U] = wide == L'\\' ? '/' : (char)wide;
-    }
-    out[count - 4U] = '\0';
-    return cp_platform_is_absolute(out);
+    return normalize_final_path(full, count, out);
 }
 
 bool cp_platform_paths_equal(const char *left, const char *right)
@@ -162,6 +223,7 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
     char canonical_path[CP_PATH_CAP];
     const char *source = standard_root ? "standard_root" : "path";
     if (out == NULL || count == NULL || *count >= max || path == NULL
+        || !cp_printable(path) || !cp_platform_is_absolute(path)
         || !cp_platform_canonical(canonical_path, path)) {
         return;
     }
@@ -170,10 +232,9 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
             return;
         }
     }
-    if (!cp_copy(out[*count].path, CP_PATH_CAP, canonical_path)) {
-        return;
-    }
-    if (!cp_copy(out[*count].source, sizeof out[*count].source, source)) {
+    if (!cp_copy(out[*count].path, CP_PATH_CAP, canonical_path)
+        || !cp_copy(out[*count].invoke_path, CP_PATH_CAP, path)
+        || !cp_copy(out[*count].source, sizeof out[*count].source, source)) {
         return;
     }
     (*count)++;
@@ -265,103 +326,66 @@ static void scan_path(CpDiscoveredCli *out, size_t max, size_t *count,
     }
 }
 
-typedef struct {
-    size_t count;
-    size_t seen;
-} NameScan;
-
-static bool collect_entry(WIN32_FIND_DATAA *entry,
-                          char names[][CP_NAME_CAP], size_t max,
-                          NameScan *scan, bool *truncated)
+static bool find_next_ok(HANDLE find, WIN32_FIND_DATAA *entry,
+                         CpNameScan *scan)
 {
-    if (cp_text_is(entry->cFileName, ".")
-        || cp_text_is(entry->cFileName, "..")) {
+    if (FindNextFileA(find, entry) != 0) {
         return true;
     }
-    scan->seen++;
-    if (scan->seen > max) {
-        mark_limit(truncated);
-        return false;
+    if (GetLastError() != ERROR_NO_MORE_FILES) {
+        cp_name_scan_fail(scan);
     }
-    if (!cp_copy(names[scan->count], CP_NAME_CAP, entry->cFileName)) {
-        mark_limit(truncated);
-        return false;
-    }
-    scan->count++;
-    return true;
+    return false;
 }
 
-static size_t collect_names(HANDLE find, WIN32_FIND_DATAA *entry,
-                            char names[][CP_NAME_CAP], size_t max,
-                            bool *truncated)
+static void collect_find_names(HANDLE find, WIN32_FIND_DATAA *entry,
+                               char names[][CP_NAME_CAP], size_t max,
+                               CpNameScan *scan)
 {
-    NameScan scan = {0U, 0U};
-    for (;;) {
-        if (!collect_entry(entry, names, max, &scan, truncated)) {
-            break;
-        }
-        if (FindNextFileA(find, entry) == 0) {
+    while (cp_name_scan_add(scan, entry->cFileName, names, max)) {
+        if (!find_next_ok(find, entry, scan)) {
             break;
         }
     }
-    return scan.count;
 }
 
-static void insert_name(char names[][CP_NAME_CAP], size_t index)
-{
-    char held[CP_NAME_CAP];
-    if (!cp_copy(held, sizeof held, names[index])) {
-        return;
-    }
-    size_t pos = index;
-    while (pos > 0U && cp_string_compare(names[pos - 1U], held) > 0) {
-        if (!cp_copy(names[pos], CP_NAME_CAP, names[pos - 1U])) {
-            return;
-        }
-        pos--;
-    }
-    if (!cp_copy(names[pos], CP_NAME_CAP, held)) {
-        return;
-    }
-}
-
-static void sort_names(char names[][CP_NAME_CAP], size_t count)
-{
-    for (size_t i = 1U; i < count; ++i) {
-        insert_name(names, i);
-    }
-}
-
-size_t cp_platform_list_names(const char *directory,
-                              char names[][CP_NAME_CAP], size_t max,
-                              bool *truncated)
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count)
 {
     char pattern[CP_PATH_CAP];
-    if (truncated != NULL) {
-        *truncated = false;
+    if (count != NULL) {
+        *count = 0U;
     }
     if (directory == NULL || names == NULL || max == 0U
         || !cp_path_join(pattern, directory, "*")) {
-        return 0U;
+        return CP_SCAN_ERROR;
     }
     WIN32_FIND_DATAA entry;
     HANDLE find = FindFirstFileA(pattern, &entry);
     if (find == INVALID_HANDLE_VALUE) {
-        return 0U;
+        DWORD error = GetLastError();
+        return (error == ERROR_FILE_NOT_FOUND || error == ERROR_NO_MORE_FILES)
+            ? CP_SCAN_OK : CP_SCAN_ERROR;
     }
-    size_t count = collect_names(find, &entry, names, max, truncated);
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    collect_find_names(find, &entry, names, max, &scan);
     if (!FindClose(find)) {
-        if (truncated != NULL) {
-            *truncated = false;
-        }
-        return 0U;
+        cp_name_scan_fail(&scan);
     }
-    sort_names(names, count);
-    return count;
+    CpScanStatus status = cp_name_scan_status(&scan);
+    if (status == CP_SCAN_OK) {
+        cp_name_sort(names, scan.count);
+        if (count != NULL) {
+            *count = scan.count;
+        }
+    }
+    return status;
 }
 
 static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
-                               bool *limit_exceeded)
+                               bool *limit_exceeded, bool *scan_error) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char base[CP_ENV_CAP];
     char root[CP_PATH_CAP];
@@ -379,11 +403,21 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
         && cp_platform_path_kind(candidate) == CP_FS_FILE) {
         add_found(out, max, count, candidate, true);
     }
+    if (cp_platform_path_kind(root) != CP_FS_DIR) {
+        return;
+    }
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
-    bool truncated = false;
-    size_t listed = cp_platform_list_names(root, names, CP_MAX_SCAN_ENTRIES, &truncated);
-    if (truncated) {
+    size_t listed = 0U;
+    CpScanStatus status = cp_platform_list_names(root, names, CP_MAX_SCAN_ENTRIES,
+                                                 &listed);
+    if (status == CP_SCAN_TRUNCATED) {
         mark_limit(limit_exceeded);
+        return;
+    }
+    if (status == CP_SCAN_ERROR) {
+        if (scan_error != NULL) {
+            *scan_error = true;
+        }
         return;
     }
     for (size_t i = 0U; i < listed; ++i) {
@@ -397,11 +431,14 @@ static void scan_program_files(CpDiscoveredCli *out, size_t max, size_t *count,
 }
 
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
-                                  bool *limit_exceeded)
+                                  bool *limit_exceeded, bool *scan_error)
 {
     size_t count = 0U;
     if (limit_exceeded != NULL) {
         *limit_exceeded = false;
+    }
+    if (scan_error != NULL) {
+        *scan_error = false;
     }
     if (out == NULL || max == 0U) {
         return 0U;
@@ -410,7 +447,7 @@ size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
     if (limit_exceeded != NULL && *limit_exceeded) {
         return count;
     }
-    scan_program_files(out, max, &count, limit_exceeded);
+    scan_program_files(out, max, &count, limit_exceeded, scan_error);
     return count;
 }
 
@@ -468,17 +505,102 @@ static bool build_line(char *buffer, size_t cap, const char *const *argv)
     return false;
 }
 
-static bool path_in_forbidden(const char *forbidden, const char *path)
+typedef struct {
+    DWORD volume;
+    DWORD high;
+    DWORD low;
+} WinFileId;
+
+static void to_win_path(char out[CP_PATH_CAP], const char *path)
 {
-    if (forbidden == NULL || forbidden[0] == '\0' || path == NULL) {
+    size_t i = 0U;
+    for (; i + 1U < CP_PATH_CAP && path[i] != '\0'; ++i) {
+        out[i] = path[i] == '/' ? '\\' : path[i];
+    }
+    out[i] = '\0';
+}
+
+static bool path_file_id(const char *path, WinFileId *id)
+{
+    char win[CP_PATH_CAP];
+    to_win_path(win, path);
+    HANDLE handle = CreateFileA(win, 0U,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool ok = GetFileInformationByHandle(handle, &info) != 0;
+    if (CloseHandle(handle) == 0) {
+        ok = false;
+    }
+    if (!ok) {
+        return false;
+    }
+    id->volume = info.dwVolumeSerialNumber;
+    id->high = info.nFileIndexHigh;
+    id->low = info.nFileIndexLow;
+    return true;
+}
+
+static bool ids_equal(const WinFileId *left, const WinFileId *right)
+{
+    return (bool)(left->volume == right->volume && left->high == right->high
+                  && left->low == right->low);
+}
+
+static bool ancestor_matches(const char *resolved, const WinFileId *root_id)
+{
+    char current[CP_PATH_CAP];
+    if (!cp_copy(current, sizeof current, resolved)) {
+        return false;
+    }
+    for (unsigned step = 0U; step < CP_PATH_CAP; ++step) {
+        WinFileId id;
+        if (path_file_id(current, &id) && ids_equal(&id, root_id)) {
+            return true;
+        }
+        size_t len = 0U;
+        while (current[len] != '\0' && len < CP_PATH_CAP) {
+            len++;
+        }
+        size_t cut = len;
+        while (cut > 0U && current[cut - 1U] != '/') {
+            cut--;
+        }
+        if (cut == 0U) {
+            return false;
+        }
+        size_t slash = cut - 1U;
+        if (slash == 0U || (slash == 2U && current[1] == ':')) {
+            return false;
+        }
+        current[slash] = '\0';
+    }
+    return false;
+}
+
+static bool path_in_forbidden(const char *forbidden, const char *resolved)
+{
+    if (forbidden == NULL || forbidden[0] == '\0' || resolved == NULL) {
+        return false;
+    }
+    if (cp_platform_path_kind(forbidden) != CP_FS_DIR) {
         return false;
     }
     char canonical[CP_PATH_CAP];
-    const char *use = forbidden;
-    if (cp_platform_canonical(canonical, forbidden)) {
-        use = canonical;
+    if (!cp_platform_canonical(canonical, forbidden)) {
+        return true;
     }
-    return cp_platform_is_within(use, path);
+    if (cp_platform_is_within(canonical, resolved)) {
+        return true;
+    }
+    WinFileId root_id;
+    if (!path_file_id(canonical, &root_id)) {
+        return true;
+    }
+    return ancestor_matches(resolved, &root_id);
 }
 
 static HANDLE open_capture_file(const char *project_root, const char *library_root)
@@ -490,12 +612,11 @@ static HANDLE open_capture_file(const char *project_root, const char *library_ro
     if (length == 0U || length >= WIN_PATH_MAX || !cp_printable(temporary)) {
         return INVALID_HANDLE_VALUE;
     }
-    const char *base = temporary;
-    if (cp_platform_canonical(canonical, temporary)) {
-        base = canonical;
+    if (!cp_platform_canonical(canonical, temporary)) {
+        return INVALID_HANDLE_VALUE;
     }
-    if (path_in_forbidden(project_root, base)
-        || path_in_forbidden(library_root, base)) {
+    if (path_in_forbidden(project_root, canonical)
+        || path_in_forbidden(library_root, canonical)) {
         return INVALID_HANDLE_VALUE;
     }
     if (GetTempFileNameA(temporary, "cpl", 0U, name) == 0U) {
@@ -509,6 +630,79 @@ static HANDLE open_capture_file(const char *project_root, const char *library_ro
         return INVALID_HANDLE_VALUE;
     }
     return handle;
+}
+
+CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
+                                   const char *path)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    if (!cp_printable(path)) {
+        return CP_FILE_UNREADABLE;
+    }
+    HANDLE handle = CreateFileA(path, GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                || error == ERROR_INVALID_NAME) ? CP_FILE_MISSING
+                                                : CP_FILE_UNREADABLE;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool regular = (bool)(GetFileType(handle) == FILE_TYPE_DISK
+        && GetFileInformationByHandle(handle, &info) != 0
+        && (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
+                                            | FILE_ATTRIBUTE_DEVICE)) == 0U);
+    if (!regular) {
+        close_quiet(handle);
+        return CP_FILE_UNREADABLE;
+    }
+    if (root != NULL && root[0] != '\0') {
+        wchar_t full[WIN_FINAL_CAP];
+        DWORD count = GetFinalPathNameByHandleW(handle, full, WIN_FINAL_CAP,
+                                                FILE_NAME_NORMALIZED);
+        char resolved[CP_PATH_CAP];
+        if (count == 0U || count >= WIN_FINAL_CAP
+            || !normalize_final_path(full, count, resolved)
+            || !cp_platform_is_within(root, resolved)) {
+            close_quiet(handle);
+            return CP_FILE_UNREADABLE;
+        }
+    }
+    file->handle = handle;
+    return CP_FILE_OK;
+}
+
+CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
+                                   size_t cap, size_t *got)
+{
+    if (got != NULL) {
+        *got = 0U;
+    }
+    if (file == NULL || file->handle == NULL || buffer == NULL || cap == 0U
+        || got == NULL || cap > (size_t)0xFFFFFFFFU) {
+        return CP_FILE_UNREADABLE;
+    }
+    DWORD read_count = 0U;
+    if (ReadFile(file->handle, buffer, (DWORD)cap, &read_count, NULL) == 0) {
+        return CP_FILE_UNREADABLE;
+    }
+    *got = (size_t)read_count;
+    return CP_FILE_OK;
+}
+
+bool cp_platform_file_close(CpPlatformFile *file)
+{
+    if (file == NULL || file->handle == NULL) {
+        return false;
+    }
+    bool closed = CloseHandle(file->handle) != 0;
+    file->handle = NULL;
+    return closed;
 }
 
 static HANDLE open_nul(DWORD access)

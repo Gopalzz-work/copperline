@@ -132,4 +132,56 @@ cp_json_assert_eq("${out_l}" "limit_exceeded" "table limit status"
 cp_snapshot("${base}/project" after_limit)
 cp_assert_unchanged("${before}" "${after_limit}"
   "library status tests project preservation")
+
+function(cp_expect_truncated name file_rel content library_key label)
+  cp_install_stub("${base}/${name}" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  file(WRITE "${base}/${name}/share/kicad/${file_rel}" "${content}")
+  cp_run_stub("${base}/${name}" "${base}/empty" "${base}/cwd"
+    t_out t_err t_res inspect "${base}/project")
+  cp_expect_error("${t_res}" "${t_out}" "7" "environment"
+    "library_format" "${label}")
+  cp_json_find_cli(t_idx "${t_out}" "/${name}/bin/kicad-cli")
+  if(t_idx LESS 0)
+    message(FATAL_ERROR "Expected truncated-library candidate: ${name}")
+  endif()
+  cp_json_assert_eq("${t_out}" "format_mismatch" "${label} status"
+    "toolchain" "available" ${t_idx} "libraries" ${library_key} "status")
+endfunction()
+
+# Truncated S-expression documents must not pass the root/version/marker checks.
+cp_expect_truncated(trunc-sym-table "template/sym-lib-table"
+  "(sym_lib_table (version 7)" symbols "truncated symbol table")
+cp_expect_truncated(trunc-fp-table "template/fp-lib-table"
+  "(fp_lib_table (version 7)" footprints "truncated footprint table")
+cp_expect_truncated(trunc-symbol "symbols/Device.kicad_sym"
+  "(kicad_symbol_lib (version 20251024) (symbol \"R\"" symbols
+  "truncated symbol sample")
+cp_expect_truncated(trunc-footprint
+  "footprints/Resistor_SMD.pretty/R_0603_1608Metric.kicad_mod"
+  "(footprint \"R_0603_1608Metric\" (version 20260206)" footprints
+  "truncated footprint sample")
+
+# A non-regular library file must not block the probe on POSIX.
+if(UNIX AND NOT WIN32)
+  cp_install_stub("${base}/stub-fifo" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  set(fifo_path "${base}/stub-fifo/share/kicad/symbols/Device.kicad_sym")
+  file(REMOVE "${fifo_path}")
+  execute_process(COMMAND mkfifo "${fifo_path}" RESULT_VARIABLE fifo_result)
+  if(fifo_result EQUAL 0)
+    cp_run_stub("${base}/stub-fifo" "${base}/empty" "${base}/cwd"
+      out_fifo err_fifo res_fifo inspect "${base}/project")
+    cp_expect_error("${res_fifo}" "${out_fifo}" "7" "environment"
+      "unreadable_library" "fifo library file")
+    cp_json_find_cli(idx_fifo "${out_fifo}" "/stub-fifo/bin/kicad-cli")
+    if(idx_fifo LESS 0)
+      message(FATAL_ERROR "Expected fifo stub candidate in available list")
+    endif()
+    cp_json_assert_eq("${out_fifo}" "unreadable" "fifo symbols status"
+      "toolchain" "available" ${idx_fifo} "libraries" "symbols" "status")
+  else()
+    message(STATUS "SKIP fifo library check: mkfifo failed with ${fifo_result}")
+  endif()
+endif()
 message(STATUS "PASS installed_s6_unreadable_libraries")

@@ -1,5 +1,4 @@
 #include "sexpr.h"
-#include "status.h"
 #include "text.h"
 
 typedef enum {
@@ -16,6 +15,19 @@ typedef struct {
     size_t len;
 } SpToken;
 
+typedef enum {
+    SP_POWER_NONE = 0,
+    SP_POWER_NET = 1,
+    SP_POWER_FLAG = 2
+} SpPowerKind;
+
+typedef struct {
+    char name[CP_LIB_ID_CAP];
+    unsigned char kind;
+} SpPowerDef;
+
+enum { SP_MAX_POWER_DEFS = CP_MAX_PARTS };
+
 typedef struct {
     const char *text;
     size_t len;
@@ -23,6 +35,9 @@ typedef struct {
     size_t tokens;
     unsigned depth;
     CpSexprStatus error;
+    SpPowerDef *power_defs;
+    size_t power_def_count;
+    size_t power_def_cap;
 } Sp;
 
 typedef struct {
@@ -87,25 +102,41 @@ static bool sp_escape_ok(const Sp *p, size_t pos)
     return (bool)(e == '"' || e == '\\' || e == 'n' || e == 'r' || e == 't');
 }
 
+static bool sp_string_end(Sp *p, SpToken *token, size_t pos)
+{
+    token->len = pos - token->start;
+    if (!cp_utf8_valid(p->text + token->start, token->len)) {
+        return false;
+    }
+    p->pos = pos + 1U;
+    return true;
+}
+
+static bool sp_string_step_ok(const Sp *p, size_t *pos)
+{
+    char c = p->text[*pos];
+    if ((unsigned char)c < 32U) {
+        return false;
+    }
+    if (c == '\\') {
+        if (!sp_escape_ok(p, *pos)) {
+            return false;
+        }
+        (*pos)++;
+    }
+    return true;
+}
+
 static bool sp_scan_string(Sp *p, SpToken *token)
 {
     size_t pos = p->pos + 1U;
     token->start = pos;
     for (; pos < p->len; ++pos) {
-        char c = p->text[pos];
-        if (c == '"') {
-            token->len = pos - token->start;
-            p->pos = pos + 1U;
-            return true;
+        if (p->text[pos] == '"') {
+            return sp_string_end(p, token, pos);
         }
-        if ((unsigned char)c < 32U) {
+        if (!sp_string_step_ok(p, &pos)) {
             return false;
-        }
-        if (c == '\\' && !sp_escape_ok(p, pos)) {
-            return false;
-        }
-        if (c == '\\') {
-            pos++;
         }
     }
     return false;
@@ -133,6 +164,40 @@ static bool sp_scan_atom(Sp *p, SpToken *token)
     return true;
 }
 
+static bool sp_next_string(Sp *p, SpToken *token)
+{
+    token->kind = SP_STRING;
+    if (!sp_scan_string(p, token)) {
+        if (p->error == CP_SEXPR_OK) {
+            p->error = CP_SEXPR_MALFORMED;
+        }
+        return false;
+    }
+    return true;
+}
+
+static bool sp_next_delim(Sp *p, SpToken *token, char c)
+{
+    if (c == '(') {
+        if (p->depth >= CP_MAX_SEXPR_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return false;
+        }
+        p->depth++;
+        p->pos++;
+        token->kind = SP_LPAREN;
+        return true;
+    }
+    if (p->depth == 0U) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    p->depth--;
+    p->pos++;
+    token->kind = SP_RPAREN;
+    return true;
+}
+
 static bool sp_next(Sp *p, SpToken *token)
 {
     if (p->error != CP_SEXPR_OK) {
@@ -151,33 +216,11 @@ static bool sp_next(Sp *p, SpToken *token)
     }
     p->tokens++;
     char c = p->text[p->pos];
-    if (c == '(') {
-        if (p->depth >= CP_MAX_SEXPR_DEPTH) {
-            p->error = CP_SEXPR_DEPTH;
-            return false;
-        }
-        p->depth++;
-        p->pos++;
-        token->kind = SP_LPAREN;
-        return true;
-    }
-    if (c == ')') {
-        if (p->depth == 0U) {
-            p->error = CP_SEXPR_MALFORMED;
-            return false;
-        }
-        p->depth--;
-        p->pos++;
-        token->kind = SP_RPAREN;
-        return true;
+    if (c == '(' || c == ')') {
+        return sp_next_delim(p, token, c);
     }
     if (c == '"') {
-        token->kind = SP_STRING;
-        if (!sp_scan_string(p, token)) {
-            p->error = CP_SEXPR_MALFORMED;
-            return false;
-        }
-        return true;
+        return sp_next_string(p, token);
     }
     token->kind = SP_ATOM;
     if (!sp_scan_atom(p, token)) {
@@ -807,17 +850,166 @@ static bool parse_sheet_block(Sp *p, const char *parent_prefix, SheetParseResult
     return false;
 }
 
-static bool starts_with(const char *text, const char *prefix)
+static unsigned power_kind_lookup(const Sp *p, const char *lib_id)
 {
-    if (text == NULL || prefix == NULL) {
+    if (p->power_defs == NULL) {
+        return SP_POWER_NONE;
+    }
+    for (size_t i = 0U; i < p->power_def_count; ++i) {
+        if (cp_text_is(p->power_defs[i].name, lib_id)) {
+            return p->power_defs[i].kind;
+        }
+    }
+    return SP_POWER_NONE;
+}
+
+static void record_power_def(Sp *p, const char *name, bool has_power_attr,
+                             bool has_power_in)
+{
+    unsigned kind = SP_POWER_NONE;
+    if (cp_text_is(name, "power:PWR_FLAG")
+        || (has_power_attr && !has_power_in)) {
+        kind = SP_POWER_FLAG;
+    } else if (has_power_attr && has_power_in) {
+        kind = SP_POWER_NET;
+    }
+    if (kind == SP_POWER_NONE) {
+        return;
+    }
+    if (p->power_defs == NULL || p->power_def_count >= p->power_def_cap) {
+        p->error = CP_SEXPR_LIMIT;
+        return;
+    }
+    SpPowerDef *def = &p->power_defs[p->power_def_count];
+    if (!cp_copy(def->name, sizeof def->name, name)) {
+        p->error = CP_SEXPR_LIMIT;
+        return;
+    }
+    def->kind = (unsigned char)kind;
+    p->power_def_count++;
+}
+
+typedef struct {
+    unsigned depth;
+    bool expect_head;
+    bool expect_pin_type;
+    bool has_power_attr;
+    bool has_power_in;
+} DefState;
+
+static bool def_step(Sp *p, DefState *st, const SpToken *token)
+{
+    if (st->expect_pin_type) {
+        st->expect_pin_type = false;
+        if (token->kind != SP_ATOM) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (sp_atom_is(p, token, "power_in")) {
+            st->has_power_in = true;
+        }
+        return true;
+    }
+    if (token->kind == SP_LPAREN) {
+        st->depth++;
+        if (st->depth > CP_MAX_SEXPR_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return false;
+        }
+        st->expect_head = true;
+        return true;
+    }
+    if (token->kind == SP_RPAREN) {
+        if (st->depth == 0U) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        st->expect_head = false;
+        st->depth--;
+        return true;
+    }
+    if (!st->expect_head) {
+        return true;
+    }
+    st->expect_head = false;
+    if (token->kind != SP_ATOM) {
+        return true;
+    }
+    if (st->depth == 2U && sp_atom_is(p, token, "power")) {
+        st->has_power_attr = true;
+    } else if (sp_atom_is(p, token, "pin")) {
+        st->expect_pin_type = true;
+    }
+    return true;
+}
+
+static bool parse_lib_symbol_def(Sp *p, const char *name)
+{
+    DefState st = {1U, false, false, false, false};
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!def_step(p, &st, &token)) {
+            return false;
+        }
+        if (token.kind == SP_RPAREN && st.depth == 0U) {
+            record_power_def(p, name, st.has_power_attr, st.has_power_in);
+            return p->error == CP_SEXPR_OK;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool parse_lib_symbol_group(Sp *p, const SpToken *head)
+{
+    if (!sp_atom_is(p, head, "symbol")) {
+        return skip_to_group_end(p);
+    }
+    SpToken name_tok;
+    if (!sp_next(p, &name_tok) || name_tok.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
         return false;
     }
-    for (size_t i = 0U; prefix[i] != '\0'; ++i) {
-        if (text[i] != prefix[i]) {
+    char name[CP_LIB_ID_CAP];
+    if (!sp_token_text(p, &name_tok, name, sizeof name)) {
+        return false;
+    }
+    return parse_lib_symbol_def(p, name);
+}
+
+static bool parse_lib_symbols(Sp *p)
+{
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            return true;
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        SpToken head;
+        if (!sp_next(p, &head)
+            || (head.kind != SP_ATOM && head.kind != SP_STRING)) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!parse_lib_symbol_group(p, &head)) {
             return false;
         }
     }
-    return true;
+    p->error = CP_SEXPR_TOKENS;
+    return false;
 }
 
 static bool finish_symbol(Sp *p, SymbolBuild *build, SheetParseResult *out)
@@ -838,7 +1030,11 @@ static bool finish_symbol(Sp *p, SymbolBuild *build, SheetParseResult *out)
         p->error = CP_SEXPR_FIELD;
         return false;
     }
-    if (starts_with(part->library_id, "power:")) {
+    unsigned power = power_kind_lookup(p, part->library_id);
+    if (power == SP_POWER_FLAG || cp_text_is(part->library_id, "power:PWR_FLAG")) {
+        return true;
+    }
+    if (power == SP_POWER_NET) {
         if (part->value[0] == '\0') {
             p->error = CP_SEXPR_FIELD;
             return false;
@@ -946,7 +1142,17 @@ static bool handle_top_group(Sp *p, const char *prefix, SheetParseResult *out)
         return handle_top_version(p, out);
     }
     if (cp_text_is(keyword, "uuid")) {
+        if (out->uuid[0] != '\0') {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
         return parse_string_group(p, out->uuid, CP_UUID_CAP);
+    }
+    if (cp_text_is(keyword, "lib_symbols")) {
+        if (p->power_defs == NULL) {
+            return skip_to_group_end(p);
+        }
+        return parse_lib_symbols(p);
     }
     if (cp_text_is(keyword, "sheet")) {
         return parse_sheet_block(p, prefix, out);
@@ -974,7 +1180,9 @@ static bool sp_is_ok(const Sp *p)
 CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,
     SheetParseResult *result)
 {
-    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK};
+    SpPowerDef power_defs[SP_MAX_POWER_DEFS];
+    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK, power_defs, 0U,
+            SP_MAX_POWER_DEFS};
     if (text == NULL || len == 0U || symbol_prefix == NULL || result == NULL
         || result->children == NULL || result->parts == NULL || result->labels == NULL) {
         return CP_SEXPR_FIELD;
@@ -1044,7 +1252,7 @@ static bool header_group(Sp *p, HeaderState *state)
 CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     char uuid[CP_UUID_CAP])
 {
-    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK};
+    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK, NULL, 0U, 0U};
     HeaderState state = {0U, {0}, false, false};
     SpToken token;
     char keyword[64];

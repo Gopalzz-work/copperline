@@ -184,13 +184,19 @@ cp_assert_unchanged("${many_installs_before}" "${many_installs_after}"
 cp_prepare_recorded_project("${base}/eight-installs")
 set(standard_candidates 0)
 if(NOT WIN32)
+  set(standard_reals "")
   foreach(std_cli "/usr/bin/kicad-cli" "/usr/local/bin/kicad-cli"
                   "/opt/kicad/bin/kicad-cli" "/snap/bin/kicad-cli"
                   "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
-    if(EXISTS "${std_cli}")
-      math(EXPR standard_candidates "${standard_candidates}+1")
+    if(EXISTS "${std_cli}" AND NOT IS_DIRECTORY "${std_cli}")
+      file(REAL_PATH "${std_cli}" std_real)
+      list(FIND standard_reals "${std_real}" std_seen)
+      if(std_seen EQUAL -1)
+        list(APPEND standard_reals "${std_real}")
+      endif()
     endif()
   endforeach()
+  list(LENGTH standard_reals standard_candidates)
 endif()
 if(standard_candidates GREATER 7)
   message(FATAL_ERROR "Unexpected standard KiCad candidate count: ${standard_candidates}")
@@ -249,6 +255,56 @@ else()
     "eight candidate selection reason" "toolchain" "selection_reason")
   cp_json_assert_match("${out_eight}" "eight-${path_candidates}/bin/kicad-cli"
     "eight candidate selected stub" "toolchain" "selected" "cli")
+endif()
+
+# Two PATH aliases to one canonical installation count as one candidate.
+if(UNIX AND NOT WIN32)
+  set(alias_base "${base}/alias-dedup")
+  cp_install_stub("${alias_base}/target" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  file(MAKE_DIRECTORY "${alias_base}/a/bin" "${alias_base}/b/bin")
+  file(COPY_FILE "${alias_base}/target/bin/stub-version.txt"
+    "${alias_base}/a/bin/stub-version.txt" ONLY_IF_DIFFERENT)
+  file(COPY_FILE "${alias_base}/target/bin/stub-commit.txt"
+    "${alias_base}/a/bin/stub-commit.txt" ONLY_IF_DIFFERENT)
+  file(COPY_FILE "${alias_base}/target/bin/stub-version.txt"
+    "${alias_base}/b/bin/stub-version.txt" ONLY_IF_DIFFERENT)
+  file(COPY_FILE "${alias_base}/target/bin/stub-commit.txt"
+    "${alias_base}/b/bin/stub-commit.txt" ONLY_IF_DIFFERENT)
+  file(CREATE_LINK "${alias_base}/target/bin/kicad-cli"
+    "${alias_base}/a/bin/kicad-cli" RESULT link_a SYMBOLIC)
+  file(CREATE_LINK "${alias_base}/target/bin/kicad-cli"
+    "${alias_base}/b/bin/kicad-cli" RESULT link_b SYMBOLIC)
+  if(link_a STREQUAL "0" AND link_b STREQUAL "0")
+    cp_prepare_recorded_project("${alias_base}/project")
+    set(alias_path "${alias_base}/a/bin${CP_PATH_SEP}${alias_base}/b/bin")
+    string(REPLACE ";" "\\;" alias_env "PATH=${alias_path}")
+    cp_run("${base}/cwd" out_alias err_alias res_alias
+      "${CMAKE_COMMAND}" -E env
+      "${alias_env}"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI="
+      "KICAD_SHARE="
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "${CLI}" inspect "${alias_base}/project" --part R1)
+    cp_assert_eq("${res_alias}" "0" "alias dedup exit (${err_alias})")
+    cp_json_assert_eq("${out_alias}" "recorded_profile"
+      "alias dedup selection reason" "toolchain" "selection_reason")
+    cp_json_length("${out_alias}" avail_alias "toolchain" "available")
+    set(target_count 0)
+    if(avail_alias GREATER 0)
+      math(EXPR last_alias "${avail_alias}-1")
+      foreach(i RANGE 0 ${last_alias})
+        string(JSON cli GET "${out_alias}" "toolchain" "available" ${i} "cli")
+        if(cli MATCHES "/alias-dedup/target/bin/kicad-cli$")
+          math(EXPR target_count "${target_count}+1")
+        endif()
+      endforeach()
+    endif()
+    cp_assert_eq("${target_count}" "1" "canonical alias deduplicated")
+  else()
+    message(STATUS "SKIP alias dedup: symbolic link creation returned ${link_a}/${link_b}")
+  endif()
 endif()
 
 # 64 PATH entries are scanned; 65 entries stop with limit_exceeded.

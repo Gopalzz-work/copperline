@@ -21,10 +21,35 @@ typedef enum {
     CP_SPAWN_TOO_LARGE = 4
 } CpSpawnResult;
 
+typedef enum {
+    CP_FILE_OK = 0,
+    CP_FILE_MISSING = 1,
+    CP_FILE_UNREADABLE = 2
+} CpFileResult;
+
+typedef enum {
+    CP_SCAN_OK = 0,
+    CP_SCAN_TRUNCATED = 1,
+    CP_SCAN_ERROR = 2
+} CpScanStatus;
+
+typedef struct {
+    int fd;
+    void *handle;
+} CpPlatformFile;
+
 typedef struct {
     char path[CP_PATH_CAP];
+    char invoke_path[CP_PATH_CAP];
     char source[24];
 } CpDiscoveredCli;
+
+typedef struct {
+    size_t count;
+    size_t seen;
+    bool truncated;
+    bool failed;
+} CpNameScan;
 
 typedef enum {
     CP_ENV_ABSENT = 0,
@@ -41,12 +66,27 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
-                                  bool *limit_exceeded);
-/* List at most max entries. Set *truncated when more than max entries exist or
- * an entry name does not fit in CP_NAME_CAP, and stop scanning. */
-size_t cp_platform_list_names(const char *directory,
-                              char names[][CP_NAME_CAP], size_t max,
-                              bool *truncated);
+                                  bool *limit_exceeded, bool *scan_error);
+
+/* List at most max entries and report complete, truncated or failed scans. */
+CpScanStatus cp_platform_list_names(const char *directory,
+                                    char names[][CP_NAME_CAP], size_t max,
+                                    size_t *count);
+
+void cp_name_scan_init(CpNameScan *scan);
+bool cp_name_scan_add(CpNameScan *scan, const char *name,
+                      char names[][CP_NAME_CAP], size_t max);
+void cp_name_scan_fail(CpNameScan *scan);
+CpScanStatus cp_name_scan_status(const CpNameScan *scan);
+void cp_name_sort(char names[][CP_NAME_CAP], size_t count);
+
+/* Open a regular file for reading. When root is non-NULL and non-empty, the
+ * opened object must resolve inside that canonical root. */
+CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root,
+                                   const char *path);
+CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
+                                   size_t cap, size_t *got);
+bool cp_platform_file_close(CpPlatformFile *file);
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.

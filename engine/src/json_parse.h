@@ -5,6 +5,11 @@
 #include <stddef.h>
 #include "cp_limits.h"
 
+typedef enum {
+    CP_JSON_PROJECT = 0,
+    CP_JSON_PROFILE = 1
+} CpJsonSchema;
+
 typedef struct {
     bool root_object;
     bool invalid;
@@ -31,8 +36,9 @@ typedef struct {
 } JsonFacts;
 
 /* Validate one complete JSON document and capture the fields used by the
- * project and recorded-toolchain schemas. No recursion and no allocation. */
+ * selected schema. No recursion and no allocation. */
 void cp_json_facts_init(JsonFacts *facts);
-bool cp_json_parse(const char *text, size_t len, JsonFacts *facts);
+bool cp_json_parse(const char *text, size_t len, CpJsonSchema schema,
+                   JsonFacts *facts);
 
 #endif

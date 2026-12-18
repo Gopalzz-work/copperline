@@ -57,6 +57,24 @@ cp_run_closed("${close_stdout}" out3 err3 res3)
 cp_assert_eq("${res3}" "1" "closed stdout write failure exit")
 cp_assert_eq("${out3}" "" "closed stdout no report")
 
+set(close_stdout_version [=[exec 1>&-; exec "$CP_CLI" --version]=])
+cp_run_closed("${close_stdout_version}" out4 err4 res4)
+cp_assert_eq("${res4}" "1" "closed stdout version exit")
+cp_assert_eq("${out4}" "" "closed stdout version no output")
+set(close_stdout_help [=[exec 1>&-; exec "$CP_CLI" --help]=])
+cp_run_closed("${close_stdout_help}" out5 err5 res5)
+cp_assert_eq("${res5}" "1" "closed stdout help exit")
+cp_assert_eq("${out5}" "" "closed stdout help no output")
+
+execute_process(COMMAND "${CLI}" --version RESULT_VARIABLE ver_res
+  OUTPUT_VARIABLE ver_out ERROR_VARIABLE ver_err TIMEOUT 10)
+cp_assert_eq("${ver_res}" "0" "normal --version exit (${ver_err})")
+cp_assert_match("${ver_out}" "copperline" "normal --version output")
+execute_process(COMMAND "${CLI}" --help RESULT_VARIABLE help_res
+  OUTPUT_VARIABLE help_out ERROR_VARIABLE help_err TIMEOUT 10)
+cp_assert_eq("${help_res}" "0" "normal --help exit (${help_err})")
+cp_assert_match("${help_out}" "Usage" "normal --help output")
+
 cp_snapshot("${base}/project" project_after)
 cp_assert_unchanged("${project_before}" "${project_after}"
   "descriptor project preservation")

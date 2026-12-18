@@ -112,32 +112,43 @@ void cp_context_init(CpContext *context)
     cp_error_clear(&context->error);
 }
 
-static ReadStatus read_bounded(const char *path, char *buffer, size_t max_bytes,
-                               size_t *length)
+static ReadStatus read_bounded(const char *root, const char *path, char *buffer,
+                               size_t max_bytes, size_t *length)
 {
-    CpFileKind kind = cp_platform_path_kind(path);
-    if (kind == CP_FS_NONE) {
+    CpPlatformFile file;
+    CpFileResult opened = cp_platform_file_open(&file, root, path);
+    if (opened == CP_FILE_MISSING) {
         return RD_MISSING;
     }
-    if (kind != CP_FS_FILE) {
+    if (opened != CP_FILE_OK) {
         return RD_UNREADABLE;
     }
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) {
-        return RD_UNREADABLE;
+    size_t total = 0U;
+    ReadStatus status = RD_OK;
+    for (size_t step = 0U; step <= max_bytes; ++step) {
+        size_t got = 0U;
+        size_t want = max_bytes + 1U - total;
+        if (cp_platform_file_read(&file, buffer + total, want, &got) != CP_FILE_OK) {
+            status = RD_UNREADABLE;
+            break;
+        }
+        if (got == 0U) {
+            break;
+        }
+        total += got;
+        if (total > max_bytes) {
+            status = RD_LIMIT;
+            break;
+        }
     }
-    size_t got = fread(buffer, 1U, max_bytes + 1U, file);
-    bool too_large = got > max_bytes;
-    bool io_ok = (bool)(ferror(file) == 0 && (too_large || feof(file) != 0));
-    bool closed = fclose(file) == 0;
-    if (!io_ok || !closed) {
-        return RD_UNREADABLE;
+    if (!cp_platform_file_close(&file)) {
+        status = status == RD_OK ? RD_UNREADABLE : status;
     }
-    if (too_large) {
-        return RD_LIMIT;
+    if (status != RD_OK) {
+        return status;
     }
-    buffer[got] = '\0';
-    *length = got;
+    buffer[total] = '\0';
+    *length = total;
     return RD_OK;
 }
 
@@ -145,10 +156,16 @@ static bool locate_directory(CpContext *context, const char *canonical,
                              CpError *error)
 {
     char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
-    bool truncated = false;
-    size_t listed = cp_platform_list_names(canonical, names, CP_MAX_SCAN_ENTRIES,
-                                           &truncated);
-    if (truncated) {
+    size_t listed = 0U;
+    CpScanStatus scan = cp_platform_list_names(canonical, names,
+                                               CP_MAX_SCAN_ENTRIES, &listed);
+    if (scan == CP_SCAN_ERROR) {
+        set_input_error(error, "unreadable_project",
+            "The project directory cannot be read.",
+            "Check the project directory permissions and retry.");
+        return false;
+    }
+    if (scan == CP_SCAN_TRUNCATED) {
         set_input_error(error, "limit_exceeded",
             "The project directory exceeds the documented entry count or entry name length budget.",
             "Move the project into a directory with at most 128 entries and shorter entry names.");
@@ -334,8 +351,9 @@ static bool load_recorded_profile(CpContext *context, CpError *error)
         return false;
     }
     size_t len = 0U;
-    ReadStatus status = read_bounded(profile_path, context->sheet_buffer,
-                                     CP_MAX_PROFILE_BYTES, &len);
+    ReadStatus status = read_bounded(context->root_dir, profile_path,
+                                     context->sheet_buffer, CP_MAX_PROFILE_BYTES,
+                                     &len);
     if (status != RD_OK) {
         set_input_error(error, status == RD_LIMIT ? "limit_exceeded" : "invalid_profile",
             "Recorded toolchain profile cannot be read within the documented budget.",
@@ -349,8 +367,9 @@ static bool load_recorded_profile(CpContext *context, CpError *error)
 static bool load_project_meta(CpContext *context, CpError *error)
 {
     size_t len = 0U;
-    ReadStatus status = read_bounded(context->project_path, context->sheet_buffer,
-                                     CP_MAX_PROJECT_BYTES, &len);
+    ReadStatus status = read_bounded(context->root_dir, context->project_path,
+                                     context->sheet_buffer, CP_MAX_PROJECT_BYTES,
+                                     &len);
     if (status != RD_OK) {
         set_input_error(error, status == RD_LIMIT ? "limit_exceeded" : "malformed_project",
             "The project .kicad_pro file cannot be read within the documented budget.",
@@ -359,7 +378,7 @@ static bool load_project_meta(CpContext *context, CpError *error)
     }
     JsonFacts facts;
     cp_json_facts_init(&facts);
-    if (!cp_json_parse(context->sheet_buffer, len, &facts)) {
+    if (!cp_json_parse(context->sheet_buffer, len, CP_JSON_PROJECT, &facts)) {
         if (facts.limit_exceeded) {
             set_input_error(error, "limit_exceeded",
                 "The project .kicad_pro file exceeds the documented 32-level JSON nesting budget.",
@@ -453,8 +472,9 @@ static bool read_sheet_relative(CpContext *context, const char *relative, size_t
             "Keep every sheet inside the project root and avoid links that escape it.");
         return false;
     }
-    ReadStatus status = read_bounded(canonical, context->sheet_buffer,
-                                     CP_MAX_SHEET_BYTES, len);
+    ReadStatus status = read_bounded(context->root_dir, canonical,
+                                     context->sheet_buffer, CP_MAX_SHEET_BYTES,
+                                     len);
     if (status != RD_OK) {
         if (status == RD_LIMIT) {
             fail_input(context, "limit_exceeded",
@@ -502,12 +522,70 @@ static bool register_sheet_nets(CpContext *context, size_t start, size_t end)
     return true;
 }
 
+static bool relative_parent_dir(char out[CP_SHEET_FILE_CAP], const char *file)
+{
+    size_t last = 0U;
+    bool found = false;
+    for (size_t i = 0U; i < CP_SHEET_FILE_CAP && file[i] != '\0'; ++i) {
+        if (file[i] == '/') {
+            last = i;
+            found = true;
+        }
+    }
+    if (!found) {
+        out[0] = '\0';
+        return true;
+    }
+    if (last == 0U || last >= CP_SHEET_FILE_CAP) {
+        return false;
+    }
+    for (size_t i = 0U; i < last; ++i) {
+        out[i] = file[i];
+    }
+    out[last] = '\0';
+    return true;
+}
+
+static bool resolve_child_file(CpContext *context, size_t parent, const char *raw,
+                               char out[CP_SHEET_FILE_CAP])
+{
+    if (!cp_is_relative_name(raw)) {
+        set_input_error(&context->error, "path_escape",
+            "A sheet reference is not a relative path inside the project root.",
+            "Use a project-local sheet file without .., absolute paths or links outside the project.");
+        return false;
+    }
+    char parent_dir[CP_SHEET_FILE_CAP];
+    if (!relative_parent_dir(parent_dir, context->sheets[parent].file)) {
+        fail_input(context, "limit_exceeded",
+            "The sheet path exceeds the documented budget.");
+        return false;
+    }
+    CpText text;
+    cp_text_init(&text, out, CP_SHEET_FILE_CAP);
+    if (parent_dir[0] != '\0') {
+        cp_text_add(&text, parent_dir);
+        cp_text_char(&text, '/');
+    }
+    cp_text_add(&text, raw);
+    if (text.failed) {
+        fail_input(context, "limit_exceeded",
+            "The sheet path exceeds the documented budget.");
+        return false;
+    }
+    return true;
+}
+
 static bool append_child_sheet(CpContext *context, size_t parent,
                                const ParsedChildSheet *child)
 {
+    char resolved[CP_SHEET_FILE_CAP];
+    if (!resolve_child_file(context, parent, child->file, resolved)) {
+        return false;
+    }
     CpSheetRecord *record = &context->sheets[context->sheet_count];
     copy_into(record->name, CP_NAME_CAP, child->name);
-    copy_into(record->file, CP_SHEET_FILE_CAP, child->file);
+    copy_into(record->file, CP_SHEET_FILE_CAP, resolved);
     copy_into(record->uuid, CP_UUID_CAP, child->uuid);
     record->file_uuid[0] = '\0';
     copy_into(record->page, sizeof record->page,

@@ -74,11 +74,63 @@ if("${res3}" STREQUAL "0")
     message(FATAL_ERROR "Automatic selection result has no selected cli: ${selected_error}")
   endif()
 else()
-  cp_expect_error("${res3}" "${out3}" "7" "environment"
-    "unsupported_version" "unverified build automatic")
+  cp_assert_eq("${res3}" "7" "unverified automatic environment exit (${err3})")
+  string(JSON auto_reason ERROR_VARIABLE auto_reason_err GET "${out3}"
+    "error" "reason")
+  if(NOT auto_reason_err STREQUAL "" AND NOT auto_reason_err STREQUAL "NOTFOUND")
+    message(FATAL_ERROR "Automatic discovery error has no reason: ${auto_reason_err}")
+  endif()
+  set(valid_auto_reasons unsupported_version ambiguous_toolchain missing_library
+    unreadable_library empty_library library_format library_sample library_limit)
+  if(NOT auto_reason IN_LIST valid_auto_reasons)
+    message(FATAL_ERROR "Unexpected automatic discovery error reason: ${auto_reason}")
+  endif()
+  cp_expect_error("${res3}" "${out3}" "7" "environment" "${auto_reason}"
+    "unverified build automatic")
   cp_json_assert_type("${out3}" "NULL" "unverified automatic selected null"
     "toolchain" "selected")
 endif()
+cp_json_find_cli(unverified_auto_idx "${out3}" "/unverified/bin/kicad-cli")
+if(unverified_auto_idx LESS 0)
+  message(FATAL_ERROR "Expected unverified candidate in automatic available list")
+endif()
+cp_json_assert_eq("${out3}" "unverified_build" "automatic unverified compatibility"
+  "toolchain" "available" ${unverified_auto_idx} "compatibility")
+cp_json_assert_off("${out3}" "automatic unverified not supported"
+  "toolchain" "available" ${unverified_auto_idx} "supported")
+cp_json_assert_off("${out3}" "automatic unverified not selected"
+  "toolchain" "available" ${unverified_auto_idx} "selected")
+
+# Two compatible installations outrank an unsupported candidate.
+cp_prepare_project("${base}/compat-project")
+cp_install_stub("${base}/compat-a" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+cp_install_stub("${base}/compat-b" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+set(compat_path "${base}/compat-a/bin${CP_PATH_SEP}${base}/compat-b/bin")
+string(REPLACE ";" "\\;" compat_env "PATH=${compat_path}")
+cp_run("${base}/cwd" out_compat err_compat res_compat
+  "${CMAKE_COMMAND}" -E env
+  "${compat_env}"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI="
+  "KICAD_SHARE=${base}/compat-a/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" inspect "${base}/compat-project" --part R1)
+cp_expect_error("${res_compat}" "${out_compat}" "7" "environment"
+  "ambiguous_toolchain" "two compatible installations")
+cp_json_assert_type("${out_compat}" "NULL" "compatible ambiguous selected null"
+  "toolchain" "selected")
+foreach(compat_label a b)
+  cp_json_find_cli(compat_idx "${out_compat}" "/compat-${compat_label}/bin/kicad-cli")
+  if(compat_idx LESS 0)
+    message(FATAL_ERROR "Expected compat-${compat_label} in available list")
+  endif()
+  cp_json_assert_on("${out_compat}" "compat-${compat_label} supported"
+    "toolchain" "available" ${compat_idx} "supported")
+  cp_json_assert_off("${out_compat}" "compat-${compat_label} not selected"
+    "toolchain" "available" ${compat_idx} "selected")
+endforeach()
 
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "unsupported version preservation")

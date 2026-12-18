@@ -76,9 +76,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
   installed_limits installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
-  installed_temp_confinement installed_settings installed_real_kicad)
+  installed_temp_confinement installed_settings installed_real_kicad \
+  unit_cmake_config)
 case "$(uname -s)" in
-  Linux|Darwin) required_cases+=(installed_posix_descriptors) ;;
+  Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
 for case in "${required_cases[@]}"; do
   pattern="Test[[:space:]]+#[0-9]+:"
@@ -147,9 +148,24 @@ fi
 
 # 3. Run the named production CTest cases and require the exact mandatory set.
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
+binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
+rm -f -- "$binding_src"
 ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
-
+if [[ ! -f "$binding_src" ]]; then
+  echo "CTest did not record the tested executable binding: $binding_src" >&2
+  exit 1
+fi
+binding_digest=$(tr -d ' \r\n' < "$binding_src")
+if [[ ! "$binding_digest" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "CTest executable binding is not a SHA256 digest: $binding_digest" >&2
+  exit 1
+fi
+installed_sha=$(sha256sum "$exe" | awk '{print $1}')
+if [[ "$installed_sha" != "$binding_digest" ]]; then
+  echo "Installed executable differs from the executable bound to the test report" >&2
+  exit 1
+fi
 retained_dir="$PWD/evidence/production/install/bin"
 mkdir -p "$retained_dir"
 retained_exe="$retained_dir/$(basename "$exe")"
@@ -158,9 +174,17 @@ if [[ ! -x "$retained_exe" ]]; then
   echo "Retained production executable is missing: $retained_exe" >&2
   exit 1
 fi
+retained_sha=$(sha256sum "$retained_exe" | awk '{print $1}')
+if [[ "$retained_sha" != "$binding_digest" ]]; then
+  echo "Retained executable does not match the tested executable binding" >&2
+  exit 1
+fi
+evidence_binding="$PWD/evidence/production/executable-binding.sha256"
+cp "$binding_src" "$evidence_binding"
 manifest="$(native_dir "$PWD/evidence/production")/manifest.json"
 gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
 cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
+  -DBINDING="$(native_path "$evidence_binding")" \
   -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
   -DCOMMAND_TEXT="ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
   -P .github/checks/production-evidence.cmake
@@ -178,7 +202,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 8 and
+jq -e '.ok and (.cases | length) == 10 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -186,7 +210,9 @@ jq -e '.ok and (.cases | length) == 8 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and
-  ([.cases[] | select(.name == "absent_evidence" and .reason == "absent_evidence")] | length) == 1' \
+  ([.cases[] | select(.name == "absent_evidence" and .reason == "absent_evidence")] | length) == 1 and
+  ([.cases[] | select(.name == "executable_report_mismatch" and .reason == "executable_report_mismatch")] | length) == 1 and
+  ([.cases[] | select(.name == "stale_gate_result" and .passed == true)] | length) == 1' \
   evidence/production/failure-proofs.json
 
 # Keep the prototype analyzer regression gate when its pinned fixture is present.

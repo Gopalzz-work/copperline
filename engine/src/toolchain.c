@@ -100,6 +100,19 @@ static void format_tested_version(char out[CP_ERROR_CAP], const char *before,
     }
 }
 
+static bool lowercase_hex(const char *value)
+{
+    for (size_t i = 0U; i < 16U; ++i) {
+        char c = value[i];
+        bool digit = (bool)(c >= '0' && c <= '9');
+        bool lower = (bool)(c >= 'a' && c <= 'f');
+        if (!digit && !lower) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool fingerprint_valid(const char *value)
 {
     const char prefix[] = "fnv1a64:";
@@ -111,7 +124,7 @@ static bool fingerprint_valid(const char *value)
             return false;
         }
     }
-    return cp_is_hex(value + 8U, 16U, 16U);
+    return lowercase_hex(value + 8U);
 }
 
 static bool profile_fields_present(const JsonFacts *facts)
@@ -131,7 +144,7 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
         return false;
     }
     *profile = empty;
-    if (!cp_json_parse(text, len, &facts)) {
+    if (!cp_json_parse(text, len, CP_JSON_PROFILE, &facts)) {
         if (facts.limit_exceeded) {
             set_input_error(error, "limit_exceeded",
                 "copperline-toolchain.json exceeds the documented 32-level JSON nesting budget.",
@@ -297,6 +310,7 @@ static void report_missing(CpLibReport *report)
 static void init_candidate(CpCandidate *candidate)
 {
     candidate->path[0] = '\0';
+    candidate->launch_path[0] = '\0';
     candidate->library_root[0] = '\0';
     candidate->source[0] = '\0';
     candidate->explicit_setting = false;
@@ -317,8 +331,8 @@ static void init_candidate(CpCandidate *candidate)
 
 enum { CS_MACHINE = 0, CS_PATH = 1, CS_STANDARD = 2 };
 
-static void add_candidate(CpToolchain *tc, const char *path, bool standard_root,
-                          bool explicit_setting)
+static void add_candidate(CpToolchain *tc, const char *path, const char *invoke_path,
+                          bool standard_root, bool explicit_setting)
 {
     const char *source = "path";
     if (explicit_setting) {
@@ -345,7 +359,9 @@ static void add_candidate(CpToolchain *tc, const char *path, bool standard_root,
     }
     CpCandidate *candidate = &tc->candidates[tc->candidate_count];
     init_candidate(candidate);
+    const char *launch = invoke_path != NULL ? invoke_path : path;
     if (!cp_copy(candidate->path, CP_PATH_CAP, use)
+        || !cp_copy(candidate->launch_path, CP_PATH_CAP, launch)
         || !cp_copy(candidate->source, sizeof candidate->source, source)) {
         return;
     }
@@ -373,21 +389,28 @@ static void sort_candidates(CpToolchain *tc)
     }
 }
 
-static void collect_candidates(CpToolchain *tc)
+static void collect_candidates(CpToolchain *tc, bool *scan_failed)
 {
+    if (scan_failed != NULL) {
+        *scan_failed = false;
+    }
     if (tc->has_explicit_cli && !tc->explicit_missing) {
-        add_candidate(tc, tc->explicit_cli, false, true);
+        add_candidate(tc, tc->explicit_cli, tc->explicit_cli, false, true);
     }
     CpDiscoveredCli found[CP_MAX_DISCOVERY];
     bool env_limit = false;
-    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit);
+    size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit,
+                                              scan_failed);
     if (env_limit) {
         tc->limit_exceeded = true;
     }
     for (size_t i = 0U; i < count; ++i) {
         if (found[i].path[0] != '\0'
             && cp_platform_path_kind(found[i].path) == CP_FS_FILE) {
-            add_candidate(tc, found[i].path, cp_text_is(found[i].source, "standard_root"), false);
+            const char *launch = found[i].invoke_path[0] != '\0'
+                ? found[i].invoke_path : found[i].path;
+            add_candidate(tc, found[i].path, launch,
+                          cp_text_is(found[i].source, "standard_root"), false);
         }
     }
     sort_candidates(tc);
@@ -411,7 +434,7 @@ static bool probe_plain(CpCandidate *candidate, unsigned timeout_ms,
                         const char *project_root)
 {
     ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
-    run_probe(candidate->path, "plain", timeout_ms, project_root,
+    run_probe(candidate->launch_path, "plain", timeout_ms, project_root,
               candidate->library_root, &probe);
     if (probe.result == CP_SPAWN_TIMEOUT) {
         candidate->timed_out = true;
@@ -431,7 +454,7 @@ static bool probe_commit(CpCandidate *candidate, unsigned timeout_ms,
                          const char *project_root)
 {
     ProbeResult probe = {{0}, 0U, 0, CP_SPAWN_FAILED};
-    run_probe(candidate->path, "commit", timeout_ms, project_root,
+    run_probe(candidate->launch_path, "commit", timeout_ms, project_root,
               candidate->library_root, &probe);
     if (probe.result == CP_SPAWN_TIMEOUT) {
         candidate->timed_out = true;
@@ -620,6 +643,20 @@ static void set_recorded_missing_error(const CpToolchain *tc, CpError *error)
         "Install the recorded KiCad build with matching libraries, or select a compatible installation explicitly. Copperline never changes project or global settings.");
 }
 
+static void append_fp_pair(CpText *text, const char *name, const char *recorded_fp,
+                           const char *installed_fp, bool *first)
+{
+    if (!*first) {
+        cp_text_add(text, "; ");
+    }
+    *first = false;
+    cp_text_add(text, name);
+    cp_text_add(text, " recorded ");
+    cp_text_add(text, recorded_fp);
+    cp_text_add(text, ", installed ");
+    cp_text_add(text, installed_fp);
+}
+
 static void set_library_mismatch_error(const CpCandidate *candidate,
                                        const RecordedProfile *recorded, CpError *error)
 {
@@ -628,10 +665,23 @@ static void set_library_mismatch_error(const CpCandidate *candidate,
     cp_text_init(&text, message, sizeof message);
     cp_text_add(&text, "Recorded library fingerprints do not match ");
     cp_text_add(&text, candidate->library_root);
-    cp_text_add(&text, " (recorded symbols ");
-    cp_text_add(&text, recorded->symbols_fingerprint);
-    cp_text_add(&text, ", installed ");
-    cp_text_add(&text, candidate->symbols.fingerprint);
+    cp_text_add(&text, " (");
+    bool first = true;
+    if (!cp_text_is(recorded->symbols_fingerprint, candidate->symbols.fingerprint)) {
+        append_fp_pair(&text, "symbols", recorded->symbols_fingerprint,
+                       candidate->symbols.fingerprint, &first);
+    }
+    if (!cp_text_is(recorded->footprints_fingerprint,
+                    candidate->footprints.fingerprint)) {
+        append_fp_pair(&text, "footprints", recorded->footprints_fingerprint,
+                       candidate->footprints.fingerprint, &first);
+    }
+    if (first) {
+        append_fp_pair(&text, "symbols", recorded->symbols_fingerprint,
+                       candidate->symbols.fingerprint, &first);
+        append_fp_pair(&text, "footprints", recorded->footprints_fingerprint,
+                       candidate->footprints.fingerprint, &first);
+    }
     cp_text_add(&text, ").");
     if (text.failed) {
         message[0] = '\0';
@@ -911,11 +961,18 @@ bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *er
     if (!load_settings(tc, error)) {
         return false;
     }
-    collect_candidates(tc);
+    bool scan_failed = false;
+    collect_candidates(tc, &scan_failed);
     if (tc->limit_exceeded) {
         set_input_error(error, "limit_exceeded",
             "KiCad discovery exceeded the documented environment, candidate or directory-entry budget.",
             "Shorten trusted environment values, use shorter PATH or standard directory entry names, and keep at most 8 candidate installations.");
+        return false;
+    }
+    if (scan_failed) {
+        set_env_error(error, "unreadable_directory",
+            "The KiCad standard installation directory could not be read during discovery.",
+            "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths.");
         return false;
     }
     probe_all(tc, project_root);

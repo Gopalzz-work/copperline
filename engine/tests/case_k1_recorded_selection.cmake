@@ -115,4 +115,66 @@ cp_json_assert_on("${out3}" "reversed PATH selected flag"
   "toolchain" "selected" "selected")
 cp_snapshot("${base}/relocated/deep/project-copy" after3)
 cp_assert_unchanged("${before}" "${after3}" "K1 reversed PATH inspection")
+
+# A multicall binary works only through its kicad-cli alias; both explicit
+# selection and discovery must execute the alias while reporting the target.
+if(UNIX AND NOT WIN32)
+  set(multi_base "${base}/multi")
+  cp_install_stub("${multi_base}/target" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  file(RENAME "${multi_base}/target/bin/kicad-cli"
+    "${multi_base}/target/bin/multicall-tool")
+  file(WRITE "${multi_base}/target/bin/stub-multicall" "multicall\n")
+  file(MAKE_DIRECTORY "${multi_base}/alias/bin")
+  file(COPY_FILE "${multi_base}/target/bin/stub-version.txt"
+    "${multi_base}/alias/bin/stub-version.txt" ONLY_IF_DIFFERENT)
+  file(COPY_FILE "${multi_base}/target/bin/stub-commit.txt"
+    "${multi_base}/alias/bin/stub-commit.txt" ONLY_IF_DIFFERENT)
+  file(WRITE "${multi_base}/alias/bin/stub-multicall" "multicall\n")
+  file(CREATE_LINK "${multi_base}/target/bin/multicall-tool"
+    "${multi_base}/alias/bin/kicad-cli" RESULT multi_link SYMBOLIC)
+  if(multi_link STREQUAL "0" OR multi_link STREQUAL "")
+    cp_prepare_project("${multi_base}/plain-project")
+    cp_run("${base}/cwd" out_m1 err_m1 res_m1
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${multi_base}/alias/bin/kicad-cli"
+      "KICAD_SHARE="
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "${CLI}" inspect "${multi_base}/plain-project" --part R1)
+    cp_assert_eq("${res_m1}" "0" "multicall explicit exit (${err_m1})")
+    cp_json_assert_eq("${out_m1}" "machine_setting"
+      "multicall explicit selection reason" "toolchain" "selection_reason")
+    cp_json_assert_eq("${out_m1}" "10.0.8"
+      "multicall explicit version" "toolchain" "selected" "version")
+    cp_json_assert_match("${out_m1}" "/multi/target/bin/multicall-tool"
+      "multicall explicit reports canonical target"
+      "toolchain" "selected" "cli")
+    cp_prepare_recorded_project("${multi_base}/recorded-project")
+    set(multi_path "${multi_base}/alias/bin")
+    string(REPLACE ";" "\\;" multi_env "PATH=${multi_path}")
+    cp_run("${base}/cwd" out_m2 err_m2 res_m2
+      "${CMAKE_COMMAND}" -E env
+      "${multi_env}"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI="
+      "KICAD_SHARE="
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "${CLI}" inspect "${multi_base}/recorded-project" --part R1)
+    cp_assert_eq("${res_m2}" "0" "multicall discovered exit (${err_m2})")
+    cp_json_assert_eq("${out_m2}" "recorded_profile"
+      "multicall discovered selection reason" "toolchain" "selection_reason")
+    cp_json_assert_eq("${out_m2}" "10.0.8"
+      "multicall discovered version" "toolchain" "selected" "version")
+    cp_json_assert_match("${out_m2}" "/multi/target/bin/multicall-tool"
+      "multicall discovered reports canonical target"
+      "toolchain" "selected" "cli")
+    cp_json_assert_match("${out_m2}" "/multi/target/share/kicad"
+      "multicall discovered library root"
+      "toolchain" "selected" "library_root")
+  else()
+    message(STATUS "SKIP multicall alias: symlink result ${multi_link}")
+  endif()
+endif()
 message(STATUS "PASS installed_k1_recorded_selection")

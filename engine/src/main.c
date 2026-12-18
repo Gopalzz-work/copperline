@@ -46,6 +46,12 @@ static bool query_valid(const char *value)
     return (bool)(len > 0U && len < CP_NAME_CAP && cp_printable(value));
 }
 
+static bool known_option(const char *arg)
+{
+    return (bool)(cp_text_is(arg, "--part") || cp_text_is(arg, "--net")
+                  || cp_text_is(arg, "--help") || cp_text_is(arg, "-h"));
+}
+
 typedef struct {
     const char *path;
     const char *part;
@@ -66,7 +72,7 @@ static int parse_arg(CpContext *context, int argc, char **argv, int *index, ArgS
     }
     if (cp_text_is(arg, "--net")) {
         if (state->net != NULL || *index + 1 >= argc
-            || argv[*index + 1][0] == '-' || !query_valid(argv[*index + 1])) {
+            || known_option(argv[*index + 1]) || !query_valid(argv[*index + 1])) {
             return usage_error(context, "usage", "Invalid or missing --net value.");
         }
         (*index)++;
@@ -110,13 +116,17 @@ int copperline_main(int argc, char **argv)
     CpContext context;
     cp_context_init(&context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
-        if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF) {
+        if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
+            || fflush(stdout) != 0) {
             return 1;
         }
         return 0;
     }
     if (argc >= 2 && (cp_text_is(argv[1], "--help") || cp_text_is(argv[1], "-h"))) {
-        return write_usage(stdout) ? 0 : 1;
+        if (!write_usage(stdout) || fflush(stdout) != 0) {
+            return 1;
+        }
+        return 0;
     }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(&context, "usage",
