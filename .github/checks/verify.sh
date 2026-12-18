@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
+  exit 1
+fi
+
 native_pwd() { pwd -W 2>/dev/null || pwd; }
 native_dir() { (cd -P "$1" && native_pwd); }
 native_path() {
@@ -103,14 +107,12 @@ jq -e '.host == "." and .verification == "github-hosted" and
   (.exclude // [] | length == 0)' .c-cpp.json
 cmp .clang-tidy .agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml
 
-revision=$(git rev-parse HEAD)
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 expected_revision="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected_revision" ]]; then
-  echo "Checked-out revision $revision is not the candidate revision $expected_revision" >&2
-  exit 1
-fi
 
 mkdir -p evidence/production
+printf 'revision=%s\ntree=%s\nworktree=clean\n' "$revision" "$tree" > evidence/production/revision.txt
 work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT

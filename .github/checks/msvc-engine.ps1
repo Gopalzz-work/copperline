@@ -6,15 +6,20 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 $repoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $repoRoot
+. "$PSScriptRoot\revision-guard.ps1"
 New-Item -ItemType Directory -Path "evidence\matrix" -Force | Out-Null
 $logPath = Join-Path $repoRoot "evidence\matrix\engine-$Mode.log"
 Set-Content -Path $logPath -Value "engine-matrix Windows mode=$Mode" -Encoding ascii
 
-$revision = (git rev-parse HEAD).Trim()
-$expected = if ($env:CANDIDATE_REVISION) { $env:CANDIDATE_REVISION } else { $revision }
-if ($revision -ne $expected) {
-  throw "Checked-out revision $revision is not candidate revision $expected"
+$expected = if ($env:CANDIDATE_REVISION) { $env:CANDIDATE_REVISION } else { "" }
+try {
+  $guard = Assert-CleanRevision -RepoRoot $repoRoot -ExpectedRevision $expected -LogPath $logPath
+} catch {
+  Add-Content -LiteralPath $logPath -Value $_.Exception.Message
+  throw
 }
+$revision = $guard.Revision
+$tree = $guard.Tree
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -36,6 +41,7 @@ if (Test-Path $junitPath) { Remove-Item -Force $junitPath }
 $resultPath = Join-Path $repoRoot "evidence\matrix\check-$Mode.json"
 
 Add-Content -Path $logPath -Value "revision=$revision"
+Add-Content -Path $logPath -Value "tree=$tree"
 Invoke-Logged "configure" {
   cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Mode" `
     -DCOPPERLINE_REAL_KICAD_TESTS=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -51,6 +57,8 @@ Invoke-Logged "mandatory-cases" {
 $meta = [ordered]@{
   schema = "copperline.engine-matrix.v1"
   revision = $revision
+  tree = $tree
+  worktree = "clean"
   mode = $Mode
   platform = "windows"
   compiler = "msvc"

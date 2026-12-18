@@ -228,6 +228,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - *trial
+      - name: Test revision guard failure proofs
+        run: ./.github/checks/revision-guard-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -315,6 +317,9 @@ jobs:
       - name: Test verify failure diagnostics properties
         if: matrix.check == 'verify'
         run: bash .github/checks/verify-diagnostics-test.sh
+      - name: Test revision guard failure proofs
+        if: matrix.check == 'verify'
+        run: bash .github/checks/revision-guard-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |

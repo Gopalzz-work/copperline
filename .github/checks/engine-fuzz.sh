@@ -19,11 +19,12 @@ fail() {
   exit 1
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  fail "checked-out revision ${revision} is not candidate revision ${expected}"
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
+  exit 1
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 for tool in afl-clang-fast afl-fuzz; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     fail "required fuzz tool is missing: ${tool}"
@@ -39,7 +40,7 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 {
-  echo "revision=${revision}"
+  echo "tree=${tree}"
   echo "afl-clang-fast=$(command -v afl-clang-fast)"
   echo "afl-fuzz=$(command -v afl-fuzz)"
   afl-fuzz --version 2>&1 | head -n 1 || true
@@ -117,6 +118,6 @@ done
 
 [[ "$completed" -eq "${#modes[@]}" ]] || fail "not all fuzz modes completed"
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","duration_seconds_per_mode":30,"modes_completed":${completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
+{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"modes_completed":${completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
 EOF
 echo "PASS engine fuzz: ${out}/result.json"

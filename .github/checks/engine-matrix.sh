@@ -22,16 +22,15 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  echo "Checked-out revision ${revision} is not candidate revision ${expected}" | tee -a "$log" >&2
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
   exit 1
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 
 cc_name="${CC:-cc}"
 {
-  echo "revision=${revision}"
   echo "mode=${mode}"
   echo "os=$(uname -s)"
   echo "cc=${cc_name}"
@@ -56,5 +55,5 @@ run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
   -P .github/checks/check-junit.cmake
 
 cat > "$repo_root/evidence/matrix/meta-${mode}.json" <<EOF
-{"schema":"copperline.engine-matrix.v1","revision":"${revision}","mode":"${mode}","platform":"posix","compiler":"${cc_name}"}
+{"schema":"copperline.engine-matrix.v1","revision":"${revision}","tree":"${tree}","worktree":"clean","mode":"${mode}","platform":"posix","compiler":"${cc_name}"}
 EOF

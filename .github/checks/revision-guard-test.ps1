@@ -1,0 +1,130 @@
+# Failure proofs for the clean-revision guard on Windows runners.
+# Builds a disposable repository, exercises dirty/staged/untracked/mismatch
+# rejection and proves msvc-engine.ps1 rejects dirty input before building.
+$ErrorActionPreference = "Stop"
+
+$repoRoot = (Resolve-Path "$PSScriptRoot\..\..").Path
+$tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ("copperline-r2-guard-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
+
+function Fail([string]$Message) {
+  throw "revision guard property failed: $Message"
+}
+
+function Invoke-Git {
+  param([string]$Root, [string[]]$GitArgs)
+  $output = & git -C $Root @GitArgs 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    throw "git $($GitArgs -join ' ') failed: $output"
+  }
+  return $output
+}
+
+function New-RepoCopy([string]$Source, [string]$Destination) {
+  Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
+  return $Destination
+}
+
+function Expect-GuardThrow {
+  param([string]$Label, [string]$Root, [string]$Needle)
+  $threw = $false
+  $message = ""
+  try {
+    Assert-CleanRevision -RepoRoot $Root | Out-Null
+  } catch {
+    $threw = $true
+    $message = $_.Exception.Message
+  }
+  if (-not $threw) { Fail "$Label was accepted" }
+  if (-not $message.Contains($Needle)) {
+    Fail "$Label missing '$Needle': $message"
+  }
+  Write-Host "PASS revision guard rejected $Label"
+}
+
+try {
+  $base = Join-Path $tmpRoot "base"
+  New-Item -ItemType Directory -Path $base -Force | Out-Null
+  $files = & git -C $repoRoot ls-files --cached --others --exclude-standard
+  if ($LASTEXITCODE -ne 0) { Fail "cannot list repository files" }
+  foreach ($relative in $files) {
+    if (-not $relative) { continue }
+    $source = Join-Path $repoRoot $relative
+    if (Test-Path -LiteralPath $source -PathType Container) { continue }
+    $target = Join-Path $base $relative
+    $parent = Split-Path -Parent $target
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+      New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $source -Destination $target -Force
+  }
+  Invoke-Git -Root $base -GitArgs @("init", "-q") | Out-Null
+  Invoke-Git -Root $base -GitArgs @("add", "-A") | Out-Null
+  Invoke-Git -Root $base -GitArgs @(
+    "-c", "user.name=Copperline Property",
+    "-c", "user.email=copperline-property@example.invalid",
+    "-c", "commit.gpgsign=false",
+    "commit", "-qm", "revision guard fixture"
+  ) | Out-Null
+  $revision = (Invoke-Git -Root $base -GitArgs @("rev-parse", "HEAD") | Out-String).Trim()
+  $tree = (Invoke-Git -Root $base -GitArgs @("rev-parse", "HEAD^{tree}") | Out-String).Trim()
+  if (-not $revision -or -not $tree) { Fail "fixture revision or tree is empty" }
+
+  . (Join-Path $base ".github\checks\revision-guard.ps1")
+  $info = Assert-CleanRevision -RepoRoot $base
+  if ($info.Revision -ne $revision -or $info.Tree -ne $tree -or $info.Worktree -ne "clean") {
+    Fail "clean guard returned unexpected metadata"
+  }
+  Write-Host "PASS revision guard clean control: revision=$revision tree=$tree"
+
+  try {
+    Assert-CleanRevision -RepoRoot $base -ExpectedRevision ("0" * 40) | Out-Null
+    Fail "revision mismatch was accepted"
+  } catch {
+    if (-not $_.Exception.Message.Contains("not candidate revision")) { throw }
+    Write-Host "PASS revision guard mismatch rejected"
+  }
+
+  $dirtyTracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-tracked")
+  Add-Content -LiteralPath (Join-Path $dirtyTracked "README.md") -Value "# dirty tracked edit"
+  Expect-GuardThrow -Label "tracked modification" -Root $dirtyTracked -Needle "dirty working tree"
+
+  $dirtyStaged = New-RepoCopy $base (Join-Path $tmpRoot "dirty-staged")
+  Add-Content -LiteralPath (Join-Path $dirtyStaged "README.md") -Value "# staged edit"
+  Invoke-Git -Root $dirtyStaged -GitArgs @("add", "README.md") | Out-Null
+  Expect-GuardThrow -Label "staged modification" -Root $dirtyStaged -Needle "dirty working tree"
+
+  $dirtyUntracked = New-RepoCopy $base (Join-Path $tmpRoot "dirty-untracked")
+  Set-Content -LiteralPath (Join-Path $dirtyUntracked "untracked-input.txt") -Value "untracked input"
+  Expect-GuardThrow -Label "untracked input" -Root $dirtyUntracked -Needle "dirty working tree"
+
+  $cleanOutputs = New-RepoCopy $base (Join-Path $tmpRoot "clean-outputs")
+  New-Item -ItemType Directory -Path (Join-Path $cleanOutputs "evidence") -Force | Out-Null
+  New-Item -ItemType Directory -Path (Join-Path $cleanOutputs "build") -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $cleanOutputs "evidence\run.log") -Value "log"
+  Set-Content -LiteralPath (Join-Path $cleanOutputs "build\output.bin") -Value "obj"
+  $ignoredInfo = Assert-CleanRevision -RepoRoot $cleanOutputs
+  if ($ignoredInfo.Worktree -ne "clean") { Fail "ignored outputs control failed" }
+  Write-Host "PASS revision guard accepted ignored outputs"
+
+  $dirtyEngine = New-RepoCopy $base (Join-Path $tmpRoot "dirty-engine")
+  Add-Content -LiteralPath (Join-Path $dirtyEngine "README.md") -Value "# dirty engine input"
+  $script = Join-Path $dirtyEngine ".github\checks\msvc-engine.ps1"
+  $pwsh = (Get-Process -Id $PID).Path
+  $PSNativeCommandUseErrorActionPreference = $false
+  $output = & $pwsh -NoProfile -File $script -Mode Release 2>&1 | Out-String
+  $exitCode = $LASTEXITCODE
+  if ($exitCode -eq 0) { Fail "msvc-engine.ps1 accepted a dirty worktree" }
+  if (-not $output.Contains("dirty working tree")) {
+    Fail "msvc-engine.ps1 dirty rejection message missing: $output"
+  }
+  if (Test-Path -LiteralPath (Join-Path $dirtyEngine "evidence\matrix\check-Release.json")) {
+    Fail "msvc-engine.ps1 wrote result evidence on dirty input"
+  }
+  Write-Host "PASS dirty runner rejected: msvc-engine"
+  Write-Host "PASS revision guard properties: $tmpRoot"
+} finally {
+  if (Test-Path -LiteralPath $tmpRoot) {
+    Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}

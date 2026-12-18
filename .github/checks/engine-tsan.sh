@@ -39,6 +39,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
+  exit 1
+fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
+
 sources_dir="${COPPERLINE_TSAN_SOURCES:-engine/src}"
 if [[ ! -d "$sources_dir" ]]; then
   echo "TSan source directory is missing: ${sources_dir}" | tee -a "$log" >&2
@@ -60,14 +67,7 @@ if [[ -n "$matches" ]]; then
 fi
 threaded=false
 if [[ "$match_count" -gt 0 ]]; then threaded=true; fi
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  echo "Checked-out revision ${revision} is not candidate revision ${expected}" | tee -a "$log" >&2
-  exit 1
-fi
 {
-  echo "revision=${revision}"
   echo "sources_dir=${sources_dir}"
   echo "source_files=${#source_files[@]}"
   echo "threaded_code=${threaded}"
@@ -77,7 +77,7 @@ if [[ -n "$matches" ]]; then printf '%s\n' "$matches" | tee -a "$log"; fi
 
 if [[ -n "$detect_only" ]]; then
   cat > "$detect_only" <<EOF
-{"schema":"copperline.tsan-detection.v1","revision":"${revision}","sources_dir":"${sources_dir}","source_files":${#source_files[@]},"threaded_code":${threaded},"marker_matches":${match_count}}
+{"schema":"copperline.tsan-detection.v1","revision":"${revision}","tree":"${tree}","worktree":"clean","sources_dir":"${sources_dir}","source_files":${#source_files[@]},"threaded_code":${threaded},"marker_matches":${match_count}}
 EOF
   exit 0
 fi
@@ -87,7 +87,7 @@ write_result() {
   local ok="false"
   if [[ "$status" == "passed" || "$status" == "not_applicable" ]]; then ok="true"; fi
   cat > "$path" <<EOF
-{"schema":"copperline.tsan-gate.v1","ok":${ok},"status":"${status}","reason":"${reason}","revision":"${revision}","sources_scanned":${#source_files[@]},"threaded_code":${threaded_value},"forced":${force},"log":"${log}"}
+{"schema":"copperline.tsan-gate.v1","ok":${ok},"status":"${status}","reason":"${reason}","revision":"${revision}","tree":"${tree}","worktree":"clean","sources_scanned":${#source_files[@]},"threaded_code":${threaded_value},"forced":${force},"log":"${log}"}
 EOF
 }
 

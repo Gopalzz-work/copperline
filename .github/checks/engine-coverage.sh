@@ -21,11 +21,12 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  fail "checked-out revision ${revision} is not candidate revision ${expected}"
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
+  fail "revision guard rejected the checkout"
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 for tool in clang llvm-profdata llvm-cov; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     fail "required coverage tool is missing: ${tool}"
@@ -33,6 +34,7 @@ for tool in clang llvm-profdata llvm-cov; do
 done
 {
   echo "revision=${revision}"
+  echo "tree=${tree}"
   echo "clang=$(clang --version 2>&1 | head -n 1)"
   echo "llvm-profdata=$(llvm-profdata --version 2>&1 | head -n 1)"
   echo "llvm-cov=$(llvm-cov --version 2>&1 | head -n 1)"
@@ -103,6 +105,6 @@ if ! grep -Fq '"ok":true' "$gate"; then
   fail "coverage gate result is not ok: ${gate}"
 fi
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.coverage-run.v1","ok":true,"revision":"${revision}","coverage_export":"${out}/coverage.json","gate":"${gate}","junit":"${junit}","log":"${log}"}
+{"schema":"copperline.coverage-run.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","coverage_export":"${out}/coverage.json","gate":"${gate}","junit":"${junit}","log":"${log}"}
 EOF
 echo "PASS engine coverage: ${gate}"

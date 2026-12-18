@@ -16,12 +16,12 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  echo "Checked-out revision ${revision} is not candidate revision ${expected}" | tee -a "$log" >&2
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
   exit 1
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 cc_name="${CC:-clang}"
 if ! command -v "$cc_name" >/dev/null 2>&1; then
   echo "sanitizer compiler is not installed: ${cc_name}" | tee -a "$log" >&2
@@ -51,6 +51,6 @@ fi
 run_logged cmake -DJUNIT="$junit" -DPLATFORM=posix -DSYNTHETIC_ONLY=ON \
   "-DRESULT=$out/junit-check.json" -P .github/checks/check-junit.cmake
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.sanitizer.v1","ok":true,"revision":"${revision}","compiler":"${cc_name}","sanitizers":["address","undefined"],"flags":"${san_flags}","junit":"${junit}","log":"${log}"}
+{"schema":"copperline.sanitizer.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","compiler":"${cc_name}","sanitizers":["address","undefined"],"flags":"${san_flags}","junit":"${junit}","log":"${log}"}
 EOF
 echo "PASS ASan+UBSan: ${out}/result.json"

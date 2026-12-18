@@ -154,13 +154,15 @@ new_copy() {
 }
 
 run_verify() {
-  local copy="$1" logdir="$2" status
+  local copy="$1" logdir="$2" status copy_revision
   shift 2
   mkdir -p "$logdir"
+  copy_revision="$(git -C "$copy" rev-parse HEAD)"
   set +e
   (
     cd "$copy"
-    env VERIFY_PROPERTY_LOGDIR="$logdir" "$@" bash .github/checks/verify.sh
+    env VERIFY_PROPERTY_LOGDIR="$logdir" \
+      CANDIDATE_REVISION="$copy_revision" "$@" bash .github/checks/verify.sh
   ) >"$logdir/verify.stdout" 2>"$logdir/verify.stderr"
   status=$?
   set -e
@@ -288,6 +290,12 @@ project(copperline)
 # COPPERLINE_KICAD_BUILDS_FILE
 message(FATAL_ERROR "expected property-test stop before production build")
 CMAKE
+  # Commit the disposable change so the clean-revision guard accepts the copy
+  # and the test reaches the intended production configure stop.
+  git -C "$copy" add CMakeLists.txt
+  git -C "$copy" -c user.name="Copperline Property" \
+    -c user.email="copperline-property@example.invalid" \
+    -c commit.gpgsign=false commit -qm "expected property-test stop"
 
   run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
   status="$(cat "$logdir/verify.exit")"

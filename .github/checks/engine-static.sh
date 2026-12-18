@@ -16,12 +16,12 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  echo "Checked-out revision ${revision} is not candidate revision ${expected}" | tee -a "$log" >&2
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
   exit 1
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 
 if ! command -v clang-tidy >/dev/null 2>&1; then
   echo "clang-tidy is not installed on this supported host" | tee -a "$log" >&2
@@ -60,6 +60,7 @@ clang_tidy_version="$(clang-tidy --version 2>&1 | head -n 1)"
 cppcheck_version="$(cppcheck --version 2>&1 | head -n 1)"
 {
   echo "revision=${revision}"
+  echo "tree=${tree}"
   echo "clang_tidy=${clang_tidy_version}"
   echo "cppcheck=${cppcheck_version}"
   echo "sources=${#sources[@]}"
@@ -119,7 +120,7 @@ fi
 ok="false"
 if [[ "$status" -eq 0 ]]; then ok="true"; fi
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"logs":"${out}","files":[${entries}]}
+{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"logs":"${out}","files":[${entries}]}
 EOF
 if [[ "$status" -ne 0 ]]; then
   echo "static analysis failed; see ${out}" >&2

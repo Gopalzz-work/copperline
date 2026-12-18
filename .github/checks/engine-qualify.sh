@@ -22,22 +22,31 @@ run_logged() {
   "$@" 2>&1 | tee -a "$log"
 }
 
-revision="$(git rev-parse HEAD)"
-expected="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected" ]]; then
-  fail "checked-out revision ${revision} is not candidate revision ${expected}"
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
+  fail "revision guard rejected the checkout"
 fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 for tool in cmake ninja sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: ${tool}"
 done
 
 official="e432beac2668303194ba2040274f9e5efe773fc0"
 ubuntu="0000000000000000000000000000000000000000"
-candidate="abcdef0123456789abcdef0123456789abcdef01"
+candidate=""
+for suffix in 01 02 03 04 05 06 07 08; do
+  try="abcdef0123456789abcdef0123456789abcdef${suffix}"
+  if ! grep -Fq "\"${try}\"" "$repo_root/profiles/kicad-10-builds.json"; then
+    candidate="$try"
+    break
+  fi
+done
+[[ -n "$candidate" ]] || fail "no unused candidate commit available"
 manifest="$repo_root/fixtures/qualification.json"
 manifest_sha="$(sha256sum "$manifest" | awk '{print $1}')"
 {
-  echo "revision=${revision}"
+  echo "tree=${tree}"
   echo "fixture_manifest_sha256=${manifest_sha}"
   echo "current_build=10.0.8+${official}"
   echo "candidate_build=10.0.8+${candidate}"
@@ -177,7 +186,7 @@ grep -Fq '"ok":true' "$out/current-cli-after-prerelease.json" ||
   fail "supported current CLI stopped working after prerelease rejection"
 
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.qualify-job.v1","ok":true,"revision":"${revision}","fixture_manifest_sha256":"${manifest_sha}","fixture_evidence":"synthetic redistributable toolchain fixtures","cases":[{"name":"compatible","report":"${out}/compatible-report.json","gate":"${out}/compatible-gate.json","qualification":"qualified_for_data_only_proposal","promotion":"none"},{"name":"wrong_fingerprint","report":"${out}/wrong-fingerprint-report.json","gate":"${out}/wrong-fingerprint-gate.json","qualification":"rejected"},{"name":"failing_prerelease","report":"${out}/failing-prerelease-report.json","gate":"${out}/failing-prerelease-gate.json","qualification":"rejected"}],"supported_cli_after_prerelease":"${out}/current-cli-after-prerelease.json","promotion":"none"}
+{"schema":"copperline.qualify-job.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","fixture_manifest_sha256":"${manifest_sha}","fixture_evidence":"synthetic redistributable toolchain fixtures","cases":[{"name":"compatible","report":"${out}/compatible-report.json","gate":"${out}/compatible-gate.json","qualification":"qualified_for_data_only_proposal","promotion":"none"},{"name":"wrong_fingerprint","report":"${out}/wrong-fingerprint-report.json","gate":"${out}/wrong-fingerprint-gate.json","qualification":"rejected"},{"name":"failing_prerelease","report":"${out}/failing-prerelease-report.json","gate":"${out}/failing-prerelease-gate.json","qualification":"rejected"}],"supported_cli_after_prerelease":"${out}/current-cli-after-prerelease.json","promotion":"none"}
 EOF
 [[ -s "$out/result.json" ]] || fail "qualification result was not written"
 grep -Fq '"ok":true' "$out/result.json" || fail "qualification result is not ok"
