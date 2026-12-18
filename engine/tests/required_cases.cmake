@@ -1,0 +1,49 @@
+# Mandatory production CTest cases for the owned engine.
+# POSIX and Windows hosts add their platform-specific cases.
+set(CP_MANDATORY_CASES_COMMON
+  production_install
+  production_cleanup
+  unit_path_join
+  unit_profile_data
+  fuzz_replay
+  unit_coverage_gate
+  unit_junit_check
+  unit_qualification_gate
+  unit_workflow_policy
+  unit_cmake_config
+  installed_qualification
+  installed_inspect_synthetic
+  installed_tested_builds
+  installed_input_preservation
+  installed_s6_missing_cli
+  installed_s6_unsupported_version
+  installed_s6_missing_symbols
+  installed_s6_missing_footprints
+  installed_s6_unreadable_libraries
+  installed_k1_recorded_selection
+  installed_k1_recorded_missing
+  installed_k1_ambiguous
+  installed_invalid_input
+  installed_limits
+  installed_unsupported_format
+  installed_timeout
+  installed_external_tool_failure
+  installed_subprocess_capture
+  installed_temp_confinement
+  installed_settings
+)
+set(CP_MANDATORY_CASES_POSIX
+  ${CP_MANDATORY_CASES_COMMON}
+  installed_real_kicad
+  installed_posix_descriptors
+  unit_posix_faults
+)
+set(CP_MANDATORY_CASES_WINDOWS
+  ${CP_MANDATORY_CASES_COMMON}
+  unit_win32_faults
+)
+# Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register
+# installed_real_kicad. Portable and sanitizer jobs use this list.
+list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad)
+set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
+list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad)
