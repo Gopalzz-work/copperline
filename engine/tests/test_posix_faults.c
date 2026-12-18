@@ -431,13 +431,211 @@ static int run_collector_fault_test(void)
     return 0;
 }
 
-int main(void)
+typedef struct {
+    char self[CP_PATH_CAP];
+    char temp[CP_PATH_CAP];
+    char root[CP_PATH_CAP];
+} SpawnArgsFixture;
+
+static int write_probe_marker(const char *path)
 {
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return 4;
+    }
+    bool ok = fputs("ran\n", file) != EOF;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 5;
+}
+
+static int run_args_probe(int argc, char **argv)
+{
+    if (argc < 3 || strcmp(argv[1], "--args-probe") != 0) {
+        return 3;
+    }
+    int wrote = write_probe_marker(argv[2]);
+    if (wrote != 0) {
+        return wrote;
+    }
+    if (argc > 8) {
+        return 3;
+    }
+    for (int i = 3; i < argc; ++i) {
+        if (i > 3 && fputc(',', stdout) == EOF) {
+            return 6;
+        }
+        if (fputs(argv[i], stdout) == EOF) {
+            return 6;
+        }
+    }
+    return fflush(stdout) == 0 ? 0 : 6;
+}
+
+static int setup_spawn_fixture(SpawnArgsFixture *fx,
+                               const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                               const char *argv0)
+{
+    if (argv0 == NULL || !cp_platform_canonical(fx->self, argv0)
+        || !cp_copy(fx->temp, sizeof fx->temp, "/tmp/copperline-args-XXXXXX")
+        || mkdtemp(fx->temp) == NULL) {
+        return fail_text(label, "fixture setup failed");
+    }
+    if (!canonicalize_fixture_root(fx->temp)
+        || !cp_path_join(fx->root, fx->temp, "root")
+        || mkdir(fx->root, S_IRWXU) != 0) {
+        cleanup_quiet(fx->temp, true);
+        return fail_text(label, "root setup failed");
+    }
+    if (setenv("TMPDIR", fx->temp, 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+        cleanup_quiet(fx->root, true);
+        cleanup_quiet(fx->temp, true);
+        return fail_text(label, "setenv failed");
+    }
+    return 0;
+}
+
+static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
+                         const char *const *extra, size_t extra_count,
+                         const char *expected, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *what)
+{
+    if (extra_count > 5U) {
+        return fail_text(label, "probe vector too long");
+    }
+    const char *argv[9];
+    argv[0] = fx->self;
+    argv[1] = "--args-probe";
+    argv[2] = marker;
+    for (size_t i = 0U; i < extra_count; ++i) {
+        argv[3U + i] = extra[i];
+    }
+    argv[3U + extra_count] = NULL;
+    char out[64] = {0};
+    size_t out_len = 0U;
+    int exit_code = -1;
+    cp_test_reset_faults();
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U, fx->root,
+        fx->root, out, sizeof out, &out_len, &exit_code);
+    if (result != CP_SPAWN_OK || exit_code != 0 || out_len != strlen(expected)
+        || strcmp(out, expected) != 0
+        || cp_platform_path_kind(marker) != CP_FS_FILE) {
+        return fail_text(label, what);
+    }
+    return 0;
+}
+
+static int spawn_too_many_case(const SpawnArgsFixture *fx,
+                               const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
+                               const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const char *argv[10] = {fx->self, "--args-probe", marker,
+                            "a", "b", "c", "d", "e", "f", NULL};
+    char out[16] = "unchanged";
+    size_t out_len = 1U;
+    int exit_code = -1;
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U, fx->root,
+        fx->root, out, sizeof out, &out_len, &exit_code);
+    if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
+        || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
+        return fail_text(label, "9 arguments was not rejected before launch");
+    }
+    return 0;
+}
+
+static int spawn_reject_case(const SpawnArgsFixture *fx,
+                             const char *const *argv,
+                             const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *what) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char out[16] = {0};
+    size_t out_len = 0U;
+    int exit_code = 0;
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U, fx->root,
+        fx->root, out, sizeof out, &out_len, &exit_code);
+    if (result != CP_SPAWN_FAILED) {
+        return fail_text(label, what);
+    }
+    return 0;
+}
+
+static int run_spawn_malformed_cases(const SpawnArgsFixture *fx,
+                                     const char *label)
+{
+    const char *empty[1] = {NULL};
+    const char *relative[2] = {"relative-kicad-cli", NULL};
+    char oversized[CP_PATH_CAP + 1] = {0};
+    for (size_t i = 0U; i < CP_PATH_CAP; ++i) {
+        oversized[i] = 'a';
+    }
+    const char *long_arg[3] = {fx->self, oversized, NULL};
+    int failures = 0;
+    failures += spawn_reject_case(fx, NULL, label, "NULL argv accepted");
+    failures += spawn_reject_case(fx, empty, label, "empty argv accepted");
+    failures += spawn_reject_case(fx, relative, label,
+                                  "relative executable accepted");
+    failures += spawn_reject_case(fx, long_arg, label,
+                                  "oversized argument accepted");
+    return failures;
+}
+
+static int run_spawn_args_test(const char *argv0)
+{
+    const char *label = "subprocess argument boundary";
+    SpawnArgsFixture fx = {{0}, {0}, {0}};
+    int failure = setup_spawn_fixture(&fx, label, argv0);
+    if (failure != 0) {
+        return failure;
+    }
+    char marker7[CP_PATH_CAP];
+    char marker8[CP_PATH_CAP];
+    char marker9[CP_PATH_CAP];
+    if (!cp_path_join(marker7, fx.temp, "args7.marker")
+        || !cp_path_join(marker8, fx.temp, "args8.marker")
+        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        cleanup_quiet(fx.root, true);
+        cleanup_quiet(fx.temp, true);
+        return fail_text(label, "marker path join failed");
+    }
+    const char *four[4] = {"a", "b", "c", "d"};
+    failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
+                            "7 arguments did not run as expected");
+    if (failure == 0) {
+        const char *five[5] = {"a", "b", "c", "d", "e"};
+        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
+                                "8 arguments did not run as expected");
+    }
+    if (failure == 0) {
+        failure = spawn_too_many_case(&fx, marker9, label);
+    }
+    if (failure == 0) {
+        failure = run_spawn_malformed_cases(&fx, label);
+    }
+    cleanup_quiet(marker7, false);
+    cleanup_quiet(marker8, false);
+    cleanup_quiet(marker9, false);
+    if (cleanup_result(fx.root, true) != 0
+        || cleanup_result(fx.temp, true) != 0) {
+        if (failure == 0) {
+            failure = fail_text(label, "fixture cleanup failed");
+        }
+    }
+    return failure;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "--args-probe") == 0) {
+        return run_args_probe(argc, argv);
+    }
     int failures = 0;
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
     failures += run_collector_fault_test();
+    failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);
     if (failures != 0) {
         return 1;
     }

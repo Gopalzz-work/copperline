@@ -90,6 +90,7 @@ bool cp_platform_file_close(CpPlatformFile *file);
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.
+ * The NULL-terminated argv holds at most 8 arguments including argv[0].
  * Capture files never go inside project_root or library_root. */
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
     const char *project_root, const char *library_root,

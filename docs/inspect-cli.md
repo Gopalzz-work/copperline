@@ -188,12 +188,12 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Candidate installations | 8 candidates from 16 discovered paths |
 | Directory scan names | 128 entries |
 | `PATH` entries scanned | 64 per platform adapter |
-| Subprocess arguments | 8 arguments |
+| Subprocess arguments | 8 arguments including `argv[0]` |
 | Subprocess stdout capture | 256 bytes |
 | Subprocess command line (Windows) | 8192 bytes |
 | Subprocess timeout | 100 to 60000 ms; default 10000 ms |
 
-Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget.
+Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget. The subprocess argument budget counts `argv[0]`: a NULL-terminated vector of up to 8 arguments is accepted, and a 9th argument fails closed before launch.
 
 Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
 
@@ -212,7 +212,7 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). The fault unit tests include the subprocess argument boundary cases. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
 `cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 

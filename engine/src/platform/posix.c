@@ -16,6 +16,7 @@
 /* POSIX owns this declaration. The single-threaded launcher never writes through it. */
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+/* POSIX_MAX_ARGS counts argv[0] and matches the documented subprocess budget. */
 enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16 };
 
 #ifdef COPPERLINE_TEST_FAULTS

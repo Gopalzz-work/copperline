@@ -7,6 +7,7 @@
 enum {
     WIN_PATH_MAX = CP_PATH_CAP,
     WIN_SCAN_MAX = 64,
+    /* Maximum NULL-terminated vector entries including argv[0]. */
     WIN_MAX_ARGS = 8,
     WIN_LINE_CAP = 8192,
     WIN_FINAL_CAP = 4096
@@ -508,11 +509,11 @@ static bool build_line(char *buffer, size_t cap, const char *const *argv)
 {
     CpText line;
     cp_text_init(&line, buffer, cap);
-    for (size_t i = 0U; i < WIN_MAX_ARGS; ++i) {
+    for (size_t i = 0U; i <= WIN_MAX_ARGS; ++i) {
         if (argv[i] == NULL) {
-            return line_complete(&line);
+            return (bool)(i > 0U && line_complete(&line));
         }
-        if (!append_arg(&line, argv[i], i)) {
+        if (i == WIN_MAX_ARGS || !append_arg(&line, argv[i], i)) {
             return false;
         }
     }
