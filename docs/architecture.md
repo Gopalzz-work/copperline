@@ -124,7 +124,7 @@ Hide each library behind an adapter. Before adoption, review its license, transi
 1. **Inspect.** Establish the project root, supported versions, editor locks, original hashes and any user changes. Refuse a conflicting write. A new design starts with an empty baseline.
 2. **Preview.** Use a working copy. Declare allowed files, objects, nets and fields. Show the requested delta, incidental changes, outstanding checks and a preview digest. A preview is not an approval.
 3. **Check.** For a schematic, run the [six preview checks](research/kicad-kit.md#schematic-preview) and the re-save check. Compare against expected intent, not just the previous file. For a PCB, compare geometry, placement locks, connectivity and individual violations. Distinguish new, fixed, unchanged and excluded findings.
-4. **Apply.** Require an explicit request bound to the preview digest. Recheck current hashes, policy and locks. Reject a changed preview. A design edit creates a draft. It cannot grant release authority.
+4. **Apply.** A person or agent may explicitly request a draft edit bound to the preview digest. Recheck current hashes, policy and locks. Reject a changed preview. A design edit creates a draft. It cannot grant release authority.
 5. **Recover.** Use a journal and a checkpoint for multi-file updates. On interruption, restore only files known to belong to this transaction. If ownership is uncertain, stop, preserve evidence and require review. Never reset the user's repository. Preview an explicit restore and preserve the displaced revision first.
 
 A semantic diff matches symbols by persistent identity and nets by sets of connected pins. Re-annotation is not rewiring. A renamed power rail can still change its constraints. A hand-moved block remains pinned. An electrical edit in KiCad requires reconciliation with the source before regeneration.
@@ -133,9 +133,11 @@ A semantic diff matches symbols by persistent identity and nets by sets of conne
 
 Phase 1 publishes a versioned manifest with the following references and content hashes:
 
-- Design revision, original requirements, normalized graph, part records, libraries, sheets and project settings.
+- Design revision, original requirements, normalized graph, part records, imported audits, pinned trust policy, libraries, sheets and project settings.
 - Engineering assumptions, fabrication profile, stackup, net assignments, hard limits and placement relationships.
 - Test cases, model versions, evidence, unresolved checks, exceptions and review drawings.
+
+Hash the unmarked review content. Add the digest and [draft markings](specs/2026-12-17-copperline.md#drafts-and-decisions) to presentation copies only. Verify their underlying content against the manifest before review.
 
 Bind the human decision to that manifest, the approval type and the reviewer's identity. Keep the decision outside the hashed payload. The agent cannot issue approvals or select its own reviewer identity. A trusted human interface must show the same digest and scope the engine verifies. Reject copied, expired or superseded decisions.
 
@@ -145,7 +147,9 @@ A changed input invalidates dependent results and downstream approvals. A rollba
 
 | Operation | Purpose |
 | --- | --- |
-| `inspect` | Read a part, net, block, rule, evidence item, revision diff or KiCad compatibility report. |
+| `inspect` | Read a part, net, block, rule, evidence item, revision diff, decision queue or KiCad compatibility report. |
+| `suggest` | Compare reviewed reference circuits and parts against requirement IDs without modifying the project. |
+| `qualify` | Compare a candidate KiCad profile with the current profile on isolated fixtures. Never promote a build or migrate a project. |
 | `upgrade` | Preview a selected KiCad target on a copy. Adopt only a verified copy with explicit confirmation. Never install software. |
 | `eval` | Preview structured input or apply a matching preview. Never evaluate TSX or shell code in C. |
 | `check` | Select ERC, netlist, readability, parts, constraints, simulation, DRC, release or all applicable checks. |
@@ -153,7 +157,7 @@ A changed input invalidates dependent results and downstream approvals. A rollba
 | `export` | Generate review files or publish an approved staged package. |
 | `tx` | List, create or preview restoration of checkpoints. Require human confirmation for restoration. |
 
-Use short summaries and stable finding IDs. Provide full evidence by reference. Return `ok`, `complete`, `summary`, `changed`, `checks`, `checkpoint` and an error category when relevant. `ok` means the requested operation succeeded, not that a design has approval. `complete` describes the requested output set. A successful draft may contain NOT CHECKED results.
+Use short summaries and stable finding IDs. Provide full evidence by reference. Return `ok`, `complete`, `summary`, `changed`, `checks`, `checkpoint` and an error category when relevant. `ok` means the requested operation succeeded, not that a design has approval. `complete` describes the requested output set. For a manifest, report its digest, computed `authority` and pending decisions with their effects. A successful draft may contain NOT CHECKED results.
 
 Preserve distinct CLI exits: `0` success, `1` internal error, `2` input, `3` failed design or approval gate, `4` scope or stale preview, `5` external tool failure, `6` timeout, `7` environment. Map external exit codes explicitly. Reject malformed, missing, stale or truncated reports even when a tool exits successfully.
 
@@ -178,7 +182,7 @@ The initial per-file floors are 75% line and 55% branch coverage. The cold impor
 | Static and manual review | clang-tidy with the Safety-critical policy and Cppcheck. Require a human review record for safety rules that the tools cannot prove. |
 | Runtime diagnostics | ASan and UBSan together on a supported host. Use a separate TSan job for threaded code. Exercise resource exhaustion and interrupted writes. |
 | Fuzzing and coverage | Bound pull-request fuzz runs for each parser and importer. Replay saved failures. Enforce reviewed line and branch coverage thresholds. Missing thresholds or measurements cannot pass. |
-| Phase 1 integration | Real pinned KiCad ERC, export and re-save checks. Real ngspice and OpenModelica runs with known pass and fail cases. Replay offline part records. Test S1–S9, K1–K4 and A1. Automate the measurable checks in [H1–H8](specs/schematic-editing.md#acceptance-tests-for-phase-1). Record human review results separately. |
+| Phase 1 integration | Real pinned KiCad ERC, export and re-save checks. Real ngspice and OpenModelica runs with known pass and fail cases. Replay offline part records. Test [S1–S16, K1–K6 and A1–A3](specs/2026-12-17-copperline.md#acceptance-tests). Automate the measurable checks in [H1–H9](specs/schematic-editing.md#acceptance-tests-for-phase-1). Test H10 separately on supported editor profiles. Do not require a plugin or prerelease build for the engine suite. Record human review results separately. |
 | Performance | Compare optimized native latency, peak memory and expected results against the base revision. Retain the fixture hash, compiler, flags and raw samples. |
 | Phase 2 integration | Add real routing, zone refill, DRC, parity, staging and failure tests B1–B4 when Phase 2 enters scope. Phase 1 must not require a router. |
 

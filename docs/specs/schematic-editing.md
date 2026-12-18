@@ -56,6 +56,18 @@ Controller ─────► Enable and phase inputs ─────► Motor d
 5. Explain the design locally. For example, identify the purpose of a filter, the calculation behind its values and the test that verifies it. Derive values from current parts. Put long derivations and evidence in the review report.
 6. Leave working space beside connectors and repeated channels for a field, probe or extra part. Prefer a larger sheet or a functional split to shrinking text. Check the actual KiCad render at the declared print size and in monochrome. Never rely on colour alone.
 
+## Review a proposed change
+
+For each preview, supply a staged project that opens without a plugin in the selected stock KiCad build. Support this workflow on KiCad 10. Include highlighted renders and an index of changes and findings. Use the sheet instance path and object UUID together. A UUID alone cannot distinguish repeated instances. Show the previous location for a deletion and the proposed location for an addition.
+
+Identify the preview digest for apply and the manifest digest for review. Show the same manifest digest, authority and pending decisions as `inspect`. Follow the [draft marking and approval rules](2026-12-17-copperline.md#drafts-and-decisions). Keep review highlights and draft markings out of editable sources.
+
+For a qualified KiCad 11 profile with schematic support, provide an [optional native editor client](https://github.com/Gopalzz-work/copperline/issues/34). It shows the same bundle through the same engine operations. It is not a Phase 1 prerequisite.
+
+- Select and zoom to changed objects in the matching document and sheet instance. List findings and open the corresponding evidence. If the editor is busy or the document differs, report the problem instead of selecting a different object.
+- Show the digest and scope before requesting review. The client can start the trusted human action. A toolbar click, plugin call or agent request cannot approve or waive a finding.
+- Use the engine transaction for apply. Never write over an open document. Require the engineer to save and close it first. Recheck locks and hashes, then reopen the result or give instructions to do so. A changed input requires a new preview.
+
 ## Edit ownership and recovery
 
 Compare three revisions: the last accepted design, the current KiCad files and the proposed change. Match by sheet instance and persistent identity. Do not overwrite files while an editor has them open.
@@ -85,5 +97,7 @@ Use original, redistributable fixtures that exercise the same patterns. Keep the
 | H6 | Open, save and reopen in stock KiCad. Export the full project for review. | No rescue prompt or missing project-local symbol. Connectivity and reviewed geometry survive. All sheet destinations resolve. |
 | H7 | Lay out a controller, repeated input channels and a driver twice from identical inputs. | Both runs give the same geometry. The reviewer can follow the main and feedback paths. The detail sheets use the approved regions without overlaps. |
 | H8 | Reformat a sheet with an existing open pin and an unfitted part. Export, re-save and check it again. | The pin index agrees with the exported netlist. Symbol and pin identities, fitted states, connectivity and ERC findings stay unchanged. A new violation fails the check. |
+| H9 | Preview a change in one repeated sheet, an addition and a deletion. Open the staged copy in stock KiCad 10 without a plugin. | The index and highlights identify the correct instances and locations. The manifest digest matches `inspect`. Draft markings appear only on derived outputs. |
+| H10 | On a qualified optional client, focus the change, try a different document, request approval through the plugin alone and try apply under an editor lock. | Only the matching object receives focus. Neither approval nor a locked write succeeds. After a valid apply, the reopened project shows the change. |
 
 For a comparative review, give engineers equivalent, unfamiliar tasks on the baseline and candidate drawings. Alternate the order. Record wrong answers, time to a correct answer, sheet changes and unintended edits. Require correct traces and zero lost edits first. Then compare median time and sheet changes. Report measured improvements, not an assumed multiplier.
