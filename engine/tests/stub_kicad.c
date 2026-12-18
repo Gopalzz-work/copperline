@@ -580,10 +580,21 @@ static int create_unowned_link(const char *root)
         return 1;
     }
 #ifdef COPPERLINE_TEST_WINDOWS
-    return stub_junction(link, target) ? 0 : 1;
+    char native[CP_PATH_CAP] = {0};
+    for (size_t i = 0U; i < sizeof native && target[i] != '\0'; ++i) {
+        native[i] = target[i] == '/' ? '\\' : target[i];
+    }
+    if (cp_platform_mkdir(link) != CP_DIR_OK || !stub_junction(link, native)) {
+        return 1;
+    }
 #else
-    return symlink(target, link) == 0 ? 0 : 1;
+    if (symlink(target, link) != 0) {
+        return 1;
+    }
 #endif
+    char marker[CP_PATH_CAP];
+    return (bool)(cp_path_join(marker, link, "stub-link.txt")
+                  && write_stub_text(marker, "ok\n") == 0) ? 0 : 1;
 }
 
 static int create_stage_extras(const char *sheet_path)

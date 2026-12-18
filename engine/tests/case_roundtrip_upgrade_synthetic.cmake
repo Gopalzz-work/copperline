@@ -731,6 +731,13 @@ cp_expect_error("${res_cl}" "${out_cl}" "5" "external_tool_failure" "conversion_
   "cleanup unowned link")
 cp_assert_empty_stderr("${err_cl}" "cleanup unowned link")
 cp_assert_no_partial_output("${base}/copy-cleanup-link" "cleanup unowned link")
+if(NOT EXISTS "${base}/unowned-target/stub-link.txt")
+  message(FATAL_ERROR "stub link did not reach the unowned target")
+endif()
+if(NOT EXISTS "${base}/unowned-target/keep.txt")
+  message(FATAL_ERROR "cleanup removed an unowned target file")
+endif()
+file(REMOVE "${base}/unowned-target/stub-link.txt")
 cp_snapshot("${base}/unowned-target" unowned_after)
 cp_assert_unchanged("${unowned_before}" "${unowned_after}"
   "cleanup unowned target preservation")
