@@ -368,6 +368,22 @@ cp_snapshot("${base}/k3-board" k3_board_after)
 cp_assert_unchanged("${k3_board_before}" "${k3_board_after}"
   "K3 board source preservation")
 
+# K3 refusal: a mixed-case board suffix still blocks converting only the
+# schematic on case-insensitive hosts and stays refused everywhere.
+cp_make_old_project("${base}/k3-board-mixed")
+file(WRITE "${base}/k3-board-mixed/roundtrip-mini.KICAD_PCB"
+  "(kicad_pcb (version 20260206) (generator \"pcbnew\"))\n")
+cp_snapshot("${base}/k3-board-mixed" k3_board_mixed_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_board_mixed err_board_mixed res_board_mixed
+  roundtrip "${base}/k3-board-mixed" --copy "${base}/copy-k3-board-mixed" --convert)
+cp_expect_error("${res_board_mixed}" "${out_board_mixed}" "4" "unsupported_scope"
+  "board_incompatible" "K3 mixed-case board incompatible")
+cp_assert_empty_stderr("${err_board_mixed}" "K3 mixed-case board incompatible")
+cp_assert_no_partial_output("${base}/copy-k3-board-mixed" "K3 mixed-case board incompatible")
+cp_snapshot("${base}/k3-board-mixed" k3_board_mixed_after)
+cp_assert_unchanged("${k3_board_mixed_before}" "${k3_board_mixed_after}"
+  "K3 mixed-case board source preservation")
+
 # K3 refusal: newer formats stay read-only and are never downgraded.
 cp_prepare_roundtrip_project("${base}/k3-newer")
 file(READ "${base}/k3-newer/power.kicad_sch" k3_newer_content)

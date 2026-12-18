@@ -133,7 +133,12 @@ static size_t rt_text_len(const char *text, size_t cap)
     return len;
 }
 
-static bool rt_ends_with(const char *text, const char *suffix)
+static char rt_ascii_lower(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+static bool rt_ends_with_ci(const char *text, const char *suffix)
 {
     size_t text_len = rt_text_len(text, CP_SHEET_FILE_CAP);
     size_t suffix_len = rt_text_len(suffix, CP_NAME_CAP);
@@ -141,7 +146,8 @@ static bool rt_ends_with(const char *text, const char *suffix)
         return false;
     }
     for (size_t i = 0U; i < suffix_len; ++i) {
-        if (text[text_len - suffix_len + i] != suffix[i]) {
+        if (rt_ascii_lower(text[text_len - suffix_len + i])
+            != rt_ascii_lower(suffix[i])) {
             return false;
         }
     }
@@ -273,7 +279,7 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
         return rt_set_limit(error, "A project file path exceeds the documented budget.");
     }
     tree->file_count++;
-    if (rt_ends_with(rel, ".kicad_pcb")) {
+    if (rt_ends_with_ci(rel, ".kicad_pcb")) {
         tree->board_present = true;
     }
     return true;
