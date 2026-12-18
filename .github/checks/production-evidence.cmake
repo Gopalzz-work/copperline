@@ -33,6 +33,9 @@ set(REQUIRED_CASES
   installed_subprocess_capture
   installed_temp_confinement
   installed_settings
+  installed_roundtrip_synthetic
+  installed_roundtrip_upgrade_synthetic
+  installed_roundtrip_real_kicad
   installed_posix_descriptors
   installed_real_kicad
   unit_cmake_config

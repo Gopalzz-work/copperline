@@ -1,0 +1,422 @@
+include("${SCRIPTS}/test_helpers.cmake")
+
+set(base "${WORK}/roundtrip-upgrade")
+cp_make_empty("${base}")
+cp_make_empty("${base}/empty")
+cp_make_empty("${base}/cwd")
+set(official "e432beac2668303194ba2040274f9e5efe773fc0")
+set(ubuntu "0000000000000000000000000000000000000000")
+cp_install_stub("${base}/stub-official" "10.0.8" "${official}")
+cp_install_stub("${base}/stub-ubuntu" "10.0.8" "${ubuntu}")
+cp_install_stub("${base}/upgrade" "10.0.8" "${official}")
+file(WRITE "${base}/upgrade/bin/stub-upgrade" "upgrade\n")
+cp_install_stub("${base}/upgrade-noop" "10.0.8" "${official}")
+file(WRITE "${base}/upgrade-noop/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/upgrade-noop/bin/stub-upgrade-noop" "noop\n")
+cp_install_stub("${base}/upgrade-corrupt" "10.0.8" "${official}")
+file(WRITE "${base}/upgrade-corrupt/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/upgrade-corrupt/bin/stub-upgrade-corrupt" "corrupt\n")
+
+set(fixture_files
+  roundtrip-mini.kicad_pro
+  roundtrip-mini.kicad_sch
+  power.kicad_sch
+  nested/leaf.kicad_sch
+  roundtrip-local.kicad_sym
+  sym-lib-table
+  roundtrip-mini.kicad_dru)
+set(sheet_files
+  roundtrip-mini.kicad_sch
+  power.kicad_sch
+  nested/leaf.kicad_sch)
+
+function(cp_make_old_project destination)
+  cp_prepare_roundtrip_project("${destination}")
+  foreach(sheet IN LISTS sheet_files)
+    file(READ "${destination}/${sheet}" content)
+    string(REPLACE "(version 20260306)" "(version 20231120)" content "${content}")
+    file(WRITE "${destination}/${sheet}" "${content}")
+  endforeach()
+endfunction()
+
+# K2: verified toolchain-only patch with unchanged formats and libraries.
+# No schematic or library bytes change; the copy records the exact build.
+cp_prepare_roundtrip_project("${base}/k2-patch")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/k2-patch/copperline-toolchain.json")
+cp_snapshot("${base}/k2-patch" k2_patch_before)
+cp_run_stub("${base}/stub-ubuntu" "${base}/empty" "${base}/cwd" out_k2 err_k2 res_k2
+  roundtrip "${base}/k2-patch" --copy "${base}/copy-k2-patch" --toolchain-only)
+cp_assert_eq("${res_k2}" "0" "K2 patch exit (${err_k2})")
+cp_assert_empty_stderr("${err_k2}" "K2 patch")
+cp_json_assert_eq("${out_k2}" "copperline.roundtrip.v1" "K2 schema" "schema")
+cp_json_assert_on("${out_k2}" "K2 ok" "ok")
+cp_json_assert_eq("${out_k2}" "roundtrip" "K2 operation" "operation")
+cp_json_assert_eq("${out_k2}" "toolchain_only" "K2 mode" "mode")
+cp_json_assert_type("${out_k2}" "NULL" "K2 edit null" "edit")
+cp_json_assert_eq("${out_k2}" "kicad-10" "K2 target profile"
+  "compatibility" "target_profile")
+cp_json_assert_eq("${out_k2}" "10.0.8+${ubuntu}" "K2 selected build"
+  "compatibility" "selected_build")
+cp_json_assert_eq("${out_k2}" "10.0.8+${official}" "K2 recorded build"
+  "compatibility" "recorded_build")
+cp_json_assert_on("${out_k2}" "K2 formats unchanged"
+  "compatibility" "formats_unchanged")
+cp_json_assert_on("${out_k2}" "K2 libraries unchanged"
+  "compatibility" "libraries_unchanged")
+cp_json_assert_off("${out_k2}" "K2 format change" "compatibility" "format_change")
+cp_json_assert_on("${out_k2}" "K2 verified patch" "compatibility" "patch")
+cp_json_assert_off("${out_k2}" "K2 conversion required"
+  "conversion" "required")
+cp_json_assert_off("${out_k2}" "K2 conversion performed"
+  "conversion" "performed")
+cp_json_assert_on("${out_k2}" "K2 semantic identity"
+  "conversion" "semantic_identity_preserved")
+cp_json_length("${out_k2}" k2_changed_len "changed_files")
+cp_assert_eq("${k2_changed_len}" "1" "K2 changed files length")
+cp_json_assert_eq("${out_k2}" "copperline-toolchain.json" "K2 changed file"
+  "changed_files" 0)
+cp_json_assert_eq("${out_k2}" "8" "K2 copy file count" "copy" "file_count")
+cp_json_assert_eq("${out_k2}" "${official}" "K2 recorded report commit"
+  "toolchain" "recorded" "build" "commit")
+cp_json_assert_eq("${out_k2}" "${ubuntu}" "K2 selected report commit"
+  "toolchain" "selected" "commit")
+cp_json_assert_eq("${out_k2}" "machine_setting" "K2 selection reason"
+  "toolchain" "selection_reason")
+cp_snapshot("${base}/k2-patch" k2_patch_after)
+cp_assert_unchanged("${k2_patch_before}" "${k2_patch_after}"
+  "K2 patch source preservation")
+cp_assert_published("${base}/copy-k2-patch" "K2 patch")
+foreach(rel IN LISTS fixture_files)
+  cp_assert_file_equal("${base}/k2-patch/${rel}"
+    "${base}/copy-k2-patch/${rel}" "K2 patch byte identity ${rel}")
+endforeach()
+file(READ "${base}/copy-k2-patch/copperline-toolchain.json" k2_profile)
+cp_json_assert_eq("${k2_profile}" "copperline.toolchain.v1" "K2 profile schema"
+  "schema")
+cp_json_assert_eq("${k2_profile}" "kicad" "K2 profile adapter" "adapter")
+cp_json_assert_eq("${k2_profile}" "kicad-10" "K2 profile id" "profile_id")
+cp_json_assert_eq("${k2_profile}" "10.0.8" "K2 profile version"
+  "build" "version")
+cp_json_assert_eq("${k2_profile}" "${ubuntu}" "K2 profile commit"
+  "build" "commit")
+cp_json_assert_eq("${k2_profile}" "fnv1a64:017782bc0b8fe57c"
+  "K2 profile symbols fingerprint" "libraries" "symbols" "fingerprint")
+cp_json_assert_eq("${k2_profile}" "fnv1a64:ac4e8c6b11d70a54"
+  "K2 profile footprints fingerprint" "libraries" "footprints" "fingerprint")
+cp_assert_absent("${base}/copy-k2-patch/roundtrip-mini.kicad_prl" "K2 no prl")
+
+# K2 control: first recording without a recorded profile also rewrites nothing.
+cp_prepare_roundtrip_project("${base}/k2-initial")
+cp_snapshot("${base}/k2-initial" k2_initial_before)
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_k2i   err_k2i res_k2i roundtrip "${base}/k2-initial" --copy "${base}/copy-k2-initial"   --toolchain-only)
+cp_assert_eq("${res_k2i}" "0" "K2 initial exit (${err_k2i})")
+cp_assert_empty_stderr("${err_k2i}" "K2 initial")
+cp_json_assert_eq("${out_k2i}" "toolchain_only" "K2 initial mode" "mode")
+cp_json_assert_off("${out_k2i}" "K2 initial patch" "compatibility" "patch")
+cp_json_assert_type("${out_k2i}" "NULL" "K2 initial recorded build"
+  "compatibility" "recorded_build")
+cp_json_assert_on("${out_k2i}" "K2 initial formats unchanged"
+  "compatibility" "formats_unchanged")
+cp_json_assert_on("${out_k2i}" "K2 initial libraries unchanged"
+  "compatibility" "libraries_unchanged")
+cp_json_length("${out_k2i}" k2i_changed_len "changed_files")
+cp_assert_eq("${k2i_changed_len}" "1" "K2 initial changed files length")
+cp_json_assert_eq("${out_k2i}" "copperline-toolchain.json" "K2 initial changed"
+  "changed_files" 0)
+cp_json_assert_eq("${out_k2i}" "8" "K2 initial copy file count"
+  "copy" "file_count")
+cp_snapshot("${base}/k2-initial" k2_initial_after)
+cp_assert_unchanged("${k2_initial_before}" "${k2_initial_after}"
+  "K2 initial source preservation")
+foreach(rel IN LISTS fixture_files)
+  cp_assert_file_equal("${base}/k2-initial/${rel}"
+    "${base}/copy-k2-initial/${rel}" "K2 initial byte identity ${rel}")
+endforeach()
+file(READ "${base}/copy-k2-initial/copperline-toolchain.json" k2i_profile)
+cp_json_assert_eq("${k2i_profile}" "${official}" "K2 initial profile commit"
+  "build" "commit")
+
+# K2 refusal: library fingerprint change is not a toolchain-only patch.
+cp_prepare_roundtrip_project("${base}/k2-badlib")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/k2-badlib/copperline-toolchain.json")
+file(READ "${base}/k2-badlib/copperline-toolchain.json" badlib_profile)
+string(REPLACE "017782bc0b8fe57c" "0000000000000000" badlib_profile
+  "${badlib_profile}")
+file(WRITE "${base}/k2-badlib/copperline-toolchain.json" "${badlib_profile}")
+cp_snapshot("${base}/k2-badlib" k2_badlib_before)
+cp_run_stub("${base}/stub-ubuntu" "${base}/empty" "${base}/cwd" out_k2b err_k2b   res_k2b roundtrip "${base}/k2-badlib" --copy "${base}/copy-k2-badlib"   --toolchain-only)
+cp_expect_error("${res_k2b}" "${out_k2b}" "7" "environment" "library_mismatch"
+  "K2 library mismatch")
+cp_assert_empty_stderr("${err_k2b}" "K2 library mismatch")
+cp_assert_no_partial_output("${base}/copy-k2-badlib" "K2 library mismatch")
+cp_snapshot("${base}/k2-badlib" k2_badlib_after)
+cp_assert_unchanged("${k2_badlib_before}" "${k2_badlib_after}"
+  "K2 library mismatch source preservation")
+
+# K2 refusal: a recorded release version change is not a verified patch.
+cp_prepare_roundtrip_project("${base}/k2-version")
+file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+  "${base}/k2-version/copperline-toolchain.json")
+file(READ "${base}/k2-version/copperline-toolchain.json" version_profile)
+string(REPLACE "\"10.0.8\"" "\"10.0.7\"" version_profile "${version_profile}")
+file(WRITE "${base}/k2-version/copperline-toolchain.json" "${version_profile}")
+cp_snapshot("${base}/k2-version" k2_version_before)
+cp_run_stub("${base}/stub-ubuntu" "${base}/empty" "${base}/cwd" out_k2v err_k2v   res_k2v roundtrip "${base}/k2-version" --copy "${base}/copy-k2-version"   --toolchain-only)
+cp_expect_error("${res_k2v}" "${out_k2v}" "4" "unsupported_scope"
+  "not_toolchain_patch" "K2 version change")
+cp_assert_empty_stderr("${err_k2v}" "K2 version change")
+cp_assert_no_partial_output("${base}/copy-k2-version" "K2 version change")
+cp_snapshot("${base}/k2-version" k2_version_after)
+cp_assert_unchanged("${k2_version_before}" "${k2_version_after}"
+  "K2 version change source preservation")
+
+# K3 separation: current-format projects do not need conversion; older
+# formats require --convert instead of the no-rewrite modes.
+cp_prepare_roundtrip_project("${base}/k3-current")
+cp_snapshot("${base}/k3-current" k3_current_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_k3c err_k3c   res_k3c roundtrip "${base}/k3-current" --copy "${base}/copy-k3-current"   --convert)
+cp_expect_error("${res_k3c}" "${out_k3c}" "4" "unsupported_scope"
+  "conversion_not_required" "K3 conversion not required")
+cp_assert_empty_stderr("${err_k3c}" "K3 conversion not required")
+cp_assert_no_partial_output("${base}/copy-k3-current" "K3 conversion not required")
+cp_snapshot("${base}/k3-current" k3_current_after)
+cp_assert_unchanged("${k3_current_before}" "${k3_current_after}"
+  "K3 current source preservation")
+
+cp_make_old_project("${base}/k3-old")
+cp_snapshot("${base}/k3-old" k3_old_before)
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_rt_old   err_rt_old res_rt_old roundtrip "${base}/k3-old"   --copy "${base}/copy-rt-old")
+cp_expect_error("${res_rt_old}" "${out_rt_old}" "4" "unsupported_format"
+  "format_conversion_required" "round trip older format")
+cp_assert_no_partial_output("${base}/copy-rt-old" "round trip older format")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_k2_old   err_k2_old res_k2_old roundtrip "${base}/k3-old"   --copy "${base}/copy-k2-old" --toolchain-only)
+cp_expect_error("${res_k2_old}" "${out_k2_old}" "4" "unsupported_format"
+  "format_conversion_required" "toolchain-only older format")
+cp_assert_no_partial_output("${base}/copy-k2-old" "toolchain-only older format")
+cp_snapshot("${base}/k3-old" k3_old_after)
+cp_assert_unchanged("${k3_old_before}" "${k3_old_after}"
+  "older format refusal preservation")
+
+# K3: conversion copies the complete hierarchy, settings, rules, local
+# libraries and tables to a separate directory and uses the profile formats.
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_conv err_conv   res_conv roundtrip "${base}/k3-old" --copy "${base}/converted" --convert)
+cp_assert_eq("${res_conv}" "0" "K3 conversion exit (${err_conv})")
+cp_assert_empty_stderr("${err_conv}" "K3 conversion")
+cp_json_assert_eq("${out_conv}" "copperline.roundtrip.v1" "K3 schema" "schema")
+cp_json_assert_on("${out_conv}" "K3 ok" "ok")
+cp_json_assert_eq("${out_conv}" "roundtrip" "K3 operation" "operation")
+cp_json_assert_eq("${out_conv}" "format_conversion" "K3 mode" "mode")
+cp_json_assert_type("${out_conv}" "NULL" "K3 edit null" "edit")
+cp_json_assert_eq("${out_conv}" "20260306" "K3 target format schematic"
+  "formats" "schematic")
+cp_json_assert_eq("${out_conv}" "20251024" "K3 target format symbol"
+  "formats" "symbol")
+cp_json_assert_eq("${out_conv}" "20260206" "K3 target format footprint"
+  "formats" "footprint")
+cp_json_assert_eq("${out_conv}" "7" "K3 target format table"
+  "formats" "library_table")
+cp_json_assert_eq("${out_conv}" "kicad-10" "K3 target profile"
+  "compatibility" "target_profile")
+cp_json_assert_eq("${out_conv}" "10.0.8+${official}" "K3 selected build"
+  "compatibility" "selected_build")
+cp_json_assert_type("${out_conv}" "NULL" "K3 recorded build"
+  "compatibility" "recorded_build")
+cp_json_assert_on("${out_conv}" "K3 format change" "compatibility" "format_change")
+cp_json_assert_off("${out_conv}" "K3 formats unchanged"
+  "compatibility" "formats_unchanged")
+cp_json_assert_on("${out_conv}" "K3 libraries unchanged"
+  "compatibility" "libraries_unchanged")
+cp_json_assert_off("${out_conv}" "K3 patch" "compatibility" "patch")
+cp_json_assert_on("${out_conv}" "K3 conversion required"
+  "conversion" "required")
+cp_json_assert_on("${out_conv}" "K3 conversion performed"
+  "conversion" "performed")
+cp_json_assert_on("${out_conv}" "K3 semantic identity"
+  "conversion" "semantic_identity_preserved")
+cp_json_assert_eq("${out_conv}" "20260306" "K3 target schematic format"
+  "conversion" "target_schematic_format")
+cp_json_length("${out_conv}" conv_source_formats "conversion" "source_schematic_formats")
+cp_assert_eq("${conv_source_formats}" "1" "K3 source formats length")
+cp_json_assert_eq("${out_conv}" "20231120" "K3 source format"
+  "conversion" "source_schematic_formats" 0)
+cp_json_length("${out_conv}" conv_sheet_len "conversion" "converted_sheets")
+cp_assert_eq("${conv_sheet_len}" "3" "K3 converted sheets length")
+cp_json_assert_eq("${out_conv}" "roundtrip-mini.kicad_sch" "K3 converted root"
+  "conversion" "converted_sheets" 0)
+cp_json_assert_eq("${out_conv}" "power.kicad_sch" "K3 converted power"
+  "conversion" "converted_sheets" 1)
+cp_json_assert_eq("${out_conv}" "nested/leaf.kicad_sch" "K3 converted leaf"
+  "conversion" "converted_sheets" 2)
+cp_json_length("${out_conv}" conv_changed_len "changed_files")
+cp_assert_eq("${conv_changed_len}" "3" "K3 changed files length")
+cp_json_assert_eq("${out_conv}" "nested/leaf.kicad_sch" "K3 changed 0"
+  "changed_files" 0)
+cp_json_assert_eq("${out_conv}" "power.kicad_sch" "K3 changed 1"
+  "changed_files" 1)
+cp_json_assert_eq("${out_conv}" "roundtrip-mini.kicad_sch" "K3 changed 2"
+  "changed_files" 2)
+cp_json_assert_eq("${out_conv}" "7" "K3 copy file count" "copy" "file_count")
+cp_snapshot("${base}/k3-old" k3_after)
+cp_assert_unchanged("${k3_old_before}" "${k3_after}" "K3 original preservation")
+cp_assert_published("${base}/converted" "K3 conversion")
+foreach(rel roundtrip-mini.kicad_pro roundtrip-local.kicad_sym
+  sym-lib-table roundtrip-mini.kicad_dru)
+  cp_assert_file_equal("${base}/k3-old/${rel}" "${base}/converted/${rel}"
+    "K3 preserved non-sheet ${rel}")
+endforeach()
+foreach(sheet IN LISTS sheet_files)
+  if(NOT EXISTS "${base}/converted/${sheet}")
+    message(FATAL_ERROR "K3 converted sheet is missing: ${sheet}")
+  endif()
+  file(READ "${base}/converted/${sheet}" converted_sheet)
+  string(FIND "${converted_sheet}" "(version 20260306)" pos)
+  if(pos EQUAL -1)
+    message(FATAL_ERROR "K3 converted sheet lacks profile format: ${sheet}")
+  endif()
+endforeach()
+cp_assert_absent("${base}/converted/roundtrip-mini.kicad_prl" "K3 no prl")
+file(READ "${base}/converted/roundtrip-local.kicad_sym" k3_local_lib)
+string(FIND "${k3_local_lib}" "(version 20251024)" k3_lib_pos)
+if(k3_lib_pos EQUAL -1)
+  message(FATAL_ERROR "K3 converted copy must keep the profile symbol format identifier")
+endif()
+file(READ "${base}/converted/sym-lib-table" k3_table)
+string(FIND "${k3_table}" "(version 7)" k3_table_pos)
+if(k3_table_pos EQUAL -1)
+  message(FATAL_ERROR "K3 converted copy must keep the profile table format identifier")
+endif()
+
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_ci   err_ci res_ci inspect "${base}/converted" --part R2)
+cp_assert_eq("${res_ci}" "0" "K3 inspect converted exit (${err_ci})")
+cp_json_assert_on("${out_ci}" "K3 inspect converted ok" "ok")
+cp_json_assert_eq("${out_ci}" "20260306" "K3 inspect format"
+  "project" "schematic_format")
+cp_json_length("${out_ci}" k3_sheet_count "sheets")
+cp_assert_eq("${k3_sheet_count}" "3" "K3 converted sheet count")
+foreach(i RANGE 0 2)
+  cp_json_assert_eq("${out_ci}" "20260306" "K3 converted sheet format ${i}"
+    "sheets" ${i} "format_version")
+endforeach()
+cp_json_assert_eq("${out_ci}" "R2" "K3 inspect R2" "selection" "reference")
+cp_json_assert_eq("${out_ci}" "4k7" "K3 inspect R2 value" "selection" "value")
+cp_json_assert_eq("${out_ci}" "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+  "K3 inspect R2 uuid" "selection" "uuid")
+cp_json_assert_eq("${out_ci}" "power.kicad_sch" "K3 inspect R2 sheet"
+  "selection" "sheet_file")
+
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_citp   err_citp res_citp inspect "${base}/converted" --part TP1)
+cp_assert_eq("${res_citp}" "0" "K3 inspect TP1 exit (${err_citp})")
+cp_json_assert_eq("${out_citp}" "TestPoint" "K3 inspect TP1 value"
+  "selection" "value")
+cp_json_assert_eq("${out_citp}" "RoundtripLocal:TP" "K3 inspect TP1 library"
+  "selection" "library_id")
+cp_json_assert_eq("${out_citp}" "66666666-6666-4666-8666-666666666666"
+  "K3 inspect TP1 uuid" "selection" "uuid")
+cp_json_assert_eq("${out_citp}" "nested/leaf.kicad_sch" "K3 inspect TP1 sheet"
+  "selection" "sheet_file")
+
+# K3 conversion only rewrites sheets whose format identifier changed.
+cp_prepare_roundtrip_project("${base}/k3-mixed")
+file(READ "${base}/k3-mixed/power.kicad_sch" mixed_power)
+string(REPLACE "(version 20260306)" "(version 20231120)" mixed_power "${mixed_power}")
+file(WRITE "${base}/k3-mixed/power.kicad_sch" "${mixed_power}")
+cp_snapshot("${base}/k3-mixed" k3_mixed_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_mix err_mix res_mix
+  roundtrip "${base}/k3-mixed" --copy "${base}/copy-k3-mixed" --convert)
+cp_assert_eq("${res_mix}" "0" "K3 mixed conversion exit (${err_mix})")
+cp_assert_empty_stderr("${err_mix}" "K3 mixed conversion")
+cp_json_assert_eq("${out_mix}" "format_conversion" "K3 mixed mode" "mode")
+cp_json_assert_on("${out_mix}" "K3 mixed format change"
+  "compatibility" "format_change")
+cp_json_length("${out_mix}" mix_sources "conversion" "source_schematic_formats")
+cp_assert_eq("${mix_sources}" "2" "K3 mixed source formats length")
+cp_json_length("${out_mix}" mix_sheets "conversion" "converted_sheets")
+cp_assert_eq("${mix_sheets}" "1" "K3 mixed converted sheets length")
+cp_json_assert_eq("${out_mix}" "power.kicad_sch" "K3 mixed converted sheet"
+  "conversion" "converted_sheets" 0)
+cp_json_length("${out_mix}" mix_changed "changed_files")
+cp_assert_eq("${mix_changed}" "1" "K3 mixed changed files length")
+cp_json_assert_eq("${out_mix}" "power.kicad_sch" "K3 mixed changed file"
+  "changed_files" 0)
+cp_snapshot("${base}/k3-mixed" k3_mixed_after)
+cp_assert_unchanged("${k3_mixed_before}" "${k3_mixed_after}"
+  "K3 mixed original preservation")
+cp_assert_published("${base}/copy-k3-mixed" "K3 mixed")
+cp_assert_file_equal("${base}/k3-mixed/roundtrip-mini.kicad_sch"
+  "${base}/copy-k3-mixed/roundtrip-mini.kicad_sch" "K3 mixed current root")
+cp_assert_file_equal("${base}/k3-mixed/nested/leaf.kicad_sch"
+  "${base}/copy-k3-mixed/nested/leaf.kicad_sch" "K3 mixed current leaf")
+file(READ "${base}/copy-k3-mixed/power.kicad_sch" mixed_converted)
+string(FIND "${mixed_converted}" "(version 20260306)" mix_pos)
+if(mix_pos EQUAL -1)
+  message(FATAL_ERROR "K3 mixed conversion must update the old sheet format")
+endif()
+
+# K3 refusal: an existing board blocks migrating only the schematic.
+cp_make_old_project("${base}/k3-board")
+file(WRITE "${base}/k3-board/roundtrip-mini.kicad_pcb"
+  "(kicad_pcb (version 20260206) (generator \"pcbnew\"))\n")
+cp_snapshot("${base}/k3-board" k3_board_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_board err_board   res_board roundtrip "${base}/k3-board" --copy "${base}/copy-k3-board" --convert)
+cp_expect_error("${res_board}" "${out_board}" "4" "unsupported_scope"
+  "board_incompatible" "K3 board incompatible")
+cp_assert_empty_stderr("${err_board}" "K3 board incompatible")
+cp_assert_no_partial_output("${base}/copy-k3-board" "K3 board incompatible")
+cp_snapshot("${base}/k3-board" k3_board_after)
+cp_assert_unchanged("${k3_board_before}" "${k3_board_after}"
+  "K3 board source preservation")
+
+# K3 refusal: newer formats stay read-only and are never downgraded.
+cp_prepare_roundtrip_project("${base}/k3-newer")
+file(READ "${base}/k3-newer/power.kicad_sch" k3_newer_content)
+string(REPLACE "(version 20260306)" "(version 20990101)" k3_newer_content
+  "${k3_newer_content}")
+file(WRITE "${base}/k3-newer/power.kicad_sch" "${k3_newer_content}")
+cp_snapshot("${base}/k3-newer" k3_newer_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_k3new err_k3new   res_k3new roundtrip "${base}/k3-newer" --copy "${base}/copy-k3-newer" --convert)
+cp_expect_error("${res_k3new}" "${out_k3new}" "4" "unsupported_format"
+  "unsupported_format" "K3 newer format")
+cp_assert_empty_stderr("${err_k3new}" "K3 newer format")
+cp_assert_no_partial_output("${base}/copy-k3-newer" "K3 newer format")
+cp_snapshot("${base}/k3-newer" k3_newer_after)
+cp_assert_unchanged("${k3_newer_before}" "${k3_newer_after}"
+  "K3 newer source preservation")
+
+# K3 failure cleanup: tool failure, no-op tool and corrupt conversion leave no
+# destination, no staging directory and an unchanged original.
+cp_make_old_project("${base}/k3-tool-fail")
+cp_snapshot("${base}/k3-tool-fail" k3_tool_fail_before)
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_tf err_tf   res_tf roundtrip "${base}/k3-tool-fail" --copy "${base}/copy-k3-tool-fail"   --convert)
+cp_expect_error("${res_tf}" "${out_tf}" "5" "external_tool_failure"
+  "conversion_failed" "K3 tool failure")
+cp_assert_empty_stderr("${err_tf}" "K3 tool failure")
+cp_assert_no_partial_output("${base}/copy-k3-tool-fail" "K3 tool failure")
+cp_snapshot("${base}/k3-tool-fail" k3_tool_fail_after)
+cp_assert_unchanged("${k3_tool_fail_before}" "${k3_tool_fail_after}"
+  "K3 tool failure source preservation")
+
+cp_make_old_project("${base}/k3-noop")
+cp_snapshot("${base}/k3-noop" k3_noop_before)
+cp_run_stub("${base}/upgrade-noop" "${base}/empty" "${base}/cwd" out_no err_no   res_no roundtrip "${base}/k3-noop" --copy "${base}/copy-k3-noop" --convert)
+cp_expect_error("${res_no}" "${out_no}" "5" "external_tool_failure"
+  "conversion_incomplete" "K3 incomplete conversion")
+cp_assert_empty_stderr("${err_no}" "K3 incomplete conversion")
+cp_assert_no_partial_output("${base}/copy-k3-noop" "K3 incomplete conversion")
+cp_snapshot("${base}/k3-noop" k3_noop_after)
+cp_assert_unchanged("${k3_noop_before}" "${k3_noop_after}"
+  "K3 incomplete conversion source preservation")
+
+cp_make_old_project("${base}/k3-corrupt")
+cp_snapshot("${base}/k3-corrupt" k3_corrupt_before)
+cp_run_stub("${base}/upgrade-corrupt" "${base}/empty" "${base}/cwd" out_co   err_co res_co roundtrip "${base}/k3-corrupt" --copy "${base}/copy-k3-corrupt"   --convert)
+cp_expect_error("${res_co}" "${out_co}" "5" "external_tool_failure"
+  "conversion_mismatch" "K3 corrupt conversion")
+cp_assert_empty_stderr("${err_co}" "K3 corrupt conversion")
+cp_assert_no_partial_output("${base}/copy-k3-corrupt" "K3 corrupt conversion")
+cp_snapshot("${base}/k3-corrupt" k3_corrupt_after)
+cp_assert_unchanged("${k3_corrupt_before}" "${k3_corrupt_after}"
+  "K3 corrupt conversion source preservation")
+
+message(STATUS "PASS installed_roundtrip_upgrade_synthetic")

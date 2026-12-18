@@ -334,6 +334,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_subprocess_capture case_subprocess_capture.cmake)
   copperline_add_installed_case(installed_temp_confinement case_temp_confinement.cmake)
   copperline_add_installed_case(installed_settings case_settings.cmake)
+  copperline_add_installed_case(installed_roundtrip_synthetic case_roundtrip_synthetic.cmake)
+  copperline_add_installed_case(installed_roundtrip_upgrade_synthetic case_roundtrip_upgrade_synthetic.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()
@@ -353,6 +355,20 @@ if(BUILD_TESTING)
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_kicad.cmake")
     set_tests_properties(installed_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
+      LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_roundtrip_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_roundtrip_real_kicad.cmake")
+    set_tests_properties(installed_roundtrip_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
   endif()
 endif()

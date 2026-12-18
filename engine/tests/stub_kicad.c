@@ -314,6 +314,154 @@ static bool run_simple_modes(const char *directory, int *status)
     return false;
 }
 
+static const char *find_text(const char *text, const char *needle)
+{
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        size_t j = 0U;
+        while (needle[j] != '\0' && text[i + j] == needle[j]) {
+            j++;
+        }
+        if (needle[j] == '\0') {
+            return text + i;
+        }
+    }
+    return NULL;
+}
+
+static size_t bounded_len(const char *text, size_t cap)
+{
+    size_t len = 0U;
+    while (len < cap && text[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool replace_text_at(char *line, size_t cap, size_t at,
+                            size_t from_len, const char *to)
+{
+    char copy[2048];
+    size_t to_len = bounded_len(to, sizeof copy);
+    size_t rest_len = bounded_len(line + at + from_len, sizeof copy);
+    if (to_len >= sizeof copy || at + to_len + rest_len >= sizeof copy) {
+        return false;
+    }
+    for (size_t i = 0U; i < at; ++i) {
+        copy[i] = line[i];
+    }
+    for (size_t i = 0U; i < to_len; ++i) {
+        copy[at + i] = to[i];
+    }
+    for (size_t i = 0U; i <= rest_len; ++i) {
+        copy[at + to_len + i] = line[at + from_len + i];
+    }
+    return cp_copy(line, cap, copy);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool replace_text(char *line, size_t cap, const char *from, const char *to)
+{
+    const char *hit = find_text(line, from);
+    if (hit == NULL) {
+        return true;
+    }
+    return replace_text_at(line, cap, (size_t)(hit - line),
+                           bounded_len(from, 2048U), to);
+}
+
+static bool upgrade_line(char *line, size_t cap, bool corrupt)
+{
+    if (!replace_text(line, cap, "(version 20231120)", "(version 20260306)")) {
+        return false;
+    }
+    return (bool)(!corrupt || replace_text(line, cap, "\"4k7\"", "\"9k9\""));
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool copy_upgrade_lines(FILE *in, FILE *out, bool corrupt)
+{
+    char line[2048];
+    for (unsigned i = 0U; i < 4096U; ++i) {
+        if (fgets(line, (int)sizeof line, in) == NULL) {
+            return true;
+        }
+        if (find_text(line, "\n") == NULL && feof(in) == 0) {
+            return false;
+        }
+        if (!upgrade_line(line, sizeof line, corrupt) || fputs(line, out) == EOF) {
+            return false;
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    FILE *in;
+    FILE *out;
+    char temp[CP_PATH_CAP + 16];
+} UpgradeFiles;
+
+static int open_upgrade(UpgradeFiles *files, const char *path)
+{
+    CpText text;
+    cp_text_init(&text, files->temp, sizeof files->temp);
+    cp_text_add(&text, path);
+    cp_text_add(&text, ".stubtmp");
+    files->in = fopen(path, "rb");
+    files->out = text.failed ? NULL : fopen(files->temp, "wb");
+    if (files->in != NULL && files->out != NULL) {
+        return 0;
+    }
+    if (files->in != NULL && fclose(files->in) != 0) {
+        return 2;
+    }
+    files->in = NULL;
+    if (files->out != NULL && fclose(files->out) != 0) {
+        return 2;
+    }
+    files->out = NULL;
+    return 2;
+}
+
+static int rewrite_upgrade_file(const char *path, bool corrupt)
+{
+    UpgradeFiles files = {NULL, NULL, {0}};
+    int status = open_upgrade(&files, path);
+    if (status == 0) {
+        bool copied = copy_upgrade_lines(files.in, files.out, corrupt);
+        bool in_ok = fclose(files.in) == 0;
+        bool out_ok = fclose(files.out) == 0;
+        if (!copied || !in_ok || !out_ok) {
+            status = 2;
+        }
+    }
+    if (status == 0 && (remove(path) != 0 || rename(files.temp, path) != 0)) {
+        status = 2;
+    }
+    if (status != 0) {
+        if (remove(files.temp) == 0) {
+            return 2;
+        }
+    }
+    return status;
+}
+
+static int run_upgrade_stub(const char *directory, int argc, char **argv)
+{
+    if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-noop")) {
+        return print_line("Schematic file was not updated");
+    }
+    bool corrupt = marker_present(directory, "stub-upgrade-corrupt");
+    if (rewrite_upgrade_file(argv[3], corrupt) != 0) {
+        return 2;
+    }
+    return print_line("Successfully saved schematic file using the latest format");
+}
+
 static int run_version_probe(const char *directory, int argc, char **argv)
 {
     if (argc != 4 || !cp_text_is(argv[1], "version")
@@ -344,6 +492,10 @@ static int run_stub(const char *directory, int argc, char **argv)
     }
     if (run_simple_modes(directory, &status)) {
         return status;
+    }
+    if (marker_present(directory, "stub-upgrade") && argc >= 2
+        && cp_text_is(argv[1], "sch")) {
+        return run_upgrade_stub(directory, argc, argv);
     }
     return run_version_probe(directory, argc, argv);
 }
