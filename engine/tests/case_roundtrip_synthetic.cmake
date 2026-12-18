@@ -304,4 +304,151 @@ cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
 cp_assert_no_partial_output("${base}/copy-u2" "conflicting modes")
 cp_assert_no_partial_output("${base}/copy-u3" "mode with edit")
 
+# Budget boundaries: subdirectories, file counts, nesting, file size and total.
+cp_prepare_roundtrip_project("${base}/budget-dirs")
+foreach(i RANGE 1 14)
+  set(dir "s${i}")
+  file(MAKE_DIRECTORY "${base}/budget-dirs/${dir}")
+  file(WRITE "${base}/budget-dirs/${dir}/f.txt" "x\n")
+endforeach()
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_d15 err_d15 res_d15
+  roundtrip "${base}/budget-dirs" --copy "${base}/copy-dirs-15")
+cp_assert_eq("${res_d15}" "0" "15 subdirectories accepted (${err_d15})")
+cp_json_assert_eq("${out_d15}" "21" "15 subdirectories file count"
+  "copy" "file_count")
+cp_assert_published("${base}/copy-dirs-15" "15 subdirectories")
+file(MAKE_DIRECTORY "${base}/budget-dirs/s15")
+file(WRITE "${base}/budget-dirs/s15/f.txt" "x\n")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_d16 err_d16 res_d16
+  roundtrip "${base}/budget-dirs" --copy "${base}/copy-dirs-16")
+cp_assert_eq("${res_d16}" "0" "16 subdirectories accepted (${err_d16})")
+cp_json_assert_eq("${out_d16}" "22" "16 subdirectories file count"
+  "copy" "file_count")
+cp_assert_published("${base}/copy-dirs-16" "16 subdirectories")
+cp_snapshot("${base}/budget-dirs" d16_before)
+file(MAKE_DIRECTORY "${base}/budget-dirs/s16")
+file(WRITE "${base}/budget-dirs/s16/f.txt" "x\n")
+cp_snapshot("${base}/budget-dirs" d17_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_d17 err_d17 res_d17
+  roundtrip "${base}/budget-dirs" --copy "${base}/copy-dirs-17")
+cp_expect_error("${res_d17}" "${out_d17}" "2" "invalid_input" "limit_exceeded"
+  "17 subdirectories refused")
+cp_assert_empty_stderr("${err_d17}" "17 subdirectories refused")
+cp_assert_no_partial_output("${base}/copy-dirs-17" "17 subdirectories")
+cp_snapshot("${base}/budget-dirs" d17_after)
+cp_assert_unchanged("${d17_before}" "${d17_after}"
+  "17 subdirectories source preservation")
+
+cp_prepare_roundtrip_project("${base}/budget-depth")
+set(deep "${base}/budget-depth")
+foreach(i RANGE 1 8)
+  set(deep "${deep}/l${i}")
+  file(MAKE_DIRECTORY "${deep}")
+endforeach()
+file(WRITE "${deep}/leaf.txt" "x\n")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_dep8 err_dep8 res_dep8
+  roundtrip "${base}/budget-depth" --copy "${base}/copy-depth-8")
+cp_assert_eq("${res_dep8}" "0" "depth 8 accepted (${err_dep8})")
+cp_json_assert_eq("${out_dep8}" "8" "depth 8 file count" "copy" "file_count")
+cp_assert_published("${base}/copy-depth-8" "depth 8")
+file(MAKE_DIRECTORY "${deep}/l9")
+file(WRITE "${deep}/l9/leaf.txt" "x\n")
+cp_snapshot("${base}/budget-depth" dep9_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_dep9 err_dep9 res_dep9
+  roundtrip "${base}/budget-depth" --copy "${base}/copy-depth-9")
+cp_expect_error("${res_dep9}" "${out_dep9}" "2" "invalid_input" "limit_exceeded"
+  "depth 9 refused")
+cp_assert_no_partial_output("${base}/copy-depth-9" "depth 9")
+cp_snapshot("${base}/budget-depth" dep9_after)
+cp_assert_unchanged("${dep9_before}" "${dep9_after}" "depth 9 source preservation")
+
+cp_prepare_roundtrip_project("${base}/budget-files")
+foreach(dir RANGE 1 3)
+  file(MAKE_DIRECTORY "${base}/budget-files/many${dir}")
+  foreach(i RANGE 1 83)
+    file(WRITE "${base}/budget-files/many${dir}/f${i}.txt" "")
+  endforeach()
+endforeach()
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f256 err_f256 res_f256
+  roundtrip "${base}/budget-files" --copy "${base}/copy-files-256")
+cp_assert_eq("${res_f256}" "0" "256 files accepted (${err_f256})")
+cp_json_assert_eq("${out_f256}" "256" "256 files count" "copy" "file_count")
+cp_assert_published("${base}/copy-files-256" "256 files")
+file(WRITE "${base}/budget-files/many3/extra.txt" "")
+cp_snapshot("${base}/budget-files" f257_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f257 err_f257 res_f257
+  roundtrip "${base}/budget-files" --copy "${base}/copy-files-257")
+cp_expect_error("${res_f257}" "${out_f257}" "2" "invalid_input" "limit_exceeded"
+  "257 files refused")
+cp_assert_no_partial_output("${base}/copy-files-257" "257 files")
+cp_snapshot("${base}/budget-files" f257_after)
+cp_assert_unchanged("${f257_before}" "${f257_after}"
+  "257 files source preservation")
+
+cp_prepare_roundtrip_project("${base}/budget-file-size")
+string(REPEAT "A" 1048576 size_chunk)
+foreach(i RANGE 1 8)
+  file(APPEND "${base}/budget-file-size/exact-8m.bin" "${size_chunk}")
+endforeach()
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f8m err_f8m res_f8m
+  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-8m")
+cp_assert_eq("${res_f8m}" "0" "8 MiB file accepted (${err_f8m})")
+cp_json_assert_eq("${out_f8m}" "8" "8 MiB file count" "copy" "file_count")
+cp_assert_published("${base}/copy-file-8m" "8 MiB file")
+file(APPEND "${base}/budget-file-size/exact-8m.bin" "X")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f8m1 err_f8m1 res_f8m1
+  roundtrip "${base}/budget-file-size" --copy "${base}/copy-file-8m-over")
+cp_expect_error("${res_f8m1}" "${out_f8m1}" "2" "invalid_input" "limit_exceeded"
+  "8 MiB plus one byte refused")
+cp_assert_no_partial_output("${base}/copy-file-8m-over" "8 MiB plus one byte")
+
+function(cp_write_repeat_bytes path total)
+  string(REPEAT "B" 1048576 unit)
+  file(REMOVE "${path}")
+  set(left "${total}")
+  while(left GREATER 0)
+    if(left GREATER_EQUAL 1048576)
+      file(APPEND "${path}" "${unit}")
+      math(EXPR left "${left}-1048576")
+    else()
+      string(SUBSTRING "${unit}" 0 "${left}" tail)
+      file(APPEND "${path}" "${tail}")
+      set(left 0)
+    endif()
+  endwhile()
+endfunction()
+
+cp_prepare_roundtrip_project("${base}/budget-total")
+foreach(name big-1.bin big-2.bin big-3.bin)
+  cp_write_repeat_bytes("${base}/budget-total/${name}" 8388608)
+endforeach()
+file(GLOB_RECURSE total_entries LIST_DIRECTORIES false RELATIVE
+  "${base}/budget-total" "${base}/budget-total/*")
+set(total_used 0)
+foreach(rel IN LISTS total_entries)
+  file(SIZE "${base}/budget-total/${rel}" entry_size)
+  math(EXPR total_used "${total_used}+${entry_size}")
+endforeach()
+math(EXPR total_remaining "33554432-${total_used}")
+if(total_remaining LESS_EQUAL 0 OR total_remaining GREATER 8388608)
+  message(FATAL_ERROR "32 MiB fixture remainder is out of range: ${total_remaining}")
+endif()
+cp_write_repeat_bytes("${base}/budget-total/adjust.bin" "${total_remaining}")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f32m err_f32m res_f32m
+  roundtrip "${base}/budget-total" --copy "${base}/copy-total-32m")
+cp_assert_eq("${res_f32m}" "0" "32 MiB total accepted (${err_f32m})")
+cp_json_assert_eq("${out_f32m}" "11" "32 MiB total file count" "copy" "file_count")
+cp_assert_published("${base}/copy-total-32m" "32 MiB total")
+file(APPEND "${base}/budget-total/adjust.bin" "X")
+cp_snapshot("${base}/budget-total" total_over_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_f32m1 err_f32m1 res_f32m1
+  roundtrip "${base}/budget-total" --copy "${base}/copy-total-32m-over")
+cp_expect_error("${res_f32m1}" "${out_f32m1}" "2" "invalid_input" "limit_exceeded"
+  "32 MiB plus one byte refused")
+cp_assert_no_partial_output("${base}/copy-total-32m-over" "32 MiB plus one byte")
+cp_snapshot("${base}/budget-total" total_over_after)
+cp_assert_unchanged("${total_over_before}" "${total_over_after}"
+  "32 MiB plus one byte source preservation")
+
 message(STATUS "PASS installed_roundtrip_synthetic")
+

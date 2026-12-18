@@ -7,7 +7,7 @@
 typedef struct {
     char files[CP_MAX_TREE_FILES][CP_SHEET_FILE_CAP];
     size_t file_count;
-    char dirs[CP_MAX_PROJECT_DIRS][CP_SHEET_FILE_CAP];
+    char dirs[CP_MAX_PROJECT_DIRS + 1U][CP_SHEET_FILE_CAP];
     size_t dir_count;
     unsigned long long total_bytes;
     bool board_present;
@@ -222,7 +222,7 @@ static size_t rt_tree_find(const ProjectTree *tree, const char *rel)
 static bool rt_tree_push_dir(ProjectTree *tree, const char *rel, CpError *error)
 {
     size_t depth = rt_rel_depth(rel) + 1U;
-    if (depth > CP_MAX_TREE_DEPTH || tree->dir_count >= CP_MAX_PROJECT_DIRS) {
+    if (depth > CP_MAX_TREE_DEPTH || tree->dir_count > CP_MAX_PROJECT_DIRS) {
         return rt_set_limit(error,
             "The project directory tree exceeds the documented depth or directory count budget.");
     }
