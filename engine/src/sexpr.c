@@ -1178,6 +1178,22 @@ static bool sp_is_ok(const Sp *p)
     return p->error == CP_SEXPR_OK;
 }
 
+static bool collect_power_group(Sp *scan, const SpToken *token)
+{
+    if (token->kind != SP_LPAREN) {
+        scan->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    char group[64];
+    if (!sp_read_keyword(scan, group)) {
+        return false;
+    }
+    if (cp_text_is(group, "lib_symbols")) {
+        return parse_lib_symbols(scan);
+    }
+    return skip_to_group_end(scan);
+}
+
 static CpSexprStatus collect_power_defs(const char *text, size_t len,
                                         SpPowerDef *defs, size_t *def_count)
 {
@@ -1199,20 +1215,9 @@ static CpSexprStatus collect_power_defs(const char *text, size_t len,
             scan.error = CP_SEXPR_MALFORMED;
             break;
         }
-        if (token.kind == SP_RPAREN) {
-            closed = true;
-        } else if (token.kind != SP_LPAREN) {
-            scan.error = CP_SEXPR_MALFORMED;
-        } else {
-            char group[64];
-            if (!sp_read_keyword(&scan, group)) {
-                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
-            }
-            bool ok = cp_text_is(group, "lib_symbols")
-                ? parse_lib_symbols(&scan) : skip_to_group_end(&scan);
-            if (!ok) {
-                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
-            }
+        closed = (bool)(token.kind == SP_RPAREN);
+        if (!closed && !collect_power_group(&scan, &token)) {
+            break;
         }
         if (!sp_is_ok(&scan)) {
             break;
