@@ -580,4 +580,3 @@ cp_assert_unchanged("${total_over_before}" "${total_over_after}"
   "32 MiB plus one byte source preservation")
 
 message(STATUS "PASS installed_roundtrip_synthetic")
-
