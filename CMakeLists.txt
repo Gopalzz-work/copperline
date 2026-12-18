@@ -31,7 +31,7 @@ else()
   endif()
 endif()
 
-add_library(copperline_core STATIC
+set(COPPERLINE_CORE_SOURCES
   engine/src/text.c
   engine/src/json_parse.c
   engine/src/sexpr.c
@@ -40,7 +40,10 @@ add_library(copperline_core STATIC
   engine/src/inspect.c
   engine/src/roundtrip.c
   engine/src/report.c
-  engine/src/platform/list_common.c
+  engine/src/platform/list_common.c)
+
+add_library(copperline_core STATIC
+  ${COPPERLINE_CORE_SOURCES}
   ${COPPERLINE_PLATFORM_SOURCE})
 target_include_directories(copperline_core PUBLIC engine/include PRIVATE engine/src)
 if(WIN32)
@@ -163,6 +166,18 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(copperline-fault-cli
+    engine/src/main.c
+    ${COPPERLINE_CORE_SOURCES}
+    ${COPPERLINE_PLATFORM_SOURCE})
+  target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src)
+  target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
+  if(WIN32)
+    target_link_libraries(copperline-fault-cli PRIVATE ntdll)
+  endif()
+  set_target_properties(copperline-fault-cli PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
   target_link_libraries(copperline-kicad-stub PRIVATE copperline_core)
   if(WIN32)
@@ -188,7 +203,8 @@ if(BUILD_TESTING)
       engine/src/text.c)
     target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
     target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll)
-    target_compile_definitions(copperline-win32-fault-tests PRIVATE COPPERLINE_TEST_WINDOWS=1)
+    target_compile_definitions(copperline-win32-fault-tests PRIVATE
+      COPPERLINE_TEST_WINDOWS=1 COPPERLINE_TEST_FAULTS=1)
     set_target_properties(copperline-win32-fault-tests PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   else()
@@ -310,6 +326,7 @@ if(BUILD_TESTING)
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
+        "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180

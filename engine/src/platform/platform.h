@@ -42,6 +42,8 @@ typedef enum {
 typedef struct {
     int fd;
     void *handle;
+    bool writable;
+    char name[CP_NAME_CAP];
 } CpPlatformFile;
 
 typedef struct {

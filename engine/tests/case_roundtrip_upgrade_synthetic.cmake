@@ -39,6 +39,36 @@ function(cp_make_old_project destination)
   endforeach()
 endfunction()
 
+# Restoring a source project-local state file must propagate close failures on
+# both handles as write_failed without publishing output.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_stub_cli(prl_stub_cli "${base}/upgrade")
+  cp_stub_share(prl_stub_share "${base}/upgrade")
+  foreach(role source destination)
+    cp_make_old_project("${base}/close-prl-${role}")
+    file(WRITE "${base}/close-prl-${role}/roundtrip-mini.kicad_prl" "(state)\n")
+    cp_snapshot("${base}/close-prl-${role}" close_prl_${role}_before)
+    cp_run("${base}/cwd" out_prl err_prl res_prl
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${prl_stub_cli}"
+      "KICAD_SHARE=${prl_stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=${role}:roundtrip-mini.kicad_prl:2"
+      "${FAULT_CLI}" roundtrip "${base}/close-prl-${role}"
+      --copy "${base}/copy-close-prl-${role}" --convert)
+    cp_expect_error("${res_prl}" "${out_prl}" "1" "io_error" "write_failed"
+      "prl close failure ${role}")
+    cp_assert_empty_stderr("${err_prl}" "prl close failure ${role}")
+    cp_assert_no_partial_output("${base}/copy-close-prl-${role}"
+      "prl close failure ${role}")
+    cp_snapshot("${base}/close-prl-${role}" close_prl_${role}_after)
+    cp_assert_unchanged("${close_prl_${role}_before}" "${close_prl_${role}_after}"
+      "prl close failure ${role} source preservation")
+  endforeach()
+endif()
+
 # K2: verified toolchain-only patch with unchanged formats and libraries.
 # No schematic or library bytes change; the copy records the exact build.
 cp_prepare_roundtrip_project("${base}/k2-patch")

@@ -304,6 +304,36 @@ cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
 cp_assert_no_partial_output("${base}/copy-u2" "conflicting modes")
 cp_assert_no_partial_output("${base}/copy-u3" "mode with edit")
 
+# Close failures on both copy handles must propagate as write_failed with no
+# destination or staging output and an intact source.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_stub_cli(close_stub_cli "${base}/stub")
+  cp_stub_share(close_stub_share "${base}/stub")
+  foreach(role source destination)
+    cp_prepare_roundtrip_project("${base}/close-${role}")
+    file(WRITE "${base}/close-${role}/extra.bin" "payload\n")
+    cp_snapshot("${base}/close-${role}" close_${role}_before)
+    cp_run("${base}/cwd" out_close err_close res_close
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${close_stub_cli}"
+      "KICAD_SHARE=${close_stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=${role}:extra.bin"
+      "${FAULT_CLI}" roundtrip "${base}/close-${role}"
+      --copy "${base}/copy-close-${role}")
+    cp_expect_error("${res_close}" "${out_close}" "1" "io_error" "write_failed"
+      "close failure ${role}")
+    cp_assert_empty_stderr("${err_close}" "close failure ${role}")
+    cp_assert_no_partial_output("${base}/copy-close-${role}"
+      "close failure ${role}")
+    cp_snapshot("${base}/close-${role}" close_${role}_after)
+    cp_assert_unchanged("${close_${role}_before}" "${close_${role}_after}"
+      "close failure ${role} source preservation")
+  endforeach()
+endif()
+
 # Drive-root destination parent split must keep the root separator.
 if(WIN32)
   cp_prepare_roundtrip_project("${base}/drive-root-src")

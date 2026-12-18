@@ -524,14 +524,11 @@ static bool rt_stream_copy(CpPlatformFile *src, CpPlatformFile *dst,
         "The project tree exceeds the documented file size or total byte budget.");
 }
 
-static void rt_close_pair(CpPlatformFile *src, CpPlatformFile *dst)
+static bool rt_close_pair(CpPlatformFile *src, CpPlatformFile *dst)
 {
-    if (!cp_platform_file_close(src)) {
-        return;
-    }
-    if (!cp_platform_file_close(dst)) {
-        return;
-    }
+    bool src_closed = cp_platform_file_close(src);
+    bool dst_closed = cp_platform_file_close(dst);
+    return (bool)(src_closed && dst_closed);
 }
 
 static bool rt_copy_regular(CopyState *state, size_t index, CpError *error)
@@ -546,21 +543,29 @@ static bool rt_copy_regular(CopyState *state, size_t index, CpError *error)
         || !cp_path_join(dst_path, state->stage_root, rel)) {
         return rt_set_limit(error, "A project file path exceeds the documented budget.");
     }
-    CpPlatformFile src = {-1, NULL};
-    CpPlatformFile dst = {-1, NULL};
+    CpPlatformFile src = {-1, NULL, false, {0}};
+    CpPlatformFile dst = {-1, NULL, false, {0}};
     if (cp_platform_file_open(&src, state->source_root, src_path) != CP_FILE_OK) {
         return rt_set_input(error, "unreadable_project", "A project file cannot be read.");
     }
     if (cp_platform_file_create(&dst, state->stage_root, dst_path) != CP_FILE_OK) {
+        if (!cp_platform_file_close(&src)) {
+            return rt_set_io(error, "write_failed",
+                "Cannot close a project file after staging creation failed.");
+        }
         return rt_set_io(error, "write_failed", "Cannot create a staged project file.");
     }
     uint64_t hash = 14695981039346656037ULL;
     bool copied = rt_stream_copy(&src, &dst, &state->total_bytes,
                                  (unsigned long long)CP_MAX_TREE_TOTAL_BYTES,
                                  &hash, error);
-    rt_close_pair(&src, &dst);
+    bool closed = rt_close_pair(&src, &dst);
     if (!copied) {
         return false;
+    }
+    if (!closed) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close a copied project file or its staged copy.");
     }
     state->hashes[index] = hash;
     state->hash_valid[index] = true;
@@ -1467,12 +1472,16 @@ static bool rt_recopy_prl(const CpContext *context, const char *stage_root,
         || !cp_path_join(dst_path, stage_root, rel)) {
         return rt_set_limit(error, "A project file path exceeds the documented budget.");
     }
-    CpPlatformFile src = {-1, NULL};
-    CpPlatformFile dst = {-1, NULL};
+    CpPlatformFile src = {-1, NULL, false, {0}};
+    CpPlatformFile dst = {-1, NULL, false, {0}};
     if (cp_platform_file_open(&src, context->root_dir, src_path) != CP_FILE_OK) {
         return rt_set_input(error, "unreadable_project", "A project file cannot be read.");
     }
     if (cp_platform_file_create(&dst, stage_root, dst_path) != CP_FILE_OK) {
+        if (!cp_platform_file_close(&src)) {
+            return rt_set_io(error, "write_failed",
+                "Cannot close project local state after staging creation failed.");
+        }
         return rt_set_io(error, "write_failed", "Cannot restore staged project local state.");
     }
     unsigned long long total = 0ULL;
@@ -1480,8 +1489,15 @@ static bool rt_recopy_prl(const CpContext *context, const char *stage_root,
     bool copied = rt_stream_copy(&src, &dst, &total,
                                  (unsigned long long)CP_MAX_TREE_TOTAL_BYTES,
                                  &hash, error);
-    rt_close_pair(&src, &dst);
-    return copied;
+    bool closed = rt_close_pair(&src, &dst);
+    if (!copied) {
+        return false;
+    }
+    if (!closed) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close project local state or its staged copy.");
+    }
+    return true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
