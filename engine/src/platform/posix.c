@@ -532,6 +532,18 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // 
     return CP_FILE_OK;
 }
 
+static ssize_t write_chunk_retry(int fd, const char *data, size_t len)
+{
+    ssize_t part = -1;
+    for (unsigned attempt = 0U; attempt < POSIX_READ_EINTR_MAX; ++attempt) {
+        part = write(fd, data, len);
+        if (part >= 0 || errno != EINTR) {
+            break;
+        }
+    }
+    return part;
+}
+
 CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
                                     size_t len)
 {
@@ -544,13 +556,7 @@ CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
         if (chunk > 65536U) {
             chunk = 65536U;
         }
-        ssize_t part = -1;
-        for (unsigned attempt = 0U; attempt < POSIX_READ_EINTR_MAX; ++attempt) {
-            part = write(file->fd, data + offset, chunk);
-            if (part >= 0 || errno != EINTR) {
-                break;
-            }
-        }
+        ssize_t part = write_chunk_retry(file->fd, data + offset, chunk);
         if (part <= 0) {
             return CP_FILE_UNREADABLE;
         }
