@@ -78,6 +78,28 @@ cp_json_assert_eq("${out4}" "10.0.8" "safe temp selected version"
 
 # On Windows, mapped-drive and UNC aliases must resolve to the same tree.
 if(WIN32)
+  set(junction_tmp "${base}/junction-temp")
+  file(TO_NATIVE_PATH "${junction_tmp}" junction_tmp_native)
+  file(TO_NATIVE_PATH "${base}/project" junction_project_native)
+  execute_process(COMMAND cmd /c mklink /J "${junction_tmp_native}"
+      "${junction_project_native}"
+    RESULT_VARIABLE junction_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT junction_result EQUAL 0)
+    message(FATAL_ERROR "Windows temp confinement requires a directory junction for the project temp alias")
+  endif()
+  cp_snapshot("${base}/project" junction_before)
+  cp_run_temp("${junction_tmp}" out_j err_j res_j)
+  execute_process(COMMAND cmd /c rmdir "${junction_tmp_native}"
+    RESULT_VARIABLE junction_remove_rc OUTPUT_QUIET ERROR_QUIET)
+  if(NOT junction_remove_rc EQUAL 0)
+    message(FATAL_ERROR "Windows temp confinement could not remove the project junction")
+  endif()
+  cp_expect_error("${res_j}" "${out_j}" "5" "external_tool_failure"
+    "probe_failed" "junction temp inside project")
+  cp_snapshot("${base}/project" junction_after)
+  cp_assert_unchanged("${junction_before}" "${junction_after}"
+    "junction temp project preservation")
+
   cp_prepare_project("${base}/mapped-project")
   file(MAKE_DIRECTORY "${base}/mapped-project/tmp")
   set(mapped_base "${base}/mapped-project")
@@ -104,47 +126,49 @@ if(WIN32)
         endif()
       endif()
     endforeach()
-    if(NOT mapped_drive STREQUAL "")
-      string(REPLACE "X:" "${mapped_drive}:" mapped_project_native
-        "${mapped_project_native}")
-      execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-        "PATH=${base}/empty"
-        "ProgramFiles=${base}/empty"
-        "KICAD_CLI=${stub_cli}"
-        "KICAD_SHARE=${stub_share}"
-        "COPPERLINE_KICAD_TIMEOUT_MS="
-        "TEMP=${unc_tmp}"
-        "TMP=${unc_tmp}"
-        "${CLI}" inspect "${mapped_project_native}" --part R1
-        WORKING_DIRECTORY "${base}/cwd"
-        RESULT_VARIABLE mapped_res OUTPUT_VARIABLE mapped_out
-        ERROR_VARIABLE mapped_err TIMEOUT 30)
-      execute_process(COMMAND "${CMAKE_COMMAND}" -E env
-        "PATH=${base}/empty"
-        "ProgramFiles=${base}/empty"
-        "KICAD_CLI=${stub_cli}"
-        "KICAD_SHARE=${stub_share}"
-        "COPPERLINE_KICAD_TIMEOUT_MS="
-        "TEMP=${base}/safetemp"
-        "TMP=${base}/safetemp"
-        "${CLI}" inspect "${mapped_project_native}" --part R1
-        WORKING_DIRECTORY "${base}/cwd"
-        RESULT_VARIABLE mapped_ok_res OUTPUT_VARIABLE mapped_ok_out
-        ERROR_VARIABLE mapped_ok_err TIMEOUT 30)
-      execute_process(COMMAND net use "${mapped_drive}:" /delete /y
-        RESULT_VARIABLE unmap_result OUTPUT_QUIET ERROR_QUIET)
-      cp_expect_error("${mapped_res}" "${mapped_out}" "5"
-        "external_tool_failure" "probe_failed"
-        "UNC temp inside mapped project")
-      cp_assert_eq("${mapped_ok_res}" "0"
-        "mapped project with safe temp (${mapped_ok_err})")
-      cp_json_assert_eq("${mapped_ok_out}" "10.0.8"
-        "mapped project selected version" "toolchain" "selected" "version")
-    else()
-      message(STATUS "SKIP mapped/UNC confinement: no free drive letter")
+    if(mapped_drive STREQUAL "")
+      message(FATAL_ERROR "Windows mapped/UNC confinement requires a free drive letter")
     endif()
+    string(REPLACE "X:" "${mapped_drive}:" mapped_project_native
+      "${mapped_project_native}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${stub_cli}"
+      "KICAD_SHARE=${stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "TEMP=${unc_tmp}"
+      "TMP=${unc_tmp}"
+      "${CLI}" inspect "${mapped_project_native}" --part R1
+      WORKING_DIRECTORY "${base}/cwd"
+      RESULT_VARIABLE mapped_res OUTPUT_VARIABLE mapped_out
+      ERROR_VARIABLE mapped_err TIMEOUT 30)
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${stub_cli}"
+      "KICAD_SHARE=${stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "TEMP=${base}/safetemp"
+      "TMP=${base}/safetemp"
+      "${CLI}" inspect "${mapped_project_native}" --part R1
+      WORKING_DIRECTORY "${base}/cwd"
+      RESULT_VARIABLE mapped_ok_res OUTPUT_VARIABLE mapped_ok_out
+      ERROR_VARIABLE mapped_ok_err TIMEOUT 30)
+    execute_process(COMMAND net use "${mapped_drive}:" /delete /y
+      RESULT_VARIABLE unmap_result OUTPUT_QUIET ERROR_QUIET)
+    if(NOT unmap_result EQUAL 0)
+      message(FATAL_ERROR "Windows mapped/UNC confinement could not remove mapped drive ${mapped_drive}:")
+    endif()
+    cp_expect_error("${mapped_res}" "${mapped_out}" "5"
+      "external_tool_failure" "probe_failed"
+      "UNC temp inside mapped project")
+    cp_assert_eq("${mapped_ok_res}" "0"
+      "mapped project with safe temp (${mapped_ok_err})")
+    cp_json_assert_eq("${mapped_ok_out}" "10.0.8"
+      "mapped project selected version" "toolchain" "selected" "version")
   else()
-    message(STATUS "SKIP mapped/UNC confinement: work path is not on C:")
+    message(FATAL_ERROR "Windows mapped/UNC confinement requires a drive-letter work path: ${base}")
   endif()
 endif()
 

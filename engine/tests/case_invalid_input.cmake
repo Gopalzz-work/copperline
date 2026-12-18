@@ -277,6 +277,53 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n3 err_n3 res_n3
 cp_expect_error("${res_n3}" "${out_n3}" "2" "invalid_input" "usage"
   "missing net value before option")
 
+# Windows case-sensitive sibling directories must not compare equal when
+# confining sheet resolution.
+if(WIN32)
+  set(case_parent "${base}/case-sensitive")
+  file(MAKE_DIRECTORY "${case_parent}")
+  file(TO_NATIVE_PATH "${case_parent}" case_parent_native)
+  execute_process(COMMAND fsutil file setCaseSensitiveInfo
+      "${case_parent_native}" enable
+    RESULT_VARIABLE case_enable_result OUTPUT_QUIET ERROR_VARIABLE case_enable_error)
+  if(NOT case_enable_result EQUAL 0)
+    message(FATAL_ERROR "Cannot enable case-sensitive test directory: ${case_enable_error}")
+  endif()
+  cp_prepare_project("${case_parent}/Project")
+  file(MAKE_DIRECTORY "${case_parent}/project/sub")
+  file(WRITE "${case_parent}/project/sub/leaf.kicad_sch" [=[(kicad_sch
+	(version 20260306)
+	(uuid "88888888-8888-4888-8888-888888888888")
+	(label "EXTERNAL_NET"
+		(at 10 10 0)
+		(uuid "99999999-9999-4999-8999-999999999999")
+		(effects (font (size 1.27 1.27)))
+	)
+)
+]=])
+  file(READ "${case_parent}/Project/inspect-mini.kicad_sch" case_root_sheet)
+  string(REPLACE "\"power.kicad_sch\"" "\"sub/leaf.kicad_sch\""
+    case_root_sheet "${case_root_sheet}")
+  file(WRITE "${case_parent}/Project/inspect-mini.kicad_sch" "${case_root_sheet}")
+  file(TO_NATIVE_PATH "${case_parent}/Project/sub" case_link_native)
+  file(TO_NATIVE_PATH "${case_parent}/project/sub" case_target_native)
+  execute_process(COMMAND cmd /c mklink /J "${case_link_native}"
+      "${case_target_native}"
+    RESULT_VARIABLE case_junction_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT case_junction_result EQUAL 0)
+    message(FATAL_ERROR "Cannot create case-sensitive test junction")
+  endif()
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd"
+    out_cs err_cs res_cs inspect "${case_parent}/Project" --part R1)
+  execute_process(COMMAND cmd /c rmdir "${case_link_native}"
+    RESULT_VARIABLE case_remove_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT case_remove_result EQUAL 0)
+    message(FATAL_ERROR "Cannot remove case-sensitive test junction")
+  endif()
+  cp_expect_error("${res_cs}" "${out_cs}" "2" "invalid_input" "path_escape"
+    "case-sensitive sibling sheet escape")
+endif()
+
 # Unreadable project directory is an input error, not missing_project.
 if(UNIX AND NOT WIN32)
   execute_process(COMMAND id -u OUTPUT_VARIABLE unreadable_uid
@@ -306,9 +353,17 @@ file(WRITE "${recovery_missing}"
   "include(\"${SCRIPTS}/test_helpers.cmake\")\ncp_expect_error(\"2\" \"{\\\"ok\\\":false,\\\"error\\\":{\\\"category\\\":\\\"invalid_input\\\",\\\"reason\\\":\\\"usage\\\"}}\" \"2\" \"invalid_input\" \"usage\" \"missing recovery\")\n")
 cp_run("${base}/cwd" out_rec1 err_rec1 res_rec1
   "${CMAKE_COMMAND}" -P "${recovery_missing}")
-if("${res_rec1}" STREQUAL "0")
-  message(FATAL_ERROR "cp_expect_error accepted a report without recovery")
-endif()
+cp_assert_eq("${res_rec1}" "1" "cp_expect_error missing recovery exit")
+cp_assert_match("${err_rec1}" "missing recovery: error.recovery lookup failed"
+  "cp_expect_error missing recovery diagnostic")
+set(recovery_numeric "${recovery_test_dir}/numeric.cmake")
+file(WRITE "${recovery_numeric}"
+  "include(\"${SCRIPTS}/test_helpers.cmake\")\ncp_expect_error(\"2\" \"{\\\"ok\\\":false,\\\"error\\\":{\\\"category\\\":\\\"invalid_input\\\",\\\"reason\\\":\\\"usage\\\",\\\"recovery\\\":42}}\" \"2\" \"invalid_input\" \"usage\" \"numeric recovery\")\n")
+cp_run("${base}/cwd" out_rec3 err_rec3 res_rec3
+  "${CMAKE_COMMAND}" -P "${recovery_numeric}")
+cp_assert_eq("${res_rec3}" "1" "cp_expect_error numeric recovery exit")
+cp_assert_match("${err_rec3}" "recovery must be a nonempty JSON string"
+  "cp_expect_error numeric recovery diagnostic")
 set(recovery_valid "${recovery_test_dir}/valid.cmake")
 file(WRITE "${recovery_valid}"
   "include(\"${SCRIPTS}/test_helpers.cmake\")\ncp_expect_error(\"2\" \"{\\\"ok\\\":false,\\\"error\\\":{\\\"category\\\":\\\"invalid_input\\\",\\\"reason\\\":\\\"usage\\\",\\\"recovery\\\":\\\"Run inspect with a project path.\\\"}}\" \"2\" \"invalid_input\" \"usage\" \"valid recovery\")\n")

@@ -162,6 +162,56 @@ cp_expect_truncated(trunc-footprint
   "(footprint \"R_0603_1608Metric\" (version 20260206)" footprints
   "truncated footprint sample")
 
+function(cp_expect_table_format name symbols content expected_status label)
+  cp_install_stub("${base}/${name}" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  if(symbols STREQUAL "symbols")
+    set(rel "template/sym-lib-table")
+    set(lib_key "symbols")
+  else()
+    set(rel "template/fp-lib-table")
+    set(lib_key "footprints")
+  endif()
+  file(WRITE "${base}/${name}/share/kicad/${rel}" "${content}")
+  cp_run_stub("${base}/${name}" "${base}/empty" "${base}/cwd"
+    f_out f_err f_res inspect "${base}/project")
+  if(expected_status STREQUAL "ok")
+    cp_assert_eq("${f_res}" "0" "${label} exit (${f_err})")
+    cp_json_assert_on("${f_out}" "${label} ok" "ok")
+  else()
+    cp_expect_error("${f_res}" "${f_out}" "7" "environment"
+      "library_format" "${label}")
+  endif()
+  cp_json_find_cli(f_idx "${f_out}" "/${name}/bin/kicad-cli")
+  if(f_idx LESS 0)
+    message(FATAL_ERROR "Expected library table candidate: ${name}")
+  endif()
+  cp_json_assert_eq("${f_out}" "${expected_status}" "${label} status"
+    "toolchain" "available" ${f_idx} "libraries" ${lib_key} "status")
+endfunction()
+
+# The shared lexer rejects leading atoms and strings before the root, and
+# repeated top-level version groups in either order. Keep whitespace and
+# single-version controls.
+cp_expect_table_format(lead-atom symbols
+  "junk\n(sym_lib_table (version 7))\n" "format_mismatch"
+  "leading atom before symbol table root")
+cp_expect_table_format(lead-string footprints
+  "\"junk\"\n(fp_lib_table (version 7))\n" "format_mismatch"
+  "leading string before footprint table root")
+cp_expect_table_format(version-8-7 symbols
+  "(sym_lib_table (version 8) (version 7))\n" "format_mismatch"
+  "repeated version 8 then 7")
+cp_expect_table_format(version-7-8 symbols
+  "(sym_lib_table (version 7) (version 8))\n" "format_mismatch"
+  "repeated version 7 then 8")
+cp_expect_table_format(lead-ws-ok symbols
+  " \t\r\n(sym_lib_table (version 7))\n" "ok"
+  "whitespace-prefixed symbol table control")
+cp_expect_table_format(single-version-ok footprints
+  "(fp_lib_table (version 7))\n" "ok"
+  "single-version footprint table control")
+
 # A non-regular library file must not block the probe on POSIX.
 if(UNIX AND NOT WIN32)
   cp_install_stub("${base}/stub-fifo" "10.0.8"

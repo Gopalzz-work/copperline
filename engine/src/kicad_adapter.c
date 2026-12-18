@@ -289,12 +289,6 @@ bool cp_adapter_derive_share(const char *cli, char out[CP_PATH_CAP])
     if (have_resources && share_files_present(resources)) {
         return cp_copy(out, CP_PATH_CAP, resources);
     }
-    if (have_support) {
-        return cp_copy(out, CP_PATH_CAP, support);
-    }
-    if (have_resources) {
-        return cp_copy(out, CP_PATH_CAP, resources);
-    }
     return cp_copy(out, CP_PATH_CAP, support);
 }
 
@@ -412,7 +406,7 @@ static bool parse_token_uint(const LexState *lex, unsigned *value)
     return true;
 }
 
-static void lex_consume_token(LexState *lex, bool is_string)
+static void lex_consume_root(LexState *lex, bool is_string)
 {
     if (lex->root_head_pending) {
         lex->root_head_pending = false;
@@ -433,8 +427,11 @@ static void lex_consume_token(LexState *lex, bool is_string)
             return;
         }
         lex->sample_found = lex_token_is(lex, lex->spec->root_name);
-        return;
     }
+}
+
+static void lex_consume_version(LexState *lex, bool is_string)
+{
     if (lex->version_digits) {
         lex->version_digits = false;
         if (is_string || !parse_token_uint(lex, &lex->version_value)) {
@@ -446,30 +443,54 @@ static void lex_consume_token(LexState *lex, bool is_string)
     }
     if (lex->version_close) {
         lex->bad = true;
+    }
+}
+
+static void lex_consume_symbol_name(LexState *lex, bool is_string)
+{
+    lex->symbol_name_pending = false;
+    if (!is_string) {
+        lex->bad = true;
         return;
     }
-    if (lex->symbol_name_pending) {
-        lex->symbol_name_pending = false;
-        if (!is_string) {
+    if (lex_token_is(lex, lex->spec->child_symbol)) {
+        lex->sample_found = true;
+    }
+}
+
+static void lex_consume_child_head(LexState *lex, bool is_string)
+{
+    lex->child_head_pending = false;
+    if (is_string || lex->depth != 2U) {
+        return;
+    }
+    if (lex_token_is(lex, "version")) {
+        if (lex->version_found) {
             lex->bad = true;
             return;
         }
-        if (lex_token_is(lex, lex->spec->child_symbol)) {
-            lex->sample_found = true;
-        }
+        lex->version_digits = true;
         return;
     }
-    if (lex->child_head_pending) {
-        lex->child_head_pending = false;
-        if (is_string) {
-            return;
-        }
-        if (lex->depth == 2U && lex_token_is(lex, "version")) {
-            lex->version_digits = true;
-        } else if (lex->depth == 2U && lex->spec->child_symbol != NULL
-                   && lex_token_is(lex, "symbol")) {
-            lex->symbol_name_pending = true;
-        }
+    if (lex->spec->child_symbol != NULL && lex_token_is(lex, "symbol")) {
+        lex->symbol_name_pending = true;
+    }
+}
+
+static void lex_consume_token(LexState *lex, bool is_string)
+{
+    if (lex->depth == 0U) {
+        lex->bad = true;
+        return;
+    }
+    if (lex->root_head_pending || lex->root_name_pending) {
+        lex_consume_root(lex, is_string);
+    } else if (lex->version_digits || lex->version_close) {
+        lex_consume_version(lex, is_string);
+    } else if (lex->symbol_name_pending) {
+        lex_consume_symbol_name(lex, is_string);
+    } else if (lex->child_head_pending) {
+        lex_consume_child_head(lex, is_string);
     }
 }
 

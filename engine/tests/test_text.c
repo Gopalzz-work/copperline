@@ -474,6 +474,7 @@ static int run_json_duplicate_tests(void)
     static const char *const duplicates[] = {
         "{\"meta\":{\"version\":1,\"version\":null}}",
         "{\"meta\":{\"version\":1,\"version\":2}}",
+        "{\"meta\":{\"version\":1,\"version\":\"2\"}}",
         "{\"meta\":{\"version\":1,\"version\":true}}",
         "{\"meta\":{\"version\":1,\"version\":{}}}",
         "{\"meta\":{\"version\":1,\"version\":[]}}",
@@ -549,37 +550,8 @@ static int run_sexpr_semantics_tests(void)
     return failures;
 }
 
-static int run_power_semantics_test(void)
+static int check_power_result(const char *text, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *label = "power symbol semantics";
-    char text[4096];
-    CpText t;
-    cp_text_init(&t, text, sizeof text);
-    cp_text_add(&t,
-        "(kicad_sch (version 20260306) "
-        "(uuid \"11111111-1111-4111-8111-111111111111\")"
-        "(lib_symbols "
-        "(symbol \"power:GND\" (power) (symbol \"GND_1_1\" "
-        "(pin power_in line (at 0 0 270) (length 0) (name \"GND\") "
-        "(number \"1\")))) "
-        "(symbol \"power:PWR_FLAG\" (power) (symbol \"PWR_FLAG_1_1\" "
-        "(pin power_out line (at 0 0 90) (length 0) (name \"pwr\") "
-        "(number \"1\")))) "
-        "(symbol \"Custom:+3V3\" (power) (symbol \"+3V3_1_1\" "
-        "(pin power_in line (at 0 0 90) (length 0) (name \"+3V3\") "
-        "(number \"1\")))) "
-        "(symbol \"Device:IC\" (pin power_in line) (pin passive line)))"
-        "(symbol (lib_id \"power:GND\") (property \"Reference\" \"#PWR01\") "
-        "(property \"Value\" \"GND\") (uuid \"a1\"))"
-        "(symbol (lib_id \"power:PWR_FLAG\") (property \"Reference\" \"#FLG01\") "
-        "(property \"Value\" \"PWR_FLAG\") (uuid \"a2\"))"
-        "(symbol (lib_id \"Custom:+3V3\") (property \"Reference\" \"#PWR02\") "
-        "(property \"Value\" \"+3V3\") (uuid \"a3\"))"
-        "(symbol (lib_id \"Device:IC\") (property \"Reference\" \"U1\") "
-        "(property \"Value\" \"IC\") (uuid \"a4\")))");
-    if (t.failed) {
-        return fail_text(label, "fixture overflow");
-    }
     ParsedChildSheet children[2];
     ParsedPart parts[4];
     ParsedLabel labels[4];
@@ -606,6 +578,61 @@ static int run_power_semantics_test(void)
         && result.labels[0].kind == CP_LABEL_POWER
         && result.labels[1].kind == CP_LABEL_POWER, label,
         "power net labels differ");
+    return failures;
+}
+
+static int run_power_semantics_test(void)
+{
+    const char *label = "power symbol semantics";
+    const char *defs =
+        "(lib_symbols "
+        "(symbol \"power:GND\" (power) (symbol \"GND_1_1\" "
+        "(pin power_in line (at 0 0 270) (length 0) (name \"GND\") "
+        "(number \"1\")))) "
+        "(symbol \"power:PWR_FLAG\" (power) (symbol \"PWR_FLAG_1_1\" "
+        "(pin power_out line (at 0 0 90) (length 0) (name \"pwr\") "
+        "(number \"1\")))) "
+        "(symbol \"Custom:+3V3\" (power) (symbol \"+3V3_1_1\" "
+        "(pin power_in line (at 0 0 90) (length 0) (name \"+3V3\") "
+        "(number \"1\")))) "
+        "(symbol \"Device:IC\" (pin power_in line) (pin passive line)))";
+    const char *gnd =
+        "(symbol (lib_id \"power:GND\") (property \"Reference\" \"#PWR01\") "
+        "(property \"Value\" \"GND\") (uuid \"a1\"))";
+    const char *rest =
+        "(symbol (lib_id \"power:PWR_FLAG\") (property \"Reference\" \"#FLG01\") "
+        "(property \"Value\" \"PWR_FLAG\") (uuid \"a2\"))"
+        "(symbol (lib_id \"Custom:+3V3\") (property \"Reference\" \"#PWR02\") "
+        "(property \"Value\" \"+3V3\") (uuid \"a3\"))"
+        "(symbol (lib_id \"Device:IC\") (property \"Reference\" \"U1\") "
+        "(property \"Value\" \"IC\") (uuid \"a4\"))";
+    char text[4096];
+    char before[4096];
+    CpText t;
+    cp_text_init(&t, text, sizeof text);
+    cp_text_add(&t, "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")");
+    cp_text_add(&t, defs);
+    cp_text_add(&t, gnd);
+    cp_text_add(&t, rest);
+    cp_text_add(&t, ")");
+    if (t.failed) {
+        return fail_text(label, "fixture overflow");
+    }
+    CpText b;
+    cp_text_init(&b, before, sizeof before);
+    cp_text_add(&b, "(kicad_sch (version 20260306) "
+        "(uuid \"11111111-1111-4111-8111-111111111111\")");
+    cp_text_add(&b, gnd);
+    cp_text_add(&b, defs);
+    cp_text_add(&b, rest);
+    cp_text_add(&b, ")");
+    if (b.failed) {
+        return fail_text(label, "fixture overflow");
+    }
+    int failures = check_power_result(text, label);
+    failures += check_power_result(before,
+        "power placement before definitions");
     return failures;
 }
 

@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+#include <signal.h>
 #include <unistd.h>
 #endif
 #include "../src/cp_limits.h"
@@ -146,15 +147,24 @@ static int write_pid_value(const char *path, unsigned long long value)
 }
 
 #ifndef COPPERLINE_TEST_WINDOWS
-static bool wait_for_file(const char *path)
+static int append_pid_value(const char *path, unsigned long long value)
 {
-    for (unsigned i = 0U; i < 500U; ++i) {
-        if (cp_platform_path_kind(path) == CP_FS_FILE) {
-            return true;
-        }
-        cp_platform_sleep_ms(2U);
+    char digits[32] = {0};
+    CpText text;
+    cp_text_init(&text, digits, sizeof digits);
+    cp_text_uint(&text, value);
+    if (text.failed) {
+        return 1;
     }
-    return false;
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        return 1;
+    }
+    bool ok = (bool)(fputs(digits, file) != EOF && fputc('\n', file) != EOF);
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 1;
 }
 #endif
 
@@ -198,13 +208,13 @@ static int run_hang_descendant_posix(const char *pid_path)
         return 1;
     }
     if (pid == 0) {
-        if (write_pid_value(pid_path, (unsigned long long)(unsigned int)getpid()) != 0) {
-            _exit(9);
-        }
         cp_platform_sleep_ms(30000U);
         _exit(0);
     }
-    if (!wait_for_file(pid_path)) {
+    if (write_pid_value(pid_path, (unsigned long long)(unsigned int)pid) != 0) {
+        if (kill(pid, SIGKILL) == 0) {
+            return 1;
+        }
         return 1;
     }
     cp_platform_sleep_ms(30000U);
@@ -219,13 +229,13 @@ static int run_leave_worker(const char *directory, // NOLINT(bugprone-easily-swa
         return 1;
     }
     if (pid == 0) {
-        if (write_pid_value(pid_path, (unsigned long long)(unsigned int)getpid()) != 0) {
-            _exit(9);
-        }
         cp_platform_sleep_ms(30000U);
         _exit(0);
     }
-    if (!wait_for_file(pid_path)) {
+    if (append_pid_value(pid_path, (unsigned long long)(unsigned int)pid) != 0) {
+        if (kill(pid, SIGKILL) == 0) {
+            return 1;
+        }
         return 1;
     }
     char value[CP_NAME_CAP] = {0};

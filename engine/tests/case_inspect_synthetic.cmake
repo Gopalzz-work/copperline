@@ -326,6 +326,47 @@ cp_json_assert_on("${out_pow4}" "regular power_in symbol stays part"
 cp_json_assert_eq("${out_pow4}" "U1" "regular power_in part reference"
   "selection" "reference")
 
+# A power symbol placed before lib_symbols is still a power net label.
+cp_prepare_project("${base}/power-before-lib")
+file(WRITE "${base}/power-before-lib/inspect-mini.kicad_sch" [=[(kicad_sch
+	(version 20260306)
+	(uuid "11111111-1111-4111-8111-111111111111")
+	(symbol
+		(lib_id "power:GND")
+		(uuid "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1")
+		(property "Reference" "#PWR01")
+		(property "Value" "GND")
+	)
+	(lib_symbols
+		(symbol "power:GND"
+			(power)
+			(symbol "GND_0_1"
+				(pin power_in line (at 0 0 270) (length 0)
+					(name "GND") (number "1"))
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(uuid "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2")
+		(property "Reference" "R1")
+		(property "Value" "1k")
+	)
+)
+]=])
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd"
+  out_powb err_powb res_powb inspect "${base}/power-before-lib" --net GND)
+cp_assert_eq("${res_powb}" "0"
+  "power placement before lib_symbols exit (${err_powb})")
+cp_json_assert_eq("${out_powb}" "1"
+  "power placement before lib_symbols parts count" "project" "parts_count")
+cp_json_assert_eq("${out_powb}" "1"
+  "power placement before lib_symbols nets count" "project" "nets_count")
+cp_json_assert_on("${out_powb}" "power placement before lib_symbols GND found"
+  "selection" "found")
+cp_json_assert_eq("${out_powb}" "power" "power placement before lib_symbols kind"
+  "selection" "occurrences" 0 "kind")
+
 # Child sheet paths resolve relative to the parent sheet directory.
 cp_prepare_project("${base}/nested")
 file(READ "${base}/nested/inspect-mini.kicad_sch" nested_root)
@@ -479,6 +520,38 @@ cp_assert_eq("${res_mac3}" "0" "macOS absent SharedSupport fallback exit (${err_
 cp_json_assert_match("${out_mac3}" "Contents/Resources/kicad$"
   "macOS absent SharedSupport uses Resources/kicad"
   "toolchain" "selected" "library_root")
+
+set(bundle_empty_res "${base}/bundle-empty-resources")
+file(MAKE_DIRECTORY "${bundle_empty_res}/Contents/MacOS"
+  "${bundle_empty_res}/Contents/Resources/kicad")
+configure_file("${STUB_EXE}"
+  "${bundle_empty_res}/Contents/MacOS/kicad-cli${EXE_SUFFIX}" COPYONLY)
+if(UNIX)
+  file(CHMOD "${bundle_empty_res}/Contents/MacOS/kicad-cli${EXE_SUFFIX}"
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endif()
+file(COPY_FILE "${base}/stub/bin/stub-version.txt"
+  "${bundle_empty_res}/Contents/MacOS/stub-version.txt" ONLY_IF_DIFFERENT)
+file(COPY_FILE "${base}/stub/bin/stub-commit.txt"
+  "${bundle_empty_res}/Contents/MacOS/stub-commit.txt" ONLY_IF_DIFFERENT)
+cp_run("${base}/cwd" out_mac4 err_mac4 res_mac4
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${bundle_empty_res}/Contents/MacOS/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE="
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" inspect "${base}/project" --part R1)
+cp_expect_error("${res_mac4}" "${out_mac4}" "7" "environment"
+  "missing_library" "macOS empty Resources without SharedSupport")
+cp_json_find_cli(empty_res_idx "${out_mac4}" "/bundle-empty-resources/")
+if(empty_res_idx LESS 0)
+  message(FATAL_ERROR "Expected empty-resources bundle candidate")
+endif()
+cp_json_assert_match("${out_mac4}" "Contents/SharedSupport$"
+  "empty Resources without SharedSupport keeps SharedSupport"
+  "toolchain" "available" ${empty_res_idx} "library_root")
 
 cp_snapshot("${base}/project" after)
 cp_assert_unchanged("${before}" "${after}" "synthetic inspection")

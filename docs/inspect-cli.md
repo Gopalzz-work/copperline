@@ -53,7 +53,7 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 - Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
 - POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
 
-When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport`. An explicit `KICAD_SHARE` bypasses derivation.
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport` so library validation still fails closed. An explicit `KICAD_SHARE` bypasses derivation.
 
 ## Selection rules
 
@@ -67,7 +67,7 @@ When `KICAD_SHARE` is unset, the library root is derived from the executable loc
 5. Otherwise, select the one compatible supported installation with `selection_reason: "single_available"`.
    - More than one compatible installation gives reason `ambiguous_toolchain`.
    - No compatible installation gives `missing_library`, `unsupported_version`, `probe_failed` or `missing_cli` as applicable.
-   - An unreadable standard installation directory during discovery gives reason `unreadable_directory`.
+   - On Windows, an unreadable standard installation directory during discovery gives reason `unreadable_directory`. POSIX discovery checks fixed executable paths and does not set `scan_error`, so POSIX does not report `unreadable_directory` for an inaccessible standard path.
 
 Recovery text tells the operator how to correct the environment. The command never changes project files or global settings. Missing installations never become a missing-part result.
 
@@ -91,7 +91,7 @@ Store the portable profile in the project root as `copperline-toolchain.json`. I
 }
 ```
 
-The recorded build must name one of the tested `10.0.8` builds, using its exact commit. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys for queried fields, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
+Profile validity requires a well-formed `X.Y.Z` version and a hexadecimal commit, not a tested build. For example, a well-formed profile that records `10.0.9` with a commit is valid input: without an override it reports `recorded_missing`, and with a supported explicit `KICAD_CLI` it can be inspected without changing the profile. The tested-build requirement applies when selecting a build. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys for queried fields, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
 
 ## Library checks and fingerprints
 
@@ -163,7 +163,7 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 | `6` | `timeout` | A `kicad-cli` subprocess exceeded the timeout budget |
 | `7` | `environment` | Missing CLI, invalid setting, unsupported version, ambiguous installation, missing/unreadable/mismatched library or recorded build unavailable |
 
-Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. A project directory that cannot be listed reports invalid input with reason `unreadable_project`; an unreadable standard installation directory reports environment error `unreadable_directory`. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
+Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. A project directory that cannot be listed reports invalid input with reason `unreadable_project`; on Windows, an unreadable standard installation directory reports environment error `unreadable_directory`. POSIX discovery checks fixed executable paths and does not set `scan_error`, so it has no `unreadable_directory` outcome. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
 
 ## Budgets and validation
 

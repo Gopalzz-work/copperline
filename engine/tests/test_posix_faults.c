@@ -1,9 +1,14 @@
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#ifdef COPPERLINE_PLATFORM_LINUX
+#include <sys/prctl.h>
+#endif
 #include <unistd.h>
 #include "../src/cp_limits.h"
 #include "../src/platform/platform.h"
@@ -13,6 +18,10 @@
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
 unsigned cp_test_capture_events(void);
+void cp_test_reset_file_close_count(void);
+unsigned cp_test_file_close_count(void);
+size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
+                             CpDiscoveredCli *out, size_t max);
 
 enum {
     TEST_EV_MKSTEMP_LOW = 1U,
@@ -280,16 +289,23 @@ static int check_regular_read(const char *root, const char *path, // NOLINT(bugp
     return 0;
 }
 
-static int check_open_denied(const char *root, const char *path,
-                             CpFileResult expected, const char *label)
+static int open_denied_outcome(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                               CpFileResult expected)
 {
     CpPlatformFile file;
     CpFileResult result = cp_platform_file_open(&file, root, path);
-    if (result != expected) {
-        return fail_text(label, "open result differs");
+    bool closed = true;
+    if (result == CP_FILE_OK) {
+        closed = cp_platform_file_close(&file);
     }
-    if (result == CP_FILE_OK && !cp_platform_file_close(&file)) {
-        return fail_text(label, "close failed");
+    return (result == expected && closed) ? 0 : 1;
+}
+
+static int check_open_denied(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                             CpFileResult expected, const char *label)
+{
+    if (open_denied_outcome(root, path, expected) != 0) {
+        return fail_text(label, "open result differs");
     }
     return 0;
 }
@@ -356,6 +372,15 @@ static int run_open_checks(const OpenFixture *fx, const char *label)
                                    "unconfined library symlink");
     failures += check_open_denied(fx->root, fx->fifo_path, CP_FILE_UNREADABLE,
                                   "fifo open");
+    cp_test_reset_file_close_count();
+    if (open_denied_outcome(fx->root, fx->inside, CP_FILE_UNREADABLE) == 0) {
+        failures += fail_text("open helper regression",
+            "unexpected successful open was accepted as mismatch");
+    }
+    if (cp_test_file_close_count() != 1U) {
+        failures += fail_text("open helper regression",
+            "unexpected successful open did not close exactly once");
+    }
     return failures;
 }
 
@@ -625,8 +650,387 @@ static int run_spawn_args_test(const char *argv0)
     return failure;
 }
 
+static int run_standard_discovery_test(void)
+{
+    const char *label = "standard discovery acceptance";
+    char temp[] = "/tmp/copperline-std-XXXXXX";
+    if (mkdtemp(temp) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    char work_root[CP_PATH_CAP];
+    if (!cp_copy(work_root, sizeof work_root, temp)
+        || !canonicalize_fixture_root(work_root)) {
+        cleanup_quiet(temp, true);
+        return fail_text(label, "canonical fixture failed");
+    }
+    char target_dir[CP_PATH_CAP];
+    char bin_dir[CP_PATH_CAP];
+    char bad_dir[CP_PATH_CAP];
+    char target_cli[CP_PATH_CAP];
+    char bad_cli[CP_PATH_CAP];
+    char link_a[CP_PATH_CAP];
+    char link_b[CP_PATH_CAP];
+    char link_bad[CP_PATH_CAP];
+    bool paths_ok = (bool)(cp_path_join(target_dir, work_root, "target")
+        && cp_path_join(bin_dir, target_dir, "bin")
+        && cp_path_join(bad_dir, work_root, "bad\xC3\xA9")
+        && cp_path_join(target_cli, bin_dir, "kicad-cli")
+        && cp_path_join(bad_cli, bad_dir, "kicad-cli")
+        && cp_path_join(link_a, work_root, "standard-a")
+        && cp_path_join(link_b, work_root, "standard-b")
+        && cp_path_join(link_bad, work_root, "standard-bad"));
+    int failure = 0;
+    if (!paths_ok) {
+        failure = fail_text(label, "fixture paths failed");
+    } else if (mkdir(target_dir, S_IRWXU) != 0
+        || mkdir(bin_dir, S_IRWXU) != 0
+        || mkdir(bad_dir, S_IRWXU) != 0) {
+        failure = fail_text(label, "fixture directories failed");
+    }
+    if (failure == 0) {
+        failure = write_test_file(target_cli, "x", label);
+    }
+    if (failure == 0) {
+        failure = write_test_file(bad_cli, "x", label);
+    }
+    if (failure == 0 && symlink(target_cli, link_a) != 0) {
+        failure = fail_text(label, "first symlink failed");
+    }
+    if (failure == 0 && symlink(target_cli, link_b) != 0) {
+        failure = fail_text(label, "second symlink failed");
+    }
+    if (failure == 0 && symlink(bad_cli, link_bad) != 0) {
+        failure = fail_text(label, "rejected symlink failed");
+    }
+    if (failure == 0) {
+        const char *paths[3] = {link_a, link_b, link_bad};
+        CpDiscoveredCli found[4];
+        size_t count = cp_test_scan_standard(paths, 3U, found, 4U);
+        char expected[CP_PATH_CAP];
+        if (!cp_platform_canonical(expected, target_cli)) {
+            failure = fail_text(label, "canonical target failed");
+        } else if (count != 1U
+            || !cp_text_is(found[0].path, expected)
+            || !cp_text_is(found[0].source, "standard_root")) {
+            failure = fail_text(label,
+                "duplicate aliases or rejected canonical path counted wrong");
+        }
+        const char *four[4] = {link_a, link_b, target_cli, link_bad};
+        count = cp_test_scan_standard(four, 4U, found, 4U);
+        if (failure == 0 && (count != 1U
+            || !cp_text_is(found[0].path, expected))) {
+            failure = fail_text(label,
+                "direct and alias paths were not deduplicated");
+        }
+    }
+    int cleanup_failure = 0;
+    if (paths_ok) {
+        cleanup_failure |= cleanup_result(link_a, false);
+        cleanup_failure |= cleanup_result(link_b, false);
+        cleanup_failure |= cleanup_result(link_bad, false);
+        cleanup_failure |= cleanup_result(target_cli, false);
+        cleanup_failure |= cleanup_result(bad_cli, false);
+        cleanup_failure |= cleanup_result(bin_dir, true);
+        cleanup_failure |= cleanup_result(target_dir, true);
+        cleanup_failure |= cleanup_result(bad_dir, true);
+    }
+    cleanup_failure |= cleanup_result(work_root, true);
+    if (!cp_text_is(work_root, temp)) {
+        cleanup_quiet(temp, true);
+    }
+    if (cleanup_failure != 0 && failure == 0) {
+        failure = fail_text(label, "fixture cleanup failed");
+    }
+    return failure;
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+static int append_pid_value(const char *path, pid_t pid)
+{
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        return 1;
+    }
+    bool ok = fprintf(file, "%ld\n", (long)pid) > 0;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 1;
+}
+
+static int run_subreaper_mode(const char *mode, const char *pid_path)
+{
+    bool hang = strcmp(mode, "--subreaper-hang") == 0;
+    bool leave = strcmp(mode, "--subreaper-leave") == 0;
+    if (!hang && !leave) {
+        return 1;
+    }
+    pid_t worker = fork();
+    if (worker < 0) {
+        return 1;
+    }
+    if (worker == 0) {
+        cp_platform_sleep_ms(30000U);
+        _exit(0);
+    }
+    if (append_pid_value(pid_path, worker) != 0) {
+        int status = 0;
+        if (kill(worker, SIGKILL) != 0 || waitpid(worker, &status, 0) != worker) {
+            return 1;
+        }
+        return 1;
+    }
+    if (leave) {
+        if (fputs("ok\n", stdout) == EOF || fflush(stdout) != 0) {
+            return 1;
+        }
+        return 0;
+    }
+    cp_platform_sleep_ms(30000U);
+    return 2;
+}
+
+static int read_pid_value(const char *path, pid_t *pid)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return 1;
+    }
+    long value = -1;
+    int got = fscanf(file, "%ld", &value);
+    if (fclose(file) != 0) {
+        got = 0;
+    }
+    if (got != 1 || value <= 0) {
+        return 1;
+    }
+    *pid = (pid_t)value;
+    return 0;
+}
+
+static int proc_pid_state(pid_t pid, char *state)
+{
+    char path[64];
+    CpText text;
+    cp_text_init(&text, path, sizeof path);
+    cp_text_add(&text, "/proc/");
+    cp_text_uint(&text, (unsigned long long)(unsigned int)pid);
+    cp_text_add(&text, "/stat");
+    if (text.failed) {
+        return 1;
+    }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return 1;
+    }
+    char buf[256];
+    ssize_t got = read(fd, buf, sizeof buf - 1U);
+    close_best_effort(fd);
+    if (got <= 0) {
+        return 1;
+    }
+    size_t len = (size_t)got;
+    buf[len] = '\0';
+    size_t close_at = 0U;
+    bool found = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (buf[i] == ')') {
+            close_at = i;
+            found = true;
+        }
+    }
+    if (!found || close_at + 2U >= len) {
+        return 1;
+    }
+    *state = buf[close_at + 2U];
+    return 0;
+}
+
+static int wait_pid_not_live(pid_t pid, char *state_out)
+{
+    for (unsigned i = 0U; i < 100U; ++i) {
+        char state = 0;
+        if (proc_pid_state(pid, &state) != 0) {
+            *state_out = '\0';
+            return 0;
+        }
+        if (state == 'Z' || state == 'X' || state == 'x') {
+            *state_out = state;
+            return 0;
+        }
+        cp_platform_sleep_ms(2U);
+    }
+    char state = 0;
+    if (proc_pid_state(pid, &state) == 0) {
+        *state_out = state;
+        return 1;
+    }
+    *state_out = '\0';
+    return 0;
+}
+
+static bool reap_pid_bounded(pid_t pid)
+{
+    for (unsigned i = 0U; i < 200U; ++i) {
+        int status = 0;
+        pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid || (result < 0 && errno == ECHILD)) {
+            return true;
+        }
+        if (result < 0 && errno != EINTR) {
+            return false;
+        }
+        cp_platform_sleep_ms(2U);
+    }
+    return false;
+}
+
+static void cleanup_worker(pid_t pid)
+{
+    if (pid <= 0) {
+        return;
+    }
+    char state = 0;
+    if (proc_pid_state(pid, &state) == 0
+        && state != 'Z' && state != 'X' && state != 'x') {
+        (void)kill(pid, SIGKILL);
+    }
+    (void)reap_pid_bounded(pid);
+}
+
+static int run_subreaper_zombie_test(const char *argv0)
+{
+    const char *label = "subreaper zombie settlement";
+    char self[CP_PATH_CAP];
+    if (argv0 == NULL || !cp_platform_canonical(self, argv0)) {
+        return fail_text(label, "self path failed");
+    }
+    char temp[] = "/tmp/copperline-sub-XXXXXX";
+    if (mkdtemp(temp) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    char work_root[CP_PATH_CAP];
+    if (!cp_copy(work_root, sizeof work_root, temp)
+        || !canonicalize_fixture_root(work_root)) {
+        cleanup_quiet(temp, true);
+        return fail_text(label, "canonical fixture failed");
+    }
+    char root[CP_PATH_CAP];
+    char leave_pid_path[CP_PATH_CAP];
+    char hang_pid_path[CP_PATH_CAP];
+    if (!cp_path_join(root, work_root, "root")
+        || !cp_path_join(leave_pid_path, work_root, "leave.pid")
+        || !cp_path_join(hang_pid_path, work_root, "hang.pid")
+        || mkdir(root, S_IRWXU) != 0) {
+        cleanup_quiet(work_root, true);
+        if (!cp_text_is(work_root, temp)) {
+            cleanup_quiet(temp, true);
+        }
+        return fail_text(label, "fixture setup failed");
+    }
+    char saved_tmp[CP_ENV_CAP];
+    CpEnvResult saved_env = cp_platform_env_get("TMPDIR", saved_tmp,
+                                                sizeof saved_tmp);
+    int failure = 0;
+    if (setenv("TMPDIR", work_root, 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+        failure = fail_text(label, "setenv failed");
+    }
+    int previous = 0;
+    if (failure == 0
+        && (prctl(PR_GET_CHILD_SUBREAPER, &previous, 0, 0, 0) != 0
+            || prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0)) {
+        failure = fail_text(label, "subreaper setup failed");
+    }
+    pid_t worker = -1;
+    if (failure == 0) {
+        const char *leave_argv[] = {self, "--subreaper-leave",
+                                    leave_pid_path, NULL};
+        char out[32] = {0};
+        size_t out_len = 0U;
+        int exit_code = -1;
+        CpSpawnResult result = cp_platform_spawn_capture(leave_argv, 1000U,
+            root, root, out, sizeof out, &out_len, &exit_code);
+        if (result != CP_SPAWN_OK || exit_code != 0 || out_len != 3U
+            || strcmp(out, "ok\n") != 0) {
+            failure = fail_text(label,
+                "valid probe with delayed-reap worker failed");
+        }
+        if (read_pid_value(leave_pid_path, &worker) != 0) {
+            if (failure == 0) {
+                failure = fail_text(label, "leave worker pid missing");
+            }
+        } else {
+            char state = 0;
+            if (wait_pid_not_live(worker, &state) != 0) {
+                if (failure == 0) {
+                    failure = fail_text(label, "leave worker stayed live");
+                }
+            } else if (state != 'Z' && failure == 0) {
+                failure = fail_text(label,
+                    "leave worker was not held as a zombie");
+            }
+            if (!reap_pid_bounded(worker) && failure == 0) {
+                failure = fail_text(label, "leave worker reap failed");
+            }
+            worker = -1;
+        }
+        cleanup_worker(worker);
+        worker = -1;
+    }
+    if (failure == 0) {
+        const char *hang_argv[] = {self, "--subreaper-hang",
+                                   hang_pid_path, NULL};
+        char out[32] = {0};
+        size_t out_len = 0U;
+        int exit_code = -1;
+        CpSpawnResult result = cp_platform_spawn_capture(hang_argv, 200U,
+            root, root, out, sizeof out, &out_len, &exit_code);
+        if (result != CP_SPAWN_TIMEOUT) {
+            failure = fail_text(label,
+                "timeout with delayed-reap worker did not report timeout");
+        }
+        if (read_pid_value(hang_pid_path, &worker) != 0) {
+            if (failure == 0) {
+                failure = fail_text(label, "hang worker pid missing");
+            }
+        } else {
+            char state = 0;
+            if (wait_pid_not_live(worker, &state) != 0 && failure == 0) {
+                failure = fail_text(label, "timeout worker stayed live");
+            }
+        }
+    }
+    cleanup_worker(worker);
+    if (failure == 0 && prctl(PR_SET_CHILD_SUBREAPER, previous, 0, 0, 0) != 0) {
+        failure = fail_text(label, "subreaper restore failed");
+    }
+    if (saved_env == CP_ENV_OK) {
+        if (setenv("TMPDIR", saved_tmp, 1) != 0 && failure == 0) { // NOLINT(concurrency-mt-unsafe)
+            failure = fail_text(label, "TMPDIR restore failed");
+        }
+    } else if (unsetenv("TMPDIR") != 0 && failure == 0) {
+        failure = fail_text(label, "TMPDIR unset failed");
+    }
+    cleanup_quiet(leave_pid_path, false);
+    cleanup_quiet(hang_pid_path, false);
+    cleanup_quiet(root, true);
+    cleanup_quiet(work_root, true);
+    if (!cp_text_is(work_root, temp)) {
+        cleanup_quiet(temp, true);
+    }
+    return failure;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef COPPERLINE_PLATFORM_LINUX
+    if (argc == 3
+        && (strcmp(argv[1], "--subreaper-leave") == 0
+            || strcmp(argv[1], "--subreaper-hang") == 0)) {
+        return run_subreaper_mode(argv[1], argv[2]);
+    }
+#endif
     if (argc > 1 && strcmp(argv[1], "--args-probe") == 0) {
         return run_args_probe(argc, argv);
     }
@@ -635,7 +1039,11 @@ int main(int argc, char **argv)
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
     failures += run_collector_fault_test();
+    failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);
+#ifdef COPPERLINE_PLATFORM_LINUX
+    failures += run_subreaper_zombie_test(argc > 0 ? argv[0] : NULL);
+#endif
     if (failures != 0) {
         return 1;
     }

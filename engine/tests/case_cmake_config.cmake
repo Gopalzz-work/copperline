@@ -1,4 +1,5 @@
 include("${MODULE}")
+include("${SOURCE_DIR}/engine/cmake/CopperlineTestRoot.cmake")
 
 set(work "${WORK}/cmake-config")
 file(REMOVE_RECURSE "${work}")
@@ -48,6 +49,8 @@ file(MAKE_DIRECTORY
   "${work}/layout/empty-both/Contents/Resources/kicad"
   "${work}/layout/resources-only/Contents/MacOS"
   "${work}/layout/resources-only/Contents/Resources/kicad"
+  "${work}/layout/empty-resources-only/Contents/MacOS"
+  "${work}/layout/empty-resources-only/Contents/Resources/kicad"
   "${work}/layout/binroot/bin"
   "${work}/layout/binroot/SharedSupport"
   "${work}/layout/custom/binaries")
@@ -75,7 +78,10 @@ cp_expect_share("${work}/layout/empty-both/Contents/MacOS/kicad-cli"
   "empty bundle directories match runtime default")
 cp_expect_share("${work}/layout/resources-only/Contents/MacOS/kicad-cli"
   "${work}/layout/resources-only/Contents/Resources/kicad"
-  "Resources/kicad without SharedSupport")
+  "usable Resources/kicad without SharedSupport")
+cp_expect_share("${work}/layout/empty-resources-only/Contents/MacOS/kicad-cli"
+  "${work}/layout/empty-resources-only/Contents/SharedSupport"
+  "empty Resources/kicad and absent SharedSupport keep SharedSupport")
 cp_expect_share("${work}/layout/binroot/bin/kicad-cli"
   "${work}/layout/binroot/share/kicad" "bin share derivation")
 cp_expect_share("${work}/layout/custom/binaries/kicad-cli"
@@ -126,17 +132,30 @@ function(cp_hash path out_var)
   set(${out_var} "${digest}" PARENT_SCOPE)
 endfunction()
 
+if(UNIX AND NOT WIN32)
+  set(link_probe "${work}/required-link-failure.cmake")
+  file(WRITE "${link_probe}"
+    "include(\"${SOURCE_DIR}/engine/tests/test_helpers.cmake\")\ncp_require_symlink(\"${work}/missing-target\" \"${work}/missing-parent/link\" \"required link proof\")\n")
+  cp_run_expect_fail("required symlink helper must fail on unreachable link"
+    "${CMAKE_COMMAND}" -P "${link_probe}")
+  if(EXISTS "${work}/missing-parent/link")
+    message(FATAL_ERROR "Failed required symlink created a link")
+  endif()
+endif()
+
 set(sbin_build "${work}/sbin-build")
 cp_run("${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${sbin_build};-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF;-DCMAKE_INSTALL_BINDIR=sbin")
 cp_read_root("${sbin_build}" sbin_root)
 if(NOT sbin_root_CLI MATCHES "/install/sbin/copperline")
   message(FATAL_ERROR "Installed CLI path does not use CMAKE_INSTALL_BINDIR: ${sbin_root_CLI}")
 endif()
-cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline")
+cp_run("${CMAKE_COMMAND};--build;${sbin_build}")
 cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^production_install$;--output-on-failure")
 if(NOT EXISTS "${sbin_root_CLI}")
   message(FATAL_ERROR "Installed sbin executable not found: ${sbin_root_CLI}")
 endif()
+cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_inspect_synthetic|production_cleanup)$;--output-on-failure")
+cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_inspect_synthetic|production_cleanup)$;--output-on-failure")
 cp_remove_root("${sbin_root}")
 
 set(multi_build "${work}/multi-build")
@@ -168,23 +187,39 @@ if(NOT installed_release_hash STREQUAL release_hash)
 endif()
 cp_remove_root("${multi_root}")
 
-# Install and cleanup fixtures must refuse unmarked or wrong-build roots.
+# Install and cleanup fixtures must refuse unmarked, wrong-build or unsafe roots.
 set(refuse "${work}/fixture-refusal")
-file(MAKE_DIRECTORY "${refuse}/unmarked" "${refuse}/wrong" "${refuse}/cleanup-unmarked"
-  "${refuse}/cleanup-wrong" "${refuse}/cleanup-ok")
-file(WRITE "${refuse}/unmarked/keep.txt" "keep\n")
-file(WRITE "${refuse}/wrong/keep.txt" "keep\n")
+file(MAKE_DIRECTORY "${refuse}")
+foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong
+    cleanup-ok loose)
+  copperline_test_root_guard(create "${refuse}/${root_name}" "${multi_build}")
+endforeach()
+file(REMOVE "${refuse}/unmarked/.copperline-test-marker")
 file(WRITE "${refuse}/wrong/.copperline-test-marker" "${refuse}/other-build\n")
-file(WRITE "${refuse}/cleanup-unmarked/keep.txt" "keep\n")
-file(WRITE "${refuse}/cleanup-wrong/keep.txt" "keep\n")
+file(REMOVE "${refuse}/cleanup-unmarked/.copperline-test-marker")
 file(WRITE "${refuse}/cleanup-wrong/.copperline-test-marker"
   "${refuse}/other-build\n")
+foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong loose)
+  file(WRITE "${refuse}/${root_name}/keep.txt" "keep\n")
+endforeach()
 file(WRITE "${refuse}/cleanup-ok/remove.txt" "remove\n")
-file(WRITE "${refuse}/cleanup-ok/.copperline-test-marker"
-  "${multi_build}\n")
+if(WIN32)
+  set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
+  execute_process(COMMAND "${icacls_exe}" "${refuse}/loose" /grant
+      "*S-1-1-0:(OI)(CI)M"
+    RESULT_VARIABLE loose_acl_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT loose_acl_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make loose fixture root writable by another principal")
+  endif()
+else()
+  file(CHMOD "${refuse}/loose" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+endif()
 set(fixture_install "${SOURCE_DIR}/engine/tests/install_fixture.cmake")
 set(fixture_cleanup "${SOURCE_DIR}/engine/tests/cleanup_fixture.cmake")
-foreach(root_name IN ITEMS unmarked wrong)
+foreach(root_name IN ITEMS unmarked wrong loose)
   cp_run_expect_fail("install fixture must refuse ${root_name} root"
     "${CMAKE_COMMAND}"
     "-DROOT=${refuse}/${root_name}"
@@ -198,7 +233,7 @@ foreach(root_name IN ITEMS unmarked wrong)
     message(FATAL_ERROR "install fixture changed a refused ${root_name} root")
   endif()
 endforeach()
-foreach(root_name IN ITEMS cleanup-unmarked cleanup-wrong)
+foreach(root_name IN ITEMS cleanup-unmarked cleanup-wrong loose)
   cp_run_expect_fail("cleanup fixture must refuse ${root_name} root"
     "${CMAKE_COMMAND}"
     "-DROOT=${refuse}/${root_name}"
@@ -211,6 +246,44 @@ endforeach()
 cp_run("${CMAKE_COMMAND};-DROOT=${refuse}/cleanup-ok;-DBUILD_DIR=${multi_build};-P;${fixture_cleanup}")
 if(EXISTS "${refuse}/cleanup-ok")
   message(FATAL_ERROR "cleanup fixture did not remove a matching marked root")
+endif()
+
+# Unsafe shared temporary parents must be refused without creating a root.
+set(shared_parent "${work}/shared-parent")
+file(MAKE_DIRECTORY "${shared_parent}")
+if(WIN32)
+  execute_process(COMMAND "${icacls_exe}" "${shared_parent}" /grant
+      "*S-1-1-0:(OI)(CI)M"
+    RESULT_VARIABLE shared_acl_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT shared_acl_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make shared test parent writable by another principal")
+  endif()
+  cp_run_expect_fail("configure must refuse unsafe shared TEMP"
+    "${CMAKE_COMMAND}" -E env
+    "TEMP=${shared_parent}" "TMP=${shared_parent}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/shared-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  execute_process(COMMAND "${icacls_exe}" "${shared_parent}" /remove:g
+      "*S-1-1-0"
+    RESULT_VARIABLE shared_restore_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT shared_restore_result EQUAL 0)
+    message(FATAL_ERROR "Cannot restore shared test parent permissions")
+  endif()
+else()
+  file(CHMOD "${shared_parent}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+  cp_run_expect_fail("configure must refuse unsafe shared TMPDIR"
+    "${CMAKE_COMMAND}" -E env "TMPDIR=${shared_parent}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/shared-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  file(CHMOD "${shared_parent}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+endif()
+file(GLOB shared_entries "${shared_parent}/copperline-test-*")
+if(shared_entries)
+  message(FATAL_ERROR "Unsafe shared parent received a test root: ${shared_entries}")
 endif()
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_config")

@@ -38,6 +38,7 @@ typedef struct {
     SpPowerDef *power_defs;
     size_t power_def_count;
     size_t power_def_cap;
+    bool collect_defs;
 } Sp;
 
 typedef struct {
@@ -866,6 +867,9 @@ static unsigned power_kind_lookup(const Sp *p, const char *lib_id)
 static void record_power_def(Sp *p, const char *name, bool has_power_attr,
                              bool has_power_in)
 {
+    if (!p->collect_defs) {
+        return;
+    }
     unsigned kind = SP_POWER_NONE;
     if (cp_text_is(name, "power:PWR_FLAG")
         || (has_power_attr && !has_power_in)) {
@@ -1149,9 +1153,6 @@ static bool handle_top_group(Sp *p, const char *prefix, SheetParseResult *out)
         return parse_string_group(p, out->uuid, CP_UUID_CAP);
     }
     if (cp_text_is(keyword, "lib_symbols")) {
-        if (p->power_defs == NULL) {
-            return skip_to_group_end(p);
-        }
         return parse_lib_symbols(p);
     }
     if (cp_text_is(keyword, "sheet")) {
@@ -1177,16 +1178,74 @@ static bool sp_is_ok(const Sp *p)
     return p->error == CP_SEXPR_OK;
 }
 
+static CpSexprStatus collect_power_defs(const char *text, size_t len,
+                                        SpPowerDef *defs, size_t *def_count)
+{
+    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+               .error = CP_SEXPR_OK, .power_defs = defs, .power_def_count = 0U,
+               .power_def_cap = SP_MAX_POWER_DEFS, .collect_defs = true};
+    char keyword[64];
+    SpToken token;
+    if (!sp_next(&scan, &token) || token.kind != SP_LPAREN
+        || !sp_read_keyword(&scan, keyword) || !cp_text_is(keyword, "kicad_sch")) {
+        return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+    }
+    bool closed = false;
+    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+        if (!sp_next(&scan, &token)) {
+            return scan.error;
+        }
+        if (token.kind == SP_EOF) {
+            scan.error = CP_SEXPR_MALFORMED;
+            break;
+        }
+        if (token.kind == SP_RPAREN) {
+            closed = true;
+        } else if (token.kind != SP_LPAREN) {
+            scan.error = CP_SEXPR_MALFORMED;
+        } else {
+            char group[64];
+            if (!sp_read_keyword(&scan, group)) {
+                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+            }
+            bool ok = cp_text_is(group, "lib_symbols")
+                ? parse_lib_symbols(&scan) : skip_to_group_end(&scan);
+            if (!ok) {
+                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+            }
+        }
+        if (!sp_is_ok(&scan)) {
+            break;
+        }
+    }
+    if (!closed || !sp_is_ok(&scan)) {
+        return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+    }
+    if (!sp_next(&scan, &token)) {
+        return scan.error;
+    }
+    if (token.kind != SP_EOF) {
+        return CP_SEXPR_MALFORMED;
+    }
+    *def_count = scan.power_def_count;
+    return CP_SEXPR_OK;
+}
+
 CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,
     SheetParseResult *result)
 {
     SpPowerDef power_defs[SP_MAX_POWER_DEFS];
-    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK, power_defs, 0U,
-            SP_MAX_POWER_DEFS};
     if (text == NULL || len == 0U || symbol_prefix == NULL || result == NULL
         || result->children == NULL || result->parts == NULL || result->labels == NULL) {
         return CP_SEXPR_FIELD;
     }
+    size_t power_def_count = 0U;
+    CpSexprStatus defs_status = collect_power_defs(text, len, power_defs,
+                                                   &power_def_count);
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = power_defs,
+            .power_def_count = power_def_count, .power_def_cap = SP_MAX_POWER_DEFS,
+            .collect_defs = false};
     char keyword[64];
     SpToken token;
     if (!sp_next(&p, &token) || token.kind != SP_LPAREN || !sp_read_keyword(&p, keyword)
@@ -1222,6 +1281,9 @@ CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_pr
     if (result->version == 0U || result->uuid[0] == '\0') {
         return CP_SEXPR_FIELD;
     }
+    if (defs_status != CP_SEXPR_OK) {
+        return defs_status;
+    }
     return CP_SEXPR_OK;
 }
 
@@ -1252,7 +1314,9 @@ static bool header_group(Sp *p, HeaderState *state)
 CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     char uuid[CP_UUID_CAP])
 {
-    Sp p = {text, len, 0U, 0U, 0U, CP_SEXPR_OK, NULL, 0U, 0U};
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
+            .power_def_cap = 0U, .collect_defs = false};
     HeaderState state = {0U, {0}, false, false};
     SpToken token;
     char keyword[64];

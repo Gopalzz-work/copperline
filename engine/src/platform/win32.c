@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winternl.h>
 #include "platform.h"
 #include "../status.h"
 #include "../text.h"
@@ -12,6 +13,51 @@ enum {
     WIN_LINE_CAP = 8192,
     WIN_FINAL_CAP = 4096
 };
+
+typedef struct {
+    DWORD volume;
+    DWORD high;
+    DWORD low;
+} WinFileId;
+
+static bool path_file_id(const char *path, WinFileId *id);
+static bool ids_equal(const WinFileId *left, const WinFileId *right);
+static bool ancestor_matches(const char *resolved, const WinFileId *root_id);
+
+#ifdef COPPERLINE_TEST_WINDOWS
+static unsigned cp_test_file_closes;
+static void (*cp_test_capture_hook)(void);
+
+void cp_test_reset_file_close_count(void);
+unsigned cp_test_file_close_count(void);
+void cp_test_set_capture_hook(void (*hook)(void));
+
+void cp_test_reset_file_close_count(void)
+{
+    cp_test_file_closes = 0U;
+}
+
+unsigned cp_test_file_close_count(void)
+{
+    return cp_test_file_closes;
+}
+
+void cp_test_set_capture_hook(void (*hook)(void))
+{
+    cp_test_capture_hook = hook;
+}
+
+static void run_capture_hook(void)
+{
+    if (cp_test_capture_hook != NULL) {
+        cp_test_capture_hook();
+    }
+}
+#else
+static void run_capture_hook(void)
+{
+}
+#endif
 
 static void close_quiet(HANDLE handle)
 {
@@ -27,9 +73,14 @@ static void terminate_quiet(HANDLE process)
     }
 }
 
+static char slash_char(char c)
+{
+    return c == '\\' ? '/' : c;
+}
+
 static char lower_slash(char c)
 {
-    char value = c == '\\' ? '/' : c;
+    char value = slash_char(c);
     return (char)(value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value);
 }
 
@@ -81,10 +132,7 @@ static bool normalize_final_path(const wchar_t *full, DWORD count,
         || full[3] != L'\\') {
         return false;
     }
-    if (full[4] == L'U' || full[4] == L'u') {
-        if (!wide_prefix_unc(full)) {
-            return false;
-        }
+    if (count > 7U && wide_prefix_unc(full)) {
         return normalize_final_unc(full, count, out);
     }
     if (full[5] != L':' || full[4] < 32 || full[4] > 126 || full[4] == L'"'
@@ -167,14 +215,14 @@ bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path)
     return normalize_final_path(full, count, out);
 }
 
-bool cp_platform_paths_equal(const char *left, const char *right)
+static bool same_path_text(const char *left, const char *right, bool fold) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (left == NULL || right == NULL || left[0] == '\0' || right[0] == '\0') {
         return false;
     }
     for (size_t i = 0U; i < CP_PATH_CAP; ++i) {
-        char a = lower_slash(left[i]);
-        char b = lower_slash(right[i]);
+        char a = fold ? lower_slash(left[i]) : slash_char(left[i]);
+        char b = fold ? lower_slash(right[i]) : slash_char(right[i]);
         if (a != b) {
             return false;
         }
@@ -185,20 +233,52 @@ bool cp_platform_paths_equal(const char *left, const char *right)
     return false;
 }
 
+bool cp_platform_paths_equal(const char *left, const char *right)
+{
+    if (same_path_text(left, right, false)) {
+        return true;
+    }
+    if (!same_path_text(left, right, true)) {
+        return false;
+    }
+    WinFileId left_id;
+    WinFileId right_id;
+    return (bool)(path_file_id(left, &left_id) && path_file_id(right, &right_id)
+                  && ids_equal(&left_id, &right_id));
+}
+
+static bool path_prefix_within(const char *root, const char *path, bool fold) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    for (; root[i] != '\0'; ++i) {
+        if (path[i] == '\0') {
+            return false;
+        }
+        char rc = fold ? lower_slash(root[i]) : slash_char(root[i]);
+        char pc = fold ? lower_slash(path[i]) : slash_char(path[i]);
+        if (rc != pc) {
+            return false;
+        }
+    }
+    char next = fold ? lower_slash(path[i]) : slash_char(path[i]);
+    char prev = fold ? lower_slash(root[i - 1U]) : slash_char(root[i - 1U]);
+    return (bool)(next == '\0' || next == '/' || prev == '/');
+}
+
 bool cp_platform_is_within(const char *root, const char *path)
 {
     if (root == NULL || path == NULL || root[0] == '\0') {
         return false;
     }
-    size_t i = 0U;
-    for (; root[i] != '\0'; ++i) {
-        if (path[i] == '\0' || lower_slash(root[i]) != lower_slash(path[i])) {
-            return false;
-        }
+    if (path_prefix_within(root, path, false)) {
+        return true;
     }
-    char next = path[i];
-    return (bool)(next == '\0' || next == '/' || next == '\\'
-                  || root[i - 1U] == '/' || root[i - 1U] == '\\');
+    if (!path_prefix_within(root, path, true)) {
+        return false;
+    }
+    WinFileId root_id;
+    return (bool)(path_file_id(root, &root_id)
+                  && ancestor_matches(path, &root_id));
 }
 
 CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
@@ -520,12 +600,6 @@ static bool build_line(char *buffer, size_t cap, const char *const *argv)
     return false;
 }
 
-typedef struct {
-    DWORD volume;
-    DWORD high;
-    DWORD low;
-} WinFileId;
-
 static void to_win_path(char out[CP_PATH_CAP], const char *path)
 {
     size_t i = 0U;
@@ -618,30 +692,103 @@ static bool path_in_forbidden(const char *forbidden, const char *resolved)
     return ancestor_matches(resolved, &root_id);
 }
 
+static HANDLE open_temp_directory(const char *temporary)
+{
+    return CreateFileA(temporary,
+        FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_TRAVERSE
+            | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+static bool temp_directory_safe(HANDLE dir, const char *project_root,
+                                const char *library_root) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    if (GetFileInformationByHandle(dir, &info) == 0
+        || (info.dwFileAttributes & (DWORD)FILE_ATTRIBUTE_DIRECTORY) == 0U) {
+        return false;
+    }
+    wchar_t full[WIN_FINAL_CAP];
+    DWORD count = GetFinalPathNameByHandleW(dir, full, WIN_FINAL_CAP,
+                                            FILE_NAME_NORMALIZED);
+    char resolved[CP_PATH_CAP];
+    if (count == 0U || count >= WIN_FINAL_CAP
+        || !normalize_final_path(full, count, resolved)) {
+        return false;
+    }
+    return (bool)(!path_in_forbidden(project_root, resolved)
+                  && !path_in_forbidden(library_root, resolved));
+}
+
+static USHORT capture_name_for(unsigned attempt, wchar_t out[32])
+{
+    static const wchar_t hex[] = L"0123456789abcdef";
+    unsigned long long value = (unsigned long long)GetCurrentProcessId();
+    value ^= GetTickCount64() * 1099511628211ULL;
+    value += (unsigned long long)attempt * 2654435761ULL;
+    size_t pos = 0U;
+    out[pos++] = L'c';
+    out[pos++] = L'p';
+    out[pos++] = L'l';
+    for (unsigned i = 0U; i < 16U; ++i) {
+        unsigned shift = (15U - i) * 4U;
+        size_t index = (size_t)((value >> shift) & 0xFULL);
+        out[pos++] = hex[index];
+    }
+    out[pos] = L'\0';
+    return (USHORT)(pos * sizeof(wchar_t));
+}
+
+static HANDLE create_relative_capture(HANDLE dir)
+{
+    for (unsigned attempt = 0U; attempt < 32U; ++attempt) {
+        wchar_t name[32];
+        USHORT byte_len = capture_name_for(attempt, name);
+        UNICODE_STRING relative;
+        relative.Length = byte_len;
+        relative.MaximumLength = (USHORT)(byte_len + sizeof(wchar_t));
+        relative.Buffer = name;
+        OBJECT_ATTRIBUTES attributes;
+        InitializeObjectAttributes(&attributes, &relative,
+                                   OBJ_INHERIT | OBJ_CASE_INSENSITIVE, dir, NULL);
+        IO_STATUS_BLOCK iosb = {0};
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        NTSTATUS status = NtCreateFile(&handle,
+            (ACCESS_MASK)(GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
+                          | FILE_READ_ATTRIBUTES),
+            &attributes, &iosb, NULL, (ULONG)FILE_ATTRIBUTE_TEMPORARY,
+            (ULONG)(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
+            (ULONG)FILE_CREATE,
+            (ULONG)(FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT
+                    | FILE_DELETE_ON_CLOSE),
+            NULL, 0U);
+        if (NT_SUCCESS(status) && handle != NULL && handle != INVALID_HANDLE_VALUE) {
+            return handle;
+        }
+    }
+    return INVALID_HANDLE_VALUE;
+}
+
 static HANDLE open_capture_file(const char *project_root, const char *library_root)
 {
     char temporary[WIN_PATH_MAX];
-    char canonical[CP_PATH_CAP];
-    char name[WIN_PATH_MAX];
     DWORD length = GetTempPathA(WIN_PATH_MAX, temporary);
     if (length == 0U || length >= WIN_PATH_MAX || !cp_printable(temporary)) {
         return INVALID_HANDLE_VALUE;
     }
-    if (!cp_platform_canonical(canonical, temporary)) {
+    HANDLE dir = open_temp_directory(temporary);
+    if (dir == NULL || dir == INVALID_HANDLE_VALUE) {
         return INVALID_HANDLE_VALUE;
     }
-    if (path_in_forbidden(project_root, canonical)
-        || path_in_forbidden(library_root, canonical)) {
+    if (!temp_directory_safe(dir, project_root, library_root)) {
+        close_quiet(dir);
         return INVALID_HANDLE_VALUE;
     }
-    if (GetTempFileNameA(temporary, "cpl", 0U, name) == 0U) {
-        return INVALID_HANDLE_VALUE;
-    }
-    SECURITY_ATTRIBUTES security = {sizeof security, NULL, TRUE};
-    HANDLE handle = CreateFileA(name, GENERIC_READ | GENERIC_WRITE | DELETE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &security,
-        OPEN_EXISTING, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (handle == INVALID_HANDLE_VALUE && DeleteFileA(name) == 0) {
+    run_capture_hook();
+    HANDLE handle = create_relative_capture(dir);
+    if (CloseHandle(dir) == 0) {
+        close_quiet(handle);
         return INVALID_HANDLE_VALUE;
     }
     return handle;
@@ -715,6 +862,9 @@ bool cp_platform_file_close(CpPlatformFile *file)
     if (file == NULL || file->handle == NULL) {
         return false;
     }
+#ifdef COPPERLINE_TEST_WINDOWS
+    cp_test_file_closes++;
+#endif
     bool closed = CloseHandle(file->handle) != 0;
     file->handle = NULL;
     return closed;

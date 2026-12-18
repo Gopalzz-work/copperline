@@ -1,6 +1,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -24,15 +25,29 @@ enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
        CP_TEST_EV_UNLINK_OK = 4U };
 static unsigned cp_test_events; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_eintr_remaining; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
 unsigned cp_test_capture_events(void);
+void cp_test_reset_file_close_count(void);
+unsigned cp_test_file_close_count(void);
 
 void cp_test_reset_faults(void)
 {
     cp_test_events = 0U;
     cp_test_eintr_remaining = 0U;
+    cp_test_file_closes = 0U;
+}
+
+void cp_test_reset_file_close_count(void)
+{
+    cp_test_file_closes = 0U;
+}
+
+unsigned cp_test_file_close_count(void)
+{
+    return cp_test_file_closes;
 }
 
 void cp_test_set_eintr(unsigned count)
@@ -186,6 +201,16 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
     (*count)++;
 }
 
+static void scan_standard_paths(CpDiscoveredCli *out, size_t max, size_t *count,
+                                const char *const *paths, size_t path_count)
+{
+    for (size_t i = 0U; i < path_count; ++i) {
+        if (cp_platform_path_kind(paths[i]) == CP_FS_FILE) {
+            add_found(out, max, count, paths[i], true);
+        }
+    }
+}
+
 static void scan_standard(CpDiscoveredCli *out, size_t max, size_t *count)
 {
     static const char *const paths[] = {
@@ -195,12 +220,23 @@ static void scan_standard(CpDiscoveredCli *out, size_t max, size_t *count)
         "/snap/bin/kicad-cli",
         "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
     };
-    for (size_t i = 0U; i < sizeof paths / sizeof paths[0]; ++i) {
-        if (cp_platform_path_kind(paths[i]) == CP_FS_FILE) {
-            add_found(out, max, count, paths[i], true);
-        }
-    }
+    scan_standard_paths(out, max, count, paths, sizeof paths / sizeof paths[0]);
 }
+
+#ifdef COPPERLINE_TEST_FAULTS
+size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
+                             CpDiscoveredCli *out, size_t max);
+size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
+                             CpDiscoveredCli *out, size_t max)
+{
+    size_t count = 0U;
+    if (paths == NULL || path_count == 0U || out == NULL || max == 0U) {
+        return 0U;
+    }
+    scan_standard_paths(out, max, &count, paths, path_count);
+    return count;
+}
+#endif
 
 static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
                            const char *value, size_t start, size_t end)
@@ -440,6 +476,9 @@ bool cp_platform_file_close(CpPlatformFile *file)
     if (file == NULL || file->fd < 0) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_file_closes++;
+#endif
     int result = close(file->fd);
     file->fd = -1;
     return result == 0;
@@ -558,15 +597,146 @@ static void kill_group(pid_t pid)
     }
 }
 
+#ifdef COPPERLINE_PLATFORM_LINUX
+static bool proc_path_for(const char *name, char out[32])
+{
+    size_t digits = 0U;
+    while (digits < 10U && name[digits] >= '0' && name[digits] <= '9') {
+        digits++;
+    }
+    if (digits == 0U || name[digits] != '\0') {
+        return false;
+    }
+    static const char prefix[] = "/proc/";
+    static const char suffix[] = "/stat";
+    size_t pos = 0U;
+    for (size_t i = 0U; prefix[i] != '\0'; ++i) {
+        out[pos++] = prefix[i];
+    }
+    for (size_t i = 0U; i < digits; ++i) {
+        out[pos++] = name[i];
+    }
+    for (size_t i = 0U; suffix[i] != '\0'; ++i) {
+        out[pos++] = suffix[i];
+    }
+    out[pos] = '\0';
+    return true;
+}
+
+static bool proc_stat_live(const char *path, unsigned long target_pgrp,
+                           bool *live)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[512];
+    ssize_t got = read(fd, buf, sizeof buf - 1U);
+    close_quiet(fd);
+    if (got <= 0) {
+        return false;
+    }
+    size_t len = (size_t)got;
+    buf[len] = '\0';
+    size_t close_at = 0U;
+    bool saw_close = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (buf[i] == ')') {
+            close_at = i;
+            saw_close = true;
+        }
+    }
+    if (!saw_close || close_at + 4U >= len || buf[close_at + 1U] != ' ') {
+        return false;
+    }
+    char state = buf[close_at + 2U];
+    size_t pos = close_at + 3U;
+    if (buf[pos] != ' ') {
+        return false;
+    }
+    pos++;
+    while (pos < len && buf[pos] != ' ') {
+        pos++;
+    }
+    if (pos >= len || buf[pos] != ' ') {
+        return false;
+    }
+    pos++;
+    unsigned long pgrp = 0UL;
+    size_t digits = 0U;
+    while (pos < len && buf[pos] >= '0' && buf[pos] <= '9') {
+        if (pgrp > (ULONG_MAX - 9UL) / 10UL) {
+            return false;
+        }
+        pgrp = pgrp * 10UL + (unsigned long)(buf[pos] - '0');
+        pos++;
+        digits++;
+    }
+    if (digits == 0U) {
+        return false;
+    }
+    *live = (bool)(pgrp == target_pgrp && state != 'Z'
+                   && state != 'X' && state != 'x');
+    return true;
+}
+
+static bool group_has_live_linux(pid_t pgid)
+{
+    DIR *dir = opendir("/proc");
+    if (dir == NULL) {
+        return true;
+    }
+    unsigned long target = (unsigned long)pgid;
+    bool live = false;
+    for (unsigned scanned = 0U; scanned < 8192U; ++scanned) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (entry == NULL) {
+            if (errno != 0) {
+                live = true;
+            }
+            break;
+        }
+        char path[32];
+        if (!proc_path_for(entry->d_name, path)) {
+            continue;
+        }
+        bool entry_live = false;
+        if (proc_stat_live(path, target, &entry_live) && entry_live) {
+            live = true;
+            break;
+        }
+    }
+    if (closedir(dir) != 0) {
+        live = true;
+    }
+    return live;
+}
+#endif
+
+static bool group_has_live(pid_t pgid)
+{
+#ifdef COPPERLINE_PLATFORM_LINUX
+    return group_has_live_linux(pgid);
+#else
+    (void)pgid;
+    return true;
+#endif
+}
+
 static bool wait_group_empty(pid_t pid)
 {
     for (unsigned i = 0U; i < 100U; ++i) {
         if (kill(-pid, 0) != 0 && errno == ESRCH) {
             return true;
         }
+        if (!group_has_live(pid)) {
+            return true;
+        }
         cp_platform_sleep_ms(2U);
     }
-    return (bool)(kill(-pid, 0) != 0 && errno == ESRCH);
+    return (bool)((kill(-pid, 0) != 0 && errno == ESRCH)
+                  || !group_has_live(pid));
 }
 
 static bool reap_bounded(pid_t pid, int *status)

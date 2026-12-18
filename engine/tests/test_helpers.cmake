@@ -94,6 +94,13 @@ function(cp_assert_unchanged before after label)
   endif()
 endfunction()
 
+function(cp_require_symlink target link label)
+  file(CREATE_LINK "${target}" "${link}" RESULT link_result SYMBOLIC)
+  if(NOT link_result STREQUAL "0")
+    message(FATAL_ERROR "${label}: symbolic link creation failed: ${link_result}")
+  endif()
+endfunction()
+
 function(cp_install_stub destination version commit)
   file(REMOVE_RECURSE "${destination}")
   file(MAKE_DIRECTORY "${destination}/bin")

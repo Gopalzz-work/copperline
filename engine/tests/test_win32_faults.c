@@ -17,6 +17,9 @@ enum {
 
 bool cp_test_normalize_final_path(const wchar_t *full, size_t count,
                                   char out[CP_PATH_CAP]);
+void cp_test_reset_file_close_count(void);
+unsigned cp_test_file_close_count(void);
+void cp_test_set_capture_hook(void (*hook)(void));
 
 static int fail_text(const char *label, const char *what)
 {
@@ -95,6 +98,37 @@ static int check_rejected(const wchar_t *full, size_t count, // NOLINT(bugprone-
     return 0;
 }
 
+static int check_normalized(const wchar_t *full, const char *expected, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *what)
+{
+    const char *label = "final path prefix";
+    GuardedOut guarded;
+    guard_fill(&guarded);
+    bool ok = cp_test_normalize_final_path(full, wcslen(full), guarded.out);
+    if (!ok || !guards_intact(&guarded) || strcmp(guarded.out, expected) != 0) {
+        return fail_text(label, what);
+    }
+    return 0;
+}
+
+static int run_normalize_prefix_test(void)
+{
+    static const wchar_t upper_u[] = L"\\\\?\\U:\\project\\inside.txt";
+    static const wchar_t lower_u[] = L"\\\\?\\u:\\project\\inside.txt";
+    static const wchar_t unc[] = L"\\\\?\\UNC\\server\\share\\dir\\file.txt";
+    static const wchar_t unc_lower[] = L"\\\\?\\unc\\Server\\Share\\File.txt";
+    int failures = 0;
+    failures += check_normalized(upper_u, "U:/project/inside.txt",
+                                 "uppercase U drive path");
+    failures += check_normalized(lower_u, "u:/project/inside.txt",
+                                 "lowercase u drive path");
+    failures += check_normalized(unc, "//server/share/dir/file.txt",
+                                 "UNC path control");
+    failures += check_normalized(unc_lower, "//Server/Share/File.txt",
+                                 "mixed-case UNC path control");
+    return failures;
+}
+
 static int run_long_path_test(void)
 {
     const char *label = "final path capacity";
@@ -167,6 +201,36 @@ static bool to_wide(wchar_t out[CP_PATH_CAP], const char *text)
     int written = MultiByteToWideChar(CP_ACP, 0U, text, -1, out,
                                       (int)CP_PATH_CAP);
     return written > 0;
+}
+
+static bool enable_case_sensitive(const char *dir)
+{
+    wchar_t wide[CP_PATH_CAP];
+    if (!to_wide(wide, dir)) {
+        return false;
+    }
+    HANDLE handle = CreateFileW(wide, FILE_WRITE_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    FILE_CASE_SENSITIVE_INFO info;
+    info.Flags = FILE_CS_FLAG_CASE_SENSITIVE_DIR;
+    BOOL ok = SetFileInformationByHandle(handle, FileCaseSensitiveInfo,
+        &info, (DWORD)sizeof info);
+    bool closed = CloseHandle(handle) != 0;
+    return (bool)(ok != 0 && closed);
+}
+
+static void ascii_lower_copy(char out[CP_PATH_CAP], const char *src)
+{
+    size_t i = 0U;
+    for (; i + 1U < CP_PATH_CAP && src[i] != '\0'; ++i) {
+        char c = src[i];
+        out[i] = (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+    }
+    out[i] = '\0';
 }
 
 typedef struct {
@@ -265,17 +329,21 @@ static bool read_file(const char *root, const char *path, // NOLINT(bugprone-eas
     return true;
 }
 
-static bool open_denied(const char *root, const char *path, CpFileResult expected)
+static bool open_denied_outcome(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                                CpFileResult expected)
 {
     CpPlatformFile file;
     CpFileResult result = cp_platform_file_open(&file, root, path);
-    if (result != expected) {
-        return false;
+    bool closed = true;
+    if (result == CP_FILE_OK) {
+        closed = cp_platform_file_close(&file);
     }
-    if (result != CP_FILE_OK) {
-        return true;
-    }
-    return cp_platform_file_close(&file);
+    return (bool)(result == expected && closed);
+}
+
+static bool open_denied(const char *root, const char *path, CpFileResult expected)
+{
+    return open_denied_outcome(root, path, expected);
 }
 
 typedef struct {
@@ -361,6 +429,12 @@ static int run_open_checks(const WinOpenFixture *fx, const char *label)
         open_denied(fx->root, "NUL", CP_FILE_UNREADABLE));
     failures += check_open_case(label, "missing file",
         open_denied(fx->root, missing, CP_FILE_MISSING));
+    cp_test_reset_file_close_count();
+    bool matched = open_denied_outcome(fx->root, fx->inside, CP_FILE_UNREADABLE);
+    bool closed_once = cp_test_file_close_count() == 1U;
+    failures += check_open_case(label,
+        "unexpected successful open mismatch or close count differs",
+        (bool)(!matched && closed_once));
     return failures;
 }
 
@@ -401,6 +475,133 @@ static int run_open_confinement_test(void)
         failure = fail_text(label, "fixture cleanup failed");
     }
     return failure;
+}
+
+static void remove_quiet(const char *path, bool directory)
+{
+    if (remove_if_present(path, directory)) {
+        return;
+    }
+}
+
+static int check_case_escape_results(const char *label, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
+                                     const char *sibling, const char *secret)
+{
+    char root_canon[CP_PATH_CAP];
+    char sibling_canon[CP_PATH_CAP];
+    char secret_canon[CP_PATH_CAP];
+    if (!cp_platform_canonical(root_canon, root)
+        || !cp_platform_canonical(sibling_canon, sibling)
+        || !cp_platform_canonical(secret_canon, secret)) {
+        return fail_text(label, "canonical case paths failed");
+    }
+    int failures = 0;
+    if (cp_platform_is_within(root_canon, secret_canon)) {
+        failures += fail_text(label,
+            "case-distinct sibling compared inside root");
+    }
+    if (cp_platform_paths_equal(root_canon, sibling_canon)) {
+        failures += fail_text(label,
+            "case-distinct sibling directories compared equal");
+    }
+    CpPlatformFile file;
+    CpFileResult result = cp_platform_file_open(&file, root_canon, secret_canon);
+    if (result == CP_FILE_OK) {
+        failures += fail_text(label, "file open read case-distinct sibling");
+        if (!cp_platform_file_close(&file)) {
+            failures += fail_text(label, "opened escape close failed");
+        }
+    } else if (result != CP_FILE_UNREADABLE) {
+        failures += fail_text(label,
+            "case-distinct open did not reject as unreadable");
+    }
+    return failures;
+}
+
+static int check_case_sensitive_escape(const char *label)
+{
+    char parent[CP_PATH_CAP];
+    char root[CP_PATH_CAP];
+    char sibling[CP_PATH_CAP];
+    char inside[CP_PATH_CAP];
+    char secret[CP_PATH_CAP];
+    if (!make_temp_dir(parent)) {
+        return fail_text(label, "case parent setup failed");
+    }
+    if (!enable_case_sensitive(parent)) {
+        remove_quiet(parent, true);
+        return fail_text(label, "cannot enable case-sensitive directory");
+    }
+    bool setup = (bool)(cp_path_join(root, parent, "CaseRoot")
+        && cp_path_join(sibling, parent, "caseroot")
+        && cp_path_join(inside, root, "inside.txt")
+        && cp_path_join(secret, sibling, "secret.txt")
+        && CreateDirectoryA(root, NULL) != 0
+        && CreateDirectoryA(sibling, NULL) != 0
+        && write_file(inside, "abc") && write_file(secret, "secret"));
+    int failures = setup
+        ? check_case_escape_results(label, root, sibling, secret)
+        : fail_text(label, "case fixture setup failed");
+    remove_quiet(inside, false);
+    remove_quiet(secret, false);
+    remove_quiet(root, true);
+    remove_quiet(sibling, true);
+    remove_quiet(parent, true);
+    return failures;
+}
+
+static int check_case_insensitive_control(const char *label)
+{
+    char normal[CP_PATH_CAP];
+    char mixed_dir[CP_PATH_CAP];
+    char mixed_file[CP_PATH_CAP];
+    if (!make_temp_dir(normal) || !cp_path_join(mixed_dir, normal, "MixedRoot")
+        || !cp_path_join(mixed_file, mixed_dir, "Inside.txt")
+        || CreateDirectoryA(mixed_dir, NULL) == 0
+        || !write_file(mixed_file, "abc")) {
+        remove_quiet(normal, true);
+        return fail_text(label, "case-insensitive control setup failed");
+    }
+    int failures = 0;
+    char mixed_canon[CP_PATH_CAP];
+    char mixed_file_canon[CP_PATH_CAP];
+    char lower_dir[CP_PATH_CAP];
+    char lower_file[CP_PATH_CAP];
+    if (!cp_platform_canonical(mixed_canon, mixed_dir)
+        || !cp_platform_canonical(mixed_file_canon, mixed_file)) {
+        failures += fail_text(label, "case-insensitive canonical failed");
+    } else {
+        ascii_lower_copy(lower_dir, mixed_canon);
+        ascii_lower_copy(lower_file, mixed_file_canon);
+        if (!cp_platform_is_within(mixed_canon, lower_file)) {
+            failures += fail_text(label,
+                "case-insensitive inside path rejected");
+        }
+        if (!cp_platform_paths_equal(mixed_canon, lower_dir)) {
+            failures += fail_text(label,
+                "case-insensitive same directory compared unequal");
+        }
+        CpPlatformFile file;
+        CpFileResult result = cp_platform_file_open(&file, mixed_canon,
+                                                    lower_file);
+        if (result != CP_FILE_OK) {
+            failures += fail_text(label,
+                "case-insensitive inside file open failed");
+        } else if (!cp_platform_file_close(&file)) {
+            failures += fail_text(label, "control close failed");
+        }
+    }
+    remove_quiet(mixed_file, false);
+    remove_quiet(mixed_dir, true);
+    remove_quiet(normal, true);
+    return failures;
+}
+
+static int run_case_confinement_test(void)
+{
+    const char *label = "case-sensitive confinement";
+    return check_case_sensitive_escape(label)
+        + check_case_insensitive_control(label);
 }
 
 typedef struct {
@@ -602,6 +803,170 @@ static int run_spawn_args_test(void)
     return failure;
 }
 
+typedef struct {
+    char safe[CP_PATH_CAP];
+    char backup[CP_PATH_CAP];
+    char protected_root[CP_PATH_CAP];
+    bool active;
+    bool ok;
+} CaptureRedirect;
+
+static CaptureRedirect g_capture_redirect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void capture_redirect_hook(void)
+{
+    if (!g_capture_redirect.active) {
+        return;
+    }
+    if (MoveFileA(g_capture_redirect.safe, g_capture_redirect.backup) == 0) {
+        return;
+    }
+    if (CreateDirectoryA(g_capture_redirect.safe, NULL) == 0) {
+        return;
+    }
+    if (!create_junction(g_capture_redirect.safe,
+                         g_capture_redirect.protected_root)) {
+        return;
+    }
+    g_capture_redirect.ok = true;
+}
+
+static bool restore_environment(const char *name, CpEnvResult saved,
+                                const char *value)
+{
+    if (saved == CP_ENV_OK) {
+        return SetEnvironmentVariableA(name, value) != 0;
+    }
+    return SetEnvironmentVariableA(name, NULL) != 0;
+}
+
+typedef struct {
+    char self[CP_PATH_CAP];
+    char safe[CP_PATH_CAP];
+    char backup[CP_PATH_CAP];
+    char protected_root[CP_PATH_CAP];
+    char marker_dir[CP_PATH_CAP];
+    char marker[CP_PATH_CAP];
+    char saved_tmp[CP_ENV_CAP];
+    char saved_temp[CP_ENV_CAP];
+    CpEnvResult had_tmp;
+    CpEnvResult had_temp;
+    HANDLE watch;
+} CaptureFixture;
+
+static int prepare_capture_fixture(CaptureFixture *fx)
+{
+    const char *label = "capture temp redirection";
+    DWORD length = GetModuleFileNameA(NULL, fx->self, (DWORD)sizeof fx->self);
+    if (length == 0U || length >= (DWORD)sizeof fx->self) {
+        return fail_text(label, "self path failed");
+    }
+    fx->watch = INVALID_HANDLE_VALUE;
+    fx->had_tmp = cp_platform_env_get("TMP", fx->saved_tmp,
+                                      sizeof fx->saved_tmp);
+    fx->had_temp = cp_platform_env_get("TEMP", fx->saved_temp,
+                                       sizeof fx->saved_temp);
+    if (!make_temp_dir(fx->safe) || !make_temp_dir(fx->protected_root)
+        || !make_temp_dir(fx->marker_dir)) {
+        return fail_text(label, "temp directories failed");
+    }
+    if (!cp_copy(fx->backup, sizeof fx->backup, fx->safe)
+        || !cp_append(fx->backup, sizeof fx->backup, ".moved")
+        || !cp_path_join(fx->marker, fx->marker_dir, "marker.txt")) {
+        return fail_text(label, "path join failed");
+    }
+    remove_quiet(fx->backup, true);
+    if (SetEnvironmentVariableA("TMP", fx->safe) == 0
+        || SetEnvironmentVariableA("TEMP", fx->safe) == 0) {
+        return fail_text(label, "environment setup failed");
+    }
+    fx->watch = FindFirstChangeNotificationA(fx->protected_root, TRUE,
+        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME);
+    if (fx->watch == INVALID_HANDLE_VALUE) {
+        return fail_text(label, "watch setup failed");
+    }
+    return 0;
+}
+
+static int cleanup_capture_fixture(CaptureFixture *fx, bool hook_ok)
+{
+    const char *label = "capture temp redirection cleanup";
+    int failures = 0;
+    if (hook_ok) {
+        remove_quiet(fx->safe, true);
+        if (MoveFileA(fx->backup, fx->safe) == 0) {
+            failures += fail_text(label, "restore moved temp directory failed");
+        }
+    }
+    remove_quiet(fx->safe, true);
+    remove_quiet(fx->backup, true);
+    remove_quiet(fx->marker, false);
+    remove_quiet(fx->marker_dir, true);
+    remove_quiet(fx->protected_root, true);
+    if (fx->watch != INVALID_HANDLE_VALUE
+        && FindCloseChangeNotification(fx->watch) == 0) {
+        failures += fail_text(label, "watch close failed");
+    }
+    if (!restore_environment("TMP", fx->had_tmp, fx->saved_tmp)
+        || !restore_environment("TEMP", fx->had_temp, fx->saved_temp)) {
+        failures += fail_text(label, "environment restore failed");
+    }
+    return failures;
+}
+
+static int run_capture_redirect_probe(CaptureFixture *fx)
+{
+    const char *label = "capture temp redirection";
+    CaptureRedirect state = {{0}, {0}, {0}, false, false};
+    if (!cp_copy(state.safe, sizeof state.safe, fx->safe)
+        || !cp_copy(state.backup, sizeof state.backup, fx->backup)
+        || !cp_copy(state.protected_root, sizeof state.protected_root,
+                    fx->protected_root)) {
+        return fail_text(label, "hook state copy failed");
+    }
+    state.active = true;
+    g_capture_redirect = state;
+    cp_test_set_capture_hook(capture_redirect_hook);
+    const char *argv[] = {fx->self, "--args-probe", fx->marker, NULL};
+    char out[16] = {0};
+    size_t out_len = 0U;
+    int exit_code = -1;
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 1000U,
+        fx->protected_root, fx->protected_root, out, sizeof out,
+        &out_len, &exit_code);
+    cp_test_set_capture_hook(NULL);
+    g_capture_redirect.active = false;
+    if (!g_capture_redirect.ok) {
+        return fail_text(label, "redirect hook did not swap temp path");
+    }
+    if (result != CP_SPAWN_OK || exit_code != 0) {
+        return fail_text(label, "probe under redirect failed");
+    }
+    if (cp_platform_path_kind(fx->marker) != CP_FS_FILE) {
+        return fail_text(label, "probe marker missing");
+    }
+    DWORD notified = WaitForSingleObject(fx->watch, 0U);
+    if (notified == WAIT_OBJECT_0) {
+        return fail_text(label, "capture file creation touched protected tree");
+    }
+    if (notified != WAIT_TIMEOUT) {
+        return fail_text(label, "watch query failed");
+    }
+    return 0;
+}
+
+static int run_capture_redirect_test(void)
+{
+    CaptureFixture fx = {{0}, {0}, {0}, {0}, {0}, {0}, {0}, {0},
+                         CP_ENV_ABSENT, CP_ENV_ABSENT, INVALID_HANDLE_VALUE};
+    int failure = prepare_capture_fixture(&fx);
+    if (failure == 0) {
+        failure = run_capture_redirect_probe(&fx);
+    }
+    int cleanup = cleanup_capture_fixture(&fx, g_capture_redirect.ok);
+    return failure != 0 ? failure : cleanup;
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--args-probe") == 0) {
@@ -609,7 +974,10 @@ int main(int argc, char **argv)
     }
     int failures = 0;
     failures += run_long_path_test();
+    failures += run_normalize_prefix_test();
     failures += run_open_confinement_test();
+    failures += run_case_confinement_test();
+    failures += run_capture_redirect_test();
     failures += run_spawn_args_test();
     if (failures != 0) {
         return 1;

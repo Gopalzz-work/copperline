@@ -184,19 +184,23 @@ cp_assert_unchanged("${many_installs_before}" "${many_installs_after}"
 cp_prepare_recorded_project("${base}/eight-installs")
 set(standard_candidates 0)
 if(NOT WIN32)
-  set(standard_reals "")
-  foreach(std_cli "/usr/bin/kicad-cli" "/usr/local/bin/kicad-cli"
-                  "/opt/kicad/bin/kicad-cli" "/snap/bin/kicad-cli"
-                  "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli")
-    if(EXISTS "${std_cli}" AND NOT IS_DIRECTORY "${std_cli}")
-      file(REAL_PATH "${std_cli}" std_real)
-      list(FIND standard_reals "${std_real}" std_seen)
-      if(std_seen EQUAL -1)
-        list(APPEND standard_reals "${std_real}")
-      endif()
-    endif()
-  endforeach()
-  list(LENGTH standard_reals standard_candidates)
+  if(NOT EXISTS "${DISCOVERY_PROBE}")
+    message(FATAL_ERROR "Missing POSIX discovery probe executable: ${DISCOVERY_PROBE}")
+  endif()
+  cp_run("${base}/cwd" out_std err_std res_std
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" --discover)
+  cp_assert_eq("${res_std}" "0"
+    "standard discovery count exit (${err_std})")
+  if(NOT "${out_std}" MATCHES "discovered=([0-9]+)")
+    message(FATAL_ERROR "Standard discovery count missing: ${out_std}")
+  endif()
+  set(standard_candidates "${CMAKE_MATCH_1}")
 endif()
 if(standard_candidates GREATER 7)
   message(FATAL_ERROR "Unexpected standard KiCad candidate count: ${standard_candidates}")
@@ -271,40 +275,36 @@ if(UNIX AND NOT WIN32)
     "${alias_base}/b/bin/stub-version.txt" ONLY_IF_DIFFERENT)
   file(COPY_FILE "${alias_base}/target/bin/stub-commit.txt"
     "${alias_base}/b/bin/stub-commit.txt" ONLY_IF_DIFFERENT)
-  file(CREATE_LINK "${alias_base}/target/bin/kicad-cli"
-    "${alias_base}/a/bin/kicad-cli" RESULT link_a SYMBOLIC)
-  file(CREATE_LINK "${alias_base}/target/bin/kicad-cli"
-    "${alias_base}/b/bin/kicad-cli" RESULT link_b SYMBOLIC)
-  if(link_a STREQUAL "0" AND link_b STREQUAL "0")
-    cp_prepare_recorded_project("${alias_base}/project")
-    set(alias_path "${alias_base}/a/bin${CP_PATH_SEP}${alias_base}/b/bin")
-    string(REPLACE ";" "\\;" alias_env "PATH=${alias_path}")
-    cp_run("${base}/cwd" out_alias err_alias res_alias
-      "${CMAKE_COMMAND}" -E env
-      "${alias_env}"
-      "ProgramFiles=${base}/empty"
-      "KICAD_CLI="
-      "KICAD_SHARE="
-      "COPPERLINE_KICAD_TIMEOUT_MS="
-      "${CLI}" inspect "${alias_base}/project" --part R1)
-    cp_assert_eq("${res_alias}" "0" "alias dedup exit (${err_alias})")
-    cp_json_assert_eq("${out_alias}" "recorded_profile"
-      "alias dedup selection reason" "toolchain" "selection_reason")
-    cp_json_length("${out_alias}" avail_alias "toolchain" "available")
-    set(target_count 0)
-    if(avail_alias GREATER 0)
-      math(EXPR last_alias "${avail_alias}-1")
-      foreach(i RANGE 0 ${last_alias})
-        string(JSON cli GET "${out_alias}" "toolchain" "available" ${i} "cli")
-        if(cli MATCHES "/alias-dedup/target/bin/kicad-cli$")
-          math(EXPR target_count "${target_count}+1")
-        endif()
-      endforeach()
-    endif()
-    cp_assert_eq("${target_count}" "1" "canonical alias deduplicated")
-  else()
-    message(STATUS "SKIP alias dedup: symbolic link creation returned ${link_a}/${link_b}")
+  cp_require_symlink("${alias_base}/target/bin/kicad-cli"
+    "${alias_base}/a/bin/kicad-cli" "alias dedup first link")
+  cp_require_symlink("${alias_base}/target/bin/kicad-cli"
+    "${alias_base}/b/bin/kicad-cli" "alias dedup second link")
+  cp_prepare_recorded_project("${alias_base}/project")
+  set(alias_path "${alias_base}/a/bin${CP_PATH_SEP}${alias_base}/b/bin")
+  string(REPLACE ";" "\\;" alias_env "PATH=${alias_path}")
+  cp_run("${base}/cwd" out_alias err_alias res_alias
+    "${CMAKE_COMMAND}" -E env
+    "${alias_env}"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${alias_base}/project" --part R1)
+  cp_assert_eq("${res_alias}" "0" "alias dedup exit (${err_alias})")
+  cp_json_assert_eq("${out_alias}" "recorded_profile"
+    "alias dedup selection reason" "toolchain" "selection_reason")
+  cp_json_length("${out_alias}" avail_alias "toolchain" "available")
+  set(target_count 0)
+  if(avail_alias GREATER 0)
+    math(EXPR last_alias "${avail_alias}-1")
+    foreach(i RANGE 0 ${last_alias})
+      string(JSON cli GET "${out_alias}" "toolchain" "available" ${i} "cli")
+      if(cli MATCHES "/alias-dedup/target/bin/kicad-cli$")
+        math(EXPR target_count "${target_count}+1")
+      endif()
+    endforeach()
   endif()
+  cp_assert_eq("${target_count}" "1" "canonical alias deduplicated")
 endif()
 
 # 64 PATH entries are scanned; 65 entries stop with limit_exceeded.
@@ -357,6 +357,58 @@ cp_expect_error("${res_p65}" "${out_p65}" "2" "invalid_input" "limit_exceeded"
 
 # Windows standard-root discovery honors the 128-entry directory budget.
 if(WIN32)
+  if(NOT EXISTS "${DISCOVERY_PROBE}")
+    message(FATAL_ERROR "Missing Windows discovery probe executable: ${DISCOVERY_PROBE}")
+  endif()
+  set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
+  set(whoami_exe "$ENV{SystemRoot}/System32/whoami.exe")
+  cp_install_stub("${base}/denied-explicit" "10.0.8"
+    "e432beac2668303194ba2040274f9e5efe773fc0")
+  set(denied_root "${base}/progfiles-denied/KiCad")
+  file(MAKE_DIRECTORY "${denied_root}")
+  execute_process(COMMAND "${whoami_exe}"
+    RESULT_VARIABLE whoami_result OUTPUT_VARIABLE denied_user
+    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(NOT whoami_result EQUAL 0 OR denied_user STREQUAL "")
+    message(FATAL_ERROR "Cannot resolve current Windows user for denied-directory fixture")
+  endif()
+  execute_process(COMMAND "${icacls_exe}" "${denied_root}" /deny
+      "${denied_user}:(OI)(CI)(RD)"
+    RESULT_VARIABLE deny_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT deny_result EQUAL 0)
+    message(FATAL_ERROR "Cannot deny directory listing on ${denied_root}")
+  endif()
+  cp_prepare_project("${base}/denied-project")
+  cp_run("${base}/cwd" out_deny_explicit err_deny_explicit res_deny_explicit
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI=${base}/denied-explicit/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/denied-explicit/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/progfiles-denied" "${base}/denied-project")
+  cp_run("${base}/cwd" out_deny_auto err_deny_auto res_deny_auto
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "KICAD_CLI="
+    "KICAD_SHARE="
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${DISCOVERY_PROBE}" "${base}/progfiles-denied" "${base}/denied-project")
+  execute_process(COMMAND "${icacls_exe}" "${denied_root}" /remove:d "${denied_user}"
+    RESULT_VARIABLE undeny_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT undeny_result EQUAL 0)
+    message(FATAL_ERROR "Cannot restore directory permissions on ${denied_root}")
+  endif()
+  cp_assert_eq("${res_deny_explicit}" "0"
+    "explicit override bypasses denied discovery (${err_deny_explicit})")
+  cp_assert_match("${out_deny_explicit}" "reason=machine_setting"
+    "explicit override denied discovery selection reason")
+  cp_assert_eq("${res_deny_auto}" "7"
+    "denied discovery without override exit (${err_deny_auto})")
+  cp_assert_match("${out_deny_auto}" "category=environment"
+    "denied discovery category")
+  cp_assert_match("${out_deny_auto}" "reason=unreadable_directory"
+    "denied discovery reason")
+
   cp_prepare_project("${base}/win-discovery")
   set(win_kicad "${base}/progfiles/KiCad")
   file(MAKE_DIRECTORY "${win_kicad}")

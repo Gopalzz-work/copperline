@@ -969,7 +969,7 @@ bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *er
             "Shorten trusted environment values, use shorter PATH or standard directory entry names, and keep at most 8 candidate installations.");
         return false;
     }
-    if (scan_failed) {
+    if (scan_failed && !tc->has_explicit_cli) {
         set_env_error(error, "unreadable_directory",
             "The KiCad standard installation directory could not be read during discovery.",
             "Check permissions of the standard KiCad directories, or set KICAD_CLI and KICAD_SHARE to trusted paths.");
