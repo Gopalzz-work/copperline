@@ -2,6 +2,7 @@
 #include "copperline/copperline.h"
 #include "inspect.h"
 #include "report.h"
+#include "roundtrip.h"
 #include "status.h"
 #include "text.h"
 
@@ -21,9 +22,12 @@ static bool write_usage(FILE *out)
 {
     const char *usage =
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
-        "Read-only inspection of a local KiCad 10 project.\n"
+        "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
+        "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
+        "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
+        "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
-        "Exits: 0 success, 2 invalid input, 4 unsupported format, 5 external tool failure, 6 timeout, 7 environment.\n";
+        "Exits: 0 success, 1 internal error, 2 invalid input, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
     }
@@ -38,6 +42,164 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         return 1;
     }
     return (int)CP_STATUS_INPUT;
+}
+
+static int roundtrip_usage_error(CpContext *context, const char *message)
+{
+    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", "usage", message,
+        "Usage: copperline roundtrip <project-dir-or-file> --copy <new-directory> [--edit-sheet SHEET --edit-ref REF --edit-value VALUE] [--toolchain-only | --convert]");
+    CpRoundtripResult result;
+    cp_roundtrip_result_init(&result);
+    if (!cp_roundtrip_report_write(context, &result, stdout) || fflush(stdout) != 0) {
+        return 1;
+    }
+    return (int)CP_STATUS_INPUT;
+}
+
+static bool roundtrip_option(const char *arg)
+{
+    return (bool)(cp_text_is(arg, "--copy") || cp_text_is(arg, "--edit-sheet")
+        || cp_text_is(arg, "--edit-ref") || cp_text_is(arg, "--edit-value")
+        || cp_text_is(arg, "--toolchain-only") || cp_text_is(arg, "--convert")
+        || cp_text_is(arg, "--help") || cp_text_is(arg, "-h"));
+}
+
+static const char *roundtrip_value(int argc, char **argv, int *index)
+{
+    if (*index + 1 >= argc || roundtrip_option(argv[*index + 1])) {
+        return NULL;
+    }
+    (*index)++;
+    return argv[*index];
+}
+
+typedef struct {
+    const char *path;
+    const char *copy;
+    const char *sheet;
+    const char *reference;
+    const char *value;
+    bool toolchain_only;
+    bool convert;
+} RoundtripArgs;
+
+static int roundtrip_set_option(CpContext *context, int argc, char **argv,
+                                int *index, RoundtripArgs *args)
+{
+    const char *arg = argv[*index];
+    const char **slot = NULL;
+    if (cp_text_is(arg, "--copy")) {
+        slot = &args->copy;
+    } else if (cp_text_is(arg, "--edit-sheet")) {
+        slot = &args->sheet;
+    } else if (cp_text_is(arg, "--edit-ref")) {
+        slot = &args->reference;
+    } else if (cp_text_is(arg, "--edit-value")) {
+        slot = &args->value;
+    }
+    if (slot != NULL) {
+        const char *value = roundtrip_value(argc, argv, index);
+        if (*slot != NULL || value == NULL) {
+            return roundtrip_usage_error(context, "Invalid or duplicate round-trip option value.");
+        }
+        *slot = value;
+        return -1;
+    }
+    if (cp_text_is(arg, "--toolchain-only") || cp_text_is(arg, "--convert")) {
+        bool *flag = cp_text_is(arg, "--toolchain-only")
+            ? &args->toolchain_only : &args->convert;
+        if (*flag) {
+            return roundtrip_usage_error(context, "Duplicate round-trip mode option.");
+        }
+        *flag = true;
+        return -1;
+    }
+    return roundtrip_usage_error(context, "Unknown round-trip option.");
+}
+
+static int roundtrip_finish_args(CpContext *context, const RoundtripArgs *state,
+                                 CpRoundtripRequest *request)
+{
+    if (state->path == NULL || state->copy == NULL) {
+        return roundtrip_usage_error(context,
+            "A project path and --copy destination are required.");
+    }
+    if (state->toolchain_only && state->convert) {
+        return roundtrip_usage_error(context,
+            "Select only one of --toolchain-only or --convert.");
+    }
+    size_t edit_count = (state->sheet != NULL ? 1U : 0U)
+        + (state->reference != NULL ? 1U : 0U) + (state->value != NULL ? 1U : 0U);
+    if (edit_count != 0U && edit_count != 3U) {
+        return roundtrip_usage_error(context,
+            "Provide --edit-sheet, --edit-ref and --edit-value together.");
+    }
+    if (edit_count != 0U && (state->toolchain_only || state->convert)) {
+        return roundtrip_usage_error(context,
+            "Edit options cannot be combined with a toolchain mode.");
+    }
+    request->project_path = state->path;
+    request->copy_path = state->copy;
+    request->edit_sheet = state->sheet;
+    request->edit_reference = state->reference;
+    request->edit_value = state->value;
+    request->edit_requested = (bool)(edit_count == 3U);
+    request->mode = state->toolchain_only ? CP_RT_MODE_TOOLCHAIN_ONLY
+        : (state->convert ? CP_RT_MODE_CONVERT : CP_RT_MODE_ROUND_TRIP);
+    return -1;
+}
+
+static int roundtrip_step_arg(CpContext *context, int argc, char **argv,
+                              int *index, RoundtripArgs *args)
+{
+    const char *arg = argv[*index];
+    if (arg[0] == '-') {
+        return roundtrip_set_option(context, argc, argv, index, args);
+    }
+    if (args->path != NULL || !cp_printable(arg)
+        || text_len(arg, CP_PATH_CAP) >= CP_PATH_CAP) {
+        return roundtrip_usage_error(context, "Provide exactly one project path.");
+    }
+    args->path = arg;
+    return -1;
+}
+
+static int roundtrip_parse(CpContext *context, int argc, char **argv,
+                           RoundtripArgs *args, CpRoundtripRequest *request)
+{
+    *args = (RoundtripArgs){NULL, NULL, NULL, NULL, NULL, false, false};
+    for (int i = 2; i < argc; ++i) {
+        int status = roundtrip_step_arg(context, argc, argv, &i, args);
+        if (status >= 0) {
+            return status;
+        }
+    }
+    return roundtrip_finish_args(context, args, request);
+}
+
+static int roundtrip_cli(int argc, char **argv)
+{
+    CpContext context;
+    cp_context_init(&context);
+    RoundtripArgs args;
+    CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
+                                  CP_RT_MODE_ROUND_TRIP};
+    int parsed = roundtrip_parse(&context, argc, argv, &args, &request);
+    if (parsed >= 0) {
+        return parsed;
+    }
+    CpRoundtripResult result;
+    cp_roundtrip_result_init(&result);
+    int status = cp_roundtrip_run(&context, &request, &result) ? 0
+        : (int)context.error.status;
+    if (status < 0) {
+        status = 1;
+    }
+    if (!cp_roundtrip_report_write(&context, &result, stdout)
+        || fflush(stdout) != 0) {
+        return 1;
+    }
+    return status;
 }
 
 static bool query_valid(const char *value)
@@ -128,9 +290,12 @@ int copperline_main(int argc, char **argv)
         }
         return 0;
     }
+    if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
+        return roundtrip_cli(argc, argv);
+    }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(&context, "usage",
-            "Use 'copperline inspect <project-dir-or-file>' or --help.");
+            "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>' or --help.");
     }
     CpInspectRequest request = {NULL, NULL, NULL};
     int parsed = parse_args(&context, argc, argv, &request);

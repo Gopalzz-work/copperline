@@ -10,6 +10,7 @@
 - Added `/implement-spec` with a Copperline implementer and a separate read-only reviewer.
 - Added the portable C11 `copperline inspect` command for read-only inspection of local KiCad 10 projects, with Windows and POSIX adapters, bounded parsing and subprocess timeouts. [Issue #2](https://github.com/Gopalzz-work/copperline/issues/2).
 - Added the production CMake target, install rule, named CTest cases, redistributable KiCad fixtures, KiCad prerequisite checks S6/K1 and the revision-bound hosted production evidence gate with failure proofs.
+- Added the portable C11 `copperline roundtrip` command for byte-preserving project copies, one child `Value` edit, toolchain-only profile recording and explicit format-conversion copies on separate directories, with K2/K3 refusal and cleanup tests. [Issue #4](https://github.com/Gopalzz-work/copperline/issues/4).
 
 ### Changed
 

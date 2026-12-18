@@ -1,4 +1,5 @@
 #include "report.h"
+#include "roundtrip.h"
 #include "text.h"
 
 typedef struct {
@@ -586,4 +587,252 @@ bool cp_report_write(const CpContext *context, FILE *out)
         return false;
     }
     return true;
+}
+
+static void rt_write_formats(Rw *w)
+{
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_uint(w, &first, "schematic",
+                 (unsigned long long)cp_adapter_schematic_format());
+    rw_pair_uint(w, &first, "symbol",
+                 (unsigned long long)cp_adapter_symbol_format());
+    rw_pair_uint(w, &first, "footprint",
+                 (unsigned long long)cp_adapter_footprint_format());
+    rw_pair_uint(w, &first, "library_table",
+                 (unsigned long long)cp_adapter_table_format());
+    rw_char(w, '}');
+}
+
+static void rt_write_project(Rw *w, const CpRoundtripResult *result)
+{
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"name", result->project_name});
+    rw_pair_str(w, &first, &(StrPair){"source_directory", result->source_directory});
+    rw_pair_str(w, &first, &(StrPair){"copy_directory", result->copy_directory});
+    rw_pair_uint(w, &first, "project_version",
+                 (unsigned long long)result->project_version);
+    rw_pair_uint(w, &first, "schematic_format",
+                 (unsigned long long)result->root_format);
+    rw_pair_uint(w, &first, "sheet_count",
+                 (unsigned long long)result->sheet_count);
+    rw_pair_uint(w, &first, "parts_count",
+                 (unsigned long long)result->parts_count);
+    rw_pair_uint(w, &first, "nets_count",
+                 (unsigned long long)result->nets_count);
+    rw_char(w, '}');
+}
+
+static void rt_write_recorded(Rw *w, const CpRoundtripToolchain *tc)
+{
+    if (!tc->recorded_present) {
+        rw_raw(w, "null");
+        return;
+    }
+    char exact[CP_EXACT_BUILD_CAP] = {0};
+    CpText text;
+    cp_text_init(&text, exact, sizeof exact);
+    cp_text_add(&text, tc->recorded_build_version);
+    cp_text_char(&text, '+');
+    cp_text_add(&text, tc->recorded_build_commit);
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"schema", tc->recorded_schema});
+    rw_pair_str(w, &first, &(StrPair){"adapter", tc->recorded_adapter});
+    rw_pair_str(w, &first, &(StrPair){"profile_id", tc->recorded_profile_id});
+    rw_comma(w, &first);
+    rw_key(w, "build");
+    rw_char(w, '{');
+    bool build_first = true;
+    rw_pair_str(w, &build_first, &(StrPair){"version", tc->recorded_build_version});
+    rw_pair_str(w, &build_first, &(StrPair){"commit", tc->recorded_build_commit});
+    rw_pair_str(w, &build_first, &(StrPair){"exact_build", exact});
+    rw_char(w, '}');
+    rw_comma(w, &first);
+    rw_key(w, "libraries");
+    rw_char(w, '{');
+    rw_key(w, "symbols");
+    rw_char(w, '{');
+    rw_key(w, "fingerprint");
+    rw_json_str(w, tc->recorded_symbols_fp);
+    rw_char(w, '}');
+    rw_char(w, ',');
+    rw_key(w, "footprints");
+    rw_char(w, '{');
+    rw_key(w, "fingerprint");
+    rw_json_str(w, tc->recorded_footprints_fp);
+    rw_char(w, '}');
+    rw_char(w, '}');
+    rw_char(w, '}');
+}
+
+static void rt_write_selected(Rw *w, const CpRoundtripToolchain *tc)
+{
+    if (!tc->selected_present) {
+        rw_raw(w, "null");
+        return;
+    }
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"cli", tc->selected_cli});
+    rw_pair_str(w, &first, &(StrPair){"library_root", tc->selected_library_root});
+    rw_pair_str(w, &first, &(StrPair){"source", tc->selected_source});
+    rw_pair_str(w, &first, &(StrPair){"version", tc->selected_version});
+    rw_pair_str(w, &first, &(StrPair){"commit", tc->selected_commit});
+    rw_pair_str(w, &first, &(StrPair){"exact_build", tc->selected_exact_build});
+    rw_pair_str(w, &first, &(StrPair){"compatibility", tc->selected_compatibility});
+    rw_pair_bool(w, &first, "symbols_ok", tc->symbols_ok);
+    rw_pair_bool(w, &first, "footprints_ok", tc->footprints_ok);
+    rw_pair_str(w, &first, &(StrPair){"symbols_fingerprint", tc->symbols_fp});
+    rw_pair_str(w, &first, &(StrPair){"footprints_fingerprint", tc->footprints_fp});
+    rw_char(w, '}');
+}
+
+static void rt_write_toolchain(Rw *w, const CpRoundtripToolchain *tc)
+{
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"adapter", "kicad"});
+    rw_pair_uint(w, &first, "adapter_version", 1ULL);
+    rw_pair_str(w, &first, &(StrPair){"profile_id", cp_adapter_profile_id()});
+    rw_comma(w, &first);
+    rw_key(w, "recorded");
+    rt_write_recorded(w, tc);
+    rw_comma(w, &first);
+    rw_key(w, "selected");
+    rt_write_selected(w, tc);
+    rw_comma(w, &first);
+    rw_key(w, "selection_reason");
+    rw_json_str(w, tc->selection_reason);
+    rw_char(w, '}');
+}
+
+static void rt_write_edit(Rw *w, const CpRoundtripResult *result)
+{
+    if (!result->edit_present) {
+        rw_raw(w, "null");
+        return;
+    }
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"sheet", result->edit_sheet});
+    rw_pair_str(w, &first, &(StrPair){"reference", result->edit_reference});
+    rw_pair_str(w, &first, &(StrPair){"property", "Value"});
+    rw_pair_str(w, &first, &(StrPair){"old_value", result->edit_old_value});
+    rw_pair_str(w, &first, &(StrPair){"new_value", result->edit_new_value});
+    rw_char(w, '}');
+}
+
+static void rt_write_compat(Rw *w, const CpRoundtripResult *result)
+{
+    const CpRoundtripToolchain *tc = &result->toolchain;
+    char recorded[CP_EXACT_BUILD_CAP] = {0};
+    CpText text;
+    cp_text_init(&text, recorded, sizeof recorded);
+    cp_text_add(&text, tc->recorded_build_version);
+    cp_text_char(&text, '+');
+    cp_text_add(&text, tc->recorded_build_commit);
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_str(w, &first, &(StrPair){"target_profile", cp_adapter_profile_id()});
+    rw_pair_str(w, &first, &(StrPair){"selected_build", tc->selected_exact_build});
+    rw_comma(w, &first);
+    rw_key(w, "recorded_build");
+    if (tc->recorded_present) {
+        rw_json_str(w, recorded);
+    } else {
+        rw_raw(w, "null");
+    }
+    rw_pair_bool(w, &first, "format_change", (bool)(!result->formats_unchanged));
+    rw_pair_bool(w, &first, "formats_unchanged", result->formats_unchanged);
+    rw_pair_bool(w, &first, "libraries_unchanged", result->libraries_unchanged);
+    rw_pair_bool(w, &first, "patch", result->patch);
+    rw_char(w, '}');
+}
+
+static void rt_write_string_array(Rw *w, const char *items,
+                                  unsigned long long count)
+{
+    rw_char(w, '[');
+    for (unsigned long long i = 0ULL; i < count; ++i) {
+        if (i > 0ULL) {
+            rw_char(w, ',');
+        }
+        const char *item = items + (size_t)i * CP_SHEET_FILE_CAP;
+        rw_json_str(w, item);
+    }
+    rw_char(w, ']');
+}
+
+static void rt_write_conversion(Rw *w, const CpRoundtripResult *result)
+{
+    bool first = true;
+    rw_char(w, '{');
+    rw_pair_bool(w, &first, "required", result->conversion_required);
+    rw_pair_bool(w, &first, "performed", result->conversion_performed);
+    rw_comma(w, &first);
+    rw_key(w, "source_schematic_formats");
+    rw_char(w, '[');
+    for (size_t i = 0U; i < result->source_format_count; ++i) {
+        if (i > 0U) {
+            rw_char(w, ',');
+        }
+        rw_uint(w, (unsigned long long)result->source_formats[i]);
+    }
+    rw_char(w, ']');
+    rw_pair_uint(w, &first, "target_schematic_format",
+                 (unsigned long long)cp_adapter_schematic_format());
+    rw_comma(w, &first);
+    rw_key(w, "converted_sheets");
+    rt_write_string_array(w, &result->converted_sheets[0][0],
+                          (unsigned long long)result->converted_sheet_count);
+    rw_pair_bool(w, &first, "semantic_identity_preserved",
+                 result->semantic_identity_preserved);
+    rw_char(w, '}');
+}
+
+static void rt_write_success(Rw *w, const CpRoundtripResult *result)
+{
+    rw_raw(w, ",\"mode\":");
+    rw_json_str(w, cp_roundtrip_mode_name(result->mode));
+    rw_raw(w, ",\"project\":");
+    rt_write_project(w, result);
+    rw_raw(w, ",\"copy\":{\"file_count\":");
+    rw_uint(w, (unsigned long long)result->file_count);
+    rw_raw(w, "},\"changed_files\":");
+    rt_write_string_array(w, &result->changed_files[0][0],
+                          (unsigned long long)result->changed_count);
+    rw_raw(w, ",\"formats\":");
+    rt_write_formats(w);
+    rw_raw(w, ",\"toolchain\":");
+    rt_write_toolchain(w, &result->toolchain);
+    rw_raw(w, ",\"edit\":");
+    rt_write_edit(w, result);
+    rw_raw(w, ",\"compatibility\":");
+    rt_write_compat(w, result);
+    rw_raw(w, ",\"conversion\":");
+    rt_write_conversion(w, result);
+    rw_raw(w, ",\"summary\":");
+    rw_json_str(w, result->summary);
+}
+
+bool cp_roundtrip_report_write(const CpContext *context,
+                               const CpRoundtripResult *result, FILE *out)
+{
+    if (context == NULL || result == NULL || out == NULL) {
+        return false;
+    }
+    Rw w = {out, false};
+    bool ok = (bool)(context->error.status == CP_STATUS_OK);
+    rw_raw(&w, "{\"schema\":\"copperline.roundtrip.v1\"");
+    if (ok) {
+        rw_raw(&w, ",\"ok\":true,\"operation\":\"roundtrip\"");
+        rt_write_success(&w, result);
+    } else {
+        rw_raw(&w, ",\"ok\":false,\"operation\":\"roundtrip\",\"error\":");
+        write_error(&w, &context->error);
+    }
+    rw_raw(&w, "}\n");
+    return (bool)(!w.failed);
 }

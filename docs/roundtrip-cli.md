@@ -1,0 +1,145 @@
+# Lossless round-trip CLI
+
+The second production slice adds `copperline roundtrip`. It copies a local KiCad 10 project to a new directory and can change one supported field on a child sheet. It preserves unknown fields, order, numeric formatting, text and every unrelated byte. It uses the pinned `kicad-10` adapter and never writes the original project.
+
+`copperline` is portable ISO C11. Platform operations live in the Windows and POSIX adapters. The command needs no Python runtime, network connection, running KiCad GUI or board file for a copy or edit. Format conversion uses the selected tested `kicad-cli` build.
+
+For read-only inspection, see [the inspection CLI](inspect-cli.md). This slice does not provide preview digests, apply transactions, recovery journals, editor locks, project upgrade adoption or qualification. Those remain in issues #17 and #35.
+
+## Command
+
+```text
+copperline roundtrip <project-dir-or-file> --copy <new-directory>
+    [--edit-sheet <relative-sheet-file> --edit-ref <REF> --edit-value <VALUE>]
+    [--toolchain-only | --convert]
+```
+
+- `<project-dir-or-file>` accepts the same forms as `inspect`: a directory with one `.kicad_pro` file, a `.kicad_pro` path or a `.kicad_sch` path.
+- `--copy <new-directory>` is required. The parent directory must exist. The destination must not exist, and it must be outside the canonical project directory. The command never overwrites an existing destination or a staging path named `<destination>.copperline-stage`.
+- `--edit-sheet`, `--edit-ref` and `--edit-value` are optional together. They select the `Value` property of one placed symbol on one project sheet. The sheet file is project-relative. The reference must resolve on exactly one placed symbol, and that symbol must have exactly one `Value` property. The new value is nonempty printable ASCII without a double quote, at most 127 bytes.
+- `--toolchain-only` requests a verified toolchain-only copy. It cannot be combined with `--convert` or edit options.
+- `--convert` requests an explicit format-conversion copy. It cannot be combined with `--toolchain-only` or edit options.
+
+The command writes one compact JSON document to standard output and writes no progress text to standard error. It exits `0` on success and the error exit below on refusal.
+
+Examples:
+
+```sh
+copperline roundtrip fixtures/roundtrip-mini --copy /tmp/roundtrip-noop
+copperline roundtrip fixtures/roundtrip-mini --copy /tmp/roundtrip-edit \
+  --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k
+copperline roundtrip project --copy /tmp/toolchain-copy --toolchain-only
+copperline roundtrip old-project --copy /tmp/converted --convert
+```
+
+## Modes
+
+| Mode | Request | Required source state | Result |
+| --- | --- | --- | --- |
+| `round_trip` | Default, or with edit options | Every sheet uses the profile format identifier `20260306` | Complete byte-exact copy, or one spliced `Value` string on the edit sheet. |
+| `toolchain_only` | `--toolchain-only` | Every sheet uses `20260306` and the selected tested build and libraries are compatible | Complete byte-exact copy with a recorded `copperline-toolchain.json` for the exact selected build. Schematic and library bytes are not rewritten. |
+| `format_conversion` | `--convert` | At least one sheet has an older format identifier and no `.kicad_pcb` board file exists | Complete copy on a separate directory. The selected toolchain upgrades copied sheets with `kicad-cli sch upgrade`; the copy is verified against profile format `20260306` and source identities and values. |
+
+## Lossless copy and edit
+
+1. Validate the project, recorded profile, toolchain, project JSON and every schematic sheet with the same bounds as `inspect`. Newer formats are refused as read-only before any output.
+2. Scan the complete project directory tree into a bounded file list. Files and directories that resolve outside the canonical project root through links or junctions are refused. Every regular file is included, including project settings, rules, local libraries, library tables, hierarchy sheets in subdirectories and unrelated files. Empty directories are not copied.
+3. For an edit, read the target sheet and find the unique placed symbol whose resolved instance reference (or fallback `Reference` property) equals `--edit-ref`. Find its unique `Value` property string token. Refuse a missing or ambiguous target. Unknown groups are skipped with the same tokenizer used for inspection.
+4. Create a private staging directory next to the destination. Copy every source file byte-for-byte. For the edit sheet, replace only the bytes between the quotes of the `Value` string token with the escaped new value. Backslashes are escaped. All other bytes on that sheet, every other sheet and every project setting remain identical.
+5. For a toolchain-only copy, skip the source `copperline-toolchain.json` from the copy loop and write the generated portable profile in the staging root. If the source profile has different bytes, list only `copperline-toolchain.json` as changed.
+6. For conversion, run the adapter-defined upgrade command on each copied sheet in staging. The command uses the selected tested `kicad-cli` and the bounded subprocess timeout. Restore the source `<project>.kicad_prl` bytes if the source had that file, or remove the KiCad-generated file if the source did not. Verify the converted hierarchy, profile format identifiers and semantic identities. Then rename staging to the destination.
+7. On any refusal or failure, remove the owned staging tree. The destination is absent and the original project stays byte-identical.
+
+A no-op round trip emits the same bytes as the source for every file, including unknown fields, token order, numeric formatting, escapes, UTF-8 text in ignored fields and CRLF line endings. The edit path preserves those bytes by token-span splicing rather than reserialization.
+
+## Toolchain-only compatibility (K2)
+
+`--toolchain-only` separates a verified patch from a file conversion:
+
+- The selected candidate must be a supported tested build with `ok` symbol and footprint libraries.
+- Every source sheet must already use `20260306`. An older format returns exit `4`, category `unsupported_format`, reason `format_conversion_required`. A newer format returns exit `4`, category `unsupported_format`, reason `unsupported_format`.
+- When the source has `copperline-toolchain.json`, its `profile_id` must match the adapter, its recorded release version must equal the selected build version, and both recorded library fingerprints must equal the selected installations. A changed fingerprints set returns exit `7`, category `environment`, reason `library_mismatch`. A changed release version returns exit `4`, category `unsupported_scope`, reason `not_toolchain_patch`.
+- A patch is reported when a recorded profile exists with the same version, a different tested commit and the same library fingerprints.
+- The copy records the exact selected build version, commit and library fingerprints in `copperline-toolchain.json`. No schematic or library file is rewritten. Without a recorded profile, the same mode records the first portable profile and still does not rewrite schematic or library bytes.
+
+## Format conversion copy (K3)
+
+`--convert` operates only on a new copy of the complete project:
+
+- If every sheet already uses `20260306`, exit `4`, category `unsupported_scope`, reason `conversion_not_required`.
+- If the source tree contains any `.kicad_pcb` file, exit `4`, category `unsupported_scope`, reason `board_incompatible`. Phase 1 does not migrate a schematic independently of an existing board.
+- Recorded profile compatibility uses the same rules as `--toolchain-only`.
+- The copy includes the complete hierarchy, project settings, rules, local libraries and library tables. Only schematic sheets in the supported copy can change. Local libraries, their tables, rules and project settings are copied byte-identical; Copperline does not rewrite library files.
+- The selected toolchain runs the adapter-defined `kicad-cli sch upgrade` command once per sheet without `--force`. The command uses the profile's format identifiers for validation: schematic `20260306`, symbol `20251024`, footprint `20260206` and library table `7` from `kicad-10`.
+- The staged copy is reloaded. Every sheet must use schematic format `20260306` with the same sheet count. An order-independent digest of sheet names, files, UUIDs, file UUIDs, pages and instance paths; part references, values, library IDs, footprints, UUIDs and units; and label kinds and names must match the source. A missed format change returns exit `5`, reason `conversion_incomplete`. A changed identity or value returns exit `5`, reason `conversion_mismatch`. Both remove the staging tree and leave the original unchanged.
+- Newer source formats stay read-only. There is no downgrade path.
+
+## Machine-readable result
+
+The top-level schema is `copperline.roundtrip.v1`. Both success and error documents contain `"operation": "roundtrip"`.
+
+### Success fields
+
+| Field | Content |
+| --- | --- |
+| `ok` | `true` |
+| `mode` | `round_trip`, `toolchain_only` or `format_conversion` |
+| `project` | `name`, canonical `source_directory`, canonical `copy_directory`, `project_version`, root `schematic_format`, `sheet_count`, `parts_count`, `nets_count` |
+| `copy.file_count` | Number of regular files in the published copy |
+| `changed_files` | Sorted project-relative paths whose output bytes differ from the source or that are new; empty for a no-op copy |
+| `formats` | Profile format identifiers: `schematic`, `symbol`, `footprint`, `library_table` |
+| `toolchain` | `adapter`, `adapter_version`, `profile_id`, `recorded` (`null` or `schema`, `adapter`, `profile_id`, `build`, `libraries`), `selected` (`null` or `cli`, `library_root`, `source`, `version`, `commit`, `exact_build`, `compatibility`, `symbols_ok`, `footprints_ok`, `symbols_fingerprint`, `footprints_fingerprint`), `selection_reason` |
+| `edit` | `null`, or `sheet`, `reference`, `property` (`Value`), `old_value`, `new_value` |
+| `compatibility` | `target_profile`, `selected_build`, `recorded_build` (`null` or `version+commit`), `format_change`, `formats_unchanged`, `libraries_unchanged`, `patch` |
+| `conversion` | `required`, `performed`, `source_schematic_formats`, `target_schematic_format`, `converted_sheets`, `semantic_identity_preserved` |
+| `summary` | One concise human-readable line |
+
+### Error fields
+
+An error document contains `"ok": false` and `error` with `category`, `code`, `reason`, `message` and nonempty `recovery`. Error documents do not include project or toolchain fields.
+
+| Exit | Category | Reasons in this slice |
+| --- | --- | --- |
+| `1` | `io_error` | `write_failed`, `publish_failed` (internal failure; staging is removed) |
+| `2` | `invalid_input` | `usage`, `invalid_value`, `invalid_target`, `invalid_destination`, `destination_exists`, `staging_exists`, `malformed_project`, `malformed_sheet`, `unreadable_project`, `unreadable_sheet`, `path_escape`, `limit_exceeded` |
+| `4` | `unsupported_format` | `unsupported_format` (newer read-only format), `format_conversion_required` (older format in a no-rewrite mode) |
+| `4` | `unsupported_scope` | `conversion_not_required`, `board_incompatible`, `not_toolchain_patch` |
+| `5` | `external_tool_failure` | `conversion_failed`, `conversion_incomplete`, `conversion_mismatch` |
+| `6` | `timeout` | `timeout` (the upgrade subprocess exceeded the timeout budget) |
+| `7` | `environment` | Existing toolchain reasons plus `library_mismatch` and `unsupported_version` for recorded compatibility |
+
+## Budgets
+
+All budgets are fixed storage limits. Validation stays active in release builds. There is no recursion, variable-length array or critical-path dynamic allocation. The inspection budgets in [inspect-cli.md](inspect-cli.md#budgets-and-validation) also apply to the project, recorded profile and sheets loaded by `roundtrip`.
+
+| Budget | Value |
+| --- | --- |
+| Project tree regular files | 256 |
+| Project tree subdirectories | 16 |
+| Project tree directory depth | 8 levels |
+| Copied non-sheet file | 8 MiB |
+| Total project tree bytes | 32 MiB |
+| Edited value | 127 bytes (128-byte name buffer including terminator) |
+| Upgrade subprocess arguments | 4 including `argv[0]`, within the 8-argument adapter budget |
+
+Staging files are created under the canonical staging root with exclusive creation and opened-handle confinement. The staging path is `<destination>.copperline-stage`. An existing staging path is refused and never deleted. The published destination is created only by renaming the verified staging tree.
+
+## Redistributable fixtures and verification target
+
+`fixtures/roundtrip-mini/` is a three-sheet hierarchical KiCad 10 project with a nested child sheet under `nested/`, project-local symbol library `roundtrip-local.kicad_sym`, `sym-lib-table`, `.kicad_dru` rules and project settings. `fixtures/expected/roundtrip-mini-power-47k.kicad_sch` is the independent expected edit result for `R2` on `power.kicad_sch`. The original `inspect-mini` fixture is unchanged.
+
+The root `CMakeLists.txt` registers three mandatory installed cases:
+
+- `installed_roundtrip_synthetic`: no-op byte identity (unknown fields, order, numeric formatting, escaped and UTF-8 text, CRLF), single child `Value` edit with byte-exact unrelated files, same-value control, malformed/newer/oversized refusals without partial output, destination safety and edit target errors. It uses the synthetic stub toolchain and runs on all hosts.
+- `installed_roundtrip_upgrade_synthetic`: K2 patch/initial recording without rewrite, library and version refusal, K3 complete copy, local library/table preservation, mixed-format conversion, board refusal, newer-format refusal and tool failure/no-op/corrupt conversion cleanup. It runs on all hosts.
+- `installed_roundtrip_real_kicad`: runs only with a tested KiCad 10.0.8 build. It edits a child field, opens the copy, exports a netlist, force re-saves it with `kicad-cli sch upgrade --force`, reopens it and exports again, then checks identities and values with independent fixture expectations, netlist entries and `copperline inspect`. It also converts a three-sheet old-format copy with the pinned toolchain, verifies settings, rules, local library and table bytes, reopens it without rescue, exports a netlist with the local symbol resolved and re-saves it again. The original project stays byte-identical.
+
+The named cases are also added to the production evidence required case list and the hosted job lists. A local pass is not hosted evidence. Real KiCad conversion and re-save evidence must come from a tested hosted runner for the reviewed revision.
+
+## Current limits
+
+- Only the `kicad-10` profile and the schematic format `20260306` are supported. The tests use the two tested `10.0.8` builds from the adapter profile.
+- Conversion accepts source sheets whose syntax the current parser reads and whose format identifier is older than the profile identifier. An older format with incompatible syntax fails closed during validation or staging with no output.
+- Project-local libraries, tables, rules and settings are copied byte-identical. Copperline does not convert library file formats or generate symbols in this slice.
+- The command does not implement a preview digest, lock check, stale-input recheck, multi-file recovery journal or project upgrade adoption. Those belong to issue #17.
+- The command does not qualify candidate builds or publish toolchain updates. Those belong to issue #35.

@@ -844,3 +844,17 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
         return;
     }
 }
+
+bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *argv[5])
+{
+    if (cli == NULL || sheet_path == NULL || argv == NULL) {
+        return false;
+    }
+    argv[0] = cli;
+    argv[1] = "sch";
+    argv[2] = "upgrade";
+    argv[3] = sheet_path;
+    argv[4] = NULL;
+    return true;
+}

@@ -14,7 +14,7 @@ cmake --install build/engine --prefix install
 install/bin/copperline inspect fixtures/inspect-mini --part R1
 ```
 
-The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. See the [inspection CLI reference](docs/inspect-cli.md) for the machine-readable result, budgets, trusted settings and the recorded toolchain profile. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
+The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. See the [inspection CLI reference](docs/inspect-cli.md) for the machine-readable result, budgets, trusted settings and the recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks
 

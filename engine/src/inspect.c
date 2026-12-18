@@ -4,13 +4,6 @@
 #include "platform/platform.h"
 #include "text.h"
 
-typedef enum {
-    RD_OK = 0,
-    RD_MISSING = 1,
-    RD_UNREADABLE = 2,
-    RD_LIMIT = 3
-} ReadStatus;
-
 static size_t text_len(const char *text, size_t cap)
 {
     size_t len = 0U;
@@ -112,24 +105,25 @@ void cp_context_init(CpContext *context)
     cp_error_clear(&context->error);
 }
 
-static ReadStatus read_bounded(const char *root, const char *path, char *buffer,
-                               size_t max_bytes, size_t *length)
+CpReadStatus cp_project_read_bounded(const char *root, const char *path,
+                                     char *buffer, size_t max_bytes,
+                                     size_t *length)
 {
     CpPlatformFile file;
     CpFileResult opened = cp_platform_file_open(&file, root, path);
     if (opened == CP_FILE_MISSING) {
-        return RD_MISSING;
+        return CP_READ_MISSING;
     }
     if (opened != CP_FILE_OK) {
-        return RD_UNREADABLE;
+        return CP_READ_UNREADABLE;
     }
     size_t total = 0U;
-    ReadStatus status = RD_OK;
+    CpReadStatus status = CP_READ_OK;
     for (size_t step = 0U; step <= max_bytes; ++step) {
         size_t got = 0U;
         size_t want = max_bytes + 1U - total;
         if (cp_platform_file_read(&file, buffer + total, want, &got) != CP_FILE_OK) {
-            status = RD_UNREADABLE;
+            status = CP_READ_UNREADABLE;
             break;
         }
         if (got == 0U) {
@@ -137,19 +131,19 @@ static ReadStatus read_bounded(const char *root, const char *path, char *buffer,
         }
         total += got;
         if (total > max_bytes) {
-            status = RD_LIMIT;
+            status = CP_READ_LIMIT;
             break;
         }
     }
     if (!cp_platform_file_close(&file)) {
-        status = status == RD_OK ? RD_UNREADABLE : status;
+        status = status == CP_READ_OK ? CP_READ_UNREADABLE : status;
     }
-    if (status != RD_OK) {
+    if (status != CP_READ_OK) {
         return status;
     }
     buffer[total] = '\0';
     *length = total;
-    return RD_OK;
+    return CP_READ_OK;
 }
 
 static bool locate_directory(CpContext *context, const char *canonical,
@@ -279,7 +273,7 @@ static bool project_file_ready(CpContext *context, CpError *error)
     return false;
 }
 
-static bool locate_project(CpContext *context, const char *input, CpError *error)
+bool cp_project_locate(CpContext *context, const char *input, CpError *error)
 {
     char canonical[CP_PATH_CAP];
     if (!cp_printable(input)) {
@@ -323,7 +317,7 @@ static bool locate_project(CpContext *context, const char *input, CpError *error
     return true;
 }
 
-static bool load_recorded_profile(CpContext *context, CpError *error)
+bool cp_project_load_profile(CpContext *context, CpError *error)
 {
     char profile_path[CP_PATH_CAP];
     if (!cp_path_join(profile_path, context->root_dir, "copperline-toolchain.json")) {
@@ -351,11 +345,11 @@ static bool load_recorded_profile(CpContext *context, CpError *error)
         return false;
     }
     size_t len = 0U;
-    ReadStatus status = read_bounded(context->root_dir, profile_path,
+    CpReadStatus status = cp_project_read_bounded(context->root_dir, profile_path,
                                      context->sheet_buffer, CP_MAX_PROFILE_BYTES,
                                      &len);
-    if (status != RD_OK) {
-        set_input_error(error, status == RD_LIMIT ? "limit_exceeded" : "invalid_profile",
+    if (status != CP_READ_OK) {
+        set_input_error(error, status == CP_READ_LIMIT ? "limit_exceeded" : "invalid_profile",
             "Recorded toolchain profile cannot be read within the documented budget.",
             "Provide a small copperline-toolchain.json matching the documented schema.");
         return false;
@@ -364,14 +358,14 @@ static bool load_recorded_profile(CpContext *context, CpError *error)
                                      &context->toolchain.recorded, error);
 }
 
-static bool load_project_meta(CpContext *context, CpError *error)
+bool cp_project_load_meta(CpContext *context, CpError *error)
 {
     size_t len = 0U;
-    ReadStatus status = read_bounded(context->root_dir, context->project_path,
+    CpReadStatus status = cp_project_read_bounded(context->root_dir, context->project_path,
                                      context->sheet_buffer, CP_MAX_PROJECT_BYTES,
                                      &len);
-    if (status != RD_OK) {
-        set_input_error(error, status == RD_LIMIT ? "limit_exceeded" : "malformed_project",
+    if (status != CP_READ_OK) {
+        set_input_error(error, status == CP_READ_LIMIT ? "limit_exceeded" : "malformed_project",
             "The project .kicad_pro file cannot be read within the documented budget.",
             "Provide a valid, small .kicad_pro file.");
         return false;
@@ -472,15 +466,15 @@ static bool read_sheet_relative(CpContext *context, const char *relative, size_t
             "Keep every sheet inside the project root and avoid links that escape it.");
         return false;
     }
-    ReadStatus status = read_bounded(context->root_dir, canonical,
+    CpReadStatus status = cp_project_read_bounded(context->root_dir, canonical,
                                      context->sheet_buffer, CP_MAX_SHEET_BYTES,
                                      len);
-    if (status != RD_OK) {
-        if (status == RD_LIMIT) {
+    if (status != CP_READ_OK) {
+        if (status == CP_READ_LIMIT) {
             fail_input(context, "limit_exceeded",
                 "A schematic sheet exceeds the documented 128 KiB read budget.");
         } else {
-            fail_input(context, status == RD_MISSING ? "missing_sheet"
+            fail_input(context, status == CP_READ_MISSING ? "missing_sheet"
                                                            : "unreadable_sheet",
                 "A referenced schematic sheet is missing or unreadable.");
         }
@@ -623,7 +617,22 @@ static bool append_children(CpContext *context, size_t index,
     return true;
 }
 
-static bool process_sheet(CpContext *context, size_t index)
+static bool sheet_format_ok(CpContext *context, unsigned version,
+                            CpSheetFormatMode mode)
+{
+    unsigned expected = cp_adapter_schematic_format();
+    if (version == expected) {
+        return true;
+    }
+    if (mode == CP_SHEET_FORMATS_UPGRADE && version < expected) {
+        return true;
+    }
+    set_format_error(context, version);
+    return false;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mode)
 {
     size_t len = 0U;
     if (!read_sheet_relative(context, context->sheets[index].file, &len)) {
@@ -646,8 +655,7 @@ static bool process_sheet(CpContext *context, size_t index)
         map_sexpr_error(context, status);
         return false;
     }
-    if (parsed.version != cp_adapter_schematic_format()) {
-        set_format_error(context, parsed.version);
+    if (!sheet_format_ok(context, parsed.version, mode)) {
         return false;
     }
     if (parsed.part_count > CP_MAX_PARTS - part_start
@@ -674,8 +682,12 @@ static bool process_sheet(CpContext *context, size_t index)
     return append_children(context, index, &parsed, children);
 }
 
-static bool inspect_sheets(CpContext *context)
+static bool inspect_sheets(CpContext *context, CpSheetFormatMode mode)
 {
+    context->sheet_count = 0U;
+    context->part_count = 0U;
+    context->label_count = 0U;
+    context->net_count = 0U;
     CpSheetRecord *root = &context->sheets[0];
     copy_into(root->name, CP_NAME_CAP, context->project_name);
     copy_into(root->file, CP_SHEET_FILE_CAP, context->root_file);
@@ -693,8 +705,7 @@ static bool inspect_sheets(CpContext *context)
         map_sexpr_error(context, status);
         return false;
     }
-    if (version != cp_adapter_schematic_format()) {
-        set_format_error(context, version);
+    if (!sheet_format_ok(context, version, mode)) {
         return false;
     }
     copy_into(root->uuid, CP_UUID_CAP, uuid);
@@ -712,11 +723,39 @@ static bool inspect_sheets(CpContext *context)
     }
     context->sheet_count = 1U;
     for (size_t index = 0U; index < context->sheet_count; ++index) {
-        if (!process_sheet(context, index)) {
+        if (!process_sheet(context, index, mode)) {
             return false;
         }
     }
     return true;
+}
+
+bool cp_project_scan_sheets(CpContext *context, CpSheetFormatMode mode,
+                            CpError *error)
+{
+    if (context == NULL || error == NULL) {
+        return false;
+    }
+    bool ok = inspect_sheets(context, mode);
+    if (!ok && error != &context->error) {
+        *error = context->error;
+    }
+    return ok;
+}
+
+bool cp_project_open(CpContext *context, const char *input,
+                     CpSheetFormatMode mode, CpError *error)
+{
+    if (context == NULL || error == NULL) {
+        return false;
+    }
+    if (!cp_project_locate(context, input, error)
+        || !cp_project_load_profile(context, error)
+        || !cp_toolchain_resolve(&context->toolchain, context->root_dir, error)
+        || !cp_project_load_meta(context, error)) {
+        return false;
+    }
+    return cp_project_scan_sheets(context, mode, error);
 }
 
 static void select_part(CpContext *context)
@@ -766,12 +805,8 @@ int cp_inspect_run(CpContext *context, const CpInspectRequest *request)
         context->selection_kind = CP_SELECT_NET;
         copy_into(context->selection_query, CP_NAME_CAP, request->net_query);
     }
-    if (!locate_project(context, request->project_path, &context->error)
-        || !load_recorded_profile(context, &context->error)
-        || !cp_toolchain_resolve(&context->toolchain, context->root_dir,
-                                 &context->error)
-        || !load_project_meta(context, &context->error)
-        || !inspect_sheets(context)) {
+    if (!cp_project_open(context, request->project_path,
+                         CP_SHEET_FORMATS_EXACT, &context->error)) {
         return (int)context->error.status;
     }
     select_part(context);

@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -484,6 +485,119 @@ bool cp_platform_file_close(CpPlatformFile *file)
     int result = close(file->fd);
     file->fd = -1;
     return result == 0;
+}
+
+CpDirResult cp_platform_mkdir(const char *path)
+{
+    if (!cp_printable(path)) {
+        return CP_DIR_ERROR;
+    }
+    if (mkdir(path, 0755) == 0) {
+        return CP_DIR_OK;
+    }
+    return errno == EEXIST ? CP_DIR_EXISTS : CP_DIR_ERROR;
+}
+
+static void unlink_quiet(const char *path)
+{
+    if (unlink(path) == 0) {
+        return;
+    }
+}
+
+CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
+                                     const char *path)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    if (!cp_printable(path)) {
+        return CP_FILE_UNREADABLE;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        return CP_FILE_UNREADABLE;
+    }
+    struct stat info = {0};
+    bool regular = (bool)(fstat(fd, &info) == 0 && S_ISREG(info.st_mode));
+    bool confined = (bool)(root == NULL || root[0] == '\0' || fd_path_within(fd, root));
+    if (!regular || !confined) {
+        close_quiet(fd);
+        unlink_quiet(path);
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = fd;
+    return CP_FILE_OK;
+}
+
+CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
+                                    size_t len)
+{
+    if (file == NULL || file->fd < 0 || (data == NULL && len != 0U)) {
+        return CP_FILE_UNREADABLE;
+    }
+    size_t offset = 0U;
+    while (offset < len) {
+        size_t chunk = len - offset;
+        if (chunk > 65536U) {
+            chunk = 65536U;
+        }
+        ssize_t part = -1;
+        for (unsigned attempt = 0U; attempt < POSIX_READ_EINTR_MAX; ++attempt) {
+            part = write(file->fd, data + offset, chunk);
+            if (part >= 0 || errno != EINTR) {
+                break;
+            }
+        }
+        if (part <= 0) {
+            return CP_FILE_UNREADABLE;
+        }
+        offset += (size_t)part;
+    }
+    return CP_FILE_OK;
+}
+
+bool cp_platform_unlink(const char *path)
+{
+    if (!cp_printable(path)) {
+        return false;
+    }
+    if (unlink(path) == 0) {
+        return true;
+    }
+    return errno == ENOENT;
+}
+
+bool cp_platform_rmdir(const char *path)
+{
+    if (!cp_printable(path)) {
+        return false;
+    }
+    if (rmdir(path) == 0) {
+        return true;
+    }
+    return errno == ENOENT;
+}
+
+bool cp_platform_rename(const char *from, const char *to)
+{
+    if (!cp_printable(from) || !cp_printable(to)) {
+        return false;
+    }
+    return rename(from, to) == 0;
+}
+
+bool cp_platform_file_size(const char *path, unsigned long long *size)
+{
+    struct stat info = {0};
+    if (size == NULL || !cp_printable(path) || stat(path, &info) != 0
+        || !S_ISREG(info.st_mode) || info.st_size < 0) {
+        return false;
+    }
+    *size = (unsigned long long)info.st_size;
+    return true;
 }
 
 static void discard_capture(int fd, const char *pattern, int saved_errno)

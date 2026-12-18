@@ -28,6 +28,12 @@ typedef enum {
 } CpFileResult;
 
 typedef enum {
+    CP_DIR_OK = 0,
+    CP_DIR_EXISTS = 1,
+    CP_DIR_ERROR = 2
+} CpDirResult;
+
+typedef enum {
     CP_SCAN_OK = 0,
     CP_SCAN_TRUNCATED = 1,
     CP_SCAN_ERROR = 2
@@ -87,6 +93,17 @@ CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root,
 CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
                                    size_t cap, size_t *got);
 bool cp_platform_file_close(CpPlatformFile *file);
+
+/* Write-side operations for transaction-owned staging directories. */
+CpDirResult cp_platform_mkdir(const char *path);
+CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root,
+                                     const char *path);
+CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
+                                    size_t len);
+bool cp_platform_unlink(const char *path);
+bool cp_platform_rmdir(const char *path);
+bool cp_platform_rename(const char *from, const char *to);
+bool cp_platform_file_size(const char *path, unsigned long long *size);
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.

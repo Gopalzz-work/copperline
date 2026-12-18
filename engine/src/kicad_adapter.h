@@ -84,5 +84,7 @@ bool cp_adapter_symbol_paths(const char *share, char table[CP_PATH_CAP],
 bool cp_adapter_footprint_paths(const char *share, char table[CP_PATH_CAP],
                                 char sample[CP_PATH_CAP]);
 void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *report);
+bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path,
+                             const char *argv[5]);
 
 #endif

@@ -38,6 +38,7 @@ add_library(copperline_core STATIC
   engine/src/kicad_adapter.c
   engine/src/toolchain.c
   engine/src/inspect.c
+  engine/src/roundtrip.c
   engine/src/report.c
   engine/src/platform/list_common.c
   ${COPPERLINE_PLATFORM_SOURCE})
