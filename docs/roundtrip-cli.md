@@ -76,7 +76,7 @@ A no-op round trip emits the same bytes as the source for every file, including 
 
 ## Machine-readable result
 
-The top-level schema is `copperline.roundtrip.v1`. Both success and error documents contain `"operation": "roundtrip"`.
+The top-level schema is `copperline.roundtrip.v1`. Both success and error documents contain `"operation": "roundtrip"`. The versioned `kicad-10` adapter owns the tested builds, format identifiers and the `kicad-cli sch upgrade` command vector. The `supported_operations` list in the existing `inspect` report remains the read-only inspection operation list; the round-trip operation names are the modes in this document.
 
 ### Success fields
 
