@@ -40,6 +40,92 @@ void cp_test_set_short_writes(unsigned count);
 unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+bool cp_test_close_fault(const CpPlatformFile *file);
+
+void cp_test_reset_faults(void)
+{
+    cp_test_events = 0U;
+    cp_test_eintr_remaining = 0U;
+    cp_test_file_closes = 0U;
+    cp_test_close_matches = 0U;
+    cp_test_write_eintr_remaining = 0U;
+    cp_test_short_writes = 0U;
+}
+
+void cp_test_set_eintr(unsigned count)
+{
+    cp_test_eintr_remaining = count;
+}
+
+void cp_test_set_write_eintr(unsigned count)
+{
+    cp_test_write_eintr_remaining = count;
+}
+
+void cp_test_set_short_writes(unsigned count)
+{
+    cp_test_short_writes = count;
+}
+
+unsigned cp_test_capture_events(void)
+{
+    return cp_test_events;
+}
+
+void cp_test_reset_file_close_count(void)
+{
+    cp_test_file_closes = 0U;
+}
+
+unsigned cp_test_file_close_count(void)
+{
+    return cp_test_file_closes;
+}
+
+static bool close_spec_prefix(const char *spec, const char *role, size_t len)
+{
+    for (size_t i = 0U; i < len; ++i) {
+        if (spec[i] != role[i]) {
+            return false;
+        }
+    }
+    return (bool)(spec[len] == '\0' || spec[len] == ':');
+}
+
+static bool close_spec_count(const char *text, unsigned *count)
+{
+    unsigned value = 0U;
+    size_t digits = 0U;
+    for (; text[digits] >= '0' && text[digits] <= '9'; ++digits) {
+        value = value * 10U + (unsigned)(text[digits] - '0');
+        if (value > 10000U) {
+            return false;
+        }
+    }
+    if (digits == 0U || text[digits] != '\0' || value == 0U) {
+        return false;
+    }
+    *count = value;
+    return true;
+}
+
+static bool close_spec_name(const char *src, char name[CP_NAME_CAP], size_t *pos)
+{
+    size_t at = *pos;
+    size_t len = 0U;
+    while (src[at] != '\0' && src[at] != ':') {
+        if (len + 1U >= CP_NAME_CAP) {
+            return false;
+        }
+        name[len] = src[at];
+        len++;
+        at++;
+    }
+    name[len] = '\0';
+    *pos = at;
+    return true;
+}
+
 static bool close_spec_role(const char *spec, const CpPlatformFile *file,
                             size_t *pos)
 {
