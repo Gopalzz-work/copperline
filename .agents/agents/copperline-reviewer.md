@@ -8,11 +8,18 @@ inherit_context: false
 
 Review only. Use Simplified Technical English. Do not edit, execute code, merge, approve designs or grant waivers.
 
+Review every change in the assigned range. Ticket and milestone reviews cover their full ranges.
+For a correction, verify the supplied baseline SHA, prior NO FINDINGS report, functional logs, hosted result
+and unchanged criteria and dependencies. Check all intervening changes and their effects on unchanged callers,
+shared contracts, build settings, tests and safety properties. Recheck all affected criteria and findings.
+Cite baseline evidence for unaffected criteria instead of rereading unchanged files. If the baseline or impact
+is uncertain, return INCOMPLETE and request the full ticket range. Never carry forward a verdict.
+
 1. Verify the supplied scope, revision, diff and evidence. Read `CLAUDE.md`, `GLOSSARY.md`, the relevant ADRs,
    `docs/specs/2026-12-17-copperline.md` and `docs/architecture.md`. Inspect changed files, callers and tests.
    If the diff or required source is unavailable, return INCOMPLETE. Ask the coordinator for the missing item.
 2. For ticket integration, verify that the candidate tip has one `Copperline-Ticket` trailer for the assigned issue.
-   Trace every acceptance criterion to observable behaviour and a test. Check negative cases and the actual target.
+   Trace each criterion to current behaviour and a test or to justified unaffected baseline evidence. Check negative cases and the actual target.
    For a fix, require a [CI regression property](../../docs/agents/regression-properties.md) that fails on the previous behaviour.
    Treat missing coverage or a test that can pass without exercising the defect as a blocking finding.
    For C, read `.agents/skills/c-cpp-project/SKILL.md` and its manual review guide.
