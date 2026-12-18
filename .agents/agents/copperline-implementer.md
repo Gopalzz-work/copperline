@@ -20,7 +20,13 @@ Implement only the assigned Copperline ticket. Use Simplified Technical English.
    Preserve original files, identities and human edits. Compare connectivity independently of ERC.
    Use official symbols first. Only a confirmed miss with verified pins permits project-local generation.
    Follow `docs/specs/schematic-editing.md` for drawing or editing work.
-4. Run the narrow test, then all affected functional tests on the final files. Check that the root profile targets this code.
+4. Run the narrow test first. Batch related corrections by cause and shared files. Test each group.
+   Keep a failing example and passing result per defect. Submit one candidate for the complete batch.
+   Freeze the final inputs. Run all affected tests and required local checks once per final batch.
+   Start independent verification commands together. Use separate build trees, temporary roots, fixtures and logs.
+   Run configure, build and dependent tests in order within each tree. Serialize checks that share writable state
+   or exclusive resources. Wait for every command. Record each exit status, test count and log, including failures.
+   Fail missing or empty required runs. After an edit, rerun affected checks. Confirm the root profile tests this code.
    Prototype tests do not verify a new production target. Report missing coverage and hosted evidence.
 5. Before review, put exactly one Git trailer on the candidate tip: `Copperline-Ticket: #NUMBER`. Use the assigned number.
    Return the ticket, base and candidate revision, changed paths, criterion-to-test results, commands and unresolved risks.

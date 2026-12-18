@@ -39,14 +39,18 @@ Apply the following project rules to that workflow.
   Give it the issue, spec paths, base SHA, worktree path and allowed scope. Run independent tickets in parallel.
   Serialize overlapping changes. Keep user edits intact. Never reset a worktree containing unreviewed changes.
 - Check the returned branch and diff against the current integration tip. Reconcile changes on the ticket branch first.
-  Send the exact candidate to independent review. Return defects to a fresh implementer with a failing example.
-  Repeat affected tests and review after each change. A review of an older diff is not valid.
+  Batch related corrections per ticket. Send all confirmed findings and failing examples to one fresh implementer.
+  Check every disposition and regression result before one fresh independent review of the exact batch candidate.
+  Repeat affected tests and review after any further changes. A review of an older diff is not valid.
 - Require NO FINDINGS and passing local functional tests before integration. Use a fresh merger for the reviewed SHA only.
   If the merge needs a code change, return it for implementation and fresh review.
   Record REVIEWED, then INTEGRATED with the exact commit. After authorized publication, wait for the required hosted checks.
   Record VERIFIED with the successful integration push run. Refresh the graph without closing the issue.
   An integration branch is not a release. Do not mark tickets complete solely because they were integrated.
-- At the end, apply `code-review` and request a fresh `copperline-reviewer` for the entire integration diff.
+- Reserve exhaustive integration review for milestones: an explicitly requested integration checkpoint,
+  the end of the phase and the final revision before production merge. One review covers coincident milestones
+  at the same unchanged tip. At each milestone apply `code-review` and request a fresh `copperline-reviewer`
+  for the entire approved integration base-to-tip diff. A changed final tip requires another final review.
   Report local results, GitHub checks for the exact revision and required human decisions separately.
   Missing mandatory evidence blocks merge to the production branch and ticket completion.
   Publish authorized AI branches and PRs as the dedicated GitHub App.
@@ -54,6 +58,18 @@ Apply the following project rules to that workflow.
   Record CLOSED only after confirming GitHub state. Follow the [regression property rule](../../../docs/agents/regression-properties.md) for every fix.
 
 ## Independent review
+
+Choose one review range before preparing the diff. State the mode, base and candidate SHAs in the brief.
+
+- **Ticket:** Review from the assigned integration tip through the candidate, including all attempts.
+  For corrections to an integrated ticket without a usable baseline, start before the original ticket changes.
+- **Correction:** Use the latest verified ancestor covering this ticket on this integration line. Require the prior
+  independent NO FINDINGS report, passing functional logs, successful hosted run for that SHA and unchanged
+  criteria and dependency evidence. Preserve these references before invalidating the active progress row.
+  Supply them to the reviewer, not the private progress record. Include every intervening change, even failed
+  review rounds. Identify affected criteria, callers, tests and prior findings. Reuse evidence only for unaffected
+  criteria. If ancestry, coverage or evidence is uncertain, use ticket mode. Never use a failed review as a base.
+- **Integration:** At milestones use the entire approved base-to-tip range, regardless of earlier reviews.
 
 Call Agent with `subagent_type: copperline-reviewer` and `inherit_context: false`. Supply the acceptance criteria, base and candidate IDs,
 complete diff including new files, source paths and test evidence. For an uncommitted review, include staged and unstaged changes.
