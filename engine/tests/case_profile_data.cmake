@@ -14,7 +14,7 @@ file(MAKE_DIRECTORY "${base}")
 
 set(official "e432beac2668303194ba2040274f9e5efe773fc0")
 set(ubuntu "0000000000000000000000000000000000000000")
-set(candidate "abcdef0123456789abcdef0123456789abcdef01")
+set(candidate "")
 
 function(cp_read path out_var)
   if(NOT EXISTS "${path}")
@@ -41,9 +41,14 @@ endfunction()
 set(default_header "${base}/generated/default.h")
 copperline_load_build_profile("${DEFAULT_PROFILE}" version builds
   "${default_header}")
-cp_assert_eq("${version}" "10.0.8" "default profile version")
+if(NOT version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "default profile version is not X.Y.Z: '${version}'")
+endif()
 list(LENGTH builds build_count)
-cp_assert_eq("${build_count}" "2" "default profile build count")
+if(build_count LESS 2)
+  message(FATAL_ERROR
+    "default profile lost required tested builds: got ${build_count}")
+endif()
 list(FIND builds "${official}" official_index)
 if(official_index EQUAL -1)
   message(FATAL_ERROR "default profile lost the official build")
@@ -52,12 +57,28 @@ list(FIND builds "${ubuntu}" ubuntu_index)
 if(ubuntu_index EQUAL -1)
   message(FATAL_ERROR "default profile lost the Ubuntu package build")
 endif()
-cp_assert_contains("${default_header}" "#define COPPERLINE_TESTED_VERSION \"10.0.8\""
+cp_assert_contains("${default_header}" "#define COPPERLINE_TESTED_VERSION \"${version}\""
   "generated version macro")
-cp_assert_contains("${default_header}" "#define COPPERLINE_TESTED_BUILD_COUNT 2U"
+cp_assert_contains("${default_header}"
+  "#define COPPERLINE_TESTED_BUILD_COUNT ${build_count}U"
   "generated count macro")
-cp_assert_contains("${default_header}" "\"${official}\"" "generated official build")
-cp_assert_contains("${default_header}" "\"${ubuntu}\"" "generated Ubuntu build")
+foreach(commit IN LISTS builds)
+  cp_assert_contains("${default_header}" "\"${commit}\""
+    "generated build ${commit}")
+endforeach()
+
+# Pick reviewed data values that do not collide with commits already listed.
+foreach(suffix 01 02 03 04 05 06 07 08)
+  set(try "abcdef0123456789abcdef0123456789abcdef${suffix}")
+  list(FIND builds "${try}" existing)
+  if(existing EQUAL -1)
+    set(candidate "${try}")
+    break()
+  endif()
+endforeach()
+if(candidate STREQUAL "")
+  message(FATAL_ERROR "no unused candidate commit available")
+endif()
 
 set(candidate_profile "${base}/candidate.json")
 file(WRITE "${candidate_profile}" "{
@@ -86,6 +107,67 @@ cp_assert_contains("${candidate_header}"
   "#define COPPERLINE_TESTED_BUILD_COUNT 3U" "candidate generated count")
 cp_assert_contains("${candidate_header}" "\"${candidate}\""
   "candidate generated commit")
+
+# A reviewed compatible patch can join the tested build list by profile data
+# alone: load a copy of the real default profile with one additional commit.
+set(growth_commit "")
+foreach(suffix 01 02 03 04 05 06 07 08)
+  set(try "fedcba9876543210fedcba9876543210fedcba${suffix}")
+  list(FIND builds "${try}" existing)
+  if(existing EQUAL -1 AND NOT try STREQUAL candidate)
+    set(growth_commit "${try}")
+    break()
+  endif()
+endforeach()
+if(growth_commit STREQUAL "")
+  message(FATAL_ERROR "no unused growth commit available")
+endif()
+set(grown_builds_json "")
+foreach(commit IN LISTS builds)
+  if(grown_builds_json STREQUAL "")
+    set(grown_builds_json "\"${commit}\"")
+  else()
+    set(grown_builds_json "${grown_builds_json},\"${commit}\"")
+  endif()
+endforeach()
+set(grown_builds_json "${grown_builds_json},\"${growth_commit}\"")
+set(grown_profile "${base}/grown-default.json")
+file(WRITE "${grown_profile}" "{
+  \"schema\": \"copperline.kicad-builds.v1\",
+  \"adapter\": \"kicad\",
+  \"profile_id\": \"kicad-10\",
+  \"version\": \"${version}\",
+  \"builds\": [${grown_builds_json}]
+}
+")
+set(grown_header "${base}/generated/grown-default.h")
+copperline_load_build_profile("${grown_profile}" grown_version grown_builds
+  "${grown_header}")
+cp_assert_eq("${grown_version}" "${version}" "grown profile version")
+list(LENGTH grown_builds grown_count)
+math(EXPR expected_grown_count "${build_count}+1")
+cp_assert_eq("${grown_count}" "${expected_grown_count}"
+  "grown profile build count")
+foreach(commit IN LISTS builds)
+  list(FIND grown_builds "${commit}" grown_index)
+  if(grown_index EQUAL -1)
+    message(FATAL_ERROR "grown default profile lost build ${commit}")
+  endif()
+endforeach()
+list(FIND grown_builds "${growth_commit}" growth_index)
+if(growth_index EQUAL -1)
+  message(FATAL_ERROR "grown default profile did not add ${growth_commit}")
+endif()
+cp_assert_contains("${grown_header}"
+  "#define COPPERLINE_TESTED_VERSION \"${grown_version}\""
+  "grown generated version")
+cp_assert_contains("${grown_header}"
+  "#define COPPERLINE_TESTED_BUILD_COUNT ${expected_grown_count}U"
+  "grown generated count")
+foreach(commit IN LISTS grown_builds)
+  cp_assert_contains("${grown_header}" "\"${commit}\""
+    "grown generated build ${commit}")
+endforeach()
 
 # Uppercase data is normalized to lowercase, but duplicates still fail.
 set(upper_profile "${base}/uppercase.json")
@@ -177,7 +259,10 @@ cp_expect_profile_fail(nonhex_build "commit"
   "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"]}")
 cp_expect_profile_fail(duplicate_build "duplicate"
   "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"${official}\",\"${official}\"]}")
+string(TOUPPER "${official}" official_upper)
 cp_expect_profile_fail(duplicate_ci "duplicate"
-  "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"${official}\",\"${ubuntu}\",\"${official}\"]}")
+  "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"${official}\",\"${ubuntu}\",\"${official_upper}\"]}")
+cp_expect_profile_fail(duplicate_ci_reversed "duplicate"
+  "{\"schema\":\"copperline.kicad-builds.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"version\":\"10.0.8\",\"builds\":[\"${official_upper}\",\"${ubuntu}\",\"${official}\"]}")
 
 message(STATUS "PASS unit_profile_data")
