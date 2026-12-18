@@ -5,7 +5,7 @@
 #
 # Usage:
 #   cmake -DENGINE_CURRENT=<copperline> -DENGINE_CANDIDATE=<copperline>
-#         -DCURRENT_CLI=<kicad-cli> -DCURRENT_SHARE=<share> 
+#         -DCURRENT_CLI=<kicad-cli> -DCURRENT_SHARE=<share>
 #         -DCANDIDATE_CLI=<kicad-cli> -DCANDIDATE_SHARE=<share>
 #         -DFIXTURE_MANIFEST=<fixtures/qualification.json>
 #         -DFIXTURE_ID=inspect-mini -DFIXTURE_ROOT=<fixtures>
