@@ -10,38 +10,11 @@ if(NOT DEFINED MODE)
 endif()
 
 set(EVIDENCE_SCHEMA "copperline.production-evidence.v1")
-set(REQUIRED_CASES
-  production_install
-  production_cleanup
-  unit_path_join
-  installed_inspect_synthetic
-  installed_tested_builds
-  unit_profile_data
-  installed_input_preservation
-  installed_s6_missing_cli
-  installed_s6_unsupported_version
-  installed_s6_missing_symbols
-  installed_s6_missing_footprints
-  installed_s6_unreadable_libraries
-  installed_k1_recorded_selection
-  installed_k1_recorded_missing
-  installed_k1_ambiguous
-  installed_invalid_input
-  installed_limits
-  installed_unsupported_format
-  installed_timeout
-  installed_external_tool_failure
-  installed_subprocess_capture
-  installed_temp_confinement
-  installed_settings
-  installed_posix_descriptors
-  installed_real_kicad
-  unit_cmake_config
-  unit_posix_faults
-)
+include("${CMAKE_CURRENT_LIST_DIR}/../../engine/tests/required_cases.cmake")
 if(WIN32)
-  list(REMOVE_ITEM REQUIRED_CASES installed_posix_descriptors unit_posix_faults)
-  list(APPEND REQUIRED_CASES unit_win32_faults)
+  set(REQUIRED_CASES ${CP_MANDATORY_CASES_WINDOWS})
+else()
+  set(REQUIRED_CASES ${CP_MANDATORY_CASES_POSIX})
 endif()
 
 function(cp_escape out_var input)

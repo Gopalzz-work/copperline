@@ -90,6 +90,14 @@ test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
 test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
+test -f profiles/kicad-10-builds.json
+test -f fixtures/qualification.json
+test -f engine/coverage-baseline.json
+test -f .github/checks/coverage-gate.cmake
+test -f .github/checks/qualification-gate.cmake
+test -f .github/checks/workflow-policy.cmake
+test -f docs/manual-review-c11.md
+grep -q 'COPPERLINE_KICAD_BUILDS_FILE' CMakeLists.txt
 
 jq -e '.host == "." and .verification == "github-hosted" and
   (.exclude // [] | length == 0)' .c-cpp.json
@@ -144,7 +152,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c; do
 done
 required_cases=(production_install production_cleanup unit_path_join \
   installed_inspect_synthetic installed_tested_builds unit_profile_data \
-  installed_input_preservation \
+  fuzz_replay unit_coverage_gate unit_junit_check unit_qualification_gate \
+  unit_workflow_policy installed_qualification installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \

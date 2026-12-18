@@ -65,7 +65,9 @@ test_log="${logdir}/test.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
   installed_inspect_synthetic installed_tested_builds \
-  unit_profile_data installed_input_preservation \
+  unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
+  unit_qualification_gate unit_workflow_policy installed_qualification \
+  installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -283,6 +285,7 @@ scenario_stale() {
   cat > "$copy/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.19)
 project(copperline)
+# COPPERLINE_KICAD_BUILDS_FILE
 message(FATAL_ERROR "expected property-test stop before production build")
 CMAKE
 

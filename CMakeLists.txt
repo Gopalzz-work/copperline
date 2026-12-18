@@ -195,6 +195,12 @@ if(BUILD_TESTING)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
+  target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
+  target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
+  set_target_properties(copperline-fuzz-parser PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   if(WIN32)
     add_executable(copperline-win32-fault-tests
       engine/tests/test_win32_faults.c
@@ -333,6 +339,8 @@ if(BUILD_TESTING)
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
+  copperline_add_installed_case(installed_qualification case_qualification.cmake)
+  set_tests_properties(installed_qualification PROPERTIES TIMEOUT 300)
   add_test(NAME unit_profile_data
     COMMAND ${CMAKE_COMMAND}
       "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
@@ -342,6 +350,51 @@ if(BUILD_TESTING)
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_profile_data.cmake")
   set_tests_properties(unit_profile_data PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_coverage_gate
+    COMMAND ${CMAKE_COMMAND}
+      "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/coverage-gate.cmake"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_coverage_gate.cmake")
+  set_tests_properties(unit_coverage_gate PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_junit_check
+    COMMAND ${CMAKE_COMMAND}
+      "-DCHECK_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/check-junit.cmake"
+      "-DREQUIRED_CASES_FILE=${CMAKE_CURRENT_LIST_DIR}/engine/tests/required_cases.cmake"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_junit_check.cmake")
+  set_tests_properties(unit_junit_check PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_qualification_gate
+    COMMAND ${CMAKE_COMMAND}
+      "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/qualification-gate.cmake"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_qualification_gate.cmake")
+  set_tests_properties(unit_qualification_gate PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_workflow_policy
+    COMMAND ${CMAKE_COMMAND}
+      "-DPOLICY_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/workflow-policy.cmake"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_workflow_policy.cmake")
+  set_tests_properties(unit_workflow_policy PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME fuzz_replay
+    COMMAND ${CMAKE_COMMAND}
+      "-DFUZZ_EXE=$<TARGET_FILE:copperline-fuzz-parser>"
+      "-DCORPUS_DIR=${CMAKE_SOURCE_DIR}/engine/fuzz/corpus"
+      "-DSYNTHETIC_SHARE=${CMAKE_SOURCE_DIR}/fixtures/synthetic-kicad/share/kicad"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_fuzz_replay.cmake")
+  set_tests_properties(fuzz_replay PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 120
     LABELS "production;unit;mandatory")
   copperline_add_installed_case(installed_input_preservation case_input_preservation.cmake)
   copperline_add_installed_case(installed_s6_missing_cli case_s6_missing_cli.cmake)
