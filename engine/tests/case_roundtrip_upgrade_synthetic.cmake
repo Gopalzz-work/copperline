@@ -644,4 +644,98 @@ cp_snapshot("${base}/k3-corrupt" k3_corrupt_after)
 cp_assert_unchanged("${k3_corrupt_before}" "${k3_corrupt_after}"
   "K3 corrupt conversion source preservation")
 
+# F3: failure cleanup removes unexpected nested tool output and restores the
+# source, for an immediate tool failure and for a timeout.
+cp_make_old_project("${base}/cleanup-extra-src")
+cp_install_stub("${base}/cleanup-extra" "10.0.8" "${official}")
+file(WRITE "${base}/cleanup-extra/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/cleanup-extra/bin/stub-upgrade-extra" "extra\n")
+file(WRITE "${base}/cleanup-extra/bin/stub-upgrade-fail" "fail\n")
+cp_snapshot("${base}/cleanup-extra-src" cleanup_extra_before)
+cp_run_stub("${base}/cleanup-extra" "${base}/empty" "${base}/cwd" out_ce err_ce res_ce
+  roundtrip "${base}/cleanup-extra-src" --copy "${base}/copy-cleanup-extra" --convert)
+cp_expect_error("${res_ce}" "${out_ce}" "5" "external_tool_failure" "conversion_failed"
+  "cleanup unexpected tool files")
+cp_assert_empty_stderr("${err_ce}" "cleanup unexpected tool files")
+cp_assert_no_partial_output("${base}/copy-cleanup-extra" "cleanup unexpected tool files")
+cp_snapshot("${base}/cleanup-extra-src" cleanup_extra_after)
+cp_assert_unchanged("${cleanup_extra_before}" "${cleanup_extra_after}"
+  "cleanup unexpected tool files source preservation")
+
+cp_make_old_project("${base}/cleanup-slow-src")
+cp_install_stub("${base}/cleanup-slow" "10.0.8" "${official}")
+file(WRITE "${base}/cleanup-slow/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/cleanup-slow/bin/stub-upgrade-extra" "extra\n")
+file(WRITE "${base}/cleanup-slow/bin/stub-upgrade-sleep" "sleep\n")
+cp_snapshot("${base}/cleanup-slow-src" cleanup_slow_before)
+cp_run("${base}/cwd" out_cs err_cs res_cs
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${base}/cleanup-slow/bin/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE=${base}/cleanup-slow/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS=200"
+  "${CLI}" roundtrip "${base}/cleanup-slow-src"
+  --copy "${base}/copy-cleanup-slow" --convert)
+cp_expect_error("${res_cs}" "${out_cs}" "6" "timeout" "timeout"
+  "cleanup after conversion timeout")
+cp_assert_empty_stderr("${err_cs}" "cleanup after conversion timeout")
+cp_assert_no_partial_output("${base}/copy-cleanup-slow"
+  "cleanup after conversion timeout")
+cp_snapshot("${base}/cleanup-slow-src" cleanup_slow_after)
+cp_assert_unchanged("${cleanup_slow_before}" "${cleanup_slow_after}"
+  "cleanup after conversion timeout source preservation")
+
+# Cleanup failure (pathological depth) is reported and leaves no destination.
+cp_make_old_project("${base}/cleanup-deep-src")
+cp_install_stub("${base}/cleanup-deep" "10.0.8" "${official}")
+file(WRITE "${base}/cleanup-deep/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/cleanup-deep/bin/stub-upgrade-deep" "deep\n")
+file(WRITE "${base}/cleanup-deep/bin/stub-upgrade-fail" "fail\n")
+cp_snapshot("${base}/cleanup-deep-src" cleanup_deep_before)
+cp_run_stub("${base}/cleanup-deep" "${base}/empty" "${base}/cwd" out_cd err_cd res_cd
+  roundtrip "${base}/cleanup-deep-src" --copy "${base}/copy-cleanup-deep" --convert)
+cp_expect_error("${res_cd}" "${out_cd}" "1" "io_error" "cleanup_failed"
+  "cleanup failure reported")
+cp_assert_empty_stderr("${err_cd}" "cleanup failure reported")
+cp_assert_absent("${base}/copy-cleanup-deep" "cleanup failure destination")
+if(NOT EXISTS "${base}/copy-cleanup-deep.copperline-stage")
+  message(FATAL_ERROR "cleanup failure did not leave the owned staging path")
+endif()
+file(REMOVE_RECURSE "${base}/copy-cleanup-deep.copperline-stage")
+cp_snapshot("${base}/cleanup-deep-src" cleanup_deep_after)
+cp_assert_unchanged("${cleanup_deep_before}" "${cleanup_deep_after}"
+  "cleanup failure source preservation")
+
+# Cleanup never follows a link inside staging or removes its unowned target.
+cp_make_old_project("${base}/cleanup-link-src")
+cp_install_stub("${base}/cleanup-link" "10.0.8" "${official}")
+file(WRITE "${base}/cleanup-link/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/cleanup-link/bin/stub-upgrade-extra" "extra\n")
+file(WRITE "${base}/cleanup-link/bin/stub-upgrade-fail" "fail\n")
+cp_make_empty("${base}/unowned-target")
+file(WRITE "${base}/unowned-target/keep.txt" "precious\n")
+cp_snapshot("${base}/unowned-target" unowned_before)
+cp_snapshot("${base}/cleanup-link-src" cleanup_link_before)
+cp_run("${base}/cwd" out_cl err_cl res_cl
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${base}/cleanup-link/bin/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE=${base}/cleanup-link/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "COPPERLINE_TEST_UNOWNED=${base}/unowned-target"
+  "${CLI}" roundtrip "${base}/cleanup-link-src"
+  --copy "${base}/copy-cleanup-link" --convert)
+cp_expect_error("${res_cl}" "${out_cl}" "5" "external_tool_failure" "conversion_failed"
+  "cleanup unowned link")
+cp_assert_empty_stderr("${err_cl}" "cleanup unowned link")
+cp_assert_no_partial_output("${base}/copy-cleanup-link" "cleanup unowned link")
+cp_snapshot("${base}/unowned-target" unowned_after)
+cp_assert_unchanged("${unowned_before}" "${unowned_after}"
+  "cleanup unowned target preservation")
+cp_snapshot("${base}/cleanup-link-src" cleanup_link_after)
+cp_assert_unchanged("${cleanup_link_before}" "${cleanup_link_after}"
+  "cleanup unowned link source preservation")
+
 message(STATUS "PASS installed_roundtrip_upgrade_synthetic")

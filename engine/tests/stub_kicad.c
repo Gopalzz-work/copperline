@@ -2,6 +2,7 @@
 #ifdef COPPERLINE_TEST_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winioctl.h>
 #else
 #include <signal.h>
 #include <unistd.h>
@@ -466,6 +467,181 @@ static int create_upgrade_destination(const char *sheet_path)
     return (made == CP_DIR_OK || made == CP_DIR_EXISTS) ? 0 : 1;
 }
 
+static bool stage_root_for_sheet(const char *sheet_path, char out[CP_PATH_CAP])
+{
+    const char *marker = find_text(sheet_path, ".copperline-stage/");
+    if (marker == NULL) {
+        return false;
+    }
+    size_t prefix = (size_t)(marker - sheet_path);
+    size_t suffix = 17U;
+    if (prefix + suffix >= CP_PATH_CAP) {
+        return false;
+    }
+    for (size_t i = 0U; i < prefix + suffix; ++i) {
+        out[i] = sheet_path[i];
+    }
+    out[prefix + suffix] = '\0';
+    return true;
+}
+
+static int write_stub_text(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return 1;
+    }
+    bool ok = (bool)(fputs(text, file) != EOF);
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 1;
+}
+
+#ifdef COPPERLINE_TEST_WINDOWS
+typedef struct {
+    ULONG tag;
+    USHORT data_length;
+    USHORT reserved;
+    USHORT substitute_offset;
+    USHORT substitute_length;
+    USHORT print_offset;
+    USHORT print_length;
+    wchar_t path[CP_PATH_CAP + 16U];
+} StubMountPoint;
+
+static bool stub_junction(const char *link_path, const char *target_path)
+{
+    wchar_t link_wide[CP_PATH_CAP] = {0};
+    wchar_t target_wide[CP_PATH_CAP] = {0};
+    wchar_t substitute[CP_PATH_CAP + 8U] = {0};
+    int link_count = MultiByteToWideChar(CP_ACP, 0U, link_path, -1,
+                                         link_wide, (int)CP_PATH_CAP);
+    int target_count = MultiByteToWideChar(CP_ACP, 0U, target_path, -1,
+                                           target_wide, (int)CP_PATH_CAP);
+    if (link_count <= 0 || target_count <= 0) {
+        return false;
+    }
+    size_t target_len = wcslen(target_wide);
+    if (target_len + 5U > CP_PATH_CAP + 8U) {
+        return false;
+    }
+    substitute[0] = L'\\';
+    substitute[1] = L'?';
+    substitute[2] = L'?';
+    substitute[3] = L'\\';
+    for (size_t i = 0U; i < target_len; ++i) {
+        substitute[4U + i] = target_wide[i];
+    }
+    StubMountPoint buffer = {0};
+    size_t sub_len = (target_len + 4U) * sizeof(wchar_t);
+    size_t print_len = target_len * sizeof(wchar_t);
+    size_t path_offset = sub_len + sizeof(wchar_t);
+    if (sub_len > 0xFFFFU || print_len > 0xFFF0U
+        || path_offset + print_len + sizeof(wchar_t) > sizeof buffer.path) {
+        return false;
+    }
+    buffer.tag = IO_REPARSE_TAG_MOUNT_POINT;
+    buffer.substitute_offset = 0U;
+    buffer.substitute_length = (USHORT)sub_len;
+    buffer.print_offset = (USHORT)path_offset;
+    buffer.print_length = (USHORT)print_len;
+    buffer.data_length = (USHORT)(8U + path_offset + print_len + sizeof(wchar_t));
+    for (size_t i = 0U; i < target_len + 4U; ++i) {
+        buffer.path[i] = substitute[i];
+    }
+    for (size_t i = 0U; i < target_len; ++i) {
+        buffer.path[(path_offset / sizeof(wchar_t)) + i] = target_wide[i];
+    }
+    HANDLE handle = CreateFileW(link_wide, GENERIC_WRITE, 0U, NULL, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD returned = 0U;
+    BOOL ok = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, &buffer,
+        (DWORD)(8U + (size_t)buffer.data_length), NULL, 0U, &returned, NULL);
+    if (CloseHandle(handle) == 0) {
+        ok = FALSE;
+    }
+    return ok != 0;
+}
+#endif
+
+static int create_unowned_link(const char *root)
+{
+    char target[CP_PATH_CAP] = {0};
+    if (cp_platform_env_get("COPPERLINE_TEST_UNOWNED", target,
+                            sizeof target) != CP_ENV_OK) {
+        return 0;
+    }
+    char link[CP_PATH_CAP];
+    if (!cp_path_join(link, root, "unowned-link")) {
+        return 1;
+    }
+#ifdef COPPERLINE_TEST_WINDOWS
+    return stub_junction(link, target) ? 0 : 1;
+#else
+    return symlink(target, link) == 0 ? 0 : 1;
+#endif
+}
+
+static int create_stage_extras(const char *sheet_path)
+{
+    char root[CP_PATH_CAP];
+    char extra[CP_PATH_CAP];
+    char extra_dir[CP_PATH_CAP];
+    char nested[CP_PATH_CAP];
+    char sheet_tmp[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, root)
+        || !cp_path_join(extra, root, "unexpected.tmp")
+        || write_stub_text(extra, "tmp\n") != 0
+        || !cp_path_join(extra_dir, root, "extra-dir")) {
+        return 1;
+    }
+    CpDirResult made = cp_platform_mkdir(extra_dir);
+    if (made != CP_DIR_OK && made != CP_DIR_EXISTS) {
+        return 1;
+    }
+    if (!cp_path_join(nested, extra_dir, "nested.tmp")
+        || write_stub_text(nested, "nested\n") != 0
+        || !cp_copy(sheet_tmp, sizeof sheet_tmp, sheet_path)
+        || !cp_append(sheet_tmp, sizeof sheet_tmp, ".tmp")
+        || write_stub_text(sheet_tmp, "sibling\n") != 0) {
+        return 1;
+    }
+    return create_unowned_link(root);
+}
+
+static int create_deep_extra(const char *sheet_path)
+{
+    char current[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, current)) {
+        return 1;
+    }
+    for (unsigned depth = 1U; depth <= 12U; ++depth) {
+        char name[CP_NAME_CAP] = {0};
+        char next[CP_PATH_CAP];
+        CpText label;
+        cp_text_init(&label, name, sizeof name);
+        cp_text_add(&label, "d");
+        cp_text_uint(&label, (unsigned long long)depth);
+        if (label.failed || !cp_path_join(next, current, name)
+            || cp_platform_mkdir(next) != CP_DIR_OK) {
+            return 1;
+        }
+        if (!cp_copy(current, sizeof current, next)) {
+            return 1;
+        }
+    }
+    char leaf[CP_PATH_CAP];
+    if (!cp_path_join(leaf, current, "deep.tmp")
+        || write_stub_text(leaf, "deep\n") != 0) {
+        return 1;
+    }
+    return 0;
+}
+
 static int run_upgrade_stub(const char *directory, int argc, char **argv)
 {
     if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
@@ -473,6 +649,21 @@ static int run_upgrade_stub(const char *directory, int argc, char **argv)
     }
     if (marker_present(directory, "stub-create-destination")
         && create_upgrade_destination(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-extra")
+        && create_stage_extras(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-deep")
+        && create_deep_extra(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-fail")) {
+        return 3;
+    }
+    if (marker_present(directory, "stub-upgrade-sleep")) {
+        cp_platform_sleep_ms(3000U);
         return 2;
     }
     if (marker_present(directory, "stub-upgrade-noop")) {

@@ -218,25 +218,6 @@ static size_t rt_rel_depth(const char *rel)
     return depth;
 }
 
-static bool rt_parent_prefix(const char *rel, size_t depth,
-                             char out[CP_SHEET_FILE_CAP])
-{
-    if (depth == 0U) {
-        return false;
-    }
-    size_t seen = 0U;
-    for (size_t i = 0U; i < CP_SHEET_FILE_CAP && rel[i] != '\0'; ++i) {
-        if (rel[i] != '/') {
-            continue;
-        }
-        seen++;
-        if (seen == depth) {
-            return rt_copy_span(out, CP_SHEET_FILE_CAP, rel, 0U, i);
-        }
-    }
-    return false;
-}
-
 static size_t rt_tree_find(const ProjectTree *tree, const char *rel)
 {
     for (size_t i = 0U; i < tree->file_count; ++i) {
@@ -413,13 +394,6 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
 static void rt_rmdir_if_present(const char *path)
 {
     if (!cp_platform_rmdir(path)) {
-        return;
-    }
-}
-
-static void rt_unlink_if_present(const char *path)
-{
-    if (!cp_platform_unlink(path)) {
         return;
     }
 }
@@ -672,69 +646,116 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
     return true;
 }
 
-static void rt_cleanup_root_file(const char *stage_root, const char *name)
+enum { RT_CLEAN_MAX_DEPTH = CP_MAX_TREE_DEPTH + 2U,
+       RT_CLEAN_MAX_ENTRIES = 4096U };
+
+typedef struct {
+    char stack[RT_CLEAN_MAX_DEPTH][CP_PATH_CAP];
+    unsigned depth;
+    unsigned work;
+} CleanStack;
+
+static bool rt_cleanup_unlink(const char *path, CpEntryKind kind)
 {
-    char path[CP_PATH_CAP];
-    if (cp_path_join(path, stage_root, name)) {
-        rt_unlink_if_present(path);
+    if (kind == CP_ENTRY_LINK) {
+        return cp_platform_remove_link(path);
     }
+    if (kind == CP_ENTRY_FILE || kind == CP_ENTRY_OTHER) {
+        return cp_platform_unlink(path);
+    }
+    return false;
 }
 
-static void rt_remove_parent_dirs(const char *stage_root, const ProjectTree *tree,
-                                  size_t depth)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int rt_cleanup_scan_dir(const char *dir, char subdir[CP_PATH_CAP],
+                               unsigned *work)
 {
-    for (size_t i = 0U; i < tree->file_count; ++i) {
-        char parent[CP_SHEET_FILE_CAP];
+    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    size_t listed = 0U;
+    CpScanStatus scan = cp_platform_list_names(dir, names,
+                                               CP_MAX_SCAN_ENTRIES, &listed);
+    if (scan != CP_SCAN_OK) {
+        return -1;
+    }
+    *work += (unsigned)listed;
+    if (*work > RT_CLEAN_MAX_ENTRIES) {
+        return -1;
+    }
+    cp_name_sort(names, listed);
+    for (size_t i = 0U; i < listed; ++i) {
         char path[CP_PATH_CAP];
-        if (!rt_parent_prefix(tree->files[i], depth, parent)
-            || !cp_path_join(path, stage_root, parent)) {
+        if (!cp_path_join(path, dir, names[i])) {
+            return -1;
+        }
+        CpEntryKind kind = cp_platform_entry_kind(path);
+        if (kind == CP_ENTRY_NONE) {
             continue;
         }
-        rt_rmdir_if_present(path);
-    }
-}
-
-static size_t rt_tree_max_depth(const ProjectTree *tree)
-{
-    size_t max_depth = 0U;
-    for (size_t i = 0U; i < tree->file_count; ++i) {
-        size_t depth = rt_rel_depth(tree->files[i]);
-        if (depth > max_depth) {
-            max_depth = depth;
+        if (kind == CP_ENTRY_DIR) {
+            if (!cp_copy(subdir, CP_PATH_CAP, path)) {
+                return -1;
+            }
+            return 1;
+        }
+        if (!rt_cleanup_unlink(path, kind)) {
+            return -1;
         }
     }
-    return max_depth;
+    return 0;
 }
 
-static void rt_cleanup_dirs(const char *stage_root, const ProjectTree *tree)
+static bool rt_cleanup_push(CleanStack *state, const char *subdir)
 {
-    size_t max_depth = rt_tree_max_depth(tree);
-    for (size_t d = max_depth; d > 0U; --d) {
-        rt_remove_parent_dirs(stage_root, tree, d);
+    if (state->depth >= RT_CLEAN_MAX_DEPTH
+        || !cp_copy(state->stack[state->depth], CP_PATH_CAP, subdir)) {
+        return false;
     }
-    rt_rmdir_if_present(stage_root);
+    state->depth++;
+    return true;
 }
 
-static void rt_cleanup_stage(const char *stage_root, const ProjectTree *tree,
-                             const char *project_name)
+static bool rt_cleanup_tree(const char *stage_root)
 {
-    for (size_t i = 0U; i < tree->file_count; ++i) {
-        char path[CP_PATH_CAP];
-        if (!cp_path_join(path, stage_root, tree->files[i])) {
+    CpEntryKind root_kind = cp_platform_entry_kind(stage_root);
+    if (root_kind == CP_ENTRY_NONE) {
+        return true;
+    }
+    char canonical[CP_PATH_CAP];
+    if (root_kind != CP_ENTRY_DIR
+        || !cp_platform_canonical(canonical, stage_root)
+        || !cp_text_is(canonical, stage_root)) {
+        return false;
+    }
+    CleanStack state = {{{0}}, 1U, 0U};
+    if (!cp_copy(state.stack[0], CP_PATH_CAP, stage_root)) {
+        return false;
+    }
+    while (state.depth > 0U) {
+        char subdir[CP_PATH_CAP];
+        int step = rt_cleanup_scan_dir(state.stack[state.depth - 1U], subdir,
+                                       &state.work);
+        if (step < 0) {
+            return false;
+        }
+        if (step > 0) {
+            if (!rt_cleanup_push(&state, subdir)) {
+                return false;
+            }
             continue;
         }
-        rt_unlink_if_present(path);
+        if (!cp_platform_rmdir(state.stack[state.depth - 1U])) {
+            return false;
+        }
+        state.depth--;
     }
-    rt_cleanup_root_file(stage_root, "copperline-toolchain.json");
-    char prl_rel[CP_SHEET_FILE_CAP];
-    CpText rel;
-    cp_text_init(&rel, prl_rel, sizeof prl_rel);
-    cp_text_add(&rel, project_name);
-    cp_text_add(&rel, ".kicad_prl");
-    if (!rel.failed) {
-        rt_cleanup_root_file(stage_root, prl_rel);
-    }
-    rt_cleanup_dirs(stage_root, tree);
+    return true;
+}
+
+static void rt_set_cleanup_failed(CpError *error)
+{
+    cp_error_set(error, CP_STATUS_INTERNAL, "io_error", "cleanup_failed",
+        "The private staging directory could not be fully removed after a failed copy.",
+        "Inspect and remove the staging path after checking ownership, then retry with a new destination.");
 }
 
 static void rt_hash_text(uint64_t *hash, const char *text)
@@ -1762,13 +1783,19 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     bool ok = rt_execute_copy(context, request, result, &plan, &tree, stage_root,
                               &context->error);
     if (!ok) {
-        rt_cleanup_stage(stage_root, &tree, result->project_name);
+        if (!rt_cleanup_tree(stage_root)) {
+            rt_set_cleanup_failed(&context->error);
+        }
         return false;
     }
     if (!cp_platform_rename(stage_root, dest)) {
-        rt_cleanup_stage(stage_root, &tree, result->project_name);
-        return rt_set_io(&context->error, "publish_failed",
-            "Cannot publish the complete copy to its destination.");
+        if (!rt_cleanup_tree(stage_root)) {
+            rt_set_cleanup_failed(&context->error);
+        } else {
+            rt_set_io(&context->error, "publish_failed",
+                "Cannot publish the complete copy to its destination.");
+        }
+        return false;
     }
     rt_sort_changed(result);
     rt_build_summary(result);
