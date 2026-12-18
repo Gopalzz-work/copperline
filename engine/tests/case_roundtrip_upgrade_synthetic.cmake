@@ -354,6 +354,37 @@ if(mix_pos EQUAL -1)
   message(FATAL_ERROR "K3 mixed conversion must update the old sheet format")
 endif()
 
+# K3 case-insensitive sheet filename: conversion resolves the actual on-disk
+# relative path and reports it in changed_files and converted_sheets.
+if(WIN32 OR APPLE)
+  cp_make_old_project("${base}/k3-case-old")
+  file(RENAME "${base}/k3-case-old/power.kicad_sch"
+    "${base}/k3-case-old/Power.kicad_sch")
+  cp_snapshot("${base}/k3-case-old" k3_case_old_before)
+  cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_case_conv err_case_conv res_case_conv
+    roundtrip "${base}/k3-case-old" --copy "${base}/copy-k3-case-old" --convert)
+  cp_assert_eq("${res_case_conv}" "0" "K3 case conversion exit (${err_case_conv})")
+  cp_assert_empty_stderr("${err_case_conv}" "K3 case conversion")
+  cp_json_assert_on("${out_case_conv}" "K3 case conversion ok" "ok")
+  cp_json_length("${out_case_conv}" case_conv_sheets "conversion" "converted_sheets")
+  cp_assert_eq("${case_conv_sheets}" "3" "K3 case converted sheets length")
+  cp_json_assert_eq("${out_case_conv}" "Power.kicad_sch"
+    "K3 case converted Power" "conversion" "converted_sheets" 1)
+  cp_json_length("${out_case_conv}" case_conv_changed "changed_files")
+  cp_assert_eq("${case_conv_changed}" "3" "K3 case changed files length")
+  cp_json_assert_eq("${out_case_conv}" "Power.kicad_sch"
+    "K3 case changed Power" "changed_files" 0)
+  cp_assert_published("${base}/copy-k3-case-old" "K3 case conversion")
+  file(READ "${base}/copy-k3-case-old/Power.kicad_sch" case_converted)
+  string(FIND "${case_converted}" "(version 20260306)" case_pos)
+  if(case_pos EQUAL -1)
+    message(FATAL_ERROR "K3 case conversion did not upgrade Power.kicad_sch")
+  endif()
+  cp_snapshot("${base}/k3-case-old" k3_case_old_after)
+  cp_assert_unchanged("${k3_case_old_before}" "${k3_case_old_after}"
+    "K3 case source preservation")
+endif()
+
 # K3 refusal: an existing board blocks migrating only the schematic.
 cp_make_old_project("${base}/k3-board")
 file(WRITE "${base}/k3-board/roundtrip-mini.kicad_pcb"

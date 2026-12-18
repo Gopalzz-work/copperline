@@ -154,6 +154,24 @@ static bool rt_ends_with_ci(const char *text, const char *suffix)
     return true;
 }
 
+static bool rt_text_is_ci(const char *left, const char *right, size_t cap)
+{
+    if (left == NULL || right == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < cap; ++i) {
+        char a = rt_ascii_lower(left[i]);
+        char b = rt_ascii_lower(right[i]);
+        if (a != b) {
+            return false;
+        }
+        if (a == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool rt_copy_span(char *out, size_t cap, const char *text, size_t start,
                          size_t count)
@@ -665,7 +683,7 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
     }
     if (plan->edit_has_span) {
         state->edit_enabled = true;
-        state->edit_rel = request->edit_sheet;
+        state->edit_rel = plan->sheet_files[plan->edit_sheet_index];
         state->edit_value = request->edit_value;
         state->edit_span = plan->edit_span;
     }
@@ -995,8 +1013,30 @@ static bool rt_add_source_format(CpRoundtripResult *result, unsigned version)
     return true;
 }
 
-static bool rt_collect_formats(CpContext *context, CpRoundtripResult *result,
-                               RoundtripPlan *plan, bool *has_older)
+static bool rt_resolve_sheet_path(const ProjectTree *tree, const char *rel,
+                                  char out[CP_SHEET_FILE_CAP])
+{
+    size_t exact = rt_tree_find(tree, rel);
+    if (exact < tree->file_count) {
+        return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[exact]);
+    }
+    size_t matches = 0U;
+    size_t found = 0U;
+    for (size_t i = 0U; i < tree->file_count; ++i) {
+        if (rt_text_is_ci(tree->files[i], rel, CP_SHEET_FILE_CAP)) {
+            matches++;
+            found = i;
+        }
+    }
+    if (matches != 1U) {
+        return false;
+    }
+    return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[found]);
+}
+
+static bool rt_collect_formats(CpContext *context, const ProjectTree *tree,
+                               CpRoundtripResult *result, RoundtripPlan *plan,
+                               bool *has_older, CpError *error)
 {
     unsigned expected = cp_adapter_schematic_format();
     *has_older = false;
@@ -1004,10 +1044,10 @@ static bool rt_collect_formats(CpContext *context, CpRoundtripResult *result,
     plan->sheet_file_count = 0U;
     for (size_t i = 0U; i < context->sheet_count; ++i) {
         unsigned version = context->sheets[i].format_version;
-        plan->sheet_files[i][0] = '\0';
-        if (!cp_copy(plan->sheet_files[i], CP_SHEET_FILE_CAP,
-                     context->sheets[i].file)) {
-            return false;
+        if (!rt_resolve_sheet_path(tree, context->sheets[i].file,
+                                   plan->sheet_files[i])) {
+            return rt_set_input(error, "malformed_sheet",
+                "A schematic sheet file has no unambiguous on-disk identity.");
         }
         plan->sheet_formats[i] = version;
         plan->sheet_file_count++;
@@ -1021,16 +1061,30 @@ static bool rt_collect_formats(CpContext *context, CpRoundtripResult *result,
     return true;
 }
 
-static bool rt_sheet_lookup(const CpContext *context, const char *sheet,
-                            size_t *index)
+static bool rt_sheet_lookup(const CpContext *context, const RoundtripPlan *plan,
+                            const char *sheet, size_t *index)
 {
     for (size_t i = 0U; i < context->sheet_count; ++i) {
-        if (cp_text_is(context->sheets[i].file, sheet)) {
+        if (cp_text_is(context->sheets[i].file, sheet)
+            || cp_text_is(plan->sheet_files[i], sheet)) {
             *index = i;
             return true;
         }
     }
-    return false;
+    size_t matches = 0U;
+    size_t found = 0U;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (rt_text_is_ci(context->sheets[i].file, sheet, CP_SHEET_FILE_CAP)
+            || rt_text_is_ci(plan->sheet_files[i], sheet, CP_SHEET_FILE_CAP)) {
+            matches++;
+            found = i;
+        }
+    }
+    if (matches != 1U) {
+        return false;
+    }
+    *index = found;
+    return true;
 }
 
 static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *error)
@@ -1058,11 +1112,11 @@ static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *er
     return true;
 }
 
-static bool rt_read_edit_sheet(CpContext *context, size_t sheet_index,
+static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
                                size_t *len, CpError *error)
 {
     char path[CP_PATH_CAP];
-    if (!cp_path_join(path, context->root_dir, context->sheets[sheet_index].file)) {
+    if (!cp_path_join(path, context->root_dir, sheet_file)) {
         return rt_set_limit(error, "The edit sheet path exceeds the documented budget.");
     }
     CpReadStatus read = cp_project_read_bounded(context->root_dir, path,
@@ -1132,12 +1186,12 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
         return false;
     }
     size_t sheet_index = 0U;
-    if (!rt_sheet_lookup(context, request->edit_sheet, &sheet_index)) {
+    if (!rt_sheet_lookup(context, plan, request->edit_sheet, &sheet_index)) {
         return rt_set_input(error, "invalid_target",
-            "The edit sheet is not part of the project hierarchy.");
+            "The edit sheet is not an unambiguous part of the project hierarchy.");
     }
     size_t len = 0U;
-    if (!rt_read_edit_sheet(context, sheet_index, &len, error)) {
+    if (!rt_read_edit_sheet(context, plan->sheet_files[sheet_index], &len, error)) {
         return false;
     }
     plan->edit_sheet_index = sheet_index;
@@ -1146,7 +1200,7 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
     }
     plan->edit_has_span = true;
     result->edit_present = true;
-    if (!cp_copy(result->edit_sheet, CP_SHEET_FILE_CAP, request->edit_sheet)
+    if (!cp_copy(result->edit_sheet, CP_SHEET_FILE_CAP, plan->sheet_files[sheet_index])
         || !cp_copy(result->edit_reference, CP_NAME_CAP, request->edit_reference)
         || !cp_copy(result->edit_old_value, CP_NAME_CAP, plan->edit_span.old_value)
         || !cp_copy(result->edit_new_value, CP_NAME_CAP, request->edit_value)) {
@@ -1163,8 +1217,8 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
         return false;
     }
     bool has_older = false;
-    if (!rt_collect_formats(context, result, plan, &has_older)) {
-        return rt_set_limit(error, "A sheet path exceeds the documented budget.");
+    if (!rt_collect_formats(context, tree, result, plan, &has_older, error)) {
+        return false;
     }
     plan->source_digest = rt_compute_digest(context);
     result->formats_unchanged = (bool)(!has_older);
@@ -1596,8 +1650,9 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
                         .dir_count = 0U, .total_bytes = 0ULL,
                         .board_present = false};
     RoundtripPlan plan = {.sheet_files = {{0}}, .sheet_file_count = 0U,
-        .sheet_formats = {0}, .source_digest = {0U, 0U, 0U, 0U, 0U},
-        .edit_sheet_index = 0U, .edit_span = {0U, 0U, {0}}, .edit_has_span = false};
+        .sheet_formats = {0},
+        .source_digest = {0U, 0U, 0U, 0U, 0U}, .edit_sheet_index = 0U,
+        .edit_span = {0U, 0U, {0}}, .edit_has_span = false};
     if (!cp_project_open(context, request->project_path, CP_SHEET_FORMATS_UPGRADE,
                          &context->error)) {
         return false;

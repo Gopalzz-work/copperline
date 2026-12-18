@@ -304,6 +304,33 @@ cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
 cp_assert_no_partial_output("${base}/copy-u2" "conflicting modes")
 cp_assert_no_partial_output("${base}/copy-u3" "mode with edit")
 
+# Case-insensitive sheet filenames: an on-disk capitalization mismatch must
+# resolve to the actual file and apply exactly the requested edit.
+if(WIN32 OR APPLE)
+  cp_prepare_roundtrip_project("${base}/case-edit")
+  file(RENAME "${base}/case-edit/power.kicad_sch"
+    "${base}/case-edit/Power.kicad_sch")
+  cp_snapshot("${base}/case-edit" case_edit_before)
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_case_edit err_case_edit res_case_edit
+    roundtrip "${base}/case-edit" --copy "${base}/copy-case-edit"
+    --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k)
+  cp_assert_eq("${res_case_edit}" "0" "case-mismatch edit exit (${err_case_edit})")
+  cp_assert_empty_stderr("${err_case_edit}" "case-mismatch edit")
+  cp_json_assert_on("${out_case_edit}" "case-mismatch edit ok" "ok")
+  cp_json_assert_eq("${out_case_edit}" "Power.kicad_sch"
+    "case-mismatch edit sheet" "edit" "sheet")
+  cp_json_length("${out_case_edit}" case_edit_changed "changed_files")
+  cp_assert_eq("${case_edit_changed}" "1" "case-mismatch edit changed length")
+  cp_json_assert_eq("${out_case_edit}" "Power.kicad_sch"
+    "case-mismatch edit changed file" "changed_files" 0)
+  cp_assert_published("${base}/copy-case-edit" "case-mismatch edit")
+  cp_assert_file_equal("${FIXTURES}/expected/roundtrip-mini-power-47k.kicad_sch"
+    "${base}/copy-case-edit/Power.kicad_sch" "case-mismatch edit exact bytes")
+  cp_snapshot("${base}/case-edit" case_edit_after)
+  cp_assert_unchanged("${case_edit_before}" "${case_edit_after}"
+    "case-mismatch edit source preservation")
+endif()
+
 # Budget boundaries: subdirectories, file counts, nesting, file size and total.
 cp_prepare_roundtrip_project("${base}/budget-dirs")
 foreach(i RANGE 1 14)
