@@ -75,7 +75,7 @@ static bool normalize_final_unc(const wchar_t *full, DWORD count,
 static bool normalize_final_path(const wchar_t *full, DWORD count,
                                  char out[CP_PATH_CAP])
 {
-    if (out == NULL || count < 7U || count >= WIN_FINAL_CAP
+    if (full == NULL || out == NULL || count < 7U || count >= WIN_FINAL_CAP
         || full[0] != L'\\' || full[1] != L'\\' || full[2] != L'?'
         || full[3] != L'\\') {
         return false;
@@ -86,7 +86,8 @@ static bool normalize_final_path(const wchar_t *full, DWORD count,
         }
         return normalize_final_unc(full, count, out);
     }
-    if (full[5] != L':' || full[4] < 32 || full[4] > 126 || full[4] == L'"') {
+    if (full[5] != L':' || full[4] < 32 || full[4] > 126 || full[4] == L'"'
+        || (size_t)(count - 4U) >= CP_PATH_CAP) {
         return false;
     }
     for (DWORD i = 4U; i < count; ++i) {
@@ -99,6 +100,19 @@ static bool normalize_final_path(const wchar_t *full, DWORD count,
     out[count - 4U] = '\0';
     return cp_platform_is_absolute(out);
 }
+
+#ifdef COPPERLINE_TEST_WINDOWS
+bool cp_test_normalize_final_path(const wchar_t *full, size_t count,
+                                  char out[CP_PATH_CAP]);
+bool cp_test_normalize_final_path(const wchar_t *full, size_t count,
+                                  char out[CP_PATH_CAP])
+{
+    if (full == NULL || out == NULL || count > (size_t)0xFFFFFFFFU) {
+        return false;
+    }
+    return normalize_final_path(full, (DWORD)count, out);
+}
+#endif
 
 CpFileKind cp_platform_path_kind(const char *path)
 {

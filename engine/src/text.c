@@ -167,7 +167,7 @@ bool cp_path_dirname(char out[CP_PATH_CAP], const char *path)
     }
     size_t last = 0U;
     bool found = false;
-    for (size_t i = 0U; path[i] != '\0' && i < CP_PATH_CAP; ++i) {
+    for (size_t i = 0U; i < CP_PATH_CAP && path[i] != '\0'; ++i) {
         if (path[i] == '/') {
             last = i;
             found = true;
@@ -407,7 +407,7 @@ void cp_hash_fnv1a_text(uint64_t *hash, const char *text)
         return;
     }
     size_t len = 0U;
-    while (text[len] != '\0' && len < CP_PATH_CAP) {
+    while (len < CP_PATH_CAP && text[len] != '\0') {
         len++;
     }
     cp_hash_fnv1a_update(hash, (const unsigned char *)text, len);
@@ -437,7 +437,7 @@ bool cp_is_hex(const char *text, size_t min_len, size_t max_len)
         return false;
     }
     size_t len = 0U;
-    while (text[len] != '\0' && len <= max_len) {
+    while (len <= max_len && text[len] != '\0') {
         char c = text[len];
         bool digit = (bool)(c >= '0' && c <= '9');
         bool lower = (bool)(c >= 'a' && c <= 'f');

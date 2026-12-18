@@ -53,7 +53,7 @@ Discovery scans canonicalized executable paths and removes duplicates. It scans 
 - Windows: `%ProgramFiles%/KiCad/bin/kicad-cli.exe` and `%ProgramFiles%/KiCad/<version>/bin/kicad-cli.exe`.
 - POSIX: `/usr/bin`, `/usr/local/bin`, `/opt/kicad/bin`, `/snap/bin` and `/Applications/KiCad/KiCad.app/Contents/MacOS`.
 
-When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers a usable `Contents/SharedSupport` and falls back to `Contents/Resources/kicad` when `SharedSupport` is absent or empty.
+When `KICAD_SHARE` is unset, the library root is derived from the executable location. `<root>/bin/kicad-cli` maps to `<root>/share/kicad`. The macOS application bundle prefers `Contents/SharedSupport` when it contains both required library tables and both stock entries. It falls back to `Contents/Resources/kicad` when `SharedSupport` is absent, is not a directory, or lacks a required table or stock entry. If neither directory is usable, it keeps `Contents/SharedSupport`. An explicit `KICAD_SHARE` bypasses derivation.
 
 ## Selection rules
 
@@ -67,6 +67,7 @@ When `KICAD_SHARE` is unset, the library root is derived from the executable loc
 5. Otherwise, select the one compatible supported installation with `selection_reason: "single_available"`.
    - More than one compatible installation gives reason `ambiguous_toolchain`.
    - No compatible installation gives `missing_library`, `unsupported_version`, `probe_failed` or `missing_cli` as applicable.
+   - An unreadable standard installation directory during discovery gives reason `unreadable_directory`.
 
 Recovery text tells the operator how to correct the environment. The command never changes project files or global settings. Missing installations never become a missing-part result.
 
@@ -90,7 +91,7 @@ Store the portable profile in the project root as `copperline-toolchain.json`. I
 }
 ```
 
-The recorded build must name one of the tested `10.0.8` builds, using its exact commit. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
+The recorded build must name one of the tested `10.0.8` builds, using its exact commit. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys for queried fields, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
 
 ## Library checks and fingerprints
 
@@ -162,7 +163,7 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 | `6` | `timeout` | A `kicad-cli` subprocess exceeded the timeout budget |
 | `7` | `environment` | Missing CLI, invalid setting, unsupported version, ambiguous installation, missing/unreadable/mismatched library or recorded build unavailable |
 
-Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
+Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. A project directory that cannot be listed reports invalid input with reason `unreadable_project`; an unreadable standard installation directory reports environment error `unreadable_directory`. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
 
 ## Budgets and validation
 
@@ -194,7 +195,7 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 
 Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget.
 
-Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate queried JSON keys are rejected.
+Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
 
 The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and settles the owned process group before returning a probe result. Temporary capture files are outside the project and library trees, and containment compares canonical paths.
 
@@ -211,7 +212,7 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable and the test stub. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
 `cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 

@@ -234,13 +234,34 @@ file(MAKE_DIRECTORY "${case_dir}")
 cp_record_case("absent_evidence" "absent_evidence"
   "${case_dir}/absent-manifest.json" "${real_report}" "${case_dir}")
 
-# Executable binding mismatch with the test report.
+# Executable binding mismatch between two valid, differing executables.
 set(case_dir "${OUT_DIR}/executable_report_mismatch")
 file(MAKE_DIRECTORY "${case_dir}")
+get_filename_component(real_exe_ext "${real_exe}" EXT)
+set(second_exe "${case_dir}/second-copperline${real_exe_ext}")
+file(COPY_FILE "${real_exe}" "${second_exe}")
+file(APPEND "${second_exe}" "\ncopperline-second-executable\n")
+if(UNIX)
+  file(CHMOD "${second_exe}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endif()
+execute_process(COMMAND "${second_exe}" --version
+  RESULT_VARIABLE second_result OUTPUT_VARIABLE second_out
+  ERROR_VARIABLE second_err TIMEOUT 10)
+if(NOT "${second_result}" STREQUAL "0" OR NOT "${second_out}" MATCHES "^copperline ")
+  message(FATAL_ERROR "Second valid executable did not run: ${second_result} ${second_out} ${second_err}")
+endif()
+file(SHA256 "${second_exe}" second_exe_sha)
+if(second_exe_sha STREQUAL real_exe_sha)
+  message(FATAL_ERROR "Second valid executable has the retained executable hash")
+endif()
+set(second_binding "${case_dir}/second-binding.sha256")
+file(WRITE "${second_binding}" "${second_exe_sha}\n")
+file(SHA256 "${second_binding}" second_binding_sha)
 cp_write_manifest("${case_dir}/manifest.json" "${real_revision}" "${real_command}"
-  "${real_exe}" "${real_exe_sha}"
-  "0000000000000000000000000000000000000000000000000000000000000000"
-  "${real_binding}" "${real_binding_sha}" "${real_report}" "${real_report_sha}")
+  "${real_exe}" "${real_exe_sha}" "${second_exe_sha}"
+  "${second_binding}" "${second_binding_sha}" "${real_report}" "${real_report_sha}")
 cp_record_case("executable_report_mismatch" "executable_report_mismatch"
   "${case_dir}/manifest.json" "${real_report}" "${case_dir}")
 

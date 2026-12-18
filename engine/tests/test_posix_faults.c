@@ -252,6 +252,15 @@ static int write_test_file(const char *path, const char *text, // NOLINT(bugpron
     return ok ? 0 : fail_text(label, "write file failed");
 }
 
+static bool canonicalize_fixture_root(char path[CP_PATH_CAP])
+{
+    char canonical[CP_PATH_CAP];
+    if (!cp_platform_canonical(canonical, path)) {
+        return false;
+    }
+    return cp_copy(path, CP_PATH_CAP, canonical);
+}
+
 static int check_regular_read(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
                               const char *expected, const char *label)
 {
@@ -297,11 +306,11 @@ typedef struct {
 
 static int build_open_fixture(OpenFixture *fx)
 {
-    bool ok = cp_path_join(fx->inside, fx->root, "inside.txt")
+    bool ok = (bool)(cp_path_join(fx->inside, fx->root, "inside.txt")
         && cp_path_join(fx->outside_file, fx->outside, "outside.txt")
         && cp_path_join(fx->link_path, fx->root, "link.txt")
         && cp_path_join(fx->sub_path, fx->root, "sub")
-        && cp_path_join(fx->fifo_path, fx->root, "pipe");
+        && cp_path_join(fx->fifo_path, fx->root, "pipe"));
     return ok ? 0 : -1;
 }
 
@@ -358,10 +367,19 @@ static int run_open_confinement_test(void)
         || mkdtemp(fx.root) == NULL) {
         return fail_text(label, "mkdtemp root failed");
     }
+    if (!canonicalize_fixture_root(fx.root)) {
+        cleanup_quiet(fx.root, true);
+        return fail_text(label, "canonical root failed");
+    }
     if (!cp_copy(fx.outside, sizeof fx.outside, "/tmp/copperline-outside-XXXXXX")
         || mkdtemp(fx.outside) == NULL) {
         cleanup_quiet(fx.root, true);
         return fail_text(label, "mkdtemp outside failed");
+    }
+    if (!canonicalize_fixture_root(fx.outside)) {
+        cleanup_quiet(fx.outside, true);
+        cleanup_quiet(fx.root, true);
+        return fail_text(label, "canonical outside failed");
     }
     int failure = build_open_fixture(&fx) == 0 ? 0
         : fail_text(label, "path join failed");

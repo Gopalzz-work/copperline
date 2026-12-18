@@ -172,7 +172,17 @@ if(BUILD_TESTING)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  if(NOT WIN32)
+  if(WIN32)
+    add_executable(copperline-win32-fault-tests
+      engine/tests/test_win32_faults.c
+      engine/src/platform/win32.c
+      engine/src/platform/list_common.c
+      engine/src/text.c)
+    target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
+    target_compile_definitions(copperline-win32-fault-tests PRIVATE COPPERLINE_TEST_WINDOWS=1)
+    set_target_properties(copperline-win32-fault-tests PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  else()
     add_executable(copperline-posix-fault-tests
       engine/tests/test_posix_faults.c
       engine/src/platform/posix.c
@@ -202,7 +212,12 @@ if(BUILD_TESTING)
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
-  if(NOT WIN32)
+  if(WIN32)
+    add_test(NAME unit_win32_faults
+      COMMAND $<TARGET_FILE:copperline-win32-fault-tests>)
+    set_tests_properties(unit_win32_faults PROPERTIES
+      TIMEOUT 30 LABELS "production;unit;mandatory")
+  else()
     add_test(NAME unit_posix_faults
       COMMAND $<TARGET_FILE:copperline-posix-fault-tests>)
     set_tests_properties(unit_posix_faults PROPERTIES

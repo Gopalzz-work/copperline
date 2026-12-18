@@ -236,7 +236,7 @@ static bool sp_atom_is(const Sp *p, const SpToken *token, const char *word)
         return false;
     }
     size_t i = 0U;
-    while (word[i] != '\0' && i < token->len) {
+    while (i < token->len && word[i] != '\0') {
         if (p->text[token->start + i] != word[i]) {
             return false;
         }

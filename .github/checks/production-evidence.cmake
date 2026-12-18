@@ -40,6 +40,7 @@ set(REQUIRED_CASES
 )
 if(WIN32)
   list(REMOVE_ITEM REQUIRED_CASES installed_posix_descriptors unit_posix_faults)
+  list(APPEND REQUIRED_CASES unit_win32_faults)
 endif()
 
 function(cp_escape out_var input)
