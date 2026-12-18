@@ -317,6 +317,128 @@ cp_json_assert_eq("${out_citp}" "66666666-6666-4666-8666-666666666666"
 cp_json_assert_eq("${out_citp}" "nested/leaf.kicad_sch" "K3 inspect TP1 sheet"
   "selection" "sheet_file")
 
+# K3 validates actual project-local library and table format identifiers.
+cp_make_old_project("${base}/k3-old-lib")
+file(READ "${base}/k3-old-lib/roundtrip-local.kicad_sym" old_lib)
+string(REPLACE "(version 20251024)" "(version 20231120)" old_lib "${old_lib}")
+file(WRITE "${base}/k3-old-lib/roundtrip-local.kicad_sym" "${old_lib}")
+cp_snapshot("${base}/k3-old-lib" k3_old_lib_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_old_lib err_old_lib res_old_lib
+  roundtrip "${base}/k3-old-lib" --copy "${base}/copy-k3-old-lib" --convert)
+cp_expect_error("${res_old_lib}" "${out_old_lib}" "4" "unsupported_format"
+  "unsupported_format" "old local symbol format")
+cp_assert_empty_stderr("${err_old_lib}" "old local symbol format")
+cp_assert_no_partial_output("${base}/copy-k3-old-lib" "old local symbol format")
+cp_snapshot("${base}/k3-old-lib" k3_old_lib_after)
+cp_assert_unchanged("${k3_old_lib_before}" "${k3_old_lib_after}"
+  "old local symbol format source preservation")
+
+cp_make_old_project("${base}/k3-old-table")
+file(READ "${base}/k3-old-table/sym-lib-table" old_table)
+string(REPLACE "(version 7)" "(version 5)" old_table "${old_table}")
+file(WRITE "${base}/k3-old-table/sym-lib-table" "${old_table}")
+cp_snapshot("${base}/k3-old-table" k3_old_table_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_old_table err_old_table res_old_table
+  roundtrip "${base}/k3-old-table" --copy "${base}/copy-k3-old-table" --convert)
+cp_expect_error("${res_old_table}" "${out_old_table}" "4" "unsupported_format"
+  "unsupported_format" "old local library table format")
+cp_assert_no_partial_output("${base}/copy-k3-old-table" "old local library table format")
+cp_snapshot("${base}/k3-old-table" k3_old_table_after)
+cp_assert_unchanged("${k3_old_table_before}" "${k3_old_table_after}"
+  "old local library table format source preservation")
+
+cp_make_old_project("${base}/k3-old-footprint")
+file(MAKE_DIRECTORY "${base}/k3-old-footprint/local.pretty")
+file(WRITE "${base}/k3-old-footprint/local.pretty/R.kicad_mod"
+  "(footprint \"R\" (version 20231120) (generator \"pcbnew\"))\n")
+cp_snapshot("${base}/k3-old-footprint" k3_old_fp_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_old_fp err_old_fp res_old_fp
+  roundtrip "${base}/k3-old-footprint" --copy "${base}/copy-k3-old-footprint" --convert)
+cp_expect_error("${res_old_fp}" "${out_old_fp}" "4" "unsupported_format"
+  "unsupported_format" "old local footprint format")
+cp_assert_no_partial_output("${base}/copy-k3-old-footprint" "old local footprint format")
+cp_snapshot("${base}/k3-old-footprint" k3_old_fp_after)
+cp_assert_unchanged("${k3_old_fp_before}" "${k3_old_fp_after}"
+  "old local footprint format source preservation")
+
+cp_make_old_project("${base}/k3-old-fp-table")
+file(WRITE "${base}/k3-old-fp-table/fp-lib-table"
+  "(fp_lib_table (version 5) (lib (name \"Local\") (type \"KiCad\") (uri \"local.pretty\")))\n")
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_old_fpt err_old_fpt res_old_fpt
+  roundtrip "${base}/k3-old-fp-table" --copy "${base}/copy-k3-old-fp-table" --convert)
+cp_expect_error("${res_old_fpt}" "${out_old_fpt}" "4" "unsupported_format"
+  "unsupported_format" "old local footprint table format")
+cp_assert_no_partial_output("${base}/copy-k3-old-fp-table" "old local footprint table format")
+
+cp_make_old_project("${base}/k3-malformed-lib")
+file(WRITE "${base}/k3-malformed-lib/roundtrip-local.kicad_sym"
+  "(kicad_symbol_lib (version 20251024) (symbol \"TP\"\n")
+cp_snapshot("${base}/k3-malformed-lib" k3_bad_lib_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_bad_lib err_bad_lib res_bad_lib
+  roundtrip "${base}/k3-malformed-lib" --copy "${base}/copy-k3-malformed-lib" --convert)
+cp_expect_error("${res_bad_lib}" "${out_bad_lib}" "2" "invalid_input"
+  "malformed_library" "malformed local symbol library")
+cp_assert_no_partial_output("${base}/copy-k3-malformed-lib" "malformed local symbol library")
+cp_snapshot("${base}/k3-malformed-lib" k3_bad_lib_after)
+cp_assert_unchanged("${k3_bad_lib_before}" "${k3_bad_lib_after}"
+  "malformed local symbol library source preservation")
+
+cp_make_old_project("${base}/k3-malformed-table")
+file(WRITE "${base}/k3-malformed-table/sym-lib-table" "(sym_lib_table (version 7)\n")
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_bad_table err_bad_table res_bad_table
+  roundtrip "${base}/k3-malformed-table" --copy "${base}/copy-k3-malformed-table" --convert)
+cp_expect_error("${res_bad_table}" "${out_bad_table}" "2" "invalid_input"
+  "malformed_library" "malformed local library table")
+cp_assert_no_partial_output("${base}/copy-k3-malformed-table" "malformed local library table")
+
+# Valid local footprint and tables keep byte identity and report actual formats.
+cp_make_old_project("${base}/k3-local-control")
+file(MAKE_DIRECTORY "${base}/k3-local-control/local.pretty")
+file(WRITE "${base}/k3-local-control/local.pretty/R.kicad_mod"
+  "(footprint \"R\" (version 20260206) (generator \"pcbnew\"))\n")
+file(WRITE "${base}/k3-local-control/fp-lib-table"
+  "(fp_lib_table (version 7) (lib (name \"Local\") (type \"KiCad\") (uri \"local.pretty\")))\n")
+cp_snapshot("${base}/k3-local-control" k3_local_control_before)
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_local_control err_local_control res_local_control
+  roundtrip "${base}/k3-local-control" --copy "${base}/copy-k3-local-control" --convert)
+cp_assert_eq("${res_local_control}" "0" "K3 local format control exit (${err_local_control})")
+cp_json_assert_on("${out_local_control}" "K3 local format control ok" "ok")
+cp_json_assert_eq("${out_local_control}" "20251024" "K3 local format symbol reported"
+  "formats" "symbol")
+cp_json_assert_eq("${out_local_control}" "20260206" "K3 local format footprint reported"
+  "formats" "footprint")
+cp_json_assert_eq("${out_local_control}" "7" "K3 local format table reported"
+  "formats" "library_table")
+cp_assert_published("${base}/copy-k3-local-control" "K3 local format control")
+foreach(rel roundtrip-local.kicad_sym sym-lib-table fp-lib-table
+  local.pretty/R.kicad_mod roundtrip-mini.kicad_pro roundtrip-mini.kicad_dru)
+  cp_assert_file_equal("${base}/k3-local-control/${rel}"
+    "${base}/copy-k3-local-control/${rel}" "K3 local format preserved ${rel}")
+endforeach()
+cp_snapshot("${base}/k3-local-control" k3_local_control_after)
+cp_assert_unchanged("${k3_local_control_before}" "${k3_local_control_after}"
+  "K3 local format control source preservation")
+
+cp_prepare_roundtrip_project("${base}/rt-old-lib")
+file(READ "${base}/rt-old-lib/roundtrip-local.kicad_sym" rt_lib)
+string(REPLACE "(version 20251024)" "(version 20231120)" rt_lib "${rt_lib}")
+file(WRITE "${base}/rt-old-lib/roundtrip-local.kicad_sym" "${rt_lib}")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_rt_lib err_rt_lib res_rt_lib
+  roundtrip "${base}/rt-old-lib" --copy "${base}/copy-rt-old-lib")
+cp_expect_error("${res_rt_lib}" "${out_rt_lib}" "4" "unsupported_format"
+  "unsupported_format" "old local symbol format round trip")
+cp_assert_no_partial_output("${base}/copy-rt-old-lib" "old local symbol format round trip")
+
+cp_prepare_roundtrip_project("${base}/k2-old-table")
+file(READ "${base}/k2-old-table/sym-lib-table" k2_table)
+string(REPLACE "(version 7)" "(version 5)" k2_table "${k2_table}")
+file(WRITE "${base}/k2-old-table/sym-lib-table" "${k2_table}")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_k2_table err_k2_table res_k2_table
+  roundtrip "${base}/k2-old-table" --copy "${base}/copy-k2-old-table" --toolchain-only)
+cp_expect_error("${res_k2_table}" "${out_k2_table}" "4" "unsupported_format"
+  "unsupported_format" "old local library table toolchain only")
+cp_assert_no_partial_output("${base}/copy-k2-old-table" "old local library table toolchain only")
+
 # K3 conversion only rewrites sheets whose format identifier changed.
 cp_prepare_roundtrip_project("${base}/k3-mixed")
 file(READ "${base}/k3-mixed/power.kicad_sch" mixed_power)

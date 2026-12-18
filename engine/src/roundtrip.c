@@ -108,6 +108,10 @@ void cp_roundtrip_result_init(CpRoundtripResult *result)
     result->formats_unchanged = true;
     result->libraries_unchanged = true;
     result->semantic_identity_preserved = true;
+    result->format_schematic = cp_adapter_schematic_format();
+    result->format_symbol = cp_adapter_symbol_format();
+    result->format_footprint = cp_adapter_footprint_format();
+    result->format_table = cp_adapter_table_format();
 }
 
 const char *cp_roundtrip_mode_name(CpRoundtripMode mode)
@@ -1004,6 +1008,102 @@ static bool rt_resolve_sheet_path(const ProjectTree *tree, const char *rel,
     return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[found]);
 }
 
+static bool rt_basename_is_ci(const char *rel, const char *name)
+{
+    size_t start = 0U;
+    for (size_t i = 0U; i < CP_SHEET_FILE_CAP && rel[i] != '\0'; ++i) {
+        if (rel[i] == '/') {
+            start = i + 1U;
+        }
+    }
+    return rt_text_is_ci(rel + start, name, CP_NAME_CAP);
+}
+
+static bool rt_project_lib_kind(const char *rel, CpProjectLibKind *kind)
+{
+    if (rt_ends_with_ci(rel, ".kicad_sym")) {
+        *kind = CP_PROJECT_LIB_SYMBOLS;
+        return true;
+    }
+    if (rt_ends_with_ci(rel, ".kicad_mod")) {
+        *kind = CP_PROJECT_LIB_FOOTPRINTS;
+        return true;
+    }
+    if (rt_basename_is_ci(rel, "sym-lib-table")) {
+        *kind = CP_PROJECT_LIB_TABLE_SYMBOLS;
+        return true;
+    }
+    if (rt_basename_is_ci(rel, "fp-lib-table")) {
+        *kind = CP_PROJECT_LIB_TABLE_FOOTPRINTS;
+        return true;
+    }
+    return false;
+}
+
+static unsigned rt_expected_project_format(CpProjectLibKind kind)
+{
+    if (kind == CP_PROJECT_LIB_SYMBOLS) {
+        return cp_adapter_symbol_format();
+    }
+    if (kind == CP_PROJECT_LIB_FOOTPRINTS) {
+        return cp_adapter_footprint_format();
+    }
+    return cp_adapter_table_format();
+}
+
+static bool rt_validate_project_file(const CpContext *context, const char *rel,
+                                     CpProjectLibKind kind,
+                                     CpRoundtripResult *result, CpError *error)
+{
+    char path[CP_PATH_CAP];
+    unsigned version = 0U;
+    if (!cp_path_join(path, context->root_dir, rel)) {
+        return rt_set_limit(error, "A project library path exceeds the documented budget.");
+    }
+    CpLibStatus status = cp_adapter_project_format(context->root_dir, path, kind,
+                                                   &version);
+    if (status == CP_LIB_UNREADABLE || status == CP_LIB_MISSING) {
+        return rt_set_input(error, "unreadable_project",
+            "A project-local library or library table cannot be read.");
+    }
+    if (status == CP_LIB_LIMIT) {
+        return rt_set_limit(error,
+            "A project-local library or library table exceeds the documented read budget.");
+    }
+    if (status != CP_LIB_OK) {
+        return rt_set_input(error, "malformed_library",
+            "A project-local library or library table is malformed or lacks a format identifier.");
+    }
+    if (version != rt_expected_project_format(kind)) {
+        return rt_set_format(error, "unsupported_format",
+            "A project-local library or library table uses an unsupported format identifier.",
+            "Convert the project with a supported KiCad workflow that includes library formats; Copperline does not rewrite library files.");
+    }
+    if (kind == CP_PROJECT_LIB_SYMBOLS) {
+        result->format_symbol = version;
+    } else if (kind == CP_PROJECT_LIB_FOOTPRINTS) {
+        result->format_footprint = version;
+    } else {
+        result->format_table = version;
+    }
+    return true;
+}
+
+static bool rt_validate_project_formats(const CpContext *context,
+                                        const ProjectTree *tree,
+                                        CpRoundtripResult *result, CpError *error)
+{
+    for (size_t i = 0U; i < tree->file_count; ++i) {
+        CpProjectLibKind kind = CP_PROJECT_LIB_SYMBOLS;
+        if (rt_project_lib_kind(tree->files[i], &kind)
+            && !rt_validate_project_file(context, tree->files[i], kind,
+                                         result, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool rt_collect_formats(CpContext *context, const ProjectTree *tree,
                                CpRoundtripResult *result, RoundtripPlan *plan,
                                bool *has_older, CpError *error)
@@ -1188,6 +1288,9 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
     }
     bool has_older = false;
     if (!rt_collect_formats(context, tree, result, plan, &has_older, error)) {
+        return false;
+    }
+    if (!rt_validate_project_formats(context, tree, result, error)) {
         return false;
     }
     plan->source_digest = rt_compute_digest(context);

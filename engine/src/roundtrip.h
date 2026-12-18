@@ -74,6 +74,10 @@ typedef struct {
     bool conversion_required;
     bool conversion_performed;
     bool semantic_identity_preserved;
+    unsigned format_schematic;
+    unsigned format_symbol;
+    unsigned format_footprint;
+    unsigned format_table;
     unsigned source_formats[CP_MAX_SHEETS];
     size_t source_format_count;
     char converted_sheets[CP_MAX_SHEETS][CP_SHEET_FILE_CAP];

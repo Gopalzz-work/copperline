@@ -589,18 +589,18 @@ bool cp_report_write(const CpContext *context, FILE *out)
     return true;
 }
 
-static void rt_write_formats(Rw *w)
+static void rt_write_formats(Rw *w, const CpRoundtripResult *result)
 {
     bool first = true;
     rw_char(w, '{');
     rw_pair_uint(w, &first, "schematic",
-                 (unsigned long long)cp_adapter_schematic_format());
+                 (unsigned long long)result->format_schematic);
     rw_pair_uint(w, &first, "symbol",
-                 (unsigned long long)cp_adapter_symbol_format());
+                 (unsigned long long)result->format_symbol);
     rw_pair_uint(w, &first, "footprint",
-                 (unsigned long long)cp_adapter_footprint_format());
+                 (unsigned long long)result->format_footprint);
     rw_pair_uint(w, &first, "library_table",
-                 (unsigned long long)cp_adapter_table_format());
+                 (unsigned long long)result->format_table);
     rw_char(w, '}');
 }
 
@@ -782,7 +782,7 @@ static void rt_write_conversion(Rw *w, const CpRoundtripResult *result)
     }
     rw_char(w, ']');
     rw_pair_uint(w, &first, "target_schematic_format",
-                 (unsigned long long)cp_adapter_schematic_format());
+                 (unsigned long long)result->format_schematic);
     rw_comma(w, &first);
     rw_key(w, "converted_sheets");
     rt_write_string_array(w, &result->converted_sheets[0][0],
@@ -804,7 +804,7 @@ static void rt_write_success(Rw *w, const CpRoundtripResult *result)
     rt_write_string_array(w, &result->changed_files[0][0],
                           (unsigned long long)result->changed_count);
     rw_raw(w, ",\"formats\":");
-    rt_write_formats(w);
+    rt_write_formats(w, result);
     rw_raw(w, ",\"toolchain\":");
     rt_write_toolchain(w, &result->toolchain);
     rw_raw(w, ",\"edit\":");
