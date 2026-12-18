@@ -304,6 +304,32 @@ cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
 cp_assert_no_partial_output("${base}/copy-u2" "conflicting modes")
 cp_assert_no_partial_output("${base}/copy-u3" "mode with edit")
 
+# Drive-root destination parent split must keep the root separator.
+if(WIN32)
+  cp_prepare_roundtrip_project("${base}/drive-root-src")
+  cp_snapshot("${base}/drive-root-src" drive_root_before)
+  string(SUBSTRING "${base}" 0 2 drive_prefix)
+  string(RANDOM LENGTH 16 ALPHABET "0123456789abcdef" drive_token)
+  set(drive_dest "${drive_prefix}/${drive_token}-copperline")
+  if(EXISTS "${drive_dest}" OR EXISTS "${drive_dest}.copperline-stage")
+    message(FATAL_ERROR "Drive root destination already exists: ${drive_dest}")
+  endif()
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_drive err_drive res_drive
+    roundtrip "${base}/drive-root-src" --copy "${drive_dest}")
+  cp_assert_eq("${res_drive}" "0" "drive root destination exit (${err_drive})")
+  cp_assert_empty_stderr("${err_drive}" "drive root destination")
+  cp_json_assert_on("${out_drive}" "drive root destination ok" "ok")
+  cp_json_assert_eq("${out_drive}" "7" "drive root copy file count"
+    "copy" "file_count")
+  cp_assert_published("${drive_dest}" "drive root destination")
+  cp_assert_file_equal("${base}/drive-root-src/roundtrip-mini.kicad_pro"
+    "${drive_dest}/roundtrip-mini.kicad_pro" "drive root copied project")
+  cp_snapshot("${base}/drive-root-src" drive_root_after)
+  cp_assert_unchanged("${drive_root_before}" "${drive_root_after}"
+    "drive root source preservation")
+  file(REMOVE_RECURSE "${drive_dest}")
+endif()
+
 # Case-insensitive sheet filenames: an on-disk capitalization mismatch must
 # resolve to the actual file and apply exactly the requested edit.
 if(WIN32 OR APPLE)

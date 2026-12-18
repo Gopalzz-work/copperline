@@ -189,6 +189,71 @@ bool cp_path_dirname(char out[CP_PATH_CAP], const char *path)
     return out[0] != '\0';
 }
 
+static bool path_separator(char c)
+{
+    return (bool)(c == '/' || c == '\\');
+}
+
+static bool drive_letter(char c)
+{
+    return (bool)((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+}
+
+static bool drive_root_before_separator(const char *path, size_t last)
+{
+    if (last == 2U && path[1] == ':' && drive_letter(path[0])) {
+        return true;
+    }
+    return (bool)(last == 6U && path[0] == '\\' && path[1] == '\\'
+        && path[2] == '?' && path[3] == '\\' && path[5] == ':'
+        && drive_letter(path[4]));
+}
+
+bool cp_path_split_parent(char parent[CP_PATH_CAP], char base[CP_NAME_CAP],
+                          const char *path)
+{
+    if (parent == NULL || base == NULL || path == NULL) {
+        return false;
+    }
+    size_t len = 0U;
+    while (len < CP_PATH_CAP && path[len] != '\0') {
+        len++;
+    }
+    if (len == 0U || len >= CP_PATH_CAP - 1U) {
+        return false;
+    }
+    size_t last = len;
+    bool found = false;
+    for (size_t i = 0U; i < len; ++i) {
+        if (path_separator(path[i])) {
+            last = i;
+            found = true;
+        }
+    }
+    if (!found || last + 1U >= len || len - last - 1U >= CP_NAME_CAP) {
+        return false;
+    }
+    size_t base_len = len - last - 1U;
+    for (size_t i = 0U; i < base_len; ++i) {
+        base[i] = path[last + 1U + i];
+    }
+    base[base_len] = '\0';
+    if (!cp_is_relative_name(base)) {
+        return false;
+    }
+    size_t parent_len = last;
+    if (last == 0U) {
+        parent_len = 1U;
+    } else if (drive_root_before_separator(path, last)) {
+        parent_len = last + 1U;
+    }
+    for (size_t i = 0U; i < parent_len; ++i) {
+        parent[i] = path[i];
+    }
+    parent[parent_len] = '\0';
+    return true;
+}
+
 CpPathNameResult cp_path_basename(char out[CP_NAME_CAP], const char *path)
 {
     if (out == NULL || path == NULL || path[0] == '\0') {

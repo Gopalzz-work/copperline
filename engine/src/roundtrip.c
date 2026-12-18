@@ -350,40 +350,10 @@ static bool scan_project_tree(const char *root, ProjectTree *tree, CpError *erro
     return true;
 }
 
-static bool rt_has_sep(char c)
-{
-    return (bool)(c == '/' || c == '\\');
-}
-
 static bool rt_split_copy_path(const char *path, char parent[CP_PATH_CAP],
                                char base[CP_NAME_CAP])
 {
-    size_t len = rt_text_len(path, CP_PATH_CAP);
-    if (len == 0U || len >= CP_PATH_CAP - 1U) {
-        return false;
-    }
-    size_t last = len;
-    for (size_t i = 0U; i < len; ++i) {
-        if (rt_has_sep(path[i])) {
-            last = i;
-        }
-    }
-    if (last == len || last + 1U >= len) {
-        return false;
-    }
-    size_t base_len = len - last - 1U;
-    if (last == 0U) {
-        if (!cp_copy(parent, CP_PATH_CAP, "/")) {
-            return false;
-        }
-    } else if (!rt_copy_span(parent, CP_PATH_CAP, path, 0U, last)) {
-        return false;
-    }
-    if (base_len >= CP_NAME_CAP || !rt_copy_span(base, CP_NAME_CAP, path,
-                                                  last + 1U, base_len)) {
-        return false;
-    }
-    return cp_is_relative_name(base);
+    return cp_path_split_parent(parent, base, path);
 }
 
 static bool rt_stage_path(char out[CP_PATH_CAP], const char *dest)
