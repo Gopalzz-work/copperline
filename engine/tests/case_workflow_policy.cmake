@@ -1,6 +1,7 @@
 # Prove the workflow policy accepts the repository workflow and rejects
 # mutations for runners, permissions, pins, secrets, credential isolation,
 # retained diagnostic artifacts and aggregate required job dependencies.
+cmake_policy(SET CMP0054 NEW)
 foreach(required POLICY_SCRIPT SOURCE_DIR WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")

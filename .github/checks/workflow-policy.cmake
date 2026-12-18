@@ -5,6 +5,7 @@
 #   cmake -DWORKFLOW=<verify.yml> [-DEXPECTED_REQUIRED_JOBS=a,b,c]
 #         [-DRESULT=<json>] -P .github/checks/workflow-policy.cmake
 
+cmake_policy(SET CMP0054 NEW)
 function(cp_wp_escape out_var input)
   set(v "${input}")
   string(REPLACE "\\" "\\\\" v "${v}")

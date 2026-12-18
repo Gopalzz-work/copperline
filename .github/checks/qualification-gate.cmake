@@ -9,6 +9,7 @@
 #         -DEXPECTED_FIXTURE_ID=inspect-mini
 #         -P .github/checks/qualification-gate.cmake
 
+cmake_policy(SET CMP0054 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/qualification-canonical.cmake")
 
 set(REQUIRED_QUALIFICATION_OPERATIONS

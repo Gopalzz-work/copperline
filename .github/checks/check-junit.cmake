@@ -4,6 +4,7 @@
 #   cmake -DJUNIT=<file> -DPLATFORM=posix|windows [-DSYNTHETIC_ONLY=ON]
 #         [-DRESULT=<json>] -P .github/checks/check-junit.cmake
 
+cmake_policy(SET CMP0054 NEW)
 if(NOT DEFINED JUNIT OR "${JUNIT}" STREQUAL "")
   message(FATAL_ERROR "JUNIT is required")
 endif()

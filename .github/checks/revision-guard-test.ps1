@@ -121,6 +121,10 @@ try {
   if (Test-Path -LiteralPath (Join-Path $dirtyEngine "evidence\matrix\check-Release.json")) {
     Fail "msvc-engine.ps1 wrote result evidence on dirty input"
   }
+  # The Actions pwsh wrapper exits with LASTEXITCODE after this script. Clear
+  # the expected negative child status so a passing proof returns 0; real
+  # failures above throw and still propagate.
+  $global:LASTEXITCODE = 0
   Write-Host "PASS dirty runner rejected: msvc-engine"
   Write-Host "PASS revision guard properties: $tmpRoot"
 } finally {

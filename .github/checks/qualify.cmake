@@ -13,6 +13,9 @@
 #         [-DCURRENT_INSTALLER_SHA256=<sha>] [-DCANDIDATE_INSTALLER_SHA256=<sha>]
 #         -P .github/checks/qualify.cmake
 
+# Script mode leaves CMP0054 unset on CMake 3.x. Evaluate quoted literals as
+# literals so variables named like literals (supported, ok) keep branches true.
+cmake_policy(SET CMP0054 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/qualification-canonical.cmake")
 
 set(REQUIRED_QUALIFICATION_OPERATIONS

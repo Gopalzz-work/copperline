@@ -10,6 +10,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_junit_check
   unit_qualification_gate
   unit_workflow_policy
+  unit_script_policy
   unit_cmake_config
   installed_qualification
   installed_inspect_synthetic

@@ -132,7 +132,7 @@ jobs:
             installed_inspect_synthetic installed_tested_builds \
             unit_profile_data fuzz_replay unit_coverage_gate \
             unit_junit_check unit_qualification_gate unit_workflow_policy \
-            installed_qualification \
+            unit_script_policy installed_qualification \
             installed_input_preservation \
             installed_s6_missing_cli installed_s6_unsupported_version \
             installed_s6_missing_symbols installed_s6_missing_footprints \
@@ -230,6 +230,8 @@ jobs:
       - *trial
       - name: Test revision guard failure proofs
         run: ./.github/checks/revision-guard-test.ps1
+      - name: Test PowerShell Actions wrapper exit propagation
+        run: ./.github/checks/revision-guard-wrapper-test.ps1
       - name: Install signed MSYS2 UCRT64 jq package
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -398,6 +400,7 @@ jobs:
       - if: matrix.check == 'engine-fuzz'
         run: |
           sudo apt-get install -y afl++
+          bash .github/checks/engine-fuzz-test.sh
           bash .github/checks/engine-fuzz.sh
       - if: matrix.check == 'engine-qualify'
         run: bash .github/checks/engine-qualify.sh

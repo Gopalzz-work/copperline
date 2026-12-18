@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 # Qualification and K2 data-only tested build acceptance.

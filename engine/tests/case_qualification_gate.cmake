@@ -1,6 +1,7 @@
 # Exercise the qualification gate on synthetic copperline.qualification.v1
 # reports. Prove positive acceptance, missing required results, stale hashes,
 # wrong fingerprints, rejected candidates and manifest mismatches.
+cmake_policy(SET CMP0054 NEW)
 foreach(required GATE_SCRIPT SOURCE_DIR WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")

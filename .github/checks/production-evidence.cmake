@@ -5,6 +5,7 @@
 #   cmake -DMODE=check -DMANIFEST=... -DEXPECTED_REVISION=... [-DRESULT=...] \
 #         -P .github/checks/production-evidence.cmake
 
+cmake_policy(SET CMP0054 NEW)
 if(NOT DEFINED MODE)
   message(FATAL_ERROR "MODE is required")
 endif()

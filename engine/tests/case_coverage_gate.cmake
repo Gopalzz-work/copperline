@@ -2,6 +2,7 @@
 # thresholds, missing or zero measurements, empty coverage and below-threshold
 # lines and branches. Synthetic reports are independent of the build.
 
+cmake_policy(SET CMP0054 NEW)
 foreach(required GATE_SCRIPT WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")

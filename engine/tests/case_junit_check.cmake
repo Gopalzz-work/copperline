@@ -1,6 +1,7 @@
 # Prove that the generic JUnit gate rejects empty, zero-test, missing, skipped,
 # duplicate, mismatched and failed mandatory case reports, and accepts a valid
 # synthetic hosted report for the platform case list.
+cmake_policy(SET CMP0054 NEW)
 foreach(required CHECK_SCRIPT REQUIRED_CASES_FILE WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")

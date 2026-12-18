@@ -394,6 +394,14 @@ if(BUILD_TESTING)
   set_tests_properties(unit_workflow_policy PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
     LABELS "production;unit;mandatory")
+  add_test(NAME unit_script_policy
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_script_policy.cmake")
+  set_tests_properties(unit_script_policy PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
   add_test(NAME fuzz_replay
     COMMAND ${CMAKE_COMMAND}
       "-DFUZZ_EXE=$<TARGET_FILE:copperline-fuzz-parser>"

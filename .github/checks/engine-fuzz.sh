@@ -2,6 +2,8 @@
 # Bounded pull-request parser fuzzing for the owned C11 engine with AFL++ and
 # ASan. Every parser mode replays the saved corpus first and requires a bounded
 # run with executions and no crashes or hangs. Logs and stats are retained.
+# Optional environment for tests:
+#   COPPERLINE_CORE_PATTERN_FILE=<path>  Read and update a fake core pattern file.
 set -euo pipefail
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -30,6 +32,42 @@ for tool in afl-clang-fast afl-fuzz; do
     fail "required fuzz tool is missing: ${tool}"
   fi
 done
+
+# AFL++ refuses a pipe core_pattern because crashes would be handled outside
+# waitpid(). Mirror the existing hosted fuzz job: set core on a disposable
+# GitHub-hosted runner and verify the readback. Never change a local host or
+# disable AFL++ crash detection.
+core_pattern_file="${COPPERLINE_CORE_PATTERN_FILE:-/proc/sys/kernel/core_pattern}"
+ensure_crash_reporting() {
+  if [[ ! -r "$core_pattern_file" ]]; then
+    fail "cannot read crash reporting setting: ${core_pattern_file}"
+  fi
+  local pattern
+  pattern="$(tr -d '\r\n' < "$core_pattern_file")"
+  if [[ "$pattern" == "|"* ]]; then
+    if [[ "${GITHUB_ACTIONS:-}" != "true" \
+       || "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]]; then
+      fail "core_pattern sends crashes to a pipe (${pattern}); refusing to change host configuration or disable crash detection outside a disposable GitHub-hosted runner"
+    fi
+    command -v sudo >/dev/null 2>&1 ||
+      fail "sudo is required to set kernel.core_pattern=core on the hosted runner"
+    echo "core_pattern_before=${pattern}" | tee -a "$log"
+    if ! sudo sysctl -w kernel.core_pattern=core 2>&1 | tee -a "$log"; then
+      fail "could not set kernel.core_pattern=core on the hosted runner; crash detection would be unreliable"
+    fi
+    pattern="$(tr -d '\r\n' < "$core_pattern_file")"
+    if [[ "$pattern" != "core" ]]; then
+      fail "kernel.core_pattern readback is '${pattern}', expected 'core'; crash detection would be unreliable"
+    fi
+  fi
+  if [[ -z "$pattern" ]]; then
+    fail "crash reporting setting is empty: ${core_pattern_file}"
+  fi
+  echo "core_pattern=${pattern}" | tee -a "$log"
+}
+ensure_crash_reporting
+# Keep AFL++ crash detection enabled even if the caller exported the bypass.
+unset AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES
 
 export AFL_USE_ASAN=1
 export AFL_NO_UI=1

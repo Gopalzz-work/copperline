@@ -1,6 +1,7 @@
 # Exercise the versioned KiCad tested-build profile data loader.
 # A compatible build patch is added by profile data only; malformed data fails.
 
+cmake_policy(SET CMP0054 NEW)
 if(NOT DEFINED MODULE OR "${MODULE}" STREQUAL ""
    OR NOT DEFINED DEFAULT_PROFILE OR "${DEFAULT_PROFILE}" STREQUAL ""
    OR NOT DEFINED WORK OR "${WORK}" STREQUAL "")

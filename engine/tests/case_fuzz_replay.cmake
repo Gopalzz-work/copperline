@@ -1,6 +1,7 @@
 # Replay the saved parser fuzz corpus through the bounded fuzz harness.
 # Fail when the corpus or a mode is empty, a replay crashes or times out, or
 # the bounded oversized input path fails. The corpus is redistributable.
+cmake_policy(SET CMP0054 NEW)
 foreach(required FUZZ_EXE CORPUS_DIR SYNTHETIC_SHARE WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")

@@ -6,6 +6,7 @@
 #         -DRESULT=<result.json>
 #         -P .github/checks/coverage-gate.cmake
 
+cmake_policy(SET CMP0054 NEW)
 function(cp_escape out_var input)
   set(value "${input}")
   string(REPLACE "\\" "\\\\" value "${value}")
