@@ -13,6 +13,11 @@ set(base "${WORK}/qualification")
 file(REMOVE_RECURSE "${base}")
 file(MAKE_DIRECTORY "${base}")
 
+if(NOT DEFINED ENGINE_WRAPPER OR "${ENGINE_WRAPPER}" STREQUAL ""
+   OR NOT EXISTS "${ENGINE_WRAPPER}")
+  message(FATAL_ERROR "installed_qualification requires ENGINE_WRAPPER")
+endif()
+
 find_program(NINJA_EXE ninja)
 if(NOT NINJA_EXE)
   message(FATAL_ERROR "installed_qualification requires ninja")
@@ -20,7 +25,43 @@ endif()
 
 set(official "e432beac2668303194ba2040274f9e5efe773fc0")
 set(ubuntu "0000000000000000000000000000000000000000")
-set(candidate "abcdef0123456789abcdef0123456789abcdef01")
+
+# Pick a reviewed candidate commit that the current default profile does not
+# already list, so the K2 negative proof stays valid as the list grows.
+file(READ "${SOURCE_DIR}/profiles/kicad-10-builds.json" default_profile_json)
+string(JSON default_build_count ERROR_VARIABLE default_count_error LENGTH
+  "${default_profile_json}" "builds")
+if(NOT default_count_error STREQUAL "" AND NOT default_count_error STREQUAL "NOTFOUND")
+  message(FATAL_ERROR "Cannot count default profile builds: ${default_count_error}")
+endif()
+set(default_builds "")
+if(default_build_count GREATER 0)
+  math(EXPR default_last "${default_build_count}-1")
+  foreach(index RANGE 0 ${default_last})
+    string(JSON listed_commit GET "${default_profile_json}" "builds" ${index})
+    list(APPEND default_builds "${listed_commit}")
+  endforeach()
+endif()
+list(FIND default_builds "${official}" official_index)
+if(official_index EQUAL -1)
+  message(FATAL_ERROR "default profile lost the official build")
+endif()
+list(FIND default_builds "${ubuntu}" ubuntu_index)
+if(ubuntu_index EQUAL -1)
+  message(FATAL_ERROR "default profile lost the Ubuntu package build")
+endif()
+set(candidate "")
+foreach(suffix 01 02 03 04 05 06 07 08)
+  set(try "abcdef0123456789abcdef0123456789abcdef${suffix}")
+  list(FIND default_builds "${try}" existing)
+  if(existing EQUAL -1)
+    set(candidate "${try}")
+    break()
+  endif()
+endforeach()
+if(candidate STREQUAL "")
+  message(FATAL_ERROR "No unused candidate commit is available for K2")
+endif()
 
 # Fixture sources must stay unchanged through the whole qualification run.
 cp_snapshot("${FIXTURES}/inspect-mini" fixtures_before)
@@ -156,6 +197,17 @@ function(cp_run_gate label report_path result_path expect_success)
   endif()
   file(READ "${result_path}" gate_json)
   set(GATE_RESULT_JSON "${gate_json}" PARENT_SCOPE)
+endfunction()
+
+function(cp_make_engine_wrapper out_path real_engine mode)
+  file(REMOVE "${out_path}" "${out_path}.conf")
+  file(COPY_FILE "${ENGINE_WRAPPER}" "${out_path}" ONLY_IF_DIFFERENT)
+  if(UNIX)
+    file(CHMOD "${out_path}" PERMISSIONS
+      OWNER_READ OWNER_WRITE OWNER_EXECUTE
+      GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+  endif()
+  file(WRITE "${out_path}.conf" "${real_engine}\n${mode}\n")
 endfunction()
 
 # K2: the default engine still rejects a successful version probe that is not
@@ -352,6 +404,81 @@ endif()
 file(SHA256 "${extra_root}/inspect-mini/customer.kicad_sch" customer_after)
 cp_assert_eq("${customer_after}" "${customer_before}" "uncataloged project file preservation")
 cp_run_gate("extra-fixture-files" "${q6_report}" "${base}/q6-gate.json" TRUE)
+
+# Adapter capability integrity: an unmapped supported operation or unequal
+# supported-operation lists must produce a hash-consistent rejected report and
+# the gate must reject that report independently.
+set(wrap_cur_extra "${base}/wrap-current-extra${EXE_SUFFIX}")
+set(wrap_cand_extra "${base}/wrap-candidate-extra${EXE_SUFFIX}")
+cp_make_engine_wrapper("${wrap_cur_extra}" "${CLI}" "extra")
+cp_make_engine_wrapper("${wrap_cand_extra}" "${CANDIDATE_ENGINE}" "extra")
+set(q7_report "${base}/q7-report.json")
+cp_run_qualify("unmapped-operation" "${wrap_cur_extra}" "${wrap_cand_extra}"
+  "${cur_cli}" "${cur_share}" "${cand_cli}" "${cand_share}" "inspect-mini"
+  "${FIXTURES}" "${q7_report}" "${base}/q7-work" q7_res)
+file(READ "${q7_report}" q7_json)
+cp_json_assert_eq("${q7_json}" "rejected" "unmapped runner qualification"
+  "comparison" "qualification")
+cp_json_assert_off("${q7_json}" "unmapped runner compatible" "comparison" "compatible")
+cp_json_assert_eq("${q7_json}" "none" "unmapped runner promotion"
+  "comparison" "promotion")
+cp_json_length("${q7_json}" q7_unmapped_count "comparison" "unmapped_supported_operations")
+cp_assert_eq("${q7_unmapped_count}" "1" "unmapped operation count")
+cp_json_assert_eq("${q7_json}" "future_adapter_operation" "unmapped operation name"
+  "comparison" "unmapped_supported_operations" 0)
+cp_json_length("${q7_json}" q7_reason_count "comparison" "rejection_reasons")
+if(q7_reason_count LESS 1)
+  message(FATAL_ERROR "Unmapped operation report has no rejection reasons")
+endif()
+set(q7_has_unmapped_reason FALSE)
+math(EXPR q7_reason_last "${q7_reason_count}-1")
+foreach(i RANGE 0 ${q7_reason_last})
+  string(JSON reason GET "${q7_json}" "comparison" "rejection_reasons" ${i})
+  if(reason STREQUAL "unmapped_supported_operation:future_adapter_operation")
+    set(q7_has_unmapped_reason TRUE)
+  endif()
+endforeach()
+if(NOT q7_has_unmapped_reason)
+  message(FATAL_ERROR "Unmapped operation report did not record the runner rejection")
+endif()
+cp_run_gate("unmapped-operation" "${q7_report}" "${base}/q7-gate.json" FALSE)
+if(NOT GATE_RESULT_JSON MATCHES "\"reason\":\"candidate_rejected\"")
+  message(FATAL_ERROR "Unmapped operation gate reason missing: ${GATE_RESULT_JSON}")
+endif()
+
+set(wrap_cand_drop "${base}/wrap-candidate-drop${EXE_SUFFIX}")
+cp_make_engine_wrapper("${wrap_cand_drop}" "${CANDIDATE_ENGINE}" "drop_net")
+set(q8_report "${base}/q8-report.json")
+cp_run_qualify("supported-operation-mismatch" "${CLI}" "${wrap_cand_drop}"
+  "${cur_cli}" "${cur_share}" "${cand_cli}" "${cand_share}" "inspect-mini"
+  "${FIXTURES}" "${q8_report}" "${base}/q8-work" q8_res)
+file(READ "${q8_report}" q8_json)
+cp_json_assert_eq("${q8_json}" "rejected" "mismatch runner qualification"
+  "comparison" "qualification")
+cp_json_assert_off("${q8_json}" "mismatch runner compatible" "comparison" "compatible")
+cp_json_assert_eq("${q8_json}" "none" "mismatch runner promotion"
+  "comparison" "promotion")
+cp_json_length("${q8_json}" q8_unmapped_count "comparison" "unmapped_supported_operations")
+cp_assert_eq("${q8_unmapped_count}" "0" "mismatch unmapped operation count")
+cp_json_length("${q8_json}" q8_reason_count "comparison" "rejection_reasons")
+if(q8_reason_count LESS 1)
+  message(FATAL_ERROR "Mismatch report has no rejection reasons")
+endif()
+set(q8_has_mismatch_reason FALSE)
+math(EXPR q8_reason_last "${q8_reason_count}-1")
+foreach(i RANGE 0 ${q8_reason_last})
+  string(JSON reason GET "${q8_json}" "comparison" "rejection_reasons" ${i})
+  if(reason STREQUAL "supported_operation_mismatch")
+    set(q8_has_mismatch_reason TRUE)
+  endif()
+endforeach()
+if(NOT q8_has_mismatch_reason)
+  message(FATAL_ERROR "Mismatch report did not record supported_operation_mismatch")
+endif()
+cp_run_gate("supported-operation-mismatch" "${q8_report}" "${base}/q8-gate.json" FALSE)
+if(NOT GATE_RESULT_JSON MATCHES "\"reason\":\"candidate_rejected\"")
+  message(FATAL_ERROR "Mismatch gate reason missing: ${GATE_RESULT_JSON}")
+endif()
 
 # Host-derived profile data for the default engine did not accept the new
 # commit, yet the same source built with reviewed data does (K2).

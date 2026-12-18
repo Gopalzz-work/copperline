@@ -201,6 +201,13 @@ if(BUILD_TESTING)
   set_target_properties(copperline-fuzz-parser PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-test-engine-wrapper engine/tests/test_engine_wrapper.c)
+  target_link_libraries(copperline-test-engine-wrapper PRIVATE copperline_core)
+  target_include_directories(copperline-test-engine-wrapper PRIVATE engine/src)
+  set_target_properties(copperline-test-engine-wrapper PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  set(_cp_engine_wrapper "$<TARGET_FILE:copperline-test-engine-wrapper>")
+
   if(WIN32)
     add_executable(copperline-win32-fault-tests
       engine/tests/test_win32_faults.c
@@ -331,6 +338,7 @@ if(BUILD_TESTING)
         "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
+        "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180

@@ -21,6 +21,12 @@ set(REQUIRED_QUALIFICATION_OPERATIONS
   relocation
   failure_cases
 )
+set(KNOWN_ADAPTER_OPERATIONS
+  inspect_project
+  inspect_sheets
+  inspect_part
+  inspect_net
+)
 
 function(cp_g_escape out_var input)
   set(v "${input}")
@@ -141,6 +147,7 @@ endif()
 
 # Validate each workspace and recompute its canonical hash.
 set(ws_hash_list "")
+set(gate_unmapped "")
 foreach(label IN ITEMS current candidate)
   cp_g_type(ws_type "${report}" "${label}")
   if(NOT ws_type STREQUAL "OBJECT")
@@ -225,6 +232,12 @@ foreach(label IN ITEMS current candidate)
   else()
     set(${label}_supported_nonempty "FALSE")
   endif()
+  foreach(supported_op IN LISTS supported_ops)
+    list(FIND KNOWN_ADAPTER_OPERATIONS "${supported_op}" known_index)
+    if(known_index EQUAL -1)
+      list(APPEND gate_unmapped "${supported_op}")
+    endif()
+  endforeach()
 
   cp_g_type(operations_type "${report}" "${label}" "operations")
   if(NOT operations_type STREQUAL "OBJECT")
@@ -281,6 +294,8 @@ endforeach()
 
 list(GET ws_hash_list 0 current_hash)
 list(GET ws_hash_list 1 candidate_hash)
+list(REMOVE_DUPLICATES gate_unmapped)
+list(JOIN gate_unmapped "," gate_unmapped_text)
 
 cp_g_get(compatible "${report}" "comparison" "compatible")
 cp_g_get(qualification "${report}" "comparison" "qualification")
@@ -307,6 +322,31 @@ if(NOT computed_report_hash STREQUAL report_hash)
     "Report hash does not match the recorded qualification evidence.")
 endif()
 
+# The gate validates recorded unmapped-operation evidence independently.
+cp_g_type(report_unmapped_type "${report}" "comparison" "unmapped_supported_operations")
+if(NOT report_unmapped_type STREQUAL "ARRAY")
+  cp_g_fail("invalid_report"
+    "comparison.unmapped_supported_operations is missing or invalid.")
+endif()
+string(JSON report_unmapped_len ERROR_VARIABLE report_unmapped_err LENGTH "${report}" "comparison" "unmapped_supported_operations")
+if(NOT report_unmapped_err STREQUAL "" AND NOT report_unmapped_err STREQUAL "NOTFOUND")
+  cp_g_fail("invalid_report"
+    "comparison.unmapped_supported_operations cannot be read.")
+endif()
+set(report_unmapped "")
+if(report_unmapped_len GREATER 0)
+  math(EXPR report_unmapped_last "${report_unmapped_len}-1")
+  foreach(index RANGE 0 ${report_unmapped_last})
+    cp_g_get(item "${report}" "comparison" "unmapped_supported_operations" ${index})
+    if(item STREQUAL "__ERROR__" OR item STREQUAL "")
+      cp_g_fail("invalid_report"
+        "comparison.unmapped_supported_operations entry is invalid.")
+    endif()
+    list(APPEND report_unmapped "${item}")
+  endforeach()
+endif()
+list(JOIN report_unmapped "," report_unmapped_text)
+
 if(compatible STREQUAL "ON")
   if(NOT qualification STREQUAL "qualified_for_data_only_proposal"
      OR NOT eligible STREQUAL "ON")
@@ -327,9 +367,20 @@ if(compatible STREQUAL "ON")
   if(NOT sym_ok OR NOT OK)
     cp_g_fail("invalid_report" "Compatible report carries an invalid library fingerprint.")
   endif()
-  if(NOT current_supported_nonempty OR NOT candidate_supported_nonempty
-     OR NOT current_supported_text STREQUAL candidate_supported_text)
-    cp_g_fail("invalid_report" "Compatible report does not carry equal supported_operations evidence.")
+  if(NOT gate_unmapped_text STREQUAL "")
+    cp_g_fail("unmapped_supported_operation"
+      "Compatible report lists unmapped adapter operations: ${gate_unmapped_text}.")
+  endif()
+  if(NOT current_supported_nonempty OR NOT candidate_supported_nonempty)
+    cp_g_fail("invalid_report" "Compatible report does not carry supported_operations evidence.")
+  endif()
+  if(NOT current_supported_text STREQUAL candidate_supported_text)
+    cp_g_fail("supported_operation_mismatch"
+      "Current and candidate supported_operations differ: current='${current_supported_text}' candidate='${candidate_supported_text}'.")
+  endif()
+  if(NOT report_unmapped_text STREQUAL gate_unmapped_text)
+    cp_g_fail("invalid_report"
+      "Compatible report unmapped_supported_operations does not match supported_operations.")
   endif()
   foreach(label IN ITEMS current candidate)
     foreach(flag_path IN ITEMS "workspace_unchanged" "engine_build_matches_probe" "relocation_matches_part")
@@ -354,6 +405,10 @@ if(compatible STREQUAL "ON")
 else()
   if(NOT qualification STREQUAL "rejected" OR NOT eligible STREQUAL "OFF")
     cp_g_fail("invalid_report" "Incompatible report must record rejected and eligible false.")
+  endif()
+  if(NOT report_unmapped_text STREQUAL gate_unmapped_text)
+    cp_g_fail("invalid_report"
+      "Rejected report unmapped_supported_operations does not match supported_operations.")
   endif()
   string(JSON rejection_len ERROR_VARIABLE rejection_err LENGTH "${report}" "comparison" "rejection_reasons")
   if((NOT rejection_err STREQUAL "" AND NOT rejection_err STREQUAL "NOTFOUND") OR rejection_len LESS 1)
