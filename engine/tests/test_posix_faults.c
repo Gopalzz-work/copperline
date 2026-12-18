@@ -23,6 +23,13 @@ unsigned cp_test_file_close_count(void);
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
+#ifdef COPPERLINE_PLATFORM_LINUX
+int cp_test_group_state(pid_t pgid, const char *proc_root,
+                        unsigned scan_cap, unsigned *work);
+bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
+                              unsigned scan_cap);
+#endif
+
 enum {
     TEST_EV_MKSTEMP_LOW = 1U,
     TEST_EV_DUPFD_FAIL = 2U,
@@ -898,6 +905,282 @@ static void cleanup_worker(pid_t pid)
     (void)reap_pid_bounded(pid);
 }
 
+enum { PROC_STATE_EMPTY = 0, PROC_STATE_LIVE = 1, PROC_STATE_UNKNOWN = 2,
+       PROC_TARGET_PID = 4242, PROC_WAIT_ELAPSED_MAX_MS = 2000 };
+
+static int proc_make_dir(char dir[CP_PATH_CAP], const char *label)
+{
+    if (!cp_copy(dir, CP_PATH_CAP, "/tmp/copperline-proc-XXXXXX")
+        || mkdtemp(dir) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int proc_write_entry(const char *dir, const char *name,
+                            const char *content, const char *label)
+{
+    char entry[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(entry, dir, name)) {
+        return fail_text(label, "entry path join failed");
+    }
+    if (mkdir(entry, S_IRWXU) != 0) {
+        return fail_text(label, "entry mkdir failed");
+    }
+    if (!cp_path_join(path, entry, "stat")) {
+        return fail_text(label, "stat path join failed");
+    }
+    return write_test_file(path, content, label);
+}
+
+static void proc_remove_entry(const char *dir, const char *name)
+{
+    char entry[CP_PATH_CAP];
+    char stat_path[CP_PATH_CAP];
+    if (!cp_path_join(entry, dir, name)) {
+        return;
+    }
+    if (cp_path_join(stat_path, entry, "stat")) {
+        if (rmdir(stat_path) != 0) {
+            cleanup_quiet(stat_path, false);
+        }
+    }
+    cleanup_quiet(entry, true);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int proc_remove_dir(const char *dir, const char *label, int failure)
+{
+    if (rmdir(dir) != 0 && failure == 0) {
+        return fail_text(label, "fixture rmdir failed");
+    }
+    return failure;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool proc_build_content(char out[96], pid_t pgrp, char state,
+                               const char *pgrp_tail)
+{
+    CpText text;
+    cp_text_init(&text, out, 96U);
+    cp_text_add(&text, "110 (worker) ");
+    cp_text_char(&text, state);
+    cp_text_add(&text, " 1 ");
+    cp_text_uint(&text, (unsigned long long)(unsigned int)pgrp);
+    cp_text_add(&text, pgrp_tail);
+    cp_text_add(&text, " 0 0\n");
+    return !text.failed;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int proc_single_state_case(const char *label, const char *name,
+                                  const char *content, unsigned cap, // NOLINT(bugprone-easily-swappable-parameters)
+                                  unsigned work_init, int expected)
+{
+    char dir[CP_PATH_CAP];
+    int failure = proc_make_dir(dir, label);
+    if (failure == 0) {
+        failure = proc_write_entry(dir, name, content, label);
+    }
+    if (failure == 0) {
+        unsigned work = work_init;
+        int state = cp_test_group_state((pid_t)PROC_TARGET_PID, dir, cap,
+                                        &work);
+        if (state != expected || (work_init == 1U && work != 0U)) {
+            failure = fail_text(label, "group scan state mismatch");
+        }
+    }
+    proc_remove_entry(dir, name);
+    return proc_remove_dir(dir, label, failure);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int proc_special_entry(const char *dir, const char *label,
+                              bool symlink_entry)
+{
+    char entry[CP_PATH_CAP];
+    char stat_path[CP_PATH_CAP];
+    if (!cp_path_join(entry, dir, "107")) {
+        return fail_text(label, "special entry join failed");
+    }
+    if (mkdir(entry, S_IRWXU) != 0) {
+        return fail_text(label, "special entry mkdir failed");
+    }
+    if (!cp_path_join(stat_path, entry, "stat")) {
+        return fail_text(label, "special stat join failed");
+    }
+    int made = symlink_entry ? symlink("absent-stat", stat_path)
+                             : mkdir(stat_path, S_IRWXU);
+    return made == 0 ? 0 : fail_text(label, "special stat create failed");
+}
+
+static int proc_special_state_case(const char *label, bool symlink_entry,
+                                   int expected)
+{
+    char dir[CP_PATH_CAP];
+    int failure = proc_make_dir(dir, label);
+    if (failure == 0) {
+        failure = proc_special_entry(dir, label, symlink_entry);
+    }
+    if (failure == 0) {
+        unsigned work = 64U;
+        int state = cp_test_group_state((pid_t)PROC_TARGET_PID, dir, 32U,
+                                        &work);
+        if (state != expected) {
+            failure = fail_text(label, "special scan state mismatch");
+        }
+    }
+    proc_remove_entry(dir, "107");
+    return proc_remove_dir(dir, label, failure);
+}
+
+static int proc_exhaustion_case(const char *label, bool (*check)(const char *,
+                                  const char *))
+{
+    char dir[CP_PATH_CAP];
+    int failure = proc_make_dir(dir, label);
+    for (int i = 0; failure == 0 && i < 3; ++i) {
+        char name[8] = {0};
+        CpText text;
+        cp_text_init(&text, name, sizeof name);
+        cp_text_uint(&text, 200ULL + (unsigned long long)(unsigned int)i);
+        if (text.failed) {
+            failure = fail_text(label, "entry name build failed");
+        } else {
+            failure = proc_write_entry(dir, name,
+                "201 (worker) Z 1 999 0 0\n", label);
+        }
+    }
+    if (failure == 0 && !check(label, dir)) {
+        failure = fail_text(label, "exhaustion outcome mismatch");
+    }
+    for (int i = 0; i < 3; ++i) {
+        char name[8] = {0};
+        CpText text;
+        cp_text_init(&text, name, sizeof name);
+        cp_text_uint(&text, 200ULL + (unsigned long long)(unsigned int)i);
+        if (!text.failed) {
+            proc_remove_entry(dir, name);
+        }
+    }
+    return proc_remove_dir(dir, label, failure);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool proc_check_scan_exhaustion(const char *label, const char *dir)
+{
+    unsigned work = 1024U;
+    (void)label;
+    return (bool)(cp_test_group_state((pid_t)PROC_TARGET_PID, dir, 2U, &work)
+                  == PROC_STATE_UNKNOWN);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool proc_check_wait_exhaustion(const char *label, const char *dir)
+{
+    uint64_t start = 0U;
+    bool clock_ok = cp_platform_clock_ms(&start);
+    bool settled = cp_test_wait_group_empty(getpgrp(), dir, 2U);
+    uint64_t stop = 0U;
+    (void)label;
+    if (settled || !clock_ok || !cp_platform_clock_ms(&stop)
+        || stop < start) {
+        return false;
+    }
+    return (bool)(stop - start < PROC_WAIT_ELAPSED_MAX_MS);
+}
+
+static int proc_wait_state_case(const char *label, const char *name,
+                                const char *content, unsigned cap,
+                                bool expected)
+{
+    char dir[CP_PATH_CAP];
+    int failure = proc_make_dir(dir, label);
+    if (failure == 0) {
+        failure = proc_write_entry(dir, name, content, label);
+    }
+    if (failure == 0) {
+        uint64_t start = 0U;
+        bool clock_ok = cp_platform_clock_ms(&start);
+        bool settled = cp_test_wait_group_empty(getpgrp(), dir, cap);
+        uint64_t stop = 0U;
+        if (settled != expected) {
+            failure = fail_text(label, "wait group outcome mismatch");
+        } else if (!clock_ok || !cp_platform_clock_ms(&stop)
+                   || stop < start
+                   || stop - start >= PROC_WAIT_ELAPSED_MAX_MS) {
+            failure = fail_text(label, "wait group retry not bounded");
+        }
+    }
+    proc_remove_entry(dir, name);
+    return proc_remove_dir(dir, label, failure);
+}
+
+static int proc_wait_special_case(const char *label, bool symlink_entry)
+{
+    char dir[CP_PATH_CAP];
+    int failure = proc_make_dir(dir, label);
+    if (failure == 0) {
+        failure = proc_special_entry(dir, label, symlink_entry);
+    }
+    if (failure == 0) {
+        uint64_t start = 0U;
+        bool clock_ok = cp_platform_clock_ms(&start);
+        bool settled = cp_test_wait_group_empty(getpgrp(), dir, 32U);
+        uint64_t stop = 0U;
+        if (settled) {
+            failure = fail_text(label, "unreadable stat settled as empty");
+        } else if (!clock_ok || !cp_platform_clock_ms(&stop)
+                   || stop < start
+                   || stop - start >= PROC_WAIT_ELAPSED_MAX_MS) {
+            failure = fail_text(label, "wait group retry not bounded");
+        }
+    }
+    proc_remove_entry(dir, "107");
+    return proc_remove_dir(dir, label, failure);
+}
+
+static int run_proc_group_scan_test(void)
+{
+    int failures = 0;
+    char zombie[96] = {0};
+    char live[96] = {0};
+    if (!proc_build_content(zombie, getpgrp(), 'Z', "")
+        || !proc_build_content(live, getpgrp(), 'R', "")) {
+        return fail_text("proc group scan", "content build failed");
+    }
+    failures += proc_single_state_case("live proc control", "101",
+        "101 (worker) R 1 4242 0 0\n", 32U, 64U, PROC_STATE_LIVE);
+    failures += proc_single_state_case("zombie-only proc control", "102",
+        "102 (worker) Z 1 4242 0 0\n", 32U, 64U, PROC_STATE_EMPTY);
+    failures += proc_single_state_case("other group proc control", "103",
+        "103 (other) R 1 999 0 0\n", 32U, 64U, PROC_STATE_EMPTY);
+    failures += proc_single_state_case("malformed pgrp token", "104",
+        "104 (worker) R 1 4242x 0 0\n", 32U, 64U, PROC_STATE_UNKNOWN);
+    failures += proc_single_state_case("incomplete pgrp token", "105",
+        "105 (worker) R 1 4242", 32U, 64U, PROC_STATE_UNKNOWN);
+    failures += proc_single_state_case("work budget exhaustion", "106",
+        "106 (worker) Z 1 999 0 0\n", 32U, 1U, PROC_STATE_UNKNOWN);
+    failures += proc_special_state_case("unreadable stat directory", false,
+                                        PROC_STATE_UNKNOWN);
+    failures += proc_special_state_case("dangling stat symlink", true,
+                                        PROC_STATE_UNKNOWN);
+    failures += proc_exhaustion_case("proc scan exhaustion",
+                                     proc_check_scan_exhaustion);
+    failures += proc_exhaustion_case("wait scan exhaustion",
+                                     proc_check_wait_exhaustion);
+    failures += proc_wait_state_case("wait zombie-only control", "110",
+        zombie, 32U, true);
+    failures += proc_wait_state_case("wait live control", "111",
+        live, 32U, false);
+    failures += proc_wait_state_case("wait malformed stat", "112",
+        "112 (worker) R 1 999x 0 0\n", 32U, false);
+    failures += proc_wait_special_case("wait unreadable stat", false);
+    return failures;
+}
+
 static int run_subreaper_zombie_test(const char *argv0)
 {
     const char *label = "subreaper zombie settlement";
@@ -1042,6 +1325,7 @@ int main(int argc, char **argv)
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);
 #ifdef COPPERLINE_PLATFORM_LINUX
+    failures += run_proc_group_scan_test();
     failures += run_subreaper_zombie_test(argc > 0 ? argv[0] : NULL);
 #endif
     if (failures != 0) {

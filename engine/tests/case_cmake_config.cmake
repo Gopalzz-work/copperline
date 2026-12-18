@@ -285,5 +285,66 @@ file(GLOB shared_entries "${shared_parent}/copperline-test-*")
 if(shared_entries)
   message(FATAL_ERROR "Unsafe shared parent received a test root: ${shared_entries}")
 endif()
+
+if(UNIX AND NOT WIN32)
+  find_program(CHMOD_EXE chmod)
+  if(NOT CHMOD_EXE)
+    message(FATAL_ERROR "unit_cmake_config requires chmod")
+  endif()
+  function(cp_make_symlink target link label)
+    file(CREATE_LINK "${target}" "${link}" RESULT link_result SYMBOLIC)
+    if(NOT link_result STREQUAL "0")
+      message(FATAL_ERROR "${label}: symbolic link creation failed: ${link_result}")
+    endif()
+  endfunction()
+
+  # A symlink parent must be checked by the resolved directory owner and mode.
+  set(safe_target "${work}/symlink-safe-target")
+  file(MAKE_DIRECTORY "${safe_target}")
+  file(CHMOD "${safe_target}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  set(safe_parent_link "${work}/symlink-safe-parent")
+  cp_make_symlink("${safe_target}" "${safe_parent_link}"
+    "safe symlink parent")
+  cp_run("${CMAKE_COMMAND};-E;env;TMPDIR=${safe_parent_link};${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${work}/symlink-safe-build;-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF")
+  cp_read_root("${work}/symlink-safe-build" symlink_safe_root)
+  if(NOT symlink_safe_root MATCHES "/symlink-safe-parent/copperline-test-")
+    message(FATAL_ERROR "Symlink parent test root was not created through TMPDIR: ${symlink_safe_root}")
+  endif()
+  cp_remove_root("${symlink_safe_root}")
+
+  set(unsafe_target "${work}/symlink-unsafe-target")
+  file(MAKE_DIRECTORY "${unsafe_target}")
+  file(CHMOD "${unsafe_target}" PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE
+    GROUP_READ GROUP_WRITE GROUP_EXECUTE
+    WORLD_READ WORLD_WRITE WORLD_EXECUTE)
+  set(unsafe_parent_link "${work}/symlink-unsafe-parent")
+  cp_make_symlink("${unsafe_target}" "${unsafe_parent_link}"
+    "unsafe symlink parent")
+  cp_run_expect_fail("configure must refuse unsafe symlink TMPDIR target"
+    "${CMAKE_COMMAND}" -E env "TMPDIR=${unsafe_parent_link}"
+    "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${work}/symlink-unsafe-build"
+    -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=OFF)
+  file(GLOB unsafe_entries "${unsafe_target}/copperline-test-*")
+  if(unsafe_entries)
+    message(FATAL_ERROR "Unsafe symlink parent target received a test root: ${unsafe_entries}")
+  endif()
+
+  set(sticky_parent "${work}/sticky-parent")
+  file(MAKE_DIRECTORY "${sticky_parent}")
+  execute_process(COMMAND "${CHMOD_EXE}" 1777 "${sticky_parent}"
+    RESULT_VARIABLE sticky_chmod_result
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT sticky_chmod_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make sticky shared test parent")
+  endif()
+  cp_run("${CMAKE_COMMAND};-E;env;TMPDIR=${sticky_parent};${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${work}/sticky-build;-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF")
+  cp_read_root("${work}/sticky-build" sticky_root)
+  cp_remove_root("${sticky_root}")
+  if(EXISTS "${sticky_root}")
+    message(FATAL_ERROR "Cleanup fixture left an accepted sticky-parent root")
+  endif()
+endif()
 file(REMOVE_RECURSE "${work}")
 message(STATUS "PASS unit_cmake_config")

@@ -19,12 +19,13 @@ esac
 
 case "$(uname -s)" in
   Darwin)
-    stat_uid() { stat -f '%u' "$1"; }
-    stat_perm() { stat -f '%Sp' "$1"; }
+    # Follow symlinked parent components to check the resolved owner and mode.
+    stat_uid() { stat -L -f '%u' "$1"; }
+    stat_perm() { stat -L -f '%Sp' "$1"; }
     ;;
   *)
-    stat_uid() { stat -c '%u' "$1"; }
-    stat_perm() { stat -c '%A' "$1"; }
+    stat_uid() { stat -L -c '%u' "$1"; }
+    stat_perm() { stat -L -c '%A' "$1"; }
     ;;
 esac
 

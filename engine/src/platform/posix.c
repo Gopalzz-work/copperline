@@ -17,8 +17,10 @@
 /* POSIX owns this declaration. The single-threaded launcher never writes through it. */
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-/* POSIX_MAX_ARGS counts argv[0] and matches the documented subprocess budget. */
-enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16 };
+/* POSIX subprocess and process-group settlement budgets. */
+enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
+       POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
+       POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500 };
 
 #ifdef COPPERLINE_TEST_FAULTS
 enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
@@ -597,44 +599,77 @@ static void kill_group(pid_t pid)
     }
 }
 
+typedef enum {
+    CP_GROUP_EMPTY = 0,
+    CP_GROUP_LIVE = 1,
+    CP_GROUP_UNKNOWN = 2
+} GroupState;
+
 #ifdef COPPERLINE_PLATFORM_LINUX
-static bool proc_path_for(const char *name, char out[32])
+typedef enum {
+    CP_PROC_SKIP = 0,
+    CP_PROC_LIVE = 1,
+    CP_PROC_INVALID = 2
+} ProcEntryResult;
+
+static bool proc_name_numeric(const char *name)
 {
     size_t digits = 0U;
     while (digits < 10U && name[digits] >= '0' && name[digits] <= '9') {
         digits++;
     }
-    if (digits == 0U || name[digits] != '\0') {
+    return (bool)(digits > 0U && name[digits] == '\0');
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool proc_path_for(const char *root, const char *name,
+                          char out[CP_PATH_CAP])
+{
+    size_t pos = 0U;
+    for (size_t i = 0U; root[i] != '\0'; ++i) {
+        if (pos + 1U >= CP_PATH_CAP) {
+            return false;
+        }
+        out[pos++] = root[i];
+    }
+    if (pos == 0U) {
         return false;
     }
-    static const char prefix[] = "/proc/";
-    static const char suffix[] = "/stat";
-    size_t pos = 0U;
-    for (size_t i = 0U; prefix[i] != '\0'; ++i) {
-        out[pos++] = prefix[i];
+    if (out[pos - 1U] != '/') {
+        if (pos + 1U >= CP_PATH_CAP) {
+            return false;
+        }
+        out[pos++] = '/';
     }
-    for (size_t i = 0U; i < digits; ++i) {
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (pos + 1U >= CP_PATH_CAP) {
+            return false;
+        }
         out[pos++] = name[i];
     }
+    static const char suffix[] = "/stat";
     for (size_t i = 0U; suffix[i] != '\0'; ++i) {
+        if (pos + 1U >= CP_PATH_CAP) {
+            return false;
+        }
         out[pos++] = suffix[i];
     }
     out[pos] = '\0';
     return true;
 }
 
-static bool proc_stat_live(const char *path, unsigned long target_pgrp,
-                           bool *live)
+static ProcEntryResult proc_stat_live(const char *path,
+                                      unsigned long target_pgrp)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        return false;
+        return CP_PROC_INVALID;
     }
     char buf[512];
     ssize_t got = read(fd, buf, sizeof buf - 1U);
     close_quiet(fd);
     if (got <= 0) {
-        return false;
+        return CP_PROC_INVALID;
     }
     size_t len = (size_t)got;
     buf[len] = '\0';
@@ -647,97 +682,174 @@ static bool proc_stat_live(const char *path, unsigned long target_pgrp,
         }
     }
     if (!saw_close || close_at + 4U >= len || buf[close_at + 1U] != ' ') {
-        return false;
+        return CP_PROC_INVALID;
     }
     char state = buf[close_at + 2U];
     size_t pos = close_at + 3U;
     if (buf[pos] != ' ') {
-        return false;
+        return CP_PROC_INVALID;
     }
     pos++;
+    size_t ppid_start = pos;
     while (pos < len && buf[pos] != ' ') {
         pos++;
     }
-    if (pos >= len || buf[pos] != ' ') {
-        return false;
+    if (pos == ppid_start || pos >= len || buf[pos] != ' ') {
+        return CP_PROC_INVALID;
     }
     pos++;
     unsigned long pgrp = 0UL;
     size_t digits = 0U;
     while (pos < len && buf[pos] >= '0' && buf[pos] <= '9') {
         if (pgrp > (ULONG_MAX - 9UL) / 10UL) {
-            return false;
+            return CP_PROC_INVALID;
         }
         pgrp = pgrp * 10UL + (unsigned long)(buf[pos] - '0');
         pos++;
         digits++;
     }
-    if (digits == 0U) {
-        return false;
+    if (digits == 0U || pos >= len || buf[pos] != ' ') {
+        return CP_PROC_INVALID;
     }
-    *live = (bool)(pgrp == target_pgrp && state != 'Z'
-                   && state != 'X' && state != 'x');
-    return true;
+    return (bool)(pgrp == target_pgrp && state != 'Z'
+                  && state != 'X' && state != 'x')
+        ? CP_PROC_LIVE : CP_PROC_SKIP;
 }
 
-static bool group_has_live_linux(pid_t pgid)
+static GroupState scan_dir_state(DIR *dir, const char *proc_root,
+                                 unsigned long target, unsigned scan_cap, // NOLINT(bugprone-easily-swappable-parameters)
+                                 unsigned *work)
 {
-    DIR *dir = opendir("/proc");
-    if (dir == NULL) {
-        return true;
-    }
-    unsigned long target = (unsigned long)pgid;
-    bool live = false;
-    for (unsigned scanned = 0U; scanned < 8192U; ++scanned) {
+    unsigned scanned = 0U;
+    while (scanned < scan_cap && *work > 0U) {
+        (*work)--;
         errno = 0;
-        struct dirent *entry = readdir(dir);
+        struct dirent *entry = readdir(dir); // NOLINT(concurrency-mt-unsafe)
         if (entry == NULL) {
-            if (errno != 0) {
-                live = true;
-            }
-            break;
+            return (bool)(errno == 0) ? CP_GROUP_EMPTY : CP_GROUP_UNKNOWN;
         }
-        char path[32];
-        if (!proc_path_for(entry->d_name, path)) {
+        scanned++;
+        char path[CP_PATH_CAP];
+        if (!proc_name_numeric(entry->d_name)) {
             continue;
         }
-        bool entry_live = false;
-        if (proc_stat_live(path, target, &entry_live) && entry_live) {
-            live = true;
-            break;
+        if (!proc_path_for(proc_root, entry->d_name, path)) {
+            return CP_GROUP_UNKNOWN;
+        }
+        ProcEntryResult result = proc_stat_live(path, target);
+        if (result == CP_PROC_LIVE) {
+            return CP_GROUP_LIVE;
+        }
+        if (result == CP_PROC_INVALID) {
+            return CP_GROUP_UNKNOWN;
         }
     }
-    if (closedir(dir) != 0) {
-        live = true;
+    return CP_GROUP_UNKNOWN;
+}
+
+static GroupState group_state_linux(pid_t pgid, const char *proc_root,
+                                    unsigned scan_cap, unsigned *work)
+{
+    if (proc_root == NULL || proc_root[0] == '\0' || work == NULL
+        || scan_cap == 0U) {
+        return CP_GROUP_UNKNOWN;
     }
-    return live;
+    DIR *dir = opendir(proc_root);
+    if (dir == NULL) {
+        return CP_GROUP_UNKNOWN;
+    }
+    GroupState state = scan_dir_state(dir, proc_root, (unsigned long)pgid,
+                                      scan_cap, work);
+    if (closedir(dir) != 0 && state != CP_GROUP_LIVE) {
+        state = CP_GROUP_UNKNOWN;
+    }
+    return state;
 }
 #endif
 
-static bool group_has_live(pid_t pgid)
+static GroupState group_state(pid_t pgid, const char *proc_root,
+                              unsigned scan_cap, unsigned *work)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
-    return group_has_live_linux(pgid);
+    return group_state_linux(pgid, proc_root, scan_cap, work);
 #else
     (void)pgid;
-    return true;
+    (void)proc_root;
+    (void)scan_cap;
+    (void)work;
+    return CP_GROUP_LIVE;
 #endif
 }
 
-static bool wait_group_empty(pid_t pid)
+static bool wait_budget_exhausted(uint64_t start, bool have_clock)
 {
-    for (unsigned i = 0U; i < 100U; ++i) {
+    if (!have_clock) {
+        return false;
+    }
+    uint64_t now = 0U;
+    if (!cp_platform_clock_ms(&now) || now < start) {
+        return true;
+    }
+    return (bool)(now - start >= (uint64_t)POSIX_GROUP_RETRY_MS);
+}
+
+static bool wait_group_empty_with(pid_t pid, const char *proc_root,
+                                  unsigned scan_cap, unsigned *work)
+{
+    if (work == NULL) {
+        return false;
+    }
+    uint64_t start = 0U;
+    bool have_clock = cp_platform_clock_ms(&start);
+    for (unsigned i = 0U; i < POSIX_GROUP_RETRY_MAX; ++i) {
         if (kill(-pid, 0) != 0 && errno == ESRCH) {
             return true;
         }
-        if (!group_has_live(pid)) {
+        if (*work == 0U || wait_budget_exhausted(start, have_clock)) {
+            return false;
+        }
+        if (group_state(pid, proc_root, scan_cap, work) == CP_GROUP_EMPTY) {
             return true;
         }
         cp_platform_sleep_ms(2U);
     }
-    return (bool)((kill(-pid, 0) != 0 && errno == ESRCH)
-                  || !group_has_live(pid));
+    if (kill(-pid, 0) != 0 && errno == ESRCH) {
+        return true;
+    }
+    if (*work == 0U || wait_budget_exhausted(start, have_clock)) {
+        return false;
+    }
+    return (bool)(group_state(pid, proc_root, scan_cap, work)
+                  == CP_GROUP_EMPTY);
 }
+
+static bool wait_group_empty(pid_t pid)
+{
+    unsigned work = POSIX_GROUP_WORK_MAX;
+    return wait_group_empty_with(pid, "/proc", POSIX_PROC_SCAN_MAX, &work);
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+#ifdef COPPERLINE_TEST_FAULTS
+int cp_test_group_state(pid_t pgid, const char *proc_root,
+                        unsigned scan_cap, unsigned *work);
+bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
+                              unsigned scan_cap);
+
+int cp_test_group_state(pid_t pgid, const char *proc_root,
+                        unsigned scan_cap, unsigned *work)
+{
+    return (int)group_state_linux(pgid, proc_root, scan_cap, work);
+}
+
+bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
+                              unsigned scan_cap)
+{
+    unsigned work = POSIX_GROUP_WORK_MAX;
+    return wait_group_empty_with(pid, proc_root, scan_cap, &work);
+}
+#endif
+#endif
 
 static bool reap_bounded(pid_t pid, int *status)
 {
