@@ -82,7 +82,8 @@ else()
   endif()
   set(valid_auto_reasons unsupported_version ambiguous_toolchain missing_library
     unreadable_library empty_library library_format library_sample library_limit)
-  if(NOT auto_reason IN_LIST valid_auto_reasons)
+  list(FIND valid_auto_reasons "${auto_reason}" auto_reason_index)
+  if(auto_reason_index EQUAL -1)
     message(FATAL_ERROR "Unexpected automatic discovery error reason: ${auto_reason}")
   endif()
   cp_expect_error("${res3}" "${out3}" "7" "environment" "${auto_reason}"
