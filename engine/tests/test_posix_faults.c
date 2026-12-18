@@ -1305,6 +1305,97 @@ static int run_subreaper_zombie_test(const char *argv0)
 }
 #endif
 
+static bool file_text_is(const char *path, const char *expected)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    char buffer[64] = {0};
+    size_t got = fread(buffer, 1U, sizeof buffer - 1U, file);
+    if (fclose(file) != 0 || got >= sizeof buffer) {
+        return false;
+    }
+    buffer[got] = '\0';
+    return strcmp(buffer, expected) == 0;
+}
+
+static int run_rename_no_replace_test(void)
+{
+    const char *label = "rename no replace";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-rename-XXXXXX")
+        || mkdtemp(root) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failures = 0;
+    char from[CP_PATH_CAP];
+    char from2[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    char renamed[CP_PATH_CAP];
+    char empty_dir[CP_PATH_CAP];
+    char dangling[CP_PATH_CAP];
+    if (!canonicalize_fixture_root(root)
+        || !cp_path_join(from, root, "from.txt")
+        || !cp_path_join(from2, root, "from2.txt")
+        || !cp_path_join(target, root, "target.txt")
+        || !cp_path_join(renamed, root, "renamed.txt")
+        || !cp_path_join(empty_dir, root, "empty-dir")
+        || !cp_path_join(dangling, root, "dangling-link")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture paths failed");
+    }
+    if (write_test_file(from, "source", label) != 0
+        || write_test_file(from2, "source-two", label) != 0
+        || write_test_file(target, "keep", label) != 0) {
+        failures = 1;
+    }
+    if (failures == 0 && cp_platform_rename(from, target)) {
+        failures += fail_text(label, "rename replaced an existing file");
+    }
+    if (failures == 0 && (!file_text_is(target, "keep")
+                          || !file_text_is(from, "source"))) {
+        failures = fail_text(label, "existing file was modified on refusal");
+    }
+    if (failures == 0 && mkdir(empty_dir, S_IRWXU) != 0) {
+        failures = fail_text(label, "mkdir empty destination failed");
+    }
+    if (failures == 0 && cp_platform_rename(from, empty_dir)) {
+        failures += fail_text(label, "rename replaced an empty directory");
+    }
+    if (failures == 0 && cp_platform_path_kind(empty_dir) != CP_FS_DIR) {
+        failures = fail_text(label, "empty directory did not survive");
+    }
+    if (failures == 0 && symlink("missing-target", dangling) != 0) {
+        failures = fail_text(label, "dangling symlink setup failed");
+    }
+    if (failures == 0 && cp_platform_rename(from, dangling)) {
+        failures += fail_text(label, "rename replaced a dangling link");
+    }
+    if (failures == 0) {
+        char link_target[64] = {0};
+        ssize_t got = readlink(dangling, link_target, sizeof link_target - 1U);
+        if (got <= 0 || strcmp(link_target, "missing-target") != 0) {
+            failures = fail_text(label, "dangling link did not survive");
+        }
+    }
+    if (failures == 0 && !cp_platform_rename(from2, renamed)) {
+        failures = fail_text(label, "normal rename failed");
+    }
+    if (failures == 0 && (!file_text_is(renamed, "source-two")
+                          || cp_platform_path_kind(from2) != CP_FS_NONE)) {
+        failures = fail_text(label, "normal rename result differs");
+    }
+    cleanup_quiet(dangling, false);
+    cleanup_quiet(empty_dir, true);
+    cleanup_quiet(target, false);
+    cleanup_quiet(from, false);
+    cleanup_quiet(from2, false);
+    cleanup_quiet(renamed, false);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -1321,6 +1412,7 @@ int main(int argc, char **argv)
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
+    failures += run_rename_no_replace_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

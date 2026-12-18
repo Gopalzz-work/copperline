@@ -46,6 +46,15 @@ typedef struct {
     char name[CP_NAME_CAP];
 } CpPlatformFile;
 
+typedef enum {
+    CP_ENTRY_NONE = 0,
+    CP_ENTRY_FILE = 1,
+    CP_ENTRY_DIR = 2,
+    CP_ENTRY_LINK = 3,
+    CP_ENTRY_OTHER = 4,
+    CP_ENTRY_ERROR = 5
+} CpEntryKind;
+
 typedef struct {
     char path[CP_PATH_CAP];
     char invoke_path[CP_PATH_CAP];
@@ -102,6 +111,8 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root,
                                      const char *path);
 CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
                                     size_t len);
+CpEntryKind cp_platform_entry_kind(const char *path);
+bool cp_platform_remove_link(const char *path);
 bool cp_platform_unlink(const char *path);
 bool cp_platform_rmdir(const char *path);
 bool cp_platform_rename(const char *from, const char *to);

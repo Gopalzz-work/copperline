@@ -390,7 +390,7 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
     if (!cp_path_join(dest, parent, base)) {
         return rt_set_limit(error, "The copy destination path exceeds the documented budget.");
     }
-    if (cp_platform_path_kind(dest) != CP_FS_NONE) {
+    if (cp_platform_entry_kind(dest) != CP_ENTRY_NONE) {
         return rt_set_input(error, "destination_exists",
             "The copy destination already exists. Copperline never overwrites it.");
     }
@@ -403,7 +403,7 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
     if (!rt_stage_path(staging, dest)) {
         return rt_set_limit(error, "The copy staging path exceeds the documented budget.");
     }
-    if (cp_platform_path_kind(staging) != CP_FS_NONE) {
+    if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         return rt_set_input(error, "staging_exists",
             "The copy staging directory already exists. Remove it after checking ownership.");
     }

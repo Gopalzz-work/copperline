@@ -304,6 +304,52 @@ cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
 cp_assert_no_partial_output("${base}/copy-u2" "conflicting modes")
 cp_assert_no_partial_output("${base}/copy-u3" "mode with edit")
 
+# Destination safety: an existing staging path is refused and preserved, and a
+# dangling symbolic link at the destination is an existing destination.
+cp_prepare_roundtrip_project("${base}/project-stage-exists")
+cp_make_empty("${base}/stage-exists.copperline-stage")
+file(WRITE "${base}/stage-exists.copperline-stage/keep.txt" "keep\n")
+cp_snapshot("${base}/stage-exists.copperline-stage" stage_exists_before)
+cp_snapshot("${base}/project-stage-exists" stage_src_before)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_stage err_stage res_stage
+  roundtrip "${base}/project-stage-exists" --copy "${base}/stage-exists")
+cp_expect_error("${res_stage}" "${out_stage}" "2" "invalid_input" "staging_exists"
+  "existing staging path")
+cp_assert_empty_stderr("${err_stage}" "existing staging path")
+cp_assert_absent("${base}/stage-exists" "existing staging path destination")
+cp_snapshot("${base}/stage-exists.copperline-stage" stage_exists_after)
+cp_assert_unchanged("${stage_exists_before}" "${stage_exists_after}"
+  "existing staging path preservation")
+cp_snapshot("${base}/project-stage-exists" stage_src_after)
+cp_assert_unchanged("${stage_src_before}" "${stage_src_after}"
+  "existing staging source preservation")
+
+cp_prepare_roundtrip_project("${base}/project-dangling-dest")
+cp_snapshot("${base}/project-dangling-dest" dangling_src_before)
+file(CREATE_LINK "${base}/missing-dangling-target" "${base}/dangling-dest"
+  SYMBOLIC RESULT dangling_link_result)
+if(dangling_link_result STREQUAL "0")
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_dangling err_dangling res_dangling
+    roundtrip "${base}/project-dangling-dest" --copy "${base}/dangling-dest")
+  cp_expect_error("${res_dangling}" "${out_dangling}" "2" "invalid_input"
+    "destination_exists" "dangling destination refusal")
+  cp_assert_empty_stderr("${err_dangling}" "dangling destination refusal")
+  cp_assert_absent("${base}/dangling-dest.copperline-stage"
+    "dangling destination staging")
+  if(NOT IS_SYMLINK "${base}/dangling-dest")
+    message(FATAL_ERROR "dangling destination link was removed or replaced")
+  endif()
+  file(READ_SYMLINK "${base}/dangling-dest" dangling_target)
+  string(REPLACE "\\" "/" dangling_target_norm "${dangling_target}")
+  cp_assert_eq("${dangling_target_norm}" "${base}/missing-dangling-target"
+    "dangling destination target preserved")
+  cp_snapshot("${base}/project-dangling-dest" dangling_src_after)
+  cp_assert_unchanged("${dangling_src_before}" "${dangling_src_after}"
+    "dangling destination source preservation")
+elseif(UNIX)
+  message(FATAL_ERROR "dangling destination symlink setup failed: ${dangling_link_result}")
+endif()
+
 # Close failures on both copy handles must propagate as write_failed with no
 # destination or staging output and an intact source.
 if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")

@@ -1038,6 +1038,48 @@ CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
     return CP_FILE_OK;
 }
 
+CpEntryKind cp_platform_entry_kind(const char *path)
+{
+    if (!cp_printable(path)) {
+        return CP_ENTRY_ERROR;
+    }
+    DWORD attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                || error == ERROR_INVALID_NAME) ? CP_ENTRY_NONE : CP_ENTRY_ERROR;
+    }
+    if ((attributes & (DWORD)FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+        return CP_ENTRY_LINK;
+    }
+    if ((attributes & (DWORD)FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+        return CP_ENTRY_DIR;
+    }
+    if ((attributes & (DWORD)FILE_ATTRIBUTE_DEVICE) != 0U) {
+        return CP_ENTRY_OTHER;
+    }
+    return CP_ENTRY_FILE;
+}
+
+bool cp_platform_remove_link(const char *path)
+{
+    if (!cp_printable(path)) {
+        return false;
+    }
+    if (DeleteFileA(path) != 0) {
+        return true;
+    }
+    DWORD error = GetLastError();
+    if (error == ERROR_FILE_NOT_FOUND) {
+        return true;
+    }
+    if (RemoveDirectoryA(path) != 0) {
+        return true;
+    }
+    error = GetLastError();
+    return (bool)(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
+}
+
 bool cp_platform_unlink(const char *path)
 {
     if (!cp_printable(path)) {

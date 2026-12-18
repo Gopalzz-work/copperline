@@ -537,6 +537,32 @@ if(WIN32 OR APPLE)
     "K3 case source preservation")
 endif()
 
+# Publish race: a concurrent empty directory created at the destination between
+# validation and publish must survive and never be replaced.
+cp_make_old_project("${base}/k3-dest-race-src")
+cp_install_stub("${base}/upgrade-race" "10.0.8"
+  "e432beac2668303194ba2040274f9e5efe773fc0")
+file(WRITE "${base}/upgrade-race/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/upgrade-race/bin/stub-create-destination" "race\n")
+set(race_dest "${base}/race-destination")
+cp_snapshot("${base}/k3-dest-race-src" race_src_before)
+cp_run_stub("${base}/upgrade-race" "${base}/empty" "${base}/cwd" out_race err_race res_race
+  roundtrip "${base}/k3-dest-race-src" --copy "${race_dest}" --convert)
+cp_expect_error("${res_race}" "${out_race}" "1" "io_error" "publish_failed"
+  "destination publish race")
+cp_assert_empty_stderr("${err_race}" "destination publish race")
+cp_assert_absent("${race_dest}.copperline-stage" "destination publish race staging")
+if(NOT IS_DIRECTORY "${race_dest}")
+  message(FATAL_ERROR "destination publish race removed the existing directory")
+endif()
+file(GLOB race_entries LIST_DIRECTORIES false "${race_dest}/*")
+list(LENGTH race_entries race_count)
+cp_assert_eq("${race_count}" "0" "destination publish race existing directory intact")
+cp_snapshot("${base}/k3-dest-race-src" race_src_after)
+cp_assert_unchanged("${race_src_before}" "${race_src_after}"
+  "destination publish race source preservation")
+file(REMOVE_RECURSE "${race_dest}")
+
 # K3 refusal: an existing board blocks migrating only the schematic.
 cp_make_old_project("${base}/k3-board")
 file(WRITE "${base}/k3-board/roundtrip-mini.kicad_pcb"

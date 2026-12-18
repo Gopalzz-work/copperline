@@ -665,6 +665,36 @@ CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
     return CP_FILE_OK;
 }
 
+CpEntryKind cp_platform_entry_kind(const char *path)
+{
+    struct stat info = {0};
+    if (!cp_printable(path)) {
+        return CP_ENTRY_ERROR;
+    }
+    if (lstat(path, &info) != 0) {
+        return (errno == ENOENT || errno == ENOTDIR) ? CP_ENTRY_NONE
+                                                     : CP_ENTRY_ERROR;
+    }
+    if (S_ISLNK(info.st_mode)) {
+        return CP_ENTRY_LINK;
+    }
+    if (S_ISDIR(info.st_mode)) {
+        return CP_ENTRY_DIR;
+    }
+    return S_ISREG(info.st_mode) ? CP_ENTRY_FILE : CP_ENTRY_OTHER;
+}
+
+bool cp_platform_remove_link(const char *path)
+{
+    if (!cp_printable(path)) {
+        return false;
+    }
+    if (unlink(path) == 0) {
+        return true;
+    }
+    return errno == ENOENT;
+}
+
 bool cp_platform_unlink(const char *path)
 {
     if (!cp_printable(path)) {
@@ -692,7 +722,17 @@ bool cp_platform_rename(const char *from, const char *to)
     if (!cp_printable(from) || !cp_printable(to)) {
         return false;
     }
+#if defined(COPPERLINE_PLATFORM_LINUX)
+    return renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0;
+#elif defined(__APPLE__)
+    return renamex_np(from, to, RENAME_EXCL) == 0;
+#else
+    struct stat info = {0};
+    if (lstat(to, &info) == 0 || errno != ENOENT) {
+        return false;
+    }
     return rename(from, to) == 0;
+#endif
 }
 
 bool cp_platform_file_size(const char *path, unsigned long long *size)

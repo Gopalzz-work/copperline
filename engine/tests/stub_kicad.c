@@ -447,9 +447,32 @@ static int rewrite_upgrade_file(const char *path, bool corrupt)
     return status;
 }
 
+static int create_upgrade_destination(const char *sheet_path)
+{
+    const char *marker = find_text(sheet_path, ".copperline-stage/");
+    if (marker == NULL) {
+        return 1;
+    }
+    char destination[CP_PATH_CAP] = {0};
+    size_t length = (size_t)(marker - sheet_path);
+    if (length == 0U || length >= sizeof destination) {
+        return 1;
+    }
+    for (size_t i = 0U; i < length; ++i) {
+        destination[i] = sheet_path[i];
+    }
+    destination[length] = '\0';
+    CpDirResult made = cp_platform_mkdir(destination);
+    return (made == CP_DIR_OK || made == CP_DIR_EXISTS) ? 0 : 1;
+}
+
 static int run_upgrade_stub(const char *directory, int argc, char **argv)
 {
     if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-create-destination")
+        && create_upgrade_destination(argv[3]) != 0) {
         return 2;
     }
     if (marker_present(directory, "stub-upgrade-noop")) {
