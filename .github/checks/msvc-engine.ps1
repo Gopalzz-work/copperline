@@ -14,7 +14,7 @@ cmake -S . -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Mode" -DCOPPERLINE_REAL_KICAD
 cmake --build $build
 ctest --test-dir $build --no-tests=error --output-on-failure --output-junit $junitPath
 [xml]$junit = Get-Content $junitPath
-foreach ($required in @("unit_path_join", "unit_win32_faults", "unit_cmake_config", "installed_limits", "installed_temp_confinement")) {
+foreach ($required in @("unit_path_join", "unit_win32_faults", "unit_cmake_config", "unit_profile_data", "installed_limits", "installed_temp_confinement")) {
   $found = @($junit.testsuite.testcase | Where-Object { $_.name -eq $required -and $_.status -eq "run" })
   if ($found.Count -ne 1) {
     throw "Mandatory Windows engine case did not run: $required"

@@ -143,7 +143,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c; do
   fi
 done
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
+  installed_inspect_synthetic installed_tested_builds unit_profile_data \
+  installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \

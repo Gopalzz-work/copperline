@@ -55,7 +55,25 @@ set_target_properties(copperline PROPERTIES
 
 include(GNUInstallDirs)
 include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineProfile.cmake)
 install(TARGETS copperline RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+set(COPPERLINE_KICAD_BUILDS_FILE
+  "${CMAKE_CURRENT_LIST_DIR}/profiles/kicad-10-builds.json" CACHE FILEPATH
+  "Path to the versioned tested KiCad build profile data")
+get_filename_component(_cp_profile_data "${COPPERLINE_KICAD_BUILDS_FILE}"
+  ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(COPPERLINE_KICAD_BUILDS_FILE "${_cp_profile_data}" CACHE FILEPATH
+  "Path to the versioned tested KiCad build profile data" FORCE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${COPPERLINE_KICAD_BUILDS_FILE}")
+set(COPPERLINE_GENERATED_PROFILE_HEADER
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/copperline_build_profile.h")
+copperline_load_build_profile("${COPPERLINE_KICAD_BUILDS_FILE}"
+  COPPERLINE_TESTED_VERSION COPPERLINE_TESTED_BUILDS
+  "${COPPERLINE_GENERATED_PROFILE_HEADER}")
+target_include_directories(copperline_core PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
   "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
@@ -91,7 +109,7 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     elseif(_kicad_count GREATER 1)
       set(_cp_problem "Multiple KiCad installations found.")
     else()
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
   else()
     find_program(_kicad_program kicad-cli
@@ -101,16 +119,12 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     if(_kicad_program)
       set(_cp_cli "${_kicad_program}")
     else()
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
   endif()
   set(_cp_probe_ok FALSE)
   set(_cp_version "")
   set(_cp_commit "")
-  # Keep this tested build list in sync with engine/src/kicad_adapter.c.
-  set(_cp_tested_commits
-    "e432beac2668303194ba2040274f9e5efe773fc0"
-    "0000000000000000000000000000000000000000")
   if(_cp_cli)
     execute_process(COMMAND "${_cp_cli}" version --format plain
       RESULT_VARIABLE _kicad_probe
@@ -119,9 +133,10 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
       ERROR_QUIET
       TIMEOUT 10)
     set(_cp_version "${_cp_probe_version}")
-    if(NOT "${_kicad_probe}" STREQUAL "0" OR NOT "${_cp_version}" STREQUAL "10.0.8")
+    if(NOT "${_kicad_probe}" STREQUAL "0"
+       OR NOT "${_cp_version}" STREQUAL "${COPPERLINE_TESTED_VERSION}")
       if(_cp_problem STREQUAL "")
-        set(_cp_problem "Real tests require KiCad 10.0.8; found '${_cp_version}' at ${_cp_cli}.")
+        set(_cp_problem "Real tests require KiCad ${COPPERLINE_TESTED_VERSION}; found '${_cp_version}' at ${_cp_cli}.")
       endif()
     else()
       execute_process(COMMAND "${_cp_cli}" version --format commit
@@ -131,11 +146,12 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
         ERROR_QUIET
         TIMEOUT 10)
       string(TOLOWER "${_cp_probe_commit}" _cp_commit)
-      if("${_kicad_commit_probe}" STREQUAL "0"
-         AND "${_cp_commit}" IN_LIST _cp_tested_commits)
+      list(FIND COPPERLINE_TESTED_BUILDS "${_cp_commit}" _cp_commit_index)
+      if("${_kicad_commit_probe}" STREQUAL "0" AND NOT _cp_commit_index EQUAL -1)
         set(_cp_probe_ok TRUE)
       elseif(_cp_problem STREQUAL "")
-        set(_cp_problem "Real tests require a tested KiCad 10.0.8 build (commit e432beac2668303194ba2040274f9e5efe773fc0 or 0000000000000000000000000000000000000000); found commit '${_cp_commit}' at ${_cp_cli}.")
+        string(REPLACE ";" ", " _cp_tested_list "${COPPERLINE_TESTED_BUILDS}")
+        set(_cp_problem "Real tests require a tested KiCad ${COPPERLINE_TESTED_VERSION} build (${_cp_tested_list}); found commit '${_cp_commit}' at ${_cp_cli}.")
       endif()
     endif()
   endif()
@@ -149,14 +165,14 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     file(TO_CMAKE_PATH "${COPPERLINE_KICAD_SHARE}" COPPERLINE_KICAD_SHARE)
     set(COPPERLINE_KICAD_COMMIT "${_cp_commit}")
     set(_cp_real_kicad ON)
-    message(STATUS "Using tested KiCad 10.0.8 real tests: ${COPPERLINE_KICAD_CLI} (commit ${COPPERLINE_KICAD_COMMIT})")
+    message(STATUS "Using tested KiCad ${COPPERLINE_TESTED_VERSION} real tests: ${COPPERLINE_KICAD_CLI} (commit ${COPPERLINE_KICAD_COMMIT})")
   elseif(COPPERLINE_REAL_KICAD_TESTS STREQUAL "ON")
     if(_cp_problem STREQUAL "")
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
-    message(FATAL_ERROR "${_cp_problem} Install KiCad 10.0.8 or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
+    message(FATAL_ERROR "${_cp_problem} Install KiCad ${COPPERLINE_TESTED_VERSION} or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
   else()
-    message(STATUS "KiCad 10.0.8 real tests disabled (${_cp_problem}); running synthetic-only tests.")
+    message(STATUS "KiCad ${COPPERLINE_TESTED_VERSION} real tests disabled (${_cp_problem}); running synthetic-only tests.")
   endif()
 endif()
 
@@ -317,6 +333,16 @@ if(BUILD_TESTING)
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
+  add_test(NAME unit_profile_data
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineProfile.cmake"
+      "-DDEFAULT_PROFILE=${COPPERLINE_KICAD_BUILDS_FILE}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_profile_data.cmake")
+  set_tests_properties(unit_profile_data PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
   copperline_add_installed_case(installed_input_preservation case_input_preservation.cmake)
   copperline_add_installed_case(installed_s6_missing_cli case_s6_missing_cli.cmake)
   copperline_add_installed_case(installed_s6_unsupported_version case_s6_unsupported_version.cmake)
