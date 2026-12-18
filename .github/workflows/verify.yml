@@ -252,6 +252,9 @@ jobs:
         if: matrix.check == 'verify'
         run: |
           bun --no-install .agents/skills/copperline-spec/eligibility-test.mjs
+      - name: Test verify failure diagnostics properties
+        if: matrix.check == 'verify'
+        run: bash .github/checks/verify-diagnostics-test.sh
       - name: Safety-critical lint, Cppcheck, ASan and UBSan
         if: matrix.check == 'verify'
         run: |
