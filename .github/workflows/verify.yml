@@ -356,6 +356,8 @@ jobs:
           name: production-evidence
           path: |
             evidence/local.json
+            evidence/local.err
+            evidence/local-diagnostics.log
             evidence/production/
           if-no-files-found: error
 

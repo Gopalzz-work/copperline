@@ -11,6 +11,63 @@ native_path() {
   printf '%s/%s\n' "$(native_dir "$dir")" "$base"
 }
 
+show_local_failure() {
+  local reason="$1"
+  local out="evidence/local-diagnostics.log"
+  {
+    echo "c-cpp local failure: ${reason}"
+    if [[ -s evidence/local.json ]]; then
+      echo "--- c-cpp local JSON report ---"
+      head -c 8192 evidence/local.json || true
+      echo
+      if jq -e . evidence/local.json >/dev/null 2>&1; then
+        echo "--- c-cpp result summary ---"
+        jq -r '(.results // [])[] |
+          "\(.name): \(.status) required=\(.required) detail=\(.detail) log=\(.log)"' \
+          evidence/local.json || true
+        local logs log_path size
+        logs=$(jq -r '(.results // [])[] |
+          select(.status == "FAIL") | .log // empty' \
+          evidence/local.json 2>/dev/null || true)
+        if [[ -z "$logs" ]]; then
+          logs=$(jq -r '(.results // [])[] |
+            select(.required == true) | .log // empty' \
+            evidence/local.json 2>/dev/null || true)
+        fi
+        while IFS= read -r log_path; do
+          [[ -n "$log_path" ]] || continue
+          echo "--- log: ${log_path} ---"
+          if [[ -f "$log_path" ]]; then
+            size=$(wc -c < "$log_path" || echo 0)
+            if (( size <= 32768 )); then
+              cat -- "$log_path" || true
+            else
+              echo "(bounded excerpt of ${size} bytes: failure lines and first/last 8192)"
+              grep -n -E 'Failed|FAILED|Error|error:|expected|Failure|not found' \
+                -- "$log_path" | head -n 40 | cut -c1-240 || true
+              head -c 8192 -- "$log_path" || true
+              echo
+              echo "..."
+              tail -c 8192 -- "$log_path" || true
+            fi
+          else
+            echo "missing or unreadable log: ${log_path}"
+          fi
+        done <<< "$logs"
+      else
+        echo "evidence/local.json is not valid JSON"
+      fi
+    else
+      echo "evidence/local.json is missing or empty"
+    fi
+    if [[ -s evidence/local.err ]]; then
+      echo "--- c-cpp local stderr ---"
+      head -c 8192 evidence/local.err || true
+    fi
+  } > "$out" 2>&1 || true
+  cat "$out" >&2 || true
+}
+
 # Positive production scope. The foundation-only rejection is gone: require the
 # owned engine sources, portable adapter, fixtures and production host.
 test -f CMakeLists.txt
@@ -55,19 +112,36 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-./build/checker/c-cpp local --project . --json > evidence/local.json
-jq -e '.ok and .pipeline == "test" and
+rm -f -- evidence/local.err evidence/local-diagnostics.log
+set +e
+./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
+local_status=$?
+set -e
+if [[ $local_status -ne 0 ]]; then
+  show_local_failure "c-cpp local exited with status ${local_status}"
+  exit 1
+fi
+if ! jq -e '.ok and .pipeline == "test" and
   any(.results[]; .name == "normal" and .status == "PASS" and
     (.detail | test("^[1-9][0-9]* source entries$"))) and
   any(.results[]; .name == "TEST" and .status == "PASS") and
   any(.results[]; .name == "GITHUB-HOSTED" and .status == "SKIPPED")' \
-  evidence/local.json
+  evidence/local.json >/dev/null; then
+  show_local_failure "c-cpp local report assertions failed"
+  exit 1
+fi
 normal_log=$(jq -r '.results[] | select(.name == "normal") | .log' evidence/local.json)
 test_log=$(jq -r '.results[] | select(.name == "TEST") | .log' evidence/local.json)
-grep -q 'engine/src/main.c' "$normal_log"
-grep -q 'engine/src/inspect.c' "$normal_log"
-grep -q 'engine/src/toolchain.c' "$normal_log"
-grep -q 'engine/src/kicad_adapter.c' "$normal_log"
+if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
+  show_local_failure "c-cpp local did not produce normal or TEST logs"
+  exit 1
+fi
+for src in main.c inspect.c toolchain.c kicad_adapter.c; do
+  if ! grep -q "engine/src/$src" "$normal_log"; then
+    show_local_failure "normal log is missing owned source entry: engine/src/$src"
+    exit 1
+  fi
+done
 required_cases=(production_install production_cleanup unit_path_join \
   installed_inspect_synthetic installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
@@ -84,7 +158,10 @@ esac
 for case in "${required_cases[@]}"; do
   pattern="Test[[:space:]]+#[0-9]+:"
   pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
-  grep -Eq "$pattern" "$test_log"
+  if ! grep -Eq "$pattern" "$test_log"; then
+    show_local_failure "TEST log is missing passed mandatory case: ${case}"
+    exit 1
+  fi
 done
 
 # 2. Build the production target from clean output directories, then install it

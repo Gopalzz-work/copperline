@@ -248,6 +248,40 @@ if(EXISTS "${refuse}/cleanup-ok")
   message(FATAL_ERROR "cleanup fixture did not remove a matching marked root")
 endif()
 
+if(WIN32)
+  set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
+  set(guard_probe "${work}/guard-probe")
+  copperline_test_root_guard(create "${guard_probe}" "${multi_build}")
+  execute_process(COMMAND powershell.exe -NoProfile -NonInteractive
+      -ExecutionPolicy Bypass
+      -File "${SOURCE_DIR}/engine/tests/fixture_guard_check.ps1"
+      -Root "${guard_probe}" -BuildDir "${multi_build}"
+    RESULT_VARIABLE guard_check_result OUTPUT_VARIABLE guard_check_out
+    ERROR_VARIABLE guard_check_err)
+  if(NOT guard_check_result EQUAL 0)
+    message(FATAL_ERROR "Guard probe check failed: ${guard_check_out} ${guard_check_err}")
+  endif()
+  set(guard_marker "${guard_probe}/.copperline-test-marker")
+  execute_process(COMMAND "${icacls_exe}" "${guard_marker}"
+      /grant "*S-1-1-0:M"
+    RESULT_VARIABLE marker_grant_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT marker_grant_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make marker writable by another principal")
+  endif()
+  cp_run_expect_fail("guard must refuse marker writable by another principal"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+    -File "${SOURCE_DIR}/engine/cmake/fixture_guard.ps1"
+    -Action validate -Path "${guard_probe}" -BuildDir "${multi_build}")
+  execute_process(COMMAND "${icacls_exe}" "${guard_marker}"
+      /remove:g "*S-1-1-0"
+    RESULT_VARIABLE marker_restore_result OUTPUT_QUIET ERROR_QUIET)
+  if(NOT marker_restore_result EQUAL 0)
+    message(FATAL_ERROR "Cannot restore marker permissions")
+  endif()
+  copperline_test_root_guard(validate "${guard_probe}" "${multi_build}")
+  copperline_test_root_guard(remove "${guard_probe}" "${multi_build}")
+endif()
+
 # Unsafe shared temporary parents must be refused without creating a root.
 set(shared_parent "${work}/shared-parent")
 file(MAKE_DIRECTORY "${shared_parent}")

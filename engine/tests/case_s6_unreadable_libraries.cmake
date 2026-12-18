@@ -1,4 +1,7 @@
 include("${SCRIPTS}/test_helpers.cmake")
+# Script mode leaves CMP0054 unset on CMake 3.x. Evaluate quoted literals as
+# literals so the table-kind branch does not depend on the caller CMake version.
+cmake_policy(SET CMP0054 NEW)
 
 set(base "${WORK}/s6-unreadable-libraries")
 cp_make_empty("${base}")
@@ -162,10 +165,10 @@ cp_expect_truncated(trunc-footprint
   "(footprint \"R_0603_1608Metric\" (version 20260206)" footprints
   "truncated footprint sample")
 
-function(cp_expect_table_format name symbols content expected_status label)
+function(cp_expect_table_format name kind content expected_status label)
   cp_install_stub("${base}/${name}" "10.0.8"
     "e432beac2668303194ba2040274f9e5efe773fc0")
-  if(symbols STREQUAL "symbols")
+  if(kind STREQUAL "symbols")
     set(rel "template/sym-lib-table")
     set(lib_key "symbols")
   else()

@@ -28,6 +28,38 @@ function Test-IsReparse([string] $ItemPath) {
   return (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
 }
 
+function Set-PrivateOwnerAndAcl([string] $ItemPath, [bool] $IsDirectory) {
+  $owner = New-Object System.Security.Principal.SecurityIdentifier($currentSid)
+  $system = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
+  $full = [System.Security.AccessControl.FileSystemRights]::FullControl
+  $allow = [System.Security.AccessControl.AccessControlType]::Allow
+  if ($IsDirectory) {
+    $acl = [System.IO.Directory]::GetAccessControl($ItemPath)
+  } else {
+    $acl = [System.IO.File]::GetAccessControl($ItemPath)
+  }
+  $acl.SetOwner($owner)
+  $acl.SetAccessRuleProtection($true, $false)
+  foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+    [void]$acl.RemoveAccessRuleSpecific($rule)
+  }
+  if ($IsDirectory) {
+    $inherit = [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit"
+    $none = [System.Security.AccessControl.PropagationFlags]::None
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $owner, $full, $inherit, $none, $allow)))
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $system, $full, $inherit, $none, $allow)))
+    [System.IO.Directory]::SetAccessControl($ItemPath, $acl)
+  } else {
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $owner, $full, $allow)))
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+      $system, $full, $allow)))
+    [System.IO.File]::SetAccessControl($ItemPath, $acl)
+  }
+}
+
 function Test-SafeParent([string] $ParentPath) {
   if (-not [System.IO.Directory]::Exists($ParentPath)) {
     Fail "parent is not a directory: $ParentPath"
@@ -99,9 +131,33 @@ function Test-PrivateRoot([string] $RootPath) {
   if (Test-IsReparse $marker) {
     Fail "marker is a reparse point: $marker"
   }
-  $markerOwner = [System.IO.File]::GetAccessControl($marker).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+  $markerAcl = [System.IO.File]::GetAccessControl($marker)
+  $markerOwner = $markerAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
   if ($markerOwner -ne $currentSid) {
     Fail "marker is not owned by the current user: $marker"
+  }
+  if (-not $markerAcl.AreAccessRulesProtected) {
+    Fail "marker permissions are not protected: $marker"
+  }
+  $markerHasFull = $false
+  $markerRules = $markerAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+  foreach ($rule in $markerRules) {
+    if ($rule.IsInherited -or $rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
+      Fail "marker has an inherited or denied ACE: $marker"
+    }
+    $sid = $rule.IdentityReference.Value
+    $rights = [int]$rule.FileSystemRights
+    if ($sid -eq $currentSid) {
+      if (($rights -band $fullControl) -ne $fullControl) {
+        Fail "current user lacks full control of marker: $marker"
+      }
+      $markerHasFull = $true
+    } elseif ($sid -ne "S-1-5-18") {
+      Fail "marker grants access to another principal: $marker"
+    }
+  }
+  if (-not $markerHasFull) {
+    Fail "marker does not grant full control to the current user: $marker"
   }
   $text = [System.IO.File]::ReadAllText($marker).TrimEnd([char]10, [char]13)
   if ($text -ne $BuildDir) {
@@ -123,8 +179,10 @@ if ($Action -eq "create") {
   $security = New-Object System.Security.AccessControl.DirectorySecurity
   $security.SetSecurityDescriptorSddlForm($sddl)
   [System.IO.Directory]::CreateDirectory($Path, $security) | Out-Null
+  Set-PrivateOwnerAndAcl $Path $true
   $marker = Join-Path $Path ".copperline-test-marker"
   [System.IO.File]::WriteAllText($marker, "$BuildDir`n")
+  Set-PrivateOwnerAndAcl $marker $false
   Test-PrivateRoot $Path
 } elseif ($Action -eq "validate") {
   Test-PrivateRoot $Path
