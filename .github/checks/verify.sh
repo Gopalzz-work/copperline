@@ -74,9 +74,12 @@ test -f CMakeLists.txt
 grep -q 'project(copperline' CMakeLists.txt
 test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c platform/win32.c platform/posix.c; do
+  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  circuit_report.c report.c text.c platform/win32.c platform/posix.c; do
   test -f "engine/src/$src"
 done
+grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c
+grep -q 'inspect_circuit_json' engine/src/circuit_report.c
 grep -q 'copperline.inspect.v1' engine/src/kicad_adapter.c
 grep -q 'kicad-10' engine/src/kicad_adapter.c
 grep -q '20260306' engine/src/kicad_adapter.c
@@ -136,14 +139,18 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
   show_local_failure "c-cpp local did not produce normal or TEST logs"
   exit 1
 fi
-for src in main.c inspect.c toolchain.c kicad_adapter.c; do
+for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
+  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  circuit_report.c report.c text.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
   fi
 done
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  installed_inspect_synthetic installed_circuit_json \
+  installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -170,10 +177,11 @@ rm -rf build/verify
 cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
 cmake --build build/verify
-jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 8' \
+jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 13' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c; do
+  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  circuit_report.c report.c text.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -222,6 +230,33 @@ if [[ -n "$unexpected" ]]; then
   echo "Installed inspection created an unexpected file: $unexpected" >&2
   exit 1
 fi
+circuit_copy="$work/circuit"
+mkdir -p "$circuit_copy"
+cp -R fixtures/circuit-json/. "$circuit_copy/"
+(
+  cd "$circuit_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/circuit.sha256.before"
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" inspect --circuit-json \
+      "$(native_dir "$circuit_copy")/dual-follower.json" \
+    > "$work/installed-circuit.json"
+)
+cp "$work/installed-circuit.json" evidence/production/installed-circuit.json
+jq -e '.schema == "copperline.circuit-json.v1" and .ok and
+  .operation == "inspect_circuit_json" and
+  .graph.component_count == 5 and .graph.pin_count == 16 and
+  .graph.net_count == 6 and .graph.connected_pin_count == 16 and
+  .summary == "Circuit JSON: 5 components, 16 pins, 6 nets, 16 connected pins."' \
+  evidence/production/installed-circuit.json
+(
+  cd "$circuit_copy"
+  find . -type f -print0 | sort -z | xargs -0 sha256sum
+) > "$work/circuit.sha256.after"
+cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 
 # 3. Run the named production CTest cases and require the exact mandatory set.
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"

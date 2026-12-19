@@ -64,7 +64,9 @@ normal_log="${logdir}/normal.log"
 test_log="${logdir}/test.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  installed_inspect_synthetic installed_circuit_json \
+  installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -86,7 +88,7 @@ write_report() {
       ok: $ok,
       results: [
         {name: "normal", status: "PASS", required: true,
-         detail: "17 source entries", log: $normal_path},
+         detail: "22 source entries", log: $normal_path},
         {name: "TEST", status: $status, required: true,
          detail: $detail, log: $test_path},
         {name: "GITHUB-HOSTED", status: "SKIPPED", required: false,
@@ -99,7 +101,9 @@ write_pass_logs() {
   : > "$normal_log"
   local src
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-    json_parse.c report.c text.c platform/win32.c platform/posix.c \
+    json_parse.c json_scan.c circuit_json.c circuit_graph.c \
+    circuit_inspect.c circuit_report.c report.c text.c \
+    platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
@@ -123,7 +127,7 @@ case "$mode" in
     ;;
   pass)
     write_pass_logs
-    write_report true "PASS" "17 tests" "$test_log" "$normal_log"
+    write_report true "PASS" "30 tests" "$test_log" "$normal_log"
     cat "$expected"
     exit 0
     ;;
