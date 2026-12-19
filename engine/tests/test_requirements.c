@@ -968,6 +968,78 @@ static void test_ac4_custom_load_mode_condition_name(TestState *state)
                "AC4 custom load-mode condition name is preserved in trace");
 }
 
+static void build_load_and_custom_mode(TestState *state,
+                                       CpRequirement *requirement,
+                                       const char *mode_name,
+                                       CpLoadMode mode)
+{
+    build_valid_power_requirement(state, requirement);
+    CpOperatingCase *operating_case = &requirement->cases[0];
+    operating_case->condition_count = 0U;
+    add_quantity(state, operating_case, "load", q_value(2, 0, CP_UNIT_A),
+                 q_value(2, 0, CP_UNIT_A));
+    add_load_mode_as(state, operating_case, mode_name, mode);
+    requirement->source_count = 2U;
+    copy_text(requirement->sources[0].reference,
+              sizeof requirement->sources[0].reference, "brief#output");
+    copy_text(requirement->sources[0].excerpt,
+              sizeof requirement->sources[0].excerpt,
+              "The 24 V input supply shall produce 5 V for the panel controller.");
+    copy_text(requirement->sources[1].reference,
+              sizeof requirement->sources[1].reference, "brief#load");
+    copy_text(requirement->sources[1].excerpt,
+              sizeof requirement->sources[1].excerpt,
+              "The supply shall deliver 2 A.");
+}
+
+static void test_ac4_custom_mode_beside_load_current(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_load_and_custom_mode(state, &requirement, "mode_sel",
+                               CP_LOAD_MODE_UNSPECIFIED);
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01") ? 1 : 0,
+               "AC4 custom mode beside load current is ambiguous");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].condition_name, "load") == 0
+               && strcmp(questions.items[0].source_reference,
+                         "brief#load") == 0
+               && strcmp(questions.items[0].source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "AC4 load current name binds question beside custom mode");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_PEAK,
+                                                       "engineer:review-5",
+                                                       &report, &trace)
+               && requirement.cases[0].condition_count == 2U
+               && strcmp(requirement.cases[0].conditions[1].name,
+                         "mode_sel") == 0
+               && requirement.cases[0].conditions[1].load_mode
+                    == CP_LOAD_MODE_PEAK
+               && strcmp(trace.condition_name, "load") == 0
+               && strcmp(trace.source_reference, "brief#load") == 0
+               && trace.resolved_mode == CP_LOAD_MODE_PEAK
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 custom mode updates in place with load trace name");
+    build_load_and_custom_mode(state, &requirement, "mode_sel",
+                               CP_LOAD_MODE_CONTINUOUS);
+    check_cond(state, cp_requirement_validate_one(&requirement, &report)
+               && !cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               && cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U ? 1 : 0,
+               "AC4 resolved custom mode beside load current is valid");
+}
+
 static void build_hash_condition_requirement(TestState *state,
                                              CpRequirement *requirement,
                                              const char *name, // NOLINT(bugprone-easily-swappable-parameters)
@@ -2149,6 +2221,7 @@ int main(void)
     test_ac4_resolution_and_trace(&state);
     test_ac4_question_source_order_independent(&state);
     test_ac4_custom_load_mode_condition_name(&state);
+    test_ac4_custom_mode_beside_load_current(&state);
     test_ac4_embedded_hash_condition_name(&state);
     test_boundary_embedded_hash_length(&state);
     test_ac4_missing_source_clause_fallback(&state);

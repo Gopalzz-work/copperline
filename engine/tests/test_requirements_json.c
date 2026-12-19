@@ -1486,6 +1486,313 @@ static bool append_requirement_item(char *out, size_t cap, size_t *used,
                   && append_numbered_requirement(out, cap, used, number));
 }
 
+static bool append_repeat(char *out, size_t cap, size_t *used,
+                          char value, size_t count) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (out == NULL || used == NULL || cap == 0U || *used >= cap) {
+        return false;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        if (*used + 1U >= cap) {
+            return false;
+        }
+        out[*used] = value;
+        *used = *used + 1U;
+        out[*used] = '\0';
+    }
+    return true;
+}
+
+typedef struct {
+    size_t id_len;
+    size_t ref_len;
+    size_t excerpt_len;
+    size_t subject_len;
+    size_t cond_len;
+    size_t method_len;
+} LengthSpec;
+
+static bool build_length_requirement(char *out, size_t cap, size_t *used,
+                                     const LengthSpec *spec)
+{
+    return (bool)(
+        append_text(out, cap, used, "{\"id\":\"")
+        && append_repeat(out, cap, used, 'R', spec->id_len)
+        && append_text(out, cap, used,
+            "\",\"sources\":[{\"reference\":\"")
+        && append_repeat(out, cap, used, 'a', spec->ref_len)
+        && append_text(out, cap, used, "\",\"excerpt\":\"")
+        && append_repeat(out, cap, used, 'b', spec->excerpt_len)
+        && append_text(out, cap, used, "\"}],\"subject\":\"")
+        && append_repeat(out, cap, used, 'S', spec->subject_len)
+        && append_text(out, cap, used,
+            "\",\"measurement\":\"voltage\",\"limits\":{\"min\":1,"
+            "\"max\":2,\"unit\":\"V\"},\"operating_points\":[{"
+            "\"point\":\"nominal\",\"conditions\":[{\"name\":\"")
+        && append_repeat(out, cap, used, 'c', spec->cond_len)
+        && append_text(out, cap, used,
+            "\",\"value\":1,\"unit\":\"V\"}]}],\"verification\":[{"
+            "\"name\":\"")
+        && append_repeat(out, cap, used, 'm', spec->method_len)
+        && append_text(out, cap, used,
+            "\",\"kind\":\"bench\",\"required_at\":[\"schematic\"]}]}"));
+}
+
+static void expect_length_status(TestState *state, const LengthSpec *spec,
+                                 CpRequirementsLoadStatus expected,
+                                 const char *label)
+{
+    char req[2048] = {0};
+    size_t used = 0U;
+    char doc[4096] = {0};
+    size_t len = 0U;
+    bool built = (bool)(build_length_requirement(req, sizeof req, &used, spec)
+                        && build_document(doc, sizeof doc, &len, req, NULL));
+    check_cond(state, built ? 1 : 0, "length document builds");
+    expect_status(state, doc, expected, label);
+}
+typedef struct {
+    size_t id_len;
+    size_t ref_len;
+    size_t excerpt_len;
+    size_t subject_len;
+    size_t cond_len;
+    size_t source_len;
+} TraceLengths;
+
+static bool build_length_trace(char *out, size_t cap, size_t *used,
+                               const TraceLengths *lens)
+{
+    return (bool)(
+        append_text(out, cap, used, "{\"requirement_id\":\"")
+        && append_repeat(out, cap, used, 'R', lens->id_len)
+        && append_text(out, cap, used,
+            "\",\"source_reference\":\"")
+        && append_repeat(out, cap, used, 'a', lens->ref_len)
+        && append_text(out, cap, used, "\",\"source_excerpt\":\"")
+        && append_repeat(out, cap, used, 'b', lens->excerpt_len)
+        && append_text(out, cap, used, "\",\"subject\":\"")
+        && append_repeat(out, cap, used, 'S', lens->subject_len)
+        && append_text(out, cap, used,
+            "\",\"point\":\"nominal\",\"condition_name\":\"")
+        && append_repeat(out, cap, used, 'c', lens->cond_len)
+        && append_text(out, cap, used,
+            "\",\"resolved_mode\":\"continuous\",\"resolution_source\":\"")
+        && append_repeat(out, cap, used, 'e', lens->source_len)
+        && append_text(out, cap, used, "\"}"));
+}
+
+static void expect_trace_length_status(TestState *state,
+                                       const TraceLengths *lens,
+                                       CpRequirementsLoadStatus expected,
+                                       const char *label)
+{
+    char trace[2048] = {0};
+    size_t used = 0U;
+    char doc[4096] = {0};
+    size_t len = 0U;
+    bool built = (bool)(build_length_trace(trace, sizeof trace, &used, lens)
+                        && build_document(doc, sizeof doc, &len, "", trace));
+    check_cond(state, built ? 1 : 0, "trace length document builds");
+    expect_status(state, doc, expected, label);
+}
+
+static void test_string_capacity_boundaries(TestState *state)
+{
+    LengthSpec spec = {3U, 3U, 3U, 3U, 3U, 3U};
+    spec.id_len = 31U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK, "ID 31 bytes accepted");
+    spec.id_len = 32U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "ID 32 bytes rejected");
+    spec.id_len = 3U;
+    spec.ref_len = 63U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK,
+                         "reference 63 bytes accepted");
+    spec.ref_len = 64U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "reference 64 bytes rejected");
+    spec.ref_len = 3U;
+    spec.excerpt_len = 159U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK,
+                         "excerpt 159 bytes accepted");
+    spec.excerpt_len = 160U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "excerpt 160 bytes rejected");
+    spec.excerpt_len = 3U;
+    spec.subject_len = 47U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK,
+                         "subject 47 bytes accepted");
+    spec.subject_len = 48U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "subject 48 bytes rejected");
+    spec.subject_len = 3U;
+    spec.cond_len = 31U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK,
+                         "condition name 31 bytes accepted");
+    spec.cond_len = 32U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "condition name 32 bytes rejected");
+    spec.cond_len = 3U;
+    spec.method_len = 47U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_OK,
+                         "method name 47 bytes accepted");
+    spec.method_len = 48U;
+    expect_length_status(state, &spec, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                         "method name 48 bytes rejected");
+}
+
+static void test_trace_string_capacity_boundaries(TestState *state)
+{
+    TraceLengths lens = {3U, 3U, 3U, 3U, 3U, 3U};
+    lens.id_len = 31U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace ID 31 bytes accepted");
+    lens.id_len = 32U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace ID 32 bytes rejected");
+    lens.id_len = 3U;
+    lens.ref_len = 63U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace reference 63 bytes accepted");
+    lens.ref_len = 64U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace reference 64 bytes rejected");
+    lens.ref_len = 3U;
+    lens.excerpt_len = 159U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace excerpt 159 bytes accepted");
+    lens.excerpt_len = 160U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace excerpt 160 bytes rejected");
+    lens.excerpt_len = 3U;
+    lens.subject_len = 47U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace subject 47 bytes accepted");
+    lens.subject_len = 48U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace subject 48 bytes rejected");
+    lens.subject_len = 3U;
+    lens.cond_len = 31U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace condition 31 bytes accepted");
+    lens.cond_len = 32U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace condition 32 bytes rejected");
+    lens.cond_len = 3U;
+    lens.source_len = 63U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
+                               "trace source 63 bytes accepted");
+    lens.source_len = 64U;
+    expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                               "trace source 64 bytes rejected");
+}
+
+static bool append_scalar_condition(char *out, size_t cap, size_t *used,
+                                    size_t index)
+{
+    char name[8] = {0};
+    name[0] = 'c';
+    name[1] = (char)('0' + (int)(index / 10U));
+    name[2] = (char)('0' + (int)(index % 10U));
+    return (bool)(append_text(out, cap, used, index == 0U ? "" : ",")
+                  && append_text(out, cap, used, "{\"name\":\"")
+                  && append_text(out, cap, used, name)
+                  && append_text(out, cap, used,
+                      "\",\"min\":{\"value\":1,\"unit\":\"V\"},"
+                      "\"max\":{\"value\":1,\"unit\":\"V\"}}"));
+}
+
+static bool append_token_case(char *out, size_t cap, size_t *used,
+                              const char *point)
+{
+    if (!append_text(out, cap, used, "{\"point\":\"")
+        || !append_text(out, cap, used, point)
+        || !append_text(out, cap, used, "\",\"conditions\":[")) {
+        return false;
+    }
+    for (size_t i = 0U; i < CP_REQ_MAX_CONDITIONS; ++i) {
+        if (!append_scalar_condition(out, cap, used, i)) {
+            return false;
+        }
+    }
+    return append_text(out, cap, used, "]}");
+}
+
+static bool append_token_requirement(char *out, size_t cap, size_t *used,
+                                     size_t index, bool comma)
+{
+    char id[8] = {0};
+    id[0] = 'R';
+    id[1] = (char)('0' + (int)(index / 10U));
+    id[2] = (char)('0' + (int)(index % 10U));
+    bool ok = (bool)(
+        (!comma || append_text(out, cap, used, ","))
+        && append_text(out, cap, used, "{\"id\":\"")
+        && append_text(out, cap, used, id)
+        && append_text(out, cap, used,
+            "\",\"sources\":[{\"reference\":\"brief#x\"}],"
+            "\"subject\":\"X\",\"measurement\":\"voltage\","
+            "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
+            "\"operating_points\":["));
+    if (!ok) {
+        return false;
+    }
+    static const char *const points[] = {"nominal", "worst_case", "transient"};
+    for (size_t i = 0U; i < CP_REQ_MAX_CASES; ++i) {
+        if (i > 0U && !append_text(out, cap, used, ",")) {
+            return false;
+        }
+        if (!append_token_case(out, cap, used, points[i])) {
+            return false;
+        }
+    }
+    return (bool)(
+        append_text(out, cap, used,
+            "],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+            "\"required_at\":[\"schematic\"]}]}"));
+}
+
+static bool build_max_condition_document(char *out, size_t cap, size_t *len,
+                                         size_t requirement_count)
+{
+    size_t used = 0U;
+    out[0] = '\0';
+    bool ok = (bool)(
+        append_text(out, cap, &used,
+            "{\"schema\":\"copperline.requirements/1\",\"requirements\":["));
+    for (size_t i = 0U; ok && i < requirement_count; ++i) {
+        ok = append_token_requirement(out, cap, &used, i, i > 0U);
+    }
+    if (ok) {
+        ok = append_text(out, cap, &used, "]}");
+    }
+    if (ok) {
+        *len = used;
+    }
+    return ok;
+}
+
+static void test_loader_token_budget(TestState *state)
+{
+    static char many[CP_REQ_JSON_MAX_BYTES + 2U];
+    size_t many_len = 0U;
+    check_cond(state, build_max_condition_document(many, sizeof many,
+                                                   &many_len,
+                                                   CP_REQ_MAX_REQUIREMENTS)
+               && many_len < CP_REQ_JSON_MAX_BYTES ? 1 : 0,
+               "max-condition document fits byte budget");
+    expect_status(state, many, CP_REQ_LOAD_LIMIT_EXCEEDED,
+                  "token budget rejects max-condition overflow");
+    char one[4096] = {0};
+    size_t one_len = 0U;
+    check_cond(state, build_max_condition_document(one, sizeof one, &one_len,
+                                                   1U) ? 1 : 0,
+               "single max-condition control builds");
+    expect_status(state, one, CP_REQ_LOAD_OK,
+                  "single max-condition control loads");
+}
+
 static void test_byte_boundaries(TestState *state)
 {
     static char big[CP_REQ_JSON_MAX_BYTES + 2U];
@@ -1712,6 +2019,9 @@ int main(int argc, char **argv)
     test_invalid_resolution(&state);
     test_trace_quantity_rules(&state);
     test_unit_resolution_rules(&state);
+    test_string_capacity_boundaries(&state);
+    test_trace_string_capacity_boundaries(&state);
+    test_loader_token_budget(&state);
     test_byte_boundaries(&state);
     test_requirement_capacity_boundary(&state);
     test_resolution_capacity_boundary(&state);
