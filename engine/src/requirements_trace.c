@@ -376,8 +376,12 @@ static bool condition_name_in_use(const CpOperatingCase *operating_case,
     return false;
 }
 
-static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
+static bool add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
 {
+    if (operating_case == NULL
+        || operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
+        return false;
+    }
     CpCondition *condition =
         &operating_case->conditions[operating_case->condition_count];
     trace_zero(condition, sizeof *condition);
@@ -388,6 +392,7 @@ static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
     condition->min.unit = CP_UNIT_NONE;
     condition->max.unit = CP_UNIT_NONE;
     operating_case->condition_count++;
+    return true;
 }
 
 static bool condition_source_binding_ok(const CpRequirement *requirement,
@@ -489,8 +494,11 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
     if (target.has_mode) {
         requirement->cases[target.case_index]
             .conditions[target.mode_index].load_mode = mode;
-    } else {
-        add_mode_condition(&requirement->cases[target.case_index], mode);
+    } else if (!add_mode_condition(&requirement->cases[target.case_index],
+                                   mode)) {
+        trace_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, requirement->id,
+                         "condition capacity");
+        return false;
     }
     if (trace != NULL) {
         *trace = local_trace;

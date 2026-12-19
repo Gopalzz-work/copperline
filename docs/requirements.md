@@ -140,15 +140,19 @@ A method must name at least one stage. Bits outside these two stages are invalid
 `CpRequirementReport` stores up to 32 diagnostics. Each diagnostic stores an issue code, the requirement index, the requirement ID and a bounded detail string.
 `report.ok` is true only when the report has no diagnostics and is not truncated.
 If more than 32 issues occur, `report.truncated` becomes true and `report.ok` becomes false.
+`cp_requirement_validate_one` reports `multiple_load_mode` when an operating case has more than one load-mode condition.
+It reports `ambiguous_source` when more than one source clause matches any condition name.
 
 | Issue code | Name | Class | Meaning |
 | --- | --- | --- | --- |
+| `CP_REQ_ISSUE_INVALID_ARGUMENT` | `invalid_argument` | Invalid | A required argument is null. |
 | `CP_REQ_ISSUE_MISSING_ID` | `missing_id` | Missing | The ID is empty. |
 | `CP_REQ_ISSUE_INVALID_ID` | `invalid_id` | Invalid | The ID has invalid characters or no terminator. |
 | `CP_REQ_ISSUE_DUPLICATE_ID` | `duplicate_id` | Invalid | Another requirement in the set has the same ID. |
 | `CP_REQ_ISSUE_MISSING_SOURCE` | `missing_source` | Missing | The requirement has no source clause. |
 | `CP_REQ_ISSUE_INVALID_SOURCE` | `invalid_source` | Invalid | A source reference has an invalid token, or an excerpt is not printable. |
 | `CP_REQ_ISSUE_DUPLICATE_SOURCE` | `duplicate_source` | Invalid | Two source entries cite the same clause. |
+| `CP_REQ_ISSUE_AMBIGUOUS_SOURCE` | `ambiguous_source` | Invalid | More than one source clause matches a condition name. |
 | `CP_REQ_ISSUE_MISSING_SUBJECT` | `missing_subject` | Missing | The subject is empty. |
 | `CP_REQ_ISSUE_INVALID_SUBJECT` | `invalid_subject` | Invalid | The subject is not printable or is not terminated. |
 | `CP_REQ_ISSUE_MISSING_MEASUREMENT` | `missing_measurement` | Missing | The measurement is `CP_MEASUREMENT_NONE`. |
@@ -164,7 +168,8 @@ If more than 32 issues occur, `report.truncated` becomes true and `report.ok` be
 | `CP_REQ_ISSUE_MISSING_CONDITION` | `missing_condition` | Missing | An operating case has no conditions. |
 | `CP_REQ_ISSUE_DUPLICATE_CONDITION` | `duplicate_condition` | Invalid | Two conditions in one case have the same name. |
 | `CP_REQ_ISSUE_INVALID_CONDITION` | `invalid_condition` | Invalid | A condition name, kind or load mode is invalid. |
-| `CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE` | `ambiguous_load_mode` | Missing | A load current has no continuous or peak mode. |
+| `CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE` | `ambiguous_load_mode` | Missing | A case is ambiguous about continuous or peak load. |
+| `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE` | `multiple_load_mode` | Invalid | A case has more than one load-mode condition. |
 | `CP_REQ_ISSUE_MISSING_VERIFICATION` | `missing_verification` | Missing | The requirement has no verification method. |
 | `CP_REQ_ISSUE_INVALID_VERIFICATION` | `invalid_verification` | Invalid | A verification name or kind is invalid. |
 | `CP_REQ_ISSUE_DUPLICATE_VERIFICATION` | `duplicate_verification` | Invalid | Two methods have the same name. |
@@ -173,7 +178,7 @@ If more than 32 issues occur, `report.truncated` becomes true and `report.ok` be
 | `CP_REQ_ISSUE_TOO_MANY_ITEMS` | `too_many_items` | Invalid | A count field is above its fixed capacity. |
 | `CP_REQ_ISSUE_LIMIT_EXCEEDED` | `limit_exceeded` | Invalid | A set or resolution operation exceeds a capacity. |
 
-Resolution operations also use these issue codes: `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
+Resolution operations also use `CP_REQ_ISSUE_INVALID_ARGUMENT`, `CP_REQ_ISSUE_DUPLICATE_CONDITION`, `CP_REQ_ISSUE_LIMIT_EXCEEDED`, `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE`, `CP_REQ_ISSUE_AMBIGUOUS_SOURCE`, `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
 
 ## Evidence evaluation
 
@@ -208,16 +213,25 @@ A measured unit must match the measurement dimension. A missing unit gives `miss
 ## Ambiguous peak versus continuous load
 
 A quantity condition named `load` with a current dimension is a load current condition.
-The case is ambiguous when it has a load current and no resolved `load_mode`, or when it has an explicit `load_mode` condition with value `unspecified`.
-Validation reports `ambiguous_load_mode` with the requirement ID. Evaluation returns `NOT CHECKED` with reason `ambiguous_load_mode`.
+A case can have at most one load-mode condition.
+Validation reports `multiple_load_mode` with the requirement ID when a case has more than one load-mode condition, regardless of condition order or value.
+Such a case is invalid and `cp_requirement_case_is_load_ambiguous` returns false.
+Otherwise, the case is ambiguous when it has a load current and no resolved `load_mode`, or when its single explicit `load_mode` condition has value `unspecified`.
+Validation reports `ambiguous_load_mode` with the requirement ID.
+Evaluation returns `NOT CHECKED` with reason `ambiguous_load_mode`.
 
 `cp_requirement_questions` reports one `CpQuestion` for each ambiguous case.
+It returns false and leaves an initialized, empty question list when a case has more than one load-mode condition or when an ambiguous case's condition name matches more than one source clause.
+A full list sets `truncated` and returns true.
 The question stores the requirement ID, source reference, source excerpt, subject, point, condition name, load values and a bounded prompt.
 The question and trace bind the source clause to the condition name.
-The selected source reference equals the condition name or ends with `#` plus the condition name.
+The selected source reference equals the complete condition name or ends with `#` plus the complete condition name.
+The comparison is bounded and includes every character of a condition name, including `#` characters.
 For a load current condition the condition name is `load`.
 For an explicit load-mode condition with no load current condition, the question and trace use the actual load-mode condition name.
 Source clause order does not change the selection.
+If more than one source clause matches the same condition name, validation reports `ambiguous_source`.
+Questions and resolution reject that ambiguous binding with `ambiguous_source`; they do not select a clause by input order.
 The requirement keeps its source clauses in their given order.
 If no source clause matches the condition name, the source reference and source excerpt are empty, and the prompt uses the general label `brief`.
 For the fixture, the prompt is:
@@ -232,9 +246,12 @@ PWR-01 (brief#load): is the 2 A load continuous or peak?
 - The resolution source must be a nonempty printable token, such as `engineer:review-1`. A missing source is rejected with `missing_resolution_source`.
 - The operating point must exist in the requirement. An unknown point is rejected with `unknown_case`.
 - A case that is not ambiguous is rejected with `not_ambiguous`.
+- A case with more than one load-mode condition is rejected with `multiple_load_mode`.
 - If the case already has a load mode condition, the function updates it in place. The trace and question use that condition's actual name.
 - Otherwise the function adds one condition named `load_mode` if capacity permits. A full condition list is rejected with `limit_exceeded`.
 - If the case has no load mode condition and another condition already uses the name `load_mode`, the function rejects the resolution with `duplicate_condition`.
+- A case whose condition name matches more than one source clause is rejected with `ambiguous_source`.
+- If the function would add the default `load_mode` condition and that new condition name matches more than one source clause, the function rejects the resolution with `ambiguous_source`.
 - A rejected resolution does not change the requirement and does not write a trace.
 
 On success, the function returns a `CpResolutionTrace`.
@@ -347,7 +364,9 @@ The caller owns all structures and checks each boolean result.
 | Source reference capacity | 64 bytes |
 | Source excerpt capacity | 160 bytes |
 | Subject capacity | 48 bytes |
+| Condition name capacity | 32 bytes |
 | Method name capacity | 48 bytes |
+| Diagnostic detail capacity | 96 bytes |
 | Question prompt capacity | 192 bytes |
 
 ## Integration boundary
@@ -355,18 +374,20 @@ The caller owns all structures and checks each boolean result.
 This slice adds only isolated new files:
 
 - `engine/src/requirements.h`
+- `engine/src/requirements_internal.h`
 - `engine/src/requirements.c`
 - `engine/src/requirements_units.c`
 - `engine/src/requirements_eval.c`
 - `engine/src/requirements_trace.c`
 - `engine/tests/test_requirements.c`
+- `engine/tests/test_requirements_fixtures.cmake`
 - `fixtures/requirements/`
 - `docs/requirements.md`
 
 The following shared changes are pending coordinator serialization:
 
-1. Add the new source files to the `copperline_core` target in `CMakeLists.txt`.
-2. Add a standalone CTest target for `engine/tests/test_requirements.c` with the production, unit and mandatory labels.
+1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`.
+2. Add standalone CTest entries for `engine/tests/test_requirements.c` and `engine/tests/test_requirements_fixtures.cmake` with the production, unit and mandatory labels.
 3. Add the shared bounded JSON parser for `requirements.json`. Do not add a second generic JSON parser in parallel with the shared input work. The parser needs duplicate-key rejection, UTF-8 validation, depth and size limits, exact decimal-to-`value_micro` conversion and mapping to `CpRequirement`.
 4. Wire the CLI and MCP operations to read requirements, report questions by ID, accept a resolution and evaluate evidence.
 5. Update the host and hosted CI evidence contract when the production target includes these files.

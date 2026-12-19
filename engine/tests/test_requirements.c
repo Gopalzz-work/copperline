@@ -970,7 +970,7 @@ static void test_ac4_custom_load_mode_condition_name(TestState *state)
 
 static void build_hash_condition_requirement(TestState *state,
                                              CpRequirement *requirement,
-                                             const char *name,
+                                             const char *name, // NOLINT(bugprone-easily-swappable-parameters)
                                              const char *reference)
 {
     build_valid_power_requirement(state, requirement);
@@ -994,20 +994,42 @@ static void build_hash_condition_requirement(TestState *state,
               "State whether the load is continuous or peak.");
 }
 
+static void copy_expected_prompt(char *out, const char *source)
+{
+    const char *prefix = "PWR-01 (";
+    const char *suffix = "): is the load continuous or peak?";
+    size_t used = 0U;
+    for (size_t i = 0U; prefix[i] != '\0'
+                        && used + 1U < CP_REQ_PROMPT_CAP; ++i) {
+        out[used] = prefix[i];
+        used++;
+    }
+    for (size_t i = 0U; source[i] != '\0'
+                        && used + 1U < CP_REQ_PROMPT_CAP; ++i) {
+        out[used] = source[i];
+        used++;
+    }
+    for (size_t i = 0U; suffix[i] != '\0'
+                        && used + 1U < CP_REQ_PROMPT_CAP; ++i) {
+        out[used] = suffix[i];
+        used++;
+    }
+    out[used] = '\0';
+}
+
 static void check_hash_condition_case(TestState *state, const char *name,
-                                      const char *reference,
+                                      const char *reference, // NOLINT(bugprone-easily-swappable-parameters)
                                       const char *expected_reference)
 {
     const char *excerpt = "State whether the load is continuous or peak.";
     const char *source = expected_reference[0] != '\0'
         ? expected_reference : "brief";
-    char expected_prompt[CP_REQ_PROMPT_CAP];
+    char expected_prompt[CP_REQ_PROMPT_CAP] = {0};
     CpRequirement requirement;
     CpRequirementReport report;
     CpQuestionList questions;
     CpResolutionTrace trace;
-    (void)snprintf(expected_prompt, sizeof expected_prompt,
-                   "PWR-01 (%s): is the load continuous or peak?", source);
+    copy_expected_prompt(expected_prompt, source);
     build_hash_condition_requirement(state, &requirement, name, reference);
     check_cond(state, !cp_requirement_validate_one(&requirement, &report)
                && report.count == 1U
@@ -2016,6 +2038,49 @@ static void test_resolution_capacity(TestState *state)
                "limits resolution does not exceed condition capacity");
 }
 
+static void test_issue_names_and_invalid_argument_diagnostics(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementSet set;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    build_valid_power_requirement(state, &requirement);
+    cp_requirement_set_init(&set);
+    check_cond(state, strcmp(cp_requirement_issue_name(
+                                 CP_REQ_ISSUE_INVALID_ARGUMENT),
+                             "invalid_argument") == 0
+               && strcmp(cp_requirement_issue_name(
+                             CP_REQ_ISSUE_MULTIPLE_LOAD_MODE),
+                         "multiple_load_mode") == 0
+               && strcmp(cp_requirement_issue_name(
+                             CP_REQ_ISSUE_AMBIGUOUS_SOURCE),
+                         "ambiguous_source") == 0 ? 1 : 0,
+               "N4 issue names match documented codes");
+    check_cond(state, !cp_requirement_validate_one(NULL, &report)
+               && !report.ok && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_INVALID_ARGUMENT ? 1 : 0,
+               "N4 null requirement validation reports invalid_argument");
+    check_cond(state, !cp_requirement_set_validate(NULL, &report)
+               && !report.ok && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_INVALID_ARGUMENT ? 1 : 0,
+               "N4 null set validation reports invalid_argument");
+    check_cond(state, !cp_requirement_set_add(NULL, &requirement, &report)
+               && !report.ok && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_INVALID_ARGUMENT ? 1 : 0,
+               "N4 null set add reports invalid_argument");
+    check_cond(state, !cp_requirement_set_add(&set, NULL, &report)
+               && !report.ok && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_INVALID_ARGUMENT
+               && set.requirement_count == 0U ? 1 : 0,
+               "N4 null requirement add reports invalid_argument");
+    check_cond(state, !cp_requirement_resolve_load_mode(
+                          NULL, CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+                          "engineer:review-1", &report, &trace)
+               && !report.ok && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_INVALID_ARGUMENT ? 1 : 0,
+               "N4 null resolution requirement reports invalid_argument");
+}
+
 int main(void)
 {
     TestState state = {0};
@@ -2061,6 +2126,7 @@ int main(void)
     test_set_capacity(&state);
     test_count_limits(&state);
     test_resolution_capacity(&state);
+    test_issue_names_and_invalid_argument_diagnostics(&state);
     if (state.failures != 0) {
         return 1;
     }

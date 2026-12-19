@@ -517,6 +517,18 @@ static void validate_cases(const ReqCtx *ctx, const CpRequirement *requirement)
     }
 }
 
+static bool case_has_condition_name(const CpOperatingCase *operating_case,
+                                    size_t limit, const char *name)
+{
+    for (size_t k = 0U; k < limit; ++k) {
+        if (text_equal(operating_case->conditions[k].name, name,
+                       CP_REQ_CONDITION_CAP)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool condition_name_seen_earlier(const CpRequirement *requirement,
                                         size_t case_index,
                                         size_t condition_index,
@@ -529,14 +541,33 @@ static bool condition_name_seen_earlier(const CpRequirement *requirement,
         if (c == case_index && condition_index < limit) {
             limit = condition_index;
         }
-        for (size_t k = 0U; k < limit; ++k) {
-            if (text_equal(operating_case->conditions[k].name, name,
-                           CP_REQ_CONDITION_CAP)) {
-                return true;
-            }
+        if (case_has_condition_name(operating_case, limit, name)) {
+            return true;
         }
     }
     return false;
+}
+
+static void validate_case_source_binding(const ReqCtx *ctx,
+                                         const CpRequirement *requirement,
+                                         size_t case_index)
+{
+    const CpOperatingCase *operating_case = &requirement->cases[case_index];
+    size_t condition_limit = operating_case->condition_count
+            < CP_REQ_MAX_CONDITIONS
+        ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+    for (size_t k = 0U; k < condition_limit; ++k) {
+        const char *name = operating_case->conditions[k].name;
+        if (!field_ok(name, CP_REQ_CONDITION_CAP, REQ_TEXT_TOKEN)
+            || condition_name_seen_earlier(requirement, case_index, k,
+                                           name)) {
+            continue;
+        }
+        if (cp_requirement_source_match_count(requirement, name) > 1U) {
+            ctx_diagnostic(ctx, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                           "condition.name");
+        }
+    }
 }
 
 static void validate_source_bindings(const ReqCtx *ctx,
@@ -550,21 +581,7 @@ static void validate_source_bindings(const ReqCtx *ctx,
     size_t case_limit = requirement->case_count < CP_REQ_MAX_CASES
         ? requirement->case_count : CP_REQ_MAX_CASES;
     for (size_t c = 0U; c < case_limit; ++c) {
-        const CpOperatingCase *operating_case = &requirement->cases[c];
-        size_t condition_limit = operating_case->condition_count
-                < CP_REQ_MAX_CONDITIONS
-            ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
-        for (size_t k = 0U; k < condition_limit; ++k) {
-            const char *name = operating_case->conditions[k].name;
-            if (!field_ok(name, CP_REQ_CONDITION_CAP, REQ_TEXT_TOKEN)
-                || condition_name_seen_earlier(requirement, c, k, name)) {
-                continue;
-            }
-            if (cp_requirement_source_match_count(requirement, name) > 1U) {
-                ctx_diagnostic(ctx, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
-                               "condition.name");
-            }
-        }
+        validate_case_source_binding(ctx, requirement, c);
     }
 }
 
