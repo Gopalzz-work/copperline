@@ -277,6 +277,41 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n3 err_n3 res_n3
 cp_expect_error("${res_n3}" "${out_n3}" "2" "invalid_input" "usage"
   "missing net value before option")
 
+# --circuit-json is a known option; --net cannot consume it as a value.
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n4 err_n4 res_n4
+  inspect "${base}/usage-project" --net --circuit-json)
+cp_expect_error("${res_n4}" "${out_n4}" "2" "invalid_input" "usage"
+  "net consumes circuit-json option")
+cp_json_assert_eq("${out_n4}" "copperline.inspect.v1"
+  "net circuit-json schema" "schema")
+cp_json_assert_eq("${out_n4}" "inspect" "net circuit-json operation"
+  "operation")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n5 err_n5 res_n5
+  inspect --net --circuit-json "${base}/usage-project")
+cp_expect_error("${res_n5}" "${out_n5}" "2" "invalid_input" "usage"
+  "circuit-json consumed as net before project")
+cp_json_assert_eq("${out_n5}" "copperline.inspect.v1"
+  "net circuit-json before project schema" "schema")
+cp_json_assert_eq("${out_n5}" "inspect"
+  "net circuit-json before project operation" "operation")
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n6 err_n6 res_n6
+  inspect --net --circuit-json "${FIXTURES}/circuit-json/dual-follower.json")
+cp_expect_error("${res_n6}" "${out_n6}" "2" "invalid_input" "usage"
+  "circuit-json consumed as net before file")
+cp_json_assert_eq("${out_n6}" "copperline.inspect.v1"
+  "net circuit-json before file schema" "schema")
+cp_json_assert_eq("${out_n6}" "inspect"
+  "net circuit-json before file operation" "operation")
+
+# Display names that start with '-' remain valid net values.
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_n7 err_n7 res_n7
+  inspect "${base}/usage-project" --net -5V)
+cp_assert_eq("${res_n7}" "0" "dash net query exit (${err_n7})")
+cp_json_assert_eq("${out_n7}" "copperline.inspect.v1" "dash net schema"
+  "schema")
+cp_json_assert_on("${out_n7}" "dash net ok" "ok")
+cp_json_assert_eq("${out_n7}" "-5V" "dash net query" "selection" "query")
+
 # Windows case-sensitive sibling directories must not compare equal when
 # confining sheet resolution.
 if(WIN32)

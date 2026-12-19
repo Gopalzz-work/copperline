@@ -304,6 +304,17 @@ if(BUILD_TESTING)
   file(WRITE "${CMAKE_BINARY_DIR}/copperline-test-root.txt"
     "${COPPERLINE_TEST_ROOT}\n${COPPERLINE_TEST_INSTALL}\n${COPPERLINE_INSTALLED_CLI}\n")
 
+  add_test(NAME circuit_builder_contract
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${CMAKE_BINARY_DIR}/test-work"
+      "-DCOMPILER=${CMAKE_C_COMPILER}"
+      "-DCOMPILER_ID=${CMAKE_C_COMPILER_ID}"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_builder_contract.cmake")
+  set_tests_properties(circuit_builder_contract PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
+
   add_test(NAME production_install
     COMMAND ${CMAKE_COMMAND}
       "-DBUILD_DIR=${CMAKE_BINARY_DIR}"

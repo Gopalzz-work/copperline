@@ -65,6 +65,7 @@ test_log="${logdir}/test.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
   json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract \
   installed_inspect_synthetic installed_circuit_json \
   installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \

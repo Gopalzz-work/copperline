@@ -288,13 +288,14 @@ The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_
 
 Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
-The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers four mandatory cases:
+The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers five mandatory cases:
 
 | Case | Source | Scope |
 | --- | --- | --- |
 | `json_scan_unit` | `engine/tests/test_json_scan.c` | Shared scanner tokens, escapes, UTF-8 and limits. |
 | `circuit_json_focused` | `engine/tests/test_circuit_json.c` | Importer oracle, reordering, changed pin, multi-unit and rejection/limit boundaries. |
 | `circuit_json_inspect` | `engine/tests/test_circuit_inspect.c` | File inspection, serialized report oracle, escaping, capacity, NULL and output failures. |
+| `circuit_builder_contract` | `engine/tests/case_builder_contract.cmake` | Both circuit units share `circuit_internal.h`; missing-prototype and forced-header compile checks plus a real caller link reject cross-unit declaration mismatches. |
 | `installed_circuit_json` | `engine/tests/case_circuit_json.cmake` | Installed `copperline inspect --circuit-json <file>` graph oracle, reordering, changed pin, multi-unit, invalid input/limits, no partial graph, byte preservation, deterministic output and error exits. |
 
 ## Integration status and remaining work

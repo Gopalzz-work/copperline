@@ -64,6 +64,7 @@ static bool path_valid(const char *value)
 static bool known_option(const char *arg)
 {
     return (bool)(cp_text_is(arg, "--part") || cp_text_is(arg, "--net")
+                  || cp_text_is(arg, "--circuit-json")
                   || cp_text_is(arg, "--help") || cp_text_is(arg, "-h"));
 }
 

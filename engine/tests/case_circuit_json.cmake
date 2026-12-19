@@ -376,6 +376,46 @@ cp_run_cli(inspect --circuit-json "${base_fixture}" extra)
 cp_assert_clean_stderr("${err}" "circuit with extra path")
 cp_expect_usage_error("${res}" "${out}" "circuit with extra path")
 
+cp_run_cli(inspect "${FIXTURES}/inspect-mini" --net --circuit-json)
+cp_assert_clean_stderr("${err}" "net before circuit-json option")
+cp_expect_usage_error("${res}" "${out}" "net consumes circuit-json option")
+
+cp_run_cli(inspect --net --circuit-json "${base_fixture}")
+cp_assert_clean_stderr("${err}" "circuit-json after net option")
+cp_expect_usage_error("${res}" "${out}" "net consumes circuit-json before file")
+
+cp_run_cli(inspect --net --circuit-json "${FIXTURES}/inspect-mini")
+cp_assert_clean_stderr("${err}" "circuit-json project after net option")
+cp_expect_usage_error("${res}" "${out}" "net consumes circuit-json before project")
+
+cp_run_cli(inspect --net --circuit-json)
+cp_assert_clean_stderr("${err}" "circuit-json with no trailing path")
+cp_expect_usage_error("${res}" "${out}" "net consumes circuit-json alone")
+
+cp_run_cli(inspect --circuit-json "${base_fixture}" --net VCC)
+cp_assert_clean_stderr("${err}" "circuit-json with net after")
+cp_expect_usage_error("${res}" "${out}" "circuit-json with net after")
+
+cp_run_cli(inspect --net VCC --circuit-json "${base_fixture}")
+cp_assert_clean_stderr("${err}" "circuit-json with net before")
+cp_expect_usage_error("${res}" "${out}" "circuit-json with net before")
+
+cp_run_cli(inspect --net --help)
+cp_assert_clean_stderr("${err}" "net before help option")
+cp_expect_usage_error("${res}" "${out}" "net consumes help option")
+
+cp_run_cli(inspect --net -h)
+cp_assert_clean_stderr("${err}" "net before short help option")
+cp_expect_usage_error("${res}" "${out}" "net consumes short help option")
+
+cp_run_cli(inspect --net --part R1)
+cp_assert_clean_stderr("${err}" "net before part option")
+cp_expect_usage_error("${res}" "${out}" "net consumes part option")
+
+cp_run_cli(inspect --part --circuit-json "${base_fixture}")
+cp_assert_clean_stderr("${err}" "part before circuit-json option")
+cp_expect_usage_error("${res}" "${out}" "part consumes circuit-json option")
+
 cp_snapshot("${base}/input" input_after)
 cp_assert_unchanged("${input_before}" "${input_after}"
   "circuit input byte preservation")

@@ -17,6 +17,7 @@ set(REQUIRED_CASES
   json_scan_unit
   circuit_json_focused
   circuit_json_inspect
+  circuit_builder_contract
   installed_inspect_synthetic
   installed_circuit_json
   installed_tested_builds
