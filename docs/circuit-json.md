@@ -6,7 +6,7 @@ The importer and inspection operation are offline. They do not execute TSX or an
 
 ## Document
 
-The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. For valid input, object field order and record order do not change the normalized result.
+The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Surrogate escape sequences in strings must be valid pairs; an unpaired surrogate returns `invalid_json`. For valid input, object field order and record order do not change the normalized result.
 
 Unknown fields are ignored. An accepted record type accepts only `type` and the fields listed in its table row. A known field that belongs to another record type returns `malformed_field`. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
 
@@ -107,7 +107,7 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | Reason | Meaning |
 | --- | --- |
 | `invalid_argument` | The importer did not receive graph or workspace storage. |
-| `invalid_json` | Malformed JSON, invalid UTF-8 in a string, a raw control byte in a string, trailing data or broken number/literal syntax. |
+| `invalid_json` | Malformed JSON, invalid UTF-8 in a string, an invalid Unicode escape or unpaired surrogate, a raw control byte in a string, trailing data or broken number/literal syntax. |
 | `invalid_root` | The root value is not a JSON array. |
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
 | `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, duplicate `type` fields conflict, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
@@ -190,7 +190,7 @@ Error reports have `ok: false`, `operation` `inspect_circuit_json` and an `error
 
 ## Public C API
 
-The public headers are `engine/src/circuit.h`, `engine/src/circuit_inspect.h` and `engine/src/circuit_report.h`. The caller owns one `CpCircuitGraph`, one `CpCircuitWorkspace` and one `CpCircuitInspect` in fixed storage. Keep them out of small thread stacks because they contain the fixed graph, parser staging, input and report state. The importer and inspection operation have no hidden allocation and no cross-call global state. Separate callers need separate storage.
+The public headers are `engine/src/circuit.h`, `engine/src/circuit_inspect.h` and `engine/src/circuit_report.h`. The caller owns one `CpCircuitGraph`, one `CpCircuitWorkspace` and one `CpCircuitInspect` in fixed storage. Keep them out of small thread stacks because they contain the fixed graph, parser staging, the bounded decoded type scratch, input and report state. The importer and inspection operation have no hidden allocation and no cross-call global state. Separate callers need separate storage.
 
 ```c
 void cp_circuit_graph_init(CpCircuitGraph *graph);
@@ -264,17 +264,17 @@ The focused importer test also covers open pins, a valid single-unit control, al
 
 ## Local verification
 
-The standalone importer test compiles without CMake changes:
+The importer uses the shared schema-neutral JSON scanner in `engine/src/json_scan.h` for bounded tokenization, UTF-8 and surrogate-pair validation, exact number lexemes and decoded string lengths. The scanner keeps its own fixed token, depth and byte budgets. The standalone importer test compiles without CMake changes:
 
 ```sh
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
   -Wshadow -Wformat=2 -Werror -Wstrict-prototypes -Wvla -Iengine/src \
   engine/src/circuit_json.c engine/src/circuit_graph.c engine/src/text.c \
-  engine/tests/test_circuit_json.c -o test_circuit_json
+  engine/src/json_scan.c engine/tests/test_circuit_json.c -o test_circuit_json
 ./test_circuit_json fixtures/circuit-json
 ```
 
-The inspection test also compiles `engine/src/circuit_inspect.c`, `engine/src/circuit_report.c` and the host platform adapter (`engine/src/platform/win32.c` with `-lntdll` on Windows, or `engine/src/platform/posix.c` plus `engine/src/platform/list_common.c` with the defines from `CMakeLists.txt` on POSIX):
+The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_inspect.c`, `engine/src/circuit_report.c` and the host platform adapter (`engine/src/platform/win32.c` with `-lntdll` on Windows, or `engine/src/platform/posix.c` plus `engine/src/platform/list_common.c` with the defines from `CMakeLists.txt` on POSIX):
 
 ```sh
 ./test_circuit_inspect fixtures/circuit-json
@@ -286,9 +286,9 @@ Both tests accept the fixture directory as their first argument and default to `
 
 This isolated chunk changes no shared file. The coordinator still needs to:
 
-1. Add `engine/src/circuit_json.c`, `engine/src/circuit_graph.c`, `engine/src/circuit_inspect.c` and `engine/src/circuit_report.c` to the production CMake target and register both standalone tests with `fixtures/circuit-json`.
+1. Add `engine/src/json_scan.c`, `engine/src/circuit_json.c`, `engine/src/circuit_graph.c`, `engine/src/circuit_inspect.c` and `engine/src/circuit_report.c` to the production CMake target and register the standalone tests with `fixtures/circuit-json`.
 2. Wire the inspection operation and report writer into the CLI and MCP `inspect` operation. The future CLI hook reads a bounded file with `cp_circuit_inspect_file`, writes `cp_circuit_report_write` to standard output and maps the result status to the documented exit codes; it must not write project files.
 3. Add the bounded parser and importer property to hosted fuzzing, coverage and the regression register.
-4. If a later shared refactor is desired, move common JSON scalar and path scanning into a bounded generic callback in `engine/src/json_parse.*`. The existing `json_parse.c` is schema-locked to project and profile facts and cannot expose record arrays, so this chunk uses a bounded single-pass Circuit JSON scanner and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
+4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
 Local results from this chunk do not replace hosted GitHub checks or human review.

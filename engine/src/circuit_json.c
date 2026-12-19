@@ -2,6 +2,7 @@
 #include "circuit.h"
 #include "circuit_internal.h"
 #include "cp_limits.h"
+#include "json_scan.h"
 #include "status.h"
 #include "text.h"
 
@@ -14,39 +15,6 @@ static const char *const RECOVERY_FIX =
     "Provide a valid Circuit JSON array matching docs/circuit-json.md.";
 static const char *const RECOVERY_LIMIT =
     "Reduce the circuit size, nesting or record count below the limits in docs/circuit-json.md.";
-
-typedef enum {
-    PS_VALUE = 0,
-    PS_OBJ_FIRST,
-    PS_OBJ_KEY,
-    PS_COLON,
-    PS_OBJ_COMMA,
-    PS_ARR_FIRST,
-    PS_ARR_COMMA,
-    PS_AFTER
-} PState;
-
-typedef enum {
-    STR_OK = 0,
-    STR_SYNTAX = 1,
-    STR_LIMIT = 2
-} ScanStatus;
-
-typedef struct {
-    const char *text;
-    size_t len;
-    size_t pos;
-    char *out;
-    size_t cap;
-    size_t used;
-    size_t total;
-    bool fits;
-    bool ascii;
-    bool closed;
-    bool watch_error;
-    unsigned error_match;
-    bool error_seen;
-} StrScan;
 
 typedef struct {
     bool negative;
@@ -122,6 +90,7 @@ typedef struct {
     bool is_object;
     bool capture;
     bool key_ok;
+    bool has_item;
     char key[KEY_CAP];
     unsigned seen_mask;
     int map_unit;
@@ -130,13 +99,15 @@ typedef struct {
 typedef struct {
     const char *text;
     size_t len;
-    size_t pos;
+    CpJsonScanner scanner;
+    size_t steps;
     unsigned depth;
-    PState state;
     unsigned record_index;
     unsigned rec_mask;
     CpCircuitWorkspace *workspace;
     CpError *error;
+    bool root_first;
+    bool after_top_item;
     PFrame frames[CP_MAX_JSON_DEPTH];
     Record rec;
 } Parser;
@@ -256,16 +227,9 @@ static bool digit_char(char c)
     return (bool)(c >= '0' && c <= '9');
 }
 
-static void skip_ws(Parser *p)
+static bool json_space(char c)
 {
-    for (size_t i = p->pos; i < p->len; ++i) {
-        char c = p->text[i];
-        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
-            p->pos = i;
-            return;
-        }
-    }
-    p->pos = p->len;
+    return (bool)(c == ' ' || c == '\t' || c == '\r' || c == '\n');
 }
 
 static bool text_prefix(const char *text, const char *prefix)
@@ -278,31 +242,6 @@ static bool text_prefix(const char *text, const char *prefix)
         i++;
     }
     return true;
-}
-
-static bool text_contains(const char *text, const char *word)
-{
-    size_t length = 0U;
-    while (text[length] != '\0') {
-        length++;
-    }
-    size_t wlen = 0U;
-    while (word[wlen] != '\0') {
-        wlen++;
-    }
-    if (wlen == 0U || length < wlen) {
-        return false;
-    }
-    for (size_t i = 0U; i + wlen <= length; ++i) {
-        bool same = true;
-        for (size_t j = 0U; j < wlen && same; ++j) {
-            same = (bool)(text[i + j] == word[j]);
-        }
-        if (same) {
-            return true;
-        }
-    }
-    return false;
 }
 
 static bool text_head_is(const char *text, size_t len, const char *literal)
@@ -359,149 +298,22 @@ static TokenResult token_copy(char *dst, size_t cap, const char *src,
     return TK_OK;
 }
 
-static void watch_error_char(StrScan *s, char c)
+static bool string_has_error(const char *text, size_t len)
 {
     static const char word[] = "error";
-    if (!s->watch_error || s->error_seen) {
-        return;
-    }
-    if (c == word[s->error_match]) {
-        s->error_match++;
-        if (s->error_match == 5U) {
-            s->error_seen = true;
+    unsigned match = 0U;
+    for (size_t i = 0U; i < len; ++i) {
+        char c = text[i];
+        if (c == word[match]) {
+            match++;
+        } else {
+            match = (unsigned)(c == word[0] ? 1U : 0U);
         }
-        return;
-    }
-    s->error_match = (unsigned)(c == word[0] ? 1U : 0U);
-}
-
-static void emit_char(StrScan *s, char c)
-{
-    watch_error_char(s, c);
-    s->total++;
-    if (s->out == NULL) {
-        return;
-    }
-    if (s->fits && s->used + 1U < s->cap) {
-        s->out[s->used] = c;
-        s->used++;
-        s->out[s->used] = '\0';
-        return;
-    }
-    s->fits = false;
-}
-
-static bool hex_value(char c, unsigned *value)
-{
-    if (c >= '0' && c <= '9') {
-        *value = (unsigned)(c - '0');
-        return true;
-    }
-    if (c >= 'a' && c <= 'f') {
-        *value = (unsigned)(c - 'a') + 10U;
-        return true;
-    }
-    if (c >= 'A' && c <= 'F') {
-        *value = (unsigned)(c - 'A') + 10U;
-        return true;
+        if (match == 5U) {
+            return true;
+        }
     }
     return false;
-}
-
-static ScanStatus scan_unicode(StrScan *s)
-{
-    unsigned value = 0U;
-    for (unsigned i = 0U; i < 4U; ++i) {
-        if (s->pos >= s->len) {
-            return STR_SYNTAX;
-        }
-        unsigned digit = 0U;
-        if (!hex_value(s->text[s->pos++], &digit)) {
-            return STR_SYNTAX;
-        }
-        value = (value << 4U) | digit;
-    }
-    if (value < 0x20U || value > 0x7EU) {
-        s->ascii = false;
-        emit_char(s, '?');
-        return STR_OK;
-    }
-    emit_char(s, (char)value);
-    return STR_OK;
-}
-
-static ScanStatus scan_escape(StrScan *s)
-{
-    static const char simple[] = "\"\\/bfnrt";
-    static const char values[] = "\"\\/\b\f\n\r\t";
-    if (s->pos >= s->len) {
-        return STR_SYNTAX;
-    }
-    char e = s->text[s->pos++];
-    if (e == 'u') {
-        return scan_unicode(s);
-    }
-    for (size_t i = 0U; i < 8U; ++i) {
-        if (e == simple[i]) {
-            emit_char(s, values[i]);
-            return STR_OK;
-        }
-    }
-    return STR_SYNTAX;
-}
-
-static ScanStatus scan_string_token(StrScan *s)
-{
-    if (s->pos >= s->len) {
-        return STR_SYNTAX;
-    }
-    unsigned char c = (unsigned char)s->text[s->pos++];
-    if (c == (unsigned char)'"') {
-        s->closed = true;
-        return STR_OK;
-    }
-    if (c < 32U) {
-        return STR_SYNTAX;
-    }
-    if (c == (unsigned char)'\\') {
-        return scan_escape(s);
-    }
-    emit_char(s, (char)c);
-    return STR_OK;
-}
-
-static ScanStatus scan_string(StrScan *s)
-{
-    if (s->pos >= s->len || s->text[s->pos] != '"') {
-        return STR_SYNTAX;
-    }
-    s->pos++;
-    size_t start = s->pos;
-    s->used = 0U;
-    s->fits = true;
-    s->ascii = true;
-    s->closed = false;
-    if (s->out != NULL && s->cap > 0U) {
-        s->out[0] = '\0';
-    }
-    ScanStatus status = STR_OK;
-    for (size_t step = 0U; step < (size_t)CP_MAX_TOKENS
-         && !s->closed && status == STR_OK; ++step) {
-        status = scan_string_token(s);
-    }
-    if (status != STR_OK) {
-        return status;
-    }
-    if (!s->closed) {
-        return STR_LIMIT;
-    }
-    if (!cp_utf8_valid(s->text + start, s->pos - 1U - start)) {
-        return STR_SYNTAX;
-    }
-    if (s->out != NULL && s->fits) {
-        s->out[s->used] = '\0';
-    }
-    return STR_OK;
 }
 
 static void accumulate_digit(NumScan *num, unsigned digit)
@@ -516,98 +328,98 @@ static void accumulate_digit(NumScan *num, unsigned digit)
     num->value = num->value * 10U + digit;
 }
 
-static bool scan_integer_part(const char *text, size_t len, size_t *pos,
-                              NumScan *num)
-{
-    size_t i = *pos;
-    if (i < len && text[i] == '-') {
-        num->negative = true;
-        num->integer = false;
-        i++;
-    }
-    if (i >= len || !digit_char(text[i])) {
-        return false;
-    }
-    if (text[i] == '0') {
-        i++;
-        if (i < len && digit_char(text[i])) {
-            return false;
-        }
-    } else {
-        while (i < len && digit_char(text[i])) {
-            accumulate_digit(num, (unsigned)(text[i] - '0'));
-            i++;
-        }
-    }
-    *pos = i;
-    return true;
-}
-
-static bool scan_fraction_part(const char *text, size_t len, size_t *pos,
-                               NumScan *num)
-{
-    if (*pos >= len || text[*pos] != '.') {
-        return true;
-    }
-    num->integer = false;
-    (*pos)++;
-    if (*pos >= len || !digit_char(text[*pos])) {
-        return false;
-    }
-    while (*pos < len && digit_char(text[*pos])) {
-        (*pos)++;
-    }
-    return true;
-}
-
-static bool scan_exponent_part(const char *text, size_t len, size_t *pos,
-                               NumScan *num)
-{
-    if (*pos >= len || (text[*pos] != 'e' && text[*pos] != 'E')) {
-        return true;
-    }
-    num->integer = false;
-    (*pos)++;
-    if (*pos < len && (text[*pos] == '+' || text[*pos] == '-')) {
-        (*pos)++;
-    }
-    if (*pos >= len || !digit_char(text[*pos])) {
-        return false;
-    }
-    while (*pos < len && digit_char(text[*pos])) {
-        (*pos)++;
-    }
-    return true;
-}
-
-static bool scan_number(const char *text, size_t len, size_t *pos,
-                        NumScan *num)
+static void number_from_lexeme(const CpJsonToken *token, NumScan *num)
 {
     num->negative = false;
     num->integer = true;
     num->overflow = false;
     num->value = 0U;
-    if (!scan_integer_part(text, len, pos, num)) {
-        return false;
-    }
-    if (!scan_fraction_part(text, len, pos, num)) {
-        return false;
-    }
-    return scan_exponent_part(text, len, pos, num);
-}
-
-static bool scan_literal(const char *text, size_t len, size_t *pos,
-                         const char *literal)
-{
+    const char *lex = token->lexeme;
+    size_t len = token->lexeme_len;
     size_t i = 0U;
-    while (literal[i] != '\0') {
-        if (*pos + i >= len || text[*pos + i] != literal[i]) {
-            return false;
-        }
+    if (i < len && lex[i] == '-') {
+        num->negative = true;
+        num->integer = false;
         i++;
     }
-    *pos += i;
-    return true;
+    while (i < len && digit_char(lex[i])) {
+        accumulate_digit(num, (unsigned)(lex[i] - '0'));
+        i++;
+    }
+    if (i < len) {
+        num->integer = false;
+    }
+}
+
+typedef struct {
+    size_t units;
+    bool ascii_escape;
+} StringMetrics;
+
+static unsigned legacy_hex(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return (unsigned)(c - '0');
+    }
+    if (c >= 'a' && c <= 'f') {
+        return (unsigned)(c - 'a') + 10U;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return (unsigned)(c - 'A') + 10U;
+    }
+    return 0U;
+}
+
+static bool legacy_unicode_out(const char *text, size_t start)
+{
+    unsigned value = 0U;
+    for (size_t k = 2U; k < 6U; ++k) {
+        value = (value << 4U) | legacy_hex(text[start + k]);
+    }
+    return (bool)(value < 0x20U || value > 0x7EU);
+}
+
+static size_t legacy_escape_skip(const Parser *p, size_t start,
+                                 StringMetrics *metrics, size_t end)
+{
+    if (end - start < 2U) {
+        return 0U;
+    }
+    if (p->text[start + 1U] != 'u') {
+        return 2U;
+    }
+    if (end - start < 6U) {
+        return 0U;
+    }
+    if (legacy_unicode_out(p->text, start)) {
+        metrics->ascii_escape = true;
+    }
+    return 6U;
+}
+
+static StringMetrics string_raw_metrics(const Parser *p,
+                                        const CpJsonToken *token)
+{
+    StringMetrics metrics = {0U, false};
+    if (token->length < 2U) {
+        return metrics;
+    }
+    size_t end = token->offset + token->length - 1U;
+    size_t i = token->offset + 1U;
+    while (i < end) {
+        if (p->text[i] != '\\') {
+            i++;
+            metrics.units++;
+            continue;
+        }
+        size_t skip = legacy_escape_skip(p, i, &metrics, end);
+        if (skip == 0U) {
+            break;
+        }
+        i += skip;
+        metrics.units++;
+    }
+    return metrics;
 }
 
 static unsigned record_key_bit(const char *key)
@@ -686,21 +498,10 @@ static void frame_reset(PFrame *frame, bool is_object, bool capture,
     frame->is_object = is_object;
     frame->capture = capture;
     frame->key_ok = false;
+    frame->has_item = false;
     frame->key[0] = '\0';
     frame->seen_mask = 0U;
     frame->map_unit = map_unit;
-}
-
-static bool after_value(Parser *p, bool *done)
-{
-    if (p->depth == 0U) {
-        *done = true;
-        p->state = PS_AFTER;
-        return true;
-    }
-    p->state = p->frames[p->depth - 1U].is_object ? PS_OBJ_COMMA
-                                                   : PS_ARR_COMMA;
-    return true;
 }
 
 static unsigned allowed_mask(RecordKind kind)
@@ -781,8 +582,7 @@ static RecordKind record_kind(TypeOutcome outcome)
 static bool record_has_builder_error(const Parser *p)
 {
     return (bool)((p->rec_mask & RF_ERROR_TYPE) != 0U
-                  || p->rec.type_has_error
-                  || text_contains(p->rec.type, "error"));
+                  || p->rec.type_has_error);
 }
 
 static bool workspace_has_group(const CpCircuitWorkspace *ws,
@@ -1205,21 +1005,6 @@ static bool commit_record(Parser *p)
     }
 }
 
-static bool close_frame(Parser *p, bool *done)
-{
-    if (p->depth == 2U && p->frames[1].is_object) {
-        if (!commit_record(p)) {
-            return false;
-        }
-    }
-    if (p->depth == 0U) {
-        return parser_fail(p, "invalid_json", "Malformed JSON container.",
-                           RECOVERY_FIX);
-    }
-    p->depth--;
-    return after_value(p, done);
-}
-
 static void plan_container_plan(ContainerPlan *plan, bool is_obj)
 {
     plan->capture = false;
@@ -1350,79 +1135,6 @@ static bool plan_container(Parser *p, bool is_obj, ContainerPlan *plan)
     return true;
 }
 
-static bool start_root_container(Parser *p, bool is_obj)
-{
-    if (is_obj) {
-        return parser_fail(p, "invalid_root",
-            "The Circuit JSON document must be an array of records.",
-            RECOVERY_FIX);
-    }
-    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
-        return parser_fail(p, "limit_exceeded",
-                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
-    }
-    frame_reset(&p->frames[0], false, true, -1);
-    p->pos++;
-    p->depth = 1U;
-    p->state = PS_ARR_FIRST;
-    return true;
-}
-
-static bool start_record(Parser *p, bool is_obj)
-{
-    if (!is_obj) {
-        return parser_fail(p, "malformed_record",
-            "Each top-level array element must be a JSON object.",
-            RECOVERY_FIX);
-    }
-    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
-        return parser_fail(p, "limit_exceeded",
-                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
-    }
-    if (p->record_index >= (unsigned)CP_CIRCUIT_MAX_RECORDS) {
-        return parser_fail(p, "limit_exceeded",
-                           "The document exceeds 4096 Circuit JSON records.",
-                           RECOVERY_LIMIT);
-    }
-    p->record_index++;
-    record_reset(&p->rec);
-    p->rec_mask = 0U;
-    frame_reset(&p->frames[1], true, true, -1);
-    p->pos++;
-    p->depth = 2U;
-    p->state = PS_OBJ_FIRST;
-    return true;
-}
-
-static bool start_container(Parser *p, bool is_obj)
-{
-    if (p->depth == 0U) {
-        return start_root_container(p, is_obj);
-    }
-    if (p->depth == 1U) {
-        return start_record(p, is_obj);
-    }
-    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
-        return parser_fail(p, "limit_exceeded",
-                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
-    }
-    ContainerPlan plan;
-    if (!plan_container(p, is_obj, &plan)) {
-        return false;
-    }
-    int map_unit = -1;
-    if (p->depth > 0U && plan.map_unit < 0) {
-        map_unit = p->frames[p->depth - 1U].map_unit;
-    } else {
-        map_unit = plan.map_unit;
-    }
-    frame_reset(&p->frames[p->depth], is_obj, plan.capture, map_unit);
-    p->pos++;
-    p->depth++;
-    p->state = is_obj ? PS_OBJ_FIRST : PS_ARR_FIRST;
-    return true;
-}
-
 static void classify_direct_scalar(Parser *p, const char *path,
                                    ScalarPlan *plan)
 {
@@ -1532,9 +1244,6 @@ static void store_string_scalar(Parser *p, ScalarPlan plan,
     Record *rec = &p->rec;
     switch (plan.field) {
     case SC_TYPE:
-        if (text_contains(token, "error")) {
-            rec->type_has_error = true;
-        }
         set_token_field(p, rec->type, sizeof rec->type, token, len, false);
         break;
     case SC_COMPONENT_ID:
@@ -1619,85 +1328,127 @@ static void store_member_token(Parser *p, const char *token, size_t len)
     }
 }
 
-static bool store_number_scalar(Parser *p, ScalarPlan plan, unsigned value)
+static void store_number_scalar(Parser *p, ScalarPlan plan, unsigned value)
 {
     Record *rec = &p->rec;
     if (plan.field == SC_UNIT_COUNT) {
         rec->unit_count = value;
-        return true;
+        return;
     }
     if (plan.field == SC_PIN_NUMBER) {
         rec->pin_number = value;
-        return true;
+        return;
     }
     if (plan.unit_index >= rec->map_unit_count
         || plan.unit_index >= (unsigned)CP_CIRCUIT_MAX_UNITS) {
         record_error(&p->rec, "malformed_field", "Invalid unit mapping slot.");
-        return true;
+        return;
     }
     if (plan.field == SC_UNIT_NUMBER) {
         rec->map_unit_number[plan.unit_index] = value;
         rec->map_unit_flags[plan.unit_index] |= 1U;
-        return true;
+        return;
     }
     if (plan.field == SC_UNIT_PIN) {
         if (rec->map_pin_count >= (unsigned)CP_CIRCUIT_MAX_PINS) {
             record_limit(&p->rec, "Too many mapped unit pins.");
-            return true;
+            return;
         }
         rec->map_pins[rec->map_pin_count] = value;
         rec->map_pin_count++;
         rec->map_unit_pin_count[plan.unit_index]++;
         rec->map_unit_flags[plan.unit_index] |= 2U;
     }
-    return true;
 }
 
-static bool parse_string_scalar(Parser *p, ScalarPlan plan)
+static bool parser_scan_error(Parser *p, CpJsonScanStatus status)
 {
-    char token[CP_CIRCUIT_NAME_CAP];
-    bool capture = (bool)(plan.field != SC_IGNORE
-                          && plan.field != SC_ERROR_TYPE);
-    StrScan scan = {p->text, p->len, p->pos, capture ? token : NULL,
-                    capture ? sizeof token : 0U, 0U, 0U, true, true, false,
-                    false, 0U, false};
-    scan.watch_error = (bool)(plan.field == SC_TYPE);
-    ScanStatus status = scan_string(&scan);
-    if (status == STR_SYNTAX) {
+    if (status == CP_JSON_SCAN_LIMIT_DEPTH) {
+        return parser_fail(p, "limit_exceeded",
+                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
+    }
+    if (status == CP_JSON_SCAN_LIMIT_TOKENS) {
+        return parser_fail(p, "limit_exceeded",
+                           "The document exceeds the JSON token budget.",
+                           RECOVERY_LIMIT);
+    }
+    if (status == CP_JSON_SCAN_LIMIT_BYTES) {
+        return parser_fail(p, "limit_exceeded",
+            "The Circuit JSON input exceeds the documented 1 MiB budget.",
+            RECOVERY_LIMIT);
+    }
+    return parser_fail(p, "invalid_json", "Malformed JSON.", RECOVERY_FIX);
+}
+
+static bool rescan_type_token(Parser *p, const CpJsonToken *token,
+                              CpJsonToken *full)
+{
+    CpJsonScanLimits limits;
+    limits.max_depth = 0U;
+    limits.max_tokens = 1U;
+    limits.max_bytes = token->length;
+    CpJsonScanner scan;
+    CpJsonScanStatus status = cp_json_scan_init(&scan,
+        p->text + token->offset, token->length, &limits);
+    if (status != CP_JSON_SCAN_OK) {
+        return parser_scan_error(p, status);
+    }
+    status = cp_json_scan_next(&scan, full, p->workspace->type_text,
+                               (size_t)CP_CIRCUIT_MAX_BYTES + 1U);
+    if (status != CP_JSON_SCAN_OK
+        || full->kind != CP_JSON_TOKEN_STRING || full->truncated) {
         return parser_fail(p, "invalid_json", "Malformed JSON string.",
                            RECOVERY_FIX);
     }
-    if (status == STR_LIMIT) {
-        return parser_fail(p, "limit_exceeded",
-                           "A JSON string exceeds the token budget.",
-                           RECOVERY_LIMIT);
-    }
-    p->pos = scan.pos;
-    if (!capture) {
-        return true;
+    return true;
+}
+
+static void consume_string_scalar(Parser *p, ScalarPlan plan,
+                                  const char *bytes, size_t len,
+                                  const StringMetrics *metrics)
+{
+    if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
+        return;
     }
     if (plan.field == SC_TYPE) {
-        if (scan.error_seen) {
+        if (string_has_error(bytes, len)) {
             p->rec.type_has_error = true;
         }
-        note_type_outcome(&p->rec,
-                          classify_decoded_type(token, scan.total));
+        note_type_outcome(&p->rec, classify_decoded_type(bytes, len));
     }
-    if (!scan.fits) {
+    if (metrics->units >= (size_t)CP_CIRCUIT_NAME_CAP) {
         record_limit(&p->rec, "A string field exceeds the documented capacity.");
-        return true;
+        return;
     }
-    if (!scan.ascii) {
+    if (metrics->ascii_escape) {
         record_error(&p->rec, "malformed_field",
-                     "Only ASCII string values are supported in captured fields.");
-        return true;
+            "Only ASCII string values are supported in captured fields.");
+        return;
     }
     if (string_field_is_number(plan.field)) {
         record_error(&p->rec, "malformed_field",
                      "A numeric Circuit JSON field has a string value.");
-        return true;
+        return;
     }
-    store_string_scalar(p, plan, token, scan.used);
+    store_string_scalar(p, plan, bytes, len);
+}
+
+static bool consume_string_value(Parser *p, ScalarPlan plan,
+                                 const CpJsonToken *token,
+                                 const char *decoded,
+                                 const StringMetrics *metrics)
+{
+    const char *bytes = decoded;
+    size_t len = token->decoded_len;
+    if (plan.field == SC_TYPE && token->truncated) {
+        CpJsonToken full = {0};
+        if (!rescan_type_token(p, token, &full)) {
+            return false;
+        }
+        bytes = p->workspace->type_text;
+        len = full.decoded_len;
+    }
+    consume_string_scalar(p, plan, bytes, len, metrics);
     return true;
 }
 
@@ -1719,13 +1470,9 @@ static void check_number_range(Parser *p, ScalarPlan plan,
     }
 }
 
-static bool parse_number_scalar(Parser *p, ScalarPlan plan)
+static bool consume_number_value(Parser *p, ScalarPlan plan,
+                                 const CpJsonToken *token)
 {
-    NumScan num = {false, false, false, 0U};
-    if (!scan_number(p->text, p->len, &p->pos, &num)) {
-        return parser_fail(p, "invalid_json", "Malformed JSON number.",
-                           RECOVERY_FIX);
-    }
     if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
         return true;
     }
@@ -1737,6 +1484,8 @@ static bool parse_number_scalar(Parser *p, ScalarPlan plan)
                      "A string Circuit JSON field has a number value.");
         return true;
     }
+    NumScan num;
+    number_from_lexeme(token, &num);
     if (!num.integer || num.negative || num.overflow) {
         record_error(&p->rec, "malformed_number",
                      "A numeric Circuit JSON field must be an unsigned integer.");
@@ -1744,31 +1493,22 @@ static bool parse_number_scalar(Parser *p, ScalarPlan plan)
     }
     check_number_range(p, plan, &num);
     if (p->rec.error_reason == NULL) {
-        return store_number_scalar(p, plan, num.value);
+        store_number_scalar(p, plan, num.value);
     }
     return true;
 }
 
-static bool parse_literal_scalar(Parser *p, ScalarPlan plan, char c)
+static bool consume_literal_value(Parser *p, ScalarPlan plan,
+                                  CpJsonTokenKind kind)
 {
-    const char *literal = "null";
-    if (c == 't') {
-        literal = "true";
-    } else if (c == 'f') {
-        literal = "false";
-    }
-    if (!scan_literal(p->text, p->len, &p->pos, literal)) {
-        return parser_fail(p, "invalid_json", "Malformed JSON literal.",
-                           RECOVERY_FIX);
-    }
     if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
         return true;
     }
-    if (c == 'n' && plan.field == SC_GROUP_ID) {
+    if (kind == CP_JSON_TOKEN_NULL && plan.field == SC_GROUP_ID) {
         p->rec.has_group = false;
         return true;
     }
-    if (c == 'n' && plan.field == SC_PARENT_GROUP_ID) {
+    if (kind == CP_JSON_TOKEN_NULL && plan.field == SC_PARENT_GROUP_ID) {
         p->rec.has_parent = false;
         return true;
     }
@@ -1780,7 +1520,149 @@ static bool parse_literal_scalar(Parser *p, ScalarPlan plan, char c)
     return true;
 }
 
-static bool start_scalar(Parser *p)
+static bool key_bytes_ok(const CpJsonToken *token, const char *decoded)
+{
+    if (token->truncated || token->decoded_len >= (size_t)KEY_CAP) {
+        return false;
+    }
+    for (size_t i = 0U; i < token->decoded_len; ++i) {
+        unsigned char c = (unsigned char)decoded[i];
+        if (c < 33U || c > 126U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool consume_key_token(Parser *p, const CpJsonToken *token,
+                              const char *decoded)
+{
+    if (p->depth == 0U || !p->frames[p->depth - 1U].is_object) {
+        return parser_fail(p, "invalid_json", "Object key outside an object.",
+                           RECOVERY_FIX);
+    }
+    PFrame *frame = &p->frames[p->depth - 1U];
+    size_t len = token->decoded_len;
+    bool ok = key_bytes_ok(token, decoded);
+    frame->key_ok = ok;
+    frame->key[0] = '\0';
+    if (ok) {
+        for (size_t i = 0U; i < len; ++i) {
+            frame->key[i] = decoded[i];
+        }
+        frame->key[len] = '\0';
+    }
+    return note_record_key(p);
+}
+
+static bool consume_container_begin(Parser *p, bool is_obj)
+{
+    if (p->depth == 0U) {
+        if (is_obj) {
+            return parser_fail(p, "invalid_root",
+                "The Circuit JSON document must be an array of records.",
+                RECOVERY_FIX);
+        }
+        frame_reset(&p->frames[0], false, true, -1);
+        p->depth = 1U;
+        return true;
+    }
+    if (p->depth == 1U) {
+        if (!is_obj) {
+            return parser_fail(p, "malformed_record",
+                "Each top-level array element must be a JSON object.",
+                RECOVERY_FIX);
+        }
+        if (p->record_index >= (unsigned)CP_CIRCUIT_MAX_RECORDS) {
+            return parser_fail(p, "limit_exceeded",
+                "The document exceeds 4096 Circuit JSON records.",
+                RECOVERY_LIMIT);
+        }
+        p->record_index++;
+        record_reset(&p->rec);
+        p->rec_mask = 0U;
+        frame_reset(&p->frames[1], true, true, -1);
+        p->depth = 2U;
+        return true;
+    }
+    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
+        return parser_fail(p, "limit_exceeded",
+                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
+    }
+    ContainerPlan plan;
+    if (!plan_container(p, is_obj, &plan)) {
+        return false;
+    }
+    int map_unit = plan.map_unit;
+    if (map_unit < 0) {
+        map_unit = p->frames[p->depth - 1U].map_unit;
+    }
+    frame_reset(&p->frames[p->depth], is_obj, plan.capture, map_unit);
+    p->depth++;
+    return true;
+}
+
+static bool consume_container_end(Parser *p, bool is_obj)
+{
+    if (p->depth == 0U
+        || p->frames[p->depth - 1U].is_object != is_obj) {
+        return parser_fail(p, "invalid_json", "Malformed JSON container.",
+                           RECOVERY_FIX);
+    }
+    if (p->depth == 2U && p->frames[1].is_object) {
+        if (!commit_record(p)) {
+            return false;
+        }
+    }
+    p->depth--;
+    return true;
+}
+
+static bool token_is_scalar(CpJsonTokenKind kind)
+{
+    return (bool)(kind == CP_JSON_TOKEN_STRING
+                  || kind == CP_JSON_TOKEN_NUMBER
+                  || kind == CP_JSON_TOKEN_TRUE
+                  || kind == CP_JSON_TOKEN_FALSE
+                  || kind == CP_JSON_TOKEN_NULL);
+}
+
+static unsigned token_comma_weight(Parser *p, CpJsonTokenKind kind,
+                                   bool *mark_parent)
+{
+    *mark_parent = false;
+    if (p->depth == 0U) {
+        return 0U;
+    }
+    PFrame *parent = &p->frames[p->depth - 1U];
+    if (kind == CP_JSON_TOKEN_KEY) {
+        if (!parent->is_object) {
+            return 0U;
+        }
+        *mark_parent = true;
+    } else if ((kind == CP_JSON_TOKEN_OBJECT_BEGIN
+                || kind == CP_JSON_TOKEN_ARRAY_BEGIN
+                || token_is_scalar(kind))
+               && !parent->is_object) {
+        *mark_parent = true;
+    } else {
+        return 0U;
+    }
+    return parent->has_item ? 1U : 0U;
+}
+
+static unsigned token_step_weight(Parser *p, const CpJsonToken *token,
+                                  bool *mark_parent)
+{
+    bool base = (bool)(token->kind == CP_JSON_TOKEN_KEY
+                       || token_is_scalar(token->kind));
+    return (base ? 2U : 1U)
+           + token_comma_weight(p, token->kind, mark_parent);
+}
+
+static bool consume_scalar_token(Parser *p, const CpJsonToken *token,
+                                 const char *decoded,
+                                 const StringMetrics *metrics)
 {
     if (p->depth == 0U) {
         return parser_fail(p, "invalid_root",
@@ -1794,169 +1676,205 @@ static bool start_scalar(Parser *p)
     }
     ScalarPlan plan;
     classify_scalar(p, &plan);
-    if (p->pos >= p->len) {
-        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
-                           RECOVERY_FIX);
-    }
-    char c = p->text[p->pos];
-    bool ok = false;
-    if (c == '"') {
-        ok = parse_string_scalar(p, plan);
-    } else if (c == '-' || digit_char(c)) {
-        ok = parse_number_scalar(p, plan);
-    } else if (c == 't' || c == 'f' || c == 'n') {
-        ok = parse_literal_scalar(p, plan, c);
-    } else {
+    switch (token->kind) {
+    case CP_JSON_TOKEN_STRING:
+        return consume_string_value(p, plan, token, decoded, metrics);
+    case CP_JSON_TOKEN_NUMBER:
+        return consume_number_value(p, plan, token);
+    case CP_JSON_TOKEN_TRUE:
+    case CP_JSON_TOKEN_FALSE:
+    case CP_JSON_TOKEN_NULL:
+        return consume_literal_value(p, plan, token->kind);
+    default:
         return parser_fail(p, "invalid_json", "Unexpected JSON value.",
                            RECOVERY_FIX);
     }
-    if (!ok) {
-        return false;
+}
+
+static size_t skip_json_space(const Parser *p, size_t pos)
+{
+    while (pos < p->len && json_space(p->text[pos])) {
+        pos++;
     }
-    p->state = PS_AFTER;
+    return pos;
+}
+
+static bool root_precheck(Parser *p)
+{
+    size_t pos = skip_json_space(p, 0U);
+    if (pos >= p->len) {
+        return parser_fail(p, "invalid_json",
+                           "Unexpected end of JSON input.", RECOVERY_FIX);
+    }
+    char c = p->text[pos];
+    if (c == '}' || c == ']') {
+        return parser_fail(p, "invalid_json",
+                           "Unexpected closing bracket.", RECOVERY_FIX);
+    }
+    if (c != '[') {
+        return parser_fail(p, "invalid_root",
+            "The Circuit JSON document must be an array of records.",
+            RECOVERY_FIX);
+    }
     return true;
 }
 
-static bool start_value(Parser *p)
+static bool first_element_precheck(Parser *p)
 {
-    if (p->pos >= p->len) {
-        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
-                           RECOVERY_FIX);
+    size_t pos = skip_json_space(p, p->scanner.pos);
+    if (pos >= p->len) {
+        return parser_fail(p, "invalid_json",
+                           "Unexpected end of JSON input.", RECOVERY_FIX);
     }
-    char c = p->text[p->pos];
-    if (c == ']' || c == '}') {
-        return parser_fail(p, "invalid_json", "Unexpected closing bracket.",
-                           RECOVERY_FIX);
+    char c = p->text[pos];
+    if (c == '}') {
+        return parser_fail(p, "invalid_json",
+                           "Unexpected closing bracket.", RECOVERY_FIX);
     }
-    if (c == '{' || c == '[') {
-        return start_container(p, c == '{');
+    if (c != '{' && c != ']') {
+        return parser_fail(p, "malformed_record",
+            "Each top-level array element must be a JSON object.",
+            RECOVERY_FIX);
     }
-    return start_scalar(p);
-}
-
-static bool parse_key(Parser *p)
-{
-    PFrame *frame = &p->frames[p->depth - 1U];
-    if (!frame->is_object) {
-        return parser_fail(p, "invalid_json", "Object key outside an object.",
-                           RECOVERY_FIX);
-    }
-    StrScan scan = {p->text, p->len, p->pos, frame->key, sizeof frame->key,
-                    0U, 0U, true, true, false, false, 0U, false};
-    ScanStatus status = scan_string(&scan);
-    if (status == STR_SYNTAX) {
-        return parser_fail(p, "invalid_json", "Malformed JSON object key.",
-                           RECOVERY_FIX);
-    }
-    if (status == STR_LIMIT) {
-        return parser_fail(p, "limit_exceeded",
-                           "A JSON key exceeds the token budget.",
-                           RECOVERY_LIMIT);
-    }
-    p->pos = scan.pos;
-    frame->key_ok = (bool)(scan.fits && scan.ascii);
-    if (!frame->key_ok) {
-        frame->key[0] = '\0';
-    }
-    if (!note_record_key(p)) {
-        return false;
-    }
-    p->state = PS_COLON;
     return true;
 }
 
-static bool comma_or_close(Parser *p, bool *done, bool is_object)
+static bool after_top_item_precheck(Parser *p)
 {
-    char close = is_object ? '}' : ']';
-    if (p->pos >= p->len || p->depth == 0U) {
-        return parser_fail(p, "invalid_json", "Malformed JSON container.",
-                           RECOVERY_FIX);
-    }
-    char c = p->text[p->pos];
-    if (c == ',') {
-        p->pos++;
-        p->state = is_object ? PS_OBJ_KEY : PS_VALUE;
+    size_t pos = skip_json_space(p, p->scanner.pos);
+    if (pos >= p->len || p->text[pos] != ',') {
         return true;
     }
-    if (c == close) {
-        p->pos++;
-        return close_frame(p, done);
-    }
-    return parser_fail(p, "invalid_json", "Expected a comma or closing bracket.",
-                       RECOVERY_FIX);
-}
-
-static bool object_or_array_first(Parser *p, bool *done, bool is_object)
-{
-    char close = is_object ? '}' : ']';
-    if (p->pos >= p->len) {
-        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
-                           RECOVERY_FIX);
-    }
-    if (p->text[p->pos] == close) {
-        p->pos++;
-        return close_frame(p, done);
-    }
-    if (is_object) {
-        return parse_key(p);
-    }
-    return start_value(p);
-}
-
-static bool parser_step(Parser *p, bool *done)
-{
-    skip_ws(p);
-    if (p->pos >= p->len) {
-        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
-                           RECOVERY_FIX);
-    }
-    switch (p->state) {
-    case PS_VALUE:
-        return start_value(p);
-    case PS_ARR_FIRST:
-        return object_or_array_first(p, done, false);
-    case PS_ARR_COMMA:
-        return comma_or_close(p, done, false);
-    case PS_OBJ_FIRST:
-        return object_or_array_first(p, done, true);
-    case PS_OBJ_KEY:
-        return parse_key(p);
-    case PS_OBJ_COMMA:
-        return comma_or_close(p, done, true);
-    case PS_COLON:
-        if (p->text[p->pos] != ':') {
-            return parser_fail(p, "invalid_json", "Expected a colon after a key.",
-                               RECOVERY_FIX);
-        }
-        p->pos++;
-        p->state = PS_VALUE;
+    pos = skip_json_space(p, pos + 1U);
+    if (pos >= p->len) {
         return true;
-    case PS_AFTER:
-        return after_value(p, done);
+    }
+    char c = p->text[pos];
+    if (c == ']' || c == '}' || c == '{') {
+        return true;
+    }
+    return parser_fail(p, "malformed_record",
+        "Each top-level array element must be a JSON object.",
+        RECOVERY_FIX);
+}
+
+static bool scanner_init(Parser *p)
+{
+    CpJsonScanLimits limits;
+    limits.max_depth = (size_t)CP_MAX_JSON_DEPTH;
+    limits.max_tokens = (size_t)CP_MAX_TOKENS;
+    limits.max_bytes = (size_t)CP_CIRCUIT_MAX_BYTES;
+    CpJsonScanStatus status = cp_json_scan_init(&p->scanner, p->text,
+                                                p->len, &limits);
+    if (status != CP_JSON_SCAN_OK) {
+        return parser_scan_error(p, status);
+    }
+    return true;
+}
+
+static bool dispatch_token(Parser *p, const CpJsonToken *token,
+                           const char *decoded, const StringMetrics *metrics)
+{
+    switch (token->kind) {
+    case CP_JSON_TOKEN_OBJECT_BEGIN:
+        return consume_container_begin(p, true);
+    case CP_JSON_TOKEN_ARRAY_BEGIN:
+        return consume_container_begin(p, false);
+    case CP_JSON_TOKEN_OBJECT_END:
+        return consume_container_end(p, true);
+    case CP_JSON_TOKEN_ARRAY_END:
+        return consume_container_end(p, false);
+    case CP_JSON_TOKEN_KEY:
+        return consume_key_token(p, token, decoded);
+    case CP_JSON_TOKEN_STRING:
+    case CP_JSON_TOKEN_NUMBER:
+    case CP_JSON_TOKEN_TRUE:
+    case CP_JSON_TOKEN_FALSE:
+    case CP_JSON_TOKEN_NULL:
+        return consume_scalar_token(p, token, decoded, metrics);
     default:
-        return parser_fail(p, "invalid_json", "Invalid parser state.",
+        return parser_fail(p, "invalid_json", "Malformed JSON.",
                            RECOVERY_FIX);
     }
+}
+
+static bool process_valid_token(Parser *p, const CpJsonToken *token,
+                                const char *decoded)
+{
+    StringMetrics metrics = {0U, false};
+    if (token->kind == CP_JSON_TOKEN_KEY
+        || token->kind == CP_JSON_TOKEN_STRING) {
+        metrics = string_raw_metrics(p, token);
+        if (metrics.units >= (size_t)CP_MAX_TOKENS) {
+            return parser_fail(p, "limit_exceeded",
+                "A JSON string exceeds the token budget.", RECOVERY_LIMIT);
+        }
+    }
+    bool mark_parent = false;
+    unsigned weight = token_step_weight(p, token, &mark_parent);
+    if ((size_t)weight > (size_t)CP_MAX_TOKENS - p->steps) {
+        return parser_fail(p, "limit_exceeded",
+            "The document exceeds the JSON token budget.", RECOVERY_LIMIT);
+    }
+    if (mark_parent) {
+        p->frames[p->depth - 1U].has_item = true;
+    }
+    bool was_root_scope = (bool)(p->depth == 0U);
+    if (!dispatch_token(p, token, decoded, &metrics)) {
+        return false;
+    }
+    p->steps += (size_t)weight;
+    if (was_root_scope && p->depth == 1U) {
+        p->root_first = true;
+    }
+    if (p->depth == 1U && token->kind == CP_JSON_TOKEN_OBJECT_END) {
+        p->after_top_item = true;
+    }
+    return true;
 }
 
 static bool parse_document(Parser *p)
 {
+    if (!root_precheck(p) || !scanner_init(p)) {
+        return false;
+    }
     bool done = false;
-    for (size_t step = 0U; step < (size_t)CP_MAX_TOKENS && !done; ++step) {
-        if (!parser_step(p, &done)) {
+    p->root_first = false;
+    p->after_top_item = false;
+    while (!done) {
+        if (p->steps >= (size_t)CP_MAX_TOKENS) {
+            return parser_fail(p, "limit_exceeded",
+                "The document exceeds the JSON token budget.", RECOVERY_LIMIT);
+        }
+        if (p->root_first && !first_element_precheck(p)) {
             return false;
         }
+        if (p->after_top_item && !after_top_item_precheck(p)) {
+            return false;
+        }
+        CpJsonToken token = {0};
+        char decoded[CP_CIRCUIT_NAME_CAP] = {0};
+        CpJsonScanStatus status = cp_json_scan_next(&p->scanner, &token,
+                                                    decoded, sizeof decoded);
+        if (status != CP_JSON_SCAN_OK) {
+            return parser_scan_error(p, status);
+        }
+        p->root_first = false;
+        p->after_top_item = false;
+        if (!process_valid_token(p, &token, decoded)) {
+            return false;
+        }
+        if (p->depth == 0U) {
+            done = true;
+        }
     }
-    if (!done) {
-        return parser_fail(p, "limit_exceeded",
-            "The document exceeds the JSON token budget.", RECOVERY_LIMIT);
+    CpJsonToken trailing = {0};
+    CpJsonScanStatus status = cp_json_scan_next(&p->scanner, &trailing,
+                                                NULL, 0U);
+    if (status == CP_JSON_SCAN_DONE) {
+        return true;
     }
-    skip_ws(p);
-    if (p->pos != p->len) {
-        return parser_fail(p, "invalid_json",
-            "Trailing data follows the JSON document.", RECOVERY_FIX);
-    }
-    return true;
+    return parser_scan_error(p, status);
 }
 
 void cp_circuit_workspace_init(CpCircuitWorkspace *workspace)
@@ -1971,6 +1889,7 @@ void cp_circuit_workspace_init(CpCircuitWorkspace *workspace)
     workspace->trace_count = 0U;
     workspace->unit_pin_count = 0U;
     workspace->mapping_count = 0U;
+    workspace->type_text[0] = '\0';
 }
 
 bool cp_circuit_import_json(const char *text, size_t len,
@@ -2003,13 +1922,14 @@ bool cp_circuit_import_json(const char *text, size_t len,
     Parser parser;
     parser.text = text;
     parser.len = len;
-    parser.pos = 0U;
+    parser.steps = 0U;
     parser.depth = 0U;
-    parser.state = PS_VALUE;
     parser.record_index = 0U;
     parser.rec_mask = 0U;
     parser.workspace = workspace;
     parser.error = error;
+    parser.root_first = false;
+    parser.after_top_item = false;
     record_reset(&parser.rec);
     if (!parse_document(&parser)) {
         cp_circuit_graph_init(graph);

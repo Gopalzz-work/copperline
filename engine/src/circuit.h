@@ -116,6 +116,9 @@ typedef struct {
     size_t unit_pin_count;
     char mapping_ids[CP_CIRCUIT_MAX_COMPONENTS][CP_CIRCUIT_ID_CAP];
     size_t mapping_count;
+    /* Bounded decoded scratch for overlong type classification and builder
+     * error detection. */
+    char type_text[CP_CIRCUIT_MAX_BYTES + 1U];
 } CpCircuitWorkspace;
 
 void cp_circuit_graph_init(CpCircuitGraph *graph);

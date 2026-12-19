@@ -603,6 +603,12 @@ static const RejectCase reject_core_cases[] = {
     {"root object", "invalid_root", "{}", 0U},
     {"root scalar", "invalid_root", "null", 0U},
     {"record scalar", "malformed_record", "[1]", 0U},
+    {"record scalar after comma", "malformed_record",
+     "[{\"type\":\"source_board\"},1]", 0U},
+    {"record malformed scalar after comma", "malformed_record",
+     "[{\"type\":\"source_board\"},tru]", 0U},
+    {"record array after comma", "malformed_record",
+     "[{\"type\":\"source_board\"},[]]", 0U},
     {"record missing type", "malformed_record",
      "[{\"source_component_id\":\"c1\"}]", 0U},
     {"duplicate known field", "malformed_field",
@@ -1211,7 +1217,7 @@ static int limit_json_token_budget_case(TestEnv *env)
 }
 
 static int limit_string_budget_case(TestEnv *env, unsigned length,
-                                    const char *reason, const char *label)
+                                    const char *reason, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpText text;
     cp_text_init(&text, env->input, sizeof env->input);
@@ -2407,7 +2413,7 @@ static int builder_error_over_capacity_case(TestEnv *env)
     return expect_reject(env, &item);
 }
 
-static int builder_error_far_case(TestEnv *env, const char *label,
+static int builder_error_far_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                                   const char *suffix, unsigned repeat)
 {
     CpText text;
@@ -2420,6 +2426,36 @@ static int builder_error_far_case(TestEnv *env, const char *label,
         return fail_text(label, "generated input too large");
     }
     RejectCase item = {label, "builder_error", env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int legacy_escape_precedence_case(TestEnv *env, const char *label,
+                                         bool identifier, unsigned repeat,
+                                         const char *suffix, // NOLINT(bugprone-easily-swappable-parameters)
+                                         const char *reason)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"");
+    if (!identifier) {
+        cp_text_add(&text, "c1");
+    } else {
+        append_repeat(&text, 'a', repeat);
+        cp_text_add(&text, suffix);
+    }
+    cp_text_add(&text, "\",\"name\":\"");
+    if (identifier) {
+        cp_text_add(&text, "R1");
+    } else {
+        append_repeat(&text, 'a', repeat);
+        cp_text_add(&text, suffix);
+    }
+    cp_text_add(&text, "\"},{\"type\":\"source_port\",\"source_port_id\":\"p1\","
+        "\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, reason, env->input, text.len};
     return expect_reject(env, &item);
 }
 
@@ -2464,7 +2500,22 @@ static int run_builder_encoding_cases(TestEnv *env)
         || builder_error_far_case(env,
                                   "builder error after NUL beyond capacity",
                                   "\\u0000error", 500U) != 0
-        || ignored_escaped_prefix_case(env) != 0) {
+        || ignored_escaped_prefix_case(env) != 0
+        || legacy_escape_precedence_case(env,
+               "legacy escaped newline id capacity", true, 63U, "\\n",
+               "limit_exceeded") != 0
+        || legacy_escape_precedence_case(env,
+               "legacy unicode control id precedence", true, 63U,
+               "\\u0009", "malformed_field") != 0
+        || legacy_escape_precedence_case(env,
+               "legacy escaped nonascii name fit", false, 126U,
+               "\\u00e9", "malformed_field") != 0
+        || legacy_escape_precedence_case(env,
+               "legacy escaped nonascii name limit", false, 127U,
+               "\\u00e9", "limit_exceeded") != 0
+        || legacy_escape_precedence_case(env,
+               "legacy escaped NUL name limit", false, 127U,
+               "\\u0000", "limit_exceeded") != 0) {
         return 1;
     }
     return 0;
