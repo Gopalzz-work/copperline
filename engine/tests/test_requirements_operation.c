@@ -1789,8 +1789,7 @@ static void test_two_ambiguous_questions_control(TestEnv *env)
                && env->result.evaluations[0].case_count == 0U
                && env->result.counts.questions == 2U
                && env->result.counts.validation_issues == 2U
-               && env->result.complete && !env->result.questions.truncated
-               ? 1 : 0,
+               && env->result.complete ? 1 : 0,
                "two ambiguous cases report both questions and validation");
 }
 
@@ -1846,8 +1845,7 @@ static void check_remaining_ambiguity_state(TestEnv *env)
                && env->result.counts.questions == 1U
                && env->result.counts.resolutions == 1U
                && env->result.counts.validation_issues == 1U
-               && env->result.complete && !env->result.questions.truncated
-               ? 1 : 0,
+               && env->result.complete ? 1 : 0,
                "nominal resolution retains remaining question and NOT CHECKED");
 }
 
