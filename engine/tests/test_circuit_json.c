@@ -746,7 +746,12 @@ static const RejectCase reject_core_cases[] = {
     {"trace missing net list", "malformed_field",
      "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
      "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
-     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"]}]", 0U}
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"]}]", 0U},
+    {"trace missing port list", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_net_ids\":[\"n1\"]}]", 0U}
 };
 
 static int group_name_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)

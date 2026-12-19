@@ -31,11 +31,13 @@ Records with `type` equal to `source_board` or starting with `pcb_` or `schemati
 
 The subset rejects these constructs without emitting a graph:
 
-- a `source_trace` with zero, multiple or missing connected ports or nets;
+- a `source_trace` with zero or multiple entries in either connection array;
 - a `source_net` with nonempty `member_source_group_ids`;
 - any electrical record type outside the accepted table;
 - more than one trace for a port;
 - more than one port with the same `pin_number` on a component.
+
+A `source_trace` that omits a required connection array returns `malformed_field`. A connection that references an unknown port or net returns `missing_port` or `missing_net`.
 
 ### Explicit unit mapping
 
@@ -55,7 +57,7 @@ Each mapping record has this shape:
 }
 ```
 
-The `units` array must not be empty. Each entry needs a unique `unit` integer and a nonempty `pins` array of physical pin numbers. Unit numbers must cover 1 through `unit_count` exactly once. Every physical pin of the component must appear exactly once. A missing mapping, missing unit or missing pin returns `missing_unit_mapping`. A duplicate mapping, duplicate pin, duplicate unit, out-of-range unit or unknown pin returns `ambiguous_unit_mapping`. Structural errors return `malformed_field` and invalid numeric values return `malformed_number`.
+The `units` array must not be empty. Each entry needs a unique `unit` integer and a nonempty `pins` array of physical pin numbers. Unit numbers must cover 1 through `unit_count` exactly once. Every physical pin of the component must appear exactly once. A duplicate mapping record for one component returns `duplicate_identity`. A missing mapping, missing unit or missing pin returns `missing_unit_mapping`. A duplicate pin, duplicate unit, out-of-range unit or unknown pin returns `ambiguous_unit_mapping`. Structural errors return `malformed_field` and invalid numeric values return `malformed_number`.
 
 The component remains one physical part in the graph. Only its pins carry a graphical unit number.
 
