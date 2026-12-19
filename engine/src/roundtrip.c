@@ -1681,56 +1681,167 @@ static bool rt_hash_staged_file(const char *stage_root, const char *rel,
     return true;
 }
 
+typedef struct {
+    const char *stage_root;
+    const RoundtripPlan *plan;
+    const CopyState *state;
+    CpError *error;
+    char stack[CP_MAX_PROJECT_DIRS + 1U][CP_SHEET_FILE_CAP];
+    unsigned stack_count;
+    size_t file_count;
+    size_t dir_count;
+    unsigned long long total_bytes;
+} StagedVerify;
+
+static bool rt_staged_file_ok(StagedVerify *verify, const char *rel)
+{
+    const ProjectTree *source = verify->state->tree;
+    size_t source_index = rt_tree_find(source, rel);
+    if (source_index >= source->file_count) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy contains unexpected tool files not present in the source.");
+    }
+    if (verify->file_count >= (size_t)CP_MAX_TREE_FILES) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy exceeds the documented file count budget.");
+    }
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(path, verify->stage_root, rel)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "A converted project path exceeds the documented budget.");
+    }
+    unsigned long long size = 0ULL;
+    if (!cp_platform_file_size(path, &size)
+        || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
+        || verify->total_bytes + size > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "A converted project file exceeds the documented size budget.");
+    }
+    verify->total_bytes += size;
+    verify->file_count++;
+    if (rt_plan_has_sheet(verify->plan, rel)) {
+        return true;
+    }
+    if (!verify->state->hash_valid[source_index]) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy changed non-sheet project content.");
+    }
+    uint64_t staged_hash = 0ULL;
+    if (!rt_hash_staged_file(verify->stage_root, rel, &staged_hash,
+                             verify->error)) {
+        return false;
+    }
+    if (staged_hash != verify->state->hashes[source_index]) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy changed non-sheet project content.");
+    }
+    return true;
+}
+
+static bool rt_staged_add_dir(StagedVerify *verify, const char *rel)
+{
+    if (rt_rel_depth(rel) + 1U > CP_MAX_TREE_DEPTH
+        || !rt_tree_has_dir(verify->state->tree, rel)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy contains unexpected tool directories.");
+    }
+    if (verify->stack_count >= (CP_MAX_PROJECT_DIRS + 1U)
+        || verify->dir_count > (size_t)CP_MAX_PROJECT_DIRS
+        || !cp_copy(verify->stack[verify->stack_count], CP_SHEET_FILE_CAP, rel)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy exceeds the documented directory budget.");
+    }
+    verify->stack_count++;
+    verify->dir_count++;
+    return true;
+}
+
+static bool rt_staged_entry(StagedVerify *verify, const char *rel_dir,
+                            const char *name)
+{
+    char rel[CP_SHEET_FILE_CAP];
+    char path[CP_PATH_CAP];
+    if (!rt_join_rel(rel, rel_dir, name)
+        || !cp_path_join(path, verify->stage_root, rel)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "A converted project entry path exceeds the documented budget.");
+    }
+    CpFileKind kind = cp_platform_path_kind(path);
+    if (kind != CP_FS_FILE && kind != CP_FS_DIR) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy contains an unexpected tool entry kind.");
+    }
+    char canonical[CP_PATH_CAP];
+    if (!cp_platform_canonical(canonical, path)
+        || !cp_platform_is_within(verify->stage_root, canonical)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "A converted project entry resolves outside the staging root.");
+    }
+    if (kind == CP_FS_DIR) {
+        return rt_staged_add_dir(verify, rel);
+    }
+    return rt_staged_file_ok(verify, rel);
+}
+
+static bool rt_staged_dir_path(StagedVerify *verify, const char *rel_dir,
+                               char dir_path[CP_PATH_CAP])
+{
+    if (rel_dir[0] == '\0') {
+        if (cp_copy(dir_path, CP_PATH_CAP, verify->stage_root)) {
+            return true;
+        }
+    } else if (cp_path_join(dir_path, verify->stage_root, rel_dir)) {
+        return true;
+    }
+    return rt_set_tool(verify->error, "conversion_mismatch",
+        "A converted project directory path exceeds the documented budget.");
+}
+
+static bool rt_staged_list_dir(StagedVerify *verify, const char *rel_dir)
+{
+    char dir_path[CP_PATH_CAP];
+    if (!rt_staged_dir_path(verify, rel_dir, dir_path)) {
+        return false;
+    }
+    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    size_t listed = 0U;
+    CpScanStatus scan = cp_platform_list_names(dir_path, names,
+                                               CP_MAX_SCAN_ENTRIES, &listed);
+    if (scan != CP_SCAN_OK) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy contains unexpected tool entries that cannot be verified.");
+    }
+    for (size_t i = 0U; i < listed; ++i) {
+        if (!rt_staged_entry(verify, rel_dir, names[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool rt_verify_staged_inventory(const char *stage_root,
                                        const RoundtripPlan *plan,
                                        const CopyState *state,
                                        CpRoundtripResult *result,
                                        CpError *error)
 {
-    ProjectTree staged = {.files = {{0}}, .file_count = 0U, .dirs = {{0}},
-                          .dir_count = 0U, .total_bytes = 0ULL,
-                          .board_present = false};
-    CpError scan_error;
-    cp_error_clear(&scan_error);
-    if (!scan_project_tree(stage_root, &staged, &scan_error)) {
-        return rt_set_tool(error, "conversion_mismatch",
-            "The converted copy contains unexpected tool entries that cannot be verified.");
+    StagedVerify verify = {stage_root, plan, state, error, {{0}}, 1U, 0U, 1U, 0ULL};
+    verify.stack[0][0] = '\0';
+    while (verify.stack_count > 0U) {
+        char current[CP_SHEET_FILE_CAP];
+        verify.stack_count--;
+        if (!cp_copy(current, sizeof current, verify.stack[verify.stack_count])
+            || !rt_staged_list_dir(&verify, current)) {
+            return false;
+        }
     }
     const ProjectTree *source = state->tree;
-    if (staged.file_count != source->file_count
-        || staged.dir_count != source->dir_count) {
+    if (verify.file_count != source->file_count
+        || verify.dir_count != source->dir_count) {
         return rt_set_tool(error, "conversion_mismatch",
             "The converted copy file inventory differs from the source project.");
     }
-    for (size_t i = 0U; i < staged.file_count; ++i) {
-        size_t source_index = rt_tree_find(source, staged.files[i]);
-        if (source_index >= source->file_count) {
-            return rt_set_tool(error, "conversion_mismatch",
-                "The converted copy contains unexpected tool files not present in the source.");
-        }
-        if (rt_plan_has_sheet(plan, staged.files[i])) {
-            continue;
-        }
-        if (!state->hash_valid[source_index]) {
-            return rt_set_tool(error, "conversion_mismatch",
-                "The converted copy changed non-sheet project content.");
-        }
-        uint64_t staged_hash = 0ULL;
-        if (!rt_hash_staged_file(stage_root, staged.files[i], &staged_hash, error)) {
-            return false;
-        }
-        if (staged_hash != state->hashes[source_index]) {
-            return rt_set_tool(error, "conversion_mismatch",
-                "The converted copy changed non-sheet project content.");
-        }
-    }
-    for (size_t i = 1U; i < staged.dir_count; ++i) {
-        if (!rt_tree_has_dir(source, staged.dirs[i])) {
-            return rt_set_tool(error, "conversion_mismatch",
-                "The converted copy contains unexpected tool directories.");
-        }
-    }
-    result->file_count = staged.file_count;
+    result->file_count = verify.file_count;
     return true;
 }
 
