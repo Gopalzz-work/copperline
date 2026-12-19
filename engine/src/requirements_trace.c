@@ -1,5 +1,7 @@
 #include "requirements.h"
 
+static const char default_mode_condition_name[] = "load_mode";
+
 static void trace_copy_text(char *dst, size_t cap, const char *src)
 {
     if (dst == NULL || cap == 0U) {
@@ -19,6 +21,22 @@ static void trace_zero(void *object, size_t size)
     for (size_t i = 0U; i < size; ++i) {
         bytes[i] = 0U;
     }
+}
+
+static bool trace_text_equal(const char *left, const char *right, size_t cap)
+{
+    if (left == NULL || right == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < cap; ++i) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+        if (left[i] == '\0') {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void trace_diagnostic(CpRequirementReport *report,
@@ -66,6 +84,44 @@ static bool resolution_source_ok(const char *source)
         }
     }
     return false;
+}
+
+static bool trace_reference_matches_name(const char *reference,
+                                         const char *condition_name)
+{
+    if (reference == NULL || condition_name == NULL
+        || condition_name[0] == '\0') {
+        return false;
+    }
+    const char *tail = reference;
+    size_t length = 0U;
+    while (length < CP_REQ_SOURCE_CAP && reference[length] != '\0') {
+        if (reference[length] == '#') {
+            tail = &reference[length + 1U];
+        }
+        length++;
+    }
+    if (length >= CP_REQ_SOURCE_CAP) {
+        return false;
+    }
+    return trace_text_equal(tail, condition_name, CP_REQ_CONDITION_CAP);
+}
+
+static const CpSourceClause *select_source(const CpRequirement *requirement,
+                                           const char *condition_name)
+{
+    if (requirement == NULL) {
+        return NULL;
+    }
+    size_t limit = requirement->source_count < CP_REQ_MAX_SOURCES
+        ? requirement->source_count : CP_REQ_MAX_SOURCES;
+    for (size_t i = 0U; i < limit; ++i) {
+        if (trace_reference_matches_name(requirement->sources[i].reference,
+                                         condition_name)) {
+            return &requirement->sources[i];
+        }
+    }
+    return NULL;
 }
 
 static bool condition_is_load(const CpCondition *condition)
@@ -116,6 +172,39 @@ static bool find_mode_condition(const CpOperatingCase *operating_case,
     return false;
 }
 
+typedef struct {
+    char condition_name[CP_REQ_CONDITION_CAP];
+    CpQuantity min;
+    CpQuantity max;
+} AmbiguityInfo;
+
+static void describe_ambiguity(const CpOperatingCase *operating_case,
+                              AmbiguityInfo *info)
+{
+    if (info == NULL) {
+        return;
+    }
+    trace_zero(info, sizeof *info);
+    info->min.unit = CP_UNIT_NONE;
+    info->max.unit = CP_UNIT_NONE;
+    if (operating_case == NULL) {
+        return;
+    }
+    size_t index = 0U;
+    if (find_load_condition(operating_case, &index)) {
+        const CpCondition *load = &operating_case->conditions[index];
+        trace_copy_text(info->condition_name, sizeof info->condition_name,
+                        load->name);
+        info->min = load->min;
+        info->max = load->max;
+        return;
+    }
+    if (find_mode_condition(operating_case, &index)) {
+        trace_copy_text(info->condition_name, sizeof info->condition_name,
+                        operating_case->conditions[index].name);
+    }
+}
+
 static bool prompt_append(char *out, size_t cap, size_t *used,
                           const char *part)
 {
@@ -130,35 +219,30 @@ static bool prompt_append(char *out, size_t cap, size_t *used,
     return true;
 }
 
-static void build_prompt(const CpRequirement *requirement,
-                         const CpCondition *load, char out[CP_REQ_PROMPT_CAP])
+static void build_prompt(const CpQuestion *question,
+                         char out[CP_REQ_PROMPT_CAP])
 {
-    char id[CP_REQ_ID_CAP] = {0};
-    char source[CP_REQ_SOURCE_CAP] = {0};
-    trace_copy_text(id, sizeof id, requirement->id);
-    if (requirement->source_count > 0U) {
-        trace_copy_text(source, sizeof source,
-                        requirement->sources[0].reference);
+    if (question == NULL || out == NULL) {
+        return;
     }
+    const char *source = question->source_reference;
     if (source[0] == '\0') {
-        trace_copy_text(source, sizeof source, "brief");
+        source = "brief";
     }
     size_t used = 0U;
     out[0] = '\0';
-    bool ok = (bool)(prompt_append(out, CP_REQ_PROMPT_CAP, &used, id)
+    bool ok = (bool)(
+        prompt_append(out, CP_REQ_PROMPT_CAP, &used, question->requirement_id)
         && prompt_append(out, CP_REQ_PROMPT_CAP, &used, " (")
         && prompt_append(out, CP_REQ_PROMPT_CAP, &used, source)
         && prompt_append(out, CP_REQ_PROMPT_CAP, &used, "): is the "));
     char min_text[48] = {0};
     char max_text[48] = {0};
     int order = 0;
-    bool formatted = false;
-    if (load != NULL) {
-        formatted = (bool)(cp_quantity_format(&load->min, min_text,
-                                              sizeof min_text)
-            && cp_quantity_format(&load->max, max_text, sizeof max_text)
-            && cp_quantity_compare(&load->min, &load->max, &order));
-    }
+    bool formatted = (bool)(
+        cp_quantity_format(&question->min, min_text, sizeof min_text)
+        && cp_quantity_format(&question->max, max_text, sizeof max_text)
+        && cp_quantity_compare(&question->min, &question->max, &order));
     if (ok && formatted) {
         ok = prompt_append(out, CP_REQ_PROMPT_CAP, &used, min_text);
         if (ok && order != 0) {
@@ -186,33 +270,25 @@ static void build_question(const CpRequirement *requirement,
     question->kind = CP_QUESTION_AMBIGUOUS_LOAD_MODE;
     trace_copy_text(question->requirement_id, sizeof question->requirement_id,
                     requirement->id);
-    if (requirement->source_count > 0U) {
-        trace_copy_text(question->source_reference,
-                        sizeof question->source_reference,
-                        requirement->sources[0].reference);
-        trace_copy_text(question->source_excerpt,
-                        sizeof question->source_excerpt,
-                        requirement->sources[0].excerpt);
-    }
     trace_copy_text(question->subject, sizeof question->subject,
                     requirement->subject);
     const CpOperatingCase *operating_case = &requirement->cases[case_index];
     question->point = operating_case->point;
-    size_t load_index = 0U;
-    if (find_load_condition(operating_case, &load_index)) {
-        const CpCondition *load = &operating_case->conditions[load_index];
-        trace_copy_text(question->condition_name,
-                        sizeof question->condition_name, load->name);
-        question->min = load->min;
-        question->max = load->max;
-        build_prompt(requirement, load, question->prompt);
-    } else {
-        trace_copy_text(question->condition_name,
-                        sizeof question->condition_name, "load_mode");
-        question->min.unit = CP_UNIT_NONE;
-        question->max.unit = CP_UNIT_NONE;
-        build_prompt(requirement, NULL, question->prompt);
+    AmbiguityInfo info;
+    describe_ambiguity(operating_case, &info);
+    trace_copy_text(question->condition_name, sizeof question->condition_name,
+                    info.condition_name);
+    question->min = info.min;
+    question->max = info.max;
+    const CpSourceClause *source = select_source(requirement,
+                                                 question->condition_name);
+    if (source != NULL) {
+        trace_copy_text(question->source_reference,
+                        sizeof question->source_reference, source->reference);
+        trace_copy_text(question->source_excerpt,
+                        sizeof question->source_excerpt, source->excerpt);
     }
+    build_prompt(question, question->prompt);
 }
 
 bool cp_requirement_questions(const CpRequirement *requirement,
@@ -258,8 +334,6 @@ static bool find_case_index(const CpRequirement *requirement,
 
 typedef struct {
     size_t case_index;
-    size_t load_index;
-    bool has_load;
     CpLoadMode mode;
     const char *resolution_source;
 } TraceSpec;
@@ -270,29 +344,24 @@ static void build_trace(const CpRequirement *requirement,
     trace_zero(trace, sizeof *trace);
     trace_copy_text(trace->requirement_id, sizeof trace->requirement_id,
                     requirement->id);
-    if (requirement->source_count > 0U) {
-        trace_copy_text(trace->source_reference,
-                        sizeof trace->source_reference,
-                        requirement->sources[0].reference);
-        trace_copy_text(trace->source_excerpt,
-                        sizeof trace->source_excerpt,
-                        requirement->sources[0].excerpt);
-    }
     trace_copy_text(trace->subject, sizeof trace->subject,
                     requirement->subject);
-    trace->point = requirement->cases[spec->case_index].point;
-    if (spec->has_load) {
-        const CpCondition *load =
-            &requirement->cases[spec->case_index].conditions[spec->load_index];
-        trace_copy_text(trace->condition_name, sizeof trace->condition_name,
-                        load->name);
-        trace->min = load->min;
-        trace->max = load->max;
-    } else {
-        trace_copy_text(trace->condition_name, sizeof trace->condition_name,
-                        "load_mode");
-        trace->min.unit = CP_UNIT_NONE;
-        trace->max.unit = CP_UNIT_NONE;
+    const CpOperatingCase *operating_case =
+        &requirement->cases[spec->case_index];
+    trace->point = operating_case->point;
+    AmbiguityInfo info;
+    describe_ambiguity(operating_case, &info);
+    trace_copy_text(trace->condition_name, sizeof trace->condition_name,
+                    info.condition_name);
+    trace->min = info.min;
+    trace->max = info.max;
+    const CpSourceClause *source = select_source(requirement,
+                                                 trace->condition_name);
+    if (source != NULL) {
+        trace_copy_text(trace->source_reference,
+                        sizeof trace->source_reference, source->reference);
+        trace_copy_text(trace->source_excerpt,
+                        sizeof trace->source_excerpt, source->excerpt);
     }
     trace->resolved_mode = spec->mode;
     trace_copy_text(trace->resolution_source, sizeof trace->resolution_source,
@@ -304,7 +373,8 @@ static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
     CpCondition *condition =
         &operating_case->conditions[operating_case->condition_count];
     trace_zero(condition, sizeof *condition);
-    trace_copy_text(condition->name, sizeof condition->name, "load_mode");
+    trace_copy_text(condition->name, sizeof condition->name,
+                    default_mode_condition_name);
     condition->kind = CP_CONDITION_LOAD_MODE;
     condition->load_mode = mode;
     condition->min.unit = CP_UNIT_NONE;
@@ -349,8 +419,6 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                          "load_mode");
         return false;
     }
-    size_t load_index = 0U;
-    bool has_load = find_load_condition(operating_case, &load_index);
     size_t mode_index = 0U;
     bool has_mode = find_mode_condition(operating_case, &mode_index);
     if (!has_mode
@@ -359,8 +427,7 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                          "condition capacity");
         return false;
     }
-    TraceSpec spec = {case_index, load_index, has_load, mode,
-                      resolution_source};
+    TraceSpec spec = {case_index, mode, resolution_source};
     CpResolutionTrace local_trace;
     build_trace(requirement, &spec, &local_trace);
     if (has_mode) {

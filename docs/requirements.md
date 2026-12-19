@@ -210,6 +210,13 @@ Validation reports `ambiguous_load_mode` with the requirement ID. Evaluation ret
 
 `cp_requirement_questions` reports one `CpQuestion` for each ambiguous case.
 The question stores the requirement ID, source reference, source excerpt, subject, point, condition name, load values and a bounded prompt.
+The question and trace bind the source clause to the condition name.
+The selected source reference equals the condition name or ends with `#` plus the condition name.
+For a load current condition the condition name is `load`.
+For an explicit load-mode condition with no load current condition, the question and trace use the actual load-mode condition name.
+Source clause order does not change the selection.
+The requirement keeps its source clauses in their given order.
+If no source clause matches the condition name, the source reference and source excerpt are empty, and the prompt uses the general label `brief`.
 For the fixture, the prompt is:
 
 ```text
@@ -222,11 +229,13 @@ PWR-01 (brief#load): is the 2 A load continuous or peak?
 - The resolution source must be a nonempty printable token, such as `engineer:review-1`. A missing source is rejected with `missing_resolution_source`.
 - The operating point must exist in the requirement. An unknown point is rejected with `unknown_case`.
 - A case that is not ambiguous is rejected with `not_ambiguous`.
-- If the case already has a load mode condition, the function updates it in place. Otherwise the function adds one condition if capacity permits. A full condition list is rejected with `limit_exceeded`.
+- If the case already has a load mode condition, the function updates it in place. The trace and question use that condition's actual name.
+- Otherwise the function adds one condition named `load_mode` if capacity permits. A full condition list is rejected with `limit_exceeded`.
 - A rejected resolution does not change the requirement.
 
 On success, the function returns a `CpResolutionTrace`.
 The trace stores the requirement ID, original brief reference and excerpt, subject, point, condition name, stated load values, chosen mode and resolution source.
+The trace uses the same source clause and condition name as the reported question.
 The requirement keeps its original source clauses.
 The original question and resolution remain traceable to the same brief clause.
 

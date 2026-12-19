@@ -62,8 +62,9 @@ static void add_quantity(TestState *state, CpOperatingCase *operating_case,
     operating_case->condition_count++;
 }
 
-static void add_load_mode(TestState *state, CpOperatingCase *operating_case,
-                          CpLoadMode mode)
+static void add_load_mode_as(TestState *state,
+                             CpOperatingCase *operating_case,
+                             const char *name, CpLoadMode mode)
 {
     if (operating_case == NULL
         || operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
@@ -72,10 +73,16 @@ static void add_load_mode(TestState *state, CpOperatingCase *operating_case,
     }
     CpCondition *condition =
         &operating_case->conditions[operating_case->condition_count];
-    copy_text(condition->name, sizeof condition->name, "load_mode");
+    copy_text(condition->name, sizeof condition->name, name);
     condition->kind = CP_CONDITION_LOAD_MODE;
     condition->load_mode = mode;
     operating_case->condition_count++;
+}
+
+static void add_load_mode(TestState *state, CpOperatingCase *operating_case,
+                          CpLoadMode mode)
+{
+    add_load_mode_as(state, operating_case, "load_mode", mode);
 }
 
 static void add_verification(TestState *state, CpRequirement *requirement,
@@ -670,10 +677,16 @@ static void build_ambiguous_load_requirement(TestState *state,
                                              CpRequirement *requirement)
 {
     build_valid_power_requirement(state, requirement);
+    requirement->source_count = 2U;
     copy_text(requirement->sources[0].reference,
-              sizeof requirement->sources[0].reference, "brief#load");
+              sizeof requirement->sources[0].reference, "brief#output");
     copy_text(requirement->sources[0].excerpt,
               sizeof requirement->sources[0].excerpt,
+              "The 24 V input supply shall produce 5 V for the panel controller.");
+    copy_text(requirement->sources[1].reference,
+              sizeof requirement->sources[1].reference, "brief#load");
+    copy_text(requirement->sources[1].excerpt,
+              sizeof requirement->sources[1].excerpt,
               "The supply shall deliver 2 A.");
     requirement->cases[0].condition_count = 3U;
 }
@@ -703,16 +716,21 @@ static void check_question_fields(TestState *state,
                     == q_value(2, 0, CP_UNIT_A).value_micro
                && question->max.unit == CP_UNIT_A ? 1 : 0,
                "AC4 question cites requirement and brief clause");
-    check_cond(state, strstr(question->prompt, "PWR-01") != NULL
-               && strstr(question->prompt, "brief#load") != NULL
-               && strstr(question->prompt, "2 A") != NULL
-               && strstr(question->prompt, "continuous or peak") != NULL ? 1 : 0,
-               "AC4 question prompt states peak versus continuous choice");
-    check_cond(state, strcmp(requirement->sources[0].reference,
-                             "brief#load") == 0
+    check_cond(state, strcmp(question->prompt,
+                             "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "AC4 question prompt matches the documented fixture prompt");
+    check_cond(state, requirement->source_count == 2U
+               && strcmp(requirement->sources[0].reference,
+                         "brief#output") == 0
                && strcmp(requirement->sources[0].excerpt,
+                         "The 24 V input supply shall produce 5 V for the panel controller.")
+                    == 0
+               && strcmp(requirement->sources[1].reference,
+                         "brief#load") == 0
+               && strcmp(requirement->sources[1].excerpt,
                          "The supply shall deliver 2 A.") == 0 ? 1 : 0,
-               "AC4 question keeps original brief source");
+               "AC4 question keeps original brief sources and order");
 }
 
 static void test_ac4_question_and_unresolved_state(TestState *state)
@@ -784,45 +802,74 @@ static void test_ac4_resolution_rejections(TestState *state)
                "AC4 resolution rejects an unknown operating point");
 }
 
+static void check_fixture_trace(TestState *state,
+                                const CpResolutionTrace *trace,
+                                const CpQuestionList *before)
+{
+    check_cond(state, strcmp(trace->requirement_id, "PWR-01") == 0
+               && strcmp(trace->source_reference, "brief#load") == 0
+               && strcmp(trace->source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(trace->subject, "+5V") == 0
+               && trace->point == CP_OPERATING_NOMINAL
+               && strcmp(trace->condition_name, "load") == 0
+               && trace->min.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && trace->max.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && trace->max.unit == CP_UNIT_A
+               && trace->resolved_mode == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(trace->resolution_source, "engineer:review-1") == 0
+               ? 1 : 0,
+               "AC4 resolution trace matches the resolved fixture facts");
+    check_cond(state, before->count == 1U
+               && strcmp(trace->source_reference,
+                         before->items[0].source_reference) == 0
+               && strcmp(trace->source_excerpt,
+                         before->items[0].source_excerpt) == 0
+               && strcmp(trace->condition_name,
+                         before->items[0].condition_name) == 0
+               && trace->min.value_micro == before->items[0].min.value_micro
+               && trace->max.value_micro == before->items[0].max.value_micro
+               ? 1 : 0,
+               "AC4 resolution trace matches the reported question clause");
+}
+
 static void test_ac4_resolution_and_trace(TestState *state)
 {
     CpRequirement requirement;
     CpRequirementReport report;
     CpQuestionList questions;
+    CpQuestionList before;
     CpRequirementResult result;
     CpResolutionTrace trace;
     CpMeasuredPoint point;
     build_ambiguous_load_requirement(state, &requirement);
+    check_cond(state, cp_requirement_questions(&requirement, &before)
+               && before.count == 1U ? 1 : 0,
+               "AC4 unresolved fixture question is reported before resolution");
     check_bool(state, cp_requirement_resolve_load_mode(&requirement,
                                                        CP_OPERATING_NOMINAL,
                                                        CP_LOAD_MODE_CONTINUOUS,
                                                        "engineer:review-1",
                                                        &report, &trace),
                "AC4 continuous load resolution is accepted");
-    check_cond(state, strcmp(trace.requirement_id, "PWR-01") == 0
-               && strcmp(trace.source_reference, "brief#load") == 0
-               && strcmp(trace.source_excerpt,
-                         "The supply shall deliver 2 A.") == 0
-               && strcmp(trace.subject, "+5V") == 0
-               && trace.point == CP_OPERATING_NOMINAL
-               && strcmp(trace.condition_name, "load") == 0
-               && trace.min.value_micro
-                    == q_value(2, 0, CP_UNIT_A).value_micro
-               && trace.max.unit == CP_UNIT_A
-               && trace.resolved_mode == CP_LOAD_MODE_CONTINUOUS
-               && strcmp(trace.resolution_source, "engineer:review-1") == 0
-               ? 1 : 0,
-               "AC4 resolution trace retains brief and resolution source");
+    check_fixture_trace(state, &trace, &before);
     check_cond(state, cp_requirement_validate_one(&requirement, &report)
                && requirement.cases[0].condition_count == 4U
                && requirement.cases[0].conditions[3].kind
                     == CP_CONDITION_LOAD_MODE
                && requirement.cases[0].conditions[3].load_mode
                     == CP_LOAD_MODE_CONTINUOUS
-               && strcmp(requirement.sources[0].reference, "brief#load") == 0
+               && requirement.source_count == 2U
+               && strcmp(requirement.sources[0].reference, "brief#output") == 0
                && strcmp(requirement.sources[0].excerpt,
+                         "The 24 V input supply shall produce 5 V for the panel controller.")
+                    == 0
+               && strcmp(requirement.sources[1].reference, "brief#load") == 0
+               && strcmp(requirement.sources[1].excerpt,
                          "The supply shall deliver 2 A.") == 0 ? 1 : 0,
-               "AC4 resolution updates requirement and keeps brief link");
+               "AC4 resolution updates requirement and keeps brief sources");
     check_cond(state, cp_requirement_questions(&requirement, &questions)
                && questions.count == 0U ? 1 : 0,
                "AC4 resolved requirement has no open question");
@@ -839,6 +886,115 @@ static void test_ac4_resolution_and_trace(TestState *state)
                && report_has(&report, CP_REQ_ISSUE_NOT_AMBIGUOUS, "PWR-01")
                && requirement.cases[0].condition_count == 4U ? 1 : 0,
                "AC4 second resolution is rejected without change");
+}
+
+static void test_ac4_question_source_order_independent(TestState *state)
+{
+    CpRequirement requirement;
+    CpQuestionList questions;
+    build_ambiguous_load_requirement(state, &requirement);
+    check_bool(state, cp_requirement_questions(&requirement, &questions),
+               "AC4 fixture-order question query succeeds");
+    check_question_fields(state, &requirement, &questions);
+    CpSourceClause temp = requirement.sources[0];
+    requirement.sources[0] = requirement.sources[1];
+    requirement.sources[1] = temp;
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].source_reference, "brief#load") == 0
+               && strcmp(questions.items[0].source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0
+               && strcmp(requirement.sources[0].reference, "brief#load") == 0
+               && strcmp(requirement.sources[1].reference, "brief#output") == 0
+               ? 1 : 0,
+               "AC4 reordered sources keep the load clause and original order");
+}
+
+static void test_ac4_custom_load_mode_condition_name(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].condition_count = 0U;
+    add_quantity(state, &requirement.cases[0], "input",
+                 q_value(24, 0, CP_UNIT_V), q_value(24, 0, CP_UNIT_V));
+    add_quantity(state, &requirement.cases[0], "ambient",
+                 q_value(25, 0, CP_UNIT_DEGC), q_value(25, 0, CP_UNIT_DEGC));
+    add_load_mode_as(state, &requirement.cases[0], "demand_mode",
+                     CP_LOAD_MODE_UNSPECIFIED);
+    requirement.source_count = 2U;
+    copy_text(requirement.sources[0].reference,
+              sizeof requirement.sources[0].reference, "brief#output");
+    copy_text(requirement.sources[0].excerpt,
+              sizeof requirement.sources[0].excerpt,
+              "The 24 V input supply shall produce 5 V for the panel controller.");
+    copy_text(requirement.sources[1].reference,
+              sizeof requirement.sources[1].reference, "brief#demand_mode");
+    copy_text(requirement.sources[1].excerpt,
+              sizeof requirement.sources[1].excerpt,
+              "State whether the load is continuous or peak.");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].condition_name, "demand_mode") == 0
+               && strcmp(questions.items[0].source_reference,
+                         "brief#demand_mode") == 0
+               && strcmp(questions.items[0].source_excerpt,
+                         "State whether the load is continuous or peak.") == 0
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#demand_mode): is the load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "AC4 custom load-mode condition name is preserved in question");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_PEAK,
+                                                       "engineer:review-3",
+                                                       &report, &trace)
+               && requirement.cases[0].condition_count == 3U
+               && requirement.cases[0].conditions[2].load_mode
+                    == CP_LOAD_MODE_PEAK
+               && strcmp(trace.condition_name, "demand_mode") == 0
+               && strcmp(trace.source_reference, "brief#demand_mode") == 0
+               && strcmp(trace.source_excerpt,
+                         "State whether the load is continuous or peak.") == 0
+               && trace.min.unit == CP_UNIT_NONE
+               && trace.max.unit == CP_UNIT_NONE
+               && trace.resolved_mode == CP_LOAD_MODE_PEAK
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 custom load-mode condition name is preserved in trace");
+}
+
+static void test_ac4_missing_source_clause_fallback(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_ambiguous_load_requirement(state, &requirement);
+    requirement.source_count = 1U;
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].source_reference, "") == 0
+               && strcmp(questions.items[0].source_excerpt, "") == 0
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief): is the 2 A load continuous or peak?") == 0
+               && strcmp(requirement.sources[0].reference, "brief#output") == 0
+               ? 1 : 0,
+               "AC4 question does not cite an unrelated clause");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_CONTINUOUS,
+                                                       "engineer:review-1",
+                                                       &report, &trace)
+               && strcmp(trace.source_reference, "") == 0
+               && strcmp(trace.source_excerpt, "") == 0
+               && strcmp(trace.condition_name, "load") == 0
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 trace stays consistent when no clause matches");
 }
 
 static void test_ac4_explicit_unspecified_mode(TestState *state)
@@ -980,6 +1136,9 @@ int main(void)
     test_ac4_question_and_unresolved_state(&state);
     test_ac4_resolution_rejections(&state);
     test_ac4_resolution_and_trace(&state);
+    test_ac4_question_source_order_independent(&state);
+    test_ac4_custom_load_mode_condition_name(&state);
+    test_ac4_missing_source_clause_fallback(&state);
     test_ac4_explicit_unspecified_mode(&state);
     test_set_capacity(&state);
     test_count_limits(&state);
