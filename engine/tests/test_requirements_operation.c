@@ -15,6 +15,7 @@ typedef struct {
     char json2[CP_REQ_OP_JSON_CAP];
     size_t amb_len;
     size_t res_len;
+    CpRequirementEvidence batch[CP_REQ_OP_MAX_EVIDENCE + 1U];
 } TestEnv;
 
 static void check_cond(TestEnv *env, int condition, const char *label)
@@ -173,6 +174,30 @@ static CpRequirementsOperationStatus run_text(TestEnv *env, const char *text,
 {
     CpRequirementsCheckRequest request;
     init_request(&request, text, len);
+    return run_request(env, &request);
+}
+
+static void set_evidence(CpRequirementEvidence *item, const char *id,
+                         CpOperatingPoint point, int64_t micro, CpUnit unit) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (item == NULL) {
+        return;
+    }
+    fill_bytes(item, sizeof *item, 0U);
+    copy_text(item->requirement_id, sizeof item->requirement_id, id);
+    item->point = point;
+    item->measured.value_micro = micro;
+    item->measured.unit = unit;
+}
+
+static CpRequirementsOperationStatus run_with_evidence(
+    TestEnv *env, const char *text, size_t len,
+    const CpRequirementEvidence *items, size_t count)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, text, len);
+    request.evidence = items;
+    request.evidence_count = count;
     return run_request(env, &request);
 }
 
@@ -353,10 +378,11 @@ static void test_evidence_states(TestEnv *env, const char *json, size_t len)
 {
     CpRequirementsCheckRequest request;
     init_request(&request, json, len);
-    CpMeasuredPoint points[2] = {
-        {CP_OPERATING_NOMINAL, {INT64_C(5000000), CP_UNIT_V}},
-        {CP_OPERATING_WORST_CASE, {INT64_C(5400000), CP_UNIT_V}}
-    };
+    CpRequirementEvidence points[2];
+    set_evidence(&points[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&points[1], "PWR-01", CP_OPERATING_WORST_CASE,
+                 INT64_C(5400000), CP_UNIT_V);
     request.evidence = points;
     request.evidence_count = 2U;
     check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
@@ -531,8 +557,9 @@ static void test_invalid_arguments(TestEnv *env)
                          "Requirements check failed: invalid_argument.") == 0
                && result_body_empty(&env->result) ? 1 : 0,
                "null text rejected and cleared");
-    CpMeasuredPoint point = {CP_OPERATING_NOMINAL,
-                             {INT64_C(5000000), CP_UNIT_V}};
+    CpRequirementEvidence point;
+    set_evidence(&point, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
     init_request(&request, "{}", 2U);
     request.evidence = NULL;
     request.evidence_count = 1U;
@@ -540,10 +567,10 @@ static void test_invalid_arguments(TestEnv *env)
                && result_body_empty(&env->result) ? 1 : 0,
                "null evidence with count rejected");
     request.evidence = &point;
-    request.evidence_count = CP_REQ_MAX_EVIDENCE + 1U;
+    request.evidence_count = CP_REQ_OP_MAX_EVIDENCE + 1U;
     check_cond(env, run_request(env, &request) == CP_REQ_OP_INVALID_ARGUMENT
                && result_body_empty(&env->result) ? 1 : 0,
-               "overfull evidence rejected");
+               "overfull evidence budget rejected");
 }
 
 static void check_error_json(TestEnv *env, const char *reason,
@@ -1078,10 +1105,11 @@ static bool emit_fixture_reports(TestEnv *env, const char *dir)
         || !emit_result(env, dir, "resolved-check.json")) {
         return false;
     }
-    CpMeasuredPoint points[2] = {
-        {CP_OPERATING_NOMINAL, {INT64_C(5000000), CP_UNIT_V}},
-        {CP_OPERATING_WORST_CASE, {INT64_C(5400000), CP_UNIT_V}}
-    };
+    CpRequirementEvidence points[2];
+    set_evidence(&points[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&points[1], "PWR-01", CP_OPERATING_WORST_CASE,
+                 INT64_C(5400000), CP_UNIT_V);
     CpRequirementsCheckRequest request;
     init_request(&request, env->text2, env->res_len);
     request.evidence = points;
@@ -1144,6 +1172,513 @@ static int emit_reports(TestEnv *env, const char *dir, // NOLINT(bugprone-easily
     return 0;
 }
 
+static const char TWO_LIMIT_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"R-5V\",\"sources\":[{\"reference\":\"brief#input\"}],"
+    "\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"input\",\"min\":24,\"max\":24,\"unit\":\"V\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]},"
+    "{\"id\":\"R-3V3\",\"sources\":[{\"reference\":\"brief#input\"}],"
+    "\"subject\":\"+3V3\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":3.135,\"max\":3.465,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"input\",\"min\":24,\"max\":24,\"unit\":\"V\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void make_index_id(char out[8], char prefix, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    out[0] = prefix;
+    out[1] = '-';
+    out[2] = (char)('0' + (int)((index / 10U) % 10U));
+    out[3] = (char)('0' + (int)(index % 10U));
+    out[4] = '\0';
+}
+
+static bool build_many_simple_requirements(TestEnv *env, size_t count,
+                                           size_t *len)
+{
+    if (count == 0U || count > CP_REQ_MAX_REQUIREMENTS) {
+        return false;
+    }
+    size_t used = 0U;
+    env->build[0] = '\0';
+    bool ok = append_text(env->build, sizeof env->build, &used,
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[");
+    for (size_t i = 0U; ok && i < count; ++i) {
+        char id[8] = {0};
+        make_index_id(id, 'R', i);
+        ok = (bool)(
+            append_text(env->build, sizeof env->build, &used,
+                        i > 0U ? "," : "")
+            && append_text(env->build, sizeof env->build, &used,
+                           "{\"id\":\"")
+            && append_text(env->build, sizeof env->build, &used, id)
+            && append_text(env->build, sizeof env->build, &used,
+                "\",\"sources\":[{\"reference\":\"brief#input\"}],"
+                "\"subject\":\"X\",\"measurement\":\"voltage\","
+                "\"limits\":{\"min\":4,\"max\":6,\"unit\":\"V\"},"
+                "\"operating_points\":[{\"point\":\"nominal\","
+                "\"conditions\":[{\"name\":\"input\",\"min\":24,"
+                "\"max\":24,\"unit\":\"V\"}]}],"
+                "\"verification\":[{\"name\":\"bench:dc\","
+                "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}"));
+    }
+    if (ok) {
+        ok = append_text(env->build, sizeof env->build, &used, "]}");
+    }
+    if (ok) {
+        *len = used;
+    }
+    return ok;
+}
+
+static void test_evidence_binding_isolation(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, NULL, 0U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.counts.not_checked == 2U
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "no evidence leaves both requirements not checked");
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 1U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state == CP_EVIDENCE_PASS
+               && env->result.evaluations[1].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && !env->result.evaluations[1].cases[0].has_measured
+               && env->result.counts.pass == 1U
+               && env->result.counts.fail == 0U
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "R-5V evidence leaves R-3V3 missing_measurement");
+    set_evidence(&items[0], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 1U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[1].state == CP_EVIDENCE_FAIL
+               && env->result.evaluations[1].reason
+                    == CP_EVIDENCE_REASON_ABOVE_MAX
+               && env->result.counts.fail == 1U
+               && env->result.counts.pass == 0U
+               && env->result.counts.not_checked == 1U ? 1 : 0,
+               "5 V bound to R-3V3 fails while R-5V stays missing");
+}
+
+static void test_evidence_binding_serialized(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 1U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "serialized evidence check succeeds");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 2 requirements, 1 pass, 0 fail, "
+        "1 not checked, 0 questions, 0 resolutions, 0 validation issues.\"",
+        "binding JSON summary");
+    check_contains(env, env->json,
+        "\"brief\":null,\"counts\":{\"requirements\":2,\"pass\":1,"
+        "\"fail\":0,\"not_checked\":1,\"cases_pass\":1,\"cases_fail\":0,"
+        "\"cases_not_checked\":1,\"questions\":0,\"resolutions\":0,"
+        "\"validation_issues\":0}", "binding JSON brief null and counts");
+    check_contains(env, env->json,
+        "\"requirements\":[{\"id\":\"R-5V\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"pass\",\"reason\":\"none\",\"cases\":["
+        "{\"point\":\"nominal\",\"state\":\"pass\","
+        "\"reason\":\"none\",\"measured\":\"5 V\"}]},"
+        "{\"id\":\"R-3V3\",\"subject\":\"+3V3\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"not_checked\",\"reason\":\"missing_measurement\","
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null}]}]",
+        "binding JSON requirement states and measured");
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state == CP_EVIDENCE_PASS
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.pass == 2U
+               && env->result.counts.cases_pass == 2U ? 1 : 0,
+               "matching evidence passes both requirements");
+}
+
+static void test_evidence_case_selection(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_WORST_CASE,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS
+               && env->result.evaluations[1].cases[0].state
+                    == CP_EVIDENCE_PASS ? 1 : 0,
+               "wrong operating point is not applied to another case");
+}
+
+static void test_evidence_limits_boundaries(TestEnv *env)
+{
+    typedef struct {
+        const char *id;
+        int64_t micro;
+        CpEvidenceState state;
+        CpEvidenceReason reason;
+    } BoundCase;
+    static const BoundCase cases[] = {
+        {"R-5V", INT64_C(4749999), CP_EVIDENCE_FAIL,
+         CP_EVIDENCE_REASON_BELOW_MIN},
+        {"R-5V", INT64_C(4750000), CP_EVIDENCE_PASS,
+         CP_EVIDENCE_REASON_NONE},
+        {"R-5V", INT64_C(5250000), CP_EVIDENCE_PASS,
+         CP_EVIDENCE_REASON_NONE},
+        {"R-5V", INT64_C(5250001), CP_EVIDENCE_FAIL,
+         CP_EVIDENCE_REASON_ABOVE_MAX},
+        {"R-3V3", INT64_C(3134999), CP_EVIDENCE_FAIL,
+         CP_EVIDENCE_REASON_BELOW_MIN},
+        {"R-3V3", INT64_C(3135000), CP_EVIDENCE_PASS,
+         CP_EVIDENCE_REASON_NONE},
+        {"R-3V3", INT64_C(3465000), CP_EVIDENCE_PASS,
+         CP_EVIDENCE_REASON_NONE},
+        {"R-3V3", INT64_C(3465001), CP_EVIDENCE_FAIL,
+         CP_EVIDENCE_REASON_ABOVE_MAX}
+    };
+    size_t len = strlen(TWO_LIMIT_JSON);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpRequirementEvidence item;
+        set_evidence(&item, cases[i].id, CP_OPERATING_NOMINAL,
+                     cases[i].micro, CP_UNIT_V);
+        size_t index = strcmp(cases[i].id, "R-5V") == 0 ? 0U : 1U;
+        bool ok = (bool)(
+            run_with_evidence(env, TWO_LIMIT_JSON, len, &item, 1U)
+                == CP_REQ_OP_OK
+            && env->result.evaluations[index].state == cases[i].state
+            && env->result.evaluations[index].reason == cases[i].reason
+            && env->result.evaluations[index].cases[0].state
+                == cases[i].state
+            && env->result.evaluations[1U - index].state
+                == CP_EVIDENCE_NOT_CHECKED
+            && env->result.evaluations[1U - index].reason
+                == CP_EVIDENCE_REASON_MISSING_MEASUREMENT);
+        check_cond(env, ok ? 1 : 0, "evidence limit boundary case");
+    }
+}
+
+static void test_evidence_duplicate_isolation(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[3];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5200000), CP_UNIT_V);
+    set_evidence(&items[2], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 3U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT
+               && env->result.evaluations[0].case_count == 1U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.pass == 1U
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "duplicate R-5V evidence does not affect R-3V3");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"duplicate_measurement\",\"measured\":null}",
+        "duplicate measurement JSON");
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    set_evidence(&items[2], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3310000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 3U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state == CP_EVIDENCE_PASS
+               && env->result.evaluations[1].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT ? 1 : 0,
+               "duplicate R-3V3 evidence does not affect R-5V");
+}
+
+static void test_evidence_unit_errors_json(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL, INT64_C(0),
+                 CP_UNIT_NONE);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_UNIT
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS ? 1 : 0,
+               "missing measured unit leaves only R-5V not checked");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_unit\",\"measured\":null}",
+        "missing unit measured JSON is null");
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(2000000), CP_UNIT_A);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_INCOMPATIBLE_UNIT
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS ? 1 : 0,
+               "incompatible measured unit leaves only R-5V not checked");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"incompatible_unit\",\"measured\":\"2 A\"}",
+        "incompatible unit measured JSON keeps quantity");
+}
+
+static void test_evidence_permutation_json(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "permutation control check succeeds");
+    write_report(env);
+    CpRequirementEvidence swap = items[0];
+    items[0] = items[1];
+    items[1] = swap;
+    size_t json_len = 0U;
+    bool same = (bool)(
+        run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+            == CP_REQ_OP_OK
+        && cp_requirements_check_write_json(&env->result, env->json2,
+                                            sizeof env->json2, &json_len)
+        && json_len == strlen(env->json)
+        && strcmp(env->json, env->json2) == 0);
+    check_cond(env, same ? 1 : 0,
+               "evidence permutation gives identical JSON bytes");
+}
+
+static void expect_validation_failure(TestEnv *env, const char *text,
+                                      size_t len,
+                                      const CpRequirementEvidence *items,
+                                      size_t count, const char *reason,
+                                      const char *message, const char *label)
+{
+    CpRequirementsOperationStatus status = run_with_evidence(
+        env, text, len, items, count);
+    check_cond(env, status == CP_REQ_OP_VALIDATION_FAILED
+               && strcmp(env->result.error.reason, reason) == 0
+               && strcmp(env->result.error.message, message) == 0
+               && strcmp(env->result.error.category, "invalid_input") == 0
+               && result_body_empty(&env->result) ? 1 : 0, label);
+}
+
+static void test_evidence_unknown_and_per_requirement_budget(TestEnv *env)
+{
+    size_t len = strlen(TWO_LIMIT_JSON);
+    CpRequirementEvidence items[9];
+    set_evidence(&items[0], "NOPE", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 1U,
+        "unknown_requirement",
+        "The measured evidence was rejected: unknown_requirement.",
+        "unknown requirement ID rejected");
+    write_report(env);
+    check_error_json(env, "unknown_requirement",
+        "The measured evidence was rejected: unknown_requirement.",
+        "unknown requirement ID JSON");
+    set_evidence(&items[0], "R-5V", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "NOPE", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 2U,
+        "unknown_requirement",
+        "The measured evidence was rejected: unknown_requirement.",
+        "mixed evidence with unknown ID rejected atomically");
+    for (size_t i = 0U; i < 9U; ++i) {
+        set_evidence(&items[i], "R-5V", CP_OPERATING_NOMINAL,
+                     INT64_C(5000000), CP_UNIT_V);
+    }
+    expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 9U,
+        "limit_exceeded",
+        "The measured evidence was rejected: limit_exceeded.",
+        "nine evidence entries for one requirement rejected");
+    write_report(env);
+    check_error_json(env, "limit_exceeded",
+        "The measured evidence was rejected: limit_exceeded.",
+        "per-requirement evidence budget JSON");
+    set_evidence(&items[8], "R-3V3", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 9U)
+               == CP_REQ_OP_OK
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT
+               && env->result.evaluations[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.pass == 1U
+               && env->result.counts.not_checked == 1U ? 1 : 0,
+               "eight entries per requirement boundary is accepted");
+}
+
+static void test_evidence_total_budget(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_many_simple_requirements(
+                        env, CP_REQ_MAX_REQUIREMENTS, &len) ? 1 : 0,
+               "many simple requirements document builds");
+    for (size_t i = 0U; i < CP_REQ_MAX_REQUIREMENTS; ++i) {
+        char id[8] = {0};
+        make_index_id(id, 'R', i);
+        for (size_t j = 0U; j < CP_REQ_MAX_EVIDENCE; ++j) {
+            set_evidence(&env->batch[i * CP_REQ_MAX_EVIDENCE + j], id,
+                         CP_OPERATING_NOMINAL, INT64_C(5000000),
+                         CP_UNIT_V);
+        }
+    }
+    check_cond(env, run_with_evidence(env, env->build, len, env->batch,
+                                       CP_REQ_OP_MAX_EVIDENCE)
+               == CP_REQ_OP_OK
+               && env->result.counts.requirements == 32U
+               && env->result.counts.not_checked == 32U
+               && env->result.counts.cases_not_checked == 32U
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT
+               && env->result.evaluations[31].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT ? 1 : 0,
+               "256 total evidence entries are accepted");
+    set_evidence(&env->batch[CP_REQ_OP_MAX_EVIDENCE], "R-00",
+                 CP_OPERATING_NOMINAL, INT64_C(5000000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, env->batch,
+                                      CP_REQ_OP_MAX_EVIDENCE + 1U)
+               == CP_REQ_OP_INVALID_ARGUMENT
+               && strcmp(env->result.error.reason, "invalid_argument") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "257 total evidence entries are rejected");
+}
+
+static const char EXPLICIT_MODE_ONLY_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"MODE-1\",\"sources\":[{\"reference\":\"brief#load_mode\","
+    "\"excerpt\":\"State whether the load is continuous or peak.\"}],"
+    "\"subject\":\"+12V\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":11.4,\"max\":12.6,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void test_explicit_mode_only_question(TestEnv *env)
+{
+    size_t len = strlen(EXPLICIT_MODE_ONLY_JSON);
+    check_cond(env, run_text(env, EXPLICIT_MODE_ONLY_JSON, len)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "explicit load-mode-only document checks");
+    const CpQuestion *q = &env->result.questions.items[0];
+    check_cond(env, env->result.questions.count == 1U
+               && strcmp(q->condition_name, "load_mode") == 0
+               && strcmp(q->source_reference, "brief#load_mode") == 0
+               && strcmp(q->source_excerpt,
+                         "State whether the load is continuous or peak.") == 0
+               && q->min.unit == CP_UNIT_NONE
+               && q->max.unit == CP_UNIT_NONE
+               && strcmp(q->prompt,
+                    "MODE-1 (brief#load_mode): is the load continuous or peak?")
+                    == 0
+               && env->result.validation.count == 1U
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "explicit load-mode-only question has unset bounds");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"kind\":\"ambiguous_load_mode\",\"requirement_id\":\"MODE-1\","
+        "\"subject\":\"+12V\",\"point\":\"nominal\","
+        "\"condition_name\":\"load_mode\","
+        "\"source_reference\":\"brief#load_mode\","
+        "\"source_excerpt\":\"State whether the load is continuous or peak.\","
+        "\"min\":null,\"max\":null,"
+        "\"prompt\":\"MODE-1 (brief#load_mode): is the load continuous or peak?\"}",
+        "explicit load-mode-only question JSON null bounds");
+    check_contains(env, env->json, "\"brief\":null",
+                   "explicit load-mode-only brief null");
+}
+
+static void test_explicit_mode_only_resolution(TestEnv *env)
+{
+    size_t len = strlen(EXPLICIT_MODE_ONLY_JSON);
+    check_cond(env, emit_resolution_request(env, EXPLICIT_MODE_ONLY_JSON,
+               len, "MODE-1", CP_OPERATING_NOMINAL,
+               CP_LOAD_MODE_CONTINUOUS, "engineer:mode") == CP_REQ_OP_OK
+               ? 1 : 0, "explicit load-mode-only resolution succeeds");
+    const CpRequirement *req =
+        &env->result.document.requirements.requirements[0];
+    const CpResolutionTrace *trace = &env->result.resolution_trace;
+    check_cond(env, env->result.resolution_applied
+               && req->cases[0].condition_count == 1U
+               && req->cases[0].conditions[0].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(trace->condition_name, "load_mode") == 0
+               && trace->min.unit == CP_UNIT_NONE
+               && trace->max.unit == CP_UNIT_NONE
+               && trace->resolved_mode == CP_LOAD_MODE_CONTINUOUS
+               && env->result.validation.count == 0U
+               && env->result.questions.count == 0U
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].case_count == 1U ? 1 : 0,
+               "explicit load-mode-only resolution updates in place");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"requirement_id\":\"MODE-1\",\"subject\":\"+12V\","
+        "\"point\":\"nominal\",\"condition_name\":\"load_mode\","
+        "\"source_reference\":\"brief#load_mode\","
+        "\"source_excerpt\":\"State whether the load is continuous or peak.\","
+        "\"min\":null,\"max\":null,\"resolved_mode\":\"continuous\","
+        "\"resolution_source\":\"engineer:mode\"}",
+        "explicit load-mode-only trace JSON null bounds");
+}
+
 static void run_all_tests(TestEnv *env)
 {
     test_ambiguous_fixture_check(env, env->text, env->amb_len);
@@ -1160,6 +1695,17 @@ static void run_all_tests(TestEnv *env)
     test_resolution_failures(env, env->text, env->amb_len,
                              env->text2, env->res_len);
     test_resolution_capacity_failures(env);
+    test_evidence_binding_isolation(env);
+    test_evidence_binding_serialized(env);
+    test_evidence_case_selection(env);
+    test_evidence_limits_boundaries(env);
+    test_evidence_duplicate_isolation(env);
+    test_evidence_unit_errors_json(env);
+    test_evidence_permutation_json(env);
+    test_evidence_unknown_and_per_requirement_budget(env);
+    test_evidence_total_budget(env);
+    test_explicit_mode_only_question(env);
+    test_explicit_mode_only_resolution(env);
 }
 
 int main(int argc, char **argv)

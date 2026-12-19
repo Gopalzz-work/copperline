@@ -152,17 +152,48 @@ static void op_set_resolution_error(CpRequirementsCheckResult *result,
                  reason, message);
 }
 
-static CpRequirement *op_find_requirement(CpRequirementSet *set,
-                                          const char *id)
+static size_t op_find_requirement_index(const CpRequirementSet *set,
+                                        const char *id)
 {
+    if (set == NULL || id == NULL) {
+        return CP_REQ_MAX_REQUIREMENTS;
+    }
     size_t limit = set->requirement_count < CP_REQ_MAX_REQUIREMENTS
         ? set->requirement_count : CP_REQ_MAX_REQUIREMENTS;
     for (size_t i = 0U; i < limit; ++i) {
         if (op_text_equal(set->requirements[i].id, id, CP_REQ_ID_CAP)) {
-            return &set->requirements[i];
+            return i;
         }
     }
-    return NULL;
+    return CP_REQ_MAX_REQUIREMENTS;
+}
+
+static CpRequirement *op_find_requirement(CpRequirementSet *set,
+                                          const char *id)
+{
+    size_t index = op_find_requirement_index(set, id);
+    if (index >= CP_REQ_MAX_REQUIREMENTS) {
+        return NULL;
+    }
+    return &set->requirements[index];
+}
+
+static bool op_validation_acceptable(const CpRequirementReport *report,
+                                     bool report_ok)
+{
+    if (report_ok) {
+        return true;
+    }
+    if (report->truncated || report->count == 0U
+        || report->count > CP_REQ_MAX_DIAGNOSTICS) {
+        return false;
+    }
+    for (size_t i = 0U; i < report->count; ++i) {
+        if (report->items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static CpRequirementIssue op_apply_resolution(
@@ -198,24 +229,6 @@ static CpRequirementIssue op_apply_resolution(
     result->resolution_trace = trace;
     result->resolution_applied = true;
     return CP_REQ_ISSUE_NONE;
-}
-
-static bool op_validation_acceptable(const CpRequirementReport *report,
-                                     bool report_ok)
-{
-    if (report_ok) {
-        return true;
-    }
-    if (report->truncated || report->count == 0U
-        || report->count > CP_REQ_MAX_DIAGNOSTICS) {
-        return false;
-    }
-    for (size_t i = 0U; i < report->count; ++i) {
-        if (report->items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
-            return false;
-        }
-    }
-    return true;
 }
 
 static bool op_validate_document(CpRequirementsCheckResult *result)
@@ -259,18 +272,65 @@ static bool op_collect_questions(CpRequirementsCheckResult *result)
     return true;
 }
 
+static CpRequirementIssue op_validate_evidence(
+    const CpRequirementsCheckResult *result,
+    const CpRequirementsCheckRequest *request)
+{
+    size_t counts[CP_REQ_MAX_REQUIREMENTS] = {0};
+    for (size_t i = 0U;
+         i < request->evidence_count && i < CP_REQ_OP_MAX_EVIDENCE; ++i) {
+        size_t index = op_find_requirement_index(
+            &result->document.requirements,
+            request->evidence[i].requirement_id);
+        if (index >= CP_REQ_MAX_REQUIREMENTS) {
+            return CP_REQ_ISSUE_UNKNOWN_REQUIREMENT;
+        }
+        if (counts[index] >= CP_REQ_MAX_EVIDENCE) {
+            return CP_REQ_ISSUE_LIMIT_EXCEEDED;
+        }
+        counts[index]++;
+    }
+    return CP_REQ_ISSUE_NONE;
+}
+
+static bool op_requirement_points(
+    const CpRequirement *requirement,
+    const CpRequirementsCheckRequest *request,
+    CpMeasuredPoint points[CP_REQ_MAX_EVIDENCE], size_t *count_out)
+{
+    size_t count = 0U;
+    for (size_t k = 0U; k < request->evidence_count; ++k) {
+        if (!op_text_equal(request->evidence[k].requirement_id,
+                           requirement->id, CP_REQ_ID_CAP)) {
+            continue;
+        }
+        if (count >= CP_REQ_MAX_EVIDENCE) {
+            return false;
+        }
+        points[count].point = request->evidence[k].point;
+        points[count].measured = request->evidence[k].measured;
+        count++;
+    }
+    *count_out = count;
+    return true;
+}
+
 static bool op_evaluate_all(CpRequirementsCheckResult *result,
-                            const CpMeasuredPoint *evidence,
-                            size_t evidence_count)
+                            const CpRequirementsCheckRequest *request)
 {
     size_t limit = result->document.requirements.requirement_count
             < CP_REQ_MAX_REQUIREMENTS
         ? result->document.requirements.requirement_count
         : CP_REQ_MAX_REQUIREMENTS;
     for (size_t i = 0U; i < limit; ++i) {
-        if (!cp_requirement_evaluate(
-                &result->document.requirements.requirements[i],
-                evidence, evidence_count, &result->evaluations[i])) {
+        const CpRequirement *requirement =
+            &result->document.requirements.requirements[i];
+        CpMeasuredPoint points[CP_REQ_MAX_EVIDENCE];
+        size_t count = 0U;
+        if (!op_requirement_points(requirement, request, points, &count)
+            || !cp_requirement_evaluate(
+                requirement, count > 0U ? points : NULL, count,
+                &result->evaluations[i])) {
             return false;
         }
     }
@@ -346,7 +406,7 @@ static bool op_request_valid(const CpRequirementsCheckRequest *request)
     if (request->text == NULL) {
         return false;
     }
-    if (request->evidence_count > CP_REQ_MAX_EVIDENCE) {
+    if (request->evidence_count > CP_REQ_OP_MAX_EVIDENCE) {
         return false;
     }
     return (bool)!(request->evidence_count > 0U
@@ -357,9 +417,24 @@ static CpRequirementsOperationStatus op_finish_check(
     CpRequirementsCheckResult *result,
     const CpRequirementsCheckRequest *request)
 {
-    if (!op_validate_document(result) || !op_collect_questions(result)
-        || !op_evaluate_all(result, request->evidence,
-                            request->evidence_count)) {
+    if (!op_validate_document(result)) {
+        op_set_error(result, CP_REQ_OP_VALIDATION_FAILED, CP_REQ_LOAD_OK,
+                     CP_REQ_ISSUE_NONE, "invalid_requirement",
+                     "Requirements validation rejected the document.");
+        return CP_REQ_OP_VALIDATION_FAILED;
+    }
+    CpRequirementIssue evidence_issue = op_validate_evidence(result, request);
+    if (evidence_issue != CP_REQ_ISSUE_NONE) {
+        const char *reason = cp_requirement_issue_name(evidence_issue);
+        char message[CP_REQ_OP_MESSAGE_CAP];
+        op_build_text(message, sizeof message,
+                      "The measured evidence was rejected: ", reason, ".");
+        op_set_error(result, CP_REQ_OP_VALIDATION_FAILED, CP_REQ_LOAD_OK,
+                     CP_REQ_ISSUE_NONE, reason, message);
+        return CP_REQ_OP_VALIDATION_FAILED;
+    }
+    if (!op_collect_questions(result)
+        || !op_evaluate_all(result, request)) {
         op_set_error(result, CP_REQ_OP_VALIDATION_FAILED, CP_REQ_LOAD_OK,
                      CP_REQ_ISSUE_NONE, "invalid_requirement",
                      "Requirements validation rejected the document.");

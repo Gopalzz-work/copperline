@@ -11,7 +11,9 @@ enum {
     CP_REQ_OP_MESSAGE_CAP = 192,
     CP_REQ_OP_REASON_CAP = 48,
     CP_REQ_OP_CATEGORY_CAP = 24,
-    CP_REQ_OP_JSON_CAP = 262144
+    CP_REQ_OP_JSON_CAP = 262144,
+    CP_REQ_OP_MAX_EVIDENCE =
+        CP_REQ_MAX_REQUIREMENTS * CP_REQ_MAX_EVIDENCE
 };
 
 typedef enum {
@@ -43,9 +45,15 @@ typedef struct {
 } CpRequirementsCheckCounts;
 
 typedef struct {
+    char requirement_id[CP_REQ_ID_CAP];
+    CpOperatingPoint point;
+    CpQuantity measured;
+} CpRequirementEvidence;
+
+typedef struct {
     const char *text;
     size_t len;
-    const CpMeasuredPoint *evidence;
+    const CpRequirementEvidence *evidence;
     size_t evidence_count;
     bool apply_resolution;
     char requirement_id[CP_REQ_ID_CAP];

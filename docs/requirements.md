@@ -345,7 +345,7 @@ cmake -P engine/tests/test_requirements_fixtures.cmake
 
 `engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
 
-`engine/tests/test_requirements_operation.c` loads both fixtures through the check operation and checks the structured result, deterministic JSON, missing versus failed evidence, resolution, custom mode names, UTF-8 and escaping errors and failure paths. `engine/tests/test_requirements_operation_fixtures.cmake` runs that test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts:
+`engine/tests/test_requirements_operation.c` loads both fixtures through the check operation and checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. `engine/tests/test_requirements_operation_fixtures.cmake` runs that test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts:
 
 ```sh
 cmake -DOPERATION_EXE=<test-executable> -DWORK_DIR=<output-dir> -P engine/tests/test_requirements_operation_fixtures.cmake
@@ -373,7 +373,7 @@ A scanner caller must supply a string buffer for decoded keys and strings. When 
 ## Requirements check operation and machine report
 
 Header: `engine/src/requirements_operation.h`.
-The operation is read-only, offline and bounded. It accepts caller-owned text and typed evidence. It does not read or write files, allocate memory, recurse or grant approval authority.
+The operation is read-only, offline and bounded. It accepts caller-owned text and typed evidence bound to requirement IDs and operating points. It does not read or write files, allocate memory, recurse or grant approval authority.
 `ok` means that the requested check ran. It does not mean that a design or a requirement is approved.
 
 | Function | Purpose |
@@ -382,10 +382,13 @@ The operation is read-only, offline and bounded. It accepts caller-owned text an
 | `cp_requirements_check_run` | Load, validate, resolve, question, evaluate and summarize one request. |
 | `cp_requirements_check_write_json` | Write one deterministic JSON document into a caller buffer. |
 
+`CpRequirementEvidence` contains `requirement_id`, `point` and `measured`.
+It binds one measured quantity to one requirement ID and operating point.
+
 `CpRequirementsCheckRequest` contains:
 
 - `text` and `len`: the requirements JSON bytes. `len` can be at most `CP_REQ_JSON_MAX_BYTES`.
-- `evidence` and `evidence_count`: zero to `CP_REQ_MAX_EVIDENCE` measured points. `evidence` can be null when the count is zero.
+- `evidence` and `evidence_count`: zero to `CP_REQ_OP_MAX_EVIDENCE` (256) entries bound by requirement ID and operating point. `evidence` can be null when the count is zero. Each requirement accepts at most `CP_REQ_MAX_EVIDENCE` (8) entries. An entry applies only to the requirement with the same ID and only to the indicated operating point.
 - `apply_resolution`: when true, apply one load-mode resolution before validation, questions and evaluation.
 - `requirement_id`, `point`, `mode` and `resolution_source`: the resolution request. These fields are ignored when `apply_resolution` is false.
 
@@ -394,13 +397,14 @@ It is caller-owned and is about 172 KiB. Put it in static or long-lived storage 
 
 The operation runs these steps in order:
 
-1. It validates the request arguments. A null request, null text, a null evidence pointer with a nonzero count or a count above `CP_REQ_MAX_EVIDENCE` gives `invalid_argument`.
+1. It validates the request arguments. A null request, null text, a null evidence pointer with a nonzero count or a count above `CP_REQ_OP_MAX_EVIDENCE` gives `invalid_argument`.
 2. It clears the result and calls `cp_requirements_load`. A load failure gives `CP_REQ_OP_LOAD_FAILED`. The result document is empty. The error reason is the load status name, such as `syntax`, `encoding`, `invalid_value`, `invalid_requirement` or `invalid_resolution`. The error message is `Requirements input rejected: <reason>.`
-3. When `apply_resolution` is true, it finds the requirement by ID and checks the resolution trace capacity. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy and commits the requirement and trace together. A failure gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition` or `limit_exceeded`.
-4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable. Any other diagnostic gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`.
-5. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
-6. It evaluates each requirement with `cp_requirement_evaluate` and the request evidence.
-7. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
+3. When `apply_resolution` is true, it finds the requirement by ID and checks the resolution trace capacity. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy and commits the requirement and trace together. A failure gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition`, `ambiguous_source` or `limit_exceeded`.
+4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable and the report must not be truncated. Any other result gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`.
+5. It validates the evidence binding. Each entry must name a requirement ID in the loaded document. An unknown ID gives `CP_REQ_OP_VALIDATION_FAILED` with reason `unknown_requirement`. More than `CP_REQ_MAX_EVIDENCE` entries for one requirement gives `CP_REQ_OP_VALIDATION_FAILED` with reason `limit_exceeded`. The error message is `The measured evidence was rejected: <reason>.` The result is empty on failure.
+6. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
+7. It evaluates each requirement with `cp_requirement_evaluate` and only the evidence entries bound to that requirement ID. Other requirement IDs and other operating points do not supply its cases.
+8. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
 
 `apply_resolution` is the caller-facing resolution path. On failure, no requirement, trace, question or evaluation from the request stays in the result.
 The input text is `const` and is not changed.
@@ -432,11 +436,11 @@ The first four fields count requirements by aggregate evaluation state. The `cas
 
 Each requirement object has `id`, `subject`, `measurement`, `mandatory`, `state`, `reason` and `cases`.
 The `id` is the stable requirement ID. Each case object has `point`, `state`, `reason` and `measured`.
-`measured` is the formatted measured quantity, such as `5.4 V`, or `null` when no valid measurement exists.
+`measured` is the supplied quantity formatted with its unit, such as `5.4 V`. It is `null` when no evidence was supplied or its unit is missing or unknown. A supplied quantity with an incompatible but known unit is still formatted and the case reason is `incompatible_unit`.
 
 Each question object has `kind`, `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max` and `prompt`.
 These fields are copied from the typed `CpQuestion`. The source reference and excerpt are the exact selected brief clause.
-The question prompt is the same text that `cp_requirement_questions` returns.
+The question prompt is the same text that `cp_requirement_questions` returns. When a case has no load current bounds, the prompt omits the quantity and asks `is the load continuous or peak?` for the requirement ID and selected source. Unset `min` or `max` values serialize as `null`. A load-mode-only question has no load current bounds and uses both `null` values.
 
 Each resolution object has `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max`, `resolved_mode` and `resolution_source`.
 These fields are copied from the typed `CpResolutionTrace`. `min` and `max` are formatted quantities or `null` when no bounds are stored.
@@ -444,7 +448,7 @@ These fields are copied from the typed `CpResolutionTrace`. `min` and `max` are 
 Each validation object has `issue`, `requirement_id`, `index` and `detail`. `issue` is the stable issue name.
 
 An error report has `ok: false`, `complete: false`, `truncated: false`, `changed: false`, a failure summary, an `error` object, `brief: null`, zero counts and empty `requirements`, `questions`, `resolutions` and `validation` arrays.
-The `error` object has `category`, `reason` and `message`. `category` is `invalid_input` for rejected input or resolution. `reason` is a stable load status name, issue name or `invalid_argument`.
+The `error` object has `category`, `reason` and `message`. `category` is `invalid_input` for rejected input, evidence or resolution. `reason` is a stable load status name, issue name or `invalid_argument`.
 
 `cp_requirements_check_write_json` returns true when the complete document fits the buffer and is null-terminated.
 Use a buffer of at least `CP_REQ_OP_JSON_CAP` bytes for every valid result.
@@ -497,6 +501,7 @@ The caller owns all structures and checks each result. On failure, `cp_requireme
 | Operating cases per requirement | 3 |
 | Verification methods per requirement | 8 |
 | Measured points per evaluation | 8 |
+| Evidence entries per check request | 256 |
 | Diagnostics per report | 32 |
 | Questions per list | 16 |
 | Quantity scale | 1,000,000 |
@@ -555,7 +560,7 @@ The following shared changes are pending coordinator serialization:
 1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`. This includes `json_scan.c`, the `requirements*.c` modules, `requirements_operation.c` and `requirements_report.c`.
 2. Add standalone CTest entries for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c`, `engine/tests/test_requirements_operation.c`, `engine/tests/test_requirements_fixtures.cmake` and `engine/tests/test_requirements_operation_fixtures.cmake` with appropriate production, unit and mandatory labels. Reserve a working directory that contains `fixtures/requirements`. The operation fixture script also needs the operation test executable path and a writable output directory.
 3. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration.
-4. Wire the CLI and MCP operations to read bounded requirements text, call `cp_requirements_check_run` and `cp_requirements_check_write_json`, report questions by ID, accept a resolution request and evaluate evidence. Map operation statuses to CLI exits. The operation does not read files or parse command-line arguments.
+4. Wire the CLI and MCP operations to read bounded requirements text, call `cp_requirements_check_run` and `cp_requirements_check_write_json`, report questions by ID, accept a resolution request and evaluate evidence bound to requirement IDs and operating points. Map operation statuses to CLI exits. The operation does not read files or parse command-line arguments.
 5. Update the host and hosted CI evidence contract when the production target includes these files.
 
 Local evidence for this slice uses strict GCC and Clang C11 builds, GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.
