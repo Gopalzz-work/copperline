@@ -310,6 +310,99 @@ static bool create_junction(const char *link_path, const char *target_path) // N
     return ok != 0;
 }
 
+static char g_cleanup_child_path[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_target[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_swap_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_swap_ok; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static bool read_file(const char *root, const char *path, const char *expected);
+static void remove_quiet(const char *path, bool directory);
+
+static void cleanup_child_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_CHILD || g_cleanup_swap_done) {
+        return;
+    }
+    g_cleanup_swap_done = true;
+    if (MoveFileA(g_cleanup_child_path, g_cleanup_child_aside) == 0) {
+        return;
+    }
+    if (CreateDirectoryA(g_cleanup_child_path, NULL) == 0) {
+        return;
+    }
+    if (!create_junction(g_cleanup_child_path, g_cleanup_child_target)) {
+        return;
+    }
+    g_cleanup_swap_ok = true;
+}
+
+static int run_cleanup_dir_swap_test(void)
+{
+    const char *label = "windows cleanup directory swap";
+    char root[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    char aside_parent[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(root) || !copy_in_place(root)
+        || !make_temp_dir(target) || !copy_in_place(target)
+        || !make_temp_dir(aside_parent) || !copy_in_place(aside_parent)) {
+        remove_quiet(root, true);
+        remove_quiet(target, true);
+        remove_quiet(aside_parent, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char child[CP_PATH_CAP];
+    char owned[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    char aside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(child, root, "sub")
+        || !cp_path_join(owned, child, "owned.txt")
+        || !cp_path_join(keep, target, "keep.txt")
+        || !cp_path_join(aside, aside_parent, "moved")
+        || CreateDirectoryA(child, NULL) == 0
+        || !write_file(owned, "owned")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0 && !write_file(keep, "keep")) {
+        failures = fail_text(label, "target fixture failed");
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        if (!cp_copy(g_cleanup_child_path, sizeof g_cleanup_child_path, child)
+            || !cp_copy(g_cleanup_child_aside, sizeof g_cleanup_child_aside, aside)
+            || !cp_copy(g_cleanup_child_target, sizeof g_cleanup_child_target, target)) {
+            failures = fail_text(label, "hook path copy failed");
+        }
+    }
+    if (failures == 0) {
+        g_cleanup_swap_done = false;
+        g_cleanup_swap_ok = false;
+        cp_test_set_fs_hook(cleanup_child_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "swapped junction cleanup succeeded");
+        } else if (!g_cleanup_swap_ok) {
+            failures = fail_text(label, "directory swap hook did not run");
+        }
+    }
+    if (failures == 0 && !read_file(target, keep, "keep")) {
+        failures = fail_text(label, "cleanup deleted the unowned target");
+    }
+    remove_quiet(child, true);
+    remove_quiet(owned, false);
+    remove_quiet(aside, true);
+    remove_quiet(root, true);
+    remove_quiet(keep, false);
+    remove_quiet(target, true);
+    remove_quiet(aside_parent, true);
+    return failures;
+}
+
 static bool read_file(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
                       const char *expected)
 {
@@ -1051,6 +1144,7 @@ int main(int argc, char **argv)
     failures += run_open_confinement_test();
     failures += run_case_confinement_test();
     failures += run_file_create_disposal_test();
+    failures += run_cleanup_dir_swap_test();
     failures += run_capture_redirect_test();
     failures += run_spawn_args_test();
     if (failures != 0) {

@@ -1450,6 +1450,168 @@ static int run_rename_fail_closed_test(void)
     return failures;
 }
 
+static char g_create_swap_path[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_create_swap_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_create_swap_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void create_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CREATE_DISPOSE || g_create_swap_done) {
+        return;
+    }
+    g_create_swap_done = true;
+    if (rename(g_create_swap_path, g_create_swap_aside) != 0) {
+        return;
+    }
+    FILE *file = fopen(g_create_swap_path, "wb");
+    if (file == NULL) {
+        return;
+    }
+    if (fputs("victim\n", file) == EOF || fclose(file) != 0) {
+        return;
+    }
+}
+
+static int run_create_swap_disposal_test(void)
+{
+    const char *label = "create disposal path swap";
+    char root[CP_PATH_CAP] = {0};
+    char outside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-cswap-XXXXXX")
+        || mkdtemp(root) == NULL
+        || !cp_copy(outside, sizeof outside, "/tmp/copperline-cswap-out-XXXXXX")
+        || mkdtemp(outside) == NULL
+        || !canonicalize_fixture_root(root)
+        || !canonicalize_fixture_root(outside)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(outside, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char escape[CP_PATH_CAP];
+    char nested[CP_PATH_CAP];
+    char aside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(escape, root, "escape")
+        || !cp_path_join(nested, escape, "created.tmp")
+        || !cp_path_join(aside, outside, "aside.tmp")
+        || symlink(outside, escape) != 0) {
+        failures = fail_text(label, "symlink fixture setup failed");
+    }
+    if (failures == 0) {
+        if (!cp_copy(g_create_swap_path, sizeof g_create_swap_path, nested)
+            || !cp_copy(g_create_swap_aside, sizeof g_create_swap_aside, aside)) {
+            failures = fail_text(label, "hook path copy failed");
+        }
+    }
+    CpPlatformFile file;
+    g_create_swap_done = false;
+    cp_test_set_fs_hook(create_swap_hook);
+    if (failures == 0
+        && cp_platform_file_create(&file, root, nested) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "swapped create was not rejected");
+    }
+    cp_test_set_fs_hook(NULL);
+    if (failures == 0 && !file_text_is(nested, "victim\n")) {
+        failures = fail_text(label, "disposal deleted the replacement file");
+    }
+    cleanup_quiet(nested, false);
+    cleanup_quiet(aside, false);
+    cleanup_quiet(escape, false);
+    cleanup_quiet(root, true);
+    cleanup_quiet(outside, true);
+    return failures;
+}
+
+static char g_cleanup_child_path[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_target[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_swap_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void cleanup_child_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_CHILD || g_cleanup_swap_done) {
+        return;
+    }
+    g_cleanup_swap_done = true;
+    if (rename(g_cleanup_child_path, g_cleanup_child_aside) != 0) {
+        return;
+    }
+    if (symlink(g_cleanup_child_target, g_cleanup_child_path) != 0) {
+        return;
+    }
+}
+
+static int run_cleanup_dir_swap_test(void)
+{
+    const char *label = "cleanup directory swap";
+    char root[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    char aside_parent[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-XXXXXX")
+        || mkdtemp(root) == NULL
+        || !cp_copy(target, sizeof target, "/tmp/copperline-clean-target-XXXXXX")
+        || mkdtemp(target) == NULL
+        || !cp_copy(aside_parent, sizeof aside_parent, "/tmp/copperline-clean-aside-XXXXXX")
+        || mkdtemp(aside_parent) == NULL
+        || !canonicalize_fixture_root(root)
+        || !canonicalize_fixture_root(target)
+        || !canonicalize_fixture_root(aside_parent)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(target, true);
+        cleanup_quiet(aside_parent, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char child[CP_PATH_CAP];
+    char owned[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    char aside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(child, root, "sub")
+        || !cp_path_join(owned, child, "owned.txt")
+        || !cp_path_join(keep, target, "keep.txt")
+        || !cp_path_join(aside, aside_parent, "moved")
+        || mkdir(child, S_IRWXU) != 0) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0 && write_test_file(owned, "owned\n", label) != 0) {
+        failures = 1;
+    }
+    if (failures == 0 && write_test_file(keep, "keep\n", label) != 0) {
+        failures = 1;
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        if (!cp_copy(g_cleanup_child_path, sizeof g_cleanup_child_path, child)
+            || !cp_copy(g_cleanup_child_aside, sizeof g_cleanup_child_aside, aside)
+            || !cp_copy(g_cleanup_child_target, sizeof g_cleanup_child_target, keep)) {
+            failures = fail_text(label, "hook path copy failed");
+        }
+    }
+    if (failures == 0) {
+        g_cleanup_swap_done = false;
+        cp_test_set_fs_hook(cleanup_child_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "swapped directory cleanup succeeded");
+        }
+    }
+    if (failures == 0 && !file_text_is(keep, "keep\n")) {
+        failures = fail_text(label, "cleanup deleted the unowned target");
+    }
+    cleanup_quiet(child, false);
+    cleanup_quiet(owned, false);
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    cleanup_quiet(keep, false);
+    cleanup_quiet(target, true);
+    cleanup_quiet(aside_parent, true);
+    return failures;
+}
+
 static int run_write_create_checks(const char *root, const char *outside, // NOLINT(readability-function-size,bugprone-easily-swappable-parameters)
                                    const char *label)
 {
@@ -1701,6 +1863,8 @@ int main(int argc, char **argv)
     failures += run_rename_no_replace_test();
     failures += run_rename_fail_closed_test();
     failures += run_write_adapter_tests();
+    failures += run_create_swap_disposal_test();
+    failures += run_cleanup_dir_swap_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

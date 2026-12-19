@@ -151,6 +151,40 @@ foreach(case_name extra modify delete)
     "N2 ${case_name} tool output source preservation")
 endforeach()
 
+# N3: staging root replacement during cleanup is refused without deleting the
+# unowned replacement tree.
+cp_make_old_project("${base}/n3-root-swap-src")
+cp_install_stub("${base}/n3-root-swap" "10.0.8" "${official}")
+file(WRITE "${base}/n3-root-swap/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/n3-root-swap/bin/stub-upgrade-fail" "fail\n")
+set(n3_root_aside "${base}/n3-root-swap-aside")
+cp_snapshot("${base}/n3-root-swap-src" n3_root_swap_before)
+cp_stub_cli(n3_root_cli "${base}/n3-root-swap")
+cp_stub_share(n3_root_share "${base}/n3-root-swap")
+cp_run("${base}/cwd" out_n3r err_n3r res_n3r
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${n3_root_cli}"
+  "KICAD_SHARE=${n3_root_share}"
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "COPPERLINE_TEST_CLEANUP_SWAP_ROOT=${n3_root_aside}"
+  "${FAULT_CLI}" roundtrip "${base}/n3-root-swap-src"
+  --copy "${base}/copy-n3-root-swap" --convert)
+cp_expect_error("${res_n3r}" "${out_n3r}" "1" "io_error" "cleanup_failed"
+  "N3 staging root replacement")
+cp_assert_empty_stderr("${err_n3r}" "N3 staging root replacement")
+if(NOT IS_DIRECTORY "${base}/copy-n3-root-swap.copperline-stage")
+  message(FATAL_ERROR "N3 staging root replacement removed the replacement directory")
+endif()
+file(READ "${base}/copy-n3-root-swap.copperline-stage/keep.txt" n3_root_keep)
+cp_assert_eq("${n3_root_keep}" "keep\n" "N3 staging root replacement content")
+cp_snapshot("${base}/n3-root-swap-src" n3_root_swap_after)
+cp_assert_unchanged("${n3_root_swap_before}" "${n3_root_swap_after}"
+  "N3 staging root replacement source preservation")
+file(REMOVE_RECURSE "${base}/copy-n3-root-swap.copperline-stage")
+file(REMOVE_RECURSE "${n3_root_aside}")
+
 # K2: verified toolchain-only patch with unchanged formats and libraries.
 # No schematic or library bytes change; the copy records the exact build.
 cp_prepare_roundtrip_project("${base}/k2-patch")

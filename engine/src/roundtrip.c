@@ -393,15 +393,10 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
     return true;
 }
 
-static void rt_rmdir_if_present(const char *path)
-{
-    if (!cp_platform_rmdir(path)) {
-        return;
-    }
-}
+static void rt_set_cleanup_failed(CpError *error);
 
 static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
-                            CpError *error)
+                            CpDirIdentity *owned, CpError *error)
 {
     char staging[CP_PATH_CAP];
     if (!rt_stage_path(staging, dest)) {
@@ -415,8 +410,15 @@ static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
     if (made != CP_DIR_OK) {
         return rt_set_io(error, "write_failed", "Cannot create the copy staging directory.");
     }
+    if (!cp_platform_dir_identity(staging, owned)) {
+        return rt_set_io(error, "write_failed",
+            "Cannot establish the copy staging directory identity.");
+    }
     if (!cp_platform_canonical(stage_root, staging)) {
-        rt_rmdir_if_present(staging);
+        if (!cp_platform_remove_owned_tree(staging, owned)) {
+            rt_set_cleanup_failed(error);
+            return false;
+        }
         return rt_set_io(error, "write_failed", "Cannot resolve the copy staging directory.");
     }
     return true;
@@ -688,126 +690,9 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
     return true;
 }
 
-enum { RT_CLEAN_MAX_DEPTH = CP_MAX_TREE_DEPTH + 2U,
-       RT_CLEAN_MAX_ENTRIES = 4096U };
-
-typedef struct {
-    char stack[RT_CLEAN_MAX_DEPTH][CP_PATH_CAP];
-    unsigned depth;
-    unsigned work;
-} CleanStack;
-
-static bool rt_cleanup_unlink(const char *path, CpEntryKind kind)
+static bool rt_cleanup_tree(const char *stage_root, const CpDirIdentity *owned)
 {
-    if (kind == CP_ENTRY_LINK) {
-        return cp_platform_remove_link(path);
-    }
-    if (kind == CP_ENTRY_FILE || kind == CP_ENTRY_OTHER) {
-        return cp_platform_unlink(path);
-    }
-    return false;
-}
-
-static bool rt_cleanup_list(const char *dir, char names[][CP_NAME_CAP],
-                            size_t *listed, unsigned *work)
-{
-    CpScanStatus scan = cp_platform_list_names(dir, names,
-                                               CP_MAX_SCAN_ENTRIES, listed);
-    if (scan != CP_SCAN_OK) {
-        return false;
-    }
-    *work += (unsigned)*listed;
-    if (*work > RT_CLEAN_MAX_ENTRIES) {
-        return false;
-    }
-    cp_name_sort(names, *listed);
-    return true;
-}
-
-static int rt_cleanup_entry(const char *dir, const char *name,
-                            char subdir[CP_PATH_CAP])
-{
-    char path[CP_PATH_CAP];
-    if (!cp_path_join(path, dir, name)) {
-        return -1;
-    }
-    CpEntryKind kind = cp_platform_entry_kind(path);
-    if (kind == CP_ENTRY_NONE) {
-        return 0;
-    }
-    if (kind == CP_ENTRY_DIR) {
-        return cp_copy(subdir, CP_PATH_CAP, path) ? 1 : -1;
-    }
-    return rt_cleanup_unlink(path, kind) ? 0 : -1;
-}
-
-static int rt_cleanup_scan_dir(const char *dir, char subdir[CP_PATH_CAP],
-                               unsigned *work)
-{
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
-    size_t listed = 0U;
-    if (!rt_cleanup_list(dir, names, &listed, work)) {
-        return -1;
-    }
-    for (size_t i = 0U; i < listed; ++i) {
-        int step = rt_cleanup_entry(dir, names[i], subdir);
-        if (step != 0) {
-            return step;
-        }
-    }
-    return 0;
-}
-
-static bool rt_cleanup_push(CleanStack *state, const char *subdir)
-{
-    if (state->depth >= RT_CLEAN_MAX_DEPTH
-        || !cp_copy(state->stack[state->depth], CP_PATH_CAP, subdir)) {
-        return false;
-    }
-    state->depth++;
-    return true;
-}
-
-static bool rt_cleanup_step(CleanStack *state)
-{
-    char subdir[CP_PATH_CAP];
-    int step = rt_cleanup_scan_dir(state->stack[state->depth - 1U], subdir,
-                                   &state->work);
-    if (step < 0) {
-        return false;
-    }
-    if (step > 0) {
-        return rt_cleanup_push(state, subdir);
-    }
-    if (!cp_platform_rmdir(state->stack[state->depth - 1U])) {
-        return false;
-    }
-    state->depth--;
-    return true;
-}
-
-static bool rt_cleanup_tree(const char *stage_root)
-{
-    CpEntryKind root_kind = cp_platform_entry_kind(stage_root);
-    if (root_kind == CP_ENTRY_NONE) {
-        return true;
-    }
-    char canonical[CP_PATH_CAP];
-    if (root_kind != CP_ENTRY_DIR
-        || !cp_platform_canonical(canonical, stage_root)
-        || !cp_text_is(canonical, stage_root)) {
-        return false;
-    }
-    CleanStack state = {{{0}}, 1U, 0U};
-    if (!cp_copy(state.stack[0], CP_PATH_CAP, stage_root)) {
-        return false;
-    }
-    while (state.depth > 0U) {
-        if (!rt_cleanup_step(&state)) {
-            return false;
-        }
-    }
-    return true;
+    return cp_platform_remove_owned_tree(stage_root, owned);
 }
 
 static void rt_set_cleanup_failed(CpError *error)
@@ -2041,19 +1926,20 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     }
     rt_copy_field(result->copy_directory, CP_PATH_CAP, dest);
     char stage_root[CP_PATH_CAP];
-    if (!rt_create_stage(dest, stage_root, &context->error)) {
+    CpDirIdentity stage_identity = {0U, 0U};
+    if (!rt_create_stage(dest, stage_root, &stage_identity, &context->error)) {
         return false;
     }
     bool ok = rt_execute_copy(context, request, result, &plan, &tree, stage_root,
                               &context->error);
     if (!ok) {
-        if (!rt_cleanup_tree(stage_root)) {
+        if (!rt_cleanup_tree(stage_root, &stage_identity)) {
             rt_set_cleanup_failed(&context->error);
         }
         return false;
     }
     if (!cp_platform_rename(stage_root, dest)) {
-        if (!rt_cleanup_tree(stage_root)) {
+        if (!rt_cleanup_tree(stage_root, &stage_identity)) {
             rt_set_cleanup_failed(&context->error);
             return false;
         }

@@ -119,6 +119,28 @@ bool cp_platform_rmdir(const char *path);
 bool cp_platform_rename(const char *from, const char *to);
 bool cp_platform_file_size(const char *path, unsigned long long *size);
 
+typedef struct {
+    uint64_t part1;
+    uint64_t part2;
+} CpDirIdentity;
+
+/* Capture the device/file identity of an existing real directory without
+ * following a final link or reparse point. */
+bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity);
+/* Remove a directory tree bounded in depth and entry visits using pinned
+ * directory handles. The root must still match the captured identity. Never
+ * follows links or reparse points and never deletes an unowned replacement. */
+bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned);
+
+#ifdef COPPERLINE_TEST_FAULTS
+enum {
+    CP_TEST_FS_CREATE_DISPOSE = 1,
+    CP_TEST_FS_CLEANUP_CHILD = 2,
+    CP_TEST_FS_CLEANUP_ROOT = 3
+};
+void cp_test_set_fs_hook(void (*hook)(int event));
+#endif
+
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.
  * The NULL-terminated argv holds at most 8 arguments including argv[0].
