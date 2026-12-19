@@ -1,0 +1,904 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/requirements.h"
+
+typedef struct {
+    int failures;
+} TestState;
+
+static void copy_text(char *dst, size_t cap, const char *src)
+{
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    size_t i = 0U;
+    while (i + 1U < cap && src != NULL && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static CpQuantity q_value(int64_t whole, int64_t micro, CpUnit unit)
+{
+    CpQuantity quantity;
+    quantity.value_micro = whole * INT64_C(1000000) + micro;
+    quantity.unit = unit;
+    return quantity;
+}
+
+static void check_cond(TestState *state, int condition, const char *label)
+{
+    if (condition == 0) {
+        state->failures++;
+        if (fputs("FAIL ", stderr) == EOF || fputs(label, stderr) == EOF
+            || fputc('\n', stderr) == EOF) {
+            state->failures++;
+        }
+    }
+}
+
+static void check_bool(TestState *state, bool condition, const char *label)
+{
+    check_cond(state, condition ? 1 : 0, label);
+}
+
+static void add_quantity(TestState *state, CpOperatingCase *operating_case,
+                         const char *name, CpQuantity min, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpQuantity max)
+{
+    if (operating_case == NULL
+        || operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
+        state->failures++;
+        return;
+    }
+    CpCondition *condition =
+        &operating_case->conditions[operating_case->condition_count];
+    copy_text(condition->name, sizeof condition->name, name);
+    condition->kind = CP_CONDITION_QUANTITY;
+    condition->min = min;
+    condition->max = max;
+    operating_case->condition_count++;
+}
+
+static void add_load_mode(TestState *state, CpOperatingCase *operating_case,
+                          CpLoadMode mode)
+{
+    if (operating_case == NULL
+        || operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
+        state->failures++;
+        return;
+    }
+    CpCondition *condition =
+        &operating_case->conditions[operating_case->condition_count];
+    copy_text(condition->name, sizeof condition->name, "load_mode");
+    condition->kind = CP_CONDITION_LOAD_MODE;
+    condition->load_mode = mode;
+    operating_case->condition_count++;
+}
+
+static void add_verification(TestState *state, CpRequirement *requirement,
+                             const char *name,
+                             CpVerificationKind kind, // NOLINT(bugprone-easily-swappable-parameters)
+                             unsigned stages)
+{
+    if (requirement == NULL
+        || requirement->verification_count >= CP_REQ_MAX_VERIFICATIONS) {
+        state->failures++;
+        return;
+    }
+    CpVerificationMethod *method =
+        &requirement->verifications[requirement->verification_count];
+    copy_text(method->name, sizeof method->name, name);
+    method->kind = kind;
+    method->stages = stages;
+    requirement->verification_count++;
+}
+
+static void build_valid_power_requirement(TestState *state,
+                                          CpRequirement *requirement)
+{
+    cp_requirement_init(requirement);
+    copy_text(requirement->id, sizeof requirement->id, "PWR-01");
+    requirement->source_count = 1U;
+    copy_text(requirement->sources[0].reference,
+              sizeof requirement->sources[0].reference, "brief#output");
+    copy_text(requirement->sources[0].excerpt,
+              sizeof requirement->sources[0].excerpt,
+              "The supply shall produce 5 V at 2 A.");
+    copy_text(requirement->subject, sizeof requirement->subject, "+5V");
+    requirement->measurement = CP_MEASUREMENT_STEADY_STATE_VOLTAGE;
+    requirement->limits.has_min = true;
+    requirement->limits.min = q_value(4, 750000, CP_UNIT_V);
+    requirement->limits.has_max = true;
+    requirement->limits.max = q_value(5, 250000, CP_UNIT_V);
+    requirement->case_count = 1U;
+    requirement->cases[0].point = CP_OPERATING_NOMINAL;
+    add_quantity(state, &requirement->cases[0], "input",
+                 q_value(24, 0, CP_UNIT_V), q_value(24, 0, CP_UNIT_V));
+    add_quantity(state, &requirement->cases[0], "load",
+                 q_value(2, 0, CP_UNIT_A), q_value(2, 0, CP_UNIT_A));
+    add_quantity(state, &requirement->cases[0], "ambient",
+                 q_value(25, 0, CP_UNIT_DEGC), q_value(25, 0, CP_UNIT_DEGC));
+    add_load_mode(state, &requirement->cases[0], CP_LOAD_MODE_CONTINUOUS);
+    add_verification(state, requirement, "ngspice:dc-load",
+                     CP_VERIFICATION_SIMULATION,
+                     (unsigned)CP_STAGE_SCHEMATIC);
+    add_verification(state, requirement, "bench:dc-load",
+                     CP_VERIFICATION_BENCH, (unsigned)CP_STAGE_PRODUCTION);
+    requirement->mandatory = true;
+}
+
+static bool report_has(const CpRequirementReport *report,
+                       CpRequirementIssue issue, const char *requirement_id)
+{
+    for (size_t i = 0U; i < report->count && i < CP_REQ_MAX_DIAGNOSTICS; ++i) {
+        if (report->items[i].issue != issue) {
+            continue;
+        }
+        if (requirement_id != NULL
+            && strcmp(report->items[i].requirement_id, requirement_id) != 0) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+static void expect_validation_issue(TestState *state,
+                                    const CpRequirement *requirement,
+                                    CpRequirementIssue issue, const char *id,
+                                    const char *label)
+{
+    CpRequirementReport report;
+    bool valid = cp_requirement_validate_one(requirement, &report);
+    check_cond(state, !valid && report_has(&report, issue, id) ? 1 : 0,
+               label);
+}
+
+static void test_ac1_accepts_typed_requirement(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementSet set;
+    CpRequirementReport report;
+    build_valid_power_requirement(state, &requirement);
+    cp_requirement_set_init(&set);
+    cp_requirement_report_init(&report);
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "AC1 valid requirement passes validation");
+    check_cond(state, report.count == 0U && report.ok ? 1 : 0,
+               "AC1 valid requirement has no diagnostics");
+    check_bool(state, cp_requirement_set_add(&set, &requirement, &report),
+               "AC1 valid requirement is accepted into set");
+    check_cond(state, set.requirement_count == 1U ? 1 : 0,
+               "AC1 set stores one requirement");
+    check_cond(state, strcmp(set.requirements[0].id, "PWR-01") == 0
+               && strcmp(set.requirements[0].sources[0].reference,
+                         "brief#output") == 0
+               && strcmp(set.requirements[0].subject, "+5V") == 0
+               && set.requirements[0].measurement
+                    == CP_MEASUREMENT_STEADY_STATE_VOLTAGE
+               && set.requirements[0].limits.has_min
+               && set.requirements[0].limits.has_max
+               && set.requirements[0].case_count == 1U
+               && set.requirements[0].cases[0].condition_count == 4U
+               && set.requirements[0].verification_count == 2U
+               && set.requirements[0].mandatory ? 1 : 0,
+               "AC1 set preserves typed fields");
+    check_cond(state, cp_requirement_requires_stage(&set.requirements[0],
+                                                    CP_STAGE_SCHEMATIC)
+               && cp_requirement_requires_stage(&set.requirements[0],
+                                                CP_STAGE_PRODUCTION) ? 1 : 0,
+               "AC1 approval stages are accepted");
+    requirement.limits.has_min = false;
+    requirement.limits.has_max = false;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC1 missing limit is rejected");
+    check_bool(state, report_has(&report, CP_REQ_ISSUE_MISSING_LIMIT, "PWR-01"),
+               "AC1 missing limit names requirement ID");
+}
+
+static void test_ac1_units_and_measurements(TestState *state)
+{
+    CpUnit unit = CP_UNIT_NONE;
+    CpDimension dimension = CP_DIM_NONE;
+    CpMeasurement measurement = CP_MEASUREMENT_NONE;
+    check_cond(state, cp_unit_parse("mV", &unit)
+               && unit == CP_UNIT_MV ? 1 : 0, "AC1 parses mV");
+    check_cond(state, strcmp(cp_unit_name(CP_UNIT_V), "V") == 0 ? 1 : 0,
+               "AC1 names V");
+    check_cond(state, cp_unit_dimension(CP_UNIT_MV, &dimension)
+               && dimension == CP_DIM_VOLTAGE ? 1 : 0,
+               "AC1 maps mV to voltage");
+    check_cond(state, cp_measurement_parse("steady_state_voltage", &measurement)
+               && measurement == CP_MEASUREMENT_STEADY_STATE_VOLTAGE ? 1 : 0,
+               "AC1 parses steady_state_voltage");
+    check_cond(state, cp_measurement_dimension(measurement, &dimension)
+               && dimension == CP_DIM_VOLTAGE ? 1 : 0,
+               "AC1 maps measurement to voltage");
+    check_cond(state, !cp_unit_parse("furlong", &unit)
+               && unit == CP_UNIT_NONE ? 1 : 0, "AC1 rejects unknown unit");
+    check_cond(state, !cp_measurement_parse("furlong", &measurement)
+               && measurement == CP_MEASUREMENT_NONE ? 1 : 0,
+               "AC1 rejects unknown measurement");
+}
+
+static void test_ac2_units_and_ranges(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuantity left = q_value(4750, 0, CP_UNIT_MV);
+    CpQuantity right = q_value(4, 750000, CP_UNIT_V);
+    CpQuantity high = q_value(5, 300000, CP_UNIT_V);
+    CpQuantity low = q_value(4, 700000, CP_UNIT_V);
+    CpQuantity negative = q_value(-2, -500000, CP_UNIT_MA);
+    int order = 0;
+    int64_t canonical = 0;
+    char text[64];
+    check_cond(state, cp_quantity_compare(&left, &right, &order)
+               && order == 0 ? 1 : 0,
+               "AC2 equal mV and V quantities compare equal");
+    check_cond(state, cp_quantity_compare(&high, &right, &order)
+               && order > 0 ? 1 : 0,
+               "AC2 5.30 V is above 4.75 V");
+    check_cond(state, cp_quantity_compare(&low, &right, &order)
+               && order < 0 ? 1 : 0,
+               "AC2 4.70 V is below 4.75 V");
+    cp_requirement_init(&requirement);
+    check_cond(state, !cp_quantity_canonical(&requirement.limits.min, &canonical)
+               ? 1 : 0, "AC2 uninitialized quantity is rejected");
+    build_valid_power_requirement(state, &requirement);
+    check_cond(state, cp_quantity_canonical(&requirement.limits.min, &canonical)
+               && cp_quantity_canonical(&requirement.limits.max, &canonical)
+               ? 1 : 0, "AC2 canonical voltage limits are valid");
+    check_cond(state, cp_quantity_format(&requirement.limits.min, text,
+                                         sizeof text)
+               && strcmp(text, "4.75 V") == 0 ? 1 : 0,
+               "AC2 formats 4.75 V");
+    check_cond(state, cp_quantity_format(&left, text, sizeof text)
+               && strcmp(text, "4750 mV") == 0 ? 1 : 0,
+               "AC2 formats 4750 mV");
+    check_cond(state, cp_quantity_format(&negative, text, sizeof text)
+               && strcmp(text, "-2.5 mA") == 0 ? 1 : 0,
+               "AC2 formats -2.5 mA");
+    left.value_micro = INT64_MAX;
+    check_cond(state, !cp_quantity_canonical(&left, &canonical) ? 1 : 0,
+               "AC2 canonical overflow is rejected");
+    requirement.limits.min = q_value(4750, 0, CP_UNIT_MV);
+    requirement.limits.max = q_value(5, 250000, CP_UNIT_V);
+    check_cond(state, !cp_requirement_validate_one(&requirement, NULL) ? 1 : 0,
+               "AC2 null report is rejected");
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "AC2 cross-unit voltage range is valid");
+}
+
+static void test_ac2_rejects_bad_units_ranges_and_duplicates(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirement other;
+    CpRequirementSet set;
+    CpRequirementReport report;
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.max = q_value(5300, 0, CP_UNIT_A);
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "PWR-01",
+                            "AC2 rejects current limit for voltage measurement");
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.max.unit = CP_UNIT_NONE;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_UNKNOWN_UNIT,
+                            "PWR-01", "AC2 rejects unknown limit unit");
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.min = q_value(5, 250000, CP_UNIT_V);
+    requirement.limits.max = q_value(4, 750000, CP_UNIT_V);
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_CONTRADICTORY_RANGE, "PWR-01",
+                            "AC2 rejects contradictory limit range");
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].conditions[0].max.unit = CP_UNIT_A;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "PWR-01",
+                            "AC2 rejects mixed condition range units");
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].conditions[0].min = q_value(26, 0, CP_UNIT_V);
+    requirement.cases[0].conditions[0].max = q_value(22, 0, CP_UNIT_V);
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_CONTRADICTORY_RANGE, "PWR-01",
+                            "AC2 rejects contradictory condition range");
+    build_valid_power_requirement(state, &requirement);
+    add_quantity(state, &requirement.cases[0], "input",
+                 q_value(24, 0, CP_UNIT_V), q_value(24, 0, CP_UNIT_V));
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_DUPLICATE_CONDITION, "PWR-01",
+                            "AC2 rejects duplicate condition name");
+    build_valid_power_requirement(state, &requirement);
+    other = requirement;
+    copy_text(other.subject, sizeof other.subject, "+5V backup");
+    cp_requirement_set_init(&set);
+    check_bool(state, cp_requirement_set_add(&set, &requirement, &report),
+               "AC2 first requirement is accepted");
+    check_cond(state, !cp_requirement_set_add(&set, &other, &report)
+               && report_has(&report, CP_REQ_ISSUE_DUPLICATE_ID, "PWR-01")
+               && set.requirement_count == 1U ? 1 : 0,
+               "AC2 duplicate requirement ID is rejected");
+    set.requirements[1] = other;
+    set.requirement_count = 2U;
+    check_cond(state, !cp_requirement_set_validate(&set, &report)
+               && report_has(&report, CP_REQ_ISSUE_DUPLICATE_ID, "PWR-01")
+               ? 1 : 0, "AC2 set validation rejects duplicate IDs");
+}
+
+static void test_ac2_missing_fields_part1(TestState *state)
+{
+    CpRequirement requirement;
+    build_valid_power_requirement(state, &requirement);
+    requirement.source_count = 0U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_SOURCE,
+                            "PWR-01", "AC2 missing source is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.sources[0].reference[0] = '\0';
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_INVALID_SOURCE,
+                            "PWR-01", "AC2 empty source reference is invalid");
+    build_valid_power_requirement(state, &requirement);
+    requirement.subject[0] = '\0';
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_SUBJECT,
+                            "PWR-01", "AC2 missing subject is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.measurement = CP_MEASUREMENT_NONE;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_MEASUREMENT, "PWR-01",
+                            "AC2 missing measurement is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.case_count = 0U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_CASE,
+                            "PWR-01", "AC2 missing operating case is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[1] = requirement.cases[0];
+    requirement.case_count = 2U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_DUPLICATE_CASE,
+                            "PWR-01",
+                            "AC2 duplicate operating point is rejected");
+}
+
+static void test_ac2_missing_fields_part2(TestState *state)
+{
+    CpRequirement requirement;
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].condition_count = 0U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_CONDITION,
+                            "PWR-01", "AC2 missing condition is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.verification_count = 0U;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_VERIFICATION, "PWR-01",
+                            "AC2 missing verification is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.verifications[1] = requirement.verifications[0];
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_DUPLICATE_VERIFICATION, "PWR-01",
+                            "AC2 duplicate verification is rejected");
+    build_valid_power_requirement(state, &requirement);
+    requirement.verifications[0].stages = 0U;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_APPROVAL_STAGE, "PWR-01",
+                            "AC2 missing approval stage is reported");
+    build_valid_power_requirement(state, &requirement);
+    requirement.verifications[0].stages = 4U;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INVALID_APPROVAL_STAGE, "PWR-01",
+                            "AC2 invalid approval stage is rejected");
+    build_valid_power_requirement(state, &requirement);
+    requirement.id[0] = '\0';
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_ID, NULL,
+                            "AC2 missing ID is reported");
+    build_valid_power_requirement(state, &requirement);
+    for (size_t i = 0U; i < sizeof requirement.id; ++i) {
+        requirement.id[i] = 'A';
+    }
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_INVALID_ID, NULL,
+                            "AC2 unterminated ID is invalid");
+}
+
+static CpMeasuredPoint measured(CpOperatingPoint point, CpQuantity value)
+{
+    CpMeasuredPoint item;
+    item.point = point;
+    item.measured = value;
+    return item;
+}
+
+static void test_ac2_evaluation_states(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    build_valid_power_requirement(state, &requirement);
+    check_bool(state, cp_requirement_evaluate(&requirement, NULL, 0U, &result),
+               "AC2 evaluation without evidence is accepted");
+    check_cond(state, result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && result.case_count == 1U
+               && result.cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && !result.cases[0].has_measured ? 1 : 0,
+               "AC2 missing evidence is NOT CHECKED, not FAIL");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 300000, CP_UNIT_V));
+    check_bool(state, cp_requirement_evaluate(&requirement, &point, 1U, &result),
+               "AC2 high measurement is evaluated");
+    check_cond(state, result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[0].state == CP_EVIDENCE_FAIL
+               && result.cases[0].has_measured ? 1 : 0,
+               "AC2 measured high value is FAIL ABOVE_MAX");
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 700000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_BELOW_MIN ? 1 : 0,
+               "AC2 measured low value is FAIL BELOW_MIN");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS
+               && result.reason == CP_EVIDENCE_REASON_NONE ? 1 : 0,
+               "AC2 measured value in range is PASS");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_A));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_INCOMPATIBLE_UNIT ? 1 : 0,
+               "AC2 measurement with wrong unit is NOT CHECKED");
+    point = measured(CP_OPERATING_NOMINAL, q_value(0, 0, CP_UNIT_NONE));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_UNIT ? 1 : 0,
+               "AC2 measurement without unit is NOT CHECKED");
+}
+
+static void test_ac2_invalid_requirement_evaluation(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint point = measured(CP_OPERATING_NOMINAL,
+                                     q_value(5, 0, CP_UNIT_V));
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.has_min = false;
+    requirement.limits.has_max = false;
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 0U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_LIMIT ? 1 : 0,
+               "AC2 missing limit is NOT CHECKED MISSING_LIMIT");
+    check_cond(state, !cp_requirement_evaluate(&requirement, &point, 0U, NULL)
+               && !cp_requirement_evaluate(NULL, &point, 0U, &result) ? 1 : 0,
+               "AC2 invalid evaluation arguments are rejected");
+    check_cond(state, strcmp(cp_evidence_state_name(CP_EVIDENCE_NOT_CHECKED),
+                             "not_checked") == 0
+               && strcmp(cp_evidence_reason_name(CP_EVIDENCE_REASON_ABOVE_MAX),
+                         "above_max") == 0 ? 1 : 0,
+               "AC2 evidence names are stable");
+}
+
+static void build_three_point_requirement(TestState *state,
+                                          CpRequirement *requirement)
+{
+    build_valid_power_requirement(state, requirement);
+    requirement->case_count = 3U;
+    CpOperatingCase *worst = &requirement->cases[1];
+    worst->point = CP_OPERATING_WORST_CASE;
+    add_quantity(state, worst, "input", q_value(22, 0, CP_UNIT_V),
+                 q_value(26, 0, CP_UNIT_V));
+    add_quantity(state, worst, "load", q_value(2, 500000, CP_UNIT_A),
+                 q_value(2, 500000, CP_UNIT_A));
+    add_quantity(state, worst, "ambient", q_value(85, 0, CP_UNIT_DEGC),
+                 q_value(85, 0, CP_UNIT_DEGC));
+    add_load_mode(state, worst, CP_LOAD_MODE_CONTINUOUS);
+    CpOperatingCase *transient = &requirement->cases[2];
+    transient->point = CP_OPERATING_TRANSIENT;
+    add_quantity(state, transient, "input", q_value(24, 0, CP_UNIT_V),
+                 q_value(24, 0, CP_UNIT_V));
+    add_quantity(state, transient, "load", q_value(3, 0, CP_UNIT_A),
+                 q_value(3, 0, CP_UNIT_A));
+    add_quantity(state, transient, "ambient", q_value(25, 0, CP_UNIT_DEGC),
+                 q_value(25, 0, CP_UNIT_DEGC));
+    add_load_mode(state, transient, CP_LOAD_MODE_PEAK);
+}
+
+static void test_ac3_nominal_does_not_satisfy_others(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpRequirementReport report;
+    CpMeasuredPoint points[2];
+    build_three_point_requirement(state, &requirement);
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "AC3 three operating points are valid");
+    points[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_bool(state, cp_requirement_evaluate(&requirement, points, 1U, &result),
+               "AC3 nominal-only evidence is evaluated");
+    check_cond(state, result.case_count == 3U
+               && result.cases[0].point == CP_OPERATING_NOMINAL
+               && result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].point == CP_OPERATING_WORST_CASE
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[2].point == CP_OPERATING_TRANSIENT
+               && result.cases[2].state == CP_EVIDENCE_NOT_CHECKED
+               && result.state == CP_EVIDENCE_NOT_CHECKED ? 1 : 0,
+               "AC3 nominal pass does not satisfy worst-case or transient");
+    points[1] = measured(CP_OPERATING_WORST_CASE, q_value(5, 400000, CP_UNIT_V));
+    check_bool(state, cp_requirement_evaluate(&requirement, points, 2U, &result),
+               "AC3 nominal and worst-case evidence are evaluated");
+    check_cond(state, result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].state == CP_EVIDENCE_FAIL
+               && result.cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[2].state == CP_EVIDENCE_NOT_CHECKED
+               && result.state == CP_EVIDENCE_FAIL ? 1 : 0,
+               "AC3 worst-case failure is not hidden by nominal pass");
+}
+
+static void test_ac3_order_and_edge_cases(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint points[3];
+    CpMeasuredPoint reversed[3];
+    CpMeasuredPoint duplicate[2];
+    build_three_point_requirement(state, &requirement);
+    points[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    points[1] = measured(CP_OPERATING_WORST_CASE, q_value(5, 100000, CP_UNIT_V));
+    points[2] = measured(CP_OPERATING_TRANSIENT, q_value(4, 900000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, points, 3U, &result)
+               && result.state == CP_EVIDENCE_PASS
+               && result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].state == CP_EVIDENCE_PASS
+               && result.cases[2].state == CP_EVIDENCE_PASS ? 1 : 0,
+               "AC3 all three passing points give aggregate PASS");
+    reversed[0] = points[2];
+    reversed[1] = points[0];
+    reversed[2] = points[1];
+    check_cond(state, cp_requirement_evaluate(&requirement, reversed, 3U,
+                                              &result)
+               && result.state == CP_EVIDENCE_PASS
+               && result.cases[0].point == CP_OPERATING_NOMINAL
+               && result.cases[1].point == CP_OPERATING_WORST_CASE
+               && result.cases[2].point == CP_OPERATING_TRANSIENT ? 1 : 0,
+               "AC3 evidence order does not mix operating points");
+    points[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    points[1] = measured(CP_OPERATING_TRANSIENT, q_value(5, 100000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, points, 2U, &result)
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[2].state == CP_EVIDENCE_PASS
+               && result.state == CP_EVIDENCE_NOT_CHECKED ? 1 : 0,
+               "AC3 transient pass does not satisfy worst case");
+    duplicate[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    duplicate[1] = measured(CP_OPERATING_NOMINAL,
+                            q_value(5, 100000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, duplicate, 2U,
+                                              &result)
+               && result.cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT
+               && result.state == CP_EVIDENCE_NOT_CHECKED ? 1 : 0,
+               "AC3 duplicate operating point evidence is NOT CHECKED");
+}
+
+static void build_ambiguous_load_requirement(TestState *state,
+                                             CpRequirement *requirement)
+{
+    build_valid_power_requirement(state, requirement);
+    copy_text(requirement->sources[0].reference,
+              sizeof requirement->sources[0].reference, "brief#load");
+    copy_text(requirement->sources[0].excerpt,
+              sizeof requirement->sources[0].excerpt,
+              "The supply shall deliver 2 A.");
+    requirement->cases[0].condition_count = 3U;
+}
+
+static void check_question_fields(TestState *state,
+                                  const CpRequirement *requirement,
+                                  const CpQuestionList *list)
+{
+    check_cond(state, list->count == 1U && !list->truncated ? 1 : 0,
+               "AC4 reports one load-mode question");
+    if (list->count != 1U) {
+        return;
+    }
+    const CpQuestion *question = &list->items[0];
+    check_cond(state, question->kind == CP_QUESTION_AMBIGUOUS_LOAD_MODE
+               && strcmp(question->requirement_id, "PWR-01") == 0
+               && strcmp(question->source_reference, "brief#load") == 0
+               && strcmp(question->source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(question->subject, "+5V") == 0
+               && question->point == CP_OPERATING_NOMINAL
+               && strcmp(question->condition_name, "load") == 0
+               && question->min.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && question->min.unit == CP_UNIT_A
+               && question->max.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && question->max.unit == CP_UNIT_A ? 1 : 0,
+               "AC4 question cites requirement and brief clause");
+    check_cond(state, strstr(question->prompt, "PWR-01") != NULL
+               && strstr(question->prompt, "brief#load") != NULL
+               && strstr(question->prompt, "2 A") != NULL
+               && strstr(question->prompt, "continuous or peak") != NULL ? 1 : 0,
+               "AC4 question prompt states peak versus continuous choice");
+    check_cond(state, strcmp(requirement->sources[0].reference,
+                             "brief#load") == 0
+               && strcmp(requirement->sources[0].excerpt,
+                         "The supply shall deliver 2 A.") == 0 ? 1 : 0,
+               "AC4 question keeps original brief source");
+}
+
+static void test_ac4_question_and_unresolved_state(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    build_ambiguous_load_requirement(state, &requirement);
+    check_bool(state,
+               cp_requirement_case_is_load_ambiguous(&requirement.cases[0]),
+               "AC4 detects ambiguous load mode");
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01") ? 1 : 0,
+               "AC4 validation reports ambiguous load mode by ID");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               ? 1 : 0, "AC4 unresolved load mode is NOT CHECKED");
+    check_bool(state, cp_requirement_questions(&requirement, &questions),
+               "AC4 question query succeeds");
+    check_question_fields(state, &requirement, &questions);
+}
+
+static void test_ac4_resolution_rejections(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    build_ambiguous_load_requirement(state, &requirement);
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_CONTINUOUS,
+                                                        "engineer:review-1",
+                                                        NULL, &trace)
+               && cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "AC4 resolution rejects a missing report");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_UNSPECIFIED,
+                                                        "engineer:review-1",
+                                                        &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_INVALID_LOAD_MODE, "PWR-01")
+               && cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "AC4 resolution rejects unspecified mode without change");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_CONTINUOUS,
+                                                        "", &report, &trace)
+               && report_has(&report,
+                             CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE, "PWR-01")
+               && cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "AC4 resolution requires a resolution source");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_TRANSIENT,
+                                                        CP_LOAD_MODE_CONTINUOUS,
+                                                        "engineer:review-1",
+                                                        &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_UNKNOWN_CASE, "PWR-01")
+               && cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "AC4 resolution rejects an unknown operating point");
+}
+
+static void test_ac4_resolution_and_trace(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpRequirementResult result;
+    CpResolutionTrace trace;
+    CpMeasuredPoint point;
+    build_ambiguous_load_requirement(state, &requirement);
+    check_bool(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_CONTINUOUS,
+                                                       "engineer:review-1",
+                                                       &report, &trace),
+               "AC4 continuous load resolution is accepted");
+    check_cond(state, strcmp(trace.requirement_id, "PWR-01") == 0
+               && strcmp(trace.source_reference, "brief#load") == 0
+               && strcmp(trace.source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(trace.subject, "+5V") == 0
+               && trace.point == CP_OPERATING_NOMINAL
+               && strcmp(trace.condition_name, "load") == 0
+               && trace.min.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && trace.max.unit == CP_UNIT_A
+               && trace.resolved_mode == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(trace.resolution_source, "engineer:review-1") == 0
+               ? 1 : 0,
+               "AC4 resolution trace retains brief and resolution source");
+    check_cond(state, cp_requirement_validate_one(&requirement, &report)
+               && requirement.cases[0].condition_count == 4U
+               && requirement.cases[0].conditions[3].kind
+                    == CP_CONDITION_LOAD_MODE
+               && requirement.cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(requirement.sources[0].reference, "brief#load") == 0
+               && strcmp(requirement.sources[0].excerpt,
+                         "The supply shall deliver 2 A.") == 0 ? 1 : 0,
+               "AC4 resolution updates requirement and keeps brief link");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U ? 1 : 0,
+               "AC4 resolved requirement has no open question");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "AC4 resolved requirement evaluates measured value");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_PEAK,
+                                                        "engineer:review-2",
+                                                        &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_NOT_AMBIGUOUS, "PWR-01")
+               && requirement.cases[0].condition_count == 4U ? 1 : 0,
+               "AC4 second resolution is rejected without change");
+}
+
+static void test_ac4_explicit_unspecified_mode(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].conditions[3].load_mode = CP_LOAD_MODE_UNSPECIFIED;
+    check_cond(state, cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               && cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U ? 1 : 0,
+               "AC4 explicit unspecified load mode asks a question");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_PEAK,
+                                                       "engineer:review-3",
+                                                       &report, &trace)
+               && requirement.cases[0].condition_count == 4U
+               && requirement.cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_PEAK
+               && trace.resolved_mode == CP_LOAD_MODE_PEAK
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 explicit unspecified mode is updated in place");
+    build_valid_power_requirement(state, &requirement);
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U ? 1 : 0,
+               "AC4 continuous load condition has no question");
+}
+
+static void set_requirement_id(CpRequirement *requirement, unsigned value)
+{
+    char id[CP_REQ_ID_CAP] = {0};
+    copy_text(id, sizeof id, "REQ-");
+    id[4] = (char)('0' + (int)((value / 10U) % 10U));
+    id[5] = (char)('0' + (int)(value % 10U));
+    id[6] = '\0';
+    copy_text(requirement->id, sizeof requirement->id, id);
+}
+
+static void test_set_capacity(TestState *state)
+{
+    CpRequirementSet set;
+    CpRequirement requirement;
+    CpRequirementReport report;
+    cp_requirement_set_init(&set);
+    bool all_added = true;
+    for (unsigned i = 0U; i < CP_REQ_MAX_REQUIREMENTS; ++i) {
+        build_valid_power_requirement(state, &requirement);
+        set_requirement_id(&requirement, i);
+        if (!cp_requirement_set_add(&set, &requirement, &report)) {
+            all_added = false;
+            break;
+        }
+    }
+    check_cond(state, all_added
+               && set.requirement_count == CP_REQ_MAX_REQUIREMENTS ? 1 : 0,
+               "limits accepts a full requirement set");
+    build_valid_power_requirement(state, &requirement);
+    set_requirement_id(&requirement, CP_REQ_MAX_REQUIREMENTS);
+    check_cond(state, !cp_requirement_set_add(&set, &requirement, &report)
+               && report_has(&report, CP_REQ_ISSUE_LIMIT_EXCEEDED,
+                             requirement.id)
+               && set.requirement_count == CP_REQ_MAX_REQUIREMENTS ? 1 : 0,
+               "limits rejects an extra requirement");
+}
+
+static void test_count_limits(TestState *state)
+{
+    CpRequirement requirement;
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].condition_count = CP_REQ_MAX_CONDITIONS + 1U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_TOO_MANY_ITEMS,
+                            "PWR-01", "limits rejects condition count above cap");
+    build_valid_power_requirement(state, &requirement);
+    requirement.case_count = CP_REQ_MAX_CASES + 1U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_TOO_MANY_ITEMS,
+                            "PWR-01", "limits rejects case count above cap");
+    build_valid_power_requirement(state, &requirement);
+    requirement.source_count = CP_REQ_MAX_SOURCES + 1U;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_TOO_MANY_ITEMS,
+                            "PWR-01", "limits rejects source count above cap");
+}
+
+static void test_resolution_capacity(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    build_valid_power_requirement(state, &requirement);
+    for (unsigned i = 0U; i < 8U; ++i) {
+        char name[8] = {0};
+        copy_text(name, sizeof name, "spare0");
+        name[5] = (char)('0' + (int)i);
+        add_quantity(state, &requirement.cases[0], name,
+                     q_value(1, 0, CP_UNIT_V), q_value(1, 0, CP_UNIT_V));
+    }
+    CpCondition *slot = &requirement.cases[0].conditions[3];
+    copy_text(slot->name, sizeof slot->name, "budget");
+    slot->kind = CP_CONDITION_QUANTITY;
+    slot->min = q_value(1, 0, CP_UNIT_V);
+    slot->max = q_value(1, 0, CP_UNIT_V);
+    slot->load_mode = CP_LOAD_MODE_UNSPECIFIED;
+    check_cond(state,
+               cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               && requirement.cases[0].condition_count
+                    == CP_REQ_MAX_CONDITIONS ? 1 : 0,
+               "limits capacity case is full and ambiguous");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_CONTINUOUS,
+                                                        "engineer:review-4",
+                                                        &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_LIMIT_EXCEEDED, "PWR-01")
+               && requirement.cases[0].condition_count
+                    == CP_REQ_MAX_CONDITIONS
+               && cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "limits resolution does not exceed condition capacity");
+}
+
+int main(void)
+{
+    TestState state = {0};
+    test_ac1_accepts_typed_requirement(&state);
+    test_ac1_units_and_measurements(&state);
+    test_ac2_units_and_ranges(&state);
+    test_ac2_rejects_bad_units_ranges_and_duplicates(&state);
+    test_ac2_missing_fields_part1(&state);
+    test_ac2_missing_fields_part2(&state);
+    test_ac2_evaluation_states(&state);
+    test_ac2_invalid_requirement_evaluation(&state);
+    test_ac3_nominal_does_not_satisfy_others(&state);
+    test_ac3_order_and_edge_cases(&state);
+    test_ac4_question_and_unresolved_state(&state);
+    test_ac4_resolution_rejections(&state);
+    test_ac4_resolution_and_trace(&state);
+    test_ac4_explicit_unspecified_mode(&state);
+    test_set_capacity(&state);
+    test_count_limits(&state);
+    test_resolution_capacity(&state);
+    if (state.failures != 0) {
+        return 1;
+    }
+    if (puts("PASS requirements") == EOF) {
+        return 1;
+    }
+    return 0;
+}
