@@ -42,6 +42,9 @@ typedef struct {
     bool fits;
     bool ascii;
     bool closed;
+    bool watch_error;
+    unsigned error_match;
+    bool error_seen;
 } StrScan;
 
 typedef struct {
@@ -327,8 +330,25 @@ static TokenResult token_copy(char *dst, size_t cap, const char *src,
     return TK_OK;
 }
 
+static void watch_error_char(StrScan *s, char c)
+{
+    static const char word[] = "error";
+    if (!s->watch_error || s->error_seen) {
+        return;
+    }
+    if (c == word[s->error_match]) {
+        s->error_match++;
+        if (s->error_match == 5U) {
+            s->error_seen = true;
+        }
+        return;
+    }
+    s->error_match = (unsigned)(c == word[0] ? 1U : 0U);
+}
+
 static void emit_char(StrScan *s, char c)
 {
+    watch_error_char(s, c);
     if (s->out == NULL) {
         return;
     }
@@ -1558,7 +1578,9 @@ static bool parse_string_scalar(Parser *p, ScalarPlan plan)
     bool capture = (bool)(plan.field != SC_IGNORE
                           && plan.field != SC_ERROR_TYPE);
     StrScan scan = {p->text, p->len, p->pos, capture ? token : NULL,
-                    capture ? sizeof token : 0U, 0U, true, true, false};
+                    capture ? sizeof token : 0U, 0U, true, true, false,
+                    false, 0U, false};
+    scan.watch_error = (bool)(plan.field == SC_TYPE);
     ScanStatus status = scan_string(&scan);
     if (status == STR_SYNTAX) {
         return parser_fail(p, "invalid_json", "Malformed JSON string.",
@@ -1572,6 +1594,9 @@ static bool parse_string_scalar(Parser *p, ScalarPlan plan)
     p->pos = scan.pos;
     if (!capture) {
         return true;
+    }
+    if (plan.field == SC_TYPE && scan.error_seen) {
+        p->rec.type_has_error = true;
     }
     if (!scan.fits) {
         record_limit(&p->rec, "A string field exceeds the documented capacity.");
@@ -1726,7 +1751,7 @@ static bool parse_key(Parser *p)
                            RECOVERY_FIX);
     }
     StrScan scan = {p->text, p->len, p->pos, frame->key, sizeof frame->key,
-                    0U, true, true, false};
+                    0U, true, true, false, false, 0U, false};
     ScanStatus status = scan_string(&scan);
     if (status == STR_SYNTAX) {
         return parser_fail(p, "invalid_json", "Malformed JSON object key.",

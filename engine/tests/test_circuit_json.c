@@ -1926,6 +1926,112 @@ static int run_no_partial_graph(TestEnv *env, const char *dir)
     return 0;
 }
 
+static const char raw_nul_in_type_json[] = "[{\"type\":\"source_error\0\"}]";
+
+static const RejectCase builder_encoding_cases[] = {
+    {"builder error raw", "builder_error",
+     "[{\"type\":\"source_error\"}]", 0U},
+    {"builder error unicode letters", "builder_error",
+     "[{\"type\":\"source_\\u0065rror\"}]", 0U},
+    {"builder error escaped non-ascii", "builder_error",
+     "[{\"type\":\"source_error\\u00e9\"}]", 0U},
+    {"builder error escaped U+0080", "builder_error",
+     "[{\"type\":\"source_error\\u0080\"}]", 0U},
+    {"builder error raw utf8 non-ascii", "builder_error",
+     "[{\"type\":\"source_error\xc3\xa9\"}]", 0U},
+    {"builder error raw utf8 U+0080", "builder_error",
+     "[{\"type\":\"source_error\xc2\x80\"}]", 0U},
+    {"builder error escaped DEL", "builder_error",
+     "[{\"type\":\"source_error\\u007f\"}]", 0U},
+    {"builder error raw DEL", "builder_error",
+     "[{\"type\":\"source_error\x7f\"}]", 0U},
+    {"builder error escaped NUL after", "builder_error",
+     "[{\"type\":\"source_error\\u0000\"}]", 0U},
+    {"builder error escaped NUL before", "builder_error",
+     "[{\"type\":\"source\\u0000error\"}]", 0U},
+    {"builder error escaped control 1f", "builder_error",
+     "[{\"type\":\"source_error\\u001f\"}]", 0U},
+    {"builder error escaped tab simple", "builder_error",
+     "[{\"type\":\"source_error\\t\"}]", 0U},
+    {"builder error escaped tab unicode", "builder_error",
+     "[{\"type\":\"source_error\\u0009\"}]", 0U},
+    {"builder error escaped newline simple", "builder_error",
+     "[{\"type\":\"source_error\\n\"}]", 0U},
+    {"builder error escaped newline unicode", "builder_error",
+     "[{\"type\":\"source_error\\u000a\"}]", 0U},
+    {"builder error escaped space", "builder_error",
+     "[{\"type\":\"source_error\\u0020\"}]", 0U},
+    {"builder error escaped slash", "builder_error",
+     "[{\"type\":\"source_error\\/\"}]", 0U},
+    {"builder error escaped non-ascii key order", "builder_error",
+     "[{\"name\":\"a\",\"name\":\"b\",\"type\":\"source_error\\u00e9\"}]", 0U},
+    {"builder error escaped non-ascii before limit", "builder_error",
+     "[{\"unit_count\":\"bad\",\"type\":\"source_error\\u00e9\"}]", 0U},
+    {"builder error ignored prefix escaped", "builder_error",
+     "[{\"type\":\"pcb_error\\u00e9\"}]", 0U},
+    {"builder error unknown type escaped", "builder_error",
+     "[{\"type\":\"unknown_error\\u00e9\"}]", 0U},
+    {"builder error noncontiguous NUL", "malformed_field",
+     "[{\"type\":\"source_err\\u0000or\"}]", 0U},
+    {"escaped non-ascii name field", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u00e9\"}]", 0U}
+};
+
+static const RejectCase invalid_encoding_cases[] = {
+    {"invalid utf8 raw type", "invalid_json",
+     "[{\"type\":\"source_error\xff\"}]", 0U},
+    {"invalid utf8 truncated type", "invalid_json",
+     "[{\"type\":\"source_error\xc3\x28\"}]", 0U},
+    {"invalid utf8 ignored field", "invalid_json",
+     "[{\"type\":\"pcb_component\",\"name\":\"bad\xff\"}]", 0U},
+    {"raw control type", "invalid_json",
+     "[{\"type\":\"source_error\x01\"}]", 0U},
+    {"raw newline type", "invalid_json",
+     "[{\"type\":\"source_error\n\"}]", 0U},
+    {"raw tab type", "invalid_json",
+     "[{\"type\":\"source_error\t\"}]", 0U},
+    {"raw control ignored field", "invalid_json",
+     "[{\"type\":\"pcb_component\",\"name\":\"bad\x1f\"}]", 0U},
+    {"raw nul type", "invalid_json",
+     raw_nul_in_type_json, sizeof raw_nul_in_type_json - 1U},
+    {"bad escape type", "invalid_json",
+     "[{\"type\":\"source_error\\q\"}]", 0U},
+    {"truncated unicode escape type", "invalid_json",
+     "[{\"type\":\"source_error\\u00\"}]", 0U},
+    {"bad unicode hex type", "invalid_json",
+     "[{\"type\":\"source_error\\u00G0\"}]", 0U}
+};
+
+static int builder_error_over_capacity_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"");
+    append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP - 5U);
+    cp_text_add(&text, "error\"}]");
+    if (text.failed) {
+        return fail_text("builder error over capacity",
+                         "generated input too large");
+    }
+    RejectCase item = {"builder error over capacity", "builder_error",
+                       env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int run_builder_encoding_cases(TestEnv *env)
+{
+    const size_t builder_count = sizeof builder_encoding_cases
+        / sizeof builder_encoding_cases[0];
+    const size_t invalid_count = sizeof invalid_encoding_cases
+        / sizeof invalid_encoding_cases[0];
+    if (reject_sequence(env, builder_encoding_cases, builder_count) != 0
+        || reject_sequence(env, invalid_encoding_cases, invalid_count) != 0
+        || builder_error_over_capacity_case(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static TestEnv env;
@@ -1948,6 +2054,7 @@ int main(int argc, char **argv)
     failures += run_array_identifier_cases(&env); checks++;
     failures += run_boundary_controls(&env); checks++;
     failures += run_extended_boundaries(&env); checks++;
+    failures += run_builder_encoding_cases(&env); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
         if (fputs("FAIL Circuit JSON focused tests\n", stderr) == EOF) {

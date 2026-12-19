@@ -25,7 +25,7 @@ All identifier and name fields are nonempty printable ASCII tokens. A token has 
 
 Fields such as `ftype`, `manufacturer_part_number`, `resistance`, `is_subcircuit` and `name` on a trace are ignored.
 
-Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. The document syntax is still validated. Builder errors are checked first for all records: a `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Unknown record types are rejected with reason `unsupported_construct`.
+Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. The document syntax is still validated. Builder errors are checked first for all records: a decoded `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`. Unknown record types are rejected with reason `unsupported_construct`.
 
 ### Unsupported electrical constructs
 
@@ -86,7 +86,7 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 
 | Reason | Meaning |
 | --- | --- |
-| `invalid_json` | Malformed JSON, invalid UTF-8 in a string, trailing data or broken number/literal syntax. |
+| `invalid_json` | Malformed JSON, invalid UTF-8 in a string, a raw control byte in a string, trailing data or broken number/literal syntax. |
 | `invalid_root` | The root value is not a JSON array. |
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
 | `malformed_field` | A required field is missing, a field has the wrong JSON type, a known field is duplicated, a token is invalid or a mapping entry is structurally incomplete. |
@@ -102,7 +102,7 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 | `missing_unit_mapping` | A multi-unit component has no mapping, or the mapping misses a unit or physical pin. |
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. |
 | `unsupported_construct` | An unsupported record type, trace connection shape or nonempty net group scoping. |
-| `builder_error` | A builder error record or an `error_type` field is present. |
+| `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
 | `limit_exceeded` | A documented size, count, depth, token or storage budget is exceeded. |
 
 ## Limits
