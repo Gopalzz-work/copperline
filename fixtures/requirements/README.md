@@ -11,5 +11,10 @@ These files are synthetic and redistributable. They contain no private design da
 The ambiguous fixture must produce one `ambiguous_load_mode` question for `PWR-01`.
 The question cites `brief#load` and the 2 A load value.
 The resolved fixture records the continuous choice from `engineer:review-1` and keeps the original brief clause.
+Run the standalone fixture check from the repository root:
+
+```sh
+cmake -P engine/tests/test_requirements_fixtures.cmake
+```
 
 See [requirements schema documentation](../../docs/requirements.md).

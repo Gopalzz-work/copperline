@@ -45,6 +45,9 @@ A limit has `has_min`, `min`, `has_max` and `max`.
 Each bound is a `CpQuantity`. A bound unit must be compatible with the measurement dimension.
 When both bounds exist, their canonical values must satisfy `min <= max`.
 Equality is permitted. A pair with `min > max` is a contradictory range.
+A requirement can have only a lower limit or only an upper limit. The absent side does not constrain the measurement.
+When both bounds exist, a measured value equal to either bound passes.
+Measurements and limits can use different compatible units, such as 5000 mV against 4.75 V to 5.25 V limits.
 
 ### Quantities and units
 
@@ -303,6 +306,12 @@ Fixtures:
 - [brief](../fixtures/requirements/brief.md)
 - [ambiguous requirements](../fixtures/requirements/requirements-ambiguous.json)
 - [resolved requirements with three operating points and trace](../fixtures/requirements/requirements-resolved.json)
+
+The standalone fixture check reads both fixture files with the CMake built-in JSON parser and checks the question and trace fields. Run it from the repository root:
+
+```sh
+cmake -P engine/tests/test_requirements_fixtures.cmake
+```
 
 ## Public C11 API
 

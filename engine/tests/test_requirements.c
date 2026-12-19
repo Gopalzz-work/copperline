@@ -1308,6 +1308,197 @@ static void test_ac4_explicit_unspecified_mode(TestState *state)
                "AC4 continuous load condition has no question");
 }
 
+static void test_boundary_min_only_limit(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.has_max = false;
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "limits min-only requirement is valid");
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 700000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_BELOW_MIN ? 1 : 0,
+               "limits min-only below minimum fails");
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 750000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits min-only equal minimum passes");
+    point = measured(CP_OPERATING_NOMINAL, q_value(8, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits min-only above minimum passes");
+}
+
+static void test_boundary_max_only_limit(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.has_min = false;
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "limits max-only requirement is valid");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 300000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX ? 1 : 0,
+               "limits max-only above maximum fails");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 250000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits max-only equal maximum passes");
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits max-only below maximum passes");
+}
+
+static void test_boundary_limit_equality_and_units(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    build_valid_power_requirement(state, &requirement);
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 750000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits equal minimum passes");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 250000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "limits equal maximum passes");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5000, 0, CP_UNIT_MV));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_PASS ? 1 : 0,
+               "measured 5000 mV passes V limits");
+    requirement.limits.min = q_value(4750, 0, CP_UNIT_MV);
+    requirement.limits.max = q_value(5, 250000, CP_UNIT_V);
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "mixed mV and V limit bounds are valid");
+    point = measured(CP_OPERATING_NOMINAL, q_value(4, 740000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_BELOW_MIN ? 1 : 0,
+               "measured value below mixed-unit minimum fails");
+}
+
+static void test_boundary_transient_only_failure(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint points[3];
+    build_three_point_requirement(state, &requirement);
+    points[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    points[1] = measured(CP_OPERATING_WORST_CASE,
+                         q_value(5, 100000, CP_UNIT_V));
+    points[2] = measured(CP_OPERATING_TRANSIENT,
+                         q_value(5, 300000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, points, 3U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].state == CP_EVIDENCE_PASS
+               && result.cases[2].state == CP_EVIDENCE_FAIL
+               && result.cases[2].reason == CP_EVIDENCE_REASON_ABOVE_MAX ? 1 : 0,
+               "transient-only failure is not hidden by passing cases");
+}
+
+static void test_boundary_evidence_capacity(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint points[CP_REQ_MAX_EVIDENCE + 1U];
+    build_valid_power_requirement(state, &requirement);
+    for (size_t i = 0U; i < CP_REQ_MAX_EVIDENCE; ++i) {
+        points[i] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    }
+    check_cond(state, cp_requirement_evaluate(&requirement, points,
+                                              CP_REQ_MAX_EVIDENCE, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_DUPLICATE_MEASUREMENT ? 1 : 0,
+               "evidence at capacity is accepted and duplicate is NOT CHECKED");
+    points[CP_REQ_MAX_EVIDENCE] = points[0];
+    check_cond(state, !cp_requirement_evaluate(&requirement, points,
+                                               CP_REQ_MAX_EVIDENCE + 1U,
+                                               &result) ? 1 : 0,
+               "evidence above capacity is rejected");
+    check_cond(state, !cp_requirement_evaluate(&requirement, NULL, 1U,
+                                               &result) ? 1 : 0,
+               "null evidence with nonzero count is rejected");
+}
+
+static void test_boundary_report_truncation(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.has_min = false;
+    requirement.limits.has_max = false;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && !report.truncated && report.count == 1U && !report.ok ? 1 : 0,
+               "single diagnostic report is complete");
+    build_valid_power_requirement(state, &requirement);
+    requirement.case_count = CP_REQ_MAX_CASES;
+    for (size_t c = 0U; c < CP_REQ_MAX_CASES; ++c) {
+        requirement.cases[c].condition_count = 0U;
+        requirement.cases[c].point = (CpOperatingPoint)c;
+        for (size_t k = 0U; k < CP_REQ_MAX_CONDITIONS; ++k) {
+            add_quantity(state, &requirement.cases[c], "",
+                         q_value(1, 0, CP_UNIT_V), q_value(1, 0, CP_UNIT_V));
+        }
+    }
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.truncated && !report.ok
+               && report.count == CP_REQ_MAX_DIAGNOSTICS ? 1 : 0,
+               "report truncates after the diagnostic capacity");
+}
+
+static void test_boundary_validation_negatives(TestState *state)
+{
+    CpRequirement requirement;
+    build_valid_power_requirement(state, &requirement);
+    requirement.source_count = 2U;
+    requirement.sources[1] = requirement.sources[0];
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_DUPLICATE_SOURCE,
+                            "PWR-01", "AC2 duplicate source reference is rejected");
+    build_valid_power_requirement(state, &requirement);
+    requirement.subject[0] = (char)1;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_INVALID_SUBJECT,
+                            "PWR-01", "AC2 nonprintable subject is invalid");
+    build_valid_power_requirement(state, &requirement);
+    requirement.measurement = CP_MEASUREMENT_COUNT;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INVALID_MEASUREMENT, "PWR-01",
+                            "AC2 out-of-range measurement is invalid");
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.min.value_micro = INT64_MAX;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_VALUE_OVERFLOW,
+                            "PWR-01", "AC2 overflowing limit value is rejected");
+    build_valid_power_requirement(state, &requirement);
+    copy_text(requirement.cases[0].conditions[0].name,
+              sizeof requirement.cases[0].conditions[0].name, "bad name");
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_INVALID_CONDITION,
+                            "PWR-01", "AC2 invalid condition name is rejected");
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].point = CP_OPERATING_COUNT;
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INVALID_OPERATING_POINT, "PWR-01",
+                            "AC2 invalid operating point is rejected");
+    build_valid_power_requirement(state, &requirement);
+    copy_text(requirement.verifications[0].name,
+              sizeof requirement.verifications[0].name, "");
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_INVALID_VERIFICATION, "PWR-01",
+                            "AC2 invalid verification name is rejected");
+}
+
 static void set_requirement_id(CpRequirement *requirement, unsigned value)
 {
     char id[CP_REQ_ID_CAP] = {0};
@@ -1426,6 +1617,13 @@ int main(void)
     test_ac4_resolution_preserves_other_questions(&state);
     test_ac4_resolve_all_cases_valid(&state);
     test_ac4_explicit_unspecified_mode(&state);
+    test_boundary_min_only_limit(&state);
+    test_boundary_max_only_limit(&state);
+    test_boundary_limit_equality_and_units(&state);
+    test_boundary_transient_only_failure(&state);
+    test_boundary_evidence_capacity(&state);
+    test_boundary_report_truncation(&state);
+    test_boundary_validation_negatives(&state);
     test_set_capacity(&state);
     test_count_limits(&state);
     test_resolution_capacity(&state);
