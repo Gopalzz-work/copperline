@@ -53,7 +53,12 @@ static bool root_is_valid(const char *root, char out[CP_PATH_CAP])
     if (!cp_printable(root) || !cp_platform_canonical(out, root)) {
         return false;
     }
-    return (bool)(cp_platform_path_kind(out) == CP_FS_DIR);
+    if (cp_platform_path_kind(out) != CP_FS_DIR) {
+        return false;
+    }
+    char names[1][CP_NAME_CAP];
+    size_t count = 0U;
+    return cp_platform_list_names(out, names, 1U, &count) != CP_SCAN_ERROR;
 }
 
 static PathOutcome path_in_root(const char *root, const char *path) // NOLINT(bugprone-easily-swappable-parameters)
