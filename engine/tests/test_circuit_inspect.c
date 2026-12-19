@@ -931,6 +931,14 @@ static int capacity_file_case(TestEnv *env, const char *dir)
     return status;
 }
 
+static int null_request_pointer_case(TestEnv *env)
+{
+    if (cp_circuit_inspect_file(NULL, &env->inspect)) {
+        return fail_text("null request pointer", "null request accepted");
+    }
+    return check_error_state(env, "null request pointer", "invalid_argument");
+}
+
 static int file_error_cases(TestEnv *env, const char *dir)
 {
     char root_path[CP_PATH_CAP] = {0};
@@ -957,7 +965,8 @@ static int file_error_cases(TestEnv *env, const char *dir)
                              root_path, root_path) != 0
         || expect_file_error(env, "empty path", "invalid_path", "", NULL) != 0
         || expect_file_error(env, "null request", "invalid_argument",
-                             NULL, NULL) != 0) {
+                             NULL, NULL) != 0
+        || null_request_pointer_case(env) != 0) {
         return 1;
     }
     return 0;
@@ -1023,6 +1032,110 @@ static int run_json_escaping(TestEnv *env, const char *dir)
     return 0;
 }
 
+static int check_graph_rejected(TestEnv *env, FILE *file, const char *label)
+{
+    bool wrote = cp_circuit_report_write(&env->inspect, file);
+    long position = ftell(file);
+    if (wrote || position != 0L) {
+        return fail_text(label, "invalid graph emitted bytes");
+    }
+    return 0;
+}
+
+static int overflow_counts_case(TestEnv *env, FILE *file)
+{
+    CpCircuitGraph *graph = &env->inspect.graph;
+    int failures = 0;
+    size_t saved = graph->component_count;
+    graph->component_count = CP_CIRCUIT_MAX_COMPONENTS + 1U;
+    failures += check_graph_rejected(env, file, "component count overflow");
+    graph->component_count = saved;
+    saved = graph->pin_count;
+    graph->pin_count = CP_CIRCUIT_MAX_PINS + 1U;
+    failures += check_graph_rejected(env, file, "pin count overflow");
+    graph->pin_count = saved;
+    saved = graph->net_count;
+    graph->net_count = CP_CIRCUIT_MAX_NETS + 1U;
+    failures += check_graph_rejected(env, file, "net count overflow");
+    graph->net_count = saved;
+    saved = graph->net_pin_count;
+    graph->net_pin_count = CP_CIRCUIT_MAX_PINS + 1U;
+    failures += check_graph_rejected(env, file, "net pin count overflow");
+    graph->net_pin_count = saved;
+    return failures;
+}
+
+static int bad_pin_links_case(TestEnv *env, FILE *file)
+{
+    CpCircuitGraph *graph = &env->inspect.graph;
+    CpCircuitPin *pin = &graph->pins[0];
+    int failures = 0;
+    unsigned saved_component = pin->component_index;
+    int saved_net = pin->net_index;
+    pin->component_index = (unsigned)graph->component_count;
+    failures += check_graph_rejected(env, file, "pin component link");
+    pin->component_index = saved_component;
+    pin->net_index = -2;
+    failures += check_graph_rejected(env, file, "pin net below range");
+    pin->net_index = (int)graph->net_count;
+    failures += check_graph_rejected(env, file, "pin net above range");
+    pin->net_index = saved_net;
+    return failures;
+}
+
+static size_t find_other_net_pin(const CpCircuitGraph *graph)
+{
+    for (size_t i = 0U; i < graph->pin_count; ++i) {
+        if (graph->pins[i].net_index != 0) {
+            return i;
+        }
+    }
+    return graph->pin_count;
+}
+
+static int bad_net_links_case(TestEnv *env, FILE *file)
+{
+    CpCircuitGraph *graph = &env->inspect.graph;
+    CpCircuitNet *net = &graph->nets[0];
+    int failures = 0;
+    unsigned saved_start = net->pin_start;
+    unsigned saved_count = net->pin_count;
+    net->pin_start = (unsigned)graph->net_pin_count;
+    net->pin_count = 1U;
+    failures += check_graph_rejected(env, file, "net pin start range");
+    net->pin_start = saved_start;
+    net->pin_count = saved_count;
+    net->pin_start = (unsigned)graph->net_pin_count + 1U;
+    net->pin_count = 0U;
+    failures += check_graph_rejected(env, file, "net pin slice range");
+    net->pin_start = saved_start;
+    net->pin_count = saved_count;
+    size_t other = find_other_net_pin(graph);
+    if (other >= graph->pin_count) {
+        return fail_text("net pin membership", "no other net pin found");
+    }
+    unsigned saved_entry = graph->net_pins[saved_start];
+    graph->net_pins[saved_start] = (unsigned)other;
+    failures += check_graph_rejected(env, file, "net pin membership");
+    graph->net_pins[saved_start] = saved_entry;
+    return failures;
+}
+
+static int invalid_graph_links_case(TestEnv *env)
+{
+    FILE *file = tmpfile();
+    if (file == NULL) {
+        return fail_text("invalid graph links", "tmpfile failed");
+    }
+    int failures = overflow_counts_case(env, file);
+    failures += bad_pin_links_case(env, file);
+    failures += bad_net_links_case(env, file);
+    if (fclose(file) != 0 && failures == 0) {
+        failures = fail_text("invalid graph links", "tmpfile close failed");
+    }
+    return failures;
+}
+
 static int run_output_failure(TestEnv *env, const char *dir)
 {
     char readme[CP_PATH_CAP] = {0};
@@ -1046,18 +1159,24 @@ static int run_output_failure(TestEnv *env, const char *dir)
         || cp_circuit_report_write(&env->inspect, NULL)) {
         return fail_text("output failure", "null report argument accepted");
     }
-    env->inspect.graph.component_count = CP_CIRCUIT_MAX_COMPONENTS + 1U;
-    FILE *file = tmpfile();
-    if (file == NULL) {
-        return fail_text("output failure", "tmpfile failed");
+    if (invalid_graph_links_case(env) != 0) {
+        return 1;
     }
-    bool invalid_wrote = cp_circuit_report_write(&env->inspect, file);
-    long position = ftell(file);
-    if (fclose(file) != 0) {
-        return fail_text("output failure", "tmpfile close failed");
+    if (cp_circuit_inspect_text("[", 1U, &env->inspect)) {
+        return fail_text("error output failure", "invalid text accepted");
     }
-    if (invalid_wrote || position != 0L) {
-        return fail_text("output failure", "invalid graph emitted bytes");
+    read_only = fopen(readme, "rb");
+    if (read_only == NULL) {
+        return fail_text("error output failure",
+                         "read-only fixture cannot open");
+    }
+    wrote = cp_circuit_report_write(&env->inspect, read_only);
+    if (fclose(read_only) != 0) {
+        return fail_text("error output failure", "read-only close failed");
+    }
+    if (wrote || cp_circuit_report_write(&env->inspect, NULL)) {
+        return fail_text("error output failure",
+                         "error report output failure accepted");
     }
     return 0;
 }

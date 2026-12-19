@@ -1996,6 +1996,28 @@ static int boundary_component_count(TestEnv *env)
     return 0;
 }
 
+static int mapping_owner_overflow_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_COMPONENTS; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"m");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"units\":[{\"unit\":1,\"pins\":[1]}]}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("mapping owners overflow", "generated input too large");
+    }
+    RejectCase item = {"mapping owners overflow", "limit_exceeded",
+                      env->input, text.len};
+    return expect_reject(env, &item);
+}
+
 static int boundary_mapping_owners(TestEnv *env)
 {
     CpText text;
@@ -2032,7 +2054,7 @@ static int boundary_mapping_owners(TestEnv *env)
         || env->graph_a.pins[0].unit != 1U) {
         return fail_text("mapping owners boundary", "unexpected graph");
     }
-    return 0;
+    return mapping_owner_overflow_case(env);
 }
 
 static void append_component_port(CpText *text, const char *component,
@@ -2076,6 +2098,35 @@ static void append_multi_mapping(CpText *text, const char *component)
     cp_text_add(text, "]}]}");
 }
 
+static int mapping_pin_overflow_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned record = 0U; record < 3U; ++record) {
+        if (record > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u");
+        cp_text_uint(&text, (unsigned long long)record);
+        cp_text_add(&text, "\",\"units\":[{\"unit\":1,\"pins\":[");
+        for (unsigned pin = 1U; pin <= 700U; ++pin) {
+            if (pin > 1U) {
+                cp_text_char(&text, ',');
+            }
+            cp_text_uint(&text, (unsigned long long)pin);
+        }
+        cp_text_add(&text, "]}]}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("mapping pins overflow", "generated input too large");
+    }
+    RejectCase item = {"mapping pins overflow records", "limit_exceeded",
+                      env->input, text.len};
+    return expect_reject(env, &item);
+}
+
 static int boundary_mapping_pins_multi(TestEnv *env)
 {
     static const char *const names[2] = {"u0", "u1"};
@@ -2104,7 +2155,7 @@ static int boundary_mapping_pins_multi(TestEnv *env)
         || cp_circuit_find_pin(&env->graph_a, "/", "u1", 1024U) < 0) {
         return fail_text("mapping pins multi boundary", "unexpected graph");
     }
-    return 0;
+    return mapping_pin_overflow_case(env);
 }
 
 static void append_full_trace_port(CpText *text, unsigned index)

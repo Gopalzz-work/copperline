@@ -34,10 +34,15 @@ endif()
 add_library(copperline_core STATIC
   engine/src/text.c
   engine/src/json_parse.c
+  engine/src/json_scan.c
   engine/src/sexpr.c
   engine/src/kicad_adapter.c
   engine/src/toolchain.c
   engine/src/inspect.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c
   engine/src/report.c
   engine/src/platform/list_common.c
   ${COPPERLINE_PLATFORM_SOURCE})
@@ -179,6 +184,21 @@ if(BUILD_TESTING)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-json-scan-tests engine/tests/test_json_scan.c)
+  target_link_libraries(copperline-json-scan-tests PRIVATE copperline_core)
+  set_target_properties(copperline-json-scan-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-circuit-json-tests engine/tests/test_circuit_json.c)
+  target_link_libraries(copperline-circuit-json-tests PRIVATE copperline_core)
+  set_target_properties(copperline-circuit-json-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-circuit-inspect-tests engine/tests/test_circuit_inspect.c)
+  target_link_libraries(copperline-circuit-inspect-tests PRIVATE copperline_core)
+  set_target_properties(copperline-circuit-inspect-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   if(WIN32)
     add_executable(copperline-win32-fault-tests
       engine/tests/test_win32_faults.c
@@ -220,6 +240,20 @@ if(BUILD_TESTING)
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
+  add_test(NAME json_scan_unit
+    COMMAND $<TARGET_FILE:copperline-json-scan-tests>)
+  set_tests_properties(json_scan_unit PROPERTIES
+    TIMEOUT 30 LABELS "production;unit;mandatory")
+  add_test(NAME circuit_json_focused
+    COMMAND $<TARGET_FILE:copperline-circuit-json-tests>
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/circuit-json")
+  set_tests_properties(circuit_json_focused PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
+  add_test(NAME circuit_json_inspect
+    COMMAND $<TARGET_FILE:copperline-circuit-inspect-tests>
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/circuit-json")
+  set_tests_properties(circuit_json_inspect PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
   if(WIN32)
     add_test(NAME unit_win32_faults
       COMMAND $<TARGET_FILE:copperline-win32-fault-tests>)
@@ -316,6 +350,7 @@ if(BUILD_TESTING)
   endfunction()
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
+  copperline_add_installed_case(installed_circuit_json case_circuit_json.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
   copperline_add_installed_case(installed_input_preservation case_input_preservation.cmake)
   copperline_add_installed_case(installed_s6_missing_cli case_s6_missing_cli.cmake)
