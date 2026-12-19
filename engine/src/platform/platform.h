@@ -136,9 +136,13 @@ bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
 enum {
     CP_TEST_FS_CREATE_DISPOSE = 1,
     CP_TEST_FS_CLEANUP_CHILD = 2,
-    CP_TEST_FS_CLEANUP_ROOT = 3
+    CP_TEST_FS_CLEANUP_ROOT = 3,
+    CP_TEST_FS_CLEANUP_FINAL = 4
 };
 void cp_test_set_fs_hook(void (*hook)(int event));
+void cp_test_stage_env_swap(const char *stage_path, const char *swap_var);
+bool cp_test_stage_env_identity_fail(const char *stage_path,
+                                     const char *fail_var);
 #endif
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller

@@ -1612,6 +1612,108 @@ static int run_cleanup_dir_swap_test(void)
     return failures;
 }
 
+static int run_cleanup_missing_root_test(void)
+{
+    const char *label = "cleanup missing root";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-miss-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)
+        || !cp_copy(aside, sizeof aside, root)
+        || !cp_append(aside, sizeof aside, "-aside")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char inside[CP_PATH_CAP];
+    if (!cp_path_join(inside, root, "keep.txt")
+        || write_test_file(inside, "keep\n", label) != 0) {
+        cleanup_quiet(inside, false);
+        cleanup_quiet(root, true);
+        return 1;
+    }
+    CpDirIdentity id = {0U, 0U};
+    int failures = 0;
+    if (!cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0 && rename(root, aside) != 0) {
+        failures = fail_text(label, "rename aside failed");
+    }
+    if (failures == 0 && cp_platform_remove_owned_tree(root, &id)) {
+        failures = fail_text(label, "missing root cleanup claimed success");
+    }
+    if (failures == 0) {
+        char kept[CP_PATH_CAP];
+        if (!cp_path_join(kept, aside, "keep.txt")
+            || !file_text_is(kept, "keep\n")) {
+            failures = fail_text(label, "aside owned tree was changed");
+        }
+    }
+    char aside_keep[CP_PATH_CAP];
+    if (cp_path_join(aside_keep, aside, "keep.txt")) {
+        cleanup_quiet(aside_keep, false);
+    }
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
+static char g_cleanup_final_root[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_final_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_final_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void cleanup_final_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_FINAL || g_cleanup_final_done) {
+        return;
+    }
+    g_cleanup_final_done = true;
+    if (rename(g_cleanup_final_root, g_cleanup_final_aside) != 0) {
+        return;
+    }
+    if (mkdir(g_cleanup_final_root, S_IRWXU) != 0) {
+        return;
+    }
+}
+
+static int run_cleanup_final_swap_test(void)
+{
+    const char *label = "cleanup final root swap";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-final-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)
+        || !cp_copy(aside, sizeof aside, root)
+        || !cp_append(aside, sizeof aside, "-aside")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    CpDirIdentity id = {0U, 0U};
+    int failures = 0;
+    if (!cp_platform_dir_identity(root, &id)
+        || !cp_copy(g_cleanup_final_root, sizeof g_cleanup_final_root, root)
+        || !cp_copy(g_cleanup_final_aside, sizeof g_cleanup_final_aside, aside)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        g_cleanup_final_done = false;
+        cp_test_set_fs_hook(cleanup_final_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "final root swap cleanup succeeded");
+        } else if (!g_cleanup_final_done) {
+            failures = fail_text(label, "final root swap hook did not run");
+        }
+    }
+    if (failures == 0 && cp_platform_path_kind(root) != CP_FS_DIR) {
+        failures = fail_text(label, "unowned final replacement was removed");
+    }
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
 static int run_write_create_checks(const char *root, const char *outside, // NOLINT(readability-function-size,bugprone-easily-swappable-parameters)
                                    const char *label)
 {
@@ -1865,6 +1967,8 @@ int main(int argc, char **argv)
     failures += run_write_adapter_tests();
     failures += run_create_swap_disposal_test();
     failures += run_cleanup_dir_swap_test();
+    failures += run_cleanup_missing_root_test();
+    failures += run_cleanup_final_swap_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

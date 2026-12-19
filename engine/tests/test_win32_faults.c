@@ -403,6 +403,109 @@ static int run_cleanup_dir_swap_test(void)
     return failures;
 }
 
+static bool make_aside_path(char out[CP_PATH_CAP], const char *root)
+{
+    return (bool)(cp_copy(out, CP_PATH_CAP, root)
+        && cp_append(out, CP_PATH_CAP, "-aside")
+        && GetFileAttributesA(out) == INVALID_FILE_ATTRIBUTES);
+}
+
+static int run_cleanup_missing_root_test(void)
+{
+    const char *label = "windows cleanup missing root";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(root) || !copy_in_place(root)
+        || !make_aside_path(aside, root)) {
+        remove_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char inside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(inside, root, "keep.txt")
+        || !write_file(inside, "keep\n")) {
+        failures = fail_text(label, "fixture content failed");
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0 && MoveFileA(root, aside) == 0) {
+        failures = fail_text(label, "rename aside failed");
+    }
+    if (failures == 0 && cp_platform_remove_owned_tree(root, &id)) {
+        failures = fail_text(label, "missing root cleanup claimed success");
+    }
+    if (failures == 0 && !read_file(aside, "keep.txt", "keep\n")) {
+        failures = fail_text(label, "aside owned tree was changed");
+    }
+    char aside_keep[CP_PATH_CAP];
+    if (cp_path_join(aside_keep, aside, "keep.txt")) {
+        remove_quiet(aside_keep, false);
+    }
+    remove_quiet(aside, true);
+    remove_quiet(root, true);
+    return failures;
+}
+
+static char g_cleanup_final_root[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_final_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_final_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void cleanup_final_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_FINAL || g_cleanup_final_done) {
+        return;
+    }
+    g_cleanup_final_done = true;
+    if (MoveFileA(g_cleanup_final_root, g_cleanup_final_aside) == 0) {
+        return;
+    }
+    if (CreateDirectoryA(g_cleanup_final_root, NULL) == 0) {
+        return;
+    }
+}
+
+static int run_cleanup_final_swap_test(void)
+{
+    const char *label = "windows cleanup final root swap";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(root) || !copy_in_place(root)
+        || !make_aside_path(aside, root)) {
+        remove_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    CpDirIdentity id = {0U, 0U};
+    int failures = 0;
+    if (!cp_platform_dir_identity(root, &id)
+        || !cp_copy(g_cleanup_final_root, sizeof g_cleanup_final_root, root)
+        || !cp_copy(g_cleanup_final_aside, sizeof g_cleanup_final_aside, aside)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        g_cleanup_final_done = false;
+        cp_test_set_fs_hook(cleanup_final_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "final root swap cleanup succeeded");
+        } else if (!g_cleanup_final_done) {
+            failures = fail_text(label, "final root swap hook did not run");
+        }
+    }
+    if (failures == 0) {
+        DWORD attributes = GetFileAttributesA(root);
+        if (attributes == INVALID_FILE_ATTRIBUTES
+            || (attributes & (DWORD)FILE_ATTRIBUTE_DIRECTORY) == 0U) {
+            failures = fail_text(label, "unowned final replacement was removed");
+        }
+    }
+    remove_quiet(aside, true);
+    remove_quiet(root, true);
+    return failures;
+}
+
 static bool read_file(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
                       const char *expected)
 {
@@ -1145,6 +1248,8 @@ int main(int argc, char **argv)
     failures += run_case_confinement_test();
     failures += run_file_create_disposal_test();
     failures += run_cleanup_dir_swap_test();
+    failures += run_cleanup_missing_root_test();
+    failures += run_cleanup_final_swap_test();
     failures += run_capture_redirect_test();
     failures += run_spawn_args_test();
     if (failures != 0) {

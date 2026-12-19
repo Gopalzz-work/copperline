@@ -39,6 +39,54 @@ function(cp_make_old_project destination)
   endforeach()
 endfunction()
 
+function(cp_upgrade_write_repeat path total)
+  string(REPEAT "B" 1048576 unit)
+  file(REMOVE "${path}")
+  set(left "${total}")
+  while(left GREATER 0)
+    if(left GREATER_EQUAL 1048576)
+      file(APPEND "${path}" "${unit}")
+      math(EXPR left "${left}-1048576")
+    else()
+      string(SUBSTRING "${unit}" 0 "${left}" tail)
+      file(APPEND "${path}" "${tail}")
+      set(left 0)
+    endif()
+  endwhile()
+endfunction()
+
+function(cp_upgrade_tree_bytes directory out_var)
+  file(GLOB_RECURSE entries LIST_DIRECTORIES false RELATIVE "${directory}"
+    "${directory}/*")
+  set(total 0)
+  foreach(rel IN LISTS entries)
+    file(SIZE "${directory}/${rel}" entry_size)
+    math(EXPR total "${total}+${entry_size}")
+  endforeach()
+  set(${out_var} "${total}" PARENT_SCOPE)
+endfunction()
+
+function(cp_upgrade_fill_to_total directory target_size)
+  cp_upgrade_tree_bytes("${directory}" used)
+  math(EXPR remaining "${target_size}-${used}")
+  if(remaining LESS 0)
+    message(FATAL_ERROR "Target tree size is below fixture size: ${remaining}")
+  endif()
+  set(written 0)
+  set(index 1)
+  while(written LESS remaining)
+    math(EXPR left "${remaining}-${written}")
+    if(left GREATER 8388608)
+      set(chunk 8388608)
+    else()
+      set(chunk "${left}")
+    endif()
+    cp_upgrade_write_repeat("${directory}/filler-${index}.bin" "${chunk}")
+    math(EXPR written "${written}+${chunk}")
+    math(EXPR index "${index}+1")
+  endwhile()
+endfunction()
+
 # Restoring a source project-local state file must propagate close failures on
 # both handles as write_failed without publishing output.
 if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
@@ -974,5 +1022,384 @@ cp_assert_unchanged("${unowned_before}" "${unowned_after}"
 cp_snapshot("${base}/cleanup-link-src" cleanup_link_after)
 cp_assert_unchanged("${cleanup_link_before}" "${cleanup_link_after}"
   "cleanup unowned link source preservation")
+
+# R1: staging root replacement after creation must not write into the unowned
+# replacement tree or publish it; ownership uncertainty reports cleanup_failed.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_make_old_project("${base}/r1-after-dir-src")
+  set(r1_after_dir_aside "${base}/r1-after-dir-aside")
+  cp_snapshot("${base}/r1-after-dir-src" r1_after_dir_before)
+  cp_run("${base}/cwd" out_r1ad err_r1ad res_r1ad
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_STAGE_SWAP_AFTER_CREATE=${r1_after_dir_aside}"
+    "${FAULT_CLI}" roundtrip "${base}/r1-after-dir-src"
+    --copy "${base}/copy-r1-after-dir" --convert)
+  cp_expect_error("${res_r1ad}" "${out_r1ad}" "1" "io_error" "cleanup_failed"
+    "R1 staging replacement after create")
+  cp_assert_empty_stderr("${err_r1ad}" "R1 staging replacement after create")
+  cp_assert_absent("${base}/copy-r1-after-dir" "R1 after create destination")
+  if(NOT IS_DIRECTORY "${base}/copy-r1-after-dir.copperline-stage")
+    message(FATAL_ERROR "R1 after create replacement directory is missing")
+  endif()
+  file(GLOB r1_after_dir_entries RELATIVE
+    "${base}/copy-r1-after-dir.copperline-stage"
+    "${base}/copy-r1-after-dir.copperline-stage/*")
+  list(LENGTH r1_after_dir_entries r1_after_dir_count)
+  cp_assert_eq("${r1_after_dir_count}" "0"
+    "R1 after create unowned replacement must stay untouched")
+  if(NOT IS_DIRECTORY "${r1_after_dir_aside}")
+    message(FATAL_ERROR "R1 after create owned staging tree was lost")
+  endif()
+  cp_snapshot("${base}/r1-after-dir-src" r1_after_dir_after)
+  cp_assert_unchanged("${r1_after_dir_before}" "${r1_after_dir_after}"
+    "R1 after create source preservation")
+  file(REMOVE_RECURSE "${base}/copy-r1-after-dir.copperline-stage")
+  file(REMOVE_RECURSE "${r1_after_dir_aside}")
+
+  cp_make_old_project("${base}/r1-after-link-src")
+  cp_make_empty("${base}/r1-after-link-target")
+  file(WRITE "${base}/r1-after-link-target/keep.txt" "keep\n")
+  set(r1_after_link_aside "${base}/r1-after-link-aside")
+  cp_snapshot("${base}/r1-after-link-target" r1_after_link_target_before)
+  cp_run("${base}/cwd" out_r1al err_r1al res_r1al
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_STAGE_SWAP_AFTER_CREATE=${r1_after_link_aside}"
+    "COPPERLINE_TEST_STAGE_SWAP_TARGET=${base}/r1-after-link-target"
+    "${FAULT_CLI}" roundtrip "${base}/r1-after-link-src"
+    --copy "${base}/copy-r1-after-link" --convert)
+  cp_expect_error("${res_r1al}" "${out_r1al}" "1" "io_error" "cleanup_failed"
+    "R1 staging link replacement after create")
+  cp_assert_empty_stderr("${err_r1al}" "R1 staging link replacement after create")
+  cp_assert_absent("${base}/copy-r1-after-link" "R1 after link destination")
+  cp_snapshot("${base}/r1-after-link-target" r1_after_link_target_after)
+  cp_assert_unchanged("${r1_after_link_target_before}" "${r1_after_link_target_after}"
+    "R1 after create link unowned target preservation")
+  if(NOT IS_DIRECTORY "${r1_after_link_aside}")
+    message(FATAL_ERROR "R1 after link owned staging tree was lost")
+  endif()
+  execute_process(COMMAND "${STUB_EXE}" --remove-link
+    "${base}/copy-r1-after-link.copperline-stage"
+    RESULT_VARIABLE r1_after_link_remove)
+  cp_assert_eq("${r1_after_link_remove}" "0" "R1 after link removal")
+  cp_assert_absent("${base}/copy-r1-after-link.copperline-stage"
+    "R1 after link staging")
+  file(REMOVE_RECURSE "${r1_after_link_aside}")
+
+  cp_make_old_project("${base}/r1-publish-dir-src")
+  set(r1_publish_dir_aside "${base}/r1-publish-dir-aside")
+  cp_snapshot("${base}/r1-publish-dir-src" r1_publish_dir_before)
+  cp_run("${base}/cwd" out_r1pd err_r1pd res_r1pd
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH=${r1_publish_dir_aside}"
+    "${FAULT_CLI}" roundtrip "${base}/r1-publish-dir-src"
+    --copy "${base}/copy-r1-publish-dir" --convert)
+  cp_expect_error("${res_r1pd}" "${out_r1pd}" "1" "io_error" "cleanup_failed"
+    "R1 staging replacement before publish")
+  cp_assert_empty_stderr("${err_r1pd}" "R1 staging replacement before publish")
+  cp_assert_absent("${base}/copy-r1-publish-dir" "R1 publish replacement destination")
+  if(NOT IS_DIRECTORY "${base}/copy-r1-publish-dir.copperline-stage")
+    message(FATAL_ERROR "R1 publish replacement directory is missing")
+  endif()
+  file(GLOB r1_publish_dir_entries RELATIVE
+    "${base}/copy-r1-publish-dir.copperline-stage"
+    "${base}/copy-r1-publish-dir.copperline-stage/*")
+  list(LENGTH r1_publish_dir_entries r1_publish_dir_count)
+  cp_assert_eq("${r1_publish_dir_count}" "0"
+    "R1 publish replacement must stay untouched")
+  if(NOT IS_DIRECTORY "${r1_publish_dir_aside}")
+    message(FATAL_ERROR "R1 publish owned staging tree was lost")
+  endif()
+  cp_snapshot("${base}/r1-publish-dir-src" r1_publish_dir_after)
+  cp_assert_unchanged("${r1_publish_dir_before}" "${r1_publish_dir_after}"
+    "R1 publish source preservation")
+  file(REMOVE_RECURSE "${base}/copy-r1-publish-dir.copperline-stage")
+  file(REMOVE_RECURSE "${r1_publish_dir_aside}")
+
+  cp_make_old_project("${base}/r1-publish-link-src")
+  cp_make_empty("${base}/r1-publish-link-target")
+  file(WRITE "${base}/r1-publish-link-target/keep.txt" "keep\n")
+  set(r1_publish_link_aside "${base}/r1-publish-link-aside")
+  cp_snapshot("${base}/r1-publish-link-target" r1_publish_link_target_before)
+  cp_run("${base}/cwd" out_r1pl err_r1pl res_r1pl
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH=${r1_publish_link_aside}"
+    "COPPERLINE_TEST_STAGE_SWAP_TARGET=${base}/r1-publish-link-target"
+    "${FAULT_CLI}" roundtrip "${base}/r1-publish-link-src"
+    --copy "${base}/copy-r1-publish-link" --convert)
+  cp_expect_error("${res_r1pl}" "${out_r1pl}" "1" "io_error" "cleanup_failed"
+    "R1 staging link replacement before publish")
+  cp_assert_empty_stderr("${err_r1pl}" "R1 staging link replacement before publish")
+  cp_assert_absent("${base}/copy-r1-publish-link" "R1 publish link destination")
+  cp_snapshot("${base}/r1-publish-link-target" r1_publish_link_target_after)
+  cp_assert_unchanged("${r1_publish_link_target_before}" "${r1_publish_link_target_after}"
+    "R1 publish link unowned target preservation")
+  if(NOT IS_DIRECTORY "${r1_publish_link_aside}")
+    message(FATAL_ERROR "R1 publish link owned staging tree was lost")
+  endif()
+  execute_process(COMMAND "${STUB_EXE}" --remove-link
+    "${base}/copy-r1-publish-link.copperline-stage"
+    RESULT_VARIABLE r1_publish_link_remove)
+  cp_assert_eq("${r1_publish_link_remove}" "0" "R1 publish link removal")
+  cp_assert_absent("${base}/copy-r1-publish-link.copperline-stage"
+    "R1 publish link staging")
+  file(REMOVE_RECURSE "${r1_publish_link_aside}")
+endif()
+
+# R2: staged inventory must not follow internal links or accept nonregular items.
+cp_make_old_project("${base}/r2-link-dir-src")
+file(MAKE_DIRECTORY "${base}/r2-link-dir-src/a" "${base}/r2-link-dir-src/b")
+file(WRITE "${base}/r2-link-dir-src/a/data.bin" "shared-bytes\n")
+file(WRITE "${base}/r2-link-dir-src/b/data.bin" "shared-bytes\n")
+cp_install_stub("${base}/r2-link-dir-stub" "10.0.8" "${official}")
+file(WRITE "${base}/r2-link-dir-stub/bin/stub-upgrade" "upgrade\n")
+file(WRITE "${base}/r2-link-dir-stub/bin/stub-upgrade-link-dir" "link\n")
+cp_snapshot("${base}/r2-link-dir-src" r2_link_dir_before)
+cp_run_stub("${base}/r2-link-dir-stub" "${base}/empty" "${base}/cwd"
+  out_r2ld err_r2ld res_r2ld
+  roundtrip "${base}/r2-link-dir-src" --copy "${base}/copy-r2-link-dir" --convert)
+cp_expect_error("${res_r2ld}" "${out_r2ld}" "5" "external_tool_failure"
+  "conversion_mismatch" "R2 internal directory link")
+cp_assert_empty_stderr("${err_r2ld}" "R2 internal directory link")
+cp_assert_no_partial_output("${base}/copy-r2-link-dir" "R2 internal directory link")
+cp_snapshot("${base}/r2-link-dir-src" r2_link_dir_after)
+cp_assert_unchanged("${r2_link_dir_before}" "${r2_link_dir_after}"
+  "R2 internal directory link source preservation")
+
+if(NOT WIN32)
+  cp_make_old_project("${base}/r2-link-file-src")
+  file(WRITE "${base}/r2-link-file-src/a.dat" "shared-bytes\n")
+  file(WRITE "${base}/r2-link-file-src/b.dat" "shared-bytes\n")
+  cp_install_stub("${base}/r2-link-file-stub" "10.0.8" "${official}")
+  file(WRITE "${base}/r2-link-file-stub/bin/stub-upgrade" "upgrade\n")
+  file(WRITE "${base}/r2-link-file-stub/bin/stub-upgrade-link-file" "link\n")
+  cp_snapshot("${base}/r2-link-file-src" r2_link_file_before)
+  cp_run_stub("${base}/r2-link-file-stub" "${base}/empty" "${base}/cwd"
+    out_r2lf err_r2lf res_r2lf
+    roundtrip "${base}/r2-link-file-src" --copy "${base}/copy-r2-link-file" --convert)
+  cp_expect_error("${res_r2lf}" "${out_r2lf}" "5" "external_tool_failure"
+    "conversion_mismatch" "R2 internal file link")
+  cp_assert_empty_stderr("${err_r2lf}" "R2 internal file link")
+  cp_assert_no_partial_output("${base}/copy-r2-link-file" "R2 internal file link")
+  cp_snapshot("${base}/r2-link-file-src" r2_link_file_after)
+  cp_assert_unchanged("${r2_link_file_before}" "${r2_link_file_after}"
+    "R2 internal file link source preservation")
+
+  cp_make_old_project("${base}/r2-fifo-src")
+  file(WRITE "${base}/r2-fifo-src/a.dat" "shared-bytes\n")
+  cp_install_stub("${base}/r2-fifo-stub" "10.0.8" "${official}")
+  file(WRITE "${base}/r2-fifo-stub/bin/stub-upgrade" "upgrade\n")
+  file(WRITE "${base}/r2-fifo-stub/bin/stub-upgrade-fifo" "fifo\n")
+  cp_snapshot("${base}/r2-fifo-src" r2_fifo_before)
+  cp_run_stub("${base}/r2-fifo-stub" "${base}/empty" "${base}/cwd"
+    out_r2ff err_r2ff res_r2ff
+    roundtrip "${base}/r2-fifo-src" --copy "${base}/copy-r2-fifo" --convert)
+  cp_expect_error("${res_r2ff}" "${out_r2ff}" "5" "external_tool_failure"
+    "conversion_mismatch" "R2 staged fifo")
+  cp_assert_empty_stderr("${err_r2ff}" "R2 staged fifo")
+  cp_assert_no_partial_output("${base}/copy-r2-fifo" "R2 staged fifo")
+  cp_snapshot("${base}/r2-fifo-src" r2_fifo_after)
+  cp_assert_unchanged("${r2_fifo_before}" "${r2_fifo_after}"
+    "R2 staged fifo source preservation")
+endif()
+
+# R3: missing or renamed staging root and creation identity failure must not
+# claim clean success and must report cleanup_failed.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_install_stub("${base}/r3-fail" "10.0.8" "${official}")
+  file(WRITE "${base}/r3-fail/bin/stub-upgrade" "upgrade\n")
+  file(WRITE "${base}/r3-fail/bin/stub-upgrade-fail" "fail\n")
+  cp_make_old_project("${base}/r3-missing-src")
+  set(r3_missing_aside "${base}/r3-missing-aside")
+  cp_snapshot("${base}/r3-missing-src" r3_missing_before)
+  cp_run("${base}/cwd" out_r3m err_r3m res_r3m
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/r3-fail/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/r3-fail/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_CLEANUP_RENAME_ROOT=${r3_missing_aside}"
+    "${FAULT_CLI}" roundtrip "${base}/r3-missing-src"
+    --copy "${base}/copy-r3-missing" --convert)
+  cp_expect_error("${res_r3m}" "${out_r3m}" "1" "io_error" "cleanup_failed"
+    "R3 missing staging root")
+  cp_assert_empty_stderr("${err_r3m}" "R3 missing staging root")
+  cp_assert_absent("${base}/copy-r3-missing" "R3 missing staging destination")
+  if(NOT IS_DIRECTORY "${r3_missing_aside}")
+    message(FATAL_ERROR "R3 missing staging root did not retain the renamed tree")
+  endif()
+  cp_snapshot("${base}/r3-missing-src" r3_missing_after)
+  cp_assert_unchanged("${r3_missing_before}" "${r3_missing_after}"
+    "R3 missing staging root source preservation")
+  file(REMOVE_RECURSE "${r3_missing_aside}")
+
+  cp_make_old_project("${base}/r3-identity-src")
+  set(r3_identity_aside "${base}/r3-identity-aside")
+  cp_snapshot("${base}/r3-identity-src" r3_identity_before)
+  cp_run("${base}/cwd" out_r3i err_r3i res_r3i
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/upgrade/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/upgrade/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_STAGE_IDENTITY_FAIL=${r3_identity_aside}"
+    "${FAULT_CLI}" roundtrip "${base}/r3-identity-src"
+    --copy "${base}/copy-r3-identity" --convert)
+  cp_expect_error("${res_r3i}" "${out_r3i}" "1" "io_error" "cleanup_failed"
+    "R3 stage identity capture failure")
+  cp_assert_empty_stderr("${err_r3i}" "R3 stage identity capture failure")
+  cp_assert_absent("${base}/copy-r3-identity" "R3 identity destination")
+  if(NOT IS_DIRECTORY "${base}/copy-r3-identity.copperline-stage")
+    message(FATAL_ERROR "R3 identity failure deleted the unowned replacement")
+  endif()
+  if(NOT IS_DIRECTORY "${r3_identity_aside}")
+    message(FATAL_ERROR "R3 identity failure lost the created staging tree")
+  endif()
+  cp_snapshot("${base}/r3-identity-src" r3_identity_after)
+  cp_assert_unchanged("${r3_identity_before}" "${r3_identity_after}"
+    "R3 stage identity failure source preservation")
+  file(REMOVE_RECURSE "${base}/copy-r3-identity.copperline-stage")
+  file(REMOVE_RECURSE "${r3_identity_aside}")
+endif()
+
+# R4: staged verification reuses the explicitly selected project file even when
+# the project directory has another .kicad_pro entry.
+cp_make_old_project("${base}/r4-ambiguous-src")
+file(COPY_FILE "${base}/r4-ambiguous-src/roundtrip-mini.kicad_pro"
+  "${base}/r4-ambiguous-src/backup.kicad_pro")
+file(MAKE_DIRECTORY "${base}/r4-ambiguous-src/notes.kicad_pro")
+cp_snapshot("${base}/r4-ambiguous-src" r4_ambiguous_before)
+foreach(input_form kicad_pro kicad_sch)
+  cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd"
+    out_r4_${input_form} err_r4_${input_form} res_r4_${input_form}
+    roundtrip "${base}/r4-ambiguous-src/roundtrip-mini.${input_form}"
+    --copy "${base}/copy-r4-${input_form}" --convert)
+  cp_assert_eq("${res_r4_${input_form}}" "0"
+    "R4 explicit ${input_form} conversion exit (${err_r4_${input_form}})")
+  cp_assert_empty_stderr("${err_r4_${input_form}}" "R4 explicit ${input_form}")
+  cp_json_assert_on("${out_r4_${input_form}}" "R4 explicit ${input_form} ok" "ok")
+  cp_json_assert_eq("${out_r4_${input_form}}" "format_conversion"
+    "R4 explicit ${input_form} mode" "mode")
+  cp_json_assert_eq("${out_r4_${input_form}}" "8"
+    "R4 explicit ${input_form} file count" "copy" "file_count")
+  cp_assert_published("${base}/copy-r4-${input_form}" "R4 explicit ${input_form}")
+  cp_assert_file_equal("${base}/r4-ambiguous-src/backup.kicad_pro"
+    "${base}/copy-r4-${input_form}/backup.kicad_pro"
+    "R4 explicit ${input_form} backup preserved")
+  if(NOT IS_DIRECTORY "${base}/copy-r4-${input_form}/notes.kicad_pro")
+    message(FATAL_ERROR "R4 explicit ${input_form} notes directory missing")
+  endif()
+endforeach()
+cp_snapshot("${base}/r4-ambiguous-src" r4_ambiguous_after)
+cp_assert_unchanged("${r4_ambiguous_before}" "${r4_ambiguous_after}"
+  "R4 ambiguous directory source preservation")
+
+# R5: the rendered toolchain profile counts toward the 32 MiB output budget for
+# new profile files and for replacements of an existing smaller profile.
+cp_prepare_roundtrip_project("${base}/r5-probe-src")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
+  out_r5p err_r5p res_r5p
+  roundtrip "${base}/r5-probe-src" --copy "${base}/copy-r5-probe" --toolchain-only)
+cp_assert_eq("${res_r5p}" "0" "R5 profile probe exit (${err_r5p})")
+file(SIZE "${base}/copy-r5-probe/copperline-toolchain.json" r5_profile_len)
+if(r5_profile_len LESS 1)
+  message(FATAL_ERROR "R5 profile probe produced an empty profile")
+endif()
+
+cp_prepare_roundtrip_project("${base}/r5-np-exact-src")
+math(EXPR r5_np_target "33554432-${r5_profile_len}")
+cp_upgrade_fill_to_total("${base}/r5-np-exact-src" "${r5_np_target}")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
+  out_r5ne err_r5ne res_r5ne
+  roundtrip "${base}/r5-np-exact-src" --copy "${base}/copy-r5-np-exact" --toolchain-only)
+cp_assert_eq("${res_r5ne}" "0" "R5 no-profile exact boundary exit (${err_r5ne})")
+cp_assert_empty_stderr("${err_r5ne}" "R5 no-profile exact boundary")
+cp_json_assert_on("${out_r5ne}" "R5 no-profile exact ok" "ok")
+cp_assert_published("${base}/copy-r5-np-exact" "R5 no-profile exact")
+cp_upgrade_tree_bytes("${base}/copy-r5-np-exact" r5_np_exact_bytes)
+cp_assert_eq("${r5_np_exact_bytes}" "33554432" "R5 no-profile exact output bytes")
+
+cp_prepare_roundtrip_project("${base}/r5-np-over-src")
+math(EXPR r5_np_over_target "33554433-${r5_profile_len}")
+cp_upgrade_fill_to_total("${base}/r5-np-over-src" "${r5_np_over_target}")
+cp_snapshot("${base}/r5-np-over-src" r5_np_over_before)
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
+  out_r5no err_r5no res_r5no
+  roundtrip "${base}/r5-np-over-src" --copy "${base}/copy-r5-np-over" --toolchain-only)
+cp_expect_error("${res_r5no}" "${out_r5no}" "2" "invalid_input" "limit_exceeded"
+  "R5 no-profile one byte over")
+cp_assert_empty_stderr("${err_r5no}" "R5 no-profile one byte over")
+cp_assert_no_partial_output("${base}/copy-r5-np-over" "R5 no-profile one byte over")
+cp_snapshot("${base}/r5-np-over-src" r5_np_over_after)
+cp_assert_unchanged("${r5_np_over_before}" "${r5_np_over_after}"
+  "R5 no-profile one byte over source preservation")
+
+set(r5_old_profile "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\",\"commit\":\"${official}\"},\"libraries\":{\"symbols\":{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":\"fnv1a64:ac4e8c6b11d70a54\"}}}\n")
+string(LENGTH "${r5_old_profile}" r5_old_len)
+if(r5_old_len GREATER_EQUAL r5_profile_len)
+  message(FATAL_ERROR "R5 compact recorded profile is not smaller than rendered profile")
+endif()
+
+cp_prepare_roundtrip_project("${base}/r5-replace-exact-src")
+file(WRITE "${base}/r5-replace-exact-src/copperline-toolchain.json"
+  "${r5_old_profile}")
+math(EXPR r5_replace_target "33554432-${r5_profile_len}")
+math(EXPR r5_replace_source_total "${r5_replace_target}+${r5_old_len}")
+cp_upgrade_fill_to_total("${base}/r5-replace-exact-src" "${r5_replace_source_total}")
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
+  out_r5re err_r5re res_r5re
+  roundtrip "${base}/r5-replace-exact-src" --copy "${base}/copy-r5-replace-exact" --toolchain-only)
+cp_assert_eq("${res_r5re}" "0" "R5 replacement exact boundary exit (${err_r5re})")
+cp_assert_empty_stderr("${err_r5re}" "R5 replacement exact boundary")
+cp_json_assert_on("${out_r5re}" "R5 replacement exact ok" "ok")
+cp_json_length("${out_r5re}" r5_re_changed "changed_files")
+cp_assert_eq("${r5_re_changed}" "1" "R5 replacement changed files length")
+cp_json_assert_eq("${out_r5re}" "copperline-toolchain.json"
+  "R5 replacement changed profile" "changed_files" 0)
+cp_assert_published("${base}/copy-r5-replace-exact" "R5 replacement exact")
+cp_upgrade_tree_bytes("${base}/copy-r5-replace-exact" r5_re_exact_bytes)
+cp_assert_eq("${r5_re_exact_bytes}" "33554432" "R5 replacement exact output bytes")
+
+cp_prepare_roundtrip_project("${base}/r5-replace-over-src")
+file(WRITE "${base}/r5-replace-over-src/copperline-toolchain.json"
+  "${r5_old_profile}")
+math(EXPR r5_replace_over_target "33554432-${r5_profile_len}")
+math(EXPR r5_replace_over_total "${r5_replace_over_target}+${r5_old_len}+1")
+if(r5_replace_over_total GREATER 33554432)
+  message(FATAL_ERROR "R5 replacement over source fixture exceeds source budget")
+endif()
+cp_upgrade_fill_to_total("${base}/r5-replace-over-src" "${r5_replace_over_total}")
+cp_snapshot("${base}/r5-replace-over-src" r5_re_over_before)
+cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
+  out_r5ro err_r5ro res_r5ro
+  roundtrip "${base}/r5-replace-over-src" --copy "${base}/copy-r5-replace-over" --toolchain-only)
+cp_expect_error("${res_r5ro}" "${out_r5ro}" "2" "invalid_input" "limit_exceeded"
+  "R5 replacement one byte over")
+cp_assert_empty_stderr("${err_r5ro}" "R5 replacement one byte over")
+cp_assert_no_partial_output("${base}/copy-r5-replace-over" "R5 replacement one byte over")
+cp_snapshot("${base}/r5-replace-over-src" r5_re_over_after)
+cp_assert_unchanged("${r5_re_over_before}" "${r5_re_over_after}"
+  "R5 replacement one byte over source preservation")
 
 message(STATUS "PASS installed_roundtrip_upgrade_synthetic")

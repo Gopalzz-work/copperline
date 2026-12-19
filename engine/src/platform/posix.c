@@ -87,9 +87,18 @@ static bool text_ends_with(const char *text, const char *suffix)
 static void test_maybe_swap_root(const char *directory)
 {
     char aside[CP_PATH_CAP];
-    if (directory == NULL || !text_ends_with(directory, ".copperline-stage")
-        || cp_platform_env_get("COPPERLINE_TEST_CLEANUP_SWAP_ROOT", aside,
-                               sizeof aside) != CP_ENV_OK
+    if (directory == NULL || !text_ends_with(directory, ".copperline-stage")) {
+        return;
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_CLEANUP_RENAME_ROOT", aside,
+                            sizeof aside) == CP_ENV_OK
+        && cp_platform_path_kind(aside) == CP_FS_NONE) {
+        if (rename(directory, aside) == 0) {
+            return;
+        }
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_CLEANUP_SWAP_ROOT", aside,
+                            sizeof aside) != CP_ENV_OK
         || cp_platform_path_kind(aside) != CP_FS_NONE) {
         return;
     }
@@ -107,6 +116,46 @@ static void test_maybe_swap_root(const char *directory)
     if (fputs("keep\n", file) == EOF || fclose(file) != 0) {
         return;
     }
+}
+
+void cp_test_stage_env_swap(const char *stage_path, const char *swap_var)
+{
+    char aside[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    if (stage_path == NULL || swap_var == NULL
+        || cp_platform_env_get(swap_var, aside, sizeof aside) != CP_ENV_OK
+        || cp_platform_entry_kind(aside) != CP_ENTRY_NONE) {
+        return;
+    }
+    if (rename(stage_path, aside) != 0) {
+        return;
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_STAGE_SWAP_TARGET", target,
+                            sizeof target) == CP_ENV_OK) {
+        if (symlink(target, stage_path) != 0) {
+            return;
+        }
+        return;
+    }
+    if (mkdir(stage_path, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH) != 0) {
+        return;
+    }
+}
+
+bool cp_test_stage_env_identity_fail(const char *stage_path,
+                                     const char *fail_var)
+{
+    char aside[CP_PATH_CAP] = {0};
+    if (stage_path == NULL || fail_var == NULL
+        || cp_platform_env_get(fail_var, aside, sizeof aside) != CP_ENV_OK) {
+        return false;
+    }
+    if (!cp_text_is(aside, "1") && cp_platform_entry_kind(aside) == CP_ENTRY_NONE
+        && rename(stage_path, aside) == 0
+        && mkdir(stage_path, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH) != 0) {
+        return true;
+    }
+    return true;
 }
 
 void cp_test_reset_faults(void)
@@ -1150,6 +1199,9 @@ bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
         || !posix_identity_matches(&final_st, owned)) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
+#endif
     return rmdir(root) == 0;
 }
 

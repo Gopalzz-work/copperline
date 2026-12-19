@@ -1,6 +1,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#ifdef COPPERLINE_TEST_FAULTS
+#include <winioctl.h>
+#include <wchar.h>
+#endif
 #include "platform.h"
 #include "../status.h"
 #include "../text.h"
@@ -98,12 +102,113 @@ static bool win_text_ends_with(const char *text, const char *suffix)
     return true;
 }
 
+typedef struct {
+    ULONG tag;
+    USHORT data_length;
+    USHORT reserved;
+    USHORT substitute_offset;
+    USHORT substitute_length;
+    USHORT print_offset;
+    USHORT print_length;
+    wchar_t path[CP_PATH_CAP + 16U];
+} WinTestMountPoint;
+
+static bool test_wide_copy(const char *text, wchar_t out[CP_PATH_CAP])
+{
+    if (text == NULL) {
+        return false;
+    }
+    size_t i = 0U;
+    for (; i + 1U < CP_PATH_CAP && text[i] != '\0'; ++i) {
+        char c = text[i] == '/' ? '\\' : text[i];
+        out[i] = (wchar_t)(unsigned char)c;
+    }
+    out[i] = L'\0';
+    return (bool)(text[i] == '\0');
+}
+
+static bool test_fill_mount_data(WinTestMountPoint *buffer,
+                                 const wchar_t *substitute,
+                                 const wchar_t *target)
+{
+    size_t sub_chars = wcslen(substitute);
+    size_t print_chars = wcslen(target);
+    size_t sub_len = sub_chars * sizeof(wchar_t);
+    size_t print_len = print_chars * sizeof(wchar_t);
+    size_t path_offset = sub_len + sizeof(wchar_t);
+    size_t offset_chars = sub_chars + 1U;
+    if (path_offset + print_len + sizeof(wchar_t) > sizeof buffer->path
+        || sub_len > 0xFFFFU || print_len > 0xFFF0U) {
+        return false;
+    }
+    buffer->tag = IO_REPARSE_TAG_MOUNT_POINT;
+    buffer->substitute_offset = 0U;
+    buffer->substitute_length = (USHORT)sub_len;
+    buffer->print_offset = (USHORT)path_offset;
+    buffer->print_length = (USHORT)print_len;
+    buffer->data_length = (USHORT)(8U + path_offset + print_len
+                                   + sizeof(wchar_t));
+    for (size_t i = 0U; i < sub_chars; ++i) {
+        buffer->path[i] = substitute[i];
+    }
+    for (size_t i = 0U; i < print_chars; ++i) {
+        buffer->path[offset_chars + i] = target[i];
+    }
+    return true;
+}
+
+static bool test_create_junction(const char *link_path, const char *target_path)
+{
+    wchar_t link_wide[CP_PATH_CAP];
+    wchar_t target_wide[CP_PATH_CAP];
+    wchar_t substitute[CP_PATH_CAP + 8U] = {0};
+    if (!test_wide_copy(link_path, link_wide)
+        || !test_wide_copy(target_path, target_wide)) {
+        return false;
+    }
+    size_t target_len = wcslen(target_wide);
+    if (target_len + 5U > CP_PATH_CAP + 8U) {
+        return false;
+    }
+    substitute[0] = L'\\';
+    substitute[1] = L'?';
+    substitute[2] = L'?';
+    substitute[3] = L'\\';
+    for (size_t i = 0U; i < target_len; ++i) {
+        substitute[4U + i] = target_wide[i];
+    }
+    WinTestMountPoint buffer = {0};
+    if (!test_fill_mount_data(&buffer, substitute, target_wide)) {
+        return false;
+    }
+    HANDLE handle = CreateFileW(link_wide, GENERIC_WRITE, 0U, NULL,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+        NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD returned = 0U;
+    BOOL ok = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, &buffer,
+        (DWORD)(8U + (size_t)buffer.data_length), NULL, 0U, &returned, NULL);
+    bool closed = CloseHandle(handle) != 0;
+    return (bool)(ok != 0 && closed);
+}
+
 static void test_maybe_swap_root(const char *directory)
 {
     char aside[CP_PATH_CAP];
-    if (directory == NULL || !win_text_ends_with(directory, ".copperline-stage")
-        || cp_platform_env_get("COPPERLINE_TEST_CLEANUP_SWAP_ROOT", aside,
-                               sizeof aside) != CP_ENV_OK
+    if (directory == NULL || !win_text_ends_with(directory, ".copperline-stage")) {
+        return;
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_CLEANUP_RENAME_ROOT", aside,
+                            sizeof aside) == CP_ENV_OK
+        && cp_platform_path_kind(aside) == CP_FS_NONE) {
+        if (MoveFileExA(directory, aside, 0U) != 0) {
+            return;
+        }
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_CLEANUP_SWAP_ROOT", aside,
+                            sizeof aside) != CP_ENV_OK
         || cp_platform_path_kind(aside) != CP_FS_NONE) {
         return;
     }
@@ -128,6 +233,44 @@ static void test_maybe_swap_root(const char *directory)
     if (CloseHandle(handle) == 0) {
         return;
     }
+}
+
+void cp_test_stage_env_swap(const char *stage_path, const char *swap_var)
+{
+    char aside[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    if (stage_path == NULL || swap_var == NULL
+        || cp_platform_env_get(swap_var, aside, sizeof aside) != CP_ENV_OK
+        || cp_platform_entry_kind(aside) != CP_ENTRY_NONE) {
+        return;
+    }
+    if (MoveFileExA(stage_path, aside, 0U) == 0
+        || CreateDirectoryA(stage_path, NULL) == 0) {
+        return;
+    }
+    if (cp_platform_env_get("COPPERLINE_TEST_STAGE_SWAP_TARGET", target,
+                            sizeof target) == CP_ENV_OK) {
+        if (!test_create_junction(stage_path, target)) {
+            return;
+        }
+    }
+}
+
+bool cp_test_stage_env_identity_fail(const char *stage_path,
+                                     const char *fail_var)
+{
+    char aside[CP_PATH_CAP] = {0};
+    if (stage_path == NULL || fail_var == NULL
+        || cp_platform_env_get(fail_var, aside, sizeof aside) != CP_ENV_OK) {
+        return false;
+    }
+    if (!cp_text_is(aside, "1") && cp_platform_entry_kind(aside) == CP_ENTRY_NONE) {
+        if (MoveFileExA(stage_path, aside, 0U) != 0
+            && CreateDirectoryA(stage_path, NULL) == 0) {
+            return true;
+        }
+    }
+    return true;
 }
 
 static bool close_spec_prefix(const char *spec, const char *role, size_t len)
@@ -1532,6 +1675,9 @@ static bool win_cleanup_root(HANDLE root_handle, const char *root,
         || !dir_identity_equal(&current, owned)) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
+#endif
     FILE_DISPOSITION_INFO disposition = {0};
     disposition.DeleteFile = TRUE;
     BOOL marked = SetFileInformationByHandle(root_handle, FileDispositionInfo,

@@ -5,6 +5,7 @@
 #include <winioctl.h>
 #else
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include "../src/cp_limits.h"
@@ -661,6 +662,79 @@ static int delete_stage_nonsheet(const char *sheet_path)
     return cp_platform_unlink(path) ? 0 : 1;
 }
 
+#ifndef COPPERLINE_TEST_WINDOWS
+static int link_stage_internal_file(const char *sheet_path)
+{
+    char path[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, "a.dat", path) != 0) {
+        return 1;
+    }
+    CpEntryKind kind = cp_platform_entry_kind(path);
+    if (kind == CP_ENTRY_LINK) {
+        return 0;
+    }
+    if (kind != CP_ENTRY_FILE || !cp_platform_unlink(path)) {
+        return 1;
+    }
+    return symlink("b.dat", path) == 0 ? 0 : 1;
+}
+
+static int replace_stage_file_with_fifo(const char *sheet_path)
+{
+    char path[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, "a.dat", path) != 0) {
+        return 1;
+    }
+    CpEntryKind kind = cp_platform_entry_kind(path);
+    if (kind == CP_ENTRY_OTHER) {
+        return 0;
+    }
+    if (kind != CP_ENTRY_FILE || !cp_platform_unlink(path)) {
+        return 1;
+    }
+    return mkfifo(path, S_IRUSR | S_IWUSR) == 0 ? 0 : 1;
+}
+#endif
+
+static int link_stage_internal_dir(const char *sheet_path)
+{
+    char dir_a[CP_PATH_CAP];
+    char file_a[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, "a", dir_a) != 0
+        || stage_file_path(sheet_path, "a/data.bin", file_a) != 0) {
+        return 1;
+    }
+    CpEntryKind kind = cp_platform_entry_kind(dir_a);
+    if (kind == CP_ENTRY_LINK) {
+        return 0;
+    }
+    if (kind != CP_ENTRY_DIR || !cp_platform_unlink(file_a)
+        || !cp_platform_rmdir(dir_a)) {
+        return 1;
+    }
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (cp_platform_mkdir(dir_a) != CP_DIR_OK) {
+        return 1;
+    }
+    char target[CP_PATH_CAP];
+    char native[CP_PATH_CAP] = {0};
+    if (stage_file_path(sheet_path, "b", target) != 0) {
+        return 1;
+    }
+    for (size_t i = 0U; i < sizeof native && target[i] != '\0'; ++i) {
+        native[i] = target[i] == '/' ? '\\' : target[i];
+    }
+    if (!stub_junction(dir_a, native)) {
+        return 1;
+    }
+#else
+    if (symlink("b", dir_a) != 0) {
+        return 1;
+    }
+#endif
+    return 0;
+}
+
 static int create_deep_extra(const char *sheet_path)
 {
     char current[CP_PATH_CAP];
@@ -715,6 +789,20 @@ static int run_upgrade_stub(const char *directory, int argc, char **argv)
         && delete_stage_nonsheet(argv[3]) != 0) {
         return 2;
     }
+    if (marker_present(directory, "stub-upgrade-link-dir")
+        && link_stage_internal_dir(argv[3]) != 0) {
+        return 2;
+    }
+#ifndef COPPERLINE_TEST_WINDOWS
+    if (marker_present(directory, "stub-upgrade-link-file")
+        && link_stage_internal_file(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-fifo")
+        && replace_stage_file_with_fifo(argv[3]) != 0) {
+        return 2;
+    }
+#endif
     if (marker_present(directory, "stub-upgrade-fail")) {
         return 3;
     }
@@ -774,6 +862,9 @@ int main(int argc, char **argv)
 {
     if (argc < 1 || argv == NULL || argv[0] == NULL) {
         return 2;
+    }
+    if (argc == 3 && cp_text_is(argv[1], "--remove-link")) {
+        return cp_platform_remove_link(argv[2]) ? 0 : 1;
     }
     if (argc == 2 && cp_text_is(argv[1], "worker-sleep")) {
         cp_platform_sleep_ms(30000U);

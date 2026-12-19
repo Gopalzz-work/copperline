@@ -410,6 +410,13 @@ static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
     if (made != CP_DIR_OK) {
         return rt_set_io(error, "write_failed", "Cannot create the copy staging directory.");
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_stage_env_identity_fail(staging,
+                                        "COPPERLINE_TEST_STAGE_IDENTITY_FAIL")) {
+        return rt_set_io(error, "write_failed",
+            "Cannot establish the copy staging directory identity.");
+    }
+#endif
     if (!cp_platform_dir_identity(staging, owned)) {
         return rt_set_io(error, "write_failed",
             "Cannot establish the copy staging directory identity.");
@@ -421,6 +428,9 @@ static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
         }
         return rt_set_io(error, "write_failed", "Cannot resolve the copy staging directory.");
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(staging, "COPPERLINE_TEST_STAGE_SWAP_AFTER_CREATE");
+#endif
     return true;
 }
 
@@ -2049,6 +2059,9 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
         }
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(stage_root, "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH");
+#endif
     if (!cp_platform_rename(stage_root, dest)) {
         if (!rt_cleanup_tree(stage_root, &stage_identity)) {
             rt_set_cleanup_failed(&context->error);
