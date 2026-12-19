@@ -69,7 +69,7 @@ The graph is keyed by stable identity, not by display references:
 - pin key: `(instance_path, source_component_id, pin_number)`;
 - net key: `name`, with `source_net_id` as the stable net identity.
 
-`instance_path` is the containing group path, for example `/`, `/LEFT` or `/LEFT/INNER`. `display_reference` is only a label. Two components can share a display reference, for example `/LEFT` `R1` and `/RIGHT` `R1`.
+`instance_path` is the containing group path, for example `/`, `/LEFT` or `/LEFT/INNER`. A group path starts with `/`. Each nested group adds `/` and its name. The path capacity is 511 bytes plus the null terminator (512 bytes total, `CP_CIRCUIT_INSTANCE_CAP = 512`). A longer group path returns `limit_exceeded`. `display_reference` is only a label. Two components can share a display reference, for example `/LEFT` `R1` and `/RIGHT` `R1`.
 
 The normalized arrays have this deterministic order:
 
@@ -124,6 +124,7 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 | `pin_number` | 1 to 9999 |
 | Identifier field capacity | 64 bytes including the null byte (63 characters) |
 | Name and type capacity | 128 bytes including the null byte (127 characters) |
+| Instance path capacity | 512 bytes including the null byte (511 characters) |
 
 Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth and accepted-record string capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are syntax-checked only and retain no fields, so their unrecognized strings do not use the graph field capacity.
 

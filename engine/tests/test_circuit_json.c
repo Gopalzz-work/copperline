@@ -1803,8 +1803,13 @@ static int boundary_instance_path(TestEnv *env)
                             "instance path boundary") != 0) {
         return 1;
     }
+    const CpCircuitComponent *part = &env->graph_a.components[0];
     if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
-        || cp_circuit_find_component(&env->graph_a, expected, "c1") < 0) {
+        || cp_circuit_find_component(&env->graph_a, expected, "c1") < 0
+        || strlen(part->instance_path)
+           != (size_t)CP_CIRCUIT_INSTANCE_CAP - 1U
+        || strcmp(part->instance_path, expected) != 0
+        || part->instance_path[CP_CIRCUIT_INSTANCE_CAP - 1U] != '\0') {
         return fail_text("instance path boundary", "unexpected graph");
     }
     return 0;
