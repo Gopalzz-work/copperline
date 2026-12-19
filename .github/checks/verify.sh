@@ -151,7 +151,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_limits installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
-  unit_cmake_config)
+  installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
+  installed_roundtrip_real_kicad unit_cmake_config)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac

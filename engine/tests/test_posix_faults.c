@@ -17,9 +17,12 @@
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
+void cp_test_set_write_eintr(unsigned count);
+void cp_test_set_short_writes(unsigned count);
 unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+void cp_test_set_rename_unsupported(bool unavailable);
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
@@ -1305,6 +1308,809 @@ static int run_subreaper_zombie_test(const char *argv0)
 }
 #endif
 
+static bool file_text_is(const char *path, const char *expected) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    char buffer[64] = {0};
+    size_t got = fread(buffer, 1U, sizeof buffer - 1U, file);
+    if (fclose(file) != 0 || got >= sizeof buffer) {
+        return false;
+    }
+    buffer[got] = '\0';
+    return strcmp(buffer, expected) == 0;
+}
+
+static int run_rename_no_replace_test(void) // NOLINT(readability-function-size)
+{
+    const char *label = "rename no replace";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-rename-XXXXXX")
+        || mkdtemp(root) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failures = 0;
+    char from[CP_PATH_CAP];
+    char from2[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    char renamed[CP_PATH_CAP];
+    char empty_dir[CP_PATH_CAP];
+    char dangling[CP_PATH_CAP];
+    if (!canonicalize_fixture_root(root)
+        || !cp_path_join(from, root, "from.txt")
+        || !cp_path_join(from2, root, "from2.txt")
+        || !cp_path_join(target, root, "target.txt")
+        || !cp_path_join(renamed, root, "renamed.txt")
+        || !cp_path_join(empty_dir, root, "empty-dir")
+        || !cp_path_join(dangling, root, "dangling-link")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture paths failed");
+    }
+    if (write_test_file(from, "source", label) != 0
+        || write_test_file(from2, "source-two", label) != 0
+        || write_test_file(target, "keep", label) != 0) {
+        failures = 1;
+    }
+    if (failures == 0 && cp_platform_rename(from, target)) {
+        failures += fail_text(label, "rename replaced an existing file");
+    }
+    if (failures == 0 && (!file_text_is(target, "keep")
+                          || !file_text_is(from, "source"))) {
+        failures = fail_text(label, "existing file was modified on refusal");
+    }
+    if (failures == 0 && mkdir(empty_dir, S_IRWXU) != 0) {
+        failures = fail_text(label, "mkdir empty destination failed");
+    }
+    if (failures == 0 && cp_platform_rename(from, empty_dir)) {
+        failures += fail_text(label, "rename replaced an empty directory");
+    }
+    if (failures == 0 && cp_platform_path_kind(empty_dir) != CP_FS_DIR) {
+        failures = fail_text(label, "empty directory did not survive");
+    }
+    if (failures == 0 && symlink("missing-target", dangling) != 0) {
+        failures = fail_text(label, "dangling symlink setup failed");
+    }
+    if (failures == 0 && cp_platform_rename(from, dangling)) {
+        failures += fail_text(label, "rename replaced a dangling link");
+    }
+    if (failures == 0) {
+        char link_target[64] = {0};
+        ssize_t got = readlink(dangling, link_target, sizeof link_target - 1U);
+        if (got <= 0 || strcmp(link_target, "missing-target") != 0) {
+            failures = fail_text(label, "dangling link did not survive");
+        }
+    }
+    if (failures == 0 && !cp_platform_rename(from2, renamed)) {
+        failures = fail_text(label, "normal rename failed");
+    }
+    if (failures == 0 && (!file_text_is(renamed, "source-two")
+                          || cp_platform_path_kind(from2) != CP_FS_NONE)) {
+        failures = fail_text(label, "normal rename result differs");
+    }
+    cleanup_quiet(dangling, false);
+    cleanup_quiet(empty_dir, true);
+    cleanup_quiet(target, false);
+    cleanup_quiet(from, false);
+    cleanup_quiet(from2, false);
+    cleanup_quiet(renamed, false);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
+static bool join_to(char out[CP_PATH_CAP], const char *base, const char *name)
+{
+    return cp_path_join(out, base, name);
+}
+
+static int run_rename_fail_closed_test(void)
+{
+    const char *label = "rename unsupported fail closed";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-rename-closed-XXXXXX")
+        || mkdtemp(root) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failures = 0;
+    char from[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    if (!canonicalize_fixture_root(root)
+        || !cp_path_join(from, root, "from.txt")
+        || !cp_path_join(target, root, "target.txt")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture paths failed");
+    }
+    if (write_test_file(from, "keep-source", label) != 0) {
+        failures = 1;
+    }
+    cp_test_reset_faults();
+    cp_test_set_rename_unsupported(true);
+    bool renamed = failures == 0 ? cp_platform_rename(from, target) : false;
+    cp_test_reset_faults();
+    if (failures == 0 && renamed) {
+        failures = fail_text(label, "plain rename fallback ran when unsupported");
+    }
+    if (failures == 0 && !file_text_is(from, "keep-source")) {
+        failures = fail_text(label, "source changed on fail closed rename");
+    }
+    if (failures == 0 && cp_platform_entry_kind(target) != CP_ENTRY_NONE) {
+        failures = fail_text(label, "target appeared on fail closed rename");
+    }
+    if (failures == 0 && !cp_platform_rename(from, target)) {
+        failures = fail_text(label, "supported rename control failed");
+    }
+    if (failures == 0 && (!file_text_is(target, "keep-source")
+                          || cp_platform_entry_kind(from) != CP_ENTRY_NONE)) {
+        failures = fail_text(label, "supported rename control result differs");
+    }
+    cleanup_quiet(target, false);
+    cleanup_quiet(from, false);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
+static char g_create_swap_path[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_create_swap_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_create_swap_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void create_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CREATE_DISPOSE || g_create_swap_done) {
+        return;
+    }
+    g_create_swap_done = true;
+    if (rename(g_create_swap_path, g_create_swap_aside) != 0) {
+        return;
+    }
+    FILE *file = fopen(g_create_swap_path, "wb");
+    if (file == NULL) {
+        return;
+    }
+    if (fputs("victim\n", file) == EOF || fclose(file) != 0) {
+        return;
+    }
+}
+
+static int run_create_swap_disposal_test(void)
+{
+    const char *label = "create disposal path swap";
+    char root[CP_PATH_CAP] = {0};
+    char outside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-cswap-XXXXXX")
+        || mkdtemp(root) == NULL
+        || !cp_copy(outside, sizeof outside, "/tmp/copperline-cswap-out-XXXXXX")
+        || mkdtemp(outside) == NULL
+        || !canonicalize_fixture_root(root)
+        || !canonicalize_fixture_root(outside)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(outside, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char escape[CP_PATH_CAP];
+    char nested[CP_PATH_CAP];
+    char aside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(escape, root, "escape")
+        || !cp_path_join(nested, escape, "created.tmp")
+        || !cp_path_join(aside, outside, "aside.tmp")
+        || symlink(outside, escape) != 0) {
+        failures = fail_text(label, "symlink fixture setup failed");
+    }
+    if (failures == 0) {
+        if (!cp_copy(g_create_swap_path, sizeof g_create_swap_path, nested)
+            || !cp_copy(g_create_swap_aside, sizeof g_create_swap_aside, aside)) {
+            failures = fail_text(label, "hook path copy failed");
+        }
+    }
+    CpPlatformFile file;
+    g_create_swap_done = false;
+    cp_test_set_fs_hook(create_swap_hook);
+    if (failures == 0
+        && cp_platform_file_create(&file, root, nested) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "swapped create was not rejected");
+    }
+    cp_test_set_fs_hook(NULL);
+    if (failures == 0 && !file_text_is(nested, "victim\n")) {
+        failures = fail_text(label, "disposal deleted the replacement file");
+    }
+    cleanup_quiet(nested, false);
+    cleanup_quiet(aside, false);
+    cleanup_quiet(escape, false);
+    cleanup_quiet(root, true);
+    cleanup_quiet(outside, true);
+    return failures;
+}
+
+static char g_cleanup_child_path[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_child_target[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_swap_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void cleanup_child_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_CHILD || g_cleanup_swap_done) {
+        return;
+    }
+    g_cleanup_swap_done = true;
+    if (rename(g_cleanup_child_path, g_cleanup_child_aside) != 0) {
+        return;
+    }
+    if (symlink(g_cleanup_child_target, g_cleanup_child_path) != 0) {
+        return;
+    }
+}
+
+static int run_cleanup_dir_swap_test(void)
+{
+    const char *label = "cleanup directory swap";
+    char root[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    char aside_parent[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-XXXXXX")
+        || mkdtemp(root) == NULL
+        || !cp_copy(target, sizeof target, "/tmp/copperline-clean-target-XXXXXX")
+        || mkdtemp(target) == NULL
+        || !cp_copy(aside_parent, sizeof aside_parent, "/tmp/copperline-clean-aside-XXXXXX")
+        || mkdtemp(aside_parent) == NULL
+        || !canonicalize_fixture_root(root)
+        || !canonicalize_fixture_root(target)
+        || !canonicalize_fixture_root(aside_parent)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(target, true);
+        cleanup_quiet(aside_parent, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char child[CP_PATH_CAP];
+    char owned[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    char aside[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(child, root, "sub")
+        || !cp_path_join(owned, child, "owned.txt")
+        || !cp_path_join(keep, target, "keep.txt")
+        || !cp_path_join(aside, aside_parent, "moved")
+        || mkdir(child, S_IRWXU) != 0) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0 && write_test_file(owned, "owned\n", label) != 0) {
+        failures = 1;
+    }
+    if (failures == 0 && write_test_file(keep, "keep\n", label) != 0) {
+        failures = 1;
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        if (!cp_copy(g_cleanup_child_path, sizeof g_cleanup_child_path, child)
+            || !cp_copy(g_cleanup_child_aside, sizeof g_cleanup_child_aside, aside)
+            || !cp_copy(g_cleanup_child_target, sizeof g_cleanup_child_target, keep)) {
+            failures = fail_text(label, "hook path copy failed");
+        }
+    }
+    if (failures == 0) {
+        g_cleanup_swap_done = false;
+        cp_test_set_fs_hook(cleanup_child_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "swapped directory cleanup succeeded");
+        }
+    }
+    if (failures == 0 && !file_text_is(keep, "keep\n")) {
+        failures = fail_text(label, "cleanup deleted the unowned target");
+    }
+    cleanup_quiet(child, false);
+    cleanup_quiet(owned, false);
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    cleanup_quiet(keep, false);
+    cleanup_quiet(target, true);
+    cleanup_quiet(aside_parent, true);
+    return failures;
+}
+
+static int run_cleanup_missing_root_test(void)
+{
+    const char *label = "cleanup missing root";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-miss-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)
+        || !cp_copy(aside, sizeof aside, root)
+        || !cp_append(aside, sizeof aside, "-aside")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char inside[CP_PATH_CAP];
+    if (!cp_path_join(inside, root, "keep.txt")
+        || write_test_file(inside, "keep\n", label) != 0) {
+        cleanup_quiet(inside, false);
+        cleanup_quiet(root, true);
+        return 1;
+    }
+    CpDirIdentity id = {0U, 0U};
+    int failures = 0;
+    if (!cp_platform_dir_identity(root, &id)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0 && rename(root, aside) != 0) {
+        failures = fail_text(label, "rename aside failed");
+    }
+    if (failures == 0 && cp_platform_remove_owned_tree(root, &id)) {
+        failures = fail_text(label, "missing root cleanup claimed success");
+    }
+    if (failures == 0) {
+        char kept[CP_PATH_CAP];
+        if (!cp_path_join(kept, aside, "keep.txt")
+            || !file_text_is(kept, "keep\n")) {
+            failures = fail_text(label, "aside owned tree was changed");
+        }
+    }
+    char aside_keep[CP_PATH_CAP];
+    if (cp_path_join(aside_keep, aside, "keep.txt")) {
+        cleanup_quiet(aside_keep, false);
+    }
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
+static char g_cleanup_final_root[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char g_cleanup_final_aside[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool g_cleanup_final_done; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void cleanup_final_swap_hook(int event)
+{
+    if (event != CP_TEST_FS_CLEANUP_FINAL || g_cleanup_final_done) {
+        return;
+    }
+    g_cleanup_final_done = true;
+    if (rename(g_cleanup_final_root, g_cleanup_final_aside) != 0) {
+        return;
+    }
+    if (mkdir(g_cleanup_final_root, S_IRWXU) != 0) {
+        return;
+    }
+}
+
+static int run_cleanup_final_swap_test(void)
+{
+    const char *label = "cleanup final root swap";
+    char root[CP_PATH_CAP] = {0};
+    char aside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-clean-final-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)
+        || !cp_copy(aside, sizeof aside, root)
+        || !cp_append(aside, sizeof aside, "-aside")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    CpDirIdentity id = {0U, 0U};
+    int failures = 0;
+    if (!cp_platform_dir_identity(root, &id)
+        || !cp_copy(g_cleanup_final_root, sizeof g_cleanup_final_root, root)
+        || !cp_copy(g_cleanup_final_aside, sizeof g_cleanup_final_aside, aside)) {
+        failures = fail_text(label, "root identity failed");
+    }
+    if (failures == 0) {
+        g_cleanup_final_done = false;
+        cp_test_set_fs_hook(cleanup_final_swap_hook);
+        bool removed = cp_platform_remove_owned_tree(root, &id);
+        cp_test_set_fs_hook(NULL);
+        if (removed) {
+            failures = fail_text(label, "final root swap cleanup succeeded");
+        } else if (!g_cleanup_final_done) {
+            failures = fail_text(label, "final root swap hook did not run");
+        }
+    }
+    if (failures == 0 && cp_platform_path_kind(root) != CP_FS_DIR) {
+        failures = fail_text(label, "unowned final replacement was removed");
+    }
+    cleanup_quiet(aside, true);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
+static int run_stage_handle_isolation_test(void)
+{
+    const char *label = "stage handle isolation";
+    char parent_path[CP_PATH_CAP] = {0};
+    if (!cp_copy(parent_path, sizeof parent_path, "/tmp/copperline-stage-ref-XXXXXX")
+        || mkdtemp(parent_path) == NULL
+        || !canonicalize_fixture_root(parent_path)) {
+        cleanup_quiet(parent_path, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char stage_path[CP_PATH_CAP];
+    char aside_path[CP_PATH_CAP];
+    char target_path[CP_PATH_CAP];
+    char published_path[CP_PATH_CAP];
+    char aside_pinned[CP_PATH_CAP];
+    char target_pinned[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(stage_path, parent_path, "stage")
+        || !cp_path_join(aside_path, parent_path, "aside")
+        || !cp_path_join(target_path, parent_path, "target")
+        || !cp_path_join(published_path, parent_path, "published")
+        || !cp_path_join(aside_pinned, aside_path, "pinned.txt")
+        || !cp_path_join(target_pinned, target_path, "pinned.txt")
+        || mkdir(target_path, S_IRWXU) != 0) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    CpDirRef parent;
+    CpDirRef stage;
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&stage);
+    CpDirIdentity owned = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_open(&parent, parent_path)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "stage create failed");
+    }
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "leaf.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "leaf\n", 5U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "initial file write failed");
+    }
+    if (failures == 0 && (rename(stage_path, aside_path) != 0
+        || symlink(target_path, stage_path) != 0)) {
+        failures = fail_text(label, "stage replacement failed");
+    }
+    if (failures == 0 && cp_platform_entry_kind_at(&parent, "stage") != CP_ENTRY_LINK) {
+        failures = fail_text(label, "replacement link was not classified as a link");
+    }
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "pinned.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "pin\n", 4U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "pinned write failed");
+    }
+    if (failures == 0 && !file_text_is(aside_pinned, "pin\n")) {
+        failures = fail_text(label, "pinned write left the owned tree");
+    }
+    if (failures == 0 && cp_platform_entry_kind(target_pinned) != CP_ENTRY_NONE) {
+        failures = fail_text(label, "pinned write reached the unowned target");
+    }
+    if (failures == 0 && cp_platform_publish(&parent, "stage", &stage, &owned,
+                                             "published")) {
+        failures = fail_text(label, "publish accepted a replacement root");
+    }
+    if (failures == 0 && cp_platform_entry_kind(published_path) != CP_ENTRY_NONE) {
+        failures = fail_text(label, "replacement root was published");
+    }
+    if (failures == 0 && cp_platform_remove_owned_at(&parent, "stage", stage_path,
+                                                     &stage, &owned)) {
+        failures = fail_text(label, "cleanup accepted a replacement root");
+    }
+    if (failures == 0 && (cp_platform_path_kind(target_path) != CP_FS_DIR
+                          || cp_platform_entry_kind_at(&parent, "stage") != CP_ENTRY_LINK)) {
+        failures = fail_text(label, "cleanup removed the unowned replacement");
+    }
+    bool stage_closed = cp_platform_dir_close(&stage);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    if ((!stage_closed || !parent_closed) && failures == 0) {
+        failures = fail_text(label, "directory close failed");
+    }
+    cleanup_quiet(stage_path, false);
+    char aside_leaf[CP_PATH_CAP];
+    if (cp_path_join(aside_leaf, aside_path, "leaf.txt")) {
+        cleanup_quiet(aside_leaf, false);
+    }
+    cleanup_quiet(aside_pinned, false);
+    cleanup_quiet(aside_path, true);
+    cleanup_quiet(target_path, true);
+    cleanup_quiet(parent_path, true);
+    return failures;
+}
+
+static int run_stage_publish_ref_test(void)
+{
+    const char *label = "stage publish reference";
+    char parent_path[CP_PATH_CAP] = {0};
+    if (!cp_copy(parent_path, sizeof parent_path, "/tmp/copperline-stage-pub-XXXXXX")
+        || mkdtemp(parent_path) == NULL
+        || !canonicalize_fixture_root(parent_path)) {
+        cleanup_quiet(parent_path, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char stage_path[CP_PATH_CAP];
+    char dest_path[CP_PATH_CAP];
+    char dest_file[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(stage_path, parent_path, "stage")
+        || !cp_path_join(dest_path, parent_path, "dest")
+        || !cp_path_join(dest_file, dest_path, "file.txt")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    CpDirRef parent;
+    CpDirRef stage;
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&stage);
+    CpDirIdentity owned = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_open(&parent, parent_path)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "stage create failed");
+    }
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "file.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "data\n", 5U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "file write failed");
+    }
+    if (failures == 0 && !cp_platform_publish(&parent, "stage", &stage, &owned, "dest")) {
+        failures = fail_text(label, "publish failed");
+    }
+    if (failures == 0 && (!file_text_is(dest_file, "data\n")
+                          || cp_platform_entry_kind(stage_path) != CP_ENTRY_NONE)) {
+        failures = fail_text(label, "publish result differs");
+    }
+    bool stage_closed = cp_platform_dir_close(&stage);
+    if (failures == 0 && !stage_closed) {
+        failures = fail_text(label, "stage close failed");
+    }
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "second stage create failed");
+    }
+    if (failures == 0 && cp_platform_publish(&parent, "stage", &stage, &owned, "dest")) {
+        failures = fail_text(label, "publish replaced an existing destination");
+    }
+    if (failures == 0 && !cp_platform_remove_owned_at(&parent, "stage", stage_path,
+                                                      &stage, &owned)) {
+        failures = fail_text(label, "cleanup of unused stage failed");
+    }
+    bool stage_closed2 = cp_platform_dir_close(&stage);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    if ((!stage_closed2 || !parent_closed) && failures == 0) {
+        failures = fail_text(label, "close failed");
+    }
+    cleanup_quiet(dest_file, false);
+    cleanup_quiet(dest_path, true);
+    cleanup_quiet(stage_path, false);
+    cleanup_quiet(parent_path, true);
+    return failures;
+}
+
+static int run_write_create_checks(const char *root, const char *outside, // NOLINT(readability-function-size,bugprone-easily-swappable-parameters)
+                                   const char *label)
+{
+    char dir[CP_PATH_CAP];
+    char missing_dir[CP_PATH_CAP];
+    char file[CP_PATH_CAP];
+    char short_file[CP_PATH_CAP];
+    char eintr_file[CP_PATH_CAP];
+    char fail_file[CP_PATH_CAP];
+    char escape[CP_PATH_CAP];
+    char nested[CP_PATH_CAP];
+    char outside_created[CP_PATH_CAP];
+    if (!join_to(dir, root, "created-dir")
+        || !join_to(missing_dir, root, "missing-parent/child")
+        || !join_to(file, root, "file.txt")
+        || !join_to(short_file, root, "short.txt")
+        || !join_to(eintr_file, root, "eintr.txt")
+        || !join_to(fail_file, root, "fail.txt")
+        || !join_to(escape, root, "escape")
+        || !join_to(nested, escape, "created.tmp")
+        || !join_to(outside_created, outside, "created.tmp")) {
+        return fail_text(label, "path join failed");
+    }
+    int failures = 0;
+    if (cp_platform_mkdir(dir) != CP_DIR_OK
+        || cp_platform_mkdir(dir) != CP_DIR_EXISTS
+        || cp_platform_mkdir(missing_dir) != CP_DIR_ERROR) {
+        failures = fail_text(label, "mkdir semantics differ");
+    }
+    CpPlatformFile file_handle;
+    CpFileResult created = cp_platform_file_create(&file_handle, root, file);
+    if (failures == 0 && (created != CP_FILE_OK
+        || cp_platform_file_write(&file_handle, "one", 3U) != CP_FILE_OK
+        || !cp_platform_file_close(&file_handle)
+        || cp_platform_entry_kind(file) != CP_ENTRY_FILE)) {
+        failures = fail_text(label, "file create or write failed");
+    }
+    if (failures == 0 && check_regular_read(root, file, "one", label) != 0) {
+        failures = fail_text(label, "file content differs");
+    }
+    if (failures == 0
+        && cp_platform_file_create(&file_handle, root, file) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "exclusive create accepted existing file");
+    }
+    if (failures == 0 && check_regular_read(root, file, "one", label) != 0) {
+        failures = fail_text(label, "exclusive create changed existing file");
+    }
+    unsigned long long size = 0ULL;
+    if (failures == 0 && (!cp_platform_file_size(file, &size) || size != 3ULL)) {
+        failures = fail_text(label, "file size differs");
+    }
+    if (failures == 0) {
+        cp_test_reset_faults();
+        cp_test_set_short_writes(2U);
+        created = cp_platform_file_create(&file_handle, root, short_file);
+        bool ok = (bool)(created == CP_FILE_OK
+            && cp_platform_file_write(&file_handle, "abcdefgh", 8U) == CP_FILE_OK
+            && cp_platform_file_close(&file_handle));
+        cp_test_reset_faults();
+        if (!ok || check_regular_read(root, short_file, "abcdefgh", label) != 0) {
+            failures = fail_text(label, "short write retry failed");
+        }
+    }
+    if (failures == 0) {
+        cp_test_reset_faults();
+        cp_test_set_write_eintr(1U);
+        created = cp_platform_file_create(&file_handle, root, eintr_file);
+        bool ok = (bool)(created == CP_FILE_OK
+            && cp_platform_file_write(&file_handle, "xyz", 3U) == CP_FILE_OK
+            && cp_platform_file_close(&file_handle));
+        cp_test_reset_faults();
+        if (!ok || check_regular_read(root, eintr_file, "xyz", label) != 0) {
+            failures = fail_text(label, "one write EINTR did not recover");
+        }
+    }
+    if (failures == 0) {
+        cp_test_reset_faults();
+        cp_test_set_write_eintr(1000U);
+        created = cp_platform_file_create(&file_handle, root, fail_file);
+        bool ok = (bool)(created == CP_FILE_OK);
+        CpFileResult wrote = ok ? cp_platform_file_write(&file_handle, "no", 2U)
+                                : CP_FILE_UNREADABLE;
+        bool closed = true;
+        if (ok && !cp_platform_file_close(&file_handle)) {
+            closed = false;
+        }
+        cp_test_reset_faults();
+        if (!ok || wrote != CP_FILE_UNREADABLE || !closed
+            || !cp_platform_file_size(fail_file, &size) || size != 0ULL) {
+            failures = fail_text(label, "persistent write EINTR was not bounded");
+        }
+    }
+    if (failures == 0) {
+        CpFileResult opened = cp_platform_file_open(&file_handle, root, file);
+        CpFileResult wrote = opened == CP_FILE_OK
+            ? cp_platform_file_write(&file_handle, "x", 1U) : CP_FILE_OK;
+        bool closed = true;
+        if (opened == CP_FILE_OK && !cp_platform_file_close(&file_handle)) {
+            closed = false;
+        }
+        if (opened != CP_FILE_OK || wrote != CP_FILE_UNREADABLE || !closed) {
+            failures = fail_text(label, "read-only write failure differs");
+        }
+    }
+    if (failures == 0) {
+        if (symlink(outside, escape) != 0) {
+            failures = fail_text(label, "confinement symlink setup failed");
+        } else if (cp_platform_file_create(&file_handle, root, nested)
+                       != CP_FILE_UNREADABLE
+                   || cp_platform_entry_kind(outside_created) != CP_ENTRY_NONE) {
+            failures = fail_text(label, "confined create denial failed");
+        }
+    }
+    if (failures == 0
+        && cp_platform_file_create(&file_handle, root, dir) != CP_FILE_UNREADABLE) {
+        failures = fail_text(label, "directory create was accepted");
+    }
+    if (failures == 0 && cp_platform_entry_kind(dir) != CP_ENTRY_DIR) {
+        failures = fail_text(label, "directory disappeared after create refusal");
+    }
+    cleanup_quiet(nested, false);
+    cleanup_quiet(outside_created, false);
+    cleanup_quiet(file, false);
+    cleanup_quiet(short_file, false);
+    cleanup_quiet(eintr_file, false);
+    cleanup_quiet(fail_file, false);
+    cleanup_quiet(escape, false);
+    cleanup_quiet(dir, true);
+    return failures;
+}
+
+static int run_fs_ops_checks(const char *root, const char *outside, // NOLINT(readability-function-size,bugprone-easily-swappable-parameters)
+                             const char *label)
+{
+    char file[CP_PATH_CAP];
+    char empty_dir[CP_PATH_CAP];
+    char full_dir[CP_PATH_CAP];
+    char inside[CP_PATH_CAP];
+    char link_path[CP_PATH_CAP];
+    char keep[CP_PATH_CAP];
+    char missing[CP_PATH_CAP];
+    if (!join_to(file, root, "ops.txt")
+        || !join_to(empty_dir, root, "empty-dir")
+        || !join_to(full_dir, root, "full-dir")
+        || !join_to(inside, full_dir, "keep.txt")
+        || !join_to(link_path, root, "link-out")
+        || !join_to(keep, outside, "keep.txt")
+        || !join_to(missing, root, "missing.txt")) {
+        return fail_text(label, "ops path join failed");
+    }
+    int failures = write_test_file(file, "12345", label);
+    if (failures == 0 && cp_platform_mkdir(empty_dir) != CP_DIR_OK) {
+        failures = fail_text(label, "empty dir setup failed");
+    }
+    if (failures == 0 && cp_platform_mkdir(full_dir) != CP_DIR_OK) {
+        failures = fail_text(label, "full dir setup failed");
+    }
+    if (failures == 0 && write_test_file(inside, "five", label) != 0) {
+        failures = fail_text(label, "nested file setup failed");
+    }
+    if (failures == 0 && write_test_file(keep, "keep", label) != 0) {
+        failures = fail_text(label, "outside keep setup failed");
+    }
+    if (failures == 0 && symlink(outside, link_path) != 0) {
+        failures = fail_text(label, "link setup failed");
+    }
+    unsigned long long size = 0ULL;
+    if (failures == 0
+        && (!cp_platform_file_size(file, &size) || size != 5ULL
+            || cp_platform_file_size(empty_dir, &size)
+            || cp_platform_file_size(missing, &size))) {
+        failures = fail_text(label, "file size boundaries differ");
+    }
+    if (failures == 0
+        && (cp_platform_entry_kind(file) != CP_ENTRY_FILE
+            || cp_platform_entry_kind(empty_dir) != CP_ENTRY_DIR
+            || cp_platform_entry_kind(link_path) != CP_ENTRY_LINK
+            || cp_platform_entry_kind(missing) != CP_ENTRY_NONE)) {
+        failures = fail_text(label, "entry kinds differ");
+    }
+    if (failures == 0 && !cp_platform_remove_link(link_path)) {
+        failures = fail_text(label, "remove link failed");
+    }
+    if (failures == 0 && (cp_platform_entry_kind(link_path) != CP_ENTRY_NONE
+                          || !file_text_is(keep, "keep"))) {
+        failures = fail_text(label, "remove link followed or kept link");
+    }
+    if (failures == 0 && (!cp_platform_rmdir(empty_dir)
+                          || !cp_platform_rmdir(empty_dir)
+                          || cp_platform_rmdir(full_dir)
+                          || cp_platform_entry_kind(full_dir) != CP_ENTRY_DIR)) {
+        failures = fail_text(label, "rmdir semantics differ");
+    }
+    if (failures == 0 && (!cp_platform_unlink(file)
+                          || !cp_platform_unlink(file)
+                          || cp_platform_unlink(full_dir))) {
+        failures = fail_text(label, "unlink semantics differ");
+    }
+    cleanup_quiet(link_path, false);
+    cleanup_quiet(keep, false);
+    cleanup_quiet(inside, false);
+    cleanup_quiet(file, false);
+    cleanup_quiet(inside, false);
+    cleanup_quiet(empty_dir, true);
+    cleanup_quiet(full_dir, true);
+    return failures;
+}
+
+static int run_write_adapter_tests(void)
+{
+    const char *label = "write adapters";
+    char root[CP_PATH_CAP] = {0};
+    char outside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-write-XXXXXX")
+        || mkdtemp(root) == NULL
+        || !canonicalize_fixture_root(root)
+        || !cp_copy(outside, sizeof outside, "/tmp/copperline-write-out-XXXXXX")
+        || mkdtemp(outside) == NULL
+        || !canonicalize_fixture_root(outside)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(outside, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    int failures = run_write_create_checks(root, outside, label);
+    if (failures == 0) {
+        failures = run_fs_ops_checks(root, outside, label);
+    }
+    cleanup_quiet(root, true);
+    cleanup_quiet(outside, true);
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -1321,6 +2127,15 @@ int main(int argc, char **argv)
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
+    failures += run_rename_no_replace_test();
+    failures += run_rename_fail_closed_test();
+    failures += run_write_adapter_tests();
+    failures += run_create_swap_disposal_test();
+    failures += run_cleanup_dir_swap_test();
+    failures += run_cleanup_missing_root_test();
+    failures += run_cleanup_final_swap_test();
+    failures += run_stage_handle_isolation_test();
+    failures += run_stage_publish_ref_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

@@ -1,0 +1,13 @@
+{
+  "board": {},
+  "boards": [],
+  "meta": {
+    "filename": "roundtrip-mini.kicad_pro",
+    "version": 3
+  },
+  "schematic": {},
+  "sheets": [],
+  "text_variables": {
+    "DESIGN": "Roundtrip Mini"
+  }
+}

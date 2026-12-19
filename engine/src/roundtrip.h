@@ -1,0 +1,95 @@
+#ifndef COPPERLINE_ROUNDTRIP_H
+#define COPPERLINE_ROUNDTRIP_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "cp_limits.h"
+#include "inspect.h"
+#include "status.h"
+
+typedef enum {
+    CP_RT_MODE_ROUND_TRIP = 0,
+    CP_RT_MODE_TOOLCHAIN_ONLY = 1,
+    CP_RT_MODE_CONVERT = 2
+} CpRoundtripMode;
+
+typedef struct {
+    const char *project_path;
+    const char *copy_path;
+    const char *edit_sheet;
+    const char *edit_reference;
+    const char *edit_value;
+    bool edit_requested;
+    CpRoundtripMode mode;
+} CpRoundtripRequest;
+
+typedef struct {
+    bool recorded_present;
+    char recorded_schema[48];
+    char recorded_adapter[32];
+    char recorded_profile_id[48];
+    char recorded_build_version[CP_VERSION_CAP];
+    char recorded_build_commit[CP_COMMIT_CAP];
+    char recorded_symbols_fp[32];
+    char recorded_footprints_fp[32];
+    bool selected_present;
+    char selected_cli[CP_PATH_CAP];
+    char selected_library_root[CP_PATH_CAP];
+    char selected_source[24];
+    char selected_version[CP_VERSION_CAP];
+    char selected_commit[CP_COMMIT_CAP];
+    char selected_exact_build[CP_EXACT_BUILD_CAP];
+    char selected_compatibility[24];
+    char selection_reason[32];
+    bool symbols_ok;
+    bool footprints_ok;
+    char symbols_fp[32];
+    char footprints_fp[32];
+    unsigned symbols_table_format;
+    unsigned symbols_sample_format;
+    unsigned footprints_table_format;
+    unsigned footprints_sample_format;
+} CpRoundtripToolchain;
+
+typedef struct {
+    CpRoundtripMode mode;
+    char source_directory[CP_PATH_CAP];
+    char copy_directory[CP_PATH_CAP];
+    char project_name[CP_NAME_CAP];
+    unsigned project_version;
+    unsigned root_format;
+    size_t sheet_count;
+    size_t parts_count;
+    size_t nets_count;
+    size_t file_count;
+    CpRoundtripToolchain toolchain;
+    bool edit_present;
+    char edit_sheet[CP_SHEET_FILE_CAP];
+    char edit_reference[CP_NAME_CAP];
+    char edit_old_value[CP_NAME_CAP];
+    char edit_new_value[CP_NAME_CAP];
+    bool formats_unchanged;
+    bool libraries_unchanged;
+    bool patch;
+    bool conversion_required;
+    bool conversion_performed;
+    bool semantic_identity_preserved;
+    unsigned format_schematic;
+    unsigned format_symbol;
+    unsigned format_footprint;
+    unsigned format_table;
+    unsigned source_formats[CP_MAX_SHEETS];
+    size_t source_format_count;
+    char converted_sheets[CP_MAX_SHEETS][CP_SHEET_FILE_CAP];
+    size_t converted_sheet_count;
+    char changed_files[CP_MAX_SHEETS + 1U][CP_SHEET_FILE_CAP];
+    size_t changed_count;
+    char summary[CP_SUMMARY_CAP];
+} CpRoundtripResult;
+
+void cp_roundtrip_result_init(CpRoundtripResult *result);
+const char *cp_roundtrip_mode_name(CpRoundtripMode mode);
+bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
+                      CpRoundtripResult *result);
+
+#endif
