@@ -231,13 +231,15 @@ PWR-01 (brief#load): is the 2 A load continuous or peak?
 - A case that is not ambiguous is rejected with `not_ambiguous`.
 - If the case already has a load mode condition, the function updates it in place. The trace and question use that condition's actual name.
 - Otherwise the function adds one condition named `load_mode` if capacity permits. A full condition list is rejected with `limit_exceeded`.
-- A rejected resolution does not change the requirement.
+- If the case has no load mode condition and another condition already uses the name `load_mode`, the function rejects the resolution with `duplicate_condition`.
+- A rejected resolution does not change the requirement and does not write a trace.
 
 On success, the function returns a `CpResolutionTrace`.
 The trace stores the requirement ID, original brief reference and excerpt, subject, point, condition name, stated load values, chosen mode and resolution source.
 The trace uses the same source clause and condition name as the reported question.
 The requirement keeps its original source clauses.
 The original question and resolution remain traceable to the same brief clause.
+A successful resolution of an otherwise valid requirement yields a requirement that passes `cp_requirement_validate_one`.
 
 ## JSON schema
 

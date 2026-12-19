@@ -368,6 +368,23 @@ static void build_trace(const CpRequirement *requirement,
                     spec->resolution_source);
 }
 
+static bool condition_name_in_use(const CpOperatingCase *operating_case,
+                                  const char *name)
+{
+    if (operating_case == NULL || name == NULL) {
+        return false;
+    }
+    size_t limit = operating_case->condition_count < CP_REQ_MAX_CONDITIONS
+        ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+    for (size_t i = 0U; i < limit; ++i) {
+        if (trace_text_equal(operating_case->conditions[i].name, name,
+                             CP_REQ_CONDITION_CAP)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
 {
     CpCondition *condition =
@@ -421,6 +438,13 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
     }
     size_t mode_index = 0U;
     bool has_mode = find_mode_condition(operating_case, &mode_index);
+    if (!has_mode
+        && condition_name_in_use(operating_case,
+                                 default_mode_condition_name)) {
+        trace_diagnostic(report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                         requirement->id, "load_mode name collision");
+        return false;
+    }
     if (!has_mode
         && operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
         trace_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, requirement->id,

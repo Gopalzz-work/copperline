@@ -997,6 +997,288 @@ static void test_ac4_missing_source_clause_fallback(TestState *state)
                "AC4 trace stays consistent when no clause matches");
 }
 
+static void build_two_ambiguous_cases(TestState *state,
+                                      CpRequirement *requirement)
+{
+    build_ambiguous_load_requirement(state, requirement);
+    requirement->case_count = 2U;
+    requirement->cases[1] = requirement->cases[0];
+    requirement->cases[1].point = CP_OPERATING_TRANSIENT;
+    requirement->cases[1].conditions[1].min = q_value(3, 0, CP_UNIT_A);
+    requirement->cases[1].conditions[1].max = q_value(3, 0, CP_UNIT_A);
+}
+
+static bool quantities_equal(CpQuantity left, CpQuantity right)
+{
+    return (bool)(left.value_micro == right.value_micro
+                  && left.unit == right.unit);
+}
+
+static bool conditions_equal(const CpCondition *left,
+                             const CpCondition *right)
+{
+    return (bool)(strcmp(left->name, right->name) == 0
+                  && left->kind == right->kind
+                  && quantities_equal(left->min, right->min)
+                  && quantities_equal(left->max, right->max)
+                  && left->load_mode == right->load_mode);
+}
+
+static bool operating_cases_equal(const CpOperatingCase *left,
+                                  const CpOperatingCase *right)
+{
+    if (left->point != right->point
+        || left->condition_count != right->condition_count) {
+        return false;
+    }
+    for (size_t i = 0U;
+         i < left->condition_count && i < CP_REQ_MAX_CONDITIONS; ++i) {
+        if (!conditions_equal(&left->conditions[i], &right->conditions[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool sources_equal(const CpRequirement *left,
+                          const CpRequirement *right)
+{
+    if (left->source_count != right->source_count) {
+        return false;
+    }
+    for (size_t i = 0U; i < left->source_count && i < CP_REQ_MAX_SOURCES; ++i) {
+        if (strcmp(left->sources[i].reference,
+                   right->sources[i].reference) != 0
+            || strcmp(left->sources[i].excerpt,
+                      right->sources[i].excerpt) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool verifications_equal(const CpRequirement *left,
+                                const CpRequirement *right)
+{
+    if (left->verification_count != right->verification_count) {
+        return false;
+    }
+    for (size_t i = 0U;
+         i < left->verification_count && i < CP_REQ_MAX_VERIFICATIONS; ++i) {
+        if (strcmp(left->verifications[i].name,
+                   right->verifications[i].name) != 0
+            || left->verifications[i].kind != right->verifications[i].kind
+            || left->verifications[i].stages != right->verifications[i].stages) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool requirements_equal(const CpRequirement *left,
+                               const CpRequirement *right)
+{
+    if (strcmp(left->id, right->id) != 0
+        || !sources_equal(left, right)
+        || strcmp(left->subject, right->subject) != 0
+        || left->measurement != right->measurement
+        || left->limits.has_min != right->limits.has_min
+        || left->limits.has_max != right->limits.has_max
+        || !quantities_equal(left->limits.min, right->limits.min)
+        || !quantities_equal(left->limits.max, right->limits.max)
+        || left->case_count != right->case_count
+        || !verifications_equal(left, right)
+        || left->mandatory != right->mandatory) {
+        return false;
+    }
+    for (size_t i = 0U; i < left->case_count && i < CP_REQ_MAX_CASES; ++i) {
+        if (!operating_cases_equal(&left->cases[i], &right->cases[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool traces_equal(const CpResolutionTrace *left,
+                         const CpResolutionTrace *right)
+{
+    return (bool)(strcmp(left->requirement_id, right->requirement_id) == 0
+                  && strcmp(left->source_reference,
+                            right->source_reference) == 0
+                  && strcmp(left->source_excerpt,
+                            right->source_excerpt) == 0
+                  && strcmp(left->subject, right->subject) == 0
+                  && left->point == right->point
+                  && strcmp(left->condition_name, right->condition_name) == 0
+                  && quantities_equal(left->min, right->min)
+                  && quantities_equal(left->max, right->max)
+                  && left->resolved_mode == right->resolved_mode
+                  && strcmp(left->resolution_source,
+                            right->resolution_source) == 0);
+}
+
+static void set_trace_sentinel(CpResolutionTrace *trace)
+{
+    copy_text(trace->requirement_id, sizeof trace->requirement_id, "SENTINEL");
+    copy_text(trace->source_reference, sizeof trace->source_reference,
+              "sentinel#ref");
+    copy_text(trace->source_excerpt, sizeof trace->source_excerpt,
+              "sentinel excerpt");
+    copy_text(trace->subject, sizeof trace->subject, "sentinel subject");
+    trace->point = CP_OPERATING_TRANSIENT;
+    copy_text(trace->condition_name, sizeof trace->condition_name,
+              "sentinel condition");
+    trace->min = q_value(9, 0, CP_UNIT_V);
+    trace->max = q_value(9, 0, CP_UNIT_V);
+    trace->resolved_mode = CP_LOAD_MODE_PEAK;
+    copy_text(trace->resolution_source, sizeof trace->resolution_source,
+              "sentinel:source");
+}
+
+static void test_ac4_resolution_name_collision(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirement snapshot;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    CpResolutionTrace saved_trace;
+    build_ambiguous_load_requirement(state, &requirement);
+    add_quantity(state, &requirement.cases[0], "load_mode",
+                 q_value(1, 0, CP_UNIT_V), q_value(1, 0, CP_UNIT_V));
+    snapshot = requirement;
+    set_trace_sentinel(&trace);
+    saved_trace = trace;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                              "PWR-01") ? 1 : 0,
+               "AC4 collision case is valid except for ambiguity");
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement,
+                                                        CP_OPERATING_NOMINAL,
+                                                        CP_LOAD_MODE_CONTINUOUS,
+                                                        "engineer:review-1",
+                                                        &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                             "PWR-01")
+               && requirements_equal(&requirement, &snapshot)
+               && traces_equal(&trace, &saved_trace) ? 1 : 0,
+               "AC4 resolution refuses load_mode collision without mutation or trace");
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                              "PWR-01")
+               && requirement.cases[0].condition_count == 4U ? 1 : 0,
+               "AC4 colliding case stays ambiguous without a duplicate name");
+}
+
+static void test_ac4_two_ambiguous_questions(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    build_two_ambiguous_cases(state, &requirement);
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 2U
+               && cp_requirement_questions(&requirement, &questions)
+               && questions.count == 2U
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0
+               && strcmp(questions.items[1].prompt,
+                         "PWR-01 (brief#load): is the 3 A load continuous or peak?")
+                    == 0
+               && questions.items[1].point == CP_OPERATING_TRANSIENT ? 1 : 0,
+               "AC4 two ambiguous cases report both questions");
+}
+
+static void test_ac4_resolution_preserves_other_questions(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    CpOperatingCase transient_snapshot;
+    build_two_ambiguous_cases(state, &requirement);
+    transient_snapshot = requirement.cases[1];
+    check_bool(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_CONTINUOUS,
+                                                       "engineer:review-1",
+                                                       &report, &trace),
+               "AC4 nominal resolution succeeds with another open case");
+    check_cond(state,
+               !cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               && requirement.cases[0].condition_count == 4U
+               && requirement.cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && operating_cases_equal(&requirement.cases[1],
+                                        &transient_snapshot)
+               && trace.point == CP_OPERATING_NOMINAL
+               && strcmp(trace.source_reference, "brief#load") == 0
+               && strcmp(trace.condition_name, "load") == 0
+               && trace.min.value_micro
+                    == q_value(2, 0, CP_UNIT_A).value_micro
+               && trace.resolved_mode == CP_LOAD_MODE_CONTINUOUS ? 1 : 0,
+               "AC4 nominal resolution leaves the transient case unchanged");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && questions.items[0].point == CP_OPERATING_TRANSIENT
+               && strcmp(questions.items[0].source_reference, "brief#load") == 0
+               && strcmp(questions.items[0].source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(questions.items[0].condition_name, "load") == 0
+               && questions.items[0].min.value_micro
+                    == q_value(3, 0, CP_UNIT_A).value_micro
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the 3 A load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "AC4 resolution preserves the other case question");
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                              "PWR-01") ? 1 : 0,
+               "AC4 resolved nominal case leaves only transient ambiguous");
+}
+
+static void test_ac4_resolve_all_cases_valid(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_two_ambiguous_cases(state, &requirement);
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                                                       CP_OPERATING_NOMINAL,
+                                                       CP_LOAD_MODE_CONTINUOUS,
+                                                       "engineer:review-1",
+                                                       &report, &trace)
+               && cp_requirement_resolve_load_mode(&requirement,
+                                                   CP_OPERATING_TRANSIENT,
+                                                   CP_LOAD_MODE_PEAK,
+                                                   "engineer:review-2",
+                                                   &report, &trace)
+               && requirement.cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && requirement.cases[1].conditions[3].load_mode
+                    == CP_LOAD_MODE_PEAK
+               && trace.point == CP_OPERATING_TRANSIENT
+               && trace.resolved_mode == CP_LOAD_MODE_PEAK
+               && strcmp(trace.resolution_source, "engineer:review-2") == 0
+               ? 1 : 0,
+               "AC4 both resolutions succeed and update their own cases");
+    check_cond(state, cp_requirement_validate_one(&requirement, &report)
+               && report.ok && report.count == 0U
+               && cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U ? 1 : 0,
+               "AC4 resolving both cases yields a valid requirement");
+}
+
 static void test_ac4_explicit_unspecified_mode(TestState *state)
 {
     CpRequirement requirement;
@@ -1139,6 +1421,10 @@ int main(void)
     test_ac4_question_source_order_independent(&state);
     test_ac4_custom_load_mode_condition_name(&state);
     test_ac4_missing_source_clause_fallback(&state);
+    test_ac4_resolution_name_collision(&state);
+    test_ac4_two_ambiguous_questions(&state);
+    test_ac4_resolution_preserves_other_questions(&state);
+    test_ac4_resolve_all_cases_valid(&state);
     test_ac4_explicit_unspecified_mode(&state);
     test_set_capacity(&state);
     test_count_limits(&state);
