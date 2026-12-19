@@ -1189,6 +1189,21 @@ static const char TWO_LIMIT_JSON[] =
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
     "\"required_at\":[\"production\"]}]}]}";
 
+static const char TWO_AMBIGUOUS_CASE_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\","
+    "\"brief\":\"fixtures/requirements/brief.md\",\"requirements\":[{"
+    "\"id\":\"PWR-01\",\"sources\":[{\"reference\":\"brief#load\","
+    "\"excerpt\":\"The supply shall deliver 2 A.\"}],\"subject\":\"+5V\","
+    "\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":["
+    "{\"point\":\"nominal\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]},"
+    "{\"point\":\"transient\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":3,\"max\":3,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
 static void make_index_id(char out[8], char prefix, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
 {
     out[0] = prefix;
@@ -1196,6 +1211,66 @@ static void make_index_id(char out[8], char prefix, size_t index) // NOLINT(bugp
     out[2] = (char)('0' + (int)((index / 10U) % 10U));
     out[3] = (char)('0' + (int)(index % 10U));
     out[4] = '\0';
+}
+
+static bool append_case_json(char *out, size_t cap, size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *point, const char *load,
+                             const char *mode)
+{
+    if (!append_text(out, cap, used, "{\"point\":\"")
+        || !append_text(out, cap, used, point)
+        || !append_text(out, cap, used,
+                        "\",\"conditions\":[{\"name\":\"load\",\"min\":")
+        || !append_text(out, cap, used, load)
+        || !append_text(out, cap, used, ",\"max\":")
+        || !append_text(out, cap, used, load)
+        || !append_text(out, cap, used, ",\"unit\":\"A\"}")) {
+        return false;
+    }
+    if (mode != NULL) {
+        if (!append_text(out, cap, used,
+                         ",{\"name\":\"load_mode\","
+                         "\"kind\":\"load_mode\",\"mode\":\"")
+            || !append_text(out, cap, used, mode)
+            || !append_text(out, cap, used, "\"}")) {
+            return false;
+        }
+    }
+    return append_text(out, cap, used, "]}");
+}
+
+static bool build_two_case_doc(TestEnv *env, bool nominal_resolved, // NOLINT(bugprone-easily-swappable-parameters)
+                               bool transient_resolved, size_t *len)
+{
+    size_t used = 0U;
+    env->build[0] = '\0';
+    bool ok = append_text(env->build, sizeof env->build, &used,
+        "{\"schema\":\"copperline.requirements/1\","
+        "\"brief\":\"fixtures/requirements/brief.md\",\"requirements\":[{"
+        "\"id\":\"PWR-01\",\"sources\":[{\"reference\":\"brief#load\","
+        "\"excerpt\":\"The supply shall deliver 2 A.\"}],\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\","
+        "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+        "\"operating_points\":[");
+    if (!ok) {
+        return false;
+    }
+    ok = (bool)(
+        append_case_json(env->build, sizeof env->build, &used,
+                         "nominal", "2",
+                         nominal_resolved ? "continuous" : NULL)
+        && append_text(env->build, sizeof env->build, &used, ",")
+        && append_case_json(env->build, sizeof env->build, &used,
+                            "transient", "3",
+                            transient_resolved ? "peak" : NULL)
+        && append_text(env->build, sizeof env->build, &used,
+            "],\"verification\":[{\"name\":\"bench:dc\","
+            "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}]}"));
+    if (!ok) {
+        return false;
+    }
+    *len = used;
+    return true;
 }
 
 static bool build_many_simple_requirements(TestEnv *env, size_t count,
@@ -1226,6 +1301,71 @@ static bool build_many_simple_requirements(TestEnv *env, size_t count,
                 "\"max\":24,\"unit\":\"V\"}]}],"
                 "\"verification\":[{\"name\":\"bench:dc\","
                 "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}"));
+    }
+    if (ok) {
+        ok = append_text(env->build, sizeof env->build, &used, "]}");
+    }
+    if (ok) {
+        *len = used;
+    }
+    return ok;
+}
+
+static bool append_ambiguous_case(char *out, size_t cap, size_t *used,
+                                  size_t case_index)
+{
+    static const char *const points[CP_REQ_MAX_CASES] = {
+        "nominal", "worst_case", "transient"
+    };
+    if (case_index >= CP_REQ_MAX_CASES) {
+        return false;
+    }
+    return (bool)(
+        append_text(out, cap, used, "{\"point\":\"")
+        && append_text(out, cap, used, points[case_index])
+        && append_text(out, cap, used,
+            "\",\"conditions\":[{\"name\":\"load\",\"min\":2,"
+            "\"max\":2,\"unit\":\"A\"}]}"));
+}
+
+static bool build_ambiguous_grid(TestEnv *env, size_t req_count, // NOLINT(bugprone-easily-swappable-parameters)
+                                 size_t case_count, size_t *len)
+{
+    if (req_count == 0U || req_count > CP_REQ_MAX_REQUIREMENTS
+        || case_count == 0U || case_count > CP_REQ_MAX_CASES) {
+        return false;
+    }
+    size_t used = 0U;
+    env->build[0] = '\0';
+    bool ok = append_text(env->build, sizeof env->build, &used,
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[");
+    for (size_t i = 0U; ok && i < req_count; ++i) {
+        char id[8] = {0};
+        make_index_id(id, 'R', i);
+        ok = (bool)(
+            append_text(env->build, sizeof env->build, &used,
+                        i > 0U ? "," : "")
+            && append_text(env->build, sizeof env->build, &used,
+                           "{\"id\":\"")
+            && append_text(env->build, sizeof env->build, &used, id)
+            && append_text(env->build, sizeof env->build, &used,
+                "\",\"sources\":[{\"reference\":\"brief#load\","
+                "\"excerpt\":\"The supply shall deliver 2 A.\"}],"
+                "\"subject\":\"+5V\",\"measurement\":\"voltage\","
+                "\"limits\":{\"min\":4,\"max\":6,\"unit\":\"V\"},"
+                "\"operating_points\":["));
+        for (size_t c = 0U; ok && c < case_count; ++c) {
+            ok = (bool)(
+                append_text(env->build, sizeof env->build, &used,
+                            c > 0U ? "," : "")
+                && append_ambiguous_case(env->build, sizeof env->build,
+                                         &used, c));
+        }
+        if (ok) {
+            ok = append_text(env->build, sizeof env->build, &used,
+                "],\"verification\":[{\"name\":\"bench:dc\","
+                "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}");
+        }
     }
     if (ok) {
         ok = append_text(env->build, sizeof env->build, &used, "]}");
@@ -1598,6 +1738,16 @@ static void test_evidence_total_budget(TestEnv *env)
                "257 total evidence entries are rejected");
 }
 
+static const char INVALID_AMBIGUOUS_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"BAD-1\",\"sources\":[{\"reference\":\"brief#load\"}],"
+    "\"subject\":\"\",\"measurement\":\"voltage\","
+    "\"limits\":{\"min\":4,\"max\":6,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
 static const char EXPLICIT_MODE_ONLY_JSON[] =
     "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
     "\"id\":\"MODE-1\",\"sources\":[{\"reference\":\"brief#load_mode\","
@@ -1608,6 +1758,385 @@ static const char EXPLICIT_MODE_ONLY_JSON[] =
     "\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
     "\"required_at\":[\"production\"]}]}]}";
+
+static void test_two_ambiguous_questions_control(TestEnv *env)
+{
+    size_t len = strlen(TWO_AMBIGUOUS_CASE_JSON);
+    check_cond(env, run_text(env, TWO_AMBIGUOUS_CASE_JSON, len)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "two ambiguous cases check succeeds");
+    check_cond(env, env->result.questions.count == 2U
+               && !env->result.questions.truncated
+               && env->result.questions.items[0].point
+                    == CP_OPERATING_NOMINAL
+               && strcmp(env->result.questions.items[0].prompt,
+                    "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0
+               && env->result.questions.items[1].point
+                    == CP_OPERATING_TRANSIENT
+               && strcmp(env->result.questions.items[1].prompt,
+                    "PWR-01 (brief#load): is the 3 A load continuous or peak?")
+                    == 0
+               && env->result.validation.count == 2U
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && env->result.validation.items[1].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].case_count == 0U
+               && env->result.counts.questions == 2U
+               && env->result.counts.validation_issues == 2U
+               && env->result.complete && !env->result.questions.truncated
+               ? 1 : 0,
+               "two ambiguous cases report both questions and validation");
+}
+
+static void check_remaining_ambiguity_state(TestEnv *env)
+{
+    const CpRequirement *req =
+        &env->result.document.requirements.requirements[0];
+    const CpResolutionTrace *trace = &env->result.resolution_trace;
+    const CpQuestion *question = &env->result.questions.items[0];
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, env->result.resolution_applied
+               && env->result.document.resolution_count == 1U
+               && req->case_count == 2U
+               && req->cases[0].condition_count == 2U
+               && strcmp(req->cases[0].conditions[1].name, "load_mode") == 0
+               && req->cases[0].conditions[1].kind == CP_CONDITION_LOAD_MODE
+               && req->cases[0].conditions[1].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && req->cases[1].condition_count == 1U
+               && strcmp(req->cases[1].conditions[0].name, "load") == 0
+               && req->cases[1].conditions[0].min.value_micro
+                    == INT64_C(3000000)
+               && strcmp(trace->requirement_id, "PWR-01") == 0
+               && trace->point == CP_OPERATING_NOMINAL
+               && strcmp(trace->condition_name, "load") == 0
+               && strcmp(trace->source_reference, "brief#load") == 0
+               && trace->resolved_mode == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(trace->resolution_source, "engineer:review-1") == 0
+               ? 1 : 0,
+               "nominal resolution keeps trace and transient case unchanged");
+    check_cond(env, env->result.questions.count == 1U
+               && strcmp(question->requirement_id, "PWR-01") == 0
+               && question->point == CP_OPERATING_TRANSIENT
+               && strcmp(question->condition_name, "load") == 0
+               && question->min.value_micro == INT64_C(3000000)
+               && question->max.value_micro == INT64_C(3000000)
+               && strcmp(question->source_reference, "brief#load") == 0
+               && strcmp(question->prompt,
+                    "PWR-01 (brief#load): is the 3 A load continuous or peak?")
+                    == 0
+               && env->result.validation.count == 1U
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && env->result.validation.items[0].requirement_id[0] != '\0'
+               && strcmp(env->result.validation.items[0].requirement_id,
+                         "PWR-01") == 0
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->case_count == 0U
+               && env->result.counts.requirements == 1U
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_not_checked == 0U
+               && env->result.counts.questions == 1U
+               && env->result.counts.resolutions == 1U
+               && env->result.counts.validation_issues == 1U
+               && env->result.complete && !env->result.questions.truncated
+               ? 1 : 0,
+               "nominal resolution retains remaining question and NOT CHECKED");
+}
+
+static void check_remaining_ambiguity_json(TestEnv *env)
+{
+    write_report(env);
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 1 requirement, 0 pass, 0 fail, "
+        "1 not checked, 1 question, 1 resolution, 1 validation issue.\"",
+        "remaining ambiguity JSON summary");
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,"
+        "\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,"
+        "\"cases_not_checked\":0,\"questions\":1,\"resolutions\":1,"
+        "\"validation_issues\":1}",
+        "remaining ambiguity JSON counts");
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
+        "\"cases\":[]}", "remaining ambiguity JSON requirement");
+    check_contains(env, env->json,
+        "{\"kind\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
+        "\"subject\":\"+5V\",\"point\":\"transient\","
+        "\"condition_name\":\"load\",\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"3 A\",\"max\":\"3 A\","
+        "\"prompt\":\"PWR-01 (brief#load): is the 3 A load continuous or peak?\"}",
+        "remaining ambiguity JSON question");
+    check_contains(env, env->json,
+        "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"point\":\"nominal\",\"condition_name\":\"load\","
+        "\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"2 A\",\"max\":\"2 A\","
+        "\"resolved_mode\":\"continuous\","
+        "\"resolution_source\":\"engineer:review-1\"}",
+        "remaining ambiguity JSON resolution");
+    check_contains(env, env->json,
+        "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
+        "\"index\":0,\"detail\":\"load_mode\"}",
+        "remaining ambiguity JSON validation");
+}
+
+static void test_resolution_preserves_remaining_ambiguity(TestEnv *env)
+{
+    size_t len = strlen(TWO_AMBIGUOUS_CASE_JSON);
+    copy_text(env->copy, sizeof env->copy, TWO_AMBIGUOUS_CASE_JSON);
+    check_cond(env, emit_resolution_request(env, TWO_AMBIGUOUS_CASE_JSON,
+               len, "PWR-01", CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+               "engineer:review-1") == CP_REQ_OP_OK ? 1 : 0,
+               "nominal resolution succeeds with transient open");
+    check_remaining_ambiguity_state(env);
+    check_remaining_ambiguity_json(env);
+    check_cond(env, memcmp(env->copy, TWO_AMBIGUOUS_CASE_JSON, len) == 0
+               ? 1 : 0, "resolution input text is unchanged");
+}
+
+static void test_resolution_nominal_then_transient(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, false, false, &len) ? 1 : 0,
+               "two ambiguous cases document builds");
+    check_cond(env, emit_resolution_request(env, env->build, len, "PWR-01",
+               CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+               "engineer:review-1") == CP_REQ_OP_OK ? 1 : 0,
+               "first order nominal resolution succeeds");
+    check_remaining_ambiguity_state(env);
+    size_t resolved_len = 0U;
+    check_cond(env, build_two_case_doc(env, true, false, &resolved_len)
+               ? 1 : 0, "nominal-resolved document builds");
+    check_cond(env, run_text(env, env->build, resolved_len) == CP_REQ_OP_OK
+               && env->result.questions.count == 1U
+               && env->result.validation.count == 1U
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "nominal-resolved input still reports transient question");
+    check_cond(env, emit_resolution_request(env, env->build, resolved_len,
+               "PWR-01", CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK,
+               "engineer:review-2") == CP_REQ_OP_OK ? 1 : 0,
+               "second order transient resolution completes requirement");
+    const CpRequirement *req =
+        &env->result.document.requirements.requirements[0];
+    check_cond(env, env->result.resolution_applied
+               && env->result.validation.count == 0U
+               && env->result.questions.count == 0U
+               && req->cases[0].condition_count == 2U
+               && req->cases[0].conditions[1].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && req->cases[1].condition_count == 2U
+               && req->cases[1].conditions[1].load_mode == CP_LOAD_MODE_PEAK
+               && env->result.resolution_trace.point
+                    == CP_OPERATING_TRANSIENT
+               && env->result.resolution_trace.resolved_mode
+                    == CP_LOAD_MODE_PEAK
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "both cases resolved leaves valid unevaluated requirement");
+}
+
+static void test_resolved_two_case_evidence(TestEnv *env)
+{
+    size_t resolved_len = 0U;
+    check_cond(env, build_two_case_doc(env, true, false, &resolved_len)
+               ? 1 : 0, "nominal-resolved evidence document builds");
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5250000), CP_UNIT_V);
+    CpRequirementsCheckRequest request;
+    init_request(&request, env->build, resolved_len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "PWR-01");
+    request.point = CP_OPERATING_TRANSIENT;
+    request.mode = CP_LOAD_MODE_PEAK;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:review-2");
+    request.evidence = items;
+    request.evidence_count = 2U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK
+               && env->result.evaluations[0].state == CP_EVIDENCE_PASS
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.counts.pass == 1U
+               && env->result.counts.cases_pass == 2U ? 1 : 0,
+               "resolved valid requirement evaluates both bound cases");
+}
+
+static void test_resolution_transient_then_nominal(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, false, false, &len) ? 1 : 0,
+               "reverse order document builds");
+    check_cond(env, emit_resolution_request(env, env->build, len, "PWR-01",
+               CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK,
+               "engineer:review-3") == CP_REQ_OP_OK
+               && env->result.resolution_trace.point
+                    == CP_OPERATING_TRANSIENT
+               && env->result.resolution_trace.min.value_micro
+                    == INT64_C(3000000)
+               && env->result.questions.count == 1U
+               && env->result.questions.items[0].point
+                    == CP_OPERATING_NOMINAL
+               && strcmp(env->result.questions.items[0].prompt,
+                    "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0
+               && env->result.validation.count == 1U ? 1 : 0,
+               "transient resolution first leaves nominal question");
+    const CpRequirement *first =
+        &env->result.document.requirements.requirements[0];
+    check_cond(env, first->cases[0].condition_count == 1U
+               && first->cases[1].condition_count == 2U
+               && first->cases[1].conditions[1].load_mode
+                    == CP_LOAD_MODE_PEAK ? 1 : 0,
+               "transient resolution leaves nominal case unchanged");
+    size_t resolved_len = 0U;
+    check_cond(env, build_two_case_doc(env, false, true, &resolved_len)
+               ? 1 : 0, "transient-resolved document builds");
+    check_cond(env, emit_resolution_request(env, env->build, resolved_len,
+               "PWR-01", CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+               "engineer:review-4") == CP_REQ_OP_OK
+               && env->result.resolution_trace.point
+                    == CP_OPERATING_NOMINAL
+               && env->result.resolution_trace.min.value_micro
+                    == INT64_C(2000000)
+               && env->result.validation.count == 0U
+               && env->result.questions.count == 0U
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "reverse order nominal resolution makes requirement valid");
+    const CpRequirement *req =
+        &env->result.document.requirements.requirements[0];
+    check_cond(env, req->cases[0].condition_count == 2U
+               && req->cases[0].conditions[1].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && req->cases[1].condition_count == 2U
+               && req->cases[1].conditions[1].load_mode
+                    == CP_LOAD_MODE_PEAK ? 1 : 0,
+               "reverse order keeps both resolved modes");
+}
+
+static void test_resolution_atomic_failure_remaining(TestEnv *env)
+{
+    size_t len = strlen(TWO_AMBIGUOUS_CASE_JSON);
+    copy_text(env->copy, sizeof env->copy, TWO_AMBIGUOUS_CASE_JSON);
+    check_cond(env, emit_resolution_request(env, TWO_AMBIGUOUS_CASE_JSON,
+               len, "PWR-01", CP_OPERATING_NOMINAL, CP_LOAD_MODE_UNSPECIFIED,
+               "engineer:review-1") == CP_REQ_OP_RESOLUTION_FAILED
+               && env->result.resolution_issue == CP_REQ_ISSUE_INVALID_LOAD_MODE
+               && result_body_empty(&env->result)
+               && memcmp(env->copy, TWO_AMBIGUOUS_CASE_JSON, len) == 0 ? 1 : 0,
+               "failed resolution with remaining ambiguity is atomic");
+}
+
+static void test_operation_refuses_invalid_validation(TestEnv *env)
+{
+    size_t invalid_len = strlen(INVALID_AMBIGUOUS_JSON);
+    check_cond(env, run_text(env, INVALID_AMBIGUOUS_JSON, invalid_len)
+               == CP_REQ_OP_LOAD_FAILED
+               && env->result.load_status
+                    == CP_REQ_LOAD_INVALID_REQUIREMENT
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "invalid diagnostic beside ambiguity is not masked");
+    check_cond(env, emit_resolution_request(env, INVALID_AMBIGUOUS_JSON,
+               invalid_len, "BAD-1", CP_OPERATING_NOMINAL,
+               CP_LOAD_MODE_CONTINUOUS, "engineer:r")
+               == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "resolution does not mask an invalid diagnostic");
+    size_t len = 0U;
+    check_cond(env, build_ambiguous_grid(env, 11U, 3U, &len) ? 1 : 0,
+               "truncated validation document builds");
+    check_cond(env, run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && env->result.load_status
+                    == CP_REQ_LOAD_INVALID_REQUIREMENT
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "truncated validation report is not masked");
+    check_cond(env, emit_resolution_request(env, env->build, len, "R-00",
+               CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r")
+               == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "resolution does not mask validation truncation");
+}
+
+static void test_validation_diagnostic_boundary(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_ambiguous_grid(env, 10U, 3U, &len) ? 1 : 0,
+               "thirty diagnostic document builds");
+    check_cond(env, run_text(env, env->build, len) == CP_REQ_OP_OK
+               && env->result.validation.count == 30U
+               && !env->result.validation.truncated
+               && env->result.questions.count == CP_REQ_MAX_QUESTIONS
+               && env->result.questions.truncated
+               && !env->result.complete
+               && env->result.counts.validation_issues == 30U
+               && env->result.counts.questions == CP_REQ_MAX_QUESTIONS ? 1 : 0,
+               "thirty ambiguous diagnostics accepted with question truncation");
+}
+
+static void test_resolution_with_truncated_questions(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_ambiguous_grid(env, 9U, 2U, &len) ? 1 : 0,
+               "truncated question grid builds");
+    check_cond(env, emit_resolution_request(env, env->build, len, "R-00",
+               CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+               "engineer:trunc") == CP_REQ_OP_OK ? 1 : 0,
+               "resolution with truncated questions succeeds");
+    const CpRequirement *first =
+        &env->result.document.requirements.requirements[0];
+    check_cond(env, env->result.resolution_applied
+               && env->result.validation.count == 17U
+               && env->result.questions.count == CP_REQ_MAX_QUESTIONS
+               && env->result.questions.truncated && !env->result.complete
+               && first->cases[0].condition_count == 2U
+               && first->cases[0].conditions[1].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && first->cases[1].condition_count == 1U
+               && strcmp(env->result.resolution_trace.requirement_id,
+                         "R-00") == 0
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.requirements == 9U
+               && env->result.counts.not_checked == 9U
+               && env->result.counts.questions == CP_REQ_MAX_QUESTIONS
+               && env->result.counts.resolutions == 1U
+               && env->result.counts.validation_issues == 17U ? 1 : 0,
+               "resolution retains truncation and remaining ambiguity");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"ok\":true,\"complete\":false,\"truncated\":true,"
+        "\"changed\":false", "truncated resolution JSON header");
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":9,\"pass\":0,\"fail\":0,"
+        "\"not_checked\":9,\"cases_pass\":0,\"cases_fail\":0,"
+        "\"cases_not_checked\":0,\"questions\":16,\"resolutions\":1,"
+        "\"validation_issues\":17}", "truncated resolution JSON counts");
+}
 
 static void test_explicit_mode_only_question(TestEnv *env)
 {
@@ -1704,6 +2233,15 @@ static void run_all_tests(TestEnv *env)
     test_evidence_permutation_json(env);
     test_evidence_unknown_and_per_requirement_budget(env);
     test_evidence_total_budget(env);
+    test_two_ambiguous_questions_control(env);
+    test_resolution_preserves_remaining_ambiguity(env);
+    test_resolution_nominal_then_transient(env);
+    test_resolved_two_case_evidence(env);
+    test_resolution_transient_then_nominal(env);
+    test_resolution_atomic_failure_remaining(env);
+    test_operation_refuses_invalid_validation(env);
+    test_validation_diagnostic_boundary(env);
+    test_resolution_with_truncated_questions(env);
     test_explicit_mode_only_question(env);
     test_explicit_mode_only_resolution(env);
 }

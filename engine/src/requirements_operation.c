@@ -196,6 +196,37 @@ static bool op_validation_acceptable(const CpRequirementReport *report,
     return true;
 }
 
+static CpRequirementIssue op_first_other_issue(
+    const CpRequirementReport *report)
+{
+    if (report == NULL || report->truncated
+        || report->count > CP_REQ_MAX_DIAGNOSTICS) {
+        return CP_REQ_ISSUE_NONE;
+    }
+    for (size_t i = 0U; i < report->count; ++i) {
+        if (report->items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
+            return report->items[i].issue;
+        }
+    }
+    return CP_REQ_ISSUE_NONE;
+}
+
+static CpRequirementIssue op_validation_rejection(
+    const CpRequirementReport *report)
+{
+    if (report == NULL) {
+        return CP_REQ_ISSUE_INVALID_ARGUMENT;
+    }
+    CpRequirementIssue issue = op_first_other_issue(report);
+    if (issue != CP_REQ_ISSUE_NONE) {
+        return issue;
+    }
+    if (report->truncated || report->count > CP_REQ_MAX_DIAGNOSTICS) {
+        return CP_REQ_ISSUE_LIMIT_EXCEEDED;
+    }
+    return CP_REQ_ISSUE_INVALID_ARGUMENT;
+}
+
 static CpRequirementIssue op_apply_resolution(
     CpRequirementsCheckResult *result,
     const CpRequirementsCheckRequest *request)
@@ -219,8 +250,9 @@ static CpRequirementIssue op_apply_resolution(
                                  : CP_REQ_ISSUE_INVALID_ARGUMENT;
     }
     if (!cp_requirement_validate_one(&working, &report)) {
-        return report.count > 0U ? report.items[0].issue
-                                 : CP_REQ_ISSUE_INVALID_ARGUMENT;
+        if (!op_validation_acceptable(&report, false)) {
+            return op_validation_rejection(&report);
+        }
     }
     *target = working;
     size_t index = result->document.resolution_count;
