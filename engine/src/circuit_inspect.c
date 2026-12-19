@@ -56,7 +56,7 @@ static bool root_is_valid(const char *root, char out[CP_PATH_CAP])
     return (bool)(cp_platform_path_kind(out) == CP_FS_DIR);
 }
 
-static PathOutcome path_in_root(const char *root, const char *path)
+static PathOutcome path_in_root(const char *root, const char *path) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char canonical_path[CP_PATH_CAP] = {0};
     if (!cp_platform_canonical(canonical_path, path)) {

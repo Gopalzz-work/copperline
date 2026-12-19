@@ -31,10 +31,10 @@ typedef struct {
 typedef struct {
     const char *path;
     const char *id;
-    unsigned pin;
     const char *port;
-    unsigned unit;
     const char *net;
+    unsigned pin;
+    unsigned unit;
 } OraclePin;
 
 typedef struct {
@@ -63,22 +63,22 @@ static const OracleComponent base_components[] = {
 };
 
 static const OraclePin base_pins[] = {
-    {"/", "c_u1", 1U, "p_u1_1", 1U, "OUT_A"},
-    {"/", "c_u1", 2U, "p_u1_2", 1U, "OUT_A"},
-    {"/", "c_u1", 3U, "p_u1_3", 1U, "BIAS_A"},
-    {"/", "c_u1", 4U, "p_u1_4", 3U, "GND"},
-    {"/", "c_u1", 5U, "p_u1_5", 2U, "BIAS_B"},
-    {"/", "c_u1", 6U, "p_u1_6", 2U, "OUT_B"},
-    {"/", "c_u1", 7U, "p_u1_7", 2U, "OUT_B"},
-    {"/", "c_u1", 8U, "p_u1_8", 3U, "V5"},
-    {"/LEFT", "c_left_r1", 1U, "p_left_r1_1", 1U, "V5"},
-    {"/LEFT", "c_left_r1", 2U, "p_left_r1_2", 1U, "BIAS_A"},
-    {"/LEFT", "c_left_r2", 1U, "p_left_r2_1", 1U, "BIAS_A"},
-    {"/LEFT", "c_left_r2", 2U, "p_left_r2_2", 1U, "GND"},
-    {"/RIGHT", "c_right_r1", 1U, "p_right_r1_1", 1U, "V5"},
-    {"/RIGHT", "c_right_r1", 2U, "p_right_r1_2", 1U, "BIAS_B"},
-    {"/RIGHT", "c_right_r2", 1U, "p_right_r2_1", 1U, "BIAS_B"},
-    {"/RIGHT", "c_right_r2", 2U, "p_right_r2_2", 1U, "GND"}
+    {"/", "c_u1", "p_u1_1", "OUT_A", 1U, 1U},
+    {"/", "c_u1", "p_u1_2", "OUT_A", 2U, 1U},
+    {"/", "c_u1", "p_u1_3", "BIAS_A", 3U, 1U},
+    {"/", "c_u1", "p_u1_4", "GND", 4U, 3U},
+    {"/", "c_u1", "p_u1_5", "BIAS_B", 5U, 2U},
+    {"/", "c_u1", "p_u1_6", "OUT_B", 6U, 2U},
+    {"/", "c_u1", "p_u1_7", "OUT_B", 7U, 2U},
+    {"/", "c_u1", "p_u1_8", "V5", 8U, 3U},
+    {"/LEFT", "c_left_r1", "p_left_r1_1", "V5", 1U, 1U},
+    {"/LEFT", "c_left_r1", "p_left_r1_2", "BIAS_A", 2U, 1U},
+    {"/LEFT", "c_left_r2", "p_left_r2_1", "BIAS_A", 1U, 1U},
+    {"/LEFT", "c_left_r2", "p_left_r2_2", "GND", 2U, 1U},
+    {"/RIGHT", "c_right_r1", "p_right_r1_1", "V5", 1U, 1U},
+    {"/RIGHT", "c_right_r1", "p_right_r1_2", "BIAS_B", 2U, 1U},
+    {"/RIGHT", "c_right_r2", "p_right_r2_1", "BIAS_B", 1U, 1U},
+    {"/RIGHT", "c_right_r2", "p_right_r2_2", "GND", 2U, 1U}
 };
 
 static const OracleNet base_nets[] = {
@@ -91,22 +91,22 @@ static const OracleNet base_nets[] = {
 };
 
 static const OraclePin changed_pins[] = {
-    {"/", "c_u1", 1U, "p_u1_1", 1U, "OUT_A"},
-    {"/", "c_u1", 2U, "p_u1_2", 1U, "OUT_A"},
-    {"/", "c_u1", 3U, "p_u1_3", 1U, "BIAS_A"},
-    {"/", "c_u1", 4U, "p_u1_4", 3U, "GND"},
-    {"/", "c_u1", 5U, "p_u1_5", 2U, "BIAS_B"},
-    {"/", "c_u1", 6U, "p_u1_6", 2U, "OUT_B"},
-    {"/", "c_u1", 7U, "p_u1_7", 2U, "OUT_B"},
-    {"/", "c_u1", 8U, "p_u1_8", 3U, "V5"},
-    {"/LEFT", "c_left_r1", 1U, "p_left_r1_1", 1U, "V5"},
-    {"/LEFT", "c_left_r1", 2U, "p_left_r1_2", 1U, "BIAS_A"},
-    {"/LEFT", "c_left_r2", 1U, "p_left_r2_1", 1U, "BIAS_A"},
-    {"/LEFT", "c_left_r2", 2U, "p_left_r2_2", 1U, "GND"},
-    {"/RIGHT", "c_right_r1", 1U, "p_right_r1_1", 1U, "V5"},
-    {"/RIGHT", "c_right_r1", 2U, "p_right_r1_2", 1U, "BIAS_B"},
-    {"/RIGHT", "c_right_r2", 1U, "p_right_r2_1", 1U, "BIAS_A"},
-    {"/RIGHT", "c_right_r2", 2U, "p_right_r2_2", 1U, "GND"}
+    {"/", "c_u1", "p_u1_1", "OUT_A", 1U, 1U},
+    {"/", "c_u1", "p_u1_2", "OUT_A", 2U, 1U},
+    {"/", "c_u1", "p_u1_3", "BIAS_A", 3U, 1U},
+    {"/", "c_u1", "p_u1_4", "GND", 4U, 3U},
+    {"/", "c_u1", "p_u1_5", "BIAS_B", 5U, 2U},
+    {"/", "c_u1", "p_u1_6", "OUT_B", 6U, 2U},
+    {"/", "c_u1", "p_u1_7", "OUT_B", 7U, 2U},
+    {"/", "c_u1", "p_u1_8", "V5", 8U, 3U},
+    {"/LEFT", "c_left_r1", "p_left_r1_1", "V5", 1U, 1U},
+    {"/LEFT", "c_left_r1", "p_left_r1_2", "BIAS_A", 2U, 1U},
+    {"/LEFT", "c_left_r2", "p_left_r2_1", "BIAS_A", 1U, 1U},
+    {"/LEFT", "c_left_r2", "p_left_r2_2", "GND", 2U, 1U},
+    {"/RIGHT", "c_right_r1", "p_right_r1_1", "V5", 1U, 1U},
+    {"/RIGHT", "c_right_r1", "p_right_r1_2", "BIAS_B", 2U, 1U},
+    {"/RIGHT", "c_right_r2", "p_right_r2_1", "BIAS_A", 1U, 1U},
+    {"/RIGHT", "c_right_r2", "p_right_r2_2", "GND", 2U, 1U}
 };
 
 static const OracleNet changed_nets[] = {
@@ -541,10 +541,16 @@ static int run_base_fixture(TestEnv *env, const char *dir)
     if (build_oracle(env, &base_oracle) != 0) {
         return 1;
     }
-    if (capture_report(&env->inspect, env, "base fixture") != 0) {
+    if (capture_report(&env->inspect, env, "base fixture") != 0
+        || expect_report_match(env, "base fixture serialized oracle") != 0) {
         return 1;
     }
-    return expect_report_match(env, "base fixture serialized oracle");
+    if (inspect_fixture(env, dir, "dual-follower.json", false,
+                        "base without root") != 0
+        || capture_report(&env->inspect, env, "base without root") != 0) {
+        return 1;
+    }
+    return expect_report_match(env, "base without root oracle");
 }
 
 static int run_reordered_same(TestEnv *env, const char *dir)
@@ -855,18 +861,25 @@ static int temp_input_path(char out[CP_PATH_CAP], const char *dir)
     return 0;
 }
 
-static int write_large_temp(const char *path)
+static int write_capacity_temp(const char *path, size_t total)
 {
+    static const char prefix[] =
+        "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
+    size_t prefix_len = strlen(prefix);
+    if (total < prefix_len) {
+        return fail_text("capacity temp file", "target size too small");
+    }
     FILE *file = fopen(path, "wb");
     if (file == NULL) {
-        return fail_text("large temp file", "cannot create temp file");
+        return fail_text("capacity temp file", "cannot create temp file");
     }
+    bool ok = fwrite(prefix, 1U, prefix_len, file) == prefix_len;
     char block[BLOCK_CAP];
     for (size_t i = 0U; i < sizeof block; ++i) {
         block[i] = ' ';
     }
-    size_t remaining = (size_t)CP_CIRCUIT_MAX_BYTES + 1U;
-    bool ok = true;
+    size_t remaining = total - prefix_len;
     for (unsigned step = 0U; step < 300U && remaining > 0U && ok; ++step) {
         size_t chunk = remaining > sizeof block ? sizeof block : remaining;
         if (fwrite(block, 1U, chunk, file) != chunk) {
@@ -875,14 +888,11 @@ static int write_large_temp(const char *path)
             remaining -= chunk;
         }
     }
-    if (remaining != 0U) {
-        ok = false;
-    }
-    if (fclose(file) != 0) {
+    if (remaining != 0U || fclose(file) != 0) {
         ok = false;
     }
     if (!ok) {
-        return fail_text("large temp file", "large temp write failed");
+        return fail_text("capacity temp file", "temp write failed");
     }
     return 0;
 }
@@ -893,7 +903,22 @@ static int capacity_file_case(TestEnv *env, const char *dir)
     if (temp_input_path(path, dir) != 0) {
         return 1;
     }
-    int status = write_large_temp(path);
+    int status = write_capacity_temp(path, (size_t)CP_CIRCUIT_MAX_BYTES);
+    if (status == 0) {
+        CpCircuitInspectRequest request;
+        request.path = path;
+        request.root = NULL;
+        if (!cp_circuit_inspect_file(&request, &env->inspect)) {
+            status = fail_import("file at byte budget", &env->inspect.error);
+        } else if (env->inspect.graph.component_count != 1U
+                   || env->inspect.graph.pin_count != 1U) {
+            status = fail_text("file at byte budget", "unexpected graph");
+        }
+    }
+    if (status == 0) {
+        status = write_capacity_temp(path,
+                                     (size_t)CP_CIRCUIT_MAX_BYTES + 1U);
+    }
     if (status == 0) {
         status = expect_file_error(env, "file over byte budget",
                                    "limit_exceeded", path, NULL);

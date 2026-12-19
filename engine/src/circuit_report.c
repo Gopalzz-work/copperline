@@ -130,22 +130,32 @@ static bool pin_links_ok(const CpCircuitGraph *graph)
     return true;
 }
 
+static bool net_range_ok(const CpCircuitNet *net, size_t available)
+{
+    size_t start = (size_t)net->pin_start;
+    size_t count = (size_t)net->pin_count;
+    return (bool)(start <= available && count <= available - start);
+}
+
+static bool net_pins_ok(const CpCircuitGraph *graph, size_t net_index)
+{
+    const CpCircuitNet *net = &graph->nets[net_index];
+    for (size_t pos = 0U; pos < (size_t)net->pin_count; ++pos) {
+        int pi = cp_circuit_net_pin(graph, net_index, pos);
+        if (pi < 0 || (size_t)pi >= graph->pin_count
+            || graph->pins[(size_t)pi].net_index != (int)net_index) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool net_ranges_ok(const CpCircuitGraph *graph)
 {
     for (size_t i = 0U; i < graph->net_count; ++i) {
-        const CpCircuitNet *net = &graph->nets[i];
-        size_t start = (size_t)net->pin_start;
-        size_t count = (size_t)net->pin_count;
-        if (start > graph->net_pin_count
-            || count > graph->net_pin_count - start) {
+        if (!net_range_ok(&graph->nets[i], graph->net_pin_count)
+            || !net_pins_ok(graph, i)) {
             return false;
-        }
-        for (size_t pos = 0U; pos < count; ++pos) {
-            int pi = cp_circuit_net_pin(graph, i, pos);
-            if (pi < 0 || (size_t)pi >= graph->pin_count
-                || graph->pins[(size_t)pi].net_index != (int)i) {
-                return false;
-            }
         }
     }
     return true;
@@ -356,5 +366,8 @@ bool cp_circuit_report_write(const CpCircuitInspect *inspect, FILE *out)
         write_error(&w, &inspect->error);
     }
     cw_raw(&w, "}\n");
-    return !w.failed;
+    if (w.failed) {
+        return false;
+    }
+    return true;
 }
