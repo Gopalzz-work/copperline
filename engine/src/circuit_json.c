@@ -1,18 +1,1882 @@
+#include <limits.h>
 #include "circuit.h"
+#include "cp_limits.h"
+#include "status.h"
+#include "text.h"
 
-/* Initial failing skeleton for the Circuit JSON importer tests. */
+enum {
+    KEY_CAP = 64,
+    PATH_CAP = 96
+};
+
+static const char *const RECOVERY_FIX =
+    "Provide a valid Circuit JSON array matching docs/circuit-json.md.";
+static const char *const RECOVERY_LIMIT =
+    "Reduce the circuit size, nesting or record count below the limits in docs/circuit-json.md.";
+
+bool cp_circuit_build_graph(const CpCircuitWorkspace *workspace,
+                            CpCircuitGraph *graph, CpError *error);
+
+typedef enum {
+    PS_VALUE = 0,
+    PS_OBJ_FIRST,
+    PS_OBJ_KEY,
+    PS_COLON,
+    PS_OBJ_COMMA,
+    PS_ARR_FIRST,
+    PS_ARR_COMMA,
+    PS_AFTER
+} PState;
+
+typedef enum {
+    STR_OK = 0,
+    STR_SYNTAX = 1,
+    STR_LIMIT = 2
+} ScanStatus;
+
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    char *out;
+    size_t cap;
+    size_t used;
+    bool fits;
+    bool ascii;
+    bool closed;
+} StrScan;
+
+typedef struct {
+    bool negative;
+    bool integer;
+    bool overflow;
+    unsigned value;
+} NumScan;
+
+static const unsigned RF_TYPE = 0x0001U;
+static const unsigned RF_COMPONENT_ID = 0x0002U;
+static const unsigned RF_NAME = 0x0004U;
+static const unsigned RF_GROUP_ID = 0x0008U;
+static const unsigned RF_PARENT_GROUP_ID = 0x0010U;
+static const unsigned RF_UNIT_COUNT = 0x0020U;
+static const unsigned RF_PORT_ID = 0x0040U;
+static const unsigned RF_PIN_NUMBER = 0x0080U;
+static const unsigned RF_NET_ID = 0x0100U;
+static const unsigned RF_TRACE_ID = 0x0200U;
+static const unsigned RF_CONNECTED_PORTS = 0x0400U;
+static const unsigned RF_CONNECTED_NETS = 0x0800U;
+static const unsigned RF_MEMBER_GROUPS = 0x1000U;
+static const unsigned RF_UNITS = 0x2000U;
+static const unsigned RF_ERROR_TYPE = 0x4000U;
+
+typedef struct {
+    char type[CP_CIRCUIT_TYPE_CAP];
+    char component_id[CP_CIRCUIT_ID_CAP];
+    char name[CP_CIRCUIT_NAME_CAP];
+    char group_id[CP_CIRCUIT_ID_CAP];
+    char parent_id[CP_CIRCUIT_ID_CAP];
+    bool has_group;
+    bool has_parent;
+    char port_id[CP_CIRCUIT_ID_CAP];
+    unsigned pin_number;
+    char net_id[CP_CIRCUIT_ID_CAP];
+    char trace_id[CP_CIRCUIT_ID_CAP];
+    unsigned unit_count;
+    unsigned connected_port_count;
+    char connected_port_id[CP_CIRCUIT_ID_CAP];
+    unsigned connected_net_count;
+    char connected_net_id[CP_CIRCUIT_ID_CAP];
+    unsigned member_group_count;
+    unsigned map_unit_count;
+    unsigned map_unit_number[CP_CIRCUIT_MAX_UNITS];
+    unsigned map_unit_flags[CP_CIRCUIT_MAX_UNITS];
+    unsigned map_unit_pin_start[CP_CIRCUIT_MAX_UNITS];
+    unsigned map_unit_pin_count[CP_CIRCUIT_MAX_UNITS];
+    unsigned map_pins[CP_CIRCUIT_MAX_PINS];
+    unsigned map_pin_count;
+    const char *error_reason;
+    const char *error_message;
+    const char *error_recovery;
+} Record;
+
+typedef struct {
+    bool is_object;
+    bool capture;
+    bool key_ok;
+    char key[KEY_CAP];
+    unsigned seen_mask;
+    int map_unit;
+} PFrame;
+
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    unsigned depth;
+    PState state;
+    unsigned record_index;
+    unsigned rec_mask;
+    CpCircuitWorkspace *workspace;
+    CpError *error;
+    PFrame frames[CP_MAX_JSON_DEPTH];
+    Record rec;
+} Parser;
+
+typedef enum {
+    SC_IGNORE = 0,
+    SC_TYPE,
+    SC_COMPONENT_ID,
+    SC_NAME,
+    SC_GROUP_ID,
+    SC_PARENT_GROUP_ID,
+    SC_UNIT_COUNT,
+    SC_PORT_ID,
+    SC_PIN_NUMBER,
+    SC_NET_ID,
+    SC_TRACE_ID,
+    SC_CONN_PORT,
+    SC_CONN_NET,
+    SC_MEMBER_GROUP,
+    SC_UNIT_NUMBER,
+    SC_UNIT_PIN,
+    SC_ERROR_TYPE
+} ScalarField;
+
+typedef struct {
+    ScalarField field;
+    unsigned unit_index;
+} ScalarPlan;
+
+typedef struct {
+    bool capture;
+    int map_unit;
+} ContainerPlan;
+
+typedef enum {
+    TK_OK = 0,
+    TK_LIMIT = 1,
+    TK_INVALID = 2
+} TokenResult;
+
+typedef enum {
+    RK_IGNORED = 0,
+    RK_UNKNOWN,
+    RK_GROUP,
+    RK_COMPONENT,
+    RK_PORT,
+    RK_NET,
+    RK_TRACE,
+    RK_MAPPING
+} RecordKind;
+
+static const struct {
+    const char *key;
+    unsigned bit;
+} record_keys[] = {
+    {"type", RF_TYPE},
+    {"source_component_id", RF_COMPONENT_ID},
+    {"name", RF_NAME},
+    {"source_group_id", RF_GROUP_ID},
+    {"parent_source_group_id", RF_PARENT_GROUP_ID},
+    {"unit_count", RF_UNIT_COUNT},
+    {"source_port_id", RF_PORT_ID},
+    {"pin_number", RF_PIN_NUMBER},
+    {"source_net_id", RF_NET_ID},
+    {"source_trace_id", RF_TRACE_ID},
+    {"connected_source_port_ids", RF_CONNECTED_PORTS},
+    {"connected_source_net_ids", RF_CONNECTED_NETS},
+    {"member_source_group_ids", RF_MEMBER_GROUPS},
+    {"units", RF_UNITS},
+    {"error_type", RF_ERROR_TYPE}
+};
+
+static void copy_field(char *dst, size_t cap, const char *src)
+{
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    size_t i = 0U;
+    while (i + 1U < cap && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static bool parser_fail(Parser *p, const char *reason, const char *message,
+                        const char *recovery)
+{
+    cp_error_set(p->error, CP_STATUS_INPUT, "invalid_input", reason, message,
+                 recovery);
+    return false;
+}
+
+static void record_error(Record *rec, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *message)
+{
+    if (rec->error_reason != NULL) {
+        return;
+    }
+    rec->error_reason = reason;
+    rec->error_message = message;
+    rec->error_recovery = RECOVERY_FIX;
+}
+
+static void record_limit(Record *rec, const char *message)
+{
+    if (rec->error_reason != NULL) {
+        return;
+    }
+    rec->error_reason = "limit_exceeded";
+    rec->error_message = message;
+    rec->error_recovery = RECOVERY_LIMIT;
+}
+
+static bool digit_char(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+static void skip_ws(Parser *p)
+{
+    for (size_t i = p->pos; i < p->len; ++i) {
+        char c = p->text[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            p->pos = i;
+            return;
+        }
+    }
+    p->pos = p->len;
+}
+
+static bool text_prefix(const char *text, const char *prefix)
+{
+    size_t i = 0U;
+    while (prefix[i] != '\0') {
+        if (text[i] == '\0' || text[i] != prefix[i]) {
+            return false;
+        }
+        i++;
+    }
+    return true;
+}
+
+static bool text_contains(const char *text, const char *word)
+{
+    size_t length = 0U;
+    while (text[length] != '\0') {
+        length++;
+    }
+    size_t wlen = 0U;
+    while (word[wlen] != '\0') {
+        wlen++;
+    }
+    if (wlen == 0U || length < wlen) {
+        return false;
+    }
+    for (size_t i = 0U; i + wlen <= length; ++i) {
+        bool same = true;
+        for (size_t j = 0U; j < wlen && same; ++j) {
+            same = (bool)(text[i + j] == word[j]);
+        }
+        if (same) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool token_chars_ok(const char *text, size_t len, bool allow_slash)
+{
+    if (len == 0U) {
+        return false;
+    }
+    for (size_t i = 0U; i < len; ++i) {
+        unsigned char c = (unsigned char)text[i];
+        if (c < 33U || c > 126U || c == (unsigned char)'"') {
+            return false;
+        }
+        if (!allow_slash && c == (unsigned char)'/') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static TokenResult token_copy(char *dst, size_t cap, const char *src,
+                              size_t len, bool allow_slash)
+{
+    if (len >= cap) {
+        return TK_LIMIT;
+    }
+    if (!token_chars_ok(src, len, allow_slash)) {
+        return TK_INVALID;
+    }
+    for (size_t i = 0U; i <= len; ++i) {
+        dst[i] = src[i];
+    }
+    return TK_OK;
+}
+
+static void emit_char(StrScan *s, char c)
+{
+    if (s->out == NULL) {
+        return;
+    }
+    if (s->fits && s->used + 1U < s->cap) {
+        s->out[s->used] = c;
+        s->used++;
+        s->out[s->used] = '\0';
+        return;
+    }
+    s->fits = false;
+}
+
+static bool hex_value(char c, unsigned *value)
+{
+    if (c >= '0' && c <= '9') {
+        *value = (unsigned)(c - '0');
+        return true;
+    }
+    if (c >= 'a' && c <= 'f') {
+        *value = (unsigned)(c - 'a') + 10U;
+        return true;
+    }
+    if (c >= 'A' && c <= 'F') {
+        *value = (unsigned)(c - 'A') + 10U;
+        return true;
+    }
+    return false;
+}
+
+static ScanStatus scan_unicode(StrScan *s)
+{
+    unsigned value = 0U;
+    for (unsigned i = 0U; i < 4U; ++i) {
+        if (s->pos >= s->len) {
+            return STR_SYNTAX;
+        }
+        unsigned digit = 0U;
+        if (!hex_value(s->text[s->pos++], &digit)) {
+            return STR_SYNTAX;
+        }
+        value = (value << 4U) | digit;
+    }
+    if (value < 0x20U || value > 0x7EU) {
+        s->ascii = false;
+        emit_char(s, '?');
+        return STR_OK;
+    }
+    emit_char(s, (char)value);
+    return STR_OK;
+}
+
+static ScanStatus scan_escape(StrScan *s)
+{
+    static const char simple[] = "\"\\/bfnrt";
+    static const char values[] = "\"\\/\b\f\n\r\t";
+    if (s->pos >= s->len) {
+        return STR_SYNTAX;
+    }
+    char e = s->text[s->pos++];
+    if (e == 'u') {
+        return scan_unicode(s);
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        if (e == simple[i]) {
+            emit_char(s, values[i]);
+            return STR_OK;
+        }
+    }
+    return STR_SYNTAX;
+}
+
+static ScanStatus scan_string_token(StrScan *s)
+{
+    if (s->pos >= s->len) {
+        return STR_SYNTAX;
+    }
+    unsigned char c = (unsigned char)s->text[s->pos++];
+    if (c == (unsigned char)'"') {
+        s->closed = true;
+        return STR_OK;
+    }
+    if (c < 32U) {
+        return STR_SYNTAX;
+    }
+    if (c == (unsigned char)'\\') {
+        return scan_escape(s);
+    }
+    emit_char(s, (char)c);
+    return STR_OK;
+}
+
+static ScanStatus scan_string(StrScan *s)
+{
+    if (s->pos >= s->len || s->text[s->pos] != '"') {
+        return STR_SYNTAX;
+    }
+    s->pos++;
+    size_t start = s->pos;
+    s->used = 0U;
+    s->fits = true;
+    s->ascii = true;
+    s->closed = false;
+    if (s->out != NULL && s->cap > 0U) {
+        s->out[0] = '\0';
+    }
+    ScanStatus status = STR_OK;
+    for (size_t step = 0U; step < (size_t)CP_MAX_TOKENS
+         && !s->closed && status == STR_OK; ++step) {
+        status = scan_string_token(s);
+    }
+    if (status != STR_OK) {
+        return status;
+    }
+    if (!s->closed) {
+        return STR_LIMIT;
+    }
+    if (!cp_utf8_valid(s->text + start, s->pos - 1U - start)) {
+        return STR_SYNTAX;
+    }
+    if (s->out != NULL && s->fits) {
+        s->out[s->used] = '\0';
+    }
+    return STR_OK;
+}
+
+static void accumulate_digit(NumScan *num, unsigned digit)
+{
+    if (num->negative || num->overflow) {
+        return;
+    }
+    if (num->value > (UINT_MAX - digit) / 10U) {
+        num->overflow = true;
+        return;
+    }
+    num->value = num->value * 10U + digit;
+}
+
+static bool scan_integer_part(const char *text, size_t len, size_t *pos,
+                              NumScan *num)
+{
+    size_t i = *pos;
+    if (i < len && text[i] == '-') {
+        num->negative = true;
+        num->integer = false;
+        i++;
+    }
+    if (i >= len || !digit_char(text[i])) {
+        return false;
+    }
+    if (text[i] == '0') {
+        i++;
+        if (i < len && digit_char(text[i])) {
+            return false;
+        }
+    } else {
+        while (i < len && digit_char(text[i])) {
+            accumulate_digit(num, (unsigned)(text[i] - '0'));
+            i++;
+        }
+    }
+    *pos = i;
+    return true;
+}
+
+static bool scan_fraction_part(const char *text, size_t len, size_t *pos,
+                               NumScan *num)
+{
+    if (*pos >= len || text[*pos] != '.') {
+        return true;
+    }
+    num->integer = false;
+    (*pos)++;
+    if (*pos >= len || !digit_char(text[*pos])) {
+        return false;
+    }
+    while (*pos < len && digit_char(text[*pos])) {
+        (*pos)++;
+    }
+    return true;
+}
+
+static bool scan_exponent_part(const char *text, size_t len, size_t *pos,
+                               NumScan *num)
+{
+    if (*pos >= len || (text[*pos] != 'e' && text[*pos] != 'E')) {
+        return true;
+    }
+    num->integer = false;
+    (*pos)++;
+    if (*pos < len && (text[*pos] == '+' || text[*pos] == '-')) {
+        (*pos)++;
+    }
+    if (*pos >= len || !digit_char(text[*pos])) {
+        return false;
+    }
+    while (*pos < len && digit_char(text[*pos])) {
+        (*pos)++;
+    }
+    return true;
+}
+
+static bool scan_number(const char *text, size_t len, size_t *pos,
+                        NumScan *num)
+{
+    num->negative = false;
+    num->integer = true;
+    num->overflow = false;
+    num->value = 0U;
+    if (!scan_integer_part(text, len, pos, num)) {
+        return false;
+    }
+    if (!scan_fraction_part(text, len, pos, num)) {
+        return false;
+    }
+    return scan_exponent_part(text, len, pos, num);
+}
+
+static bool scan_literal(const char *text, size_t len, size_t *pos,
+                         const char *literal)
+{
+    size_t i = 0U;
+    while (literal[i] != '\0') {
+        if (*pos + i >= len || text[*pos + i] != literal[i]) {
+            return false;
+        }
+        i++;
+    }
+    *pos += i;
+    return true;
+}
+
+static unsigned record_key_bit(const char *key)
+{
+    for (size_t i = 0U; i < sizeof record_keys / sizeof record_keys[0]; ++i) {
+        if (cp_text_is(key, record_keys[i].key)) {
+            return record_keys[i].bit;
+        }
+    }
+    return 0U;
+}
+
+static bool build_value_path(const Parser *p, char *out, size_t cap)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    for (unsigned i = 0U; i < p->depth; ++i) {
+        const PFrame *frame = &p->frames[i];
+        if (!frame->is_object) {
+            continue;
+        }
+        if (!frame->key_ok) {
+            return false;
+        }
+        if (text.len > 0U) {
+            cp_text_char(&text, '\037');
+        }
+        cp_text_add(&text, frame->key);
+    }
+    return (bool)(!text.failed);
+}
+
+static void record_reset(Record *rec)
+{
+    rec->type[0] = '\0';
+    rec->component_id[0] = '\0';
+    rec->name[0] = '\0';
+    rec->group_id[0] = '\0';
+    rec->parent_id[0] = '\0';
+    rec->has_group = false;
+    rec->has_parent = false;
+    rec->port_id[0] = '\0';
+    rec->pin_number = 0U;
+    rec->net_id[0] = '\0';
+    rec->trace_id[0] = '\0';
+    rec->unit_count = 1U;
+    rec->connected_port_count = 0U;
+    rec->connected_port_id[0] = '\0';
+    rec->connected_net_count = 0U;
+    rec->connected_net_id[0] = '\0';
+    rec->member_group_count = 0U;
+    rec->map_unit_count = 0U;
+    rec->map_pin_count = 0U;
+    rec->error_reason = NULL;
+    rec->error_message = NULL;
+    rec->error_recovery = NULL;
+}
+
+static void frame_reset(PFrame *frame, bool is_object, bool capture,
+                        int map_unit)
+{
+    frame->is_object = is_object;
+    frame->capture = capture;
+    frame->key_ok = false;
+    frame->key[0] = '\0';
+    frame->seen_mask = 0U;
+    frame->map_unit = map_unit;
+}
+
+static bool after_value(Parser *p, bool *done)
+{
+    if (p->depth == 0U) {
+        *done = true;
+        p->state = PS_AFTER;
+        return true;
+    }
+    p->state = p->frames[p->depth - 1U].is_object ? PS_OBJ_COMMA
+                                                   : PS_ARR_COMMA;
+    return true;
+}
+
+static unsigned allowed_mask(RecordKind kind)
+{
+    switch (kind) {
+    case RK_GROUP:
+        return RF_TYPE | RF_GROUP_ID | RF_NAME | RF_PARENT_GROUP_ID;
+    case RK_COMPONENT:
+        return RF_TYPE | RF_COMPONENT_ID | RF_NAME | RF_GROUP_ID
+               | RF_UNIT_COUNT;
+    case RK_PORT:
+        return RF_TYPE | RF_PORT_ID | RF_COMPONENT_ID | RF_NAME
+               | RF_PIN_NUMBER;
+    case RK_NET:
+        return RF_TYPE | RF_NET_ID | RF_NAME | RF_MEMBER_GROUPS;
+    case RK_TRACE:
+        return RF_TYPE | RF_TRACE_ID | RF_CONNECTED_PORTS
+               | RF_CONNECTED_NETS | RF_NAME;
+    case RK_MAPPING:
+        return RF_TYPE | RF_COMPONENT_ID | RF_UNITS;
+    default:
+        return 0U;
+    }
+}
+
+static RecordKind record_kind(const char *type)
+{
+    if (cp_text_is(type, "source_group")) {
+        return RK_GROUP;
+    }
+    if (cp_text_is(type, "source_component")) {
+        return RK_COMPONENT;
+    }
+    if (cp_text_is(type, "source_port")) {
+        return RK_PORT;
+    }
+    if (cp_text_is(type, "source_net")) {
+        return RK_NET;
+    }
+    if (cp_text_is(type, "source_trace")) {
+        return RK_TRACE;
+    }
+    if (cp_text_is(type, "copperline_unit_mapping")) {
+        return RK_MAPPING;
+    }
+    if (text_prefix(type, "pcb_") || text_prefix(type, "schematic_")
+        || cp_text_is(type, "source_board")) {
+        return RK_IGNORED;
+    }
+    return RK_UNKNOWN;
+}
+
+static bool record_has_builder_error(const Parser *p)
+{
+    return (bool)((p->rec_mask & RF_ERROR_TYPE) != 0U
+                  || text_contains(p->rec.type, "error"));
+}
+
+static bool workspace_has_group(const CpCircuitWorkspace *ws,
+                                const char *id)
+{
+    for (size_t i = 0U; i < ws->group_count; ++i) {
+        if (cp_text_is(ws->groups[i].source_group_id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool workspace_has_component(const CpCircuitWorkspace *ws,
+                                    const char *id)
+{
+    for (size_t i = 0U; i < ws->component_count; ++i) {
+        if (cp_text_is(ws->components[i].source_component_id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool workspace_has_port(const CpCircuitWorkspace *ws, const char *id)
+{
+    for (size_t i = 0U; i < ws->port_count; ++i) {
+        if (cp_text_is(ws->ports[i].source_port_id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool workspace_has_net_id(const CpCircuitWorkspace *ws,
+                                 const char *id)
+{
+    for (size_t i = 0U; i < ws->net_count; ++i) {
+        if (cp_text_is(ws->nets[i].source_net_id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool workspace_has_net_name(const CpCircuitWorkspace *ws,
+                                   const char *name)
+{
+    for (size_t i = 0U; i < ws->net_count; ++i) {
+        if (cp_text_is(ws->nets[i].name, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool workspace_has_trace(const CpCircuitWorkspace *ws, const char *id)
+{
+    for (size_t i = 0U; i < ws->trace_count; ++i) {
+        if (cp_text_is(ws->traces[i].trace_id, id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool note_record_key(Parser *p)
+{
+    PFrame *frame = &p->frames[p->depth - 1U];
+    if (!frame->key_ok || !frame->is_object) {
+        return true;
+    }
+    if (p->depth == 2U) {
+        unsigned bit = record_key_bit(frame->key);
+        if (bit == 0U) {
+            return true;
+        }
+        if ((frame->seen_mask & bit) != 0U) {
+            return parser_fail(p, "malformed_field",
+                "A record contains a duplicate known field.", RECOVERY_FIX);
+        }
+        frame->seen_mask |= bit;
+        p->rec_mask |= bit;
+        return true;
+    }
+    if (p->depth == 4U && frame->map_unit >= 0
+        && cp_text_is(p->frames[1].key, "units")) {
+        unsigned bit = 0U;
+        if (cp_text_is(frame->key, "unit")) {
+            bit = 1U;
+        } else if (cp_text_is(frame->key, "pins")) {
+            bit = 2U;
+        }
+        if (bit == 0U) {
+            return true;
+        }
+        if ((frame->seen_mask & bit) != 0U) {
+            return parser_fail(p, "malformed_field",
+                "A unit mapping entry contains a duplicate field.",
+                RECOVERY_FIX);
+        }
+        frame->seen_mask |= bit;
+    }
+    return true;
+}
+
+static bool required_fields(Parser *p, unsigned required)
+{
+    if ((p->rec_mask & required) != required) {
+        return parser_fail(p, "malformed_field",
+            "A record is missing one or more required fields.", RECOVERY_FIX);
+    }
+    return true;
+}
+
+static bool commit_group(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_GROUP_ID | RF_NAME)) {
+        return false;
+    }
+    if (cp_text_is(rec->name, ".") || cp_text_is(rec->name, "..")) {
+        return parser_fail(p, "malformed_field",
+            "A source_group name cannot be '.' or '..'.", RECOVERY_FIX);
+    }
+    if (workspace_has_group(p->workspace, rec->group_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "A source_group_id appears more than once.", RECOVERY_FIX);
+    }
+    if (p->workspace->group_count >= (size_t)CP_CIRCUIT_MAX_GROUPS) {
+        return parser_fail(p, "limit_exceeded", "Too many source_group records.",
+                           RECOVERY_LIMIT);
+    }
+    CpCircuitGroupRecord *group =
+        &p->workspace->groups[p->workspace->group_count];
+    copy_field(group->source_group_id, sizeof group->source_group_id,
+            rec->group_id);
+    copy_field(group->name, sizeof group->name, rec->name);
+    group->has_parent = rec->has_parent;
+    if (rec->has_parent) {
+        copy_field(group->parent_id, sizeof group->parent_id, rec->parent_id);
+    } else {
+        group->parent_id[0] = '\0';
+    }
+    group->path[0] = '\0';
+    p->workspace->group_count++;
+    return true;
+}
+
+static bool commit_component(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_COMPONENT_ID | RF_NAME)) {
+        return false;
+    }
+    if (workspace_has_component(p->workspace, rec->component_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "A source_component_id appears more than once.", RECOVERY_FIX);
+    }
+    if (p->workspace->component_count >= (size_t)CP_CIRCUIT_MAX_COMPONENTS) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many source_component records.", RECOVERY_LIMIT);
+    }
+    CpCircuitComponentRecord *item =
+        &p->workspace->components[p->workspace->component_count];
+    copy_field(item->source_component_id, sizeof item->source_component_id,
+            rec->component_id);
+    copy_field(item->name, sizeof item->name, rec->name);
+    item->has_group = rec->has_group;
+    if (rec->has_group) {
+        copy_field(item->group_id, sizeof item->group_id, rec->group_id);
+    } else {
+        item->group_id[0] = '\0';
+    }
+    item->unit_count = rec->unit_count;
+    p->workspace->component_count++;
+    return true;
+}
+
+static bool commit_port(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_PORT_ID | RF_COMPONENT_ID | RF_PIN_NUMBER)) {
+        return false;
+    }
+    if (workspace_has_port(p->workspace, rec->port_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "A source_port_id appears more than once.", RECOVERY_FIX);
+    }
+    if (p->workspace->port_count >= (size_t)CP_CIRCUIT_MAX_PINS) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many source_port records.", RECOVERY_LIMIT);
+    }
+    CpCircuitPortRecord *port =
+        &p->workspace->ports[p->workspace->port_count];
+    copy_field(port->source_port_id, sizeof port->source_port_id, rec->port_id);
+    copy_field(port->component_id, sizeof port->component_id, rec->component_id);
+    port->pin_number = rec->pin_number;
+    p->workspace->port_count++;
+    return true;
+}
+
+static bool commit_net(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_NET_ID | RF_NAME)) {
+        return false;
+    }
+    if (rec->member_group_count != 0U) {
+        return parser_fail(p, "unsupported_construct",
+            "Group-scoped source_net membership is not supported.",
+            RECOVERY_FIX);
+    }
+    if (workspace_has_net_id(p->workspace, rec->net_id)
+        || workspace_has_net_name(p->workspace, rec->name)) {
+        return parser_fail(p, "duplicate_identity",
+            "A source_net_id or net name appears more than once.", RECOVERY_FIX);
+    }
+    if (p->workspace->net_count >= (size_t)CP_CIRCUIT_MAX_NETS) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many source_net records.", RECOVERY_LIMIT);
+    }
+    CpCircuitNetRecord *net = &p->workspace->nets[p->workspace->net_count];
+    copy_field(net->source_net_id, sizeof net->source_net_id, rec->net_id);
+    copy_field(net->name, sizeof net->name, rec->name);
+    p->workspace->net_count++;
+    return true;
+}
+
+static bool commit_trace(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_TRACE_ID | RF_CONNECTED_PORTS
+                         | RF_CONNECTED_NETS)) {
+        return false;
+    }
+    if (rec->connected_port_count != 1U
+        || rec->connected_net_count != 1U) {
+        return parser_fail(p, "unsupported_construct",
+            "A source_trace must connect exactly one port to exactly one net.",
+            RECOVERY_FIX);
+    }
+    if (workspace_has_trace(p->workspace, rec->trace_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "A source_trace_id appears more than once.", RECOVERY_FIX);
+    }
+    if (p->workspace->trace_count >= (size_t)CP_CIRCUIT_MAX_TRACES) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many source_trace records.", RECOVERY_LIMIT);
+    }
+    CpCircuitTraceRecord *trace =
+        &p->workspace->traces[p->workspace->trace_count];
+    copy_field(trace->trace_id, sizeof trace->trace_id, rec->trace_id);
+    copy_field(trace->port_id, sizeof trace->port_id, rec->connected_port_id);
+    copy_field(trace->net_id, sizeof trace->net_id, rec->connected_net_id);
+    p->workspace->trace_count++;
+    return true;
+}
+
+static bool mapping_unit_valid_entry(const Record *rec, unsigned u)
+{
+    return (bool)((rec->map_unit_flags[u] & 3U) == 3U
+                  && rec->map_unit_pin_count[u] > 0U);
+}
+
+static bool mapping_unit_repeats(const Record *rec, unsigned u)
+{
+    for (unsigned v = u + 1U; v < rec->map_unit_count; ++v) {
+        if (rec->map_unit_number[u] == rec->map_unit_number[v]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool validate_mapping_units(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (rec->map_unit_count == 0U) {
+        return parser_fail(p, "ambiguous_unit_mapping",
+            "A unit mapping must contain at least one unit.", RECOVERY_FIX);
+    }
+    for (unsigned u = 0U; u < rec->map_unit_count; ++u) {
+        if (!mapping_unit_valid_entry(rec, u)) {
+            return parser_fail(p, "malformed_field",
+                "A unit mapping entry requires a unit and a nonempty pins list.",
+                RECOVERY_FIX);
+        }
+        if (mapping_unit_repeats(rec, u)) {
+            return parser_fail(p, "ambiguous_unit_mapping",
+                "A unit mapping record repeats a unit number.", RECOVERY_FIX);
+        }
+    }
+    return true;
+}
+
+static bool mapping_owner_exists(const CpCircuitWorkspace *workspace,
+                                 const char *component_id)
+{
+    for (size_t i = 0U; i < workspace->mapping_count; ++i) {
+        if (cp_text_is(workspace->mapping_ids[i], component_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool append_unit_pins(Parser *p, const Record *rec, unsigned u)
+{
+    unsigned start = rec->map_unit_pin_start[u];
+    for (unsigned j = 0U; j < rec->map_unit_pin_count[u]; ++j) {
+        if (p->workspace->unit_pin_count
+            >= (size_t)CP_CIRCUIT_MAX_UNIT_PINS) {
+            return parser_fail(p, "limit_exceeded",
+                "Too many mapped unit pins.", RECOVERY_LIMIT);
+        }
+        CpCircuitUnitPinRecord *entry =
+            &p->workspace->unit_pins[p->workspace->unit_pin_count];
+        copy_field(entry->component_id, sizeof entry->component_id,
+                   rec->component_id);
+        entry->unit = rec->map_unit_number[u];
+        entry->pin_number = rec->map_pins[start + j];
+        p->workspace->unit_pin_count++;
+    }
+    return true;
+}
+
+static bool commit_mapping(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (!required_fields(p, RF_COMPONENT_ID | RF_UNITS)) {
+        return false;
+    }
+    if (!validate_mapping_units(p)) {
+        return false;
+    }
+    if (mapping_owner_exists(p->workspace, rec->component_id)) {
+        return parser_fail(p, "duplicate_identity",
+            "More than one unit mapping references the same component.",
+            RECOVERY_FIX);
+    }
+    if (p->workspace->mapping_count >= (size_t)CP_CIRCUIT_MAX_COMPONENTS) {
+        return parser_fail(p, "limit_exceeded",
+                           "Too many copperline_unit_mapping records.",
+                           RECOVERY_LIMIT);
+    }
+    copy_field(p->workspace->mapping_ids[p->workspace->mapping_count],
+               CP_CIRCUIT_ID_CAP, rec->component_id);
+    p->workspace->mapping_count++;
+    for (unsigned u = 0U; u < rec->map_unit_count; ++u) {
+        if (!append_unit_pins(p, rec, u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool commit_record(Parser *p)
+{
+    Record *rec = &p->rec;
+    if (rec->type[0] == '\0') {
+        if (rec->error_reason != NULL) {
+            return parser_fail(p, rec->error_reason, rec->error_message,
+                               rec->error_recovery);
+        }
+        return parser_fail(p, "malformed_record",
+            "A record object must contain a type field.", RECOVERY_FIX);
+    }
+    if (record_has_builder_error(p)) {
+        return parser_fail(p, "builder_error",
+            "Circuit JSON contains a builder error record.", RECOVERY_FIX);
+    }
+    RecordKind kind = record_kind(rec->type);
+    if (kind == RK_IGNORED) {
+        return true;
+    }
+    if (rec->error_reason != NULL) {
+        return parser_fail(p, rec->error_reason, rec->error_message,
+                           rec->error_recovery);
+    }
+    if (kind == RK_UNKNOWN) {
+        return parser_fail(p, "unsupported_construct",
+            "The record type is not supported by the Circuit JSON subset.",
+            RECOVERY_FIX);
+    }
+    if ((p->rec_mask & ~allowed_mask(kind)) != 0U) {
+        return parser_fail(p, "malformed_field",
+            "A record contains a field that is not valid for its type.",
+            RECOVERY_FIX);
+    }
+    switch (kind) {
+    case RK_GROUP:
+        return commit_group(p);
+    case RK_COMPONENT:
+        return commit_component(p);
+    case RK_PORT:
+        return commit_port(p);
+    case RK_NET:
+        return commit_net(p);
+    case RK_TRACE:
+        return commit_trace(p);
+    case RK_MAPPING:
+        return commit_mapping(p);
+    default:
+        return parser_fail(p, "unsupported_construct",
+                           "Unsupported record kind.", RECOVERY_FIX);
+    }
+}
+
+static bool close_frame(Parser *p, bool *done)
+{
+    if (p->depth == 2U && p->frames[1].is_object) {
+        if (!commit_record(p)) {
+            return false;
+        }
+    }
+    if (p->depth == 0U) {
+        return parser_fail(p, "invalid_json", "Malformed JSON container.",
+                           RECOVERY_FIX);
+    }
+    p->depth--;
+    return after_value(p, done);
+}
+
+static void plan_container_plan(ContainerPlan *plan, bool is_obj)
+{
+    plan->capture = false;
+    plan->map_unit = -1;
+    (void)is_obj;
+}
+
+static bool plan_record_field_container(Parser *p, bool is_obj,
+                                        ContainerPlan *plan)
+{
+    const PFrame *frame = &p->frames[1];
+    bool units_field = false;
+    bool array_field = false;
+    bool known_scalar = false;
+    if (frame->key_ok) {
+        units_field = (bool)cp_text_is(frame->key, "units");
+        array_field = (bool)(cp_text_is(frame->key, "connected_source_port_ids")
+            || cp_text_is(frame->key, "connected_source_net_ids")
+            || cp_text_is(frame->key, "member_source_group_ids")
+            || units_field);
+        known_scalar = (bool)(cp_text_is(frame->key, "type")
+            || cp_text_is(frame->key, "source_component_id")
+            || cp_text_is(frame->key, "name")
+            || cp_text_is(frame->key, "source_group_id")
+            || cp_text_is(frame->key, "parent_source_group_id")
+            || cp_text_is(frame->key, "unit_count")
+            || cp_text_is(frame->key, "source_port_id")
+            || cp_text_is(frame->key, "pin_number")
+            || cp_text_is(frame->key, "source_net_id")
+            || cp_text_is(frame->key, "source_trace_id"));
+    }
+    if (units_field || array_field) {
+        if (is_obj) {
+            record_error(&p->rec, "malformed_field",
+                         "A Circuit JSON array field must be an array.");
+            return true;
+        }
+        plan->capture = true;
+        return true;
+    }
+    if (known_scalar) {
+        record_error(&p->rec, "malformed_field",
+                     "A Circuit JSON scalar field has a container value.");
+    }
+    return true;
+}
+
+static bool plan_array_element(Parser *p, bool is_obj, ContainerPlan *plan)
+{
+    const PFrame *record = &p->frames[1];
+    if (!record->key_ok) {
+        return true;
+    }
+    if (cp_text_is(record->key, "units")) {
+        if (!is_obj) {
+            record_error(&p->rec, "malformed_field",
+                         "Each units entry must be a JSON object.");
+            return true;
+        }
+        if (p->rec.map_unit_count >= (unsigned)CP_CIRCUIT_MAX_UNITS) {
+            return parser_fail(p, "limit_exceeded",
+                "A component declares more than 32 graphical units.",
+                RECOVERY_LIMIT);
+        }
+        unsigned slot = p->rec.map_unit_count;
+        p->rec.map_unit_number[slot] = 0U;
+        p->rec.map_unit_flags[slot] = 0U;
+        p->rec.map_unit_pin_start[slot] = p->rec.map_pin_count;
+        p->rec.map_unit_pin_count[slot] = 0U;
+        p->rec.map_unit_count++;
+        plan->capture = true;
+        plan->map_unit = (int)slot;
+        return true;
+    }
+    if (cp_text_is(record->key, "connected_source_port_ids")
+        || cp_text_is(record->key, "connected_source_net_ids")
+        || cp_text_is(record->key, "member_source_group_ids")) {
+        record_error(&p->rec, "malformed_field",
+                     "A trace or group array element must be a string.");
+    }
+    return true;
+}
+
+static bool plan_unit_object_field(Parser *p, bool is_obj,
+                                   ContainerPlan *plan)
+{
+    PFrame *frame = &p->frames[3];
+    if (frame->key_ok && cp_text_is(frame->key, "pins")) {
+        if (is_obj) {
+            record_error(&p->rec, "malformed_field",
+                         "The pins field must be an array.");
+            return true;
+        }
+        plan->capture = true;
+        plan->map_unit = frame->map_unit;
+        return true;
+    }
+    if (frame->key_ok && cp_text_is(frame->key, "unit")) {
+        record_error(&p->rec, "malformed_field",
+                     "The unit field must be a number.");
+    }
+    return true;
+}
+
+static bool plan_container(Parser *p, bool is_obj, ContainerPlan *plan)
+{
+    plan_container_plan(plan, is_obj);
+    const PFrame *parent = &p->frames[p->depth - 1U];
+    if (!parent->capture) {
+        return true;
+    }
+    if (p->depth == 2U && parent->is_object) {
+        return plan_record_field_container(p, is_obj, plan);
+    }
+    if (p->depth == 3U && !parent->is_object) {
+        return plan_array_element(p, is_obj, plan);
+    }
+    if (p->depth == 4U && parent->is_object && parent->map_unit >= 0) {
+        return plan_unit_object_field(p, is_obj, plan);
+    }
+    if (!parent->is_object) {
+        record_error(&p->rec, "malformed_field",
+                     "A scalar array element has a container value.");
+    }
+    return true;
+}
+
+static bool start_root_container(Parser *p, bool is_obj)
+{
+    if (is_obj) {
+        return parser_fail(p, "invalid_root",
+            "The Circuit JSON document must be an array of records.",
+            RECOVERY_FIX);
+    }
+    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
+        return parser_fail(p, "limit_exceeded",
+                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
+    }
+    frame_reset(&p->frames[0], false, true, -1);
+    p->pos++;
+    p->depth = 1U;
+    p->state = PS_ARR_FIRST;
+    return true;
+}
+
+static bool start_record(Parser *p, bool is_obj)
+{
+    if (!is_obj) {
+        return parser_fail(p, "malformed_record",
+            "Each top-level array element must be a JSON object.",
+            RECOVERY_FIX);
+    }
+    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
+        return parser_fail(p, "limit_exceeded",
+                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
+    }
+    if (p->record_index >= (unsigned)CP_CIRCUIT_MAX_RECORDS) {
+        return parser_fail(p, "limit_exceeded",
+                           "The document exceeds 4096 Circuit JSON records.",
+                           RECOVERY_LIMIT);
+    }
+    p->record_index++;
+    record_reset(&p->rec);
+    p->rec_mask = 0U;
+    frame_reset(&p->frames[1], true, true, -1);
+    p->pos++;
+    p->depth = 2U;
+    p->state = PS_OBJ_FIRST;
+    return true;
+}
+
+static bool start_container(Parser *p, bool is_obj)
+{
+    if (p->depth == 0U) {
+        return start_root_container(p, is_obj);
+    }
+    if (p->depth == 1U) {
+        return start_record(p, is_obj);
+    }
+    if (p->depth >= (unsigned)CP_MAX_JSON_DEPTH) {
+        return parser_fail(p, "limit_exceeded",
+                           "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
+    }
+    ContainerPlan plan;
+    if (!plan_container(p, is_obj, &plan)) {
+        return false;
+    }
+    int map_unit = -1;
+    if (p->depth > 0U && plan.map_unit < 0) {
+        map_unit = p->frames[p->depth - 1U].map_unit;
+    } else {
+        map_unit = plan.map_unit;
+    }
+    frame_reset(&p->frames[p->depth], is_obj, plan.capture, map_unit);
+    p->pos++;
+    p->depth++;
+    p->state = is_obj ? PS_OBJ_FIRST : PS_ARR_FIRST;
+    return true;
+}
+
+static void classify_direct_scalar(Parser *p, const char *path,
+                                   ScalarPlan *plan)
+{
+    if (cp_text_is(path, "type")) {
+        plan->field = SC_TYPE;
+    } else if (cp_text_is(path, "source_component_id")) {
+        plan->field = SC_COMPONENT_ID;
+    } else if (cp_text_is(path, "name")) {
+        plan->field = SC_NAME;
+    } else if (cp_text_is(path, "source_group_id")) {
+        plan->field = SC_GROUP_ID;
+    } else if (cp_text_is(path, "parent_source_group_id")) {
+        plan->field = SC_PARENT_GROUP_ID;
+    } else if (cp_text_is(path, "unit_count")) {
+        plan->field = SC_UNIT_COUNT;
+    } else if (cp_text_is(path, "source_port_id")) {
+        plan->field = SC_PORT_ID;
+    } else if (cp_text_is(path, "pin_number")) {
+        plan->field = SC_PIN_NUMBER;
+    } else if (cp_text_is(path, "source_net_id")) {
+        plan->field = SC_NET_ID;
+    } else if (cp_text_is(path, "source_trace_id")) {
+        plan->field = SC_TRACE_ID;
+    } else if (cp_text_is(path, "error_type")) {
+        plan->field = SC_ERROR_TYPE;
+    } else if (cp_text_is(path, "connected_source_port_ids")
+               || cp_text_is(path, "connected_source_net_ids")
+               || cp_text_is(path, "member_source_group_ids")
+               || cp_text_is(path, "units")) {
+        record_error(&p->rec, "malformed_field",
+                     "A Circuit JSON array field must be an array.");
+    }
+}
+
+static void classify_scalar(Parser *p, ScalarPlan *plan)
+{
+    plan->field = SC_IGNORE;
+    plan->unit_index = 0U;
+    if (p->depth < 2U || !p->frames[p->depth - 1U].capture) {
+        return;
+    }
+    char path[PATH_CAP];
+    if (!build_value_path(p, path, sizeof path)) {
+        return;
+    }
+    const PFrame *parent = &p->frames[p->depth - 1U];
+    if (p->depth == 2U && parent->is_object) {
+        classify_direct_scalar(p, path, plan);
+        return;
+    }
+    if (p->depth == 3U && !parent->is_object) {
+        if (cp_text_is(path, "connected_source_port_ids")) {
+            plan->field = SC_CONN_PORT;
+        } else if (cp_text_is(path, "connected_source_net_ids")) {
+            plan->field = SC_CONN_NET;
+        } else if (cp_text_is(path, "member_source_group_ids")) {
+            plan->field = SC_MEMBER_GROUP;
+        } else if (cp_text_is(path, "units")) {
+            record_error(&p->rec, "malformed_field",
+                         "Each units entry must be a JSON object.");
+        }
+        return;
+    }
+    if (p->depth == 4U && parent->is_object && parent->map_unit >= 0) {
+        if (cp_text_is(path, "units\037unit")) {
+            plan->field = SC_UNIT_NUMBER;
+            plan->unit_index = (unsigned)parent->map_unit;
+        } else if (cp_text_is(path, "units\037pins")) {
+            record_error(&p->rec, "malformed_field",
+                         "The pins field must be an array.");
+        }
+        return;
+    }
+    if (p->depth == 5U && !parent->is_object && parent->map_unit >= 0) {
+        if (cp_text_is(path, "units\037pins")) {
+            plan->field = SC_UNIT_PIN;
+            plan->unit_index = (unsigned)parent->map_unit;
+        }
+    }
+}
+
+static void set_token_field(Parser *p, char *dst, size_t cap,
+                            const char *token, size_t len, bool allow_slash)
+{
+    TokenResult result = token_copy(dst, cap, token, len, allow_slash);
+    if (result == TK_LIMIT) {
+        record_limit(&p->rec, "A string field exceeds the documented capacity.");
+    } else if (result == TK_INVALID) {
+        record_error(&p->rec, "malformed_field",
+                     "A string field must be a printable ASCII token.");
+    }
+}
+
+static bool string_field_is_number(ScalarField field)
+{
+    return (bool)(field == SC_UNIT_COUNT || field == SC_PIN_NUMBER
+                  || field == SC_UNIT_NUMBER || field == SC_UNIT_PIN);
+}
+
+static void store_list_token(Parser *p, char *first, unsigned *count,
+                             const char *token, size_t len, size_t cap);
+static void store_member_token(Parser *p, const char *token, size_t len);
+
+static void store_string_scalar(Parser *p, ScalarPlan plan,
+                                const char *token, size_t len)
+{
+    Record *rec = &p->rec;
+    switch (plan.field) {
+    case SC_TYPE:
+        set_token_field(p, rec->type, sizeof rec->type, token, len, false);
+        break;
+    case SC_COMPONENT_ID:
+        set_token_field(p, rec->component_id, sizeof rec->component_id,
+                        token, len, false);
+        break;
+    case SC_NAME:
+        set_token_field(p, rec->name, sizeof rec->name, token, len, true);
+        break;
+    case SC_GROUP_ID:
+        set_token_field(p, rec->group_id, sizeof rec->group_id, token, len,
+                        false);
+        rec->has_group = true;
+        break;
+    case SC_PARENT_GROUP_ID:
+        set_token_field(p, rec->parent_id, sizeof rec->parent_id, token, len,
+                        false);
+        rec->has_parent = true;
+        break;
+    case SC_PORT_ID:
+        set_token_field(p, rec->port_id, sizeof rec->port_id, token, len,
+                        false);
+        break;
+    case SC_NET_ID:
+        set_token_field(p, rec->net_id, sizeof rec->net_id, token, len,
+                        false);
+        break;
+    case SC_TRACE_ID:
+        set_token_field(p, rec->trace_id, sizeof rec->trace_id, token, len,
+                        false);
+        break;
+    case SC_CONN_PORT:
+        store_list_token(p, rec->connected_port_id, &rec->connected_port_count,
+                         token, len, sizeof rec->connected_port_id);
+        break;
+    case SC_CONN_NET:
+        store_list_token(p, rec->connected_net_id, &rec->connected_net_count,
+                         token, len, sizeof rec->connected_net_id);
+        break;
+    case SC_MEMBER_GROUP:
+        store_member_token(p, token, len);
+        break;
+    default:
+        record_error(&p->rec, "malformed_field",
+                     "A numeric Circuit JSON field has a string value.");
+        break;
+    }
+}
+
+static void store_list_token(Parser *p, char *first, unsigned *count,
+                             const char *token, size_t len, size_t cap)
+{
+    unsigned current = *count;
+    if (current == 0U) {
+        set_token_field(p, first, cap, token, len, false);
+    } else if (!token_chars_ok(token, len, false) || len >= cap) {
+        record_error(&p->rec, "malformed_field",
+                     "A trace connection ID must be a printable ASCII token.");
+    }
+    if (current < 2U) {
+        *count = current + 1U;
+    }
+}
+
+static void store_member_token(Parser *p, const char *token, size_t len)
+{
+    if (!token_chars_ok(token, len, false) || len >= CP_CIRCUIT_ID_CAP) {
+        record_error(&p->rec, "malformed_field",
+                     "A member_source_group_ids value must be a token.");
+        return;
+    }
+    if (p->rec.member_group_count == 0U) {
+        p->rec.member_group_count = 1U;
+    }
+}
+
+static bool store_number_scalar(Parser *p, ScalarPlan plan, unsigned value)
+{
+    Record *rec = &p->rec;
+    if (plan.field == SC_UNIT_COUNT) {
+        rec->unit_count = value;
+        return true;
+    }
+    if (plan.field == SC_PIN_NUMBER) {
+        rec->pin_number = value;
+        return true;
+    }
+    if (plan.unit_index >= rec->map_unit_count
+        || plan.unit_index >= (unsigned)CP_CIRCUIT_MAX_UNITS) {
+        record_error(&p->rec, "malformed_field", "Invalid unit mapping slot.");
+        return true;
+    }
+    if (plan.field == SC_UNIT_NUMBER) {
+        rec->map_unit_number[plan.unit_index] = value;
+        rec->map_unit_flags[plan.unit_index] |= 1U;
+        return true;
+    }
+    if (plan.field == SC_UNIT_PIN) {
+        if (rec->map_pin_count >= (unsigned)CP_CIRCUIT_MAX_PINS) {
+            return parser_fail(p, "limit_exceeded",
+                "Too many mapped unit pins.", RECOVERY_LIMIT);
+        }
+        rec->map_pins[rec->map_pin_count] = value;
+        rec->map_pin_count++;
+        rec->map_unit_pin_count[plan.unit_index]++;
+        rec->map_unit_flags[plan.unit_index] |= 2U;
+    }
+    return true;
+}
+
+static bool parse_string_scalar(Parser *p, ScalarPlan plan)
+{
+    char token[CP_CIRCUIT_NAME_CAP];
+    bool capture = (bool)(plan.field != SC_IGNORE
+                          && plan.field != SC_ERROR_TYPE);
+    StrScan scan = {p->text, p->len, p->pos, capture ? token : NULL,
+                    capture ? sizeof token : 0U, 0U, true, true, false};
+    ScanStatus status = scan_string(&scan);
+    if (status == STR_SYNTAX) {
+        return parser_fail(p, "invalid_json", "Malformed JSON string.",
+                           RECOVERY_FIX);
+    }
+    if (status == STR_LIMIT) {
+        return parser_fail(p, "limit_exceeded",
+                           "A JSON string exceeds the token budget.",
+                           RECOVERY_LIMIT);
+    }
+    p->pos = scan.pos;
+    if (!capture) {
+        return true;
+    }
+    if (!scan.fits) {
+        record_limit(&p->rec, "A string field exceeds the documented capacity.");
+        return true;
+    }
+    if (!scan.ascii) {
+        record_error(&p->rec, "malformed_field",
+                     "Only ASCII string values are supported in captured fields.");
+        return true;
+    }
+    if (string_field_is_number(plan.field)) {
+        record_error(&p->rec, "malformed_field",
+                     "A numeric Circuit JSON field has a string value.");
+        return true;
+    }
+    store_string_scalar(p, plan, token, scan.used);
+    return true;
+}
+
+static void check_number_range(Parser *p, ScalarPlan plan,
+                               const NumScan *num)
+{
+    unsigned value = num->value;
+    if (plan.field == SC_UNIT_COUNT || plan.field == SC_UNIT_NUMBER) {
+        if (value < 1U || value > (unsigned)CP_CIRCUIT_MAX_UNITS) {
+            record_error(&p->rec, "malformed_number",
+                "A unit number must be an integer from 1 to 32.");
+            return;
+        }
+        return;
+    }
+    if (value < 1U || value > (unsigned)CP_CIRCUIT_MAX_PIN_NUMBER) {
+        record_error(&p->rec, "malformed_number",
+            "A pin_number must be an integer from 1 to 9999.");
+    }
+}
+
+static bool parse_number_scalar(Parser *p, ScalarPlan plan)
+{
+    NumScan num = {false, false, false, 0U};
+    if (!scan_number(p->text, p->len, &p->pos, &num)) {
+        return parser_fail(p, "invalid_json", "Malformed JSON number.",
+                           RECOVERY_FIX);
+    }
+    if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
+        return true;
+    }
+    if (!string_field_is_number(plan.field)) {
+        record_error(&p->rec, "malformed_field",
+                     "A string Circuit JSON field has a number value.");
+        return true;
+    }
+    if (!num.integer || num.negative || num.overflow) {
+        record_error(&p->rec, "malformed_number",
+                     "A numeric Circuit JSON field must be an unsigned integer.");
+        return true;
+    }
+    check_number_range(p, plan, &num);
+    if (p->rec.error_reason == NULL) {
+        return store_number_scalar(p, plan, num.value);
+    }
+    return true;
+}
+
+static bool parse_literal_scalar(Parser *p, ScalarPlan plan, char c)
+{
+    const char *literal = "null";
+    if (c == 't') {
+        literal = "true";
+    } else if (c == 'f') {
+        literal = "false";
+    }
+    if (!scan_literal(p->text, p->len, &p->pos, literal)) {
+        return parser_fail(p, "invalid_json", "Malformed JSON literal.",
+                           RECOVERY_FIX);
+    }
+    if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
+        return true;
+    }
+    if (c == 'n' && plan.field == SC_GROUP_ID) {
+        p->rec.has_group = false;
+        return true;
+    }
+    if (c == 'n' && plan.field == SC_PARENT_GROUP_ID) {
+        p->rec.has_parent = false;
+        return true;
+    }
+    record_error(&p->rec, "malformed_field",
+                 "A Circuit JSON field has an incompatible literal value.");
+    return true;
+}
+
+static bool start_scalar(Parser *p)
+{
+    if (p->depth == 0U) {
+        return parser_fail(p, "invalid_root",
+            "The Circuit JSON document must be an array of records.",
+            RECOVERY_FIX);
+    }
+    if (p->depth == 1U) {
+        return parser_fail(p, "malformed_record",
+            "Each top-level array element must be a JSON object.",
+            RECOVERY_FIX);
+    }
+    ScalarPlan plan;
+    classify_scalar(p, &plan);
+    if (p->pos >= p->len) {
+        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
+                           RECOVERY_FIX);
+    }
+    char c = p->text[p->pos];
+    bool ok = false;
+    if (c == '"') {
+        ok = parse_string_scalar(p, plan);
+    } else if (c == '-' || digit_char(c)) {
+        ok = parse_number_scalar(p, plan);
+    } else if (c == 't' || c == 'f' || c == 'n') {
+        ok = parse_literal_scalar(p, plan, c);
+    } else {
+        return parser_fail(p, "invalid_json", "Unexpected JSON value.",
+                           RECOVERY_FIX);
+    }
+    if (!ok) {
+        return false;
+    }
+    p->state = PS_AFTER;
+    return true;
+}
+
+static bool start_value(Parser *p)
+{
+    if (p->pos >= p->len) {
+        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
+                           RECOVERY_FIX);
+    }
+    char c = p->text[p->pos];
+    if (c == ']' || c == '}') {
+        return parser_fail(p, "invalid_json", "Unexpected closing bracket.",
+                           RECOVERY_FIX);
+    }
+    if (c == '{' || c == '[') {
+        return start_container(p, c == '{');
+    }
+    return start_scalar(p);
+}
+
+static bool parse_key(Parser *p)
+{
+    PFrame *frame = &p->frames[p->depth - 1U];
+    if (!frame->is_object) {
+        return parser_fail(p, "invalid_json", "Object key outside an object.",
+                           RECOVERY_FIX);
+    }
+    StrScan scan = {p->text, p->len, p->pos, frame->key, sizeof frame->key,
+                    0U, true, true, false};
+    ScanStatus status = scan_string(&scan);
+    if (status == STR_SYNTAX) {
+        return parser_fail(p, "invalid_json", "Malformed JSON object key.",
+                           RECOVERY_FIX);
+    }
+    if (status == STR_LIMIT) {
+        return parser_fail(p, "limit_exceeded",
+                           "A JSON key exceeds the token budget.",
+                           RECOVERY_LIMIT);
+    }
+    p->pos = scan.pos;
+    frame->key_ok = (bool)(scan.fits && scan.ascii);
+    if (!frame->key_ok) {
+        frame->key[0] = '\0';
+    }
+    if (!note_record_key(p)) {
+        return false;
+    }
+    p->state = PS_COLON;
+    return true;
+}
+
+static bool comma_or_close(Parser *p, bool *done, bool is_object)
+{
+    char close = is_object ? '}' : ']';
+    if (p->pos >= p->len || p->depth == 0U) {
+        return parser_fail(p, "invalid_json", "Malformed JSON container.",
+                           RECOVERY_FIX);
+    }
+    char c = p->text[p->pos];
+    if (c == ',') {
+        p->pos++;
+        p->state = is_object ? PS_OBJ_KEY : PS_VALUE;
+        return true;
+    }
+    if (c == close) {
+        p->pos++;
+        return close_frame(p, done);
+    }
+    return parser_fail(p, "invalid_json", "Expected a comma or closing bracket.",
+                       RECOVERY_FIX);
+}
+
+static bool object_or_array_first(Parser *p, bool *done, bool is_object)
+{
+    char close = is_object ? '}' : ']';
+    if (p->pos >= p->len) {
+        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
+                           RECOVERY_FIX);
+    }
+    if (p->text[p->pos] == close) {
+        p->pos++;
+        return close_frame(p, done);
+    }
+    if (is_object) {
+        return parse_key(p);
+    }
+    return start_value(p);
+}
+
+static bool parser_step(Parser *p, bool *done)
+{
+    skip_ws(p);
+    if (p->pos >= p->len) {
+        return parser_fail(p, "invalid_json", "Unexpected end of JSON input.",
+                           RECOVERY_FIX);
+    }
+    switch (p->state) {
+    case PS_VALUE:
+        return start_value(p);
+    case PS_ARR_FIRST:
+        return object_or_array_first(p, done, false);
+    case PS_ARR_COMMA:
+        return comma_or_close(p, done, false);
+    case PS_OBJ_FIRST:
+        return object_or_array_first(p, done, true);
+    case PS_OBJ_KEY:
+        return parse_key(p);
+    case PS_OBJ_COMMA:
+        return comma_or_close(p, done, true);
+    case PS_COLON:
+        if (p->text[p->pos] != ':') {
+            return parser_fail(p, "invalid_json", "Expected a colon after a key.",
+                               RECOVERY_FIX);
+        }
+        p->pos++;
+        p->state = PS_VALUE;
+        return true;
+    case PS_AFTER:
+        return after_value(p, done);
+    default:
+        return parser_fail(p, "invalid_json", "Invalid parser state.",
+                           RECOVERY_FIX);
+    }
+}
+
+static bool parse_document(Parser *p)
+{
+    bool done = false;
+    for (size_t step = 0U; step < (size_t)CP_MAX_TOKENS && !done; ++step) {
+        if (!parser_step(p, &done)) {
+            return false;
+        }
+    }
+    if (!done) {
+        return parser_fail(p, "limit_exceeded",
+            "The document exceeds the JSON token budget.", RECOVERY_LIMIT);
+    }
+    skip_ws(p);
+    if (p->pos != p->len) {
+        return parser_fail(p, "invalid_json",
+            "Trailing data follows the JSON document.", RECOVERY_FIX);
+    }
+    return true;
+}
+
+void cp_circuit_workspace_init(CpCircuitWorkspace *workspace)
+{
+    if (workspace == NULL) {
+        return;
+    }
+    workspace->group_count = 0U;
+    workspace->component_count = 0U;
+    workspace->port_count = 0U;
+    workspace->net_count = 0U;
+    workspace->trace_count = 0U;
+    workspace->unit_pin_count = 0U;
+    workspace->mapping_count = 0U;
+}
+
 bool cp_circuit_import_json(const char *text, size_t len,
                             CpCircuitWorkspace *workspace,
                             CpCircuitGraph *graph, CpError *error)
 {
-    (void)text;
-    (void)len;
-    (void)workspace;
     if (graph != NULL) {
         cp_circuit_graph_init(graph);
     }
-    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "unimplemented",
-                 "The Circuit JSON importer is not implemented yet.",
-                 "Wait for the implementation checkpoint.");
-    return false;
+    cp_error_clear(error);
+    if (workspace == NULL || graph == NULL) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_argument",
+            "The importer requires graph and workspace storage.",
+            "Provide fixed graph and workspace storage before importing.");
+        return false;
+    }
+    cp_circuit_workspace_init(workspace);
+    if (text == NULL || len == 0U) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_json",
+            "The Circuit JSON input is empty.",
+            RECOVERY_FIX);
+        return false;
+    }
+    if (len > (size_t)CP_CIRCUIT_MAX_BYTES) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "The Circuit JSON input exceeds the documented 1 MiB budget.",
+            RECOVERY_LIMIT);
+        return false;
+    }
+    Parser parser;
+    parser.text = text;
+    parser.len = len;
+    parser.pos = 0U;
+    parser.depth = 0U;
+    parser.state = PS_VALUE;
+    parser.record_index = 0U;
+    parser.rec_mask = 0U;
+    parser.workspace = workspace;
+    parser.error = error;
+    record_reset(&parser.rec);
+    if (!parse_document(&parser)) {
+        cp_circuit_graph_init(graph);
+        return false;
+    }
+    if (!cp_circuit_build_graph(workspace, graph, error)) {
+        cp_circuit_graph_init(graph);
+        return false;
+    }
+    return true;
 }

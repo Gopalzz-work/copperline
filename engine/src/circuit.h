@@ -141,7 +141,8 @@ int cp_circuit_find_pin(const CpCircuitGraph *graph,
 int cp_circuit_find_port(const CpCircuitGraph *graph,
                          const char *source_port_id);
 int cp_circuit_find_net(const CpCircuitGraph *graph, const char *name);
-int cp_circuit_net_pin(const CpCircuitGraph *graph, size_t net_index,
+/* Returns the pin index at position in a net, or -1 on invalid input. */
+int cp_circuit_net_pin(const CpCircuitGraph *graph, size_t net_index, // NOLINT(bugprone-easily-swappable-parameters)
                        size_t position);
 
 #endif

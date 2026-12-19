@@ -3,7 +3,6 @@
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
 #include "../src/status.h"
-#include "../src/text.h"
 
 typedef struct {
     CpCircuitWorkspace workspace;
@@ -392,6 +391,734 @@ static int run_ac1_known_fixture(TestEnv *env, const char *dir)
     return 0;
 }
 
+
+typedef struct {
+    const char *label;
+    const char *reason;
+    const char *text;
+    size_t len;
+} RejectCase;
+
+static int graph_is_empty(const CpCircuitGraph *graph)
+{
+    return (graph->component_count == 0U && graph->pin_count == 0U
+            && graph->net_count == 0U && graph->net_pin_count == 0U) ? 1 : 0;
+}
+
+static int expect_reject(TestEnv *env, const RejectCase *item)
+{
+    size_t len = item->len != 0U ? item->len : strlen(item->text);
+    cp_circuit_workspace_init(&env->workspace);
+    cp_circuit_graph_init(&env->graph_a);
+    CpError error;
+    cp_error_clear(&error);
+    bool ok = cp_circuit_import_json(item->text, len, &env->workspace,
+                                     &env->graph_a, &error);
+    if (ok) {
+        return fail_text(item->label, "unexpected import success");
+    }
+    if (error.status != CP_STATUS_INPUT
+        || strcmp(error.category, "invalid_input") != 0) {
+        return fail_text(item->label, "unexpected error category");
+    }
+    if (strcmp(error.reason, item->reason) != 0) {
+        char detail[128];
+        CpText text;
+        cp_text_init(&text, detail, sizeof detail);
+        cp_text_add(&text, "expected ");
+        cp_text_add(&text, item->reason);
+        cp_text_add(&text, ", got ");
+        cp_text_add(&text, error.reason);
+        if (text.failed) {
+            return fail_text(item->label, "error reason mismatch");
+        }
+        return fail_text(item->label, detail);
+    }
+    if (error.message[0] == '\0' || error.recovery[0] == '\0') {
+        return fail_text(item->label, "error lacks message or recovery");
+    }
+    if (graph_is_empty(&env->graph_a) == 0) {
+        return fail_text(item->label, "rejected input left a partial graph");
+    }
+    return 0;
+}
+
+static int reject_sequence(TestEnv *env, const RejectCase *cases, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (expect_reject(env, &cases[i]) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const char *pin_net_name(const CpCircuitGraph *graph, size_t pin_index)
+{
+    int ni = graph->pins[pin_index].net_index;
+    if (ni < 0 || (size_t)ni >= graph->net_count) {
+        return "<open>";
+    }
+    return graph->nets[(size_t)ni].name;
+}
+
+static int check_net_pin_name(const CpCircuitGraph *graph, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                              const char *path, const char *id,
+                              unsigned pin_number, const char *expected)
+{
+    int pi = cp_circuit_find_pin(graph, path, id, pin_number);
+    if (pi < 0 || strcmp(pin_net_name(graph, (size_t)pi), expected) != 0) {
+        return fail_text(label, "unexpected pin-to-net assignment");
+    }
+    return 0;
+}
+
+static int check_ac2_pin_pair(const CpCircuitGraph *left,
+                              const CpCircuitGraph *right, size_t index,
+                              unsigned *changed)
+{
+    char key_a[CP_INSTANCE_CAP + CP_CIRCUIT_ID_CAP + 16U];
+    char key_b[CP_INSTANCE_CAP + CP_CIRCUIT_ID_CAP + 16U];
+    build_pin_key(left, index, key_a, sizeof key_a);
+    build_pin_key(right, index, key_b, sizeof key_b);
+    if (strcmp(key_a, key_b) != 0) {
+        return fail_text("AC2 difference", "pin identities changed");
+    }
+    const char *net_a = pin_net_name(left, index);
+    const char *net_b = pin_net_name(right, index);
+    if (strcmp(net_a, net_b) == 0) {
+        return 0;
+    }
+    (*changed)++;
+    if (strcmp(key_a, "/RIGHT|c_right_r2|1") != 0
+        || strcmp(net_a, "BIAS_B") != 0 || strcmp(net_b, "BIAS_A") != 0) {
+        return fail_text("AC2 difference", "unexpected changed pin");
+    }
+    return 0;
+}
+
+static int run_ac2_repeated_instances(TestEnv *env, const char *dir)
+{
+    if (import_fixture(env, dir, "dual-follower.json", &env->graph_a,
+                       "AC2 base fixture") != 0
+        || import_fixture(env, dir, "dual-follower-right-r2-pin1.json",
+                          &env->graph_b, "AC2 changed fixture") != 0) {
+        return 1;
+    }
+    int left_r1 = cp_circuit_find_component(&env->graph_a, "/LEFT", "c_left_r1");
+    int right_r1 = cp_circuit_find_component(&env->graph_a, "/RIGHT", "c_right_r1");
+    int left_r2 = cp_circuit_find_component(&env->graph_a, "/LEFT", "c_left_r2");
+    int right_r2 = cp_circuit_find_component(&env->graph_a, "/RIGHT", "c_right_r2");
+    if (left_r1 < 0 || right_r1 < 0 || left_r2 < 0 || right_r2 < 0
+        || left_r1 == right_r1 || left_r2 == right_r2) {
+        return fail_text("AC2 identity", "repeated local references not distinct");
+    }
+    if (strcmp(env->graph_a.components[(size_t)left_r1].display_reference, "R1") != 0
+        || strcmp(env->graph_a.components[(size_t)right_r1].display_reference, "R1") != 0) {
+        return fail_text("AC2 identity", "display references differ");
+    }
+    if (env->graph_a.pin_count != env->graph_b.pin_count) {
+        return fail_text("AC2 difference", "pin counts differ after pin change");
+    }
+    unsigned changed = 0U;
+    for (size_t i = 0U; i < env->graph_a.pin_count; ++i) {
+        if (check_ac2_pin_pair(&env->graph_a, &env->graph_b, i,
+                               &changed) != 0) {
+            return 1;
+        }
+    }
+    if (changed != 1U) {
+        return fail_text("AC2 difference", "expected exactly one intended difference");
+    }
+    if (check_net_pin_name(&env->graph_b, "AC2 difference", "/LEFT",
+                           "c_left_r2", 1U, "BIAS_A") != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int run_ac3_multi_unit(TestEnv *env, const char *dir)
+{
+    static const unsigned expected_units[] = {1U, 1U, 1U, 3U, 2U, 2U, 2U, 3U};
+    if (import_fixture(env, dir, "dual-follower.json", &env->graph_a,
+                       "AC3 multi-unit fixture") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 5U) {
+        return fail_text("AC3 multi-unit", "multi-unit device split into parts");
+    }
+    int ci = cp_circuit_find_component_id(&env->graph_a, "c_u1");
+    if (ci < 0 || env->graph_a.components[(size_t)ci].unit_count != 3U) {
+        return fail_text("AC3 multi-unit", "one physical part with unit_count 3 expected");
+    }
+    for (unsigned pin = 1U; pin <= 8U; ++pin) {
+        int pi = cp_circuit_find_pin(&env->graph_a, "/", "c_u1", pin);
+        if (pi < 0 || env->graph_a.pins[(size_t)pi].component_index != (unsigned)ci
+            || env->graph_a.pins[(size_t)pi].unit != expected_units[pin - 1U]) {
+            return fail_text("AC3 multi-unit", "graphical unit assignment mismatch");
+        }
+    }
+    return 0;
+}
+
+static int run_open_pin_control(TestEnv *env)
+{
+    static const char text[] =
+        "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"c1\",\"pin_number\":2},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]}]";
+    cp_circuit_workspace_init(&env->workspace);
+    cp_circuit_graph_init(&env->graph_a);
+    CpError error;
+    cp_error_clear(&error);
+    if (!cp_circuit_import_json(text, strlen(text), &env->workspace,
+                                &env->graph_a, &error)) {
+        return fail_import("open pin control", &error);
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 2U
+        || env->graph_a.net_count != 1U || env->graph_a.net_pin_count != 1U) {
+        return fail_text("open pin control", "unexpected graph counts");
+    }
+    int p1 = cp_circuit_find_port(&env->graph_a, "p1");
+    int p2 = cp_circuit_find_port(&env->graph_a, "p2");
+    if (p1 < 0 || p2 < 0 || env->graph_a.pins[(size_t)p1].net_index != 0
+        || env->graph_a.pins[(size_t)p2].net_index != -1
+        || cp_circuit_net_pin(&env->graph_a, 0U, 0U) != p1) {
+        return fail_text("open pin control", "open pin was treated as connected");
+    }
+    return 0;
+}
+
+static const RejectCase reject_core_cases[] = {
+    {"malformed json", "invalid_json", "[{\"type\":", 0U},
+    {"trailing comma", "invalid_json",
+     "[{\"type\":\"source_board\"},]", 0U},
+    {"trailing text", "invalid_json",
+     "[{\"type\":\"source_board\"}]x", 0U},
+    {"leading zero number", "invalid_json",
+     "[{\"type\":\"source_board\",\"x\":01}]", 0U},
+    {"empty document", "missing_component", "[]", 0U},
+    {"root object", "invalid_root", "{}", 0U},
+    {"root scalar", "invalid_root", "null", 0U},
+    {"record scalar", "malformed_record", "[1]", 0U},
+    {"record missing type", "malformed_record",
+     "[{\"source_component_id\":\"c1\"}]", 0U},
+    {"duplicate known field", "malformed_field",
+     "[{\"type\":\"source_net\",\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"}]", 0U},
+    {"component missing name", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\"}]", 0U},
+    {"pin number string", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":\"1\"}]", 0U},
+    {"pin number fraction", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1.5}]", 0U},
+    {"pin number zero", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":0}]", 0U},
+    {"pin number negative", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":-1}]", 0U},
+    {"pin number exponent", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1e2}]", 0U},
+    {"pin number too large", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":10000}]", 0U},
+    {"duplicate component id", "duplicate_identity",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R2\"}]", 0U},
+    {"duplicate port id", "duplicate_identity",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":2}]", 0U},
+    {"duplicate net id", "duplicate_identity",
+     "[{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V2\"}]", 0U},
+    {"duplicate net name", "duplicate_identity",
+     "[{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n2\",\"name\":\"V1\"}]", 0U},
+    {"duplicate trace id", "duplicate_identity",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]}]", 0U},
+    {"duplicate group id", "duplicate_identity",
+     "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\"},"
+     "{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"B\"}]", 0U},
+    {"multiple root groups", "ambiguous_group",
+     "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\"},"
+     "{\"type\":\"source_group\",\"source_group_id\":\"g2\",\"name\":\"B\"}]", 0U},
+    {"missing parent group", "missing_group",
+     "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\",\"parent_source_group_id\":\"g0\"}]", 0U},
+    {"group cycle", "invalid_hierarchy",
+     "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\",\"parent_source_group_id\":\"g2\"},"
+     "{\"type\":\"source_group\",\"source_group_id\":\"g2\",\"name\":\"B\",\"parent_source_group_id\":\"g1\"}]", 0U},
+    {"group path collision", "ambiguous_group",
+     "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"root\"},"
+     "{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"L\",\"parent_source_group_id\":\"g0\"},"
+     "{\"type\":\"source_group\",\"source_group_id\":\"g2\",\"name\":\"L\",\"parent_source_group_id\":\"g0\"}]", 0U},
+    {"component missing group", "missing_group",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g9\"}]", 0U},
+    {"trace missing port", "missing_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p9\"],\"connected_source_net_ids\":[\"n1\"]}]", 0U},
+    {"port missing component", "missing_component",
+     "[{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c9\",\"pin_number\":1}]", 0U},
+    {"trace missing net", "missing_net",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n9\"]}]", 0U},
+    {"duplicate pin number", "ambiguous_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"c1\",\"pin_number\":1}]", 0U},
+    {"port two traces", "ambiguous_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n2\",\"name\":\"V2\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t2\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n2\"]}]", 0U},
+    {"component without ports", "missing_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"}]", 0U},
+    {"trace two ports", "unsupported_construct",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"c1\",\"pin_number\":2},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\",\"p2\"],\"connected_source_net_ids\":[\"n1\"]}]", 0U},
+    {"trace zero nets", "unsupported_construct",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[]}]", 0U},
+    {"net group scoping", "unsupported_construct",
+     "[{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\",\"member_source_group_ids\":[\"g1\"]}]", 0U},
+    {"unknown source record", "unsupported_construct",
+     "[{\"type\":\"source_pin\"}]", 0U},
+    {"builder error type", "builder_error",
+     "[{\"type\":\"source_trace_not_connected_error\",\"message\":\"unconnected\"}]", 0U},
+    {"builder error field", "builder_error",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"error_type\":\"pcb_error\"}]", 0U},
+    {"ignored prefix builder error", "builder_error",
+     "[{\"type\":\"pcb_trace_error\"}]", 0U},
+    {"port missing pin number", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\"}]", 0U},
+    {"trace two nets", "unsupported_construct",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+     "{\"type\":\"source_net\",\"source_net_id\":\"n2\",\"name\":\"V2\"},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\",\"n2\"]}]", 0U},
+    {"trace missing net list", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"]}]", 0U}
+};
+
+static int run_reject_core_cases(TestEnv *env)
+{
+    const size_t count = sizeof reject_core_cases / sizeof reject_core_cases[0];
+    return reject_sequence(env, reject_core_cases, count);
+}
+
+static const RejectCase reject_mapping_cases[] = {
+    {"missing unit mapping", "missing_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2}]", 0U},
+    {"mapping missing pin", "missing_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p3\",\"source_component_id\":\"u1\",\"pin_number\":3},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]},{\"unit\":2,\"pins\":[2]}]}]", 0U},
+    {"mapping missing unit", "missing_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p3\",\"source_component_id\":\"u1\",\"pin_number\":3},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1,2,3]}]}]", 0U},
+    {"mapping duplicate pin", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p3\",\"source_component_id\":\"u1\",\"pin_number\":3},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1,2,3]},{\"unit\":2,\"pins\":[2,3]}]}]", 0U},
+    {"mapping unit out of range", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]},{\"unit\":3,\"pins\":[2]}]}]", 0U},
+    {"mapping unknown pin", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]},{\"unit\":2,\"pins\":[2,9]}]}]", 0U},
+    {"mapping duplicate unit", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]},{\"unit\":1,\"pins\":[2]}]}]", 0U},
+    {"mapping unknown component", "missing_component",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u9\",\"units\":[{\"unit\":1,\"pins\":[1]}]}]", 0U},
+    {"mapping single unit with unit 2", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":2,\"pins\":[1]}]}]", 0U},
+    {"mapping empty units", "ambiguous_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[]}]", 0U},
+    {"mapping duplicate record", "duplicate_identity",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]}]},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]}]}]", 0U},
+    {"mapping unit field missing", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"pins\":[1]}]}]", 0U},
+    {"mapping pins empty", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[]}]}]", 0U},
+    {"mapping unit zero", "malformed_number",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":0,\"pins\":[1]}]}]", 0U}
+};
+
+static int run_reject_mapping_cases(TestEnv *env)
+{
+    const size_t count = sizeof reject_mapping_cases
+        / sizeof reject_mapping_cases[0];
+    return reject_sequence(env, reject_mapping_cases, count);
+}
+
+static int build_repeated_records(TestEnv *env, const char *record,
+                                  size_t count, size_t *len)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (size_t i = 0U; i < count; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, record);
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("limit generator", "generated input too large");
+    }
+    *len = text.len;
+    return 0;
+}
+
+static int expect_limit_case(TestEnv *env, const char *label,
+                             const char *text, size_t len)
+{
+    RejectCase item = {label, "limit_exceeded", text, len};
+    return expect_reject(env, &item);
+}
+
+static int limit_bytes_case(TestEnv *env)
+{
+    for (size_t i = 0U; i <= (size_t)CP_CIRCUIT_MAX_BYTES; ++i) {
+        env->input[i] = ' ';
+    }
+    env->input[CP_CIRCUIT_MAX_BYTES + 1U] = '\0';
+    return expect_limit_case(env, "input bytes limit", env->input,
+                             (size_t)CP_CIRCUIT_MAX_BYTES + 1U);
+}
+
+static int limit_record_count_case(TestEnv *env)
+{
+    size_t len = 0U;
+    if (build_repeated_records(env, "{\"type\":\"source_board\"}",
+                               (size_t)CP_CIRCUIT_MAX_RECORDS + 1U,
+                               &len) != 0) {
+        return 1;
+    }
+    return expect_limit_case(env, "record count limit", env->input, len);
+}
+
+static int limit_component_count_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_COMPONENTS; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_component\",\"source_component_id\":\"c");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"R1\"}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("component limit", "generated input too large");
+    }
+    return expect_limit_case(env, "component count limit", env->input, text.len);
+}
+
+static int limit_port_count_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"}");
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_PINS; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_port\",\"source_port_id\":\"p");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"source_component_id\":\"c1\",\"pin_number\":1}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("port limit", "generated input too large");
+    }
+    return expect_limit_case(env, "port count limit", env->input, text.len);
+}
+
+static int limit_trace_count_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"}");
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_TRACES; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_trace\",\"source_trace_id\":\"t");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("trace limit", "generated input too large");
+    }
+    return expect_limit_case(env, "trace count limit", env->input, text.len);
+}
+
+static int limit_json_depth_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_board\",\"x\":");
+    for (unsigned i = 0U; i < 32U; ++i) {
+        cp_text_char(&text, '[');
+    }
+    for (unsigned i = 0U; i < 32U; ++i) {
+        cp_text_char(&text, ']');
+    }
+    cp_text_add(&text, "}]");
+    if (text.failed) {
+        return fail_text("depth limit", "generated input too large");
+    }
+    return expect_limit_case(env, "json depth limit", env->input, text.len);
+}
+
+static int limit_hierarchy_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i <= 33U; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"G");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\"");
+        if (i > 0U) {
+            cp_text_add(&text, ",\"parent_source_group_id\":\"g");
+            cp_text_uint(&text, (unsigned long long)(i - 1U));
+            cp_text_add(&text, "\"");
+        }
+        cp_text_char(&text, '}');
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("hierarchy limit", "generated input too large");
+    }
+    return expect_limit_case(env, "hierarchy depth limit", env->input,
+                             text.len);
+}
+
+static int limit_field_capacity_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"");
+    for (unsigned i = 0U; i < (unsigned)CP_CIRCUIT_ID_CAP; ++i) {
+        cp_text_char(&text, 'a');
+    }
+    cp_text_add(&text, "\",\"name\":\"R1\"}]");
+    if (text.failed) {
+        return fail_text("field capacity", "generated input too large");
+    }
+    return expect_limit_case(env, "field capacity limit", env->input,
+                             text.len);
+}
+
+static int run_limit_cases(TestEnv *env)
+{
+    if (limit_bytes_case(env) != 0 || limit_record_count_case(env) != 0
+        || limit_component_count_case(env) != 0
+        || limit_port_count_case(env) != 0
+        || limit_trace_count_case(env) != 0
+        || limit_json_depth_case(env) != 0
+        || limit_hierarchy_case(env) != 0
+        || limit_field_capacity_case(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+
+static int expect_success_text(TestEnv *env, const char *text, size_t len,
+                               const char *label)
+{
+    cp_circuit_workspace_init(&env->workspace);
+    cp_circuit_graph_init(&env->graph_a);
+    CpError error;
+    cp_error_clear(&error);
+    if (!cp_circuit_import_json(text, len, &env->workspace, &env->graph_a,
+                                &error)) {
+        return fail_import(label, &error);
+    }
+    if (error.status != CP_STATUS_OK) {
+        return fail_text(label, "success left an error status");
+    }
+    return 0;
+}
+
+static int boundary_pin_and_id(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"");
+    for (unsigned i = 0U; i < (unsigned)(CP_CIRCUIT_ID_CAP - 1U); ++i) {
+        cp_text_char(&text, 'a');
+    }
+    cp_text_add(&text, "\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"");
+    for (unsigned i = 0U; i < (unsigned)(CP_CIRCUIT_ID_CAP - 1U); ++i) {
+        cp_text_char(&text, 'a');
+    }
+    cp_text_add(&text, "\",\"pin_number\":9999},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]}]");
+    if (text.failed) {
+        return fail_text("boundary pin and id", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "boundary pin and id") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.pins[0].pin_number != 9999U) {
+        return fail_text("boundary pin and id", "boundary values not preserved");
+    }
+    return 0;
+}
+
+static int boundary_record_count(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i < 4092U; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_board\"}");
+    }
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]}]");
+    if (text.failed) {
+        return fail_text("boundary record count", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "boundary record count") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.net_count != 1U) {
+        return fail_text("boundary record count", "boundary graph mismatch");
+    }
+    return 0;
+}
+
+static int boundary_json_depth(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"x\":");
+    for (unsigned i = 0U; i < 30U; ++i) {
+        cp_text_char(&text, '[');
+    }
+    for (unsigned i = 0U; i < 30U; ++i) {
+        cp_text_char(&text, ']');
+    }
+    cp_text_add(&text, "},{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("boundary json depth", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "boundary json depth") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("boundary json depth", "boundary graph mismatch");
+    }
+    return 0;
+}
+
+static int run_boundary_controls(TestEnv *env)
+{
+    if (boundary_pin_and_id(env) != 0 || boundary_record_count(env) != 0
+        || boundary_json_depth(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int run_no_partial_graph(TestEnv *env, const char *dir)
+{
+    if (import_fixture(env, dir, "dual-follower.json", &env->graph_a,
+                       "no partial graph setup") != 0) {
+        return 1;
+    }
+    RejectCase bad = {"no partial graph case", "duplicate_identity",
+        "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R2\"}]", 0U};
+    CpError error;
+    cp_error_clear(&error);
+    bool ok = cp_circuit_import_json(bad.text, strlen(bad.text),
+                                     &env->workspace, &env->graph_a, &error);
+    if (ok || strcmp(error.reason, bad.reason) != 0) {
+        return fail_text("no partial graph", "invalid import was not rejected");
+    }
+    if (graph_is_empty(&env->graph_a) == 0) {
+        return fail_text("no partial graph", "graph was not cleared after failure");
+    }
+    if (cp_circuit_find_component_id(&env->graph_a, "c_u1") >= 0
+        || cp_circuit_find_net(&env->graph_a, "V5") >= 0) {
+        return fail_text("no partial graph", "stale graph entries remain visible");
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static TestEnv env;
@@ -400,14 +1127,29 @@ int main(int argc, char **argv)
     }
     const char *dir = argc == 2 ? argv[1] : "fixtures/circuit-json";
     int failures = 0;
-    failures += run_ac1_known_fixture(&env, dir);
+    int checks = 0;
+    failures += run_ac1_known_fixture(&env, dir); checks++;
+    failures += run_ac2_repeated_instances(&env, dir); checks++;
+    failures += run_ac3_multi_unit(&env, dir); checks++;
+    failures += run_open_pin_control(&env); checks++;
+    failures += run_reject_core_cases(&env); checks++;
+    failures += run_reject_mapping_cases(&env); checks++;
+    failures += run_limit_cases(&env); checks++;
+    failures += run_boundary_controls(&env); checks++;
+    failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
         if (fputs("FAIL Circuit JSON focused tests\n", stderr) == EOF) {
             return 1;
         }
         return 1;
     }
-    if (fputs("PASS Circuit JSON focused tests (AC1)\n", stdout) == EOF) {
+    char summary[64];
+    CpText text;
+    cp_text_init(&text, summary, sizeof summary);
+    cp_text_add(&text, "PASS Circuit JSON focused tests (");
+    cp_text_uint(&text, (unsigned long long)checks);
+    cp_text_add(&text, " groups)\n");
+    if (text.failed || fputs(summary, stdout) == EOF) {
         return 1;
     }
     return 0;
