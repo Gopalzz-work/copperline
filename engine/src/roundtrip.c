@@ -38,7 +38,9 @@ typedef struct {
     char stage_root[CP_PATH_CAP];
     const char *edit_rel;
     const char *edit_value;
-    const char *skip_rel;
+    char profile_rel[CP_SHEET_FILE_CAP];
+    bool has_profile_rel;
+    bool skip_profile;
     CpEditSpan edit_span;
     bool edit_enabled;
     unsigned long long total_bytes;
@@ -605,7 +607,8 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
 static bool rt_copy_entry(CopyState *state, size_t index, CpError *error)
 {
     const char *rel = state->tree->files[index];
-    if (state->skip_rel != NULL && cp_text_is(rel, state->skip_rel)) {
+    if (state->skip_profile && state->has_profile_rel
+        && cp_text_is(rel, state->profile_rel)) {
         return true;
     }
     if (state->edit_enabled && cp_text_is(rel, state->edit_rel)) {
@@ -624,10 +627,44 @@ static bool rt_copy_tree(CopyState *state, CpError *error)
     return true;
 }
 
+static bool rt_resolve_profile_rel(const ProjectTree *tree,
+                                   const CpContext *context,
+                                   char out[CP_SHEET_FILE_CAP],
+                                   bool *found, CpError *error)
+{
+    char canonical[CP_SHEET_FILE_CAP];
+    *found = false;
+    if (!cp_copy(canonical, sizeof canonical, "copperline-toolchain.json")) {
+        return rt_set_limit(error, "The recorded toolchain profile path exceeds the documented budget.");
+    }
+    size_t exact = rt_tree_find(tree, canonical);
+    if (exact < tree->file_count) {
+        *found = true;
+        return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[exact]);
+    }
+    size_t matches = 0U;
+    size_t found_index = 0U;
+    for (size_t i = 0U; i < tree->file_count; ++i) {
+        if (rt_text_is_ci(tree->files[i], canonical, CP_SHEET_FILE_CAP)) {
+            matches++;
+            found_index = i;
+        }
+    }
+    if (!context->toolchain.recorded.present) {
+        return true;
+    }
+    if (matches != 1U) {
+        return rt_set_input(error, "unreadable_project",
+            "The recorded toolchain profile has no unambiguous on-disk identity.");
+    }
+    *found = true;
+    return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[found_index]);
+}
+
 static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
                                CpContext *context, const char *stage_root,
                                const CpRoundtripRequest *request,
-                               const RoundtripPlan *plan)
+                               const RoundtripPlan *plan, CpError *error)
 {
     CopyState empty = {0};
     *state = empty;
@@ -644,7 +681,9 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
         state->edit_span = plan->edit_span;
     }
     if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
-        state->skip_rel = "copperline-toolchain.json";
+        state->skip_profile = true;
+        return rt_resolve_profile_rel(tree, context, state->profile_rel,
+                                      &state->has_profile_rel, error);
     }
     return true;
 }
@@ -1412,11 +1451,12 @@ static bool rt_bytes_equal(const char *left, size_t left_len,
     return true;
 }
 
-static CpReadStatus rt_profile_unchanged(CopyState *state, const char *profile,
-                                         size_t profile_len)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static CpReadStatus rt_profile_unchanged(CopyState *state, const char *profile_rel,
+                                         const char *profile, size_t profile_len)
 {
     char source_path[CP_PATH_CAP];
-    if (!cp_path_join(source_path, state->source_root, "copperline-toolchain.json")) {
+    if (!cp_path_join(source_path, state->source_root, profile_rel)) {
         return CP_READ_MISSING;
     }
     size_t existing_len = 0U;
@@ -1438,12 +1478,15 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
         return rt_set_io(error, "write_failed",
             "Cannot render the recorded toolchain profile.");
     }
-    if (!rt_write_new_file(state->stage_root, "copperline-toolchain.json", profile,
+    const char *profile_rel = state->has_profile_rel
+        ? state->profile_rel : "copperline-toolchain.json";
+    if (!rt_write_new_file(state->stage_root, profile_rel, profile,
                            profile_len, error)) {
         return false;
     }
     state->file_count++;
-    CpReadStatus existing = rt_profile_unchanged(state, profile, profile_len);
+    CpReadStatus existing = rt_profile_unchanged(state, profile_rel, profile,
+                                                 profile_len);
     if (existing == CP_READ_CLOSE) {
         return rt_set_io(error, "write_failed",
             "Cannot close the recorded toolchain profile source file.");
@@ -1451,7 +1494,7 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
     if (existing == CP_READ_OK) {
         return true;
     }
-    return rt_add_changed(result, "copperline-toolchain.json", error);
+    return rt_add_changed(result, profile_rel, error);
 }
 
 static bool rt_run_upgrade_sheet(const CpContext *context, const char *stage_root,
@@ -1550,26 +1593,71 @@ static bool rt_recopy_prl(const CpContext *context, const char *stage_root,
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_resolve_prl_rel(const ProjectTree *tree, const char *project_name,
+                               char out[CP_SHEET_FILE_CAP], bool *present,
+                               CpError *error)
+{
+    char canonical[CP_SHEET_FILE_CAP];
+    *present = false;
+    if (!rt_build_prl_rel(project_name, canonical)) {
+        return rt_set_limit(error, "The project local state path exceeds the documented budget.");
+    }
+    size_t exact = rt_tree_find(tree, canonical);
+    if (exact < tree->file_count) {
+        *present = true;
+        return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[exact]);
+    }
+    size_t matches = 0U;
+    size_t found = 0U;
+    for (size_t i = 0U; i < tree->file_count; ++i) {
+        if (rt_text_is_ci(tree->files[i], canonical, CP_SHEET_FILE_CAP)) {
+            matches++;
+            found = i;
+        }
+    }
+    if (matches != 1U) {
+        return true;
+    }
+    *present = true;
+    return cp_copy(out, CP_SHEET_FILE_CAP, tree->files[found]);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool rt_restore_prl(CpContext *context, const char *stage_root,
                            const char *project_name, const ProjectTree *tree,
                            CpError *error)
 {
-    char rel[CP_SHEET_FILE_CAP];
-    if (!rt_build_prl_rel(project_name, rel)) {
+    char canonical[CP_SHEET_FILE_CAP];
+    if (!rt_build_prl_rel(project_name, canonical)) {
         return rt_set_limit(error, "The project local state path exceeds the documented budget.");
     }
-    char staged[CP_PATH_CAP];
-    if (!cp_path_join(staged, stage_root, rel)) {
+    char actual[CP_SHEET_FILE_CAP];
+    bool present = false;
+    if (!rt_resolve_prl_rel(tree, project_name, actual, &present, error)) {
+        return false;
+    }
+    char staged_canonical[CP_PATH_CAP];
+    if (!cp_path_join(staged_canonical, stage_root, canonical)) {
         return rt_set_limit(error, "The project local state path exceeds the documented budget.");
     }
-    if (!cp_platform_unlink(staged)) {
+    if (!cp_platform_unlink(staged_canonical)) {
         return rt_set_io(error, "write_failed",
             "Cannot clear generated KiCad local state in the staged copy.");
     }
-    if (rt_tree_find(tree, rel) >= tree->file_count) {
+    if (!present) {
         return true;
     }
-    return rt_recopy_prl(context, stage_root, rel, error);
+    if (!cp_text_is(actual, canonical)) {
+        char staged_actual[CP_PATH_CAP];
+        if (!cp_path_join(staged_actual, stage_root, actual)) {
+            return rt_set_limit(error, "The project local state path exceeds the documented budget.");
+        }
+        if (!cp_platform_unlink(staged_actual)) {
+            return rt_set_io(error, "write_failed",
+                "Cannot clear generated KiCad local state in the staged copy.");
+        }
+    }
+    return rt_recopy_prl(context, stage_root, actual, error);
 }
 
 static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
@@ -1753,8 +1841,12 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
                             CpError *error)
 {
     CopyState state;
-    if (!rt_init_copy_state(&state, tree, context, stage_root, request, plan)) {
-        return rt_set_limit(error, "The staging path exceeds the documented budget.");
+    if (!rt_init_copy_state(&state, tree, context, stage_root, request, plan,
+                            error)) {
+        if (error->reason[0] == '\0') {
+            return rt_set_limit(error, "The staging path exceeds the documented budget.");
+        }
+        return false;
     }
     if (!rt_copy_tree(&state, error)) {
         return false;

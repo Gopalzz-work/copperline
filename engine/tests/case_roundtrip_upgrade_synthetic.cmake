@@ -401,6 +401,120 @@ cp_json_assert_eq("${out_citp}" "66666666-6666-4666-8666-666666666666"
 cp_json_assert_eq("${out_citp}" "nested/leaf.kicad_sch" "K3 inspect TP1 sheet"
   "selection" "sheet_file")
 
+# N1: local state and recorded profile keep the actual on-disk spelling and
+# bytes on case-insensitive hosts.
+if(WIN32 OR APPLE)
+  cp_make_old_project("${base}/n1-prl-mixed")
+  file(WRITE "${base}/n1-prl-mixed/Roundtrip-Mini.kicad_prl" "(mixed state)\n")
+  cp_snapshot("${base}/n1-prl-mixed" n1_prl_mixed_before)
+  cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_n1p err_n1p res_n1p
+    roundtrip "${base}/n1-prl-mixed" --copy "${base}/copy-n1-prl-mixed" --convert)
+  cp_assert_eq("${res_n1p}" "0" "N1 mixed-case prl conversion exit (${err_n1p})")
+  cp_assert_empty_stderr("${err_n1p}" "N1 mixed-case prl conversion")
+  cp_json_assert_on("${out_n1p}" "N1 mixed-case prl ok" "ok")
+  cp_json_assert_eq("${out_n1p}" "8" "N1 mixed-case prl file count"
+    "copy" "file_count")
+  cp_json_length("${out_n1p}" n1_prl_changed "changed_files")
+  cp_assert_eq("${n1_prl_changed}" "3" "N1 mixed-case prl changed length")
+  cp_assert_published("${base}/copy-n1-prl-mixed" "N1 mixed-case prl")
+  cp_assert_file_equal(
+    "${base}/n1-prl-mixed/Roundtrip-Mini.kicad_prl"
+    "${base}/copy-n1-prl-mixed/Roundtrip-Mini.kicad_prl"
+    "N1 mixed-case prl spelling and bytes")
+  file(GLOB n1_prl_entries RELATIVE "${base}/copy-n1-prl-mixed"
+    "${base}/copy-n1-prl-mixed/*.kicad_prl")
+  cp_assert_eq("${n1_prl_entries}" "Roundtrip-Mini.kicad_prl"
+    "N1 mixed-case prl published spelling")
+  cp_snapshot("${base}/n1-prl-mixed" n1_prl_mixed_after)
+  cp_assert_unchanged("${n1_prl_mixed_before}" "${n1_prl_mixed_after}"
+    "N1 mixed-case prl source preservation")
+
+  cp_prepare_roundtrip_project("${base}/n1-profile-mixed")
+  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+    "${base}/n1-profile-mixed/Copperline-Toolchain.json")
+  cp_snapshot("${base}/n1-profile-mixed" n1_profile_mixed_before)
+  cp_run_stub("${base}/stub-ubuntu" "${base}/empty" "${base}/cwd"
+    out_n1f err_n1f res_n1f
+    roundtrip "${base}/n1-profile-mixed"
+    --copy "${base}/copy-n1-profile-mixed" --toolchain-only)
+  cp_assert_eq("${res_n1f}" "0" "N1 mixed-case profile exit (${err_n1f})")
+  cp_assert_empty_stderr("${err_n1f}" "N1 mixed-case profile")
+  cp_json_assert_on("${out_n1f}" "N1 mixed-case profile ok" "ok")
+  cp_json_assert_eq("${out_n1f}" "toolchain_only" "N1 mixed-case profile mode"
+    "mode")
+  cp_json_length("${out_n1f}" n1_profile_changed "changed_files")
+  cp_assert_eq("${n1_profile_changed}" "1"
+    "N1 mixed-case profile changed length")
+  cp_json_assert_eq("${out_n1f}" "Copperline-Toolchain.json"
+    "N1 mixed-case profile changed file" "changed_files" 0)
+  cp_json_assert_eq("${out_n1f}" "8" "N1 mixed-case profile file count"
+    "copy" "file_count")
+  cp_assert_published("${base}/copy-n1-profile-mixed" "N1 mixed-case profile")
+  file(READ "${base}/copy-n1-profile-mixed/Copperline-Toolchain.json"
+    n1_profile_written)
+  cp_json_assert_eq("${n1_profile_written}" "${ubuntu}"
+    "N1 mixed-case profile selected commit" "build" "commit")
+  file(GLOB n1_profile_entries RELATIVE "${base}/copy-n1-profile-mixed"
+    "${base}/copy-n1-profile-mixed/*.json")
+  cp_assert_eq("${n1_profile_entries}" "Copperline-Toolchain.json"
+    "N1 mixed-case profile published spelling")
+  cp_snapshot("${base}/n1-profile-mixed" n1_profile_mixed_after)
+  cp_assert_unchanged("${n1_profile_mixed_before}" "${n1_profile_mixed_after}"
+    "N1 mixed-case profile source preservation")
+endif()
+
+if(UNIX AND NOT APPLE)
+  cp_make_old_project("${base}/n1-prl-distinct")
+  file(WRITE "${base}/n1-prl-distinct/roundtrip-mini.kicad_prl" "(lower state)\n")
+  file(WRITE "${base}/n1-prl-distinct/Roundtrip-Mini.kicad_prl" "(upper state)\n")
+  cp_snapshot("${base}/n1-prl-distinct" n1_prl_distinct_before)
+  cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_n1d err_n1d res_n1d
+    roundtrip "${base}/n1-prl-distinct" --copy "${base}/copy-n1-prl-distinct" --convert)
+  cp_assert_eq("${res_n1d}" "0" "N1 distinct prl conversion exit (${err_n1d})")
+  cp_assert_empty_stderr("${err_n1d}" "N1 distinct prl conversion")
+  cp_json_assert_eq("${out_n1d}" "9" "N1 distinct prl file count"
+    "copy" "file_count")
+  cp_assert_published("${base}/copy-n1-prl-distinct" "N1 distinct prl")
+  foreach(rel roundtrip-mini.kicad_prl Roundtrip-Mini.kicad_prl)
+    cp_assert_file_equal("${base}/n1-prl-distinct/${rel}"
+      "${base}/copy-n1-prl-distinct/${rel}" "N1 distinct prl bytes ${rel}")
+  endforeach()
+  cp_snapshot("${base}/n1-prl-distinct" n1_prl_distinct_after)
+  cp_assert_unchanged("${n1_prl_distinct_before}" "${n1_prl_distinct_after}"
+    "N1 distinct prl source preservation")
+
+  cp_prepare_roundtrip_project("${base}/n1-profile-distinct")
+  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+    "${base}/n1-profile-distinct/Copperline-Toolchain.json")
+  cp_snapshot("${base}/n1-profile-distinct" n1_profile_distinct_before)
+  cp_run_stub("${base}/stub-ubuntu" "${base}/empty" "${base}/cwd"
+    out_n1fd err_n1fd res_n1fd
+    roundtrip "${base}/n1-profile-distinct"
+    --copy "${base}/copy-n1-profile-distinct" --toolchain-only)
+  cp_assert_eq("${res_n1fd}" "0" "N1 distinct profile exit (${err_n1fd})")
+  cp_assert_empty_stderr("${err_n1fd}" "N1 distinct profile")
+  cp_json_assert_eq("${out_n1fd}" "9" "N1 distinct profile file count"
+    "copy" "file_count")
+  cp_json_length("${out_n1fd}" n1_profile_distinct_changed "changed_files")
+  cp_assert_eq("${n1_profile_distinct_changed}" "1"
+    "N1 distinct profile changed length")
+  cp_json_assert_eq("${out_n1fd}" "copperline-toolchain.json"
+    "N1 distinct profile changed file" "changed_files" 0)
+  cp_assert_published("${base}/copy-n1-profile-distinct"
+    "N1 distinct profile")
+  cp_assert_file_equal(
+    "${base}/n1-profile-distinct/Copperline-Toolchain.json"
+    "${base}/copy-n1-profile-distinct/Copperline-Toolchain.json"
+    "N1 distinct mixed-case profile preserved")
+  file(READ "${base}/copy-n1-profile-distinct/copperline-toolchain.json"
+    n1_profile_distinct_written)
+  cp_json_assert_eq("${n1_profile_distinct_written}" "${ubuntu}"
+    "N1 distinct lowercase profile selected commit" "build" "commit")
+  cp_snapshot("${base}/n1-profile-distinct" n1_profile_distinct_after)
+  cp_assert_unchanged("${n1_profile_distinct_before}"
+    "${n1_profile_distinct_after}" "N1 distinct profile source preservation")
+endif()
+
 # K3 validates actual project-local library and table format identifiers.
 cp_make_old_project("${base}/k3-old-lib")
 file(READ "${base}/k3-old-lib/roundtrip-local.kicad_sym" old_lib)
