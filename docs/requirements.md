@@ -4,8 +4,8 @@ This document defines the typed engineering requirements model, its validation r
 The typed model is separate from connectivity.
 It is also separate from the design brief, but it keeps links to brief source clauses.
 
-**Status.** The typed validation core, the shared bounded JSON scanner and the requirements JSON loader are implemented in new `requirements*` and `json_scan.*` files.
-Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries and both delivered fixtures through the C API.
+**Status.** The typed validation core, the shared bounded JSON scanner, the requirements JSON loader and the requirements check operation with machine-readable reporting are implemented in new `requirements*` and `json_scan.*` files.
+Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries, both delivered fixtures through the C API and the operation report.
 CLI commands, build wiring and hosted evidence are not implemented in this slice.
 Section [Integration boundary](#integration-boundary) lists the open items.
 
@@ -343,7 +343,13 @@ The standalone fixture check reads both fixture files with the CMake built-in JS
 cmake -P engine/tests/test_requirements_fixtures.cmake
 ```
 
-`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, and permutations of bounds and units. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
+`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
+
+`engine/tests/test_requirements_operation.c` loads both fixtures through the check operation and checks the structured result, deterministic JSON, missing versus failed evidence, resolution, custom mode names, UTF-8 and escaping errors and failure paths. `engine/tests/test_requirements_operation_fixtures.cmake` runs that test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts:
+
+```sh
+cmake -DOPERATION_EXE=<test-executable> -DWORK_DIR=<output-dir> -P engine/tests/test_requirements_operation_fixtures.cmake
+```
 
 ## Shared JSON scanner
 
@@ -364,6 +370,86 @@ The scanner is schema-neutral and reusable by other input adapters. It validates
 
 A scanner caller must supply a string buffer for decoded keys and strings. When a decoded string is longer than the buffer, `truncated` is true and `decoded_len` gives the full byte length. `has_nul` is true when an escaped `\u0000` produced an embedded NUL. Adapters reject truncated fields or embedded NUL where C strings are required.
 
+## Requirements check operation and machine report
+
+Header: `engine/src/requirements_operation.h`.
+The operation is read-only, offline and bounded. It accepts caller-owned text and typed evidence. It does not read or write files, allocate memory, recurse or grant approval authority.
+`ok` means that the requested check ran. It does not mean that a design or a requirement is approved.
+
+| Function | Purpose |
+| --- | --- |
+| `cp_requirements_check_init` | Clear a caller-owned `CpRequirementsCheckResult`. |
+| `cp_requirements_check_run` | Load, validate, resolve, question, evaluate and summarize one request. |
+| `cp_requirements_check_write_json` | Write one deterministic JSON document into a caller buffer. |
+
+`CpRequirementsCheckRequest` contains:
+
+- `text` and `len`: the requirements JSON bytes. `len` can be at most `CP_REQ_JSON_MAX_BYTES`.
+- `evidence` and `evidence_count`: zero to `CP_REQ_MAX_EVIDENCE` measured points. `evidence` can be null when the count is zero.
+- `apply_resolution`: when true, apply one load-mode resolution before validation, questions and evaluation.
+- `requirement_id`, `point`, `mode` and `resolution_source`: the resolution request. These fields are ignored when `apply_resolution` is false.
+
+`CpRequirementsCheckResult` contains the status, load status, resolution issue, `complete`, `resolution_applied`, `summary`, `error`, `counts`, the decoded document, validation report, questions, evaluation results and the applied trace.
+It is caller-owned and is about 172 KiB. Put it in static or long-lived storage when the stack budget is small.
+
+The operation runs these steps in order:
+
+1. It validates the request arguments. A null request, null text, a null evidence pointer with a nonzero count or a count above `CP_REQ_MAX_EVIDENCE` gives `invalid_argument`.
+2. It clears the result and calls `cp_requirements_load`. A load failure gives `CP_REQ_OP_LOAD_FAILED`. The result document is empty. The error reason is the load status name, such as `syntax`, `encoding`, `invalid_value`, `invalid_requirement` or `invalid_resolution`. The error message is `Requirements input rejected: <reason>.`
+3. When `apply_resolution` is true, it finds the requirement by ID and checks the resolution trace capacity. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy and commits the requirement and trace together. A failure gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition` or `limit_exceeded`.
+4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable. Any other diagnostic gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`.
+5. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
+6. It evaluates each requirement with `cp_requirement_evaluate` and the request evidence.
+7. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
+
+`apply_resolution` is the caller-facing resolution path. On failure, no requirement, trace, question or evaluation from the request stays in the result.
+The input text is `const` and is not changed.
+
+### Machine-readable JSON
+
+The report schema is `copperline.requirements.v1`. The operation is `check_requirements`. Fields use a fixed order and compact separators. Repeated runs on the same request give the same bytes.
+
+Success top-level fields, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `copperline.requirements.v1` |
+| `operation` | `check_requirements` |
+| `ok` | `true` when the check ran |
+| `complete` | `true` when the question list is not truncated |
+| `truncated` | `true` when the question list reached its budget |
+| `changed` | Always `false`. The operation changes no file. |
+| `summary` | One concise summary line |
+| `brief` | Decoded brief path or `null` |
+| `counts` | Counts described below |
+| `requirements` | One object per requirement in document order |
+| `questions` | Open questions in requirement and case order |
+| `resolutions` | Resolution traces in document order |
+| `validation` | Validation diagnostics in report order |
+
+`counts` has these fields, in order: `requirements`, `pass`, `fail`, `not_checked`, `cases_pass`, `cases_fail`, `cases_not_checked`, `questions`, `resolutions` and `validation_issues`.
+The first four fields count requirements by aggregate evaluation state. The `cases_*` fields count individual operating cases. Missing evidence gives `not_checked` with a missing reason, such as `missing_measurement`. A measured violation gives `fail` with a reason, such as `below_min` or `above_max`. These states stay separate.
+
+Each requirement object has `id`, `subject`, `measurement`, `mandatory`, `state`, `reason` and `cases`.
+The `id` is the stable requirement ID. Each case object has `point`, `state`, `reason` and `measured`.
+`measured` is the formatted measured quantity, such as `5.4 V`, or `null` when no valid measurement exists.
+
+Each question object has `kind`, `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max` and `prompt`.
+These fields are copied from the typed `CpQuestion`. The source reference and excerpt are the exact selected brief clause.
+The question prompt is the same text that `cp_requirement_questions` returns.
+
+Each resolution object has `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max`, `resolved_mode` and `resolution_source`.
+These fields are copied from the typed `CpResolutionTrace`. `min` and `max` are formatted quantities or `null` when no bounds are stored.
+
+Each validation object has `issue`, `requirement_id`, `index` and `detail`. `issue` is the stable issue name.
+
+An error report has `ok: false`, `complete: false`, `truncated: false`, `changed: false`, a failure summary, an `error` object, `brief: null`, zero counts and empty `requirements`, `questions`, `resolutions` and `validation` arrays.
+The `error` object has `category`, `reason` and `message`. `category` is `invalid_input` for rejected input or resolution. `reason` is a stable load status name, issue name or `invalid_argument`.
+
+`cp_requirements_check_write_json` returns true when the complete document fits the buffer and is null-terminated.
+Use a buffer of at least `CP_REQ_OP_JSON_CAP` bytes for every valid result.
+When the buffer is too small, the result is uninitialized or an argument is null, the function returns false, sets `out[0]` to zero and sets `len_out` to zero. It never leaves a partial JSON document.
+
 ## Public C11 API
 
 Header: `engine/src/requirements.h`.
@@ -377,6 +463,7 @@ Header: `engine/src/requirements.h`.
 | Evaluation | `cp_requirement_evaluate` |
 | Ambiguity and trace | `cp_requirement_case_is_load_ambiguous`, `cp_requirement_questions`, `cp_requirement_resolve_load_mode` |
 | JSON loading | `cp_requirements_load` |
+| Check operation | `cp_requirements_check_init`, `cp_requirements_check_run`, `cp_requirements_check_write_json` (header `requirements_operation.h`) |
 
 `CpRequirementsDocument` contains the optional brief path, the decoded `CpRequirementSet` and a fixed array of decoded `CpResolutionTrace` records.
 
@@ -429,8 +516,14 @@ The caller owns all structures and checks each result. On failure, `cp_requireme
 | Scanner default depth limit | 32 |
 | Scanner default token limit | 262144 |
 | Scanner default byte limit | 8388608 bytes |
+| Check summary capacity | 192 bytes |
+| Check error message capacity | 192 bytes |
+| Check error reason capacity | 48 bytes |
+| Check error category capacity | 24 bytes |
+| Check JSON output budget | 262144 bytes |
 
 `CpRequirementsDocument` is caller-owned and is about 160 KiB including its 32 requirement slots and 32 resolution traces. Place it according to the caller's documented stack budget or keep it in static or long-lived storage.
+`CpRequirementsCheckResult` embeds the document and derived results. It is about 172 KiB and uses the same ownership rule.
 
 ## Integration boundary
 
@@ -445,19 +538,24 @@ This slice adds only isolated new files:
 - `engine/src/requirements_eval.c`
 - `engine/src/requirements_trace.c`
 - `engine/src/requirements_json.c`
+- `engine/src/requirements_operation.h`
+- `engine/src/requirements_operation.c`
+- `engine/src/requirements_report.c`
 - `engine/tests/test_json_scan.c`
 - `engine/tests/test_requirements.c`
 - `engine/tests/test_requirements_json.c`
+- `engine/tests/test_requirements_operation.c`
 - `engine/tests/test_requirements_fixtures.cmake`
+- `engine/tests/test_requirements_operation_fixtures.cmake`
 - `fixtures/requirements/`
 - `docs/requirements.md`
 
 The following shared changes are pending coordinator serialization:
 
-1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`.
-2. Add standalone CTest entries for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c` and `engine/tests/test_requirements_fixtures.cmake` with appropriate production, unit and mandatory labels. Reserve a working directory that contains `fixtures/requirements`.
+1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`. This includes `json_scan.c`, the `requirements*.c` modules, `requirements_operation.c` and `requirements_report.c`.
+2. Add standalone CTest entries for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c`, `engine/tests/test_requirements_operation.c`, `engine/tests/test_requirements_fixtures.cmake` and `engine/tests/test_requirements_operation_fixtures.cmake` with appropriate production, unit and mandatory labels. Reserve a working directory that contains `fixtures/requirements`. The operation fixture script also needs the operation test executable path and a writable output directory.
 3. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration.
-4. Wire the CLI and MCP operations to read requirements, report questions by ID, accept a resolution and evaluate evidence.
+4. Wire the CLI and MCP operations to read bounded requirements text, call `cp_requirements_check_run` and `cp_requirements_check_write_json`, report questions by ID, accept a resolution request and evaluate evidence. Map operation statuses to CLI exits. The operation does not read files or parse command-line arguments.
 5. Update the host and hosted CI evidence contract when the production target includes these files.
 
 Local evidence for this slice uses strict GCC and Clang C11 builds, GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.

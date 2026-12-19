@@ -1,0 +1,1187 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/requirements_operation.h"
+
+typedef struct {
+    int failures;
+    CpRequirementsCheckResult result;
+    char text[CP_REQ_JSON_MAX_BYTES + 1U];
+    char text2[CP_REQ_JSON_MAX_BYTES + 1U];
+    char copy[CP_REQ_JSON_MAX_BYTES + 1U];
+    char build[65536];
+    char json[CP_REQ_OP_JSON_CAP];
+    char json2[CP_REQ_OP_JSON_CAP];
+    size_t amb_len;
+    size_t res_len;
+} TestEnv;
+
+static void check_cond(TestEnv *env, int condition, const char *label)
+{
+    if (condition == 0) {
+        env->failures++;
+        if (fputs("FAIL ", stderr) == EOF || fputs(label, stderr) == EOF
+            || fputc('\n', stderr) == EOF) {
+            env->failures++;
+        }
+    }
+}
+
+static void check_contains(TestEnv *env, const char *haystack,
+                           const char *needle, const char *label)
+{
+    check_cond(env, strstr(haystack, needle) != NULL ? 1 : 0, label);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void fill_bytes(void *object, size_t size, unsigned char value)
+{
+    unsigned char *bytes = (unsigned char *)object;
+    for (size_t i = 0U; i < size; ++i) {
+        bytes[i] = value;
+    }
+}
+
+static bool append_text(char *out, size_t cap, size_t *used,
+                        const char *text)
+{
+    if (out == NULL || used == NULL || text == NULL || cap == 0U
+        || *used >= cap) {
+        return false;
+    }
+    for (size_t i = 0U; i < cap; ++i) {
+        if (text[i] == '\0') {
+            return true;
+        }
+        if (*used + 1U >= cap) {
+            return false;
+        }
+        out[*used] = text[i];
+        *used = *used + 1U;
+        out[*used] = '\0';
+    }
+    return false;
+}
+
+static void copy_text(char *dst, size_t cap, const char *src)
+{
+    if (dst == NULL || cap == 0U) {
+        return;
+    }
+    size_t i = 0U;
+    while (i + 1U < cap && src != NULL && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static bool read_file(const char *dir, const char *name, char *out,
+                      size_t cap, size_t *len)
+{
+    char path[512] = {0};
+    size_t used = 0U;
+    if (!append_text(path, sizeof path, &used, dir)
+        || !append_text(path, sizeof path, &used, "/")
+        || !append_text(path, sizeof path, &used, name)) {
+        return false;
+    }
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    size_t count = fread(out, 1U, cap, file);
+    bool ok = (bool)(!ferror(file) && count > 0U && count < cap);
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    if (ok) {
+        *len = count;
+    }
+    return ok;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool write_file(const char *dir, const char *name, const char *data,
+                       size_t len)
+{
+    char path[512] = {0};
+    size_t used = 0U;
+    if (!append_text(path, sizeof path, &used, dir)
+        || !append_text(path, sizeof path, &used, "/")
+        || !append_text(path, sizeof path, &used, name)) {
+        return false;
+    }
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = (bool)(fwrite(data, 1U, len, file) == len);
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+static bool build_document(char *out, size_t cap, size_t *len,
+                           const char *requirements,
+                           const char *resolutions)
+{
+    size_t used = 0U;
+    if (out == NULL || len == NULL || requirements == NULL || cap == 0U) {
+        return false;
+    }
+    out[0] = '\0';
+    bool ok = (bool)(
+        append_text(out, cap, &used,
+                    "{\"schema\":\"copperline.requirements/1\","
+                    "\"requirements\":[")
+        && append_text(out, cap, &used, requirements)
+        && append_text(out, cap, &used, "]"));
+    if (ok && resolutions != NULL) {
+        ok = (bool)(append_text(out, cap, &used, ",\"resolutions\":[")
+                    && append_text(out, cap, &used, resolutions)
+                    && append_text(out, cap, &used, "]"));
+    }
+    if (ok) {
+        ok = append_text(out, cap, &used, "}");
+    }
+    if (ok) {
+        *len = used;
+    }
+    return ok;
+}
+
+static void init_request(CpRequirementsCheckRequest *request,
+                         const char *text, size_t len)
+{
+    fill_bytes(request, sizeof *request, 0U);
+    request->text = text;
+    request->len = len;
+}
+
+static CpRequirementsOperationStatus run_request(TestEnv *env,
+                                                 const CpRequirementsCheckRequest *request)
+{
+    fill_bytes(&env->result, sizeof env->result, 0xA5U);
+    return cp_requirements_check_run(request, &env->result);
+}
+
+static CpRequirementsOperationStatus run_text(TestEnv *env, const char *text,
+                                              size_t len)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, text, len);
+    return run_request(env, &request);
+}
+
+static bool document_is_empty(const CpRequirementsDocument *document)
+{
+    return (bool)(!document->has_brief && document->brief[0] == '\0'
+                  && document->requirements.requirement_count == 0U
+                  && document->requirements.requirements[0].id[0] == '\0'
+                  && document->resolution_count == 0U
+                  && document->resolutions[0].requirement_id[0] == '\0');
+}
+
+static bool result_body_empty(const CpRequirementsCheckResult *result)
+{
+    return (bool)(document_is_empty(&result->document)
+                  && result->validation.count == 0U
+                  && result->questions.count == 0U
+                  && result->evaluation_count == 0U
+                  && !result->resolution_applied
+                  && result->counts.requirements == 0U);
+}
+
+static void write_report(TestEnv *env)
+{
+    size_t len = 0U;
+    bool ok = cp_requirements_check_write_json(&env->result, env->json,
+                                               sizeof env->json, &len);
+    check_cond(env, ok && len == strlen(env->json) && len > 0U ? 1 : 0,
+               "report serializes");
+}
+
+static void check_question_fields(TestEnv *env)
+{
+    const CpQuestion *question = &env->result.questions.items[0];
+    check_cond(env, env->result.questions.count == 1U
+               && !env->result.questions.truncated
+               && strcmp(question->requirement_id, "PWR-01") == 0
+               && strcmp(question->subject, "+5V") == 0
+               && question->point == CP_OPERATING_NOMINAL
+               && strcmp(question->condition_name, "load") == 0
+               && strcmp(question->source_reference, "brief#load") == 0
+               && strcmp(question->source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && question->min.value_micro == INT64_C(2000000)
+               && question->min.unit == CP_UNIT_A
+               && question->max.value_micro == INT64_C(2000000)
+               && question->max.unit == CP_UNIT_A ? 1 : 0,
+               "question fields match exact source clause");
+}
+
+static void check_ambiguous_json(TestEnv *env)
+{
+    check_contains(env, env->json,
+        "\"schema\":\"copperline.requirements.v1\","
+        "\"operation\":\"check_requirements\",\"ok\":true,"
+        "\"complete\":true,\"truncated\":false,\"changed\":false",
+        "ambiguous JSON header");
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 1 requirement, 0 pass, 0 fail, "
+        "1 not checked, 1 question, 0 resolutions, 1 validation issue.\"",
+        "ambiguous JSON summary");
+    check_contains(env, env->json,
+                   "\"brief\":\"fixtures/requirements/brief.md\"",
+                   "ambiguous JSON brief");
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,"
+        "\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,"
+        "\"cases_not_checked\":0,\"questions\":1,\"resolutions\":0,"
+        "\"validation_issues\":1}",
+        "ambiguous JSON counts");
+    check_contains(env, env->json,
+        "\"requirements\":[{\"id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":true,"
+        "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
+        "\"cases\":[]}]",
+        "ambiguous JSON requirement");
+    check_contains(env, env->json,
+        "\"questions\":[{\"kind\":\"ambiguous_load_mode\","
+        "\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"point\":\"nominal\",\"condition_name\":\"load\","
+        "\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"2 A\",\"max\":\"2 A\","
+        "\"prompt\":\"PWR-01 (brief#load): is the 2 A load continuous or "
+        "peak?\"}]",
+        "ambiguous JSON question");
+    check_contains(env, env->json,
+        "\"resolutions\":[],\"validation\":[{\"issue\":\"ambiguous_load_mode\","
+        "\"requirement_id\":\"PWR-01\",\"index\":0,\"detail\":\"load_mode\"}]}",
+        "ambiguous JSON validation tail");
+}
+
+static void test_ambiguous_fixture_check(TestEnv *env, const char *json,
+                                         size_t len)
+{
+    check_cond(env, run_text(env, json, len) == CP_REQ_OP_OK ? 1 : 0,
+               "ambiguous fixture check succeeds");
+    check_cond(env, env->result.complete && !env->result.resolution_applied
+               && strcmp(env->result.summary,
+                    "Requirements check: 1 requirement, 0 pass, 0 fail, "
+                    "1 not checked, 1 question, 0 resolutions, "
+                    "1 validation issue.") == 0 ? 1 : 0,
+               "ambiguous result summary and complete");
+    check_question_fields(env);
+    check_cond(env, env->result.document.requirements.requirement_count == 1U
+               && env->result.document.resolution_count == 0U
+               && env->result.validation.count == 1U
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluation_count == 1U
+               && env->result.evaluations[0].state == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].case_count == 0U ? 1 : 0,
+               "ambiguous result validation and evaluation");
+    write_report(env);
+    check_ambiguous_json(env);
+    check_cond(env, run_text(env, json, len) == CP_REQ_OP_OK ? 1 : 0,
+               "second ambiguous check succeeds");
+    size_t json_len = 0U;
+    check_cond(env, cp_requirements_check_write_json(
+                        &env->result, env->json2, sizeof env->json2,
+                        &json_len)
+               && strcmp(env->json, env->json2) == 0 ? 1 : 0,
+               "requirements check report is deterministic");
+}
+
+static void check_resolved_json(TestEnv *env)
+{
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 1 requirement, 0 pass, 0 fail, "
+        "1 not checked, 0 questions, 1 resolution, 0 validation issues.\"",
+        "resolved JSON summary");
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,"
+        "\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,"
+        "\"cases_not_checked\":3,\"questions\":0,\"resolutions\":1,"
+        "\"validation_issues\":0}",
+        "resolved JSON counts");
+    check_contains(env, env->json,
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null},"
+        "{\"point\":\"worst_case\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null}]",
+        "resolved JSON independent cases");
+    check_contains(env, env->json,
+        "\"resolutions\":[{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"point\":\"nominal\",\"condition_name\":\"load\","
+        "\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"2 A\",\"max\":\"2 A\","
+        "\"resolved_mode\":\"continuous\","
+        "\"resolution_source\":\"engineer:review-1\"}]",
+        "resolved JSON trace");
+}
+
+static void test_resolved_fixture_check(TestEnv *env, const char *json,
+                                        size_t len)
+{
+    check_cond(env, run_text(env, json, len) == CP_REQ_OP_OK ? 1 : 0,
+               "resolved fixture check succeeds");
+    check_cond(env, env->result.complete && env->result.validation.count == 0U
+               && env->result.questions.count == 0U
+               && env->result.document.resolution_count == 1U
+               && env->result.evaluation_count == 1U
+               && env->result.evaluations[0].state == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].case_count == 3U ? 1 : 0,
+               "resolved result counts and aggregate");
+    write_report(env);
+    check_resolved_json(env);
+}
+
+static void test_evidence_states(TestEnv *env, const char *json, size_t len)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, json, len);
+    CpMeasuredPoint points[2] = {
+        {CP_OPERATING_NOMINAL, {INT64_C(5000000), CP_UNIT_V}},
+        {CP_OPERATING_WORST_CASE, {INT64_C(5400000), CP_UNIT_V}}
+    };
+    request.evidence = points;
+    request.evidence_count = 2U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "evidence check succeeds");
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[0].state == CP_EVIDENCE_PASS
+               && eval->cases[0].reason == CP_EVIDENCE_REASON_NONE
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && eval->cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[2].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[2].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT ? 1 : 0,
+               "missing versus failed evidence cases");
+    check_cond(env, env->result.counts.pass == 0U
+               && env->result.counts.fail == 1U
+               && env->result.counts.not_checked == 0U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "missing versus failed evidence counts");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":["
+        "{\"point\":\"nominal\",\"state\":\"pass\",\"reason\":\"none\","
+        "\"measured\":\"5 V\"},"
+        "{\"point\":\"worst_case\",\"state\":\"fail\",\"reason\":\"above_max\","
+        "\"measured\":\"5.4 V\"},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null}]",
+        "evidence JSON distinct states");
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 1 requirement, 0 pass, 1 fail, "
+        "0 not checked, 0 questions, 1 resolution, 0 validation issues.\"",
+        "evidence JSON summary");
+}
+
+static void test_ambiguous_resolution(TestEnv *env, const char *json,
+                                      size_t len)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, json, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "PWR-01");
+    request.point = CP_OPERATING_NOMINAL;
+    request.mode = CP_LOAD_MODE_CONTINUOUS;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:review-1");
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "ambiguous fixture resolves through operation");
+    const CpRequirement *requirement =
+        &env->result.document.requirements.requirements[0];
+    const CpResolutionTrace *trace = &env->result.resolution_trace;
+    check_cond(env, env->result.resolution_applied
+               && env->result.document.resolution_count == 1U
+               && strcmp(trace->requirement_id, "PWR-01") == 0
+               && strcmp(trace->source_reference, "brief#load") == 0
+               && strcmp(trace->source_excerpt,
+                         "The supply shall deliver 2 A.") == 0
+               && strcmp(trace->subject, "+5V") == 0
+               && trace->point == CP_OPERATING_NOMINAL
+               && strcmp(trace->condition_name, "load") == 0
+               && trace->min.unit == CP_UNIT_A
+               && trace->min.value_micro == INT64_C(2000000)
+               && trace->max.value_micro == INT64_C(2000000)
+               && trace->resolved_mode == CP_LOAD_MODE_CONTINUOUS
+               && strcmp(trace->resolution_source, "engineer:review-1") == 0
+               ? 1 : 0,
+               "operation resolution trace matches question");
+    check_cond(env, requirement->cases[0].condition_count == 4U
+               && requirement->cases[0].conditions[3].kind
+                    == CP_CONDITION_LOAD_MODE
+               && requirement->cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && env->result.validation.count == 0U
+               && env->result.questions.count == 0U
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].case_count == 1U
+               && env->result.counts.resolutions == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "resolved fixture requirement becomes valid");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"resolutions\":[{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"point\":\"nominal\",\"condition_name\":\"load\","
+        "\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"2 A\",\"max\":\"2 A\","
+        "\"resolved_mode\":\"continuous\","
+        "\"resolution_source\":\"engineer:review-1\"}]",
+        "operation resolution JSON trace");
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 1 requirement, 0 pass, 0 fail, "
+        "1 not checked, 0 questions, 1 resolution, 0 validation issues.\"",
+        "operation resolution summary");
+}
+
+static const char CUSTOM_MODE_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"CUST-1\",\"sources\":[{\"reference\":\"brief#load\","
+    "\"excerpt\":\"The supply shall deliver 2 A.\"}],\"subject\":\"+5V\","
+    "\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},"
+    "{\"name\":\"mode_sel\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}"
+    "]}],\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void test_custom_mode_name_control(TestEnv *env)
+{
+    size_t len = strlen(CUSTOM_MODE_JSON);
+    check_cond(env, run_text(env, CUSTOM_MODE_JSON, len) == CP_REQ_OP_OK
+               ? 1 : 0, "custom mode document checks");
+    check_cond(env, env->result.questions.count == 1U
+               && strcmp(env->result.questions.items[0].condition_name,
+                         "load") == 0
+               && strcmp(env->result.questions.items[0].source_reference,
+                         "brief#load") == 0
+               && strcmp(env->result.questions.items[0].prompt,
+                         "CUST-1 (brief#load): is the 2 A load continuous or "
+                         "peak?") == 0 ? 1 : 0,
+               "load current name wins beside custom load-mode name");
+    CpRequirementsCheckRequest request;
+    init_request(&request, CUSTOM_MODE_JSON, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "CUST-1");
+    request.point = CP_OPERATING_NOMINAL;
+    request.mode = CP_LOAD_MODE_PEAK;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:custom");
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "custom mode resolution succeeds");
+    const CpRequirement *req =
+        &env->result.document.requirements.requirements[0];
+    check_cond(env, env->result.resolution_applied
+               && req->cases[0].condition_count == 2U
+               && strcmp(req->cases[0].conditions[1].name, "mode_sel") == 0
+               && req->cases[0].conditions[1].load_mode == CP_LOAD_MODE_PEAK
+               && strcmp(env->result.resolution_trace.condition_name,
+                         "load") == 0
+               && env->result.resolution_trace.resolved_mode
+                    == CP_LOAD_MODE_PEAK
+               && env->result.validation.count == 0U
+               && env->result.questions.count == 0U ? 1 : 0,
+               "custom mode is updated in place with load trace name");
+}
+
+static void test_invalid_arguments(TestEnv *env)
+{
+    CpRequirementsCheckRequest request;
+    fill_bytes(&env->result, sizeof env->result, 0xA5U);
+    check_cond(env, cp_requirements_check_run(NULL, &env->result)
+               == CP_REQ_OP_INVALID_ARGUMENT
+               && strcmp(env->result.error.reason, "invalid_argument") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "null request rejected without partial result");
+    init_request(&request, "{}", 2U);
+    check_cond(env, cp_requirements_check_run(&request, NULL)
+               == CP_REQ_OP_INVALID_ARGUMENT ? 1 : 0,
+               "null result rejected");
+    cp_requirements_check_init(NULL);
+    request.text = NULL;
+    request.len = 0U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_INVALID_ARGUMENT
+               && strcmp(env->result.error.reason, "invalid_argument") == 0
+               && strcmp(env->result.summary,
+                         "Requirements check failed: invalid_argument.") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "null text rejected and cleared");
+    CpMeasuredPoint point = {CP_OPERATING_NOMINAL,
+                             {INT64_C(5000000), CP_UNIT_V}};
+    init_request(&request, "{}", 2U);
+    request.evidence = NULL;
+    request.evidence_count = 1U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_INVALID_ARGUMENT
+               && result_body_empty(&env->result) ? 1 : 0,
+               "null evidence with count rejected");
+    request.evidence = &point;
+    request.evidence_count = CP_REQ_MAX_EVIDENCE + 1U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_INVALID_ARGUMENT
+               && result_body_empty(&env->result) ? 1 : 0,
+               "overfull evidence rejected");
+}
+
+static void check_error_json(TestEnv *env, const char *reason,
+                             const char *message, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *label)
+{
+    char expected[512] = {0};
+    size_t used = 0U;
+    bool built = (bool)(
+        append_text(expected, sizeof expected, &used,
+                    "\"ok\":false,\"complete\":false,\"truncated\":false,"
+                    "\"changed\":false,\"summary\":\"Requirements check "
+                    "failed: ")
+        && append_text(expected, sizeof expected, &used, reason)
+        && append_text(expected, sizeof expected, &used,
+                    ".\",\"error\":{\"category\":\"invalid_input\","
+                    "\"reason\":\"")
+        && append_text(expected, sizeof expected, &used, reason)
+        && append_text(expected, sizeof expected, &used, "\",\"message\":\"")
+        && append_text(expected, sizeof expected, &used, message)
+        && append_text(expected, sizeof expected, &used,
+                    "\"},\"brief\":null,\"counts\":{\"requirements\":0,"
+                    "\"pass\":0,\"fail\":0,\"not_checked\":0,\"cases_pass\":0,"
+                    "\"cases_fail\":0,\"cases_not_checked\":0,\"questions\":0,"
+                    "\"resolutions\":0,\"validation_issues\":0},"
+                    "\"requirements\":[],\"questions\":[],"
+                    "\"resolutions\":[],\"validation\":[]}"));
+    check_cond(env, built ? 1 : 0, label);
+    check_contains(env, env->json, expected, label);
+}
+
+static void test_load_failures(TestEnv *env)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, " ", CP_REQ_JSON_MAX_BYTES + 1U);
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "limit_exceeded") == 0
+               && strcmp(env->result.error.message,
+                         "Requirements input rejected: limit_exceeded.") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "overlong input rejected as limit_exceeded");
+    check_cond(env, run_text(env, "{", 1U) == CP_REQ_OP_LOAD_FAILED
+               && env->result.load_status == CP_REQ_LOAD_SYNTAX
+               && env->result.error.reason[0] != '\0'
+               && result_body_empty(&env->result) ? 1 : 0,
+               "syntax failure clears result");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"schema\":\"copperline.requirements.v1\","
+        "\"operation\":\"check_requirements\"",
+        "error JSON header");
+    check_error_json(env, "syntax", "Requirements input rejected: syntax.",
+                     "syntax failure JSON");
+    check_cond(env, run_text(env,
+                   "{\"schema\":\"bad\",\"requirements\":[]}",
+                   strlen("{\"schema\":\"bad\",\"requirements\":[]}"))
+               == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_schema") == 0
+               ? 1 : 0, "invalid schema rejected");
+    check_cond(env, run_text(env,
+                   "{\"schema\":\"copperline.requirements/1\","
+                   "\"requirements\":[{\"id\":\"R\"}]}",
+                   strlen("{\"schema\":\"copperline.requirements/1\","
+                          "\"requirements\":[{\"id\":\"R\"}]}"))
+               == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               ? 1 : 0, "invalid requirement rejected");
+}
+
+static bool build_excerpt_doc(TestEnv *env, const char *fragment,
+                              size_t fragment_len, size_t *len)
+{
+    size_t used = 0U;
+    env->build[0] = '\0';
+    static const char PREFIX[] =
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+        "\"id\":\"E-1\",\"sources\":[{\"reference\":\"brief#x\","
+        "\"excerpt\":\"";
+    static const char SUFFIX[] =
+        "\"}],\"subject\":\"X\",\"measurement\":\"voltage\","
+        "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
+        "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+        "\"name\":\"c\",\"value\":1,\"unit\":\"V\"}]}],"
+        "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+        "\"required_at\":[\"production\"]}]}]}";
+    if (!append_text(env->build, sizeof env->build, &used, PREFIX)
+        || used + fragment_len >= sizeof env->build) {
+        return false;
+    }
+    for (size_t i = 0U; i < fragment_len; ++i) {
+        env->build[used] = fragment[i];
+        used++;
+    }
+    env->build[used] = '\0';
+    if (!append_text(env->build, sizeof env->build, &used, SUFFIX)) {
+        return false;
+    }
+    *len = used;
+    return true;
+}
+
+static bool load_fixtures(TestEnv *env, const char *dir)
+{
+    bool have_ambiguous = read_file(dir, "requirements-ambiguous.json",
+                                    env->text, sizeof env->text,
+                                    &env->amb_len);
+    bool have_resolved = read_file(dir, "requirements-resolved.json",
+                                   env->text2, sizeof env->text2,
+                                   &env->res_len);
+    return (bool)(have_ambiguous && have_resolved);
+}
+
+static void expect_excerpt_status(TestEnv *env, const char *fragment,
+                                  size_t fragment_len, // NOLINT(bugprone-easily-swappable-parameters)
+                                  CpRequirementsLoadStatus expected,
+                                  const char *label)
+{
+    size_t len = 0U;
+    bool built = build_excerpt_doc(env, fragment, fragment_len, &len);
+    check_cond(env, built ? 1 : 0, "excerpt document builds");
+    CpRequirementsOperationStatus status = built
+        ? run_text(env, env->build, len) : CP_REQ_OP_NONE;
+    if (expected == CP_REQ_LOAD_OK) {
+        check_cond(env, status == CP_REQ_OP_OK ? 1 : 0, label);
+    } else {
+        check_cond(env, status == CP_REQ_OP_LOAD_FAILED
+                   && env->result.load_status == expected
+                   && result_body_empty(&env->result) ? 1 : 0, label);
+    }
+}
+
+static const char ESCAPING_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"ESC-1\",\"sources\":[{\"reference\":\"br\\\"ie\\\\f#load\","
+    "\"excerpt\":\"The \\\"supply\\\" \\\\ path delivers 2 \\u0041.\"}],"
+    "\"subject\":\"+5\\\"V\\\\\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void test_escaping_document(TestEnv *env)
+{
+    size_t len = strlen(ESCAPING_JSON);
+    check_cond(env, run_text(env, ESCAPING_JSON, len) == CP_REQ_OP_OK ? 1 : 0,
+               "escaped strings document loads and checks");
+    const CpQuestion *q = &env->result.questions.items[0];
+    check_cond(env, env->result.questions.count == 1U
+               && strcmp(q->subject, "+5\"V\\") == 0
+               && strcmp(q->source_reference, "br\"ie\\f#load") == 0
+               && strcmp(q->source_excerpt,
+                         "The \"supply\" \\ path delivers 2 A.") == 0 ? 1 : 0,
+               "escaped input strings decode exactly");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"subject\":\"+5\\\"V\\\\\",\"measurement\":\"steady_state_voltage\"",
+        "escaped subject JSON");
+    check_contains(env, env->json,
+        "\"source_reference\":\"br\\\"ie\\\\f#load\","
+        "\"source_excerpt\":\"The \\\"supply\\\" \\\\ path delivers 2 A.\"",
+        "escaped question JSON");
+    check_contains(env, env->json,
+        "\"prompt\":\"ESC-1 (br\\\"ie\\\\f#load): is the 2 A load continuous "
+        "or peak?\"",
+        "escaped prompt JSON");
+}
+
+static void test_utf8_and_control_inputs(TestEnv *env)
+{
+    static const char RAW_BAD[] = "a\xFF" "b";
+    static const char RAW_UTF8[] = "a\xC3\xA9" "b";
+    expect_excerpt_status(env, RAW_BAD, sizeof RAW_BAD - 1U,
+                          CP_REQ_LOAD_ENCODING, "raw invalid UTF-8 rejected");
+    expect_excerpt_status(env, RAW_UTF8, sizeof RAW_UTF8 - 1U,
+                          CP_REQ_LOAD_INVALID_REQUIREMENT,
+                          "raw non-ASCII UTF-8 rejected by field rule");
+    expect_excerpt_status(env, "a\\u00e9b", 8U,
+                          CP_REQ_LOAD_INVALID_REQUIREMENT,
+                          "escaped non-ASCII rejected by field rule");
+    expect_excerpt_status(env, "a\\uD800b", 8U, CP_REQ_LOAD_ENCODING,
+                          "lone surrogate rejected as encoding");
+    expect_excerpt_status(env, "a\\u0000b", 8U, CP_REQ_LOAD_INVALID_VALUE,
+                          "escaped embedded NUL rejected");
+    expect_excerpt_status(env, "a\\u0001b", 8U,
+                          CP_REQ_LOAD_INVALID_REQUIREMENT,
+                          "escaped control rejected by field rule");
+    size_t len = 0U;
+    check_cond(env, build_excerpt_doc(env, "a\\u0041b", 8U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_OK
+               && strcmp(env->result.document.requirements.requirements[0]
+                             .sources[0].excerpt, "aAb") == 0 ? 1 : 0,
+               "escaped ASCII decodes through operation");
+}
+
+static bool build_many_ambiguous(TestEnv *env, size_t *len)
+{
+    size_t used = 0U;
+    env->build[0] = '\0';
+    for (size_t i = 0U; i < CP_REQ_MAX_REQUIREMENTS; ++i) {
+        char id[8] = {0};
+        id[0] = 'R';
+        id[1] = '-';
+        id[2] = (char)('0' + (int)(i / 10U));
+        id[3] = (char)('0' + (int)(i % 10U));
+        bool ok = (bool)(
+            append_text(env->build, sizeof env->build, &used,
+                        i > 0U ? "," : "")
+            && append_text(env->build, sizeof env->build, &used,
+                "{\"id\":\"")
+            && append_text(env->build, sizeof env->build, &used, id)
+            && append_text(env->build, sizeof env->build, &used,
+                "\",\"sources\":[{\"reference\":\"brief#load\"}],"
+                "\"subject\":\"X\",\"measurement\":\"steady_state_voltage\","
+                "\"limits\":{\"min\":4,\"max\":6,\"unit\":\"V\"},"
+                "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+                "{\"name\":\"load\",\"min\":1,\"max\":1,\"unit\":\"A\"}]}],"
+                "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+                "\"required_at\":[\"production\"]}]}"));
+        if (!ok) {
+            return false;
+        }
+    }
+    char json[65536] = {0};
+    if (!build_document(json, sizeof json, len, env->build, NULL)) {
+        return false;
+    }
+    copy_text(env->build, sizeof env->build, json);
+    return true;
+}
+
+static bool append_condition(char *out, size_t cap, size_t *used, size_t index)
+{
+    char name[8] = {0};
+    name[0] = 'c';
+    name[1] = (char)('0' + (int)(index / 10U));
+    name[2] = (char)('0' + (int)(index % 10U));
+    return (bool)(
+        append_text(out, cap, used, ",")
+        && append_text(out, cap, used, "{\"name\":\"")
+        && append_text(out, cap, used, name)
+        && append_text(out, cap, used,
+            "\",\"min\":1,\"max\":1,\"unit\":\"V\"}"));
+}
+
+static bool build_full_case_document(TestEnv *env, size_t *len)
+{
+    static const char PREFIX[] =
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+        "\"id\":\"FULL-1\",\"sources\":[{\"reference\":\"brief#load\"}],"
+        "\"subject\":\"X\",\"measurement\":\"voltage\","
+        "\"limits\":{\"min\":4,\"max\":6,\"unit\":\"V\"},"
+        "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+        "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}";
+    static const char SUFFIX[] =
+        "]}],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+        "\"required_at\":[\"production\"]}]}]}";
+    size_t used = 0U;
+    env->build[0] = '\0';
+    if (!append_text(env->build, sizeof env->build, &used, PREFIX)) {
+        return false;
+    }
+    for (size_t i = 1U; i < CP_REQ_MAX_CONDITIONS; ++i) {
+        if (!append_condition(env->build, sizeof env->build, &used, i)) {
+            return false;
+        }
+    }
+    if (!append_text(env->build, sizeof env->build, &used, SUFFIX)) {
+        return false;
+    }
+    *len = used;
+    return true;
+}
+
+static bool append_trace(char *out, size_t cap, size_t *used, size_t index)
+{
+    char id[8] = {0};
+    id[0] = 'T';
+    id[1] = '-';
+    id[2] = (char)('0' + (int)(index / 10U));
+    id[3] = (char)('0' + (int)(index % 10U));
+    return (bool)(
+        append_text(out, cap, used, index > 0U ? "," : "")
+        && append_text(out, cap, used,
+            "{\"requirement_id\":\"")
+        && append_text(out, cap, used, id)
+        && append_text(out, cap, used,
+            "\",\"source_reference\":\"brief#x\","
+            "\"source_excerpt\":\"e\",\"subject\":\"X\","
+            "\"point\":\"nominal\",\"condition_name\":\"load\","
+            "\"min\":{\"value\":1,\"unit\":\"A\"},"
+            "\"max\":{\"value\":2,\"unit\":\"A\"},"
+            "\"resolved_mode\":\"continuous\","
+            "\"resolution_source\":\"engineer:r\"}"));
+}
+
+static bool build_trace_capacity_document(TestEnv *env, size_t *len)
+{
+    char traces[16384] = {0};
+    char reqs[2048] = {0};
+    size_t used = 0U;
+    for (size_t i = 0U; i < CP_REQ_MAX_RESOLUTIONS; ++i) {
+        if (!append_trace(traces, sizeof traces, &used, i)) {
+            return false;
+        }
+    }
+    static const char REQ[] =
+        "{\"id\":\"R-1\",\"sources\":[{\"reference\":\"brief#x\"}],"
+        "\"subject\":\"X\",\"measurement\":\"voltage\","
+        "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
+        "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+        "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
+        "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+        "\"required_at\":[\"production\"]}]}";
+    size_t req_used = 0U;
+    if (!append_text(reqs, sizeof reqs, &req_used, REQ)) {
+        return false;
+    }
+    return build_document(env->build, sizeof env->build, len, reqs, traces);
+}
+
+static void test_capacity_truncation_and_writer(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_many_ambiguous(env, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_OK ? 1 : 0,
+               "thirty-two ambiguous requirements check");
+    check_cond(env, !env->result.complete
+               && env->result.questions.truncated
+               && env->result.questions.count == CP_REQ_MAX_QUESTIONS
+               && env->result.validation.count == CP_REQ_MAX_REQUIREMENTS
+               && env->result.evaluation_count == CP_REQ_MAX_REQUIREMENTS
+               && env->result.counts.requirements == CP_REQ_MAX_REQUIREMENTS
+               && env->result.counts.not_checked == CP_REQ_MAX_REQUIREMENTS
+               && env->result.counts.questions == CP_REQ_MAX_QUESTIONS
+               && env->result.counts.validation_issues
+                    == CP_REQ_MAX_REQUIREMENTS ? 1 : 0,
+               "question truncation sets complete false");
+    size_t json_len = 0U;
+    check_cond(env, cp_requirements_check_write_json(&env->result, env->json,
+                                                     sizeof env->json,
+                                                     &json_len)
+               && json_len == strlen(env->json) && json_len > 0U
+               && json_len < sizeof env->json ? 1 : 0,
+               "large report fits fixed output budget");
+    check_contains(env, env->json,
+        "\"ok\":true,\"complete\":false,\"truncated\":true,\"changed\":false",
+        "truncated report header");
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 32 requirements, 0 pass, 0 fail, "
+        "32 not checked, 16 questions, 0 resolutions, 32 validation issues.\"",
+        "truncated report summary");
+    fill_bytes(env->json2, sizeof env->json2, (unsigned char)'Z');
+    size_t out_len = 1U;
+    check_cond(env, !cp_requirements_check_write_json(
+                        &env->result, env->json2, json_len, &out_len)
+               && env->json2[0] == '\0' && out_len == 0U ? 1 : 0,
+               "short output buffer fails and clears output");
+    check_cond(env, cp_requirements_check_write_json(
+                        &env->result, env->json2, json_len + 1U, &out_len)
+               && out_len == json_len
+               && strcmp(env->json, env->json2) == 0 ? 1 : 0,
+               "exact output buffer succeeds deterministically");
+    cp_requirements_check_init(&env->result);
+    check_cond(env, !cp_requirements_check_write_json(
+                        &env->result, env->json2, sizeof env->json2, &out_len)
+               && env->json2[0] == '\0' && out_len == 0U ? 1 : 0,
+               "unrun result does not serialize");
+    check_cond(env, !cp_requirements_check_write_json(
+                        NULL, env->json2, sizeof env->json2, &out_len)
+               && !cp_requirements_check_write_json(
+                        &env->result, NULL, sizeof env->json2, &out_len)
+               && !cp_requirements_check_write_json(
+                        &env->result, env->json2, sizeof env->json2, NULL)
+               ? 1 : 0, "writer rejects null arguments");
+}
+
+static void test_writer_escaping(TestEnv *env)
+{
+    cp_requirements_check_init(&env->result);
+    env->result.status = CP_REQ_OP_OK;
+    env->result.complete = true;
+    static const unsigned char summary[] = {
+        'A', '"', 'B', '\\', 'C', '\n', 'D', 0x01U, 'E', 0xC3U, 0xA9U, 0U
+    };
+    for (size_t i = 0U; i < sizeof summary; ++i) {
+        env->result.summary[i] = (char)summary[i];
+    }
+    size_t len = 0U;
+    check_cond(env, cp_requirements_check_write_json(
+                        &env->result, env->json, sizeof env->json, &len)
+               && len == strlen(env->json) ? 1 : 0,
+               "writer escapes manual summary");
+    check_contains(env, env->json,
+        "\"summary\":\"A\\\"B\\\\C\\u000aD\\u0001E\xC3\xA9\"",
+        "writer control, quote, backslash and UTF-8 bytes");
+    for (size_t i = 0U; i < CP_REQ_OP_SUMMARY_CAP; ++i) {
+        env->result.summary[i] = 'a';
+    }
+    fill_bytes(env->json2, sizeof env->json2, (unsigned char)'Q');
+    len = 7U;
+    check_cond(env, !cp_requirements_check_write_json(
+                        &env->result, env->json2, sizeof env->json2, &len)
+               && env->json2[0] == '\0' && len == 0U ? 1 : 0,
+               "unterminated string fails serialization without partial JSON");
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void expect_resolution_failure(TestEnv *env, const char *text,
+                                      size_t len, const char *id,
+                                      CpOperatingPoint point, CpLoadMode mode,
+                                      const char *source,
+                                      CpRequirementIssue issue,
+                                      const char *label)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, text, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, id);
+    request.point = point;
+    request.mode = mode;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              source);
+    copy_text(env->copy, sizeof env->copy, text);
+    CpRequirementsOperationStatus status = run_request(env, &request);
+    check_cond(env, status == CP_REQ_OP_RESOLUTION_FAILED
+               && env->result.resolution_issue == issue
+               && strcmp(env->result.error.reason,
+                         cp_requirement_issue_name(issue)) == 0
+               && !env->result.resolution_applied
+               && result_body_empty(&env->result)
+               && memcmp(env->copy, text, len) == 0 ? 1 : 0, label);
+}
+
+static void test_resolution_failures(TestEnv *env, const char *ambiguous,
+                                     size_t amb_len, const char *resolved,
+                                     size_t res_len)
+{
+    expect_resolution_failure(env, ambiguous, amb_len, "NOPE",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_UNKNOWN_REQUIREMENT, "unknown requirement refused");
+    expect_resolution_failure(env, ambiguous, amb_len, "PWR-01",
+        CP_OPERATING_WORST_CASE, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_UNKNOWN_CASE, "unknown case refused");
+    expect_resolution_failure(env, ambiguous, amb_len, "PWR-01",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_UNSPECIFIED, "engineer:r",
+        CP_REQ_ISSUE_INVALID_LOAD_MODE, "invalid resolution mode refused");
+    expect_resolution_failure(env, ambiguous, amb_len, "PWR-01",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "",
+        CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE,
+        "missing resolution source refused");
+    expect_resolution_failure(env, resolved, res_len, "PWR-01",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_NOT_AMBIGUOUS, "resolved case is not ambiguous");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"ok\":false,\"complete\":false,\"truncated\":false,"
+        "\"changed\":false,\"summary\":\"Requirements check failed: "
+        "not_ambiguous.\",\"error\":{\"category\":\"invalid_input\","
+        "\"reason\":\"not_ambiguous\",\"message\":\"The load-mode resolution "
+        "was rejected: not_ambiguous.\"}",
+        "resolution failure JSON");
+    check_cond(env, run_text(env, resolved, res_len) == CP_REQ_OP_OK ? 1 : 0,
+               "resolved fixture checks after refusal");
+}
+
+static const char COLLISION_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
+    "\"id\":\"COL-1\",\"sources\":[{\"reference\":\"brief#load\"}],"
+    "\"subject\":\"X\",\"measurement\":\"voltage\","
+    "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
+    "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},{"
+    "\"name\":\"load_mode\",\"min\":1,\"max\":1,\"unit\":\"V\"}]}],"
+    "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void test_resolution_capacity_failures(TestEnv *env)
+{
+    size_t len = strlen(COLLISION_JSON);
+    expect_resolution_failure(env, COLLISION_JSON, len, "COL-1",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_DUPLICATE_CONDITION,
+        "default load_mode name collision refused");
+    check_cond(env, build_full_case_document(env, &len)
+               ? 1 : 0, "full condition document builds");
+    expect_resolution_failure(env, env->build, len, "FULL-1",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_LIMIT_EXCEEDED, "full condition capacity refused");
+    check_cond(env, build_trace_capacity_document(env, &len) ? 1 : 0,
+               "full trace capacity document builds");
+    expect_resolution_failure(env, env->build, len, "R-1",
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+        CP_REQ_ISSUE_LIMIT_EXCEEDED, "full resolution capacity refused");
+}
+
+static bool emit_result(TestEnv *env, const char *dir, const char *name)
+{
+    size_t len = 0U;
+    if (!cp_requirements_check_write_json(&env->result, env->json,
+                                          sizeof env->json, &len)) {
+        return false;
+    }
+    return write_file(dir, name, env->json, len);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static CpRequirementsOperationStatus emit_resolution_request(TestEnv *env,
+    const char *json, size_t len, const char *id, CpOperatingPoint point,
+    CpLoadMode mode, const char *source)
+{
+    CpRequirementsCheckRequest request;
+    init_request(&request, json, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, id);
+    request.point = point;
+    request.mode = mode;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              source);
+    return run_request(env, &request);
+}
+
+static bool emit_fixture_reports(TestEnv *env, const char *dir)
+{
+    if (env->result.status != CP_REQ_OP_OK) {
+        return false;
+    }
+    if (!emit_result(env, dir, "ambiguous-check.json")) {
+        return false;
+    }
+    if (run_text(env, env->text2, env->res_len) != CP_REQ_OP_OK
+        || !emit_result(env, dir, "resolved-check.json")) {
+        return false;
+    }
+    CpMeasuredPoint points[2] = {
+        {CP_OPERATING_NOMINAL, {INT64_C(5000000), CP_UNIT_V}},
+        {CP_OPERATING_WORST_CASE, {INT64_C(5400000), CP_UNIT_V}}
+    };
+    CpRequirementsCheckRequest request;
+    init_request(&request, env->text2, env->res_len);
+    request.evidence = points;
+    request.evidence_count = 2U;
+    if (run_request(env, &request) != CP_REQ_OP_OK
+        || !emit_result(env, dir, "resolved-evidence.json")) {
+        return false;
+    }
+    if (emit_resolution_request(env, env->text, env->amb_len, "PWR-01",
+            CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+            "engineer:review-1") != CP_REQ_OP_OK
+        || !emit_result(env, dir, "ambiguous-resolution.json")) {
+        return false;
+    }
+    return true;
+}
+
+static bool emit_error_reports(TestEnv *env, const char *dir)
+{
+    if (run_text(env, "{", 1U) != CP_REQ_OP_LOAD_FAILED
+        || !emit_result(env, dir, "failure-syntax.json")) {
+        return false;
+    }
+    if (emit_resolution_request(env, env->text2, env->res_len, "PWR-01",
+            CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r")
+        != CP_REQ_OP_RESOLUTION_FAILED
+        || !emit_result(env, dir, "failure-resolution.json")) {
+        return false;
+    }
+    size_t len = strlen(ESCAPING_JSON);
+    if (run_text(env, ESCAPING_JSON, len) != CP_REQ_OP_OK
+        || !emit_result(env, dir, "escaping.json")) {
+        return false;
+    }
+    if (!build_many_ambiguous(env, &len)
+        || run_text(env, env->build, len) != CP_REQ_OP_OK
+        || !emit_result(env, dir, "truncated-questions.json")) {
+        return false;
+    }
+    return true;
+}
+
+static int emit_reports(TestEnv *env, const char *dir, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *fixture_dir)
+{
+    if (!load_fixtures(env, fixture_dir)) {
+        return 1;
+    }
+    if (run_text(env, env->text, env->amb_len) != CP_REQ_OP_OK) {
+        return 1;
+    }
+    bool ok = (bool)(emit_fixture_reports(env, dir)
+                     && emit_error_reports(env, dir));
+    if (!ok) {
+        return 1;
+    }
+    if (puts("PASS requirements operation emit") == EOF) {
+        return 1;
+    }
+    return 0;
+}
+
+static void run_all_tests(TestEnv *env)
+{
+    test_ambiguous_fixture_check(env, env->text, env->amb_len);
+    test_resolved_fixture_check(env, env->text2, env->res_len);
+    test_evidence_states(env, env->text2, env->res_len);
+    test_ambiguous_resolution(env, env->text, env->amb_len);
+    test_custom_mode_name_control(env);
+    test_invalid_arguments(env);
+    test_load_failures(env);
+    test_escaping_document(env);
+    test_utf8_and_control_inputs(env);
+    test_capacity_truncation_and_writer(env);
+    test_writer_escaping(env);
+    test_resolution_failures(env, env->text, env->amb_len,
+                             env->text2, env->res_len);
+    test_resolution_capacity_failures(env);
+}
+
+int main(int argc, char **argv)
+{
+    static TestEnv env;
+    const char *fixture_dir = "fixtures/requirements";
+    if (argc >= 3 && strcmp(argv[1], "--emit-dir") == 0) {
+        if (argc >= 4) {
+            fixture_dir = argv[3];
+        }
+        return emit_reports(&env, argv[2], fixture_dir);
+    }
+    check_cond(&env, load_fixtures(&env, fixture_dir) ? 1 : 0,
+               "fixtures read");
+    if (env.amb_len > 0U && env.res_len > 0U) {
+        run_all_tests(&env);
+    }
+    if (env.failures != 0) {
+        return 1;
+    }
+    if (puts("PASS requirements operation") == EOF) {
+        return 1;
+    }
+    return 0;
+}
