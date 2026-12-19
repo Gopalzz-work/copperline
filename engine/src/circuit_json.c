@@ -1099,14 +1099,14 @@ static bool commit_record(Parser *p)
             "The record type is not supported by the Circuit JSON subset.",
             RECOVERY_FIX);
     }
-    if (rec->error_reason != NULL) {
-        return parser_fail(p, rec->error_reason, rec->error_message,
-                           rec->error_recovery);
-    }
     if ((p->rec_mask & ~allowed_mask(kind)) != 0U) {
         return parser_fail(p, "malformed_field",
             "A record contains a field that is not valid for its type.",
             RECOVERY_FIX);
+    }
+    if (rec->error_reason != NULL) {
+        return parser_fail(p, rec->error_reason, rec->error_message,
+                           rec->error_recovery);
     }
     switch (kind) {
     case RK_GROUP:

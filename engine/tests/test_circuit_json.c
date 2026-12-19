@@ -2046,6 +2046,291 @@ static int run_builder_encoding_cases(TestEnv *env)
     return 0;
 }
 
+static int check_error_fields(const char *label, const CpError *error,
+                              const char *reason)
+{
+    if (error->status != CP_STATUS_INPUT
+        || strcmp(error->category, "invalid_input") != 0
+        || strcmp(error->reason, reason) != 0
+        || error->message[0] == '\0' || error->recovery[0] == '\0') {
+        return fail_text(label, "unexpected error fields");
+    }
+    return 0;
+}
+
+static const RejectCase precedence_cases[] = {
+    {"disallowed pin zero on component", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"pin_number\":0}]", 0U},
+    {"disallowed pin on component key order", "malformed_field",
+     "[{\"pin_number\":1,\"source_component_id\":\"c1\",\"name\":\"R1\",\"type\":\"source_component\"}]", 0U},
+    {"disallowed member groups on component", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"member_source_group_ids\":[\"g1\"]}]", 0U},
+    {"disallowed units empty on component", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"units\":[]}]", 0U},
+    {"disallowed units object on component", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"units\":{}}]", 0U},
+    {"unknown type beats duplicate field", "unsupported_construct",
+     "[{\"type\":\"unknown_thing\",\"name\":\"a\",\"name\":\"b\",\"unit_count\":\"bad\"}]", 0U},
+    {"ignored builder error beats field errors", "builder_error",
+     "[{\"type\":\"pcb_component\",\"name\":\"bad token\",\"error_type\":12}]", 0U},
+    {"ignored bad escape stays invalid", "invalid_json",
+     "[{\"type\":\"pcb_component\",\"name\":\"bad\\q\"}]", 0U}
+};
+
+static int disallowed_units_case(TestEnv *env, const char *label,
+                                 bool units_first)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[");
+    cp_text_char(&text, '{');
+    if (!units_first) {
+        cp_text_add(&text, "\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",");
+    }
+    cp_text_add(&text, "\"units\":[");
+    append_empty_objects(&text, 33U);
+    cp_text_char(&text, ']');
+    if (units_first) {
+        cp_text_add(&text, ",\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"");
+    }
+    cp_text_add(&text, "}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, "malformed_field", env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int ignored_semantic_case(TestEnv *env)
+{
+    static const char record[] =
+        "{\"type\":\"pcb_component\",\"name\":\"a\",\"name\":\"b\","
+        "\"unit_count\":\"bad\",\"source_component_id\":{},"
+        "\"source_port_id\":\"bad token\"}";
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    cp_text_add(&text, record);
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("ignored semantic fields", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "ignored semantic fields") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != 0U) {
+        return fail_text("ignored semantic fields", "unexpected graph");
+    }
+    return 0;
+}
+
+static int ignored_units_limit_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_board\",\"type\":\"source_board\",\"units\":[");
+    append_empty_objects(&text, 33U);
+    cp_text_add(&text, "]},{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("ignored duplicate type limit", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "ignored duplicate type limit") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("ignored duplicate type limit", "unexpected graph");
+    }
+    return 0;
+}
+
+static int run_precedence_cases(TestEnv *env)
+{
+    const size_t count = sizeof precedence_cases / sizeof precedence_cases[0];
+    if (reject_sequence(env, precedence_cases, count) != 0
+        || disallowed_units_case(env, "disallowed units over limit on component",
+                                 false) != 0
+        || disallowed_units_case(env, "disallowed units over limit key order",
+                                 true) != 0
+        || ignored_semantic_case(env) != 0
+        || ignored_units_limit_case(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int null_storage_arguments_case(TestEnv *env, const char *valid)
+{
+    size_t len = strlen(valid);
+    CpError error;
+    if (expect_success_text(env, valid, len, "null storage setup") != 0
+        || env->graph_a.component_count != 1U
+        || env->graph_a.pin_count != 1U) {
+        return 1;
+    }
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(valid, len, NULL, &env->graph_a, &error)
+        || check_error_fields("null workspace", &error,
+                              "invalid_argument") != 0
+        || graph_is_empty(&env->graph_a) == 0) {
+        return 1;
+    }
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(valid, len, &env->workspace, NULL, &error)
+        || check_error_fields("null graph", &error,
+                              "invalid_argument") != 0) {
+        return 1;
+    }
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(valid, len, NULL, NULL, &error)
+        || check_error_fields("null storage both", &error,
+                              "invalid_argument") != 0) {
+        return 1;
+    }
+    if (cp_circuit_import_json(valid, len, NULL, &env->graph_a, NULL)
+        || graph_is_empty(&env->graph_a) == 0) {
+        return fail_text("null error storage", "null storage not rejected");
+    }
+    if (!cp_circuit_import_json(valid, len, &env->workspace,
+                                &env->graph_a, NULL)
+        || env->graph_a.component_count != 1U
+        || env->graph_a.pin_count != 1U) {
+        return fail_text("null error success", "valid import failed");
+    }
+    if (cp_circuit_import_json("[", 1U, &env->workspace, &env->graph_a, NULL)
+        || graph_is_empty(&env->graph_a) == 0) {
+        return fail_text("null error failure", "rejected import mishandled");
+    }
+    return 0;
+}
+
+static int null_text_case(TestEnv *env, const char *valid)
+{
+    CpError error;
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(NULL, 0U, &env->workspace, &env->graph_a,
+                               &error)
+        || check_error_fields("null text", &error, "invalid_json") != 0
+        || graph_is_empty(&env->graph_a) == 0) {
+        return 1;
+    }
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(NULL, 1U, &env->workspace, &env->graph_a,
+                               &error)
+        || check_error_fields("null text nonzero", &error,
+                              "invalid_json") != 0) {
+        return 1;
+    }
+    cp_error_clear(&error);
+    if (cp_circuit_import_json(valid, 0U, &env->workspace, &env->graph_a,
+                               &error)
+        || check_error_fields("zero length", &error, "invalid_json") != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static int null_accessor_cases(TestEnv *env)
+{
+    cp_circuit_graph_init(&env->graph_a);
+    if (cp_circuit_find_component(NULL, "/", "c1") != -1
+        || cp_circuit_find_component(&env->graph_a, NULL, "c1") != -1
+        || cp_circuit_find_component(&env->graph_a, "/", NULL) != -1
+        || cp_circuit_find_component_id(NULL, "c1") != -1
+        || cp_circuit_find_component_id(&env->graph_a, NULL) != -1
+        || cp_circuit_find_pin(NULL, "/", "c1", 1U) != -1
+        || cp_circuit_find_pin(&env->graph_a, NULL, "c1", 1U) != -1
+        || cp_circuit_find_pin(&env->graph_a, "/", NULL, 1U) != -1
+        || cp_circuit_find_port(NULL, "p1") != -1
+        || cp_circuit_find_port(&env->graph_a, NULL) != -1
+        || cp_circuit_find_net(NULL, "V1") != -1
+        || cp_circuit_find_net(&env->graph_a, NULL) != -1
+        || cp_circuit_net_pin(NULL, 0U, 0U) != -1
+        || cp_circuit_net_pin(&env->graph_a, 0U, 0U) != -1) {
+        return fail_text("null accessor", "NULL accessor did not return -1");
+    }
+    return 0;
+}
+
+static int run_null_storage_cases(TestEnv *env)
+{
+    static const char valid[] =
+        "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
+    cp_circuit_workspace_init(NULL);
+    cp_circuit_graph_init(NULL);
+    if (null_storage_arguments_case(env, valid) != 0
+        || null_text_case(env, valid) != 0
+        || null_accessor_cases(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+static const RejectCase populated_failure_cases[] = {
+    {"populated builder error escaped", "builder_error",
+     "[{\"type\":\"source_error\\u00e9\"}]", 0U},
+    {"populated invalid utf8 ignored", "invalid_json",
+     "[{\"type\":\"pcb_component\",\"name\":\"bad\xff\"}]", 0U},
+    {"populated build missing port", "missing_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"}]", 0U},
+    {"populated build missing component", "missing_component",
+     "[{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]", 0U},
+    {"populated build missing group", "missing_group",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g9\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]", 0U},
+    {"populated build ambiguous port", "ambiguous_port",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"c1\",\"pin_number\":1}]", 0U},
+    {"populated build missing unit mapping", "missing_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
+    {"populated build missing net", "missing_net",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+     "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n9\"]}]", 0U}
+};
+
+static int populated_failure_case(TestEnv *env, const char *dir,
+                                  const RejectCase *item)
+{
+    size_t len = item->len != 0U ? item->len : strlen(item->text);
+    if (import_fixture(env, dir, "dual-follower.json", &env->graph_a,
+                       "populated failure setup") != 0) {
+        return 1;
+    }
+    CpError error;
+    cp_error_clear(&error);
+    bool ok = cp_circuit_import_json(item->text, len, &env->workspace,
+                                     &env->graph_a, &error);
+    if (ok || check_error_fields(item->label, &error, item->reason) != 0) {
+        return 1;
+    }
+    if (graph_is_empty(&env->graph_a) == 0
+        || cp_circuit_find_component_id(&env->graph_a, "c_u1") >= 0
+        || cp_circuit_find_net(&env->graph_a, "V5") >= 0) {
+        return fail_text(item->label, "failure did not clear graph");
+    }
+    return 0;
+}
+
+static int run_populated_failure_cases(TestEnv *env, const char *dir)
+{
+    const size_t count = sizeof populated_failure_cases
+        / sizeof populated_failure_cases[0];
+    for (size_t i = 0U; i < count; ++i) {
+        if (populated_failure_case(env, dir, &populated_failure_cases[i]) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static TestEnv env;
@@ -2069,6 +2354,9 @@ int main(int argc, char **argv)
     failures += run_boundary_controls(&env); checks++;
     failures += run_extended_boundaries(&env); checks++;
     failures += run_builder_encoding_cases(&env); checks++;
+    failures += run_precedence_cases(&env); checks++;
+    failures += run_null_storage_cases(&env); checks++;
+    failures += run_populated_failure_cases(&env, dir); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
         if (fputs("FAIL Circuit JSON focused tests\n", stderr) == EOF) {

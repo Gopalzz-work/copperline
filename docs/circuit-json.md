@@ -6,9 +6,9 @@ The importer is offline. It does not execute TSX or any external program, does n
 
 ## Document
 
-The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Object field order and record order do not change the result.
+The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. For valid input, object field order and record order do not change the normalized result.
 
-Unknown fields are ignored. Known fields with a wrong JSON type, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
+Unknown fields are ignored. An accepted record type accepts only `type` and the fields listed in its table row. A known field that belongs to another record type returns `malformed_field`. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
 
 ### Accepted records
 
@@ -25,7 +25,7 @@ All identifier and name fields are nonempty printable ASCII tokens. A token has 
 
 Fields such as `ftype`, `manufacturer_part_number`, `resistance`, `is_subcircuit` and `name` on a trace are ignored.
 
-Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. The document syntax is still validated. Builder errors are checked first for all records: a decoded `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`. Unknown record types are rejected with reason `unsupported_construct`.
+Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. JSON syntax and global document limits are still validated. Builder errors are checked first for all records: a decoded `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`. Except for builder errors, ignored records ignore field-level checks: duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject an ignored record, and it retains no fields. Unknown record types are rejected with reason `unsupported_construct`. That check runs after builder errors, JSON syntax checks and global limits, and before field-level errors.
 
 ### Unsupported electrical constructs
 
@@ -84,12 +84,26 @@ The same records in any order, including different field order, give identical n
 
 Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`, a stable reason, a message and a nonempty recovery text. The graph is empty after every rejection. The first error fails the import.
 
+### Validation precedence
+
+Checks run in this order. The first failure sets the error:
+
+1. JSON syntax, valid UTF-8, raw control rejection and global document limits (input size, record count, nesting depth, token budget).
+2. Builder error: any record with an `error_type` field or a decoded `type` that contains `error`.
+3. If the decoded `type` is empty: return the first recorded field error when one exists, otherwise `malformed_record`.
+4. Ignored record types are skipped. Unknown record types return `unsupported_construct`.
+5. For accepted record types, a known field that is not valid for the record type returns `malformed_field`.
+6. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
+7. Missing required fields and record commit checks: duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
+8. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
+
 | Reason | Meaning |
 | --- | --- |
+| `invalid_argument` | The importer did not receive graph or workspace storage. |
 | `invalid_json` | Malformed JSON, invalid UTF-8 in a string, a raw control byte in a string, trailing data or broken number/literal syntax. |
 | `invalid_root` | The root value is not a JSON array. |
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
-| `malformed_field` | A required field is missing, a field has the wrong JSON type, a known field is duplicated, a token is invalid or a mapping entry is structurally incomplete. |
+| `malformed_field` | A required field is missing, a field has the wrong JSON type, a known field is duplicated, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
 | `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
 | `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
 | `ambiguous_group` | Multiple root groups or two groups that resolve to the same instance path. |
@@ -103,7 +117,7 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
 | `unsupported_construct` | An unsupported record type, trace connection shape or nonempty net group scoping. |
 | `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
-| `limit_exceeded` | A documented size, count, depth, token or storage budget is exceeded. |
+| `limit_exceeded` | A documented size, count, depth, token, path or storage budget is exceeded. |
 
 ## Limits
 
@@ -126,7 +140,7 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 | Name and type capacity | 128 bytes including the null byte (127 characters) |
 | Instance path capacity | 512 bytes including the null byte (511 characters) |
 
-Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth and accepted-record string capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are syntax-checked only and retain no fields, so their unrecognized strings do not use the graph field capacity.
+Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record string capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them.
 
 ## Public C API
 
@@ -155,7 +169,7 @@ int cp_circuit_net_pin(const CpCircuitGraph *graph, size_t net_index,
                        size_t position);
 ```
 
-`cp_circuit_import_json` takes a pointer and a byte length; the buffer need not be null-terminated. On success it clears `error` and fills the complete graph. On failure it clears the graph to zero counts, sets `error` and returns `false`. Find functions return the array index or `-1`. `cp_circuit_net_pin` returns the pin index or `-1`.
+`cp_circuit_import_json` takes a pointer and a byte length; the buffer need not be null-terminated. On success it clears `error` and fills the complete graph. On failure it clears the graph to zero counts, sets `error` and returns `false`. A NULL `error` pointer is allowed; error details are then not stored. A NULL `workspace` or `graph` returns `false` with reason `invalid_argument`; a non-NULL graph is left empty. A NULL `text` or zero `len` returns `invalid_json`. `cp_circuit_graph_init` and `cp_circuit_workspace_init` do nothing for a NULL pointer. Find functions return the array index or `-1`, and return `-1` for a NULL graph or NULL lookup argument. `cp_circuit_net_pin` returns the pin index or `-1`, and returns `-1` for a NULL graph or an out-of-range net or position.
 
 The graph structures are:
 
