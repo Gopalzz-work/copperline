@@ -772,8 +772,9 @@ static bool note_record_key(Parser *p)
             return true;
         }
         if ((frame->seen_mask & bit) != 0U) {
-            return parser_fail(p, "malformed_field",
-                "A record contains a duplicate known field.", RECOVERY_FIX);
+            record_error(&p->rec, "malformed_field",
+                         "A record contains a duplicate known field.");
+            return true;
         }
         frame->seen_mask |= bit;
         p->rec_mask |= bit;
@@ -791,9 +792,9 @@ static bool note_record_key(Parser *p)
             return true;
         }
         if ((frame->seen_mask & bit) != 0U) {
-            return parser_fail(p, "malformed_field",
-                "A unit mapping entry contains a duplicate field.",
-                RECOVERY_FIX);
+            record_error(&p->rec, "malformed_field",
+                         "A unit mapping entry contains a duplicate field.");
+            return true;
         }
         frame->seen_mask |= bit;
     }
@@ -1072,14 +1073,14 @@ static bool commit_record(Parser *p)
     if (kind == RK_IGNORED) {
         return true;
     }
-    if (rec->error_reason != NULL) {
-        return parser_fail(p, rec->error_reason, rec->error_message,
-                           rec->error_recovery);
-    }
     if (kind == RK_UNKNOWN) {
         return parser_fail(p, "unsupported_construct",
             "The record type is not supported by the Circuit JSON subset.",
             RECOVERY_FIX);
+    }
+    if (rec->error_reason != NULL) {
+        return parser_fail(p, rec->error_reason, rec->error_message,
+                           rec->error_recovery);
     }
     if ((p->rec_mask & ~allowed_mask(kind)) != 0U) {
         return parser_fail(p, "malformed_field",
@@ -1180,9 +1181,9 @@ static bool plan_array_element(Parser *p, bool is_obj, ContainerPlan *plan)
             return true;
         }
         if (p->rec.map_unit_count >= (unsigned)CP_CIRCUIT_MAX_UNITS) {
-            return parser_fail(p, "limit_exceeded",
-                "A component declares more than 32 graphical units.",
-                RECOVERY_LIMIT);
+            record_limit(&p->rec,
+                "A component declares more than 32 graphical units.");
+            return true;
         }
         unsigned slot = p->rec.map_unit_count;
         p->rec.map_unit_number[slot] = 0U;
@@ -1528,8 +1529,8 @@ static bool store_number_scalar(Parser *p, ScalarPlan plan, unsigned value)
     }
     if (plan.field == SC_UNIT_PIN) {
         if (rec->map_pin_count >= (unsigned)CP_CIRCUIT_MAX_PINS) {
-            return parser_fail(p, "limit_exceeded",
-                "Too many mapped unit pins.", RECOVERY_LIMIT);
+            record_limit(&p->rec, "Too many mapped unit pins.");
+            return true;
         }
         rec->map_pins[rec->map_pin_count] = value;
         rec->map_pin_count++;

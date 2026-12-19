@@ -1070,6 +1070,114 @@ static int run_name_and_group_control(TestEnv *env)
     return 0;
 }
 
+typedef struct {
+    const char *label;
+    const char *type_name;
+    const char *reason;
+    bool units_first;
+    unsigned unit_count;
+    unsigned pin_count;
+} RecordScopeCase;
+
+static void append_empty_objects(CpText *text, unsigned count)
+{
+    for (unsigned i = 0U; i < count; ++i) {
+        if (i > 0U) {
+            cp_text_char(text, ',');
+        }
+        cp_text_add(text, "{}");
+    }
+}
+
+static void append_pin_numbers(CpText *text, unsigned count)
+{
+    for (unsigned i = 1U; i <= count; ++i) {
+        if (i > 1U) {
+            cp_text_char(text, ',');
+        }
+        cp_text_uint(text, (unsigned long long)i);
+    }
+}
+
+static void append_large_record(CpText *text, const RecordScopeCase *item)
+{
+    cp_text_char(text, '{');
+    if (!item->units_first) {
+        cp_text_add(text, "\"type\":\"");
+        cp_text_add(text, item->type_name);
+        cp_text_add(text, "\",");
+    }
+    cp_text_add(text, "\"units\":[");
+    if (item->pin_count == 0U) {
+        append_empty_objects(text, item->unit_count);
+    } else {
+        cp_text_add(text, "{\"unit\":1,\"pins\":[");
+        append_pin_numbers(text, item->pin_count);
+        cp_text_add(text, "]}");
+    }
+    cp_text_char(text, ']');
+    if (item->units_first) {
+        cp_text_add(text, ",\"type\":\"");
+        cp_text_add(text, item->type_name);
+        cp_text_char(text, '"');
+    }
+    cp_text_char(text, '}');
+}
+
+static int record_scope_case(TestEnv *env, const RecordScopeCase *item)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    if (item->reason == NULL) {
+        cp_text_add(&text, "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},");
+        cp_text_add(&text, "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},");
+    }
+    append_large_record(&text, item);
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text(item->label, "generated input too large");
+    }
+    if (item->reason != NULL) {
+        RejectCase reject = {item->label, item->reason, env->input, text.len};
+        return expect_reject(env, &reject);
+    }
+    if (expect_success_text(env, env->input, text.len, item->label) != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != 0U) {
+        return fail_text(item->label, "ignored record changed the graph");
+    }
+    return 0;
+}
+
+static const RecordScopeCase record_scope_cases[] = {
+    {"ignored pcb units over limit", "pcb_component", NULL, false, 33U, 0U},
+    {"ignored pcb units before type", "pcb_component", NULL, true, 33U, 0U},
+    {"ignored schematic units over limit", "schematic_symbol", NULL, false, 33U, 0U},
+    {"ignored board units before type", "source_board", NULL, true, 33U, 0U},
+    {"ignored pcb pins over limit", "pcb_component", NULL, false, 1U, 2049U},
+    {"ignored schematic pins before type", "schematic_symbol", NULL, true, 1U, 2049U},
+    {"unknown units over limit", "unknown_component", "unsupported_construct", false, 33U, 0U},
+    {"unknown units before type", "unknown_component", "unsupported_construct", true, 33U, 0U},
+    {"unknown pins over limit", "unknown_component", "unsupported_construct", false, 1U, 2049U},
+    {"unknown pins before type", "unknown_component", "unsupported_construct", true, 1U, 2049U},
+    {"mapping units before type limit", "copperline_unit_mapping", "limit_exceeded", true, 33U, 0U},
+    {"mapping pins over limit", "copperline_unit_mapping", "limit_exceeded", false, 1U, 2049U}
+};
+
+static int run_record_scope_cases(TestEnv *env)
+{
+    const size_t count = sizeof record_scope_cases / sizeof record_scope_cases[0];
+    for (size_t i = 0U; i < count; ++i) {
+        if (record_scope_case(env, &record_scope_cases[i]) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int boundary_pin_and_id(TestEnv *env)
 {
     CpText text;
@@ -1206,6 +1314,7 @@ int main(int argc, char **argv)
     failures += run_reject_mapping_cases(&env); checks++;
     failures += run_limit_cases(&env); checks++;
     failures += run_name_and_group_control(&env); checks++;
+    failures += run_record_scope_cases(&env); checks++;
     failures += run_boundary_controls(&env); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
