@@ -43,6 +43,56 @@ static bool text_equal(const char *left, const char *right, size_t cap)
     return false;
 }
 
+static bool bounded_length(const char *text, size_t cap, size_t *length)
+{
+    if (text == NULL || length == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < cap; ++i) {
+        if (text[i] == '\0') {
+            *length = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool bytes_equal(const char *left, const char *right, size_t length)
+{
+    if (left == NULL || right == NULL) {
+        return false;
+    }
+    for (size_t i = 0U; i < length; ++i) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool cp_requirement_source_matches_condition(const char *reference,
+                                             const char *condition_name)
+{
+    size_t reference_length = 0U;
+    size_t name_length = 0U;
+    if (!bounded_length(reference, CP_REQ_SOURCE_CAP, &reference_length)
+        || !bounded_length(condition_name, CP_REQ_CONDITION_CAP, &name_length)
+        || name_length == 0U) {
+        return false;
+    }
+    if (reference_length == name_length) {
+        return bytes_equal(reference, condition_name, name_length);
+    }
+    if (reference_length <= name_length) {
+        return false;
+    }
+    size_t suffix_start = reference_length - name_length;
+    if (reference[suffix_start - 1U] != '#') {
+        return false;
+    }
+    return bytes_equal(reference + suffix_start, condition_name, name_length);
+}
+
 void cp_requirement_init(CpRequirement *requirement)
 {
     if (requirement == NULL) {

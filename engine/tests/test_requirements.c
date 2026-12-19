@@ -968,6 +968,102 @@ static void test_ac4_custom_load_mode_condition_name(TestState *state)
                "AC4 custom load-mode condition name is preserved in trace");
 }
 
+static void build_hash_condition_requirement(TestState *state,
+                                             CpRequirement *requirement,
+                                             const char *name,
+                                             const char *reference)
+{
+    build_valid_power_requirement(state, requirement);
+    CpOperatingCase *operating_case = &requirement->cases[0];
+    operating_case->condition_count = 0U;
+    add_quantity(state, operating_case, "input", q_value(24, 0, CP_UNIT_V),
+                 q_value(24, 0, CP_UNIT_V));
+    add_quantity(state, operating_case, "ambient", q_value(25, 0, CP_UNIT_DEGC),
+                 q_value(25, 0, CP_UNIT_DEGC));
+    add_load_mode_as(state, operating_case, name, CP_LOAD_MODE_UNSPECIFIED);
+    requirement->source_count = 2U;
+    copy_text(requirement->sources[0].reference,
+              sizeof requirement->sources[0].reference, "brief#output");
+    copy_text(requirement->sources[0].excerpt,
+              sizeof requirement->sources[0].excerpt,
+              "The 24 V input supply shall produce 5 V for the panel controller.");
+    copy_text(requirement->sources[1].reference,
+              sizeof requirement->sources[1].reference, reference);
+    copy_text(requirement->sources[1].excerpt,
+              sizeof requirement->sources[1].excerpt,
+              "State whether the load is continuous or peak.");
+}
+
+static void check_hash_condition_case(TestState *state, const char *name,
+                                      const char *reference,
+                                      const char *expected_reference)
+{
+    const char *excerpt = "State whether the load is continuous or peak.";
+    const char *source = expected_reference[0] != '\0'
+        ? expected_reference : "brief";
+    char expected_prompt[CP_REQ_PROMPT_CAP];
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    (void)snprintf(expected_prompt, sizeof expected_prompt,
+                   "PWR-01 (%s): is the load continuous or peak?", source);
+    build_hash_condition_requirement(state, &requirement, name, reference);
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01") ? 1 : 0,
+               "AC4 N3 embedded # condition is valid except load ambiguity");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U && !questions.truncated
+               && strcmp(questions.items[0].condition_name, name) == 0
+               && strcmp(questions.items[0].source_reference,
+                         expected_reference) == 0
+               && strcmp(questions.items[0].source_excerpt,
+                         expected_reference[0] != '\0' ? excerpt : "") == 0
+               && strcmp(questions.items[0].prompt, expected_prompt) == 0
+               ? 1 : 0,
+               "AC4 N3 embedded # condition selects exact or full suffix source");
+    check_cond(state, cp_requirement_resolve_load_mode(
+                          &requirement, CP_OPERATING_NOMINAL,
+                          CP_LOAD_MODE_PEAK, "engineer:review-3", &report,
+                          &trace)
+               && strcmp(trace.condition_name, name) == 0
+               && strcmp(trace.source_reference, expected_reference) == 0
+               && strcmp(trace.source_excerpt,
+                         expected_reference[0] != '\0' ? excerpt : "") == 0
+               && trace.resolved_mode == CP_LOAD_MODE_PEAK
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 N3 resolution trace matches embedded # source selection");
+}
+
+static void test_ac4_embedded_hash_condition_name(TestState *state)
+{
+    check_hash_condition_case(state, "a#b", "brief#a#b", "brief#a#b");
+    check_hash_condition_case(state, "a#b", "a#b", "a#b");
+    check_hash_condition_case(state, "a#b", "brief#xa#b", "");
+    check_hash_condition_case(state, "a#b", "brief#b", "");
+}
+
+static void test_boundary_embedded_hash_length(TestState *state)
+{
+    char name[CP_REQ_CONDITION_CAP] = {0};
+    char reference[CP_REQ_SOURCE_CAP] = {0};
+    name[0] = 'a';
+    name[1] = '#';
+    for (size_t i = 2U; i + 1U < CP_REQ_CONDITION_CAP; ++i) {
+        name[i] = 'b';
+    }
+    for (size_t i = 0U; i < 31U; ++i) {
+        reference[i] = 'p';
+    }
+    reference[31] = '#';
+    for (size_t i = 0U; i < 31U; ++i) {
+        reference[32U + i] = name[i];
+    }
+    check_hash_condition_case(state, name, reference, reference);
+}
+
 static void test_ac4_missing_source_clause_fallback(TestState *state)
 {
     CpRequirement requirement;
@@ -1711,6 +1807,8 @@ int main(void)
     test_ac4_resolution_and_trace(&state);
     test_ac4_question_source_order_independent(&state);
     test_ac4_custom_load_mode_condition_name(&state);
+    test_ac4_embedded_hash_condition_name(&state);
+    test_boundary_embedded_hash_length(&state);
     test_ac4_missing_source_clause_fallback(&state);
     test_ac4_resolution_name_collision(&state);
     test_ac4_multiple_load_mode_conditions_rejected(&state);

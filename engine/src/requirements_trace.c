@@ -87,27 +87,6 @@ static bool resolution_source_ok(const char *source)
     return false;
 }
 
-static bool trace_reference_matches_name(const char *reference,
-                                         const char *condition_name)
-{
-    if (reference == NULL || condition_name == NULL
-        || condition_name[0] == '\0') {
-        return false;
-    }
-    const char *tail = reference;
-    size_t length = 0U;
-    while (length < CP_REQ_SOURCE_CAP && reference[length] != '\0') {
-        if (reference[length] == '#') {
-            tail = &reference[length + 1U];
-        }
-        length++;
-    }
-    if (length >= CP_REQ_SOURCE_CAP) {
-        return false;
-    }
-    return trace_text_equal(tail, condition_name, CP_REQ_CONDITION_CAP);
-}
-
 static const CpSourceClause *select_source(const CpRequirement *requirement,
                                            const char *condition_name)
 {
@@ -117,8 +96,8 @@ static const CpSourceClause *select_source(const CpRequirement *requirement,
     size_t limit = requirement->source_count < CP_REQ_MAX_SOURCES
         ? requirement->source_count : CP_REQ_MAX_SOURCES;
     for (size_t i = 0U; i < limit; ++i) {
-        if (trace_reference_matches_name(requirement->sources[i].reference,
-                                         condition_name)) {
+        if (cp_requirement_source_matches_condition(
+                requirement->sources[i].reference, condition_name)) {
             return &requirement->sources[i];
         }
     }
