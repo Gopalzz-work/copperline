@@ -31,18 +31,21 @@ else()
   endif()
 endif()
 
+set(COPPERLINE_CIRCUIT_SOURCES
+  engine/src/json_scan.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c)
+
 add_library(copperline_core STATIC
   engine/src/text.c
   engine/src/json_parse.c
-  engine/src/json_scan.c
   engine/src/sexpr.c
   engine/src/kicad_adapter.c
   engine/src/toolchain.c
   engine/src/inspect.c
-  engine/src/circuit_json.c
-  engine/src/circuit_graph.c
-  engine/src/circuit_inspect.c
-  engine/src/circuit_report.c
+  ${COPPERLINE_CIRCUIT_SOURCES}
   engine/src/report.c
   engine/src/platform/list_common.c
   ${COPPERLINE_PLATFORM_SOURCE})
@@ -202,6 +205,7 @@ if(BUILD_TESTING)
   if(WIN32)
     add_executable(copperline-win32-fault-tests
       engine/tests/test_win32_faults.c
+      ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/win32.c
       engine/src/platform/list_common.c
       engine/src/text.c)
@@ -213,6 +217,7 @@ if(BUILD_TESTING)
   else()
     add_executable(copperline-posix-fault-tests
       engine/tests/test_posix_faults.c
+      ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/posix.c
       engine/src/platform/list_common.c
       engine/src/text.c)

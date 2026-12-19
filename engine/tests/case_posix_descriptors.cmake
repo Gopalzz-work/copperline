@@ -20,6 +20,7 @@ function(cp_run_closed script out_var err_var res_var)
     "COPPERLINE_KICAD_TIMEOUT_MS="
     "CP_CLI=${CLI}"
     "CP_PROJECT=${base}/project"
+    "CP_CIRCUIT=${FIXTURES}/circuit-json/dual-follower.json"
     /bin/bash -c "${script}"
     WORKING_DIRECTORY "${base}/cwd"
     RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
@@ -65,6 +66,10 @@ set(close_stdout_help [=[exec 1>&-; exec "$CP_CLI" --help]=])
 cp_run_closed("${close_stdout_help}" out5 err5 res5)
 cp_assert_eq("${res5}" "1" "closed stdout help exit")
 cp_assert_eq("${out5}" "" "closed stdout help no output")
+set(close_stdout_circuit [=[exec 1>&-; exec "$CP_CLI" inspect --circuit-json "$CP_CIRCUIT"]=])
+cp_run_closed("${close_stdout_circuit}" out6 err6 res6)
+cp_assert_eq("${res6}" "1" "closed stdout circuit exit")
+cp_assert_eq("${out6}" "" "closed stdout circuit no output")
 
 execute_process(COMMAND "${CLI}" --version RESULT_VARIABLE ver_res
   OUTPUT_VARIABLE ver_out ERROR_VARIABLE ver_err TIMEOUT 10)
