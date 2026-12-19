@@ -22,6 +22,7 @@ void cp_test_set_short_writes(unsigned count);
 unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+void cp_test_set_rename_unsupported(bool unavailable);
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
@@ -1403,6 +1404,52 @@ static bool join_to(char out[CP_PATH_CAP], const char *base, const char *name)
     return cp_path_join(out, base, name);
 }
 
+static int run_rename_fail_closed_test(void)
+{
+    const char *label = "rename unsupported fail closed";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-rename-closed-XXXXXX")
+        || mkdtemp(root) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failures = 0;
+    char from[CP_PATH_CAP];
+    char target[CP_PATH_CAP];
+    if (!canonicalize_fixture_root(root)
+        || !cp_path_join(from, root, "from.txt")
+        || !cp_path_join(target, root, "target.txt")) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture paths failed");
+    }
+    if (write_test_file(from, "keep-source", label) != 0) {
+        failures = 1;
+    }
+    cp_test_reset_faults();
+    cp_test_set_rename_unsupported(true);
+    bool renamed = failures == 0 ? cp_platform_rename(from, target) : false;
+    cp_test_reset_faults();
+    if (failures == 0 && renamed) {
+        failures = fail_text(label, "plain rename fallback ran when unsupported");
+    }
+    if (failures == 0 && !file_text_is(from, "keep-source")) {
+        failures = fail_text(label, "source changed on fail closed rename");
+    }
+    if (failures == 0 && cp_platform_entry_kind(target) != CP_ENTRY_NONE) {
+        failures = fail_text(label, "target appeared on fail closed rename");
+    }
+    if (failures == 0 && !cp_platform_rename(from, target)) {
+        failures = fail_text(label, "supported rename control failed");
+    }
+    if (failures == 0 && (!file_text_is(target, "keep-source")
+                          || cp_platform_entry_kind(from) != CP_ENTRY_NONE)) {
+        failures = fail_text(label, "supported rename control result differs");
+    }
+    cleanup_quiet(target, false);
+    cleanup_quiet(from, false);
+    cleanup_quiet(root, true);
+    return failures;
+}
+
 static int run_write_create_checks(const char *root, const char *outside, // NOLINT(readability-function-size,bugprone-easily-swappable-parameters)
                                    const char *label)
 {
@@ -1652,6 +1699,7 @@ int main(int argc, char **argv)
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
     failures += run_rename_no_replace_test();
+    failures += run_rename_fail_closed_test();
     failures += run_write_adapter_tests();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();

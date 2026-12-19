@@ -32,6 +32,7 @@ static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const
 static unsigned cp_test_close_matches; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_write_eintr_remaining; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
@@ -41,6 +42,12 @@ unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
 bool cp_test_close_fault(const CpPlatformFile *file);
+void cp_test_set_rename_unsupported(bool unavailable);
+
+void cp_test_set_rename_unsupported(bool unavailable)
+{
+    cp_test_rename_unavailable = unavailable;
+}
 
 void cp_test_reset_faults(void)
 {
@@ -50,6 +57,7 @@ void cp_test_reset_faults(void)
     cp_test_close_matches = 0U;
     cp_test_write_eintr_remaining = 0U;
     cp_test_short_writes = 0U;
+    cp_test_rename_unavailable = false;
 }
 
 void cp_test_set_eintr(unsigned count)
@@ -774,16 +782,18 @@ bool cp_platform_rename(const char *from, const char *to)
     if (!cp_printable(from) || !cp_printable(to)) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_rename_unavailable) {
+        return false;
+    }
+#endif
 #if defined(COPPERLINE_PLATFORM_LINUX)
     return renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0;
 #elif defined(__APPLE__)
     return renamex_np(from, to, RENAME_EXCL) == 0;
 #else
-    struct stat info = {0};
-    if (lstat(to, &info) == 0 || errno != ENOENT) {
-        return false;
-    }
-    return rename(from, to) == 0;
+    /* No atomic no-replace primitive on this POSIX target: fail closed. */
+    return false;
 #endif
 }
 
