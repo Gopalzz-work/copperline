@@ -92,6 +92,7 @@ typedef struct {
     unsigned map_unit_pin_count[CP_CIRCUIT_MAX_UNITS];
     unsigned map_pins[CP_CIRCUIT_MAX_PINS];
     unsigned map_pin_count;
+    bool type_has_error;
     const char *error_reason;
     const char *error_message;
     const char *error_recovery;
@@ -610,6 +611,7 @@ static void record_reset(Record *rec)
     rec->member_group_count = 0U;
     rec->map_unit_count = 0U;
     rec->map_pin_count = 0U;
+    rec->type_has_error = false;
     rec->error_reason = NULL;
     rec->error_message = NULL;
     rec->error_recovery = NULL;
@@ -691,6 +693,7 @@ static RecordKind record_kind(const char *type)
 static bool record_has_builder_error(const Parser *p)
 {
     return (bool)((p->rec_mask & RF_ERROR_TYPE) != 0U
+                  || p->rec.type_has_error
                   || text_contains(p->rec.type, "error"));
 }
 
@@ -1055,6 +1058,10 @@ static bool commit_mapping(Parser *p)
 static bool commit_record(Parser *p)
 {
     Record *rec = &p->rec;
+    if (record_has_builder_error(p)) {
+        return parser_fail(p, "builder_error",
+            "Circuit JSON contains a builder error record.", RECOVERY_FIX);
+    }
     if (rec->type[0] == '\0') {
         if (rec->error_reason != NULL) {
             return parser_fail(p, rec->error_reason, rec->error_message,
@@ -1062,10 +1069,6 @@ static bool commit_record(Parser *p)
         }
         return parser_fail(p, "malformed_record",
             "A record object must contain a type field.", RECOVERY_FIX);
-    }
-    if (record_has_builder_error(p)) {
-        return parser_fail(p, "builder_error",
-            "Circuit JSON contains a builder error record.", RECOVERY_FIX);
     }
     RecordKind kind = record_kind(rec->type);
     if (kind == RK_IGNORED) {
@@ -1428,6 +1431,9 @@ static void store_string_scalar(Parser *p, ScalarPlan plan,
     Record *rec = &p->rec;
     switch (plan.field) {
     case SC_TYPE:
+        if (text_contains(token, "error")) {
+            rec->type_has_error = true;
+        }
         set_token_field(p, rec->type, sizeof rec->type, token, len, false);
         break;
     case SC_COMPONENT_ID:
