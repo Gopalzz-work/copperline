@@ -346,22 +346,29 @@ static int check_report_shape(const char *report, size_t len, const char *label)
     return 0;
 }
 
+static int capture_step(FILE *file, TestEnv *env, size_t *total)
+{
+    if (*total + 1U >= sizeof env->report) {
+        return -1;
+    }
+    size_t got = fread(env->report + *total, 1U,
+                       sizeof env->report - 1U - *total, file);
+    *total += got;
+    if (got > 0U) {
+        return 1;
+    }
+    return ferror(file) == 0 ? 0 : -1;
+}
+
 static void read_capture(FILE *file, TestEnv *env, bool *read_ok)
 {
     size_t total = 0U;
     bool eof = false;
     for (unsigned step = 0U; step < 4096U && *read_ok && !eof; ++step) {
-        if (total + 1U >= sizeof env->report) {
+        int step_result = capture_step(file, env, &total);
+        if (step_result < 0) {
             *read_ok = false;
-            break;
-        }
-        size_t got = fread(env->report + total, 1U,
-                           sizeof env->report - 1U - total, file);
-        total += got;
-        if (got == 0U) {
-            if (ferror(file) != 0) {
-                *read_ok = false;
-            }
+        } else if (step_result == 0) {
             eof = true;
         }
     }
@@ -497,7 +504,8 @@ static int check_error_state(TestEnv *env, const char *label, // NOLINT(bugprone
 }
 
 static int expect_text_error(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
-                             const char *reason, const char *text, size_t len)
+                             const char *reason, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
+                             size_t len)
 {
     if (cp_circuit_inspect_text(text, len, &env->inspect)) {
         return fail_text(label, "unexpected inspection success");
@@ -506,8 +514,8 @@ static int expect_text_error(TestEnv *env, const char *label, // NOLINT(bugprone
 }
 
 static int expect_file_error(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
-                             const char *reason, const char *path,
-                             const char *root)
+                             const char *reason, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *root) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpCircuitInspectRequest request;
     request.path = path;
@@ -948,7 +956,8 @@ static int run_json_escaping(TestEnv *env, const char *dir)
 {
     (void)dir;
     static const char escaped_text[] =
-        "[{\"type\":\"source_group\",\"source_group_id\":\"g\\\\1\",\"name\":\"G\\\\1\"},"
+        "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"root\"},"
+        "{\"type\":\"source_group\",\"source_group_id\":\"g\\\\1\",\"name\":\"G\\\\1\",\"parent_source_group_id\":\"g0\"},"
         "{\"type\":\"source_component\",\"source_component_id\":\"c\\\\1\",\"name\":\"R\\\\1\",\"source_group_id\":\"g\\\\1\",\"unit_count\":2},"
         "{\"type\":\"source_port\",\"source_port_id\":\"p\\\\1\",\"source_component_id\":\"c\\\\1\",\"pin_number\":1},"
         "{\"type\":\"source_port\",\"source_port_id\":\"p\\\\2\",\"source_component_id\":\"c\\\\1\",\"pin_number\":2},"
