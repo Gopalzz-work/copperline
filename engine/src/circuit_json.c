@@ -1489,7 +1489,10 @@ static void store_list_token(Parser *p, char *first, unsigned *count,
     unsigned current = *count;
     if (current == 0U) {
         set_token_field(p, first, cap, token, len, false);
-    } else if (!token_chars_ok(token, len, false) || len >= cap) {
+    } else if (len >= cap) {
+        record_limit(&p->rec,
+            "A trace connection ID exceeds the documented capacity.");
+    } else if (!token_chars_ok(token, len, false)) {
         record_error(&p->rec, "malformed_field",
                      "A trace connection ID must be a printable ASCII token.");
     }
@@ -1500,7 +1503,12 @@ static void store_list_token(Parser *p, char *first, unsigned *count,
 
 static void store_member_token(Parser *p, const char *token, size_t len)
 {
-    if (!token_chars_ok(token, len, false) || len >= CP_CIRCUIT_ID_CAP) {
+    if (len >= (size_t)CP_CIRCUIT_ID_CAP) {
+        record_limit(&p->rec,
+            "A member_source_group_ids value exceeds the documented capacity.");
+        return;
+    }
+    if (!token_chars_ok(token, len, false)) {
         record_error(&p->rec, "malformed_field",
                      "A member_source_group_ids value must be a token.");
         return;

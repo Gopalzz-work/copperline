@@ -1103,6 +1103,152 @@ typedef struct {
     unsigned pin_count;
 } RecordScopeCase;
 
+static void append_test_token(CpText *text, unsigned token_len, bool invalid)
+{
+    if (invalid) {
+        cp_text_add(text, "\"bad token\"");
+        return;
+    }
+    cp_text_char(text, '"');
+    for (unsigned i = 0U; i < token_len; ++i) {
+        cp_text_char(text, 'a');
+    }
+    cp_text_char(text, '"');
+}
+
+static void append_trace_base(CpText *text)
+{
+    cp_text_add(text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},");
+    cp_text_add(text, "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},");
+    cp_text_add(text, "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},");
+    cp_text_add(text, "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",");
+}
+
+static int member_array_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *reason, unsigned len,
+                             bool invalid)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\",\"member_source_group_ids\":[");
+    append_test_token(&text, len, invalid);
+    cp_text_add(&text, "]}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, reason, env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int trace_list_token_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                                 const char *reason, bool target_net,
+                                 bool second, unsigned len, bool invalid)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    append_trace_base(&text);
+    cp_text_add(&text, "\"connected_source_port_ids\":");
+    if (target_net || second) {
+        cp_text_add(&text, second && !target_net ? "[\"p1\"," : "[\"p1\"]");
+        if (second && !target_net) {
+            append_test_token(&text, len, invalid);
+            cp_text_char(&text, ']');
+        }
+    } else {
+        cp_text_char(&text, '[');
+        append_test_token(&text, len, invalid);
+        cp_text_char(&text, ']');
+    }
+    cp_text_add(&text, ",\"connected_source_net_ids\":");
+    if (target_net) {
+        if (second) {
+            cp_text_add(&text, "[\"n1\",");
+            append_test_token(&text, len, invalid);
+            cp_text_char(&text, ']');
+        } else {
+            cp_text_char(&text, '[');
+            append_test_token(&text, len, invalid);
+            cp_text_char(&text, ']');
+        }
+    } else {
+        cp_text_add(&text, "[\"n1\"]");
+    }
+    cp_text_add(&text, "}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, reason, env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int array_identifier_boundary_control(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},");
+    cp_text_add(&text, "{\"type\":\"source_port\",\"source_port_id\":");
+    append_test_token(&text, 63U, false);
+    cp_text_add(&text, ",\"source_component_id\":\"c1\",\"pin_number\":1},");
+    cp_text_add(&text, "{\"type\":\"source_net\",\"source_net_id\":");
+    append_test_token(&text, 63U, false);
+    cp_text_add(&text, ",\"name\":\"V1\"},");
+    cp_text_add(&text, "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[");
+    append_test_token(&text, 63U, false);
+    cp_text_add(&text, "],\"connected_source_net_ids\":[");
+    append_test_token(&text, 63U, false);
+    cp_text_add(&text, "]}]");
+    if (text.failed) {
+        return fail_text("array identifier boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "array identifier boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != 1U || env->graph_a.net_pin_count != 1U) {
+        return fail_text("array identifier boundary", "unexpected graph counts");
+    }
+    return 0;
+}
+
+static int run_array_identifier_cases(TestEnv *env)
+{
+    if (member_array_case(env, "member token over capacity", "limit_exceeded",
+                          64U, false) != 0
+        || member_array_case(env, "member token at capacity",
+                             "unsupported_construct", 63U, false) != 0
+        || member_array_case(env, "member token invalid", "malformed_field",
+                             0U, true) != 0
+        || trace_list_token_case(env, "trace port first over capacity",
+                                 "limit_exceeded", false, false, 64U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace net first over capacity",
+                                 "limit_exceeded", true, false, 64U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace port second over capacity",
+                                 "limit_exceeded", false, true, 64U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace net second over capacity",
+                                 "limit_exceeded", true, true, 64U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace port second at capacity",
+                                 "unsupported_construct", false, true, 63U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace net second at capacity",
+                                 "unsupported_construct", true, true, 63U,
+                                 false) != 0
+        || trace_list_token_case(env, "trace port second invalid token",
+                                 "malformed_field", false, true, 0U,
+                                 true) != 0
+        || trace_list_token_case(env, "trace net second invalid token",
+                                 "malformed_field", true, true, 0U,
+                                 true) != 0
+        || array_identifier_boundary_control(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
 static void append_empty_objects(CpText *text, unsigned count)
 {
     for (unsigned i = 0U; i < count; ++i) {
@@ -1339,6 +1485,7 @@ int main(int argc, char **argv)
     failures += run_limit_cases(&env); checks++;
     failures += run_name_and_group_control(&env); checks++;
     failures += run_record_scope_cases(&env); checks++;
+    failures += run_array_identifier_cases(&env); checks++;
     failures += run_boundary_controls(&env); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
