@@ -24,6 +24,11 @@ enum {
     CP_REQ_MAX_EVIDENCE = 8,
     CP_REQ_MAX_DIAGNOSTICS = 32,
     CP_REQ_MAX_QUESTIONS = 16,
+    CP_REQ_MAX_RESOLUTIONS = 32,
+    CP_REQ_BRIEF_CAP = 256,
+    CP_REQ_JSON_MAX_BYTES = 131072,
+    CP_REQ_JSON_MAX_DEPTH = 16,
+    CP_REQ_JSON_MAX_TOKENS = 16384,
     CP_QUANTITY_SCALE = 1000000
 };
 
@@ -267,6 +272,31 @@ typedef struct {
 } CpResolutionTrace;
 
 typedef enum {
+    CP_REQ_LOAD_OK = 0,
+    CP_REQ_LOAD_INVALID_ARGUMENT = 1,
+    CP_REQ_LOAD_SYNTAX = 2,
+    CP_REQ_LOAD_ENCODING = 3,
+    CP_REQ_LOAD_LIMIT_EXCEEDED = 4,
+    CP_REQ_LOAD_DUPLICATE_KEY = 5,
+    CP_REQ_LOAD_UNKNOWN_FIELD = 6,
+    CP_REQ_LOAD_INVALID_SCHEMA = 7,
+    CP_REQ_LOAD_INVALID_VALUE = 8,
+    CP_REQ_LOAD_NUMBER_PRECISION = 9,
+    CP_REQ_LOAD_NUMBER_OVERFLOW = 10,
+    CP_REQ_LOAD_INVALID_REQUIREMENT = 11,
+    CP_REQ_LOAD_INVALID_RESOLUTION = 12
+} CpRequirementsLoadStatus;
+
+typedef struct {
+    char brief[CP_REQ_BRIEF_CAP];
+    bool has_brief;
+    CpRequirementSet requirements;
+    CpResolutionTrace resolutions[CP_REQ_MAX_RESOLUTIONS];
+    size_t resolution_count;
+} CpRequirementsDocument;
+
+
+typedef enum {
     CP_REQ_ISSUE_NONE = 0,
     CP_REQ_ISSUE_INVALID_ARGUMENT = 1,
     CP_REQ_ISSUE_MISSING_ID = 2,
@@ -361,5 +391,9 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                                       const char *resolution_source,
                                       CpRequirementReport *report,
                                       CpResolutionTrace *trace);
+void cp_requirements_document_init(CpRequirementsDocument *document);
+CpRequirementsLoadStatus cp_requirements_load(const char *text, size_t len,
+                                              CpRequirementsDocument *document);
+const char *cp_requirements_load_status_name(CpRequirementsLoadStatus status);
 
 #endif

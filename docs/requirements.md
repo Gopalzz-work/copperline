@@ -4,9 +4,10 @@ This document defines the typed engineering requirements model, its validation r
 The typed model is separate from connectivity.
 It is also separate from the design brief, but it keeps links to brief source clauses.
 
-**Status.** The typed validation core and standalone tests are implemented in new `requirements*` files.
-JSON deserialization, CLI commands and build wiring are not implemented in this slice.
-The toolchain integration needs the shared bounded JSON input layer. Section [Integration boundary](#integration-boundary) lists the open items.
+**Status.** The typed validation core, the shared bounded JSON scanner and the requirements JSON loader are implemented in new `requirements*` and `json_scan.*` files.
+Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries and both delivered fixtures through the C API.
+CLI commands, build wiring and hosted evidence are not implemented in this slice.
+Section [Integration boundary](#integration-boundary) lists the open items.
 
 ## Design rules
 
@@ -307,16 +308,20 @@ Each requirement entry maps to the typed model:
 }
 ```
 
-Schema rules for the future shared parser:
+Schema rules for `cp_requirements_load`:
 
-- A value can be a scalar number or an object with `value` and `unit`. Use `min` and `max` for ranges.
-- A condition with no `kind` field is a quantity condition. A condition with `kind` equal to `load_mode` has a `mode` field with value `unspecified`, `continuous` or `peak`.
-- `verification[].required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask.
-- A `resolutions` array can store returned `CpResolutionTrace` records. It does not change the original source clauses.
-- Reject duplicate keys, invalid UTF-8, unknown fields and unsupported units. Keep input size, depth, string length and item counts bounded.
+- The top-level object has a required `schema` string with value `copperline.requirements/1`, an optional `brief` string path, a required `requirements` array and an optional `resolutions` array. Each object rejects unknown fields and duplicate keys after string decoding.
+- A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and optional `mandatory` (default `false`). A source entry accepts `reference` and optional `excerpt` (default empty). Case entries require `point` and accept `conditions`.
+- A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
+- `verification[]` entries require `name`, `kind` and `required_at`. `kind` is `calculation`, `simulation`, `bench`, `inspection` or `review`. `required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask.
+- A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`.
+- JSON numbers are converted exactly to `value_micro` with integer arithmetic. The parser removes insignificant leading and trailing zeros, applies the decimal exponent, rejects values that need more than six fractional digits of the stated unit and rejects values outside `int64_t`. For example, `4.75` becomes `4750000` and `2500e-3` becomes `2500000`.
+- The loader rejects duplicate keys after decoding, invalid UTF-8, lone or reversed surrogate pairs, trailing data, unknown fields, unsupported units and invalid enum values. String fields must fit their fixed capacities and reject embedded NUL bytes.
+- After decoding, the loader runs `cp_requirement_set_validate`. It accepts diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics, including duplicate IDs, incompatible units, contradictory ranges, missing fields and capacity errors.
+- `cp_requirements_load` clears the output document before parsing. On failure, it clears the document again and returns a status. It never leaves partial requirements, resolutions or brief state.
 
 The brief source example in the Phase 1 specification uses a singular `source` string and top-level `conditions`.
-This model supports the same facts with `sources` and `operating_points`. The future parser can map the singular form to one source and one `nominal` case.
+This model supports the same facts with `sources` and `operating_points`. The canonical parser accepts only the `sources` and `operating_points` form. A future compatibility adapter can map the singular form to one source and one `nominal` case.
 
 Fixtures:
 
@@ -330,22 +335,62 @@ The standalone fixture check reads both fixture files with the CMake built-in JS
 cmake -P engine/tests/test_requirements_fixtures.cmake
 ```
 
+`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
+
+## Shared JSON scanner
+
+Header: `engine/src/json_scan.h`.
+
+The scanner is schema-neutral and reusable by other input adapters. It validates JSON syntax, raw UTF-8, escaped surrogate pairs, depth, token count and byte count. It decodes string keys and values into caller storage, reports decoded length, truncation and embedded NUL, and preserves each number lexeme exactly. It uses no recursion, no dynamic allocation and no floating point. Schema fields, duplicate keys, unknown fields and value limits stay in each adapter. The existing `cp_json_parse` project and profile parser keeps its current contract and behavior.
+
+| Item | Meaning |
+| --- | --- |
+| `CpJsonScanLimits` | Caller limits: `max_depth` (at most 32), `max_tokens`, `max_bytes`. |
+| `CpJsonScanner` | Caller-owned scanner state with fixed depth stack. |
+| `CpJsonToken` | Token kind, raw offset and length, number lexeme pointer and length, decoded length, truncation and embedded-NUL flags. |
+| `CpJsonScanStatus` | `ok`, `done`, `invalid`, `invalid_utf8`, `invalid_surrogate`, `limit_depth`, `limit_tokens`, `limit_bytes` or `invalid_argument`. |
+| `CpJsonTokenKind` | Object and array begin/end, key, string, number, true, false and null. |
+| `cp_json_scan_limits_default` | Sets default limits: depth 32, 262144 tokens and 8388608 bytes. |
+| `cp_json_scan_init` | Initializes a scan of explicit `text` and `len` bytes with optional limits. |
+| `cp_json_scan_next` | Returns the next token, `done` after trailing whitespace, or a sticky error. The caller must call until `done` to reject trailing data. |
+
+A scanner caller must supply a string buffer for decoded keys and strings. When a decoded string is longer than the buffer, `truncated` is true and `decoded_len` gives the full byte length. `has_nul` is true when an escaped `\u0000` produced an embedded NUL. Adapters reject truncated fields or embedded NUL where C strings are required.
+
 ## Public C11 API
 
 Header: `engine/src/requirements.h`.
 
 | Area | Functions |
 | --- | --- |
-| Initialization | `cp_requirement_init`, `cp_requirement_set_init`, `cp_requirement_report_init`, `cp_question_list_init`, `cp_requirement_result_init` |
+| Initialization | `cp_requirement_init`, `cp_requirement_set_init`, `cp_requirement_report_init`, `cp_question_list_init`, `cp_requirement_result_init`, `cp_requirements_document_init` |
 | Units and quantities | `cp_unit_name`, `cp_unit_parse`, `cp_unit_dimension`, `cp_quantity_canonical`, `cp_quantity_compare`, `cp_quantity_format` |
-| Measurements and names | `cp_measurement_name`, `cp_measurement_parse`, `cp_measurement_dimension`, `cp_operating_point_name`, `cp_load_mode_name`, `cp_requirement_issue_name`, `cp_evidence_state_name`, `cp_evidence_reason_name` |
+| Measurements and names | `cp_measurement_name`, `cp_measurement_parse`, `cp_measurement_dimension`, `cp_operating_point_name`, `cp_load_mode_name`, `cp_requirement_issue_name`, `cp_evidence_state_name`, `cp_evidence_reason_name`, `cp_requirements_load_status_name` |
 | Validation | `cp_requirement_validate_one`, `cp_requirement_set_validate`, `cp_requirement_set_add`, `cp_requirement_requires_stage` |
 | Evaluation | `cp_requirement_evaluate` |
 | Ambiguity and trace | `cp_requirement_case_is_load_ambiguous`, `cp_requirement_questions`, `cp_requirement_resolve_load_mode` |
+| JSON loading | `cp_requirements_load` |
 
-The module uses fixed storage. It does not allocate memory, use recursion, call the operating system or depend on the network.
+`CpRequirementsDocument` contains the optional brief path, the decoded `CpRequirementSet` and a fixed array of decoded `CpResolutionTrace` records.
+
+| Load status | Meaning |
+| --- | --- |
+| `ok` | The complete document decoded and validated. |
+| `invalid_argument` | A required argument is null. |
+| `syntax` | JSON syntax or trailing-data error. |
+| `encoding` | Invalid raw UTF-8 or invalid surrogate sequence. |
+| `limit_exceeded` | A documented size, depth, token, string or item limit was exceeded. |
+| `duplicate_key` | Two keys in one object decode to the same string. |
+| `unknown_field` | A field is not part of the selected object schema. |
+| `invalid_schema` | The schema field is missing, wrong or malformed at document level. |
+| `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit or an embedded NUL. |
+| `number_precision` | A decimal number cannot be represented exactly in millionths. |
+| `number_overflow` | A decimal number does not fit `int64_t` in millionths. |
+| `invalid_requirement` | Typed requirement validation failed for a reason other than ambiguous load mode. |
+| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation. |
+
+The modules use fixed storage. They do not allocate memory, use recursion, call the operating system or depend on the network.
 Each loop has a fixed bound. Validation stays active in release builds.
-The caller owns all structures and checks each boolean result.
+The caller owns all structures and checks each result. On failure, `cp_requirements_load` leaves the document initialized and empty.
 
 ## Fixed budgets
 
@@ -368,18 +413,33 @@ The caller owns all structures and checks each boolean result.
 | Method name capacity | 48 bytes |
 | Diagnostic detail capacity | 96 bytes |
 | Question prompt capacity | 192 bytes |
+| Brief path capacity | 256 bytes |
+| Resolutions per document | 32 |
+| Requirements JSON size limit | 131072 bytes |
+| Requirements JSON depth limit | 16 |
+| Requirements JSON token limit | 16384 |
+| Scanner default depth limit | 32 |
+| Scanner default token limit | 262144 |
+| Scanner default byte limit | 8388608 bytes |
+
+`CpRequirementsDocument` is caller-owned and is about 160 KiB including its 32 requirement slots and 32 resolution traces. Place it according to the caller's documented stack budget or keep it in static or long-lived storage.
 
 ## Integration boundary
 
 This slice adds only isolated new files:
 
+- `engine/src/json_scan.h`
+- `engine/src/json_scan.c`
 - `engine/src/requirements.h`
 - `engine/src/requirements_internal.h`
 - `engine/src/requirements.c`
 - `engine/src/requirements_units.c`
 - `engine/src/requirements_eval.c`
 - `engine/src/requirements_trace.c`
+- `engine/src/requirements_json.c`
+- `engine/tests/test_json_scan.c`
 - `engine/tests/test_requirements.c`
+- `engine/tests/test_requirements_json.c`
 - `engine/tests/test_requirements_fixtures.cmake`
 - `fixtures/requirements/`
 - `docs/requirements.md`
@@ -387,10 +447,10 @@ This slice adds only isolated new files:
 The following shared changes are pending coordinator serialization:
 
 1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`.
-2. Add standalone CTest entries for `engine/tests/test_requirements.c` and `engine/tests/test_requirements_fixtures.cmake` with the production, unit and mandatory labels.
-3. Add the shared bounded JSON parser for `requirements.json`. Do not add a second generic JSON parser in parallel with the shared input work. The parser needs duplicate-key rejection, UTF-8 validation, depth and size limits, exact decimal-to-`value_micro` conversion and mapping to `CpRequirement`.
+2. Add standalone CTest entries for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c` and `engine/tests/test_requirements_fixtures.cmake` with appropriate production, unit and mandatory labels. Reserve a working directory that contains `fixtures/requirements`.
+3. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration.
 4. Wire the CLI and MCP operations to read requirements, report questions by ID, accept a resolution and evaluate evidence.
 5. Update the host and hosted CI evidence contract when the production target includes these files.
 
-Local evidence for this slice uses strict GCC and Clang C11 builds, WSL GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.
-Hosted CI evidence, coverage measurement, review and human approval decisions are outside this slice.
+Local evidence for this slice uses strict GCC and Clang C11 builds, GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.
+Hosted CI evidence, coverage measurement, fidelity of the installed CLI and human approval decisions are outside this slice.

@@ -11,6 +11,7 @@ These files are synthetic and redistributable. They contain no private design da
 The ambiguous fixture must produce one `ambiguous_load_mode` question for `PWR-01`.
 The question cites `brief#load` and the 2 A load value.
 The resolved fixture records the continuous choice from `engineer:review-1` and keeps the original brief clause.
+The C API test `engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks decoded units, cases, question, trace and invalid input.
 Run the standalone fixture check from the repository root:
 
 ```sh
