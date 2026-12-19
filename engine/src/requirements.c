@@ -93,6 +93,24 @@ bool cp_requirement_source_matches_condition(const char *reference,
     return bytes_equal(reference + suffix_start, condition_name, name_length);
 }
 
+size_t cp_requirement_source_match_count(const CpRequirement *requirement,
+                                         const char *condition_name)
+{
+    if (requirement == NULL || condition_name == NULL) {
+        return 0U;
+    }
+    size_t limit = requirement->source_count < CP_REQ_MAX_SOURCES
+        ? requirement->source_count : CP_REQ_MAX_SOURCES;
+    size_t count = 0U;
+    for (size_t i = 0U; i < limit; ++i) {
+        if (cp_requirement_source_matches_condition(
+                requirement->sources[i].reference, condition_name)) {
+            count++;
+        }
+    }
+    return count;
+}
+
 void cp_requirement_init(CpRequirement *requirement)
 {
     if (requirement == NULL) {
@@ -499,6 +517,57 @@ static void validate_cases(const ReqCtx *ctx, const CpRequirement *requirement)
     }
 }
 
+static bool condition_name_seen_earlier(const CpRequirement *requirement,
+                                        size_t case_index,
+                                        size_t condition_index,
+                                        const char *name)
+{
+    for (size_t c = 0U; c <= case_index && c < CP_REQ_MAX_CASES; ++c) {
+        const CpOperatingCase *operating_case = &requirement->cases[c];
+        size_t limit = operating_case->condition_count < CP_REQ_MAX_CONDITIONS
+            ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+        if (c == case_index && condition_index < limit) {
+            limit = condition_index;
+        }
+        for (size_t k = 0U; k < limit; ++k) {
+            if (text_equal(operating_case->conditions[k].name, name,
+                           CP_REQ_CONDITION_CAP)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void validate_source_bindings(const ReqCtx *ctx,
+                                     const CpRequirement *requirement)
+{
+    size_t source_count = requirement->source_count < CP_REQ_MAX_SOURCES
+        ? requirement->source_count : CP_REQ_MAX_SOURCES;
+    if (source_count < 2U) {
+        return;
+    }
+    size_t case_limit = requirement->case_count < CP_REQ_MAX_CASES
+        ? requirement->case_count : CP_REQ_MAX_CASES;
+    for (size_t c = 0U; c < case_limit; ++c) {
+        const CpOperatingCase *operating_case = &requirement->cases[c];
+        size_t condition_limit = operating_case->condition_count
+                < CP_REQ_MAX_CONDITIONS
+            ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+        for (size_t k = 0U; k < condition_limit; ++k) {
+            const char *name = operating_case->conditions[k].name;
+            if (!field_ok(name, CP_REQ_CONDITION_CAP, REQ_TEXT_TOKEN)
+                || condition_name_seen_earlier(requirement, c, k, name)) {
+                continue;
+            }
+            if (cp_requirement_source_match_count(requirement, name) > 1U) {
+                ctx_diagnostic(ctx, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                               "condition.name");
+            }
+        }
+    }
+}
+
 static void validate_verification_name(const ReqCtx *ctx,
                                        const CpRequirement *requirement,
                                        size_t index)
@@ -578,6 +647,7 @@ static void validate_into(const CpRequirement *requirement,
     }
     validate_limits(&ctx, requirement, measurement_ok, dimension);
     validate_cases(&ctx, requirement);
+    validate_source_bindings(&ctx, requirement);
     validate_verifications(&ctx, requirement);
 }
 
@@ -739,6 +809,7 @@ const char *cp_requirement_issue_name(CpRequirementIssue issue)
     case CP_REQ_ISSUE_INVALID_LOAD_MODE: return "invalid_load_mode";
     case CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE: return "missing_resolution_source";
     case CP_REQ_ISSUE_MULTIPLE_LOAD_MODE: return "multiple_load_mode";
+    case CP_REQ_ISSUE_AMBIGUOUS_SOURCE: return "ambiguous_source";
     default: return "unknown";
     }
 }

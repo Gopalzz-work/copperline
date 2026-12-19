@@ -1371,6 +1371,236 @@ static void test_ac4_multiple_load_mode_conditions_rejected(TestState *state)
     }
 }
 
+static void build_two_matching_ambiguous(TestState *state,
+                                         CpRequirement *requirement,
+                                         const char *first_ref,
+                                         const char *first_excerpt,
+                                         const char *second_ref,
+                                         const char *second_excerpt)
+{
+    build_ambiguous_load_requirement(state, requirement);
+    copy_text(requirement->sources[0].reference,
+              sizeof requirement->sources[0].reference, first_ref);
+    copy_text(requirement->sources[0].excerpt,
+              sizeof requirement->sources[0].excerpt, first_excerpt);
+    copy_text(requirement->sources[1].reference,
+              sizeof requirement->sources[1].reference, second_ref);
+    copy_text(requirement->sources[1].excerpt,
+              sizeof requirement->sources[1].excerpt, second_excerpt);
+}
+
+static void expect_ambiguous_source_refusal(TestState *state,
+                                            const CpRequirement *input)
+{
+    CpRequirement requirement = *input;
+    CpRequirement snapshot = requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    CpResolutionTrace saved_trace;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 2U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE, "PWR-01")
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01") ? 1 : 0,
+               "AC4 N2 validation refuses multiple matching sources by order");
+    check_cond(state, !cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U && !questions.truncated ? 1 : 0,
+               "AC4 N2 question query refuses multiple matching sources");
+    set_trace_sentinel(&trace);
+    saved_trace = trace;
+    check_cond(state, !cp_requirement_resolve_load_mode(
+                          &requirement, CP_OPERATING_NOMINAL,
+                          CP_LOAD_MODE_CONTINUOUS, "engineer:review-1",
+                          &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                             "PWR-01")
+               && requirements_equal(&requirement, &snapshot)
+               && traces_equal(&trace, &saved_trace) ? 1 : 0,
+               "AC4 N2 resolution refuses multiple matching sources cleanly");
+}
+
+static void test_ac4_multiple_matching_sources_refused(TestState *state)
+{
+    static const char *const refs[] = {"supply#load", "thermal#load", "load",
+                                       "brief#load"};
+    static const char *const excerpts[] = {
+        "The supply shall deliver 2 A.",
+        "The thermal load shall draw 2 A.",
+        "The load shall draw 2 A.",
+        "The supply shall deliver 2 A."
+    };
+    static const size_t pairs[4][2] = {{0U, 1U}, {1U, 0U}, {2U, 3U}, {3U, 2U}};
+    for (size_t i = 0U; i < 4U; ++i) {
+        const size_t *pair = pairs[i];
+        CpRequirement requirement;
+        build_two_matching_ambiguous(state, &requirement, refs[pair[0]],
+                                     excerpts[pair[0]], refs[pair[1]],
+                                     excerpts[pair[1]]);
+        expect_ambiguous_source_refusal(state, &requirement);
+    }
+}
+
+static void test_ac4_embedded_hash_multiple_sources(TestState *state)
+{
+    static const char *const refs[2] = {"brief#a#b", "other#a#b"};
+    static const char *const excerpts[2] = {
+        "The brief shall state the load mode.",
+        "The other clause shall state the load mode."
+    };
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpRequirement requirement;
+        size_t second = 1U - i;
+        build_hash_condition_requirement(state, &requirement, "a#b", refs[i]);
+        copy_text(requirement.sources[0].reference,
+                  sizeof requirement.sources[0].reference, refs[i]);
+        copy_text(requirement.sources[0].excerpt,
+                  sizeof requirement.sources[0].excerpt, excerpts[i]);
+        copy_text(requirement.sources[1].reference,
+                  sizeof requirement.sources[1].reference, refs[second]);
+        copy_text(requirement.sources[1].excerpt,
+                  sizeof requirement.sources[1].excerpt, excerpts[second]);
+        expect_ambiguous_source_refusal(state, &requirement);
+    }
+}
+
+static void test_ac4_resolved_multiple_matching_sources(TestState *state)
+{
+    static const char *const refs[2] = {"supply#load", "thermal#load"};
+    static const char *const excerpts[2] = {
+        "The supply shall deliver 2 A.",
+        "The thermal load shall draw 2 A."
+    };
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpRequirement requirement;
+        CpRequirement snapshot;
+        CpRequirementReport report;
+        CpQuestionList questions;
+        CpResolutionTrace trace;
+        CpResolutionTrace saved_trace;
+        size_t second = 1U - i;
+        build_valid_power_requirement(state, &requirement);
+        copy_text(requirement.sources[0].reference,
+                  sizeof requirement.sources[0].reference, refs[i]);
+        copy_text(requirement.sources[0].excerpt,
+                  sizeof requirement.sources[0].excerpt, excerpts[i]);
+        requirement.source_count = 2U;
+        copy_text(requirement.sources[1].reference,
+                  sizeof requirement.sources[1].reference, refs[second]);
+        copy_text(requirement.sources[1].excerpt,
+                  sizeof requirement.sources[1].excerpt, excerpts[second]);
+        snapshot = requirement;
+        check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+                   && report.count == 1U
+                   && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                                 "PWR-01")
+                   && !report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                                  "PWR-01") ? 1 : 0,
+                   "AC4 N2 resolved case rejects multiple matching sources");
+        check_cond(state, cp_requirement_questions(&requirement, &questions)
+                   && questions.count == 0U && !questions.truncated ? 1 : 0,
+                   "AC4 N2 resolved source ambiguity reports no question");
+        set_trace_sentinel(&trace);
+        saved_trace = trace;
+        check_cond(state, !cp_requirement_resolve_load_mode(
+                              &requirement, CP_OPERATING_NOMINAL,
+                              CP_LOAD_MODE_PEAK, "engineer:review-2",
+                              &report, &trace)
+                   && report_has(&report, CP_REQ_ISSUE_NOT_AMBIGUOUS,
+                                 "PWR-01")
+                   && requirements_equal(&requirement, &snapshot)
+                   && traces_equal(&trace, &saved_trace) ? 1 : 0,
+                   "AC4 N2 resolved source ambiguity keeps not_ambiguous");
+    }
+}
+
+static void test_ac4_default_mode_source_ambiguity(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirement snapshot;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    CpResolutionTrace saved_trace;
+    build_ambiguous_load_requirement(state, &requirement);
+    requirement.source_count = 3U;
+    copy_text(requirement.sources[0].reference,
+              sizeof requirement.sources[0].reference, "brief#load");
+    copy_text(requirement.sources[0].excerpt,
+              sizeof requirement.sources[0].excerpt,
+              "The supply shall deliver 2 A.");
+    copy_text(requirement.sources[1].reference,
+              sizeof requirement.sources[1].reference, "a#load_mode");
+    copy_text(requirement.sources[1].excerpt,
+              sizeof requirement.sources[1].excerpt, "Mode clause A.");
+    copy_text(requirement.sources[2].reference,
+              sizeof requirement.sources[2].reference, "b#load_mode");
+    copy_text(requirement.sources[2].excerpt,
+              sizeof requirement.sources[2].excerpt, "Mode clause B.");
+    snapshot = requirement;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                              "PWR-01") ? 1 : 0,
+               "AC4 N2 default mode edge starts with only load ambiguity");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].source_reference, "brief#load")
+                    == 0 ? 1 : 0,
+               "AC4 N2 default mode edge cites the unique load clause");
+    set_trace_sentinel(&trace);
+    saved_trace = trace;
+    check_cond(state, !cp_requirement_resolve_load_mode(
+                          &requirement, CP_OPERATING_NOMINAL,
+                          CP_LOAD_MODE_CONTINUOUS, "engineer:review-1",
+                          &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                             "PWR-01")
+               && requirements_equal(&requirement, &snapshot)
+               && traces_equal(&trace, &saved_trace) ? 1 : 0,
+               "AC4 N2 resolution refuses ambiguous default load_mode name");
+}
+
+static void test_ac4_unique_default_mode_source_control(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    build_ambiguous_load_requirement(state, &requirement);
+    copy_text(requirement.sources[0].reference,
+              sizeof requirement.sources[0].reference, "brief#load");
+    copy_text(requirement.sources[0].excerpt,
+              sizeof requirement.sources[0].excerpt,
+              "The supply shall deliver 2 A.");
+    copy_text(requirement.sources[1].reference,
+              sizeof requirement.sources[1].reference, "brief#load_mode");
+    copy_text(requirement.sources[1].excerpt,
+              sizeof requirement.sources[1].excerpt,
+              "State whether the load is continuous or peak.");
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                              "PWR-01") ? 1 : 0,
+               "AC4 N2 unique default mode source keeps load ambiguity");
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].source_reference, "brief#load")
+                    == 0 ? 1 : 0,
+               "AC4 N2 unique default mode source cites load clause");
+    check_cond(state, cp_requirement_resolve_load_mode(
+                          &requirement, CP_OPERATING_NOMINAL,
+                          CP_LOAD_MODE_CONTINUOUS, "engineer:review-1",
+                          &report, &trace)
+               && strcmp(trace.source_reference, "brief#load") == 0
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "AC4 N2 unique default mode source resolves valid requirement");
+}
+
 static void test_ac4_two_ambiguous_questions(TestState *state)
 {
     CpRequirement requirement;
@@ -1812,6 +2042,11 @@ int main(void)
     test_ac4_missing_source_clause_fallback(&state);
     test_ac4_resolution_name_collision(&state);
     test_ac4_multiple_load_mode_conditions_rejected(&state);
+    test_ac4_multiple_matching_sources_refused(&state);
+    test_ac4_embedded_hash_multiple_sources(&state);
+    test_ac4_resolved_multiple_matching_sources(&state);
+    test_ac4_default_mode_source_ambiguity(&state);
+    test_ac4_unique_default_mode_source_control(&state);
     test_ac4_two_ambiguous_questions(&state);
     test_ac4_resolution_preserves_other_questions(&state);
     test_ac4_resolve_all_cases_valid(&state);

@@ -292,6 +292,13 @@ bool cp_requirement_questions(const CpRequirement *requirement,
         if (!cp_requirement_case_is_load_ambiguous(operating_case)) {
             continue;
         }
+        AmbiguityInfo info;
+        describe_ambiguity(operating_case, &info);
+        if (cp_requirement_source_match_count(requirement,
+                                              info.condition_name) > 1U) {
+            cp_question_list_init(list);
+            return false;
+        }
         if (list->count >= CP_REQ_MAX_QUESTIONS) {
             list->truncated = true;
             return true;
@@ -383,6 +390,70 @@ static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
     operating_case->condition_count++;
 }
 
+static bool condition_source_binding_ok(const CpRequirement *requirement,
+                                        const char *condition_name,
+                                        CpRequirementReport *report)
+{
+    if (cp_requirement_source_match_count(requirement, condition_name) > 1U) {
+        trace_diagnostic(report, CP_REQ_ISSUE_AMBIGUOUS_SOURCE,
+                         requirement->id, "condition.name");
+        return false;
+    }
+    return true;
+}
+
+typedef struct {
+    size_t case_index;
+    size_t mode_index;
+    bool has_mode;
+} ResolveTarget;
+
+static bool resolution_target_ready(const CpRequirement *requirement,
+                                    CpOperatingPoint point,
+                                    CpRequirementReport *report,
+                                    ResolveTarget *target)
+{
+    if (!find_case_index(requirement, point, &target->case_index)) {
+        trace_diagnostic(report, CP_REQ_ISSUE_UNKNOWN_CASE, requirement->id,
+                         "case.point");
+        return false;
+    }
+    const CpOperatingCase *operating_case =
+        &requirement->cases[target->case_index];
+    if (cp_requirement_case_mode_count(operating_case) > 1U) {
+        trace_diagnostic(report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
+                         requirement->id, "condition.load_mode");
+        return false;
+    }
+    if (!cp_requirement_case_is_load_ambiguous(operating_case)) {
+        trace_diagnostic(report, CP_REQ_ISSUE_NOT_AMBIGUOUS, requirement->id,
+                         "load_mode");
+        return false;
+    }
+    AmbiguityInfo info;
+    describe_ambiguity(operating_case, &info);
+    if (!condition_source_binding_ok(requirement, info.condition_name,
+                                     report)) {
+        return false;
+    }
+    target->has_mode = find_mode_condition(operating_case, &target->mode_index);
+    if (target->has_mode) {
+        return true;
+    }
+    if (condition_name_in_use(operating_case, default_mode_condition_name)) {
+        trace_diagnostic(report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
+                         requirement->id, "load_mode name collision");
+        return false;
+    }
+    if (operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
+        trace_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, requirement->id,
+                         "condition capacity");
+        return false;
+    }
+    return condition_source_binding_ok(requirement,
+                                       default_mode_condition_name, report);
+}
+
 bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                                       CpOperatingPoint point, CpLoadMode mode,
                                       const char *resolution_source,
@@ -408,45 +479,18 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                          requirement->id, "load_mode");
         return false;
     }
-    size_t case_index = 0U;
-    if (!find_case_index(requirement, point, &case_index)) {
-        trace_diagnostic(report, CP_REQ_ISSUE_UNKNOWN_CASE, requirement->id,
-                         "case.point");
+    ResolveTarget target = {0U, 0U, false};
+    if (!resolution_target_ready(requirement, point, report, &target)) {
         return false;
     }
-    const CpOperatingCase *operating_case = &requirement->cases[case_index];
-    if (cp_requirement_case_mode_count(operating_case) > 1U) {
-        trace_diagnostic(report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
-                         requirement->id, "condition.load_mode");
-        return false;
-    }
-    if (!cp_requirement_case_is_load_ambiguous(operating_case)) {
-        trace_diagnostic(report, CP_REQ_ISSUE_NOT_AMBIGUOUS, requirement->id,
-                         "load_mode");
-        return false;
-    }
-    size_t mode_index = 0U;
-    bool has_mode = find_mode_condition(operating_case, &mode_index);
-    if (!has_mode
-        && condition_name_in_use(operating_case,
-                                 default_mode_condition_name)) {
-        trace_diagnostic(report, CP_REQ_ISSUE_DUPLICATE_CONDITION,
-                         requirement->id, "load_mode name collision");
-        return false;
-    }
-    if (!has_mode
-        && operating_case->condition_count >= CP_REQ_MAX_CONDITIONS) {
-        trace_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, requirement->id,
-                         "condition capacity");
-        return false;
-    }
-    TraceSpec spec = {case_index, mode, resolution_source};
+    TraceSpec spec = {target.case_index, mode, resolution_source};
     CpResolutionTrace local_trace;
     build_trace(requirement, &spec, &local_trace);
-    if (has_mode) {
-        requirement->cases[case_index].conditions[mode_index].load_mode = mode;
+    if (target.has_mode) {
+        requirement->cases[target.case_index]
+            .conditions[target.mode_index].load_mode = mode;
     } else {
-        add_mode_condition(&requirement->cases[case_index], mode);
+        add_mode_condition(&requirement->cases[target.case_index], mode);
     }
     if (trace != NULL) {
         *trace = local_trace;
