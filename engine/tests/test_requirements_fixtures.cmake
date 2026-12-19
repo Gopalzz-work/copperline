@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 set(fixture_dir "${CMAKE_CURRENT_LIST_DIR}/../../fixtures/requirements")
 file(READ "${fixture_dir}/requirements-ambiguous.json" ambiguous)
 file(READ "${fixture_dir}/requirements-resolved.json" resolved)
+file(READ "${fixture_dir}/requirements-partial.json" partial)
 
 function(cp_expect_json expected json label)
   string(JSON actual ERROR_VARIABLE error GET "${json}" ${ARGN})
@@ -132,6 +133,34 @@ cp_expect_json("continuous" "${resolved}" "resolved trace mode"
   resolutions 0 resolved_mode)
 cp_expect_json("engineer:review-1" "${resolved}" "resolved trace source token"
   resolutions 0 resolution_source)
+
+cp_expect_json("copperline.requirements/1" "${partial}"
+  "partial schema" schema)
+cp_expect_length(1 "${partial}" "partial requirements length" requirements)
+cp_expect_json("PWR-01" "${partial}" "partial requirement ID"
+  requirements 0 id)
+cp_expect_length(2 "${partial}" "partial operating point count"
+  requirements 0 operating_points)
+cp_expect_json("nominal" "${partial}" "partial nominal point"
+  requirements 0 operating_points 0 point)
+cp_expect_length(4 "${partial}" "partial nominal condition count"
+  requirements 0 operating_points 0 conditions)
+cp_expect_json("load_mode" "${partial}" "partial nominal mode name"
+  requirements 0 operating_points 0 conditions 3 name)
+cp_expect_json("load_mode" "${partial}" "partial nominal mode kind"
+  requirements 0 operating_points 0 conditions 3 kind)
+cp_expect_json("continuous" "${partial}" "partial nominal mode"
+  requirements 0 operating_points 0 conditions 3 mode)
+cp_expect_json("transient" "${partial}" "partial transient point"
+  requirements 0 operating_points 1 point)
+cp_expect_length(3 "${partial}" "partial transient condition count"
+  requirements 0 operating_points 1 conditions)
+cp_expect_json("load" "${partial}" "partial transient load name"
+  requirements 0 operating_points 1 conditions 1 name)
+cp_expect_json("2" "${partial}" "partial transient load min"
+  requirements 0 operating_points 1 conditions 1 min)
+cp_expect_json("A" "${partial}" "partial transient load unit"
+  requirements 0 operating_points 1 conditions 1 unit)
 
 cp_fixture_get(ambiguous_id "${ambiguous}" "ambiguous ID"
   requirements 0 id)

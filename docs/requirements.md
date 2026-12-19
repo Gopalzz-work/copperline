@@ -4,9 +4,10 @@ This document defines the typed engineering requirements model, its validation r
 The typed model is separate from connectivity.
 It is also separate from the design brief, but it keeps links to brief source clauses.
 
-**Status.** The typed validation core, the shared bounded JSON scanner, the requirements JSON loader and the requirements check operation with machine-readable reporting are implemented in new `requirements*` and `json_scan.*` files.
-Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries, both delivered fixtures through the C API and the operation report.
-CLI commands, build wiring and hosted evidence are not implemented in this slice.
+**Status.** The typed validation core, the shared bounded JSON scanner, the requirements JSON loader, the requirements check operation with machine-readable reporting and the isolated CLI adapter `engine/src/requirements_cli.*` are implemented in new `requirements*` and `json_scan.*` files.
+Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries, the delivered fixtures through the C API and the operation report, and the CLI adapter through its C API and a private temporary driver.
+The prepared installed CMake case script covers the installed command after the shared `engine/src/main.c` hook is wired.
+The product `main.c` hook, `copperline_core`/CTest wiring, MCP operation, hosted evidence and human review are not implemented in this slice.
 Section [Integration boundary](#integration-boundary) lists the open items.
 
 ## Design rules
@@ -345,16 +346,17 @@ Fixtures:
 - [brief](../fixtures/requirements/brief.md)
 - [ambiguous requirements](../fixtures/requirements/requirements-ambiguous.json)
 - [resolved requirements with three operating points and trace](../fixtures/requirements/requirements-resolved.json)
+- [partial requirements with a resolved nominal case and an ambiguous transient case](../fixtures/requirements/requirements-partial.json)
 
-The standalone fixture check reads both fixture files with the CMake built-in JSON parser and checks the question and trace fields. Run it from the repository root:
+The standalone fixture check reads the three fixture files with the CMake built-in JSON parser and checks the question, trace and partial-resolution facts. Run it from the repository root:
 
 ```sh
 cmake -P engine/tests/test_requirements_fixtures.cmake
 ```
 
-`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
+`engine/tests/test_requirements_json.c` loads the fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
 
-`engine/tests/test_requirements_operation.c` loads both fixtures through the check operation and checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. `engine/tests/test_requirements_operation_fixtures.cmake` runs that test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts:
+`engine/tests/test_requirements_operation.c` loads the delivered fixtures through the check operation and checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. `engine/tests/test_requirements_operation_fixtures.cmake` runs that test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts:
 
 ```sh
 cmake -DOPERATION_EXE=<test-executable> -DWORK_DIR=<output-dir> -P engine/tests/test_requirements_operation_fixtures.cmake
@@ -464,6 +466,99 @@ The `error` object has `category`, `reason` and `message`. `category` is `invali
 Use a buffer of at least `CP_REQ_OP_JSON_CAP` bytes for every valid result.
 When the buffer is too small, the result is uninitialized or an argument is null, the function returns false, sets `out[0]` to zero and sets `len_out` to zero. It never leaves a partial JSON document.
 
+## CLI adapter
+
+Header: `engine/src/requirements_cli.h`.
+The isolated adapter in `engine/src/requirements_cli.c` prepares the `copperline check requirements <file>` command.
+The shared `engine/src/main.c` command hook is pending serialization.
+A private temporary driver exercised the adapter with the delivered fixtures.
+The adapter does not read environment settings, start subprocesses or write files.
+
+```text
+copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]
+copperline check requirements --help
+```
+
+- `<file>` is exactly one input path. The path is printable ASCII and fits `CP_PATH_CAP`.
+- `--measure` is repeatable from 0 to `CP_REQ_OP_MAX_EVIDENCE` (256) times. It takes exactly four values:
+  - `ID`: requirement ID in the typed model grammar: 1 to 31 characters from `A-Z`, `a-z`, `0-9`, `.`, `_` or `-`.
+  - `POINT`: `nominal`, `worst_case` or `transient`.
+  - `VALUE`: exact decimal value. The grammar is optional `-`, 1 to 13 decimal digits, and an optional `.` followed by 1 to 6 decimal digits. The adapter rejects `+`, exponent notation, spaces, more than six fractional digits, more than 13 whole digits and values that do not fit `int64_t` in millionths. Examples: `5`, `4.75`, `5000`, `-2.5` and `0.000001`.
+  - `UNIT`: one supported unit name from the units table, such as `V`, `mV`, `A` or `degC`.
+  Each entry binds one measured quantity to one requirement ID and operating point. An unknown requirement ID fails with `unknown_requirement`. More than eight entries for one requirement fail with `limit_exceeded`. Duplicate entries for the same ID and point stay a check result with `not_checked` and reason `duplicate_measurement`.
+- `--resolve` is optional and accepted at most once. It takes exactly four values:
+  - `ID`: requirement ID.
+  - `POINT`: `nominal`, `worst_case` or `transient`.
+  - `MODE`: `continuous` or `peak`. The adapter rejects `unspecified` as an option error.
+  - `SOURCE`: nonempty printable non-space token of 1 to 63 characters (ASCII 33 to 126), such as `engineer:review-1`.
+  The adapter sets `apply_resolution` on the operation request. Operation failures such as `unknown_requirement`, `unknown_case`, `not_ambiguous` or `ambiguous_source` give exit `2` and an error report.
+- A value position that contains `--measure`, `--resolve`, `--help` or `-h` is rejected as a missing argument.
+
+Strict option errors occur before the adapter reads `<file>`.
+Unknown options, a missing or extra input path, missing option values, invalid IDs, invalid points, invalid modes, invalid sources, invalid quantities, unknown units, more than 256 measure options and duplicate `--resolve` options give exit `2` with an error report.
+The error reason is `usage` for syntax and value errors, and `limit_exceeded` for the measure option budget.
+`--help` or `-h` as the only argument after `check requirements` writes usage text and exits `0`.
+
+`cp_requirements_cli_parse_quantity` parses one value and unit with integer arithmetic only and clears the output on failure.
+The operation receives the parsed `CpQuantity` values. The adapter never uses floating point.
+
+The adapter reads the input file in binary mode with the platform file adapter.
+It reads at most `CP_REQ_JSON_MAX_BYTES` (131072) bytes.
+An input of 131072 bytes proceeds to the loader. An input of 131073 bytes or more fails with reason `limit_exceeded`.
+A missing file gives reason `missing_file`. An unreadable object, such as a directory, gives reason `unreadable_file`.
+All file errors have category `invalid_input` and exit `2`.
+The adapter never writes to the input file or to any other file. Success reports keep `changed: false`.
+
+The adapter writes one compact `copperline.requirements.v1` JSON report to `out` followed by a newline.
+It checks every write, the final newline and the flush. A serialization or output failure returns exit `1` and writes no partial report.
+Success reports and error reports use the same schema and field order as the operation report.
+Repeated calls with the same input and options give the same bytes.
+The report error reasons `usage`, `missing_file`, `unreadable_file` and file or option `limit_exceeded` use the same error object shape with category `invalid_input`.
+
+Exit mapping:
+
+- `0`: the check ran. This includes `FAIL`, `NOT CHECKED`, open questions and `complete: false`.
+- `2`: invalid option, invalid input document, rejected evidence or rejected resolution.
+- `1`: internal error or output failure.
+
+The command is not an approval gate. It does not return exit `3`.
+
+Examples from the repository root (after the shared `main.c` hook is wired):
+
+```sh
+copperline check requirements fixtures/requirements/requirements-ambiguous.json
+copperline check requirements fixtures/requirements/requirements-ambiguous.json --resolve PWR-01 nominal continuous engineer:review-1
+copperline check requirements fixtures/requirements/requirements-resolved.json --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V
+copperline check requirements fixtures/requirements/requirements-partial.json --measure PWR-01 nominal 5.4 V
+```
+
+The ambiguous example exits `0` with one `ambiguous_load_mode` question for `PWR-01`, state `not_checked` and one validation issue.
+The resolution example exits `0` with one trace, no remaining question and state `not_checked` with `missing_measurement`.
+The resolved example exits `0` with aggregate `fail` reason `above_max`: the nominal case is `pass` with `5 V`, the worst-case case is `fail` with `5.4 V`, and the transient case is `not_checked` with `missing_measurement`. This shows `FAIL` precedence and independent cases.
+The partial example exits `0` with aggregate `fail` reason `above_max` for the nominal case and a remaining `not_checked` transient case with reason `ambiguous_load_mode`, question, validation issue and `measured: null`.
+Adding `--resolve PWR-01 transient continuous engineer:review-1` to the partial example keeps the nominal failure and resolves the transient question.
+
+`engine/tests/test_requirements_cli.c` covers quantity parsing boundaries, strict option errors before read, help, file errors, the delivered fixture reports, `FAIL` precedence beside ambiguity, resolution, deterministic output, null arguments, the 256/257 measure option budget and fixture preservation.
+`engine/tests/case_requirements_cli.cmake` is the prepared installed CLI case for `copperline_add_installed_case` after the shared hook is wired.
+It checks help, the delivered fixtures, resolution, measurement states, partial-resolution precedence, the exact 131072 byte read boundary, 131073 byte rejection, missing and unreadable file errors, option errors before read, evidence limits, deterministic output and unchanged fixture and work directories.
+
+### Static storage and desktop exception
+
+The adapter uses fixed static storage for the single-threaded desktop CLI:
+
+- `CpRequirementsCheckResult` (about 172 KiB).
+- Input text buffer (`CP_REQ_JSON_MAX_BYTES + 1`, 131073 bytes).
+- Output JSON buffer (`CP_REQ_OP_JSON_CAP`, 262144 bytes).
+- Evidence array (`CP_REQ_OP_MAX_EVIDENCE`, 256 entries).
+
+The adapter is not reentrant. It uses no dynamic allocation, recursion, variable-length arrays, floating point or OS-specific calls.
+File access stays in the platform adapter. All loops have fixed bounds. Validation stays active in release builds.
+Error paths leave the static result initialized and produce an error report.
+
+Power of Ten rule 5 (assertions): this Desktop target uses explicit checked error returns instead of runtime assertions.
+Record this as a desktop exception note. Do not add an assertion library.
+Tool analyzer results do not prove compliance with Power of Ten, CERT C or MISRA C.
+
 ## Public C11 API
 
 Header: `engine/src/requirements.h`.
@@ -536,9 +631,16 @@ The caller owns all structures and checks each result. On failure, `cp_requireme
 | Check error reason capacity | 48 bytes |
 | Check error category capacity | 24 bytes |
 | Check JSON output budget | 262144 bytes |
+| CLI evidence options | 256 per command |
+| CLI resolution options | 1 per command |
+| CLI quantity whole digits | 13 |
+| CLI quantity fractional digits | 6 |
+| CLI input read limit | 131072 bytes (131073 byte buffer) |
+| CLI static JSON output buffer | 262144 bytes |
 
 `CpRequirementsDocument` is caller-owned and is about 160 KiB including its 32 requirement slots and 32 resolution traces. Place it according to the caller's documented stack budget or keep it in static or long-lived storage.
 `CpRequirementsCheckResult` embeds the document and derived results. It is about 172 KiB and uses the same ownership rule.
+The CLI adapter keeps this result and the other large CLI buffers in static storage because the desktop CLI is single-threaded and non-reentrant.
 
 ## Integration boundary
 
@@ -556,22 +658,40 @@ This slice adds only isolated new files:
 - `engine/src/requirements_operation.h`
 - `engine/src/requirements_operation.c`
 - `engine/src/requirements_report.c`
+- `engine/src/requirements_cli.h`
+- `engine/src/requirements_cli.c`
 - `engine/tests/test_json_scan.c`
 - `engine/tests/test_requirements.c`
 - `engine/tests/test_requirements_json.c`
 - `engine/tests/test_requirements_operation.c`
+- `engine/tests/test_requirements_cli.c`
+- `engine/tests/case_requirements_cli.cmake`
 - `engine/tests/test_requirements_fixtures.cmake`
 - `engine/tests/test_requirements_operation_fixtures.cmake`
-- `fixtures/requirements/`
+- `fixtures/requirements/requirements-partial.json`
+- `fixtures/requirements/README.md`
 - `docs/requirements.md`
 
 The following shared changes are pending coordinator serialization:
 
-1. Add the new source and header files to the `copperline_core` target in `CMakeLists.txt`. This includes `json_scan.c`, the `requirements*.c` modules, `requirements_operation.c` and `requirements_report.c`.
-2. Add standalone CTest entries for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c`, `engine/tests/test_requirements_operation.c`, `engine/tests/test_requirements_fixtures.cmake` and `engine/tests/test_requirements_operation_fixtures.cmake` with appropriate production, unit and mandatory labels. Reserve a working directory that contains `fixtures/requirements`. The operation fixture script also needs the operation test executable path and a writable output directory.
-3. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration.
-4. Wire the CLI and MCP operations to read bounded requirements text, call `cp_requirements_check_run` and `cp_requirements_check_write_json`, report questions by ID, accept a resolution request and evaluate evidence bound to requirement IDs and operating points. Map operation statuses to CLI exits. The operation does not read files or parse command-line arguments.
-5. Update the host and hosted CI evidence contract when the production target includes these files.
+1. Add these sources to `copperline_core` in `CMakeLists.txt`: `json_scan.c`, `requirements.c`, `requirements_units.c`, `requirements_eval.c`, `requirements_trace.c`, `requirements_json.c`, `requirements_operation.c`, `requirements_report.c` and `requirements_cli.c`. Add `engine/src` to the core include directories.
+2. Add standalone CTest targets for `engine/tests/test_json_scan.c`, `engine/tests/test_requirements.c`, `engine/tests/test_requirements_json.c`, `engine/tests/test_requirements_operation.c` and `engine/tests/test_requirements_cli.c` with strict C11/no extensions and labels `production;unit;mandatory`. Add fixture checks for `engine/tests/test_requirements_fixtures.cmake` and `engine/tests/test_requirements_operation_fixtures.cmake` with a working directory that contains `fixtures/requirements`; the operation fixture script also needs the operation test executable path and a writable output directory.
+3. Add the installed CLI case after the existing installed cases in `CMakeLists.txt`:
+   `copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)`
+   It uses the installed CLI variable that the helper passes. It requires no KiCad CLI or external tool. Give the case labels `production;installed;mandatory` through the existing helper.
+4. Add the command hook in `engine/src/main.c`. Include `"requirements_cli.h"`. After the `--version` and `--help` branches and before the `inspect` branch, add:
+
+   ```c
+   if (argc >= 2 && cp_text_is(argv[1], "check")) {
+       return cp_requirements_cli_run(argc, argv, stdout);
+   }
+   ```
+
+   Update the `write_usage` text and the `usage_error` recovery text to list `copperline check requirements <file>`. Do not write an additional `inspect` report for `check`; the adapter owns its output and exit code. Keep `inspect` behavior unchanged.
+5. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration.
+6. Wire the MCP operation to reuse `cp_requirements_check_run` and `cp_requirements_check_write_json` with caller-owned evidence, resolution and bounded text. Do not call the CLI adapter or its file reader from MCP.
+7. Update the host and hosted CI evidence contract and the regression register when the production target and installed case include these files.
 
 Local evidence for this slice uses strict GCC and Clang C11 builds, GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.
-Hosted CI evidence, coverage measurement, fidelity of the installed CLI and human approval decisions are outside this slice.
+The installed case was rehearsed with a private temporary driver, not the installed product executable.
+Hosted CI evidence, coverage measurement, fidelity of the installed product CLI and human approval decisions are outside this slice.
