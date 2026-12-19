@@ -286,6 +286,16 @@ static bool text_contains(const char *text, const char *word)
     return false;
 }
 
+static bool text_has_char(const char *text, char value)
+{
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool token_chars_ok(const char *text, size_t len, bool allow_slash)
 {
     if (len == 0U) {
@@ -805,9 +815,11 @@ static bool commit_group(Parser *p)
     if (!required_fields(p, RF_GROUP_ID | RF_NAME)) {
         return false;
     }
-    if (cp_text_is(rec->name, ".") || cp_text_is(rec->name, "..")) {
+    if (cp_text_is(rec->name, ".") || cp_text_is(rec->name, "..")
+        || text_has_char(rec->name, '/')) {
         return parser_fail(p, "malformed_field",
-            "A source_group name cannot be '.' or '..'.", RECOVERY_FIX);
+            "A source_group name cannot be '.' or '..' or contain '/'.",
+            RECOVERY_FIX);
     }
     if (workspace_has_group(p->workspace, rec->group_id)) {
         return parser_fail(p, "duplicate_identity",

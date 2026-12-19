@@ -649,6 +649,10 @@ static const RejectCase reject_core_cases[] = {
     {"duplicate group id", "duplicate_identity",
      "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\"},"
      "{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"B\"}]", 0U},
+    {"identifier slash", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c/1\",\"name\":\"R1\"}]", 0U},
+    {"scope identifier escaped slash", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c\\/1\",\"name\":\"R1\"}]", 0U},
     {"multiple root groups", "ambiguous_group",
      "[{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\"},"
      "{\"type\":\"source_group\",\"source_group_id\":\"g2\",\"name\":\"B\"}]", 0U},
@@ -720,6 +724,46 @@ static const RejectCase reject_core_cases[] = {
      "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
      "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"]}]", 0U}
 };
+
+static int group_name_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *name_json, bool name_first)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"root\"},");
+    if (name_first) {
+        cp_text_add(&text, "{\"name\":");
+        cp_text_add(&text, name_json);
+        cp_text_add(&text, ",\"parent_source_group_id\":\"g0\",\"source_group_id\":\"g1\",\"type\":\"source_group\"},");
+    } else {
+        cp_text_add(&text, "{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":");
+        cp_text_add(&text, name_json);
+        cp_text_add(&text, ",\"parent_source_group_id\":\"g0\"},");
+    }
+    cp_text_add(&text, "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g1\"},");
+    cp_text_add(&text, "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, "malformed_field", env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int run_group_name_cases(TestEnv *env)
+{
+    if (group_name_case(env, "group name slash", "\"A/B\"", false) != 0
+        || group_name_case(env, "group name slash key order", "\"A/B\"",
+                           true) != 0
+        || group_name_case(env, "group name escaped slash", "\"A\\/B\"",
+                           false) != 0
+        || group_name_case(env, "group name unicode slash",
+                           "\"A\\u002fB\"", false) != 0
+        || group_name_case(env, "group name dot", "\".\"", false) != 0
+        || group_name_case(env, "group name dotdot", "\"..\"", false) != 0) {
+        return 1;
+    }
+    return 0;
+}
 
 static int run_reject_core_cases(TestEnv *env)
 {
@@ -1001,6 +1045,31 @@ static int expect_success_text(TestEnv *env, const char *text, size_t len,
     return 0;
 }
 
+static int run_name_and_group_control(TestEnv *env)
+{
+    static const char text[] =
+        "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"root\"},"
+        "{\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A.B\",\"parent_source_group_id\":\"g0\"},"
+        "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1/A\",\"source_group_id\":\"g1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"VCC/IO\"}]";
+    if (expect_success_text(env, text, strlen(text),
+                            "name slash control") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != 1U) {
+        return fail_text("name slash control", "unexpected graph counts");
+    }
+    if (cp_circuit_find_component(&env->graph_a, "/A.B", "c1") < 0
+        || strcmp(env->graph_a.components[0].display_reference, "R1/A") != 0
+        || cp_circuit_find_net(&env->graph_a, "VCC/IO") < 0) {
+        return fail_text("name slash control",
+                         "names with slash were not preserved");
+    }
+    return 0;
+}
+
 static int boundary_pin_and_id(TestEnv *env)
 {
     CpText text;
@@ -1132,9 +1201,11 @@ int main(int argc, char **argv)
     failures += run_ac2_repeated_instances(&env, dir); checks++;
     failures += run_ac3_multi_unit(&env, dir); checks++;
     failures += run_open_pin_control(&env); checks++;
+    failures += run_group_name_cases(&env); checks++;
     failures += run_reject_core_cases(&env); checks++;
     failures += run_reject_mapping_cases(&env); checks++;
     failures += run_limit_cases(&env); checks++;
+    failures += run_name_and_group_control(&env); checks++;
     failures += run_boundary_controls(&env); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
