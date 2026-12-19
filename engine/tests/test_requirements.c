@@ -1623,6 +1623,53 @@ static void test_ac4_unique_default_mode_source_control(TestState *state)
                "AC4 N2 unique default mode source resolves valid requirement");
 }
 
+static void test_ac4_question_refusal_clears_partial_list(TestState *state)
+{
+    CpRequirement requirement;
+    CpQuestionList questions;
+    build_two_ambiguous_cases(state, &requirement);
+    check_cond(state, cp_requirement_questions(&requirement, &questions)
+               && questions.count == 2U ? 1 : 0,
+               "AC4 N1 two valid ambiguous cases report two questions");
+    add_load_mode_as(state, &requirement.cases[1], "mode_a",
+                     CP_LOAD_MODE_CONTINUOUS);
+    add_load_mode_as(state, &requirement.cases[1], "mode_b",
+                     CP_LOAD_MODE_UNSPECIFIED);
+    check_cond(state, !cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U && !questions.truncated ? 1 : 0,
+               "AC4 N1 later multiple-mode case clears earlier question");
+}
+
+static void test_ac4_source_refusal_clears_partial_list(TestState *state)
+{
+    CpRequirement requirement;
+    CpQuestionList questions;
+    build_two_ambiguous_cases(state, &requirement);
+    CpCondition *mode = &requirement.cases[1].conditions[1];
+    copy_text(mode->name, sizeof mode->name, "m#x");
+    mode->kind = CP_CONDITION_LOAD_MODE;
+    mode->load_mode = CP_LOAD_MODE_UNSPECIFIED;
+    mode->min.unit = CP_UNIT_NONE;
+    mode->max.unit = CP_UNIT_NONE;
+    requirement.source_count = 3U;
+    copy_text(requirement.sources[0].reference,
+              sizeof requirement.sources[0].reference, "brief#load");
+    copy_text(requirement.sources[0].excerpt,
+              sizeof requirement.sources[0].excerpt,
+              "The supply shall deliver 2 A.");
+    copy_text(requirement.sources[1].reference,
+              sizeof requirement.sources[1].reference, "a#m#x");
+    copy_text(requirement.sources[1].excerpt,
+              sizeof requirement.sources[1].excerpt, "Mode clause A.");
+    copy_text(requirement.sources[2].reference,
+              sizeof requirement.sources[2].reference, "b#m#x");
+    copy_text(requirement.sources[2].excerpt,
+              sizeof requirement.sources[2].excerpt, "Mode clause B.");
+    check_cond(state, !cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U && !questions.truncated ? 1 : 0,
+               "AC4 N2 later ambiguous source clears earlier question");
+}
+
 static void test_ac4_two_ambiguous_questions(TestState *state)
 {
     CpRequirement requirement;
@@ -2112,6 +2159,8 @@ int main(void)
     test_ac4_resolved_multiple_matching_sources(&state);
     test_ac4_default_mode_source_ambiguity(&state);
     test_ac4_unique_default_mode_source_control(&state);
+    test_ac4_question_refusal_clears_partial_list(&state);
+    test_ac4_source_refusal_clears_partial_list(&state);
     test_ac4_two_ambiguous_questions(&state);
     test_ac4_resolution_preserves_other_questions(&state);
     test_ac4_resolve_all_cases_valid(&state);
