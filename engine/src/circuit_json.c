@@ -1,5 +1,6 @@
 #include <limits.h>
 #include "circuit.h"
+#include "circuit_internal.h"
 #include "cp_limits.h"
 #include "status.h"
 #include "text.h"
@@ -13,9 +14,6 @@ static const char *const RECOVERY_FIX =
     "Provide a valid Circuit JSON array matching docs/circuit-json.md.";
 static const char *const RECOVERY_LIMIT =
     "Reduce the circuit size, nesting or record count below the limits in docs/circuit-json.md.";
-
-bool cp_circuit_build_graph(const CpCircuitWorkspace *workspace,
-                            CpCircuitGraph *graph, CpError *error);
 
 typedef enum {
     PS_VALUE = 0,

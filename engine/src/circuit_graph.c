@@ -1,4 +1,5 @@
 #include "circuit.h"
+#include "circuit_internal.h"
 #include "text.h"
 
 static const char *const RECOVERY_FIX =
