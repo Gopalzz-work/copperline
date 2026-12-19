@@ -273,6 +273,93 @@ static void test_ac2_units_and_ranges(TestState *state)
                "AC2 cross-unit voltage range is valid");
 }
 
+static void test_ac2_quantity_compare_dimensions(TestState *state)
+{
+    CpQuantity volts = q_value(5, 0, CP_UNIT_V);
+    CpQuantity amps = q_value(5, 0, CP_UNIT_A);
+    CpQuantity ohms = q_value(5, 0, CP_UNIT_OHM);
+    CpQuantity unknown = q_value(5, 0, CP_UNIT_NONE);
+    CpQuantity overflow = q_value(5, 0, CP_UNIT_V);
+    int order = 99;
+    check_cond(state, !cp_quantity_compare(&volts, &amps, &order)
+               && order == 99 ? 1 : 0,
+               "AC2 rejects 5 V versus 5 A without reporting equality");
+    order = -7;
+    check_cond(state, !cp_quantity_compare(&amps, &volts, &order)
+               && order == -7 ? 1 : 0,
+               "AC2 rejects reversed incompatible dimensions without order");
+    order = 99;
+    check_cond(state, !cp_quantity_compare(&volts, &ohms, &order)
+               && order == 99 ? 1 : 0,
+               "AC2 rejects voltage versus resistance without order");
+    check_cond(state, !cp_quantity_compare(&volts, &unknown, &order)
+               && order == 99 ? 1 : 0,
+               "AC2 rejects unknown comparison unit without order");
+    overflow.value_micro = INT64_MAX;
+    check_cond(state, !cp_quantity_compare(&overflow, &volts, &order)
+               && order == 99 ? 1 : 0,
+               "AC2 rejects overflow comparison without order");
+    check_cond(state, !cp_quantity_compare(NULL, &volts, &order)
+               && !cp_quantity_compare(&volts, NULL, &order)
+               && !cp_quantity_compare(&volts, &amps, NULL) ? 1 : 0,
+               "AC2 compare rejects null arguments");
+}
+
+static void test_ac2_quantity_compare_bounds(TestState *state)
+{
+    CpQuantity left = q_value(4750, 0, CP_UNIT_MV);
+    CpQuantity right = q_value(4, 750000, CP_UNIT_V);
+    CpQuantity high = q_value(5, 300000, CP_UNIT_V);
+    CpQuantity low = q_value(4, 700000, CP_UNIT_V);
+    CpQuantity neg_low = q_value(-2, -500000, CP_UNIT_MA);
+    CpQuantity neg_high = q_value(-1, 0, CP_UNIT_MA);
+    CpQuantity kv = q_value(1, 0, CP_UNIT_KV);
+    CpQuantity uv = q_value(1, 0, CP_UNIT_UV);
+    CpQuantity thousand_v = q_value(1000, 0, CP_UNIT_V);
+    int order = 99;
+    check_cond(state, cp_quantity_compare(&left, &right, &order)
+               && order == 0 ? 1 : 0,
+               "AC2 equal mV and V quantities compare equal");
+    check_cond(state, cp_quantity_compare(&high, &right, &order)
+               && order == 1 ? 1 : 0,
+               "AC2 higher voltage reports positive order");
+    check_cond(state, cp_quantity_compare(&low, &right, &order)
+               && order == -1 ? 1 : 0,
+               "AC2 lower voltage reports negative order");
+    check_cond(state, cp_quantity_compare(&neg_low, &neg_high, &order)
+               && order == -1 ? 1 : 0,
+               "AC2 negative same-dimension values order correctly");
+    check_cond(state, cp_quantity_compare(&kv, &thousand_v, &order)
+               && order == 0 ? 1 : 0,
+               "AC2 kV and V equivalent bounds compare equal");
+    check_cond(state, cp_quantity_compare(&uv, &thousand_v, &order)
+               && order == -1 ? 1 : 0,
+               "AC2 uV is below V bound");
+}
+
+static void test_ac2_mixed_dimension_load_prompt(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    build_valid_power_requirement(state, &requirement);
+    copy_text(requirement.sources[0].reference,
+              sizeof requirement.sources[0].reference, "brief#load");
+    copy_text(requirement.sources[0].excerpt,
+              sizeof requirement.sources[0].excerpt,
+              "The supply shall deliver 2 A.");
+    requirement.cases[0].condition_count = 3U;
+    requirement.cases[0].conditions[1].max.unit = CP_UNIT_V;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report_has(&report, CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "PWR-01")
+               && cp_requirement_questions(&requirement, &questions)
+               && questions.count == 1U
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "AC2 mixed-dimension range does not report equal load bounds");
+}
+
 static void test_ac2_rejects_bad_units_ranges_and_duplicates(TestState *state)
 {
     CpRequirement requirement;
@@ -880,6 +967,9 @@ int main(void)
     test_ac1_accepts_typed_requirement(&state);
     test_ac1_units_and_measurements(&state);
     test_ac2_units_and_ranges(&state);
+    test_ac2_quantity_compare_dimensions(&state);
+    test_ac2_quantity_compare_bounds(&state);
+    test_ac2_mixed_dimension_load_prompt(&state);
     test_ac2_rejects_bad_units_ranges_and_duplicates(&state);
     test_ac2_missing_fields_part1(&state);
     test_ac2_missing_fields_part2(&state);

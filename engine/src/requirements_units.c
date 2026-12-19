@@ -172,6 +172,13 @@ bool cp_quantity_compare(const CpQuantity *left, const CpQuantity *right,
     if (left == NULL || right == NULL || order == NULL) {
         return false;
     }
+    CpDimension left_dimension = CP_DIM_NONE;
+    CpDimension right_dimension = CP_DIM_NONE;
+    if (!cp_unit_dimension(left->unit, &left_dimension)
+        || !cp_unit_dimension(right->unit, &right_dimension)
+        || left_dimension != right_dimension) {
+        return false;
+    }
     int64_t left_value = 0;
     int64_t right_value = 0;
     if (!cp_quantity_canonical(left, &left_value)

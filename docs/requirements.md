@@ -70,6 +70,11 @@ Temperature conversion does not translate to Kelvin. This model compares tempera
 A future input parser must convert JSON decimal numbers to exact `value_micro` values.
 Reject a number that needs more than six fractional digits of its stated unit or that overflows `int64_t`.
 
+`cp_quantity_compare` accepts only two quantities with the same dimension.
+For compatible quantities it sets `order` to `-1`, `0` or `1` and returns `true`.
+For incompatible dimensions, unknown units, overflow or null arguments it returns `false` and does not change `order`.
+For example, 5 V versus 5 A is rejected, while 4750 mV and 4.75 V compare equal.
+
 ### Measurement names
 
 | `CpMeasurement` | Name | Dimension |
