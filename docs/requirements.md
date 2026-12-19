@@ -200,7 +200,7 @@ Each `CpCaseResult` has a `state`, a `reason`, the point, and the supplied measu
 
 The evaluation reasons are `none`, `invalid_requirement`, `missing_case`, `missing_condition`, `missing_limit`, `missing_measurement`, `missing_unit`, `incompatible_unit`, `value_overflow`, `below_min`, `above_max`, `duplicate_measurement` and `ambiguous_load_mode`.
 
-The aggregate result obeys these rules:
+The aggregate result obeys these rules in requirement case order:
 
 1. If any required case is `FAIL`, the aggregate is `FAIL` with the first failure reason.
 2. Else if any required case is `NOT CHECKED`, the aggregate is `NOT CHECKED` with the first missing reason.
@@ -211,6 +211,12 @@ A passing `nominal` case never sets another operating point to `PASS`.
 Duplicate evidence for the same point gives `NOT CHECKED` with `duplicate_measurement`.
 A measured unit must match the measurement dimension. A missing unit gives `missing_unit`.
 
+If validation fails only with untruncated `ambiguous_load_mode` diagnostics, evaluation continues for all cases.
+Each ambiguous case gives `NOT CHECKED` with reason `ambiguous_load_mode` and stores no measured value.
+Supplied evidence for an ambiguous case is not compared with limits and cannot give `PASS` or `FAIL`.
+Resolved cases in the same requirement are evaluated independently, so a failure in a resolved case gives aggregate `FAIL` beside an ambiguous or missing case.
+Any other validation diagnostic, a truncated validation report or invalid arguments fail closed with aggregate `NOT CHECKED`, a rejection reason and no case results.
+
 ## Ambiguous peak versus continuous load
 
 A quantity condition named `load` with a current dimension is a load current condition.
@@ -219,7 +225,9 @@ Validation reports `multiple_load_mode` with the requirement ID when a case has 
 Such a case is invalid and `cp_requirement_case_is_load_ambiguous` returns false.
 Otherwise, the case is ambiguous when it has a load current and no resolved `load_mode`, or when its single explicit `load_mode` condition has value `unspecified`.
 Validation reports `ambiguous_load_mode` with the requirement ID.
-Evaluation returns `NOT CHECKED` with reason `ambiguous_load_mode`.
+Evaluation reports that case as `NOT CHECKED` with reason `ambiguous_load_mode` and no measured value.
+A supplied measurement for an ambiguous case is never evaluated and cannot give `PASS` or `FAIL`.
+Other cases in the same requirement remain independent and keep their own state and reason.
 
 `cp_requirement_questions` reports one `CpQuestion` for each ambiguous case.
 It returns false and leaves an initialized, empty question list when a case has more than one load-mode condition or when an ambiguous case's condition name matches more than one source clause.
@@ -261,7 +269,7 @@ The trace uses the same source clause and condition name as the reported questio
 The requirement keeps its original source clauses.
 The original question and resolution remain traceable to the same brief clause.
 A successful resolution of an otherwise valid requirement yields a requirement that passes `cp_requirement_validate_one`.
-When another case in the same requirement remains ambiguous, the targeted resolution still succeeds and keeps its trace. The remaining case keeps its question and validation diagnostic, and the requirement stays `NOT CHECKED`.
+When another case in the same requirement remains ambiguous, the targeted resolution still succeeds and keeps its trace. The remaining case keeps its question and validation diagnostic and evaluates as `NOT CHECKED` with reason `ambiguous_load_mode`. The resolved case evaluates independently with its bound evidence, so a measured failure there makes the requirement `FAIL` while the other case stays ambiguous. Without such a failure, the remaining `NOT CHECKED` case keeps the aggregate `NOT CHECKED`.
 
 When a serialized trace has both `min` and `max`, both quantities must have the Current dimension.
 Their canonical values must satisfy `min <= max`.
@@ -401,10 +409,10 @@ The operation runs these steps in order:
 1. It validates the request arguments. A null request, null text, a null evidence pointer with a nonzero count or a count above `CP_REQ_OP_MAX_EVIDENCE` gives `invalid_argument`.
 2. It clears the result and calls `cp_requirements_load`. A load failure gives `CP_REQ_OP_LOAD_FAILED`. The result document is empty. The error reason is the load status name, such as `syntax`, `encoding`, `invalid_value`, `invalid_requirement` or `invalid_resolution`. The error message is `Requirements input rejected: <reason>.`
 3. When `apply_resolution` is true, it finds the requirement by ID and checks the resolution trace capacity. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy and commits the requirement and trace together. Remaining `ambiguous_load_mode` diagnostics are acceptable when validating the copy. Any other diagnostic, or a truncated validation report, gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition`, `ambiguous_source` or `limit_exceeded`. A successful resolution that leaves another case ambiguous keeps the committed requirement and trace, and the remaining case stays open.
-4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable and the report must not be truncated. Any other result gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`.
+4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable and the report must not be truncated. Any other result gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`. A document with only remaining load-mode ambiguity continues to questions and evaluation.
 5. It validates the evidence binding. Each entry must name a requirement ID in the loaded document. An unknown ID gives `CP_REQ_OP_VALIDATION_FAILED` with reason `unknown_requirement`. More than `CP_REQ_MAX_EVIDENCE` entries for one requirement gives `CP_REQ_OP_VALIDATION_FAILED` with reason `limit_exceeded`. The error message is `The measured evidence was rejected: <reason>.` The result is empty on failure.
 6. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
-7. It evaluates each requirement with `cp_requirement_evaluate` and only the evidence entries bound to that requirement ID. Other requirement IDs and other operating points do not supply its cases.
+7. It evaluates each requirement with `cp_requirement_evaluate` and only the evidence entries bound to that requirement ID. Other requirement IDs and other operating points do not supply its cases. A requirement with only untruncated `ambiguous_load_mode` diagnostics evaluates its resolved cases normally and reports each ambiguous case as `NOT CHECKED` with reason `ambiguous_load_mode` and `measured: null`. A failure in a resolved case sets the requirement aggregate state to `FAIL`.
 8. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
 
 `apply_resolution` is the caller-facing resolution path. On failure, no requirement, trace, question or evaluation from the request stays in the result.
@@ -433,11 +441,12 @@ Success top-level fields, in order:
 | `validation` | Validation diagnostics in report order |
 
 `counts` has these fields, in order: `requirements`, `pass`, `fail`, `not_checked`, `cases_pass`, `cases_fail`, `cases_not_checked`, `questions`, `resolutions` and `validation_issues`.
-The first four fields count requirements by aggregate evaluation state. The `cases_*` fields count individual operating cases. Missing evidence gives `not_checked` with a missing reason, such as `missing_measurement`. A measured violation gives `fail` with a reason, such as `below_min` or `above_max`. These states stay separate.
+The first four fields count requirements by aggregate evaluation state. The `cases_*` fields count individual operating cases, including ambiguous cases. Missing evidence gives `not_checked` with a missing reason, such as `missing_measurement`. A measured violation gives `fail` with a reason, such as `below_min` or `above_max`. An ambiguous case gives `not_checked` with reason `ambiguous_load_mode` and `measured: null`. These states stay separate.
 
 Each requirement object has `id`, `subject`, `measurement`, `mandatory`, `state`, `reason` and `cases`.
 The `id` is the stable requirement ID. Each case object has `point`, `state`, `reason` and `measured`.
-`measured` is the supplied quantity formatted with its unit, such as `5.4 V`. It is `null` when no evidence was supplied or its unit is missing or unknown. A supplied quantity with an incompatible but known unit is still formatted and the case reason is `incompatible_unit`.
+The requirement aggregate uses the failure and missing reasons from its cases in case order.
+`measured` is the supplied quantity formatted with its unit, such as `5.4 V`. It is `null` when no evidence was supplied, the unit is missing or unknown, or the case is `ambiguous_load_mode`. A supplied quantity with an incompatible but known unit is still formatted and the case reason is `incompatible_unit`. Evidence supplied for an ambiguous case is ignored and does not change its state, reason or `measured` value.
 
 Each question object has `kind`, `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max` and `prompt`.
 These fields are copied from the typed `CpQuestion`. The source reference and excerpt are the exact selected brief clause.

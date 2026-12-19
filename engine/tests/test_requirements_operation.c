@@ -265,14 +265,15 @@ static void check_ambiguous_json(TestEnv *env)
     check_contains(env, env->json,
         "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,"
         "\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,"
-        "\"cases_not_checked\":0,\"questions\":1,\"resolutions\":0,"
+        "\"cases_not_checked\":1,\"questions\":1,\"resolutions\":0,"
         "\"validation_issues\":1}",
         "ambiguous JSON counts");
     check_contains(env, env->json,
         "\"requirements\":[{\"id\":\"PWR-01\",\"subject\":\"+5V\","
         "\"measurement\":\"steady_state_voltage\",\"mandatory\":true,"
         "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
-        "\"cases\":[]}]",
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}]",
         "ambiguous JSON requirement");
     check_contains(env, env->json,
         "\"questions\":[{\"kind\":\"ambiguous_load_mode\","
@@ -311,7 +312,12 @@ static void test_ambiguous_fixture_check(TestEnv *env, const char *json,
                && env->result.evaluations[0].state == CP_EVIDENCE_NOT_CHECKED
                && env->result.evaluations[0].reason
                     == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
-               && env->result.evaluations[0].case_count == 0U ? 1 : 0,
+               && env->result.evaluations[0].case_count == 1U
+               && env->result.evaluations[0].cases[0].point
+                    == CP_OPERATING_NOMINAL
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !env->result.evaluations[0].cases[0].has_measured ? 1 : 0,
                "ambiguous result validation and evaluation");
     write_report(env);
     check_ambiguous_json(env);
@@ -905,6 +911,10 @@ static void test_capacity_truncation_and_writer(TestEnv *env)
                && env->result.evaluation_count == CP_REQ_MAX_REQUIREMENTS
                && env->result.counts.requirements == CP_REQ_MAX_REQUIREMENTS
                && env->result.counts.not_checked == CP_REQ_MAX_REQUIREMENTS
+               && env->result.counts.cases_not_checked == 32U
+               && env->result.evaluations[0].case_count == 1U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
                && env->result.counts.questions == CP_REQ_MAX_QUESTIONS
                && env->result.counts.validation_issues
                     == CP_REQ_MAX_REQUIREMENTS ? 1 : 0,
@@ -1786,20 +1796,25 @@ static void test_two_ambiguous_questions_control(TestEnv *env)
                     == CP_EVIDENCE_NOT_CHECKED
                && env->result.evaluations[0].reason
                     == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
-               && env->result.evaluations[0].case_count == 0U
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !env->result.evaluations[0].cases[0].has_measured
+               && !env->result.evaluations[0].cases[1].has_measured
                && env->result.counts.questions == 2U
+               && env->result.counts.cases_not_checked == 2U
                && env->result.counts.validation_issues == 2U
                && env->result.complete ? 1 : 0,
                "two ambiguous cases report both questions and validation");
 }
 
-static void check_remaining_ambiguity_state(TestEnv *env)
+static void check_remaining_commit(TestEnv *env)
 {
     const CpRequirement *req =
         &env->result.document.requirements.requirements[0];
     const CpResolutionTrace *trace = &env->result.resolution_trace;
-    const CpQuestion *question = &env->result.questions.items[0];
-    const CpRequirementResult *eval = &env->result.evaluations[0];
     check_cond(env, env->result.resolution_applied
                && env->result.document.resolution_count == 1U
                && req->case_count == 2U
@@ -1820,6 +1835,11 @@ static void check_remaining_ambiguity_state(TestEnv *env)
                && strcmp(trace->resolution_source, "engineer:review-1") == 0
                ? 1 : 0,
                "nominal resolution keeps trace and transient case unchanged");
+}
+
+static void check_remaining_question_validation(TestEnv *env)
+{
+    const CpQuestion *question = &env->result.questions.items[0];
     check_cond(env, env->result.questions.count == 1U
                && strcmp(question->requirement_id, "PWR-01") == 0
                && question->point == CP_OPERATING_TRANSIENT
@@ -1833,20 +1853,40 @@ static void check_remaining_ambiguity_state(TestEnv *env)
                && env->result.validation.count == 1U
                && env->result.validation.items[0].issue
                     == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
-               && env->result.validation.items[0].requirement_id[0] != '\0'
                && strcmp(env->result.validation.items[0].requirement_id,
-                         "PWR-01") == 0
-               && eval->state == CP_EVIDENCE_NOT_CHECKED
-               && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
-               && eval->case_count == 0U
+                         "PWR-01") == 0 ? 1 : 0,
+               "nominal resolution retains remaining question and validation");
+}
+
+static void check_remaining_evaluation(TestEnv *env)
+{
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->case_count == 2U
+               && eval->cases[0].point == CP_OPERATING_NOMINAL
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[1].point == CP_OPERATING_TRANSIENT
+               && eval->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
                && env->result.counts.requirements == 1U
                && env->result.counts.not_checked == 1U
-               && env->result.counts.cases_not_checked == 0U
+               && env->result.counts.cases_not_checked == 2U
                && env->result.counts.questions == 1U
                && env->result.counts.resolutions == 1U
                && env->result.counts.validation_issues == 1U
                && env->result.complete ? 1 : 0,
                "nominal resolution retains remaining question and NOT CHECKED");
+}
+
+static void check_remaining_ambiguity_state(TestEnv *env)
+{
+    check_remaining_commit(env);
+    check_remaining_question_validation(env);
+    check_remaining_evaluation(env);
 }
 
 static void check_remaining_ambiguity_json(TestEnv *env)
@@ -1859,14 +1899,18 @@ static void check_remaining_ambiguity_json(TestEnv *env)
     check_contains(env, env->json,
         "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,"
         "\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,"
-        "\"cases_not_checked\":0,\"questions\":1,\"resolutions\":1,"
+        "\"cases_not_checked\":2,\"questions\":1,\"resolutions\":1,"
         "\"validation_issues\":1}",
         "remaining ambiguity JSON counts");
     check_contains(env, env->json,
         "{\"id\":\"PWR-01\",\"subject\":\"+5V\","
         "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
-        "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
-        "\"cases\":[]}", "remaining ambiguity JSON requirement");
+        "\"state\":\"not_checked\",\"reason\":\"missing_measurement\","
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "remaining ambiguity JSON requirement");
     check_contains(env, env->json,
         "{\"kind\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
         "\"subject\":\"+5V\",\"point\":\"transient\","
@@ -1920,8 +1964,14 @@ static void test_resolution_nominal_then_transient(TestEnv *env)
     check_cond(env, run_text(env, env->build, resolved_len) == CP_REQ_OP_OK
                && env->result.questions.count == 1U
                && env->result.validation.count == 1U
+               && env->result.evaluations[0].case_count == 2U
                && env->result.evaluations[0].reason
-                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
                "nominal-resolved input still reports transient question");
     check_cond(env, emit_resolution_request(env, env->build, resolved_len,
                "PWR-01", CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK,
@@ -1946,6 +1996,10 @@ static void test_resolution_nominal_then_transient(TestEnv *env)
                && env->result.evaluations[0].reason
                     == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
                && env->result.evaluations[0].case_count == 2U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
                && env->result.counts.cases_not_checked == 2U ? 1 : 0,
                "both cases resolved leaves valid unevaluated requirement");
 }
@@ -1978,7 +2032,7 @@ static void test_resolved_two_case_evidence(TestEnv *env)
                "resolved valid requirement evaluates both bound cases");
 }
 
-static void test_resolution_transient_then_nominal(TestEnv *env)
+static void check_transient_first_resolution(TestEnv *env)
 {
     size_t len = 0U;
     check_cond(env, build_two_case_doc(env, false, false, &len) ? 1 : 0,
@@ -1996,7 +2050,17 @@ static void test_resolution_transient_then_nominal(TestEnv *env)
                && strcmp(env->result.questions.items[0].prompt,
                     "PWR-01 (brief#load): is the 2 A load continuous or peak?")
                     == 0
-               && env->result.validation.count == 1U ? 1 : 0,
+               && env->result.validation.count == 1U
+               && env->result.evaluations[0].state
+                    == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.evaluations[0].cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
                "transient resolution first leaves nominal question");
     const CpRequirement *first =
         &env->result.document.requirements.requirements[0];
@@ -2005,6 +2069,10 @@ static void test_resolution_transient_then_nominal(TestEnv *env)
                && first->cases[1].conditions[1].load_mode
                     == CP_LOAD_MODE_PEAK ? 1 : 0,
                "transient resolution leaves nominal case unchanged");
+}
+
+static void check_reverse_completion(TestEnv *env)
+{
     size_t resolved_len = 0U;
     check_cond(env, build_two_case_doc(env, false, true, &resolved_len)
                ? 1 : 0, "transient-resolved document builds");
@@ -2019,7 +2087,13 @@ static void test_resolution_transient_then_nominal(TestEnv *env)
                && env->result.questions.count == 0U
                && env->result.evaluations[0].state
                     == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
                && env->result.evaluations[0].case_count == 2U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
                && env->result.counts.cases_not_checked == 2U ? 1 : 0,
                "reverse order nominal resolution makes requirement valid");
     const CpRequirement *req =
@@ -2031,6 +2105,12 @@ static void test_resolution_transient_then_nominal(TestEnv *env)
                && req->cases[1].conditions[1].load_mode
                     == CP_LOAD_MODE_PEAK ? 1 : 0,
                "reverse order keeps both resolved modes");
+}
+
+static void test_resolution_transient_then_nominal(TestEnv *env)
+{
+    check_transient_first_resolution(env);
+    check_reverse_completion(env);
 }
 
 static void test_resolution_atomic_failure_remaining(TestEnv *env)
@@ -2118,9 +2198,15 @@ static void test_resolution_with_truncated_questions(TestEnv *env)
                && strcmp(env->result.resolution_trace.requirement_id,
                          "R-00") == 0
                && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].case_count == 2U
+               && env->result.evaluations[0].cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.evaluations[0].cases[1].reason
                     == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
                && env->result.counts.requirements == 9U
                && env->result.counts.not_checked == 9U
+               && env->result.counts.cases_not_checked == 18U
                && env->result.counts.questions == CP_REQ_MAX_QUESTIONS
                && env->result.counts.resolutions == 1U
                && env->result.counts.validation_issues == 17U ? 1 : 0,
@@ -2132,7 +2218,7 @@ static void test_resolution_with_truncated_questions(TestEnv *env)
     check_contains(env, env->json,
         "\"counts\":{\"requirements\":9,\"pass\":0,\"fail\":0,"
         "\"not_checked\":9,\"cases_pass\":0,\"cases_fail\":0,"
-        "\"cases_not_checked\":0,\"questions\":16,\"resolutions\":1,"
+        "\"cases_not_checked\":18,\"questions\":16,\"resolutions\":1,"
         "\"validation_issues\":17}", "truncated resolution JSON counts");
 }
 
@@ -2206,6 +2292,717 @@ static void test_explicit_mode_only_resolution(TestEnv *env)
         "explicit load-mode-only trace JSON null bounds");
 }
 
+static const char REVERSED_MIXED_CASE_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\","
+    "\"brief\":\"fixtures/requirements/brief.md\",\"requirements\":[{"
+    "\"id\":\"PWR-01\",\"sources\":[{\"reference\":\"brief#load\","
+    "\"excerpt\":\"The supply shall deliver 2 A.\"}],\"subject\":\"+5V\","
+    "\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":["
+    "{\"point\":\"transient\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":3,\"max\":3,\"unit\":\"A\"}]},"
+    "{\"point\":\"nominal\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},"
+    "{\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"continuous\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static const char MIXED_MULTI_JSON[] =
+    "{\"schema\":\"copperline.requirements/1\",\"requirements\":["
+    "{\"id\":\"PWR-A\",\"sources\":[{\"reference\":\"brief#load\"}],"
+    "\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":["
+    "{\"point\":\"nominal\",\"conditions\":[{\"name\":\"load\",\"min\":2,"
+    "\"max\":2,\"unit\":\"A\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\","
+    "\"mode\":\"continuous\"}]},"
+    "{\"point\":\"transient\",\"conditions\":[{\"name\":\"load\",\"min\":3,"
+    "\"max\":3,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]},"
+    "{\"id\":\"PWR-B\",\"sources\":[{\"reference\":\"brief#load\"}],"
+    "\"subject\":\"+3V3\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":3.135,\"max\":3.465,\"unit\":\"V\"},"
+    "\"operating_points\":["
+    "{\"point\":\"nominal\",\"conditions\":[{\"name\":\"load\",\"min\":1,"
+    "\"max\":1,\"unit\":\"A\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\","
+    "\"mode\":\"continuous\"}]},"
+    "{\"point\":\"transient\",\"conditions\":[{\"name\":\"load\",\"min\":2,"
+    "\"max\":2,\"unit\":\"A\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\","
+    "\"mode\":\"peak\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]},"
+    "{\"id\":\"PWR-C\",\"sources\":[{\"reference\":\"brief#load\"}],"
+    "\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\","
+    "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
+    "\"operating_points\":["
+    "{\"point\":\"nominal\",\"conditions\":[{\"name\":\"load\",\"min\":2,"
+    "\"max\":2,\"unit\":\"A\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\","
+    "\"mode\":\"continuous\"}]},"
+    "{\"point\":\"transient\",\"conditions\":[{\"name\":\"load\",\"min\":3,"
+    "\"max\":3,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}]}]}";
+
+static void check_mixed_failure_state(TestEnv *env, bool resolved_this_call)
+{
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    const CpResolutionTrace *trace = &env->result.resolution_trace;
+    bool trace_ok = (bool)(
+        !resolved_this_call
+        || (env->result.resolution_applied
+            && strcmp(trace->requirement_id, "PWR-01") == 0
+            && trace->point == CP_OPERATING_NOMINAL
+            && strcmp(trace->condition_name, "load") == 0
+            && strcmp(trace->source_reference, "brief#load") == 0
+            && trace->min.value_micro == INT64_C(2000000)
+            && trace->max.value_micro == INT64_C(2000000)
+            && trace->resolved_mode == CP_LOAD_MODE_CONTINUOUS
+            && strcmp(trace->resolution_source, "engineer:review-1") == 0));
+    check_cond(env, eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->case_count == 2U
+               && eval->cases[0].point == CP_OPERATING_NOMINAL
+               && eval->cases[0].state == CP_EVIDENCE_FAIL
+               && eval->cases[0].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[0].has_measured
+               && eval->cases[0].measured.value_micro
+                    == INT64_C(5400000)
+               && eval->cases[0].measured.unit == CP_UNIT_V
+               && eval->cases[1].point == CP_OPERATING_TRANSIENT
+               && eval->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !eval->cases[1].has_measured ? 1 : 0,
+               "mixed failure keeps resolved fail and ambiguous case");
+    check_cond(env, trace_ok
+               && env->result.resolution_applied == resolved_this_call
+               && env->result.questions.count == 1U
+               && env->result.questions.items[0].point
+                    == CP_OPERATING_TRANSIENT
+               && strcmp(env->result.questions.items[0].prompt,
+                    "PWR-01 (brief#load): is the 3 A load continuous or peak?")
+                    == 0
+               && env->result.validation.count == 1U
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.requirements == 1U
+               && env->result.counts.pass == 0U
+               && env->result.counts.fail == 1U
+               && env->result.counts.not_checked == 0U
+               && env->result.counts.cases_pass == 0U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 1U
+               && env->result.counts.questions == 1U
+               && env->result.counts.resolutions
+                    == (resolved_this_call ? 1U : 0U)
+               && env->result.counts.validation_issues == 1U
+               && env->result.complete ? 1 : 0,
+               "mixed failure keeps question, validation and counts");
+}
+
+static void check_mixed_failure_json(TestEnv *env, bool resolved)
+{
+    write_report(env);
+    check_contains(env, env->json,
+        resolved
+            ? "\"summary\":\"Requirements check: 1 requirement, 0 pass, 1 fail, "
+              "0 not checked, 1 question, 1 resolution, 1 validation issue.\""
+            : "\"summary\":\"Requirements check: 1 requirement, 0 pass, 1 fail, "
+              "0 not checked, 1 question, 0 resolutions, 1 validation issue.\"",
+        "mixed failure JSON summary");
+    check_contains(env, env->json,
+        resolved
+            ? "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,"
+              "\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,"
+              "\"cases_not_checked\":1,\"questions\":1,\"resolutions\":1,"
+              "\"validation_issues\":1}"
+            : "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,"
+              "\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,"
+              "\"cases_not_checked\":1,\"questions\":1,\"resolutions\":0,"
+              "\"validation_issues\":1}",
+        "mixed failure JSON counts");
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":["
+        "{\"point\":\"nominal\",\"state\":\"fail\",\"reason\":\"above_max\","
+        "\"measured\":\"5.4 V\"},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "mixed failure JSON requirement cases");
+    check_contains(env, env->json,
+        "{\"kind\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
+        "\"subject\":\"+5V\",\"point\":\"transient\","
+        "\"condition_name\":\"load\",\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"min\":\"3 A\",\"max\":\"3 A\","
+        "\"prompt\":\"PWR-01 (brief#load): is the 3 A load continuous or peak?\"}",
+        "mixed failure JSON remaining question");
+    check_contains(env, env->json,
+        "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
+        "\"index\":0,\"detail\":\"load_mode\"}",
+        "mixed failure JSON validation");
+    check_contains(env, env->json,
+        resolved
+            ? "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+              "\"point\":\"nominal\",\"condition_name\":\"load\","
+              "\"source_reference\":\"brief#load\","
+              "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+              "\"min\":\"2 A\",\"max\":\"2 A\","
+              "\"resolved_mode\":\"continuous\","
+              "\"resolution_source\":\"engineer:review-1\"}"
+            : "\"resolutions\":[]",
+        resolved ? "mixed failure JSON trace" : "mixed failure JSON no trace");
+}
+
+static void test_mixed_ambiguity_failure_before_resolution(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, true, false, &len) ? 1 : 0,
+               "nominal-resolved mixed document builds");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5400000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, &item, 1U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "mixed ambiguity failure check succeeds before resolution");
+    check_mixed_failure_state(env, false);
+    check_mixed_failure_json(env, false);
+}
+
+static void test_mixed_ambiguity_failure_after_partial_resolution(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, false, false, &len) ? 1 : 0,
+               "unresolved mixed document builds");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5400000), CP_UNIT_V);
+    CpRequirementsCheckRequest request;
+    init_request(&request, env->build, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "PWR-01");
+    request.point = CP_OPERATING_NOMINAL;
+    request.mode = CP_LOAD_MODE_CONTINUOUS;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:review-1");
+    request.evidence = &item;
+    request.evidence_count = 1U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "mixed ambiguity failure check succeeds after resolution");
+    check_mixed_failure_state(env, true);
+    check_mixed_failure_json(env, true);
+}
+
+static void test_mixed_ambiguity_passing_missing_evidence(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, true, false, &len) ? 1 : 0,
+               "mixed passing document builds");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, &item, 1U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "mixed passing case check succeeds");
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->case_count == 2U
+               && eval->cases[0].state == CP_EVIDENCE_PASS
+               && eval->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.pass == 0U
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "passing resolved case stays NOT CHECKED beside ambiguity");
+    write_report(env);
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-01\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"pass\","
+        "\"reason\":\"none\",\"measured\":\"5 V\"},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "passing mixed case JSON");
+    check_cond(env, run_with_evidence(env, env->build, len, NULL, 0U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "mixed missing evidence check succeeds");
+    check_cond(env, eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->case_count == 2U
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "missing resolved evidence reports first missing reason");
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL, INT64_C(0),
+                 CP_UNIT_NONE);
+    check_cond(env, run_with_evidence(env, env->build, len, &item, 1U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_MISSING_UNIT
+               && eval->cases[0].reason == CP_EVIDENCE_REASON_MISSING_UNIT
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "missing measured unit beside ambiguity stays NOT CHECKED");
+}
+
+static void test_ambiguous_case_ignores_evidence(TestEnv *env)
+{
+    static const int64_t values[] = {INT64_C(5000000), INT64_C(5400000)};
+    size_t len = strlen(TWO_AMBIGUOUS_CASE_JSON);
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpRequirementEvidence items[2];
+        set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                     values[i], CP_UNIT_V);
+        set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                     values[i], CP_UNIT_V);
+        check_cond(env, run_with_evidence(env, TWO_AMBIGUOUS_CASE_JSON, len,
+                                          items, 2U) == CP_REQ_OP_OK ? 1 : 0,
+                   "all-ambiguous evidence check succeeds");
+        const CpRequirementResult *eval = &env->result.evaluations[0];
+        check_cond(env, eval->state == CP_EVIDENCE_NOT_CHECKED
+                   && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+                   && eval->case_count == 2U
+                   && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+                   && eval->cases[0].reason
+                        == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+                   && !eval->cases[0].has_measured
+                   && eval->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+                   && eval->cases[1].reason
+                        == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+                   && !eval->cases[1].has_measured
+                   && env->result.counts.pass == 0U
+                   && env->result.counts.fail == 0U
+                   && env->result.counts.not_checked == 1U
+                   && env->result.counts.cases_pass == 0U
+                   && env->result.counts.cases_fail == 0U
+                   && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+                   "ambiguous cases stay NOT CHECKED without measured value");
+    }
+    write_report(env);
+    check_contains(env, env->json,
+        "\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\","
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "all-ambiguous JSON ignores measured values");
+}
+
+static void test_mixed_ambiguity_reversed_case_order(TestEnv *env)
+{
+    size_t len = strlen(REVERSED_MIXED_CASE_JSON);
+    check_cond(env, run_text(env, REVERSED_MIXED_CASE_JSON, len)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "reversed mixed case document checks");
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->case_count == 2U
+               && eval->cases[0].point == CP_OPERATING_TRANSIENT
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->cases[1].point == CP_OPERATING_NOMINAL
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "reversed order missing evidence keeps first missing reason");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, REVERSED_MIXED_CASE_JSON, len,
+                                     &item, 1U) == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "reversed order passing resolved case stays NOT CHECKED");
+    set_evidence(&item, "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5400000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, REVERSED_MIXED_CASE_JSON, len,
+                                     &item, 1U) == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && eval->cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && env->result.counts.fail == 1U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "reversed order failure overrides earlier ambiguity");
+    set_evidence(&item, "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, REVERSED_MIXED_CASE_JSON, len,
+                                     &item, 1U) == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !eval->cases[0].has_measured
+               && env->result.counts.cases_fail == 0U ? 1 : 0,
+               "reversed order ignores evidence on ambiguous case");
+}
+
+static void test_mixed_ambiguity_transient_resolution_order(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, false, false, &len) ? 1 : 0,
+               "transient-order mixed document builds");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+    CpRequirementsCheckRequest request;
+    init_request(&request, env->build, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "PWR-01");
+    request.point = CP_OPERATING_TRANSIENT;
+    request.mode = CP_LOAD_MODE_PEAK;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:review-3");
+    request.evidence = &item;
+    request.evidence_count = 1U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "transient-first partial resolution with evidence succeeds");
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->case_count == 2U
+               && eval->cases[0].point == CP_OPERATING_NOMINAL
+               && eval->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && eval->cases[1].point == CP_OPERATING_TRANSIENT
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && eval->cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[1].has_measured
+               && env->result.resolution_applied
+               && env->result.resolution_trace.point
+                    == CP_OPERATING_TRANSIENT
+               && env->result.questions.count == 1U
+               && env->result.questions.items[0].point
+                    == CP_OPERATING_NOMINAL
+               && env->result.validation.count == 1U
+               && env->result.counts.fail == 1U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 1U
+               && env->result.counts.resolutions == 1U ? 1 : 0,
+               "transient-first failure keeps nominal question and trace");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,"
+        "\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,"
+        "\"cases_not_checked\":1,\"questions\":1,\"resolutions\":1,"
+        "\"validation_issues\":1}",
+        "transient-first mixed JSON counts");
+    check_contains(env, env->json,
+        "{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null},"
+        "{\"point\":\"transient\",\"state\":\"fail\","
+        "\"reason\":\"above_max\",\"measured\":\"5.4 V\"}",
+        "transient-first mixed JSON cases");
+}
+
+static void test_mixed_ambiguity_two_step_resolution_evidence(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, false, true, &len) ? 1 : 0,
+               "second-step resolution document builds");
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+    CpRequirementsCheckRequest request;
+    init_request(&request, env->build, len);
+    request.apply_resolution = true;
+    copy_text(request.requirement_id, sizeof request.requirement_id, "PWR-01");
+    request.point = CP_OPERATING_NOMINAL;
+    request.mode = CP_LOAD_MODE_CONTINUOUS;
+    copy_text(request.resolution_source, sizeof request.resolution_source,
+              "engineer:review-4");
+    request.evidence = items;
+    request.evidence_count = 2U;
+    check_cond(env, run_request(env, &request) == CP_REQ_OP_OK ? 1 : 0,
+               "second resolution with evidence succeeds");
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->case_count == 2U
+               && eval->cases[0].state == CP_EVIDENCE_PASS
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && eval->cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && env->result.questions.count == 0U
+               && env->result.validation.count == 0U
+               && env->result.counts.fail == 1U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.resolutions == 1U ? 1 : 0,
+               "fully resolved after second step evaluates both cases");
+}
+
+static void setup_mixed_multi_evidence(CpRequirementEvidence items[5])
+{
+    set_evidence(&items[0], "PWR-A", CP_OPERATING_NOMINAL,
+                 INT64_C(5400000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-A", CP_OPERATING_TRANSIENT,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[2], "PWR-B", CP_OPERATING_NOMINAL,
+                 INT64_C(3300000), CP_UNIT_V);
+    set_evidence(&items[3], "PWR-B", CP_OPERATING_TRANSIENT,
+                 INT64_C(3300000), CP_UNIT_V);
+    set_evidence(&items[4], "PWR-C", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+}
+
+static void check_mixed_multi_states(TestEnv *env)
+{
+    const CpRequirementResult *a = &env->result.evaluations[0];
+    const CpRequirementResult *b = &env->result.evaluations[1];
+    const CpRequirementResult *c = &env->result.evaluations[2];
+    check_cond(env, a->state == CP_EVIDENCE_FAIL
+               && a->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && a->case_count == 2U
+               && a->cases[0].state == CP_EVIDENCE_FAIL
+               && a->cases[0].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && a->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && a->cases[1].reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !a->cases[1].has_measured
+               && b->state == CP_EVIDENCE_PASS
+               && b->case_count == 2U
+               && b->cases[0].state == CP_EVIDENCE_PASS
+               && b->cases[1].state == CP_EVIDENCE_PASS
+               && c->state == CP_EVIDENCE_NOT_CHECKED
+               && c->reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && c->case_count == 2U
+               && c->cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && c->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && c->cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && c->cases[1].reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !c->cases[1].has_measured ? 1 : 0,
+               "multiple IDs keep independent per-case states");
+    check_cond(env, env->result.counts.requirements == 3U
+               && env->result.counts.pass == 1U
+               && env->result.counts.fail == 1U
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_pass == 2U
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 3U
+               && env->result.counts.questions == 2U
+               && env->result.counts.validation_issues == 2U
+               && env->result.questions.count == 2U ? 1 : 0,
+               "multiple IDs aggregate and case counts match");
+}
+
+static void check_mixed_multi_json_counts(TestEnv *env)
+{
+    check_contains(env, env->json,
+        "\"summary\":\"Requirements check: 3 requirements, 1 pass, 1 fail, "
+        "1 not checked, 2 questions, 0 resolutions, 2 validation issues.\"",
+        "mixed multi-ID JSON summary");
+    check_contains(env, env->json,
+        "\"counts\":{\"requirements\":3,\"pass\":1,\"fail\":1,"
+        "\"not_checked\":1,\"cases_pass\":2,\"cases_fail\":1,"
+        "\"cases_not_checked\":3,\"questions\":2,\"resolutions\":0,"
+        "\"validation_issues\":2}",
+        "mixed multi-ID JSON counts");
+}
+
+static void check_mixed_multi_json_cases(TestEnv *env)
+{
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-A\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":["
+        "{\"point\":\"nominal\",\"state\":\"fail\",\"reason\":\"above_max\","
+        "\"measured\":\"5.4 V\"},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "mixed multi-ID JSON PWR-A");
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-B\",\"subject\":\"+3V3\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"pass\",\"reason\":\"none\",\"cases\":["
+        "{\"point\":\"nominal\",\"state\":\"pass\",\"reason\":\"none\","
+        "\"measured\":\"3.3 V\"},"
+        "{\"point\":\"transient\",\"state\":\"pass\",\"reason\":\"none\","
+        "\"measured\":\"3.3 V\"}]}",
+        "mixed multi-ID JSON PWR-B");
+    check_contains(env, env->json,
+        "{\"id\":\"PWR-C\",\"subject\":\"+5V\","
+        "\"measurement\":\"steady_state_voltage\",\"mandatory\":false,"
+        "\"state\":\"not_checked\",\"reason\":\"missing_measurement\","
+        "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
+        "\"reason\":\"missing_measurement\",\"measured\":null},"
+        "{\"point\":\"transient\",\"state\":\"not_checked\","
+        "\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}",
+        "mixed multi-ID JSON PWR-C");
+}
+
+static void check_mixed_multi_evidence_order(TestEnv *env,
+                                             const CpRequirementEvidence items[5],
+                                             size_t len)
+{
+    CpRequirementEvidence reversed[5];
+    for (size_t i = 0U; i < 5U; ++i) {
+        reversed[i] = items[4U - i];
+    }
+    size_t json_len = 0U;
+    check_cond(env, run_with_evidence(env, MIXED_MULTI_JSON, len,
+                                      reversed, 5U) == CP_REQ_OP_OK
+               && cp_requirements_check_write_json(&env->result, env->json2,
+                                                   sizeof env->json2,
+                                                   &json_len)
+               && json_len == strlen(env->json)
+               && strcmp(env->json, env->json2) == 0 ? 1 : 0,
+               "mixed multi-ID evidence permutation gives same JSON");
+}
+
+static void test_mixed_ambiguity_multiple_ids(TestEnv *env)
+{
+    size_t len = strlen(MIXED_MULTI_JSON);
+    CpRequirementEvidence items[5];
+    setup_mixed_multi_evidence(items);
+    check_cond(env, run_with_evidence(env, MIXED_MULTI_JSON, len, items, 5U)
+               == CP_REQ_OP_OK ? 1 : 0,
+               "mixed multi-ID document checks");
+    check_mixed_multi_states(env);
+    write_report(env);
+    check_mixed_multi_json_counts(env);
+    check_mixed_multi_json_cases(env);
+    check_mixed_multi_evidence_order(env, items, len);
+}
+
+static void check_resolved_missing_and_fail(TestEnv *env, size_t len)
+{
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    check_cond(env, run_text(env, env->build, len) == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->case_count == 2U
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && env->result.counts.cases_not_checked == 2U ? 1 : 0,
+               "fully resolved missing evidence reports both cases");
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, items, 2U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[0].state == CP_EVIDENCE_PASS
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && env->result.counts.pass == 0U
+               && env->result.counts.fail == 1U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_fail == 1U ? 1 : 0,
+               "fully resolved failure overrides passing case");
+    check_cond(env, run_with_evidence(env, env->build, len, &items[1], 1U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[1].state == CP_EVIDENCE_FAIL
+               && env->result.counts.cases_fail == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "fully resolved failure overrides missing case");
+}
+
+static void check_resolved_pass_and_failures(TestEnv *env, size_t len)
+{
+    const CpRequirementResult *eval = &env->result.evaluations[0];
+    CpRequirementEvidence items[2];
+    set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(5000000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5200000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, items, 2U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_PASS
+               && eval->reason == CP_EVIDENCE_REASON_NONE
+               && eval->cases[0].state == CP_EVIDENCE_PASS
+               && eval->cases[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.pass == 1U
+               && env->result.counts.cases_pass == 2U ? 1 : 0,
+               "fully resolved passing cases give aggregate PASS");
+    check_cond(env, run_with_evidence(env, env->build, len, &items[1], 1U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_NOT_CHECKED
+               && eval->reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && eval->cases[1].state == CP_EVIDENCE_PASS
+               && env->result.counts.not_checked == 1U
+               && env->result.counts.cases_pass == 1U
+               && env->result.counts.cases_not_checked == 1U ? 1 : 0,
+               "fully resolved missing case blocks PASS");
+    set_evidence(&items[0], "PWR-01", CP_OPERATING_NOMINAL,
+                 INT64_C(4700000), CP_UNIT_V);
+    set_evidence(&items[1], "PWR-01", CP_OPERATING_TRANSIENT,
+                 INT64_C(5400000), CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, items, 2U)
+               == CP_REQ_OP_OK
+               && eval->state == CP_EVIDENCE_FAIL
+               && eval->reason == CP_EVIDENCE_REASON_BELOW_MIN
+               && eval->cases[0].reason == CP_EVIDENCE_REASON_BELOW_MIN
+               && eval->cases[1].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && env->result.counts.cases_fail == 2U ? 1 : 0,
+               "fully resolved failures keep first failure reason");
+}
+
+static void test_fully_resolved_controls(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, true, true, &len) ? 1 : 0,
+               "fully resolved two-case document builds");
+    check_resolved_missing_and_fail(env, len);
+    check_resolved_pass_and_failures(env, len);
+}
+
+static void test_mixed_ambiguity_fail_closed(TestEnv *env)
+{
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, true, false, &len) ? 1 : 0,
+               "fail-closed mixed document builds");
+    CpRequirementEvidence items[9];
+    set_evidence(&items[0], "NOPE", CP_OPERATING_NOMINAL,
+                 INT64_C(5400000), CP_UNIT_V);
+    expect_validation_failure(env, env->build, len, items, 1U,
+        "unknown_requirement",
+        "The measured evidence was rejected: unknown_requirement.",
+        "mixed ambiguity does not mask unknown evidence ID");
+    for (size_t i = 0U; i < 9U; ++i) {
+        set_evidence(&items[i], "PWR-01", CP_OPERATING_NOMINAL,
+                     INT64_C(5400000), CP_UNIT_V);
+    }
+    expect_validation_failure(env, env->build, len, items, 9U,
+        "limit_exceeded",
+        "The measured evidence was rejected: limit_exceeded.",
+        "mixed ambiguity does not mask evidence budget failure");
+    check_cond(env, run_text(env, "", 0U) == CP_REQ_OP_LOAD_FAILED
+               && result_body_empty(&env->result) ? 1 : 0,
+               "empty input fails closed");
+}
+
 static void run_all_tests(TestEnv *env)
 {
     test_ambiguous_fixture_check(env, env->text, env->amb_len);
@@ -2242,6 +3039,16 @@ static void run_all_tests(TestEnv *env)
     test_resolution_with_truncated_questions(env);
     test_explicit_mode_only_question(env);
     test_explicit_mode_only_resolution(env);
+    test_mixed_ambiguity_failure_before_resolution(env);
+    test_mixed_ambiguity_failure_after_partial_resolution(env);
+    test_mixed_ambiguity_passing_missing_evidence(env);
+    test_ambiguous_case_ignores_evidence(env);
+    test_mixed_ambiguity_reversed_case_order(env);
+    test_mixed_ambiguity_transient_resolution_order(env);
+    test_mixed_ambiguity_two_step_resolution_evidence(env);
+    test_mixed_ambiguity_multiple_ids(env);
+    test_fully_resolved_controls(env);
+    test_mixed_ambiguity_fail_closed(env);
 }
 
 int main(int argc, char **argv)

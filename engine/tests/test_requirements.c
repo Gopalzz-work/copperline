@@ -2200,6 +2200,278 @@ static void test_issue_names_and_invalid_argument_diagnostics(TestState *state)
                "N4 null resolution requirement reports invalid_argument");
 }
 
+static void build_partial_two_case_requirement(TestState *state,
+                                               CpRequirement *requirement,
+                                               bool transient_first)
+{
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    build_two_ambiguous_cases(state, requirement);
+    bool resolved = cp_requirement_resolve_load_mode(requirement,
+        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS,
+        "engineer:review-1", &report, &trace);
+    check_bool(state, resolved,
+               "O3 partial requirement resolves nominal case");
+    if (resolved && transient_first) {
+        CpOperatingCase swap = requirement->cases[0];
+        requirement->cases[0] = requirement->cases[1];
+        requirement->cases[1] = swap;
+    }
+}
+
+static void check_partial_failure_pass(TestState *state,
+                                       const CpRequirement *requirement)
+{
+    CpRequirementResult result;
+    CpMeasuredPoint point =
+        measured(CP_OPERATING_NOMINAL, q_value(5, 400000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.case_count == 2U
+               && result.cases[0].point == CP_OPERATING_NOMINAL
+               && result.cases[0].state == CP_EVIDENCE_FAIL
+               && result.cases[0].reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[0].has_measured
+               && result.cases[1].point == CP_OPERATING_TRANSIENT
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !result.cases[1].has_measured ? 1 : 0,
+               "O3 resolved case failure survives unresolved ambiguity");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && result.case_count == 2U
+               && result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "O3 passing resolved case does not hide ambiguity");
+}
+
+static void check_partial_missing_ambiguous(TestState *state,
+                                            const CpRequirement *requirement)
+{
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    check_cond(state, cp_requirement_evaluate(requirement, NULL, 0U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && result.case_count == 2U
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "O3 missing resolved case reports first missing reason");
+    point = measured(CP_OPERATING_TRANSIENT, q_value(5, 400000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && result.case_count == 2U
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !result.cases[1].has_measured ? 1 : 0,
+               "O3 evidence on ambiguous case is never evaluated");
+    point = measured(CP_OPERATING_TRANSIENT, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !result.cases[1].has_measured ? 1 : 0,
+               "O3 passing evidence on ambiguous case cannot pass it");
+}
+
+static void test_evaluation_partial_ambiguity_cases(TestState *state)
+{
+    CpRequirement requirement;
+    build_partial_two_case_requirement(state, &requirement, false);
+    check_partial_failure_pass(state, &requirement);
+    check_partial_missing_ambiguous(state, &requirement);
+}
+
+static void check_reversed_missing_pass_fail(TestState *state,
+                                             const CpRequirement *requirement)
+{
+    CpRequirementResult result;
+    CpMeasuredPoint point;
+    check_cond(state, cp_requirement_evaluate(requirement, NULL, 0U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && result.case_count == 2U
+               && result.cases[0].point == CP_OPERATING_TRANSIENT
+               && result.cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && result.cases[1].point == CP_OPERATING_NOMINAL
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT ? 1 : 0,
+               "O3 reversed cases keep first missing reason");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 400000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].state == CP_EVIDENCE_FAIL ? 1 : 0,
+               "O3 reversed failure overrides earlier ambiguity");
+    point = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && result.cases[0].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].state == CP_EVIDENCE_PASS ? 1 : 0,
+               "O3 reversed pass stays NOT CHECKED");
+}
+
+static void check_reversed_ambiguity_resolution(TestState *state,
+                                                CpRequirement *requirement)
+{
+    CpRequirementResult result;
+    CpMeasuredPoint point =
+        measured(CP_OPERATING_TRANSIENT, q_value(5, 400000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && result.cases[0].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE
+               && !result.cases[0].has_measured
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_MISSING_MEASUREMENT ? 1 : 0,
+               "O3 reversed ignores evidence on ambiguous case");
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    check_cond(state, cp_requirement_resolve_load_mode(requirement,
+        CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK, "engineer:review-2",
+        &report, &trace) ? 1 : 0,
+        "O3 second resolution completes reversed requirement");
+    CpMeasuredPoint both[2];
+    both[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    both[1] = measured(CP_OPERATING_TRANSIENT, q_value(5, 200000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, both, 2U, &result)
+               && result.state == CP_EVIDENCE_PASS
+               && result.case_count == 2U
+               && result.cases[0].state == CP_EVIDENCE_PASS
+               && result.cases[1].state == CP_EVIDENCE_PASS ? 1 : 0,
+               "O3 fully resolved reversed requirement evaluates both cases");
+    both[1] = measured(CP_OPERATING_TRANSIENT, q_value(5, 400000, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(requirement, both, 2U, &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX ? 1 : 0,
+               "O3 fully resolved reversed requirement keeps failure");
+}
+
+static void test_evaluation_partial_ambiguity_reversed(TestState *state)
+{
+    CpRequirement requirement;
+    build_partial_two_case_requirement(state, &requirement, true);
+    check_reversed_missing_pass_fail(state, &requirement);
+    check_reversed_ambiguity_resolution(state, &requirement);
+}
+
+static void test_evaluation_partial_ambiguity_fail_closed(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint point =
+        measured(CP_OPERATING_NOMINAL, q_value(5, 400000, CP_UNIT_V));
+    build_partial_two_case_requirement(state, &requirement, false);
+    requirement.subject[0] = '\0';
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_INVALID_REQUIREMENT
+               && result.case_count == 0U ? 1 : 0,
+               "O3 unrelated missing subject fails closed over ambiguity");
+    build_partial_two_case_requirement(state, &requirement, false);
+    requirement.cases[0].conditions[0].min.unit = CP_UNIT_NONE;
+    requirement.cases[0].conditions[0].max.unit = CP_UNIT_NONE;
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_MISSING_UNIT
+               && result.case_count == 0U ? 1 : 0,
+               "O3 unknown unit beside ambiguity fails closed with reason");
+    build_partial_two_case_requirement(state, &requirement, false);
+    add_quantity(state, &requirement.cases[0], "conflict",
+                 q_value(5, 0, CP_UNIT_V), q_value(3, 0, CP_UNIT_V));
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_INVALID_REQUIREMENT
+               && result.case_count == 0U ? 1 : 0,
+               "O3 contradictory condition fails closed beside ambiguity");
+    CpRequirement truncated;
+    build_valid_power_requirement(state, &truncated);
+    truncated.case_count = CP_REQ_MAX_CASES;
+    for (size_t c = 0U; c < CP_REQ_MAX_CASES; ++c) {
+        truncated.cases[c].condition_count = 0U;
+        truncated.cases[c].point = (CpOperatingPoint)c;
+        for (size_t k = 0U; k < CP_REQ_MAX_CONDITIONS; ++k) {
+            add_quantity(state, &truncated.cases[c], "",
+                         q_value(1, 0, CP_UNIT_V), q_value(1, 0, CP_UNIT_V));
+        }
+    }
+    check_cond(state, cp_requirement_evaluate(&truncated, &point, 1U, &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_INVALID_REQUIREMENT
+               && result.case_count == 0U ? 1 : 0,
+               "O3 truncated validation report fails closed");
+}
+
+static void fill_invalid_conditions(TestState *state,
+                                    CpOperatingCase *operating_case,
+                                    size_t target)
+{
+    for (size_t i = operating_case->condition_count;
+         i < target && i < CP_REQ_MAX_CONDITIONS; ++i) {
+        add_quantity(state, operating_case, "",
+                     q_value(1, 0, CP_UNIT_V), q_value(1, 0, CP_UNIT_V));
+    }
+}
+
+static void test_evaluation_partial_ambiguity_truncation(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementResult result;
+    CpMeasuredPoint point =
+        measured(CP_OPERATING_NOMINAL, q_value(5, 400000, CP_UNIT_V));
+    CpRequirementReport report;
+    build_partial_two_case_requirement(state, &requirement, false);
+    fill_invalid_conditions(state, &requirement.cases[0],
+                            CP_REQ_MAX_CONDITIONS);
+    fill_invalid_conditions(state, &requirement.cases[1],
+                            CP_REQ_MAX_CONDITIONS);
+    requirement.case_count = CP_REQ_MAX_CASES;
+    requirement.cases[2].point = CP_OPERATING_WORST_CASE;
+    requirement.cases[2].condition_count = 0U;
+    fill_invalid_conditions(state, &requirement.cases[2],
+                            CP_REQ_MAX_CONDITIONS);
+    requirement.sources[1] = requirement.sources[0];
+    requirement.verifications[0].stages = 0U;
+    requirement.verifications[1].stages = 0U;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.truncated ? 1 : 0,
+               "O3 truncated ambiguity report builds");
+    check_cond(state, cp_requirement_evaluate(&requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_NOT_CHECKED
+               && result.reason == CP_EVIDENCE_REASON_INVALID_REQUIREMENT
+               && result.case_count == 0U ? 1 : 0,
+               "O3 truncated report beside ambiguity fails closed");
+}
+
 int main(void)
 {
     TestState state = {0};
@@ -2249,6 +2521,10 @@ int main(void)
     test_count_limits(&state);
     test_resolution_capacity(&state);
     test_issue_names_and_invalid_argument_diagnostics(&state);
+    test_evaluation_partial_ambiguity_cases(&state);
+    test_evaluation_partial_ambiguity_reversed(&state);
+    test_evaluation_partial_ambiguity_fail_closed(&state);
+    test_evaluation_partial_ambiguity_truncation(&state);
     if (state.failures != 0) {
         return 1;
     }

@@ -117,6 +117,11 @@ static void evaluate_case(const CpRequirement *requirement,
     result->has_measured = false;
     result->measured.value_micro = 0;
     result->measured.unit = CP_UNIT_NONE;
+    if (cp_requirement_case_is_load_ambiguous(
+            &requirement->cases[case_index])) {
+        result->reason = CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE;
+        return;
+    }
     bool found = false;
     bool duplicate = false;
     size_t index = 0U;
@@ -174,6 +179,47 @@ static void aggregate_result(CpRequirementResult *result)
     }
 }
 
+static bool report_is_ambiguous_only(const CpRequirementReport *report,
+                                     bool report_ok)
+{
+    if (report_ok) {
+        return true;
+    }
+    if (report->truncated || report->count == 0U
+        || report->count > CP_REQ_MAX_DIAGNOSTICS) {
+        return false;
+    }
+    for (size_t i = 0U; i < report->count; ++i) {
+        if (report->items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static CpEvidenceReason rejection_reason(const CpRequirementReport *report)
+{
+    for (size_t i = 0U;
+         i < report->count && i < CP_REQ_MAX_DIAGNOSTICS; ++i) {
+        if (report->items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
+            return reason_from_issue(report->items[i].issue);
+        }
+    }
+    return CP_EVIDENCE_REASON_INVALID_REQUIREMENT;
+}
+
+static void evaluate_cases(const CpRequirement *requirement,
+                           const CpMeasuredPoint *points,
+                           size_t point_count, CpRequirementResult *result)
+{
+    result->case_count = requirement->case_count < CP_REQ_MAX_CASES
+        ? requirement->case_count : CP_REQ_MAX_CASES;
+    for (size_t i = 0U; i < result->case_count; ++i) {
+        evaluate_case(requirement, points, point_count, i, &result->cases[i]);
+    }
+    aggregate_result(result);
+}
+
 bool cp_requirement_evaluate(const CpRequirement *requirement,
                              const CpMeasuredPoint *points, size_t point_count,
                              CpRequirementResult *result)
@@ -186,18 +232,13 @@ bool cp_requirement_evaluate(const CpRequirement *requirement,
     eval_copy_text(result->requirement_id, sizeof result->requirement_id,
                    requirement->id);
     CpRequirementReport report;
-    if (!cp_requirement_validate_one(requirement, &report)) {
+    bool report_ok = cp_requirement_validate_one(requirement, &report);
+    if (!report_is_ambiguous_only(&report, report_ok)) {
         result->state = CP_EVIDENCE_NOT_CHECKED;
-        result->reason = report.count > 0U
-            ? reason_from_issue(report.items[0].issue)
-            : CP_EVIDENCE_REASON_INVALID_REQUIREMENT;
+        result->reason = rejection_reason(&report);
         return true;
     }
-    result->case_count = requirement->case_count;
-    for (size_t i = 0U; i < result->case_count && i < CP_REQ_MAX_CASES; ++i) {
-        evaluate_case(requirement, points, point_count, i, &result->cases[i]);
-    }
-    aggregate_result(result);
+    evaluate_cases(requirement, points, point_count, result);
     return true;
 }
 
