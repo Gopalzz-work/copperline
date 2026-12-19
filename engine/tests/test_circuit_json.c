@@ -1122,7 +1122,7 @@ static int limit_name_capacity_case(TestEnv *env)
                              text.len);
 }
 
-static int limit_type_capacity_case(TestEnv *env)
+static int type_capacity_unknown_case(TestEnv *env)
 {
     CpText text;
     cp_text_init(&text, env->input, sizeof env->input);
@@ -1130,10 +1130,11 @@ static int limit_type_capacity_case(TestEnv *env)
     append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP);
     cp_text_add(&text, "\"}]");
     if (text.failed) {
-        return fail_text("type capacity", "generated input too large");
+        return fail_text("type capacity unknown", "generated input too large");
     }
-    return expect_limit_case(env, "type capacity limit", env->input,
-                             text.len);
+    RejectCase item = {"type capacity unknown", "unsupported_construct",
+                       env->input, text.len};
+    return expect_reject(env, &item);
 }
 
 static int limit_instance_path_case(TestEnv *env)
@@ -1191,7 +1192,7 @@ static int run_limit_cases(TestEnv *env)
         || limit_group_count_case(env) != 0
         || limit_net_count_case(env) != 0
         || limit_name_capacity_case(env) != 0
-        || limit_type_capacity_case(env) != 0
+        || type_capacity_unknown_case(env) != 0
         || limit_instance_path_case(env) != 0
         || limit_json_token_budget_case(env) != 0) {
         return 1;
@@ -1985,7 +1986,7 @@ static const RejectCase builder_encoding_cases[] = {
      "[{\"type\":\"pcb_error\\u00e9\"}]", 0U},
     {"builder error unknown type escaped", "builder_error",
      "[{\"type\":\"unknown_error\\u00e9\"}]", 0U},
-    {"builder error noncontiguous NUL", "malformed_field",
+    {"builder error noncontiguous NUL unknown type", "unsupported_construct",
      "[{\"type\":\"source_err\\u0000or\"}]", 0U},
     {"escaped non-ascii name field", "malformed_field",
      "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u00e9\"}]", 0U}
@@ -2161,6 +2162,469 @@ static int run_precedence_cases(TestEnv *env)
         return 1;
     }
     return 0;
+}
+
+typedef struct {
+    const char *label;
+    const char *reason;
+    const char *prefix;
+    char repeat;
+    unsigned repeat_count;
+    const char *suffix;
+} TypeTextCase;
+
+typedef struct {
+    const char *label;
+    const char *value;
+    bool bad_name;
+    const char *reason;
+} RawTypeCase;
+
+typedef struct {
+    const char *label;
+    const char *first_value;
+    const char *second_value;
+    const char *reason;
+} DuplicateTypeCase;
+
+static const TypeTextCase type_text_cases[] = {
+    {"ignored pcb space", NULL, "pcb_component bad", 'a', 0U, ""},
+    {"ignored schematic space", NULL, "schematic_symbol bad", 'a', 0U, ""},
+    {"ignored pcb escaped nonascii", NULL, "pcb_component\\u00e9", 'a', 0U, ""},
+    {"ignored schematic escaped U+0080", NULL, "schematic_symbol\\u0080", 'a', 0U, ""},
+    {"ignored pcb raw utf8 nonascii", NULL, "pcb_component\xc3\xa9", 'a', 0U, ""},
+    {"ignored schematic raw utf8 nonascii", NULL, "schematic_symbol\xc3\xa9", 'a', 0U, ""},
+    {"ignored pcb escaped NUL", NULL, "pcb_component\\u0000", 'a', 0U, ""},
+    {"ignored schematic escaped control", NULL, "schematic_symbol\\u001f", 'a', 0U, ""},
+    {"ignored pcb simple escapes", NULL, "pcb_component\\n\\t", 'a', 0U, ""},
+    {"ignored pcb escaped quote", NULL, "pcb_component\\\"x", 'a', 0U, ""},
+    {"ignored pcb slash", NULL, "pcb_component/A", 'a', 0U, ""},
+    {"ignored pcb overlong", NULL, "pcb_component", 'a', 140U, ""},
+    {"ignored schematic overlong", NULL, "schematic_symbol", 'b', 200U, ""},
+    {"ignored pcb prefix only", NULL, "pcb_", 'a', 0U, ""},
+    {"ignored schematic prefix only", NULL, "schematic_", 'a', 0U, ""},
+    {"ignored exact source_board", NULL, "source_board", 'a', 0U, ""},
+    {"ignored escaped source_board", NULL, "source_\\u0062oard", 'a', 0U, ""},
+    {"unknown source type", "unsupported_construct", "source_pin", 'a', 0U, ""},
+    {"unknown invalid token", "unsupported_construct", "bad token", 'a', 0U, ""},
+    {"unknown known suffix", "unsupported_construct", "source_componentX", 'a', 0U, ""},
+    {"unknown trailing space", "unsupported_construct", "source_component ", 'a', 0U, ""},
+    {"board suffix unsupported", "unsupported_construct", "source_board2", 'a', 0U, ""},
+    {"board space suffix unsupported", "unsupported_construct", "source_board extra", 'a', 0U, ""},
+    {"board escaped nonascii unsupported", "unsupported_construct", "source_board\\u00e9", 'a', 0U, ""},
+    {"board escaped control unsupported", "unsupported_construct", "source_board\\u0000", 'a', 0U, ""},
+    {"unknown raw utf8", "unsupported_construct", "unknown_thing\xc3\xa9", 'a', 0U, ""},
+    {"unknown escaped nonascii", "unsupported_construct", "unknown_thing\\u00e9", 'a', 0U, ""},
+    {"unknown escaped NUL", "unsupported_construct", "unknown_thing\\u0000", 'a', 0U, ""},
+    {"unknown escaped control", "unsupported_construct", "unknown_thing\\u001f", 'a', 0U, ""},
+    {"unknown simple newline", "unsupported_construct", "unknown_thing\\n", 'a', 0U, ""},
+    {"unknown overlong", "unsupported_construct", "unknown_", 'c', 140U, ""},
+    {"unknown capacity boundary", "unsupported_construct", "", 'a', 127U, ""},
+    {"unknown capacity plus one", "unsupported_construct", "", 'a', 128U, ""},
+    {"unknown noncontiguous error", "unsupported_construct", "source_err\\u0000or", 'a', 0U, ""},
+    {"empty type string", "malformed_field", "", 'a', 0U, ""},
+    {"builder pcb error", "builder_error", "pcb_error", 'a', 0U, ""},
+    {"builder pcb escaped nonascii error", "builder_error", "pcb_error\\u00e9", 'a', 0U, ""},
+    {"builder pcb raw utf8 error", "builder_error", "pcb_error\xc3\xa9", 'a', 0U, ""},
+    {"builder schematic NUL error", "builder_error", "schematic_error\\u0000", 'a', 0U, ""},
+    {"builder source NUL after error", "builder_error", "source_error\\u0000", 'a', 0U, ""},
+    {"builder source NUL before error", "builder_error", "source\\u0000error", 'a', 0U, ""},
+    {"builder pcb space error", "builder_error", "pcb_component bad error", 'a', 0U, ""},
+    {"builder pcb overlong error", "builder_error", "pcb_component", 'a', 140U, "error"},
+    {"builder schematic overlong error", "builder_error", "schematic_symbol", 'b', 140U, "error"},
+    {"builder unknown overlong error", "builder_error", "unknown_", 'c', 140U, "error"},
+    {"builder board suffix error", "builder_error", "source_board", 'd', 140U, "error"},
+    {"builder escaped control then error", "builder_error", "pcb_component\\u0000", 'a', 0U, "error"}
+};
+
+static const RawTypeCase raw_type_cases[] = {
+    {"missing type", NULL, false, "malformed_record"},
+    {"missing type with field error", NULL, true, "malformed_field"},
+    {"null type", "null", true, "malformed_field"},
+    {"number type", "1", true, "malformed_field"},
+    {"boolean true type", "true", true, "malformed_field"},
+    {"boolean false type", "false", true, "malformed_field"},
+    {"array type", "[]", true, "malformed_field"},
+    {"object type", "{}", true, "malformed_field"}
+};
+
+static const DuplicateTypeCase duplicate_type_cases[] = {
+    {"duplicate identical ignored source_board", "\"source_board\"", "\"source_board\"", NULL},
+    {"duplicate identical ignored pcb invalid", "\"pcb_component bad\"", "\"pcb_component bad\"", NULL},
+    {"duplicate two ignored prefixes", "\"pcb_component\"", "\"schematic_symbol\"", NULL},
+    {"duplicate ignored and known", "\"pcb_component\"", "\"source_component\"", "malformed_field"},
+    {"duplicate known and ignored", "\"source_component\"", "\"pcb_component\"", "malformed_field"},
+    {"duplicate ignored and unknown", "\"pcb_component\"", "\"unknown_thing\"", "malformed_field"},
+    {"duplicate unknown and ignored", "\"unknown_thing\"", "\"pcb_component\"", "malformed_field"},
+    {"duplicate exact board and suffix", "\"source_board\"", "\"source_board_extra\"", "malformed_field"},
+    {"duplicate suffix and exact board", "\"source_board_extra\"", "\"source_board\"", "malformed_field"},
+    {"duplicate ignored and null", "\"pcb_component\"", "null", "malformed_field"},
+    {"duplicate ignored and number", "\"pcb_component\"", "1", "malformed_field"},
+    {"duplicate ignored and array", "\"pcb_component\"", "[]", "malformed_field"},
+    {"duplicate ignored and object", "\"pcb_component\"", "{}", "malformed_field"},
+    {"duplicate ignored builder error", "\"pcb_component\"", "\"source_error\"", "builder_error"},
+    {"duplicate builder error ignored", "\"source_error\"", "\"pcb_component\"", "builder_error"},
+    {"duplicate two unknown", "\"unknown_a\"", "\"unknown_b\"", "unsupported_construct"},
+    {"duplicate identical known", "\"source_net\"", "\"source_net\"", "malformed_field"}
+};
+
+static void append_neighbor_component(CpText *text)
+{
+    cp_text_add(text, "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"}");
+}
+
+static void append_neighbor_port(CpText *text)
+{
+    cp_text_add(text, "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}");
+}
+
+static void append_type_literal(CpText *text, const TypeTextCase *item)
+{
+    cp_text_char(text, '"');
+    cp_text_add(text, item->prefix);
+    for (unsigned i = 0U; i < item->repeat_count; ++i) {
+        cp_text_char(text, item->repeat);
+    }
+    cp_text_add(text, item->suffix);
+    cp_text_char(text, '"');
+}
+
+static int check_neighbor_graph(TestEnv *env, const char *label)
+{
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != 0U || env->graph_a.net_pin_count != 0U
+        || cp_circuit_find_component_id(&env->graph_a, "c1") != 0
+        || cp_circuit_find_port(&env->graph_a, "p1") != 0
+        || strcmp(env->graph_a.components[0].source_component_id, "c1") != 0
+        || strcmp(env->graph_a.components[0].instance_path, "/") != 0
+        || strcmp(env->graph_a.pins[0].source_port_id, "p1") != 0
+        || env->graph_a.pins[0].pin_number != 1U
+        || env->graph_a.pins[0].net_index != -1) {
+        return fail_text(label, "valid neighboring graph changed");
+    }
+    return 0;
+}
+
+static int build_type_record_text(CpText *text, const TypeTextCase *item,
+                                  bool type_first)
+{
+    cp_text_char(text, '[');
+    append_neighbor_component(text);
+    cp_text_add(text, ",{");
+    if (type_first) {
+        cp_text_add(text, "\"type\":");
+        append_type_literal(text, item);
+        cp_text_add(text, ",\"name\":\"bad token\",\"name\":\"dup\"");
+    } else {
+        cp_text_add(text, "\"name\":\"bad token\",\"name\":\"dup\",\"type\":");
+        append_type_literal(text, item);
+    }
+    cp_text_add(text, "},");
+    append_neighbor_port(text);
+    cp_text_char(text, ']');
+    return text->failed ? fail_text(item->label, "generated input too large") : 0;
+}
+
+static int run_type_text_case(TestEnv *env, const TypeTextCase *item,
+                              bool type_first)
+{
+    char label[192];
+    CpText name;
+    cp_text_init(&name, label, sizeof label);
+    cp_text_add(&name, item->label);
+    cp_text_add(&name, type_first ? " (type first)" : " (type last)");
+    if (name.failed) {
+        return fail_text(item->label, "type case label too long");
+    }
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    if (build_type_record_text(&text, item, type_first) != 0) {
+        return 1;
+    }
+    if (item->reason != NULL) {
+        RejectCase reject = {label, item->reason, env->input, text.len};
+        return expect_reject(env, &reject);
+    }
+    if (expect_success_text(env, env->input, text.len, label) != 0) {
+        return 1;
+    }
+    return check_neighbor_graph(env, label);
+}
+
+static int run_type_text_matrix(TestEnv *env)
+{
+    const size_t count = sizeof type_text_cases / sizeof type_text_cases[0];
+    int failed = 0;
+    for (size_t i = 0U; i < count; ++i) {
+        if (run_type_text_case(env, &type_text_cases[i], true) != 0) {
+            failed = 1;
+        }
+        if (run_type_text_case(env, &type_text_cases[i], false) != 0) {
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
+static void append_bad_name_fields(CpText *text, bool leading_comma)
+{
+    if (leading_comma) {
+        cp_text_char(text, ',');
+    }
+    cp_text_add(text, "\"name\":\"bad token\",\"name\":\"dup\"");
+}
+
+static void append_raw_type_fields(CpText *text, const RawTypeCase *item,
+                                   bool type_first)
+{
+    if (type_first) {
+        if (item->value != NULL) {
+            cp_text_add(text, "\"type\":");
+            cp_text_add(text, item->value);
+        }
+        if (item->bad_name) {
+            append_bad_name_fields(text, item->value != NULL);
+        }
+        return;
+    }
+    if (item->bad_name) {
+        append_bad_name_fields(text, false);
+    }
+    if (item->value != NULL) {
+        if (item->bad_name) {
+            cp_text_char(text, ',');
+        }
+        cp_text_add(text, "\"type\":");
+        cp_text_add(text, item->value);
+    }
+}
+
+static int build_raw_type_record(CpText *text, const RawTypeCase *item,
+                                 bool type_first)
+{
+    cp_text_char(text, '[');
+    append_neighbor_component(text);
+    cp_text_add(text, ",{");
+    append_raw_type_fields(text, item, type_first);
+    cp_text_add(text, "},");
+    append_neighbor_port(text);
+    cp_text_char(text, ']');
+    return text->failed ? fail_text(item->label, "generated input too large") : 0;
+}
+
+static int run_raw_type_case(TestEnv *env, const RawTypeCase *item,
+                             bool type_first)
+{
+    char label[160];
+    CpText name;
+    cp_text_init(&name, label, sizeof label);
+    cp_text_add(&name, item->label);
+    cp_text_add(&name, type_first ? " (type first)" : " (type last)");
+    if (name.failed) {
+        return fail_text(item->label, "raw type label too long");
+    }
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    if (build_raw_type_record(&text, item, type_first) != 0) {
+        return 1;
+    }
+    RejectCase reject = {label, item->reason, env->input, text.len};
+    return expect_reject(env, &reject);
+}
+
+static int run_raw_type_matrix(TestEnv *env)
+{
+    const size_t count = sizeof raw_type_cases / sizeof raw_type_cases[0];
+    int failed = 0;
+    for (size_t i = 0U; i < count; ++i) {
+        if (run_raw_type_case(env, &raw_type_cases[i], true) != 0) {
+            failed = 1;
+        }
+        if (run_raw_type_case(env, &raw_type_cases[i], false) != 0) {
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
+static int build_duplicate_record(CpText *text, const DuplicateTypeCase *item,
+                                  bool reversed)
+{
+    cp_text_char(text, '[');
+    append_neighbor_component(text);
+    cp_text_add(text, ",{");
+    if (!reversed) {
+        cp_text_add(text, "\"type\":");
+        cp_text_add(text, item->first_value);
+        cp_text_add(text, ",\"type\":");
+        cp_text_add(text, item->second_value);
+        cp_text_add(text, ",\"name\":\"bad token\"");
+    } else {
+        cp_text_add(text, "\"name\":\"bad token\",\"type\":");
+        cp_text_add(text, item->second_value);
+        cp_text_add(text, ",\"type\":");
+        cp_text_add(text, item->first_value);
+    }
+    cp_text_add(text, "},");
+    append_neighbor_port(text);
+    cp_text_char(text, ']');
+    return text->failed ? fail_text(item->label, "generated input too large") : 0;
+}
+
+static int run_duplicate_type_case(TestEnv *env,
+                                   const DuplicateTypeCase *item, bool reversed)
+{
+    char label[192];
+    CpText name;
+    cp_text_init(&name, label, sizeof label);
+    cp_text_add(&name, item->label);
+    cp_text_add(&name, reversed ? " (reversed)" : " (forward)");
+    if (name.failed) {
+        return fail_text(item->label, "duplicate type label too long");
+    }
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    if (build_duplicate_record(&text, item, reversed) != 0) {
+        return 1;
+    }
+    if (item->reason != NULL) {
+        RejectCase reject = {label, item->reason, env->input, text.len};
+        return expect_reject(env, &reject);
+    }
+    if (expect_success_text(env, env->input, text.len, label) != 0) {
+        return 1;
+    }
+    return check_neighbor_graph(env, label);
+}
+
+static int run_duplicate_type_matrix(TestEnv *env)
+{
+    const size_t count = sizeof duplicate_type_cases
+        / sizeof duplicate_type_cases[0];
+    int failed = 0;
+    for (size_t i = 0U; i < count; ++i) {
+        if (run_duplicate_type_case(env, &duplicate_type_cases[i], false) != 0) {
+            failed = 1;
+        }
+        if (run_duplicate_type_case(env, &duplicate_type_cases[i], true) != 0) {
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
+static int type_error_field_case(TestEnv *env, const char *label, // NOLINT(bugprone-easily-swappable-parameters)
+                                 bool type_first, bool overlong)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    append_neighbor_component(&text);
+    cp_text_add(&text, ",{");
+    if (type_first) {
+        cp_text_add(&text, "\"type\":\"");
+        if (overlong) {
+            cp_text_add(&text, "pcb_");
+            append_repeat(&text, 'a', 140U);
+        } else {
+            cp_text_add(&text, "pcb_component bad");
+        }
+        cp_text_add(&text, "\",\"error_type\":12}");
+    } else {
+        cp_text_add(&text, "\"error_type\":12,\"type\":\"");
+        if (overlong) {
+            cp_text_add(&text, "pcb_");
+            append_repeat(&text, 'a', 140U);
+        } else {
+            cp_text_add(&text, "pcb_component bad");
+        }
+        cp_text_add(&text, "\"}");
+    }
+    cp_text_add(&text, ",");
+    append_neighbor_port(&text);
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase reject = {label, "builder_error", env->input, text.len};
+    return expect_reject(env, &reject);
+}
+
+static int run_type_syntax_cases(TestEnv *env)
+{
+    static const RejectCase syntax_cases[] = {
+        {"ignored type raw control", "invalid_json",
+         "[{\"type\":\"pcb_component\x01\"}]", 0U},
+        {"ignored type raw unit separator", "invalid_json",
+         "[{\"type\":\"schematic_symbol\x1f\"}]", 0U},
+        {"ignored type raw newline", "invalid_json",
+         "[{\"type\":\"pcb_component\x0a\"}]", 0U},
+        {"ignored type invalid utf8", "invalid_json",
+         "[{\"type\":\"pcb_component\xff\"}]", 0U},
+        {"ignored type truncated utf8", "invalid_json",
+         "[{\"type\":\"pcb_component\xc3\x28\"}]", 0U},
+        {"ignored type bad escape", "invalid_json",
+         "[{\"type\":\"pcb_component\\q\"}]", 0U},
+        {"ignored type trailing comma", "invalid_json",
+         "[{\"type\":\"pcb_component\",}]", 0U}
+    };
+    const size_t count = sizeof syntax_cases / sizeof syntax_cases[0];
+    if (reject_sequence(env, syntax_cases, count) != 0) {
+        return 1;
+    }
+    static const char raw_nul_pcb[] = "[{\"type\":\"pcb_component\0\"}]";
+    RejectCase nul_case = {"ignored type raw NUL", "invalid_json",
+                           raw_nul_pcb, sizeof raw_nul_pcb - 1U};
+    return expect_reject(env, &nul_case);
+}
+
+static int type_record_limit_case(TestEnv *env)
+{
+    size_t len = 0U;
+    if (build_repeated_records(env, "{\"type\":\"pcb_component bad\"}",
+                               (size_t)CP_CIRCUIT_MAX_RECORDS + 1U,
+                               &len) != 0) {
+        return 1;
+    }
+    return expect_limit_case(env, "record count limit invalid ignored type",
+                             env->input, len);
+}
+
+static int run_type_classification_cases(TestEnv *env)
+{
+    int failed = 0;
+    if (run_type_text_matrix(env) != 0) {
+        failed = 1;
+    }
+    if (run_raw_type_matrix(env) != 0) {
+        failed = 1;
+    }
+    if (run_duplicate_type_matrix(env) != 0) {
+        failed = 1;
+    }
+    if (type_error_field_case(env, "type error_type invalid first",
+                              true, false) != 0) {
+        failed = 1;
+    }
+    if (type_error_field_case(env, "type error_type invalid last",
+                              false, false) != 0) {
+        failed = 1;
+    }
+    if (type_error_field_case(env, "type error_type overlong first",
+                              true, true) != 0) {
+        failed = 1;
+    }
+    if (type_error_field_case(env, "type error_type overlong last",
+                              false, true) != 0) {
+        failed = 1;
+    }
+    if (run_type_syntax_cases(env) != 0) {
+        failed = 1;
+    }
+    if (type_record_limit_case(env) != 0) {
+        failed = 1;
+    }
+    return failed;
 }
 
 static const RejectCase required_identity_cases[] = {
@@ -2602,6 +3066,7 @@ static int run_env_groups(TestEnv *env, int *checks)
         run_extended_boundaries,
         run_builder_encoding_cases,
         run_precedence_cases,
+        run_type_classification_cases,
         run_required_identity_cases,
         run_null_storage_cases
     };

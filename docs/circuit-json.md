@@ -12,7 +12,7 @@ Unknown fields are ignored. An accepted record type accepts only `type` and the 
 
 ### Accepted records
 
-All identifier and name fields are nonempty printable ASCII tokens. A token has bytes 33 to 126 and has no double quote. Identifier fields and `source_group` names reject `/`. Component display names and net names accept `/`. An identifier can have at most 63 bytes. A name or type can have at most 127 bytes. A `source_group` name also rejects the names `.` and `..`.
+All identifier and name fields are nonempty printable ASCII tokens. A token has bytes 33 to 126 and has no double quote. Identifier fields and `source_group` names reject `/`. Component display names and net names accept `/`. An identifier can have at most 63 bytes. A name can have at most 127 bytes. A `source_group` name also rejects the names `.` and `..`. A record `type` is classified from its decoded string before token, ASCII and capacity checks as described below.
 
 A required identifier field does not accept `null`; a `null`, missing, empty or wrong-type value returns `malformed_field`. Of the documented fields for accepted records, only `source_component.source_group_id` and `source_group.parent_source_group_id` accept JSON `null`. For `source_component`, an absent or `null` `source_group_id` gives the root instance path `/`. For `source_group`, an absent or `null` `parent_source_group_id` makes a top-level group, while `source_group_id` is required and must be a nonempty identifier.
 
@@ -27,7 +27,11 @@ A required identifier field does not accept `null`; a `null`, missing, empty or 
 
 Fields such as `ftype`, `manufacturer_part_number`, `resistance`, `is_subcircuit` and `name` on a trace are ignored.
 
-Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. JSON syntax and global document limits are still validated. Builder errors are checked first for all records: a decoded `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`. Except for builder errors, ignored records ignore field-level checks: duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject an ignored record, and it retains no fields. Unknown record types are rejected with reason `unsupported_construct`. That check runs after builder errors, JSON syntax checks and global limits, and before field-level errors.
+Records with a decoded `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. Classification uses the decoded string independently of field token, ASCII and capacity checks. An ignored `type` can contain spaces, non-ASCII text, escaped controls or an overlong suffix and is still ignored. `source_board` matches only the exact string; suffixed lookalikes such as `source_board_extra` are not ignored. JSON syntax and global document limits are still validated.
+
+Builder errors are checked first for all records: a decoded `type` that contains the ASCII substring `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix or after the type storage capacity. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls; a non-ASCII or control character interrupts the substring. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`.
+
+Except for builder errors, ignored records ignore field-level checks: duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject an ignored record, and it retains no fields. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field` unless a builder error applies; repeated `type` fields that both classify as ignored remain ignored. A nonempty string `type` that is neither accepted nor ignored returns `unsupported_construct`, even when its token, ASCII or capacity checks fail. That check runs after builder errors, JSON syntax checks and global limits, and before field-level errors.
 
 ### Unsupported electrical constructs
 
@@ -88,16 +92,17 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 
 ### Validation precedence
 
-Checks run in this order. The first failure sets the error:
+Checks run in this order. The first failure sets the error. The decoded `type` is classified independently of token, ASCII and type-capacity checks:
 
 1. JSON syntax, valid UTF-8, raw control rejection and global document limits (input size, record count, nesting depth, token budget).
-2. Builder error: any record with an `error_type` field or a decoded `type` that contains `error`.
-3. If the decoded `type` is empty: return the first recorded field error when one exists, otherwise `malformed_record`.
-4. Ignored record types are skipped. Unknown record types return `unsupported_construct`.
-5. For accepted record types, a known field that is not valid for the record type returns `malformed_field`.
-6. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
-7. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
-8. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
+2. Builder error: any record with an `error_type` field or a decoded `type` that contains the ASCII substring `error`.
+3. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field`.
+4. If the record has a missing, empty or non-string `type`: return the first recorded field error when one exists, otherwise `malformed_record`.
+5. Ignored record types are skipped. Unknown nonempty string record types return `unsupported_construct`.
+6. For accepted record types, a known field that is not valid for the record type returns `malformed_field`.
+7. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
+8. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
+9. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
 
 | Reason | Meaning |
 | --- | --- |
@@ -105,7 +110,7 @@ Checks run in this order. The first failure sets the error:
 | `invalid_json` | Malformed JSON, invalid UTF-8 in a string, a raw control byte in a string, trailing data or broken number/literal syntax. |
 | `invalid_root` | The root value is not a JSON array. |
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
-| `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
+| `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, duplicate `type` fields conflict, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
 | `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
 | `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
 | `ambiguous_group` | Multiple root groups or two groups that resolve to the same instance path. |
@@ -117,7 +122,7 @@ Checks run in this order. The first failure sets the error:
 | `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
 | `missing_unit_mapping` | A multi-unit component has no mapping, a mapping has an empty `units` array, or the mapping misses a unit or physical pin. |
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
-| `unsupported_construct` | An unsupported record type, trace connection shape or nonempty net group scoping. |
+| `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape or nonempty net group scoping. |
 | `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
 | `limit_exceeded` | A documented size, count, depth, token, path or storage budget is exceeded. |
 
@@ -139,10 +144,11 @@ Checks run in this order. The first failure sets the error:
 | Units per component | 32 |
 | `pin_number` | 1 to 9999 |
 | Identifier field capacity | 64 bytes including the null byte (63 characters) |
-| Name and type capacity | 128 bytes including the null byte (127 characters) |
+| Name capacity | 128 bytes including the null byte (127 characters) |
+| Type storage capacity | 128 bytes including the null byte (127 stored characters); classification uses the decoded text without this cap |
 | Instance path capacity | 512 bytes including the null byte (511 characters) |
 
-Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record string capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them.
+Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record identifier, name and array-element capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them. Type storage capacity does not reject input: ignored overlong types are ignored and overlong unknown nonempty string types return `unsupported_construct`.
 
 ## Public C API
 

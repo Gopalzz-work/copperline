@@ -39,6 +39,7 @@ typedef struct {
     char *out;
     size_t cap;
     size_t used;
+    size_t total;
     bool fits;
     bool ascii;
     bool closed;
@@ -53,6 +54,19 @@ typedef struct {
     bool overflow;
     unsigned value;
 } NumScan;
+
+typedef enum {
+    TO_NONE = 0,
+    TO_INVALID,
+    TO_IGNORED,
+    TO_UNKNOWN,
+    TO_GROUP,
+    TO_COMPONENT,
+    TO_PORT,
+    TO_NET,
+    TO_TRACE,
+    TO_MAPPING
+} TypeOutcome;
 
 static const unsigned RF_TYPE = 0x0001U;
 static const unsigned RF_COMPONENT_ID = 0x0002U;
@@ -96,6 +110,9 @@ typedef struct {
     unsigned map_pins[CP_CIRCUIT_MAX_PINS];
     unsigned map_pin_count;
     bool type_has_error;
+    TypeOutcome type_outcome;
+    unsigned type_observations;
+    bool type_ambiguous;
     const char *error_reason;
     const char *error_message;
     const char *error_recovery;
@@ -288,6 +305,18 @@ static bool text_contains(const char *text, const char *word)
     return false;
 }
 
+static bool text_head_is(const char *text, size_t len, const char *literal)
+{
+    size_t i = 0U;
+    while (literal[i] != '\0') {
+        if (i >= len || text[i] != literal[i]) {
+            return false;
+        }
+        i++;
+    }
+    return (bool)(len == i);
+}
+
 static bool text_has_char(const char *text, char value)
 {
     for (size_t i = 0U; text[i] != '\0'; ++i) {
@@ -349,6 +378,7 @@ static void watch_error_char(StrScan *s, char c)
 static void emit_char(StrScan *s, char c)
 {
     watch_error_char(s, c);
+    s->total++;
     if (s->out == NULL) {
         return;
     }
@@ -632,9 +662,22 @@ static void record_reset(Record *rec)
     rec->map_unit_count = 0U;
     rec->map_pin_count = 0U;
     rec->type_has_error = false;
+    rec->type_outcome = TO_NONE;
+    rec->type_observations = 0U;
+    rec->type_ambiguous = false;
     rec->error_reason = NULL;
     rec->error_message = NULL;
     rec->error_recovery = NULL;
+}
+
+static void note_type_outcome(Record *rec, TypeOutcome outcome)
+{
+    if (rec->type_observations == 0U) {
+        rec->type_outcome = outcome;
+    } else if (rec->type_outcome != outcome) {
+        rec->type_ambiguous = true;
+    }
+    rec->type_observations++;
 }
 
 static void frame_reset(PFrame *frame, bool is_object, bool capture,
@@ -683,31 +726,56 @@ static unsigned allowed_mask(RecordKind kind)
     }
 }
 
-static RecordKind record_kind(const char *type)
+static TypeOutcome classify_decoded_type(const char *text, size_t total)
 {
-    if (cp_text_is(type, "source_group")) {
-        return RK_GROUP;
+    if (total == 0U) {
+        return TO_INVALID;
     }
-    if (cp_text_is(type, "source_component")) {
-        return RK_COMPONENT;
+    if (text_head_is(text, total, "source_group")) {
+        return TO_GROUP;
     }
-    if (cp_text_is(type, "source_port")) {
-        return RK_PORT;
+    if (text_head_is(text, total, "source_component")) {
+        return TO_COMPONENT;
     }
-    if (cp_text_is(type, "source_net")) {
-        return RK_NET;
+    if (text_head_is(text, total, "source_port")) {
+        return TO_PORT;
     }
-    if (cp_text_is(type, "source_trace")) {
-        return RK_TRACE;
+    if (text_head_is(text, total, "source_net")) {
+        return TO_NET;
     }
-    if (cp_text_is(type, "copperline_unit_mapping")) {
-        return RK_MAPPING;
+    if (text_head_is(text, total, "source_trace")) {
+        return TO_TRACE;
     }
-    if (text_prefix(type, "pcb_") || text_prefix(type, "schematic_")
-        || cp_text_is(type, "source_board")) {
+    if (text_head_is(text, total, "copperline_unit_mapping")) {
+        return TO_MAPPING;
+    }
+    if (text_prefix(text, "pcb_") || text_prefix(text, "schematic_")
+        || text_head_is(text, total, "source_board")) {
+        return TO_IGNORED;
+    }
+    return TO_UNKNOWN;
+}
+
+static RecordKind record_kind(TypeOutcome outcome)
+{
+    switch (outcome) {
+    case TO_IGNORED:
         return RK_IGNORED;
+    case TO_GROUP:
+        return RK_GROUP;
+    case TO_COMPONENT:
+        return RK_COMPONENT;
+    case TO_PORT:
+        return RK_PORT;
+    case TO_NET:
+        return RK_NET;
+    case TO_TRACE:
+        return RK_TRACE;
+    case TO_MAPPING:
+        return RK_MAPPING;
+    default:
+        return RK_UNKNOWN;
     }
-    return RK_UNKNOWN;
 }
 
 static bool record_has_builder_error(const Parser *p)
@@ -1087,7 +1155,12 @@ static bool commit_record(Parser *p)
         return parser_fail(p, "builder_error",
             "Circuit JSON contains a builder error record.", RECOVERY_FIX);
     }
-    if (rec->type[0] == '\0') {
+    if (rec->type_ambiguous) {
+        return parser_fail(p, "malformed_field",
+            "A record contains conflicting duplicate type fields.",
+            RECOVERY_FIX);
+    }
+    if (rec->type_outcome == TO_NONE || rec->type_outcome == TO_INVALID) {
         if (rec->error_reason != NULL) {
             return parser_fail(p, rec->error_reason, rec->error_message,
                                rec->error_recovery);
@@ -1095,7 +1168,7 @@ static bool commit_record(Parser *p)
         return parser_fail(p, "malformed_record",
             "A record object must contain a type field.", RECOVERY_FIX);
     }
-    RecordKind kind = record_kind(rec->type);
+    RecordKind kind = record_kind(rec->type_outcome);
     if (kind == RK_IGNORED) {
         return true;
     }
@@ -1188,6 +1261,9 @@ static bool plan_record_field_container(Parser *p, bool is_obj,
         return true;
     }
     if (known_scalar) {
+        if (cp_text_is(frame->key, "type")) {
+            note_type_outcome(&p->rec, TO_INVALID);
+        }
         record_error(&p->rec, "malformed_field",
                      "A Circuit JSON scalar field has a container value.");
     }
@@ -1583,7 +1659,7 @@ static bool parse_string_scalar(Parser *p, ScalarPlan plan)
     bool capture = (bool)(plan.field != SC_IGNORE
                           && plan.field != SC_ERROR_TYPE);
     StrScan scan = {p->text, p->len, p->pos, capture ? token : NULL,
-                    capture ? sizeof token : 0U, 0U, true, true, false,
+                    capture ? sizeof token : 0U, 0U, 0U, true, true, false,
                     false, 0U, false};
     scan.watch_error = (bool)(plan.field == SC_TYPE);
     ScanStatus status = scan_string(&scan);
@@ -1600,8 +1676,12 @@ static bool parse_string_scalar(Parser *p, ScalarPlan plan)
     if (!capture) {
         return true;
     }
-    if (plan.field == SC_TYPE && scan.error_seen) {
-        p->rec.type_has_error = true;
+    if (plan.field == SC_TYPE) {
+        if (scan.error_seen) {
+            p->rec.type_has_error = true;
+        }
+        note_type_outcome(&p->rec,
+                          classify_decoded_type(token, scan.total));
     }
     if (!scan.fits) {
         record_limit(&p->rec, "A string field exceeds the documented capacity.");
@@ -1649,6 +1729,9 @@ static bool parse_number_scalar(Parser *p, ScalarPlan plan)
     if (plan.field == SC_IGNORE || plan.field == SC_ERROR_TYPE) {
         return true;
     }
+    if (plan.field == SC_TYPE) {
+        note_type_outcome(&p->rec, TO_INVALID);
+    }
     if (!string_field_is_number(plan.field)) {
         record_error(&p->rec, "malformed_field",
                      "A string Circuit JSON field has a number value.");
@@ -1688,6 +1771,9 @@ static bool parse_literal_scalar(Parser *p, ScalarPlan plan, char c)
     if (c == 'n' && plan.field == SC_PARENT_GROUP_ID) {
         p->rec.has_parent = false;
         return true;
+    }
+    if (plan.field == SC_TYPE) {
+        note_type_outcome(&p->rec, TO_INVALID);
     }
     record_error(&p->rec, "malformed_field",
                  "A Circuit JSON field has an incompatible literal value.");
@@ -1756,7 +1842,7 @@ static bool parse_key(Parser *p)
                            RECOVERY_FIX);
     }
     StrScan scan = {p->text, p->len, p->pos, frame->key, sizeof frame->key,
-                    0U, true, true, false, false, 0U, false};
+                    0U, 0U, true, true, false, false, 0U, false};
     ScanStatus status = scan_string(&scan);
     if (status == STR_SYNTAX) {
         return parser_fail(p, "invalid_json", "Malformed JSON object key.",
