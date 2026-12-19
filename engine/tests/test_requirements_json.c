@@ -149,6 +149,487 @@ static bool condition_is(const CpCondition *condition, const char *name,
                   && quantity_is(condition->max, max_micro, unit));
 }
 
+static const char TRACE_PREFIX[] =
+    "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#x\","
+    "\"source_excerpt\":\"e\",\"subject\":\"X\",\"point\":\"nominal\","
+    "\"condition_name\":\"load\"";
+static const char TRACE_SUFFIX[] =
+    ",\"resolved_mode\":\"continuous\","
+    "\"resolution_source\":\"engineer:r\"}";
+
+static bool build_trace_document(char *out, size_t cap, size_t *len,
+                                 const char *fields)
+{
+    if (out == NULL || cap == 0U || len == NULL || fields == NULL) {
+        return false;
+    }
+    size_t used = 0U;
+    out[0] = '\0';
+    bool ok = (bool)(append_text(out, cap, &used, TRACE_PREFIX)
+                     && append_text(out, cap, &used, fields)
+                     && append_text(out, cap, &used, TRACE_SUFFIX));
+    if (ok) {
+        *len = used;
+    }
+    return ok;
+}
+
+static void expect_trace_status(TestState *state, const char *fields,
+                                CpRequirementsLoadStatus expected,
+                                const char *label)
+{
+    char trace[1024] = {0};
+    size_t trace_len = 0U;
+    char json[4096] = {0};
+    size_t len = 0U;
+    bool built = (bool)(
+        build_trace_document(trace, sizeof trace, &trace_len, fields)
+        && build_document(json, sizeof json, &len, "", trace));
+    check_cond(state, built ? 1 : 0, "trace document builds");
+    expect_status(state, json, expected, label);
+}
+
+static void expect_trace_ok(TestState *state, const char *fields,
+                            CpRequirementsDocument *document,
+                            const char *label)
+{
+    char trace[1024] = {0};
+    size_t trace_len = 0U;
+    char json[4096] = {0};
+    size_t len = 0U;
+    set_sentinel(document);
+    bool built = (bool)(
+        build_trace_document(trace, sizeof trace, &trace_len, fields)
+        && build_document(json, sizeof json, &len, "", trace));
+    check_cond(state, built ? 1 : 0, "trace document builds");
+    if (!built) {
+        return;
+    }
+    CpRequirementsLoadStatus status = cp_requirements_load(json, len,
+                                                           document);
+    check_cond(state, status == CP_REQ_LOAD_OK
+               && document->resolution_count == 1U ? 1 : 0, label);
+}
+
+typedef struct {
+    const char *fields;
+    int64_t min_micro;
+    int64_t max_micro;
+    const char *label;
+    CpUnit min_unit;
+    CpUnit max_unit;
+} TraceControl;
+
+static void test_trace_quantity_controls(TestState *state)
+{
+    static const TraceControl cases[] = {
+        {",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         INT64_C(1000000), INT64_C(2000000), "trace ordered range loads",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"min\":{\"value\":2,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         INT64_C(2000000), INT64_C(2000000), "trace equal bounds load",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"min\":{\"value\":1000,\"unit\":\"mA\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         INT64_C(1000000000), INT64_C(2000000), "trace compatible scaled range loads",
+         CP_UNIT_MA, CP_UNIT_A},
+        {",\"min\":{\"value\":1000,\"unit\":\"mA\"},"
+         "\"max\":{\"value\":1,\"unit\":\"A\"}",
+         INT64_C(1000000000), INT64_C(1000000), "trace compatible scaled equal bounds load",
+         CP_UNIT_MA, CP_UNIT_A},
+        {",\"max\":{\"value\":2,\"unit\":\"A\"},"
+         "\"min\":{\"value\":1,\"unit\":\"A\"}",
+         INT64_C(1000000), INT64_C(2000000), "trace max-before-min permutation loads",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"min\":{\"unit\":\"mA\",\"value\":1000},"
+         "\"max\":{\"unit\":\"A\",\"value\":2}",
+         INT64_C(1000000000), INT64_C(2000000),
+         "trace endpoint key-order permutation loads", CP_UNIT_MA, CP_UNIT_A}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpRequirementsDocument document;
+        expect_trace_ok(state, cases[i].fields, &document, cases[i].label);
+        check_cond(state, document.resolution_count == 1U
+                   && quantity_is(document.resolutions[0].min,
+                                  cases[i].min_micro, cases[i].min_unit)
+                   && quantity_is(document.resolutions[0].max,
+                                  cases[i].max_micro, cases[i].max_unit) ? 1 : 0,
+                   cases[i].label);
+    }
+}
+
+static void test_trace_scalar_and_absent_controls(TestState *state)
+{
+    static const TraceControl cases[] = {
+        {",\"unit\":\"A\",\"min\":1,\"max\":2",
+         INT64_C(1000000), INT64_C(2000000), "trace scalar bounds with parent unit load",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"min\":1,\"max\":2,\"unit\":\"A\"",
+         INT64_C(1000000), INT64_C(2000000), "trace scalar bounds with unit-last permutation load",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         INT64_C(1000000), INT64_C(2000000), "trace matching parent and object units load",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"unit\":\"A\",\"min\":1,"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         INT64_C(1000000), INT64_C(2000000), "trace scalar min with matching object max loads",
+         CP_UNIT_A, CP_UNIT_A},
+        {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":2",
+         INT64_C(1000000), INT64_C(2000000), "trace object min with matching scalar max loads",
+         CP_UNIT_A, CP_UNIT_A},
+        {"", 0, 0, "trace absent bounds load",
+         CP_UNIT_NONE, CP_UNIT_NONE}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpRequirementsDocument document;
+        expect_trace_ok(state, cases[i].fields, &document, cases[i].label);
+        check_cond(state, document.resolution_count == 1U
+                   && quantity_is(document.resolutions[0].min,
+                                  cases[i].min_micro, cases[i].min_unit)
+                   && quantity_is(document.resolutions[0].max,
+                                  cases[i].max_micro, cases[i].max_unit) ? 1 : 0,
+                   cases[i].label);
+    }
+}
+
+typedef struct {
+    const char *fields;
+    const char *label;
+} TraceReject;
+
+static void run_trace_rejections(TestState *state, const TraceReject *cases,
+                                 size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        expect_trace_status(state, cases[i].fields,
+                            CP_REQ_LOAD_INVALID_RESOLUTION,
+                            cases[i].label);
+    }
+}
+
+static void test_trace_quantity_rejections(TestState *state)
+{
+    static const TraceReject cases[] = {
+        {",\"min\":{\"value\":3,\"unit\":\"A\"},"
+         "\"max\":{\"value\":1,\"unit\":\"A\"}",
+         "trace rejected reversed 3A..1A"},
+        {",\"max\":{\"value\":1,\"unit\":\"A\"},"
+         "\"min\":{\"value\":3,\"unit\":\"A\"}",
+         "trace rejected reversed max-before-min permutation"},
+        {",\"min\":{\"value\":2,\"unit\":\"A\"},"
+         "\"max\":{\"value\":1500,\"unit\":\"mA\"}",
+         "trace rejected reversed scaled units"},
+        {",\"unit\":\"A\",\"min\":3,\"max\":1",
+         "trace rejected reversed scalar bounds"},
+        {",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"V\"}",
+         "trace rejected incompatible A..V units"},
+        {",\"min\":{\"value\":2,\"unit\":\"V\"},"
+         "\"max\":{\"value\":1,\"unit\":\"A\"}",
+         "trace rejected incompatible V..A units"},
+        {",\"min\":{\"value\":1,\"unit\":\"V\"},"
+         "\"max\":{\"value\":2,\"unit\":\"V\"}",
+         "trace rejected ordered non-current voltage bounds"},
+        {",\"unit\":\"V\",\"min\":1,\"max\":2",
+         "trace rejected scalar non-current voltage bounds"},
+        {",\"min\":{\"value\":1,\"unit\":\"A\"}",
+         "trace rejected missing maximum bound"},
+        {",\"max\":{\"value\":2,\"unit\":\"A\"}",
+         "trace rejected missing minimum bound"},
+        {",\"min\":{\"value\":9223372.036855,\"unit\":\"A\"},"
+         "\"max\":{\"value\":9223372.036855,\"unit\":\"A\"}",
+         "trace rejected canonical overflow bounds"}
+    };
+    run_trace_rejections(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_trace_unit_rejections(TestState *state)
+{
+    static const TraceReject cases[] = {
+        {",\"unit\":\"A\"",
+         "trace rejected unit with no bounds"},
+        {",\"min\":1,\"max\":2",
+         "trace rejected scalar bounds without parent unit"},
+        {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"mA\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         "trace rejected parent unit conflicting with object unit"},
+        {",\"min\":{\"value\":1,\"unit\":\"mA\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"},\"unit\":\"A\"",
+         "trace rejected parent unit conflict with unit-last permutation"},
+        {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"V\"},"
+         "\"max\":{\"value\":2,\"unit\":\"V\"}",
+         "trace rejected parent unit conflict across dimensions"},
+        {",\"unit\":\"A\",\"min\":1,"
+         "\"max\":{\"value\":2,\"unit\":\"mA\"}",
+         "trace rejected scalar parent conflicting with object max"},
+        {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"mA\"},"
+         "\"max\":2",
+         "trace rejected object min conflicting with scalar parent"},
+        {",\"unit\":\"V\",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}",
+         "trace rejected parent voltage with current bounds"}
+    };
+    run_trace_rejections(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static const char UNIT_LIMITS_OK[] =
+    "{\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+    "\"max\":{\"value\":5.25,\"unit\":\"V\"}}";
+static const char UNIT_CONDITION_OK[] =
+    "{\"name\":\"input\",\"min\":1,\"max\":2,\"unit\":\"V\"}";
+
+static bool build_unit_document(char *out, size_t cap, size_t *len,
+                                const char *limits, const char *conditions)
+{
+    if (out == NULL || len == NULL || limits == NULL || conditions == NULL
+        || cap == 0U) {
+        return false;
+    }
+    char requirement[2048] = {0};
+    size_t used = 0U;
+    bool ok = (bool)(
+        append_text(requirement, sizeof requirement, &used,
+                    "{\"id\":\"R-1\",\"sources\":[{\"reference\":"
+                    "\"brief#x\"}],\"subject\":\"X\",\"measurement\":"
+                    "\"voltage\",\"limits\":")
+        && append_text(requirement, sizeof requirement, &used, limits)
+        && append_text(requirement, sizeof requirement, &used,
+                       ",\"operating_points\":[{\"point\":\"nominal\","
+                       "\"conditions\":[")
+        && append_text(requirement, sizeof requirement, &used, conditions)
+        && append_text(requirement, sizeof requirement, &used,
+                       "]}],\"verification\":[{\"name\":\"v\","
+                       "\"kind\":\"bench\",\"required_at\":"
+                       "[\"schematic\"]}]}"));
+    if (!ok) {
+        return false;
+    }
+    return build_document(out, cap, len, requirement, NULL);
+}
+
+static void expect_unit_status(TestState *state, const char *limits,
+                               const char *conditions,
+                               CpRequirementsLoadStatus expected,
+                               const char *label)
+{
+    char json[4096] = {0};
+    size_t len = 0U;
+    bool built = build_unit_document(json, sizeof json, &len, limits,
+                                     conditions);
+    check_cond(state, built ? 1 : 0, "unit document builds");
+    expect_status(state, json, expected, label);
+}
+
+typedef struct {
+    const char *limits;
+    const char *conditions;
+    CpRequirementsLoadStatus expected;
+    const char *label;
+} UnitCase;
+
+static void run_unit_cases(TestState *state, const UnitCase *cases,
+                           size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        expect_unit_status(state, cases[i].limits, cases[i].conditions,
+                           cases[i].expected, cases[i].label);
+    }
+}
+
+static void test_limit_unit_controls(TestState *state)
+{
+    static const UnitCase cases[] = {
+        {"{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit scalar bounds with parent unit load"},
+        {"{\"unit\":\"V\",\"min\":4.75,\"max\":5.25}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit scalar bounds with unit-first permutation load"},
+        {"{\"unit\":\"V\",\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+         "\"max\":5.25}", UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit matching parent and object min load"},
+        {"{\"unit\":\"V\",\"min\":4.75,"
+         "\"max\":{\"value\":5.25,\"unit\":\"V\"}}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit matching parent and object max load"},
+        {"{\"unit\":\"V\",\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+         "\"max\":{\"value\":5.25,\"unit\":\"V\"}}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit matching parent and object bounds load"},
+        {"{\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+         "\"max\":{\"value\":5250,\"unit\":\"mV\"}}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_OK,
+         "limit compatible scaled units load"}
+    };
+    run_unit_cases(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_limit_unit_values(TestState *state)
+{
+    CpRequirementsDocument document;
+    char json[4096] = {0};
+    size_t len = 0U;
+    bool built = build_unit_document(
+        json, sizeof json, &len,
+        "{\"unit\":\"V\",\"min\":4.75,"
+        "\"max\":{\"value\":5.25,\"unit\":\"V\"}}",
+        UNIT_CONDITION_OK);
+    check_cond(state, built ? 1 : 0, "limit mixed parent control builds");
+    set_sentinel(&document);
+    check_cond(state, built && cp_requirements_load(json, len, &document)
+               == CP_REQ_LOAD_OK
+               && quantity_is(document.requirements.requirements[0].limits.min,
+                              INT64_C(4750000), CP_UNIT_V)
+               && quantity_is(document.requirements.requirements[0].limits.max,
+                              INT64_C(5250000), CP_UNIT_V) ? 1 : 0,
+               "limit mixed parent scalar and object values preserved");
+    built = build_unit_document(
+        json, sizeof json, &len,
+        "{\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+        "\"max\":{\"value\":5250,\"unit\":\"mV\"}}",
+        UNIT_CONDITION_OK);
+    check_cond(state, built ? 1 : 0, "limit scaled control builds");
+    set_sentinel(&document);
+    check_cond(state, built && cp_requirements_load(json, len, &document)
+               == CP_REQ_LOAD_OK
+               && quantity_is(document.requirements.requirements[0].limits.min,
+                              INT64_C(4750000), CP_UNIT_V)
+               && quantity_is(document.requirements.requirements[0].limits.max,
+                              INT64_C(5250000000), CP_UNIT_MV) ? 1 : 0,
+               "limit compatible scaled units preserved");
+}
+
+static void test_limit_unit_rejections(TestState *state)
+{
+    static const UnitCase cases[] = {
+        {"{\"unit\":\"V\"}", UNIT_CONDITION_OK,
+         CP_REQ_LOAD_INVALID_VALUE, "limit rejected unit with no bounds"},
+        {"{\"unit\":\"V\",\"min\":{\"value\":4750,\"unit\":\"mV\"},"
+         "\"max\":{\"value\":5.25,\"unit\":\"V\"}}", UNIT_CONDITION_OK,
+         CP_REQ_LOAD_INVALID_VALUE,
+         "limit rejected parent conflict with object unit"},
+        {"{\"min\":{\"value\":4750,\"unit\":\"mV\"},"
+         "\"max\":{\"value\":5.25,\"unit\":\"V\"},\"unit\":\"V\"}",
+         UNIT_CONDITION_OK, CP_REQ_LOAD_INVALID_VALUE,
+         "limit rejected parent conflict with unit-last permutation"},
+        {"{\"unit\":\"V\",\"min\":4.75,"
+         "\"max\":{\"value\":5250,\"unit\":\"mV\"}}", UNIT_CONDITION_OK,
+         CP_REQ_LOAD_INVALID_VALUE,
+         "limit rejected scalar parent conflict with object max"},
+        {"{\"unit\":\"A\",\"min\":{\"value\":4.75,\"unit\":\"V\"},"
+         "\"max\":{\"value\":5.25,\"unit\":\"V\"}}", UNIT_CONDITION_OK,
+         CP_REQ_LOAD_INVALID_VALUE,
+         "limit rejected parent conflict across dimensions"}
+    };
+    run_unit_cases(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_condition_unit_controls(TestState *state)
+{
+    static const UnitCase cases[] = {
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"min\":1,\"max\":2,\"unit\":\"V\"}",
+         CP_REQ_LOAD_OK, "condition scalar bounds with parent unit load"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"unit\":\"V\",\"min\":1,\"max\":2}",
+         CP_REQ_LOAD_OK,
+         "condition scalar bounds with unit-first permutation load"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"min\":{\"value\":1,\"unit\":\"V\"},"
+         "\"max\":{\"value\":2,\"unit\":\"V\"},\"unit\":\"V\"}",
+         CP_REQ_LOAD_OK, "condition matching parent and object bounds load"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"value\":2,\"unit\":\"V\"}",
+         CP_REQ_LOAD_OK, "condition scalar value with parent unit load"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"unit\":\"V\","
+         "\"value\":{\"value\":2,\"unit\":\"V\"}}",
+         CP_REQ_LOAD_OK, "condition value object matching parent unit load"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"unit\":\"V\",\"min\":1,"
+         "\"max\":{\"value\":2,\"unit\":\"V\"}}",
+         CP_REQ_LOAD_OK, "condition mixed scalar and matching object load"}
+    };
+    run_unit_cases(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_condition_unit_value(TestState *state)
+{
+    CpRequirementsDocument document;
+    char json[4096] = {0};
+    size_t len = 0U;
+    bool built = build_unit_document(
+        json, sizeof json, &len, UNIT_LIMITS_OK,
+        "{\"name\":\"input\",\"unit\":\"V\","
+        "\"value\":{\"value\":2,\"unit\":\"V\"}}");
+    check_cond(state, built ? 1 : 0, "condition single value control builds");
+    set_sentinel(&document);
+    check_cond(state, built && cp_requirements_load(json, len, &document)
+               == CP_REQ_LOAD_OK
+               && condition_is(&document.requirements.requirements[0]
+                                    .cases[0].conditions[0],
+                               "input", INT64_C(2000000),
+                               INT64_C(2000000), CP_UNIT_V) ? 1 : 0,
+               "condition single value object preserved");
+}
+
+static void test_condition_unit_rejections(TestState *state)
+{
+    static const UnitCase cases[] = {
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"},\"unit\":\"mA\"}",
+         CP_REQ_LOAD_INVALID_VALUE,
+         "condition rejected parent conflict with object unit"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"unit\":\"mA\","
+         "\"min\":{\"value\":1,\"unit\":\"A\"},"
+         "\"max\":{\"value\":2,\"unit\":\"A\"}}",
+         CP_REQ_LOAD_INVALID_VALUE,
+         "condition rejected parent conflict with unit-first permutation"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"unit\":\"A\",\"min\":1,"
+         "\"max\":{\"value\":2,\"unit\":\"mA\"}}",
+         CP_REQ_LOAD_INVALID_VALUE,
+         "condition rejected scalar parent conflict with object max"},
+        {UNIT_LIMITS_OK, "{\"name\":\"input\",\"unit\":\"V\"}",
+         CP_REQ_LOAD_INVALID_VALUE,
+         "condition rejected unit with no bounds"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"mode\",\"kind\":\"load_mode\","
+         "\"mode\":\"continuous\",\"unit\":\"V\"}",
+         CP_REQ_LOAD_INVALID_VALUE,
+         "load-mode condition rejected with unit"},
+        {UNIT_LIMITS_OK,
+         "{\"name\":\"input\",\"value\":{\"value\":2,\"unit\":\"A\"},"
+         "\"unit\":\"mA\"}", CP_REQ_LOAD_INVALID_VALUE,
+         "condition rejected single value parent conflict"}
+    };
+    run_unit_cases(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_trace_quantity_rules(TestState *state)
+{
+    test_trace_quantity_controls(state);
+    test_trace_scalar_and_absent_controls(state);
+    test_trace_quantity_rejections(state);
+    test_trace_unit_rejections(state);
+}
+
+static void test_unit_resolution_rules(TestState *state)
+{
+    test_limit_unit_controls(state);
+    test_limit_unit_values(state);
+    test_limit_unit_rejections(state);
+    test_condition_unit_controls(state);
+    test_condition_unit_value(state);
+    test_condition_unit_rejections(state);
+}
+
 static void check_ambiguous_fields(TestState *state,
                                    const CpRequirement *requirement)
 {
@@ -1229,6 +1710,8 @@ int main(int argc, char **argv)
     test_duplicate_requirement_ids(&state);
     test_incompatible_and_range_requirements(&state);
     test_invalid_resolution(&state);
+    test_trace_quantity_rules(&state);
+    test_unit_resolution_rules(&state);
     test_byte_boundaries(&state);
     test_requirement_capacity_boundary(&state);
     test_resolution_capacity_boundary(&state);

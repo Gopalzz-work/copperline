@@ -53,6 +53,13 @@ typedef struct {
     bool mode_present;
 } ReqConditionParse;
 
+typedef struct {
+    ReqEndpoint min;
+    ReqEndpoint max;
+    CpUnit parent_unit;
+    bool has_parent;
+} ReqLimitParse;
+
 static void req_zero(void *object, size_t size)
 {
     if (object == NULL) {
@@ -634,17 +641,18 @@ static bool req_parse_endpoint(ReqReader *reader, ReqEndpoint *endpoint)
 
 static bool req_resolve_endpoint(ReqReader *reader, const ReqEndpoint *endpoint,
                                  bool has_parent, CpUnit parent_unit,
-                                 CpQuantity *out)
+                                 CpQuantity *out,
+                                 CpRequirementsLoadStatus invalid_status)
 {
-    CpUnit unit = endpoint->unit;
     if (endpoint->scalar) {
         if (!has_parent) {
-            return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
+            return req_fail(reader, invalid_status);
         }
-        unit = parent_unit;
+    } else if (has_parent && endpoint->unit != parent_unit) {
+        return req_fail(reader, invalid_status);
     }
     out->value_micro = endpoint->value_micro;
-    out->unit = unit;
+    out->unit = endpoint->scalar ? parent_unit : endpoint->unit;
     return true;
 }
 
@@ -739,7 +747,8 @@ static bool req_build_quantity_condition(ReqReader *reader,
             return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
         }
         if (!req_resolve_endpoint(reader, &state->single, state->has_parent,
-                                  state->parent_unit, &condition->min)) {
+                                  state->parent_unit, &condition->min,
+                                  CP_REQ_LOAD_INVALID_VALUE)) {
             return false;
         }
         condition->max = condition->min;
@@ -749,11 +758,13 @@ static bool req_build_quantity_condition(ReqReader *reader,
         return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
     }
     if (!req_resolve_endpoint(reader, &state->min, state->has_parent,
-                              state->parent_unit, &condition->min)) {
+                              state->parent_unit, &condition->min,
+                              CP_REQ_LOAD_INVALID_VALUE)) {
         return false;
     }
     return req_resolve_endpoint(reader, &state->max, state->has_parent,
-                                state->parent_unit, &condition->max);
+                                state->parent_unit, &condition->max,
+                                CP_REQ_LOAD_INVALID_VALUE);
 }
 
 static bool req_parse_condition_body(ReqReader *reader,
@@ -1079,20 +1090,46 @@ static bool req_parse_verifications_array(ReqReader *reader,
 }
 
 static bool req_limits_field(ReqReader *reader, size_t index,
-                             ReqEndpoint *min_endpoint,
-                             ReqEndpoint *max_endpoint, CpUnit *parent_unit,
-                             bool *has_parent)
+                             ReqLimitParse *state)
 {
     if (index == 0U) {
-        return req_parse_endpoint(reader, min_endpoint);
+        return req_parse_endpoint(reader, &state->min);
     }
     if (index == 1U) {
-        return req_parse_endpoint(reader, max_endpoint);
+        return req_parse_endpoint(reader, &state->max);
     }
-    if (!req_parse_unit_value(reader, parent_unit)) {
+    if (!req_parse_unit_value(reader, &state->parent_unit)) {
         return false;
     }
-    *has_parent = true;
+    state->has_parent = true;
+    return true;
+}
+
+static bool req_resolve_limits(ReqReader *reader, CpLimit *limit,
+                               const ReqLimitParse *state)
+{
+    if (state->has_parent && !state->min.present && !state->max.present) {
+        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
+    }
+    req_zero(limit, sizeof *limit);
+    limit->min.unit = CP_UNIT_NONE;
+    limit->max.unit = CP_UNIT_NONE;
+    if (state->min.present) {
+        if (!req_resolve_endpoint(reader, &state->min, state->has_parent,
+                                  state->parent_unit, &limit->min,
+                                  CP_REQ_LOAD_INVALID_VALUE)) {
+            return false;
+        }
+        limit->has_min = true;
+    }
+    if (state->max.present) {
+        if (!req_resolve_endpoint(reader, &state->max, state->has_parent,
+                                  state->parent_unit, &limit->max,
+                                  CP_REQ_LOAD_INVALID_VALUE)) {
+            return false;
+        }
+        limit->has_max = true;
+    }
     return true;
 }
 
@@ -1103,14 +1140,11 @@ static bool req_parse_limits(ReqReader *reader, CpLimit *limit)
         return false;
     }
     unsigned long long seen = 0ULL;
-    ReqEndpoint min_endpoint;
-    ReqEndpoint max_endpoint;
-    req_zero(&min_endpoint, sizeof min_endpoint);
-    req_zero(&max_endpoint, sizeof max_endpoint);
-    min_endpoint.unit = CP_UNIT_NONE;
-    max_endpoint.unit = CP_UNIT_NONE;
-    CpUnit parent_unit = CP_UNIT_NONE;
-    bool has_parent = false;
+    ReqLimitParse state;
+    req_zero(&state, sizeof state);
+    state.min.unit = CP_UNIT_NONE;
+    state.max.unit = CP_UNIT_NONE;
+    state.parent_unit = CP_UNIT_NONE;
     bool ended = false;
     for (size_t step = 0U; step < REQ_OBJECT_LOOP_CAP; ++step) {
         bool end = false;
@@ -1128,32 +1162,14 @@ static bool req_parse_limits(ReqReader *reader, CpLimit *limit)
         if (!req_mark_key(reader, &seen, index)) {
             return false;
         }
-        if (!req_limits_field(reader, index, &min_endpoint, &max_endpoint,
-                              &parent_unit, &has_parent)) {
+        if (!req_limits_field(reader, index, &state)) {
             return false;
         }
     }
     if (!ended) {
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
-    req_zero(limit, sizeof *limit);
-    limit->min.unit = CP_UNIT_NONE;
-    limit->max.unit = CP_UNIT_NONE;
-    if (min_endpoint.present) {
-        if (!req_resolve_endpoint(reader, &min_endpoint, has_parent,
-                                  parent_unit, &limit->min)) {
-            return false;
-        }
-        limit->has_min = true;
-    }
-    if (max_endpoint.present) {
-        if (!req_resolve_endpoint(reader, &max_endpoint, has_parent,
-                                  parent_unit, &limit->max)) {
-            return false;
-        }
-        limit->has_max = true;
-    }
-    return true;
+    return req_resolve_limits(reader, limit, &state);
 }
 
 static bool req_parse_measurement_field(ReqReader *reader,
@@ -1363,6 +1379,9 @@ static bool req_trace_quantities(ReqReader *reader, CpResolutionTrace *trace,
         return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
     if (!min_ep->present) {
+        if (has_parent) {
+            return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
+        }
         trace->min.value_micro = 0;
         trace->min.unit = CP_UNIT_NONE;
         trace->max.value_micro = 0;
@@ -1370,12 +1389,33 @@ static bool req_trace_quantities(ReqReader *reader, CpResolutionTrace *trace,
         return true;
     }
     if (!req_resolve_endpoint(reader, min_ep, has_parent, parent_unit,
-                              &trace->min)
+                              &trace->min, CP_REQ_LOAD_INVALID_RESOLUTION)
         || !req_resolve_endpoint(reader, max_ep, has_parent, parent_unit,
-                                 &trace->max)) {
+                                 &trace->max,
+                                 CP_REQ_LOAD_INVALID_RESOLUTION)) {
         return false;
     }
     return true;
+}
+
+static bool req_trace_quantities_ok(const CpResolutionTrace *trace)
+{
+    bool has_min = (bool)(trace->min.unit != CP_UNIT_NONE);
+    bool has_max = (bool)(trace->max.unit != CP_UNIT_NONE);
+    if (has_min != has_max) {
+        return false;
+    }
+    if (!has_min) {
+        return true;
+    }
+    CpDimension dimension = CP_DIM_NONE;
+    int order = 0;
+    if (!cp_unit_dimension(trace->min.unit, &dimension)
+        || dimension != CP_DIM_CURRENT) {
+        return false;
+    }
+    return (bool)(cp_quantity_compare(&trace->min, &trace->max, &order)
+                  && order <= 0);
 }
 
 static bool req_trace_semantics(ReqReader *reader, const CpResolutionTrace *trace)
@@ -1395,12 +1435,8 @@ static bool req_trace_semantics(ReqReader *reader, const CpResolutionTrace *trac
         && trace->resolved_mode != CP_LOAD_MODE_PEAK) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
-    if (trace->min.unit != CP_UNIT_NONE) {
-        int64_t canonical = 0;
-        if (!cp_quantity_canonical(&trace->min, &canonical)
-            || !cp_quantity_canonical(&trace->max, &canonical)) {
-            return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
-        }
+    if (!req_trace_quantities_ok(trace)) {
+        return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
     return true;
 }

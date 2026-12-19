@@ -262,6 +262,14 @@ The requirement keeps its original source clauses.
 The original question and resolution remain traceable to the same brief clause.
 A successful resolution of an otherwise valid requirement yields a requirement that passes `cp_requirement_validate_one`.
 
+When a serialized trace has both `min` and `max`, both quantities must have the Current dimension.
+Their canonical values must satisfy `min <= max`.
+Equal bounds are valid.
+Compatible scaled current units, such as 1000 mA to 2 A, are valid.
+Both bounds can be absent for a case with no load current condition.
+An enclosing `unit` must agree with any endpoint object `unit` and requires at least one bound.
+A trace that fails these rules fails trace validation with `invalid_resolution`.
+
 ## JSON schema
 
 The canonical document has a `schema` field with value `copperline.requirements/1`, an optional `brief` path and a `requirements` array.
@@ -312,9 +320,9 @@ Schema rules for `cp_requirements_load`:
 
 - The top-level object has a required `schema` string with value `copperline.requirements/1`, an optional `brief` string path, a required `requirements` array and an optional `resolutions` array. Each object rejects unknown fields and duplicate keys after string decoding.
 - A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and optional `mandatory` (default `false`). A source entry accepts `reference` and optional `excerpt` (default empty). Case entries require `point` and accept `conditions`.
-- A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
+- A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). An enclosing `unit` must have at least one endpoint in the same object and must equal every endpoint object's `unit`; a different unit is a contradiction, even when the dimensions agree. Limits and conditions reject a contradiction or an unused enclosing `unit` with `invalid_value`. Resolution traces reject them with `invalid_resolution`. Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
 - `verification[]` entries require `name`, `kind` and `required_at`. `kind` is `calculation`, `simulation`, `bench`, `inspection` or `review`. `required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask.
-- A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`.
+- A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`. When `min` and `max` are present, both use the Current dimension, use compatible units and satisfy `min <= max` after exact canonical conversion. Equal bounds and compatible scaled current units are valid. Both bounds can be absent together. A `unit` with no bounds is invalid. A trace with only one bound, another dimension, incompatible units, a reversed range, an overflowing quantity, a scalar bound without an enclosing `unit` or a conflicting enclosing `unit` fails trace validation with `invalid_resolution`.
 - JSON numbers are converted exactly to `value_micro` with integer arithmetic. The parser removes insignificant leading and trailing zeros, applies the decimal exponent, rejects values that need more than six fractional digits of the stated unit and rejects values outside `int64_t`. For example, `4.75` becomes `4750000` and `2500e-3` becomes `2500000`.
 - The loader rejects duplicate keys after decoding, invalid UTF-8, lone or reversed surrogate pairs, trailing data, unknown fields, unsupported units and invalid enum values. String fields must fit their fixed capacities and reject embedded NUL bytes.
 - After decoding, the loader runs `cp_requirement_set_validate`. It accepts diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics, including duplicate IDs, incompatible units, contradictory ranges, missing fields and capacity errors.
@@ -335,7 +343,7 @@ The standalone fixture check reads both fixture files with the CMake built-in JS
 cmake -P engine/tests/test_requirements_fixtures.cmake
 ```
 
-`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
+`engine/tests/test_requirements_json.c` loads both fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, and permutations of bounds and units. Run it from the repository root after compiling the adapter and its dependencies. CTest wiring is pending.
 
 ## Shared JSON scanner
 
@@ -382,11 +390,11 @@ Header: `engine/src/requirements.h`.
 | `duplicate_key` | Two keys in one object decode to the same string. |
 | `unknown_field` | A field is not part of the selected object schema. |
 | `invalid_schema` | The schema field is missing, wrong or malformed at document level. |
-| `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit or an embedded NUL. |
+| `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit, an unused or conflicting enclosing unit, or an embedded NUL. |
 | `number_precision` | A decimal number cannot be represented exactly in millionths. |
 | `number_overflow` | A decimal number does not fit `int64_t` in millionths. |
 | `invalid_requirement` | Typed requirement validation failed for a reason other than ambiguous load mode. |
-| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation. |
+| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation, including quantity dimension, ordering, unit conflicts, unused unit and overflow. |
 
 The modules use fixed storage. They do not allocate memory, use recursion, call the operating system or depend on the network.
 Each loop has a fixed bound. Validation stays active in release builds.
