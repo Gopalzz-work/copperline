@@ -36,21 +36,21 @@ typedef enum {
     TO_MAPPING
 } TypeOutcome;
 
-static const unsigned RF_TYPE = 0x0001U;
-static const unsigned RF_COMPONENT_ID = 0x0002U;
-static const unsigned RF_NAME = 0x0004U;
-static const unsigned RF_GROUP_ID = 0x0008U;
-static const unsigned RF_PARENT_GROUP_ID = 0x0010U;
-static const unsigned RF_UNIT_COUNT = 0x0020U;
-static const unsigned RF_PORT_ID = 0x0040U;
-static const unsigned RF_PIN_NUMBER = 0x0080U;
-static const unsigned RF_NET_ID = 0x0100U;
-static const unsigned RF_TRACE_ID = 0x0200U;
-static const unsigned RF_CONNECTED_PORTS = 0x0400U;
-static const unsigned RF_CONNECTED_NETS = 0x0800U;
-static const unsigned RF_MEMBER_GROUPS = 0x1000U;
-static const unsigned RF_UNITS = 0x2000U;
-static const unsigned RF_ERROR_TYPE = 0x4000U;
+#define RF_TYPE 0x0001U
+#define RF_COMPONENT_ID 0x0002U
+#define RF_NAME 0x0004U
+#define RF_GROUP_ID 0x0008U
+#define RF_PARENT_GROUP_ID 0x0010U
+#define RF_UNIT_COUNT 0x0020U
+#define RF_PORT_ID 0x0040U
+#define RF_PIN_NUMBER 0x0080U
+#define RF_NET_ID 0x0100U
+#define RF_TRACE_ID 0x0200U
+#define RF_CONNECTED_PORTS 0x0400U
+#define RF_CONNECTED_NETS 0x0800U
+#define RF_MEMBER_GROUPS 0x1000U
+#define RF_UNITS 0x2000U
+#define RF_ERROR_TYPE 0x4000U
 
 typedef struct {
     char type[CP_CIRCUIT_TYPE_CAP];
