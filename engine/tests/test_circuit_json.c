@@ -2098,6 +2098,16 @@ static void append_multi_mapping(CpText *text, const char *component)
     cp_text_add(text, "]}]}");
 }
 
+static void append_mapping_pin_list(CpText *text, unsigned count)
+{
+    for (unsigned pin = 1U; pin <= count; ++pin) {
+        if (pin > 1U) {
+            cp_text_char(text, ',');
+        }
+        cp_text_uint(text, (unsigned long long)pin);
+    }
+}
+
 static int mapping_pin_overflow_case(TestEnv *env)
 {
     CpText text;
@@ -2110,12 +2120,7 @@ static int mapping_pin_overflow_case(TestEnv *env)
         cp_text_add(&text, "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u");
         cp_text_uint(&text, (unsigned long long)record);
         cp_text_add(&text, "\",\"units\":[{\"unit\":1,\"pins\":[");
-        for (unsigned pin = 1U; pin <= 700U; ++pin) {
-            if (pin > 1U) {
-                cp_text_char(&text, ',');
-            }
-            cp_text_uint(&text, (unsigned long long)pin);
-        }
+        append_mapping_pin_list(&text, 700U);
         cp_text_add(&text, "]}]}");
     }
     cp_text_char(&text, ']');

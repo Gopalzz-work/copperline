@@ -494,6 +494,7 @@ static void remove_quiet(const char *path, bool directory)
     }
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int expect_circuit_inspect_ok(const char *path, const char *label)
 {
     CpCircuitInspectRequest request;
@@ -508,6 +509,7 @@ static int expect_circuit_inspect_ok(const char *path, const char *label)
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int expect_circuit_inspect_unreadable(const char *path,
                                              const char *label)
 {
@@ -589,11 +591,11 @@ static int check_case_escape_results(const char *label, const char *root, // NOL
 
 static int check_case_sensitive_escape(const char *label)
 {
-    char parent[CP_PATH_CAP];
-    char root[CP_PATH_CAP];
-    char sibling[CP_PATH_CAP];
-    char inside[CP_PATH_CAP];
-    char secret[CP_PATH_CAP];
+    char parent[CP_PATH_CAP] = {0};
+    char root[CP_PATH_CAP] = {0};
+    char sibling[CP_PATH_CAP] = {0};
+    char inside[CP_PATH_CAP] = {0};
+    char secret[CP_PATH_CAP] = {0};
     if (!make_temp_dir(parent)) {
         return fail_text(label, "case parent setup failed");
     }
@@ -621,9 +623,9 @@ static int check_case_sensitive_escape(const char *label)
 
 static int check_case_insensitive_control(const char *label)
 {
-    char normal[CP_PATH_CAP];
-    char mixed_dir[CP_PATH_CAP];
-    char mixed_file[CP_PATH_CAP];
+    char normal[CP_PATH_CAP] = {0};
+    char mixed_dir[CP_PATH_CAP] = {0};
+    char mixed_file[CP_PATH_CAP] = {0};
     if (!make_temp_dir(normal) || !cp_path_join(mixed_dir, normal, "MixedRoot")
         || !cp_path_join(mixed_file, mixed_dir, "Inside.txt")
         || CreateDirectoryA(mixed_dir, NULL) == 0

@@ -277,6 +277,7 @@ static int write_test_file(const char *path, const char *text, // NOLINT(bugpron
     return ok ? 0 : fail_text(label, "write file failed");
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int expect_circuit_inspect_ok(const char *path, const char *label)
 {
     CpCircuitInspectRequest request;
@@ -313,6 +314,7 @@ static int expect_circuit_inspect_file_error(const char *path, const char *root,
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int circuit_inspect_root_case(const char *dir, const char *path,
                                      const char *label)
 {

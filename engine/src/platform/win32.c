@@ -25,10 +25,10 @@ static bool ids_equal(const WinFileId *left, const WinFileId *right);
 static bool ancestor_matches(const char *resolved, const WinFileId *root_id);
 
 #ifdef COPPERLINE_TEST_WINDOWS
-static unsigned cp_test_file_closes;
-static unsigned cp_test_file_read_failures;
-static unsigned cp_test_file_close_failures;
-static void (*cp_test_capture_hook)(void);
+static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void (*cp_test_capture_hook)(void); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
