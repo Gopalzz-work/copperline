@@ -10,6 +10,16 @@
 #include "../status.h"
 #include "../text.h"
 
+#ifdef COPPERLINE_COMPILER_MSVC
+/* The Windows SDK winternl.h omits this ntdll routine and its information
+ * class enumerator. Declare the documented ABI used by the handle-rooted
+ * rename with replace-if-exists disabled. */
+NTSTATUS NTAPI NtSetInformationFile(HANDLE file_handle,
+    PIO_STATUS_BLOCK io_status, PVOID file_information, ULONG length,
+    ULONG information_class);
+enum { WIN_FILE_RENAME_INFORMATION = 10 };
+#endif
+
 enum {
     WIN_PATH_MAX = CP_PATH_CAP,
     WIN_SCAN_MAX = 64,
@@ -2092,8 +2102,13 @@ static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
     IO_STATUS_BLOCK iosb = {0};
     ULONG block_size = (ULONG)(offsetof(FILE_RENAME_INFO, FileName)
         + len * sizeof(wchar_t));
+#ifdef COPPERLINE_COMPILER_MSVC
+    NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
+                                           (ULONG)WIN_FILE_RENAME_INFORMATION);
+#else
     NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
                                            FileRenameInformation);
+#endif
     return NT_SUCCESS(status);
 }
 
