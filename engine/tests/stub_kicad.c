@@ -624,6 +624,43 @@ static int create_stage_extras(const char *sheet_path)
     return create_unowned_link(root);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int stage_file_path(const char *sheet_path, const char *relative,
+                           char out[CP_PATH_CAP])
+{
+    char root[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, root)) {
+        return 1;
+    }
+    return cp_path_join(out, root, relative) ? 0 : 1;
+}
+
+static int modify_stage_nonsheet(const char *sheet_path)
+{
+    char path[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, "roundtrip-mini.kicad_dru", path) != 0) {
+        return 1;
+    }
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        return 1;
+    }
+    bool ok = fputs("modified\n", file) != EOF;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok ? 0 : 1;
+}
+
+static int delete_stage_nonsheet(const char *sheet_path)
+{
+    char path[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, "roundtrip-mini.kicad_dru", path) != 0) {
+        return 1;
+    }
+    return cp_platform_unlink(path) ? 0 : 1;
+}
+
 static int create_deep_extra(const char *sheet_path)
 {
     char current[CP_PATH_CAP];
@@ -668,6 +705,14 @@ static int run_upgrade_stub(const char *directory, int argc, char **argv)
     }
     if (marker_present(directory, "stub-upgrade-deep")
         && create_deep_extra(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-modify")
+        && modify_stage_nonsheet(argv[3]) != 0) {
+        return 2;
+    }
+    if (marker_present(directory, "stub-upgrade-delete")
+        && delete_stage_nonsheet(argv[3]) != 0) {
         return 2;
     }
     if (marker_present(directory, "stub-upgrade-fail")) {

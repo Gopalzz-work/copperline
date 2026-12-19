@@ -123,6 +123,34 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
     "profile destination close failure source preservation")
 endif()
 
+# N2: successful conversion refuses unexpected tool files and non-sheet
+# modifications or deletions, with no partial output.
+foreach(case_name extra modify delete)
+  cp_make_old_project("${base}/n2-${case_name}-src")
+  cp_install_stub("${base}/n2-${case_name}" "10.0.8" "${official}")
+  file(WRITE "${base}/n2-${case_name}/bin/stub-upgrade" "upgrade\n")
+  if(case_name STREQUAL "extra")
+    file(WRITE "${base}/n2-${case_name}/bin/stub-upgrade-extra" "extra\n")
+  elseif(case_name STREQUAL "modify")
+    file(WRITE "${base}/n2-${case_name}/bin/stub-upgrade-modify" "modify\n")
+  else()
+    file(WRITE "${base}/n2-${case_name}/bin/stub-upgrade-delete" "delete\n")
+  endif()
+  cp_snapshot("${base}/n2-${case_name}-src" n2_${case_name}_before)
+  cp_run_stub("${base}/n2-${case_name}" "${base}/empty" "${base}/cwd"
+    out_n2 err_n2 res_n2
+    roundtrip "${base}/n2-${case_name}-src"
+    --copy "${base}/copy-n2-${case_name}" --convert)
+  cp_expect_error("${res_n2}" "${out_n2}" "5" "external_tool_failure"
+    "conversion_mismatch" "N2 ${case_name} tool output")
+  cp_assert_empty_stderr("${err_n2}" "N2 ${case_name} tool output")
+  cp_assert_no_partial_output("${base}/copy-n2-${case_name}"
+    "N2 ${case_name} tool output")
+  cp_snapshot("${base}/n2-${case_name}-src" n2_${case_name}_after)
+  cp_assert_unchanged("${n2_${case_name}_before}" "${n2_${case_name}_after}"
+    "N2 ${case_name} tool output source preservation")
+endforeach()
+
 # K2: verified toolchain-only patch with unchanged formats and libraries.
 # No schematic or library bytes change; the copy records the exact build.
 cp_prepare_roundtrip_project("${base}/k2-patch")

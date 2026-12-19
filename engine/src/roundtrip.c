@@ -1731,6 +1731,124 @@ static bool rt_record_one_converted(const char *stage_root,
     return rt_add_changed(result, rel, error);
 }
 
+static bool rt_tree_has_dir(const ProjectTree *tree, const char *rel)
+{
+    for (size_t i = 1U; i < tree->dir_count; ++i) {
+        if (cp_text_is(tree->dirs[i], rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool rt_plan_has_sheet(const RoundtripPlan *plan, const char *rel)
+{
+    for (size_t i = 0U; i < plan->sheet_file_count; ++i) {
+        if (cp_text_is(plan->sheet_files[i], rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool rt_hash_staged_file(const char *stage_root, const char *rel,
+                                uint64_t *hash, CpError *error)
+{
+    char path[CP_PATH_CAP];
+    if (!cp_path_join(path, stage_root, rel)) {
+        return rt_set_limit(error, "A project file path exceeds the documented budget.");
+    }
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (cp_platform_file_open(&file, stage_root, path) != CP_FILE_OK) {
+        return rt_set_tool(error, "conversion_mismatch",
+            "A converted project file cannot be read back.");
+    }
+    char chunk[16384];
+    unsigned long long total = 0ULL;
+    uint64_t value = rt_initial_hash();
+    size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
+    bool ok = false;
+    for (size_t step = 0U; step < steps; ++step) {
+        size_t got = 0U;
+        if (cp_platform_file_read(&file, chunk, sizeof chunk, &got) != CP_FILE_OK) {
+            break;
+        }
+        if (got == 0U) {
+            ok = true;
+            break;
+        }
+        total += (unsigned long long)got;
+        if (total > (unsigned long long)CP_MAX_TREE_FILE_BYTES) {
+            break;
+        }
+        cp_hash_fnv1a_update(&value, (const unsigned char *)chunk, got);
+    }
+    bool closed = cp_platform_file_close(&file);
+    if (!ok) {
+        return rt_set_tool(error, "conversion_mismatch",
+            "A converted project file cannot be read back within the documented budget.");
+    }
+    if (!closed) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close a converted project file after reading it back.");
+    }
+    *hash = value;
+    return true;
+}
+
+static bool rt_verify_staged_inventory(const char *stage_root,
+                                       const RoundtripPlan *plan,
+                                       const CopyState *state,
+                                       CpRoundtripResult *result,
+                                       CpError *error)
+{
+    ProjectTree staged = {.files = {{0}}, .file_count = 0U, .dirs = {{0}},
+                          .dir_count = 0U, .total_bytes = 0ULL,
+                          .board_present = false};
+    CpError scan_error;
+    cp_error_clear(&scan_error);
+    if (!scan_project_tree(stage_root, &staged, &scan_error)) {
+        return rt_set_tool(error, "conversion_mismatch",
+            "The converted copy contains unexpected tool entries that cannot be verified.");
+    }
+    const ProjectTree *source = state->tree;
+    if (staged.file_count != source->file_count
+        || staged.dir_count != source->dir_count) {
+        return rt_set_tool(error, "conversion_mismatch",
+            "The converted copy file inventory differs from the source project.");
+    }
+    for (size_t i = 0U; i < staged.file_count; ++i) {
+        size_t source_index = rt_tree_find(source, staged.files[i]);
+        if (source_index >= source->file_count) {
+            return rt_set_tool(error, "conversion_mismatch",
+                "The converted copy contains unexpected tool files not present in the source.");
+        }
+        if (rt_plan_has_sheet(plan, staged.files[i])) {
+            continue;
+        }
+        if (!state->hash_valid[source_index]) {
+            return rt_set_tool(error, "conversion_mismatch",
+                "The converted copy changed non-sheet project content.");
+        }
+        uint64_t staged_hash = 0ULL;
+        if (!rt_hash_staged_file(stage_root, staged.files[i], &staged_hash, error)) {
+            return false;
+        }
+        if (staged_hash != state->hashes[source_index]) {
+            return rt_set_tool(error, "conversion_mismatch",
+                "The converted copy changed non-sheet project content.");
+        }
+    }
+    for (size_t i = 1U; i < staged.dir_count; ++i) {
+        if (!rt_tree_has_dir(source, staged.dirs[i])) {
+            return rt_set_tool(error, "conversion_mismatch",
+                "The converted copy contains unexpected tool directories.");
+        }
+    }
+    result->file_count = staged.file_count;
+    return true;
+}
+
 static bool rt_record_converted(const char *stage_root, const RoundtripPlan *plan,
                                 const CopyState *state, CpRoundtripResult *result,
                                 CpError *error)
@@ -1759,6 +1877,9 @@ static bool rt_verify_conversion(CpContext *context, const char *stage_root,
             "The converted copy is not readable by profile kicad-10.");
     }
     if (!rt_verify_loaded_copy(context, plan, error)) {
+        return false;
+    }
+    if (!rt_verify_staged_inventory(stage_root, plan, state, result, error)) {
         return false;
     }
     if (!rt_record_converted(stage_root, plan, state, result, error)) {
@@ -1835,6 +1956,22 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
     return true;
 }
 
+static bool rt_create_source_dirs(CopyState *state, CpError *error)
+{
+    for (size_t i = 1U; i < state->tree->dir_count; ++i) {
+        char dir[CP_PATH_CAP];
+        if (!cp_path_join(dir, state->stage_root, state->tree->dirs[i])) {
+            return rt_set_limit(error, "A project directory path exceeds the documented budget.");
+        }
+        CpDirResult made = cp_platform_mkdir(dir);
+        if (made == CP_DIR_ERROR) {
+            return rt_set_io(error, "write_failed",
+                "Cannot create a staged project directory.");
+        }
+    }
+    return true;
+}
+
 static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *request,
                             CpRoundtripResult *result, RoundtripPlan *plan,
                             const ProjectTree *tree, const char *stage_root,
@@ -1846,6 +1983,9 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
         if (error->reason[0] == '\0') {
             return rt_set_limit(error, "The staging path exceeds the documented budget.");
         }
+        return false;
+    }
+    if (!rt_create_source_dirs(&state, error)) {
         return false;
     }
     if (!rt_copy_tree(&state, error)) {
