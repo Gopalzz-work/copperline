@@ -1375,6 +1375,12 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
     }
     const char *profile_rel = state->has_profile_rel
         ? state->profile_rel : "copperline-toolchain.json";
+    if (state->total_bytes + (unsigned long long)profile_len
+        > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+        return rt_set_limit(error,
+            "The project tree exceeds the documented total byte budget.");
+    }
+    state->total_bytes += (unsigned long long)profile_len;
     if (!rt_write_new_file(state->stage_root, profile_rel, profile,
                            profile_len, error)) {
         return false;
@@ -1874,8 +1880,15 @@ static bool rt_verify_conversion(CpContext *context, const char *stage_root,
                                  RoundtripPlan *plan, const CopyState *state,
                                  CpRoundtripResult *result, CpError *error)
 {
+    char project_filename[CP_NAME_CAP];
+    char staged_project[CP_PATH_CAP];
+    if (!cp_copy(project_filename, sizeof project_filename,
+                 context->project_filename)) {
+        return rt_set_limit(error, "The project file name exceeds the documented budget.");
+    }
     cp_context_init(context);
-    if (!cp_project_locate(context, stage_root, &context->error)
+    if (!cp_path_join(staged_project, stage_root, project_filename)
+        || !cp_project_locate(context, staged_project, &context->error)
         || !cp_project_load_meta(context, &context->error)
         || !cp_project_scan_sheets(context, CP_SHEET_FORMATS_UPGRADE,
                                    &context->error)) {

@@ -1355,7 +1355,7 @@ cp_snapshot("${base}/r5-np-over-src" r5_np_over_after)
 cp_assert_unchanged("${r5_np_over_before}" "${r5_np_over_after}"
   "R5 no-profile one byte over source preservation")
 
-set(r5_old_profile "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\",\"commit\":\"${official}\"},\"libraries\":{\"symbols\":{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":\"fnv1a64:ac4e8c6b11d70a54\"}}}\n")
+set(r5_old_profile "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"10.0.8\",\"commit\":\"${official}\"},\"libraries\":{\"symbols\":{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":\"fnv1a64:ac4e8c6b11d70a54\"}}}")
 string(LENGTH "${r5_old_profile}" r5_old_len)
 if(r5_old_len GREATER_EQUAL r5_profile_len)
   message(FATAL_ERROR "R5 compact recorded profile is not smaller than rendered profile")
