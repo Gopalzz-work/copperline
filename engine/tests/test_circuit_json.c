@@ -1210,6 +1210,30 @@ static int limit_json_token_budget_case(TestEnv *env)
                              text.len);
 }
 
+static int limit_string_budget_case(TestEnv *env, unsigned length,
+                                    const char *reason, const char *label)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_board\",\"x\":\"");
+    append_repeat(&text, 'a', length);
+    cp_text_add(&text, "\"},{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    if (strcmp(reason, "limit_exceeded") == 0) {
+        return expect_limit_case(env, label, env->input, text.len);
+    }
+    if (expect_success_text(env, env->input, text.len, label) != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text(label, "unexpected graph");
+    }
+    return 0;
+}
+
 static int run_limit_cases(TestEnv *env)
 {
     if (limit_bytes_case(env) != 0 || limit_record_count_case(env) != 0
@@ -1224,7 +1248,11 @@ static int run_limit_cases(TestEnv *env)
         || limit_name_capacity_case(env) != 0
         || type_capacity_unknown_case(env) != 0
         || limit_instance_path_case(env) != 0
-        || limit_json_token_budget_case(env) != 0) {
+        || limit_json_token_budget_case(env) != 0
+        || limit_string_budget_case(env, (unsigned)CP_MAX_TOKENS - 1U,
+                                    "accepted", "json string budget boundary") != 0
+        || limit_string_budget_case(env, (unsigned)CP_MAX_TOKENS,
+                                    "limit_exceeded", "json string budget limit") != 0) {
         return 1;
     }
     return 0;
@@ -2187,9 +2215,47 @@ static int boundary_raw_utf8_fields(TestEnv *env)
     return reject_sequence(env, cases, count);
 }
 
+static int number_lexeme_cases(TestEnv *env)
+{
+    static const RejectCase reject[] = {
+        {"unit_count fraction", "malformed_number",
+         "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":1.5},"
+         "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
+        {"unit_count exponent", "malformed_number",
+         "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":1e1},"
+         "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
+        {"unit_count negative zero", "malformed_number",
+         "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":-0},"
+         "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
+        {"unit_count uint overflow", "malformed_number",
+         "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":4294967296},"
+         "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
+        {"pin number huge", "malformed_number",
+         "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+         "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":999999999999999999999}]", 0U}
+    };
+    const size_t count = sizeof reject / sizeof reject[0];
+    if (reject_sequence(env, reject, count) != 0) {
+        return 1;
+    }
+    static const char ignored_numbers[] =
+        "[{\"type\":\"source_board\",\"scale\":1.5e+10,\"big\":999999999999999999999999},"
+        "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
+    if (expect_success_text(env, ignored_numbers, strlen(ignored_numbers),
+                            "ignored number lexemes") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("ignored number lexemes", "unexpected graph");
+    }
+    return 0;
+}
+
 static int run_extended_boundaries(TestEnv *env)
 {
-    if (boundary_mapping_units(env) != 0
+    if (number_lexeme_cases(env) != 0
+        || boundary_mapping_units(env) != 0
         || boundary_mapping_pins(env) != 0
         || boundary_group_count(env) != 0
         || boundary_net_count(env) != 0
@@ -2285,7 +2351,13 @@ static const RejectCase builder_encoding_cases[] = {
     {"builder error noncontiguous NUL unknown type", "unsupported_construct",
      "[{\"type\":\"source_err\\u0000or\"}]", 0U},
     {"escaped non-ascii name field", "malformed_field",
-     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u00e9\"}]", 0U}
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u00e9\"}]", 0U},
+    {"escaped NUL name field", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u0000\"}]", 0U},
+    {"escaped control name field", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\u001f\"}]", 0U},
+    {"simple newline name field", "malformed_field",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\n\"}]", 0U}
 };
 
 static const RejectCase invalid_encoding_cases[] = {
@@ -2310,7 +2382,13 @@ static const RejectCase invalid_encoding_cases[] = {
     {"truncated unicode escape type", "invalid_json",
      "[{\"type\":\"source_error\\u00\"}]", 0U},
     {"bad unicode hex type", "invalid_json",
-     "[{\"type\":\"source_error\\u00G0\"}]", 0U}
+     "[{\"type\":\"source_error\\u00G0\"}]", 0U},
+    {"lone high surrogate ignored type", "invalid_json",
+     "[{\"type\":\"pcb_component\\uD800\"}]", 0U},
+    {"lone low surrogate name field", "invalid_json",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R\\uDC00\"}]", 0U},
+    {"high surrogate nonlow escape", "invalid_json",
+     "[{\"type\":\"pcb_component\\uD800\\u0041\"}]", 0U}
 };
 
 static int builder_error_over_capacity_case(TestEnv *env)
@@ -2329,6 +2407,46 @@ static int builder_error_over_capacity_case(TestEnv *env)
     return expect_reject(env, &item);
 }
 
+static int builder_error_far_case(TestEnv *env, const char *label,
+                                  const char *suffix, unsigned repeat)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"");
+    append_repeat(&text, 'a', repeat);
+    cp_text_add(&text, suffix);
+    cp_text_add(&text, "\"}]");
+    if (text.failed) {
+        return fail_text(label, "generated input too large");
+    }
+    RejectCase item = {label, "builder_error", env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int ignored_escaped_prefix_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"p\\u0063b_");
+    append_repeat(&text, 'a', 300U);
+    cp_text_add(&text, "\\u00e9\"},{\"type\":\"source_component\","
+        "\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\","
+        "\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("ignored escaped overlong prefix",
+                         "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "ignored escaped overlong prefix") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("ignored escaped overlong prefix", "unexpected graph");
+    }
+    return 0;
+}
+
 static int run_builder_encoding_cases(TestEnv *env)
 {
     const size_t builder_count = sizeof builder_encoding_cases
@@ -2337,7 +2455,16 @@ static int run_builder_encoding_cases(TestEnv *env)
         / sizeof invalid_encoding_cases[0];
     if (reject_sequence(env, builder_encoding_cases, builder_count) != 0
         || reject_sequence(env, invalid_encoding_cases, invalid_count) != 0
-        || builder_error_over_capacity_case(env) != 0) {
+        || builder_error_over_capacity_case(env) != 0
+        || builder_error_far_case(env, "builder error far beyond capacity",
+                                  "error", 500U) != 0
+        || builder_error_far_case(env,
+                                  "builder error escaped letters beyond capacity",
+                                  "\\u0065rror", 500U) != 0
+        || builder_error_far_case(env,
+                                  "builder error after NUL beyond capacity",
+                                  "\\u0000error", 500U) != 0
+        || ignored_escaped_prefix_case(env) != 0) {
         return 1;
     }
     return 0;
@@ -2530,7 +2657,15 @@ static const TypeTextCase type_text_cases[] = {
     {"builder schematic overlong error", "builder_error", "schematic_symbol", 'b', 140U, "error"},
     {"builder unknown overlong error", "builder_error", "unknown_", 'c', 140U, "error"},
     {"builder board suffix error", "builder_error", "source_board", 'd', 140U, "error"},
-    {"builder escaped control then error", "builder_error", "pcb_component\\u0000", 'a', 0U, "error"}
+    {"builder escaped control then error", "builder_error", "pcb_component\\u0000", 'a', 0U, "error"},
+    {"builder pcb far error", "builder_error", "pcb_", 'a', 400U, "error"},
+    {"builder pcb far escaped error", "builder_error", "pcb_", 'a', 400U, "\\u0065rror"},
+    {"builder unknown far escaped error", "builder_error", "unknown_", 'c', 400U, "\\u0065rror"},
+    {"builder pcb far NUL then error", "builder_error", "pcb_", 'a', 400U, "\\u0000error"},
+    {"ignored pcb overlong escaped nonascii", NULL, "pcb_component", 'a', 300U, "\\u00e9"},
+    {"ignored pcb escaped prefix overlong", NULL, "p\\u0063b_", 'a', 300U, ""},
+    {"ignored schematic escaped prefix overlong", NULL, "schematic\\u005f", 'b', 300U, ""},
+    {"unknown far escaped error", "builder_error", "unknown_", 'd', 300U, "\\u0065rror"}
 };
 
 static const RawTypeCase raw_type_cases[] = {
