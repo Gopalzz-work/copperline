@@ -1,0 +1,350 @@
+# Requirements validation
+
+This document defines the typed engineering requirements model, its validation rules, the public C11 API and the JSON schema for `requirements.json`.
+The typed model is separate from connectivity.
+It is also separate from the design brief, but it keeps links to brief source clauses.
+
+**Status.** The typed validation core and standalone tests are implemented in new `requirements*` files.
+JSON deserialization, CLI commands and build wiring are not implemented in this slice.
+The toolchain integration needs the shared bounded JSON input layer. Section [Integration boundary](#integration-boundary) lists the open items.
+
+## Design rules
+
+- Read natural-language interpretation outside the engine. The agent supplies structured requirements.
+- Keep the original brief and link each requirement to one or more source clauses.
+- Report missing information by requirement ID. Do not invent an engineering limit.
+- Reject duplicate IDs, incompatible units, contradictory ranges and invalid fields.
+- Keep nominal, worst-case and transient operating points independent. A pass at one point does not satisfy another point.
+- Distinguish missing information from a measured failure. Missing information gives `NOT CHECKED`. A measured value outside a limit gives `FAIL`.
+- Do not let one case hide a failure in another case.
+- Ask a clear question for an ambiguous peak or continuous load. Accept one recorded resolution and keep the original brief link.
+
+## Typed model
+
+Each requirement is a `CpRequirement` value. The caller initializes it with `cp_requirement_init`.
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `id` | `char[32]` | Stable ID. One or more characters from `A-Z`, `a-z`, `0-9`, `.`, `_` or `-`. Must be unique in a set. |
+| `sources` | `CpSourceClause[4]` | One or more brief citations. |
+| `source_count` | `size_t` | Number of used source entries. |
+| `subject` | `char[48]` | Nonempty printable subject, such as `+5V`. |
+| `measurement` | `CpMeasurement` | Supported measured quantity. Defines the required unit dimension. |
+| `limits` | `CpLimit` | Lower bound, upper bound or both. At least one bound is required. |
+| `cases` | `CpOperatingCase[3]` | One or more independent operating points. |
+| `case_count` | `size_t` | Number of used operating cases. |
+| `verifications` | `CpVerificationMethod[8]` | One or more verification methods and their approval stages. |
+| `verification_count` | `size_t` | Number of used verification methods. |
+| `mandatory` | `bool` | True when the requirement is mandatory. |
+
+A source clause has a `reference` token, such as `brief#load`, and an optional `excerpt`.
+The reference is a stable pointer to a clause in the design brief.
+The excerpt keeps the source text visible in derived reports.
+
+A limit has `has_min`, `min`, `has_max` and `max`.
+Each bound is a `CpQuantity`. A bound unit must be compatible with the measurement dimension.
+When both bounds exist, their canonical values must satisfy `min <= max`.
+Equality is permitted. A pair with `min > max` is a contradictory range.
+
+### Quantities and units
+
+`CpQuantity` stores `value_micro` and `unit`.
+`value_micro` is the value in the stated unit multiplied by `CP_QUANTITY_SCALE` (1,000,000).
+The representation uses `int64_t`. It does not use floating point.
+Conversion to a canonical integer uses exact powers of 1000. It rejects overflow.
+
+| Dimension | Supported units | Canonical scale unit |
+| --- | --- | --- |
+| Voltage | `uV`, `mV`, `V`, `kV` | 1e-6 `uV` (1 pV) |
+| Current | `uA`, `mA`, `A` | 1e-6 `uA` (1 pA) |
+| Temperature | `degC` | 1e-6 `degC` |
+| Power | `uW`, `mW`, `W`, `kW` | 1e-6 `uW` |
+| Resistance | `uohm`, `mohm`, `ohm`, `kohm`, `Mohm` | 1e-6 `uohm` |
+| Capacitance | `pF`, `nF`, `uF`, `mF`, `F` | 1e-6 `pF` |
+| Inductance | `uH`, `mH`, `H` | 1e-6 `uH` |
+| Frequency | `Hz`, `kHz`, `MHz` | 1e-6 `Hz` |
+| Time | `ns`, `us`, `ms`, `s` | 1e-6 `ns` |
+
+`CpUnit` also has `CP_UNIT_NONE` for an unset value. `CP_UNIT_NONE` and values outside the table are unknown units.
+Temperature conversion does not translate to Kelvin. This model compares temperatures in `degC` only.
+A future input parser must convert JSON decimal numbers to exact `value_micro` values.
+Reject a number that needs more than six fractional digits of its stated unit or that overflows `int64_t`.
+
+### Measurement names
+
+| `CpMeasurement` | Name | Dimension |
+| --- | --- | --- |
+| `CP_MEASUREMENT_VOLTAGE` | `voltage` | Voltage |
+| `CP_MEASUREMENT_STEADY_STATE_VOLTAGE` | `steady_state_voltage` | Voltage |
+| `CP_MEASUREMENT_VOLTAGE_DROP` | `voltage_drop` | Voltage |
+| `CP_MEASUREMENT_CURRENT` | `current` | Current |
+| `CP_MEASUREMENT_POWER` | `power` | Power |
+| `CP_MEASUREMENT_TEMPERATURE` | `temperature` | Temperature |
+| `CP_MEASUREMENT_RESISTANCE` | `resistance` | Resistance |
+| `CP_MEASUREMENT_CAPACITANCE` | `capacitance` | Capacitance |
+| `CP_MEASUREMENT_INDUCTANCE` | `inductance` | Inductance |
+| `CP_MEASUREMENT_FREQUENCY` | `frequency` | Frequency |
+| `CP_MEASUREMENT_TIME` | `time` | Time |
+
+`CP_MEASUREMENT_NONE` means that the measurement is missing.
+
+### Operating points and conditions
+
+Each `CpOperatingCase` has one `point` and one or more `conditions`.
+A requirement can have at most one case for each point:
+
+- `CP_OPERATING_NOMINAL` (`nominal`)
+- `CP_OPERATING_WORST_CASE` (`worst_case`)
+- `CP_OPERATING_TRANSIENT` (`transient`)
+
+A condition has a name, a `kind` and typed data.
+Names are printable tokens. Names must be unique within one case.
+
+- `CP_CONDITION_QUANTITY` has `min` and `max` quantities. A single value sets `min` equal to `max`. Both endpoints must have the same dimension, and their canonical values must satisfy `min <= max`.
+- `CP_CONDITION_LOAD_MODE` has `load_mode`. The values are `CP_LOAD_MODE_UNSPECIFIED`, `CP_LOAD_MODE_CONTINUOUS` and `CP_LOAD_MODE_PEAK`.
+
+### Verification methods and approval stages
+
+A `CpVerificationMethod` has a `name` token, a `kind` and a `stages` bit mask.
+The supported names include methods such as `ngspice:dc-load` and `bench:dc-load`.
+Method names must be unique within one requirement.
+
+| `CpVerificationKind` | Meaning |
+| --- | --- |
+| `CP_VERIFICATION_CALCULATION` | Recorded calculation |
+| `CP_VERIFICATION_SIMULATION` | Bounded external simulation |
+| `CP_VERIFICATION_BENCH` | Physical bench measurement |
+| `CP_VERIFICATION_INSPECTION` | Inspection of files or artifacts |
+| `CP_VERIFICATION_REVIEW` | Human or expert review |
+
+`stages` uses these bit values:
+
+- `CP_STAGE_SCHEMATIC` (`1`) for schematic approval.
+- `CP_STAGE_PRODUCTION` (`2`) for production approval.
+
+A method must name at least one stage. Bits outside these two stages are invalid.
+`cp_requirement_requires_stage` reports if a requirement uses any method at a selected stage.
+
+## Validation
+
+`cp_requirement_validate_one` checks one requirement. `cp_requirement_set_validate` checks a set, including duplicate IDs. `cp_requirement_set_add` validates a requirement, rejects a duplicate ID and adds it only when valid. A rejected item does not change the set.
+
+`CpRequirementReport` stores up to 32 diagnostics. Each diagnostic stores an issue code, the requirement index, the requirement ID and a bounded detail string.
+`report.ok` is true only when the report has no diagnostics and is not truncated.
+If more than 32 issues occur, `report.truncated` becomes true and `report.ok` becomes false.
+
+| Issue code | Name | Class | Meaning |
+| --- | --- | --- | --- |
+| `CP_REQ_ISSUE_MISSING_ID` | `missing_id` | Missing | The ID is empty. |
+| `CP_REQ_ISSUE_INVALID_ID` | `invalid_id` | Invalid | The ID has invalid characters or no terminator. |
+| `CP_REQ_ISSUE_DUPLICATE_ID` | `duplicate_id` | Invalid | Another requirement in the set has the same ID. |
+| `CP_REQ_ISSUE_MISSING_SOURCE` | `missing_source` | Missing | The requirement has no source clause. |
+| `CP_REQ_ISSUE_INVALID_SOURCE` | `invalid_source` | Invalid | A source reference has an invalid token, or an excerpt is not printable. |
+| `CP_REQ_ISSUE_DUPLICATE_SOURCE` | `duplicate_source` | Invalid | Two source entries cite the same clause. |
+| `CP_REQ_ISSUE_MISSING_SUBJECT` | `missing_subject` | Missing | The subject is empty. |
+| `CP_REQ_ISSUE_INVALID_SUBJECT` | `invalid_subject` | Invalid | The subject is not printable or is not terminated. |
+| `CP_REQ_ISSUE_MISSING_MEASUREMENT` | `missing_measurement` | Missing | The measurement is `CP_MEASUREMENT_NONE`. |
+| `CP_REQ_ISSUE_INVALID_MEASUREMENT` | `invalid_measurement` | Invalid | The measurement value is outside the enum. |
+| `CP_REQ_ISSUE_MISSING_LIMIT` | `missing_limit` | Missing | Neither a lower nor an upper limit exists. |
+| `CP_REQ_ISSUE_UNKNOWN_UNIT` | `unknown_unit` | Invalid | The unit is `CP_UNIT_NONE` or unsupported. |
+| `CP_REQ_ISSUE_INCOMPATIBLE_UNIT` | `incompatible_unit` | Invalid | Units use different dimensions in one limit or range. |
+| `CP_REQ_ISSUE_CONTRADICTORY_RANGE` | `contradictory_range` | Invalid | The lower bound is above the upper bound. |
+| `CP_REQ_ISSUE_VALUE_OVERFLOW` | `value_overflow` | Invalid | Canonical scaling exceeds `int64_t`. |
+| `CP_REQ_ISSUE_MISSING_CASE` | `missing_case` | Missing | The requirement has no operating case. |
+| `CP_REQ_ISSUE_DUPLICATE_CASE` | `duplicate_case` | Invalid | The same operating point appears more than once. |
+| `CP_REQ_ISSUE_INVALID_OPERATING_POINT` | `invalid_operating_point` | Invalid | The point value is outside the enum. |
+| `CP_REQ_ISSUE_MISSING_CONDITION` | `missing_condition` | Missing | An operating case has no conditions. |
+| `CP_REQ_ISSUE_DUPLICATE_CONDITION` | `duplicate_condition` | Invalid | Two conditions in one case have the same name. |
+| `CP_REQ_ISSUE_INVALID_CONDITION` | `invalid_condition` | Invalid | A condition name, kind or load mode is invalid. |
+| `CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE` | `ambiguous_load_mode` | Missing | A load current has no continuous or peak mode. |
+| `CP_REQ_ISSUE_MISSING_VERIFICATION` | `missing_verification` | Missing | The requirement has no verification method. |
+| `CP_REQ_ISSUE_INVALID_VERIFICATION` | `invalid_verification` | Invalid | A verification name or kind is invalid. |
+| `CP_REQ_ISSUE_DUPLICATE_VERIFICATION` | `duplicate_verification` | Invalid | Two methods have the same name. |
+| `CP_REQ_ISSUE_MISSING_APPROVAL_STAGE` | `missing_approval_stage` | Missing | A method has an empty stage mask. |
+| `CP_REQ_ISSUE_INVALID_APPROVAL_STAGE` | `invalid_approval_stage` | Invalid | A method has unknown stage bits. |
+| `CP_REQ_ISSUE_TOO_MANY_ITEMS` | `too_many_items` | Invalid | A count field is above its fixed capacity. |
+| `CP_REQ_ISSUE_LIMIT_EXCEEDED` | `limit_exceeded` | Invalid | A set or resolution operation exceeds a capacity. |
+
+Resolution operations also use these issue codes: `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
+
+## Evidence evaluation
+
+`cp_requirement_evaluate` takes one requirement and zero or more `CpMeasuredPoint` values.
+Each measured point has an operating point and a measured quantity.
+The function returns independent per-case results in `CpRequirementResult.cases`.
+
+Each `CpCaseResult` has a `state`, a `reason`, the point, and the supplied measurement.
+`CpEvidenceState` uses the specification states:
+
+| State | Name | Meaning |
+| --- | --- | --- |
+| `CP_EVIDENCE_NOT_CHECKED` | `not_checked` | Evidence is missing, invalid or incomplete. The result is not a failure. |
+| `CP_EVIDENCE_PASS` | `pass` | The measurement meets the limits. |
+| `CP_EVIDENCE_FAIL` | `fail` | The measurement is outside a limit. |
+| `CP_EVIDENCE_NOT_APPLICABLE` | `not_applicable` | Reserved for a case that does not apply. |
+| `CP_EVIDENCE_WAIVED` | `waived` | Reserved for a human waiver. This core does not create waivers. |
+
+The evaluation reasons are `none`, `invalid_requirement`, `missing_case`, `missing_condition`, `missing_limit`, `missing_measurement`, `missing_unit`, `incompatible_unit`, `value_overflow`, `below_min`, `above_max`, `duplicate_measurement` and `ambiguous_load_mode`.
+
+The aggregate result obeys these rules:
+
+1. If any required case is `FAIL`, the aggregate is `FAIL` with the first failure reason.
+2. Else if any required case is `NOT CHECKED`, the aggregate is `NOT CHECKED` with the first missing reason.
+3. Else the aggregate is `PASS`.
+
+A missing measurement for `worst_case` gives `NOT CHECKED`. A measured value above the maximum gives `FAIL`.
+A passing `nominal` case never sets another operating point to `PASS`.
+Duplicate evidence for the same point gives `NOT CHECKED` with `duplicate_measurement`.
+A measured unit must match the measurement dimension. A missing unit gives `missing_unit`.
+
+## Ambiguous peak versus continuous load
+
+A quantity condition named `load` with a current dimension is a load current condition.
+The case is ambiguous when it has a load current and no resolved `load_mode`, or when it has an explicit `load_mode` condition with value `unspecified`.
+Validation reports `ambiguous_load_mode` with the requirement ID. Evaluation returns `NOT CHECKED` with reason `ambiguous_load_mode`.
+
+`cp_requirement_questions` reports one `CpQuestion` for each ambiguous case.
+The question stores the requirement ID, source reference, source excerpt, subject, point, condition name, load values and a bounded prompt.
+For the fixture, the prompt is:
+
+```text
+PWR-01 (brief#load): is the 2 A load continuous or peak?
+```
+
+`cp_requirement_resolve_load_mode` accepts the resolution:
+
+- The chosen mode must be `continuous` or `peak`. Other values are rejected with `invalid_load_mode`.
+- The resolution source must be a nonempty printable token, such as `engineer:review-1`. A missing source is rejected with `missing_resolution_source`.
+- The operating point must exist in the requirement. An unknown point is rejected with `unknown_case`.
+- A case that is not ambiguous is rejected with `not_ambiguous`.
+- If the case already has a load mode condition, the function updates it in place. Otherwise the function adds one condition if capacity permits. A full condition list is rejected with `limit_exceeded`.
+- A rejected resolution does not change the requirement.
+
+On success, the function returns a `CpResolutionTrace`.
+The trace stores the requirement ID, original brief reference and excerpt, subject, point, condition name, stated load values, chosen mode and resolution source.
+The requirement keeps its original source clauses.
+The original question and resolution remain traceable to the same brief clause.
+
+## JSON schema
+
+The canonical document has a `schema` field with value `copperline.requirements/1`, an optional `brief` path and a `requirements` array.
+Each requirement entry maps to the typed model:
+
+```json
+{
+  "schema": "copperline.requirements/1",
+  "brief": "fixtures/requirements/brief.md",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [
+        {
+          "reference": "brief#load",
+          "excerpt": "The supply shall deliver 2 A."
+        }
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": 4.75, "unit": "V"},
+        "max": {"value": 5.25, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "nominal",
+          "conditions": [
+            {"name": "load", "min": 2, "max": 2, "unit": "A"},
+            {"name": "load_mode", "kind": "load_mode", "mode": "continuous"}
+          ]
+        }
+      ],
+      "verification": [
+        {
+          "name": "ngspice:dc-load",
+          "kind": "simulation",
+          "required_at": ["schematic"]
+        }
+      ],
+      "mandatory": true
+    }
+  ]
+}
+```
+
+Schema rules for the future shared parser:
+
+- A value can be a scalar number or an object with `value` and `unit`. Use `min` and `max` for ranges.
+- A condition with no `kind` field is a quantity condition. A condition with `kind` equal to `load_mode` has a `mode` field with value `unspecified`, `continuous` or `peak`.
+- `verification[].required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask.
+- A `resolutions` array can store returned `CpResolutionTrace` records. It does not change the original source clauses.
+- Reject duplicate keys, invalid UTF-8, unknown fields and unsupported units. Keep input size, depth, string length and item counts bounded.
+
+The brief source example in the Phase 1 specification uses a singular `source` string and top-level `conditions`.
+This model supports the same facts with `sources` and `operating_points`. The future parser can map the singular form to one source and one `nominal` case.
+
+Fixtures:
+
+- [brief](../fixtures/requirements/brief.md)
+- [ambiguous requirements](../fixtures/requirements/requirements-ambiguous.json)
+- [resolved requirements with three operating points and trace](../fixtures/requirements/requirements-resolved.json)
+
+## Public C11 API
+
+Header: `engine/src/requirements.h`.
+
+| Area | Functions |
+| --- | --- |
+| Initialization | `cp_requirement_init`, `cp_requirement_set_init`, `cp_requirement_report_init`, `cp_question_list_init`, `cp_requirement_result_init` |
+| Units and quantities | `cp_unit_name`, `cp_unit_parse`, `cp_unit_dimension`, `cp_quantity_canonical`, `cp_quantity_compare`, `cp_quantity_format` |
+| Measurements and names | `cp_measurement_name`, `cp_measurement_parse`, `cp_measurement_dimension`, `cp_operating_point_name`, `cp_load_mode_name`, `cp_requirement_issue_name`, `cp_evidence_state_name`, `cp_evidence_reason_name` |
+| Validation | `cp_requirement_validate_one`, `cp_requirement_set_validate`, `cp_requirement_set_add`, `cp_requirement_requires_stage` |
+| Evaluation | `cp_requirement_evaluate` |
+| Ambiguity and trace | `cp_requirement_case_is_load_ambiguous`, `cp_requirement_questions`, `cp_requirement_resolve_load_mode` |
+
+The module uses fixed storage. It does not allocate memory, use recursion, call the operating system or depend on the network.
+Each loop has a fixed bound. Validation stays active in release builds.
+The caller owns all structures and checks each boolean result.
+
+## Fixed budgets
+
+| Budget | Value |
+| --- | ---: |
+| Requirements per set | 32 |
+| Source clauses per requirement | 4 |
+| Conditions per operating case | 12 |
+| Operating cases per requirement | 3 |
+| Verification methods per requirement | 8 |
+| Measured points per evaluation | 8 |
+| Diagnostics per report | 32 |
+| Questions per list | 16 |
+| Quantity scale | 1,000,000 |
+| ID capacity | 32 bytes |
+| Source reference capacity | 64 bytes |
+| Source excerpt capacity | 160 bytes |
+| Subject capacity | 48 bytes |
+| Method name capacity | 48 bytes |
+| Question prompt capacity | 192 bytes |
+
+## Integration boundary
+
+This slice adds only isolated new files:
+
+- `engine/src/requirements.h`
+- `engine/src/requirements.c`
+- `engine/src/requirements_units.c`
+- `engine/src/requirements_eval.c`
+- `engine/src/requirements_trace.c`
+- `engine/tests/test_requirements.c`
+- `fixtures/requirements/`
+- `docs/requirements.md`
+
+The following shared changes are pending coordinator serialization:
+
+1. Add the new source files to the `copperline_core` target in `CMakeLists.txt`.
+2. Add a standalone CTest target for `engine/tests/test_requirements.c` with the production, unit and mandatory labels.
+3. Add the shared bounded JSON parser for `requirements.json`. Do not add a second generic JSON parser in parallel with the shared input work. The parser needs duplicate-key rejection, UTF-8 validation, depth and size limits, exact decimal-to-`value_micro` conversion and mapping to `CpRequirement`.
+4. Wire the CLI and MCP operations to read requirements, report questions by ID, accept a resolution and evaluate evidence.
+5. Update the host and hosted CI evidence contract when the production target includes these files.
+
+Local evidence for this slice uses strict GCC and Clang C11 builds, WSL GCC and Clang ASan plus UBSan runs, the project Safety-critical clang-tidy policy and Cppcheck.
+Hosted CI evidence, coverage measurement, review and human approval decisions are outside this slice.
