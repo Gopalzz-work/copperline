@@ -1,5 +1,6 @@
 #include "status.h"
 #include "text.h"
+#include "platform/platform.h"
 
 static bool char_ok(unsigned char c)
 {
@@ -189,11 +190,6 @@ bool cp_path_dirname(char out[CP_PATH_CAP], const char *path)
     return out[0] != '\0';
 }
 
-static bool path_separator(char c)
-{
-    return (bool)(c == '/' || c == '\\');
-}
-
 static bool drive_letter(char c)
 {
     return (bool)((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
@@ -225,7 +221,7 @@ bool cp_path_split_parent(char parent[CP_PATH_CAP], char base[CP_NAME_CAP],
     size_t last = len;
     bool found = false;
     for (size_t i = 0U; i < len; ++i) {
-        if (path_separator(path[i])) {
+        if (cp_platform_is_path_separator(path[i])) {
             last = i;
             found = true;
         }

@@ -287,6 +287,11 @@ CpFileKind cp_platform_path_kind(const char *path)
     return CP_FS_FILE;
 }
 
+bool cp_platform_is_path_separator(char c)
+{
+    return (bool)(c == '/' || c == '\\');
+}
+
 bool cp_platform_is_absolute(const char *path)
 {
     if (!cp_printable(path)) {

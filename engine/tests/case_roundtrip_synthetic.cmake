@@ -286,6 +286,26 @@ cp_assert_no_partial_output("${base}/copy-t2" "missing edit reference")
 cp_snapshot("${base}/project-dest" targets_after)
 cp_assert_unchanged("${dest_before}" "${targets_after}" "target source preservation")
 
+# POSIX destination backslash: a backslash is a valid file name character on
+# POSIX, so it must never split the destination as a Windows separator and
+# publish under a different path.
+if(NOT WIN32)
+  cp_prepare_roundtrip_project("${base}/posix-backslash-src")
+  cp_snapshot("${base}/posix-backslash-src" posix_backslash_before)
+  cp_make_empty("${base}/bs-parent")
+  cp_make_empty("${base}/bs-parent/a")
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_bs err_bs res_bs
+    roundtrip "${base}/posix-backslash-src" --copy "${base}/bs-parent/a\\b")
+  cp_expect_error("${res_bs}" "${out_bs}" "2" "invalid_input"
+    "invalid_destination" "POSIX backslash destination")
+  cp_assert_empty_stderr("${err_bs}" "POSIX backslash destination")
+  cp_assert_absent("${base}/bs-parent/a\\b" "POSIX backslash literal destination")
+  cp_assert_absent("${base}/bs-parent/a/b" "POSIX backslash split destination")
+  cp_snapshot("${base}/posix-backslash-src" posix_backslash_after)
+  cp_assert_unchanged("${posix_backslash_before}" "${posix_backslash_after}"
+    "POSIX backslash source preservation")
+endif()
+
 # Usage errors.
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_u1 err_u1 res_u1
   roundtrip "${base}/project-dest")

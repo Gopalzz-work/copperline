@@ -204,6 +204,11 @@ CpFileKind cp_platform_path_kind(const char *path)
     return S_ISREG(info.st_mode) ? CP_FS_FILE : CP_FS_ERROR;
 }
 
+bool cp_platform_is_path_separator(char c)
+{
+    return c == '/';
+}
+
 bool cp_platform_is_absolute(const char *path)
 {
     return (bool)(path != NULL && path[0] == '/');

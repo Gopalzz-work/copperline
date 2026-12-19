@@ -77,6 +77,7 @@ typedef enum {
 CpFileKind cp_platform_path_kind(const char *path);
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path);
 bool cp_platform_is_absolute(const char *path);
+bool cp_platform_is_path_separator(char c);
 bool cp_platform_is_within(const char *root, const char *path);
 bool cp_platform_paths_equal(const char *left, const char *right);
 CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap);

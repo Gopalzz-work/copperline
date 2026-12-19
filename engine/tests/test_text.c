@@ -363,33 +363,42 @@ static int run_path_split_tests(void)
                                  "POSIX root destination");
     failures += check_split_path("/tmp/out", true, "/tmp", "out",
                                  "POSIX nested destination");
-    failures += check_split_path("C:\\backup", true, "C:\\", "backup",
-                                 "drive root backslash destination");
-    failures += check_split_path("C:/backup", true, "C:/", "backup",
-                                 "drive root slash destination");
-    failures += check_split_path("c:\\backup", true, "c:\\", "backup",
-                                 "lower drive root destination");
-    failures += check_split_path("C:\\work\\backup", true, "C:\\work", "backup",
-                                 "drive nested destination");
-    failures += check_split_path("\\\\?\\C:\\backup", true,
-                                 "\\\\?\\C:\\", "backup",
-                                 "extended drive root destination");
-    failures += check_split_path("\\\\server\\share\\backup", true,
-                                 "\\\\server\\share", "backup",
-                                 "UNC share destination");
-    failures += check_split_path("\\\\server\\share\\dir\\backup", true,
-                                 "\\\\server\\share\\dir", "backup",
-                                 "UNC nested destination");
-    failures += check_split_path("//server/share/backup", true,
-                                 "//server/share", "backup",
-                                 "slash UNC destination");
-    failures += check_split_path("\\backup", true, "\\", "backup",
-                                 "current drive root destination");
-    failures += check_split_path("C:\\backup\\", false, NULL, NULL,
+    if (cp_platform_is_path_separator('\\')) {
+        failures += check_split_path("C:\\backup", true, "C:\\", "backup",
+                                     "drive root backslash destination");
+        failures += check_split_path("C:/backup", true, "C:/", "backup",
+                                     "drive root slash destination");
+        failures += check_split_path("c:\\backup", true, "c:\\", "backup",
+                                     "lower drive root destination");
+        failures += check_split_path("C:\\work\\backup", true, "C:\\work", "backup",
+                                     "drive nested destination");
+        failures += check_split_path("\\\\?\\C:\\backup", true,
+                                     "\\\\?\\C:\\", "backup",
+                                     "extended drive root destination");
+        failures += check_split_path("\\\\server\\share\\backup", true,
+                                     "\\\\server\\share", "backup",
+                                     "UNC share destination");
+        failures += check_split_path("\\\\server\\share\\dir\\backup", true,
+                                     "\\\\server\\share\\dir", "backup",
+                                     "UNC nested destination");
+        failures += check_split_path("//server/share/backup", true,
+                                     "//server/share", "backup",
+                                     "slash UNC destination");
+        failures += check_split_path("\\backup", true, "\\", "backup",
+                                     "current drive root destination");
+    } else {
+        failures += check_split_path("/tmp/a\\b", false, NULL, NULL,
+                                     "POSIX backslash final component");
+        failures += check_split_path("C:\\backup", false, NULL, NULL,
+                                     "POSIX backslash is not a separator");
+        failures += check_split_path("\\backup", false, NULL, NULL,
+                                     "POSIX leading backslash is a file name");
+    }
+    failures += check_split_path("/tmp/a\\b\\", false, NULL, NULL,
                                  "trailing separator destination");
     failures += check_split_path("backup", false, NULL, NULL,
                                  "relative destination without parent");
-    failures += check_split_path("C:\\..", false, NULL, NULL,
+    failures += check_split_path("/tmp/..", false, NULL, NULL,
                                  "traversal base");
     return failures;
 }
