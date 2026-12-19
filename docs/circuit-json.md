@@ -1,0 +1,212 @@
+# Offline Circuit JSON import
+
+This document defines the documented Circuit JSON subset, the normalized connectivity graph and the error contract of the Circuit JSON importer. It is the first isolated chunk of ticket #5. The production C11 core, fixtures and standalone tests exist. Shared build files, CLI wiring, CI registration and the regression register are not changed in this chunk.
+
+The importer is offline. It does not execute TSX or any external program, does not use the network, does not read files and does not write files. All validation stays active in release builds. The core uses fixed storage supplied by the caller. It has no dynamic allocation, no recursion, no variable-length array and no mutable global state.
+
+## Document
+
+The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Object field order and record order do not change the result.
+
+Unknown fields are ignored. Known fields with a wrong JSON type, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
+
+### Accepted records
+
+All identifier and name fields are nonempty printable ASCII tokens. A token has bytes 33 to 126 and has no double quote. Identifier fields and `source_group` names reject `/`. Component display names and net names accept `/`. An identifier can have at most 63 bytes. A name or type can have at most 127 bytes. A `source_group` name also rejects the names `.` and `..`.
+
+| Record | Required fields | Optional fields | Meaning |
+| --- | --- | --- | --- |
+| `source_group` | `source_group_id`, `name` | `parent_source_group_id` | Hierarchy node. The value can be `null` for a top-level group. At most one group has no parent; it is the root group. A child path is `/<child>` below the root and `/<parent>/<child>` below other groups. |
+| `source_component` | `source_component_id`, `name` | `source_group_id`, `unit_count` | One physical part instance. `name` is the display reference and can repeat. `source_group_id` can be `null` or absent for the root instance path `/`. `unit_count` is an integer from 1 to 32; the default is 1. |
+| `source_port` | `source_port_id`, `source_component_id`, `pin_number` | `name` | One physical pin of one component. `pin_number` is an integer from 1 to 9999 and is unique within its component. `name` is an ignored display label. Every component needs at least one port. |
+| `source_net` | `source_net_id`, `name` | `member_source_group_ids` | One named net. Both the ID and the name must be unique. `member_source_group_ids` must be absent or an empty array. |
+| `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
+| `copperline_unit_mapping` | `source_component_id`, `units` | none | Explicit graphical-unit mapping for one component. See below. |
+
+Fields such as `ftype`, `manufacturer_part_number`, `resistance`, `is_subcircuit` and `name` on a trace are ignored.
+
+Records with `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. The document syntax is still validated. Builder errors are checked first for all records: a `type` that contains `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix. Unknown record types are rejected with reason `unsupported_construct`.
+
+### Unsupported electrical constructs
+
+The subset rejects these constructs without emitting a graph:
+
+- a `source_trace` with zero, multiple or missing connected ports or nets;
+- a `source_net` with nonempty `member_source_group_ids`;
+- any electrical record type outside the accepted table;
+- more than one trace for a port;
+- more than one port with the same `pin_number` on a component.
+
+### Explicit unit mapping
+
+Circuit JSON does not express graphical units. A component with `unit_count` greater than 1 requires exactly one `copperline_unit_mapping` record for its `source_component_id`. A component with `unit_count` equal to 1 can have no mapping or one mapping with unit 1.
+
+Each mapping record has this shape:
+
+```json
+{
+  "type": "copperline_unit_mapping",
+  "source_component_id": "c_u1",
+  "units": [
+    { "unit": 1, "pins": [1, 2, 3] },
+    { "unit": 2, "pins": [5, 6, 7] },
+    { "unit": 3, "pins": [4, 8] }
+  ]
+}
+```
+
+The `units` array must not be empty. Each entry needs a unique `unit` integer and a nonempty `pins` array of physical pin numbers. Unit numbers must cover 1 through `unit_count` exactly once. Every physical pin of the component must appear exactly once. A missing mapping, missing unit or missing pin returns `missing_unit_mapping`. A duplicate mapping, duplicate pin, duplicate unit, out-of-range unit or unknown pin returns `ambiguous_unit_mapping`. Structural errors return `malformed_field` and invalid numeric values return `malformed_number`.
+
+The component remains one physical part in the graph. Only its pins carry a graphical unit number.
+
+## Normalized connectivity graph
+
+The graph is keyed by stable identity, not by display references:
+
+- component key: `(instance_path, source_component_id)`;
+- pin key: `(instance_path, source_component_id, pin_number)`;
+- net key: `name`, with `source_net_id` as the stable net identity.
+
+`instance_path` is the containing group path, for example `/`, `/LEFT` or `/LEFT/INNER`. `display_reference` is only a label. Two components can share a display reference, for example `/LEFT` `R1` and `/RIGHT` `R1`.
+
+The normalized arrays have this deterministic order:
+
+1. `components` sorted by `(instance_path, source_component_id)` using byte order.
+2. `pins` sorted by `(component order, pin_number)` which is `(instance_path, source_component_id, pin_number)`.
+3. `nets` sorted by `(name, source_net_id)` using byte order.
+4. `net_pins` grouped by net order; each net contains its connected pins in pin order. `net.pin_start` and `net.pin_count` select its slice. Open pins have `net_index = -1` and are not in any net slice.
+
+The same records in any order, including different field order, give identical normalized components, pins, nets, net pins and unit assignments. A failed import always leaves an empty graph (`component_count`, `pin_count`, `net_count` and `net_pin_count` are zero). It never emits a partial graph.
+
+## Errors
+
+Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`, a stable reason, a message and a nonempty recovery text. The graph is empty after every rejection. The first error fails the import.
+
+| Reason | Meaning |
+| --- | --- |
+| `invalid_json` | Malformed JSON, invalid UTF-8 in a string, trailing data or broken number/literal syntax. |
+| `invalid_root` | The root value is not a JSON array. |
+| `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
+| `malformed_field` | A required field is missing, a field has the wrong JSON type, a known field is duplicated, a token is invalid or a mapping entry is structurally incomplete. |
+| `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
+| `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
+| `ambiguous_group` | Multiple root groups or two groups that resolve to the same instance path. |
+| `invalid_hierarchy` | A group parent cycle or a chain that does not reach the root group. |
+| `missing_group` | A referenced `source_group_id` does not exist. |
+| `missing_component` | A component has no records, a port references a missing component, or a mapping references a missing component. |
+| `missing_port` | A component has no ports, a trace references a missing port, a component has no pins or a mapping cannot be applied. |
+| `missing_net` | A trace references a missing net ID. |
+| `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
+| `missing_unit_mapping` | A multi-unit component has no mapping, or the mapping misses a unit or physical pin. |
+| `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. |
+| `unsupported_construct` | An unsupported record type, trace connection shape or nonempty net group scoping. |
+| `builder_error` | A builder error record or an `error_type` field is present. |
+| `limit_exceeded` | A documented size, count, depth, token or storage budget is exceeded. |
+
+## Limits
+
+| Budget | Value |
+| --- | ---: |
+| Input document | 1 MiB (`CP_CIRCUIT_MAX_BYTES = 1048576` bytes) |
+| Records | 4096 |
+| JSON nesting | 32 levels (`CP_MAX_JSON_DEPTH`) |
+| JSON parser steps | 262144 (`CP_MAX_TOKENS`) |
+| Source groups | 128 |
+| Group hierarchy depth | 32 |
+| Components | 512 |
+| Ports and physical pins | 2048 |
+| Nets | 512 |
+| Traces | 2048 |
+| Unit mapping entries | 2048 |
+| Units per component | 32 |
+| `pin_number` | 1 to 9999 |
+| Identifier field capacity | 64 bytes including the null byte (63 characters) |
+| Name and type capacity | 128 bytes including the null byte (127 characters) |
+
+Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth and accepted-record string capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are syntax-checked only and retain no fields, so their unrecognized strings do not use the graph field capacity.
+
+## Public C API
+
+The public header is `engine/src/circuit.h`. The caller owns one `CpCircuitGraph` and one `CpCircuitWorkspace` in fixed storage. Keep them out of small thread stacks because they contain the fixed graph and parser staging arrays. The importer has no hidden allocation and no cross-call global state. Separate callers need separate storage.
+
+```c
+void cp_circuit_graph_init(CpCircuitGraph *graph);
+void cp_circuit_workspace_init(CpCircuitWorkspace *workspace);
+bool cp_circuit_import_json(const char *text, size_t len,
+                            CpCircuitWorkspace *workspace,
+                            CpCircuitGraph *graph, CpError *error);
+
+int cp_circuit_find_component(const CpCircuitGraph *graph,
+                              const char *instance_path,
+                              const char *component_id);
+int cp_circuit_find_component_id(const CpCircuitGraph *graph,
+                                 const char *component_id);
+int cp_circuit_find_pin(const CpCircuitGraph *graph,
+                        const char *instance_path,
+                        const char *component_id,
+                        unsigned pin_number);
+int cp_circuit_find_port(const CpCircuitGraph *graph,
+                         const char *source_port_id);
+int cp_circuit_find_net(const CpCircuitGraph *graph, const char *name);
+int cp_circuit_net_pin(const CpCircuitGraph *graph, size_t net_index,
+                       size_t position);
+```
+
+`cp_circuit_import_json` takes a pointer and a byte length; the buffer need not be null-terminated. On success it clears `error` and fills the complete graph. On failure it clears the graph to zero counts, sets `error` and returns `false`. Find functions return the array index or `-1`. `cp_circuit_net_pin` returns the pin index or `-1`.
+
+The graph structures are:
+
+- `CpCircuitComponent`: `source_component_id`, `instance_path`, `display_reference`, `unit_count`.
+- `CpCircuitPin`: `source_port_id`, `pin_number`, `unit`, `component_index`, `net_index`.
+- `CpCircuitNet`: `source_net_id`, `name`, `pin_start`, `pin_count`.
+- `CpCircuitGraph`: sorted component, pin and net arrays plus `net_pins` slice storage.
+
+## Fixtures and independent oracle
+
+`fixtures/circuit-json/` contains redistributable cases:
+
+| File | Use |
+| --- | --- |
+| `dual-follower.json` | Two repeated divider instances with local references `R1` and `R2`, one multi-unit `U1`, ignored PCB/schematic/board records and ignored extra fields. |
+| `dual-follower-reordered.json` | Same records in reversed and reordered sequence, including some reversed field order. |
+| `dual-follower-right-r2-pin1.json` | Same as the base fixture with only `RIGHT/R2` pin 1 moved from `BIAS_B` to `BIAS_A`. |
+
+The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the reviewed design, not generated from the fixture. The base fixture has five components, sixteen pins, six nets and these connected pin sets in canonical pin order:
+
+| Net | Connected pins in canonical order |
+| --- | --- |
+| `BIAS_A` | `/ c_u1 pin 3`, `/LEFT c_left_r1 pin 2`, `/LEFT c_left_r2 pin 1` |
+| `BIAS_B` | `/ c_u1 pin 5`, `/RIGHT c_right_r1 pin 2`, `/RIGHT c_right_r2 pin 1` |
+| `GND` | `/ c_u1 pin 4`, `/LEFT c_left_r2 pin 2`, `/RIGHT c_right_r2 pin 2` |
+| `OUT_A` | `/ c_u1 pin 1`, `/ c_u1 pin 2` |
+| `OUT_B` | `/ c_u1 pin 6`, `/ c_u1 pin 7` |
+| `V5` | `/ c_u1 pin 8`, `/LEFT c_left_r1 pin 1`, `/RIGHT c_right_r1 pin 1` |
+
+`U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
+
+The focused test also covers open pins, a valid single-unit control, all rejection categories, resource limits at and over boundaries, and clearing a previously populated graph on failure.
+
+## Local verification
+
+The standalone test compiles without CMake changes:
+
+```sh
+gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
+  -Wshadow -Wformat=2 -Werror -Wstrict-prototypes -Wvla -Iengine/src \
+  engine/src/circuit_json.c engine/src/circuit_graph.c engine/src/text.c \
+  engine/tests/test_circuit_json.c -o test_circuit_json
+./test_circuit_json fixtures/circuit-json
+```
+
+The test accepts the fixture directory as its first argument and defaults to `fixtures/circuit-json`.
+
+## Integration needs
+
+This isolated chunk changes no shared file. The coordinator still needs to:
+
+1. Add `engine/src/circuit_json.c` and `engine/src/circuit_graph.c` to the production CMake target and register the standalone test with its fixture directory.
+2. Wire the importer and graph accessors into the `inspect` operation and report schema when the next chunk permits shared-file changes.
+3. Add the bounded parser and importer property to hosted fuzzing, coverage and the regression register.
+4. If a later shared refactor is desired, move common JSON scalar and path scanning into a bounded generic callback in `engine/src/json_parse.*`. The existing `json_parse.c` is schema-locked to project and profile facts and cannot expose record arrays, so this chunk uses a bounded single-pass Circuit JSON scanner and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
+
+Local results from this chunk do not replace hosted GitHub checks or human review.
