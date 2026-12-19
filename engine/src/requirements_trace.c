@@ -256,10 +256,16 @@ static bool find_case_index(const CpRequirement *requirement,
     return false;
 }
 
+typedef struct {
+    size_t case_index;
+    size_t load_index;
+    bool has_load;
+    CpLoadMode mode;
+    const char *resolution_source;
+} TraceSpec;
+
 static void build_trace(const CpRequirement *requirement,
-                        size_t case_index, bool has_load, size_t load_index, // NOLINT(bugprone-easily-swappable-parameters)
-                        CpLoadMode mode, const char *resolution_source,
-                        CpResolutionTrace *trace)
+                        const TraceSpec *spec, CpResolutionTrace *trace)
 {
     trace_zero(trace, sizeof *trace);
     trace_copy_text(trace->requirement_id, sizeof trace->requirement_id,
@@ -274,10 +280,10 @@ static void build_trace(const CpRequirement *requirement,
     }
     trace_copy_text(trace->subject, sizeof trace->subject,
                     requirement->subject);
-    trace->point = requirement->cases[case_index].point;
-    if (has_load) {
+    trace->point = requirement->cases[spec->case_index].point;
+    if (spec->has_load) {
         const CpCondition *load =
-            &requirement->cases[case_index].conditions[load_index];
+            &requirement->cases[spec->case_index].conditions[spec->load_index];
         trace_copy_text(trace->condition_name, sizeof trace->condition_name,
                         load->name);
         trace->min = load->min;
@@ -288,16 +294,15 @@ static void build_trace(const CpRequirement *requirement,
         trace->min.unit = CP_UNIT_NONE;
         trace->max.unit = CP_UNIT_NONE;
     }
-    trace->resolved_mode = mode;
+    trace->resolved_mode = spec->mode;
     trace_copy_text(trace->resolution_source, sizeof trace->resolution_source,
-                    resolution_source);
+                    spec->resolution_source);
 }
 
-static void add_mode_condition(CpRequirement *requirement,
-                               size_t case_index, CpLoadMode mode) // NOLINT(bugprone-easily-swappable-parameters)
+static void add_mode_condition(CpOperatingCase *operating_case, CpLoadMode mode)
 {
-    CpOperatingCase *operating_case = &requirement->cases[case_index];
-    CpCondition *condition = &operating_case->conditions[operating_case->condition_count];
+    CpCondition *condition =
+        &operating_case->conditions[operating_case->condition_count];
     trace_zero(condition, sizeof *condition);
     trace_copy_text(condition->name, sizeof condition->name, "load_mode");
     condition->kind = CP_CONDITION_LOAD_MODE;
@@ -354,13 +359,14 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                          "condition capacity");
         return false;
     }
+    TraceSpec spec = {case_index, load_index, has_load, mode,
+                      resolution_source};
     CpResolutionTrace local_trace;
-    build_trace(requirement, case_index, has_load, load_index, mode,
-                resolution_source, &local_trace);
+    build_trace(requirement, &spec, &local_trace);
     if (has_mode) {
         requirement->cases[case_index].conditions[mode_index].load_mode = mode;
     } else {
-        add_mode_condition(requirement, case_index, mode);
+        add_mode_condition(&requirement->cases[case_index], mode);
     }
     if (trace != NULL) {
         *trace = local_trace;
