@@ -837,6 +837,11 @@ static bool commit_group(Parser *p)
     if (!required_fields(p, RF_GROUP_ID | RF_NAME)) {
         return false;
     }
+    if (rec->group_id[0] == '\0') {
+        return parser_fail(p, "malformed_field",
+            "A source_group requires a nonempty source_group_id.",
+            RECOVERY_FIX);
+    }
     if (cp_text_is(rec->name, ".") || cp_text_is(rec->name, "..")
         || text_has_char(rec->name, '/')) {
         return parser_fail(p, "malformed_field",

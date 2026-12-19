@@ -14,10 +14,12 @@ Unknown fields are ignored. An accepted record type accepts only `type` and the 
 
 All identifier and name fields are nonempty printable ASCII tokens. A token has bytes 33 to 126 and has no double quote. Identifier fields and `source_group` names reject `/`. Component display names and net names accept `/`. An identifier can have at most 63 bytes. A name or type can have at most 127 bytes. A `source_group` name also rejects the names `.` and `..`.
 
+A required identifier field does not accept `null`; a `null`, missing, empty or wrong-type value returns `malformed_field`. Of the documented fields for accepted records, only `source_component.source_group_id` and `source_group.parent_source_group_id` accept JSON `null`. For `source_component`, an absent or `null` `source_group_id` gives the root instance path `/`. For `source_group`, an absent or `null` `parent_source_group_id` makes a top-level group, while `source_group_id` is required and must be a nonempty identifier.
+
 | Record | Required fields | Optional fields | Meaning |
 | --- | --- | --- | --- |
-| `source_group` | `source_group_id`, `name` | `parent_source_group_id` | Hierarchy node. The value can be `null` for a top-level group. At most one group has no parent; it is the root group. A child path is `/<child>` below the root and `/<parent>/<child>` below other groups. |
-| `source_component` | `source_component_id`, `name` | `source_group_id`, `unit_count` | One physical part instance. `name` is the display reference and can repeat. `source_group_id` can be `null` or absent for the root instance path `/`. `unit_count` is an integer from 1 to 32; the default is 1. |
+| `source_group` | `source_group_id`, `name` | `parent_source_group_id` | Hierarchy node. `source_group_id` is a required nonempty identifier and does not accept `null`. `parent_source_group_id` is optional: an absent or `null` value makes a top-level group. At most one group has no parent; it is the root group. A child path is `/<child>` below the root and `/<parent>/<child>` below other groups. |
+| `source_component` | `source_component_id`, `name` | `source_group_id`, `unit_count` | One physical part instance. `name` is the display reference and can repeat. `source_group_id` is optional: an absent or `null` value gives the root instance path `/`. `unit_count` is an integer from 1 to 32; the default is 1. |
 | `source_port` | `source_port_id`, `source_component_id`, `pin_number` | `name` | One physical pin of one component. `pin_number` is an integer from 1 to 9999 and is unique within its component. `name` is an ignored display label. Every component needs at least one port. |
 | `source_net` | `source_net_id`, `name` | `member_source_group_ids` | One named net. Both the ID and the name must be unique. `member_source_group_ids` must be absent or an empty array. |
 | `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
@@ -94,7 +96,7 @@ Checks run in this order. The first failure sets the error:
 4. Ignored record types are skipped. Unknown record types return `unsupported_construct`.
 5. For accepted record types, a known field that is not valid for the record type returns `malformed_field`.
 6. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
-7. Missing required fields and record commit checks: duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
+7. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
 8. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
 
 | Reason | Meaning |
@@ -103,7 +105,7 @@ Checks run in this order. The first failure sets the error:
 | `invalid_json` | Malformed JSON, invalid UTF-8 in a string, a raw control byte in a string, trailing data or broken number/literal syntax. |
 | `invalid_root` | The root value is not a JSON array. |
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
-| `malformed_field` | A required field is missing, a field has the wrong JSON type, a known field is duplicated, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
+| `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
 | `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
 | `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
 | `ambiguous_group` | Multiple root groups or two groups that resolve to the same instance path. |
