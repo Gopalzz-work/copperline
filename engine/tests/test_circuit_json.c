@@ -669,10 +669,12 @@ static const RejectCase reject_core_cases[] = {
      "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g9\"}]", 0U},
     {"trace missing port", "missing_port",
      "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
      "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"},"
      "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p9\"],\"connected_source_net_ids\":[\"n1\"]}]", 0U},
     {"port missing component", "missing_component",
-     "[{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c9\",\"pin_number\":1}]", 0U},
+     "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c9\",\"pin_number\":1}]", 0U},
     {"trace missing net", "missing_net",
      "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
      "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1},"
@@ -895,6 +897,13 @@ static int build_repeated_records(TestEnv *env, const char *record,
     return 0;
 }
 
+static void append_repeat(CpText *text, char value, unsigned count) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (unsigned i = 0U; i < count; ++i) {
+        cp_text_char(text, value);
+    }
+}
+
 static int expect_limit_case(TestEnv *env, const char *label,
                              const char *text, size_t len)
 {
@@ -1042,6 +1051,125 @@ static int limit_field_capacity_case(TestEnv *env)
                              text.len);
 }
 
+static int limit_group_count_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_GROUPS; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"G");
+        cp_text_uint(&text, (unsigned long long)i);
+        if (i > 0U) {
+            cp_text_add(&text, "\",\"parent_source_group_id\":\"g0\"}");
+        } else {
+            cp_text_add(&text, "\"}");
+        }
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("group limit", "generated input too large");
+    }
+    return expect_limit_case(env, "group count limit", env->input, text.len);
+}
+
+static int limit_net_count_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i <= (unsigned)CP_CIRCUIT_MAX_NETS; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_net\",\"source_net_id\":\"n");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"V");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\"}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("net limit", "generated input too large");
+    }
+    return expect_limit_case(env, "net count limit", env->input, text.len);
+}
+
+static int limit_name_capacity_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"");
+    append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP);
+    cp_text_add(&text, "\"}]");
+    if (text.failed) {
+        return fail_text("name capacity", "generated input too large");
+    }
+    return expect_limit_case(env, "name capacity limit", env->input,
+                             text.len);
+}
+
+static int limit_type_capacity_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"");
+    append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP);
+    cp_text_add(&text, "\"}]");
+    if (text.failed) {
+        return fail_text("type capacity", "generated input too large");
+    }
+    return expect_limit_case(env, "type capacity limit", env->input,
+                             text.len);
+}
+
+static int limit_instance_path_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"R\"}");
+    static const char fills[] = "abcd";
+    for (unsigned i = 0U; i < 4U; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i + 1ULL);
+        cp_text_add(&text, "\",\"name\":\"");
+        append_repeat(&text, fills[i], 127U);
+        cp_text_add(&text, "\",\"parent_source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\"}");
+    }
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g4\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("instance path limit", "generated input too large");
+    }
+    return expect_limit_case(env, "instance path limit", env->input,
+                             text.len);
+}
+
+static int limit_json_token_budget_case(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_board\",\"x\":[");
+    for (unsigned i = 0U; i < 100000U; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "[]");
+    }
+    cp_text_add(&text, "]}]");
+    if (text.failed) {
+        return fail_text("token budget", "generated input too large");
+    }
+    return expect_limit_case(env, "json token budget", env->input,
+                             text.len);
+}
+
 static int run_limit_cases(TestEnv *env)
 {
     if (limit_bytes_case(env) != 0 || limit_record_count_case(env) != 0
@@ -1050,7 +1178,13 @@ static int run_limit_cases(TestEnv *env)
         || limit_trace_count_case(env) != 0
         || limit_json_depth_case(env) != 0
         || limit_hierarchy_case(env) != 0
-        || limit_field_capacity_case(env) != 0) {
+        || limit_field_capacity_case(env) != 0
+        || limit_group_count_case(env) != 0
+        || limit_net_count_case(env) != 0
+        || limit_name_capacity_case(env) != 0
+        || limit_type_capacity_case(env) != 0
+        || limit_instance_path_case(env) != 0
+        || limit_json_token_budget_case(env) != 0) {
         return 1;
     }
     return 0;
@@ -1445,6 +1579,327 @@ static int run_boundary_controls(TestEnv *env)
     return 0;
 }
 
+static void append_unit_port(CpText *text, unsigned index)
+{
+    cp_text_add(text, ",{\"type\":\"source_port\",\"source_port_id\":\"p");
+    cp_text_uint(text, (unsigned long long)index);
+    cp_text_add(text, "\",\"source_component_id\":\"u1\",\"pin_number\":");
+    cp_text_uint(text, (unsigned long long)index);
+    cp_text_char(text, '}');
+}
+
+static int boundary_mapping_units(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":32}");
+    for (unsigned i = 1U; i <= (unsigned)CP_CIRCUIT_MAX_UNITS; ++i) {
+        append_unit_port(&text, i);
+    }
+    cp_text_add(&text, ",{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[");
+    for (unsigned i = 1U; i <= (unsigned)CP_CIRCUIT_MAX_UNITS; ++i) {
+        if (i > 1U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"unit\":");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, ",\"pins\":[");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "]}");
+    }
+    cp_text_add(&text, "]}]");
+    if (text.failed) {
+        return fail_text("mapping units boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "mapping units boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 32U
+        || env->graph_a.components[0].unit_count != 32U) {
+        return fail_text("mapping units boundary", "unexpected graph counts");
+    }
+    for (unsigned i = 0U; i < 32U; ++i) {
+        if (env->graph_a.pins[i].unit != i + 1U
+            || env->graph_a.pins[i].pin_number != i + 1U) {
+            return fail_text("mapping units boundary",
+                             "unit assignment mismatch");
+        }
+    }
+    return 0;
+}
+
+static int boundary_mapping_pins(TestEnv *env)
+{
+    const unsigned pin_count = (unsigned)CP_CIRCUIT_MAX_PINS;
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"}");
+    for (unsigned i = 1U; i <= pin_count; ++i) {
+        append_unit_port(&text, i);
+    }
+    cp_text_add(&text, ",{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[");
+    for (unsigned i = 1U; i <= pin_count; ++i) {
+        if (i > 1U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_uint(&text, (unsigned long long)i);
+    }
+    cp_text_add(&text, "]}]}]");
+    if (text.failed) {
+        return fail_text("mapping pins boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "mapping pins boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U
+        || env->graph_a.pin_count != (size_t)pin_count
+        || env->graph_a.pins[0].unit != 1U
+        || env->graph_a.pins[pin_count - 1U].pin_number != pin_count) {
+        return fail_text("mapping pins boundary", "unexpected graph counts");
+    }
+    return 0;
+}
+
+static int boundary_group_count(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_char(&text, '[');
+    for (unsigned i = 0U; i < (unsigned)CP_CIRCUIT_MAX_GROUPS; ++i) {
+        if (i > 0U) {
+            cp_text_char(&text, ',');
+        }
+        cp_text_add(&text, "{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"G");
+        cp_text_uint(&text, (unsigned long long)i);
+        if (i > 0U) {
+            cp_text_add(&text, "\",\"parent_source_group_id\":\"g0\"}");
+        } else {
+            cp_text_add(&text, "\"}");
+        }
+    }
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g127\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("group count boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "group count boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || cp_circuit_find_component(&env->graph_a, "/G127", "c1") < 0) {
+        return fail_text("group count boundary", "unexpected graph");
+    }
+    return 0;
+}
+
+static int boundary_net_count(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}");
+    for (unsigned i = 0U; i < (unsigned)CP_CIRCUIT_MAX_NETS; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_net\",\"source_net_id\":\"n");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"V");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\"}");
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text("net count boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "net count boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || env->graph_a.net_count != (size_t)CP_CIRCUIT_MAX_NETS
+        || env->graph_a.net_pin_count != 0U
+        || cp_circuit_find_net(&env->graph_a, "V511") < 0) {
+        return fail_text("net count boundary", "unexpected graph");
+    }
+    return 0;
+}
+
+static int boundary_hierarchy_depth(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    char expected[CP_CIRCUIT_INSTANCE_CAP];
+    CpText path;
+    cp_text_init(&path, expected, sizeof expected);
+    cp_text_add(&text, "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"R\"}");
+    for (unsigned i = 1U; i <= (unsigned)CP_CIRCUIT_MAX_HIERARCHY; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"name\":\"G");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\",\"parent_source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i - 1ULL);
+        cp_text_add(&text, "\"}");
+        cp_text_char(&path, '/');
+        cp_text_add(&path, "G");
+        cp_text_uint(&path, (unsigned long long)i);
+    }
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g32\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed || path.failed) {
+        return fail_text("hierarchy depth boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "hierarchy depth boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || cp_circuit_find_component(&env->graph_a, expected, "c1") < 0) {
+        return fail_text("hierarchy depth boundary", "unexpected graph");
+    }
+    return 0;
+}
+
+static int boundary_instance_path(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    char expected[CP_CIRCUIT_INSTANCE_CAP];
+    CpText path;
+    cp_text_init(&path, expected, sizeof expected);
+    cp_text_add(&text, "[{\"type\":\"source_group\",\"source_group_id\":\"g0\",\"name\":\"R\"}");
+    static const char fills[] = "abcd";
+    static const unsigned lengths[] = {127U, 127U, 127U, 126U};
+    for (unsigned i = 0U; i < 4U; ++i) {
+        cp_text_add(&text, ",{\"type\":\"source_group\",\"source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i + 1ULL);
+        cp_text_add(&text, "\",\"name\":\"");
+        append_repeat(&text, fills[i], lengths[i]);
+        cp_text_add(&text, "\",\"parent_source_group_id\":\"g");
+        cp_text_uint(&text, (unsigned long long)i);
+        cp_text_add(&text, "\"}");
+        cp_text_char(&path, '/');
+        append_repeat(&path, fills[i], lengths[i]);
+    }
+    cp_text_add(&text, ",{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"source_group_id\":\"g4\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed || path.failed
+        || path.len != (size_t)CP_CIRCUIT_INSTANCE_CAP - 1U) {
+        return fail_text("instance path boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "instance path boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || cp_circuit_find_component(&env->graph_a, expected, "c1") < 0) {
+        return fail_text("instance path boundary", "unexpected graph");
+    }
+    return 0;
+}
+
+static int boundary_input_bytes(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    while (text.len < (size_t)CP_CIRCUIT_MAX_BYTES) {
+        cp_text_char(&text, ' ');
+    }
+    if (text.failed || text.len != (size_t)CP_CIRCUIT_MAX_BYTES) {
+        return fail_text("input bytes boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "input bytes boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("input bytes boundary", "unexpected graph");
+    }
+    return 0;
+}
+
+static int boundary_name_capacity(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"");
+    append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP - 1U);
+    cp_text_add(&text, "\"},{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("name capacity boundary", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "name capacity boundary") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || strlen(env->graph_a.components[0].display_reference)
+           != (size_t)CP_CIRCUIT_NAME_CAP - 1U) {
+        return fail_text("name capacity boundary", "name was not preserved");
+    }
+    return 0;
+}
+
+static int boundary_type_capacity(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"");
+    append_repeat(&text, 'a', (unsigned)CP_CIRCUIT_NAME_CAP - 1U);
+    cp_text_add(&text, "\"}]");
+    if (text.failed) {
+        return fail_text("type capacity boundary", "generated input too large");
+    }
+    RejectCase item = {"type capacity boundary", "unsupported_construct",
+                       env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int boundary_ignored_string_control(TestEnv *env)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"pcb_component\",\"name\":\"");
+    append_repeat(&text, 'a', 200U);
+    cp_text_add(&text, "\",\"description\":\"");
+    append_repeat(&text, 'b', 200U);
+    cp_text_add(&text, "\"},{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    if (text.failed) {
+        return fail_text("ignored string control", "generated input too large");
+    }
+    if (expect_success_text(env, env->input, text.len,
+                            "ignored string control") != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U) {
+        return fail_text("ignored string control", "unexpected graph");
+    }
+    return 0;
+}
+
+static int run_extended_boundaries(TestEnv *env)
+{
+    if (boundary_mapping_units(env) != 0
+        || boundary_mapping_pins(env) != 0
+        || boundary_group_count(env) != 0
+        || boundary_net_count(env) != 0
+        || boundary_hierarchy_depth(env) != 0
+        || boundary_instance_path(env) != 0
+        || boundary_input_bytes(env) != 0
+        || boundary_name_capacity(env) != 0
+        || boundary_type_capacity(env) != 0
+        || boundary_ignored_string_control(env) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
 static int run_no_partial_graph(TestEnv *env, const char *dir)
 {
     if (import_fixture(env, dir, "dual-follower.json", &env->graph_a,
@@ -1492,6 +1947,7 @@ int main(int argc, char **argv)
     failures += run_record_scope_cases(&env); checks++;
     failures += run_array_identifier_cases(&env); checks++;
     failures += run_boundary_controls(&env); checks++;
+    failures += run_extended_boundaries(&env); checks++;
     failures += run_no_partial_graph(&env, dir); checks++;
     if (failures != 0) {
         if (fputs("FAIL Circuit JSON focused tests\n", stderr) == EOF) {
