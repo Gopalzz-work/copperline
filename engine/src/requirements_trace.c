@@ -1,4 +1,5 @@
 #include "requirements.h"
+#include "requirements_internal.h"
 
 static const char default_mode_condition_name[] = "load_mode";
 
@@ -305,6 +306,10 @@ bool cp_requirement_questions(const CpRequirement *requirement,
         ? requirement->case_count : CP_REQ_MAX_CASES;
     for (size_t i = 0U; i < case_limit; ++i) {
         const CpOperatingCase *operating_case = &requirement->cases[i];
+        if (cp_requirement_case_mode_count(operating_case) > 1U) {
+            cp_question_list_init(list);
+            return false;
+        }
         if (!cp_requirement_case_is_load_ambiguous(operating_case)) {
             continue;
         }
@@ -431,6 +436,11 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
         return false;
     }
     const CpOperatingCase *operating_case = &requirement->cases[case_index];
+    if (cp_requirement_case_mode_count(operating_case) > 1U) {
+        trace_diagnostic(report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
+                         requirement->id, "condition.load_mode");
+        return false;
+    }
     if (!cp_requirement_case_is_load_ambiguous(operating_case)) {
         trace_diagnostic(report, CP_REQ_ISSUE_NOT_AMBIGUOUS, requirement->id,
                          "load_mode");

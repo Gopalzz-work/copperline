@@ -1,4 +1,5 @@
 #include "requirements.h"
+#include "requirements_internal.h"
 
 typedef enum {
     REQ_TEXT_REQUIRED = 0,
@@ -334,9 +335,27 @@ static bool mode_is_resolved(CpLoadMode mode)
                   || mode == CP_LOAD_MODE_PEAK);
 }
 
-bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case)
+size_t cp_requirement_case_mode_count(const CpOperatingCase *operating_case)
 {
     if (operating_case == NULL) {
+        return 0U;
+    }
+    size_t count = 0U;
+    size_t limit = operating_case->condition_count < CP_REQ_MAX_CONDITIONS
+        ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+    for (size_t i = 0U; i < limit; ++i) {
+        if ((int)operating_case->conditions[i].kind
+            == (int)CP_CONDITION_LOAD_MODE) {
+            count++;
+        }
+    }
+    return count;
+}
+
+bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case)
+{
+    if (operating_case == NULL
+        || cp_requirement_case_mode_count(operating_case) > 1U) {
         return false;
     }
     bool has_load = false;
@@ -399,6 +418,10 @@ static void validate_case(const ReqCtx *ctx, const CpRequirement *requirement,
     }
     if (operating_case->condition_count > CP_REQ_MAX_CONDITIONS) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_TOO_MANY_ITEMS, "condition_count");
+    }
+    if (cp_requirement_case_mode_count(operating_case) > 1U) {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
+                       "condition.load_mode");
     }
     size_t limit = operating_case->condition_count < CP_REQ_MAX_CONDITIONS
         ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
@@ -665,6 +688,7 @@ const char *cp_requirement_issue_name(CpRequirementIssue issue)
     case CP_REQ_ISSUE_NOT_AMBIGUOUS: return "not_ambiguous";
     case CP_REQ_ISSUE_INVALID_LOAD_MODE: return "invalid_load_mode";
     case CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE: return "missing_resolution_source";
+    case CP_REQ_ISSUE_MULTIPLE_LOAD_MODE: return "multiple_load_mode";
     default: return "unknown";
     }
 }

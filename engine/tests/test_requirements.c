@@ -1175,6 +1175,106 @@ static void test_ac4_resolution_name_collision(TestState *state)
                "AC4 colliding case stays ambiguous without a duplicate name");
 }
 
+typedef struct {
+    const char *first_name;
+    CpLoadMode first_mode;
+    const char *second_name;
+    CpLoadMode second_mode;
+    bool with_load;
+} ModeCase;
+
+static void build_two_mode_requirement(TestState *state,
+                                       CpRequirement *requirement,
+                                       const char *first_name,
+                                       CpLoadMode first_mode,
+                                       const char *second_name,
+                                       CpLoadMode second_mode,
+                                       bool with_load)
+{
+    build_valid_power_requirement(state, requirement);
+    CpOperatingCase *operating_case = &requirement->cases[0];
+    operating_case->condition_count = 0U;
+    add_quantity(state, operating_case, "input", q_value(24, 0, CP_UNIT_V),
+                 q_value(24, 0, CP_UNIT_V));
+    add_quantity(state, operating_case, "ambient", q_value(25, 0, CP_UNIT_DEGC),
+                 q_value(25, 0, CP_UNIT_DEGC));
+    if (with_load) {
+        add_quantity(state, operating_case, "load", q_value(2, 0, CP_UNIT_A),
+                     q_value(2, 0, CP_UNIT_A));
+    }
+    add_load_mode_as(state, operating_case, first_name, first_mode);
+    add_load_mode_as(state, operating_case, second_name, second_mode);
+}
+
+static void check_multiple_mode_case(TestState *state,
+                                     const char *first_name,
+                                     CpLoadMode first_mode,
+                                     const char *second_name,
+                                     CpLoadMode second_mode, bool with_load)
+{
+    CpRequirement requirement;
+    CpRequirement snapshot;
+    CpRequirementReport report;
+    CpQuestionList questions;
+    CpResolutionTrace trace;
+    CpResolutionTrace saved_trace;
+    build_two_mode_requirement(state, &requirement, first_name, first_mode,
+                               second_name, second_mode, with_load);
+    snapshot = requirement;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
+                             "PWR-01")
+               && !report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                              "PWR-01")
+               ? 1 : 0,
+               "AC4 N1 multiple load-mode conditions rejected by order and value");
+    check_cond(state,
+               !cp_requirement_case_is_load_ambiguous(&requirement.cases[0])
+               ? 1 : 0,
+               "AC4 N1 multiple load-mode conditions are not a question case");
+    check_cond(state, !cp_requirement_questions(&requirement, &questions)
+               && questions.count == 0U && !questions.truncated ? 1 : 0,
+               "AC4 N1 question query refuses multiple load-mode conditions");
+    set_trace_sentinel(&trace);
+    saved_trace = trace;
+    check_cond(state, !cp_requirement_resolve_load_mode(
+                          &requirement, CP_OPERATING_NOMINAL,
+                          CP_LOAD_MODE_CONTINUOUS, "engineer:review-1",
+                          &report, &trace)
+               && report_has(&report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
+                             "PWR-01")
+               && requirements_equal(&requirement, &snapshot)
+               && traces_equal(&trace, &saved_trace) ? 1 : 0,
+               "AC4 N1 resolution refuses multiple load-mode conditions cleanly");
+}
+
+static void test_ac4_multiple_load_mode_conditions_rejected(TestState *state)
+{
+    static const ModeCase mode_cases[] = {
+        {"mode_a", CP_LOAD_MODE_CONTINUOUS, "mode_b",
+         CP_LOAD_MODE_UNSPECIFIED, false},
+        {"mode_b", CP_LOAD_MODE_UNSPECIFIED, "mode_a",
+         CP_LOAD_MODE_CONTINUOUS, false},
+        {"mode_a", CP_LOAD_MODE_UNSPECIFIED, "mode_b",
+         CP_LOAD_MODE_UNSPECIFIED, false},
+        {"mode_a", CP_LOAD_MODE_CONTINUOUS, "mode_b", CP_LOAD_MODE_PEAK,
+         false},
+        {"mode_b", CP_LOAD_MODE_PEAK, "mode_a", CP_LOAD_MODE_CONTINUOUS,
+         false},
+        {"mode_a", CP_LOAD_MODE_CONTINUOUS, "mode_b",
+         CP_LOAD_MODE_UNSPECIFIED, true},
+        {"mode_b", CP_LOAD_MODE_UNSPECIFIED, "mode_a",
+         CP_LOAD_MODE_CONTINUOUS, true}
+    };
+    for (size_t i = 0U; i < sizeof mode_cases / sizeof mode_cases[0]; ++i) {
+        const ModeCase *item = &mode_cases[i];
+        check_multiple_mode_case(state, item->first_name, item->first_mode,
+                                 item->second_name, item->second_mode,
+                                 item->with_load);
+    }
+}
+
 static void test_ac4_two_ambiguous_questions(TestState *state)
 {
     CpRequirement requirement;
@@ -1613,6 +1713,7 @@ int main(void)
     test_ac4_custom_load_mode_condition_name(&state);
     test_ac4_missing_source_clause_fallback(&state);
     test_ac4_resolution_name_collision(&state);
+    test_ac4_multiple_load_mode_conditions_rejected(&state);
     test_ac4_two_ambiguous_questions(&state);
     test_ac4_resolution_preserves_other_questions(&state);
     test_ac4_resolve_all_cases_valid(&state);
