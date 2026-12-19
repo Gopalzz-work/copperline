@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -12,9 +12,10 @@ cmake --build build/engine
 ctest --test-dir build/engine --no-tests=error --output-on-failure
 cmake --install build/engine --prefix install
 install/bin/copperline inspect fixtures/inspect-mini --part R1
+install/bin/copperline inspect --circuit-json fixtures/circuit-json/dual-follower.json
 ```
 
-The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. See the [inspection CLI reference](docs/inspect-cli.md) for the machine-readable result, budgets, trusted settings and the recorded toolchain profile. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
+The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. The `--circuit-json <file>` form imports one prebuilt offline Circuit JSON file and reports its normalized physical pin graph without KiCad, subprocesses, network access or project writes. See the [inspection CLI reference](docs/inspect-cli.md) and [Circuit JSON reference](docs/circuit-json.md) for the machine-readable results, budgets, trusted settings and recorded toolchain profile. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks
 
@@ -31,7 +32,7 @@ The [root configuration](.c-cpp.json) selects the production CMake project with 
 
 ## Hosted verification
 
-The [workflow](.github/workflows/verify.yml) runs the production verification target on GitHub-hosted `ubuntu-24.04` with exact KiCad 10.0.8. It builds and installs the CLI outside the source and build trees, runs the named mandatory CTest cases, requires the production evidence gate, retains failure proofs and uploads the evidence artifact. `Copperline required checks` depends on that production job. The existing pinned [prototype fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) jobs remain additional regression checks; neither the prototype nor verifier self-tests substitute for production evidence. Keep the prototype branch separate.
+The [workflow](.github/workflows/verify.yml) runs the production verification target on GitHub-hosted `ubuntu-24.04` with exact KiCad 10.0.8. It builds and installs the CLI outside the source and build trees, runs the named mandatory CTest cases including the scanner, Circuit JSON core, inspection report and installed `--circuit-json` cases, requires the production evidence gate, retains failure proofs and uploads the evidence artifact. `Copperline required checks` depends on that production job. The existing pinned [prototype fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) jobs remain additional regression checks; neither the prototype nor verifier self-tests substitute for production evidence. Keep the prototype branch separate.
 
 Require **Copperline required checks** and independent human review on the exact revision before merge. The [production contract](docs/architecture.md#verification-on-github-hosted-runners) requires tests for the actual engine as it is implemented. The workflow does not configure GitHub branch rules.
 

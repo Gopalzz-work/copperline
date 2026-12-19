@@ -16,3 +16,5 @@ The independent expected graph is hard-coded in `engine/tests/test_circuit_json.
 - `V5`: `c_u1` pin 8, `c_left_r1` pin 1, `c_right_r1` pin 1
 
 The changed fixture differs at only `/RIGHT` `c_right_r2` pin 1 (`BIAS_B` to `BIAS_A`).
+
+The installed CLI test `engine/tests/case_circuit_json.cmake` runs `copperline inspect --circuit-json <file>` against private copies of these fixtures for the graph oracle, reordering, changed pin, multi-unit, invalid input, limits, byte preservation, deterministic output and error exits.

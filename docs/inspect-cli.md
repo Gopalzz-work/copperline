@@ -8,6 +8,7 @@ The first production slice is the read-only `copperline inspect` command. It ins
 
 ```text
 copperline inspect <project-dir-or-file> [--part REF] [--net NAME]
+copperline inspect --circuit-json <file>
 copperline --version
 copperline --help
 ```
@@ -15,6 +16,8 @@ copperline --help
 `<project-dir-or-file>` is a directory with one `.kicad_pro` file, a `.kicad_pro` path or a `.kicad_sch` path. A `.kicad_sch` path uses the sibling `<name>.kicad_pro` and expects a hierarchical root named `<name>.kicad_sch` inside the same canonical directory.
 
 `--part` and `--net` are optional and mutually exclusive. `--part REF` selects a placed component by reference. `--net NAME` selects a net label name. A query that matches nothing is a successful inspection with `"found": false`.
+
+`--circuit-json <file>` is an exclusive offline mode. It reads one prebuilt Circuit JSON file, imports the documented subset and writes the `copperline.circuit-json.v1` report with operation `inspect_circuit_json`. It does not require KiCad, launch a subprocess, use the network, open a board file or write project, input or temporary files. It cannot be combined with a project path, `--part` or `--net`. See [Circuit JSON](circuit-json.md) for the subset, graph, report schema, limits and error reasons. Argument usage errors keep the existing `copperline.inspect.v1` usage error report.
 
 The command writes one compact JSON document to standard output and writes no progress text to standard error.
 
@@ -165,6 +168,8 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 
 Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. A project directory that cannot be listed reports invalid input with reason `unreadable_project`; on Windows, an unreadable standard installation directory reports environment error `unreadable_directory`. POSIX discovery checks fixed executable paths and does not set `scan_error`, so it has no `unreadable_directory` outcome. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
 
+For `--circuit-json <file>`, the report schema is `copperline.circuit-json.v1` and `operation` is `inspect_circuit_json`; its graph and error fields are defined in [Circuit JSON](circuit-json.md#machine-readable-report). It uses only exit `0` success, `2` invalid input without a graph, and `1` output write failure. It never consults KiCad settings or discovery.
+
 ## Budgets and validation
 
 All budgets are fixed storage limits. Validation stays active in release builds. There is no recursion, variable-length array or critical-path dynamic allocation. Checks stop at the first exceeded budget with exit `2` and reason `limit_exceeded`, or with exit `7` for a library read budget.
@@ -212,8 +217,8 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). The fault unit tests include the subprocess argument boundary cases. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). `copperline_core` compiles the shared JSON scanner, Circuit JSON importer, graph, inspection and report writer once. CTest registers the mandatory `json_scan_unit`, `circuit_json_focused`, `circuit_json_inspect` and `installed_circuit_json` cases. `installed_circuit_json` exercises the installed `copperline inspect --circuit-json <file>` command with redistributable fixtures and no KiCad dependency. The fault unit tests include the subprocess argument boundary and Circuit JSON file failure cases. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
-`cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
+`cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, offline Circuit JSON inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure.
 
 `.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, CTest executable binding, test report hash and JUnit report, then requires all mandatory cases to run once and pass for the bound executable. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence, absent evidence, an executable binding mismatch and stale gate-result reuse. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.

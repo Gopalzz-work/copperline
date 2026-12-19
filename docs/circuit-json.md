@@ -1,6 +1,6 @@
 # Offline Circuit JSON import
 
-This document defines the documented Circuit JSON subset, the normalized connectivity graph, the error contract of the Circuit JSON importer, the offline inspection operation and its machine-readable report. The production C11 core, report writer, fixtures and standalone tests exist. Shared build files, CLI wiring, CI registration and the regression register are not changed in this chunk.
+This document defines the documented Circuit JSON subset, the normalized connectivity graph, the error contract of the Circuit JSON importer, the offline inspection operation and its machine-readable report. The production C11 core, report writer, fixtures, CLI operation, CMake/CTest cases, CI evidence wiring and regression register are integrated. The MCP operation remains in ticket #24.
 
 The importer and inspection operation are offline. They do not execute TSX or any external program, do not use the network and do not write files. `cp_circuit_inspect_file` reads one bounded local input file through the platform adapter; the report writer writes only to the caller's `FILE *`. All validation stays active in release builds. The core uses fixed storage supplied by the caller. It has no dynamic allocation, no recursion, no variable-length array and no mutable global state.
 
@@ -154,7 +154,7 @@ Numeric value range errors return `malformed_number`. Input size, record count, 
 
 `engine/src/circuit_inspect.h` provides the reusable inspection entry on top of `cp_circuit_import_json`: `cp_circuit_inspect_text` imports one in-memory document and `cp_circuit_inspect_file` reads one bounded local file through the platform adapter before importing it. The file reader accepts at most `CP_CIRCUIT_MAX_BYTES` (1 MiB). It does not parse TSX, use the network or write files.
 
-`CpCircuitInspectRequest` has `path` (required local file path) and optional `root`. When `root` is non-NULL it must be a readable directory, the input must resolve inside that canonical root and the opened file handle must also resolve inside it. `CpCircuitInspect` holds fixed workspace, graph, error and input storage. Keep it out of small thread stacks. `cp_circuit_inspect_init` clears graph, error and input state. Separate concurrent inspections need separate storage.
+`CpCircuitInspectRequest` has `path` (required local file path) and optional `root`. When `root` is non-NULL it must be a readable directory that can be listed, the input must resolve inside that canonical root and the opened file handle must also resolve inside it. An unreadable or non-listable root returns `invalid_path` with an empty graph. `CpCircuitInspect` holds fixed workspace, graph, error and input storage. Keep it out of small thread stacks. `cp_circuit_inspect_init` clears graph, error and input state. Separate concurrent inspections need separate storage.
 
 File rejection reasons use `CP_STATUS_INPUT`, category `invalid_input`, a message and non-empty recovery text. Every rejection leaves the graph empty:
 
@@ -167,6 +167,12 @@ File rejection reasons use `CP_STATUS_INPUT`, category `invalid_input`, a messag
 | `path_escape` | The canonical input path resolves outside the requested root. |
 | `limit_exceeded` | The input file exceeds the 1 MiB read budget, or the importer rejects a documented document limit. |
 | `invalid_json`, `malformed_field`, `duplicate_identity`, ... | Importer document content errors keep the reasons documented above. |
+
+### CLI
+
+`copperline inspect --circuit-json <file>` performs this offline inspection through the installed CLI. It reads one bounded local file, writes one compact report to standard output and writes no progress text to standard error. It does not require KiCad, start a subprocess, use the network, open a board file or write project, input or temporary files. The option is exclusive with a project path, `--part` and `--net`; the existing `copperline inspect <project-dir-or-file> [--part REF] [--net NAME]`, `--help` and `--version` forms remain. `--help` lists both inspect forms.
+
+Exit codes follow the inspection CLI convention: `0` success, `2` invalid input (usage, missing or unreadable file, invalid or over-limit content) with an `ok:false` error report and no graph, and `1` for an output write failure or invalid report state. Circuit JSON file and content rejections use schema `copperline.circuit-json.v1`, operation `inspect_circuit_json` and error `code` 2. Argument usage errors keep the existing `copperline.inspect.v1` usage error report with `operation` `inspect`.
 
 ### Machine-readable report
 
@@ -282,13 +288,23 @@ The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_
 
 Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
-## Integration needs
+The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers four mandatory cases:
 
-This isolated chunk changes no shared file. The coordinator still needs to:
+| Case | Source | Scope |
+| --- | --- | --- |
+| `json_scan_unit` | `engine/tests/test_json_scan.c` | Shared scanner tokens, escapes, UTF-8 and limits. |
+| `circuit_json_focused` | `engine/tests/test_circuit_json.c` | Importer oracle, reordering, changed pin, multi-unit and rejection/limit boundaries. |
+| `circuit_json_inspect` | `engine/tests/test_circuit_inspect.c` | File inspection, serialized report oracle, escaping, capacity, NULL and output failures. |
+| `installed_circuit_json` | `engine/tests/case_circuit_json.cmake` | Installed `copperline inspect --circuit-json <file>` graph oracle, reordering, changed pin, multi-unit, invalid input/limits, no partial graph, byte preservation, deterministic output and error exits. |
 
-1. Add `engine/src/json_scan.c`, `engine/src/circuit_json.c`, `engine/src/circuit_graph.c`, `engine/src/circuit_inspect.c` and `engine/src/circuit_report.c` to the production CMake target and register the standalone tests with `fixtures/circuit-json`.
-2. Wire the inspection operation and report writer into the CLI and MCP `inspect` operation. The future CLI hook reads a bounded file with `cp_circuit_inspect_file`, writes `cp_circuit_report_write` to standard output and maps the result status to the documented exit codes; it must not write project files.
-3. Add the bounded parser and importer property to hosted fuzzing, coverage and the regression register.
-4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
+## Integration status and remaining work
+
+The serialized integration chunk wires the shared files. `engine/src/json_scan.c`, `circuit_json.c`, `circuit_graph.c`, `circuit_inspect.c` and `circuit_report.c` are compiled once in `copperline_core`. The scanner files match ticket #6 commit `04623f82a43721c8c175c5810d767c4fba8821ae`. `engine/src/main.c` exposes `copperline inspect --circuit-json <file>`. CTest, production evidence, mandatory case lists, Windows MSVC and portable jobs include the new cases, and `docs/agents/regression-properties.md` records each prior defect and the new properties.
+
+Remaining work outside this ticket chunk:
+
+1. The MCP `inspect` operation and server belong to ticket #24.
+2. Hosted fuzzing and coverage of the production Circuit JSON parser and scanner remain pending.
+3. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
 Local results from this chunk do not replace hosted GitHub checks or human review.
