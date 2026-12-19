@@ -848,10 +848,19 @@ static const RejectCase reject_mapping_cases[] = {
      "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
      "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
      "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":2,\"pins\":[1]}]}]", 0U},
-    {"mapping empty units", "ambiguous_unit_mapping",
+    {"mapping empty units", "missing_unit_mapping",
      "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
      "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
      "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[]}]", 0U},
+    {"mapping empty units multi-unit", "missing_unit_mapping",
+     "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\",\"unit_count\":2},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"u1\",\"pin_number\":2},"
+     "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[]}]", 0U},
+    {"mapping empty units key order", "missing_unit_mapping",
+     "[{\"units\":[],\"source_component_id\":\"u1\",\"type\":\"copperline_unit_mapping\"},"
+     "{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
+     "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"u1\",\"pin_number\":1}]", 0U},
     {"mapping duplicate record", "duplicate_identity",
      "[{\"type\":\"source_component\",\"source_component_id\":\"u1\",\"name\":\"U1\"},"
      "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u1\",\"units\":[{\"unit\":1,\"pins\":[1]}]},"

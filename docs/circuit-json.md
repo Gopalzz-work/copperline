@@ -57,7 +57,7 @@ Each mapping record has this shape:
 }
 ```
 
-The `units` array must not be empty. Each entry needs a unique `unit` integer and a nonempty `pins` array of physical pin numbers. Unit numbers must cover 1 through `unit_count` exactly once. Every physical pin of the component must appear exactly once. A duplicate mapping record for one component returns `duplicate_identity`. A missing mapping, missing unit or missing pin returns `missing_unit_mapping`. A duplicate pin, duplicate unit, out-of-range unit or unknown pin returns `ambiguous_unit_mapping`. Structural errors return `malformed_field` and invalid numeric values return `malformed_number`.
+The `units` array must not be empty. Each entry needs a unique `unit` integer and a nonempty `pins` array of physical pin numbers. Unit numbers must cover 1 through `unit_count` exactly once. Every physical pin of the component must appear exactly once. A duplicate mapping record for one component returns `duplicate_identity`. A missing mapping, an empty `units` array (all required units are absent), a missing unit or a missing pin returns `missing_unit_mapping`. A duplicate pin, duplicate unit, out-of-range unit or unknown pin returns `ambiguous_unit_mapping`. Structural errors return `malformed_field` and invalid numeric values return `malformed_number`.
 
 The component remains one physical part in the graph. Only its pins carry a graphical unit number.
 
@@ -99,8 +99,8 @@ Rejections use `CpError` with status `CP_STATUS_INPUT`, category `invalid_input`
 | `missing_port` | A component has no ports, a trace references a missing port, a component has no pins or a mapping cannot be applied. |
 | `missing_net` | A trace references a missing net ID. |
 | `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
-| `missing_unit_mapping` | A multi-unit component has no mapping, or the mapping misses a unit or physical pin. |
-| `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. |
+| `missing_unit_mapping` | A multi-unit component has no mapping, a mapping has an empty `units` array, or the mapping misses a unit or physical pin. |
+| `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
 | `unsupported_construct` | An unsupported record type, trace connection shape or nonempty net group scoping. |
 | `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
 | `limit_exceeded` | A documented size, count, depth, token or storage budget is exceeded. |

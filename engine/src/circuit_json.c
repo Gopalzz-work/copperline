@@ -997,8 +997,8 @@ static bool validate_mapping_units(Parser *p)
 {
     Record *rec = &p->rec;
     if (rec->map_unit_count == 0U) {
-        return parser_fail(p, "ambiguous_unit_mapping",
-            "A unit mapping must contain at least one unit.", RECOVERY_FIX);
+        return parser_fail(p, "missing_unit_mapping",
+            "A unit mapping does not contain any units.", RECOVERY_FIX);
     }
     for (unsigned u = 0U; u < rec->map_unit_count; ++u) {
         if (!mapping_unit_valid_entry(rec, u)) {
