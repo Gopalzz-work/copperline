@@ -1,8 +1,8 @@
 # Offline Circuit JSON import
 
-This document defines the documented Circuit JSON subset, the normalized connectivity graph and the error contract of the Circuit JSON importer. It is the first isolated chunk of ticket #5. The production C11 core, fixtures and standalone tests exist. Shared build files, CLI wiring, CI registration and the regression register are not changed in this chunk.
+This document defines the documented Circuit JSON subset, the normalized connectivity graph, the error contract of the Circuit JSON importer, the offline inspection operation and its machine-readable report. The production C11 core, report writer, fixtures and standalone tests exist. Shared build files, CLI wiring, CI registration and the regression register are not changed in this chunk.
 
-The importer is offline. It does not execute TSX or any external program, does not use the network, does not read files and does not write files. All validation stays active in release builds. The core uses fixed storage supplied by the caller. It has no dynamic allocation, no recursion, no variable-length array and no mutable global state.
+The importer and inspection operation are offline. They do not execute TSX or any external program, do not use the network and do not write files. `cp_circuit_inspect_file` reads one bounded local input file through the platform adapter; the report writer writes only to the caller's `FILE *`. All validation stays active in release builds. The core uses fixed storage supplied by the caller. It has no dynamic allocation, no recursion, no variable-length array and no mutable global state.
 
 ## Document
 
@@ -150,9 +150,47 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 
 Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record identifier, name and array-element capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them. Type storage capacity does not reject input: ignored overlong types are ignored and overlong unknown nonempty string types return `unsupported_construct`.
 
+## Offline inspection and report
+
+`engine/src/circuit_inspect.h` provides the reusable inspection entry on top of `cp_circuit_import_json`: `cp_circuit_inspect_text` imports one in-memory document and `cp_circuit_inspect_file` reads one bounded local file through the platform adapter before importing it. The file reader accepts at most `CP_CIRCUIT_MAX_BYTES` (1 MiB). It does not parse TSX, use the network or write files.
+
+`CpCircuitInspectRequest` has `path` (required local file path) and optional `root`. When `root` is non-NULL it must be a readable directory, the input must resolve inside that canonical root and the opened file handle must also resolve inside it. `CpCircuitInspect` holds fixed workspace, graph, error and input storage. Keep it out of small thread stacks. `cp_circuit_inspect_init` clears graph, error and input state. Separate concurrent inspections need separate storage.
+
+File rejection reasons use `CP_STATUS_INPUT`, category `invalid_input`, a message and non-empty recovery text. Every rejection leaves the graph empty:
+
+| Reason | Meaning |
+| --- | --- |
+| `invalid_argument` | The request or its input path is NULL. A NULL `CpCircuitInspect` pointer returns `false` without error storage. |
+| `invalid_path` | The path is empty, too long or not printable ASCII; or the optional root is not a readable directory. |
+| `missing_input` | The input path does not exist. |
+| `unreadable_input` | The input is not a regular file, cannot be opened, read or closed cleanly, or its canonical path cannot be resolved. |
+| `path_escape` | The canonical input path resolves outside the requested root. |
+| `limit_exceeded` | The input file exceeds the 1 MiB read budget, or the importer rejects a documented document limit. |
+| `invalid_json`, `malformed_field`, `duplicate_identity`, ... | Importer document content errors keep the reasons documented above. |
+
+### Machine-readable report
+
+`cp_circuit_report_write` writes one compact JSON document and a final newline to the caller's `FILE *`. It returns `false` for a NULL argument, invalid graph links or any output write failure. An abbreviated success document has this shape:
+
+```text
+{"schema":"copperline.circuit-json.v1","ok":true,"operation":"inspect_circuit_json","graph":{...},"summary":"Circuit JSON: 5 components, 16 pins, 6 nets, 16 connected pins."}
+```
+
+`graph` contains `component_count`, `pin_count`, `net_count`, `connected_pin_count`, and these deterministic arrays:
+
+| Array | Object fields | Order |
+| --- | --- | --- |
+| `components` | `instance_path`, `source_component_id`, `display_reference`, `unit_count` | `(instance_path, source_component_id)` in byte order |
+| `pins` | `instance_path`, `source_component_id`, `pin_number`, `source_port_id`, `unit`, `net` | component order, then `pin_number` |
+| `nets` | `source_net_id`, `name`, `pins` | `(name, source_net_id)` in byte order; each `pins` entry is an object with `instance_path`, `source_component_id` and `pin_number` in pin order |
+
+`pins[].net` is the connected net name or `null` for an open pin. `components[].unit_count` and `pins[].unit` carry the validated physical-unit mapping. The serialized graph depends only on the normalized graph, not record order, field order or input file size: reordered fixtures produce byte-identical reports. The summary line has the fixed form `Circuit JSON: <components> components, <pins> pins, <nets> nets, <connected pins> connected pins.`
+
+Error reports have `ok: false`, `operation` `inspect_circuit_json` and an `error` object with `category`, `code`, `reason`, `message` and `recovery`. They omit `graph` entirely so no partial graph is emitted. Report strings are JSON-escaped: `"`, `\` and control bytes below 32 are escaped (`\u00xx` for controls), while other bytes pass through.
+
 ## Public C API
 
-The public header is `engine/src/circuit.h`. The caller owns one `CpCircuitGraph` and one `CpCircuitWorkspace` in fixed storage. Keep them out of small thread stacks because they contain the fixed graph and parser staging arrays. The importer has no hidden allocation and no cross-call global state. Separate callers need separate storage.
+The public headers are `engine/src/circuit.h`, `engine/src/circuit_inspect.h` and `engine/src/circuit_report.h`. The caller owns one `CpCircuitGraph`, one `CpCircuitWorkspace` and one `CpCircuitInspect` in fixed storage. Keep them out of small thread stacks because they contain the fixed graph, parser staging, input and report state. The importer and inspection operation have no hidden allocation and no cross-call global state. Separate callers need separate storage.
 
 ```c
 void cp_circuit_graph_init(CpCircuitGraph *graph);
@@ -178,6 +216,19 @@ int cp_circuit_net_pin(const CpCircuitGraph *graph, size_t net_index,
 ```
 
 `cp_circuit_import_json` takes a pointer and a byte length; the buffer need not be null-terminated. On success it clears `error` and fills the complete graph. On failure it clears the graph to zero counts, sets `error` and returns `false`. A NULL `error` pointer is allowed; error details are then not stored. A NULL `workspace` or `graph` returns `false` with reason `invalid_argument`; a non-NULL graph is left empty. A NULL `text` or zero `len` returns `invalid_json`. `cp_circuit_graph_init` and `cp_circuit_workspace_init` do nothing for a NULL pointer. Find functions return the array index or `-1`, and return `-1` for a NULL graph or NULL lookup argument. `cp_circuit_net_pin` returns the pin index or `-1`, and returns `-1` for a NULL graph or an out-of-range net or position.
+
+Inspection and report entry points:
+
+```c
+void cp_circuit_inspect_init(CpCircuitInspect *inspect);
+bool cp_circuit_inspect_text(const char *text, size_t len,
+                             CpCircuitInspect *inspect);
+bool cp_circuit_inspect_file(const CpCircuitInspectRequest *request,
+                             CpCircuitInspect *inspect);
+bool cp_circuit_report_write(const CpCircuitInspect *inspect, FILE *out);
+```
+
+`cp_circuit_inspect_text` initializes the result, then imports within the documented limits. `cp_circuit_inspect_file` initializes the result, reads the bounded file and imports it. Both clear the graph on failure. `cp_circuit_report_write` writes an error document when `inspect->error.status` is not `CP_STATUS_OK`, otherwise a success document from the graph; it validates graph link ranges before writing and returns `false` without output when the graph is inconsistent.
 
 The graph structures are:
 
@@ -209,11 +260,11 @@ The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the 
 
 `U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
 
-The focused test also covers open pins, a valid single-unit control, all rejection categories, resource limits at and over boundaries, and clearing a previously populated graph on failure.
+The focused importer test also covers open pins, a valid single-unit control, all rejection categories, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
 
 ## Local verification
 
-The standalone test compiles without CMake changes:
+The standalone importer test compiles without CMake changes:
 
 ```sh
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
@@ -223,14 +274,20 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
 ./test_circuit_json fixtures/circuit-json
 ```
 
-The test accepts the fixture directory as its first argument and defaults to `fixtures/circuit-json`.
+The inspection test also compiles `engine/src/circuit_inspect.c`, `engine/src/circuit_report.c` and the host platform adapter (`engine/src/platform/win32.c` with `-lntdll` on Windows, or `engine/src/platform/posix.c` plus `engine/src/platform/list_common.c` with the defines from `CMakeLists.txt` on POSIX):
+
+```sh
+./test_circuit_inspect fixtures/circuit-json
+```
+
+Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
 ## Integration needs
 
 This isolated chunk changes no shared file. The coordinator still needs to:
 
-1. Add `engine/src/circuit_json.c` and `engine/src/circuit_graph.c` to the production CMake target and register the standalone test with its fixture directory.
-2. Wire the importer and graph accessors into the `inspect` operation and report schema when the next chunk permits shared-file changes.
+1. Add `engine/src/circuit_json.c`, `engine/src/circuit_graph.c`, `engine/src/circuit_inspect.c` and `engine/src/circuit_report.c` to the production CMake target and register both standalone tests with `fixtures/circuit-json`.
+2. Wire the inspection operation and report writer into the CLI and MCP `inspect` operation. The future CLI hook reads a bounded file with `cp_circuit_inspect_file`, writes `cp_circuit_report_write` to standard output and maps the result status to the documented exit codes; it must not write project files.
 3. Add the bounded parser and importer property to hosted fuzzing, coverage and the regression register.
 4. If a later shared refactor is desired, move common JSON scalar and path scanning into a bounded generic callback in `engine/src/json_parse.*`. The existing `json_parse.c` is schema-locked to project and profile facts and cannot expose record arrays, so this chunk uses a bounded single-pass Circuit JSON scanner and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
