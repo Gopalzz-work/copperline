@@ -38,6 +38,13 @@ static void fail_input(CpContext *context, const char *reason, const char *messa
         "Provide a redistributable KiCad project with valid files inside the project root.");
 }
 
+static void set_close_error(CpError *error)
+{
+    cp_error_set(error, CP_STATUS_INTERNAL, "io_error", "write_failed",
+        "A project file handle failed to close.",
+        "Check the filesystem and retry with a new destination.");
+}
+
 static bool compare_at(const char *text, size_t at, const char *word)
 {
     size_t i = 0U;
@@ -136,7 +143,7 @@ CpReadStatus cp_project_read_bounded(const char *root, const char *path,
         }
     }
     if (!cp_platform_file_close(&file)) {
-        status = status == CP_READ_OK ? CP_READ_UNREADABLE : status;
+        return CP_READ_CLOSE;
     }
     if (status != CP_READ_OK) {
         return status;
@@ -349,6 +356,10 @@ bool cp_project_load_profile(CpContext *context, CpError *error)
                                      context->sheet_buffer, CP_MAX_PROFILE_BYTES,
                                      &len);
     if (status != CP_READ_OK) {
+        if (status == CP_READ_CLOSE) {
+            set_close_error(error);
+            return false;
+        }
         set_input_error(error, status == CP_READ_LIMIT ? "limit_exceeded" : "invalid_profile",
             "Recorded toolchain profile cannot be read within the documented budget.",
             "Provide a small copperline-toolchain.json matching the documented schema.");
@@ -365,6 +376,10 @@ bool cp_project_load_meta(CpContext *context, CpError *error)
                                      context->sheet_buffer, CP_MAX_PROJECT_BYTES,
                                      &len);
     if (status != CP_READ_OK) {
+        if (status == CP_READ_CLOSE) {
+            set_close_error(error);
+            return false;
+        }
         set_input_error(error, status == CP_READ_LIMIT ? "limit_exceeded" : "malformed_project",
             "The project .kicad_pro file cannot be read within the documented budget.",
             "Provide a valid, small .kicad_pro file.");
@@ -470,7 +485,9 @@ static bool read_sheet_relative(CpContext *context, const char *relative, size_t
                                      context->sheet_buffer, CP_MAX_SHEET_BYTES,
                                      len);
     if (status != CP_READ_OK) {
-        if (status == CP_READ_LIMIT) {
+        if (status == CP_READ_CLOSE) {
+            set_close_error(&context->error);
+        } else if (status == CP_READ_LIMIT) {
             fail_input(context, "limit_exceeded",
                 "A schematic sheet exceeds the documented 128 KiB read budget.");
         } else {

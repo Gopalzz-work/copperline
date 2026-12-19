@@ -557,6 +557,9 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
     size_t len = 0U;
     CpReadStatus read = cp_project_read_bounded(state->source_root, src_path,
         state->context->sheet_buffer, CP_MAX_SHEET_BYTES, &len);
+    if (read == CP_READ_CLOSE) {
+        return rt_set_io(error, "write_failed", "Cannot close the edit sheet source file.");
+    }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
             "A schematic sheet exceeds the documented 128 KiB read budget.");
@@ -1234,6 +1237,9 @@ static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
     }
     CpReadStatus read = cp_project_read_bounded(context->root_dir, path,
         context->sheet_buffer, CP_MAX_SHEET_BYTES, len);
+    if (read == CP_READ_CLOSE) {
+        return rt_set_io(error, "write_failed", "Cannot close the edit sheet source file.");
+    }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
             "A schematic sheet exceeds the documented 128 KiB read budget.");
@@ -1406,21 +1412,21 @@ static bool rt_bytes_equal(const char *left, size_t left_len,
     return true;
 }
 
-static bool rt_profile_unchanged(CopyState *state, const char *profile,
-                                 size_t profile_len)
+static CpReadStatus rt_profile_unchanged(CopyState *state, const char *profile,
+                                         size_t profile_len)
 {
     char source_path[CP_PATH_CAP];
     if (!cp_path_join(source_path, state->source_root, "copperline-toolchain.json")) {
-        return false;
+        return CP_READ_MISSING;
     }
     size_t existing_len = 0U;
     CpReadStatus existing = cp_project_read_bounded(state->source_root, source_path,
         state->context->sheet_buffer, CP_MAX_PROFILE_BYTES, &existing_len);
     if (existing != CP_READ_OK) {
-        return false;
+        return existing;
     }
     return rt_bytes_equal(state->context->sheet_buffer, existing_len,
-                          profile, profile_len);
+                          profile, profile_len) ? CP_READ_OK : CP_READ_UNREADABLE;
 }
 
 static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
@@ -1437,7 +1443,12 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
         return false;
     }
     state->file_count++;
-    if (rt_profile_unchanged(state, profile, profile_len)) {
+    CpReadStatus existing = rt_profile_unchanged(state, profile, profile_len);
+    if (existing == CP_READ_CLOSE) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close the recorded toolchain profile source file.");
+    }
+    if (existing == CP_READ_OK) {
         return true;
     }
     return rt_add_changed(result, "copperline-toolchain.json", error);
@@ -1593,6 +1604,10 @@ static bool rt_hash_staged_sheet(const char *stage_root, const char *rel,
     size_t len = 0U;
     CpReadStatus read = cp_project_read_bounded(stage_root, path, buffer,
                                                 CP_MAX_SHEET_BYTES, &len);
+    if (read == CP_READ_CLOSE) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close a converted schematic sheet after reading it back.");
+    }
     if (read != CP_READ_OK) {
         return rt_set_tool(error, "conversion_incomplete",
             "A converted schematic sheet cannot be read back.");

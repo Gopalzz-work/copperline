@@ -400,6 +400,57 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   endforeach()
 endif()
 
+# N4: close failures on the edit path classify as write_failed with no output.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_stub_cli(edit_close_stub_cli "${base}/stub")
+  cp_stub_share(edit_close_stub_share "${base}/stub")
+  foreach(slot 2 3)
+    cp_prepare_roundtrip_project("${base}/edit-close-source-${slot}")
+    cp_snapshot("${base}/edit-close-source-${slot}" edit_close_src_${slot}_before)
+    cp_run("${base}/cwd" out_ecs err_ecs res_ecs
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${edit_close_stub_cli}"
+      "KICAD_SHARE=${edit_close_stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=source:power.kicad_sch:${slot}"
+      "${FAULT_CLI}" roundtrip "${base}/edit-close-source-${slot}"
+      --copy "${base}/copy-edit-close-source-${slot}"
+      --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k)
+    cp_expect_error("${res_ecs}" "${out_ecs}" "1" "io_error" "write_failed"
+      "edit source close failure ${slot}")
+    cp_assert_empty_stderr("${err_ecs}" "edit source close failure ${slot}")
+    cp_assert_no_partial_output("${base}/copy-edit-close-source-${slot}"
+      "edit source close failure ${slot}")
+    cp_snapshot("${base}/edit-close-source-${slot}" edit_close_src_${slot}_after)
+    cp_assert_unchanged("${edit_close_src_${slot}_before}"
+      "${edit_close_src_${slot}_after}"
+      "edit source close failure ${slot} source preservation")
+  endforeach()
+  cp_prepare_roundtrip_project("${base}/edit-close-destination")
+  cp_snapshot("${base}/edit-close-destination" edit_close_dst_before)
+  cp_run("${base}/cwd" out_ecd err_ecd res_ecd
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${edit_close_stub_cli}"
+    "KICAD_SHARE=${edit_close_stub_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_FAIL_CLOSE=destination:power.kicad_sch:1"
+    "${FAULT_CLI}" roundtrip "${base}/edit-close-destination"
+    --copy "${base}/copy-edit-close-destination"
+    --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k)
+  cp_expect_error("${res_ecd}" "${out_ecd}" "1" "io_error" "write_failed"
+    "edit destination close failure")
+  cp_assert_empty_stderr("${err_ecd}" "edit destination close failure")
+  cp_assert_no_partial_output("${base}/copy-edit-close-destination"
+    "edit destination close failure")
+  cp_snapshot("${base}/edit-close-destination" edit_close_dst_after)
+  cp_assert_unchanged("${edit_close_dst_before}" "${edit_close_dst_after}"
+    "edit destination close failure source preservation")
+endif()
+
 # Drive-root destination parent split must keep the root separator.
 if(WIN32)
   cp_prepare_roundtrip_project("${base}/drive-root-src")

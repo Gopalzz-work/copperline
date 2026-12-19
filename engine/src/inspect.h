@@ -23,7 +23,8 @@ typedef enum {
     CP_READ_OK = 0,
     CP_READ_MISSING = 1,
     CP_READ_UNREADABLE = 2,
-    CP_READ_LIMIT = 3
+    CP_READ_LIMIT = 3,
+    CP_READ_CLOSE = 4
 } CpReadStatus;
 
 typedef struct {

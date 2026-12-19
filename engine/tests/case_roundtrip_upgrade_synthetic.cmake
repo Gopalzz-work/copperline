@@ -69,6 +69,60 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
   endforeach()
 endif()
 
+# N4: close failures on profile open, comparison and write classify as
+# write_failed with no output and an intact source.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_stub_cli(profile_close_cli "${base}/stub-ubuntu")
+  cp_stub_share(profile_close_share "${base}/stub-ubuntu")
+  foreach(slot 1 2)
+    cp_prepare_roundtrip_project("${base}/profile-close-source-${slot}")
+    file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+      "${base}/profile-close-source-${slot}/copperline-toolchain.json")
+    cp_snapshot("${base}/profile-close-source-${slot}" profile_src_${slot}_before)
+    cp_run("${base}/cwd" out_pcs err_pcs res_pcs
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${profile_close_cli}"
+      "KICAD_SHARE=${profile_close_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=source:copperline-toolchain.json:${slot}"
+      "${FAULT_CLI}" roundtrip "${base}/profile-close-source-${slot}"
+      --copy "${base}/copy-profile-close-source-${slot}" --toolchain-only)
+    cp_expect_error("${res_pcs}" "${out_pcs}" "1" "io_error" "write_failed"
+      "profile source close failure ${slot}")
+    cp_assert_empty_stderr("${err_pcs}" "profile source close failure ${slot}")
+    cp_assert_no_partial_output("${base}/copy-profile-close-source-${slot}"
+      "profile source close failure ${slot}")
+    cp_snapshot("${base}/profile-close-source-${slot}" profile_src_${slot}_after)
+    cp_assert_unchanged("${profile_src_${slot}_before}"
+      "${profile_src_${slot}_after}"
+      "profile source close failure ${slot} source preservation")
+  endforeach()
+  cp_prepare_roundtrip_project("${base}/profile-close-destination")
+  file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
+    "${base}/profile-close-destination/copperline-toolchain.json")
+  cp_snapshot("${base}/profile-close-destination" profile_dst_before)
+  cp_run("${base}/cwd" out_pcd err_pcd res_pcd
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${profile_close_cli}"
+    "KICAD_SHARE=${profile_close_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_FAIL_CLOSE=destination:copperline-toolchain.json:1"
+    "${FAULT_CLI}" roundtrip "${base}/profile-close-destination"
+    --copy "${base}/copy-profile-close-destination" --toolchain-only)
+  cp_expect_error("${res_pcd}" "${out_pcd}" "1" "io_error" "write_failed"
+    "profile destination close failure")
+  cp_assert_empty_stderr("${err_pcd}" "profile destination close failure")
+  cp_assert_no_partial_output("${base}/copy-profile-close-destination"
+    "profile destination close failure")
+  cp_snapshot("${base}/profile-close-destination" profile_dst_after)
+  cp_assert_unchanged("${profile_dst_before}" "${profile_dst_after}"
+    "profile destination close failure source preservation")
+endif()
+
 # K2: verified toolchain-only patch with unchanged formats and libraries.
 # No schematic or library bytes change; the copy records the exact build.
 cp_prepare_roundtrip_project("${base}/k2-patch")
