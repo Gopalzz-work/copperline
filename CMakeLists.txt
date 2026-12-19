@@ -47,7 +47,7 @@ add_library(copperline_core STATIC
   ${COPPERLINE_PLATFORM_SOURCE})
 target_include_directories(copperline_core PUBLIC engine/include PRIVATE engine/src)
 if(WIN32)
-  target_link_libraries(copperline_core PUBLIC ntdll)
+  target_link_libraries(copperline_core PUBLIC ntdll advapi32)
 endif()
 set_target_properties(copperline_core PROPERTIES
   C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -173,7 +173,7 @@ if(BUILD_TESTING)
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src)
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
   if(WIN32)
-    target_link_libraries(copperline-fault-cli PRIVATE ntdll)
+    target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -202,7 +202,7 @@ if(BUILD_TESTING)
       engine/src/platform/list_common.c
       engine/src/text.c)
     target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
-    target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll)
+    target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll advapi32)
     target_compile_definitions(copperline-win32-fault-tests PRIVATE
       COPPERLINE_TEST_WINDOWS=1 COPPERLINE_TEST_FAULTS=1)
     set_target_properties(copperline-win32-fault-tests PROPERTIES

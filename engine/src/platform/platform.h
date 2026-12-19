@@ -30,7 +30,8 @@ typedef enum {
 typedef enum {
     CP_DIR_OK = 0,
     CP_DIR_EXISTS = 1,
-    CP_DIR_ERROR = 2
+    CP_DIR_ERROR = 2,
+    CP_DIR_UNCERTAIN = 3
 } CpDirResult;
 
 typedef enum {
@@ -123,6 +124,53 @@ typedef struct {
     uint64_t part1;
     uint64_t part2;
 } CpDirIdentity;
+
+/* A pinned real-directory reference. All relative operations start at this
+ * handle and reject links or reparse points instead of rechecking a path. */
+typedef struct {
+    int fd;
+    void *handle;
+} CpDirRef;
+
+void cp_platform_dir_init(CpDirRef *dir);
+bool cp_platform_dir_close(CpDirRef *dir);
+bool cp_platform_dir_open(CpDirRef *dir, const char *path);
+bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
+                             CpDirRef *child);
+CpDirResult cp_platform_dir_make_at(const CpDirRef *parent, const char *name);
+CpEntryKind cp_platform_entry_kind_at(const CpDirRef *parent, const char *name);
+CpScanStatus cp_platform_list_names_at(const CpDirRef *parent,
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count);
+CpFileResult cp_platform_file_open_at(CpPlatformFile *file,
+                                      const CpDirRef *parent, const char *name);
+CpFileResult cp_platform_file_create_at(CpPlatformFile *file,
+                                        const CpDirRef *parent, const char *name);
+bool cp_platform_file_size_handle(const CpPlatformFile *file,
+                                  unsigned long long *size);
+bool cp_platform_unlink_at(const CpDirRef *parent, const char *name);
+bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity);
+bool cp_platform_dir_matches_at(const CpDirRef *parent, const char *name,
+                                const CpDirIdentity *owned);
+
+/* Create the private staging root under a pinned parent and capture its
+ * identity from the opened handle. An identity capture failure returns
+ * CP_DIR_UNCERTAIN and leaves the path untouched for the caller to report. */
+CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
+                                     const char *path, CpDirRef *root,
+                                     CpDirIdentity *owned);
+/* Rename the verified staging tree to dest_name under the pinned parent
+ * without replacing an existing destination. POSIX rechecks the parent-relative
+ * staging identity immediately before the atomic no-replace rename; Windows
+ * renames the opened staging handle itself. */
+bool cp_platform_publish(const CpDirRef *parent, const char *stage_name,
+                         const CpDirRef *root, const CpDirIdentity *owned,
+                         const char *dest_name);
+/* Remove the owned staging tree through pinned handles and the parent-relative
+ * identity. Missing, renamed or replaced roots return false untouched. */
+bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
+                                 const char *path, CpDirRef *root,
+                                 const CpDirIdentity *owned);
 
 /* Capture the device/file identity of an existing real directory without
  * following a final link or reparse point. */

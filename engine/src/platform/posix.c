@@ -299,6 +299,24 @@ bool cp_test_close_fault(const CpPlatformFile *file)
 }
 #endif
 
+static bool posix_name_ok(const char *name)
+{
+    if (name == NULL || name[0] == '\0' || name[0] == '/'
+        || cp_text_is(name, ".") || cp_text_is(name, "..")
+        || !cp_printable(name)) {
+        return false;
+    }
+    for (size_t i = 0U; i < CP_NAME_CAP; ++i) {
+        if (name[i] == '\0') {
+            return i > 0U;
+        }
+        if (name[i] == '/') {
+            return false;
+        }
+    }
+    return false;
+}
+
 static void close_quiet(int fd)
 {
     if (fd >= 0 && close(fd) == 0) {
@@ -986,6 +1004,294 @@ bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
     return true;
 }
 
+void cp_platform_dir_init(CpDirRef *dir)
+{
+    if (dir == NULL) {
+        return;
+    }
+    dir->fd = -1;
+    dir->handle = NULL;
+}
+
+bool cp_platform_dir_close(CpDirRef *dir)
+{
+    if (dir == NULL) {
+        return false;
+    }
+    if (dir->fd < 0) {
+        dir->fd = -1;
+        return true;
+    }
+    int fd = dir->fd;
+    dir->fd = -1;
+    return close(fd) == 0;
+}
+
+bool cp_platform_dir_open(CpDirRef *dir, const char *path)
+{
+    if (dir == NULL || !cp_printable(path)) {
+        return false;
+    }
+    cp_platform_dir_init(dir);
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat info = {0};
+    if (fstat(fd, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        close_quiet(fd);
+        return false;
+    }
+    dir->fd = fd;
+    return true;
+}
+
+bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
+                             CpDirRef *child)
+{
+    if (parent == NULL || parent->fd < 0 || child == NULL
+        || !posix_name_ok(name)) {
+        return false;
+    }
+    cp_platform_dir_init(child);
+    int fd = openat(parent->fd, name,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat info = {0};
+    if (fstat(fd, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        close_quiet(fd);
+        return false;
+    }
+    child->fd = fd;
+    return true;
+}
+
+CpDirResult cp_platform_dir_make_at(const CpDirRef *parent, const char *name)
+{
+    if (parent == NULL || parent->fd < 0 || !posix_name_ok(name)) {
+        return CP_DIR_ERROR;
+    }
+    if (mkdirat(parent->fd, name, S_IRWXU) != 0) {
+        return errno == EEXIST ? CP_DIR_EXISTS : CP_DIR_ERROR;
+    }
+    return CP_DIR_OK;
+}
+
+CpEntryKind cp_platform_entry_kind_at(const CpDirRef *parent, const char *name)
+{
+    struct stat info = {0};
+    if (parent == NULL || parent->fd < 0 || !posix_name_ok(name)) {
+        return CP_ENTRY_ERROR;
+    }
+    if (fstatat(parent->fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        return (errno == ENOENT || errno == ENOTDIR) ? CP_ENTRY_NONE
+                                                     : CP_ENTRY_ERROR;
+    }
+    if (S_ISLNK(info.st_mode)) {
+        return CP_ENTRY_LINK;
+    }
+    if (S_ISDIR(info.st_mode)) {
+        return CP_ENTRY_DIR;
+    }
+    return S_ISREG(info.st_mode) ? CP_ENTRY_FILE : CP_ENTRY_OTHER;
+}
+
+CpScanStatus cp_platform_list_names_at(const CpDirRef *parent,
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count)
+{
+    if (count != NULL) {
+        *count = 0U;
+    }
+    if (parent == NULL || parent->fd < 0 || names == NULL || max == 0U) {
+        return CP_SCAN_ERROR;
+    }
+    int dir_fd = openat(parent->fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd < 0) {
+        return CP_SCAN_ERROR;
+    }
+    DIR *dir = fdopendir(dir_fd);
+    if (dir == NULL) {
+        close_quiet(dir_fd);
+        return CP_SCAN_ERROR;
+    }
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    while (dir_step(dir, names, max, &scan)) {
+        continue;
+    }
+    if (closedir(dir) != 0) {
+        cp_name_scan_fail(&scan);
+    }
+    CpScanStatus status = cp_name_scan_status(&scan);
+    if (status == CP_SCAN_OK) {
+        cp_name_sort(names, scan.count);
+        if (count != NULL) {
+            *count = scan.count;
+        }
+    }
+    return status;
+}
+
+CpFileResult cp_platform_file_open_at(CpPlatformFile *file,
+                                      const CpDirRef *parent, const char *name)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    file->writable = false;
+    file->name[0] = '\0';
+    if (parent == NULL || parent->fd < 0 || !posix_name_ok(name)) {
+        return CP_FILE_UNREADABLE;
+    }
+    if (!cp_copy(file->name, CP_NAME_CAP, name)) {
+        file->name[0] = '\0';
+    }
+    int fd = openat(parent->fd, name,
+        O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        return (errno == ENOENT || errno == ENOTDIR) ? CP_FILE_MISSING
+                                                     : CP_FILE_UNREADABLE;
+    }
+    struct stat info = {0};
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close_quiet(fd);
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = fd;
+    return CP_FILE_OK;
+}
+
+static void posix_unlink_identity_at(int parent_fd, const char *name,
+                                     const struct stat *created)
+{
+    struct stat st = {0};
+    if (fstatat(parent_fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0
+        && posix_dev_ino_match(&st, created)) {
+        if (unlinkat(parent_fd, name, 0) != 0) {
+            return;
+        }
+    }
+}
+
+CpFileResult cp_platform_file_create_at(CpPlatformFile *file,
+                                        const CpDirRef *parent,
+                                        const char *name)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    file->writable = true;
+    file->name[0] = '\0';
+    if (parent == NULL || parent->fd < 0 || !posix_name_ok(name)) {
+        return CP_FILE_UNREADABLE;
+    }
+    if (!cp_copy(file->name, CP_NAME_CAP, name)) {
+        file->name[0] = '\0';
+    }
+    int fd = openat(parent->fd, name,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    if (fd < 0) {
+        return CP_FILE_UNREADABLE;
+    }
+    struct stat info = {0};
+    bool stat_ok = (bool)(fstat(fd, &info) == 0);
+    bool regular = (bool)(stat_ok && S_ISREG(info.st_mode));
+    if (!regular) {
+#ifdef COPPERLINE_TEST_FAULTS
+        run_fs_hook(CP_TEST_FS_CREATE_DISPOSE);
+#endif
+        if (stat_ok) {
+            posix_unlink_identity_at(parent->fd, name, &info);
+        }
+        close_quiet(fd);
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = fd;
+    return CP_FILE_OK;
+}
+
+bool cp_platform_file_size_handle(const CpPlatformFile *file,
+                                  unsigned long long *size)
+{
+    struct stat info = {0};
+    if (file == NULL || file->fd < 0 || size == NULL || fstat(file->fd, &info) != 0
+        || !S_ISREG(info.st_mode) || info.st_size < 0) {
+        return false;
+    }
+    *size = (unsigned long long)info.st_size;
+    return true;
+}
+
+bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
+{
+    if (parent == NULL || parent->fd < 0 || !posix_name_ok(name)) {
+        return false;
+    }
+    if (unlinkat(parent->fd, name, 0) == 0) {
+        return true;
+    }
+    return errno == ENOENT;
+}
+
+bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity)
+{
+    struct stat info = {0};
+    if (dir == NULL || dir->fd < 0 || identity == NULL
+        || fstat(dir->fd, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        return false;
+    }
+    identity->part1 = (uint64_t)info.st_dev;
+    identity->part2 = (uint64_t)info.st_ino;
+    return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
+                                     const char *path, CpDirRef *root,
+                                     CpDirIdentity *owned)
+{
+    if (root != NULL) {
+        cp_platform_dir_init(root);
+    }
+    if (parent == NULL || parent->fd < 0 || path == NULL || root == NULL
+        || owned == NULL || !posix_name_ok(name)) {
+        return CP_DIR_ERROR;
+    }
+    if (mkdirat(parent->fd, name, S_IRWXU) != 0) {
+        return errno == EEXIST ? CP_DIR_EXISTS : CP_DIR_ERROR;
+    }
+    int fd = openat(parent->fd, name,
+        O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return CP_DIR_UNCERTAIN;
+    }
+    struct stat info = {0};
+    bool stat_ok = (bool)(fstat(fd, &info) == 0 && S_ISDIR(info.st_mode));
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_stage_env_identity_fail(path,
+                                        "COPPERLINE_TEST_STAGE_IDENTITY_FAIL")) {
+        close_quiet(fd);
+        return CP_DIR_UNCERTAIN;
+    }
+#endif
+    if (!stat_ok) {
+        close_quiet(fd);
+        return CP_DIR_UNCERTAIN;
+    }
+    root->fd = fd;
+    owned->part1 = (uint64_t)info.st_dev;
+    owned->part2 = (uint64_t)info.st_ino;
+    return CP_DIR_OK;
+}
+
 enum { CP_CLEAN_MAX_DEPTH = CP_MAX_TREE_DEPTH + 2U,
        CP_CLEAN_MAX_ENTRIES = 4096U };
 
@@ -1160,49 +1466,148 @@ static bool posix_cleanup_loop(PosixCleanState *state)
     return false;
 }
 
-bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
+static bool posix_parent_entry_matches(int parent_fd, const char *name,
+                                       const CpDirIdentity *owned)
 {
-    if (!cp_printable(root) || owned == NULL) {
+    struct stat st = {0};
+    if (parent_fd < 0 || !posix_name_ok(name) || owned == NULL
+        || fstatat(parent_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0
+        || !S_ISDIR(st.st_mode)) {
         return false;
     }
-#ifdef COPPERLINE_TEST_FAULTS
-    test_maybe_swap_root(root);
-    run_fs_hook(CP_TEST_FS_CLEANUP_ROOT);
-#endif
-    int root_fd = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (root_fd < 0) {
-        return errno == ENOENT;
-    }
-    struct stat root_info = {0};
-    if (fstat(root_fd, &root_info) != 0 || !S_ISDIR(root_info.st_mode)
-        || !posix_identity_matches(&root_info, owned)) {
-        close_quiet(root_fd);
+    return posix_identity_matches(&st, owned);
+}
+
+bool cp_platform_dir_matches_at(const CpDirRef *parent, const char *name,
+                                const CpDirIdentity *owned)
+{
+    if (parent == NULL || parent->fd < 0 || owned == NULL
+        || !posix_name_ok(name)) {
         return false;
     }
-    DIR *root_dir = fdopendir(root_fd);
+    return posix_parent_entry_matches(parent->fd, name, owned);
+}
+
+static bool posix_cleanup_contents(int root_fd, const CpDirIdentity *owned)
+{
+    int stream_fd = openat(root_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (stream_fd < 0) {
+        return false;
+    }
+    DIR *root_dir = fdopendir(stream_fd);
     if (root_dir == NULL) {
-        close_quiet(root_fd);
+        close_quiet(stream_fd);
+        return false;
+    }
+    struct stat info = {0};
+    int root_stream_fd = dirfd(root_dir);
+    if (root_stream_fd < 0 || fstat(root_stream_fd, &info) != 0
+        || !S_ISDIR(info.st_mode) || !posix_identity_matches(&info, owned)) {
+        close_dir_quiet(root_dir);
         return false;
     }
     PosixCleanState state = {{{0}}, 0U, 0U};
     state.levels[0].dir = root_dir;
     state.levels[0].name[0] = '\0';
-    state.levels[0].dev = (uint64_t)root_info.st_dev;
-    state.levels[0].ino = (uint64_t)root_info.st_ino;
+    state.levels[0].dev = owned->part1;
+    state.levels[0].ino = owned->part2;
     bool ok = posix_cleanup_loop(&state);
     posix_close_levels(&state, &ok);
-    if (!ok) {
+    return ok;
+}
+
+bool cp_platform_publish(const CpDirRef *parent, const char *stage_name,
+                         const CpDirRef *root, const CpDirIdentity *owned,
+                         const char *dest_name)
+{
+    if (parent == NULL || parent->fd < 0 || root == NULL || root->fd < 0
+        || owned == NULL || !posix_name_ok(stage_name)
+        || !posix_name_ok(dest_name)) {
         return false;
     }
-    struct stat final_st = {0};
-    if (lstat(root, &final_st) != 0 || !S_ISDIR(final_st.st_mode)
-        || !posix_identity_matches(&final_st, owned)) {
+    CpDirIdentity root_id = {0U, 0U};
+    if (!cp_platform_dir_identity_ref(root, &root_id)
+        || root_id.part1 != owned->part1 || root_id.part2 != owned->part2) {
+        return false;
+    }
+    if (!posix_parent_entry_matches(parent->fd, stage_name, owned)) {
+        return false;
+    }
+#if defined(COPPERLINE_PLATFORM_LINUX)
+    return (bool)(renameat2(parent->fd, stage_name, parent->fd, dest_name,
+                            RENAME_NOREPLACE) == 0);
+#elif defined(__APPLE__)
+    return (bool)(renameatx_np(parent->fd, stage_name, parent->fd, dest_name,
+                               RENAME_EXCL) == 0);
+#else
+    return false;
+#endif
+}
+
+bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
+                                 const char *path, CpDirRef *root,
+                                 const CpDirIdentity *owned)
+{
+    if (parent == NULL || parent->fd < 0 || path == NULL || root == NULL
+        || root->fd < 0 || owned == NULL || name == NULL
+        || !posix_name_ok(name)) {
+        return false;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    test_maybe_swap_root(path);
+    run_fs_hook(CP_TEST_FS_CLEANUP_ROOT);
+#endif
+    CpDirIdentity root_id = {0U, 0U};
+    if (!cp_platform_dir_identity_ref(root, &root_id)
+        || root_id.part1 != owned->part1 || root_id.part2 != owned->part2
+        || !posix_parent_entry_matches(parent->fd, name, owned)) {
+        return false;
+    }
+    if (!posix_cleanup_contents(root->fd, owned)) {
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS
     run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
 #endif
-    return rmdir(root) == 0;
+    if (!posix_parent_entry_matches(parent->fd, name, owned)) {
+        return false;
+    }
+    if (unlinkat(parent->fd, name, AT_REMOVEDIR) != 0) {
+        return false;
+    }
+    struct stat after_st = {0};
+    if (fstatat(parent->fd, name, &after_st, AT_SYMLINK_NOFOLLOW) == 0) {
+        return false;
+    }
+    return (bool)(errno == ENOENT);
+}
+
+bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
+{
+    if (!cp_printable(root) || owned == NULL) {
+        return false;
+    }
+    char parent_path[CP_PATH_CAP];
+    char base[CP_NAME_CAP];
+    if (!cp_path_dirname(parent_path, root)
+        || cp_path_basename(base, root) != CP_PATH_NAME_OK) {
+        return false;
+    }
+    CpDirRef parent;
+    cp_platform_dir_init(&parent);
+    if (!cp_platform_dir_open(&parent, parent_path)) {
+        return false;
+    }
+    CpDirRef child;
+    cp_platform_dir_init(&child);
+    bool removed = false;
+    if (cp_platform_dir_open_at(&parent, base, &child)) {
+        removed = cp_platform_remove_owned_at(&parent, base, root, &child,
+                                              owned);
+    }
+    bool child_closed = cp_platform_dir_close(&child);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    return (bool)(removed && child_closed && parent_closed);
 }
 
 static void discard_capture(int fd, const char *pattern, int saved_errno)

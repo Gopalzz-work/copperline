@@ -1,9 +1,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include <aclapi.h>
+#include <wchar.h>
 #ifdef COPPERLINE_TEST_FAULTS
 #include <winioctl.h>
-#include <wchar.h>
 #endif
 #include "platform.h"
 #include "../status.h"
@@ -28,10 +29,16 @@ static void close_quiet(HANDLE handle);
 static bool path_file_id(const char *path, WinFileId *id);
 static bool ids_equal(const WinFileId *left, const WinFileId *right);
 static bool ancestor_matches(const char *resolved, const WinFileId *root_id);
+static bool win_identity_from_handle(HANDLE handle, CpDirIdentity *id,
+                                     bool require_real_dir);
+static bool dir_identity_equal(const CpDirIdentity *left,
+                               const CpDirIdentity *right);
+static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
+                              const CpDirIdentity *owned, HANDLE *out);
 
 #ifdef COPPERLINE_TEST_WINDOWS
-static unsigned cp_test_file_closes;
-static void (*cp_test_capture_hook)(void);
+static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void (*cp_test_capture_hook)(void); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
@@ -159,8 +166,8 @@ static bool test_fill_mount_data(WinTestMountPoint *buffer,
 
 static bool test_create_junction(const char *link_path, const char *target_path)
 {
-    wchar_t link_wide[CP_PATH_CAP];
-    wchar_t target_wide[CP_PATH_CAP];
+    wchar_t link_wide[CP_PATH_CAP] = {0};
+    wchar_t target_wide[CP_PATH_CAP] = {0};
     wchar_t substitute[CP_PATH_CAP + 8U] = {0};
     if (!test_wide_copy(link_path, link_wide)
         || !test_wide_copy(target_path, target_wide)) {
@@ -1432,6 +1439,692 @@ bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
     return true;
 }
 
+static const NTSTATUS WinStatusCollision = (NTSTATUS)0xC0000035L;
+static const NTSTATUS WinStatusNameNotFound = (NTSTATUS)0xC0000034L;
+static const NTSTATUS WinStatusPathNotFound = (NTSTATUS)0xC000003AL;
+static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
+
+static bool win_name_ok(const char *name)
+{
+    if (name == NULL || name[0] == '\0' || !cp_printable(name)
+        || cp_text_is(name, ".") || cp_text_is(name, "..")) {
+        return false;
+    }
+    for (size_t i = 0U; i < CP_NAME_CAP; ++i) {
+        if (name[i] == '\0') {
+            return i > 0U;
+        }
+        if (name[i] == '/' || name[i] == '\\') {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool win_wide_name(const char *name, wchar_t out[CP_NAME_CAP])
+{
+    if (!win_name_ok(name)) {
+        return false;
+    }
+    int written = MultiByteToWideChar(CP_ACP, 0U, name, -1, out,
+                                      (int)CP_NAME_CAP);
+    return (bool)(written > 0);
+}
+
+static NTSTATUS win_relative_open_ex(HANDLE parent, const wchar_t *name,
+                                     ACCESS_MASK access,
+                                     ULONG file_attributes, ULONG share,
+                                     ULONG disposition, ULONG options,
+                                     HANDLE *out)
+{
+    if (out == NULL) {
+        return (NTSTATUS)0xC000000DL;
+    }
+    *out = INVALID_HANDLE_VALUE;
+    size_t len = 0U;
+    while (len < CP_NAME_CAP && name[len] != L'\0') {
+        len++;
+    }
+    if (len == 0U || len >= CP_NAME_CAP) {
+        return WinStatusNameInvalid;
+    }
+    UNICODE_STRING relative;
+    relative.Length = (USHORT)(len * sizeof(wchar_t));
+    relative.MaximumLength = relative.Length;
+    relative.Buffer = (PWSTR)(void *)name;
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &relative, OBJ_CASE_INSENSITIVE, parent, NULL);
+    IO_STATUS_BLOCK iosb = {0};
+    return NtCreateFile(out, access, &oa, &iosb, NULL, file_attributes,
+        share, disposition, options, NULL, 0U);
+}
+
+static bool win_set_private_dacl(HANDLE handle)
+{
+    HANDLE token = NULL;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) == 0) {
+        return false;
+    }
+    union {
+        TOKEN_USER user;
+        BYTE bytes[256];
+    } token_buffer;
+    DWORD needed = 0U;
+    bool got = (bool)(GetTokenInformation(token, TokenUser, &token_buffer.user,
+        sizeof token_buffer.bytes, &needed) != 0);
+    bool token_closed = (bool)(CloseHandle(token) != 0);
+    if (!got || !token_closed || needed > sizeof token_buffer.bytes) {
+        return false;
+    }
+    PSID sid = token_buffer.user.User.Sid;
+    if (sid == NULL || GetLengthSid(sid) > 64U) {
+        return false;
+    }
+    union {
+        ACL acl;
+        BYTE bytes[sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) + 64U];
+    } acl_buffer = {0};
+    if (InitializeAcl(&acl_buffer.acl, (DWORD)sizeof acl_buffer.bytes,
+                      ACL_REVISION) == 0) {
+        return false;
+    }
+    if (AddAccessAllowedAceEx(&acl_buffer.acl, ACL_REVISION,
+            (DWORD)(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE),
+            GENERIC_ALL, sid) == 0) {
+        return false;
+    }
+    DWORD result = SetSecurityInfo(handle, SE_FILE_OBJECT,
+        (SECURITY_INFORMATION)(DACL_SECURITY_INFORMATION
+            | PROTECTED_DACL_SECURITY_INFORMATION),
+        NULL, NULL, &acl_buffer.acl, NULL);
+    return (bool)(result == ERROR_SUCCESS);
+}
+
+void cp_platform_dir_init(CpDirRef *dir)
+{
+    if (dir == NULL) {
+        return;
+    }
+    dir->fd = -1;
+    dir->handle = NULL;
+}
+
+bool cp_platform_dir_close(CpDirRef *dir)
+{
+    if (dir == NULL) {
+        return false;
+    }
+    dir->fd = -1;
+    if (dir->handle == NULL || dir->handle == INVALID_HANDLE_VALUE) {
+        dir->handle = NULL;
+        return true;
+    }
+    HANDLE handle = dir->handle;
+    dir->handle = NULL;
+    return (bool)(CloseHandle(handle) != 0);
+}
+
+bool cp_platform_dir_open(CpDirRef *dir, const char *path)
+{
+    if (dir == NULL || !cp_printable(path)) {
+        return false;
+    }
+    cp_platform_dir_init(dir);
+    char win[CP_PATH_CAP];
+    to_win_path(win, path);
+    HANDLE handle = CreateFileA(win,
+        SYNCHRONIZE | FILE_LIST_DIRECTORY | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        NULL);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (!win_identity_from_handle(handle, &id, true)) {
+        close_quiet(handle);
+        return false;
+    }
+    dir->handle = handle;
+    return true;
+}
+
+bool cp_platform_dir_open_at(const CpDirRef *parent, const char *name,
+                             CpDirRef *child)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL || child == NULL
+        || !win_wide_name(name, wname)) {
+        return false;
+    }
+    cp_platform_dir_init(child);
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
+        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
+            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (!NT_SUCCESS(status)) {
+        return false;
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (!win_identity_from_handle(handle, &id, true)) {
+        close_quiet(handle);
+        return false;
+    }
+    child->handle = handle;
+    return true;
+}
+
+CpDirResult cp_platform_dir_make_at(const CpDirRef *parent, const char *name)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)) {
+        return CP_DIR_ERROR;
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
+        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
+            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_ATTRIBUTE_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_CREATE,
+        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (status == WinStatusCollision) {
+        return CP_DIR_EXISTS;
+    }
+    if (!NT_SUCCESS(status)) {
+        return CP_DIR_ERROR;
+    }
+    bool closed = (bool)(CloseHandle(handle) != 0);
+    return closed ? CP_DIR_OK : CP_DIR_ERROR;
+}
+
+static NTSTATUS win_try_open_entry(HANDLE parent, const wchar_t *name,
+                                   ACCESS_MASK access, HANDLE *out)
+{
+    ULONG base = FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
+    NTSTATUS status = win_relative_open_ex(parent, name, access, 0U,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        base | FILE_DIRECTORY_FILE, out);
+    if (NT_SUCCESS(status) || status == WinStatusNameNotFound
+        || status == WinStatusPathNotFound || status == WinStatusNameInvalid) {
+        return status;
+    }
+    return win_relative_open_ex(parent, name, access, 0U,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        base | FILE_NON_DIRECTORY_FILE, out);
+}
+
+CpEntryKind cp_platform_entry_kind_at(const CpDirRef *parent, const char *name)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)) {
+        return CP_ENTRY_ERROR;
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_try_open_entry(parent->handle, wname,
+        FILE_READ_ATTRIBUTES | SYNCHRONIZE, &handle);
+    if (status == WinStatusNameNotFound || status == WinStatusPathNotFound) {
+        return CP_ENTRY_NONE;
+    }
+    if (!NT_SUCCESS(status)) {
+        return CP_ENTRY_ERROR;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool got = (bool)(GetFileInformationByHandle(handle, &info) != 0);
+    bool closed = (bool)(CloseHandle(handle) != 0);
+    if (!got || !closed) {
+        return CP_ENTRY_ERROR;
+    }
+    DWORD attrs = info.dwFileAttributes;
+    if ((attrs & (DWORD)FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+        return CP_ENTRY_LINK;
+    }
+    if ((attrs & (DWORD)FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+        return CP_ENTRY_DIR;
+    }
+    if ((attrs & (DWORD)FILE_ATTRIBUTE_DEVICE) != 0U) {
+        return CP_ENTRY_OTHER;
+    }
+    return CP_ENTRY_FILE;
+}
+
+enum { WIN_LIST_BUF = 2048 };
+
+typedef union {
+    FILE_ID_BOTH_DIR_INFO info;
+    BYTE bytes[WIN_LIST_BUF];
+} WinListBuffer;
+
+static int win_list_fetch(HANDLE dir, WinListBuffer *buffer)
+{
+    if (GetFileInformationByHandleEx(dir, FileIdBothDirectoryInfo,
+            buffer->bytes, (DWORD)sizeof buffer->bytes) != 0) {
+        return 1;
+    }
+    return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+}
+
+static bool win_entry_to_name(const FILE_ID_BOTH_DIR_INFO *entry,
+                              char out[CP_PATH_CAP])
+{
+    if ((entry->FileNameLength % sizeof(wchar_t)) != 0U) {
+        return false;
+    }
+    size_t chars = (size_t)entry->FileNameLength / sizeof(wchar_t);
+    if (chars == 0U || chars >= CP_PATH_CAP) {
+        return false;
+    }
+    int written = WideCharToMultiByte(CP_ACP, 0U, entry->FileName,
+        (int)chars, out, (int)CP_PATH_CAP, NULL, NULL);
+    if (written <= 0 || (size_t)written >= CP_PATH_CAP) {
+        return false;
+    }
+    out[written] = '\0';
+    return true;
+}
+
+static int win_scan_list_batch(WinListBuffer *buffer,
+                               char names[][CP_NAME_CAP], size_t max,
+                               CpNameScan *scan)
+{
+    DWORD offset = 0U;
+    for (unsigned step = 0U; step < (unsigned)CP_MAX_SCAN_ENTRIES + 2U;
+         ++step) {
+        const FILE_ID_BOTH_DIR_INFO *entry =
+            (const FILE_ID_BOTH_DIR_INFO *)(const void *)(buffer->bytes + offset);
+        char converted[CP_PATH_CAP] = {0};
+        if (!win_entry_to_name(entry, converted)) {
+            cp_name_scan_fail(scan);
+            return -1;
+        }
+        if (!cp_name_scan_add(scan, converted, names, max)) {
+            return 1;
+        }
+        DWORD next = entry->NextEntryOffset;
+        if (next == 0U) {
+            return 0;
+        }
+        if (next >= (DWORD)sizeof buffer->bytes
+            || offset > (DWORD)sizeof buffer->bytes - next) {
+            cp_name_scan_fail(scan);
+            return -1;
+        }
+        offset += next;
+    }
+    cp_name_scan_fail(scan);
+    return -1;
+}
+
+static CpScanStatus win_collect_names_at(HANDLE dir,
+                                          char names[][CP_NAME_CAP],
+                                          size_t max, CpNameScan *scan)
+{
+    WinListBuffer buffer;
+    for (unsigned batch = 0U; batch < (unsigned)CP_MAX_SCAN_ENTRIES + 2U;
+         ++batch) {
+        int fetched = win_list_fetch(dir, &buffer);
+        if (fetched < 0) {
+            cp_name_scan_fail(scan);
+            return CP_SCAN_ERROR;
+        }
+        if (fetched == 0) {
+            return cp_name_scan_status(scan);
+        }
+        int scanned = win_scan_list_batch(&buffer, names, max, scan);
+        if (scanned < 0) {
+            return CP_SCAN_ERROR;
+        }
+        if (scanned > 0) {
+            return CP_SCAN_TRUNCATED;
+        }
+    }
+    cp_name_scan_fail(scan);
+    return CP_SCAN_ERROR;
+}
+
+CpScanStatus cp_platform_list_names_at(const CpDirRef *parent,
+                                       char names[][CP_NAME_CAP], size_t max,
+                                       size_t *count)
+{
+    if (count != NULL) {
+        *count = 0U;
+    }
+    if (parent == NULL || parent->handle == NULL || names == NULL || max == 0U) {
+        return CP_SCAN_ERROR;
+    }
+    CpNameScan scan;
+    cp_name_scan_init(&scan);
+    CpScanStatus status = win_collect_names_at(parent->handle, names, max,
+                                                &scan);
+    if (status == CP_SCAN_OK) {
+        cp_name_sort(names, scan.count);
+        if (count != NULL) {
+            *count = scan.count;
+        }
+    }
+    return status;
+}
+
+CpFileResult cp_platform_file_open_at(CpPlatformFile *file,
+                                      const CpDirRef *parent, const char *name)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    file->writable = false;
+    file->name[0] = '\0';
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)) {
+        return CP_FILE_UNREADABLE;
+    }
+    if (!cp_copy(file->name, CP_NAME_CAP, name)) {
+        file->name[0] = '\0';
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
+        GENERIC_READ | FILE_READ_ATTRIBUTES | SYNCHRONIZE, 0U,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT | FILE_NON_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (status == WinStatusNameNotFound || status == WinStatusPathNotFound) {
+        return CP_FILE_MISSING;
+    }
+    if (!NT_SUCCESS(status)) {
+        return CP_FILE_UNREADABLE;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool regular = (bool)(GetFileType(handle) == FILE_TYPE_DISK
+        && GetFileInformationByHandle(handle, &info) != 0
+        && (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
+            | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) == 0U);
+    if (!regular) {
+        close_quiet(handle);
+        return CP_FILE_UNREADABLE;
+    }
+    file->handle = handle;
+    return CP_FILE_OK;
+}
+
+CpFileResult cp_platform_file_create_at(CpPlatformFile *file,
+                                        const CpDirRef *parent,
+                                        const char *name)
+{
+    if (file == NULL) {
+        return CP_FILE_UNREADABLE;
+    }
+    file->fd = -1;
+    file->handle = NULL;
+    file->writable = true;
+    file->name[0] = '\0';
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)) {
+        return CP_FILE_UNREADABLE;
+    }
+    if (!cp_copy(file->name, CP_NAME_CAP, name)) {
+        file->name[0] = '\0';
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
+        GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        FILE_ATTRIBUTE_NORMAL, 0U, FILE_CREATE,
+        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (!NT_SUCCESS(status)) {
+        return CP_FILE_UNREADABLE;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool regular = (bool)(GetFileType(handle) == FILE_TYPE_DISK
+        && GetFileInformationByHandle(handle, &info) != 0
+        && (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
+            | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) == 0U);
+    if (!regular) {
+#ifdef COPPERLINE_TEST_FAULTS
+        run_fs_hook(CP_TEST_FS_CREATE_DISPOSE);
+#endif
+        dispose_new_handle(handle);
+        return CP_FILE_UNREADABLE;
+    }
+    file->handle = handle;
+    return CP_FILE_OK;
+}
+
+bool cp_platform_file_size_handle(const CpPlatformFile *file,
+                                  unsigned long long *size)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    if (file == NULL || file->handle == NULL || size == NULL
+        || GetFileInformationByHandle(file->handle, &info) == 0
+        || (info.dwFileAttributes & (DWORD)(FILE_ATTRIBUTE_DIRECTORY
+            | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) != 0U) {
+        return false;
+    }
+    *size = ((unsigned long long)info.nFileSizeHigh << 32U)
+        | (unsigned long long)info.nFileSizeLow;
+    return true;
+}
+
+bool cp_platform_unlink_at(const CpDirRef *parent, const char *name)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL
+        || !win_wide_name(name, wname)) {
+        return false;
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_try_open_entry(parent->handle, wname,
+        DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, &handle);
+    if (status == WinStatusNameNotFound || status == WinStatusPathNotFound) {
+        return true;
+    }
+    if (!NT_SUCCESS(status)) {
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info;
+    bool got = (bool)(GetFileInformationByHandle(handle, &info) != 0);
+    DWORD attrs = got ? info.dwFileAttributes : 0U;
+    if (!got || ((attrs & (DWORD)FILE_ATTRIBUTE_DIRECTORY) != 0U
+                 && (attrs & (DWORD)FILE_ATTRIBUTE_REPARSE_POINT) == 0U)) {
+        close_quiet(handle);
+        return false;
+    }
+    FILE_DISPOSITION_INFO disposition = {0};
+    disposition.DeleteFile = TRUE;
+    BOOL marked = SetFileInformationByHandle(handle, FileDispositionInfo,
+        &disposition, (DWORD)sizeof disposition);
+    bool closed = (bool)(CloseHandle(handle) != 0);
+    return (bool)(marked != 0 && closed);
+}
+
+bool cp_platform_dir_identity_ref(const CpDirRef *dir, CpDirIdentity *identity)
+{
+    if (dir == NULL || dir->handle == NULL || identity == NULL) {
+        return false;
+    }
+    return win_identity_from_handle(dir->handle, identity, true);
+}
+
+bool cp_platform_dir_matches_at(const CpDirRef *parent, const char *name,
+                                const CpDirIdentity *owned)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL || owned == NULL
+        || !win_wide_name(name, wname)) {
+        return false;
+    }
+    HANDLE check = INVALID_HANDLE_VALUE;
+    if (!win_open_owned_at(parent->handle, wname, owned, &check)) {
+        return false;
+    }
+    bool closed = (bool)(CloseHandle(check) != 0);
+    return closed;
+}
+
+static bool win_name_absent_at(HANDLE parent, const wchar_t *name)
+{
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_try_open_entry(parent, name,
+        FILE_READ_ATTRIBUTES | SYNCHRONIZE, &handle);
+    if (NT_SUCCESS(status)) {
+        close_quiet(handle);
+        return false;
+    }
+    return (bool)(status == WinStatusNameNotFound
+                  || status == WinStatusPathNotFound);
+}
+
+static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
+                              const CpDirIdentity *owned, HANDLE *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    *out = INVALID_HANDLE_VALUE;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent, name,
+        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE
+            | FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
+            | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (!NT_SUCCESS(status)) {
+        return false;
+    }
+    CpDirIdentity id = {0U, 0U};
+    if (!win_identity_from_handle(handle, &id, true)
+        || !dir_identity_equal(&id, owned)) {
+        close_quiet(handle);
+        return false;
+    }
+    *out = handle;
+    return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+CpDirResult cp_platform_stage_create(const CpDirRef *parent, const char *name,
+                                     const char *path, CpDirRef *root,
+                                     CpDirIdentity *owned)
+{
+    if (root != NULL) {
+        cp_platform_dir_init(root);
+    }
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL || path == NULL
+        || root == NULL || owned == NULL || !win_wide_name(name, wname)) {
+        return CP_DIR_ERROR;
+    }
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    NTSTATUS status = win_relative_open_ex(parent->handle, wname,
+        GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE | WRITE_DAC
+            | READ_CONTROL | FILE_LIST_DIRECTORY | FILE_ADD_FILE
+            | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_ATTRIBUTE_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_CREATE,
+        FILE_OPEN_REPARSE_POINT | FILE_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (status == WinStatusCollision) {
+        return CP_DIR_EXISTS;
+    }
+    if (!NT_SUCCESS(status)) {
+        return CP_DIR_ERROR;
+    }
+    if (!win_set_private_dacl(handle)) {
+        close_quiet(handle);
+        return CP_DIR_UNCERTAIN;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_stage_env_identity_fail(path,
+                                        "COPPERLINE_TEST_STAGE_IDENTITY_FAIL")) {
+        close_quiet(handle);
+        return CP_DIR_UNCERTAIN;
+    }
+#endif
+    CpDirIdentity id = {0U, 0U};
+    if (!win_identity_from_handle(handle, &id, true)) {
+        close_quiet(handle);
+        return CP_DIR_UNCERTAIN;
+    }
+    root->handle = handle;
+    *owned = id;
+    return CP_DIR_OK;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool win_rename_handle_exclusive(HANDLE source, HANDLE parent,
+                                        const char *dest_name)
+{
+    wchar_t wdest[CP_NAME_CAP];
+    if (!win_wide_name(dest_name, wdest)) {
+        return false;
+    }
+    size_t len = 0U;
+    while (len < CP_NAME_CAP && wdest[len] != L'\0') {
+        len++;
+    }
+    if (len == 0U || len >= CP_NAME_CAP) {
+        return false;
+    }
+    union {
+        FILE_RENAME_INFO info;
+        BYTE bytes[sizeof(FILE_RENAME_INFO)
+                    + CP_NAME_CAP * sizeof(wchar_t)];
+    } buffer = {0};
+    buffer.info.ReplaceIfExists = FALSE;
+    buffer.info.RootDirectory = parent;
+    buffer.info.FileNameLength = (DWORD)(len * sizeof(wchar_t));
+    for (size_t i = 0U; i <= len; ++i) {
+        buffer.info.FileName[i] = wdest[i];
+    }
+    IO_STATUS_BLOCK iosb = {0};
+    ULONG block_size = (ULONG)(offsetof(FILE_RENAME_INFO, FileName)
+        + len * sizeof(wchar_t));
+    NTSTATUS status = NtSetInformationFile(source, &iosb, &buffer, block_size,
+                                           FileRenameInformation);
+    return NT_SUCCESS(status);
+}
+
+bool cp_platform_publish(const CpDirRef *parent, const char *stage_name,
+                         const CpDirRef *root, const CpDirIdentity *owned,
+                         const char *dest_name)
+{
+    wchar_t wstage[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL || root == NULL
+        || root->handle == NULL || root->handle == INVALID_HANDLE_VALUE
+        || owned == NULL || !win_wide_name(stage_name, wstage)
+        || !win_name_ok(dest_name)) {
+        return false;
+    }
+    CpDirIdentity root_id = {0U, 0U};
+    if (!win_identity_from_handle(root->handle, &root_id, true)
+        || !dir_identity_equal(&root_id, owned)) {
+        return false;
+    }
+    HANDLE check = INVALID_HANDLE_VALUE;
+    if (!win_open_owned_at(parent->handle, wstage, owned, &check)) {
+        return false;
+    }
+    bool check_closed = (bool)(CloseHandle(check) != 0);
+    if (!check_closed) {
+        return false;
+    }
+    return win_rename_handle_exclusive(root->handle, parent->handle,
+                                       dest_name);
+}
+
 enum { WIN_CLEAN_BUF = 2048 };
 
 typedef union {
@@ -1666,55 +2359,14 @@ static bool win_process_entry(WinCleanLevel *levels, unsigned *top,
     return win_dispose_relative(cur->dir, name, is_dir, &entry_id);
 }
 
-static bool win_cleanup_root(HANDLE root_handle, const char *root,
-                             const CpDirIdentity *owned,
-                             WinCleanLevel *levels)
+static bool win_finish_removed_root(HANDLE root_handle)
 {
-    CpDirIdentity current = {0U, 0U};
-    if (!cp_platform_dir_identity(root, &current)
-        || !dir_identity_equal(&current, owned)) {
-        return false;
-    }
-#ifdef COPPERLINE_TEST_FAULTS
-    run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
-#endif
     FILE_DISPOSITION_INFO disposition = {0};
     disposition.DeleteFile = TRUE;
     BOOL marked = SetFileInformationByHandle(root_handle, FileDispositionInfo,
         &disposition, (DWORD)sizeof disposition);
-    bool closed = CloseHandle(root_handle) != 0;
-    levels[0].dir = NULL;
+    bool closed = (bool)(CloseHandle(root_handle) != 0);
     return (bool)(marked != 0 && closed);
-}
-
-static int win_open_owned_root(const char *root, const CpDirIdentity *owned,
-                               HANDLE *out)
-{
-    *out = NULL;
-    char win[CP_PATH_CAP];
-    to_win_path(win, root);
-#ifdef COPPERLINE_TEST_FAULTS
-    test_maybe_swap_root(root);
-    run_fs_hook(CP_TEST_FS_CLEANUP_ROOT);
-#endif
-    HANDLE handle = CreateFileA(win,
-        FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        NULL);
-    if (handle == INVALID_HANDLE_VALUE) {
-        DWORD error = GetLastError();
-        return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-            ? 0 : -1;
-    }
-    CpDirIdentity root_id = {0U, 0U};
-    if (!win_identity_from_handle(handle, &root_id, true)
-        || !dir_identity_equal(&root_id, owned)) {
-        close_quiet(handle);
-        return -1;
-    }
-    *out = handle;
-    return 1;
 }
 
 static bool win_cleanup_traverse(WinCleanLevel *levels)
@@ -1741,38 +2393,88 @@ static bool win_cleanup_traverse(WinCleanLevel *levels)
     return ok;
 }
 
+bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
+                                 const char *path, CpDirRef *root,
+                                 const CpDirIdentity *owned)
+{
+    wchar_t wname[CP_NAME_CAP];
+    if (parent == NULL || parent->handle == NULL || path == NULL
+        || root == NULL || root->handle == NULL || owned == NULL
+        || !win_wide_name(name, wname)) {
+        return false;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    test_maybe_swap_root(path);
+    run_fs_hook(CP_TEST_FS_CLEANUP_ROOT);
+#endif
+    CpDirIdentity root_id = {0U, 0U};
+    if (!win_identity_from_handle(root->handle, &root_id, true)
+        || !dir_identity_equal(&root_id, owned)) {
+        return false;
+    }
+    bool root_closed = (bool)(CloseHandle(root->handle) != 0);
+    root->handle = NULL;
+    if (!root_closed) {
+        return false;
+    }
+    HANDLE fresh = INVALID_HANDLE_VALUE;
+    if (!win_open_owned_at(parent->handle, wname, owned, &fresh)) {
+        return false;
+    }
+    WinCleanLevel levels[CP_MAX_TREE_DEPTH + 2U] = {{0}};
+    levels[0].dir = fresh;
+    levels[0].need_fetch = true;
+    levels[0].id.part1 = owned->part1;
+    levels[0].id.part2 = owned->part2;
+    if (!win_cleanup_traverse(levels)) {
+        win_close_levels(levels, (unsigned)(CP_MAX_TREE_DEPTH + 1U));
+        return false;
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    run_fs_hook(CP_TEST_FS_CLEANUP_FINAL);
+#endif
+    HANDLE final_check = INVALID_HANDLE_VALUE;
+    if (!win_open_owned_at(parent->handle, wname, owned, &final_check)) {
+        close_quiet(fresh);
+        return false;
+    }
+    bool check_closed = (bool)(CloseHandle(final_check) != 0);
+    if (!check_closed) {
+        close_quiet(fresh);
+        return false;
+    }
+    levels[0].dir = NULL;
+    if (!win_finish_removed_root(fresh)) {
+        return false;
+    }
+    return win_name_absent_at(parent->handle, wname);
+}
+
 bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
 {
     if (!cp_printable(root) || owned == NULL) {
         return false;
     }
-    HANDLE root_handle = NULL;
-    int opened = win_open_owned_root(root, owned, &root_handle);
-    if (opened <= 0) {
-        return opened == 0;
+    char parent_path[CP_PATH_CAP];
+    char base[CP_NAME_CAP];
+    if (!cp_path_split_parent(parent_path, base, root)) {
+        return false;
     }
-    WinCleanLevel levels[CP_MAX_TREE_DEPTH + 2U] = {{0}};
-    levels[0].dir = root_handle;
-    levels[0].need_fetch = true;
-    levels[0].id.part1 = owned->part1;
-    levels[0].id.part2 = owned->part2;
-    bool ok = win_cleanup_traverse(levels);
-    if (ok) {
-        ok = win_cleanup_root(root_handle, root, owned, levels);
+    CpDirRef parent;
+    cp_platform_dir_init(&parent);
+    if (!cp_platform_dir_open(&parent, parent_path)) {
+        return false;
     }
-    // Determine top for closing: any non-null level remains open.
-    unsigned top = 0U;
-    for (unsigned i = 0U; i < (unsigned)(CP_MAX_TREE_DEPTH + 2); ++i) {
-        if (levels[i].dir != NULL && levels[i].dir != INVALID_HANDLE_VALUE) {
-            top = i;
-        }
+    CpDirRef child;
+    cp_platform_dir_init(&child);
+    bool removed = false;
+    if (cp_platform_dir_open_at(&parent, base, &child)) {
+        removed = cp_platform_remove_owned_at(&parent, base, root, &child,
+                                              owned);
     }
-    if (!ok) {
-        win_close_levels(levels, top);
-    } else {
-        win_close_levels(levels, 0U);
-    }
-    return ok;
+    bool child_closed = cp_platform_dir_close(&child);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    return (bool)(removed && child_closed && parent_closed);
 }
 
 static HANDLE open_nul(DWORD access)

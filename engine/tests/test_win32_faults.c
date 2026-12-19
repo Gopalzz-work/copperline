@@ -436,11 +436,12 @@ static int run_cleanup_missing_root_test(void)
     if (failures == 0 && cp_platform_remove_owned_tree(root, &id)) {
         failures = fail_text(label, "missing root cleanup claimed success");
     }
-    if (failures == 0 && !read_file(aside, "keep.txt", "keep\n")) {
+    char aside_keep[CP_PATH_CAP] = {0};
+    if (cp_path_join(aside_keep, aside, "keep.txt")
+        && failures == 0 && !read_file(aside, aside_keep, "keep\n")) {
         failures = fail_text(label, "aside owned tree was changed");
     }
-    char aside_keep[CP_PATH_CAP];
-    if (cp_path_join(aside_keep, aside, "keep.txt")) {
+    if (aside_keep[0] != '\0') {
         remove_quiet(aside_keep, false);
     }
     remove_quiet(aside, true);
@@ -503,6 +504,167 @@ static int run_cleanup_final_swap_test(void)
     }
     remove_quiet(aside, true);
     remove_quiet(root, true);
+    return failures;
+}
+
+static int run_stage_handle_isolation_test(void)
+{
+    const char *label = "windows stage handle isolation";
+    char parent_path[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(parent_path) || !copy_in_place(parent_path)) {
+        remove_quiet(parent_path, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char stage_path[CP_PATH_CAP];
+    char aside_path[CP_PATH_CAP];
+    char target_path[CP_PATH_CAP];
+    char published_path[CP_PATH_CAP];
+    char aside_pinned[CP_PATH_CAP];
+    char aside_leaf[CP_PATH_CAP];
+    char target_pinned[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(stage_path, parent_path, "stage")
+        || !cp_path_join(aside_path, parent_path, "aside")
+        || !cp_path_join(target_path, parent_path, "target")
+        || !cp_path_join(published_path, parent_path, "published")
+        || !cp_path_join(aside_pinned, aside_path, "pinned.txt")
+        || !cp_path_join(aside_leaf, aside_path, "leaf.txt")
+        || !cp_path_join(target_pinned, target_path, "pinned.txt")
+        || CreateDirectoryA(target_path, NULL) == 0) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    CpDirRef parent;
+    CpDirRef stage;
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&stage);
+    CpDirIdentity owned = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_open(&parent, parent_path)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "stage create failed");
+    }
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "leaf.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "leaf\n", 5U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "initial file write failed");
+    }
+    if (failures == 0 && (MoveFileA(stage_path, aside_path) == 0
+        || CreateDirectoryA(stage_path, NULL) == 0
+        || !create_junction(stage_path, target_path))) {
+        failures = fail_text(label, "stage replacement failed");
+    }
+    if (failures == 0 && cp_platform_entry_kind_at(&parent, "stage") != CP_ENTRY_LINK) {
+        failures = fail_text(label, "junction was not classified as a link");
+    }
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "pinned.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "pin\n", 4U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "pinned write failed");
+    }
+    if (failures == 0 && !read_file(aside_path, aside_pinned, "pin\n")) {
+        failures = fail_text(label, "pinned write left the owned tree");
+    }
+    if (failures == 0 && GetFileAttributesA(target_pinned) != INVALID_FILE_ATTRIBUTES) {
+        failures = fail_text(label, "pinned write reached the unowned target");
+    }
+    if (failures == 0 && cp_platform_publish(&parent, "stage", &stage, &owned,
+                                             "published")) {
+        failures = fail_text(label, "publish accepted a replacement root");
+    }
+    if (failures == 0 && cp_platform_entry_kind(published_path) != CP_ENTRY_NONE) {
+        failures = fail_text(label, "replacement root was published");
+    }
+    if (failures == 0 && cp_platform_remove_owned_at(&parent, "stage", stage_path,
+                                                     &stage, &owned)) {
+        failures = fail_text(label, "cleanup accepted a replacement root");
+    }
+    if (failures == 0 && (cp_platform_path_kind(target_path) != CP_FS_DIR
+                          || cp_platform_entry_kind_at(&parent, "stage") != CP_ENTRY_LINK)) {
+        failures = fail_text(label, "cleanup removed the unowned replacement");
+    }
+    bool stage_closed = cp_platform_dir_close(&stage);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    if ((!stage_closed || !parent_closed) && failures == 0) {
+        failures = fail_text(label, "directory close failed");
+    }
+    remove_quiet(stage_path, true);
+    remove_quiet(aside_leaf, false);
+    remove_quiet(aside_pinned, false);
+    remove_quiet(aside_path, true);
+    remove_quiet(target_path, true);
+    remove_quiet(parent_path, true);
+    return failures;
+}
+
+static int run_stage_publish_ref_test(void)
+{
+    const char *label = "windows stage publish reference";
+    char parent_path[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(parent_path) || !copy_in_place(parent_path)) {
+        remove_quiet(parent_path, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char stage_path[CP_PATH_CAP];
+    char dest_path[CP_PATH_CAP];
+    char dest_file[CP_PATH_CAP];
+    int failures = 0;
+    if (!cp_path_join(stage_path, parent_path, "stage")
+        || !cp_path_join(dest_path, parent_path, "dest")
+        || !cp_path_join(dest_file, dest_path, "file.txt")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    CpDirRef parent;
+    CpDirRef stage;
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&stage);
+    CpDirIdentity owned = {0U, 0U};
+    if (failures == 0 && !cp_platform_dir_open(&parent, parent_path)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "stage create failed");
+    }
+    if (failures == 0 && (cp_platform_file_create_at(&file, &stage, "file.txt") != CP_FILE_OK
+        || cp_platform_file_write(&file, "data\n", 5U) != CP_FILE_OK
+        || !cp_platform_file_close(&file))) {
+        failures = fail_text(label, "file write failed");
+    }
+    if (failures == 0 && !cp_platform_publish(&parent, "stage", &stage, &owned, "dest")) {
+        failures = fail_text(label, "publish failed");
+    }
+    if (failures == 0 && (!read_file(parent_path, dest_file, "data\n")
+                          || cp_platform_entry_kind(stage_path) != CP_ENTRY_NONE)) {
+        failures = fail_text(label, "publish result differs");
+    }
+    bool stage_closed = cp_platform_dir_close(&stage);
+    if (failures == 0 && !stage_closed) {
+        failures = fail_text(label, "stage close failed");
+    }
+    if (failures == 0 && cp_platform_stage_create(&parent, "stage", stage_path,
+                                                  &stage, &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "second stage create failed");
+    }
+    if (failures == 0 && cp_platform_publish(&parent, "stage", &stage, &owned, "dest")) {
+        failures = fail_text(label, "publish replaced an existing destination");
+    }
+    if (failures == 0 && !cp_platform_remove_owned_at(&parent, "stage", stage_path,
+                                                      &stage, &owned)) {
+        failures = fail_text(label, "cleanup of unused stage failed");
+    }
+    bool stage_closed2 = cp_platform_dir_close(&stage);
+    bool parent_closed = cp_platform_dir_close(&parent);
+    if ((!stage_closed2 || !parent_closed) && failures == 0) {
+        failures = fail_text(label, "close failed");
+    }
+    remove_quiet(dest_file, false);
+    remove_quiet(dest_path, true);
+    remove_quiet(stage_path, true);
+    remove_quiet(parent_path, true);
     return failures;
 }
 
@@ -1250,6 +1412,8 @@ int main(int argc, char **argv)
     failures += run_cleanup_dir_swap_test();
     failures += run_cleanup_missing_root_test();
     failures += run_cleanup_final_swap_test();
+    failures += run_stage_handle_isolation_test();
+    failures += run_stage_publish_ref_test();
     failures += run_capture_redirect_test();
     failures += run_spawn_args_test();
     if (failures != 0) {

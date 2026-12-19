@@ -35,7 +35,7 @@ typedef struct {
     const ProjectTree *tree;
     CpContext *context;
     const char *source_root;
-    char stage_root[CP_PATH_CAP];
+    CpDirRef *stage_dir;
     const char *edit_rel;
     const char *edit_value;
     char profile_rel[CP_SHEET_FILE_CAP];
@@ -209,6 +209,166 @@ static bool rt_join_rel(char out[CP_SHEET_FILE_CAP], const char *dir,
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_component_at(const char *rel, size_t pos, size_t limit,
+                            char comp[CP_NAME_CAP], size_t *end_out)
+{
+    size_t end = pos;
+    while (end < limit && rel[end] != '/') {
+        end++;
+    }
+    if (end <= pos || end - pos >= CP_NAME_CAP || end_out == NULL
+        || !rt_copy_span(comp, CP_NAME_CAP, rel, pos, end - pos)) {
+        return false;
+    }
+    *end_out = end;
+    return true;
+}
+
+static bool rt_walk_abort(CpDirRef *current, bool have)
+{
+    if (!have) {
+        return false;
+    }
+    if (!cp_platform_dir_close(current)) {
+        return false;
+    }
+    return false;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_walk_step(CpDirRef *current, bool *have, const CpDirRef **from,
+                         const char *rel, size_t pos, size_t last,
+                         size_t *next_pos)
+{
+    char comp[CP_NAME_CAP];
+    size_t end = 0U;
+    if (next_pos == NULL || !rt_component_at(rel, pos, last, comp, &end)) {
+        return rt_walk_abort(current, *have);
+    }
+    CpDirRef next;
+    cp_platform_dir_init(&next);
+    if (!cp_platform_dir_open_at(*from, comp, &next)) {
+        return rt_walk_abort(current, *have);
+    }
+    if (*have && !cp_platform_dir_close(current)) {
+        if (!cp_platform_dir_close(&next)) {
+            return false;
+        }
+        return false;
+    }
+    *current = next;
+    *have = true;
+    *from = current;
+    *next_pos = end >= last ? last : end + 1U;
+    return true;
+}
+
+static bool rt_walk_parent_raw(CpDirRef *root, const char *rel,
+                               CpDirRef *parent_storage, bool *use_root,
+                               char base[CP_NAME_CAP])
+{
+    size_t last = 0U;
+    bool has_slash = false;
+    if (root == NULL || rel == NULL || parent_storage == NULL
+        || use_root == NULL || rel[0] == '\0') {
+        return false;
+    }
+    for (size_t i = 0U; i < CP_SHEET_FILE_CAP && rel[i] != '\0'; ++i) {
+        if (rel[i] == '/') {
+            last = i;
+            has_slash = true;
+        }
+    }
+    if (!has_slash) {
+        if (!cp_copy(base, CP_NAME_CAP, rel)) {
+            return false;
+        }
+        *use_root = true;
+        return true;
+    }
+    if (last + 1U >= CP_SHEET_FILE_CAP
+        || !cp_copy(base, CP_NAME_CAP, rel + last + 1U) || base[0] == '\0') {
+        return false;
+    }
+    cp_platform_dir_init(parent_storage);
+    bool have = false;
+    const CpDirRef *from = root;
+    size_t pos = 0U;
+    while (pos < last) {
+        size_t next_pos = 0U;
+        if (!rt_walk_step(parent_storage, &have, &from, rel, pos, last,
+                          &next_pos) || next_pos <= pos) {
+            return false;
+        }
+        pos = next_pos;
+    }
+    if (!have) {
+        return false;
+    }
+    *use_root = false;
+    return true;
+}
+
+static bool rt_open_dir_raw(CpDirRef *root, const char *rel, CpDirRef *dir_out,
+                            bool *is_root)
+{
+    if (root == NULL || rel == NULL || dir_out == NULL || is_root == NULL) {
+        return false;
+    }
+    if (rel[0] == '\0') {
+        *is_root = true;
+        return true;
+    }
+    CpDirRef parent;
+    bool use_root = false;
+    char base[CP_NAME_CAP];
+    if (!rt_walk_parent_raw(root, rel, &parent, &use_root, base)) {
+        return false;
+    }
+    const CpDirRef *dir = use_root ? root : &parent;
+    CpDirRef child;
+    cp_platform_dir_init(&child);
+    bool opened = cp_platform_dir_open_at(dir, base, &child);
+    bool closed = true;
+    if (!use_root) {
+        closed = cp_platform_dir_close(&parent);
+    }
+    if (!opened || !closed) {
+        if (opened && !cp_platform_dir_close(&child)) {
+            return false;
+        }
+        return false;
+    }
+    *dir_out = child;
+    *is_root = false;
+    return true;
+}
+
+static CpFileResult rt_open_file_under_raw(CpDirRef *root, const char *rel,
+                                           CpPlatformFile *file)
+{
+    CpDirRef parent;
+    bool use_root = false;
+    char base[CP_NAME_CAP];
+    if (!rt_walk_parent_raw(root, rel, &parent, &use_root, base)) {
+        return CP_FILE_UNREADABLE;
+    }
+    const CpDirRef *dir = use_root ? root : &parent;
+    CpFileResult opened = cp_platform_file_open_at(file, dir, base);
+    bool closed = true;
+    if (!use_root) {
+        closed = cp_platform_dir_close(&parent);
+    }
+    if (!closed) {
+        if (opened == CP_FILE_OK && !cp_platform_file_close(file)) {
+            return CP_FILE_UNREADABLE;
+        }
+        return CP_FILE_UNREADABLE;
+    }
+    return opened;
+}
+
 static size_t rt_rel_depth(const char *rel)
 {
     size_t depth = 0U;
@@ -252,8 +412,12 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
     if (!rt_join_rel(rel, rel_dir, name) || !cp_path_join(full, root, rel)) {
         return rt_set_limit(error, "A project entry path exceeds the documented budget.");
     }
-    CpFileKind kind = cp_platform_path_kind(full);
-    if (kind != CP_FS_FILE && kind != CP_FS_DIR) {
+    CpEntryKind entry_kind = cp_platform_entry_kind(full);
+    if (entry_kind == CP_ENTRY_LINK) {
+        return rt_set_input(error, "path_escape",
+            "A project entry is a link or reparse point.");
+    }
+    if (entry_kind != CP_ENTRY_FILE && entry_kind != CP_ENTRY_DIR) {
         return rt_set_input(error, "unreadable_project",
             "A project entry is not a readable regular file or directory.");
     }
@@ -263,7 +427,7 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
         return rt_set_input(error, "path_escape",
             "A project entry resolves outside the project directory.");
     }
-    if (kind == CP_FS_DIR) {
+    if (entry_kind == CP_ENTRY_DIR) {
         return rt_tree_push_dir(tree, rel, error);
     }
     if (tree->file_count >= CP_MAX_TREE_FILES) {
@@ -343,34 +507,38 @@ static bool rt_split_copy_path(const char *path, char parent[CP_PATH_CAP],
     return cp_path_split_parent(parent, base, path);
 }
 
-static bool rt_stage_path(char out[CP_PATH_CAP], const char *dest)
+static bool rt_build_stage_name(const char *base, char out[CP_NAME_CAP])
 {
     CpText text;
-    cp_text_init(&text, out, CP_PATH_CAP);
-    cp_text_add(&text, dest);
+    cp_text_init(&text, out, CP_NAME_CAP);
+    cp_text_add(&text, base);
     cp_text_add(&text, ".copperline-stage");
-    if (text.failed) {
-        return false;
-    }
-    return true;
+    return (bool)(!text.failed);
 }
 
 static bool prepare_destination(const CpContext *context, const char *copy_path,
+                                CpDirRef *parent_dir,
+                                char parent_path[CP_PATH_CAP],
+                                char dest_base[CP_NAME_CAP],
+                                char stage_name[CP_NAME_CAP],
                                 char dest[CP_PATH_CAP], CpError *error)
 {
     char raw_parent[CP_PATH_CAP];
-    char base[CP_NAME_CAP];
-    if (!cp_printable(copy_path) || !rt_split_copy_path(copy_path, raw_parent, base)) {
+    if (!cp_printable(copy_path)
+        || !rt_split_copy_path(copy_path, raw_parent, dest_base)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must name a new directory below an existing parent.");
     }
-    char parent[CP_PATH_CAP];
-    if (!cp_platform_canonical(parent, raw_parent)
-        || cp_platform_path_kind(parent) != CP_FS_DIR) {
+    if (!rt_build_stage_name(dest_base, stage_name)) {
+        return rt_set_limit(error, "The copy staging path exceeds the documented budget.");
+    }
+    if (!cp_platform_canonical(parent_path, raw_parent)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination parent directory does not exist.");
     }
-    if (!cp_path_join(dest, parent, base)) {
+    char staging[CP_PATH_CAP];
+    if (!cp_path_join(dest, parent_path, dest_base)
+        || !cp_path_join(staging, parent_path, stage_name)) {
         return rt_set_limit(error, "The copy destination path exceeds the documented budget.");
     }
     if (cp_platform_entry_kind(dest) != CP_ENTRY_NONE) {
@@ -382,51 +550,44 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
     }
-    char staging[CP_PATH_CAP];
-    if (!rt_stage_path(staging, dest)) {
-        return rt_set_limit(error, "The copy staging path exceeds the documented budget.");
-    }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         return rt_set_input(error, "staging_exists",
             "The copy staging directory already exists. Remove it after checking ownership.");
+    }
+    cp_platform_dir_init(parent_dir);
+    if (!cp_platform_dir_open(parent_dir, parent_path)) {
+        return rt_set_input(error, "invalid_destination",
+            "The copy destination parent directory does not exist.");
     }
     return true;
 }
 
 static void rt_set_cleanup_failed(CpError *error);
 
-static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
+static bool rt_create_stage(const char *parent_path, const char *stage_name,
+                            CpDirRef *parent_dir,
+                            char stage_root[CP_PATH_CAP], CpDirRef *stage_dir,
                             CpDirIdentity *owned, CpError *error)
 {
     char staging[CP_PATH_CAP];
-    if (!rt_stage_path(staging, dest)) {
+    if (!cp_path_join(staging, parent_path, stage_name)) {
         return rt_set_limit(error, "The copy staging path exceeds the documented budget.");
     }
-    CpDirResult made = cp_platform_mkdir(staging);
+    CpDirResult made = cp_platform_stage_create(parent_dir, stage_name, staging,
+                                                stage_dir, owned);
     if (made == CP_DIR_EXISTS) {
         return rt_set_input(error, "staging_exists",
             "The copy staging directory already exists. Remove it after checking ownership.");
     }
+    if (made == CP_DIR_UNCERTAIN) {
+        rt_set_cleanup_failed(error);
+        return false;
+    }
     if (made != CP_DIR_OK) {
         return rt_set_io(error, "write_failed", "Cannot create the copy staging directory.");
     }
-#ifdef COPPERLINE_TEST_FAULTS
-    if (cp_test_stage_env_identity_fail(staging,
-                                        "COPPERLINE_TEST_STAGE_IDENTITY_FAIL")) {
-        return rt_set_io(error, "write_failed",
-            "Cannot establish the copy staging directory identity.");
-    }
-#endif
-    if (!cp_platform_dir_identity(staging, owned)) {
-        return rt_set_io(error, "write_failed",
-            "Cannot establish the copy staging directory identity.");
-    }
-    if (!cp_platform_canonical(stage_root, staging)) {
-        if (!cp_platform_remove_owned_tree(staging, owned)) {
-            rt_set_cleanup_failed(error);
-            return false;
-        }
-        return rt_set_io(error, "write_failed", "Cannot resolve the copy staging directory.");
+    if (!cp_copy(stage_root, CP_PATH_CAP, staging)) {
+        return rt_set_limit(error, "The copy staging path exceeds the documented budget.");
     }
 #ifdef COPPERLINE_TEST_FAULTS
     cp_test_stage_env_swap(staging, "COPPERLINE_TEST_STAGE_SWAP_AFTER_CREATE");
@@ -434,47 +595,101 @@ static bool rt_create_stage(const char *dest, char stage_root[CP_PATH_CAP],
     return true;
 }
 
-static bool rt_ensure_parent_dirs(const char *stage_root, const char *rel,
-                                  CpError *error)
+static bool rt_create_file_under(CpDirRef *root, const char *rel,
+                                 CpPlatformFile *file, CpError *error)
 {
-    size_t len = rt_text_len(rel, CP_SHEET_FILE_CAP);
-    for (size_t i = 0U; i < len; ++i) {
-        if (rel[i] != '/') {
-            continue;
+    CpDirRef parent;
+    bool use_root = false;
+    char base[CP_NAME_CAP];
+    if (!rt_walk_parent_raw(root, rel, &parent, &use_root, base)) {
+        return rt_set_io(error, "write_failed",
+            "A staged project directory cannot be prepared for writing.");
+    }
+    const CpDirRef *dir = use_root ? root : &parent;
+    CpFileResult created = cp_platform_file_create_at(file, dir, base);
+    bool closed = true;
+    if (!use_root) {
+        closed = cp_platform_dir_close(&parent);
+    }
+    if (created != CP_FILE_OK) {
+        return rt_set_io(error, "write_failed", "Cannot create a staged project file.");
+    }
+    if (!closed) {
+        if (!cp_platform_file_close(file)) {
+            return rt_set_io(error, "write_failed",
+                "Cannot close a staged project directory or file.");
         }
-        char prefix[CP_SHEET_FILE_CAP];
-        char dir[CP_PATH_CAP];
-        if (!rt_copy_span(prefix, sizeof prefix, rel, 0U, i)
-            || !cp_path_join(dir, stage_root, prefix)) {
-            return rt_set_limit(error, "A project directory path exceeds the documented budget.");
-        }
-        CpDirResult made = cp_platform_mkdir(dir);
-        if (made == CP_DIR_ERROR) {
-            return rt_set_io(error, "write_failed", "Cannot create a staged project directory.");
-        }
+        return rt_set_io(error, "write_failed", "Cannot close a staged project directory.");
     }
     return true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool rt_write_new_file(const char *stage_root, const char *rel,
-                              const char *data, size_t len, CpError *error)
+static bool rt_write_new_file(CpDirRef *root, const char *rel, const char *data,
+                              size_t len, CpError *error)
 {
-    if (!rt_ensure_parent_dirs(stage_root, rel, error)) {
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (!rt_create_file_under(root, rel, &file, error)) {
         return false;
-    }
-    char path[CP_PATH_CAP];
-    if (!cp_path_join(path, stage_root, rel)) {
-        return rt_set_limit(error, "A staged project file path exceeds the documented budget.");
-    }
-    CpPlatformFile file;
-    if (cp_platform_file_create(&file, stage_root, path) != CP_FILE_OK) {
-        return rt_set_io(error, "write_failed", "Cannot create a staged project file.");
     }
     CpFileResult wrote = cp_platform_file_write(&file, data, len);
     bool closed = cp_platform_file_close(&file);
     if (wrote != CP_FILE_OK || !closed) {
         return rt_set_io(error, "write_failed", "Cannot write a staged project file.");
+    }
+    return true;
+}
+
+static bool rt_unlink_under(CpDirRef *root, const char *rel, CpError *error)
+{
+    CpDirRef parent;
+    bool use_root = false;
+    char base[CP_NAME_CAP];
+    if (!rt_walk_parent_raw(root, rel, &parent, &use_root, base)) {
+        return rt_set_io(error, "write_failed",
+            "A staged project path cannot be cleared during restore.");
+    }
+    const CpDirRef *dir = use_root ? root : &parent;
+    bool unlinked = cp_platform_unlink_at(dir, base);
+    bool closed = true;
+    if (!use_root) {
+        closed = cp_platform_dir_close(&parent);
+    }
+    if (!unlinked || !closed) {
+        return rt_set_io(error, "write_failed",
+            "Cannot clear generated KiCad local state in the staged copy.");
+    }
+    return true;
+}
+
+static bool rt_create_dir_under(CpDirRef *root, const char *rel, CpError *error)
+{
+    CpDirRef parent;
+    bool use_root = false;
+    char base[CP_NAME_CAP];
+    if (!rt_walk_parent_raw(root, rel, &parent, &use_root, base)) {
+        return rt_set_io(error, "write_failed",
+            "A staged project directory cannot be prepared.");
+    }
+    const CpDirRef *dir = use_root ? root : &parent;
+    CpDirResult made = cp_platform_dir_make_at(dir, base);
+    bool verified = (bool)(made == CP_DIR_OK || made == CP_DIR_EXISTS);
+    if (verified) {
+        CpDirRef check;
+        cp_platform_dir_init(&check);
+        verified = cp_platform_dir_open_at(dir, base, &check);
+        bool check_closed = cp_platform_dir_close(&check);
+        if (!check_closed) {
+            verified = false;
+        }
+    }
+    bool closed = true;
+    if (!use_root) {
+        closed = cp_platform_dir_close(&parent);
+    }
+    if (!verified || !closed) {
+        return rt_set_io(error, "write_failed",
+            "Cannot create a staged project directory.");
     }
     return true;
 }
@@ -522,13 +737,8 @@ static bool rt_close_pair(CpPlatformFile *src, CpPlatformFile *dst)
 static bool rt_copy_regular(CopyState *state, size_t index, CpError *error)
 {
     const char *rel = state->tree->files[index];
-    if (!rt_ensure_parent_dirs(state->stage_root, rel, error)) {
-        return false;
-    }
     char src_path[CP_PATH_CAP];
-    char dst_path[CP_PATH_CAP];
-    if (!cp_path_join(src_path, state->source_root, rel)
-        || !cp_path_join(dst_path, state->stage_root, rel)) {
+    if (!cp_path_join(src_path, state->source_root, rel)) {
         return rt_set_limit(error, "A project file path exceeds the documented budget.");
     }
     CpPlatformFile src = {-1, NULL, false, {0}};
@@ -536,12 +746,12 @@ static bool rt_copy_regular(CopyState *state, size_t index, CpError *error)
     if (cp_platform_file_open(&src, state->source_root, src_path) != CP_FILE_OK) {
         return rt_set_input(error, "unreadable_project", "A project file cannot be read.");
     }
-    if (cp_platform_file_create(&dst, state->stage_root, dst_path) != CP_FILE_OK) {
+    if (!rt_create_file_under(state->stage_dir, rel, &dst, error)) {
         if (!cp_platform_file_close(&src)) {
             return rt_set_io(error, "write_failed",
                 "Cannot close a project file after staging creation failed.");
         }
-        return rt_set_io(error, "write_failed", "Cannot create a staged project file.");
+        return false;
     }
     uint64_t hash = 14695981039346656037ULL;
     bool copied = rt_stream_copy(&src, &dst, &state->total_bytes,
@@ -603,7 +813,7 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
             "The project tree exceeds the documented total byte budget.");
     }
     state->total_bytes += (unsigned long long)new_len;
-    if (!rt_write_new_file(state->stage_root, rel, state->context->sheet_buffer,
+    if (!rt_write_new_file(state->stage_dir, rel, state->context->sheet_buffer,
                            new_len, error)) {
         return false;
     }
@@ -674,7 +884,7 @@ static bool rt_resolve_profile_rel(const ProjectTree *tree,
 }
 
 static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
-                               CpContext *context, const char *stage_root,
+                               CpContext *context, CpDirRef *stage_dir,
                                const CpRoundtripRequest *request,
                                const RoundtripPlan *plan, CpError *error)
 {
@@ -683,9 +893,7 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
     state->tree = tree;
     state->context = context;
     state->source_root = context->root_dir;
-    if (!cp_copy(state->stage_root, CP_PATH_CAP, stage_root)) {
-        return false;
-    }
+    state->stage_dir = stage_dir;
     if (plan->edit_has_span) {
         state->edit_enabled = true;
         state->edit_rel = plan->sheet_files[plan->edit_sheet_index];
@@ -700,9 +908,12 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
     return true;
 }
 
-static bool rt_cleanup_tree(const char *stage_root, const CpDirIdentity *owned)
+static bool rt_cleanup_tree(CpDirRef *parent_dir, const char *stage_name,
+                            const char *stage_root, CpDirRef *stage_dir,
+                            const CpDirIdentity *owned)
 {
-    return cp_platform_remove_owned_tree(stage_root, owned);
+    return cp_platform_remove_owned_at(parent_dir, stage_name, stage_root,
+                                       stage_dir, owned);
 }
 
 static void rt_set_cleanup_failed(CpError *error)
@@ -1381,7 +1592,7 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
             "The project tree exceeds the documented total byte budget.");
     }
     state->total_bytes += (unsigned long long)profile_len;
-    if (!rt_write_new_file(state->stage_root, profile_rel, profile,
+    if (!rt_write_new_file(state->stage_dir, profile_rel, profile,
                            profile_len, error)) {
         return false;
     }
@@ -1456,13 +1667,11 @@ static bool rt_build_prl_rel(const char *project_name,
     return (bool)(!text.failed);
 }
 
-static bool rt_recopy_prl(const CpContext *context, const char *stage_root,
+static bool rt_recopy_prl(const CpContext *context, CpDirRef *stage_dir,
                           const char *rel, CpError *error)
 {
     char src_path[CP_PATH_CAP];
-    char dst_path[CP_PATH_CAP];
-    if (!cp_path_join(src_path, context->root_dir, rel)
-        || !cp_path_join(dst_path, stage_root, rel)) {
+    if (!cp_path_join(src_path, context->root_dir, rel)) {
         return rt_set_limit(error, "A project file path exceeds the documented budget.");
     }
     CpPlatformFile src = {-1, NULL, false, {0}};
@@ -1470,7 +1679,7 @@ static bool rt_recopy_prl(const CpContext *context, const char *stage_root,
     if (cp_platform_file_open(&src, context->root_dir, src_path) != CP_FILE_OK) {
         return rt_set_input(error, "unreadable_project", "A project file cannot be read.");
     }
-    if (cp_platform_file_create(&dst, stage_root, dst_path) != CP_FILE_OK) {
+    if (!rt_create_file_under(stage_dir, rel, &dst, error)) {
         if (!cp_platform_file_close(&src)) {
             return rt_set_io(error, "write_failed",
                 "Cannot close project local state after staging creation failed.");
@@ -1524,7 +1733,7 @@ static bool rt_resolve_prl_rel(const ProjectTree *tree, const char *project_name
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool rt_restore_prl(CpContext *context, const char *stage_root,
+static bool rt_restore_prl(CpContext *context, CpDirRef *stage_dir,
                            const char *project_name, const ProjectTree *tree,
                            CpError *error)
 {
@@ -1537,28 +1746,18 @@ static bool rt_restore_prl(CpContext *context, const char *stage_root,
     if (!rt_resolve_prl_rel(tree, project_name, actual, &present, error)) {
         return false;
     }
-    char staged_canonical[CP_PATH_CAP];
-    if (!cp_path_join(staged_canonical, stage_root, canonical)) {
-        return rt_set_limit(error, "The project local state path exceeds the documented budget.");
-    }
-    if (!cp_platform_unlink(staged_canonical)) {
-        return rt_set_io(error, "write_failed",
-            "Cannot clear generated KiCad local state in the staged copy.");
+    if (!rt_unlink_under(stage_dir, canonical, error)) {
+        return false;
     }
     if (!present) {
         return true;
     }
     if (!cp_text_is(actual, canonical)) {
-        char staged_actual[CP_PATH_CAP];
-        if (!cp_path_join(staged_actual, stage_root, actual)) {
-            return rt_set_limit(error, "The project local state path exceeds the documented budget.");
-        }
-        if (!cp_platform_unlink(staged_actual)) {
-            return rt_set_io(error, "write_failed",
-                "Cannot clear generated KiCad local state in the staged copy.");
+        if (!rt_unlink_under(stage_dir, actual, error)) {
+            return false;
         }
     }
-    return rt_recopy_prl(context, stage_root, actual, error);
+    return rt_recopy_prl(context, stage_dir, actual, error);
 }
 
 static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
@@ -1583,32 +1782,63 @@ static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
     return true;
 }
 
-static bool rt_hash_staged_sheet(const char *stage_root, const char *rel,
-                                 char *buffer, uint64_t *hash, CpError *error)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_hash_open_file(CpPlatformFile *file, unsigned long long *size,
+                              uint64_t *hash, const char *read_reason,
+                              CpError *error)
 {
-    char path[CP_PATH_CAP];
-    if (!cp_path_join(path, stage_root, rel)) {
-        return rt_set_limit(error, "A project file path exceeds the documented budget.");
+    char chunk[16384];
+    unsigned long long total = 0ULL;
+    uint64_t value = rt_initial_hash();
+    size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
+    bool complete = false;
+    for (size_t step = 0U; step < steps; ++step) {
+        size_t got = 0U;
+        if (cp_platform_file_read(file, chunk, sizeof chunk, &got) != CP_FILE_OK) {
+            break;
+        }
+        if (got == 0U) {
+            complete = true;
+            break;
+        }
+        total += (unsigned long long)got;
+        if (total > (unsigned long long)CP_MAX_TREE_FILE_BYTES) {
+            break;
+        }
+        cp_hash_fnv1a_update(&value, (const unsigned char *)chunk, got);
     }
-    size_t len = 0U;
-    CpReadStatus read = cp_project_read_bounded(stage_root, path, buffer,
-                                                CP_MAX_SHEET_BYTES, &len);
-    if (read == CP_READ_CLOSE) {
+    bool closed = cp_platform_file_close(file);
+    if (!complete) {
+        if (cp_text_is(read_reason, "conversion_incomplete")) {
+            return rt_set_tool(error, "conversion_incomplete",
+                "A converted schematic sheet cannot be read back.");
+        }
+        return rt_set_tool(error, "conversion_mismatch",
+            "A converted project file cannot be read back within the documented budget.");
+    }
+    if (!closed) {
         return rt_set_io(error, "write_failed",
-            "Cannot close a converted schematic sheet after reading it back.");
+            "Cannot close a converted project file after reading it back.");
     }
-    if (read != CP_READ_OK) {
-        return rt_set_tool(error, "conversion_incomplete",
-            "A converted schematic sheet cannot be read back.");
-    }
-    *hash = rt_initial_hash();
-    cp_hash_fnv1a_update(hash, (const unsigned char *)buffer, len);
+    *size = total;
+    *hash = value;
     return true;
 }
 
-static bool rt_record_one_converted(const char *stage_root,
-                                    const char *rel, bool source_old,
-                                    const CopyState *state,
+static bool rt_hash_staged_sheet(CpDirRef *stage_dir, const char *rel,
+                                 uint64_t *hash, CpError *error)
+{
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (rt_open_file_under_raw(stage_dir, rel, &file) != CP_FILE_OK) {
+        return rt_set_tool(error, "conversion_incomplete",
+            "A converted schematic sheet cannot be read back.");
+    }
+    unsigned long long size = 0ULL;
+    return rt_hash_open_file(&file, &size, hash, "conversion_incomplete", error);
+}
+
+static bool rt_record_one_converted(CpDirRef *stage_dir, const char *rel,
+                                    bool source_old, const CopyState *state,
                                     CpRoundtripResult *result, CpError *error)
 {
     size_t tree_index = rt_tree_find(state->tree, rel);
@@ -1617,8 +1847,7 @@ static bool rt_record_one_converted(const char *stage_root,
             "A converted schematic sheet is missing from the copy.");
     }
     uint64_t staged_hash = 0ULL;
-    if (!rt_hash_staged_sheet(stage_root, rel, state->context->sheet_buffer,
-                              &staged_hash, error)) {
+    if (!rt_hash_staged_sheet(stage_dir, rel, &staged_hash, error)) {
         return false;
     }
     bool changed = (bool)(!state->hash_valid[tree_index]
@@ -1652,53 +1881,8 @@ static bool rt_plan_has_sheet(const RoundtripPlan *plan, const char *rel)
     return false;
 }
 
-static bool rt_hash_staged_file(const char *stage_root, const char *rel,
-                                uint64_t *hash, CpError *error)
-{
-    char path[CP_PATH_CAP];
-    if (!cp_path_join(path, stage_root, rel)) {
-        return rt_set_limit(error, "A project file path exceeds the documented budget.");
-    }
-    CpPlatformFile file = {-1, NULL, false, {0}};
-    if (cp_platform_file_open(&file, stage_root, path) != CP_FILE_OK) {
-        return rt_set_tool(error, "conversion_mismatch",
-            "A converted project file cannot be read back.");
-    }
-    char chunk[16384];
-    unsigned long long total = 0ULL;
-    uint64_t value = rt_initial_hash();
-    size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
-    bool ok = false;
-    for (size_t step = 0U; step < steps; ++step) {
-        size_t got = 0U;
-        if (cp_platform_file_read(&file, chunk, sizeof chunk, &got) != CP_FILE_OK) {
-            break;
-        }
-        if (got == 0U) {
-            ok = true;
-            break;
-        }
-        total += (unsigned long long)got;
-        if (total > (unsigned long long)CP_MAX_TREE_FILE_BYTES) {
-            break;
-        }
-        cp_hash_fnv1a_update(&value, (const unsigned char *)chunk, got);
-    }
-    bool closed = cp_platform_file_close(&file);
-    if (!ok) {
-        return rt_set_tool(error, "conversion_mismatch",
-            "A converted project file cannot be read back within the documented budget.");
-    }
-    if (!closed) {
-        return rt_set_io(error, "write_failed",
-            "Cannot close a converted project file after reading it back.");
-    }
-    *hash = value;
-    return true;
-}
-
 typedef struct {
-    const char *stage_root;
+    const CpDirRef *stage_root;
     const RoundtripPlan *plan;
     const CopyState *state;
     CpError *error;
@@ -1709,7 +1893,9 @@ typedef struct {
     unsigned long long total_bytes;
 } StagedVerify;
 
-static bool rt_staged_file_ok(StagedVerify *verify, const char *rel)
+static bool rt_staged_file_ok(StagedVerify *verify, const CpDirRef *dir,
+                              const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                              const char *rel)
 {
     const ProjectTree *source = verify->state->tree;
     size_t source_index = rt_tree_find(source, rel);
@@ -1721,32 +1907,50 @@ static bool rt_staged_file_ok(StagedVerify *verify, const char *rel)
         return rt_set_tool(verify->error, "conversion_mismatch",
             "The converted copy exceeds the documented file count budget.");
     }
-    char path[CP_PATH_CAP];
-    if (!cp_path_join(path, verify->stage_root, rel)) {
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (cp_platform_file_open_at(&file, dir, name) != CP_FILE_OK) {
         return rt_set_tool(verify->error, "conversion_mismatch",
-            "A converted project path exceeds the documented budget.");
+            "A converted project entry is not a readable regular file.");
     }
     unsigned long long size = 0ULL;
-    if (!cp_platform_file_size(path, &size)
+    if (!cp_platform_file_size_handle(&file, &size)
         || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
         || verify->total_bytes + size > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+        bool closed = cp_platform_file_close(&file);
+        if (!closed) {
+            return rt_set_io(verify->error, "write_failed",
+                "Cannot close a converted project file after checking its size.");
+        }
         return rt_set_tool(verify->error, "conversion_mismatch",
             "A converted project file exceeds the documented size budget.");
     }
-    verify->total_bytes += size;
-    verify->file_count++;
     if (rt_plan_has_sheet(verify->plan, rel)) {
+        bool closed = cp_platform_file_close(&file);
+        if (!closed) {
+            return rt_set_io(verify->error, "write_failed",
+                "Cannot close a converted schematic sheet after checking its size.");
+        }
+        verify->total_bytes += size;
+        verify->file_count++;
         return true;
     }
     if (!verify->state->hash_valid[source_index]) {
+        bool closed = cp_platform_file_close(&file);
+        if (!closed) {
+            return rt_set_io(verify->error, "write_failed",
+                "Cannot close a converted project file after verifying its source.");
+        }
         return rt_set_tool(verify->error, "conversion_mismatch",
             "The converted copy changed non-sheet project content.");
     }
     uint64_t staged_hash = 0ULL;
-    if (!rt_hash_staged_file(verify->stage_root, rel, &staged_hash,
-                             verify->error)) {
+    unsigned long long hashed = 0ULL;
+    if (!rt_hash_open_file(&file, &hashed, &staged_hash, "conversion_mismatch",
+                           verify->error)) {
         return false;
     }
+    verify->total_bytes += size;
+    verify->file_count++;
     if (staged_hash != verify->state->hashes[source_index]) {
         return rt_set_tool(verify->error, "conversion_mismatch",
             "The converted copy changed non-sheet project content.");
@@ -1772,70 +1976,71 @@ static bool rt_staged_add_dir(StagedVerify *verify, const char *rel)
     return true;
 }
 
-static bool rt_staged_entry(StagedVerify *verify, const char *rel_dir,
-                            const char *name)
+static bool rt_staged_entry(StagedVerify *verify, const CpDirRef *dir,
+                            const char *rel_dir, const char *name)
 {
     char rel[CP_SHEET_FILE_CAP];
-    char path[CP_PATH_CAP];
-    if (!rt_join_rel(rel, rel_dir, name)
-        || !cp_path_join(path, verify->stage_root, rel)) {
+    if (!rt_join_rel(rel, rel_dir, name)) {
         return rt_set_tool(verify->error, "conversion_mismatch",
             "A converted project entry path exceeds the documented budget.");
     }
-    CpFileKind kind = cp_platform_path_kind(path);
-    if (kind != CP_FS_FILE && kind != CP_FS_DIR) {
+    CpEntryKind kind = cp_platform_entry_kind_at(dir, name);
+    if (kind == CP_ENTRY_DIR) {
+        return rt_staged_add_dir(verify, rel);
+    }
+    if (kind != CP_ENTRY_FILE) {
         return rt_set_tool(verify->error, "conversion_mismatch",
             "The converted copy contains an unexpected tool entry kind.");
     }
-    char canonical[CP_PATH_CAP];
-    if (!cp_platform_canonical(canonical, path)
-        || !cp_platform_is_within(verify->stage_root, canonical)) {
-        return rt_set_tool(verify->error, "conversion_mismatch",
-            "A converted project entry resolves outside the staging root.");
-    }
-    if (kind == CP_FS_DIR) {
-        return rt_staged_add_dir(verify, rel);
-    }
-    return rt_staged_file_ok(verify, rel);
+    return rt_staged_file_ok(verify, dir, name, rel);
 }
 
-static bool rt_staged_dir_path(StagedVerify *verify, const char *rel_dir,
-                               char dir_path[CP_PATH_CAP])
+static bool rt_staged_entries_ok(StagedVerify *verify, const CpDirRef *dir,
+                                 const char *rel_dir,
+                                 char names[][CP_NAME_CAP], size_t listed)
 {
-    if (rel_dir[0] == '\0') {
-        if (cp_copy(dir_path, CP_PATH_CAP, verify->stage_root)) {
-            return true;
-        }
-    } else if (cp_path_join(dir_path, verify->stage_root, rel_dir)) {
-        return true;
-    }
-    return rt_set_tool(verify->error, "conversion_mismatch",
-        "A converted project directory path exceeds the documented budget.");
-}
-
-static bool rt_staged_list_dir(StagedVerify *verify, const char *rel_dir)
-{
-    char dir_path[CP_PATH_CAP];
-    if (!rt_staged_dir_path(verify, rel_dir, dir_path)) {
-        return false;
-    }
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
-    size_t listed = 0U;
-    CpScanStatus scan = cp_platform_list_names(dir_path, names,
-                                               CP_MAX_SCAN_ENTRIES, &listed);
-    if (scan != CP_SCAN_OK) {
-        return rt_set_tool(verify->error, "conversion_mismatch",
-            "The converted copy contains unexpected tool entries that cannot be verified.");
-    }
     for (size_t i = 0U; i < listed; ++i) {
-        if (!rt_staged_entry(verify, rel_dir, names[i])) {
+        if (!rt_staged_entry(verify, dir, rel_dir, names[i])) {
             return false;
         }
     }
     return true;
 }
 
-static bool rt_verify_staged_inventory(const char *stage_root,
+static bool rt_staged_list_dir(StagedVerify *verify, const char *rel_dir)
+{
+    CpDirRef opened;
+    bool is_root = false;
+    if (!rt_open_dir_raw((CpDirRef *)verify->stage_root, rel_dir, &opened,
+                         &is_root)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "A converted project directory cannot be verified.");
+    }
+    const CpDirRef *dir = is_root ? verify->stage_root : &opened;
+    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    size_t listed = 0U;
+    CpScanStatus scan = cp_platform_list_names_at(dir, names,
+                                                  CP_MAX_SCAN_ENTRIES, &listed);
+    bool ok = (bool)(scan == CP_SCAN_OK);
+    if (ok) {
+        ok = rt_staged_entries_ok(verify, dir, rel_dir, names, listed);
+    }
+    bool closed = true;
+    if (!is_root) {
+        closed = cp_platform_dir_close(&opened);
+    }
+    if (!closed) {
+        return rt_set_io(verify->error, "write_failed",
+            "Cannot close a converted project directory after verification.");
+    }
+    if (!ok && scan != CP_SCAN_OK) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy contains unexpected tool entries that cannot be verified.");
+    }
+    return ok;
+}
+
+static bool rt_verify_staged_inventory(const CpDirRef *stage_root,
                                        const RoundtripPlan *plan,
                                        const CopyState *state,
                                        CpRoundtripResult *result,
@@ -1861,14 +2066,14 @@ static bool rt_verify_staged_inventory(const char *stage_root,
     return true;
 }
 
-static bool rt_record_converted(const char *stage_root, const RoundtripPlan *plan,
+static bool rt_record_converted(CpDirRef *stage_dir, const RoundtripPlan *plan,
                                 const CopyState *state, CpRoundtripResult *result,
                                 CpError *error)
 {
     unsigned expected = cp_adapter_schematic_format();
     for (size_t i = 0U; i < plan->sheet_file_count; ++i) {
         bool source_old = (bool)(plan->sheet_formats[i] != expected);
-        if (!rt_record_one_converted(stage_root, plan->sheet_files[i], source_old,
+        if (!rt_record_one_converted(stage_dir, plan->sheet_files[i], source_old,
                                      state, result, error)) {
             return false;
         }
@@ -1876,8 +2081,28 @@ static bool rt_record_converted(const char *stage_root, const RoundtripPlan *pla
     return true;
 }
 
-static bool rt_verify_conversion(CpContext *context, const char *stage_root,
-                                 RoundtripPlan *plan, const CopyState *state,
+static bool rt_stage_anchor_ok(const CpDirRef *parent_dir,
+                               const char *stage_name,
+                               const CpDirRef *stage_dir,
+                               const CpDirIdentity *owned)
+{
+    if (parent_dir == NULL || stage_name == NULL || stage_dir == NULL
+        || owned == NULL) {
+        return false;
+    }
+    CpDirIdentity id = {0U, 0U};
+    return (bool)(cp_platform_dir_identity_ref(stage_dir, &id)
+        && id.part1 == owned->part1 && id.part2 == owned->part2
+        && cp_platform_dir_matches_at(parent_dir, stage_name, owned));
+}
+
+static bool rt_verify_conversion(CpContext *context,
+                                 const CpDirRef *parent_dir,
+                                 const char *stage_name,
+                                 const CpDirIdentity *owned,
+                                 const char *stage_root,
+                                 CpDirRef *stage_dir, RoundtripPlan *plan,
+                                 const CopyState *state,
                                  CpRoundtripResult *result, CpError *error)
 {
     char project_filename[CP_NAME_CAP];
@@ -1885,6 +2110,17 @@ static bool rt_verify_conversion(CpContext *context, const char *stage_root,
     if (!cp_copy(project_filename, sizeof project_filename,
                  context->project_filename)) {
         return rt_set_limit(error, "The project file name exceeds the documented budget.");
+    }
+    if (!rt_stage_anchor_ok(parent_dir, stage_name, stage_dir, owned)) {
+        return rt_set_io(error, "write_failed",
+            "The staging directory identity changed before verification.");
+    }
+    if (!rt_verify_staged_inventory(stage_dir, plan, state, result, error)) {
+        return false;
+    }
+    if (!rt_stage_anchor_ok(parent_dir, stage_name, stage_dir, owned)) {
+        return rt_set_io(error, "write_failed",
+            "The staging directory identity changed before loading the copy.");
     }
     cp_context_init(context);
     if (!cp_path_join(staged_project, stage_root, project_filename)
@@ -1898,10 +2134,7 @@ static bool rt_verify_conversion(CpContext *context, const char *stage_root,
     if (!rt_verify_loaded_copy(context, plan, error)) {
         return false;
     }
-    if (!rt_verify_staged_inventory(stage_root, plan, state, result, error)) {
-        return false;
-    }
-    if (!rt_record_converted(stage_root, plan, state, result, error)) {
+    if (!rt_record_converted(stage_dir, plan, state, result, error)) {
         return false;
     }
     result->conversion_performed = true;
@@ -1955,13 +2188,31 @@ static void rt_build_summary(CpRoundtripResult *result)
 
 static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request,
                            CpRoundtripResult *result, RoundtripPlan *plan,
-                           const ProjectTree *tree, const char *stage_root,
-                           CopyState *state, CpError *error)
+                           const ProjectTree *tree, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *stage_root, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *stage_name, const CpDirRef *parent_dir,
+                           const CpDirIdentity *owned, CopyState *state,
+                           CpError *error)
 {
     if (request->mode == CP_RT_MODE_CONVERT) {
-        if (!rt_run_upgrade(context, stage_root, plan, error)
-            || !rt_restore_prl(context, stage_root, result->project_name, tree, error)
-            || !rt_verify_conversion(context, stage_root, plan, state, result, error)) {
+        if (!rt_stage_anchor_ok(parent_dir, stage_name, state->stage_dir,
+                                owned)) {
+            return rt_set_io(error, "write_failed",
+                "The staging directory identity changed before tool invocation.");
+        }
+        if (!rt_run_upgrade(context, stage_root, plan, error)) {
+            return false;
+        }
+        if (!rt_stage_anchor_ok(parent_dir, stage_name, state->stage_dir,
+                                owned)) {
+            return rt_set_io(error, "write_failed",
+                "The staging directory identity changed after tool invocation.");
+        }
+        if (!rt_restore_prl(context, state->stage_dir, result->project_name,
+                            tree, error)
+            || !rt_verify_conversion(context, parent_dir, stage_name, owned,
+                                     stage_root, state->stage_dir, plan, state,
+                                     result, error)) {
             return false;
         }
         return true;
@@ -1978,26 +2229,23 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
 static bool rt_create_source_dirs(CopyState *state, CpError *error)
 {
     for (size_t i = 1U; i < state->tree->dir_count; ++i) {
-        char dir[CP_PATH_CAP];
-        if (!cp_path_join(dir, state->stage_root, state->tree->dirs[i])) {
-            return rt_set_limit(error, "A project directory path exceeds the documented budget.");
-        }
-        CpDirResult made = cp_platform_mkdir(dir);
-        if (made == CP_DIR_ERROR) {
-            return rt_set_io(error, "write_failed",
-                "Cannot create a staged project directory.");
+        if (!rt_create_dir_under(state->stage_dir, state->tree->dirs[i], error)) {
+            return false;
         }
     }
     return true;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *request,
                             CpRoundtripResult *result, RoundtripPlan *plan,
                             const ProjectTree *tree, const char *stage_root,
+                            const char *stage_name, const CpDirRef *parent_dir,
+                            const CpDirIdentity *owned, CpDirRef *stage_dir,
                             CpError *error)
 {
     CopyState state;
-    if (!rt_init_copy_state(&state, tree, context, stage_root, request, plan,
+    if (!rt_init_copy_state(&state, tree, context, stage_dir, request, plan,
                             error)) {
         if (error->reason[0] == '\0') {
             return rt_set_limit(error, "The staging path exceeds the documented budget.");
@@ -2010,8 +2258,8 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
     if (!rt_copy_tree(&state, error)) {
         return false;
     }
-    if (!rt_finish_mode(context, request, result, plan, tree, stage_root, &state,
-                        error)) {
+    if (!rt_finish_mode(context, request, result, plan, tree, stage_root,
+                        stage_name, parent_dir, owned, &state, error)) {
         return false;
     }
     result->file_count = state.file_count;
@@ -2028,6 +2276,114 @@ static void rt_fill_source(CpContext *context, CpRoundtripResult *result)
     result->parts_count = context->part_count;
     result->nets_count = context->net_count;
     rt_fill_toolchain(context, &result->toolchain);
+}
+
+static bool rt_close_stage_handles(CpDirRef *stage_dir, CpDirRef *parent_dir)
+{
+    bool stage_closed = cp_platform_dir_close(stage_dir);
+    bool parent_closed = cp_platform_dir_close(parent_dir);
+    return (bool)(stage_closed && parent_closed);
+}
+
+static bool rt_close_after_create_fail(CpDirRef *parent_dir, CpDirRef *stage_dir,
+                                       CpError *error)
+{
+    bool parent_closed = cp_platform_dir_close(parent_dir);
+    bool stage_closed = cp_platform_dir_close(stage_dir);
+    if (!parent_closed || !stage_closed) {
+        if (!cp_text_is(error->reason, "cleanup_failed")) {
+            return rt_set_io(error, "write_failed",
+                "Cannot close the destination parent or staging directory handle.");
+        }
+    }
+    return false;
+}
+
+static bool rt_fail_cleanup(CpDirRef *stage_dir, CpDirRef *parent_dir,
+                            CpError *error)
+{
+    rt_set_cleanup_failed(error);
+    bool closed = rt_close_stage_handles(stage_dir, parent_dir);
+    if (!closed) {
+        return false;
+    }
+    return false;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_fail_after_copy(CpDirRef *parent_dir, const char *stage_name,
+                               const char *stage_root, CpDirRef *stage_dir,
+                               const CpDirIdentity *owned, CpError *error)
+{
+    if (!rt_cleanup_tree(parent_dir, stage_name, stage_root, stage_dir, owned)) {
+        return rt_fail_cleanup(stage_dir, parent_dir, error);
+    }
+    if (!rt_close_stage_handles(stage_dir, parent_dir)) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close staging directory handles after cleanup.");
+    }
+    return false;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool rt_fail_after_publish(CpDirRef *parent_dir, const char *stage_name,
+                                  const char *stage_root, CpDirRef *stage_dir,
+                                  const CpDirIdentity *owned, CpError *error)
+{
+    if (!rt_cleanup_tree(parent_dir, stage_name, stage_root, stage_dir, owned)) {
+        return rt_fail_cleanup(stage_dir, parent_dir, error);
+    }
+    if (!rt_close_stage_handles(stage_dir, parent_dir)) {
+        return rt_set_io(error, "publish_failed",
+            "Cannot close staging directory handles after publication failed.");
+    }
+    return rt_set_io(error, "publish_failed",
+        "Cannot publish the complete copy to its destination.");
+}
+
+static bool rt_run_copy_stage(CpContext *context,
+                              const CpRoundtripRequest *request,
+                              CpRoundtripResult *result, RoundtripPlan *plan,
+                              const ProjectTree *tree, CpError *error)
+{
+    char dest[CP_PATH_CAP];
+    char parent_path[CP_PATH_CAP];
+    char dest_base[CP_NAME_CAP];
+    char stage_name[CP_NAME_CAP];
+    CpDirRef parent_dir;
+    cp_platform_dir_init(&parent_dir);
+    if (!prepare_destination(context, request->copy_path, &parent_dir, parent_path,
+                             dest_base, stage_name, dest, error)) {
+        return false;
+    }
+    rt_copy_field(result->copy_directory, CP_PATH_CAP, dest);
+    char stage_root[CP_PATH_CAP];
+    CpDirRef stage_dir;
+    cp_platform_dir_init(&stage_dir);
+    CpDirIdentity stage_identity = {0U, 0U};
+    if (!rt_create_stage(parent_path, stage_name, &parent_dir, stage_root,
+                         &stage_dir, &stage_identity, error)) {
+        return rt_close_after_create_fail(&parent_dir, &stage_dir, error);
+    }
+    if (!rt_execute_copy(context, request, result, plan, tree, stage_root,
+                         stage_name, &parent_dir, &stage_identity, &stage_dir,
+                         error)) {
+        return rt_fail_after_copy(&parent_dir, stage_name, stage_root, &stage_dir,
+                                  &stage_identity, error);
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(stage_root, "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH");
+#endif
+    if (!cp_platform_publish(&parent_dir, stage_name, &stage_dir, &stage_identity,
+                             dest_base)) {
+        return rt_fail_after_publish(&parent_dir, stage_name, stage_root,
+                                     &stage_dir, &stage_identity, error);
+    }
+    if (!rt_close_stage_handles(&stage_dir, &parent_dir)) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close staging directory handles after publication.");
+    }
+    return true;
 }
 
 bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
@@ -2054,34 +2410,9 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     if (!rt_plan_mode(context, request, result, &plan, &tree, &context->error)) {
         return false;
     }
-    char dest[CP_PATH_CAP];
-    if (!prepare_destination(context, request->copy_path, dest, &context->error)) {
+    if (!rt_run_copy_stage(context, request, result, &plan, &tree,
+                           &context->error)) {
         return false;
-    }
-    rt_copy_field(result->copy_directory, CP_PATH_CAP, dest);
-    char stage_root[CP_PATH_CAP];
-    CpDirIdentity stage_identity = {0U, 0U};
-    if (!rt_create_stage(dest, stage_root, &stage_identity, &context->error)) {
-        return false;
-    }
-    bool ok = rt_execute_copy(context, request, result, &plan, &tree, stage_root,
-                              &context->error);
-    if (!ok) {
-        if (!rt_cleanup_tree(stage_root, &stage_identity)) {
-            rt_set_cleanup_failed(&context->error);
-        }
-        return false;
-    }
-#ifdef COPPERLINE_TEST_FAULTS
-    cp_test_stage_env_swap(stage_root, "COPPERLINE_TEST_STAGE_SWAP_BEFORE_PUBLISH");
-#endif
-    if (!cp_platform_rename(stage_root, dest)) {
-        if (!rt_cleanup_tree(stage_root, &stage_identity)) {
-            rt_set_cleanup_failed(&context->error);
-            return false;
-        }
-        return rt_set_io(&context->error, "publish_failed",
-            "Cannot publish the complete copy to its destination.");
     }
     rt_sort_changed(result);
     rt_build_summary(result);
