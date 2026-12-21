@@ -531,6 +531,14 @@ static int expect_circuit_inspect_unreadable(const char *path,
     return 0;
 }
 
+static int expect_circuit_close_count(unsigned expected, const char *label)
+{
+    if (cp_test_file_close_count() != expected) {
+        return fail_text(label, "unexpected file close count");
+    }
+    return 0;
+}
+
 static int run_circuit_file_fault_test(void)
 {
     const char *label = "windows circuit inspect file failures";
@@ -541,14 +549,23 @@ static int run_circuit_file_fault_test(void)
         remove_quiet(dir, true);
         return fail_text(label, "fixture setup failed");
     }
+    cp_test_reset_file_close_count();
     int failures = expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect control");
     cp_test_reset_file_close_count();
     cp_test_fail_next_file_read();
     failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect read failure");
+    cp_test_reset_file_close_count();
     failures += expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect read control");
+    cp_test_reset_file_close_count();
     cp_test_fail_next_file_close();
     failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect close failure");
+    cp_test_reset_file_close_count();
     failures += expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect close control");
     cp_test_reset_file_close_count();
     remove_quiet(path, false);
     remove_quiet(dir, true);

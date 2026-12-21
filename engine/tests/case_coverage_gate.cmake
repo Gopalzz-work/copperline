@@ -35,8 +35,20 @@ file(WRITE "${thresholds_ok}" [=[
   "schema": "copperline.coverage-baseline.v1",
   "baseline": {
     "measured_with": "unit fixture",
-    "total": {"lines_percent": 85.0, "branches_percent": 65.0},
-    "files": {"engine/src/a.c": {"lines_percent": 80.0, "branches_percent": 70.0}}
+    "total": {
+      "lines_count": 20, "lines_covered": 17, "lines_percent": 85.0,
+      "branches_count": 20, "branches_covered": 13, "branches_percent": 65.0
+    },
+    "files": {
+      "engine/src/a.c": {
+        "lines_count": 10, "lines_covered": 8, "lines_percent": 80.0,
+        "branches_count": 10, "branches_covered": 7, "branches_percent": 70.0
+      },
+      "engine/src/b.c": {
+        "lines_count": 10, "lines_covered": 9, "lines_percent": 90.0,
+        "branches_count": 10, "branches_covered": 6, "branches_percent": 60.0
+      }
+    }
   },
   "thresholds": {
     "total": {"line_percent": 75.0, "branch_percent": 55.0},
@@ -47,6 +59,7 @@ file(WRITE "${thresholds_ok}" [=[
   }
 }
 ]=])
+file(READ "${thresholds_ok}" thresholds_text)
 
 cp_coverage_file("/repo/engine/src/a.c" 10 8 80.0 10 7 70.0)
 set(entry_a "${CP_COVERAGE_ENTRY}")
@@ -112,6 +125,57 @@ function(cp_expect_gate case_name coverage_path thresholds_path expected_ok
 endfunction()
 
 cp_expect_gate("positive" "${valid}" "${thresholds_ok}" TRUE "")
+
+# The recorded baseline must reconcile with the measured export. Stale total
+# or per-file measurements that stay inside the thresholds still fail, and
+# missing or internally inconsistent baseline counts fail as invalid input.
+string(REPLACE
+  "\"lines_count\": 20, \"lines_covered\": 17, \"lines_percent\": 85.0"
+  "\"lines_count\": 20, \"lines_covered\": 18, \"lines_percent\": 90.0"
+  stale_total_text "${thresholds_text}")
+string(REPLACE
+  "\"lines_count\": 10, \"lines_covered\": 8, \"lines_percent\": 80.0"
+  "\"lines_count\": 10, \"lines_covered\": 9, \"lines_percent\": 90.0"
+  stale_total_text "${stale_total_text}")
+if(stale_total_text STREQUAL thresholds_text)
+  message(FATAL_ERROR "Cannot construct stale total baseline fixture")
+endif()
+file(WRITE "${base}/stale-total.json" "${stale_total_text}")
+cp_expect_gate("stale_baseline_total" "${valid}" "${base}/stale-total.json"
+  FALSE "baseline_mismatch")
+
+string(REPLACE
+  "\"branches_count\": 10, \"branches_covered\": 7, \"branches_percent\": 70.0"
+  "\"branches_count\": 10, \"branches_covered\": 8, \"branches_percent\": 80.0"
+  stale_file_text "${thresholds_text}")
+string(REPLACE
+  "\"branches_count\": 10, \"branches_covered\": 6, \"branches_percent\": 60.0"
+  "\"branches_count\": 10, \"branches_covered\": 5, \"branches_percent\": 50.0"
+  stale_file_text "${stale_file_text}")
+if(stale_file_text STREQUAL thresholds_text)
+  message(FATAL_ERROR "Cannot construct stale file baseline fixture")
+endif()
+file(WRITE "${base}/stale-file.json" "${stale_file_text}")
+cp_expect_gate("stale_baseline_file" "${valid}" "${base}/stale-file.json"
+  FALSE "baseline_mismatch")
+
+string(REPLACE
+  "\"branches_count\": 10, \"branches_covered\": 7, \"branches_percent\": 70.0"
+  "\"branches_count\": 10, \"branches_covered\": 7, \"branches_percent\": 71.0"
+  inconsistent_text "${thresholds_text}")
+file(WRITE "${base}/inconsistent-percent.json" "${inconsistent_text}")
+cp_expect_gate("inconsistent_baseline_percent" "${valid}"
+  "${base}/inconsistent-percent.json" FALSE "invalid_thresholds")
+
+string(REPLACE
+  "\"lines_count\": 10, \"lines_covered\": 8, \"lines_percent\": 80.0,"
+  "\"lines_percent\": 80.0," missing_counts_text "${thresholds_text}")
+string(REPLACE
+  "\"branches_count\": 10, \"branches_covered\": 7, \"branches_percent\": 70.0"
+  "\"branches_percent\": 70.0" missing_counts_text "${missing_counts_text}")
+file(WRITE "${base}/missing-baseline-counts.json" "${missing_counts_text}")
+cp_expect_gate("missing_baseline_counts" "${valid}"
+  "${base}/missing-baseline-counts.json" FALSE "invalid_thresholds")
 
 # Missing and malformed threshold evidence.
 cp_expect_gate("missing_thresholds" "${valid}" "${base}/absent.json" FALSE "missing_thresholds")

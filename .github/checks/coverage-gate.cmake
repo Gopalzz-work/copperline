@@ -67,6 +67,76 @@ function(cp_get_number out_var json)
   set(${out_var} "${value}" PARENT_SCOPE)
 endfunction()
 
+# Convert a nonnegative decimal percentage to rounded basis points (hundredths
+# of a percent) without floating-point arithmetic.
+function(cp_percent_hundredths out_var value)
+  if(NOT "${value}" MATCHES "^([0-9]+)(\\.([0-9]+))?$")
+    set(${out_var} "__ERROR__" PARENT_SCOPE)
+    return()
+  endif()
+  set(whole "${CMAKE_MATCH_1}")
+  set(frac "${CMAKE_MATCH_3}")
+  string(LENGTH "${frac}" frac_len)
+  if(frac_len EQUAL 0)
+    set(frac "000")
+  elseif(frac_len EQUAL 1)
+    set(frac "${frac}00")
+  elseif(frac_len EQUAL 2)
+    set(frac "${frac}0")
+  endif()
+  string(SUBSTRING "${frac}" 0 2 two)
+  string(SUBSTRING "${frac}" 2 1 third)
+  string(REGEX REPLACE "^0+([0-9])" "\\1" whole "${whole}")
+  string(REGEX REPLACE "^0+([0-9])" "\\1" two "${two}")
+  math(EXPR hundredths "${whole} * 100 + ${two}")
+  if(third GREATER_EQUAL 5)
+    math(EXPR hundredths "${hundredths} + 1")
+  endif()
+  set(${out_var} "${hundredths}" PARENT_SCOPE)
+endfunction()
+
+# Read one recorded baseline measurement and check its internal consistency.
+# Sets <prefix>_ok and the six measured metric variables in the caller scope.
+function(cp_read_baseline_metrics prefix json)
+  cp_get_number(lines_count "${json}" ${ARGN} "lines_count")
+  cp_get_number(lines_covered "${json}" ${ARGN} "lines_covered")
+  cp_get_number(lines_percent "${json}" ${ARGN} "lines_percent")
+  cp_get_number(branches_count "${json}" ${ARGN} "branches_count")
+  cp_get_number(branches_covered "${json}" ${ARGN} "branches_covered")
+  cp_get_number(branches_percent "${json}" ${ARGN} "branches_percent")
+  set(${prefix}_ok "false" PARENT_SCOPE)
+  if(lines_count STREQUAL "__ERROR__" OR lines_covered STREQUAL "__ERROR__"
+     OR lines_percent STREQUAL "__ERROR__" OR branches_count STREQUAL "__ERROR__"
+     OR branches_covered STREQUAL "__ERROR__" OR branches_percent STREQUAL "__ERROR__")
+    return()
+  endif()
+  if(NOT lines_count MATCHES "^[0-9]+$" OR NOT lines_covered MATCHES "^[0-9]+$"
+     OR NOT branches_count MATCHES "^[0-9]+$" OR NOT branches_covered MATCHES "^[0-9]+$")
+    return()
+  endif()
+  if(lines_count EQUAL 0 OR branches_count EQUAL 0
+     OR lines_covered GREATER lines_count OR branches_covered GREATER branches_count)
+    return()
+  endif()
+  cp_percent_hundredths(line_basis "${lines_percent}")
+  cp_percent_hundredths(branch_basis "${branches_percent}")
+  if(line_basis STREQUAL "__ERROR__" OR branch_basis STREQUAL "__ERROR__")
+    return()
+  endif()
+  math(EXPR expected_line "(${lines_covered} * 10000 + (${lines_count} / 2)) / ${lines_count}")
+  math(EXPR expected_branch "(${branches_covered} * 10000 + (${branches_count} / 2)) / ${branches_count}")
+  if(NOT line_basis EQUAL expected_line OR NOT branch_basis EQUAL expected_branch)
+    return()
+  endif()
+  set(${prefix}_ok "true" PARENT_SCOPE)
+  set(${prefix}_lines_count "${lines_count}" PARENT_SCOPE)
+  set(${prefix}_lines_covered "${lines_covered}" PARENT_SCOPE)
+  set(${prefix}_line_basis "${line_basis}" PARENT_SCOPE)
+  set(${prefix}_branches_count "${branches_count}" PARENT_SCOPE)
+  set(${prefix}_branches_covered "${branches_covered}" PARENT_SCOPE)
+  set(${prefix}_branch_basis "${branch_basis}" PARENT_SCOPE)
+endfunction()
+
 if(NOT DEFINED THRESHOLDS OR "${THRESHOLDS}" STREQUAL "")
   cp_fail("missing_thresholds" "The reviewed coverage thresholds file is required.")
 endif()
@@ -100,6 +170,11 @@ cp_get_type(thresholds_type "${thresholds}" "thresholds")
 if(thresholds_type STREQUAL "__ERROR__" OR NOT thresholds_type STREQUAL "OBJECT")
   cp_fail("invalid_thresholds" "Thresholds object is missing.")
 endif()
+cp_read_baseline_metrics("cp_base_total" "${thresholds}" "baseline" "total")
+if(NOT cp_base_total_ok)
+  cp_fail("invalid_thresholds"
+    "The recorded baseline total counts and percentages must be consistent.")
+endif()
 cp_get_number(total_line_threshold "${thresholds}" "thresholds" "total" "line_percent")
 cp_get_number(total_branch_threshold "${thresholds}" "thresholds" "total" "branch_percent")
 if(total_line_threshold STREQUAL "__ERROR__" OR total_branch_threshold STREQUAL "__ERROR__")
@@ -126,7 +201,35 @@ foreach(key IN LISTS OWNED_SOURCES)
   string(MAKE_C_IDENTIFIER "${key}" id)
   set(cp_threshold_line_${id} "${line_threshold}")
   set(cp_threshold_branch_${id} "${branch_threshold}")
+  cp_read_baseline_metrics("cp_base_${id}" "${thresholds}" "baseline" "files" "${key}")
+  if(NOT cp_base_${id}_ok)
+    cp_fail("invalid_thresholds"
+      "Recorded baseline counts and percentages are missing or inconsistent: ${key}")
+  endif()
 endforeach()
+
+set(baseline_lines_count 0)
+set(baseline_lines_covered 0)
+set(baseline_branches_count 0)
+set(baseline_branches_covered 0)
+foreach(key IN LISTS OWNED_SOURCES)
+  string(MAKE_C_IDENTIFIER "${key}" id)
+  math(EXPR baseline_lines_count
+    "${baseline_lines_count} + ${cp_base_${id}_lines_count}")
+  math(EXPR baseline_lines_covered
+    "${baseline_lines_covered} + ${cp_base_${id}_lines_covered}")
+  math(EXPR baseline_branches_count
+    "${baseline_branches_count} + ${cp_base_${id}_branches_count}")
+  math(EXPR baseline_branches_covered
+    "${baseline_branches_covered} + ${cp_base_${id}_branches_covered}")
+endforeach()
+if(NOT baseline_lines_count EQUAL cp_base_total_lines_count
+   OR NOT baseline_lines_covered EQUAL cp_base_total_lines_covered
+   OR NOT baseline_branches_count EQUAL cp_base_total_branches_count
+   OR NOT baseline_branches_covered EQUAL cp_base_total_branches_covered)
+  cp_fail("invalid_thresholds"
+    "The recorded baseline total must equal the sum of recorded per-file counts.")
+endif()
 
 if(NOT DEFINED COVERAGE_JSON OR "${COVERAGE_JSON}" STREQUAL "")
   cp_fail("missing_coverage" "Coverage measurement file is required.")
@@ -196,9 +299,20 @@ foreach(index RANGE 0 ${last_file})
   if(lines_count EQUAL 0 OR branches_count EQUAL 0)
     cp_fail("zero_measurement" "Coverage measurement is zero for ${key}.")
   endif()
+  cp_percent_hundredths(measured_line_basis "${lines_percent}")
+  cp_percent_hundredths(measured_branch_basis "${branches_percent}")
+  if(measured_line_basis STREQUAL "__ERROR__" OR measured_branch_basis STREQUAL "__ERROR__")
+    cp_fail("invalid_coverage" "Coverage percentages are malformed for ${key}.")
+  endif()
   string(MAKE_C_IDENTIFIER "${key}" id)
   set(cp_measured_line_${id} "${lines_percent}")
   set(cp_measured_branch_${id} "${branches_percent}")
+  set(cp_measured_line_count_${id} "${lines_count}")
+  set(cp_measured_line_covered_${id} "${lines_covered}")
+  set(cp_measured_line_basis_${id} "${measured_line_basis}")
+  set(cp_measured_branch_count_${id} "${branches_count}")
+  set(cp_measured_branch_covered_${id} "${branches_covered}")
+  set(cp_measured_branch_basis_${id} "${measured_branch_basis}")
 endforeach()
 
 if(measured_keys STREQUAL "")
@@ -221,18 +335,27 @@ foreach(key IN LISTS OWNED_SOURCES)
 endforeach()
 
 cp_get_number(total_lines_count "${coverage}" "data" 0 "totals" "lines" "count")
+cp_get_number(total_lines_covered "${coverage}" "data" 0 "totals" "lines" "covered")
 cp_get_number(total_lines_percent "${coverage}" "data" 0 "totals" "lines" "percent")
 cp_get_number(total_branches_count "${coverage}" "data" 0 "totals" "branches" "count")
+cp_get_number(total_branches_covered "${coverage}" "data" 0 "totals" "branches" "covered")
 cp_get_number(total_branches_percent "${coverage}" "data" 0 "totals" "branches" "percent")
-if(total_lines_count STREQUAL "__ERROR__" OR total_lines_percent STREQUAL "__ERROR__"
-   OR total_branches_count STREQUAL "__ERROR__" OR total_branches_percent STREQUAL "__ERROR__")
+if(total_lines_count STREQUAL "__ERROR__" OR total_lines_covered STREQUAL "__ERROR__"
+   OR total_lines_percent STREQUAL "__ERROR__" OR total_branches_count STREQUAL "__ERROR__"
+   OR total_branches_covered STREQUAL "__ERROR__" OR total_branches_percent STREQUAL "__ERROR__")
   cp_fail("invalid_coverage" "Coverage export totals are malformed.")
 endif()
-if(NOT total_lines_count MATCHES "^[0-9]+$" OR NOT total_branches_count MATCHES "^[0-9]+$")
+if(NOT total_lines_count MATCHES "^[0-9]+$" OR NOT total_lines_covered MATCHES "^[0-9]+$"
+   OR NOT total_branches_count MATCHES "^[0-9]+$" OR NOT total_branches_covered MATCHES "^[0-9]+$")
   cp_fail("invalid_coverage" "Coverage total counts must be nonnegative integers.")
 endif()
 if(total_lines_count EQUAL 0 OR total_branches_count EQUAL 0)
   cp_fail("zero_measurement" "Coverage totals are zero.")
+endif()
+cp_percent_hundredths(total_line_basis "${total_lines_percent}")
+cp_percent_hundredths(total_branch_basis "${total_branches_percent}")
+if(total_line_basis STREQUAL "__ERROR__" OR total_branch_basis STREQUAL "__ERROR__")
+  cp_fail("invalid_coverage" "Coverage export total percentages are malformed.")
 endif()
 if(total_lines_percent LESS total_line_threshold)
   cp_fail("total_line_below_threshold"
@@ -242,6 +365,31 @@ if(total_branches_percent LESS total_branch_threshold)
   cp_fail("total_branch_below_threshold"
     "Total branch coverage ${total_branches_percent}% is below threshold ${total_branch_threshold}%.")
 endif()
+
+# Reconcile the recorded baseline with the measured export. Thresholds are
+# reviewed floors; the baseline fields must also record the measured counts
+# and rounded percentages exactly.
+if(NOT cp_base_total_lines_count EQUAL total_lines_count
+   OR NOT cp_base_total_lines_covered EQUAL total_lines_covered
+   OR NOT cp_base_total_line_basis EQUAL total_line_basis
+   OR NOT cp_base_total_branches_count EQUAL total_branches_count
+   OR NOT cp_base_total_branches_covered EQUAL total_branches_covered
+   OR NOT cp_base_total_branch_basis EQUAL total_branch_basis)
+  cp_fail("baseline_mismatch"
+    "Recorded baseline total ${cp_base_total_lines_covered}/${cp_base_total_lines_count} lines and ${cp_base_total_branches_covered}/${cp_base_total_branches_count} branches does not match measured ${total_lines_covered}/${total_lines_count} lines and ${total_branches_covered}/${total_branches_count} branches.")
+endif()
+foreach(key IN LISTS OWNED_SOURCES)
+  string(MAKE_C_IDENTIFIER "${key}" id)
+  if(NOT cp_base_${id}_lines_count EQUAL cp_measured_line_count_${id}
+     OR NOT cp_base_${id}_lines_covered EQUAL cp_measured_line_covered_${id}
+     OR NOT cp_base_${id}_line_basis EQUAL cp_measured_line_basis_${id}
+     OR NOT cp_base_${id}_branches_count EQUAL cp_measured_branch_count_${id}
+     OR NOT cp_base_${id}_branches_covered EQUAL cp_measured_branch_covered_${id}
+     OR NOT cp_base_${id}_branch_basis EQUAL cp_measured_branch_basis_${id})
+    cp_fail("baseline_mismatch"
+      "Recorded baseline for ${key} does not match the measured coverage export.")
+  endif()
+endforeach()
 
 cp_write_result("true" ""
   "Coverage thresholds met for ${threshold_count} owned sources; total lines ${total_lines_percent}% and branches ${total_branches_percent}%.")

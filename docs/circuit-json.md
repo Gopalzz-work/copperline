@@ -288,6 +288,8 @@ The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_
 
 Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
+The bounded fuzz harness `engine/tests/fuzz_parsers.c` includes `json-scan` for the shared scanner and `circuit-json` for the importer. `engine/fuzz/corpus/json-scan/` and `engine/fuzz/corpus/circuit-json/` contain redistributable valid, invalid, type-classification, unit-mapping and rejection seeds. `fuzz_replay` replays every seed and an oversized input for both modes; the hosted `engine-fuzz` job runs bounded AFL++ sessions for all eleven modes.
+
 The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers five mandatory cases:
 
 | Case | Source | Scope |
@@ -305,7 +307,7 @@ The serialized integration chunk wires the shared files. `engine/src/json_scan.c
 Remaining work outside this ticket chunk:
 
 1. The MCP `inspect` operation and server belong to ticket #24.
-2. Hosted fuzzing and coverage of the production Circuit JSON parser and scanner remain pending.
+2. Hosted fuzzing and coverage runs for the production Circuit JSON parser and scanner remain pending; the local `json-scan` and `circuit-json` fuzz modes, replay corpus and coverage gate include them.
 3. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
 Local results from this chunk do not replace hosted GitHub checks or human review.

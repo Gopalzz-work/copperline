@@ -314,6 +314,14 @@ static int expect_circuit_inspect_file_error(const char *path, const char *root,
     return 0;
 }
 
+static int expect_circuit_close_count(unsigned expected, const char *label)
+{
+    if (cp_test_file_close_count() != expected) {
+        return fail_text(label, "unexpected file close count");
+    }
+    return 0;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int circuit_inspect_root_case(const char *dir, const char *path,
                                      const char *label)
@@ -346,16 +354,25 @@ static int run_circuit_file_fault_test(void)
         cleanup_quiet(dir, true);
         return fail_text(label, "fixture write failed");
     }
+    cp_test_reset_faults();
     failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect control");
     cp_test_reset_faults();
     cp_test_fail_next_file_read();
     failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
                                                  label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read failure");
+    cp_test_reset_faults();
     failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read control");
+    cp_test_reset_faults();
     cp_test_fail_next_file_close();
     failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
                                                  label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close failure");
+    cp_test_reset_faults();
     failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close control");
     cp_test_reset_faults();
     failure += circuit_inspect_root_case(dir, path, label);
     if (unlink(path) != 0) {

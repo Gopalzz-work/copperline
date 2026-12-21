@@ -9,25 +9,25 @@
       "lines_covered": 7556,
       "lines_percent": 84.90,
       "branches_count": 5018,
-      "branches_covered": 3723,
-      "branches_percent": 74.19
+      "branches_covered": 3718,
+      "branches_percent": 74.09
     },
     "files": {
-      "engine/src/main.c": {"lines_percent": 95.03, "branches_percent": 78.69},
-      "engine/src/inspect.c": {"lines_percent": 78.53, "branches_percent": 71.09},
-      "engine/src/toolchain.c": {"lines_percent": 84.50, "branches_percent": 74.35},
-      "engine/src/kicad_adapter.c": {"lines_percent": 83.31, "branches_percent": 70.69},
-      "engine/src/sexpr.c": {"lines_percent": 73.19, "branches_percent": 66.57},
-      "engine/src/json_parse.c": {"lines_percent": 72.14, "branches_percent": 61.96},
-      "engine/src/json_scan.c": {"lines_percent": 92.42, "branches_percent": 87.66},
-      "engine/src/circuit_json.c": {"lines_percent": 90.69, "branches_percent": 85.31},
-      "engine/src/circuit_graph.c": {"lines_percent": 94.31, "branches_percent": 92.81},
-      "engine/src/circuit_inspect.c": {"lines_percent": 89.26, "branches_percent": 83.87},
-      "engine/src/circuit_report.c": {"lines_percent": 97.02, "branches_percent": 86.03},
-      "engine/src/report.c": {"lines_percent": 95.13, "branches_percent": 76.70},
-      "engine/src/text.c": {"lines_percent": 77.65, "branches_percent": 57.22},
-      "engine/src/platform/posix.c": {"lines_percent": 82.63, "branches_percent": 66.31},
-      "engine/src/platform/list_common.c": {"lines_percent": 85.71, "branches_percent": 76.19}
+      "engine/src/main.c": {"lines_count": 161, "lines_covered": 153, "lines_percent": 95.03, "branches_count": 122, "branches_covered": 96, "branches_percent": 78.69},
+      "engine/src/inspect.c": {"lines_count": 694, "lines_covered": 545, "lines_percent": 78.53, "branches_count": 294, "branches_covered": 209, "branches_percent": 71.09},
+      "engine/src/toolchain.c": {"lines_count": 832, "lines_covered": 703, "lines_percent": 84.50, "branches_count": 382, "branches_covered": 284, "branches_percent": 74.35},
+      "engine/src/kicad_adapter.c": {"lines_count": 659, "lines_covered": 549, "lines_percent": 83.31, "branches_count": 406, "branches_covered": 285, "branches_percent": 70.20},
+      "engine/src/sexpr.c": {"lines_count": 1104, "lines_covered": 808, "lines_percent": 73.19, "branches_count": 688, "branches_covered": 456, "branches_percent": 66.28},
+      "engine/src/json_parse.c": {"lines_count": 524, "lines_covered": 378, "lines_percent": 72.14, "branches_count": 326, "branches_covered": 201, "branches_percent": 61.66},
+      "engine/src/json_scan.c": {"lines_count": 554, "lines_covered": 512, "lines_percent": 92.42, "branches_count": 316, "branches_covered": 277, "branches_percent": 87.66},
+      "engine/src/circuit_json.c": {"lines_count": 1526, "lines_covered": 1384, "lines_percent": 90.69, "branches_count": 858, "branches_covered": 732, "branches_percent": 85.31},
+      "engine/src/circuit_graph.c": {"lines_count": 633, "lines_covered": 597, "lines_percent": 94.31, "branches_count": 278, "branches_covered": 258, "branches_percent": 92.81},
+      "engine/src/circuit_inspect.c": {"lines_count": 149, "lines_covered": 133, "lines_percent": 89.26, "branches_count": 62, "branches_covered": 52, "branches_percent": 83.87},
+      "engine/src/circuit_report.c": {"lines_count": 302, "lines_covered": 293, "lines_percent": 97.02, "branches_count": 136, "branches_covered": 117, "branches_percent": 86.03},
+      "engine/src/report.c": {"lines_count": 513, "lines_covered": 488, "lines_percent": 95.13, "branches_count": 176, "branches_covered": 135, "branches_percent": 76.70},
+      "engine/src/text.c": {"lines_count": 425, "lines_covered": 330, "lines_percent": 77.65, "branches_count": 374, "branches_covered": 214, "branches_percent": 57.22},
+      "engine/src/platform/posix.c": {"lines_count": 754, "lines_covered": 623, "lines_percent": 82.63, "branches_count": 558, "branches_covered": 370, "branches_percent": 66.31},
+      "engine/src/platform/list_common.c": {"lines_count": 70, "lines_covered": 60, "lines_percent": 85.71, "branches_count": 42, "branches_covered": 32, "branches_percent": 76.19}
     }
   },
   "thresholds": {
