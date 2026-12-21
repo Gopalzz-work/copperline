@@ -2,7 +2,9 @@
 
 ## Done
 
-- The foundation contains specifications, project agents and verification infrastructure. Production implementation has not started.
+- The foundation contains specifications, project agents and verification infrastructure. Production inspection implementation and ticket #3 verification foundations are now in place.
+- Read-only `copperline inspect` for KiCad 10 with synthetic fixtures, installed CLI tests and production evidence gate are implemented.
+- Ticket #3 verification foundation: versioned tested-build profile data (`profiles/kicad-10-builds.json`) validated at configure time; GitHub-hosted engine matrix for Linux GCC/Clang, macOS Apple Clang and Windows MSVC Debug/Release with warnings as errors; Safety-critical clang-tidy and Cppcheck (`engine-static`); ASan+UBSan (`engine-sanitize`); TSan gate with explicit not-applicable evidence and forced host check (`engine-tsan`); bounded parser fuzz harness, replay corpus and AFL++ job (`engine-fuzz`); reviewed coverage baseline and failure-proof gate (`engine-coverage`); workflow policy proof; qualification comparison harness, fixture manifest, gate and K2 data-only profile evidence (`engine-qualify`); manual Power of Ten/CERT C/MISRA-informed review record (human approval pending).
 - [Phase 1](https://github.com/Gopalzz-work/copperline/issues/1) has 26 sub-issues and 65 blocking relationships. The published issues include symbol selection and upgrade tests.
 - [Specification](specs/2026-12-17-copperline.md), [architecture](architecture.md) and [approved drawing style](specs/schematic-editing.md) describe the target.
 - [Prototype](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md): C11 import, ordering and spacing with Bun adapters. The TSX trial preserved five parts, 16 pins and six nets across three sheets.
@@ -11,6 +13,8 @@
 
 ## In progress
 
+- Ticket #3 candidate awaits independent review, GitHub-hosted verification on the exact revision and human review. Local results do not authorize merge.
+- The qualification foundation compares the current profile with a compatible candidate patch using redistributable synthetic toolchain fixtures. Real candidate KiCad release qualification, candidate-watch publication and the KiCad 11 API trial belong to #35; no publication automation or automatic promotion is implemented here.
 - The prototype is not a general importer, layout engine or migration tool. Native symbol fallback, production approvals, simulation adapters and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
 - Only the project shortcut belongs in `.pi/prompts/`. Keep `.pi/mcp.json` private and untracked.
 
@@ -29,5 +33,8 @@
 
 ## Unverified
 
+- Hosted checks for the ticket #3 candidate must run on GitHub-hosted runners before review or merge. No local run establishes hosted evidence.
+- The bounded AFL++ engine fuzz job was not run locally because `afl++` is not installed on the local WSL host; the fuzz harness, replay corpus and `fuzz_replay` CTest ran locally. Hosted `engine-fuzz` remains unverified until GitHub runs it.
+- The qualification evidence in this slice uses redistributable synthetic toolchain fixtures. No real candidate KiCad build was available; real candidate qualification is #35 work. The local macOS hosted matrix is unverified locally; Windows MSVC local run is reported separately.
 - Windows UCRT64 GCC ASan/UBSan failed while linking CMake's compiler test. Selected WSL sanitizer tests passed, not a full Windows run.
-- No other KiCad release, cross-version migration, hardware validation or formal MISRA assessment was verified.
+- No other KiCad release, cross-version migration, hardware validation or formal MISRA assessment was verified. The manual review record requires human reviewer acceptance; no certification is claimed.

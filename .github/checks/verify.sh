@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
+  exit 1
+fi
+
 native_pwd() { pwd -W 2>/dev/null || pwd; }
 native_dir() { (cd -P "$1" && native_pwd); }
 native_path() {
@@ -90,19 +94,25 @@ test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
 test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
+test -f profiles/kicad-10-builds.json
+test -f fixtures/qualification.json
+test -f engine/coverage-baseline.json
+test -f .github/checks/coverage-gate.cmake
+test -f .github/checks/qualification-gate.cmake
+test -f .github/checks/workflow-policy.cmake
+test -f docs/manual-review-c11.md
+grep -q 'COPPERLINE_KICAD_BUILDS_FILE' CMakeLists.txt
 
 jq -e '.host == "." and .verification == "github-hosted" and
   (.exclude // [] | length == 0)' .c-cpp.json
 cmp .clang-tidy .agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml
 
-revision=$(git rev-parse HEAD)
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
 expected_revision="${CANDIDATE_REVISION:-$revision}"
-if [[ "$revision" != "$expected_revision" ]]; then
-  echo "Checked-out revision $revision is not the candidate revision $expected_revision" >&2
-  exit 1
-fi
 
 mkdir -p evidence/production
+printf 'revision=%s\ntree=%s\nworktree=clean\n' "$revision" "$tree" > evidence/production/revision.txt
 work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT
@@ -143,7 +153,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c; do
   fi
 done
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
+  installed_inspect_synthetic installed_tested_builds unit_profile_data \
+  fuzz_replay unit_coverage_gate unit_junit_check unit_qualification_gate \
+  unit_workflow_policy unit_script_policy installed_qualification \
+  installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \

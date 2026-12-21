@@ -10,6 +10,10 @@
 /evidence/
 /install/
 /.ci-fixture/
+# Generated verification outputs from hosted and local runs.
+/fuzz/
+/native/
+/functional.xml
 # Ignored artifacts left when switching from the prototype branch.
 /prototype/build*/
 /prototype/node_modules/
