@@ -1,0 +1,1350 @@
+#include "sexpr.h"
+#include "text.h"
+
+typedef enum {
+    SP_EOF = 0,
+    SP_LPAREN = 1,
+    SP_RPAREN = 2,
+    SP_ATOM = 3,
+    SP_STRING = 4
+} SpKind;
+
+typedef struct {
+    SpKind kind;
+    size_t start;
+    size_t len;
+} SpToken;
+
+typedef enum {
+    SP_POWER_NONE = 0,
+    SP_POWER_NET = 1,
+    SP_POWER_FLAG = 2
+} SpPowerKind;
+
+typedef struct {
+    char name[CP_LIB_ID_CAP];
+    unsigned char kind;
+} SpPowerDef;
+
+enum { SP_MAX_POWER_DEFS = CP_MAX_PARTS };
+
+typedef struct {
+    const char *text;
+    size_t len;
+    size_t pos;
+    size_t tokens;
+    unsigned depth;
+    CpSexprStatus error;
+    SpPowerDef *power_defs;
+    size_t power_def_count;
+    size_t power_def_cap;
+    bool collect_defs;
+} Sp;
+
+typedef struct {
+    const char *name;
+    char *out;
+    size_t cap;
+} PropTarget;
+
+enum {
+    SG_OTHER = 0,
+    SG_PATH = 1,
+    SG_PAGE = 2,
+    SG_REFERENCE = 3,
+    SG_UNIT = 4,
+    SG_MAX_DEPTH = 15
+};
+
+typedef struct {
+    unsigned depth;
+    unsigned char kind[SG_MAX_DEPTH + 1U];
+    bool await[SG_MAX_DEPTH + 1U];
+    bool path_match;
+    bool have_match;
+    unsigned path_depth;
+    char current_path[CP_INSTANCE_CAP];
+    char page[16];
+    char fallback[16];
+} InstState;
+
+typedef struct {
+    ParsedPart part;
+    char instance_ref[CP_NAME_CAP];
+    unsigned instance_unit;
+    bool bound;
+} SymbolBuild;
+
+typedef struct {
+    unsigned version;
+    char uuid[CP_UUID_CAP];
+    bool got_version;
+    bool got_uuid;
+} HeaderState;
+
+static void sp_skip_ws(Sp *p)
+{
+    for (size_t i = p->pos; i < p->len; ++i) {
+        char c = p->text[i];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            p->pos = i;
+            return;
+        }
+    }
+    p->pos = p->len;
+}
+
+static bool sp_escape_ok(const Sp *p, size_t pos)
+{
+    if (pos + 1U >= p->len) {
+        return false;
+    }
+    char e = p->text[pos + 1U];
+    return (bool)(e == '"' || e == '\\' || e == 'n' || e == 'r' || e == 't');
+}
+
+static bool sp_string_end(Sp *p, SpToken *token, size_t pos)
+{
+    token->len = pos - token->start;
+    if (!cp_utf8_valid(p->text + token->start, token->len)) {
+        return false;
+    }
+    p->pos = pos + 1U;
+    return true;
+}
+
+static bool sp_string_step_ok(const Sp *p, size_t *pos)
+{
+    char c = p->text[*pos];
+    if ((unsigned char)c < 32U) {
+        return false;
+    }
+    if (c == '\\') {
+        if (!sp_escape_ok(p, *pos)) {
+            return false;
+        }
+        (*pos)++;
+    }
+    return true;
+}
+
+static bool sp_scan_string(Sp *p, SpToken *token)
+{
+    size_t pos = p->pos + 1U;
+    token->start = pos;
+    for (; pos < p->len; ++pos) {
+        if (p->text[pos] == '"') {
+            return sp_string_end(p, token, pos);
+        }
+        if (!sp_string_step_ok(p, &pos)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool sp_scan_atom(Sp *p, SpToken *token)
+{
+    size_t start = p->pos;
+    size_t pos = start;
+    for (; pos < p->len; ++pos) {
+        char c = p->text[pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '(' || c == ')') {
+            break;
+        }
+        if ((unsigned char)c < 33U || (unsigned char)c > 126U || c == '"') {
+            return false;
+        }
+    }
+    if (pos == start) {
+        return false;
+    }
+    token->start = start;
+    token->len = pos - start;
+    p->pos = pos;
+    return true;
+}
+
+static bool sp_next_string(Sp *p, SpToken *token)
+{
+    token->kind = SP_STRING;
+    if (!sp_scan_string(p, token)) {
+        if (p->error == CP_SEXPR_OK) {
+            p->error = CP_SEXPR_MALFORMED;
+        }
+        return false;
+    }
+    return true;
+}
+
+static bool sp_next_delim(Sp *p, SpToken *token, char c)
+{
+    if (c == '(') {
+        if (p->depth >= CP_MAX_SEXPR_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return false;
+        }
+        p->depth++;
+        p->pos++;
+        token->kind = SP_LPAREN;
+        return true;
+    }
+    if (p->depth == 0U) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    p->depth--;
+    p->pos++;
+    token->kind = SP_RPAREN;
+    return true;
+}
+
+static bool sp_next(Sp *p, SpToken *token)
+{
+    if (p->error != CP_SEXPR_OK) {
+        return false;
+    }
+    sp_skip_ws(p);
+    if (p->pos >= p->len) {
+        token->kind = SP_EOF;
+        token->start = p->pos;
+        token->len = 0U;
+        return true;
+    }
+    if (p->tokens >= CP_MAX_TOKENS) {
+        p->error = CP_SEXPR_TOKENS;
+        return false;
+    }
+    p->tokens++;
+    char c = p->text[p->pos];
+    if (c == '(' || c == ')') {
+        return sp_next_delim(p, token, c);
+    }
+    if (c == '"') {
+        return sp_next_string(p, token);
+    }
+    token->kind = SP_ATOM;
+    if (!sp_scan_atom(p, token)) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    return true;
+}
+
+static bool sp_atom_is(const Sp *p, const SpToken *token, const char *word)
+{
+    if (token->kind != SP_ATOM) {
+        return false;
+    }
+    size_t i = 0U;
+    while (i < token->len && word[i] != '\0') {
+        if (p->text[token->start + i] != word[i]) {
+            return false;
+        }
+        i++;
+    }
+    return (bool)(word[i] == '\0' && i == token->len);
+}
+
+static bool sp_char_ok(char c)
+{
+    return (bool)((unsigned char)c >= 32U && (unsigned char)c <= 126U && c != '"');
+}
+
+static bool sp_escape_value(char e, char *out)
+{
+    if (e == '"') {
+        *out = '"';
+        return true;
+    }
+    if (e == '\\') {
+        *out = '\\';
+        return true;
+    }
+    if (e == 'n') {
+        *out = '\n';
+        return true;
+    }
+    if (e == 'r') {
+        *out = '\r';
+        return true;
+    }
+    if (e == 't') {
+        *out = '\t';
+        return true;
+    }
+    return false;
+}
+
+static bool sp_text_char(Sp *p, const SpToken *token, size_t *index, char *out)
+{
+    size_t i = *index;
+    size_t end = token->start + token->len;
+    char c = p->text[i];
+    if (c == '\\') {
+        if (i + 1U >= end) {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        i++;
+        if (!sp_escape_value(p->text[i], &c)) {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+    }
+    *index = i;
+    *out = c;
+    return true;
+}
+
+static bool sp_token_text(Sp *p, const SpToken *token, char *out, size_t cap)
+{
+    if (token->kind != SP_STRING || out == NULL || cap == 0U) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    size_t used = 0U;
+    size_t end = token->start + token->len;
+    out[0] = '\0';
+    for (size_t i = token->start; i < end; ++i) {
+        char c = 0;
+        if (!sp_text_char(p, token, &i, &c)) {
+            return false;
+        }
+        if (!sp_char_ok(c)) {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        if (used + 1U >= cap) {
+            p->error = CP_SEXPR_LIMIT;
+            return false;
+        }
+        out[used] = c;
+        used++;
+        out[used] = '\0';
+    }
+    return true;
+}
+
+static bool sp_token_uint(Sp *p, const SpToken *token, unsigned *value)
+{
+    if (token->kind != SP_ATOM || token->len == 0U || token->len > 9U) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    unsigned result = 0U;
+    for (size_t i = 0U; i < token->len; ++i) {
+        char c = p->text[token->start + i];
+        if (c < '0' || c > '9') {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        result = result * 10U + (unsigned)(c - '0');
+    }
+    *value = result;
+    return true;
+}
+
+static bool sp_read_keyword(Sp *p, char out[64])
+{
+    SpToken token;
+    if (!sp_next(p, &token) || token.kind != SP_ATOM || token.len == 0U || token.len >= 64U) {
+        if (p->error == CP_SEXPR_OK) {
+            p->error = CP_SEXPR_MALFORMED;
+        }
+        return false;
+    }
+    for (size_t i = 0U; i < token.len; ++i) {
+        out[i] = p->text[token.start + i];
+    }
+    out[token.len] = '\0';
+    return true;
+}
+
+static bool sp_expect_close(Sp *p)
+{
+    SpToken token;
+    if (!sp_next(p, &token)) {
+        return false;
+    }
+    if (token.kind != SP_RPAREN) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    return true;
+}
+
+static int skip_step(Sp *p, unsigned *nested, const SpToken *token)
+{
+    if (token->kind == SP_EOF) {
+        p->error = CP_SEXPR_MALFORMED;
+        return -1;
+    }
+    if (token->kind == SP_LPAREN) {
+        (*nested)++;
+        return 0;
+    }
+    if (token->kind == SP_RPAREN) {
+        if (*nested == 0U) {
+            return 1;
+        }
+        (*nested)--;
+    }
+    return 0;
+}
+
+static bool skip_to_group_end(Sp *p)
+{
+    unsigned nested = 0U;
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        int result = skip_step(p, &nested, &token);
+        if (result < 0) {
+            return false;
+        }
+        if (result > 0) {
+            return true;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool property_value(Sp *p, PropTarget *targets, size_t count,
+                           const char *name, const SpToken *value)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_text_is(name, targets[i].name)) {
+            return sp_token_text(p, value, targets[i].out, targets[i].cap);
+        }
+    }
+    return true;
+}
+
+static bool parse_property(Sp *p, PropTarget *targets, size_t count)
+{
+    char name[CP_NAME_CAP];
+    SpToken token;
+    if (!sp_next(p, &token) || token.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_token_text(p, &token, name, sizeof name)) {
+        return false;
+    }
+    if (!sp_next(p, &token) || token.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!property_value(p, targets, count, name, &token)) {
+        return false;
+    }
+    return skip_to_group_end(p);
+}
+
+static bool parse_string_group(Sp *p, char *out, size_t cap)
+{
+    SpToken token;
+    if (!sp_next(p, &token) || token.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_token_text(p, &token, out, cap)) {
+        return false;
+    }
+    return sp_expect_close(p);
+}
+
+static bool parse_uint_group(Sp *p, unsigned *out)
+{
+    SpToken token;
+    if (!sp_next(p, &token) || token.kind != SP_ATOM) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_token_uint(p, &token, out)) {
+        return false;
+    }
+    return sp_expect_close(p);
+}
+
+static void inst_init(InstState *state)
+{
+    state->depth = 1U;
+    state->kind[1] = SG_OTHER;
+    state->await[1] = true;
+    state->path_match = false;
+    state->have_match = false;
+    state->path_depth = 0U;
+    state->current_path[0] = '\0';
+    state->page[0] = '\0';
+    state->fallback[0] = '\0';
+}
+
+static bool inst_keyword_sheet(InstState *state, const Sp *p, const SpToken *token)
+{
+    unsigned depth = state->depth;
+    if (!state->await[depth]) {
+        return false;
+    }
+    state->await[depth] = false;
+    if (token->kind != SP_ATOM) {
+        return true;
+    }
+    if (sp_atom_is(p, token, "path")) {
+        state->kind[depth] = SG_PATH;
+    } else if (sp_atom_is(p, token, "page")) {
+        state->kind[depth] = SG_PAGE;
+    }
+    return true;
+}
+
+static int inst_step_path(InstState *state, Sp *p, const SpToken *token,
+                          const char *prefix)
+{
+    unsigned depth = state->depth;
+    if (!sp_token_text(p, token, state->current_path, sizeof state->current_path)) {
+        return -1;
+    }
+    state->path_match = cp_text_is(state->current_path, prefix);
+    state->path_depth = state->path_match ? depth : 0U;
+    return 0;
+}
+
+static int inst_step_page(InstState *state, Sp *p, const SpToken *token)
+{
+    char value[16];
+    if (!sp_token_text(p, token, value, sizeof value)) {
+        return -1;
+    }
+    if (state->path_match) {
+        if (!cp_copy(state->page, sizeof state->page, value)) {
+            return -1;
+        }
+        state->have_match = true;
+        return 0;
+    }
+    if (state->fallback[0] == '\0'
+        && !cp_copy(state->fallback, sizeof state->fallback, value)) {
+        return -1;
+    }
+    return 0;
+}
+
+static int inst_step_sheet_key(InstState *state, Sp *p, const SpToken *token,
+                               const char *parent_prefix)
+{
+    if (inst_keyword_sheet(state, p, token)) {
+        return 0;
+    }
+    unsigned depth = state->depth;
+    if (token->kind == SP_STRING && state->kind[depth] == SG_PATH) {
+        return inst_step_path(state, p, token, parent_prefix);
+    }
+    if (token->kind == SP_STRING && state->kind[depth] == SG_PAGE) {
+        return inst_step_page(state, p, token);
+    }
+    return 0;
+}
+
+static int inst_step_close(InstState *state)
+{
+    if (state->depth == 0U) {
+        return -1;
+    }
+    state->depth--;
+    if (state->path_depth > 0U && state->depth < state->path_depth) {
+        state->path_match = false;
+        state->path_depth = 0U;
+    }
+    return state->depth == 0U ? 1 : 0;
+}
+
+static int inst_step_sheet(Sp *p, InstState *state, const SpToken *token,
+                           const char *parent_prefix)
+{
+    if (token->kind == SP_RPAREN) {
+        return inst_step_close(state);
+    }
+    if (token->kind == SP_LPAREN) {
+        if (state->depth >= SG_MAX_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return -1;
+        }
+        state->depth++;
+        state->kind[state->depth] = SG_OTHER;
+        state->await[state->depth] = true;
+        return 0;
+    }
+    if (state->await[state->depth] || token->kind == SP_ATOM
+        || token->kind == SP_STRING) {
+        return inst_step_sheet_key(state, p, token, parent_prefix);
+    }
+    return 0;
+}
+
+static bool inst_fail(Sp *p)
+{
+    if (p->error == CP_SEXPR_OK) {
+        p->error = CP_SEXPR_MALFORMED;
+    }
+    return false;
+}
+
+static bool inst_finish_sheet(const InstState *state, char page[16])
+{
+    const char *value = state->have_match ? state->page : state->fallback;
+    if (value[0] == '\0') {
+        return true;
+    }
+    return cp_copy(page, 16U, value);
+}
+
+static bool parse_sheet_instances(Sp *p, const char *parent_prefix, char page[16])
+{
+    InstState state = {0};
+    inst_init(&state);
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            return inst_fail(p);
+        }
+        int result = inst_step_sheet(p, &state, &token, parent_prefix);
+        if (result < 0) {
+            return inst_fail(p);
+        }
+        if (result > 0) {
+            return inst_finish_sheet(&state, page);
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool inst_keyword_symbol(InstState *state, const Sp *p, const SpToken *token)
+{
+    unsigned depth = state->depth;
+    if (!state->await[depth]) {
+        return false;
+    }
+    state->await[depth] = false;
+    if (token->kind != SP_ATOM) {
+        return true;
+    }
+    if (sp_atom_is(p, token, "path")) {
+        state->kind[depth] = SG_PATH;
+    } else if (sp_atom_is(p, token, "reference")) {
+        state->kind[depth] = SG_REFERENCE;
+    } else if (sp_atom_is(p, token, "unit")) {
+        state->kind[depth] = SG_UNIT;
+    }
+    return true;
+}
+
+static int inst_step_reference(SymbolBuild *build, InstState *state, Sp *p,
+                               const SpToken *token)
+{
+    if (!state->path_match) {
+        return 0;
+    }
+    if (!sp_token_text(p, token, build->instance_ref, sizeof build->instance_ref)) {
+        return -1;
+    }
+    build->bound = true;
+    return 0;
+}
+
+static int inst_step_unit(SymbolBuild *build, InstState *state, Sp *p,
+                          const SpToken *token)
+{
+    unsigned value = 0U;
+    if (!state->path_match) {
+        return 0;
+    }
+    if (!sp_token_uint(p, token, &value)) {
+        return -1;
+    }
+    if (value > 0U) {
+        build->instance_unit = value;
+    }
+    return 0;
+}
+
+static int inst_step_symbol_key(SymbolBuild *build, InstState *state,
+                                Sp *p, const SpToken *token, const char *prefix)
+{
+    if (inst_keyword_symbol(state, p, token)) {
+        return 0;
+    }
+    unsigned depth = state->depth;
+    if (token->kind == SP_STRING && state->kind[depth] == SG_PATH) {
+        return inst_step_path(state, p, token, prefix);
+    }
+    if (token->kind == SP_STRING && state->kind[depth] == SG_REFERENCE) {
+        return inst_step_reference(build, state, p, token);
+    }
+    if (token->kind == SP_ATOM && state->kind[depth] == SG_UNIT) {
+        return inst_step_unit(build, state, p, token);
+    }
+    return 0;
+}
+
+static int inst_step_symbol(Sp *p, SymbolBuild *build, InstState *state,
+                            const SpToken *token, const char *prefix)
+{
+    if (token->kind == SP_RPAREN) {
+        return inst_step_close(state);
+    }
+    if (token->kind == SP_LPAREN) {
+        if (state->depth >= SG_MAX_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return -1;
+        }
+        state->depth++;
+        state->kind[state->depth] = SG_OTHER;
+        state->await[state->depth] = true;
+        return 0;
+    }
+    return inst_step_symbol_key(build, state, p, token, prefix);
+}
+
+static bool parse_symbol_instances(Sp *p, const char *prefix, SymbolBuild *build)
+{
+    InstState state = {0};
+    inst_init(&state);
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            return inst_fail(p);
+        }
+        int result = inst_step_symbol(p, build, &state, &token, prefix);
+        if (result < 0) {
+            return inst_fail(p);
+        }
+        if (result > 0) {
+            return true;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool add_child_result(Sp *p, SheetParseResult *out, const ParsedChildSheet *child)
+{
+    if (out->child_count >= out->child_cap) {
+        p->error = CP_SEXPR_LIMIT;
+        return false;
+    }
+    if (!cp_copy(out->children[out->child_count].name, CP_NAME_CAP, child->name)
+        || !cp_copy(out->children[out->child_count].file, CP_SHEET_FILE_CAP, child->file)
+        || !cp_copy(out->children[out->child_count].uuid, CP_UUID_CAP, child->uuid)
+        || !cp_copy(out->children[out->child_count].page, 16U, child->page)) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    out->child_count++;
+    return true;
+}
+
+static bool add_part_result(Sp *p, SheetParseResult *out, const ParsedPart *part)
+{
+    if (out->part_count >= out->part_cap) {
+        p->error = CP_SEXPR_LIMIT;
+        return false;
+    }
+    ParsedPart *dst = &out->parts[out->part_count];
+    if (!cp_copy(dst->reference, CP_NAME_CAP, part->reference)
+        || !cp_copy(dst->value, CP_NAME_CAP, part->value)
+        || !cp_copy(dst->library_id, CP_LIB_ID_CAP, part->library_id)
+        || !cp_copy(dst->footprint, CP_FOOTPRINT_CAP, part->footprint)
+        || !cp_copy(dst->uuid, CP_UUID_CAP, part->uuid)) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    dst->unit = part->unit;
+    out->part_count++;
+    return true;
+}
+
+static bool add_label_result(Sp *p, SheetParseResult *out, CpLabelKind kind,
+                             const char *name)
+{
+    if (out->label_count >= out->label_cap) {
+        p->error = CP_SEXPR_LIMIT;
+        return false;
+    }
+    if (!cp_printable(name) || !cp_copy(out->labels[out->label_count].name,
+                                        CP_NAME_CAP, name)) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    out->labels[out->label_count].kind = kind;
+    out->label_count++;
+    return true;
+}
+
+static bool finish_child(Sp *p, const ParsedChildSheet *child, SheetParseResult *out)
+{
+    if (child->name[0] == '\0' || child->file[0] == '\0'
+        || child->uuid[0] == '\0') {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    return add_child_result(p, out, child);
+}
+
+static bool handle_sheet_child(Sp *p, const char *parent_prefix, ParsedChildSheet *child)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    if (cp_text_is(keyword, "property")) {
+        PropTarget targets[2] = {
+            {"Sheetname", child->name, CP_NAME_CAP},
+            {"Sheetfile", child->file, CP_SHEET_FILE_CAP}
+        };
+        return parse_property(p, targets, 2U);
+    }
+    if (cp_text_is(keyword, "uuid")) {
+        return parse_string_group(p, child->uuid, CP_UUID_CAP);
+    }
+    if (cp_text_is(keyword, "instances")) {
+        return parse_sheet_instances(p, parent_prefix, child->page);
+    }
+    return skip_to_group_end(p);
+}
+
+static bool parse_sheet_block(Sp *p, const char *parent_prefix, SheetParseResult *out)
+{
+    ParsedChildSheet child = {.name = {0}, .file = {0}, .uuid = {0}, .page = {0}};
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            return finish_child(p, &child, out);
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!handle_sheet_child(p, parent_prefix, &child)) {
+            return false;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static unsigned power_kind_lookup(const Sp *p, const char *lib_id)
+{
+    if (p->power_defs == NULL) {
+        return SP_POWER_NONE;
+    }
+    for (size_t i = 0U; i < p->power_def_count; ++i) {
+        if (cp_text_is(p->power_defs[i].name, lib_id)) {
+            return p->power_defs[i].kind;
+        }
+    }
+    return SP_POWER_NONE;
+}
+
+static void record_power_def(Sp *p, const char *name, bool has_power_attr,
+                             bool has_power_in)
+{
+    if (!p->collect_defs) {
+        return;
+    }
+    unsigned kind = SP_POWER_NONE;
+    if (cp_text_is(name, "power:PWR_FLAG")
+        || (has_power_attr && !has_power_in)) {
+        kind = SP_POWER_FLAG;
+    } else if (has_power_attr && has_power_in) {
+        kind = SP_POWER_NET;
+    }
+    if (kind == SP_POWER_NONE) {
+        return;
+    }
+    if (p->power_defs == NULL || p->power_def_count >= p->power_def_cap) {
+        p->error = CP_SEXPR_LIMIT;
+        return;
+    }
+    SpPowerDef *def = &p->power_defs[p->power_def_count];
+    if (!cp_copy(def->name, sizeof def->name, name)) {
+        p->error = CP_SEXPR_LIMIT;
+        return;
+    }
+    def->kind = (unsigned char)kind;
+    p->power_def_count++;
+}
+
+typedef struct {
+    unsigned depth;
+    bool expect_head;
+    bool expect_pin_type;
+    bool has_power_attr;
+    bool has_power_in;
+} DefState;
+
+static bool def_step(Sp *p, DefState *st, const SpToken *token)
+{
+    if (st->expect_pin_type) {
+        st->expect_pin_type = false;
+        if (token->kind != SP_ATOM) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (sp_atom_is(p, token, "power_in")) {
+            st->has_power_in = true;
+        }
+        return true;
+    }
+    if (token->kind == SP_LPAREN) {
+        st->depth++;
+        if (st->depth > CP_MAX_SEXPR_DEPTH) {
+            p->error = CP_SEXPR_DEPTH;
+            return false;
+        }
+        st->expect_head = true;
+        return true;
+    }
+    if (token->kind == SP_RPAREN) {
+        if (st->depth == 0U) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        st->expect_head = false;
+        st->depth--;
+        return true;
+    }
+    if (!st->expect_head) {
+        return true;
+    }
+    st->expect_head = false;
+    if (token->kind != SP_ATOM) {
+        return true;
+    }
+    if (st->depth == 2U && sp_atom_is(p, token, "power")) {
+        st->has_power_attr = true;
+    } else if (sp_atom_is(p, token, "pin")) {
+        st->expect_pin_type = true;
+    }
+    return true;
+}
+
+static bool parse_lib_symbol_def(Sp *p, const char *name)
+{
+    DefState st = {1U, false, false, false, false};
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!def_step(p, &st, &token)) {
+            return false;
+        }
+        if (token.kind == SP_RPAREN && st.depth == 0U) {
+            record_power_def(p, name, st.has_power_attr, st.has_power_in);
+            return p->error == CP_SEXPR_OK;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool parse_lib_symbol_group(Sp *p, const SpToken *head)
+{
+    if (!sp_atom_is(p, head, "symbol")) {
+        return skip_to_group_end(p);
+    }
+    SpToken name_tok;
+    if (!sp_next(p, &name_tok) || name_tok.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    char name[CP_LIB_ID_CAP];
+    if (!sp_token_text(p, &name_tok, name, sizeof name)) {
+        return false;
+    }
+    return parse_lib_symbol_def(p, name);
+}
+
+static bool parse_lib_symbols(Sp *p)
+{
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            return true;
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        SpToken head;
+        if (!sp_next(p, &head)
+            || (head.kind != SP_ATOM && head.kind != SP_STRING)) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!parse_lib_symbol_group(p, &head)) {
+            return false;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool finish_symbol(Sp *p, SymbolBuild *build, SheetParseResult *out)
+{
+    ParsedPart *part = &build->part;
+    if (build->bound && build->instance_ref[0] != '\0'
+        && !cp_copy(part->reference, CP_NAME_CAP, build->instance_ref)) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    if (build->instance_unit > 0U) {
+        part->unit = build->instance_unit;
+    }
+    if (part->unit == 0U) {
+        part->unit = 1U;
+    }
+    if (part->reference[0] == '\0' || part->library_id[0] == '\0') {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    unsigned power = power_kind_lookup(p, part->library_id);
+    if (power == SP_POWER_FLAG || cp_text_is(part->library_id, "power:PWR_FLAG")) {
+        return true;
+    }
+    if (power == SP_POWER_NET) {
+        if (part->value[0] == '\0') {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        return add_label_result(p, out, CP_LABEL_POWER, part->value);
+    }
+    return add_part_result(p, out, part);
+}
+
+static bool handle_symbol_child(Sp *p, const char *prefix, SymbolBuild *build)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    ParsedPart *part = &build->part;
+    if (cp_text_is(keyword, "property")) {
+        PropTarget targets[3] = {
+            {"Reference", part->reference, CP_NAME_CAP},
+            {"Value", part->value, CP_NAME_CAP},
+            {"Footprint", part->footprint, CP_FOOTPRINT_CAP}
+        };
+        return parse_property(p, targets, 3U);
+    }
+    if (cp_text_is(keyword, "lib_id")) {
+        return parse_string_group(p, part->library_id, CP_LIB_ID_CAP);
+    }
+    if (cp_text_is(keyword, "uuid")) {
+        return parse_string_group(p, part->uuid, CP_UUID_CAP);
+    }
+    if (cp_text_is(keyword, "unit")) {
+        return parse_uint_group(p, &part->unit);
+    }
+    if (cp_text_is(keyword, "instances")) {
+        return parse_symbol_instances(p, prefix, build);
+    }
+    return skip_to_group_end(p);
+}
+
+static bool parse_symbol_block(Sp *p, const char *prefix, SheetParseResult *out)
+{
+    SymbolBuild build = {.part = {.reference = {0}, .value = {0}, .library_id = {0}, .footprint = {0}, .uuid = {0}, .unit = 0U}, .instance_ref = {0}, .instance_unit = 0U, .bound = false};
+    build.instance_unit = 0U;
+    build.bound = false;
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            return finish_symbol(p, &build, out);
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!handle_symbol_child(p, prefix, &build)) {
+            return false;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool parse_label_block(Sp *p, CpLabelKind kind, SheetParseResult *out)
+{
+    SpToken token;
+    char name[CP_NAME_CAP];
+    if (!sp_next(p, &token) || token.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_token_text(p, &token, name, sizeof name)) {
+        return false;
+    }
+    if (!add_label_result(p, out, kind, name)) {
+        return false;
+    }
+    return skip_to_group_end(p);
+}
+
+static bool handle_top_version(Sp *p, SheetParseResult *out)
+{
+    if (!parse_uint_group(p, &out->version)) {
+        return false;
+    }
+    if (out->version == 0U) {
+        p->error = CP_SEXPR_FIELD;
+        return false;
+    }
+    return true;
+}
+
+static bool handle_top_group(Sp *p, const char *prefix, SheetParseResult *out)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    if (cp_text_is(keyword, "version")) {
+        return handle_top_version(p, out);
+    }
+    if (cp_text_is(keyword, "uuid")) {
+        if (out->uuid[0] != '\0') {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        return parse_string_group(p, out->uuid, CP_UUID_CAP);
+    }
+    if (cp_text_is(keyword, "lib_symbols")) {
+        return parse_lib_symbols(p);
+    }
+    if (cp_text_is(keyword, "sheet")) {
+        return parse_sheet_block(p, prefix, out);
+    }
+    if (cp_text_is(keyword, "symbol")) {
+        return parse_symbol_block(p, prefix, out);
+    }
+    if (cp_text_is(keyword, "label")) {
+        return parse_label_block(p, CP_LABEL_LOCAL, out);
+    }
+    if (cp_text_is(keyword, "global_label")) {
+        return parse_label_block(p, CP_LABEL_GLOBAL, out);
+    }
+    if (cp_text_is(keyword, "hierarchical_label")) {
+        return parse_label_block(p, CP_LABEL_HIERARCHICAL, out);
+    }
+    return skip_to_group_end(p);
+}
+
+static bool sp_is_ok(const Sp *p)
+{
+    return p->error == CP_SEXPR_OK;
+}
+
+static CpSexprStatus collect_power_defs(const char *text, size_t len,
+                                        SpPowerDef *defs, size_t *def_count)
+{
+    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+               .error = CP_SEXPR_OK, .power_defs = defs, .power_def_count = 0U,
+               .power_def_cap = SP_MAX_POWER_DEFS, .collect_defs = true};
+    char keyword[64];
+    SpToken token;
+    if (!sp_next(&scan, &token) || token.kind != SP_LPAREN
+        || !sp_read_keyword(&scan, keyword) || !cp_text_is(keyword, "kicad_sch")) {
+        return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+    }
+    bool closed = false;
+    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+        if (!sp_next(&scan, &token)) {
+            return scan.error;
+        }
+        if (token.kind == SP_EOF) {
+            scan.error = CP_SEXPR_MALFORMED;
+            break;
+        }
+        if (token.kind == SP_RPAREN) {
+            closed = true;
+        } else if (token.kind != SP_LPAREN) {
+            scan.error = CP_SEXPR_MALFORMED;
+        } else {
+            char group[64];
+            if (!sp_read_keyword(&scan, group)) {
+                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+            }
+            bool ok = cp_text_is(group, "lib_symbols")
+                ? parse_lib_symbols(&scan) : skip_to_group_end(&scan);
+            if (!ok) {
+                return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+            }
+        }
+        if (!sp_is_ok(&scan)) {
+            break;
+        }
+    }
+    if (!closed || !sp_is_ok(&scan)) {
+        return sp_is_ok(&scan) ? CP_SEXPR_MALFORMED : scan.error;
+    }
+    if (!sp_next(&scan, &token)) {
+        return scan.error;
+    }
+    if (token.kind != SP_EOF) {
+        return CP_SEXPR_MALFORMED;
+    }
+    *def_count = scan.power_def_count;
+    return CP_SEXPR_OK;
+}
+
+CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_prefix,
+    SheetParseResult *result)
+{
+    SpPowerDef power_defs[SP_MAX_POWER_DEFS];
+    if (text == NULL || len == 0U || symbol_prefix == NULL || result == NULL
+        || result->children == NULL || result->parts == NULL || result->labels == NULL) {
+        return CP_SEXPR_FIELD;
+    }
+    size_t power_def_count = 0U;
+    CpSexprStatus defs_status = collect_power_defs(text, len, power_defs,
+                                                   &power_def_count);
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = power_defs,
+            .power_def_count = power_def_count, .power_def_cap = SP_MAX_POWER_DEFS,
+            .collect_defs = false};
+    char keyword[64];
+    SpToken token;
+    if (!sp_next(&p, &token) || token.kind != SP_LPAREN || !sp_read_keyword(&p, keyword)
+        || !cp_text_is(keyword, "kicad_sch")) {
+        return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
+    }
+    bool closed = false;
+    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+        if (!sp_next(&p, &token)) {
+            return p.error;
+        }
+        if (token.kind == SP_EOF) {
+            p.error = CP_SEXPR_MALFORMED;
+            break;
+        }
+        if (token.kind == SP_RPAREN) {
+            closed = true;
+        } else if (token.kind != SP_LPAREN) {
+            p.error = CP_SEXPR_MALFORMED;
+        } else if (!handle_top_group(&p, symbol_prefix, result)) {
+            return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
+        }
+    }
+    if (!closed || !sp_is_ok(&p)) {
+        return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
+    }
+    if (!sp_next(&p, &token)) {
+        return p.error;
+    }
+    if (token.kind != SP_EOF) {
+        return CP_SEXPR_MALFORMED;
+    }
+    if (result->version == 0U || result->uuid[0] == '\0') {
+        return CP_SEXPR_FIELD;
+    }
+    if (defs_status != CP_SEXPR_OK) {
+        return defs_status;
+    }
+    return CP_SEXPR_OK;
+}
+
+static bool header_group(Sp *p, HeaderState *state)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    if (cp_text_is(keyword, "version")) {
+        if (!parse_uint_group(p, &state->version) || state->version == 0U) {
+            p->error = CP_SEXPR_FIELD;
+            return false;
+        }
+        state->got_version = true;
+        return true;
+    }
+    if (cp_text_is(keyword, "uuid")) {
+        if (!parse_string_group(p, state->uuid, CP_UUID_CAP)) {
+            return false;
+        }
+        state->got_uuid = true;
+        return true;
+    }
+    return skip_to_group_end(p);
+}
+
+CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
+    char uuid[CP_UUID_CAP])
+{
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
+            .power_def_cap = 0U, .collect_defs = false};
+    HeaderState state = {0U, {0}, false, false};
+    SpToken token;
+    char keyword[64];
+    if (text == NULL || len == 0U || version == NULL || uuid == NULL) {
+        return CP_SEXPR_FIELD;
+    }
+    if (!sp_next(&p, &token) || token.kind != SP_LPAREN || !sp_read_keyword(&p, keyword)
+        || !cp_text_is(keyword, "kicad_sch")) {
+        return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
+    }
+    for (size_t step = 0U; step < CP_MAX_TOKENS
+         && !(state.got_version && state.got_uuid); ++step) {
+        if (!sp_next(&p, &token)) {
+            return p.error;
+        }
+        if (token.kind == SP_EOF || token.kind == SP_RPAREN) {
+            break;
+        }
+        if (token.kind != SP_LPAREN || !header_group(&p, &state)) {
+            return sp_is_ok(&p) ? CP_SEXPR_MALFORMED : p.error;
+        }
+    }
+    if (!state.got_version || !state.got_uuid) {
+        return CP_SEXPR_FIELD;
+    }
+    *version = state.version;
+    if (!cp_copy(uuid, CP_UUID_CAP, state.uuid)) {
+        return CP_SEXPR_FIELD;
+    }
+    return CP_SEXPR_OK;
+}

@@ -1,0 +1,43 @@
+#ifndef COPPERLINE_STATUS_H
+#define COPPERLINE_STATUS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "cp_limits.h"
+
+/* Exit codes follow docs/architecture.md. */
+typedef enum {
+    CP_STATUS_OK = 0,
+    CP_STATUS_INTERNAL = 1,
+    CP_STATUS_INPUT = 2,
+    CP_STATUS_SCOPE = 4,
+    CP_STATUS_TOOL = 5,
+    CP_STATUS_TIMEOUT = 6,
+    CP_STATUS_ENV = 7
+} CpStatus;
+
+typedef struct {
+    CpStatus status;
+    char category[24];
+    char reason[40];
+    char message[CP_ERROR_CAP];
+    char recovery[CP_ERROR_CAP];
+} CpError;
+
+/* Append-only text builder with an explicit full-buffer state. */
+typedef struct {
+    char *data;
+    size_t cap;
+    size_t len;
+    bool failed;
+} CpText;
+
+void cp_error_clear(CpError *error);
+void cp_error_set(CpError *error, CpStatus status, const char *category,
+                  const char *reason, const char *message, const char *recovery);
+void cp_text_init(CpText *text, char *data, size_t cap);
+void cp_text_add(CpText *text, const char *value);
+void cp_text_char(CpText *text, char value);
+void cp_text_uint(CpText *text, unsigned long long value);
+
+#endif

@@ -1,0 +1,105 @@
+include("${SCRIPTS}/test_helpers.cmake")
+
+set(base "${WORK}/tested-builds")
+cp_make_empty("${base}")
+cp_make_empty("${base}/empty")
+cp_make_empty("${base}/cwd")
+cp_prepare_project("${base}/project")
+cp_snapshot("${base}/project" project_before)
+
+set(official "e432beac2668303194ba2040274f9e5efe773fc0")
+set(ubuntu "0000000000000000000000000000000000000000")
+set(other "3333333333333333333333333333333333333333")
+
+function(cp_expect_tested name expected_commit)
+  set(stub "${base}/${name}")
+  set(label "${name} tested build")
+  cp_install_stub("${stub}" "10.0.8" "${expected_commit}")
+  cp_snapshot("${stub}" before)
+  cp_run_stub("${stub}" "${base}/empty" "${base}/cwd" out err res
+    inspect "${base}/project" --part R1)
+  cp_assert_eq("${res}" "0" "${label} exit (${err})")
+  if(NOT "${err}" STREQUAL "")
+    message(FATAL_ERROR "${label} stderr not empty: ${err}")
+  endif()
+  cp_json_assert_on("${out}" "${label} ok" "ok")
+  cp_json_assert_eq("${out}" "10.0.8" "${label} version"
+    "toolchain" "selected" "version")
+  cp_json_assert_eq("${out}" "${expected_commit}" "${label} commit"
+    "toolchain" "selected" "commit")
+  cp_json_assert_eq("${out}" "10.0.8+${expected_commit}"
+    "${label} exact build" "toolchain" "selected" "exact_build")
+  cp_json_assert_eq("${out}" "supported" "${label} compatibility"
+    "toolchain" "selected" "compatibility")
+  cp_json_assert_on("${out}" "${label} supported"
+    "toolchain" "selected" "supported")
+  cp_json_assert_eq("${out}" "machine_setting" "${label} selection reason"
+    "toolchain" "selection_reason")
+  cp_json_assert_eq("${out}" "R1" "${label} selection"
+    "selection" "reference")
+  cp_json_assert_eq("${out}" "ok" "${label} symbols"
+    "toolchain" "selected" "libraries" "symbols" "status")
+  cp_json_assert_eq("${out}" "ok" "${label} footprints"
+    "toolchain" "selected" "libraries" "footprints" "status")
+  cp_snapshot("${stub}" after)
+  cp_assert_unchanged("${before}" "${after}" "${label} preservation")
+endfunction()
+
+cp_expect_tested("official" "${official}")
+cp_expect_tested("ubuntu" "${ubuntu}")
+
+set(rejected "${base}/rejected")
+cp_install_stub("${rejected}" "10.0.8" "${other}")
+cp_snapshot("${rejected}" rejected_before)
+cp_run_stub("${rejected}" "${base}/empty" "${base}/cwd" out_r err_r res_r
+  inspect "${base}/project" --part R1)
+cp_expect_error("${res_r}" "${out_r}" "7" "environment" "unsupported_version"
+  "unverified commit")
+cp_json_find_cli(idx "${out_r}" "/rejected/bin/kicad-cli")
+if(idx LESS 0)
+  message(FATAL_ERROR "Expected the unverified candidate in available list")
+endif()
+cp_json_assert_eq("${out_r}" "${other}" "unverified commit reported"
+  "toolchain" "available" ${idx} "commit")
+cp_json_assert_eq("${out_r}" "10.0.8+${other}" "unverified exact build"
+  "toolchain" "available" ${idx} "exact_build")
+cp_json_assert_eq("${out_r}" "unverified_build" "unverified compatibility"
+  "toolchain" "available" ${idx} "compatibility")
+cp_json_assert_off("${out_r}" "unverified not supported"
+  "toolchain" "available" ${idx} "supported")
+cp_json_assert_off("${out_r}" "unverified libraries not checked"
+  "toolchain" "available" ${idx} "libraries_checked")
+cp_json_assert_type("${out_r}" "NULL" "unverified selected null"
+  "toolchain" "selected")
+string(JSON recovery GET "${out_r}" "error" "recovery")
+if(NOT "${recovery}" MATCHES "${official}" OR
+   NOT "${recovery}" MATCHES "${ubuntu}")
+  message(FATAL_ERROR "unverified build recovery must name both tested builds: ${recovery}")
+endif()
+cp_snapshot("${rejected}" rejected_after)
+cp_assert_unchanged("${rejected_before}" "${rejected_after}"
+  "unverified build preservation")
+
+set(newer "${base}/newer")
+cp_install_stub("${newer}" "10.0.9" "${ubuntu}")
+cp_run_stub("${newer}" "${base}/empty" "${base}/cwd" out_n err_n res_n
+  inspect "${base}/project" --part R1)
+cp_expect_error("${res_n}" "${out_n}" "7" "environment" "unsupported_version"
+  "other version with tested commit")
+cp_json_find_cli(newer_idx "${out_n}" "/newer/bin/kicad-cli")
+if(newer_idx LESS 0)
+  message(FATAL_ERROR "Expected the newer-version candidate in available list")
+endif()
+cp_json_assert_eq("${out_n}" "10.0.9" "newer version reported"
+  "toolchain" "available" ${newer_idx} "version")
+cp_json_assert_eq("${out_n}" "unsupported" "newer version compatibility"
+  "toolchain" "available" ${newer_idx} "compatibility")
+cp_json_assert_off("${out_n}" "newer version not supported"
+  "toolchain" "available" ${newer_idx} "supported")
+cp_json_assert_type("${out_n}" "NULL" "newer version selected null"
+  "toolchain" "selected")
+
+cp_snapshot("${base}/project" project_after)
+cp_assert_unchanged("${project_before}" "${project_after}"
+  "tested builds project preservation")
+message(STATUS "PASS installed_tested_builds")

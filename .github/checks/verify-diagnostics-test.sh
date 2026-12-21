@@ -1,0 +1,310 @@
+#!/usr/bin/env bash
+# Regression property for CI failure diagnostics in .github/checks/verify.sh.
+# Run the real verify.sh in disposable copies with a controlled stub checker.
+set -euo pipefail
+
+script_dir="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd -P "$script_dir/../.." && pwd)"
+tmp_root="$(mktemp -d)"
+cleanup() { rm -rf -- "$tmp_root"; }
+trap cleanup EXIT
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+assert_exists() { [[ -f "$1" ]] || fail "missing file: $1"; }
+assert_absent() { [[ ! -e "$1" ]] || fail "unexpected file: $1"; }
+assert_contains() {
+  local file="$1" needle="$2" label="$3"
+  grep -Fq -- "$needle" "$file" || fail "${label}: missing '${needle}' in ${file}"
+}
+assert_not_contains() {
+  local file="$1" needle="$2" label="$3"
+  if grep -Fq -- "$needle" "$file"; then
+    fail "${label}: unexpected '${needle}' in ${file}"
+  fi
+}
+file_size() { wc -c < "$1" | tr -d '[:space:]'; }
+
+# Build a disposable snapshot from the current tracked and non-ignored files.
+base="$tmp_root/base"
+mkdir -p "$base"
+(
+  cd "$repo_root"
+  git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -
+) | tar -xf - -C "$base"
+assert_exists "$base/.github/checks/verify.sh"
+assert_exists "$base/.agents/skills/c-cpp-project/references/c-cpp/clang-tidy.yaml"
+
+# Replace the bundled verifier with a controlled stub. verify.sh still runs its
+# own real scope checks, diagnostic function and failure decisions.
+stub_dir="$base/.agents/skills/c-cpp-project/tools"
+rm -rf -- "$stub_dir"
+mkdir -p -- "$stub_dir"
+cat > "$stub_dir/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.19)
+project(copperline_verify_property_stub NONE)
+enable_testing()
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/stub-c-cpp.sh" "${CMAKE_BINARY_DIR}/c-cpp" COPYONLY)
+file(CHMOD "${CMAKE_BINARY_DIR}/c-cpp" PERMISSIONS
+  OWNER_READ OWNER_WRITE OWNER_EXECUTE
+  GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+add_test(NAME stub_checker_ok COMMAND "${CMAKE_COMMAND}" -E echo stub-checker-ok)
+CMAKE
+cat > "$stub_dir/stub-c-cpp.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${VERIFY_PROPERTY_MODE:?}"
+logdir="${VERIFY_PROPERTY_LOGDIR:?}"
+expected="${logdir}/expected-local.json"
+normal_log="${logdir}/normal.log"
+test_log="${logdir}/test.log"
+test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
+required_cases=(production_install production_cleanup unit_path_join \
+  installed_inspect_synthetic installed_tested_builds installed_input_preservation \
+  installed_s6_missing_cli installed_s6_unsupported_version \
+  installed_s6_missing_symbols installed_s6_missing_footprints \
+  installed_s6_unreadable_libraries installed_k1_recorded_selection \
+  installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
+  installed_limits installed_unsupported_format installed_timeout \
+  installed_external_tool_failure installed_subprocess_capture \
+  installed_temp_confinement installed_settings installed_real_kicad \
+  unit_cmake_config installed_posix_descriptors unit_posix_faults)
+
+write_report() {
+  local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
+  jq -n --argjson ok "$ok" --arg status "$test_status" \
+    --arg detail "$detail" --arg test_path "$test_path" \
+    --arg normal_path "$normal_path" '{
+      command: "local",
+      pipeline: "test",
+      root: ".",
+      directory: "/tmp/copperline-property-stub",
+      ok: $ok,
+      results: [
+        {name: "normal", status: "PASS", required: true,
+         detail: "17 source entries", log: $normal_path},
+        {name: "TEST", status: $status, required: true,
+         detail: $detail, log: $test_path},
+        {name: "GITHUB-HOSTED", status: "SKIPPED", required: false,
+         detail: "Functional tests only. Hosted checks required before merge.", log: ""}
+      ]
+    }' > "$expected"
+}
+
+write_pass_logs() {
+  : > "$normal_log"
+  local src
+  for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
+    json_parse.c report.c text.c platform/win32.c platform/posix.c \
+    extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
+    extra_07.c; do
+    printf 'engine/src/%s\n' "$src" >> "$normal_log"
+  done
+  : > "$test_log"
+  local i=1 name
+  for name in "${required_cases[@]}"; do
+    printf 'Test #%d: %s ..........................   Passed 0.01 sec\n' \
+      "$i" "$name" >> "$test_log"
+    i=$((i + 1))
+  done
+}
+
+case "$mode" in
+  fail)
+    log="${VERIFY_PROPERTY_LOG:?}"
+    write_report false "FAIL" "$test_detail" "$log" ""
+    printf 'stub c-cpp failure: %s\n' "${VERIFY_PROPERTY_CAUSE:-injected}" >&2
+    cat "$expected"
+    exit 1
+    ;;
+  pass)
+    write_pass_logs
+    write_report true "PASS" "17 tests" "$test_log" "$normal_log"
+    cat "$expected"
+    exit 0
+    ;;
+  empty-pass)
+    : > "$expected"
+    exit 0
+    ;;
+  *)
+    printf 'unknown property stub mode: %s\n' "$mode" >&2
+    exit 2
+    ;;
+esac
+STUB
+chmod +x "$stub_dir/stub-c-cpp.sh"
+
+# Initialize a private repository so the revision check in verify.sh can run.
+git -C "$base" init -q
+git -C "$base" add -A
+git -C "$base" -c user.name="Copperline Property" \
+  -c user.email="copperline-property@example.invalid" \
+  -c commit.gpgsign=false commit -qm "property fixture"
+
+new_copy() {
+  cp -a -- "$base" "$1"
+}
+
+run_verify() {
+  local copy="$1" logdir="$2" status
+  shift 2
+  mkdir -p "$logdir"
+  set +e
+  (
+    cd "$copy"
+    env VERIFY_PROPERTY_LOGDIR="$logdir" "$@" bash .github/checks/verify.sh
+  ) >"$logdir/verify.stdout" 2>"$logdir/verify.stderr"
+  status=$?
+  set -e
+  printf '%s\n' "$status" > "$logdir/verify.exit"
+}
+
+scenario_small() {
+  local copy="$tmp_root/small" logdir="$tmp_root/small-logs"
+  local log="$logdir/test.log" diag="$copy/evidence/local-diagnostics.log"
+  local status size diag_size
+  new_copy "$copy"
+  mkdir -p "$logdir"
+  {
+    printf 'Test project /tmp/copperline-property-stub\n'
+    printf 'Start 1: injected_small_case\n'
+    printf 'Failed CI3-SMALL-CAUSAL-MARKER expected exit 0 got 1\n'
+    printf '1/1 Test #1: injected_small_case ... Failed\n'
+  } > "$log"
+  size="$(file_size "$log")"
+  [[ "$size" -le 32768 ]] || fail "small: fixture log is not small: $size"
+
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=fail \
+    VERIFY_PROPERTY_LOG="$log" VERIFY_PROPERTY_CAUSE="injected-small"
+  status="$(cat "$logdir/verify.exit")"
+  [[ "$status" -eq 1 ]] || fail "small: expected exit 1, got $status"
+
+  assert_exists "$copy/evidence/local.json"
+  cmp -s "$logdir/expected-local.json" "$copy/evidence/local.json" ||
+    fail "small: evidence/local.json was not retained unchanged"
+  assert_exists "$diag"
+  diag_size="$(file_size "$diag")"
+  [[ "$diag_size" -gt 0 && "$diag_size" -le 32768 ]] ||
+    fail "small: diagnostics size is not bounded: $diag_size"
+  assert_contains "$diag" "c-cpp local failure: c-cpp local exited with status 1" "small diagnostics"
+  assert_contains "$diag" "TEST: FAIL" "small diagnostics"
+  assert_contains "$diag" "Check tool, log or timeout: ctest" "small diagnostics"
+  assert_contains "$diag" "CI3-SMALL-CAUSAL-MARKER" "small diagnostics"
+  assert_not_contains "$diag" "(bounded excerpt of" "small diagnostics"
+  assert_contains "$logdir/verify.stderr" \
+    "c-cpp local failure: c-cpp local exited with status 1" "small stderr"
+  assert_contains "$logdir/verify.stderr" "CI3-SMALL-CAUSAL-MARKER" "small stderr"
+  printf 'PASS verify diagnostics: small failing log (%s byte log, %s byte diagnostics)\n' \
+    "$size" "$diag_size"
+}
+
+scenario_large() {
+  local copy="$tmp_root/large" logdir="$tmp_root/large-logs"
+  local log="$logdir/test.log" diag="$copy/evidence/local-diagnostics.log"
+  local status size diag_size
+  new_copy "$copy"
+  mkdir -p "$logdir"
+  {
+    printf 'head marker CI3-LARGE-HEAD\n'
+    awk 'BEGIN {
+      s = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+      for (i = 1; i <= 400; i++) printf "filler line %04d %s\n", i, s
+    }'
+    printf 'Failed CI3-LARGE-CAUSAL-MARKER expected exit 0 got 1\n'
+    printf 'CI3-LARGE-INTERIOR-OMITTED\n'
+    awk 'BEGIN {
+      s = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+      for (i = 401; i <= 800; i++) printf "filler line %04d %s\n", i, s
+    }'
+    printf 'tail marker CI3-LARGE-TAIL\n'
+  } > "$log"
+  size="$(file_size "$log")"
+  [[ "$size" -gt 32768 ]] || fail "large: fixture log is not above 32768 bytes: $size"
+
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=fail \
+    VERIFY_PROPERTY_LOG="$log" VERIFY_PROPERTY_CAUSE="injected-large"
+  status="$(cat "$logdir/verify.exit")"
+  [[ "$status" -eq 1 ]] || fail "large: expected exit 1, got $status"
+
+  assert_exists "$copy/evidence/local.json"
+  cmp -s "$logdir/expected-local.json" "$copy/evidence/local.json" ||
+    fail "large: evidence/local.json was not retained unchanged"
+  assert_exists "$diag"
+  diag_size="$(file_size "$diag")"
+  [[ "$diag_size" -gt 0 && "$diag_size" -le 32768 && "$diag_size" -lt "$size" ]] ||
+    fail "large: diagnostics size is not bounded: $diag_size (log $size)"
+  assert_contains "$diag" "c-cpp local failure: c-cpp local exited with status 1" "large diagnostics"
+  assert_contains "$diag" "TEST: FAIL" "large diagnostics"
+  assert_contains "$diag" "Check tool, log or timeout: ctest" "large diagnostics"
+  assert_contains "$diag" "bounded excerpt of ${size} bytes" "large diagnostics"
+  assert_contains "$diag" "failure lines and first/last 8192" "large diagnostics"
+  assert_contains "$diag" "CI3-LARGE-CAUSAL-MARKER" "large diagnostics"
+  assert_contains "$diag" "CI3-LARGE-HEAD" "large diagnostics"
+  assert_contains "$diag" "CI3-LARGE-TAIL" "large diagnostics"
+  assert_not_contains "$diag" "CI3-LARGE-INTERIOR-OMITTED" "large diagnostics"
+  assert_contains "$logdir/verify.stderr" "bounded excerpt of ${size} bytes" "large stderr"
+  assert_contains "$logdir/verify.stderr" "CI3-LARGE-CAUSAL-MARKER" "large stderr"
+  printf 'PASS verify diagnostics: large failing log (%s byte log, %s byte diagnostics)\n' \
+    "$size" "$diag_size"
+}
+
+scenario_empty() {
+  local copy="$tmp_root/empty" logdir="$tmp_root/empty-logs"
+  local diag="$copy/evidence/local-diagnostics.log" status
+  new_copy "$copy"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=empty-pass
+  status="$(cat "$logdir/verify.exit")"
+  [[ "$status" -eq 1 ]] || fail "empty: expected exit 1, got $status"
+  assert_exists "$copy/evidence/local.json"
+  [[ ! -s "$copy/evidence/local.json" ]] ||
+    fail "empty: evidence/local.json is not empty"
+  assert_exists "$diag"
+  assert_contains "$diag" \
+    "c-cpp local failure: c-cpp local report assertions failed" "empty diagnostics"
+  assert_contains "$diag" "evidence/local.json is missing or empty" "empty diagnostics"
+  assert_contains "$logdir/verify.stderr" \
+    "evidence/local.json is missing or empty" "empty stderr"
+  printf 'PASS verify diagnostics: empty report cannot pass\n'
+}
+
+scenario_stale() {
+  local copy="$tmp_root/stale" logdir="$tmp_root/stale-logs"
+  local status
+  new_copy "$copy"
+  mkdir -p "$copy/evidence"
+  printf 'CI3-STALE-DIAGNOSTIC-MARKER\n' > "$copy/evidence/local-diagnostics.log"
+  printf 'CI3-STALE-ERR-MARKER\n' > "$copy/evidence/local.err"
+  cat > "$copy/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.19)
+project(copperline)
+message(FATAL_ERROR "expected property-test stop before production build")
+CMAKE
+
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
+  status="$(cat "$logdir/verify.exit")"
+  [[ "$status" -ne 0 ]] ||
+    fail "stale: expected verify.sh to stop before production build, got 0"
+  cat "$logdir/verify.stdout" "$logdir/verify.stderr" > "$logdir/verify.combined"
+  assert_contains "$logdir/verify.combined" \
+    "expected property-test stop before production build" "stale output"
+  assert_not_contains "$logdir/verify.combined" "c-cpp local failure:" "stale output"
+  assert_not_contains "$logdir/verify.combined" "CI3-STALE-DIAGNOSTIC-MARKER" "stale output"
+  assert_exists "$copy/evidence/local.json"
+  cmp -s "$logdir/expected-local.json" "$copy/evidence/local.json" ||
+    fail "stale: evidence/local.json was not retained unchanged"
+  assert_absent "$copy/evidence/local-diagnostics.log"
+  if [[ -e "$copy/evidence/local.err" ]]; then
+    assert_not_contains "$copy/evidence/local.err" "CI3-STALE-ERR-MARKER" "stale local.err"
+  fi
+  printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
+}
+
+scenario_small
+scenario_large
+scenario_empty
+scenario_stale

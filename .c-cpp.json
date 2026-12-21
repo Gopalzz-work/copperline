@@ -1,4 +1,4 @@
 {
-  "host": ".agents/skills/c-cpp-project/tools",
+  "host": ".",
   "verification": "github-hosted"
 }

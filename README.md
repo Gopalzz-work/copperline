@@ -1,10 +1,24 @@
 # Copperline
 
-Copperline is a proposed Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This branch contains the specification, agents and verification tools, not the production engine.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10, redistributable fixtures, specifications and verification tools.**
+
+## Build and inspect locally
+
+Use CMake 3.22 or later, Ninja, a C11 compiler and the supported KiCad 10.0.8 installation. From the repository root:
+
+```sh
+cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build/engine
+ctest --test-dir build/engine --no-tests=error --output-on-failure
+cmake --install build/engine --prefix install
+install/bin/copperline inspect fixtures/inspect-mini --part R1
+```
+
+The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. See the [inspection CLI reference](docs/inspect-cli.md) for the machine-readable result, budgets, trusted settings and the recorded toolchain profile. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks
 
-Use CMake 3.22 or later, Ninja and a C11 compiler. From the repository root:
+From the repository root:
 
 ```sh
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -13,11 +27,11 @@ ctest --test-dir build/checker --no-tests=error --output-on-failure
 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the bundled verifier's own functional tests until [issue #2](https://github.com/Gopalzz-work/copperline/issues/2) introduces a production target. The verifier reports zero project-owned sources because it excludes bundled tools from engine analysis. A local pass does not check GitHub or establish engine readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, then reports that hosted evidence is outstanding. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 
-The [workflow](.github/workflows/verify.yml) tests the verification tools from this revision. It checks out the [experimental fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) separately at `37a5dfb`. The fixture tests exercise the harness, not a production CLI. Keep the prototype branch separate. Run the [KiCad trial](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md#real-tsx-repeated-sheets-and-a-dual-op-amp) in its own checkout.
+The [workflow](.github/workflows/verify.yml) runs the production verification target on GitHub-hosted `ubuntu-24.04` with exact KiCad 10.0.8. It builds and installs the CLI outside the source and build trees, runs the named mandatory CTest cases, requires the production evidence gate, retains failure proofs and uploads the evidence artifact. `Copperline required checks` depends on that production job. The existing pinned [prototype fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) jobs remain additional regression checks; neither the prototype nor verifier self-tests substitute for production evidence. Keep the prototype branch separate.
 
 Require **Copperline required checks** and independent human review on the exact revision before merge. The [production contract](docs/architecture.md#verification-on-github-hosted-runners) requires tests for the actual engine as it is implemented. The workflow does not configure GitHub branch rules.
 
