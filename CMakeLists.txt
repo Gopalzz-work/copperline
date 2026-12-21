@@ -62,7 +62,25 @@ set_target_properties(copperline PROPERTIES
 
 include(GNUInstallDirs)
 include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineKiCad.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineProfile.cmake)
 install(TARGETS copperline RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+set(COPPERLINE_KICAD_BUILDS_FILE
+  "${CMAKE_CURRENT_LIST_DIR}/profiles/kicad-10-builds.json" CACHE FILEPATH
+  "Path to the versioned tested KiCad build profile data")
+get_filename_component(_cp_profile_data "${COPPERLINE_KICAD_BUILDS_FILE}"
+  ABSOLUTE BASE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(COPPERLINE_KICAD_BUILDS_FILE "${_cp_profile_data}" CACHE FILEPATH
+  "Path to the versioned tested KiCad build profile data" FORCE)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${COPPERLINE_KICAD_BUILDS_FILE}")
+set(COPPERLINE_GENERATED_PROFILE_HEADER
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/copperline_build_profile.h")
+copperline_load_build_profile("${COPPERLINE_KICAD_BUILDS_FILE}"
+  COPPERLINE_TESTED_VERSION COPPERLINE_TESTED_BUILDS
+  "${COPPERLINE_GENERATED_PROFILE_HEADER}")
+target_include_directories(copperline_core PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
   "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
@@ -98,7 +116,7 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     elseif(_kicad_count GREATER 1)
       set(_cp_problem "Multiple KiCad installations found.")
     else()
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
   else()
     find_program(_kicad_program kicad-cli
@@ -108,16 +126,12 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     if(_kicad_program)
       set(_cp_cli "${_kicad_program}")
     else()
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
   endif()
   set(_cp_probe_ok FALSE)
   set(_cp_version "")
   set(_cp_commit "")
-  # Keep this tested build list in sync with engine/src/kicad_adapter.c.
-  set(_cp_tested_commits
-    "e432beac2668303194ba2040274f9e5efe773fc0"
-    "0000000000000000000000000000000000000000")
   if(_cp_cli)
     execute_process(COMMAND "${_cp_cli}" version --format plain
       RESULT_VARIABLE _kicad_probe
@@ -126,9 +140,10 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
       ERROR_QUIET
       TIMEOUT 10)
     set(_cp_version "${_cp_probe_version}")
-    if(NOT "${_kicad_probe}" STREQUAL "0" OR NOT "${_cp_version}" STREQUAL "10.0.8")
+    if(NOT "${_kicad_probe}" STREQUAL "0"
+       OR NOT "${_cp_version}" STREQUAL "${COPPERLINE_TESTED_VERSION}")
       if(_cp_problem STREQUAL "")
-        set(_cp_problem "Real tests require KiCad 10.0.8; found '${_cp_version}' at ${_cp_cli}.")
+        set(_cp_problem "Real tests require KiCad ${COPPERLINE_TESTED_VERSION}; found '${_cp_version}' at ${_cp_cli}.")
       endif()
     else()
       execute_process(COMMAND "${_cp_cli}" version --format commit
@@ -138,11 +153,12 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
         ERROR_QUIET
         TIMEOUT 10)
       string(TOLOWER "${_cp_probe_commit}" _cp_commit)
-      if("${_kicad_commit_probe}" STREQUAL "0"
-         AND "${_cp_commit}" IN_LIST _cp_tested_commits)
+      list(FIND COPPERLINE_TESTED_BUILDS "${_cp_commit}" _cp_commit_index)
+      if("${_kicad_commit_probe}" STREQUAL "0" AND NOT _cp_commit_index EQUAL -1)
         set(_cp_probe_ok TRUE)
       elseif(_cp_problem STREQUAL "")
-        set(_cp_problem "Real tests require a tested KiCad 10.0.8 build (commit e432beac2668303194ba2040274f9e5efe773fc0 or 0000000000000000000000000000000000000000); found commit '${_cp_commit}' at ${_cp_cli}.")
+        string(REPLACE ";" ", " _cp_tested_list "${COPPERLINE_TESTED_BUILDS}")
+        set(_cp_problem "Real tests require a tested KiCad ${COPPERLINE_TESTED_VERSION} build (${_cp_tested_list}); found commit '${_cp_commit}' at ${_cp_cli}.")
       endif()
     endif()
   endif()
@@ -156,14 +172,14 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
     file(TO_CMAKE_PATH "${COPPERLINE_KICAD_SHARE}" COPPERLINE_KICAD_SHARE)
     set(COPPERLINE_KICAD_COMMIT "${_cp_commit}")
     set(_cp_real_kicad ON)
-    message(STATUS "Using tested KiCad 10.0.8 real tests: ${COPPERLINE_KICAD_CLI} (commit ${COPPERLINE_KICAD_COMMIT})")
+    message(STATUS "Using tested KiCad ${COPPERLINE_TESTED_VERSION} real tests: ${COPPERLINE_KICAD_CLI} (commit ${COPPERLINE_KICAD_COMMIT})")
   elseif(COPPERLINE_REAL_KICAD_TESTS STREQUAL "ON")
     if(_cp_problem STREQUAL "")
-      set(_cp_problem "No KiCad 10.0.8 installation found.")
+      set(_cp_problem "No KiCad ${COPPERLINE_TESTED_VERSION} installation found.")
     endif()
-    message(FATAL_ERROR "${_cp_problem} Install KiCad 10.0.8 or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
+    message(FATAL_ERROR "${_cp_problem} Install KiCad ${COPPERLINE_TESTED_VERSION} or set -DCOPPERLINE_KICAD_CLI=... (or -DCOPPERLINE_REAL_KICAD_TESTS=OFF).")
   else()
-    message(STATUS "KiCad 10.0.8 real tests disabled (${_cp_problem}); running synthetic-only tests.")
+    message(STATUS "KiCad ${COPPERLINE_TESTED_VERSION} real tests disabled (${_cp_problem}); running synthetic-only tests.")
   endif()
 endif()
 
@@ -173,7 +189,8 @@ if(BUILD_TESTING)
     engine/src/main.c
     ${COPPERLINE_CORE_SOURCES}
     ${COPPERLINE_PLATFORM_SOURCE})
-  target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src)
+  target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
   if(WIN32)
     target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
@@ -200,6 +217,19 @@ if(BUILD_TESTING)
   target_link_libraries(copperline-unit-tests PRIVATE copperline_core)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
+  target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
+  target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
+  set_target_properties(copperline-fuzz-parser PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-test-engine-wrapper engine/tests/test_engine_wrapper.c)
+  target_link_libraries(copperline-test-engine-wrapper PRIVATE copperline_core)
+  target_include_directories(copperline-test-engine-wrapper PRIVATE engine/src)
+  set_target_properties(copperline-test-engine-wrapper PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  set(_cp_engine_wrapper "$<TARGET_FILE:copperline-test-engine-wrapper>")
 
   if(WIN32)
     add_executable(copperline-win32-fault-tests
@@ -336,6 +366,7 @@ if(BUILD_TESTING)
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
+        "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
@@ -344,6 +375,71 @@ if(BUILD_TESTING)
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
+  copperline_add_installed_case(installed_qualification case_qualification.cmake)
+  set_tests_properties(installed_qualification PROPERTIES TIMEOUT 300)
+  add_test(NAME unit_profile_data
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DMODULE=${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineProfile.cmake"
+      "-DDEFAULT_PROFILE=${COPPERLINE_KICAD_BUILDS_FILE}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_profile_data.cmake")
+  set_tests_properties(unit_profile_data PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_coverage_gate
+    COMMAND ${CMAKE_COMMAND}
+      "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/coverage-gate.cmake"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_coverage_gate.cmake")
+  set_tests_properties(unit_coverage_gate PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_junit_check
+    COMMAND ${CMAKE_COMMAND}
+      "-DCHECK_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/check-junit.cmake"
+      "-DREQUIRED_CASES_FILE=${CMAKE_CURRENT_LIST_DIR}/engine/tests/required_cases.cmake"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_junit_check.cmake")
+  set_tests_properties(unit_junit_check PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_qualification_gate
+    COMMAND ${CMAKE_COMMAND}
+      "-DGATE_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/qualification-gate.cmake"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_qualification_gate.cmake")
+  set_tests_properties(unit_qualification_gate PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_workflow_policy
+    COMMAND ${CMAKE_COMMAND}
+      "-DPOLICY_SCRIPT=${CMAKE_CURRENT_LIST_DIR}/.github/checks/workflow-policy.cmake"
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_workflow_policy.cmake")
+  set_tests_properties(unit_workflow_policy PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_script_policy
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_script_policy.cmake")
+  set_tests_properties(unit_script_policy PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 60
+    LABELS "production;unit;mandatory")
+  add_test(NAME fuzz_replay
+    COMMAND ${CMAKE_COMMAND}
+      "-DFUZZ_EXE=$<TARGET_FILE:copperline-fuzz-parser>"
+      "-DCORPUS_DIR=${CMAKE_SOURCE_DIR}/engine/fuzz/corpus"
+      "-DSYNTHETIC_SHARE=${CMAKE_SOURCE_DIR}/fixtures/synthetic-kicad/share/kicad"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_fuzz_replay.cmake")
+  set_tests_properties(fuzz_replay PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 120
+    LABELS "production;unit;mandatory")
   copperline_add_installed_case(installed_input_preservation case_input_preservation.cmake)
   copperline_add_installed_case(installed_s6_missing_cli case_s6_missing_cli.cmake)
   copperline_add_installed_case(installed_s6_unsupported_version case_s6_unsupported_version.cmake)

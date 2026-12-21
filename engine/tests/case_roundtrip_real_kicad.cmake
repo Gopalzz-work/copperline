@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 if(NOT DEFINED REAL_KICAD_COMMIT OR "${REAL_KICAD_COMMIT}" STREQUAL "")

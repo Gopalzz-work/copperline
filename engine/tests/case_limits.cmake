@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/limits")

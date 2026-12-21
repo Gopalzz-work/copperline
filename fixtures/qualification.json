@@ -1,0 +1,23 @@
+{
+  "schema": "copperline.qualification-fixtures.v1",
+  "fixtures": [
+    {
+      "id": "inspect-mini",
+      "path": "inspect-mini",
+      "files": [
+        {
+          "path": "inspect-mini.kicad_pro",
+          "sha256": "fec84763007a7f28dc2df20515aadf063d007b3fdbc10240677230f9e2788f4d"
+        },
+        {
+          "path": "inspect-mini.kicad_sch",
+          "sha256": "6696401b7210f6421800a0404b207b678be9564fdee5a2ebc41c154344068241"
+        },
+        {
+          "path": "power.kicad_sch",
+          "sha256": "bc4a7e78e142f499a4c530c0b4c7a5e026bf5b93ed1157003c3e7c572fa04df5"
+        }
+      ]
+    }
+  ]
+}

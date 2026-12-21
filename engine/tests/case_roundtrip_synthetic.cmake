@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/roundtrip-synthetic")
@@ -649,5 +650,216 @@ cp_assert_no_partial_output("${base}/copy-total-32m-over" "32 MiB plus one byte"
 cp_snapshot("${base}/budget-total" total_over_after)
 cp_assert_unchanged("${total_over_before}" "${total_over_after}"
   "32 MiB plus one byte source preservation")
+
+# Cover CLI usage errors and POSIX platform error paths through the installed
+# CLI so the hosted coverage gate observes the branches users can reach.
+cp_prepare_roundtrip_project("${base}/cov-project")
+cp_run("${base}/cwd" out_u1 err_u1 res_u1
+  "${CLI}" roundtrip "${base}/cov-project" --copy)
+cp_expect_error("${res_u1}" "${out_u1}" "2" "invalid_input" "usage"
+  "missing option value")
+cp_run("${base}/cwd" out_u2 err_u2 res_u2
+  "${CLI}" roundtrip "${base}/cov-project" --copy "${base}/cov-dest-u2"
+  --copy "${base}/cov-dest-u2b")
+cp_expect_error("${res_u2}" "${out_u2}" "2" "invalid_input" "usage"
+  "duplicate copy option")
+cp_run("${base}/cwd" out_u3 err_u3 res_u3
+  "${CLI}" roundtrip "${base}/cov-project" --copy "${base}/cov-dest-u3"
+  --toolchain-only --toolchain-only)
+cp_expect_error("${res_u3}" "${out_u3}" "2" "invalid_input" "usage"
+  "duplicate mode option")
+cp_run("${base}/cwd" out_u4 err_u4 res_u4
+  "${CLI}" roundtrip "${base}/cov-project" --copy "${base}/cov-dest-u4"
+  --unknown)
+cp_expect_error("${res_u4}" "${out_u4}" "2" "invalid_input" "usage"
+  "unknown option")
+cp_run("${base}/cwd" out_u5 err_u5 res_u5
+  "${CLI}" roundtrip "${base}/cov-project" --copy "${base}/cov-dest-u5"
+  --edit-sheet power.kicad_sch)
+cp_expect_error("${res_u5}" "${out_u5}" "2" "invalid_input" "usage"
+  "partial edit options")
+cp_run("${base}/cwd" out_u6 err_u6 res_u6
+  "${CLI}" roundtrip "${base}/cov-project" "${base}/cov-project"
+  --copy "${base}/cov-dest-u6")
+cp_expect_error("${res_u6}" "${out_u6}" "2" "invalid_input" "usage"
+  "duplicate project path")
+cp_run("${base}/cwd" out_u7 err_u7 res_u7
+  "${CLI}" inspect --part R1)
+cp_expect_error("${res_u7}" "${out_u7}" "2" "invalid_input" "usage"
+  "inspect missing project path")
+cp_run("${base}/cwd" out_u8 err_u8 res_u8
+  "${CLI}" roundtrip "${base}/cov-project" --copy --convert)
+cp_expect_error("${res_u8}" "${out_u8}" "2" "invalid_input" "usage"
+  "option followed by option")
+
+if(NOT WIN32)
+  execute_process(COMMAND id -u OUTPUT_VARIABLE cov_uid
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  set(cov_nonroot TRUE)
+  if(cov_uid STREQUAL "0")
+    set(cov_nonroot FALSE)
+  endif()
+
+  # PATH edge values must not disturb explicit selection.
+  string(REPEAT "x" 1100 cov_long_path)
+  foreach(path_case empty weird)
+    if(path_case STREQUAL "empty")
+      set(cov_path_value "")
+    else()
+      set(cov_path_value ":${cov_long_path}::${base}/empty:")
+    endif()
+    cp_run("${base}/cwd" "out_cov_${path_case}" "err_cov_${path_case}" "res_cov_${path_case}"
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${cov_path_value}"
+      "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+      "KICAD_SHARE=${base}/stub/share/kicad"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "${CLI}" inspect "${base}/cov-project" --part R1)
+    cp_assert_eq("${res_cov_${path_case}}" "0" "PATH edge inspect exit (${err_cov_${path_case}})")
+    cp_json_assert_on("${out_cov_${path_case}}" "PATH edge inspect ok" "ok")
+    cp_assert_empty_stderr("${err_cov_${path_case}}" "PATH edge inspect")
+  endforeach()
+
+  # A destination parent that is a regular file and a read-only parent.
+  file(WRITE "${base}/cov-notdir" "file\n")
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_nd err_nd res_nd
+    roundtrip "${base}/cov-project" --copy "${base}/cov-notdir/dest")
+  cp_expect_error("${res_nd}" "${out_nd}" "2" "invalid_input"
+    "invalid_destination" "destination parent regular file")
+  if(cov_nonroot)
+    file(MAKE_DIRECTORY "${base}/cov-ro-parent")
+    execute_process(COMMAND chmod 555 "${base}/cov-ro-parent")
+    cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_ro err_ro res_ro
+      roundtrip "${base}/cov-project" --copy "${base}/cov-ro-parent/dest")
+    execute_process(COMMAND chmod 755 "${base}/cov-ro-parent")
+    cp_expect_error("${res_ro}" "${out_ro}" "1" "io_error" "write_failed"
+      "read-only destination parent")
+  endif()
+
+  # Nonprintable entry name in the source project.
+  cp_prepare_roundtrip_project("${base}/cov-ctl-entry")
+  string(ASCII 10 cov_nl)
+  file(WRITE "${base}/cov-ctl-entry/bad${cov_nl}name.txt" "x\n")
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_ctl err_ctl res_ctl
+    roundtrip "${base}/cov-ctl-entry" --copy "${base}/cov-ctl-out")
+  cp_expect_error("${res_ctl}" "${out_ctl}" "2" "invalid_input"
+    "unreadable_project" "nonprintable project entry")
+
+  # TMPDIR values that exceed the environment cap or are not a directory.
+  set(cov_huge_tmp "")
+  foreach(i RANGE 1 12)
+    string(APPEND cov_huge_tmp "${cov_long_path}")
+  endforeach()
+  cp_run("${base}/cwd" out_tmp err_tmp res_tmp
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "TMPDIR=${cov_huge_tmp}"
+    "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_expect_error("${res_tmp}" "${out_tmp}" "5" "external_tool_failure"
+    "probe_failed" "oversized TMPDIR")
+  file(WRITE "${base}/cov-tmp-file" "not a directory\n")
+  cp_run("${base}/cwd" out_tmf err_tmf res_tmf
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "TMPDIR=${base}/cov-tmp-file"
+    "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_expect_error("${res_tmf}" "${out_tmf}" "5" "external_tool_failure"
+    "probe_failed" "file TMPDIR")
+
+  # Non-executable and signal-terminated explicit tools.
+  file(WRITE "${base}/cov-noexec" "not executable\n")
+  execute_process(COMMAND chmod 644 "${base}/cov-noexec")
+  cp_run("${base}/cwd" out_ne err_ne res_ne
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/cov-noexec"
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_expect_error("${res_ne}" "${out_ne}" "5" "external_tool_failure"
+    "probe_failed" "non-executable tool")
+  file(MAKE_DIRECTORY "${base}/cov-kill/bin" "${base}/cov-kill/share/kicad")
+  file(WRITE "${base}/cov-kill/bin/kicad-cli" "#!/bin/sh\nkill -9 $$\n")
+  execute_process(COMMAND chmod 755 "${base}/cov-kill/bin/kicad-cli")
+  cp_run("${base}/cwd" out_kl err_kl res_kl
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${base}/cov-kill/bin/kicad-cli"
+    "KICAD_SHARE=${base}/cov-kill/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_expect_error("${res_kl}" "${out_kl}" "5" "external_tool_failure"
+    "probe_failed" "signal-terminated tool")
+
+  if(UNIX AND NOT APPLE)
+    set(cov_long_tmp "${base}/long-tmp")
+    string(LENGTH "${cov_long_tmp}" cov_len)
+    while(cov_len LESS 1015)
+      math(EXPR cov_left "1015 - ${cov_len}")
+      if(cov_left GREATER 200)
+        set(cov_piece_len 200)
+      else()
+        math(EXPR cov_piece_len "${cov_left} - 1")
+      endif()
+      if(cov_piece_len LESS 1)
+        set(cov_piece_len 1)
+      endif()
+      string(REPEAT "d" ${cov_piece_len} cov_piece)
+      string(APPEND cov_long_tmp "/${cov_piece}")
+      string(LENGTH "${cov_long_tmp}" cov_len)
+    endwhile()
+    file(MAKE_DIRECTORY "${cov_long_tmp}")
+    cp_run("${base}/cwd" out_lt err_lt res_lt
+      "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "ProgramFiles=${base}/empty"
+      "TMPDIR=${cov_long_tmp}"
+      "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+      "KICAD_SHARE=${base}/stub/share/kicad"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "${CLI}" inspect "${base}/cov-project" --part R1)
+    cp_expect_error("${res_lt}" "${out_lt}" "5" "external_tool_failure"
+      "probe_failed" "long TMPDIR")
+    file(REMOVE_RECURSE "${cov_long_tmp}")
+  endif()
+
+  cp_run("${base}/cwd" out_cov_missing_tmp err_cov_missing_tmp
+      res_cov_missing_tmp
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "TMPDIR=${base}/missing-tmpdir"
+    "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_expect_error("${res_cov_missing_tmp}" "${out_cov_missing_tmp}" "5"
+    "external_tool_failure" "probe_failed" "missing TMPDIR")
+
+  cp_run("${base}/cwd" out_cov_rel_tmp err_cov_rel_tmp res_cov_rel_tmp
+    "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty"
+    "ProgramFiles=${base}/empty"
+    "TMPDIR=relative-tmp"
+    "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
+    "KICAD_SHARE=${base}/stub/share/kicad"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "${CLI}" inspect "${base}/cov-project" --part R1)
+  cp_assert_eq("${res_cov_rel_tmp}" "0"
+    "relative TMPDIR inspect exit (${err_cov_rel_tmp})")
+  cp_json_assert_on("${out_cov_rel_tmp}" "relative TMPDIR inspect ok" "ok")
+  cp_assert_empty_stderr("${err_cov_rel_tmp}" "relative TMPDIR inspect")
+endif()
 
 message(STATUS "PASS installed_roundtrip_synthetic")

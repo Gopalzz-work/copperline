@@ -1,3 +1,4 @@
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 set(base "${WORK}/roundtrip-upgrade")
@@ -1401,5 +1402,52 @@ cp_assert_no_partial_output("${base}/copy-r5-replace-over" "R5 replacement one b
 cp_snapshot("${base}/r5-replace-over-src" r5_re_over_after)
 cp_assert_unchanged("${r5_re_over_before}" "${r5_re_over_after}"
   "R5 replacement one byte over source preservation")
+
+# Cover POSIX staged verification and cleanup failure paths through the
+# installed CLI: permission failures, unexpected entry names, entry budgets
+# and a read-only destination parent.
+if(UNIX AND NOT WIN32)
+  execute_process(COMMAND id -u OUTPUT_VARIABLE cov_uid
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(cov_uid STREQUAL "0")
+    message(STATUS "SKIP staged failure coverage paths as root; hosted non-root job covers them")
+  else()
+    foreach(cov_mode chmod-file chmod-sheet chmod-subdir chmod-root
+                     newline-entry long-entry many-entries chmod-parent)
+      string(REPLACE "-" "_" cov_var "${cov_mode}")
+      cp_make_old_project("${base}/cov-${cov_mode}-src")
+      cp_install_stub("${base}/cov-${cov_mode}" "10.0.8" "${official}")
+      file(WRITE "${base}/cov-${cov_mode}/bin/stub-upgrade" "upgrade\n")
+      file(WRITE "${base}/cov-${cov_mode}/bin/stub-upgrade-${cov_mode}"
+        "${cov_mode}\n")
+      cp_run_stub("${base}/cov-${cov_mode}" "${base}/empty" "${base}/cwd"
+        out_cov_${cov_var} err_cov_${cov_var} res_cov_${cov_var}
+        roundtrip "${base}/cov-${cov_mode}-src"
+        --copy "${base}/cov-${cov_mode}-out" --convert)
+      if(cov_mode MATCHES "^chmod-(file|sheet)$"
+         OR cov_mode STREQUAL "newline-entry")
+        cp_expect_error("${res_cov_${cov_var}}" "${out_cov_${cov_var}}" "5"
+          "external_tool_failure" "conversion_mismatch"
+          "staged failure coverage ${cov_mode}")
+      else()
+        cp_expect_error("${res_cov_${cov_var}}" "${out_cov_${cov_var}}" "1"
+          "io_error" "cleanup_failed" "staged failure coverage ${cov_mode}")
+      endif()
+      if(cov_mode STREQUAL "chmod-parent")
+        execute_process(COMMAND chmod 755 "${base}")
+      endif()
+      if(IS_DIRECTORY "${base}/cov-${cov_mode}-out.copperline-stage")
+        execute_process(COMMAND chmod 755
+          "${base}/cov-${cov_mode}-out.copperline-stage")
+        execute_process(COMMAND chmod -R u+rwX
+          "${base}/cov-${cov_mode}-out.copperline-stage")
+        file(REMOVE_RECURSE "${base}/cov-${cov_mode}-out.copperline-stage")
+      endif()
+      if(EXISTS "${base}/cov-${cov_mode}-out")
+        file(REMOVE_RECURSE "${base}/cov-${cov_mode}-out")
+      endif()
+    endforeach()
+  endif()
+endif()
 
 message(STATUS "PASS installed_roundtrip_upgrade_synthetic")

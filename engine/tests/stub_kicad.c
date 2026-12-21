@@ -764,6 +764,126 @@ static int create_deep_extra(const char *sheet_path)
     return 0;
 }
 
+#ifndef COPPERLINE_TEST_WINDOWS
+static int chmod_stage_target(const char *sheet_path, const char *relative,
+                              mode_t mode)
+{
+    char path[CP_PATH_CAP];
+    if (stage_file_path(sheet_path, relative, path) != 0) {
+        return 1;
+    }
+    return chmod(path, mode) == 0 ? 0 : 1;
+}
+
+static int chmod_stage_root(const char *sheet_path, mode_t mode)
+{
+    char root[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, root)) {
+        return 1;
+    }
+    return chmod(root, mode) == 0 ? 0 : 1;
+}
+
+static int chmod_stage_parent(const char *sheet_path, mode_t mode)
+{
+    char root[CP_PATH_CAP];
+    char parent[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, root) || !cp_path_dirname(parent, root)) {
+        return 1;
+    }
+    return chmod(parent, mode) == 0 ? 0 : 1;
+}
+
+static int create_named_stage_file(const char *sheet_path, const char *name)
+{
+    char root[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    if (!stage_root_for_sheet(sheet_path, root)) {
+        return 1;
+    }
+    CpText text;
+    cp_text_init(&text, path, sizeof path);
+    cp_text_add(&text, root);
+    cp_text_add(&text, "/");
+    cp_text_add(&text, name);
+    if (text.failed) {
+        return 1;
+    }
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return 1;
+    }
+    bool wrote = fputs("x\n", file) != EOF;
+    return (bool)(wrote && fclose(file) == 0) ? 0 : 1;
+}
+
+static int create_many_stage_files(const char *sheet_path)
+{
+    for (unsigned i = 0U; i < 4098U; ++i) {
+        char name[64] = {0};
+        CpText label;
+        cp_text_init(&label, name, sizeof name);
+        cp_text_add(&label, "many-");
+        cp_text_uint(&label, (unsigned long long)i);
+        cp_text_add(&label, ".tmp");
+        if (label.failed || create_named_stage_file(sheet_path, name) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int apply_upgrade_stage_modes(const char *directory,
+                                     const char *sheet_path)
+{
+    if (marker_present(directory, "stub-upgrade-chmod-file")
+        && chmod_stage_target(sheet_path, "roundtrip-mini.kicad_dru", 0) != 0) {
+        return 1;
+    }
+    if (find_text(sheet_path, "nested/leaf.kicad_sch") == NULL) {
+        return 0;
+    }
+    if (marker_present(directory, "stub-upgrade-newline-entry")) {
+        char bad_name[] = "bad\nfile.tmp";
+        if (create_named_stage_file(sheet_path, bad_name) != 0) {
+            return 1;
+        }
+    }
+    if (marker_present(directory, "stub-upgrade-long-entry")) {
+        char long_name[CP_NAME_CAP + 8] = {0};
+        for (size_t i = 0U; i < 130U; ++i) {
+            long_name[i] = 'n';
+        }
+        if (create_named_stage_file(sheet_path, long_name) != 0) {
+            return 1;
+        }
+    }
+    if (marker_present(directory, "stub-upgrade-many-entries")
+        && create_many_stage_files(sheet_path) != 0) {
+        return 1;
+    }
+    if (marker_present(directory, "stub-upgrade-chmod-parent")
+        && chmod_stage_parent(sheet_path,
+            (mode_t)(S_IRUSR | S_IRGRP | S_IROTH
+                     | S_IXUSR | S_IXGRP | S_IXOTH)) != 0) {
+        return 1;
+    }
+    if (marker_present(directory, "stub-upgrade-chmod-root")
+        && chmod_stage_root(sheet_path, 0) != 0) {
+        return 1;
+    }
+    if (marker_present(directory, "stub-upgrade-chmod-subdir")
+        && chmod_stage_target(sheet_path, "nested", 0) != 0) {
+        return 1;
+    }
+    if (marker_present(directory, "stub-upgrade-chmod-sheet")
+        && chmod(sheet_path, 0) != 0) {
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 static int run_upgrade_stub(const char *directory, int argc, char **argv)
 {
     if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
@@ -853,7 +973,14 @@ static int run_stub(const char *directory, int argc, char **argv)
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2
         && cp_text_is(argv[1], "sch")) {
-        return run_upgrade_stub(directory, argc, argv);
+        int upgrade_status = run_upgrade_stub(directory, argc, argv);
+#ifndef COPPERLINE_TEST_WINDOWS
+        if (upgrade_status == 0 && argc == 4
+            && apply_upgrade_stage_modes(directory, argv[3]) != 0) {
+            return 2;
+        }
+#endif
+        return upgrade_status;
     }
     return run_version_probe(directory, argc, argv);
 }
