@@ -94,9 +94,18 @@ if [[ ! -s "$out/coverage.json" ]]; then
 fi
 gate="$out/gate.json"
 rm -f -- "$gate"
+reference_args=()
+if [[ -n "${COVERAGE_REFERENCE_EXPORT:-}" || -n "${COVERAGE_REFERENCE_LOG:-}" ]]; then
+  if [[ -z "${COVERAGE_REFERENCE_EXPORT:-}" || -z "${COVERAGE_REFERENCE_LOG:-}" ]]; then
+    fail "COVERAGE_REFERENCE_EXPORT and COVERAGE_REFERENCE_LOG must be set together"
+  fi
+  reference_args+=("-DREFERENCE_EXPORT=$COVERAGE_REFERENCE_EXPORT" "-DREFERENCE_LOG=$COVERAGE_REFERENCE_LOG")
+fi
 set +e
 cmake "-DCOVERAGE_JSON=$out/coverage.json" \
   "-DTHRESHOLDS=$repo_root/engine/coverage-baseline.json" \
+  "-DSOURCE_ROOT=$repo_root" \
+  "${reference_args[@]}" \
   "-DRESULT=$gate" -P .github/checks/coverage-gate.cmake 2>&1 | tee -a "$log"
 gate_rc=${PIPESTATUS[0]}
 set -e
