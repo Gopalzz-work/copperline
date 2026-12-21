@@ -26,6 +26,8 @@ void cp_test_set_rename_unsupported(bool unavailable);
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
+static int check_bool(bool condition, const char *label, const char *what);
+
 #ifdef COPPERLINE_PLATFORM_LINUX
 int cp_test_group_state(pid_t pgid, const char *proc_root,
                         unsigned scan_cap, unsigned *work);
@@ -616,6 +618,67 @@ static int run_spawn_malformed_cases(const SpawnArgsFixture *fx,
     return failures;
 }
 
+static int run_spawn_validation_cases(const SpawnArgsFixture *fx,
+                                      const char *label)
+{
+    const char *echo_argv[] = {"/bin/echo", "ok", NULL};
+    char out[16] = {0};
+    size_t out_len = 0U;
+    int exit_code = -1;
+    int failures = 0;
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 1000U, fx->root,
+                                                     fx->root, NULL, sizeof out,
+                                                     &out_len, &exit_code)
+                               == CP_SPAWN_FAILED, label,
+                           "NULL spawn output accepted");
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 1000U, fx->root,
+                                                     fx->root, out, sizeof out,
+                                                     NULL, &exit_code)
+                               == CP_SPAWN_FAILED, label,
+                           "NULL spawn length accepted");
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 1000U, fx->root,
+                                                     fx->root, out, sizeof out,
+                                                     &out_len, NULL)
+                               == CP_SPAWN_FAILED, label,
+                           "NULL spawn exit code accepted");
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 1000U, fx->root,
+                                                     fx->root, out, 0U,
+                                                     &out_len, &exit_code)
+                               == CP_SPAWN_FAILED, label,
+                           "zero spawn capacity accepted");
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 99U, fx->root,
+                                                     fx->root, out, sizeof out,
+                                                     &out_len, &exit_code)
+                               == CP_SPAWN_FAILED, label,
+                           "below-minimum timeout accepted");
+    failures += check_bool(cp_platform_spawn_capture(echo_argv, 60001U,
+                                                     fx->root, fx->root, out,
+                                                     sizeof out, &out_len,
+                                                     &exit_code)
+                               == CP_SPAWN_FAILED, label,
+                           "above-maximum timeout accepted");
+    out[0] = '\0';
+    out_len = 0U;
+    exit_code = -1;
+    CpSpawnResult result = cp_platform_spawn_capture(echo_argv, 1000U, NULL,
+                                                     NULL, out, sizeof out,
+                                                     &out_len, &exit_code);
+    failures += check_bool(result == CP_SPAWN_OK && exit_code == 0
+                               && out_len == 3U
+                               && strcmp(out, "ok\n") == 0, label,
+                           "unconfined spawn with NULL roots failed");
+    out[0] = '\0';
+    out_len = 0U;
+    exit_code = -1;
+    result = cp_platform_spawn_capture(echo_argv, 1000U, "", "", out,
+                                       sizeof out, &out_len, &exit_code);
+    failures += check_bool(result == CP_SPAWN_OK && exit_code == 0
+                               && out_len == 3U
+                               && strcmp(out, "ok\n") == 0, label,
+                           "unconfined spawn with empty roots failed");
+    return failures;
+}
+
 static int run_spawn_args_test(const char *argv0)
 {
     const char *label = "subprocess argument boundary";
@@ -647,6 +710,9 @@ static int run_spawn_args_test(const char *argv0)
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
+    }
+    if (failure == 0) {
+        failure = run_spawn_validation_cases(&fx, label);
     }
     cleanup_quiet(marker7, false);
     cleanup_quiet(marker8, false);
@@ -2111,6 +2177,1677 @@ static int run_write_adapter_tests(void)
     return failures;
 }
 
+static int check_bool(bool condition, const char *label, const char *what)
+{
+    if (condition) {
+        return 0;
+    }
+    return fail_text(label, what);
+}
+
+static int run_path_boundary_tests(void)
+{
+    const char *label = "platform path boundaries";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-path-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char file[CP_PATH_CAP];
+    char dir[CP_PATH_CAP];
+    char missing[CP_PATH_CAP];
+    char fifo[CP_PATH_CAP];
+    char loop_a[CP_PATH_CAP];
+    char loop_b[CP_PATH_CAP];
+    char loop_child[CP_PATH_CAP];
+    char under_file[CP_PATH_CAP];
+    char sibling[CP_PATH_CAP];
+    char slash_root[CP_PATH_CAP];
+    int failures = 0;
+    if (!join_to(file, root, "file.txt")
+        || !join_to(dir, root, "sub")
+        || !join_to(missing, root, "missing")
+        || !join_to(fifo, root, "pipe")
+        || !join_to(loop_a, root, "loop-a")
+        || !join_to(loop_b, root, "loop-b")
+        || !join_to(loop_child, loop_a, "child")
+        || !join_to(under_file, file, "child")
+        || !cp_copy(sibling, sizeof sibling, root)
+        || !cp_append(sibling, sizeof sibling, "x")
+        || !cp_copy(slash_root, sizeof slash_root, root)
+        || !cp_append(slash_root, sizeof slash_root, "/")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0 && (write_test_file(file, "abc", label) != 0
+        || mkdir(dir, S_IRWXU) != 0
+        || mkfifo(fifo, S_IRUSR | S_IWUSR) != 0
+        || symlink("loop-b", loop_a) != 0
+        || symlink("loop-a", loop_b) != 0)) {
+        failures = fail_text(label, "fixture setup failed");
+    }
+    if (failures == 0) {
+        failures += check_bool(cp_platform_is_path_separator('/'), label,
+                               "slash separator rejected");
+        failures += check_bool(!cp_platform_is_path_separator('\\'), label,
+                               "backslash separator accepted");
+        failures += check_bool(!cp_platform_is_path_separator('\0'), label,
+                               "NUL separator accepted");
+        failures += check_bool(!cp_platform_is_path_separator('a'), label,
+                               "letter separator accepted");
+        failures += check_bool(!cp_platform_is_absolute(NULL), label,
+                               "NULL path absolute");
+        failures += check_bool(!cp_platform_is_absolute(""), label,
+                               "empty path absolute");
+        failures += check_bool(cp_platform_is_absolute("/tmp"), label,
+                               "absolute path rejected");
+        failures += check_bool(!cp_platform_is_absolute("tmp"), label,
+                               "relative path accepted");
+        failures += check_bool(cp_platform_path_kind(NULL) == CP_FS_ERROR,
+                               label, "NULL path kind");
+        failures += check_bool(cp_platform_path_kind("") == CP_FS_ERROR,
+                               label, "empty path kind");
+        failures += check_bool(cp_platform_path_kind("\x01") == CP_FS_ERROR,
+                               label, "control path kind");
+        failures += check_bool(cp_platform_path_kind(file) == CP_FS_FILE,
+                               label, "file kind");
+        failures += check_bool(cp_platform_path_kind(dir) == CP_FS_DIR,
+                               label, "directory kind");
+        failures += check_bool(cp_platform_path_kind(missing) == CP_FS_NONE,
+                               label, "missing kind");
+        failures += check_bool(cp_platform_path_kind(under_file) == CP_FS_NONE,
+                               label, "ENOTDIR kind");
+        failures += check_bool(cp_platform_path_kind(fifo) == CP_FS_ERROR,
+                               label, "fifo kind");
+        failures += check_bool(cp_platform_path_kind(loop_child) == CP_FS_ERROR,
+                               label, "loop kind");
+    }
+    if (failures == 0) {
+        char out[CP_PATH_CAP] = {0};
+        failures += check_bool(!cp_platform_canonical(NULL, root), label,
+                               "NULL canonical output accepted");
+        failures += check_bool(!cp_platform_canonical(out, NULL), label,
+                               "NULL canonical path accepted");
+        failures += check_bool(!cp_platform_canonical(out, ""), label,
+                               "empty canonical path accepted");
+        failures += check_bool(!cp_platform_canonical(out, missing), label,
+                               "missing canonical path accepted");
+        failures += check_bool(!cp_platform_canonical(out, loop_a), label,
+                               "loop canonical path accepted");
+        failures += check_bool(cp_platform_canonical(out, root)
+                                   && cp_platform_paths_equal(out, root),
+                               label, "canonical root differs");
+    }
+    if (failures == 0) {
+        char over_a[CP_PATH_CAP];
+        char over_b[CP_PATH_CAP];
+        (void)memset(over_a, 'q', sizeof over_a);
+        (void)memset(over_b, 'q', sizeof over_b);
+        failures += check_bool(!cp_platform_paths_equal(NULL, root), label,
+                               "NULL left path equal");
+        failures += check_bool(!cp_platform_paths_equal(root, NULL), label,
+                               "NULL right path equal");
+        failures += check_bool(!cp_platform_paths_equal("", root), label,
+                               "empty left path equal");
+        failures += check_bool(!cp_platform_paths_equal(root, ""), label,
+                               "empty right path equal");
+        failures += check_bool(cp_platform_paths_equal("abc", "abc"), label,
+                               "identical paths differ");
+        failures += check_bool(!cp_platform_paths_equal("abc", "abcd"), label,
+                               "prefix paths equal");
+        failures += check_bool(!cp_platform_paths_equal("abcd", "abce"), label,
+                               "different paths equal");
+        failures += check_bool(!cp_platform_paths_equal(over_a, over_b), label,
+                               "unterminated paths equal");
+    }
+    if (failures == 0) {
+        failures += check_bool(!cp_platform_is_within(NULL, root), label,
+                               "NULL root within");
+        failures += check_bool(!cp_platform_is_within(root, NULL), label,
+                               "NULL path within");
+        failures += check_bool(!cp_platform_is_within("", root), label,
+                               "empty root within");
+        failures += check_bool(cp_platform_is_within(root, root), label,
+                               "root not within itself");
+        failures += check_bool(cp_platform_is_within(root, file), label,
+                               "child not within root");
+        failures += check_bool(!cp_platform_is_within(root, sibling), label,
+                               "sibling prefix within root");
+        failures += check_bool(cp_platform_is_within(slash_root, file), label,
+                               "trailing slash root rejected child");
+        failures += check_bool(cp_platform_is_within("/", "/tmp"), label,
+                               "filesystem root rejected child");
+    }
+    if (failures == 0) {
+        const char *env_name = "COPPERLINE_C1_POSIX_ENV";
+        char env_out[16] = {0};
+        if (unsetenv(env_name) != 0) {
+            failures += fail_text(label, "environment unset failed");
+        }
+        failures += check_bool(cp_platform_env_get(NULL, env_out,
+                                                    sizeof env_out)
+                                   == CP_ENV_ABSENT, label, "NULL key accepted");
+        failures += check_bool(cp_platform_env_get(env_name, NULL,
+                                                    sizeof env_out)
+                                   == CP_ENV_ABSENT, label, "NULL output accepted");
+        failures += check_bool(cp_platform_env_get(env_name, env_out, 0U)
+                                   == CP_ENV_ABSENT, label, "zero cap accepted");
+        failures += check_bool(cp_platform_env_get(env_name, env_out,
+                                                    sizeof env_out)
+                                   == CP_ENV_ABSENT && env_out[0] == '\0',
+                               label, "absent env differed");
+        if (failures == 0 && setenv(env_name, "", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+            failures += fail_text(label, "environment empty set failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_env_get(env_name, env_out,
+                                                        sizeof env_out)
+                                       == CP_ENV_ABSENT && env_out[0] == '\0',
+                                   label, "empty env differed");
+        }
+        if (failures == 0 && setenv(env_name, "value", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+            failures += fail_text(label, "environment set failed");
+        }
+        if (failures == 0) {
+            env_out[0] = 'x';
+            failures += check_bool(cp_platform_env_get(env_name, env_out, 6U)
+                                       == CP_ENV_OK
+                                       && strcmp(env_out, "value") == 0,
+                                   label, "valid env differed");
+            env_out[0] = 'x';
+            failures += check_bool(cp_platform_env_get(env_name, env_out, 5U)
+                                       == CP_ENV_OVER_LIMIT
+                                       && env_out[0] == '\0',
+                                   label, "over-limit env accepted");
+        }
+        (void)unsetenv(env_name);
+    }
+    if (failures == 0) {
+        uint64_t first = 0U;
+        uint64_t second = 0U;
+        failures += check_bool(!cp_platform_clock_ms(NULL), label,
+                               "NULL clock accepted");
+        failures += check_bool(cp_platform_clock_ms(&first)
+                                   && cp_platform_clock_ms(&second)
+                                   && second >= first,
+                               label, "monotonic clock failed");
+        cp_platform_sleep_ms(0U);
+    }
+    if (failures == 0) {
+        char names[16][CP_NAME_CAP];
+        size_t count = 99U;
+        failures += check_bool(cp_platform_list_names(NULL, names, 16U, &count)
+                                   == CP_SCAN_ERROR && count == 0U,
+                               label, "NULL list directory accepted");
+        failures += check_bool(cp_platform_list_names(root, NULL, 16U, &count)
+                                   == CP_SCAN_ERROR, label,
+                               "NULL list buffer accepted");
+        failures += check_bool(cp_platform_list_names(root, names, 0U, &count)
+                                   == CP_SCAN_ERROR, label,
+                               "zero list capacity accepted");
+        failures += check_bool(cp_platform_list_names(missing, names, 16U,
+                                                       &count)
+                                   == CP_SCAN_ERROR, label,
+                               "missing list directory accepted");
+        failures += check_bool(cp_platform_list_names(file, names, 16U, &count)
+                                   == CP_SCAN_ERROR, label,
+                               "file list directory accepted");
+        failures += check_bool(cp_platform_list_names(loop_a, names, 16U,
+                                                       &count)
+                                   == CP_SCAN_ERROR, label,
+                               "link list directory accepted");
+        failures += check_bool(cp_platform_list_names(root, names, 16U, &count)
+                                   == CP_SCAN_OK && count == 5U,
+                               label, "complete list count differed");
+        failures += check_bool(cp_platform_list_names(root, names, 1U, &count)
+                                   == CP_SCAN_TRUNCATED && count == 0U,
+                               label, "truncated list status differed");
+        failures += check_bool(cp_platform_list_names(root, names, 16U, NULL)
+                                   == CP_SCAN_OK, label,
+                               "list without count failed");
+    }
+    if (failures == 0) {
+        CpDiscoveredCli found[1] = {0};
+        bool limit = true;
+        bool scan_error = true;
+        failures += check_bool(cp_platform_discover_kicad(NULL, 1U, &limit,
+                                                          &scan_error) == 0U
+                                   && !limit && !scan_error, label,
+                               "NULL discovery output accepted");
+        failures += check_bool(cp_platform_discover_kicad(found, 0U, NULL, NULL)
+                                   == 0U, label, "zero discovery capacity differed");
+        size_t found_count = cp_platform_discover_kicad(found, 1U, NULL, NULL);
+        failures += check_bool(found_count <= 1U, label,
+                               "discovery count exceeded capacity");
+    }
+    cleanup_quiet(loop_a, false);
+    cleanup_quiet(loop_b, false);
+    cleanup_quiet(fifo, false);
+    cleanup_quiet(file, false);
+    cleanup_quiet(dir, true);
+    if (cleanup_result(root, true) != 0 && failures == 0) {
+        failures = fail_text(label, "fixture cleanup failed");
+    }
+    return failures;
+}
+
+static int run_file_boundary_tests(void)
+{
+    const char *label = "platform file boundaries";
+    char root[CP_PATH_CAP] = {0};
+    char outside[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-file-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)
+        || !cp_copy(outside, sizeof outside, "/tmp/copperline-file-out-XXXXXX")
+        || mkdtemp(outside) == NULL || !canonicalize_fixture_root(outside)) {
+        cleanup_quiet(root, true);
+        cleanup_quiet(outside, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char data[CP_PATH_CAP];
+    char empty[CP_PATH_CAP];
+    char sub[CP_PATH_CAP];
+    char pipe_path[CP_PATH_CAP];
+    char link_in[CP_PATH_CAP];
+    char link_out[CP_PATH_CAP];
+    char outside_file[CP_PATH_CAP];
+    char under_data[CP_PATH_CAP];
+    char missing[CP_PATH_CAP];
+    char loop_a[CP_PATH_CAP];
+    char loop_b[CP_PATH_CAP];
+    char loop_child[CP_PATH_CAP];
+    char no_parent[CP_PATH_CAP];
+    char created[CP_PATH_CAP];
+    char unconfined_null[CP_PATH_CAP];
+    char unconfined_empty[CP_PATH_CAP];
+    char big_path[CP_PATH_CAP];
+    char del_file[CP_PATH_CAP];
+    char del_link[CP_PATH_CAP];
+    char del_dir[CP_PATH_CAP];
+    char nonempty[CP_PATH_CAP];
+    char nonempty_child[CP_PATH_CAP];
+    char newdir[CP_PATH_CAP];
+    char rename_target[CP_PATH_CAP];
+    int failures = 0;
+    if (!join_to(data, root, "data.txt")
+        || !join_to(empty, root, "empty.txt")
+        || !join_to(sub, root, "sub")
+        || !join_to(pipe_path, root, "pipe")
+        || !join_to(link_in, root, "link-in")
+        || !join_to(link_out, root, "link-out")
+        || !join_to(outside_file, outside, "outside.txt")
+        || !join_to(under_data, data, "child")
+        || !join_to(missing, root, "missing.txt")
+        || !join_to(loop_a, root, "loop-a")
+        || !join_to(loop_b, root, "loop-b")
+        || !join_to(loop_child, loop_a, "child")
+        || !join_to(no_parent, root, "missing-dir/file.txt")
+        || !join_to(created, root, "created.txt")
+        || !join_to(unconfined_null, root, "unconfined-null.txt")
+        || !join_to(unconfined_empty, root, "unconfined-empty.txt")
+        || !join_to(big_path, root, "big.bin")
+        || !join_to(del_file, root, "del-file.txt")
+        || !join_to(del_link, root, "del-link")
+        || !join_to(del_dir, root, "del-dir")
+        || !join_to(nonempty, root, "nonempty")
+        || !join_to(nonempty_child, nonempty, "child.txt")
+        || !join_to(newdir, root, "newdir")
+        || !join_to(rename_target, root, "rename-target.txt")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0) {
+        if (write_test_file(data, "abc", label) != 0
+            || write_test_file(empty, "", label) != 0
+            || write_test_file(outside_file, "secret", label) != 0
+            || mkdir(sub, S_IRWXU) != 0
+            || mkfifo(pipe_path, S_IRUSR | S_IWUSR) != 0
+            || symlink("data.txt", link_in) != 0
+            || symlink(outside_file, link_out) != 0
+            || symlink("loop-b", loop_a) != 0
+            || symlink("loop-a", loop_b) != 0
+            || mkdir(nonempty, S_IRWXU) != 0) {
+            failures = fail_text(label, "fixture setup failed");
+        }
+    }
+    if (failures == 0) {
+        CpPlatformFile file;
+        CpPlatformFile closed = {-1, NULL, false, {0}};
+        char buf[8] = {0};
+        size_t got = 7U;
+        failures += check_bool(cp_platform_file_open(NULL, root, data)
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL file accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, NULL)
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL open path accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, "")
+                                   == CP_FILE_UNREADABLE, label,
+                               "empty open path accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, "\x01")
+                                   == CP_FILE_UNREADABLE, label,
+                               "control open path accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, missing)
+                                   == CP_FILE_MISSING, label,
+                               "missing open result differed");
+        failures += check_bool(cp_platform_file_open(&file, root, under_data)
+                                   == CP_FILE_MISSING, label,
+                               "ENOTDIR open result differed");
+        failures += check_bool(cp_platform_file_open(&file, root, sub)
+                                   == CP_FILE_UNREADABLE, label,
+                               "directory open accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, pipe_path)
+                                   == CP_FILE_UNREADABLE, label,
+                               "fifo open accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, link_out)
+                                   == CP_FILE_UNREADABLE, label,
+                               "escaping link open accepted");
+        failures += check_bool(cp_platform_file_open(&file, root, link_in)
+                                   == CP_FILE_OK
+                                   && cp_platform_file_close(&file), label,
+                               "internal link open failed");
+        failures += check_bool(cp_platform_file_open(&file, NULL, data)
+                                   == CP_FILE_OK
+                                   && cp_platform_file_close(&file), label,
+                               "unconfined open failed");
+        failures += check_bool(cp_platform_file_open(&file, "", data)
+                                   == CP_FILE_OK
+                                   && cp_platform_file_close(&file), label,
+                               "empty-root open failed");
+        if (failures == 0
+            && cp_platform_file_open(&file, root, data) != CP_FILE_OK) {
+            failures = fail_text(label, "data open failed");
+        }
+        if (failures == 0) {
+            got = 7U;
+            failures += check_bool(cp_platform_file_read(NULL, buf, sizeof buf,
+                                                         &got)
+                                       == CP_FILE_UNREADABLE && got == 0U,
+                                   label, "NULL file read accepted");
+            failures += check_bool(cp_platform_file_read(&file, NULL,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "NULL read buffer accepted");
+            failures += check_bool(cp_platform_file_read(&file, buf, 0U, &got)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "zero read cap accepted");
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, NULL)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "NULL read count accepted");
+            failures += check_bool(cp_platform_file_read(&file, buf, 2U, &got)
+                                       == CP_FILE_OK && got == 2U
+                                       && buf[0] == 'a' && buf[1] == 'b',
+                                   label, "partial read differed");
+            buf[0] = '\0';
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 1U
+                                       && buf[0] == 'c',
+                                   label, "second read differed");
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 0U, label,
+                                   "EOF read differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "data close failed");
+            failures += check_bool(!cp_platform_file_close(&file), label,
+                                   "double close accepted");
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "closed file read accepted");
+            failures += check_bool(!cp_platform_file_close(NULL), label,
+                                   "NULL close accepted");
+            failures += check_bool(cp_platform_file_read(&closed, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "unopened file read accepted");
+            failures += check_bool(!cp_platform_file_close(&closed), label,
+                                   "unopened close accepted");
+            failures += check_bool(cp_platform_file_write(&closed, "x", 1U)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "unopened write accepted");
+        }
+        if (failures == 0
+            && cp_platform_file_open(&file, root, empty) != CP_FILE_OK) {
+            failures = fail_text(label, "empty open failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 0U, label,
+                                   "empty file read differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "empty file close failed");
+        }
+        failures += check_bool(cp_platform_file_create(NULL, root, created)
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL create handle accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, NULL)
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL create path accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, "")
+                                   == CP_FILE_UNREADABLE, label,
+                               "empty create path accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, "\x01")
+                                   == CP_FILE_UNREADABLE, label,
+                               "control create path accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, "/")
+                                   == CP_FILE_UNREADABLE, label,
+                               "root create path accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, no_parent)
+                                   == CP_FILE_UNREADABLE, label,
+                               "missing-parent create accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, sub)
+                                   == CP_FILE_UNREADABLE, label,
+                               "directory create accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, link_out)
+                                   == CP_FILE_UNREADABLE, label,
+                               "escaping create accepted");
+        failures += check_bool(cp_platform_file_create(&file, root, link_in)
+                                   == CP_FILE_UNREADABLE, label,
+                               "existing link create accepted");
+        if (failures == 0
+            && cp_platform_file_create(&file, root, created) != CP_FILE_OK) {
+            failures = fail_text(label, "create failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "write-only read accepted");
+            failures += check_bool(cp_platform_file_write(NULL, "x", 1U)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "NULL write handle accepted");
+            failures += check_bool(cp_platform_file_write(&file, NULL, 1U)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "NULL write data accepted");
+            failures += check_bool(cp_platform_file_write(&file, NULL, 0U)
+                                       == CP_FILE_OK, label,
+                                   "zero-length NULL write failed");
+            failures += check_bool(cp_platform_file_write(&file, "abc", 3U)
+                                       == CP_FILE_OK, label, "write failed");
+            unsigned long long size = 0ULL;
+            failures += check_bool(cp_platform_file_size_handle(&file, &size)
+                                       && size == 3ULL, label,
+                                   "handle size differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "created close failed");
+            failures += check_bool(cp_platform_file_create(&file, root,
+                                                           created)
+                                       == CP_FILE_UNREADABLE, label,
+                                   "existing create accepted");
+        }
+        if (failures == 0
+            && cp_platform_file_open(&file, root, created) != CP_FILE_OK) {
+            failures = fail_text(label, "created reopen failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 3U
+                                       && strcmp(buf, "abc") == 0, label,
+                                   "created content differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "reopened close failed");
+        }
+        if (failures == 0
+            && cp_platform_file_create(&file, NULL, unconfined_null)
+                   != CP_FILE_OK) {
+            failures = fail_text(label, "NULL-root create failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_write(&file, "free", 4U)
+                                       == CP_FILE_OK
+                                       && cp_platform_file_close(&file), label,
+                                   "NULL-root write failed");
+        }
+        if (failures == 0
+            && cp_platform_file_create(&file, "", unconfined_empty)
+                   != CP_FILE_OK) {
+            failures = fail_text(label, "empty-root create failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_write(&file, "free2", 5U)
+                                       == CP_FILE_OK
+                                       && cp_platform_file_close(&file), label,
+                                   "empty-root write failed");
+        }
+    }
+    if (failures == 0) {
+        static char big_data[65537];
+        (void)memset(big_data, 'z', sizeof big_data);
+        CpPlatformFile file;
+        char buf[4] = {0};
+        size_t got = 0U;
+        if (cp_platform_file_create(&file, root, big_path) != CP_FILE_OK) {
+            failures = fail_text(label, "big create failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_write(&file, big_data,
+                                                           sizeof big_data)
+                                       == CP_FILE_OK, label,
+                                   "large write failed");
+            unsigned long long size = 0ULL;
+            failures += check_bool(cp_platform_file_size_handle(&file, &size)
+                                       && size == 65537ULL, label,
+                                   "large write size differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "big close failed");
+        }
+        if (failures == 0
+            && cp_platform_file_open(&file, root, big_path) != CP_FILE_OK) {
+            failures = fail_text(label, "big open failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(cp_platform_file_read(&file, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 4U
+                                       && memcmp(buf, "zzzz", 4U) == 0,
+                                   label, "large write content differed");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "big read close failed");
+        }
+    }
+    if (failures == 0) {
+        unsigned long long size = 0ULL;
+        CpDirIdentity id = {0U, 0U};
+        CpPlatformFile file;
+        failures += check_bool(!cp_platform_file_size(NULL, &size), label,
+                               "NULL size path accepted");
+        failures += check_bool(!cp_platform_file_size(data, NULL), label,
+                               "NULL size output accepted");
+        failures += check_bool(!cp_platform_file_size("", &size), label,
+                               "empty size path accepted");
+        failures += check_bool(!cp_platform_file_size("\x01", &size), label,
+                               "control size path accepted");
+        failures += check_bool(!cp_platform_file_size(missing, &size), label,
+                               "missing size path accepted");
+        failures += check_bool(!cp_platform_file_size(sub, &size), label,
+                               "directory size accepted");
+        failures += check_bool(!cp_platform_file_size(pipe_path, &size), label,
+                               "fifo size accepted");
+        failures += check_bool(cp_platform_file_size(data, &size) && size == 3ULL,
+                               label, "file size differed");
+        failures += check_bool(cp_platform_entry_kind(NULL) == CP_ENTRY_ERROR,
+                               label, "NULL entry kind");
+        failures += check_bool(cp_platform_entry_kind("") == CP_ENTRY_ERROR,
+                               label, "empty entry kind");
+        failures += check_bool(cp_platform_entry_kind("\x01") == CP_ENTRY_ERROR,
+                               label, "control entry kind");
+        failures += check_bool(cp_platform_entry_kind(missing) == CP_ENTRY_NONE,
+                               label, "missing entry kind");
+        failures += check_bool(cp_platform_entry_kind(under_data) == CP_ENTRY_NONE,
+                               label, "ENOTDIR entry kind");
+        failures += check_bool(cp_platform_entry_kind(data) == CP_ENTRY_FILE,
+                               label, "file entry kind");
+        failures += check_bool(cp_platform_entry_kind(sub) == CP_ENTRY_DIR,
+                               label, "dir entry kind");
+        failures += check_bool(cp_platform_entry_kind(link_in) == CP_ENTRY_LINK,
+                               label, "link entry kind");
+        failures += check_bool(cp_platform_entry_kind(pipe_path) == CP_ENTRY_OTHER,
+                               label, "fifo entry kind");
+        failures += check_bool(cp_platform_entry_kind(loop_child) == CP_ENTRY_ERROR,
+                               label, "loop entry kind");
+        failures += check_bool(cp_platform_mkdir(NULL) == CP_DIR_ERROR, label,
+                               "NULL mkdir accepted");
+        failures += check_bool(cp_platform_mkdir("") == CP_DIR_ERROR, label,
+                               "empty mkdir accepted");
+        failures += check_bool(cp_platform_mkdir("\x01") == CP_DIR_ERROR, label,
+                               "control mkdir accepted");
+        failures += check_bool(cp_platform_mkdir(newdir) == CP_DIR_OK, label,
+                               "new mkdir failed");
+        failures += check_bool(cp_platform_mkdir(newdir) == CP_DIR_EXISTS,
+                               label, "existing mkdir differed");
+        failures += check_bool(cp_platform_mkdir(no_parent) == CP_DIR_ERROR,
+                               label, "missing-parent mkdir differed");
+        failures += check_bool(!cp_platform_dir_identity(NULL, &id), label,
+                               "NULL identity path accepted");
+        failures += check_bool(!cp_platform_dir_identity(sub, NULL), label,
+                               "NULL identity output accepted");
+        failures += check_bool(!cp_platform_dir_identity("", &id), label,
+                               "empty identity path accepted");
+        failures += check_bool(!cp_platform_dir_identity("\x01", &id), label,
+                               "control identity path accepted");
+        failures += check_bool(!cp_platform_dir_identity(missing, &id), label,
+                               "missing identity accepted");
+        failures += check_bool(!cp_platform_dir_identity(data, &id), label,
+                               "file identity accepted");
+        failures += check_bool(cp_platform_dir_identity(sub, &id), label,
+                               "directory identity failed");
+        failures += check_bool(!cp_platform_file_size_handle(NULL, &size),
+                               label, "NULL handle size accepted");
+        if (cp_platform_file_open(&file, root, data) != CP_FILE_OK) {
+            failures += fail_text(label, "size handle open failed");
+        } else {
+            unsigned long long handle_size = 0ULL;
+            failures += check_bool(cp_platform_file_size_handle(&file,
+                                                                 &handle_size)
+                                       && handle_size == 3ULL, label,
+                                   "opened handle size differed");
+            failures += check_bool(!cp_platform_file_size_handle(&file, NULL),
+                                   label, "NULL handle size output accepted");
+            failures += check_bool(cp_platform_file_close(&file), label,
+                                   "size handle close failed");
+        }
+        if (failures == 0 && write_test_file(del_file, "del", label) != 0) {
+            failures = fail_text(label, "delete file setup failed");
+        }
+        if (failures == 0) {
+            failures += check_bool(!cp_platform_remove_link(NULL), label,
+                                   "NULL remove link accepted");
+            failures += check_bool(!cp_platform_remove_link(""), label,
+                                   "empty remove link accepted");
+            failures += check_bool(!cp_platform_remove_link("\x01"), label,
+                                   "control remove link accepted");
+            failures += check_bool(cp_platform_remove_link(missing), label,
+                                   "missing remove link failed");
+            failures += check_bool(!cp_platform_remove_link(sub), label,
+                                   "directory remove link accepted");
+            failures += check_bool(!cp_platform_unlink(NULL), label,
+                                   "NULL unlink accepted");
+            failures += check_bool(!cp_platform_unlink(""), label,
+                                   "empty unlink accepted");
+            failures += check_bool(!cp_platform_unlink("\x01"), label,
+                                   "control unlink accepted");
+            failures += check_bool(cp_platform_unlink(missing), label,
+                                   "missing unlink failed");
+            failures += check_bool(!cp_platform_unlink(sub), label,
+                                   "directory unlink accepted");
+            failures += check_bool(!cp_platform_rmdir(NULL), label,
+                                   "NULL rmdir accepted");
+            failures += check_bool(!cp_platform_rmdir(""), label,
+                                   "empty rmdir accepted");
+            failures += check_bool(!cp_platform_rmdir("\x01"), label,
+                                   "control rmdir accepted");
+            failures += check_bool(cp_platform_rmdir(missing), label,
+                                   "missing rmdir failed");
+            failures += check_bool(!cp_platform_rmdir(data), label,
+                                   "file rmdir accepted");
+            failures += check_bool(cp_platform_remove_link(del_file), label,
+                                   "delete remove link failed");
+            failures += check_bool(cp_platform_entry_kind(del_file)
+                                       == CP_ENTRY_NONE, label,
+                                   "removed file remained");
+            if (write_test_file(del_file, "del2", label) != 0
+                || symlink("data.txt", del_link) != 0
+                || mkdir(del_dir, S_IRWXU) != 0
+                || write_test_file(nonempty_child, "child", label) != 0) {
+                failures += fail_text(label, "delete fixture setup failed");
+            }
+            failures += check_bool(cp_platform_unlink(del_file), label,
+                                   "unlink file failed");
+            failures += check_bool(cp_platform_unlink(del_file), label,
+                                   "second unlink failed");
+            failures += check_bool(cp_platform_remove_link(del_link), label,
+                                   "remove link file failed");
+            failures += check_bool(cp_platform_entry_kind(del_link)
+                                       == CP_ENTRY_NONE && file_text_is(data, "abc"),
+                                   label, "remove link result differed");
+            failures += check_bool(cp_platform_rmdir(del_dir), label,
+                                   "empty rmdir failed");
+            failures += check_bool(cp_platform_rmdir(del_dir), label,
+                                   "second rmdir failed");
+            failures += check_bool(!cp_platform_rmdir(nonempty), label,
+                                   "nonempty rmdir accepted");
+            failures += check_bool(cp_platform_entry_kind(nonempty)
+                                       == CP_ENTRY_DIR, label,
+                                   "nonempty dir disappeared");
+            failures += check_bool(!cp_platform_rename(NULL, NULL), label,
+                                   "NULL rename accepted");
+            failures += check_bool(!cp_platform_rename(data, NULL), label,
+                                   "NULL rename target accepted");
+            failures += check_bool(!cp_platform_rename(NULL, data), label,
+                                   "NULL rename source accepted");
+            failures += check_bool(!cp_platform_rename("", data), label,
+                                   "empty rename source accepted");
+            failures += check_bool(!cp_platform_rename(data, ""), label,
+                                   "empty rename target accepted");
+            failures += check_bool(!cp_platform_rename("\x01", data), label,
+                                   "control rename source accepted");
+            failures += check_bool(!cp_platform_rename(data, "\x01"), label,
+                                   "control rename target accepted");
+            failures += check_bool(!cp_platform_rename(data, no_parent), label,
+                                   "missing-parent rename accepted");
+            failures += check_bool(!cp_platform_rename(missing, rename_target),
+                                   label, "missing-source rename accepted");
+            failures += check_bool(file_text_is(data, "abc"), label,
+                                   "rename refusal changed source");
+        }
+        CpPlatformFile raw = {-1, NULL, false, {0}};
+        raw.fd = open(sub, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (raw.fd < 0) {
+            failures += fail_text(label, "directory handle open failed");
+        } else {
+            unsigned long long raw_size = 0ULL;
+            failures += check_bool(!cp_platform_file_size_handle(&raw, &raw_size),
+                                   label, "directory handle size accepted");
+            if (close(raw.fd) != 0) {
+                failures += fail_text(label, "directory handle close failed");
+            }
+        }
+    }
+    cleanup_quiet(loop_a, false);
+    cleanup_quiet(loop_b, false);
+    cleanup_quiet(link_out, false);
+    cleanup_quiet(link_in, false);
+    cleanup_quiet(pipe_path, false);
+    cleanup_quiet(del_link, false);
+    cleanup_quiet(big_path, false);
+    cleanup_quiet(created, false);
+    cleanup_quiet(unconfined_null, false);
+    cleanup_quiet(unconfined_empty, false);
+    cleanup_quiet(del_file, false);
+    cleanup_quiet(nonempty_child, false);
+    cleanup_quiet(empty, false);
+    cleanup_quiet(data, false);
+    cleanup_quiet(outside_file, false);
+    cleanup_quiet(nonempty, true);
+    cleanup_quiet(newdir, true);
+    cleanup_quiet(del_dir, true);
+    cleanup_quiet(sub, true);
+    cleanup_quiet(outside, true);
+    if (cleanup_result(root, true) != 0 && failures == 0) {
+        failures = fail_text(label, "fixture cleanup failed");
+    }
+    return failures;
+}
+
+static int run_dir_ref_boundary_tests(void)
+{
+    const char *label = "platform directory handles";
+    char root[CP_PATH_CAP] = {0};
+    if (!cp_copy(root, sizeof root, "/tmp/copperline-dir-XXXXXX")
+        || mkdtemp(root) == NULL || !canonicalize_fixture_root(root)) {
+        cleanup_quiet(root, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char child[CP_PATH_CAP] = {0};
+    char target[CP_PATH_CAP] = {0};
+    char inner[CP_PATH_CAP] = {0};
+    char file[CP_PATH_CAP] = {0};
+    char pipe_path[CP_PATH_CAP] = {0};
+    char link_dir[CP_PATH_CAP] = {0};
+    char link_file[CP_PATH_CAP] = {0};
+    char dangle[CP_PATH_CAP] = {0};
+    char droplink[CP_PATH_CAP] = {0};
+    char missing[CP_PATH_CAP] = {0};
+    char newdir[CP_PATH_CAP] = {0};
+    char newat[CP_PATH_CAP] = {0};
+    char unlinkme[CP_PATH_CAP] = {0};
+    char bad_names[CP_NAME_CAP + 1];
+    (void)memset(bad_names, 'n', CP_NAME_CAP);
+    bad_names[CP_NAME_CAP] = '\0';
+    const char *const invalid_names[] = {
+        NULL, "", "/", ".", "..", "a/b", "\x01"
+    };
+    int failures = 0;
+    if (!join_to(child, root, "child")
+        || !join_to(target, root, "target")
+        || !join_to(inner, child, "inner.txt")
+        || !join_to(file, root, "file.txt")
+        || !join_to(pipe_path, root, "pipe")
+        || !join_to(link_dir, root, "link-dir")
+        || !join_to(link_file, root, "link-file")
+        || !join_to(dangle, root, "dangle")
+        || !join_to(droplink, root, "droplink")
+        || !join_to(missing, root, "missing")
+        || !join_to(newdir, root, "newdir")
+        || !join_to(newat, root, "newat.txt")
+        || !join_to(unlinkme, root, "unlinkme.txt")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0) {
+        if (mkdir(child, S_IRWXU) != 0 || mkdir(target, S_IRWXU) != 0
+            || write_test_file(inner, "in", label) != 0
+            || write_test_file(file, "text", label) != 0
+            || mkfifo(pipe_path, S_IRUSR | S_IWUSR) != 0
+            || symlink("child", link_dir) != 0
+            || symlink("file.txt", link_file) != 0
+            || symlink("absent", dangle) != 0
+            || symlink("file.txt", droplink) != 0) {
+            failures = fail_text(label, "fixture setup failed");
+        }
+    }
+    CpDirRef parent;
+    CpDirRef closed;
+    CpDirIdentity root_id = {0U, 0U};
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&closed);
+    if (failures == 0 && !cp_platform_dir_open(&parent, root)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    if (failures == 0) {
+        cp_platform_dir_init(NULL);
+        failures += check_bool(!cp_platform_dir_close(NULL), label,
+                               "NULL dir close accepted");
+        failures += check_bool(cp_platform_dir_close(&closed), label,
+                               "closed dir close failed");
+        failures += check_bool(cp_platform_dir_close(&closed), label,
+                               "double closed dir close failed");
+        CpDirRef opened;
+        cp_platform_dir_init(&opened);
+        failures += check_bool(!cp_platform_dir_open(NULL, root), label,
+                               "NULL dir open accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, NULL), label,
+                               "NULL dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, ""), label,
+                               "empty dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, "\x01"), label,
+                               "control dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, missing), label,
+                               "missing dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, file), label,
+                               "file dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, pipe_path), label,
+                               "fifo dir path accepted");
+        failures += check_bool(!cp_platform_dir_open(&opened, link_dir), label,
+                               "link dir path accepted");
+        failures += check_bool(cp_platform_dir_open(&opened, child)
+                                   && cp_platform_dir_close(&opened),
+                               label, "child dir open failed");
+    }
+    if (failures == 0) {
+        CpDirRef dup;
+        cp_platform_dir_init(&dup);
+        if (!cp_platform_dir_open(&dup, root)) {
+            failures = fail_text(label, "stale handle open failed");
+        } else {
+            CpDirRef stale = dup;
+            if (!cp_platform_dir_close(&dup)) {
+                failures = fail_text(label, "stale source close failed");
+            }
+            failures += check_bool(cp_platform_dir_make_at(&stale, "stale")
+                                       == CP_DIR_ERROR, label,
+                                   "stale mkdir accepted");
+            failures += check_bool(cp_platform_entry_kind_at(&stale, "file.txt")
+                                       == CP_ENTRY_ERROR, label,
+                                   "stale entry kind differed");
+            char names[4][CP_NAME_CAP];
+            size_t count = 0U;
+            failures += check_bool(cp_platform_list_names_at(&stale, names, 4U,
+                                                              &count)
+                                       == CP_SCAN_ERROR, label,
+                                   "stale list accepted");
+            CpPlatformFile stale_file;
+            failures += check_bool(cp_platform_file_open_at(&stale_file,
+                                                             &stale, "file.txt")
+                                       == CP_FILE_UNREADABLE, label,
+                                   "stale open accepted");
+            failures += check_bool(cp_platform_file_create_at(&stale_file,
+                                                               &stale, "x")
+                                       == CP_FILE_UNREADABLE, label,
+                                   "stale create accepted");
+            failures += check_bool(!cp_platform_unlink_at(&stale, "file.txt"),
+                                   label, "stale unlink accepted");
+            failures += check_bool(!cp_platform_dir_identity_ref(&stale,
+                                                                  &root_id),
+                                   label, "stale identity accepted");
+            failures += check_bool(!cp_platform_dir_matches_at(&stale, "child",
+                                                                &root_id),
+                                   label, "stale match accepted");
+            stale.fd = -1;
+        }
+    }
+    if (failures == 0) {
+        CpDirRef opened;
+        cp_platform_dir_init(&opened);
+        failures += check_bool(!cp_platform_dir_open_at(NULL, "child", &opened),
+                               label, "NULL open_at parent accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&closed, "child",
+                                                         &opened),
+                               label, "closed open_at parent accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "child", NULL),
+                               label, "NULL open_at child accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(!cp_platform_dir_open_at(&parent,
+                                                             invalid_names[i],
+                                                             &opened),
+                                   label, "invalid open_at name accepted");
+        }
+        failures += check_bool(!cp_platform_dir_open_at(&parent, bad_names,
+                                                         &opened),
+                               label, "long open_at name accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "missing",
+                                                         &opened),
+                               label, "missing open_at name accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "file.txt",
+                                                         &opened),
+                               label, "file open_at accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "pipe",
+                                                         &opened),
+                               label, "fifo open_at accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "link-dir",
+                                                         &opened),
+                               label, "link open_at accepted");
+        failures += check_bool(!cp_platform_dir_open_at(&parent, "dangle",
+                                                         &opened),
+                               label, "dangling link open_at accepted");
+        failures += check_bool(cp_platform_dir_open_at(&parent, "child",
+                                                        &opened)
+                                   && cp_platform_dir_close(&opened),
+                               label, "child open_at failed");
+    }
+    if (failures == 0) {
+        failures += check_bool(cp_platform_dir_make_at(NULL, "x")
+                                   == CP_DIR_ERROR, label,
+                               "NULL mkdir_at parent accepted");
+        failures += check_bool(cp_platform_dir_make_at(&closed, "x")
+                                   == CP_DIR_ERROR, label,
+                               "closed mkdir_at parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(cp_platform_dir_make_at(&parent,
+                                                            invalid_names[i])
+                                       == CP_DIR_ERROR, label,
+                                   "invalid mkdir_at name accepted");
+        }
+        failures += check_bool(cp_platform_dir_make_at(&parent, bad_names)
+                                   == CP_DIR_ERROR, label,
+                               "long mkdir_at name accepted");
+        failures += check_bool(cp_platform_dir_make_at(&parent, "child")
+                                   == CP_DIR_EXISTS, label,
+                               "existing dir mkdir_at differed");
+        failures += check_bool(cp_platform_dir_make_at(&parent, "file.txt")
+                                   == CP_DIR_EXISTS, label,
+                               "existing file mkdir_at differed");
+        failures += check_bool(cp_platform_dir_make_at(&parent, "newdir")
+                                   == CP_DIR_OK, label,
+                               "new mkdir_at failed");
+        failures += check_bool(cp_platform_dir_make_at(&parent, "newdir")
+                                   == CP_DIR_EXISTS, label,
+                               "second mkdir_at differed");
+    }
+    if (failures == 0) {
+        failures += check_bool(cp_platform_entry_kind_at(NULL, "child")
+                                   == CP_ENTRY_ERROR, label,
+                               "NULL entry_kind_at parent accepted");
+        failures += check_bool(cp_platform_entry_kind_at(&closed, "child")
+                                   == CP_ENTRY_ERROR, label,
+                               "closed entry_kind_at parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(cp_platform_entry_kind_at(&parent,
+                                                              invalid_names[i])
+                                       == CP_ENTRY_ERROR, label,
+                                   "invalid entry_kind_at name accepted");
+        }
+        failures += check_bool(cp_platform_entry_kind_at(&parent, bad_names)
+                                   == CP_ENTRY_ERROR, label,
+                               "long entry_kind_at name accepted");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "missing")
+                                   == CP_ENTRY_NONE, label,
+                               "missing entry_kind_at differed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "file.txt")
+                                   == CP_ENTRY_FILE, label,
+                               "file entry_kind_at differed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "child")
+                                   == CP_ENTRY_DIR, label,
+                               "dir entry_kind_at differed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "link-file")
+                                   == CP_ENTRY_LINK, label,
+                               "link entry_kind_at differed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "pipe")
+                                   == CP_ENTRY_OTHER, label,
+                               "fifo entry_kind_at differed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "dangle")
+                                   == CP_ENTRY_LINK, label,
+                               "dangling link entry_kind_at differed");
+    }
+    if (failures == 0) {
+        char names[16][CP_NAME_CAP];
+        size_t count = 0U;
+        failures += check_bool(cp_platform_list_names_at(NULL, names, 16U,
+                                                          &count)
+                                   == CP_SCAN_ERROR, label,
+                               "NULL list_at parent accepted");
+        failures += check_bool(cp_platform_list_names_at(&closed, names, 16U,
+                                                          &count)
+                                   == CP_SCAN_ERROR, label,
+                               "closed list_at parent accepted");
+        failures += check_bool(cp_platform_list_names_at(&parent, NULL, 16U,
+                                                          &count)
+                                   == CP_SCAN_ERROR, label,
+                               "NULL list_at buffer accepted");
+        failures += check_bool(cp_platform_list_names_at(&parent, names, 0U,
+                                                          &count)
+                                   == CP_SCAN_ERROR, label,
+                               "zero list_at capacity accepted");
+        failures += check_bool(cp_platform_list_names_at(&parent, names, 16U,
+                                                          NULL)
+                                   == CP_SCAN_OK, label,
+                               "list_at without count failed");
+        CpScanStatus status = cp_platform_list_names_at(&parent, names, 16U,
+                                                        &count);
+        failures += check_bool(status == CP_SCAN_OK && count >= 7U
+                                   && count <= 16U, label,
+                               "list_at valid result differed");
+        bool sorted = true;
+        for (size_t i = 1U; i < count && sorted; ++i) {
+            if (cp_string_compare(names[i - 1U], names[i]) > 0) {
+                sorted = false;
+            }
+        }
+        failures += check_bool(sorted, label, "list_at names unsorted");
+        failures += check_bool(cp_platform_list_names_at(&parent, names, 1U,
+                                                          &count)
+                                   == CP_SCAN_TRUNCATED, label,
+                               "list_at truncation differed");
+    }
+    if (failures == 0) {
+        CpPlatformFile file_handle = {-1, NULL, false, {0}};
+        char buf[8] = {0};
+        size_t got = 0U;
+        failures += check_bool(cp_platform_file_open_at(NULL, &parent, "file.txt")
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL open_at file accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, NULL,
+                                                         "file.txt")
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL open_at parent accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &closed,
+                                                         "file.txt")
+                                   == CP_FILE_UNREADABLE, label,
+                               "closed open_at parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(cp_platform_file_open_at(&file_handle,
+                                                             &parent,
+                                                             invalid_names[i])
+                                       == CP_FILE_UNREADABLE, label,
+                                   "invalid open_at file name accepted");
+        }
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         bad_names)
+                                   == CP_FILE_UNREADABLE, label,
+                               "long open_at file name accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         "missing")
+                                   == CP_FILE_MISSING, label,
+                               "missing open_at result differed");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         "child")
+                                   == CP_FILE_UNREADABLE, label,
+                               "directory open_at accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         "pipe")
+                                   == CP_FILE_UNREADABLE, label,
+                               "fifo open_at accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         "link-file")
+                                   == CP_FILE_UNREADABLE, label,
+                               "link open_at accepted");
+        failures += check_bool(cp_platform_file_open_at(&file_handle, &parent,
+                                                         "dangle")
+                                   != CP_FILE_OK, label,
+                               "dangling link open_at accepted");
+        if (cp_platform_file_open_at(&file_handle, &parent, "file.txt")
+            != CP_FILE_OK) {
+            failures += fail_text(label, "file open_at failed");
+        } else {
+            failures += check_bool(strcmp(file_handle.name, "file.txt") == 0,
+                                   label, "open_at file name differed");
+            failures += check_bool(cp_platform_file_read(&file_handle, buf,
+                                                         sizeof buf, &got)
+                                       == CP_FILE_OK && got == 4U
+                                       && strcmp(buf, "text") == 0, label,
+                                   "open_at read differed");
+            failures += check_bool(cp_platform_file_close(&file_handle), label,
+                                   "open_at close failed");
+        }
+    }
+    if (failures == 0) {
+        CpPlatformFile file_handle = {-1, NULL, false, {0}};
+        failures += check_bool(cp_platform_file_create_at(NULL, &parent,
+                                                           "x")
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL create_at file accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, NULL,
+                                                           "x")
+                                   == CP_FILE_UNREADABLE, label,
+                               "NULL create_at parent accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &closed,
+                                                           "x")
+                                   == CP_FILE_UNREADABLE, label,
+                               "closed create_at parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(cp_platform_file_create_at(&file_handle,
+                                                               &parent,
+                                                               invalid_names[i])
+                                       == CP_FILE_UNREADABLE, label,
+                                   "invalid create_at name accepted");
+        }
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &parent,
+                                                           bad_names)
+                                   == CP_FILE_UNREADABLE, label,
+                               "long create_at name accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &parent,
+                                                           "file.txt")
+                                   == CP_FILE_UNREADABLE, label,
+                               "existing create_at accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &parent,
+                                                           "child")
+                                   == CP_FILE_UNREADABLE, label,
+                               "directory create_at accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &parent,
+                                                           "link-file")
+                                   == CP_FILE_UNREADABLE, label,
+                               "link create_at accepted");
+        failures += check_bool(cp_platform_file_create_at(&file_handle, &parent,
+                                                           "newat.txt")
+                                   == CP_FILE_OK, label,
+                               "new create_at failed");
+        if (failures == 0) {
+            unsigned long long size = 0ULL;
+            failures += check_bool(strcmp(file_handle.name, "newat.txt") == 0,
+                                   label, "create_at file name differed");
+            failures += check_bool(cp_platform_file_write(&file_handle,
+                                                           "at-n", 4U)
+                                       == CP_FILE_OK, label,
+                                   "create_at write failed");
+            failures += check_bool(cp_platform_file_size_handle(&file_handle,
+                                                                 &size)
+                                       && size == 4ULL, label,
+                                   "create_at handle size differed");
+            failures += check_bool(cp_platform_file_close(&file_handle), label,
+                                   "create_at close failed");
+            failures += check_bool(file_text_is(newat, "at-n"), label,
+                                   "create_at content differed");
+            failures += check_bool(cp_platform_file_create_at(&file_handle,
+                                                               &parent,
+                                                               "newat.txt")
+                                       == CP_FILE_UNREADABLE, label,
+                                   "duplicate create_at accepted");
+        }
+    }
+    if (failures == 0) {
+        failures += check_bool(!cp_platform_unlink_at(NULL, "x"), label,
+                               "NULL unlink_at parent accepted");
+        failures += check_bool(!cp_platform_unlink_at(&closed, "x"), label,
+                               "closed unlink_at parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(!cp_platform_unlink_at(&parent,
+                                                           invalid_names[i]),
+                                   label, "invalid unlink_at name accepted");
+        }
+        failures += check_bool(!cp_platform_unlink_at(&parent, bad_names), label,
+                               "long unlink_at name accepted");
+        failures += check_bool(cp_platform_unlink_at(&parent, "missing"), label,
+                               "missing unlink_at failed");
+        CpPlatformFile file_handle = {-1, NULL, false, {0}};
+        if (cp_platform_file_create_at(&file_handle, &parent, "unlinkme.txt")
+            == CP_FILE_OK && cp_platform_file_close(&file_handle)) {
+            failures += check_bool(cp_platform_unlink_at(&parent, "unlinkme.txt"),
+                                   label, "unlink_at file failed");
+            failures += check_bool(cp_platform_entry_kind_at(&parent,
+                                                              "unlinkme.txt")
+                                       == CP_ENTRY_NONE, label,
+                                   "unlink_at file remained");
+            failures += check_bool(cp_platform_unlink_at(&parent, "unlinkme.txt"),
+                                   label, "second unlink_at failed");
+        } else {
+            failures += fail_text(label, "unlink_at fixture create failed");
+        }
+        failures += check_bool(!cp_platform_unlink_at(&parent, "child"), label,
+                               "directory unlink_at accepted");
+        failures += check_bool(cp_platform_unlink_at(&parent, "droplink"), label,
+                               "link unlink_at failed");
+        failures += check_bool(cp_platform_entry_kind_at(&parent, "droplink")
+                                   == CP_ENTRY_NONE, label,
+                               "unlink_at link remained");
+    }
+    if (failures == 0) {
+        CpDirRef child_handle;
+        CpDirIdentity child_id = {0U, 0U};
+        cp_platform_dir_init(&child_handle);
+        failures += check_bool(!cp_platform_dir_identity_ref(NULL, &root_id),
+                               label, "NULL identity_ref dir accepted");
+        failures += check_bool(!cp_platform_dir_identity_ref(&closed,
+                                                              &root_id),
+                               label, "closed identity_ref accepted");
+        failures += check_bool(!cp_platform_dir_identity_ref(&parent, NULL),
+                               label, "NULL identity_ref output accepted");
+        failures += check_bool(cp_platform_dir_identity_ref(&parent, &root_id),
+                               label, "parent identity_ref failed");
+        CpDirIdentity path_id = {0U, 0U};
+        failures += check_bool(cp_platform_dir_identity(root, &path_id)
+                                   && path_id.part1 == root_id.part1
+                                   && path_id.part2 == root_id.part2, label,
+                               "identity_ref differed from path identity");
+        if (!cp_platform_dir_open(&child_handle, child)
+            || !cp_platform_dir_identity_ref(&child_handle, &child_id)
+            || !cp_platform_dir_close(&child_handle)) {
+            failures += fail_text(label, "child identity setup failed");
+        }
+        failures += check_bool(!cp_platform_dir_matches_at(NULL, "child",
+                                                           &child_id),
+                               label, "NULL matches_at parent accepted");
+        failures += check_bool(!cp_platform_dir_matches_at(&closed, "child",
+                                                           &child_id),
+                               label, "closed matches_at parent accepted");
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "child",
+                                                           NULL),
+                               label, "NULL matches_at owned accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(!cp_platform_dir_matches_at(&parent,
+                                                                invalid_names[i],
+                                                                &child_id),
+                                   label, "invalid matches_at name accepted");
+        }
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, bad_names,
+                                                            &child_id),
+                               label, "long matches_at name accepted");
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "missing",
+                                                            &child_id),
+                               label, "missing matches_at accepted");
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "file.txt",
+                                                            &child_id),
+                               label, "file matches_at accepted");
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "link-dir",
+                                                            &child_id),
+                               label, "link matches_at accepted");
+        failures += check_bool(cp_platform_dir_matches_at(&parent, "child",
+                                                           &child_id), label,
+                               "child matches_at failed");
+        CpDirIdentity wrong = child_id;
+        wrong.part1 ^= 1ULL;
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "child",
+                                                            &wrong), label,
+                               "wrong part1 match accepted");
+        wrong = child_id;
+        wrong.part2 ^= 1ULL;
+        failures += check_bool(!cp_platform_dir_matches_at(&parent, "child",
+                                                            &wrong), label,
+                               "wrong part2 match accepted");
+    }
+    failures += check_bool(cp_platform_dir_close(&parent), label,
+                           "parent close failed");
+    failures += check_bool(cp_platform_dir_close(&parent), label,
+                           "second parent close failed");
+    cleanup_quiet(droplink, false);
+    cleanup_quiet(dangle, false);
+    cleanup_quiet(link_file, false);
+    cleanup_quiet(link_dir, false);
+    cleanup_quiet(pipe_path, false);
+    cleanup_quiet(newat, false);
+    cleanup_quiet(unlinkme, false);
+    cleanup_quiet(inner, false);
+    cleanup_quiet(file, false);
+    cleanup_quiet(newdir, true);
+    cleanup_quiet(target, true);
+    cleanup_quiet(child, true);
+    if (cleanup_result(root, true) != 0 && failures == 0) {
+        failures = fail_text(label, "fixture cleanup failed");
+    }
+    return failures;
+}
+
+static int run_stage_boundary_tests(void)
+{
+    const char *label = "platform staging boundaries";
+    char parent_path[CP_PATH_CAP] = {0};
+    if (!cp_copy(parent_path, sizeof parent_path,
+                 "/tmp/copperline-stage-bound-XXXXXX")
+        || mkdtemp(parent_path) == NULL
+        || !canonicalize_fixture_root(parent_path)) {
+        cleanup_quiet(parent_path, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    char stage_path[CP_PATH_CAP] = {0};
+    char stage2_path[CP_PATH_CAP] = {0};
+    char inner2[CP_PATH_CAP] = {0};
+    char stage3_path[CP_PATH_CAP] = {0};
+    char inner3[CP_PATH_CAP] = {0};
+    char hook_path[CP_PATH_CAP] = {0};
+    char published[CP_PATH_CAP] = {0};
+    char target_dir[CP_PATH_CAP] = {0};
+    char notdir[CP_PATH_CAP] = {0};
+    char dest_path[CP_PATH_CAP] = {0};
+    char missing_parent[CP_PATH_CAP] = {0};
+    char bad_names[CP_NAME_CAP + 1];
+    (void)memset(bad_names, 'n', CP_NAME_CAP);
+    bad_names[CP_NAME_CAP] = '\0';
+    const char *const invalid_names[] = {
+        NULL, "", "/", ".", "..", "a/b", "\x01"
+    };
+    int failures = 0;
+    if (!join_to(stage_path, parent_path, "stage")
+        || !join_to(stage2_path, parent_path, "stage2")
+        || !join_to(inner2, stage2_path, "inner.txt")
+        || !join_to(stage3_path, parent_path, "stage3")
+        || !join_to(inner3, stage3_path, "inner.txt")
+        || !join_to(hook_path, parent_path, "stage-hook")
+        || !join_to(published, parent_path, "published")
+        || !join_to(target_dir, parent_path, "target")
+        || !join_to(notdir, parent_path, "notdir")
+        || !join_to(dest_path, parent_path, "dest")
+        || !join_to(missing_parent, parent_path, "no-dir/child")) {
+        failures = fail_text(label, "fixture paths failed");
+    }
+    if (failures == 0) {
+        if (mkdir(target_dir, S_IRWXU) != 0
+            || write_test_file(notdir, "keep", label) != 0) {
+            failures = fail_text(label, "fixture setup failed");
+        }
+    }
+    CpDirRef parent;
+    CpDirRef closed;
+    CpDirIdentity owned = {0U, 0U};
+    cp_platform_dir_init(&parent);
+    cp_platform_dir_init(&closed);
+    if (failures == 0 && !cp_platform_dir_open(&parent, parent_path)) {
+        failures = fail_text(label, "parent open failed");
+    }
+    if (failures == 0) {
+        CpDirRef root;
+        cp_platform_dir_init(&root);
+        failures += check_bool(cp_platform_stage_create(NULL, "st", stage_path,
+                                                         &root, &owned)
+                                   == CP_DIR_ERROR && root.fd == -1, label,
+                               "NULL stage parent accepted");
+        failures += check_bool(cp_platform_stage_create(&closed, "st",
+                                                         stage_path, &root,
+                                                         &owned)
+                                   == CP_DIR_ERROR, label,
+                               "closed stage parent accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(cp_platform_stage_create(&parent,
+                                                             invalid_names[i],
+                                                             stage_path, &root,
+                                                             &owned)
+                                       == CP_DIR_ERROR, label,
+                                   "invalid stage name accepted");
+        }
+        failures += check_bool(cp_platform_stage_create(&parent, bad_names,
+                                                         stage_path, &root,
+                                                         &owned)
+                                   == CP_DIR_ERROR, label,
+                               "long stage name accepted");
+        failures += check_bool(cp_platform_stage_create(&parent, "st", NULL,
+                                                         &root, &owned)
+                                   == CP_DIR_ERROR, label,
+                               "NULL stage path accepted");
+        failures += check_bool(cp_platform_stage_create(&parent, "st",
+                                                         stage_path, NULL,
+                                                         &owned)
+                                   == CP_DIR_ERROR, label,
+                               "NULL stage root accepted");
+        failures += check_bool(cp_platform_stage_create(&parent, "st",
+                                                         stage_path, &root,
+                                                         NULL)
+                                   == CP_DIR_ERROR, label,
+                               "NULL stage owned accepted");
+        failures += check_bool(cp_platform_path_kind(stage_path) == CP_FS_NONE,
+                               label, "invalid stage created path");
+    }
+    CpDirRef stage;
+    cp_platform_dir_init(&stage);
+    if (failures == 0
+        && cp_platform_stage_create(&parent, "stage", stage_path, &stage,
+                                     &owned) != CP_DIR_OK) {
+        failures = fail_text(label, "stage create failed");
+    }
+    if (failures == 0) {
+        CpDirRef dup_root;
+        CpDirIdentity dup_owned = {0U, 0U};
+        cp_platform_dir_init(&dup_root);
+        failures += check_bool(cp_platform_path_kind(stage_path) == CP_FS_DIR,
+                               label, "stage path missing");
+        failures += check_bool(cp_platform_dir_matches_at(&parent, "stage",
+                                                           &owned), label,
+                               "stage identity mismatch");
+        failures += check_bool(cp_platform_stage_create(&parent, "stage",
+                                                         stage_path, &dup_root,
+                                                         &dup_owned)
+                                   == CP_DIR_EXISTS && dup_root.fd == -1, label,
+                               "duplicate stage create differed");
+        failures += check_bool(!cp_platform_publish(NULL, "stage", &stage,
+                                                     &owned, "dest"), label,
+                               "NULL publish parent accepted");
+        failures += check_bool(!cp_platform_publish(&closed, "stage", &stage,
+                                                     &owned, "dest"), label,
+                               "closed publish parent accepted");
+        failures += check_bool(!cp_platform_publish(&parent, "stage", NULL,
+                                                     &owned, "dest"), label,
+                               "NULL publish root accepted");
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &closed,
+                                                     &owned, "dest"), label,
+                               "closed publish root accepted");
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &stage,
+                                                     NULL, "dest"), label,
+                               "NULL publish owned accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(!cp_platform_publish(&parent,
+                                                         invalid_names[i],
+                                                         &stage, &owned, "dest"),
+                                   label, "invalid publish stage name accepted");
+            failures += check_bool(!cp_platform_publish(&parent, "stage",
+                                                         &stage, &owned,
+                                                         invalid_names[i]),
+                                   label, "invalid publish dest name accepted");
+        }
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &stage,
+                                                     &owned, bad_names), label,
+                               "long publish dest accepted");
+        CpDirIdentity wrong = owned;
+        wrong.part1 ^= 1ULL;
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &stage,
+                                                     &wrong, "dest"), label,
+                               "wrong part1 publish accepted");
+        wrong = owned;
+        wrong.part2 ^= 1ULL;
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &stage,
+                                                     &wrong, "dest"), label,
+                               "wrong part2 publish accepted");
+        CpDirRef other_root;
+        cp_platform_dir_init(&other_root);
+        if (!cp_platform_dir_open(&other_root, target_dir)) {
+            failures += fail_text(label, "other root open failed");
+        } else {
+            failures += check_bool(!cp_platform_publish(&parent, "stage",
+                                                         &other_root, &owned,
+                                                         "dest"), label,
+                                   "wrong root publish accepted");
+            failures += check_bool(cp_platform_dir_close(&other_root), label,
+                                   "other root close failed");
+        }
+        failures += check_bool(!cp_platform_publish(&parent, "absent",
+                                                     &stage, &owned, "dest"),
+                               label, "missing stage publish accepted");
+        if (write_test_file(dest_path, "keep", label) != 0) {
+            failures += fail_text(label, "destination file setup failed");
+        }
+        failures += check_bool(!cp_platform_publish(&parent, "stage", &stage,
+                                                     &owned, "dest"), label,
+                               "existing destination publish accepted");
+        failures += check_bool(file_text_is(dest_path, "keep"), label,
+                               "existing destination changed");
+        failures += check_bool(cp_platform_path_kind(stage_path) == CP_FS_DIR,
+                               label, "rejected publish removed stage");
+        failures += check_bool(cp_platform_publish(&parent, "stage", &stage,
+                                                    &owned, "published"), label,
+                               "publish failed");
+        failures += check_bool(cp_platform_path_kind(stage_path) == CP_FS_NONE
+                                   && cp_platform_path_kind(published)
+                                          == CP_FS_DIR, label,
+                               "publish result differed");
+        failures += check_bool(cp_platform_dir_close(&stage), label,
+                               "published root close failed");
+    }
+    CpDirRef stage2;
+    CpDirIdentity owned2 = {0U, 0U};
+    cp_platform_dir_init(&stage2);
+    if (failures == 0
+        && cp_platform_stage_create(&parent, "stage2", stage2_path, &stage2,
+                                     &owned2) != CP_DIR_OK) {
+        failures = fail_text(label, "second stage create failed");
+    }
+    if (failures == 0) {
+        CpPlatformFile file_handle = {-1, NULL, false, {0}};
+        if (cp_platform_file_create_at(&file_handle, &stage2, "inner.txt")
+                != CP_FILE_OK
+            || cp_platform_file_write(&file_handle, "in", 2U) != CP_FILE_OK
+            || !cp_platform_file_close(&file_handle)) {
+            failures += fail_text(label, "stage2 inner file failed");
+        }
+        failures += check_bool(!cp_platform_remove_owned_at(NULL, "stage2",
+                                                             stage2_path, &stage2,
+                                                             &owned2), label,
+                               "NULL remove parent accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&closed, "stage2",
+                                                             stage2_path, &stage2,
+                                                             &owned2), label,
+                               "closed remove parent accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             NULL, &stage2,
+                                                             &owned2), label,
+                               "NULL remove path accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             stage2_path, NULL,
+                                                             &owned2), label,
+                               "NULL remove root accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             stage2_path, &closed,
+                                                             &owned2), label,
+                               "closed remove root accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             stage2_path, &stage2,
+                                                             NULL), label,
+                               "NULL remove owned accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, NULL,
+                                                             stage2_path, &stage2,
+                                                             &owned2), label,
+                               "NULL remove name accepted");
+        for (size_t i = 0U; i < sizeof invalid_names / sizeof invalid_names[0]; ++i) {
+            failures += check_bool(!cp_platform_remove_owned_at(&parent,
+                                                                 invalid_names[i],
+                                                                 stage2_path,
+                                                                 &stage2, &owned2),
+                                   label, "invalid remove name accepted");
+        }
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, bad_names,
+                                                             stage2_path, &stage2,
+                                                             &owned2), label,
+                               "long remove name accepted");
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "absent",
+                                                             stage2_path, &stage2,
+                                                             &owned2), label,
+                               "missing remove name accepted");
+        CpDirIdentity wrong = owned2;
+        wrong.part1 ^= 1ULL;
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             stage2_path, &stage2,
+                                                             &wrong), label,
+                               "wrong part1 remove accepted");
+        wrong = owned2;
+        wrong.part2 ^= 1ULL;
+        failures += check_bool(!cp_platform_remove_owned_at(&parent, "stage2",
+                                                             stage2_path, &stage2,
+                                                             &wrong), label,
+                               "wrong part2 remove accepted");
+        failures += check_bool(file_text_is(inner2, "in"), label,
+                               "rejected remove changed inner file");
+        failures += check_bool(cp_platform_remove_owned_at(&parent, "stage2",
+                                                            stage2_path, &stage2,
+                                                            &owned2), label,
+                               "stage2 remove failed");
+        failures += check_bool(cp_platform_path_kind(stage2_path)
+                                       == CP_FS_NONE
+                                   && cp_platform_path_kind(inner2)
+                                          == CP_FS_NONE, label,
+                               "stage2 remove left paths");
+        failures += check_bool(cp_platform_dir_close(&stage2), label,
+                               "stage2 close failed");
+    }
+    if (failures == 0) {
+        failures += check_bool(!cp_platform_remove_owned_tree(NULL, &owned),
+                               label, "NULL tree root accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree("", &owned),
+                               label, "empty tree root accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree("\x01", &owned),
+                               label, "control tree root accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree(stage_path, NULL),
+                               label, "NULL tree owned accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree("/", &owned), label,
+                               "filesystem root remove accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree("relative", &owned),
+                               label, "relative tree root accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree(missing_parent,
+                                                               &owned), label,
+                               "missing parent tree root accepted");
+        failures += check_bool(!cp_platform_remove_owned_tree(notdir, &owned),
+                               label, "file tree root accepted");
+        failures += check_bool(file_text_is(notdir, "keep"), label,
+                               "file tree root changed");
+        CpDirRef stage3;
+        CpDirIdentity owned3 = {0U, 0U};
+        cp_platform_dir_init(&stage3);
+        if (cp_platform_stage_create(&parent, "stage3", stage3_path, &stage3,
+                                     &owned3) != CP_DIR_OK) {
+            failures += fail_text(label, "stage3 create failed");
+        } else {
+            CpPlatformFile file_handle = {-1, NULL, false, {0}};
+            if (cp_platform_file_create_at(&file_handle, &stage3, "inner.txt")
+                    != CP_FILE_OK
+                || cp_platform_file_write(&file_handle, "three", 5U)
+                       != CP_FILE_OK
+                || !cp_platform_file_close(&file_handle)
+                || !cp_platform_dir_close(&stage3)) {
+                failures += fail_text(label, "stage3 inner setup failed");
+            }
+            CpDirIdentity wrong = owned3;
+            wrong.part1 ^= 1ULL;
+            failures += check_bool(!cp_platform_remove_owned_tree(stage3_path,
+                                                                  &wrong),
+                                   label, "wrong tree identity accepted");
+            failures += check_bool(file_text_is(inner3, "three"), label,
+                                   "wrong tree identity changed content");
+            failures += check_bool(cp_platform_remove_owned_tree(stage3_path,
+                                                                  &owned3),
+                                   label, "owned tree remove failed");
+            failures += check_bool(cp_platform_path_kind(stage3_path)
+                                           == CP_FS_NONE
+                                       && cp_platform_path_kind(inner3)
+                                              == CP_FS_NONE, label,
+                                   "owned tree remove left paths");
+        }
+    }
+    if (failures == 0) {
+        if (setenv("COPPERLINE_TEST_STAGE_IDENTITY_FAIL", "1", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
+            failures = fail_text(label, "identity hook env failed");
+        } else {
+            CpDirRef hook_root;
+            CpDirIdentity hook_owned = {0U, 0U};
+            cp_platform_dir_init(&hook_root);
+            failures += check_bool(cp_platform_stage_create(&parent,
+                                                             "stage-hook",
+                                                             hook_path,
+                                                             &hook_root,
+                                                             &hook_owned)
+                                       == CP_DIR_UNCERTAIN
+                                       && hook_root.fd == -1, label,
+                                   "identity failure hook differed");
+            failures += check_bool(cp_platform_path_kind(hook_path)
+                                       == CP_FS_DIR, label,
+                                   "identity failure removed created path");
+            (void)unsetenv("COPPERLINE_TEST_STAGE_IDENTITY_FAIL");
+        }
+    }
+    failures += check_bool(cp_platform_dir_close(&parent), label,
+                           "parent close failed");
+    cleanup_quiet(dest_path, false);
+    cleanup_quiet(notdir, false);
+    cleanup_quiet(inner2, false);
+    cleanup_quiet(inner3, false);
+    cleanup_quiet(stage2_path, true);
+    cleanup_quiet(stage3_path, true);
+    cleanup_quiet(stage_path, true);
+    cleanup_quiet(hook_path, true);
+    cleanup_quiet(published, true);
+    cleanup_quiet(target_dir, true);
+    if (cleanup_result(parent_path, true) != 0 && failures == 0) {
+        failures = fail_text(label, "fixture cleanup failed");
+    }
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -2130,6 +3867,10 @@ int main(int argc, char **argv)
     failures += run_rename_no_replace_test();
     failures += run_rename_fail_closed_test();
     failures += run_write_adapter_tests();
+    failures += run_path_boundary_tests();
+    failures += run_file_boundary_tests();
+    failures += run_dir_ref_boundary_tests();
+    failures += run_stage_boundary_tests();
     failures += run_create_swap_disposal_test();
     failures += run_cleanup_dir_swap_test();
     failures += run_cleanup_missing_root_test();
