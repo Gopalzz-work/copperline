@@ -3,6 +3,7 @@
 # single declaration in circuit_internal.h. GNU compilers also link a real
 # caller with LTO type-mismatch diagnostics; other compilers use the shared
 # forced-include compile-time contract without optional LTO plugins.
+cmake_policy(SET CMP0054 NEW)
 
 foreach(required SOURCE_DIR WORK COMPILER COMPILER_ID)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")

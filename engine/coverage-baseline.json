@@ -1,0 +1,53 @@
+{
+  "schema": "copperline.coverage-baseline.v1",
+  "description": "Reviewed line and branch floors for owned production engine sources. The recorded baseline was measured with Clang instrumentation and the synthetic hosted fixture set (COPPERLINE_REAL_KICAD_TESTS=OFF); thresholds include a small margin for hosted compiler variation.",
+  "baseline": {
+    "measured_with": "Ubuntu clang 21.1.8 llvm-cov, synthetic fixture CTest set",
+    "measured_utc": "2026-12-21",
+    "total": {
+      "lines_count": 8900,
+      "lines_covered": 7556,
+      "lines_percent": 84.90,
+      "branches_count": 5018,
+      "branches_covered": 3723,
+      "branches_percent": 74.19
+    },
+    "files": {
+      "engine/src/main.c": {"lines_percent": 95.03, "branches_percent": 78.69},
+      "engine/src/inspect.c": {"lines_percent": 78.53, "branches_percent": 71.09},
+      "engine/src/toolchain.c": {"lines_percent": 84.50, "branches_percent": 74.35},
+      "engine/src/kicad_adapter.c": {"lines_percent": 83.31, "branches_percent": 70.69},
+      "engine/src/sexpr.c": {"lines_percent": 73.19, "branches_percent": 66.57},
+      "engine/src/json_parse.c": {"lines_percent": 72.14, "branches_percent": 61.96},
+      "engine/src/json_scan.c": {"lines_percent": 92.42, "branches_percent": 87.66},
+      "engine/src/circuit_json.c": {"lines_percent": 90.69, "branches_percent": 85.31},
+      "engine/src/circuit_graph.c": {"lines_percent": 94.31, "branches_percent": 92.81},
+      "engine/src/circuit_inspect.c": {"lines_percent": 89.26, "branches_percent": 83.87},
+      "engine/src/circuit_report.c": {"lines_percent": 97.02, "branches_percent": 86.03},
+      "engine/src/report.c": {"lines_percent": 95.13, "branches_percent": 76.70},
+      "engine/src/text.c": {"lines_percent": 77.65, "branches_percent": 57.22},
+      "engine/src/platform/posix.c": {"lines_percent": 82.63, "branches_percent": 66.31},
+      "engine/src/platform/list_common.c": {"lines_percent": 85.71, "branches_percent": 76.19}
+    }
+  },
+  "thresholds": {
+    "total": {"line_percent": 78.0, "branch_percent": 65.0},
+    "files": {
+      "engine/src/main.c": {"line_percent": 91.0, "branch_percent": 70.0},
+      "engine/src/inspect.c": {"line_percent": 76.0, "branch_percent": 69.0},
+      "engine/src/toolchain.c": {"line_percent": 82.0, "branch_percent": 72.0},
+      "engine/src/kicad_adapter.c": {"line_percent": 81.0, "branch_percent": 68.0},
+      "engine/src/sexpr.c": {"line_percent": 71.0, "branch_percent": 64.0},
+      "engine/src/json_parse.c": {"line_percent": 70.0, "branch_percent": 59.0},
+      "engine/src/json_scan.c": {"line_percent": 90.0, "branch_percent": 85.0},
+      "engine/src/circuit_json.c": {"line_percent": 88.0, "branch_percent": 83.0},
+      "engine/src/circuit_graph.c": {"line_percent": 92.0, "branch_percent": 90.0},
+      "engine/src/circuit_inspect.c": {"line_percent": 87.0, "branch_percent": 81.0},
+      "engine/src/circuit_report.c": {"line_percent": 95.0, "branch_percent": 84.0},
+      "engine/src/report.c": {"line_percent": 93.0, "branch_percent": 74.0},
+      "engine/src/text.c": {"line_percent": 71.0, "branch_percent": 53.0},
+      "engine/src/platform/posix.c": {"line_percent": 80.0, "branch_percent": 64.0},
+      "engine/src/platform/list_common.c": {"line_percent": 83.0, "branch_percent": 74.0}
+    }
+  }
+}

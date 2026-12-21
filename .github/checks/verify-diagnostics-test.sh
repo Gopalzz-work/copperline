@@ -64,9 +64,11 @@ normal_log="${logdir}/normal.log"
 test_log="${logdir}/test.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
+  unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
+  unit_qualification_gate unit_workflow_policy unit_script_policy \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract \
-  installed_inspect_synthetic installed_circuit_json \
+  installed_qualification installed_inspect_synthetic installed_circuit_json \
   installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
@@ -128,7 +130,7 @@ case "$mode" in
     ;;
   pass)
     write_pass_logs
-    write_report true "PASS" "30 tests" "$test_log" "$normal_log"
+    write_report true "PASS" "39 tests" "$test_log" "$normal_log"
     cat "$expected"
     exit 0
     ;;
@@ -156,13 +158,15 @@ new_copy() {
 }
 
 run_verify() {
-  local copy="$1" logdir="$2" status
+  local copy="$1" logdir="$2" status copy_revision
   shift 2
   mkdir -p "$logdir"
+  copy_revision="$(git -C "$copy" rev-parse HEAD)"
   set +e
   (
     cd "$copy"
-    env VERIFY_PROPERTY_LOGDIR="$logdir" "$@" bash .github/checks/verify.sh
+    env VERIFY_PROPERTY_LOGDIR="$logdir" \
+      CANDIDATE_REVISION="$copy_revision" "$@" bash .github/checks/verify.sh
   ) >"$logdir/verify.stdout" 2>"$logdir/verify.stderr"
   status=$?
   set -e
@@ -287,8 +291,15 @@ scenario_stale() {
   cat > "$copy/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.19)
 project(copperline)
+# COPPERLINE_KICAD_BUILDS_FILE
 message(FATAL_ERROR "expected property-test stop before production build")
 CMAKE
+  # Commit the disposable change so the clean-revision guard accepts the copy
+  # and the test reaches the intended production configure stop.
+  git -C "$copy" add CMakeLists.txt
+  git -C "$copy" -c user.name="Copperline Property" \
+    -c user.email="copperline-property@example.invalid" \
+    -c commit.gpgsign=false commit -qm "expected property-test stop"
 
   run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass
   status="$(cat "$logdir/verify.exit")"
