@@ -649,7 +649,11 @@ The CLI adapter keeps this result and the other large CLI buffers in static stor
 
 ## Integration boundary
 
-This ticket adds these new files:
+The ticket #6 integration changes against `f68f722` add 44 files and modify 19 shared files. This D1 documentation correction also modifies the existing `docs/inspect-cli.md` and `docs/manual-review-c11.md`; it changes no product, test, fixture, build or CI file.
+
+### Added files (44)
+
+Production, test, fixture and documentation files (28):
 
 - `engine/src/json_scan.h`
 - `engine/src/json_scan.c`
@@ -680,12 +684,34 @@ This ticket adds these new files:
 - `fixtures/requirements/README.md`
 - `docs/requirements.md`
 
-Wiring in the shared production files:
+Fuzz corpus seeds (16):
 
-1. `CMakeLists.txt` adds `json_scan.c`, `requirements.c`, `requirements_units.c`, `requirements_eval.c`, `requirements_trace.c`, `requirements_json.c`, `requirements_operation.c`, `requirements_report.c` and `requirements_cli.c` to `copperline_core`. It adds strict ISO C11 CTest targets `unit_json_scan`, `unit_requirements`, `unit_requirements_json`, `unit_requirements_operation` and `unit_requirements_cli`, the fixture oracles `unit_requirements_fixtures` and `unit_requirements_operation_fixtures`, and the installed case `installed_requirements_cli`. The unit targets use labels `production;unit;mandatory`. Tests that read relative fixture paths run from the source root.
+- `engine/fuzz/corpus/json-scan/deep-nesting.json`
+- `engine/fuzz/corpus/json-scan/duplicate-keys.json`
+- `engine/fuzz/corpus/json-scan/invalid-surrogate.json`
+- `engine/fuzz/corpus/json-scan/long-string.json`
+- `engine/fuzz/corpus/json-scan/trailing-garbage.txt`
+- `engine/fuzz/corpus/json-scan/truncated-string.txt`
+- `engine/fuzz/corpus/json-scan/valid-object.json`
+- `engine/fuzz/corpus/requirements-json/deep-nesting.json`
+- `engine/fuzz/corpus/requirements-json/duplicate-key.json`
+- `engine/fuzz/corpus/requirements-json/invalid-resolution.json`
+- `engine/fuzz/corpus/requirements-json/invalid-schema.json`
+- `engine/fuzz/corpus/requirements-json/truncated.txt`
+- `engine/fuzz/corpus/requirements-json/unknown-field.json`
+- `engine/fuzz/corpus/requirements-json/valid-ambiguous.json`
+- `engine/fuzz/corpus/requirements-json/valid-partial.json`
+- `engine/fuzz/corpus/requirements-json/valid-resolved.json`
+
+### Shared changes (19 modified files)
+
+1. `CMakeLists.txt` adds `json_scan.c`, `requirements.c`, `requirements_units.c`, `requirements_eval.c`, `requirements_trace.c`, `requirements_json.c`, `requirements_operation.c`, `requirements_report.c` and `requirements_cli.c` to `copperline_core`. It adds strict ISO C11 CTest targets `unit_json_scan`, `unit_requirements`, `unit_requirements_json`, `unit_requirements_operation` and `unit_requirements_cli`, the fixture oracles `unit_requirements_fixtures` and `unit_requirements_operation_fixtures`, and the installed case `installed_requirements_cli`. The unit and oracle tests use labels `production;unit;mandatory`; tests that read relative fixture paths run from the source root.
 2. `engine/src/main.c` includes `requirements_cli.h`, dispatches `check` to `cp_requirements_cli_run` after `--version` and `--help` and before `inspect`, and lists `copperline check requirements <file>` in usage and usage-error recovery. `inspect` behavior is unchanged.
-3. CI enforces the new tests in `.github/workflows/verify.yml`, `.github/checks/verify.sh`, `.github/checks/production-evidence.cmake`, `.github/checks/msvc-engine.ps1` and `.github/checks/verify-diagnostics-test.sh`. `.github/checks/production-evidence-test.cmake` mutates new requirements cases for the missing, skipped and failed negative proofs. `.github/checks/verify.sh` also runs the installed `check requirements` example and checks its JSON.
-4. `docs/agents/regression-properties.md` records all issue #6 fixed-bug properties and links the mandatory jobs that enforce them.
+3. `engine/tests/required_cases.cmake` adds the eight #6 test names (`unit_json_scan`, `unit_requirements`, `unit_requirements_json`, `unit_requirements_operation`, `unit_requirements_cli`, `unit_requirements_fixtures`, `unit_requirements_operation_fixtures` and `installed_requirements_cli`) to the shared mandatory list. `.github/checks/production-evidence.cmake`, `.github/checks/check-junit.cmake`, `.github/checks/msvc-engine.ps1` and the engine matrix scripts enforce this shared list.
+4. `engine/tests/owned_sources.cmake` and `.github/checks/engine-static.sh` add the nine #6 production sources, for 19 owned POSIX/common sources each. `engine/coverage-baseline.json` records the reviewed measured baseline for the 19 sources and adds per-file thresholds for the nine #6 sources; existing per-file and total thresholds are unchanged.
+5. Fuzz and replay: `engine/tests/fuzz_parsers.c` adds the `json-scan` and `requirements-json` modes for 11 modes total. `engine/tests/case_fuzz_replay.cmake` requires 11 modes and a non-empty corpus per mode. `.github/checks/engine-fuzz.sh` runs bounded AFL++ sessions for all 11 modes. `.github/checks/engine-fuzz-test.sh` expects `modes_completed:11`. The 16 new corpus seeds are listed above.
+6. CI and local verification: `.github/workflows/verify.yml`, `.github/checks/verify.sh`, `.github/checks/verify-diagnostics-test.sh` and `.github/checks/production-evidence-test.cmake` add the new sources, tests and mutation cases (the missing, skipped and failed proofs use `installed_requirements_cli`, `unit_requirements_json` and `unit_requirements_cli`). `.github/checks/verify.sh` also runs the installed `check requirements` example and checks its JSON. `engine/tests/case_posix_descriptors.cmake` covers closed stdout for `check requirements`.
+7. Documentation and metadata: `docs/agents/regression-properties.md` records all issue #6 fixed-bug properties, the PR #45 integration rows and links the mandatory jobs that enforce them. `CHANGELOG.md`, `README.md` and `docs/README.md` document the requirements command and its reference page.
 
 Remaining boundary (outside ticket #6):
 
