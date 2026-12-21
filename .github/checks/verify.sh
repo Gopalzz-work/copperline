@@ -78,7 +78,7 @@ test -f CMakeLists.txt
 grep -q 'project(copperline' CMakeLists.txt
 test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c platform/win32.c platform/posix.c; do
+  report.c text.c roundtrip.c platform/win32.c platform/posix.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.inspect.v1' engine/src/kicad_adapter.c
@@ -164,7 +164,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_limits installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
-  unit_cmake_config)
+  installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
+  installed_roundtrip_real_kicad unit_cmake_config)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -186,7 +187,7 @@ cmake --build build/verify
 jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 8' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c; do
+  report.c text.c roundtrip.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

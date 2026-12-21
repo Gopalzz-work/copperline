@@ -142,7 +142,8 @@ jobs:
             installed_unsupported_format installed_timeout \
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
-            installed_settings installed_posix_descriptors \
+            installed_settings installed_roundtrip_synthetic \
+            installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
             unit_cmake_config unit_posix_faults; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"

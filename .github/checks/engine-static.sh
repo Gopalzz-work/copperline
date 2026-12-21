@@ -42,6 +42,7 @@ run_logged cmake --build "$build"
 sources=(
   engine/src/main.c
   engine/src/inspect.c
+  engine/src/roundtrip.c
   engine/src/toolchain.c
   engine/src/kicad_adapter.c
   engine/src/sexpr.c

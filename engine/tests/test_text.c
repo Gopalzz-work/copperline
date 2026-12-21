@@ -337,6 +337,72 @@ static int expect_basename(const char *path, CpPathNameResult expected,
     return 0;
 }
 
+static int check_split_path(const char *path, bool expected,
+                            const char *expected_parent,
+                            const char *expected_base, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char parent[CP_PATH_CAP];
+    char base[CP_NAME_CAP];
+    fill_bytes(parent, sizeof parent, 0xCCU);
+    fill_bytes(base, sizeof base, 0xCCU);
+    bool ok = cp_path_split_parent(parent, base, path);
+    if (ok != expected) {
+        return fail_text(label, "split result differs");
+    }
+    if (ok && (strcmp(parent, expected_parent) != 0
+               || strcmp(base, expected_base) != 0)) {
+        return fail_text(label, "split parent or base differs");
+    }
+    return 0;
+}
+
+static int run_path_split_tests(void)
+{
+    int failures = 0;
+    failures += check_split_path("/out", true, "/", "out",
+                                 "POSIX root destination");
+    failures += check_split_path("/tmp/out", true, "/tmp", "out",
+                                 "POSIX nested destination");
+    if (cp_platform_is_path_separator('\\')) {
+        failures += check_split_path("C:\\backup", true, "C:\\", "backup",
+                                     "drive root backslash destination");
+        failures += check_split_path("C:/backup", true, "C:/", "backup",
+                                     "drive root slash destination");
+        failures += check_split_path("c:\\backup", true, "c:\\", "backup",
+                                     "lower drive root destination");
+        failures += check_split_path("C:\\work\\backup", true, "C:\\work", "backup",
+                                     "drive nested destination");
+        failures += check_split_path("\\\\?\\C:\\backup", true,
+                                     "\\\\?\\C:\\", "backup",
+                                     "extended drive root destination");
+        failures += check_split_path("\\\\server\\share\\backup", true,
+                                     "\\\\server\\share", "backup",
+                                     "UNC share destination");
+        failures += check_split_path("\\\\server\\share\\dir\\backup", true,
+                                     "\\\\server\\share\\dir", "backup",
+                                     "UNC nested destination");
+        failures += check_split_path("//server/share/backup", true,
+                                     "//server/share", "backup",
+                                     "slash UNC destination");
+        failures += check_split_path("\\backup", true, "\\", "backup",
+                                     "current drive root destination");
+    } else {
+        failures += check_split_path("/tmp/a\\b", false, NULL, NULL,
+                                     "POSIX backslash final component");
+        failures += check_split_path("C:\\backup", false, NULL, NULL,
+                                     "POSIX backslash is not a separator");
+        failures += check_split_path("\\backup", false, NULL, NULL,
+                                     "POSIX leading backslash is a file name");
+    }
+    failures += check_split_path("/tmp/a\\b\\", false, NULL, NULL,
+                                 "trailing separator destination");
+    failures += check_split_path("backup", false, NULL, NULL,
+                                 "relative destination without parent");
+    failures += check_split_path("/tmp/..", false, NULL, NULL,
+                                 "traversal base");
+    return failures;
+}
+
 static int run_basename_tests(void)
 {
     char path[CP_PATH_CAP];
@@ -702,6 +768,7 @@ int main(void)
 
     failures += run_sexpr_field_tests();
     failures += run_basename_tests();
+    failures += run_path_split_tests();
     failures += run_json_utf8_tests();
     failures += run_json_key_tests();
     failures += run_json_duplicate_tests();

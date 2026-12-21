@@ -27,6 +27,13 @@ typedef struct {
     char fingerprint[32];
 } CpLibReport;
 
+typedef enum {
+    CP_PROJECT_LIB_SYMBOLS = 0,
+    CP_PROJECT_LIB_FOOTPRINTS = 1,
+    CP_PROJECT_LIB_TABLE_SYMBOLS = 2,
+    CP_PROJECT_LIB_TABLE_FOOTPRINTS = 3
+} CpProjectLibKind;
+
 typedef struct {
     char path[CP_PATH_CAP];
     char launch_path[CP_PATH_CAP];
@@ -84,5 +91,9 @@ bool cp_adapter_symbol_paths(const char *share, char table[CP_PATH_CAP],
 bool cp_adapter_footprint_paths(const char *share, char table[CP_PATH_CAP],
                                 char sample[CP_PATH_CAP]);
 void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *report);
+CpLibStatus cp_adapter_project_format(const char *root, const char *path,
+                                      CpProjectLibKind kind, unsigned *version);
+bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path,
+                             const char *argv[5]);
 
 #endif

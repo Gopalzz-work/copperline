@@ -1353,3 +1353,316 @@ CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     }
     return CP_SEXPR_OK;
 }
+
+typedef struct {
+    SymbolBuild build;
+    char property_ref[CP_NAME_CAP];
+    bool has_property_ref;
+    size_t value_start;
+    size_t value_end;
+    unsigned value_count;
+    char value_text[CP_NAME_CAP];
+} EditScan;
+
+static bool scan_edit_property(Sp *p, EditScan *scan)
+{
+    char name[CP_NAME_CAP];
+    SpToken name_tok;
+    SpToken value_tok;
+    if (!sp_next(p, &name_tok) || name_tok.kind != SP_STRING
+        || !sp_token_text(p, &name_tok, name, sizeof name)) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_next(p, &value_tok) || value_tok.kind != SP_STRING) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (cp_text_is(name, "Reference")) {
+        if (!sp_token_text(p, &value_tok, scan->property_ref,
+                           sizeof scan->property_ref)) {
+            return false;
+        }
+        scan->has_property_ref = true;
+    } else if (cp_text_is(name, "Value")) {
+        if (!sp_token_text(p, &value_tok, scan->value_text,
+                           sizeof scan->value_text)) {
+            return false;
+        }
+        scan->value_start = value_tok.start;
+        scan->value_end = value_tok.start + value_tok.len;
+        scan->value_count++;
+    }
+    return skip_to_group_end(p);
+}
+
+static bool scan_edit_child(Sp *p, const char *sheet_path, EditScan *scan)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    if (cp_text_is(keyword, "property")) {
+        return scan_edit_property(p, scan);
+    }
+    if (cp_text_is(keyword, "instances")) {
+        return parse_symbol_instances(p, sheet_path, &scan->build);
+    }
+    return skip_to_group_end(p);
+}
+
+static bool scan_edit_symbol_block(Sp *p, const char *sheet_path, EditScan *scan)
+{
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            return true;
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!scan_edit_child(p, sheet_path, scan)) {
+            return false;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
+static bool edit_resolved_reference(const EditScan *scan, char out[CP_NAME_CAP])
+{
+    if (scan->build.bound) {
+        return cp_copy(out, CP_NAME_CAP, scan->build.instance_ref);
+    }
+    if (!scan->has_property_ref) {
+        out[0] = '\0';
+        return true;
+    }
+    return cp_copy(out, CP_NAME_CAP, scan->property_ref);
+}
+
+typedef struct {
+    size_t matches;
+    CpEditSpan candidate;
+    CpEditStatus status;
+} EditAccum;
+
+static void edit_record_match(const EditScan *scan, const char *reference,
+                              EditAccum *acc)
+{
+    char resolved[CP_NAME_CAP] = {0};
+    if (!edit_resolved_reference(scan, resolved)
+        || !cp_text_is(resolved, reference)) {
+        return;
+    }
+    acc->matches++;
+    if (acc->matches != 1U) {
+        return;
+    }
+    if (scan->value_count == 0U) {
+        acc->status = CP_EDIT_MISSING_FIELD;
+        return;
+    }
+    if (scan->value_count > 1U) {
+        acc->status = CP_EDIT_AMBIGUOUS;
+        return;
+    }
+    acc->candidate.content_start = scan->value_start;
+    acc->candidate.content_end = scan->value_end;
+    if (!cp_copy(acc->candidate.old_value, CP_NAME_CAP, scan->value_text)) {
+        acc->status = CP_EDIT_ERROR;
+        return;
+    }
+    acc->status = CP_EDIT_FOUND;
+}
+
+static bool edit_top_head(Sp *p)
+{
+    char keyword[64];
+    SpToken token;
+    if (!sp_next(p, &token) || token.kind != SP_LPAREN) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    if (!sp_read_keyword(p, keyword) || !cp_text_is(keyword, "kicad_sch")) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool edit_process_group(Sp *p, const char *sheet_path,
+                               const char *reference, EditAccum *acc)
+{
+    char keyword[64];
+    if (!sp_read_keyword(p, keyword)) {
+        return false;
+    }
+    if (!cp_text_is(keyword, "symbol")) {
+        return skip_to_group_end(p);
+    }
+    EditScan scan = {0};
+    if (!scan_edit_symbol_block(p, sheet_path, &scan)) {
+        return false;
+    }
+    edit_record_match(&scan, reference, acc);
+    return true;
+}
+
+static bool edit_top_trailing_ok(Sp *p)
+{
+    SpToken token;
+    if (!sp_next(p, &token)) {
+        return false;
+    }
+    if (token.kind != SP_EOF) {
+        p->error = CP_SEXPR_MALFORMED;
+        return false;
+    }
+    return true;
+}
+
+static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
+                          EditAccum *acc)
+{
+    bool closed = false;
+    for (size_t step = 0U; step < CP_MAX_TOKENS && !closed; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (token.kind == SP_RPAREN) {
+            closed = true;
+            continue;
+        }
+        if (token.kind != SP_LPAREN) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        if (!edit_process_group(p, sheet_path, reference, acc)) {
+            return false;
+        }
+    }
+    if (!closed) {
+        p->error = CP_SEXPR_TOKENS;
+        return false;
+    }
+    return edit_top_trailing_ok(p);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static CpEditStatus scan_edit_top(Sp *p, const char *sheet_path,
+                                  const char *reference, CpEditSpan *span)
+{
+    EditAccum acc = {0U, {0U, 0U, {0}}, CP_EDIT_NOT_FOUND};
+    if (!edit_top_head(p) || !edit_top_body(p, sheet_path, reference, &acc)) {
+        return CP_EDIT_ERROR;
+    }
+    if (acc.matches > 1U) {
+        return CP_EDIT_AMBIGUOUS;
+    }
+    if (acc.matches == 0U) {
+        return CP_EDIT_NOT_FOUND;
+    }
+    if (acc.status == CP_EDIT_FOUND) {
+        *span = acc.candidate;
+    }
+    return acc.status;
+}
+
+CpEditStatus cp_sheet_find_value(const char *text, size_t len,
+    const char *sheet_path, const char *reference, CpEditSpan *span,
+    CpSexprStatus *sexpr_status)
+{
+    if (sexpr_status == NULL) {
+        return CP_EDIT_ERROR;
+    }
+    *sexpr_status = CP_SEXPR_OK;
+    if (text == NULL || len == 0U || sheet_path == NULL || reference == NULL
+        || span == NULL) {
+        *sexpr_status = CP_SEXPR_FIELD;
+        return CP_EDIT_ERROR;
+    }
+    span->content_start = 0U;
+    span->content_end = 0U;
+    span->old_value[0] = '\0';
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
+            .power_def_cap = 0U, .collect_defs = false};
+    CpEditStatus status = scan_edit_top(&p, sheet_path, reference, span);
+    if (p.error != CP_SEXPR_OK || status == CP_EDIT_ERROR) {
+        *sexpr_status = p.error != CP_SEXPR_OK ? p.error : CP_SEXPR_MALFORMED;
+        return CP_EDIT_ERROR;
+    }
+    return status;
+}
+
+static bool encode_edit_value(const char *value, char *out, size_t cap,
+                              size_t *out_len)
+{
+    size_t len = 0U;
+    while (len < CP_NAME_CAP && value[len] != '\0') {
+        len++;
+    }
+    if (len == 0U || len >= CP_NAME_CAP || !cp_printable(value)) {
+        return false;
+    }
+    size_t used = 0U;
+    for (size_t i = 0U; i < len; ++i) {
+        if (used + 2U >= cap) {
+            return false;
+        }
+        if (value[i] == '\\') {
+            out[used] = '\\';
+            used++;
+        }
+        out[used] = value[i];
+        used++;
+    }
+    out[used] = '\0';
+    *out_len = used;
+    return true;
+}
+
+CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
+    const CpEditSpan *span, const char *new_value, size_t *new_len)
+{
+    char encoded[CP_NAME_CAP * 2U] = {0};
+    size_t encoded_len = 0U;
+    if (buffer == NULL || span == NULL || new_value == NULL || new_len == NULL
+        || cap == 0U || span->content_start > span->content_end
+        || span->content_end > len) {
+        return CP_EDIT_ERROR;
+    }
+    if (!encode_edit_value(new_value, encoded, sizeof encoded, &encoded_len)) {
+        return CP_EDIT_ERROR;
+    }
+    size_t tail = len - span->content_end;
+    size_t total = span->content_start + encoded_len + tail;
+    if (total >= cap) {
+        return CP_EDIT_LIMIT;
+    }
+    for (size_t i = tail; i > 0U; --i) {
+        buffer[span->content_start + encoded_len + i - 1U]
+            = buffer[span->content_end + i - 1U];
+    }
+    for (size_t i = 0U; i < encoded_len; ++i) {
+        buffer[span->content_start + i] = encoded[i];
+    }
+    buffer[total] = '\0';
+    *new_len = total;
+    return CP_EDIT_FOUND;
+}

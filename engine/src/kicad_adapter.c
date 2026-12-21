@@ -680,12 +680,12 @@ static bool lex_finish(LexState *lex)
     return true;
 }
 
-static CpLibStatus scan_stream(const char *path, size_t max_bytes,
-                               const LexSpec *spec, uint64_t initial_hash,
-                               ScanOut *out)
+static CpLibStatus scan_stream(const char *root, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                               size_t max_bytes, const LexSpec *spec,
+                               uint64_t initial_hash, ScanOut *out)
 {
     CpPlatformFile file;
-    CpFileResult opened = cp_platform_file_open(&file, NULL, path);
+    CpFileResult opened = cp_platform_file_open(&file, root, path);
     if (opened == CP_FILE_MISSING) {
         return CP_LIB_MISSING;
     }
@@ -740,6 +740,33 @@ static CpLibStatus scan_stream(const char *path, size_t max_bytes,
     return CP_LIB_OK;
 }
 
+CpLibStatus cp_adapter_project_format(const char *root, const char *path,
+                                      CpProjectLibKind kind, unsigned *version)
+{
+    if (root == NULL || path == NULL || version == NULL) {
+        return CP_LIB_UNREADABLE;
+    }
+    LexSpec spec = {"kicad_symbol_lib", NULL, NULL};
+    if (kind == CP_PROJECT_LIB_FOOTPRINTS) {
+        spec.root = "footprint";
+    } else if (kind == CP_PROJECT_LIB_TABLE_SYMBOLS) {
+        spec.root = "sym_lib_table";
+    } else if (kind == CP_PROJECT_LIB_TABLE_FOOTPRINTS) {
+        spec.root = "fp_lib_table";
+    }
+    ScanOut out = {0U, 0ULL, false, false, 0U, false};
+    CpLibStatus status = scan_stream(root, path, CP_MAX_TREE_FILE_BYTES, &spec,
+                                     14695981039346656037ULL, &out);
+    if (status != CP_LIB_OK) {
+        return status;
+    }
+    if (!out.structure_ok || !out.version_found) {
+        return CP_LIB_FORMAT;
+    }
+    *version = out.version;
+    return CP_LIB_OK;
+}
+
 static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *report,
                                ScanOut *table_out)
 {
@@ -750,7 +777,7 @@ static CpLibStatus check_table(const char *share, bool symbols, CpLibReport *rep
         return report->status;
     }
     LexSpec spec = {symbols ? "sym_lib_table" : "fp_lib_table", NULL, NULL};
-    CpLibStatus status = scan_stream(table, CP_MAX_TABLE_BYTES, &spec,
+    CpLibStatus status = scan_stream(NULL, table, CP_MAX_TABLE_BYTES, &spec,
                                      14695981039346656037ULL, table_out);
     report->status = status;
     if (status != CP_LIB_OK) {
@@ -781,7 +808,7 @@ static CpLibStatus check_sample(const char *share, bool symbols, CpLibReport *re
     LexSpec spec = symbols
         ? (LexSpec){"kicad_symbol_lib", NULL, cp_adapter_symbol_name()}
         : (LexSpec){"footprint", cp_adapter_footprint_name(), NULL};
-    CpLibStatus status = scan_stream(sample, CP_MAX_SAMPLE_BYTES, &spec,
+    CpLibStatus status = scan_stream(NULL, sample, CP_MAX_SAMPLE_BYTES, &spec,
                                      initial_hash, sample_out);
     report->status = status;
     if (status != CP_LIB_OK) {
@@ -839,4 +866,18 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
     if (check_sample(share, symbols, report, table_out.hash, &sample_out) != CP_LIB_OK) {
         return;
     }
+}
+
+bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *argv[5])
+{
+    if (cli == NULL || sheet_path == NULL || argv == NULL) {
+        return false;
+    }
+    argv[0] = cli;
+    argv[1] = "sch";
+    argv[2] = "upgrade";
+    argv[3] = sheet_path;
+    argv[4] = NULL;
+    return true;
 }

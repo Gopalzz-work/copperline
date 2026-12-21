@@ -32,10 +32,13 @@ set(CP_MANDATORY_CASES_COMMON
   installed_subprocess_capture
   installed_temp_confinement
   installed_settings
+  installed_roundtrip_synthetic
+  installed_roundtrip_upgrade_synthetic
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
   installed_real_kicad
+  installed_roundtrip_real_kicad
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -43,8 +46,10 @@ set(CP_MANDATORY_CASES_WINDOWS
   ${CP_MANDATORY_CASES_COMMON}
   unit_win32_faults
 )
-# Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register
-# installed_real_kicad. Portable and sanitizer jobs use this list.
-list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad)
+# Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
+# real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
+list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
+  installed_roundtrip_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
-list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad)
+list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
+  installed_roundtrip_real_kicad)

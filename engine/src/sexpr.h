@@ -42,6 +42,21 @@ typedef struct {
     char name[CP_NAME_CAP];
 } ParsedLabel;
 
+typedef enum {
+    CP_EDIT_FOUND = 0,
+    CP_EDIT_NOT_FOUND = 1,
+    CP_EDIT_AMBIGUOUS = 2,
+    CP_EDIT_MISSING_FIELD = 3,
+    CP_EDIT_LIMIT = 4,
+    CP_EDIT_ERROR = 5
+} CpEditStatus;
+
+typedef struct {
+    size_t content_start;
+    size_t content_end;
+    char old_value[CP_NAME_CAP];
+} CpEditSpan;
+
 typedef struct {
     unsigned version;
     char uuid[CP_UUID_CAP];
@@ -64,5 +79,15 @@ CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_pr
 /* Read only the root version and uuid, before the full parse of the root sheet. */
 CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     char uuid[CP_UUID_CAP]);
+
+/* Find the unique Value property span of a placed symbol for the reference on
+ * this sheet instance path. All other bytes stay untouched. */
+CpEditStatus cp_sheet_find_value(const char *text, size_t len,
+    const char *sheet_path, const char *reference, CpEditSpan *span,
+    CpSexprStatus *sexpr_status);
+
+/* Replace the span content in place with the escaped new value. */
+CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
+    const CpEditSpan *span, const char *new_value, size_t *new_len);
 
 #endif

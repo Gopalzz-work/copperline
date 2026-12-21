@@ -16,6 +16,8 @@ bool cp_copy(char *dst, size_t cap, const char *src);
 bool cp_append(char *dst, size_t cap, const char *src);
 bool cp_path_join(char out[CP_PATH_CAP], const char *base, const char *name);
 bool cp_path_dirname(char out[CP_PATH_CAP], const char *path);
+bool cp_path_split_parent(char parent[CP_PATH_CAP], char base[CP_NAME_CAP],
+                          const char *path);
 CpPathNameResult cp_path_basename(char out[CP_NAME_CAP], const char *path);
 bool cp_printable(const char *text);
 bool cp_utf8_valid(const char *text, size_t len);

@@ -14,6 +14,19 @@ typedef enum {
     CP_SELECT_NET = 2
 } CpSelectionKind;
 
+typedef enum {
+    CP_SHEET_FORMATS_EXACT = 0,
+    CP_SHEET_FORMATS_UPGRADE = 1
+} CpSheetFormatMode;
+
+typedef enum {
+    CP_READ_OK = 0,
+    CP_READ_MISSING = 1,
+    CP_READ_UNREADABLE = 2,
+    CP_READ_LIMIT = 3,
+    CP_READ_CLOSE = 4
+} CpReadStatus;
+
 typedef struct {
     char name[CP_NAME_CAP];
     char file[CP_SHEET_FILE_CAP];
@@ -61,5 +74,17 @@ typedef struct {
 
 void cp_context_init(CpContext *context);
 int cp_inspect_run(CpContext *context, const CpInspectRequest *request);
+
+/* Shared project loading steps for read-only and copy operations. */
+bool cp_project_locate(CpContext *context, const char *input, CpError *error);
+bool cp_project_load_profile(CpContext *context, CpError *error);
+bool cp_project_load_meta(CpContext *context, CpError *error);
+bool cp_project_scan_sheets(CpContext *context, CpSheetFormatMode mode,
+                            CpError *error);
+bool cp_project_open(CpContext *context, const char *input,
+                     CpSheetFormatMode mode, CpError *error);
+CpReadStatus cp_project_read_bounded(const char *root, const char *path,
+                                     char *buffer, size_t max_bytes,
+                                     size_t *length);
 
 #endif

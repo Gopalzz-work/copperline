@@ -3,6 +3,7 @@
 set(CP_OWNED_ENGINE_SOURCES
   engine/src/main.c
   engine/src/inspect.c
+  engine/src/roundtrip.c
   engine/src/toolchain.c
   engine/src/kicad_adapter.c
   engine/src/sexpr.c

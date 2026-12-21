@@ -72,6 +72,43 @@ function(cp_prepare_recorded_project destination)
     "${destination}/copperline-toolchain.json" ONLY_IF_DIFFERENT)
 endfunction()
 
+function(cp_prepare_roundtrip_project destination)
+  file(REMOVE_RECURSE "${destination}")
+  file(COPY "${FIXTURES}/roundtrip-mini/" DESTINATION "${destination}")
+endfunction()
+
+function(cp_assert_file_equal left_path right_path label)
+  file(SHA256 "${left_path}" left_hash)
+  file(SHA256 "${right_path}" right_hash)
+  if(NOT left_hash STREQUAL right_hash)
+    message(FATAL_ERROR "${label}: files differ: ${left_path} and ${right_path}")
+  endif()
+endfunction()
+
+function(cp_assert_absent path label)
+  if(EXISTS "${path}")
+    message(FATAL_ERROR "${label}: unexpected path exists: ${path}")
+  endif()
+endfunction()
+
+function(cp_assert_no_partial_output destination label)
+  cp_assert_absent("${destination}" "${label} destination")
+  cp_assert_absent("${destination}.copperline-stage" "${label} staging")
+endfunction()
+
+function(cp_assert_published destination label)
+  if(NOT EXISTS "${destination}")
+    message(FATAL_ERROR "${label}: destination is missing: ${destination}")
+  endif()
+  cp_assert_absent("${destination}.copperline-stage" "${label} staging")
+endfunction()
+
+function(cp_assert_empty_stderr error label)
+  if(NOT "${error}" STREQUAL "")
+    message(FATAL_ERROR "${label}: stderr not empty: ${error}")
+  endif()
+endfunction()
+
 function(cp_snapshot directory out_var)
   file(GLOB_RECURSE entries LIST_DIRECTORIES true RELATIVE "${directory}"
     "${directory}/*")

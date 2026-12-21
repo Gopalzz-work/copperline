@@ -75,7 +75,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_limits installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
-  unit_cmake_config installed_posix_descriptors unit_posix_faults)
+  installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
+  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_posix_descriptors unit_posix_faults)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -141,6 +143,26 @@ case "$mode" in
 esac
 STUB
 chmod +x "$stub_dir/stub-c-cpp.sh"
+
+# The stub mandatory-case list must not drift from verify.sh. Derive both sets
+# from their sources so a new mandatory case fails this property test.
+verify_cases="$tmp_root/verify-required-cases.txt"
+stub_cases="$tmp_root/stub-required-cases.txt"
+sed -n '/^required_cases=(/,/^done/p' "$base/.github/checks/verify.sh" \
+  | tr ' ()\t' '\n\n\n\n' \
+  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$verify_cases" || true
+sed -n '/^required_cases=(/,/^)/p' "$stub_dir/stub-c-cpp.sh" \
+  | tr ' ()\t' '\n\n\n\n' \
+  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$stub_cases" || true
+if ! cmp -s "$verify_cases" "$stub_cases"; then
+  diff -u "$verify_cases" "$stub_cases" >&2 || true
+  fail "verify diagnostics stub required cases drifted from verify.sh"
+fi
+for case in installed_roundtrip_synthetic \
+  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad; do
+  grep -qx -- "$case" "$stub_cases" \
+    || fail "verify diagnostics stub is missing mandatory case: $case"
+done
 
 # Initialize a private repository so the revision check in verify.sh can run.
 git -C "$base" init -q
