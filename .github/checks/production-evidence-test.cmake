@@ -1,6 +1,7 @@
 # Demonstrate that the production evidence gate rejects missing or stale proof.
 # The command, revision and mutated test reports are retained under OUT_DIR.
 
+cmake_policy(SET CMP0054 NEW)
 foreach(required MANIFEST EXPECTED_REVISION OUT_DIR OUT_JSON GATE_SCRIPT)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "production-evidence-test requires -D${required}=...")

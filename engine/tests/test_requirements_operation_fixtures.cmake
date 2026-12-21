@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
+cmake_policy(SET CMP0054 NEW)
 
 if(NOT DEFINED OPERATION_EXE OR NOT DEFINED WORK_DIR)
   message(FATAL_ERROR "OPERATION_EXE and WORK_DIR are required")

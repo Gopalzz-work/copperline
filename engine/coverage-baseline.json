@@ -1,0 +1,61 @@
+{
+  "schema": "copperline.coverage-baseline.v1",
+  "description": "Reviewed line and branch floors for owned production engine sources. The recorded baseline was measured with Clang instrumentation and the synthetic hosted fixture set (COPPERLINE_REAL_KICAD_TESTS=OFF); thresholds include a small margin for hosted compiler variation.",
+  "baseline": {
+    "measured_with": "Ubuntu clang 21.1.8 llvm-cov, synthetic fixture CTest set",
+    "measured_utc": "2026-12-21",
+    "total": {
+      "lines_count": 10677,
+      "lines_covered": 8912,
+      "lines_percent": 83.47,
+      "branches_count": 6078,
+      "branches_covered": 4396,
+      "branches_percent": 72.33
+    },
+    "files": {
+      "engine/src/main.c": {"lines_percent": 93.55, "branches_percent": 72.92},
+      "engine/src/inspect.c": {"lines_percent": 78.53, "branches_percent": 71.09},
+      "engine/src/toolchain.c": {"lines_percent": 84.50, "branches_percent": 74.35},
+      "engine/src/kicad_adapter.c": {"lines_percent": 83.31, "branches_percent": 70.20},
+      "engine/src/sexpr.c": {"lines_percent": 73.19, "branches_percent": 66.28},
+      "engine/src/json_parse.c": {"lines_percent": 72.14, "branches_percent": 61.66},
+      "engine/src/report.c": {"lines_percent": 95.13, "branches_percent": 76.70},
+      "engine/src/text.c": {"lines_percent": 73.88, "branches_percent": 54.81},
+      "engine/src/json_scan.c": {"lines_percent": 92.78, "branches_percent": 87.97},
+      "engine/src/requirements.c": {"lines_percent": 87.03, "branches_percent": 80.21},
+      "engine/src/requirements_units.c": {"lines_percent": 81.38, "branches_percent": 74.34},
+      "engine/src/requirements_eval.c": {"lines_percent": 84.26, "branches_percent": 79.11},
+      "engine/src/requirements_trace.c": {"lines_percent": 87.74, "branches_percent": 72.55},
+      "engine/src/requirements_json.c": {"lines_percent": 83.34, "branches_percent": 77.66},
+      "engine/src/requirements_operation.c": {"lines_percent": 84.52, "branches_percent": 69.80},
+      "engine/src/requirements_report.c": {"lines_percent": 95.04, "branches_percent": 81.67},
+      "engine/src/requirements_cli.c": {"lines_percent": 88.91, "branches_percent": 78.83},
+      "engine/src/platform/posix.c": {"lines_percent": 82.63, "branches_percent": 66.31},
+      "engine/src/platform/list_common.c": {"lines_percent": 85.71, "branches_percent": 76.19}
+    }
+  },
+  "thresholds": {
+    "total": {"line_percent": 78.0, "branch_percent": 65.0},
+    "files": {
+      "engine/src/main.c": {"line_percent": 91.0, "branch_percent": 70.0},
+      "engine/src/inspect.c": {"line_percent": 76.0, "branch_percent": 69.0},
+      "engine/src/toolchain.c": {"line_percent": 82.0, "branch_percent": 72.0},
+      "engine/src/kicad_adapter.c": {"line_percent": 81.0, "branch_percent": 68.0},
+      "engine/src/sexpr.c": {"line_percent": 71.0, "branch_percent": 64.0},
+      "engine/src/json_parse.c": {"line_percent": 70.0, "branch_percent": 59.0},
+      "engine/src/report.c": {"line_percent": 93.0, "branch_percent": 74.0},
+      "engine/src/text.c": {"line_percent": 71.0, "branch_percent": 53.0},
+      "engine/src/json_scan.c": {"line_percent": 90.0, "branch_percent": 85.0},
+      "engine/src/requirements.c": {"line_percent": 84.0, "branch_percent": 77.0},
+      "engine/src/requirements_units.c": {"line_percent": 79.0, "branch_percent": 72.0},
+      "engine/src/requirements_eval.c": {"line_percent": 82.0, "branch_percent": 77.0},
+      "engine/src/requirements_trace.c": {"line_percent": 85.0, "branch_percent": 70.0},
+      "engine/src/requirements_json.c": {"line_percent": 81.0, "branch_percent": 75.0},
+      "engine/src/requirements_operation.c": {"line_percent": 82.0, "branch_percent": 67.0},
+      "engine/src/requirements_report.c": {"line_percent": 93.0, "branch_percent": 79.0},
+      "engine/src/requirements_cli.c": {"line_percent": 86.0, "branch_percent": 76.0},
+      "engine/src/platform/posix.c": {"line_percent": 80.0, "branch_percent": 64.0},
+      "engine/src/platform/list_common.c": {"line_percent": 83.0, "branch_percent": 74.0}
+    }
+  }
+}

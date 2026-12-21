@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Run the Safety-critical clang-tidy policy and Cppcheck on owned production C11
+# sources on a supported host. Diagnostic logs are retained under evidence/static.
+set -euo pipefail
+
+repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+cd "$repo_root"
+out="$repo_root/evidence/static"
+build="$repo_root/build/static"
+rm -rf -- "$build" "$out"
+mkdir -p "$out"
+
+log="$out/static.log"
+: > "$log"
+run_logged() {
+  "$@" 2>&1 | tee -a "$log"
+}
+
+if ! bash "$repo_root/.github/checks/revision-guard.sh" "$repo_root" \
+    "${CANDIDATE_REVISION:-}" "$log"; then
+  exit 1
+fi
+revision="$(git rev-parse HEAD)"
+tree="$(git rev-parse "HEAD^{tree}")"
+
+if ! command -v clang-tidy >/dev/null 2>&1; then
+  echo "clang-tidy is not installed on this supported host" | tee -a "$log" >&2
+  exit 1
+fi
+if ! command -v cppcheck >/dev/null 2>&1; then
+  echo "cppcheck is not installed on this supported host" | tee -a "$log" >&2
+  exit 1
+fi
+
+run_logged cmake -S . -B "$build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_C_COMPILER=clang
+run_logged cmake --build "$build"
+
+sources=(
+  engine/src/main.c
+  engine/src/inspect.c
+  engine/src/toolchain.c
+  engine/src/kicad_adapter.c
+  engine/src/sexpr.c
+  engine/src/json_parse.c
+  engine/src/report.c
+  engine/src/text.c
+  engine/src/json_scan.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_cli.c
+  engine/src/platform/posix.c
+  engine/src/platform/list_common.c
+)
+if [[ ${#sources[@]} -eq 0 ]]; then
+  echo "no production sources configured for static analysis" | tee -a "$log" >&2
+  exit 1
+fi
+
+clang_tidy_version="$(clang-tidy --version 2>&1 | head -n 1)"
+cppcheck_version="$(cppcheck --version 2>&1 | head -n 1)"
+{
+  echo "revision=${revision}"
+  echo "tree=${tree}"
+  echo "clang_tidy=${clang_tidy_version}"
+  echo "cppcheck=${cppcheck_version}"
+  echo "sources=${#sources[@]}"
+} | tee -a "$log"
+
+status=0
+entries=""
+tidy_failed=0
+for src in "${sources[@]}"; do
+  if [[ ! -f "$src" ]]; then
+    echo "missing production source: $src" | tee -a "$log" >&2
+    exit 1
+  fi
+  name="$(printf '%s' "$src" | sed 's#[^A-Za-z0-9_.-]#_#g')"
+  file_log="$out/clang-tidy-${name}.log"
+  {
+    echo "file=${src}"
+    echo "revision=${revision}"
+    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy ${src}"
+  } > "$file_log"
+  set +e
+  clang-tidy -p "$build" --config-file=.clang-tidy "$src" >> "$file_log" 2>&1
+  rc=$?
+  set -e
+  findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"
+  printf 'clang-tidy %s: exit=%s findings=%s log=%s\n' \
+    "$src" "$rc" "$findings" "$file_log" | tee -a "$log"
+  if [[ "$rc" -ne 0 || "$findings" -ne 0 ]]; then
+    tidy_failed=1
+    status=1
+  fi
+  if [[ -z "$entries" ]]; then
+    entries="{\"file\":\"${src}\",\"exit\":${rc},\"findings\":${findings},\"log\":\"${file_log}\"}"
+  else
+    entries="${entries},{\"file\":\"${src}\",\"exit\":${rc},\"findings\":${findings},\"log\":\"${file_log}\"}"
+  fi
+done
+
+cpp_log="$out/cppcheck.log"
+{
+  echo "revision=${revision}"
+  echo "cppcheck=${cppcheck_version}"
+} > "$cpp_log"
+set +e
+cppcheck --std=c11 --enable=warning,performance,portability \
+  --error-exitcode=1 --inline-suppr \
+  -I engine/include -I engine/src \
+  "${sources[@]}" >> "$cpp_log" 2>&1
+cpp_rc=$?
+set -e
+cpp_findings="$(grep -cE '(\[(warning|error|portability|performance)\])|(^|: )(warning|error):' "$cpp_log" || true)"
+printf 'cppcheck: exit=%s findings=%s log=%s\n' "$cpp_rc" "$cpp_findings" "$cpp_log" | tee -a "$log"
+if [[ "$cpp_rc" -ne 0 || "$cpp_findings" -ne 0 ]]; then
+  status=1
+fi
+
+ok="false"
+if [[ "$status" -eq 0 ]]; then ok="true"; fi
+cat > "$out/result.json" <<EOF
+{"schema":"copperline.static-analysis.v1","ok":${ok},"revision":"${revision}","tree":"${tree}","worktree":"clean","clang_tidy":"${clang_tidy_version}","cppcheck":"${cppcheck_version}","tidy_failed":${tidy_failed},"cppcheck_exit":${cpp_rc},"cppcheck_findings":${cpp_findings},"logs":"${out}","files":[${entries}]}
+EOF
+if [[ "$status" -ne 0 ]]; then
+  echo "static analysis failed; see ${out}" >&2
+  exit 1
+fi
+echo "PASS static analysis: ${out}/result.json"
