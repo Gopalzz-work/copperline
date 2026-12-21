@@ -39,6 +39,15 @@ add_library(copperline_core STATIC
   engine/src/toolchain.c
   engine/src/inspect.c
   engine/src/report.c
+  engine/src/json_scan.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_cli.c
   engine/src/platform/list_common.c
   ${COPPERLINE_PLATFORM_SOURCE})
 target_include_directories(copperline_core PUBLIC engine/include PRIVATE engine/src)
@@ -217,6 +226,34 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   set(_cp_discovery_probe "$<TARGET_FILE:copperline-discovery-probe>")
 
+  add_executable(copperline-json-scan-tests engine/tests/test_json_scan.c)
+  target_link_libraries(copperline-json-scan-tests PRIVATE copperline_core)
+  set_target_properties(copperline-json-scan-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-tests engine/tests/test_requirements.c)
+  target_link_libraries(copperline-requirements-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-json-tests
+    engine/tests/test_requirements_json.c)
+  target_link_libraries(copperline-requirements-json-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-json-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-operation-tests
+    engine/tests/test_requirements_operation.c)
+  target_link_libraries(copperline-requirements-operation-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-operation-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-cli-tests
+    engine/tests/test_requirements_cli.c)
+  target_link_libraries(copperline-requirements-cli-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-cli-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
@@ -231,6 +268,42 @@ if(BUILD_TESTING)
     set_tests_properties(unit_posix_faults PROPERTIES
       TIMEOUT 30 LABELS "production;unit;mandatory")
   endif()
+
+  add_test(NAME unit_json_scan
+    COMMAND $<TARGET_FILE:copperline-json-scan-tests>)
+  set_tests_properties(unit_json_scan PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements
+    COMMAND $<TARGET_FILE:copperline-requirements-tests>)
+  set_tests_properties(unit_requirements PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_json
+    COMMAND $<TARGET_FILE:copperline-requirements-json-tests>)
+  set_tests_properties(unit_requirements_json PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_operation
+    COMMAND $<TARGET_FILE:copperline-requirements-operation-tests>)
+  set_tests_properties(unit_requirements_operation PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_cli
+    COMMAND $<TARGET_FILE:copperline-requirements-cli-tests>)
+  set_tests_properties(unit_requirements_cli PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_fixtures
+    COMMAND ${CMAKE_COMMAND} -P
+      "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_fixtures.cmake")
+  set_tests_properties(unit_requirements_fixtures PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_operation_fixtures
+    COMMAND ${CMAKE_COMMAND}
+      "-DOPERATION_EXE=$<TARGET_FILE:copperline-requirements-operation-tests>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/requirements-operation-fixtures"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_operation_fixtures.cmake")
+  set_tests_properties(unit_requirements_operation_fixtures PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
 
   include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineTestRoot.cmake)
   if(WIN32)
@@ -334,6 +407,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_subprocess_capture case_subprocess_capture.cmake)
   copperline_add_installed_case(installed_temp_confinement case_temp_confinement.cmake)
   copperline_add_installed_case(installed_settings case_settings.cmake)
+  copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()

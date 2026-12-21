@@ -14,6 +14,13 @@ set(REQUIRED_CASES
   production_install
   production_cleanup
   unit_path_join
+  unit_json_scan
+  unit_requirements
+  unit_requirements_json
+  unit_requirements_operation
+  unit_requirements_cli
+  unit_requirements_fixtures
+  unit_requirements_operation_fixtures
   installed_inspect_synthetic
   installed_tested_builds
   installed_input_preservation
@@ -33,6 +40,7 @@ set(REQUIRED_CASES
   installed_subprocess_capture
   installed_temp_confinement
   installed_settings
+  installed_requirements_cli
   installed_posix_descriptors
   installed_real_kicad
   unit_cmake_config

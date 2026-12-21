@@ -29,6 +29,34 @@ file(SIZE "${base}/boundary-131072.json" boundary_ok_size)
 file(SIZE "${base}/boundary-131073.json" boundary_big_size)
 cp_assert_eq("${boundary_ok_size}" "131072" "boundary file size 131072")
 cp_assert_eq("${boundary_big_size}" "131073" "boundary file size 131073")
+file(WRITE "${base}/malformed.json" "{not json")
+file(WRITE "${base}/ambiguous-source.json" [=[
+{
+  "schema": "copperline.requirements/1",
+  "requirements": [
+    {
+      "id": "PWR-01",
+      "sources": [
+        {"reference": "supply#load"},
+        {"reference": "alpha#load_mode"},
+        {"reference": "beta#load_mode"}
+      ],
+      "subject": "+5V",
+      "measurement": "steady_state_voltage",
+      "limits": {"min": {"value": 4.75, "unit": "V"}, "max": {"value": 5.25, "unit": "V"}},
+      "operating_points": [
+        {"point": "nominal", "conditions": [
+          {"name": "load", "min": 2, "max": 2, "unit": "A"}
+        ]}
+      ],
+      "verification": [
+        {"name": "bench:dc-load", "kind": "bench", "required_at": ["schematic"]}
+      ],
+      "mandatory": true
+    }
+  ]
+}
+]=])
 
 function(cp_req_run out_var err_var res_var)
   cp_run_no_cli("${base}/empty" "${base}/cwd" out err res ${ARGN})
@@ -280,6 +308,32 @@ cp_req_expect_ok("${res}" "${out}" "file size boundary")
 cp_json_assert_eq("${out}" "ambiguous_load_mode" "file size boundary reason" requirements 0 reason)
 cp_req_run(out err res check requirements "${base}/boundary-131073.json")
 cp_req_expect_error("${res}" "${out}" "2" "limit_exceeded" "The requirements file exceeds 131072 bytes." "file size limit")
+
+# Malformed input and path limits fail with a stable error report.
+cp_req_run(out err res check requirements "${base}/malformed.json")
+cp_req_expect_error("${res}" "${out}" "2" "syntax" "Requirements input rejected: syntax." "malformed requirements json")
+string(REPEAT "a" 1024 overlong_path)
+cp_req_run(out err res check requirements "${overlong_path}")
+cp_req_expect_error("${res}" "${out}" "2" "usage" "Invalid requirements file path." "path over CP_PATH_CAP")
+cp_req_run(out err res check requirements "bad\"path.json")
+cp_req_expect_error("${res}" "${out}" "2" "usage" "Invalid requirements file path." "path with double quote")
+
+# Maximum source length resolves; one byte over is an option error.
+string(REPEAT "S" 63 max_source)
+cp_req_run(out err res check requirements "${fixture_dir}/requirements-ambiguous.json" --resolve PWR-01 nominal continuous "${max_source}")
+cp_req_expect_ok("${res}" "${out}" "resolve max source")
+cp_json_assert_eq("${out}" "${max_source}" "resolve max source trace" resolutions 0 resolution_source)
+string(REPEAT "S" 64 overlong_source)
+cp_req_run(out err res check requirements "${fixture_dir}/requirements-ambiguous.json" --resolve PWR-01 nominal continuous "${overlong_source}")
+cp_req_expect_error("${res}" "${out}" "2" "usage" "Invalid --resolve source." "resolve source too long")
+
+# Resolution refuses a new default mode condition bound to two source clauses.
+cp_req_run(out err res check requirements "${base}/ambiguous-source.json")
+cp_req_expect_ok("${res}" "${out}" "ambiguous source check")
+cp_json_assert_eq("${out}" "1" "ambiguous source question count" counts questions)
+cp_json_assert_eq("${out}" "ambiguous_load_mode" "ambiguous source reason" requirements 0 reason)
+cp_req_run(out err res check requirements "${base}/ambiguous-source.json" --resolve PWR-01 nominal continuous engineer:review-1)
+cp_req_expect_error("${res}" "${out}" "2" "ambiguous_source" "The load-mode resolution was rejected: ambiguous_source." "ambiguous source resolution")
 
 # Evidence binding errors and limits are reported through the operation.
 cp_req_run(out err res check requirements "${fixture_dir}/requirements-resolved.json" --measure NOPE nominal 5 V)

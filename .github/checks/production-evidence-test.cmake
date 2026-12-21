@@ -170,7 +170,7 @@ cp_record_case("zero_tests" "zero_tests" "${case_dir}/manifest.json"
 # Missing mandatory case.
 set(case_dir "${OUT_DIR}/missing_mandatory_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REPLACE "name=\"installed_k1_recorded_missing\""
+string(REPLACE "name=\"installed_requirements_cli\""
   "name=\"removed_mandatory_case\"" missing_xml "${real_xml}")
 if(missing_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create missing-mandatory-case mutation")
@@ -186,7 +186,7 @@ cp_record_case("missing_mandatory_case" "missing_mandatory_case"
 # Skipped mandatory case.
 set(case_dir "${OUT_DIR}/skipped_mandatory_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REGEX REPLACE "(<testcase name=\"installed_s6_missing_cli\"[^>]*)status=\"run\""
+string(REGEX REPLACE "(<testcase name=\"unit_requirements_json\"[^>]*)status=\"run\""
   "\\1status=\"disabled\"" skipped_xml "${real_xml}")
 if(skipped_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create skipped-mandatory-case mutation")
@@ -202,7 +202,7 @@ cp_record_case("skipped_mandatory_case" "skipped_mandatory_case"
 # Failed case.
 set(case_dir "${OUT_DIR}/failed_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REGEX REPLACE "(<testcase name=\"installed_input_preservation\"[^>]*)status=\"run\""
+string(REGEX REPLACE "(<testcase name=\"unit_requirements_cli\"[^>]*)status=\"run\""
   "\\1status=\"fail\"" failed_xml "${real_xml}")
 if(failed_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create failed-case mutation")

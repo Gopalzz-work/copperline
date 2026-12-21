@@ -548,6 +548,65 @@ static void test_evidence_errors(CliTestEnv *env)
     EXPECT_ERROR(env, s, env->out, "limit_exceeded", "Too many --measure options.", "measure 257 CLI budget");
 }
 
+static void test_boundary_arguments(CliTestEnv *env)
+{
+    char overlong[1025];
+    char quoted_path[] = "bad\"path.json";
+    char id31[32];
+    char id32[33];
+    char source63[64];
+    char source64[65];
+    for (size_t i = 0U; i < 1024U; ++i) {
+        overlong[i] = 'a';
+    }
+    overlong[1024] = '\0';
+    for (size_t i = 0U; i < 31U; ++i) {
+        id31[i] = 'A';
+    }
+    id31[31] = '\0';
+    for (size_t i = 0U; i < 32U; ++i) {
+        id32[i] = 'A';
+    }
+    id32[32] = '\0';
+    for (size_t i = 0U; i < 63U; ++i) {
+        source63[i] = 'S';
+    }
+    source63[63] = '\0';
+    for (size_t i = 0U; i < 64U; ++i) {
+        source64[i] = 'S';
+    }
+    source64[64] = '\0';
+    char *path_over[] = {"copperline", "check", "requirements", overlong};
+    char *path_quote[] = {"copperline", "check", "requirements", quoted_path};
+    int s = run_list(env, path_over, 4U, env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "usage", "Invalid requirements file path.", "path over limit");
+    s = run_list(env, path_quote, 4U, env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "usage", "Invalid requirements file path.", "path quote");
+    char *max_id[] = {"--measure", id31, "nominal", "5", "V"};
+    s = run_fixture(env, "requirements-ambiguous.json", max_id, 5U,
+                    env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "unknown_requirement",
+                 "The measured evidence was rejected: unknown_requirement.",
+                 "max length measure id");
+    char *long_id[] = {"--measure", id32, "nominal", "5", "V"};
+    s = run_fixture(env, "requirements-ambiguous.json", long_id, 5U,
+                    env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "usage", "Invalid --measure requirement ID.",
+                 "too long measure id");
+    char *max_source[] = {"--resolve", "PWR-01", "nominal", "continuous",
+                          source63};
+    s = run_fixture(env, "requirements-ambiguous.json", max_source, 5U,
+                    env->out, sizeof env->out, NULL);
+    expect_ok(env, s, env->out, "max length resolve source");
+    check_contains(env, env->out, source63, "max source trace");
+    char *long_source[] = {"--resolve", "PWR-01", "nominal", "continuous",
+                           source64};
+    s = run_fixture(env, "requirements-ambiguous.json", long_source, 5U,
+                    env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "usage", "Invalid --resolve source.",
+                 "too long resolve source");
+}
+
 static void test_null_arguments(CliTestEnv *env)
 {
     FILE *stream = tmpfile();
@@ -621,6 +680,7 @@ static void run_all(CliTestEnv *env)
     test_resolution_cli(env);
     test_partial_fixture(env);
     test_evidence_errors(env);
+    test_boundary_arguments(env);
     test_null_arguments(env);
     test_determinism(env);
     if (loaded) {

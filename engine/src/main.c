@@ -2,6 +2,7 @@
 #include "copperline/copperline.h"
 #include "inspect.h"
 #include "report.h"
+#include "requirements_cli.h"
 #include "status.h"
 #include "text.h"
 
@@ -21,9 +22,10 @@ static bool write_usage(FILE *out)
 {
     const char *usage =
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
-        "Read-only inspection of a local KiCad 10 project.\n"
+        "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
+        "Read-only inspection of a local KiCad 10 project or check of structured requirements.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
-        "Exits: 0 success, 2 invalid input, 4 unsupported format, 5 external tool failure, 6 timeout, 7 environment.\n";
+        "Exits: 0 success, 1 internal error, 2 invalid input, 4 unsupported format, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
     }
@@ -33,7 +35,7 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]");
+        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]; copperline check requirements <file>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -128,9 +130,12 @@ int copperline_main(int argc, char **argv)
         }
         return 0;
     }
+    if (argc >= 2 && cp_text_is(argv[1], "check")) {
+        return cp_requirements_cli_run(argc, argv, stdout);
+    }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(&context, "usage",
-            "Use 'copperline inspect <project-dir-or-file>' or --help.");
+            "Use 'copperline inspect <project-dir-or-file>' or 'copperline check requirements <file>' or --help.");
     }
     CpInspectRequest request = {NULL, NULL, NULL};
     int parsed = parse_args(&context, argc, argv, &request);

@@ -74,7 +74,10 @@ test -f CMakeLists.txt
 grep -q 'project(copperline' CMakeLists.txt
 test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c platform/win32.c platform/posix.c; do
+  report.c text.c json_scan.c requirements.c requirements_units.c \
+  requirements_eval.c requirements_trace.c requirements_json.c \
+  requirements_operation.c requirements_report.c requirements_cli.c \
+  platform/list_common.c platform/win32.c platform/posix.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.inspect.v1' engine/src/kicad_adapter.c
@@ -88,6 +91,17 @@ test -f fixtures/inspect-mini/power.kicad_sch
 test -f fixtures/toolchain-recorded.json
 test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
 test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
+test -f fixtures/requirements/requirements-ambiguous.json
+test -f fixtures/requirements/requirements-resolved.json
+test -f fixtures/requirements/requirements-partial.json
+test -f engine/tests/test_json_scan.c
+test -f engine/tests/test_requirements.c
+test -f engine/tests/test_requirements_json.c
+test -f engine/tests/test_requirements_operation.c
+test -f engine/tests/test_requirements_cli.c
+test -f engine/tests/case_requirements_cli.cmake
+test -f engine/tests/test_requirements_fixtures.cmake
+test -f engine/tests/test_requirements_operation_fixtures.cmake
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
 
@@ -136,7 +150,10 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
   show_local_failure "c-cpp local did not produce normal or TEST logs"
   exit 1
 fi
-for src in main.c inspect.c toolchain.c kicad_adapter.c; do
+for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
+  report.c text.c json_scan.c requirements.c requirements_units.c \
+  requirements_eval.c requirements_trace.c requirements_json.c \
+  requirements_operation.c requirements_report.c requirements_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -150,8 +167,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
   installed_limits installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
-  installed_temp_confinement installed_settings installed_real_kicad \
-  unit_cmake_config)
+  installed_temp_confinement installed_settings installed_requirements_cli \
+  installed_real_kicad unit_cmake_config unit_json_scan unit_requirements \
+  unit_requirements_json unit_requirements_operation unit_requirements_cli \
+  unit_requirements_fixtures unit_requirements_operation_fixtures)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -170,10 +189,12 @@ rm -rf build/verify
 cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
 cmake --build build/verify
-jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 8' \
+jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 17' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  report.c text.c; do
+  report.c text.c json_scan.c requirements.c requirements_units.c \
+  requirements_eval.c requirements_trace.c requirements_json.c \
+  requirements_operation.c requirements_report.c requirements_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -212,6 +233,27 @@ jq -e '.schema == "copperline.inspect.v1" and .ok and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
+requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-resolved.json"
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" check requirements "$requirements_fixture" \
+      --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V \
+    > "$work/installed-requirements.json"
+)
+cp "$work/installed-requirements.json" evidence/production/installed-requirements.json
+jq -e '.schema == "copperline.requirements.v1" and
+  .operation == "check_requirements" and .ok and .complete and
+  .counts.requirements == 1 and .counts.fail == 1 and
+  .counts.cases_pass == 1 and .counts.cases_fail == 1 and
+  .counts.cases_not_checked == 1 and
+  .requirements[0].id == "PWR-01" and .requirements[0].state == "fail" and
+  .requirements[0].reason == "above_max" and
+  .requirements[0].cases[0].state == "pass" and
+  .requirements[0].cases[1].state == "fail" and
+  .requirements[0].cases[2].state == "not_checked"' \
+  evidence/production/installed-requirements.json
 (
   cd "$fixture_copy"
   find . -type f -print0 | sort -z | xargs -0 sha256sum

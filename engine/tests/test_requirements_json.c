@@ -882,6 +882,62 @@ static void test_resolved_fixture(TestState *state, const char *json,
     check_resolved_evaluation(state, requirement);
 }
 
+static void test_partial_fixture(TestState *state, const char *json,
+                                 size_t len)
+{
+    CpRequirementsDocument document;
+    set_sentinel(&document);
+    check_cond(state, cp_requirements_load(json, len, &document)
+               == CP_REQ_LOAD_OK ? 1 : 0,
+               "partial fixture loads");
+    check_cond(state, document.has_brief
+               && strcmp(document.brief, "fixtures/requirements/brief.md") == 0
+               && document.requirements.requirement_count == 1U
+               && document.resolution_count == 0U ? 1 : 0,
+               "partial fixture counts");
+    if (document.requirements.requirement_count != 1U) {
+        return;
+    }
+    const CpRequirement *requirement =
+        &document.requirements.requirements[0];
+    check_cond(state, requirement->case_count == 2U
+               && requirement->cases[0].point == CP_OPERATING_NOMINAL
+               && requirement->cases[1].point == CP_OPERATING_TRANSIENT
+               && requirement->cases[0].condition_count == 4U
+               && requirement->cases[0].conditions[3].load_mode
+                    == CP_LOAD_MODE_CONTINUOUS
+               && requirement->cases[1].condition_count == 3U ? 1 : 0,
+               "partial fixture cases decoded");
+    CpRequirementReport report;
+    check_cond(state, !cp_requirement_validate_one(requirement, &report)
+               && report.count == 1U
+               && report.items[0].issue == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE
+               && report.items[0].requirement_index == 0U ? 1 : 0,
+               "partial fixture keeps ambiguity");
+    CpQuestionList questions;
+    check_cond(state, cp_requirement_questions(requirement, &questions)
+               && questions.count == 1U && !questions.truncated
+               && questions.items[0].point == CP_OPERATING_TRANSIENT
+               && strcmp(questions.items[0].source_reference,
+                         "brief#load") == 0
+               && strcmp(questions.items[0].prompt,
+                         "PWR-01 (brief#load): is the 2 A load continuous or peak?")
+                    == 0 ? 1 : 0,
+               "partial fixture reports transient question");
+    CpMeasuredPoint point = {CP_OPERATING_NOMINAL,
+                             {INT64_C(5400000), CP_UNIT_V}};
+    CpRequirementResult result;
+    check_cond(state, cp_requirement_evaluate(requirement, &point, 1U,
+                                              &result)
+               && result.state == CP_EVIDENCE_FAIL
+               && result.reason == CP_EVIDENCE_REASON_ABOVE_MAX
+               && result.cases[0].state == CP_EVIDENCE_FAIL
+               && result.cases[1].state == CP_EVIDENCE_NOT_CHECKED
+               && result.cases[1].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "partial fixture evaluation keeps fail beside ambiguity");
+}
+
 static void test_ambiguous_fixture_resolution(TestState *state,
                                               const char *json, size_t len)
 {
@@ -1987,22 +2043,30 @@ int main(int argc, char **argv)
     const char *dir = argc > 1 ? argv[1] : "fixtures/requirements";
     static char ambiguous[CP_REQ_JSON_MAX_BYTES + 1U];
     static char resolved[CP_REQ_JSON_MAX_BYTES + 1U];
+    static char partial[CP_REQ_JSON_MAX_BYTES + 1U];
     size_t ambiguous_len = 0U;
     size_t resolved_len = 0U;
+    size_t partial_len = 0U;
     TestState state = {0};
     bool have_ambiguous = read_file(dir, "requirements-ambiguous.json",
                                     ambiguous, sizeof ambiguous,
                                     &ambiguous_len);
     bool have_resolved = read_file(dir, "requirements-resolved.json",
                                    resolved, sizeof resolved, &resolved_len);
+    bool have_partial = read_file(dir, "requirements-partial.json",
+                                  partial, sizeof partial, &partial_len);
     check_cond(&state, have_ambiguous ? 1 : 0, "ambiguous fixture read");
     check_cond(&state, have_resolved ? 1 : 0, "resolved fixture read");
+    check_cond(&state, have_partial ? 1 : 0, "partial fixture read");
     if (have_ambiguous) {
         test_ambiguous_fixture(&state, ambiguous, ambiguous_len);
         test_ambiguous_fixture_resolution(&state, ambiguous, ambiguous_len);
     }
     if (have_resolved) {
         test_resolved_fixture(&state, resolved, resolved_len);
+    }
+    if (have_partial) {
+        test_partial_fixture(&state, partial, partial_len);
     }
     test_units_and_quantity_forms(&state);
     test_millivolt_units(&state);

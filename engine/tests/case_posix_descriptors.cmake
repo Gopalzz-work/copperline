@@ -20,6 +20,7 @@ function(cp_run_closed script out_var err_var res_var)
     "COPPERLINE_KICAD_TIMEOUT_MS="
     "CP_CLI=${CLI}"
     "CP_PROJECT=${base}/project"
+    "CP_REQUIREMENTS=${FIXTURES}/requirements/requirements-ambiguous.json"
     /bin/bash -c "${script}"
     WORKING_DIRECTORY "${base}/cwd"
     RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
@@ -65,6 +66,10 @@ set(close_stdout_help [=[exec 1>&-; exec "$CP_CLI" --help]=])
 cp_run_closed("${close_stdout_help}" out5 err5 res5)
 cp_assert_eq("${res5}" "1" "closed stdout help exit")
 cp_assert_eq("${out5}" "" "closed stdout help no output")
+set(close_stdout_check [=[exec 1>&-; exec "$CP_CLI" check requirements "$CP_REQUIREMENTS"]=])
+cp_run_closed("${close_stdout_check}" out6 err6 res6)
+cp_assert_eq("${res6}" "1" "closed stdout check requirements exit")
+cp_assert_eq("${out6}" "" "closed stdout check requirements no report")
 
 execute_process(COMMAND "${CLI}" --version RESULT_VARIABLE ver_res
   OUTPUT_VARIABLE ver_out ERROR_VARIABLE ver_err TIMEOUT 10)

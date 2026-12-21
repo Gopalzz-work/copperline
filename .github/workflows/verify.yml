@@ -121,7 +121,10 @@ jobs:
             exit 1
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-            json_parse.c report.c text.c; do
+            json_parse.c report.c text.c json_scan.c requirements.c \
+            requirements_units.c requirements_eval.c requirements_trace.c \
+            requirements_json.c requirements_operation.c \
+            requirements_report.c requirements_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -139,8 +142,12 @@ jobs:
             installed_unsupported_format installed_timeout \
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
-            installed_settings installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults; do
+            installed_settings installed_requirements_cli \
+            installed_posix_descriptors \
+            unit_cmake_config unit_json_scan unit_requirements \
+            unit_requirements_json unit_requirements_operation \
+            unit_requirements_cli unit_requirements_fixtures \
+            unit_requirements_operation_fixtures unit_posix_faults; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
