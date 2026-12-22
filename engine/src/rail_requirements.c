@@ -1,4 +1,5 @@
 #include "rail_eval.h"
+#include "requirements_internal.h"
 #include "text.h"
 
 /* The requirements that a rail or a sequence names. A voltage or a current
@@ -66,15 +67,22 @@ static void compare_range(const Job *job, CpRailResult *r,
                     CP_RAIL_CODE_OUTSIDE_REQUIREMENT);
 }
 
-/* The load mode that a case states. */
-static CpLoadMode case_mode(const CpOperatingCase *c)
+/* The mode of the currents of a case. Return false when the case does not say
+ * if its current is continuous or a peak. */
+static bool case_mode(const CpOperatingCase *c, int *mode)
 {
+    CpLoadMode stated = CP_LOAD_MODE_UNSPECIFIED;
     for (size_t i = 0U; i < c->condition_count; ++i) {
         if (c->conditions[i].kind == CP_CONDITION_LOAD_MODE) {
-            return c->conditions[i].load_mode;
+            stated = c->conditions[i].load_mode;
         }
     }
-    return CP_LOAD_MODE_UNSPECIFIED;
+    *mode = stated == CP_LOAD_MODE_PEAK ? (int)CP_RAIL_PEAK
+                                        : (int)CP_RAIL_CONTINUOUS;
+    return (bool)((stated == CP_LOAD_MODE_PEAK
+                   || stated == CP_LOAD_MODE_CONTINUOUS)
+                  && cp_requirement_case_mode_count(c) == 1U
+                  && !cp_requirement_case_is_load_ambiguous(c));
 }
 
 static const CpRailFigures *figures_of(const Job *job, int point)
@@ -118,9 +126,8 @@ static void check_current(const Job *job, const CpOperatingCase *c)
 {
     const CpLimit *limits = &job->requirement->limits;
     int point = (int)c->point;
-    CpLoadMode stated = case_mode(c);
-    int mode = stated == CP_LOAD_MODE_PEAK ? (int)CP_RAIL_PEAK
-                                           : (int)CP_RAIL_CONTINUOUS;
+    int mode = 0;
+    bool known = case_mode(c, &mode);
     const char *const kinds[2] = {"requirement", "requirement_capacity"};
     const bool applies[2] = {limits->has_max, limits->has_min};
     for (size_t i = 0U; i < 2U; ++i) {
@@ -133,7 +140,7 @@ static void check_current(const Job *job, const CpOperatingCase *c)
             cp_rail_read(job->eval, &r->trace, job->owner);
         cp_rail_place_net(rail->id, &r->limiting);
         r->requirements = job->owner;
-        if (cp_requirement_case_is_load_ambiguous(c)) {
+        if (!known) {
             block(job, r, CP_RAIL_CODE_AMBIGUOUS_LOAD);
             continue;
         }
@@ -179,12 +186,11 @@ static void check_load(const Job *job, const CpOperatingCase *c,
         cp_rail_read(job->eval, &r->trace, job->owner);
     r->requirements = job->owner;
     cp_rail_place_net(rail->id, &r->limiting);
-    if (cp_requirement_case_is_load_ambiguous(c)) {
+    int mode = 0;
+    if (!case_mode(c, &mode)) {
         block(job, r, CP_RAIL_CODE_AMBIGUOUS_LOAD);
         return;
     }
-    int mode = case_mode(c) == CP_LOAD_MODE_PEAK ? (int)CP_RAIL_PEAK
-                                                 : (int)CP_RAIL_CONTINUOUS;
     const CpRailFigure *demand = &figures_of(job, point)->demand[mode];
     int64_t load = 0;
     int64_t capacity = 0;

@@ -516,6 +516,64 @@ static const Rule g_rules[] = {
      {"rail:V3V3A/nominal/continuous", OPEN, "undeclared_return", NULL, NULL, NULL, NULL}},
     {"empty return", {{MODEL, "\"net\": \"V3V3A\"", "\"GND\"", "\"SDA\""}, {MODEL, "\"net\": \"V3V3\"", "\"GND\"", "\"SDA\""}, {MODEL, "\"net\": \"V5\"", "\"GND\"", "\"SDA\""}},
      {"return:GND/nominal/continuous", OPEN, "no_return_current", NULL, NULL, NULL, NULL}},
+    /* An input that is tied to a rail or to a return */
+    {"tied high", {{CIRCUIT, "\"t_u2_6\"", "n_irq", "n_v3v3"}},
+     {"logic_high:V3V3/worst_case", PASS, "", "3.234 V", "0.9702 V", "c_u2", NULL}},
+    {"tied low", {{CIRCUIT, "\"t_u2_6\"", "n_irq", "n_gnd"}},
+     {"logic_low:GND/worst_case", PASS, "", "0 V", "0.9702 V", "c_u2", NULL}},
+    {"tied to a higher rail", {{CIRCUIT, "\"t_u2_6\"", "n_irq", "n_v5"}},
+     {"input_limit:V5/worst_case", FAIL, "input_above_limit", "5.25 V", "-1.716 V", "c_u2", NULL}},
+    {"tied to a rail that is present first", {{CIRCUIT, "\"t_u2_6\"", "n_irq", "n_v5"}},
+     {"back_power:V5/worst_case", OPEN, "absolute_maximum_only", NULL, NULL, NULL, NULL}},
+    {"one tri-state driver", {{MODEL, "\"host-tx\"", "\"output\"", "\"tri_state\""}},
+     {"drive:HOST_TX", PASS, "", NULL, NULL, NULL, NULL}},
+    /* Returns, inputs and converters */
+    {"return without a number", {{MODEL, "\"returns\"", "\"startup\": {\n        \"cases\": [\"nominal\", \"worst_case\"]", "\"startup\": {\"cases\": [\"nominal\"]"}},
+     {"return:GND/worst_case/startup", OPEN, "missing_number", NULL, NULL, NULL, NULL}},
+    {"second return", {{MODEL, "\"net\": \"SDA\"", "", NULL},
+        {MODEL, "\"net\": \"V3V3A\"", "\"GND\"", "\"SDA\""},
+        {MODEL, "\"returns\"", "[", "[{\"net\": \"SDA\", \"continuous\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 0.02, \"unit\": \"A\", \"evidence\": \"x\"}},"}},
+     {"return:SDA/worst_case/continuous", FAIL, "over_capacity", "0.024 A", "-0.004 A", "", "c_fb1"}},
+    {"regulator input on a signal", {{CIRCUIT, "\"t_u1_1\"", "n_v5", "n_sda"}},
+     {"supply:ldo/c_u1/nominal", OPEN, "not_on_rail", NULL, NULL, NULL, NULL}},
+    {"filter input on a signal", {{CIRCUIT, "\"t_fb1_1\"", "n_v3v3", "n_sda"}},
+     {"supply:sensors/c_u3/nominal", OPEN, "not_on_rail", NULL, NULL, NULL, NULL}},
+    {"open source pin", {{CIRCUIT, "\"t_fb1_2\"", "", NULL}},
+     {"rail:V3V3A/nominal/continuous", OPEN, "no_source", NULL, NULL, NULL, NULL}},
+    {"converter with a negative input", {{MODEL, "\"id\": \"ldo\"", "\"linear\",", "\"switching\", \"efficiency\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 0.9, \"evidence\": \"x\"},"},
+        {MODEL, "\"id\": \"host\"", "\"value\": 5", "\"value\": -5"}},
+     {"rail:V5/nominal/continuous", OPEN, "unsupported_polarity", NULL, NULL, NULL, NULL}},
+    {"converter overflow", {{MODEL, "\"id\": \"ldo\"", "\"linear\",", "\"switching\", \"efficiency\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 0.000001, \"evidence\": \"x\"},"},
+        {MODEL, "\"id\": \"sensors\"", "\"max\": 12, \"unit\": \"mA\"", "\"max\": 100, \"unit\": \"A\""}},
+     {"rail:V5/worst_case/continuous", OPEN, "value_overflow", NULL, NULL, NULL, NULL}},
+    {"start events in a circle", {{MODEL, "\"net\": \"V5\"", "\"return\"", "\"ready_after\": \"V3V3\", \"ready\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 0, \"max\": 1, \"unit\": \"ms\", \"evidence\": \"x\"}, \"return\""}},
+     {"sequence:input-first/nominal", OPEN, "no_common_start", NULL, NULL, NULL, NULL}},
+    {"contact without a connection", {{CIRCUIT, "\"t_j1_3\"", "", NULL},
+        {MODEL, "\"id\": \"host-tx\"", "", NULL},
+        {MODEL, "\"mating_part\"", "\"net\": \"HOST_TX\",\n          \"role\": \"signal_in\"", "\"role\": \"no_connect\""}},
+     {"connector:c_j1/3", PASS, "", NULL, NULL, "c_j1", NULL}},
+    {"no load mode for a load", {{REQUIREMENTS, "\"worst_case\"", ",\n            {\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"continuous\"}", ""}},
+     {"requirement_load:PWR-01/load/worst_case", OPEN, "ambiguous_load_mode", NULL, NULL, NULL, NULL}},
+    {"no load mode for a current", {{REQUIREMENTS, "\"PWR-02\"", ",\n            {\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"continuous\"}", ""}},
+     {"requirement:PWR-02/nominal", OPEN, "ambiguous_load_mode", NULL, NULL, NULL, NULL}},
+    {"largest rise of a rail behind a filter", {{MODEL, "\"id\": \"sensors\"", "\"max\": 30", "\"max\": 100"}},
+     {"rail:V3V3/worst_case/peak", PASS, "", "0.322 A", "0.028 A", "c_u1", "c_fb1"}},
+    {"load above the requirement", {{MODEL, "\"id\": \"controller\"", "\"max\": 120", "\"max\": 180"}},
+     {"requirement_load:PWR-01/load/worst_case", OPEN, "load_above_requirement", NULL, NULL, NULL, NULL}},
+    {"highest level of a driver", {{PLAN, "\"c_r1\"", "true", "false"},
+        {MODEL, "\"controller-sda\"", "\"open_drain_io\",", "\"bidirectional\", \"voh\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 2.9, \"unit\": \"V\", \"evidence\": \"x\"},"},
+        {MODEL, "\"net\": \"SDA\"", ",", ", \"exclusive\": \"One master\","}},
+     {"input_limit:SDA/worst_case", PASS, "", "3.366 V", "0.148 V", "c_u3", "c_u2"}},
+    {"two rails after one event", {{MODEL, "\"net\": \"V3V3A\"", "\"ready_after\": \"V3V3\"", "\"ready_after\": \"V5\""}},
+     {"sequence:logic-before-sensors/worst_case", FAIL, "sequence_order", "-2 ms", "-2 ms", "", NULL}},
+    {"late rail after one event", {{MODEL, "\"net\": \"V3V3A\"", "\"ready_after\": \"V3V3\"", "\"ready_after\": \"V5\""},
+        {MODEL, "\"net\": \"V3V3A\"", "\"min\": 0,", "\"min\": 3,"},
+        {MODEL, "\"net\": \"V3V3A\"", "\"max\": 0.1", "\"max\": 5"},
+        {MODEL, "\"logic-before-sensors\"", "\"min\": 0", "\"min\": 0, \"max\": 4"}},
+     {"sequence:logic-before-sensors/worst_case", FAIL, "sequence_late", "4.5 ms", "-0.5 ms", "", NULL}},
+    {"weak pull-up beside an output", {{CIRCUIT, "\"t_r2_2\"", "n_irq", "n_host_tx"},
+        {MODEL, "\"irq-high\"", "\"max\": 50", "\"max\": 1500"}},
+     {"logic_high:HOST_TX/worst_case", PASS, "", "2.4 V", "0.0438 V", "c_u2", "c_j1"}},
     /* Requirements and scope */
     {"case of a requirement", {{MODEL, "\"cases\"", "[\"nominal\", \"worst_case\"]", "[\"nominal\"]"}},
      {"requirement:PWR-01/worst_case", OPEN, "case_not_stated", NULL, NULL, NULL, NULL}},
@@ -1047,7 +1105,96 @@ static void test_empty(TestState *state)
         "The model has nothing to check.") == 0), "empty check", "summary");
 }
 
+/* Write a model with one list of generated items: head, count times item with
+ * the number for each #, and tail. */
+static size_t write_list(const char *head, const char *item, const char *tail,
+                         unsigned count)
+{
+    static const char start[] =
+        "{\"schema\": \"copperline.rail-model.v1\", \"plan\": \"p\","
+        " \"requirements\": \"r\", \"cases\": [\"nominal\"], ";
+    CpText text;
+    cp_text_init(&text, g_report, sizeof g_report);
+    cp_text_add(&text, start);
+    cp_text_add(&text, head);
+    for (unsigned i = 0U; i < count; ++i) {
+        cp_text_add(&text, i == 0U ? "" : ",");
+        for (const char *at = item; *at != '\0'; ++at) {
+            if (*at == '#') {
+                cp_text_uint(&text, (unsigned long long)i);
+            } else {
+                cp_text_char(&text, *at);
+            }
+        }
+    }
+    cp_text_add(&text, tail);
+    return strlen(g_report);
+}
+
+typedef struct {
+    const char *label;
+    const char *head;
+    const char *item;
+    const char *tail;
+    unsigned limit;
+} ListLimit;
+
+/* Each list accepts its documented limit and refuses one more item. */
+static void test_limits(TestState *state)
+{
+    static const ListLimit limits[] = {
+        {"declarations", "\"interfaces\": [", "{\"net\": \"N#\"}", "]}",
+         (unsigned)CP_RAIL_MAX_DECLARATIONS},
+        {"names", "\"loads\": [{\"id\": \"l\", \"components\": [\"c\"], \"no_load\": \"x\", \"pins\": [",
+         "\"#\"", "]}]}", (unsigned)CP_RAIL_MAX_NAMES - 1U},
+        {"contacts", "\"connectors\": [{\"component\": \"c\", \"mating_part\": \"m\", \"contacts\": [",
+         "{\"pin\": \"#\", \"role\": \"no_connect\", \"mate_pin\": \"#\", \"mate_role\": \"no_connect\"}",
+         "]}]}", (unsigned)CP_RAIL_MAX_CONTACTS},
+        {"numbers", "\"returns\": [{\"net\": \"G\", \"peak\": [",
+         "{\"cases\": [\"nominal\"], \"min\": #, \"unit\": \"A\"}", "]}]}",
+         (unsigned)CP_RAIL_MAX_STATEMENTS},
+        {"rails", "\"rails\": [", "{\"net\": \"N#\", \"return\": \"G\", \"peak_rule\": \"all_coincide\"}",
+         "]}", (unsigned)CP_RAIL_MAX_RAILS},
+        {"returns", "\"returns\": [", "{\"net\": \"N#\"}", "]}",
+         (unsigned)CP_RAIL_MAX_RETURNS}};
+    for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
+        const ListLimit *l = &limits[i];
+        CpPlanError error;
+        size_t length = write_list(l->head, l->item, l->tail, l->limit);
+        check_cond(state, cp_rail_model_load(g_report, length, &g_run.work.tree,
+                                             &g_run.facts.model, &error),
+                   l->label, error.reason);
+        length = write_list(l->head, l->item, l->tail, l->limit + 1U);
+        check_cond(state, (bool)(!cp_rail_model_load(g_report, length,
+            &g_run.work.tree, &g_run.facts.model, &error)
+            && strcmp(error.reason, "limit_exceeded") == 0), l->label,
+            error.reason);
+    }
+}
+
 /* More results than the table can hold are an error, not a pass. */
+static void test_result_limit(TestState *state)
+{
+    CpRailModel *m = &g_run.facts.model;
+    evaluate_originals(state);
+    int load = cp_rail_find(m, CP_RAIL_DECL_LOAD, "sensors");
+    size_t count = (size_t)CP_RAIL_MAX_RESULTS / 2U;
+    if (load < 0 || m->name_count + count > (size_t)CP_RAIL_MAX_NAMES) {
+        check_cond(state, false, "result limit", "the fixture changed");
+        return;
+    }
+    /* One result for each name and case. */
+    m->items[load].components = (CpRailSpan){m->name_count, count};
+    for (size_t i = 0U; i < count; ++i) {
+        (void)cp_copy(m->names[m->name_count + i], sizeof m->names[0], "c_u3");
+    }
+    cp_rail_evaluate(&g_run.facts, NULL, &g_full);
+    check_cond(state, (bool)(g_full.overflow && !g_full.complete && !g_full.ok
+                             && g_full.result_count
+                                 == (size_t)CP_RAIL_MAX_RESULTS),
+               "result limit", "it is complete");
+}
+
 static void test_arguments(TestState *state)
 {
     CpRailError error;
@@ -1104,6 +1251,8 @@ int main(int argc, char **argv)
         test_partial_rules(&state);
         test_partial_random(&state);
         test_empty(&state);
+        test_limits(&state);
+        test_result_limit(&state);
         test_arguments(&state);
     }
     (void)printf("%d checks, %d failures\n", state.checks, state.failures);

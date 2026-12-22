@@ -52,7 +52,7 @@ The model is JSON with the schema `copperline.rail-model.v1`. See [the example m
 | `interfaces` | `net`. Optional: `requirements`, and `exclusive`, the reason why only one driver is active at a time. |
 | `ports` | `id`, `components`, `pins`, `role`, `supply_pin`, and the levels of the pins. |
 | `connectors` | `component`, `mating_part` and `contacts`. |
-| `sequences` | `id`, `first`, `then`, optional `delay` and `requirements`. |
+| `sequences` | `id`, `first`, `then` and `delay`. Optional: `requirements`. |
 | `out_of_scope` | One of `net`, `requirement` or `"check": "sequence"`, with a `reason`. |
 
 `evidence` names the document, page or calculation of a declaration. `review` is described [below](#reviews).
@@ -127,7 +127,7 @@ A contact has `pin`, `net`, `role`, `mate_pin` and `mate_role`. The roles are `p
 
 ### Time
 
-`ready` is the time from the event `ready_after`, which is the ready time of another rail, to the ready time of the rail. A sequence compares the ready times of two rails. `delay` gives the permitted range of the difference. Without `delay`, the second rail must not be ready before the first one.
+`ready` is the time from the event `ready_after`, which is the ready time of another rail, to the ready time of the rail. A sequence compares the ready times of two rails. `delay` gives the permitted range of the difference. `delay` needs `min`. With `min: 0` and no `max`, the second rail must not be ready before the first one.
 
 ## Reviews
 
@@ -310,6 +310,7 @@ These limits need a person:
 
 | Limit | Value |
 | --- | ---: |
+| Size of the model | 256 KiB |
 | Declarations | 320 |
 | Numbers | 1536 |
 | Names in lists | 2048 |
