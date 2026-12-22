@@ -3,11 +3,13 @@
 // The Circuit JSON goes to file descriptor 3, exactly as tscircuit returns it.
 // Exit status: 0 written, 3 design refused, 4 build failed.
 import { readFileSync, writeSync } from 'node:fs';
-import { findCut, findLost, findUnexported, findUnused, nameOf, tree }
-  from './complete.mjs';
+import { findCut, findEmpty, findLost, findUnexported, findUnused, nameOf,
+  tree } from './complete.mjs';
 import { findUnconnected } from './connections.mjs';
+import { findUnknownPin } from './pins.mjs';
 import { designModules, designTimers, notComponent, watchReact }
   from './react.mjs';
+import { reportUnrecorded } from './unrecorded.mjs';
 
 const OUTPUT = 3;
 
@@ -64,19 +66,6 @@ function lostState({ props = {}, source_component_id: part }) {
     ? 'is not a part and has doNotPlace' : undefined;
 }
 
-/** Name each value of a part without a record. adapter.mjs reads the lines. */
-function reportUnrecorded(component, path = '') {
-  const inside = component.props?.name && component.parent !== component.root
-    ? `${path}/${component.props.name}` : path;
-  if (component.source_component_id) {
-    for (const property of ['tolerance', 'powerRating', 'laser']) {
-      if ((component.props?.[property] ?? false) === false) continue;
-      process.stderr.write(`copperline-unrecorded: ${inside} ${property}\n`);
-    }
-  }
-  for (const child of component.children ?? []) reportUnrecorded(child, inside);
-}
-
 class Refusal extends Error {}
 
 const refuseIf = found => {
@@ -87,7 +76,7 @@ const refuseIf = found => {
  * Run one step. Refuse if React needs, or needed, more than one render, or if
  * tscircuit cut a tree. These can also be the cause of a failure.
  */
-async function renderOnce(watch, step) {
+async function renderOnce(watch, step, explain) {
   let failure;
   try {
     await step();
@@ -96,7 +85,10 @@ async function renderOnce(watch, step) {
   }
   refuseIf(watch.impure(failure));
   refuseIf(findCut(watch));
-  if (failure) throw failure;
+  if (failure) {
+    refuseIf(explain?.());
+    throw failure;
+  }
 }
 
 function refuseSilent(components, ...checks) {
@@ -142,7 +134,8 @@ async function main() {
   await renderOnce(watch, () => circuit.add(React.createElement(Design)));
   if (!circuit.children[0]) throw new Refusal('The design is empty.');
   refuseSilent(tree(circuit), renderedApart);
-  await renderOnce(watch, () => circuit.renderUntilSettled());
+  await renderOnce(watch, () => circuit.renderUntilSettled(), () =>
+    findEmpty(circuit, watch.empty(), React.isValidElement));
   const records = circuit.getCircuitJson();
   writeAll(JSON.stringify(records));
   // Again, because an element in a property becomes a child only now. A chip
@@ -155,6 +148,7 @@ async function main() {
     refuseIf(findLost(circuit, watch.made));
     refuseIf(findUnused(circuit, watch.rendered, React.isValidElement));
     refuseIf(findUnexported(circuit, records));
+    refuseSilent(tree(circuit), findUnknownPin);
   }
   reportUnrecorded(circuit);
 }

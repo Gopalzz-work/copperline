@@ -151,7 +151,7 @@ function checkBuilder(run) {
 /** Values of parts for which tscircuit writes no record. See run.mjs. */
 function unrecorded(stderr) {
   const lines = stderr.toString()
-    .matchAll(/^copperline-unrecorded: (\S+) (tolerance|powerRating|laser)$/gm);
+    .matchAll(/^copperline-unrecorded: (\S+) (\S+)$/gm);
   return Array.from(lines, ([, part, property]) => ({
     reason: 'property_without_record',
     message: `${part} has ${property}. tscircuit writes no record for it, so ` +

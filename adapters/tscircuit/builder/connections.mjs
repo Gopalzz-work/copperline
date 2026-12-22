@@ -8,7 +8,7 @@ const CONNECTIONS = ['connections', 'connectsTo', 'connection', 'pullupFor',
 const INTERNAL = ['internallyConnectedPins', 'bridgedPins', 'bridged'];
 // These select nets for copper or routing and join no pin, or have an error.
 const OTHER = new Set(['CopperPour', 'DifferentialPair', 'Bus',
-  'AutoroutingPhase', 'Via', 'ErrorPlaceholder']);
+  'AutoroutingPhase', 'AutoplacedBreakoutPoint', 'Via', 'ErrorPlaceholder']);
 const TEXT = new Set(['name', 'displayName', 'text']);
 
 /** The ends that a value names: a text, a list, or an object of pins. */
@@ -26,7 +26,8 @@ function givenEnds(component) {
   const isTrace = component.componentName === 'Trace';
   const own = isTrace ? new Set(['from', 'to', 'path']) : TEXT;
   return Object.entries(component.props ?? {}).filter(([name, value]) =>
-    !own.has(name) && (CONNECTIONS.includes(name) || isNet(value)))
+    !own.has(name) && (CONNECTIONS.includes(name) || isNet(value) ||
+      (isTrace && ['start', 'end'].includes(name))))
     .flatMap(([name, value]) => ends(value).map(end => [name, end]));
 }
 
@@ -36,9 +37,16 @@ function madeEnds(component) {
     .flatMap(({ props }) => ends([props.from, props.to, props.path]));
 }
 
+/** A breakout point is a layout hint for a pin that has a net. */
+function openBreakout({ props, matchedPort }) {
+  return matchedPort && matchedPort._getDirectlyConnectedTraces().length === 0
+    ? `has connection "${props.connection}" to a pin without a net` : undefined;
+}
+
 /** For findState in run.mjs: a connection that became no trace. */
 export function findUnconnected(component) {
   if (OTHER.has(component.componentName)) return undefined;
+  if (component.componentName === 'BreakoutPoint') return openBreakout(component);
   const made = madeEnds(component);
   for (const [name, end] of givenEnds(component)) {
     const position = made.indexOf(end);

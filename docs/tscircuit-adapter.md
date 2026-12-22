@@ -102,12 +102,13 @@ A second check examines each tree that React rendered, also in a footprint or a 
 
 ### Completeness
 
-tscircuit can lose a part of a design without an error. `build` proves four statements and refuses with `invalid_design` if one is false. The message names the lost parts, at most ten.
+tscircuit can lose a part of a design without an error. `build` checks these statements and refuses if one is false. The message names what is lost, at most ten names for statements 1, 2 and 4. The reason is `invalid_design`, and for statement 5 it is `unmapped_pad`.
 
 1. **Each React tree has one top-level element.** tscircuit keeps only the first one. This applies to the design and to an element in `footprint`, `symbol`, `cadModel` and similar properties. `<><board>…</board><resistor name="R2" /></>` loses `R2`. A list, a nested fragment, a component that gives a fragment, and a text before the board have the same effect. A fragment inside a `<board>` is correct.
 2. **Each component that React made is in the design after the render.** A `ref` function that removes a part breaks this rule. React itself ignores a function or a symbol between the parts, so these are refused too.
 3. **Each element in a property was used.** Examples of a wrong design are a list as `footprint`, a `footprint` property on a part that also has a `<footprint>` child, and an element in a property that does not exist.
-4. **Each component in the design has a record in the output**, and the converter keeps or refuses each such record.
+4. **Each component has a supported kind and leaves what its kind must leave.** A part, block, pin, net or trace needs its record in the output of tscircuit. A pad needs its layout record. The converter keeps or refuses each electrical record. A component that only draws, places or routes does not reach `design.circuit.json`. A component of another kind is refused. This statement does not say that each property of a component stays. See [the warnings about properties](#properties-without-a-record).
+5. **Each pad of a part has a pin.** See [pads and pins](#pads-and-pins). `normalize` checks this too.
 
 These cases are permitted:
 
@@ -115,9 +116,46 @@ These cases are permitted:
 | --- | --- |
 | A `<port>` for a pin that the part already has (statement 2). | tscircuit keeps the existing pin. The adapter permits it only if that pin belongs to the same part and has each name and alias of the port, and the port has only drawing properties besides them. `design.circuit.json` is then byte-identical to that of a design without the port. A new name, a pin of another part or other data is refused. |
 | A design with an error record (statements 2, 3 and 4). | tscircuit removes the content of a part with a repeated name and writes an error. The build fails with `builder_error`, which tells the cause. |
-| Components that only draw, place or route (statement 4): silkscreen, courtyard, notes, schematic drawing elements, footprints, symbols, pads, holes, cutouts, keepouts, solder paste, copper, PCB traces and vias, CAD models, fiducials, net labels, trace hints, breakout points, autorouting phases, constraints and differential pairs. | They have no electrical record. The engine has no field for them. Their other records are [removed with a count](#conversion-rules). A connection that such a component states has [its own check](#connection-properties-without-a-trace). |
+| Components that only draw, place or route (statement 4). [`kinds.json`](../adapters/tscircuit/builder/kinds.json) lists them. | They have no electrical record. The engine has no field for them. Their other records are [removed with a count](#conversion-rules). Some have a condition, for example a pad needs its pin. A connection that such a component states has [its own check](#connection-properties-without-a-trace). |
 
 The checks compare what React made with the result. They cannot see a part that the design itself never gives to tscircuit, for example the children of a component that ignores its `children`.
+
+#### Decision tables
+
+Two files have the decision for everything that the pinned packages can make. Each entry has a reason. Each layout entry has its condition, and the design that tried to give it an electrical meaning.
+
+| File | Content |
+| --- | --- |
+| [`builder/kinds.json`](../adapters/tscircuit/builder/kinds.json) | Each kind of component of `@tscircuit/core`: `exported`, `layout` or `refused`. |
+| [`lib/records.json`](../adapters/tscircuit/lib/records.json) | Each record type of `circuit-json`, `@tscircuit/core` and `@tscircuit/checks`: `exported`, `layout`, `warning` or `refused`. |
+
+A test compares both files with the installed packages and fails for a new or missing name. At run time an unknown kind or type is refused, and an unknown warning type is raised.
+
+### Pads and pins
+
+The design file has pins and no pads. tscircuit gives no message when a pad of a footprint gets no pin. Then the pad, for example a ground pad, is not in the result. Causes are `schPinArrangement` with only some pins and no `pinLabels`, `pinLabels` without the exposed pad, a `pinCount` that is too small, and a hint in `portHints` that is not a name of a pin. The adapter compares the pads and the pins of each part, in `build` and in `normalize`:
+
+| Case | Result |
+| --- | --- |
+| A pad with hints and without a pin | Refused, `unmapped_pad`. The message names the part, the hints, the pins without a pad and what to write, for example `pinLabels={{ pin3: ['GND', 'EP'] }}`. |
+| The exposed pad `thermalpad` of a footprint of tscircuit, and one pin without a pad, for example `pinLabels` with `pin17: 'EP'` for `qfn16_thermalpad` | Accepted and reported under `assumptions` as `exposed_pad` with the pin. It must be the only such pad, all other pads must have the pins 1 to N, and the free pin must be N + 1. tscircuit uses the same number for this pad when the part has no labels. In each other case it is refused. |
+| A pad with the number of another pin, a pad with a pin of another part, and a pad with a hint or a pin on no part | Refused, `unmapped_pad`. |
+| A plated hole of a part with a name and without `portHints` | Refused, because an export writes the name as a hint. Remove the name if the hole is only mechanical. |
+| A pad of a part without hints, also a fiducial in a footprint | Warning `pad_without_pin`. |
+| A pin of a part without a pad | Warning `pin_without_pad`. The pin and its net stay in the design file. |
+| A mounting hole, a pad without hints or a fiducial on the board | Permitted. It is on no part. |
+
+Two pads can have one pin number if they touch or overlap. For separate pads with one number, tscircuit writes a record of an internal connection, which the engine cannot express. The adapter refuses this with `unsupported_construct`.
+
+If an export has no `pcb_component` record for a part, `normalize` cannot compare its pads. The report then lists the part under `assumptions` as `fitted`. Each `source_component_id`, `source_port_id` and `source_net_id` in a layout record must lead to a record of the document, or the document is refused with `missing_reference`.
+
+`build` also refuses these statements about pins, which tscircuit ignores: `noConnect`, `pinAttributes` or `pinLabels` for a pin that the part does not have, and `noConnect` on a part that does not support it, for example a resistor or a pin header. Use `pinAttributes={{ pin1: { doNotConnect: true } }}` there. An element in a property that gives nothing, for example a footprint component that returns `null`, is `invalid_design`.
+
+Copper that names no trace or net, for example a `<pcbtrace>` between two pads, gives the warning `copper_without_net`. The adapter does not find out what such copper joins.
+
+### Properties without a record
+
+tscircuit ignores a property that it does not know, for example `resistence`, and drops some that it knows. `build` gives the warning `property_without_record` for each property of a part, a net or a trace that is not in the reviewed lists of [`unrecorded.mjs`](../adapters/tscircuit/builder/unrecorded.mjs), for each attribute of a pin that has no record, and for labels that a part ignores. `false` gives no warning. The lists come from a build with and without each property. Position, drawing, simulation and shape properties and `datasheetUrl` give no warning. Properties of blocks are not checked, except those that this document names.
 
 ### Designs with a variable result
 
@@ -139,6 +177,8 @@ tscircuit accepts these properties, but makes no trace. The pin stays open. `bui
 | `decouplingFor`, `decouplingTo` on a capacitor. `pullupFor`, `pullupTo`, `pulldownFor`, `pulldownTo` on a resistor | One without its partner, or on another part. A pair is supported. |
 | `connections` | On `<resonator>`, `<powersource>`, `<antenna>`, `<interconnect>` and the board. |
 | `connectsTo` | On a trace, a pad, a hole, a plated hole and a port. It is supported on `<net>` and `<netlabel>`. |
+| `start`, `end` | On a trace. Use `from` and `to`. |
+| `connection` on `<breakoutpoint>` | If the pin has no net. On a pin with a net it is a layout hint and is permitted. |
 | `externallyConnectedPins` | Always. On some parts it makes a trace between two pins, which is not supported. |
 | `internallyConnectedPins`, `bridgedPins`, `bridged` | Always. Some parts ignore them. For the others the record is not supported. |
 | Another property with a value `net.NAME`, for example `pin1="net.A"` | Always. |
@@ -187,7 +227,7 @@ Each physical pin must be in exactly one unit. A chip without a mapping gets one
 | `source_part_not_found_warning`, `supplier_footprint_mismatch_warning`: the part does not exist or does not agree with the footprint. | `builder_part` |
 | A type that the adapter does not know. | `builder_unknown_warning` |
 
-tscircuit gives the first type for an open pin of a chip only if `pinAttributes` states that the pin needs power, ground or a voltage. The other 25 types stay only in `builder.warnings`: missing attributes, part numbers, stock, names, and all PCB, schematic and 3D types. [`dropped.mjs`](../adapters/tscircuit/lib/dropped.mjs) has the decision for each of the 30 types. A test compares that list with the installed packages.
+tscircuit gives the first type for an open pin of a chip only if `pinAttributes` states that the pin needs power, ground or a voltage. The other 25 types stay only in `builder.warnings`: missing attributes, part numbers, stock, names, and all PCB, schematic and 3D types. [`records.json`](../adapters/tscircuit/lib/records.json) has the decision for each of the 30 types.
 
 ## Conversion rules
 
@@ -213,7 +253,7 @@ tscircuit states some design intent only in the records that the adapter removes
 | KiCad metadata with `exclude_from_bom`, `exclude_from_pos_files`, `inBom: false` or `onBoard: false` | Refused, `unsupported_construct`. |
 | `bomDisabled`, and `doNotPlace` on a group. tscircuit writes no record for them. | `build` refuses, `invalid_design`. `normalize` **cannot see them** in an export. |
 | A block with `circuitJson` or `_subcircuitCachingEnabled`. | `build` refuses, `invalid_design`. `normalize` **cannot see it** in an export. |
-| `tolerance` and `powerRating` on a part, and `laser` on an LED. tscircuit writes no record for them. For `laser`, only the symbol name in `dropped_choices` can show it. | `build` gives the warning `property_without_record` with the part path. `normalize` **cannot see them** in an export. |
+| `tolerance` and `powerRating` on a part, `laser` on an LED and [other such properties](#properties-without-a-record). tscircuit writes no record for them. For `laser`, only the symbol name in `dropped_choices` can show it. | `build` gives the warning `property_without_record` with the part path. `normalize` **cannot see them** in an export. |
 | A part without a `pcb_component` record in an export | Reported under `assumptions` as `fitted`. |
 | Footprint: `footprinter_string` and the KiCad footprint name | Reported by part path under `dropped_choices`. |
 | Symbol: `symbol_name` and the KiCad symbol name. For a diode or a switch only this name states the kind, for example `zener_diode_right`. | Reported by part path under `dropped_choices`. |
@@ -232,8 +272,10 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 | The fixture agrees with the independent result. | 5 parts, 16 pins, 6 nets, part numbers, values, pin hints and units match [the expected file](../adapters/tscircuit/test/expected). Repeated builds are byte-identical. |
 | The engine refuses each unconverted export. | First `unsupported_construct` for `source_project_metadata`, `cad_component` and `source_*_warning` records. Then `malformed_field`, because the root `source_group` has no `name`. An LED also has `symbol_display_value`, which the `circuit-json` 0.0.574 types do not list for a part. The strict policy is correct, and the engine did not change. |
 | A wrong value gives no error. | `resistance="banana"` gives `"resistance": null` and no error record. The adapter refuses `null` and missing values of resistors, capacitors, inductors and crystals. It cannot find a wrong value that is a number. |
-| Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. `laser` on an LED changes only the symbol. The adapter refuses the first two and gives a warning for the others. It **does not find** other unknown properties. |
+| Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. `laser` on an LED changes only the symbol. The adapter refuses the first two and gives a warning for the others and for [each unknown property](#properties-without-a-record) of a part, a net or a trace. |
 | Some connection properties do nothing. | `bypassFor="net.A" bypassTo="net.B"` on a capacitor leaves both pins open and gives only the warning that the pins have no trace. The adapter refuses [such properties](#connection-properties-without-a-trace). |
+| A pad without a pin disappears. | `soic8` with four listed pins gave a part with 4 pins and `ok: true`. `qfn16_thermalpad` with 16 labels lost the exposed pad. The adapter [compares pads and pins](#pads-and-pins). |
+| `noConnect` does nothing on most parts. | A resistor, a MOSFET and a pin header lost it without a message, and also a chip for a pin that does not exist. The adapter refuses it. |
 | Only the first top-level element stays. | A fragment with a board and a resistor gave `ok: true` without the resistor. Two pads in a fragment as a footprint gave one pad. The adapter proves that [nothing is lost](#completeness). |
 | React changes after the first render are lost. | `useEffect` with `useState` gave `ok: true` without the new part, resistance, net or `doNotPlace`. A removed part stopped tscircuit with an error. The adapter refuses [each such use](#react). |
 | A copied block loses data without an error. | Measured with `_subcircuitCachingEnabled` on a block: a trace to a missing pin gave no error, `bomDisabled` and a part number disappeared, and the net `MID` of two nested blocks became one net with two pins. The adapter refuses [such blocks](#blocks-that-tscircuit-renders-apart). |
@@ -271,4 +313,4 @@ cd adapters/tscircuit
 COPPERLINE_EXE=/path/to/copperline npm test
 ```
 
-To update a package, change `package.json`, run `npm install --ignore-scripts`, review the lockfile, and run the tests. Do not change the expected file to match a new version. An AI agent wrote the expected file independently of the adapter. **Human review of it is open.** After an update, compare the record types and fields again with the table of [dropped meaning](#meaning-that-only-layout-records-state).
+To update a package, change `package.json`, run `npm install --ignore-scripts`, review the lockfile, and run the tests. Do not change the expected file to match a new version. An AI agent wrote the expected file independently of the adapter. **Human review of it is open.** After an update, decide about each new kind and type in the [decision tables](#decision-tables), and compare the record types and fields again with the table of [dropped meaning](#meaning-that-only-layout-records-state). `unrecorded.mjs` has no automatic comparison with the packages. A new property of a part gives a warning until a person adds it.

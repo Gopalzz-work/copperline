@@ -1,17 +1,17 @@
 // Convert tscircuit Circuit JSON to the records that docs/circuit-json.md
 // accepts. Each change is a named rule in the result. Anything without a rule
 // is refused here or passed through, so that the engine can refuse it.
+import { decide } from './decisions.mjs';
 import { droppedMeaning } from './dropped.mjs';
 import { AdapterError, refuse } from './errors.mjs';
+import { PIN_NUMBER, checkPads } from './pads.mjs';
 
 const ROOT_ID = '@root';
 const MAX_ID = 63;
 const NAME = /^[A-Za-z0-9_+-]+$/;
-const PIN_NUMBER = /^(?:pin)?0*(\d+)$/i;
 const KEY = 'subcircuit_connectivity_map_key';
 const ELECTRICAL = ['source_group', 'source_component', 'source_port',
   'source_net', 'source_trace'];
-const NOT_ELECTRICAL = /^(pcb_.*|schematic_.*|cad_component|source_board|source_project_metadata|.*_warning)$/;
 // tscircuit writes NaN as null and reports no error for a value it cannot read.
 const VALUES = { simple_resistor: 'resistance', simple_capacitor: 'capacitance',
   simple_inductor: 'inductance', simple_crystal: 'frequency' };
@@ -44,9 +44,10 @@ function checkDocument(records) {
 function classify(records, count) {
   const byType = Object.fromEntries(ELECTRICAL.map(type => [type, []]));
   for (const record of records) {
-    if (Object.hasOwn(byType, record.type)) {
+    const decision = decide(record.type);
+    if (decision === 'exported') {
       byType[record.type].push({ ...record });
-    } else if (NOT_ELECTRICAL.test(record.type)) {
+    } else if (decision === 'dropped') {
       count(`drop_record:${record.type}`);
     } else {
       refuse('unsupported_construct',
@@ -355,8 +356,10 @@ export function normalize(source, units) {
     'source_net']) index(byType[type], `${type}_id`);
   const joined = renameTraces(traces, rawPorts, rawNets);
   checkConnectivity(ports, nets, joined);
-  const { placed, warnings, ...lost } = droppedMeaning(source, id =>
-    rawParts.has(id) ? partPath(rawParts.get(id)) : undefined);
+  const pathOf = id =>
+    (rawParts.has(id) ? partPath(rawParts.get(id)) : undefined);
+  const { placed, warnings, ...lost } = droppedMeaning(source, pathOf);
+  const pads = checkPads(source, pathOf);
   const mappings = applyUnits(units, parts, ports);
   const drop = (rows, field) => {
     for (const row of rows) {
@@ -386,11 +389,12 @@ export function normalize(source, units) {
           part.unit_count === undefined)
           .map(part => ({ component: partPath(part), assumption: 'one_unit' })),
         ...parts.filter(part => !placed.has(partPath(part)))
-          .map(part => ({ component: partPath(part), assumption: 'fitted' }))],
+          .map(part => ({ component: partPath(part), assumption: 'fitted' })),
+        ...pads.assumptions],
       no_connects: ports.filter(port => port.do_not_connect).map(port => ({
         component: partPath(port), pin: port.pin_number })),
       ...lost,
     },
-    warnings,
+    warnings: [...warnings, ...pads.warnings],
   };
 }

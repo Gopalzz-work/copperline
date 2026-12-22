@@ -108,7 +108,8 @@ function watchIgnoredChildren() {
  * Record what React renders. Call this before the first import of tscircuit.
  * "made" has each component with the parent that React gave it, also if the
  * parent did not take it. "containers" has the top level of each tree, and
- * "rendered" has each element that tscircuit gave to React.
+ * "rendered" has each element that tscircuit gave to React. "empty" gives
+ * each of them that gave nothing.
  * "impure" gives the first use of React that needs a second render, also if
  * the design got it without an import.
  */
@@ -158,7 +159,11 @@ export function watchReact() {
     return ignored.length === 0 ? undefined
       : `${ignored[0]} are not valid as a child. React leaves them out.`;
   };
-  return { made, containers, rendered, impure };
+  // React keeps the element of a render that did not fail.
+  const empty = () => new Set(roots.filter((root, i) =>
+    containers[i].children.length === 0)
+    .map(root => root.current.memoizedState?.element).filter(Boolean));
+  return { made, containers, rendered, empty, impure };
 }
 
 const WRAPPED = [Symbol.for('react.memo'), Symbol.for('react.forward_ref')];

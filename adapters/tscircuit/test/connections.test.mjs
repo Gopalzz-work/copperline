@@ -42,6 +42,10 @@ for (const [name, body, found] of [
     '{[["pin1", "pin2"]]} />', 'J1 has internallyConnectedPins'],
   ['connectsTo on a trace', `${plain}<trace from=".R1 .pin1" to="net.A" ` +
     'connectsTo="net.B" />', 'trace has connectsTo "net.B"'],
+  ['start and end on a trace', `${plain}<trace start=".R1 .pin1" ` +
+    'end="net.A" />', 'trace has start ".R1 .pin1"'],
+  ['start beside from and to', `${plain}<trace from=".R1 .pin1" to="net.A" ` +
+    'start=".R1 .pin2" />', 'trace has start ".R1 .pin2"'],
   ['connectsTo on a plated hole', `${plain}<platedhole shape="circle" ` +
     'connectsTo=".R1 .pin1" pcbX={10} holeDiameter="1mm" ' +
     'outerDiameter="2mm" />', 'platedhole has connectsTo ".R1 .pin1"'],

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { BUILDER_WARNINGS } from '../lib/dropped.mjs';
+import { BUILDER_WARNINGS } from '../lib/decisions.mjs';
 import { diagnostics, normalize } from '../lib/normalize.mjs';
 import { adapterRoot } from './helpers.mjs';
 
@@ -235,6 +235,113 @@ for (const [name, change, reason] of [
     const rows = raw();
     change(rows);
     refused(rows, reason);
+  });
+}
+
+// Raw layout of part A/R1: its position and one pad for each pin.
+const pad = (n, more) => ({ type: 'pcb_smtpad', pcb_component_id: 'b1',
+  pcb_port_id: `q${n}`, port_hints: [`pin${n}`], ...more });
+const layout = () => [{ type: 'pcb_component', pcb_component_id: 'b1',
+  source_component_id: 'c1' }, ...[1, 2].map(n => ({ type: 'pcb_port',
+  pcb_port_id: `q${n}`, source_port_id: `p1${n}` })), pad(1), pad(2)];
+const free = { pcb_port_id: undefined };
+const holed = more => pad(3, { ...free, type: 'pcb_plated_hole', ...more });
+
+for (const [name, more, reason] of [
+  ['a pad with a hint and without a pin', [pad(3, free)], 'unmapped_pad'],
+  ['a pad with a null pin',
+    [pad(3, { pcb_port_id: null, port_hints: ['EP'] })], 'unmapped_pad'],
+  ['a hole with a hint and without a pin',
+    [holed({ port_hints: ['unnamed_platedhole1', 'EP'] })], 'unmapped_pad'],
+  ['a hole with only a name', [holed({ port_hints: ['TAB'] })],
+    'unmapped_pad'],
+  ['a pad on no part with a hint',
+    [pad(3, { ...free, pcb_component_id: undefined })], 'unmapped_pad'],
+  ['a hole on no part with a hint', [holed({ pcb_component_id: undefined,
+    port_hints: ['unnamed_platedhole1', 'GND'] })], 'unmapped_pad'],
+  ['a pad on no part with a pin', [pad(1, { pcb_component_id: undefined })],
+    'unmapped_pad'],
+  ['a pad with the number of another pin', [pad(1, { port_hints: ['2'] })],
+    'unmapped_pad'],
+  ['a pad with two numbers', [pad(1, { port_hints: ['1', 'pin2'] })],
+    'unmapped_pad'],
+  ['a pad with a pin of another part', [{ type: 'pcb_port',
+    pcb_port_id: 'q9', source_port_id: 'p21' }, pad(1, { pcb_port_id: 'q9' })],
+  'unmapped_pad'],
+  ['a pad with an unknown PCB port', [pad(1, { pcb_port_id: 'q9' })],
+    'missing_reference'],
+  ['a pad with an unknown position', [pad(1, { pcb_component_id: 'b9' })],
+    'missing_reference'],
+  ['a PCB port of a pin that is gone', [{ type: 'pcb_port',
+    pcb_port_id: 'q9', source_port_id: 'p99' }], 'missing_reference'],
+  ['a position of a part that is gone', [{ type: 'pcb_component',
+    pcb_component_id: 'b9', source_component_id: 'c9' }], 'missing_reference'],
+  ['a label of a net that is gone', [{ type: 'schematic_net_label',
+    source_net_id: 'n9' }], 'missing_reference'],
+]) {
+  test(`refuse ${name}`, () => refused([...raw(), ...layout(), ...more],
+    reason));
+}
+
+for (const [name, change, warnings] of [
+  ['one pad for each pin', rows => rows, []],
+  ['two pads for one pin', rows => [...rows, pad(2)], []],
+  ['a pad with a label and its number',
+    rows => [...rows, pad(1, { port_hints: ['VCC', '1'] })], []],
+  ['a mounting hole with a name on the board', rows => [...rows,
+    holed({ port_hints: ['MH1'], pcb_component_id: undefined })], []],
+  ['a pad without hints on the board', rows => [...rows,
+    pad(3, { ...free, port_hints: undefined, pcb_component_id: undefined })],
+  []],
+  ['pads without hints on a part', rows => [...rows,
+    pad(3, { ...free, port_hints: undefined }),
+    pad(3, { ...free, port_hints: ['', ' '] }),
+    holed({ port_hints: ['unnamed_platedhole12'] })],
+  [['pad_without_pin', '/A/R1 has 3 pad(s)']]],
+  ['a pin without a pad', rows => rows.slice(0, -1),
+    [['pin_without_pad', '/A/R1 has no pad for pin(s) 2 (pin2)']]],
+  ['copper with a trace or a net', rows => [...rows,
+    { type: 'pcb_trace', source_trace_id: 't11' },
+    { type: 'pcb_copper_pour', source_net_id: 'n1' }], []],
+  ['copper without a trace or a net', rows => [...rows,
+    { type: 'pcb_trace' }, { type: 'pcb_via' }, { type: 'pcb_via' },
+    { type: 'pcb_copper_pour' }], [['copper_without_net', '1 pcb_trace'],
+    ['copper_without_net', '2 pcb_via'],
+    ['copper_without_net', '1 pcb_copper_pour']]],
+]) {
+  test(`accept ${name}`, () => {
+    const found = normalize([...raw(), ...change(layout())]).warnings;
+    assert.deepEqual(found.map(({ reason }) => reason),
+      warnings.map(([reason]) => reason));
+    warnings.forEach(([, text], i) =>
+      assert.ok(found[i].message.includes(text), found[i].message));
+  });
+}
+
+// Vary what is certain about the exposed pad of a part with pins 1 and 2.
+for (const [name, hints, pin, more, certain] of [
+  ['the next pin', ['thermalpad'], 3, [], true],
+  ['the next pin and both names', ['EP', 'thermalpad'], 3, [], true],
+  ['a gap in the numbers', ['thermalpad'], 4, [], false],
+  ['a hint of the design', ['EP'], 3, [], false],
+  ['another hint too', ['thermalpad', 'VCC'], 3, [], false],
+  ['two such pads', ['thermalpad'], 3, [pad(3, { ...free,
+    port_hints: ['thermalpad'] })], false],
+  ['a number after a gap', ['thermalpad'], 4, [{ ...port(5, 1, 1, 0),
+    subcircuit_connectivity_map_key: undefined }, {
+    type: 'pcb_port', pcb_port_id: 'q5', source_port_id: 'p15' }, pad(5)],
+  false],
+]) {
+  test(`the exposed pad with ${name} is ${certain ? '' : 'not '}certain`, () => {
+    const rows = [...raw(), ...layout(), { ...port(pin, 1, 1, 0),
+      subcircuit_connectivity_map_key: undefined },
+    pad(3, { ...free, port_hints: hints }), ...more];
+    if (!certain) return refused(rows, 'unmapped_pad');
+    const { report, warnings } = normalize(rows);
+    assert.deepEqual(warnings, []);
+    return assert.deepEqual(report.assumptions
+      .filter(({ assumption }) => assumption === 'exposed_pad'),
+    [{ component: '/A/R1', assumption: 'exposed_pad', pin }]);
   });
 }
 

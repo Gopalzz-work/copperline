@@ -1,17 +1,13 @@
 // tscircuit can lose a part of a design without a message. Prove the opposite:
 // everything that React made is in the design, and everything in the design
 // that the engine reads has a record in the output.
+import { readFileSync } from 'node:fs';
 
-// Kinds that only draw, place or route. The engine has no field for them, and
-// docs/tscircuit-adapter.md lists them as lost. Another kind needs a record.
-const LAYOUT = new RegExp('^(?:(?:Silkscreen|Courtyard|FabricationNote|' +
-  'PcbNote)\\w+|Schematic(?!Symbol$)\\w+|Pcb(?:Trace|Via|SoldermaskOpening)|' +
-  'Footprint|Symbol|SmtPad|PlatedHole|Hole|Cutout|Keepout|SolderPaste|' +
-  'Copper(?:Pour|Text)|Cad(?:Model|Assembly)|Fiducial|NetLabel|TraceHint|' +
-  '(?:Autoplaced)?BreakoutPoint|AutoroutingPhase|Constraint|' +
-  'DifferentialPair)$');
-const RECORDS = { Port: 'source_port', Net: 'source_net',
-  Trace: 'source_trace', Via: 'source_manually_placed_via' };
+// The decision for each kind of component of the pinned packages. A test
+// compares the table with the packages. A kind that is not here is refused.
+const KINDS = new Map(JSON.parse(readFileSync(
+  new URL('./kinds.json', import.meta.url), 'utf8')).flatMap(({ kinds,
+  ...group }) => kinds.map(kind => [kind, group])));
 // Properties of a port that only draw or place it.
 const DRAWN = /^(?:(?:sch|pcb)[A-Z]\w*|direction|layers?|hasInversionCircle)$/;
 const MAX_NAMES = 10;
@@ -69,7 +65,7 @@ export function findLost(circuit, made) {
     : `tscircuit did not take ${list(lost)} into the design.`;
 }
 
-function elementsIn(value, isElement, seen = new Set()) {
+export function elementsIn(value, isElement, seen = new Set()) {
   if (isElement(value)) return [value];
   if (typeof value !== 'object' || value === null || seen.has(value)) return [];
   const kind = Object.getPrototypeOf(value);
@@ -97,16 +93,39 @@ export function findUnused(circuit, rendered, isElement) {
   return undefined;
 }
 
-/** A component of the design without its record in the output. */
+/** A component without a supported kind, or without its record. */
 export function findUnexported(circuit, records) {
   const written = new Set(records.map(row =>
     `${row.type} ${row[`${row.type}_id`]}`));
-  const missing = tree(circuit).slice(1).filter(component => {
-    if (LAYOUT.test(component.componentName)) return false;
-    const type = RECORDS[component.componentName] ??
-      (component.isGroup ? 'source_group' : 'source_component');
-    return !written.has(`${type} ${component[`${type}_id`]}`);
+  const all = tree(circuit).slice(1);
+  const refused = all.find(({ componentName }) =>
+    (KINDS.get(componentName)?.decision ?? 'refused') === 'refused');
+  if (refused) {
+    return `${nameOf(refused)} is a ${refused.componentName}, which is not ` +
+      'in the supported subset.';
+  }
+  const missing = all.filter(component => {
+    const { record } = KINDS.get(component.componentName);
+    return record && !written.has(`${record} ${component[`${record}_id`]}`);
   });
   return missing.length === 0 ? undefined
     : `The output of tscircuit has no record for ${list(missing)}.`;
+}
+
+/**
+ * tscircuit stops with a TypeError if an element in a property gives nothing.
+ * empty: the elements that React rendered without a result.
+ */
+export function findEmpty(circuit, empty, isElement) {
+  for (const component of tree(circuit)) {
+    const { children, ...props } = component.props ?? {};
+    const found = Object.entries(props).find(([, value]) =>
+      elementsIn(value, isElement).some(item => empty.has(item)));
+    if (found) {
+      return `${nameOf(component)} has an element in ${found[0]} that gives ` +
+        'nothing. Give one element, for example <footprint>, or remove ' +
+        'the property.';
+    }
+  }
+  return undefined;
 }
