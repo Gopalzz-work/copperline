@@ -12,6 +12,8 @@
 #include "../src/text.h"
 
 enum { TEXT_CAP = 262144 };
+static const char *const share = "fixtures/part-evidence/share/kicad";
+static const char *const lands = "fixtures/part-evidence/sweep/kicad";
 
 static char g_text[TEXT_CAP];
 static CpJsonTree g_tree;
@@ -313,6 +315,7 @@ static void test_body_styles(TestState *state)
 {
 #define P1 PIN("passive", "1", "K")
 #define P2 PIN("passive", "2", "A")
+#define GATE "(pin input line (at 9 9 0) (name \"G\") (number \"3\"))"
 #define STYLES(common, first, second) LIB("(symbol \"S\" (symbol \"S_1_0\"" \
     common ") (symbol \"S_1_1\"" first ") (symbol \"S_1_2\"" second "))")
     typedef struct {
@@ -327,8 +330,11 @@ static void test_body_styles(TestState *state)
         {STYLES(P1, P2, P2), CP_MATCH_COMPATIBLE, "", 0U},
         {STYLES("", P1, P1 P2), CP_MATCH_UNCONFIRMED, "missing_pin", 1U},
         {STYLES("", P1 P2, P1), CP_MATCH_UNCONFIRMED, "missing_pin", 2U},
-        {STYLES("", P1, P2), CP_MATCH_INCOMPATIBLE, "missing_pin", 1U},
-        {STYLES("", P1, P1), CP_MATCH_INCOMPATIBLE, "missing_pin", 1U},
+        {STYLES("", P1, P2), CP_MATCH_UNCONFIRMED, "missing_pin", 1U},
+        {STYLES("", P1 GATE, P2 GATE),
+         CP_MATCH_INCOMPATIBLE, "extra_pin", 1U},
+        {STYLES("", P1 P2, P1 P2 GATE),
+         CP_MATCH_UNCONFIRMED, "extra_pin", 2U},
         {STYLES("", P1 P2, PIN("passive", "1", "A") PIN("passive", "2", "K")),
          CP_MATCH_UNCONFIRMED, "swapped_pin", 2U},
         {STYLES("", P1 P2, P1 PIN("input", "2", "A")), CP_MATCH_UNCONFIRMED,
@@ -471,7 +477,7 @@ static bool returns(const unsigned *names, unsigned start, unsigned hidden)
 static void one_permutation(TestState *state, const unsigned *names,
                             unsigned hidden)
 {
-    static const char *const words[] = {"P", "Q", "R", "S"};
+    static const char *const words[] = {"CLOCK", "DATA", "RESET", "SUPPLY"};
     bool any = false;
     bool same = true;
     for (unsigned i = 0U; i < 4U; ++i) {
@@ -495,7 +501,7 @@ static void test_permutations(TestState *state)
 {
     check_cond(state, load_record("dual-amplifier")
                && find_symbol("Copperline_Analog", "CPA200"), "amplifier");
-    static const char *const words[] = {"P", "Q", "R", "S"};
+    static const char *const words[] = {"CLOCK", "DATA", "RESET", "SUPPLY"};
     g_record.pin_count = 4U;
     g_record.pad_count = 4U;
     g_symbol.pin_count = 4U;
@@ -528,8 +534,8 @@ static void test_permutations(TestState *state)
 static void test_shared_name_graphs(TestState *state)
 {
     enum { PADS = 6, WORDS = 9 };
-    static const char *const words[WORDS] = {"F0", "F1", "F2", "F3", "F4",
-                                             "F5", "+", "-", "OTHER"};
+    static const char *const words[WORDS] = {"CLOCK", "DATA", "RESET",
+        "SUPPLY", "GATE", "SENSE", "+", "-", "OTHER"};
     check_cond(state, load_record("dual-amplifier")
                && find_symbol("Copperline_Analog", "CPA200"), "amplifier");
     g_record.pin_count = PADS;
@@ -595,6 +601,169 @@ static bool amplifier(void)
 {
     return (bool)(load_record("dual-amplifier")
                   && find_symbol("Copperline_Analog", "CPA200"));
+}
+
+/* Data sheets do not agree on which of two equal channels is the first. The
+ * same exchange between pins of another kind is the control. */
+static void test_channel_labels(TestState *state)
+{
+    typedef struct {
+        const char *a;
+        const char *b;
+        CpPinType type;
+        CpPolarity polarity;
+        CpMatchStatus status;
+    } LabelCase;
+    static const LabelCase cases[] = {
+        {"OUT1", "OUT2", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_UNCONFIRMED},
+        {"Zc", "Zd", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_UNCONFIRMED},
+        {"IN", "IN2", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_UNCONFIRMED},
+        {"D9", "D10", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_UNCONFIRMED},
+        {"S", "D", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_UNCONFIRMED},
+        {"OUT1", "OUT2", CP_PIN_INPUT, CP_POLARITY_NONE, CP_MATCH_INCOMPATIBLE},
+        {"A", "K", CP_PIN_OUTPUT, CP_POLARITY_ANODE, CP_MATCH_INCOMPATIBLE},
+        {"V+", "V-", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_INCOMPATIBLE},
+        {"VCC", "VSS", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_INCOMPATIBLE},
+        {"OUT", "OUTA", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_INCOMPATIBLE},
+        {"SDA", "SCL", CP_PIN_OUTPUT, CP_POLARITY_NONE, CP_MATCH_INCOMPATIBLE}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const LabelCase *c = &cases[i];
+        check_cond(state, amplifier(), "amplifier");
+        /* Pin 1 is an output of unit 1 and pin 7 is an output of unit 2. */
+        (void)strcpy(g_record.pins[0].function, c->a);
+        (void)strcpy(g_record.pins[6].function, c->b);
+        g_record.pins[0].alias_count = 0U;
+        g_record.pins[6].alias_count = 0U;
+        g_record.pins[6].type = c->type;
+        g_record.pins[0].polarity = c->polarity;
+        rename_pin("1", c->b);
+        rename_pin("7", c->a);
+        check_cond(state, status_is(c->status)
+                   && found(&g_match.findings, "swapped_pin", "1")
+                   && found(&g_match.findings, "swapped_pin", "7"), c->a);
+        pin_of("1")->alternates = true;
+        pin_of("7")->alternates = true;
+        check_cond(state, status_is(CP_MATCH_UNCONFIRMED),
+                   "pins with alternate functions");
+    }
+    check_cond(state, first_symbol(LIB("(symbol \"S\" (symbol \"S_1_1\""
+        "(pin input line (name \"A\") (number \"1\")"
+        " (alternate \"B\" output line)) (pin input line (name \"B\")"
+        " (number \"2\"))))")) == CP_KLIB_OK
+        && g_symbol.pins[0].alternates && !g_symbol.pins[1].alternates,
+        "alternate functions");
+}
+
+/* Add one pin to the amplifier symbol, away from all other pins. */
+static CpKlibPin *extra_pin(const char *number, const char *name,
+                            CpPinType type)
+{
+    CpKlibPin *pin = &g_symbol.pins[g_symbol.pin_count];
+    *pin = g_symbol.pins[0];
+    (void)strcpy(pin->number, number);
+    (void)strcpy(pin->name, name);
+    pin->type = type;
+    pin->x = 900000000;
+    g_symbol.pin_count++;
+    return pin;
+}
+
+/* An extra pin is a proof only for a signal or a supply at a terminal that the
+ * part does not have. Vary each type with a new, a repeated and no name. */
+static void test_extra_pins(TestState *state)
+{
+    const CpFindings *f = &g_match.findings;
+    static const char *const names[] = {"RESET", "V-", "", "Shield"};
+    for (int type = 1; type < (int)CP_PIN_TYPE_COUNT; ++type) {
+        for (size_t i = 0U; i < 4U; ++i) {
+            check_cond(state, amplifier(), "amplifier");
+            CpKlibPin *pin = extra_pin("9", names[i], (CpPinType)type);
+            bool role = (bool)(type != (int)CP_PIN_PASSIVE
+                               && type != (int)CP_PIN_FREE
+                               && type != (int)CP_PIN_UNSPECIFIED
+                               && type != (int)CP_PIN_NO_CONNECT);
+            CpMatchStatus status = role && i != 1U ? CP_MATCH_INCOMPATIBLE
+                                                   : CP_MATCH_UNCONFIRMED;
+            check_cond(state, status_is(status) && f->count == 1U
+                       && found(f, "extra_pin", "9"), "extra pin type");
+            bool expected = (bool)(i == 1U || type == (int)CP_PIN_FREE
+                                   || type == (int)CP_PIN_NO_CONNECT);
+            check_cond(state, g_match.numbers == (expected ? 0U : 1U),
+                       "unexpected extra pin");
+            pin->hidden = true;
+            check_cond(state, status_is(status), "a hidden extra pin");
+            pin->unit = 2U;
+            check_cond(state, status_is(status), "an extra pin of a unit");
+            pin->x = pin_of("7")->x;
+            pin->y = pin_of("7")->y;
+            check_cond(state, status_is(CP_MATCH_UNCONFIRMED),
+                       "a pin at the position of a known pin");
+            pin->x = 900000000;
+            pin->number[0] = '\0';
+            check_cond(state, status_is(CP_MATCH_UNCONFIRMED),
+                       "a pin without a number");
+        }
+    }
+    check_cond(state, amplifier(), "amplifier");
+    (void)extra_pin("0", "GND", CP_PIN_POWER_IN);
+    (void)strcpy(g_record.pins[0].number, "0");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED),
+               "the symbol uses the pin number and not the pad number");
+    check_cond(state, unnamed_pad(), "regulator");
+    (void)strcpy(g_record.pins[8].aliases[0], "TAB");
+    g_record.pins[8].alias_count = 1U;
+    rename_pin("9", "TAB");
+    (void)strcpy(pin_of("9")->number, "0");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 2U
+               && found(f, "extra_pin", "0") && found(f, "missing_pin", "9"),
+               "another number of the exposed pad");
+    g_record.pins[8].exposed_pad = false;
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE),
+               "another number of a supply pin");
+}
+
+/* A symbol without a pin of the record. Vary the type, the statements and the
+ * function. */
+static void test_missing_pins(TestState *state)
+{
+    const CpFindings *f = &g_match.findings;
+    for (int type = 1; type < (int)CP_PIN_TYPE_COUNT; ++type) {
+        check_cond(state, amplifier(), "amplifier");
+        CpPartPin *pin = &g_record.pins[3];
+        CpKlibPin *last = &g_symbol.pins[g_symbol.pin_count - 1U];
+        check_cond(state, last == pin_of("4"), "the last pin is pin 4");
+        g_symbol.pin_count--;
+        pin->type = (CpPinType)type;
+        bool role = (bool)(type != (int)CP_PIN_PASSIVE
+                           && type != (int)CP_PIN_FREE
+                           && type != (int)CP_PIN_UNSPECIFIED
+                           && type != (int)CP_PIN_NO_CONNECT);
+        check_cond(state, status_is(role ? CP_MATCH_INCOMPATIBLE
+                                         : CP_MATCH_UNCONFIRMED)
+                   && f->count == 1U && g_match.numbers == 1U
+                   && found(f, "missing_pin", "4"), "missing pin type");
+        pin->no_connect = true;
+        check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+                   && g_match.numbers == 0U, "missing pin without connection");
+        pin->no_connect = false;
+        pin->exposed_pad = true;
+        check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+                   && g_match.numbers == 0U, "missing exposed pad");
+        pin->exposed_pad = false;
+        (void)strcpy(pin->function, g_record.pins[7].function);
+        check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+                   && g_match.numbers == 0U, "missing repeated function");
+        g_symbol.pin_count = 0U;
+        check_cond(state, status_is(CP_MATCH_INCOMPATIBLE),
+                   "a symbol without a pin of the part");
+    }
+    check_cond(state, load_record("resistor")
+               && find_symbol("Device", "R"), "resistor");
+    (void)strcpy(pin_of("1")->number, "A");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED), "one common pad");
+    (void)strcpy(pin_of("2")->number, "K");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE) && f->count == 4U,
+               "passive pins without a common pad");
 }
 
 /* A data sheet does not state KiCad types or units. */
@@ -728,6 +897,235 @@ static void test_fit_and_names(TestState *state)
         && strcmp(cp_package_fit_name(CP_FIT_NOT_STATED), "not_stated") == 0
         && strcmp(cp_check_state_name(CP_CHECK_FAIL), "fail") == 0,
         "state names");
+}
+
+/* The stock libraries against themselves */
+
+typedef struct {
+    size_t symbols;
+    size_t power;
+    size_t no_footprint;
+    size_t not_installed;
+    size_t too_large;
+    size_t compatible;
+    size_t open;
+    size_t ruled_out;
+} SweepCount;
+
+static bool read_text(const char *directory, const char *file, char *out, // NOLINT(bugprone-easily-swappable-parameters)
+                      size_t cap)
+{
+    char path[640];
+    int written = snprintf(path, sizeof path, "%s/%s", directory, file);
+    FILE *stream = written > 0 && (size_t)written < sizeof path
+        ? fopen(path, "rb") : NULL;
+    if (stream == NULL) {
+        return false;
+    }
+    size_t len = fread(out, 1U, cap - 1U, stream);
+    out[len] = '\0';
+    bool whole = (bool)(ferror(stream) == 0 && len + 1U < cap);
+    return (bool)(fclose(stream) == 0 && whole);
+}
+
+/* Read the footprint L:F from L.pretty/F.kicad_mod. */
+static bool stock_footprint(const char *directory, const char *id)
+{
+    char file[320];
+    const char *colon = strchr(id, ':');
+    if (colon == NULL) {
+        return false;
+    }
+    int written = snprintf(file, sizeof file,
+        "footprints/%.*s.pretty/%s.kicad_mod", (int)(colon - id), id,
+        colon + 1);
+    return (bool)(written > 0 && (size_t)written < sizeof file
+        && read_text(directory, file, g_text, TEXT_CAP)
+        && cp_klib_footprint_parse(g_text, strlen(g_text), &g_footprint)
+            == CP_KLIB_OK);
+}
+
+/* State what a data sheet of the part says: each pad of its package, with the
+ * name, the type and the unit of the symbol. The symbol does not have each
+ * pad. Such a pad is a shield, a tab or an exposed pad. */
+static bool sheet_record(void)
+{
+    CpPartRecord *r = &g_record;
+    cp_zero_bytes(r, sizeof *r);
+    for (size_t i = 0U; i < g_footprint.pad_count; ++i) {
+        const CpKlibPad *land = &g_footprint.pads[i];
+        if (cp_part_find_pad(r, land->number) < (size_t)CP_PART_MAX_PADS) {
+            continue;
+        }
+        if (r->pin_count >= (size_t)CP_PART_MAX_PINS) {
+            return false;
+        }
+        CpPartPin *pin = &r->pins[r->pin_count];
+        const CpKlibPin *known = pin_of(land->number);
+        (void)strcpy(pin->number, land->number);
+        if (known != NULL && known->name[0] != '\0') {
+            (void)strcpy(pin->function, known->name);
+        } else {
+            (void)snprintf(pin->function, sizeof pin->function, "PAD%s",
+                           land->number);
+            pin->alias_count = known != NULL ? 1U : 0U;
+        }
+        pin->type = known != NULL ? known->type : CP_PIN_PASSIVE;
+        pin->unit = known != NULL ? known->unit : 0U;
+        pin->polarity = CP_POLARITY_NONE;
+        pin->no_connect = (bool)(pin->type == CP_PIN_NO_CONNECT);
+        pin->exposed_pad = (bool)(known == NULL && land->heatsink);
+        (void)strcpy(r->pads[r->pad_count].number, land->number);
+        r->pads[r->pad_count].pin = r->pin_count;
+        r->pad_count++;
+        r->pin_count++;
+    }
+    return true;
+}
+
+/* The entry that has the pins. An alias can have more than one step. */
+static size_t base_entry(size_t index, const char **footprint)
+{
+    size_t at = index;
+    *footprint = "";
+    for (int depth = 0; depth <= (int)CP_KLIB_MAX_ALIAS_DEPTH; ++depth) {
+        const CpPartEntry *entry = &g_work.entries[at];
+        if ((*footprint)[0] == '\0') {
+            *footprint = entry->footprint;
+        }
+        if (entry->extends[0] == '\0') {
+            return at;
+        }
+        at = 0U;
+        while (at < g_work.entry_count
+               && strcmp(g_work.entries[at].name, entry->extends) != 0) {
+            at++;
+        }
+        if (at == g_work.entry_count) {
+            return at;
+        }
+    }
+    return g_work.entry_count;
+}
+
+static void sweep_symbol(TestState *state, const char *id, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *directory, const char *footprint,
+                         SweepCount *count)
+{
+    count->symbols++;
+    if (g_symbol.power) {
+        count->power++;
+        return;
+    }
+    if (footprint[0] == '\0') {
+        count->no_footprint++;
+        return;
+    }
+    if (!stock_footprint(directory, footprint)) {
+        count->not_installed++;
+        return;
+    }
+    if (!sheet_record()) {
+        count->too_large++;
+        return;
+    }
+    match(false);
+    CpMatchStatus fast = g_match.status;
+    match(true);
+    check_cond(state, fast == g_match.status, "both matches agree");
+    if (g_match.status == CP_MATCH_INCOMPATIBLE) {
+        count->ruled_out++;
+        (void)printf("RULED_OUT %s %s\n", id, footprint);
+    } else if (g_match.status == CP_MATCH_COMPATIBLE) {
+        count->compatible++;
+    } else {
+        count->open++;
+    }
+}
+
+static bool sweep_library(TestState *state, const char *directory,
+                          const CpKlibRow *row, SweepCount *count)
+{
+    char file[320];
+    int written = snprintf(file, sizeof file, "symbols/%s", row->file);
+    if (written <= 0 || !row->supported
+        || !read_text(directory, file, g_work.text, sizeof g_work.text)) {
+        return false;
+    }
+    size_t len = strlen(g_work.text);
+    g_work.entry_count = 0U;
+    CpKlibStatus status = cp_klib_reader_init(&g_reader, g_work.text, len);
+    while (status == CP_KLIB_OK
+           && g_work.entry_count < (size_t)CP_KLIB_MAX_SYMBOLS) {
+        status = cp_klib_reader_next(&g_reader, &g_symbol);
+        CpPartEntry *entry = &g_work.entries[g_work.entry_count];
+        if (status == CP_KLIB_OK) {
+            (void)strcpy(entry->name, g_symbol.name);
+            (void)strcpy(entry->extends, g_symbol.extends);
+            (void)strcpy(entry->footprint, g_symbol.footprint);
+            entry->start = g_symbol.start;
+            g_work.entry_count++;
+        }
+    }
+    bool ok = (bool)(status == CP_KLIB_END);
+    size_t loaded = g_work.entry_count;
+    for (size_t i = 0U; ok && i < g_work.entry_count; ++i) {
+        const char *footprint = "";
+        char id[2 * CP_LIB_ID_CAP];
+        size_t base = base_entry(i, &footprint);
+        ok = (bool)(base < g_work.entry_count);
+        if (ok && base != loaded) {
+            ok = (bool)(cp_klib_symbol_at(g_work.text, len,
+                g_work.entries[base].start, &g_symbol) == CP_KLIB_OK);
+            loaded = base;
+        }
+        (void)snprintf(id, sizeof id, "%s:%s", row->name,
+                       g_work.entries[i].name);
+        if (ok) {
+            sweep_symbol(state, id, directory, footprint, count);
+        }
+    }
+    return ok;
+}
+
+/* A stock symbol and its stock footprint are for the same part. A record of
+ * that part has the pads of the footprint, so it must not rule the symbol out.
+ * The caller compares the printed list with the known library errors. */
+static SweepCount sweep(TestState *state, const char *directory)
+{
+    SweepCount n = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    bool ok = (bool)(read_text(directory, "template/sym-lib-table", g_text,
+                               TEXT_CAP)
+                     && table(g_text, true) == CP_KLIB_OK);
+    for (size_t i = 0U; ok && i < g_table.count; ++i) {
+        ok = sweep_library(state, directory, &g_table.rows[i], &n);
+        check_cond(state, ok, g_table.rows[i].name);
+    }
+    check_cond(state, ok && n.symbols == n.power + n.no_footprint
+               + n.not_installed + n.too_large + n.compatible + n.open
+               + n.ruled_out && n.compatible > 0U, "sweep of the libraries");
+    (void)printf("SWEEP symbols %lu power %lu no_footprint %lu "
+                 "not_installed %lu too_large %lu compatible %lu open %lu "
+                 "ruled_out %lu\n", (unsigned long)n.symbols,
+                 (unsigned long)n.power, (unsigned long)n.no_footprint,
+                 (unsigned long)n.not_installed, (unsigned long)n.too_large,
+                 (unsigned long)n.compatible, (unsigned long)n.open,
+                 (unsigned long)n.ruled_out);
+    return n;
+}
+
+/* The second library has a symbol for each form of pads that disagree. The
+ * control CPW80 has a signal pin that its package does not have. */
+static void test_sweeps(TestState *state)
+{
+    SweepCount n = sweep(state, share);
+    check_cond(state, n.symbols == 9U && n.compatible == 3U
+               && n.ruled_out == 0U, "the synthetic libraries");
+    n = sweep(state, lands);
+    check_cond(state, n.symbols == 12U && n.power == 1U
+               && n.no_footprint == 1U && n.not_installed == 1U
+               && n.compatible == 1U && n.open == 7U && n.ruled_out == 1U,
+               "the pads of a footprint do not rule its symbol out");
 }
 
 /* Footprints */
@@ -931,8 +1329,6 @@ static void test_footprint_parser(TestState *state)
 
 /* Search and selection */
 
-static const char *const share = "fixtures/part-evidence/share/kicad";
-
 static void search(const char *reviewed)
 {
     cp_zero_bytes(&g_search, sizeof g_search);
@@ -1021,7 +1417,7 @@ static void test_open_symbols(TestState *state)
                "symbols with other pin names stay open");
     check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
                && noted("unconfirmed_functions")
-               && g_search.type_or_unit.count == 1U && g_notes.count == 3U,
+               && g_search.type_or_unit.count == 2U && g_notes.count == 4U,
                "an unconfirmed symbol blocks a miss");
     check_cond(state, load_record("dual-amplifier"), "amplifier record");
     (void)strcpy(g_record.orderable_id, "ZQ77-1");
@@ -1037,13 +1433,15 @@ static void test_open_symbols(TestState *state)
     g_search.unlisted.count = 500U;
     g_search.excluded.count = 500U;
     g_search.unconfirmed.count = 500U;
+    g_search.type_or_unit.count = 500U;
     cp_zero_bytes(&g_notes, sizeof g_notes);
     check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && g_notes.count == 12U, "bounded notes");
+               && g_notes.count == 16U, "bounded notes");
     g_search.candidate_count = 0U;
     g_search.unlisted.count = 0U;
     g_search.excluded.count = 0U;
     g_search.unconfirmed.count = 0U;
+    g_search.type_or_unit.count = 0U;
     cp_zero_bytes(&g_notes, sizeof g_notes);
     check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
                && g_notes.count == 0U, "no open symbol gives a miss");
@@ -1081,14 +1479,14 @@ static void test_type_lists(TestState *state)
         const char *code = row == 2U ? "unconfirmed_functions"
                                      : "type_or_unit_conflict";
         size_t names = row == 2U ? 4U : 0U;
-        check_cond(state, g_search.open.count == 5U
+        check_cond(state, g_search.open.count == 6U
                    && g_search.unconfirmed.count == names
-                   && g_search.type_or_unit.count == 5U - names
+                   && g_search.type_or_unit.count == 6U - names
                    && strcmp(g_search.open.items[0].reason, code) == 0
                    && g_search.open.items[0].fit
                        == (i >= 5U ? CP_FIT_EXCLUDED : CP_FIT_ACCEPTED)
                    && cp_part_select(&g_record, &g_search, &g_notes) == -1
-                   && g_notes.count == (row == 2U ? 5U : 4U) && noted(code),
+                   && g_notes.count == (row == 2U ? 6U : 4U) && noted(code),
                    "data sheet names, a supply unit and a type");
     }
     check_cond(state, load_record("dual-amplifier"), "amplifier record");
@@ -1097,13 +1495,13 @@ static void test_type_lists(TestState *state)
     (void)strcpy(g_record.orderable_id, "CPA201DR");
     search("");
     const CpPartOpenList *open = &g_search.open;
-    check_cond(state, open->count == 3U && g_search.candidate_count == 1U
+    check_cond(state, open->count == 4U && g_search.candidate_count == 1U
                && g_search.candidates[0].match.status == CP_MATCH_UNCONFIRMED
                && strcmp(open->items[open->order[0]].library_id,
                          "Copperline_Analog:CPA201") == 0
                && open->items[open->order[0]].named
                && cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && g_notes.count == 3U && noted("type_or_unit_conflict"),
+               && g_notes.count == 4U && noted("type_or_unit_conflict"),
                "the symbol with the name of the part is first");
 }
 
@@ -1191,7 +1589,8 @@ static void test_review_result(TestState *state)
     check_cond(state, refused("symbol_pin_unit"), "a changed pin map");
     static const char *const versions[] = {"", "copperline.part-checker.1",
                                           "copperline.part-checker.2",
-                                          "copperline.part-checker.3"};
+                                          "copperline.part-checker.3",
+                                          "copperline.part-checker.4"};
     for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
         g_reviewed = g_first;
         (void)strcpy(g_reviewed.checker, versions[i]);
@@ -1253,6 +1652,8 @@ static bool permits(void)
                   && g_check.generation_permitted && g_check.has_binding
                   && g_check.blockers.count == 0U
                   && g_check.search.rejection == CP_REJECTION_ACCEPTED
+                  && strcmp(g_check.binding.miss_basis,
+                            "reviewed_rejection") == 0
                   && strcmp(g_check.reason, "reviewed_rejection") == 0);
 }
 
@@ -1265,7 +1666,7 @@ static void test_rejection(TestState *state)
     sheet_names(1U);
     decide(NULL);
     check_cond(state, refuses(CP_REJECTION_NONE, "type_or_unit_conflict")
-               && g_check.search.open.count == 5U
+               && g_check.search.open.count == 6U
                && g_check.search.open.digest[0] != '\0', "no statement");
     state_rejection();
     decide(NULL);
@@ -1288,7 +1689,7 @@ static void test_rejection(TestState *state)
     check_cond(state, refuses(CP_REJECTION_STALE, "stale_rejection"),
                "a changed record");
     state_rejection();
-    for (unsigned count = 4U; count <= 6U; count += 2U) {
+    for (unsigned count = 5U; count <= 7U; count += 2U) {
         rejection->count = count;
         decide(NULL);
         check_cond(state, refuses(CP_REJECTION_CONTRADICTORY,
@@ -1330,6 +1731,28 @@ static void test_rejection(TestState *state)
     check_cond(state, refuses(CP_REJECTION_LIMIT, "rejection_limit")
                && g_check.search.open.digest[0] == '\0',
                "a list above the limit");
+    /* The bound of named_symbols has its own reason. */
+    static const size_t counts[] = {(size_t)CP_PART_MAX_NAMED,
+                                    (size_t)CP_PART_MAX_NAMED + 1U};
+    for (size_t i = 0U; i < 2U; ++i) {
+        prepare(NULL);
+        CpPartOpenList *open = &g_check.search.open;
+        open->count = counts[i];
+        for (size_t k = 0U; k < counts[i]; ++k) {
+            open->items[k] = open->items[0];
+            open->items[k].named = true;
+        }
+        cp_part_decide(&g_check, &g_work);
+        check_cond(state, open->required == counts[i]
+                   && refuses(i == 0U ? CP_REJECTION_STALE
+                                      : CP_REJECTION_NAMED_LIMIT,
+                              i == 0U ? "stale_rejection"
+                                      : "named_rejection_limit"),
+                   "the number of necessary entries");
+    }
+    check_cond(state, strcmp(cp_rejection_status_name(
+                   CP_REJECTION_NAMED_LIMIT), "named_limit_exceeded") == 0
+               && !cp_part_needs_entry(NULL), "named limit status");
 }
 
 /* A symbol that is compatible, or that the name points to. */
@@ -1404,14 +1827,14 @@ static void test_named_rejection(TestState *state)
  * the symbol for the reviewed footprint is first. */
 static void test_open_order(TestState *state)
 {
-    static const char *const lands[] = {"X:D_0603", "X:R_0603"};
+    static const char *const land_ids[] = {"X:D_0603", "X:R_0603"};
     const CpPartOpenList *open = &g_search.open;
     for (size_t land = 0U; land < 2U; ++land) {
         check_cond(state, load_record("resistor"), "resistor record");
         forget_names();
         (void)strcpy(g_record.pins[0].function, "K");
         (void)strcpy(g_record.pins[1].function, "X");
-        (void)strcpy(g_record.footprint, lands[land]);
+        (void)strcpy(g_record.footprint, land_ids[land]);
         search("");
         check_cond(state, open->count == 3U
                    && strcmp(open->items[open->order[0]].library_id,
@@ -1420,6 +1843,41 @@ static void test_open_order(TestState *state)
                              land == 0U ? "Device:D_Reversed" : "Device:R")
                        == 0, "the best agreement is first");
     }
+}
+
+static bool listed(size_t place, const char *id)
+{
+    const CpPartOpenList *open = &g_search.open;
+    return (bool)(place < open->count && strcmp(
+        open->items[open->order[place]].library_id, id) == 0);
+}
+
+/* A pin number that nothing explains weighs more than names and types. Equal
+ * symbols keep the order of the libraries. */
+static void test_number_order(TestState *state)
+{
+    static const char *const names[] = {"IN", "OUT", "GND"};
+    static const CpPinType types[] = {CP_PIN_INPUT, CP_PIN_OUTPUT,
+                                      CP_PIN_POWER_IN};
+    check_cond(state, load_record("connector"), "connector record");
+    cp_zero_bytes(&g_search, sizeof g_search);
+    cp_part_search_run(&g_record, lands, "", &g_work, &g_search);
+    check_cond(state, g_search.open.count == 2U
+               && listed(0U, "Copperline_Sweep:CPJ10")
+               && listed(1U, "Copperline_Sweep:CPJ11"), "equal symbols");
+    g_record.pin_count = 3U;
+    g_record.pad_count = 3U;
+    for (size_t i = 0U; i < 3U; ++i) {
+        (void)strcpy(g_record.pins[i].function, names[i]);
+        g_record.pins[i].type = types[i];
+    }
+    cp_zero_bytes(&g_search, sizeof g_search);
+    cp_part_search_run(&g_record, lands, "", &g_work, &g_search);
+    check_cond(state, g_search.open.count == 4U
+               && listed(0U, "Copperline_Sweep:CPS70")
+               && listed(1U, "Copperline_Sweep:CPD20")
+               && listed(2U, "Copperline_Sweep:CPQ30")
+               && listed(3U, "Copperline_Sweep:CPT40"), "number differences");
 }
 
 static bool footprint_blocker(const char *id, const char *code)
@@ -1465,9 +1923,14 @@ static void test_footprint_run(TestState *state)
                "outcome names");
 }
 
-int main(void)
+/* With a library directory: the sweep of those libraries. */
+int main(int argc, char **argv)
 {
     TestState state = {0, 0};
+    if (argc == 2) {
+        (void)sweep(&state, argv[1]);
+        return state.failures == 0 ? 0 : 1;
+    }
     test_table(&state);
     test_symbols(&state);
     test_match_symbols(&state);
@@ -1490,6 +1953,11 @@ int main(void)
     test_rejection(&state);
     test_named_rejection(&state);
     test_open_order(&state);
+    test_number_order(&state);
+    test_channel_labels(&state);
+    test_extra_pins(&state);
+    test_missing_pins(&state);
+    test_sweeps(&state);
     test_footprint_run(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,

@@ -1036,6 +1036,16 @@ static bool valid_or_empty(Loader *l, int object, const char *key,
                                "invalid_value");
 }
 
+static bool named_before(const CpPartRejection *rejection, size_t index)
+{
+    for (size_t i = 0U; i < index; ++i) {
+        if (cp_text_is(rejection->named[i], rejection->named[index])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool load_named(Loader *l, int object, CpPartRejection *rejection)
 {
     const TextList list = {&rejection->named[0][0], CP_PART_TEXT_CAP,
@@ -1049,7 +1059,7 @@ static bool load_named(Loader *l, int object, CpPartRejection *rejection)
     }
     int child = cp_json_tree_node(l->tree, array)->first;
     for (size_t i = 0U; i < rejection->named_count && child >= 0; ++i) {
-        if (!library_id_ok(rejection->named[i])) {
+        if (!library_id_ok(rejection->named[i]) || named_before(rejection, i)) {
             return fail(l, child, "invalid_value");
         }
         child = cp_json_tree_node(l->tree, child)->next;

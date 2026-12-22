@@ -27,10 +27,14 @@ typedef struct {
     bool hidden;
 } CpBindingPin;
 
-/* checker is empty for a binding that states no checker version. */
+/* checker is empty for a binding that states no checker version. miss_basis
+ * says what a confirmed miss rests on: proved_differences for each symbol, or
+ * the reviewed_rejection of the record. It is empty for a verified match and
+ * for a miss of an earlier version. */
 typedef struct {
     char checker[32];
     char outcome[24];
+    char miss_basis[24];
     char orderable_id[CP_PART_ID_CAP];
     char record_hash[32];
     char profile[32];

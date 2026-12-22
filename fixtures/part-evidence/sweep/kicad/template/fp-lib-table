@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "Copperline_Lands") (type "KiCad") (uri "${KICAD10_FOOTPRINT_DIR}/Copperline_Lands.pretty") (options "") (descr "Synthetic fixture"))
+)

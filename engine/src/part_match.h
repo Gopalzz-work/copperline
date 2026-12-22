@@ -42,9 +42,12 @@ typedef struct {
 /* sym_unit[u] is the symbol unit for record unit u, or 0 when it is unused.
  * type_or_unit is true when a style has another type or unit and no proved
  * difference. Only a proved difference in each style gives
- * CP_MATCH_INCOMPATIBLE. */
+ * CP_MATCH_INCOMPATIBLE. numbers is the number of open findings about a pin
+ * number that only the record or only the symbol has. It does not include a
+ * pin without a connection, an exposed pad or a repeated terminal. */
 typedef struct {
     CpMatchStatus status;
+    size_t numbers;
     unsigned sym_unit[CP_PART_MAX_UNIT + 1];
     bool type_or_unit;
     char alternate[CP_PART_NAME_CAP];

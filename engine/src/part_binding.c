@@ -18,7 +18,7 @@ typedef struct {
 } BindingLoader;
 
 enum {
-    HEAD_FIELDS = 15,
+    HEAD_FIELDS = 16,
     PIN_FIELDS = 5,
     MICRO = 1000000
 };
@@ -32,7 +32,7 @@ static void put(char *out, size_t cap, const char *text)
 
 const char *cp_part_checker_id(void)
 {
-    return "copperline.part-checker.4";
+    return "copperline.part-checker.5";
 }
 
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
@@ -52,6 +52,10 @@ bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
     }
     for (size_t i = 0U; i < sizeof head / sizeof head[0]; ++i) {
         cp_part_digest_text(&hash, head[i]);
+    }
+    if (binding->miss_basis[0] != '\0') {
+        cp_part_digest_text(&hash, "miss_basis");
+        cp_part_digest_text(&hash, binding->miss_basis);
     }
     for (size_t i = 0U; i < binding->pin_count; ++i) {
         const CpBindingPin *pin = &binding->pins[i];
@@ -187,6 +191,17 @@ static bool read_pins(const BindingLoader *l, CpPartBinding *binding)
     return true;
 }
 
+/* A miss says what it rests on. Only a binding of an earlier checker version,
+ * which is always stale, can omit it. */
+static bool basis_ok(const CpPartBinding *b)
+{
+    if (b->miss_basis[0] == '\0') {
+        return (bool)!cp_text_is(b->checker, cp_part_checker_id());
+    }
+    return (bool)(cp_text_is(b->miss_basis, "proved_differences")
+                  || cp_text_is(b->miss_basis, "reviewed_rejection"));
+}
+
 /* A verified match needs a symbol and pins. A confirmed miss has none. */
 static bool outcome_ok(const CpPartBinding *b)
 {
@@ -195,9 +210,10 @@ static bool outcome_ok(const CpPartBinding *b)
     bool none = (bool)(b->symbol[0] == '\0' && b->library_hash[0] == '\0'
                        && b->definition_hash[0] == '\0' && b->pin_count == 0U);
     if (cp_text_is(b->outcome, "verified_match")) {
-        return symbol;
+        return (bool)(symbol && b->miss_basis[0] == '\0');
     }
-    return (bool)(cp_text_is(b->outcome, "confirmed_miss") && none);
+    return (bool)(cp_text_is(b->outcome, "confirmed_miss") && none
+                  && basis_ok(b));
 }
 
 static bool load_members(const BindingLoader *l, CpPartBinding *b)
@@ -207,6 +223,7 @@ static bool load_members(const BindingLoader *l, CpPartBinding *b)
         {"schema", schema, sizeof schema, false, true, false},
         {"checker", b->checker, sizeof b->checker, false, true, true},
         {"outcome", b->outcome, sizeof b->outcome, false, true, false},
+        {"miss_basis", b->miss_basis, sizeof b->miss_basis, false, true, true},
         {"orderable_id", b->orderable_id, sizeof b->orderable_id, false, true, false},
         {"record_hash", b->record_hash, sizeof b->record_hash, true, true, false},
         {"profile", b->profile, sizeof b->profile, false, true, false},
@@ -314,6 +331,8 @@ void cp_part_binding_compare(const CpPartBinding *reviewed,
     bool miss = (bool)(reviewed->symbol[0] == '\0');
     const Pair pairs[] = {
         {"checker", reviewed->checker, target->checker, true},
+        {"miss_basis", reviewed->miss_basis, miss ? target->miss_basis : "",
+         true},
         {"orderable_id", reviewed->orderable_id, target->orderable_id, true},
         {"part_record", reviewed->record_hash, target->record_hash, true},
         {"adapter_profile", reviewed->profile, target->profile, true},
