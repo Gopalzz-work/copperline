@@ -79,6 +79,20 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/rail_math.c
+  engine/src/rail_model.c
+  engine/src/rail_join.c
+  engine/src/rail_load.c
+  engine/src/rail_inputs.c
+  engine/src/rail_eval.c
+  engine/src/rail_figures.c
+  engine/src/rail_budget.c
+  engine/src/rail_requirements.c
+  engine/src/rail_signal.c
+  engine/src/rail_order.c
+  engine/src/rail_text.c
+  engine/src/rail_report.c
+  engine/src/rail_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
@@ -394,6 +408,12 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-record-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-rail-tests engine/tests/test_rail.c)
+  target_link_libraries(copperline-rail-tests PRIVATE copperline_core)
+  set_target_properties(copperline-rail-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/rail-scratch/parts")
+
   add_executable(copperline-part-library-tests
     engine/tests/test_part_library.c)
   target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
@@ -479,6 +499,12 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:copperline-part-record-tests>)
   set_tests_properties(unit_part_record PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_rail
+    COMMAND $<TARGET_FILE:copperline-rail-tests>
+      "${CMAKE_BINARY_DIR}/rail-scratch")
+  set_tests_properties(unit_rail PROPERTIES
+    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_part_library
     COMMAND $<TARGET_FILE:copperline-part-library-tests>)
