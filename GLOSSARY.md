@@ -29,5 +29,26 @@ A human engineer's authorization to manufacture a verified revision for producti
 A human engineer's recorded acceptance of a specific exception, its risk and the conditions under which it remains valid.
 _Avoid_: Pass
 
+**Part record**:
+The reviewed manufacturer data for one orderable part in one package, with its source, pin table and ratings.
+_Avoid_: Data sheet
+
+**Stock symbol**:
+A symbol in an official KiCad library of the selected installation.
+
+**Verified match**:
+A stock symbol and a footprint that agree with a complete part record.
+A verified match is not an approval.
+
+**Confirmed miss**:
+The result of a complete search that found no compatible stock symbol for a complete part record.
+
+**Unresolved evidence**:
+Missing, conflicting or changed evidence, or an incomplete search. It permits no selection and no new symbol.
+
+**Part binding**:
+The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
+_Avoid_: Approval
+
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.

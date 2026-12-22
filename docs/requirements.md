@@ -821,8 +821,8 @@ The lists in this section describe the ticket #6 change against `f68f722`. The l
 
 - Ticket #5 and ticket #6 carried byte-identical copies of `json_scan.c`, `json_scan.h` and `test_json_scan.c`. The tree keeps one scanner and one test source. Both mandatory CTest names, `json_scan_unit` and `unit_json_scan`, run that one test program.
 - The ticket #6 seeds `duplicate-keys.json` and `valid-object.json` had the same names as different ticket #5 seeds. They are now `duplicate-keys-flat.json` and `valid-nested-object.json`. No seed was removed.
-- The fuzz harness has 12 modes, and the owned-source lists have 24 POSIX/common sources.
-- `engine/coverage-baseline.json` keeps the thresholds of all tickets. Its recorded snapshot has counts for all 24 owned sources. The snapshot was measured in a local Ubuntu 24.04 container and is not a hosted export. `engine-coverage.sh` also checks that the four instrumented requirements test programs exist. This is an existence check. The coverage mapping comes from the `copperline` program only.
+- After ticket #6, the fuzz harness had 12 modes and the owned-source lists had 24 POSIX/common sources. Ticket #8 adds five modes and 11 sources; see [part evidence](part-evidence.md).
+- `engine/coverage-baseline.json` keeps the thresholds of all tickets. Its recorded snapshot has counts for all owned sources. The snapshot was measured in a local Ubuntu 24.04 container and is not a hosted export. `engine-coverage.sh` also checks that the four instrumented requirements test programs exist. This is an existence check. The coverage mapping comes from the `copperline` program only.
 
 The ticket #6 integration changes against `f68f722` add 44 files and modify 19 shared files. This D1 documentation correction also modifies the existing `docs/inspect-cli.md` and `docs/manual-review-c11.md`; it changes no product, test, fixture, build or CI file.
 

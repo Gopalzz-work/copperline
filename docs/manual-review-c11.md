@@ -88,6 +88,25 @@ Ticket #6 evidence and review status:
 - Ticket #6 analyzer annotations recorded for reviewer acceptance are `bugprone-easily-swappable-parameters` in `json_scan.c`, `requirements.c`, `requirements_eval.c`, `requirements_json.c`, `requirements_report.c`, `requirements_trace.c`, `requirements_cli.c` and `requirements_cli.h`, plus static single-threaded CLI storage in `requirements_cli.c`. Human reviewer acceptance is pending.
 - Supplied local evidence includes strict C11 builds, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, the 12-mode `fuzz_replay` CTest and the 12-mode `engine-fuzz-test.sh` stub property run. Exact-revision GitHub-hosted jobs, the hosted AFL++ `engine-fuzz.sh` run and human review remain pending. Tool results and local checks do not prove Power of Ten, CERT C or MISRA C compliance and grant no approval or waiver.
 
+## Ticket #8 inventory and evidence
+
+This section records the additions of ticket #8. It does not claim approval.
+
+| Item | Inventory after ticket #8 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 36 | 25 before ticket #8 plus 11: `engine/src/json_tree.c`, `json_write.c`, `part_record.c`, `part_check.c`, `kicad_library.c`, `part_match.c`, `part_binding.c`, `part_search.c`, `part_resolve.c`, `part_report.c` and `part_cli.c`. |
+| Headers | 30 | 21 before ticket #8 plus 9: `json_tree.h`, `json_write.h`, `kicad_library.h`, `part_binding.h`, `part_cli.h`, `part_match.h`, `part_record.h`, `part_report.h` and `part_resolve.h`. |
+| Owned static and coverage sources | 35 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON scanner, S-expression tokenizer, quantity parser, FNV-1a hash, bounded file reader and toolchain discovery. `sexpr.h` now gives the tokenizer to `kicad_library.c`. No second tokenizer exists.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The alias search stops after eight steps, and the nesting of symbols and footprints uses a fixed stack of 256 levels. All loops use a fixed budget or the length of a bounded input. The two CLI buffers are static and use about 50 MB, mostly for one library file of up to 32 MiB.
+- **Stack:** the largest frame of the new sources is 9616 bytes, in `cp_part_match_symbol` (GCC `-O0 -fstack-usage`).
+- **OS calls:** the new sources call the existing bounded reader. They contain no OS call.
+- **Assertions:** the new sources use unconditional checks and no `assert`. The desktop exception for rule 5 applies.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `json_write.c`, `kicad_library.c`, `part_check.c`, `part_match.c`, `part_record.c`, `part_report.c`, `part_resolve.c` and `part_search.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static CLI buffers in `part_cli.c`.
+- **Accepted risk:** FNV-1a finds accidental changes. It does not resist a person who makes a collision on purpose.
+- Local evidence includes strict C11 builds with GCC and Clang, ASan plus UBSan, clang-tidy with zero findings on the new sources, the 17-mode `fuzz_replay` and a local libFuzzer run. Cppcheck, AFL++ and the hosted jobs did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
