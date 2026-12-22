@@ -131,10 +131,12 @@ static bool add_entry(const Search *s)
     entry->end = symbol->end;
     entry->status = CP_MATCH_INCOMPATIBLE;
     entry->type_or_unit = false;
+    entry->differences = 0U;
     if (symbol->extends[0] == '\0') {
         cp_part_match_symbol(s->record, symbol, false, &work->match);
         entry->status = work->match.status;
         entry->type_or_unit = work->match.type_or_unit;
+        entry->differences = work->match.findings.count;
     }
     work->entry_count++;
     return true;
@@ -298,32 +300,47 @@ static bool fill(const Search *s, size_t index, const Definition *definition,
     return true;
 }
 
-/* A symbol that the record does not name is ruled out by a proved difference in
- * the numbers or the functions, or by another type or unit together with few
- * confirmed names. The second group is named in the report. Each other symbol
- * stays open and blocks a confirmed miss. */
-static void add_unlisted(const Search *s, const CpPartEntry *entry,
-                         const Definition *definition)
+/* Keep one symbol that no proved difference rules out. It blocks a miss. */
+static void add_open(const Search *s, size_t index,
+                     const Definition *definition, const Basis *basis)
 {
     const CpPartEntry *base = &s->work->entries[definition->base];
-    bool excluded = (bool)(cp_part_package_fit(s->record->footprint,
-        definition->footprint, definition->filters) == CP_FIT_EXCLUDED);
-    if (base->status == CP_MATCH_INCOMPATIBLE
-        && (!base->type_or_unit || excluded)) {
-        return;
-    }
+    const char *name = s->work->entries[index].name;
+    CpPackageFit fit = cp_part_package_fit(s->record->footprint,
+        definition->footprint, definition->filters);
     CpPartUnlisted *list = &s->search->unconfirmed;
-    if (base->status == CP_MATCH_INCOMPATIBLE) {
-        list = &s->search->ruled_out;
-    } else if (base->type_or_unit) {
+    const char *reason = "unconfirmed_functions";
+    if (base->type_or_unit) {
         list = &s->search->type_or_unit;
+        reason = "type_or_unit_conflict";
+    } else if (base->status == CP_MATCH_COMPATIBLE && fit == CP_FIT_EXCLUDED) {
+        list = &s->search->excluded;
+        reason = "package_filter_conflict";
     } else if (base->status == CP_MATCH_COMPATIBLE) {
-        list = excluded ? &s->search->excluded : &s->search->unlisted;
+        list = &s->search->unlisted;
+        reason = basis->tier < (unsigned)TIER_SIMILAR
+            ? "compatible_symbol" : "unlisted_compatible_symbol";
     }
-    if (list->count < (size_t)CP_PART_MAX_UNLISTED) {
-        library_id(list->ids[list->count], s->row->name, entry->name);
+    if (basis->tier == (unsigned)TIER_UNLISTED) {
+        if (list->count < (size_t)CP_PART_MAX_UNLISTED) {
+            library_id(list->ids[list->count], s->row->name, name);
+        }
+        list->count++;
     }
-    list->count++;
+    CpPartOpenList *open = &s->search->open;
+    if (open->count < (size_t)CP_PART_MAX_OPEN) {
+        CpPartOpen *item = &open->items[open->count];
+        library_id(item->library_id, s->row->name, name);
+        put(item->definition_hash, sizeof item->definition_hash,
+            definition->hash);
+        item->reason = reason;
+        item->basis = basis->name;
+        item->fit = fit;
+        item->differences = base->differences;
+        item->named = (bool)(basis->tier != (unsigned)TIER_UNLISTED);
+        item->compatible = (bool)(base->status == CP_MATCH_COMPATIBLE);
+    }
+    open->count++;
 }
 
 static bool fill_basis(const Search *s, size_t index,
@@ -348,12 +365,36 @@ static bool add_candidate(const Search *s, size_t index,
     if (!fill_basis(s, index, definition, c)) {
         return false;
     }
-    /* The name also points to this part. Only a proved difference counts. */
-    if (c->match.type_or_unit && c->match.status == CP_MATCH_INCOMPATIBLE) {
-        c->match.status = CP_MATCH_UNCONFIRMED;
-    }
     search->candidate_count++;
     return true;
+}
+
+/* True when a must come before b. The index keeps the order of the libraries
+ * for equal symbols. */
+static bool agrees_better(const CpPartOpen *a, const CpPartOpen *b)
+{
+    if (a->named != b->named) {
+        return a->named;
+    }
+    if (a->differences != b->differences) {
+        return (bool)(a->differences < b->differences);
+    }
+    return (bool)(a->fit < b->fit);
+}
+
+/* A stable insertion sort of at most CP_PART_MAX_OPEN indexes. */
+static void sort_open(CpPartOpenList *open)
+{
+    for (size_t i = 0U; i < open->count && i < (size_t)CP_PART_MAX_OPEN; ++i) {
+        size_t at = i;
+        while (at > 0U
+               && agrees_better(&open->items[i],
+                                &open->items[open->order[at - 1U]])) {
+            open->order[at] = open->order[at - 1U];
+            at--;
+        }
+        open->order[at] = (unsigned short)i;
+    }
 }
 
 static bool is_reviewed(const Search *s, const CpPartEntry *entry)
@@ -382,11 +423,12 @@ static bool examine(const Search *s, size_t index)
         }
         search->reviewed_found = true;
     }
-    if (classify(s, entry->name).tier != (unsigned)TIER_UNLISTED) {
-        return add_candidate(s, index, &definition);
+    Basis basis = classify(s, entry->name);
+    if (s->work->entries[definition.base].status != CP_MATCH_INCOMPATIBLE) {
+        add_open(s, index, &definition, &basis);
     }
-    add_unlisted(s, entry, &definition);
-    return true;
+    return basis.tier == (unsigned)TIER_UNLISTED
+        ? true : add_candidate(s, index, &definition);
 }
 
 static bool read_library(Search *s, const char *directory)
@@ -509,6 +551,7 @@ void cp_part_search_run(const CpPartRecord *record, const char *share,
         cp_hash_fnv1a_text(&hash, s.hash);
         cp_hash_fnv1a_text(&hash, "\n");
     }
+    sort_open(&search->open);
     if (search->libraries_read == search->libraries
         && search->problems.count == 0U
         && cp_hash_format(search->symbols_hash, hash)) {

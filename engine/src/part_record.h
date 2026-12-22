@@ -27,7 +27,10 @@ enum {
     CP_PART_TEXT_CAP = 256,
     CP_PART_HASH_CAP = 65,
     CP_PART_PATH_CAP = 96,
-    CP_PART_MESSAGE_CAP = 192
+    CP_PART_MESSAGE_CAP = 192,
+    CP_PART_MAX_NAMED = 32,
+    CP_PART_MAX_OPEN = 8192,
+    CP_PART_DATE_CAP = 16
 };
 
 /* The electrical types are the KiCad pin types. */
@@ -134,6 +137,22 @@ typedef struct {
     CpNumbering numbering;
 } CpPartPackage;
 
+/* A reviewer examined the stock symbols that no proof rules out, and rejects
+ * them. digest and count bind the statement to the list that the reviewer
+ * read. The digest is not a signature and the statement is not an approval. */
+typedef struct {
+    bool stated;
+    char reviewer[CP_PART_ID_CAP];
+    char date[CP_PART_DATE_CAP];
+    char reason[CP_PART_TEXT_CAP];
+    unsigned count;
+    char digest[32];
+    char named[CP_PART_MAX_NAMED][CP_PART_TEXT_CAP];
+    size_t named_count;
+} CpPartRejection;
+
+/* content_hash covers each member except reviewed_rejection. hash covers all
+ * bytes of the file. */
 typedef struct {
     char manufacturer[CP_PART_ID_CAP];
     char orderable_id[CP_PART_ID_CAP];
@@ -161,6 +180,8 @@ typedef struct {
     size_t alternate_pin_count;
     CpPartRatings recommended;
     CpPartRatings absolute_maximum;
+    CpPartRejection rejection;
+    char content_hash[32];
     char hash[32];
 } CpPartRecord;
 
@@ -220,6 +241,11 @@ bool cp_part_pin_accepts(const CpPartPin *pin, const char *name);
 /* True for the two passive terminals of a part with exactly two pins and
  * without polarity. They can change places. */
 bool cp_part_interchangeable(const CpPartRecord *record);
+/* Add the length and the bytes of one text. The length keeps two neighbour
+ * texts apart. */
+void cp_part_digest_text(uint64_t *hash, const char *text);
+/* True for fnv1a64: and 16 small hexadecimal digits. */
+bool cp_part_hash_ok(const char *text);
 /* Return the pad index, or CP_PART_MAX_PADS. */
 size_t cp_part_find_pad(const CpPartRecord *record, const char *number);
 

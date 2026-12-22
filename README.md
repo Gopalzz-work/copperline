@@ -21,7 +21,7 @@ The command reports project inventory, a selected part or net, and the resolved 
 
 The requirements command reads structured requirements, reports questions by requirement ID, accepts a load-mode resolution and evaluates evidence for named requirement IDs and operating points. See [requirements validation](docs/requirements.md) for the schema, CLI grammar, reports and budgets.
 
-The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
+The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. With `--open-symbols` it lists each stock symbol that no proof rules out. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
 
 Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 

@@ -345,6 +345,109 @@ static void test_valid_records(TestState *state)
                "a changed record changes the hash");
 }
 
+/* The statement of a reviewer is optional. If it is present, each member is
+ * necessary, and an unknown or a wrong member is refused. */
+static void test_reviewed_rejection(TestState *state)
+{
+#define MEMBERS "\"reviewer\": \"R. Example\", \"date\": \"2026-12-22\", " \
+    "\"reason\": \"Other pinouts\", \"symbol_count\": 2, " \
+    "\"digest\": \"fnv1a64:0123456789abcdef\", " \
+    "\"named_symbols\": [\"A:B\"]"
+#define STATEMENT(text) "\"reviewed_rejection\": {" text "},"
+    static const Edit missing[] = {
+        {"\"reviewer\": \"R. Example\",", "", "", "reviewer", ""},
+        {"R. Example", "tbd", "", "reviewer", ""},
+        {"\"date\": \"2026-12-22\",", "", "", "date", ""},
+        {"\"reason\": \"Other pinouts\",", "", "", "reason", ""},
+        {"\"symbol_count\": 2,", "", "", "symbol_count", ""},
+        {"\"digest\": \"fnv1a64:0123456789abcdef\",", "", "", "digest", ""},
+        {", \"named_symbols\": [\"A:B\"]", "", "", "named_symbols", ""}};
+    static const Edit invalid[] = {
+        {"\"reviewer\":", "\"approved\": true, \"reviewer\":",
+         "unsupported_field", "approved", ""},
+        {"2026-12-22", "2026-13-01", "invalid_value", "date", ""},
+        {"2026-12-22", "2026-00-01", "invalid_value", "date", ""},
+        {"2026-12-22", "2026-11-31", "invalid_value", "date", ""},
+        {"2026-12-22", "2026-11-00", "invalid_value", "date", ""},
+        {"2026-12-22", "2026-12-222", "invalid_value", "date", ""},
+        {"2026-12-22", "2026-12-2", "invalid_value", "date", ""},
+        {"2026-12-22", "22/12/2026", "invalid_value", "date", ""},
+        {"0123456789abcdef", "0123456789ABCDEF", "invalid_value", "digest", ""},
+        {"0123456789abcdef", "0123456789abcde", "invalid_value", "digest", ""},
+        {"fnv1a64:", "sha256:", "invalid_value", "digest", ""},
+        {"\"symbol_count\": 2", "\"symbol_count\": 0", "invalid_value",
+         "symbol_count", ""},
+        {"\"symbol_count\": 2", "\"symbol_count\": 8193", "invalid_value",
+         "symbol_count", ""},
+        {"\"A:B\"", "\"B\"", "invalid_value", "named_symbols[0]", ""},
+        {"\"A:B\"", "1", "malformed_field", "named_symbols[0]", ""},
+        {"[\"A:B\"]", "\"A:B\"", "malformed_field", "named_symbols", ""}};
+    static const char statement[] = STATEMENT(MEMBERS) "\"schema\":";
+    char edited[1024];
+    char path[96];
+    check_cond(state, load(g_base) == CP_PART_LOAD_OK
+               && !g_record.rejection.stated, "no statement");
+    char content[32];
+    (void)strcpy(content, g_record.content_hash);
+    check_cond(state, replace_text(g_base, "\"schema\":", statement)
+               && load(g_text) == CP_PART_LOAD_OK && g_issues.count == 0U
+               && g_record.rejection.stated && g_record.rejection.count == 2U
+               && strcmp(g_record.rejection.reviewer, "R. Example") == 0
+               && g_record.rejection.named_count == 1U
+               && strcmp(g_record.content_hash, content) == 0
+               && strcmp(g_record.hash, content) != 0,
+               "the statement does not change the content hash");
+    /* The last member of the document. */
+    size_t end = strlen(g_base);
+    while (end > 0U && g_base[end] != '}') {
+        end--;
+    }
+    int written = snprintf(g_text, sizeof g_text,
+        "%.*s, \"reviewed_rejection\": {%s}}", (int)end, g_base, MEMBERS);
+    check_cond(state, written > 0 && load(g_text) == CP_PART_LOAD_OK
+               && g_record.rejection.stated
+               && strcmp(g_record.content_hash, content) == 0,
+               "the position of the statement does not change the hash");
+    static const Edit changes[] = {
+        {"Page 2, table 1", "Page 3, table 1", "", "", ""},
+        {"\"min\": 3", "\"min\": 4", "", "", ""},
+        {"\"min\": 3", "\"max\": 3", "", "", ""},
+        {"\"CPA201\"\n", "\"CPA201\", \"X\"\n", "", "", ""},
+        {"\"applicable\": false", "\"applicable\": null", "", "", ""}};
+    for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
+        check_cond(state, replace_text(g_base, changes[i].find,
+                                       changes[i].with), changes[i].with);
+        (void)load(g_text);
+        check_cond(state, strcmp(g_record.content_hash, content) != 0,
+                   changes[i].with);
+    }
+    for (size_t i = 0U; i < sizeof missing / sizeof missing[0]; ++i) {
+        const Edit *e = &missing[i];
+        check_cond(state, replace_text(statement, e->find, e->with)
+                   && cp_copy(edited, sizeof edited, g_text)
+                   && replace_text(g_base, "\"schema\":", edited), e->path);
+        (void)snprintf(path, sizeof path, "reviewed_rejection.%s", e->path);
+        check_cond(state, load(g_text) == CP_PART_LOAD_OK
+                   && g_issues.missing == 1U && g_issues.conflicts == 0U
+                   && has_issue("missing_information", path, ""), path);
+    }
+    for (size_t i = 0U; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        const Edit *e = &invalid[i];
+        check_cond(state, replace_text(statement, e->find, e->with)
+                   && cp_copy(edited, sizeof edited, g_text)
+                   && replace_text(g_base, "\"schema\":", edited), e->with);
+        (void)snprintf(path, sizeof path, "reviewed_rejection.%s", e->path);
+        check_cond(state, load(g_text) == CP_PART_LOAD_INVALID
+                   && strcmp(g_error.reason, e->code) == 0
+                   && strcmp(g_error.path, path) == 0, e->with);
+    }
+    check_cond(state, replace_text(g_base, "\"schema\":",
+                                   "\"reviewed_rejection\": null, \"schema\":")
+               && load(g_text) == CP_PART_LOAD_INVALID
+               && strcmp(g_error.reason, "malformed_field") == 0,
+               "a statement without content");
+}
+
 static void test_limits(TestState *state)
 {
     check_cond(state, load("") == CP_PART_LOAD_INVALID
@@ -714,6 +817,7 @@ int main(void)
         return 1;
     }
     test_valid_records(&state);
+    test_reviewed_rejection(&state);
     test_invalid_members(&state);
     test_conflicts(&state);
     test_split_ratings(&state);

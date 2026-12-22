@@ -125,6 +125,16 @@ function(cp_part_find json label)
   message(FATAL_ERROR "${label}: no item with ${members} in ${path}: ${shown}")
 endfunction()
 
+# Add the statement of a reviewer to a record. The digest and the count come
+# from the open symbols of an earlier report. NAMED is a JSON array.
+function(cp_part_reject record json named)
+  string(JSON digest GET "${json}" open_symbols digest)
+  string(JSON count GET "${json}" open_symbols count)
+  file(READ "${record}" text)
+  string(REPLACE "\"schema\":" "\"reviewed_rejection\": {\"reviewer\": \"R. Example\", \"date\": \"2026-12-22\", \"reason\": \"No open symbol has this pinout\", \"symbol_count\": ${count}, \"digest\": \"${digest}\", \"named_symbols\": ${named}}, \"schema\":" text "${text}")
+  file(WRITE "${record}" "${text}")
+endfunction()
+
 function(cp_part_blocker json code label)
   cp_part_find("${json}" "${label}" blockers -- code "${code}")
 endfunction()

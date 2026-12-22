@@ -522,6 +522,75 @@ static void test_permutations(TestState *state)
     check_cond(state, count == 24U, "all orders of four names");
 }
 
+/* Pads that share a symbol name make branches. The oracle computes the
+ * transitive closure of the names. A pad is in an exchange only if its name
+ * leads back to it. */
+static void test_shared_name_graphs(TestState *state)
+{
+    enum { PADS = 6, WORDS = 9 };
+    static const char *const words[WORDS] = {"F0", "F1", "F2", "F3", "F4",
+                                             "F5", "+", "-", "OTHER"};
+    check_cond(state, load_record("dual-amplifier")
+               && find_symbol("Copperline_Analog", "CPA200"), "amplifier");
+    g_record.pin_count = PADS;
+    g_record.pad_count = PADS;
+    g_symbol.pin_count = PADS;
+    for (size_t i = 0U; i < PADS; ++i) {
+        (void)strcpy(g_record.pins[i].function, words[i]);
+        (void)strcpy(g_record.pins[i].aliases[0], words[6U + i % 2U]);
+        g_record.pins[i].alias_count = i < 4U ? 1U : 0U;
+        g_symbol.pins[i].type = g_record.pins[i].type;
+        g_symbol.pins[i].unit = g_record.pins[i].unit;
+        (void)strcpy(g_symbol.pins[i].number, g_record.pads[i].number);
+    }
+    unsigned seed = 1U;
+    unsigned between = 0U;
+    for (unsigned round = 0U; round < 4000U; ++round) {
+        bool path[PADS][PADS];
+        bool own[PADS];
+        for (size_t i = 0U; i < PADS; ++i) {
+            seed = (seed * 1103515245U + 12345U) & 0x7FFFFFFFU;
+            const char *name = words[(seed >> 16U) % WORDS];
+            (void)strcpy(g_symbol.pins[i].name, name);
+            own[i] = cp_part_pin_accepts(&g_record.pins[i], name);
+        }
+        for (size_t i = 0U; i < PADS; ++i) {
+            for (size_t k = 0U; k < PADS; ++k) {
+                path[i][k] = (bool)(!own[i] && !own[k]
+                    && cp_part_pin_accepts(&g_record.pins[k],
+                                           g_symbol.pins[i].name));
+            }
+        }
+        for (size_t via = 0U; via < PADS; ++via) {
+            for (size_t i = 0U; i < PADS; ++i) {
+                for (size_t k = 0U; k < PADS; ++k) {
+                    path[i][k] = (bool)(path[i][k]
+                                        || (path[i][via] && path[via][k]));
+                }
+            }
+        }
+        match(true);
+        bool same = true;
+        bool any = false;
+        for (size_t i = 0U; i < PADS; ++i) {
+            bool in = false;
+            bool out = false;
+            for (size_t k = 0U; k < PADS; ++k) {
+                in = (bool)(in || (path[k][k] && path[k][i]));
+                out = (bool)(out || (path[k][k] && path[i][k]));
+            }
+            between += in && out && !path[i][i] ? 1U : 0U;
+            any = (bool)(any || path[i][i]);
+            same = (bool)(same && found(&g_match.findings, "swapped_pin",
+                g_symbol.pins[i].number) == path[i][i]);
+        }
+        check_cond(state, same
+                   && (g_match.status == CP_MATCH_INCOMPATIBLE) == any,
+                   "an exchange has only the pads of a cycle");
+    }
+    check_cond(state, between > 0U, "a pad on a path between two cycles");
+}
+
 static bool amplifier(void)
 {
     return (bool)(load_record("dual-amplifier")
@@ -546,9 +615,8 @@ static void test_types_and_units(TestState *state)
     pin_of("8")->type = CP_PIN_PASSIVE;
     for (size_t i = 0U; i < 5U; ++i) {
         rename_pin(numbers[i], "X");
-        check_cond(state, status_is(i < 4U ? CP_MATCH_UNCONFIRMED
-                                           : CP_MATCH_INCOMPATIBLE)
-                   && g_match.type_or_unit, "half of the names");
+        check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+                   && g_match.type_or_unit, "few names and another type");
     }
     pin_of("8")->type = CP_PIN_POWER_IN;
     check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
@@ -952,7 +1020,8 @@ static void test_open_symbols(TestState *state)
                          "Copperline_Analog:CPA200") == 0,
                "symbols with other pin names stay open");
     check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && noted("unconfirmed_functions") && g_notes.count == 2U,
+               && noted("unconfirmed_functions")
+               && g_search.type_or_unit.count == 1U && g_notes.count == 3U,
                "an unconfirmed symbol blocks a miss");
     check_cond(state, load_record("dual-amplifier"), "amplifier record");
     (void)strcpy(g_record.orderable_id, "ZQ77-1");
@@ -980,46 +1049,66 @@ static void test_open_symbols(TestState *state)
                && g_notes.count == 0U, "no open symbol gives a miss");
 }
 
-/* A symbol that differs only in a type blocks a miss. A less probable symbol
- * for the reviewed footprint is named and does not block. */
+/* The data sheet names of a usual dual amplifier. No stock symbol has them. */
+static void sheet_names(unsigned supply)
+{
+    static const char *const names[] = {"VOUTA", "VINA-", "VINA+", "VSS",
+                                        "VINB+", "VINB-", "VOUTB", "VDD"};
+    forget_names();
+    for (size_t i = 0U; i < g_record.pin_count; ++i) {
+        (void)strcpy(g_record.pins[i].function, names[i]);
+    }
+    g_record.pins[3].unit = supply;
+    g_record.pins[7].unit = supply;
+}
+
+/* A type or a unit is not a proof, whatever the names are. Each symbol blocks
+ * a miss, also when its footprint filter excludes the footprint. */
 static void test_type_lists(TestState *state)
 {
+    static const unsigned units[] = {0U, 1U, 3U, 3U, 1U};
+    for (size_t i = 0U; i < 10U; ++i) {
+        size_t row = i % 5U;
+        check_cond(state, load_record("dual-amplifier"), "amplifier record");
+        sheet_names(units[row]);
+        if (row >= 3U) {
+            g_record.pins[0].type = CP_PIN_OPEN_COLLECTOR;
+        }
+        if (i >= 5U) {
+            (void)strcpy(g_record.footprint, "Copperline_Packages:MSOP8");
+        }
+        search("");
+        const char *code = row == 2U ? "unconfirmed_functions"
+                                     : "type_or_unit_conflict";
+        size_t names = row == 2U ? 4U : 0U;
+        check_cond(state, g_search.open.count == 5U
+                   && g_search.unconfirmed.count == names
+                   && g_search.type_or_unit.count == 5U - names
+                   && strcmp(g_search.open.items[0].reason, code) == 0
+                   && g_search.open.items[0].fit
+                       == (i >= 5U ? CP_FIT_EXCLUDED : CP_FIT_ACCEPTED)
+                   && cp_part_select(&g_record, &g_search, &g_notes) == -1
+                   && g_notes.count == (row == 2U ? 5U : 4U) && noted(code),
+                   "data sheet names, a supply unit and a type");
+    }
     check_cond(state, load_record("dual-amplifier"), "amplifier record");
     forget_names();
     g_record.pins[0].type = CP_PIN_OPEN_COLLECTOR;
-    search("");
-    check_cond(state, g_search.ruled_out.count == 2U
-               && strcmp(g_search.ruled_out.ids[1],
-                         "Copperline_Analog:CPA201") == 0
-               && g_search.type_or_unit.count == 0U
-               && cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && g_notes.count == 0U, "few names and another type");
-    (void)strcpy(g_record.footprint, "Copperline_Packages:MSOP8");
-    search("");
-    check_cond(state, g_search.ruled_out.count == 0U, "another package");
-    (void)strcpy(g_record.footprint, "Copperline_Packages:SOIC8");
     (void)strcpy(g_record.orderable_id, "CPA201DR");
     search("");
-    check_cond(state, g_search.ruled_out.count == 1U
-               && g_search.candidate_count == 1U
+    const CpPartOpenList *open = &g_search.open;
+    check_cond(state, open->count == 3U && g_search.candidate_count == 1U
                && g_search.candidates[0].match.status == CP_MATCH_UNCONFIRMED
+               && strcmp(open->items[open->order[0]].library_id,
+                         "Copperline_Analog:CPA201") == 0
+               && open->items[open->order[0]].named
                && cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && g_notes.count == 1U && noted("type_or_unit_conflict"),
-               "a symbol with the name of the part blocks a miss");
-    check_cond(state, load_record("dual-amplifier"), "amplifier record");
-    (void)strcpy(g_record.orderable_id, "ZQ77-1");
-    g_record.symbol_name_count = 0U;
-    g_record.pins[0].type = CP_PIN_OPEN_COLLECTOR;
-    search("");
-    check_cond(state, g_search.type_or_unit.count == 2U
-               && g_search.ruled_out.count == 0U
-               && cp_part_select(&g_record, &g_search, &g_notes) == -1
-               && g_notes.count == 2U && noted("type_or_unit_conflict"),
-               "confirmed names and another type block a miss");
+               && g_notes.count == 3U && noted("type_or_unit_conflict"),
+               "the symbol with the name of the part is first");
 }
 
-/* Run the steps of one check with a synthetic toolchain result. */
-static void decide(const CpPartBinding *reviewed)
+/* Run the steps before the decision with a synthetic toolchain result. */
+static void prepare(const CpPartBinding *reviewed)
 {
     cp_zero_bytes(&g_check, sizeof g_check);
     g_check.record = g_record;
@@ -1036,6 +1125,11 @@ static void decide(const CpPartBinding *reviewed)
     cp_part_search_run(&g_check.record, share,
                        g_check.review.binding.symbol, &g_work,
                        &g_check.search);
+}
+
+static void decide(const CpPartBinding *reviewed)
+{
+    prepare(reviewed);
     cp_part_decide(&g_check, &g_work);
 }
 
@@ -1096,7 +1190,8 @@ static void test_review_result(TestState *state)
     decide(&g_reviewed);
     check_cond(state, refused("symbol_pin_unit"), "a changed pin map");
     static const char *const versions[] = {"", "copperline.part-checker.1",
-                                          "copperline.part-checker.2"};
+                                          "copperline.part-checker.2",
+                                          "copperline.part-checker.3"};
     for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
         g_reviewed = g_first;
         (void)strcpy(g_reviewed.checker, versions[i]);
@@ -1120,6 +1215,211 @@ static void test_review_result(TestState *state)
     decide(&g_reviewed);
     check_cond(state, refused("outcome"),
                "a reviewed match with an incompatible symbol");
+}
+
+static bool blocked(const char *code)
+{
+    for (size_t i = 0U; i < g_check.blockers.stored; ++i) {
+        if (strcmp(g_check.blockers.items[i].code, code) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Take the statement from the list of the last check. */
+static void state_rejection(void)
+{
+    CpPartRejection *rejection = &g_record.rejection;
+    cp_zero_bytes(rejection, sizeof *rejection);
+    rejection->stated = true;
+    (void)strcpy(rejection->reviewer, "R. Example");
+    (void)strcpy(rejection->digest, g_check.search.open.digest);
+    rejection->count = (unsigned)g_check.search.open.count;
+}
+
+static bool refuses(CpRejectionStatus status, const char *reason)
+{
+    return (bool)(g_check.outcome == CP_OUTCOME_UNRESOLVED
+                  && !g_check.generation_permitted && !g_check.has_binding
+                  && g_check.selected == NULL
+                  && g_check.search.rejection == status
+                  && strcmp(g_check.reason, reason) == 0);
+}
+
+static bool permits(void)
+{
+    return (bool)(g_check.outcome == CP_OUTCOME_CONFIRMED_MISS
+                  && g_check.generation_permitted && g_check.has_binding
+                  && g_check.blockers.count == 0U
+                  && g_check.search.rejection == CP_REJECTION_ACCEPTED
+                  && strcmp(g_check.reason, "reviewed_rejection") == 0);
+}
+
+/* A reviewer can reject open symbols. The statement is bound to the record,
+ * the libraries and the list, and it never hides a compatible symbol. */
+static void test_rejection(TestState *state)
+{
+    CpPartRejection *rejection = &g_record.rejection;
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    sheet_names(1U);
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_NONE, "type_or_unit_conflict")
+               && g_check.search.open.count == 5U
+               && g_check.search.open.digest[0] != '\0', "no statement");
+    state_rejection();
+    decide(NULL);
+    check_cond(state, permits(), "a current statement");
+    g_reviewed = g_check.binding;
+    decide(&g_reviewed);
+    check_cond(state, permits() && g_check.review.status == CP_REVIEW_CURRENT,
+               "a reviewed miss that rests on a statement");
+    rejection->digest[8] = rejection->digest[8] == '0' ? '1' : '0';
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_STALE, "stale_rejection")
+               && blocked("type_or_unit_conflict"), "a changed digest");
+    decide(&g_reviewed);
+    check_cond(state, refuses(CP_REJECTION_STALE, "stale_review")
+               && blocked("stale_rejection"), "a stale statement and a review");
+    decide(NULL);
+    state_rejection();
+    g_record.content_hash[8] = g_record.content_hash[8] == '0' ? '1' : '0';
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_STALE, "stale_rejection"),
+               "a changed record");
+    state_rejection();
+    for (unsigned count = 4U; count <= 6U; count += 2U) {
+        rejection->count = count;
+        decide(NULL);
+        check_cond(state, refuses(CP_REJECTION_CONTRADICTORY,
+                                  "contradictory_rejection"), "another count");
+    }
+    state_rejection();
+    (void)strcpy(rejection->named[0], "Device:R");
+    rejection->named_count = 1U;
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_CONTRADICTORY,
+                              "contradictory_rejection"),
+               "a named symbol that is not open");
+    (void)strcpy(rejection->named[0], "Copperline_Analog:CPA200");
+    decide(NULL);
+    check_cond(state, permits(), "a named symbol without need");
+    /* Each installation item is part of the digest. */
+    for (unsigned item = 0U; item < 7U; ++item) {
+        prepare(NULL);
+        CpPartOpen *first = &g_check.search.open.items[0];
+        char *const fields[] = {
+            g_check.toolchain.candidates[0].exact_build,
+            g_check.search.symbol_table_hash, g_check.search.symbols_hash,
+            g_check.footprint.table_hash, g_check.footprint.definition_hash,
+            first->library_id, first->definition_hash};
+        fields[item][0] = 'X';
+        cp_part_decide(&g_check, &g_work);
+        check_cond(state, refuses(CP_REJECTION_STALE, "stale_rejection"),
+                   "a changed installation");
+    }
+    prepare(NULL);
+    g_check.search.status = CP_SEARCH_INCOMPLETE;
+    cp_part_decide(&g_check, &g_work);
+    check_cond(state, refuses(CP_REJECTION_NOT_COMPARED, "incomplete_search")
+               && g_check.search.open.digest[0] == '\0'
+               && blocked("type_or_unit_conflict"), "an incomplete search");
+    prepare(NULL);
+    g_check.search.open.count = (size_t)CP_PART_MAX_OPEN + 1U;
+    cp_part_decide(&g_check, &g_work);
+    check_cond(state, refuses(CP_REJECTION_LIMIT, "rejection_limit")
+               && g_check.search.open.digest[0] == '\0',
+               "a list above the limit");
+}
+
+/* A symbol that is compatible, or that the name points to. */
+static void test_named_rejection(TestState *state)
+{
+    CpPartRejection *rejection = &g_record.rejection;
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    decide(NULL);
+    state_rejection();
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_CONTRADICTORY,
+                              "contradictory_rejection"),
+               "a statement against the selected symbol");
+    (void)strcpy(g_record.orderable_id, "ZQ77-1");
+    g_record.symbol_name_count = 0U;
+    decide(NULL);
+    state_rejection();
+    (void)strcpy(rejection->named[0], "Copperline_Analog:CPA200");
+    (void)strcpy(rejection->named[1], "Copperline_Analog:CPA201");
+    rejection->named_count = 2U;
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_CONTRADICTORY,
+                              "contradictory_rejection")
+               && blocked("unlisted_compatible_symbol"),
+               "a statement against compatible symbols without a name");
+    /* The same pins with an excluding footprint filter. */
+    (void)strcpy(g_record.footprint, "Copperline_Packages:MSOP8");
+    g_record.package.has_pitch = false;
+    g_record.package.has_body = false;
+    decide(NULL);
+    state_rejection();
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_PARTIAL, "partial_rejection")
+               && blocked("package_filter_conflict"),
+               "compatible pins need their own entry");
+    (void)strcpy(rejection->named[0], "Copperline_Analog:CPA200");
+    rejection->named_count = 1U;
+    decide(NULL);
+    check_cond(state, refuses(CP_REJECTION_PARTIAL, "partial_rejection"),
+               "only one of two entries");
+    (void)strcpy(rejection->named[1], "Copperline_Analog:CPA201");
+    rejection->named_count = 2U;
+    decide(NULL);
+    check_cond(state, permits(), "both entries");
+    /* A similar name and a stated name. */
+    for (unsigned i = 0U; i < 2U; ++i) {
+        check_cond(state, load_record("dual-amplifier"), "amplifier record");
+        sheet_names(1U);
+        if (i == 0U) {
+            (void)strcpy(g_record.orderable_id, "CPA201DR");
+        } else {
+            (void)strcpy(g_record.symbol_names[0], "CPA201");
+            g_record.symbol_name_count = 1U;
+        }
+        decide(NULL);
+        state_rejection();
+        decide(NULL);
+        check_cond(state, refuses(CP_REJECTION_PARTIAL, "partial_rejection"),
+                   "the name of the part needs its own entry");
+        (void)strcpy(rejection->named[0], "Copperline_Analog:CPA201");
+        rejection->named_count = 1U;
+        decide(NULL);
+        check_cond(state, permits(), "the named symbol is rejected");
+    }
+    check_cond(state, strcmp(cp_rejection_status_name(
+                          CP_REJECTION_CONTRADICTORY), "contradictory") == 0
+               && cp_rejection_status_name((CpRejectionStatus)99)[0] == '\0',
+               "statement states");
+}
+
+/* The names of one symbol make it the best open symbol. For equal differences,
+ * the symbol for the reviewed footprint is first. */
+static void test_open_order(TestState *state)
+{
+    static const char *const lands[] = {"X:D_0603", "X:R_0603"};
+    const CpPartOpenList *open = &g_search.open;
+    for (size_t land = 0U; land < 2U; ++land) {
+        check_cond(state, load_record("resistor"), "resistor record");
+        forget_names();
+        (void)strcpy(g_record.pins[0].function, "K");
+        (void)strcpy(g_record.pins[1].function, "X");
+        (void)strcpy(g_record.footprint, lands[land]);
+        search("");
+        check_cond(state, open->count == 3U
+                   && strcmp(open->items[open->order[0]].library_id,
+                             "Device:D") == 0
+                   && strcmp(open->items[open->order[1]].library_id,
+                             land == 0U ? "Device:D_Reversed" : "Device:R")
+                       == 0, "the best agreement is first");
+    }
 }
 
 static bool footprint_blocker(const char *id, const char *code)
@@ -1174,6 +1474,7 @@ int main(void)
     test_body_styles(&state);
     test_repeated_names(&state);
     test_permutations(&state);
+    test_shared_name_graphs(&state);
     test_types_and_units(&state);
     test_stated_polarity(&state);
     test_match_polarity(&state);
@@ -1186,6 +1487,9 @@ int main(void)
     test_open_symbols(&state);
     test_type_lists(&state);
     test_review_result(&state);
+    test_rejection(&state);
+    test_named_rejection(&state);
+    test_open_order(&state);
     test_footprint_run(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,

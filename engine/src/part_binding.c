@@ -30,24 +30,9 @@ static void put(char *out, size_t cap, const char *text)
     cp_text_add(&writer, text);
 }
 
-/* A length before each text keeps two neighbour members apart. */
-static void digest_text(uint64_t *hash, const char *text)
-{
-    size_t length = 0U;
-    while (text[length] != '\0') {
-        length++;
-    }
-    unsigned char size[4];
-    for (size_t i = 0U; i < sizeof size; ++i) {
-        size[i] = (unsigned char)((length >> (8U * i)) & 0xFFU);
-    }
-    cp_hash_fnv1a_update(hash, size, sizeof size);
-    cp_hash_fnv1a_update(hash, (const unsigned char *)text, length);
-}
-
 const char *cp_part_checker_id(void)
 {
-    return "copperline.part-checker.3";
+    return "copperline.part-checker.4";
 }
 
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
@@ -63,18 +48,18 @@ bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
         binding->library_hash, binding->definition_hash};
     uint64_t hash = 14695981039346656037ULL;
     if (binding->checker[0] != '\0') {
-        digest_text(&hash, binding->checker);
+        cp_part_digest_text(&hash, binding->checker);
     }
     for (size_t i = 0U; i < sizeof head / sizeof head[0]; ++i) {
-        digest_text(&hash, head[i]);
+        cp_part_digest_text(&hash, head[i]);
     }
     for (size_t i = 0U; i < binding->pin_count; ++i) {
         const CpBindingPin *pin = &binding->pins[i];
-        digest_text(&hash, pin->pad);
-        digest_text(&hash, pin->number);
-        digest_text(&hash, pin->function);
-        digest_text(&hash, pin->name);
-        digest_text(&hash, pin->type);
+        cp_part_digest_text(&hash, pin->pad);
+        cp_part_digest_text(&hash, pin->number);
+        cp_part_digest_text(&hash, pin->function);
+        cp_part_digest_text(&hash, pin->name);
+        cp_part_digest_text(&hash, pin->type);
         const unsigned char unit[2] = {(unsigned char)(pin->unit & 0xFFU),
                                        (unsigned char)((pin->unit >> 8U) & 0xFFU)};
         cp_hash_fnv1a_update(&hash, unit, sizeof unit);
@@ -90,23 +75,6 @@ static bool fail(const BindingLoader *l, int node, const char *reason)
                           sizeof l->error->path);
     }
     return false;
-}
-
-static bool hash_ok(const char *text)
-{
-    const char prefix[] = "fnv1a64:";
-    for (size_t i = 0U; i < sizeof prefix - 1U; ++i) {
-        if (text[i] != prefix[i]) {
-            return false;
-        }
-    }
-    const char *digits = &text[sizeof prefix - 1U];
-    for (size_t i = 0U; digits[i] != '\0'; ++i) {
-        if (digits[i] >= 'A' && digits[i] <= 'F') {
-            return false;
-        }
-    }
-    return cp_is_hex(digits, 16U, 16U);
 }
 
 static bool read_field(const BindingLoader *l, int object,
@@ -125,7 +93,7 @@ static bool read_field(const BindingLoader *l, int object,
         return fail(l, node, "limit_exceeded");
     }
     if ((field->required && text[0] == '\0')
-        || (field->hash && text[0] != '\0' && !hash_ok(text))) {
+        || (field->hash && text[0] != '\0' && !cp_part_hash_ok(text))) {
         return fail(l, node, "invalid_value");
     }
     return true;

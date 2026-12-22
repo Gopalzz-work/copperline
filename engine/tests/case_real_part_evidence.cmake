@@ -136,10 +136,72 @@ cp_json_assert_eq("${out}" "incompatible" "exchanged supply" candidates 0
 cp_json_assert_eq("${out}" "swapped_pin" "exchanged supply" candidates 0
   findings 0 code)
 
-# A part with a pinout that no stock symbol has is a confirmed miss.
-real_check(3 confirmed_miss "confirmed miss"
+# A record that has only the names of the MCP6002 data sheet and the supply
+# pins in unit 1. The stock symbol uses other names and a supply unit. Without
+# a proof it stays open, and the list shows it.
+file(READ "${records}/stock/lm358-soic8.json" text)
+string(REPLACE "\r" "" text "${text}")
+string(REGEX REPLACE "\"symbol_names\": \\[[^]]*\\],[ \n]*" "" text "${text}")
+string(REPLACE "LM358DR" "MCP6002-I/SN" text "${text}")
+string(REPLACE "\"LM358\"" "" text "${text}")
+string(REPLACE "\"unit\": 3" "\"unit\": 1" text "${text}")
+foreach(pair IN ITEMS OUT1=VOUTA IN1-=VINA- IN1+=VINA+ IN2+=VINB+ IN2-=VINB-
+    OUT2=VOUTB V-=VSS V+=VDD)
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 from)
+  list(GET pair 1 to)
+  string(REPLACE "\"function\": \"${from}\"" "\"function\": \"${to}\"" text
+    "${text}")
+endforeach()
+file(WRITE "${base}/mcp6002.json" "${text}")
+real_check(3 unresolved_evidence "data sheet names" "${base}/mcp6002.json")
+real_check(3 unresolved_evidence "data sheet names list" "${base}/mcp6002.json"
+  --open-symbols)
+cp_json_assert_eq("${out}" "type_or_unit_conflict" "data sheet names" reason)
+cp_json_assert_off("${out}" "data sheet names generation"
+  generation_request_permitted)
+cp_json_assert_on("${out}" "data sheet names" open_symbols complete)
+cp_json_get(open_count error "${out}" open_symbols count)
+if(open_count LESS 1000)
+  message(FATAL_ERROR "data sheet names: only ${open_count} open symbols")
+endif()
+# Count the symbols before the correct symbol.
+string(FIND "${out}" "\"library_id\":\"Amplifier_Operational:MCP6002-xSN\""
+  position)
+if(position EQUAL -1)
+  message(FATAL_ERROR "data sheet names: MCP6002-xSN is not in the list")
+endif()
+string(SUBSTRING "${out}" 0 ${position} text)
+string(REGEX MATCHALL "\"differences\":" others "${text}")
+list(LENGTH others better)
+if(better GREATER 63)
+  message(FATAL_ERROR "data sheet names: ${better} symbols before MCP6002-xSN")
+endif()
+
+# A part with a pinout that no stock symbol has. The pin numbers are usual, so
+# no proof rules out each symbol. A miss needs the statement of a reviewer.
+real_check(3 unresolved_evidence "no stock symbol"
   "${records}/stock/no-stock-sensor.json")
-cp_json_assert_on("${out}" "confirmed miss generation"
+cp_json_assert_off("${out}" "no stock symbol generation"
+  generation_request_permitted)
+string(JSON digest GET "${out}" open_symbols digest)
+string(JSON count GET "${out}" open_symbols count)
+file(READ "${records}/stock/no-stock-sensor.json" text)
+set(statement "\"reviewed_rejection\": {\"reviewer\": \"R. Example\", \"date\": \"2026-12-22\", \"reason\": \"Test statement\", \"symbol_count\": ${count}, \"digest\": \"${digest}\", \"named_symbols\": []}")
+string(REPLACE "\"schema\":" "${statement}, \"schema\":" text "${text}")
+file(WRITE "${base}/rejected.json" "${text}")
+real_check(3 confirmed_miss "reviewed rejection" "${base}/rejected.json")
+cp_json_assert_eq("${out}" "reviewed_rejection" "reviewed rejection" reason)
+cp_json_assert_eq("${out}" "R. Example" "reviewed rejection"
+  reviewed_rejection reviewer)
+cp_json_assert_on("${out}" "reviewed rejection generation"
+  generation_request_permitted)
+# The same statement in another record is stale.
+string(REPLACE "CPX100DR" "CPX101DR" text "${text}")
+file(WRITE "${base}/rejected.json" "${text}")
+real_check(3 unresolved_evidence "stale rejection" "${base}/rejected.json")
+cp_json_assert_eq("${out}" "stale_rejection" "stale rejection" reason)
+cp_json_assert_off("${out}" "stale rejection generation"
   generation_request_permitted)
 
 cp_snapshot("${REAL_KICAD_SHARE}/template" after)
