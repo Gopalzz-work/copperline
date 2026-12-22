@@ -137,6 +137,9 @@ static void compare_child(const Diff *d, const CpSymbolChild *old,
     char before[CP_DIFF_VALUE_CAP + 1] = {0};
     char after[CP_DIFF_VALUE_CAP + 1] = {0};
     const CpSymbolChild *named = old != NULL ? old : new_child;
+    if (named == NULL) {
+        return;
+    }
     bool field = cp_text_is(named->word, "property");
     if (old != NULL && new_child != NULL
         && same_tokens(d->before, old, d->after, new_child)) {
@@ -274,6 +277,32 @@ static void compare_pins(const Diff *d)
     }
 }
 
+static bool add_items(const CpSymbolText *t, const CpSymbolChild *unit,
+                      bool pins, uint64_t *hash)
+{
+    CpSymbolChildren items;
+    if (!cp_children_open(&items, t->text, unit->start, unit->end)) {
+        return false;
+    }
+    for (size_t k = 0U; k < (size_t)CP_CHILDREN_MAX; ++k) {
+        CpSymbolChild item;
+        char part[32] = {0};
+        CpKlibStatus status = cp_children_next(&items, &item);
+        if (status != CP_KLIB_OK) {
+            return (bool)(status == CP_KLIB_END);
+        }
+        if (cp_text_is(item.word, "pin") != pins) {
+            continue;
+        }
+        if (!cp_symbol_token_hash(&t->text[item.start], item.end - item.start,
+                                  part)) {
+            return false;
+        }
+        cp_part_digest_text(hash, part);
+    }
+    return false;
+}
+
 /* A hash of the graphics of all units, or of their pins with the text layout,
  * so that no difference is without a line. */
 static bool unit_hash(const CpSymbolText *t, bool pins, char out[32])
@@ -287,22 +316,13 @@ static bool unit_hash(const CpSymbolText *t, bool pins, char out[32])
     for (size_t i = 0U; i < (size_t)CP_CHILDREN_MAX && status == CP_KLIB_OK;
          ++i) {
         CpSymbolChild unit;
-        CpSymbolChildren items;
         status = cp_children_next(&units, &unit);
         if (status != CP_KLIB_OK || !cp_text_is(unit.word, "symbol")) {
             continue;
         }
         cp_part_digest_text(&hash, cp_children_unit_suffix(unit.name));
-        bool more = cp_children_open(&items, t->text, unit.start, unit.end);
-        for (size_t k = 0U; k < (size_t)CP_CHILDREN_MAX && more; ++k) {
-            CpSymbolChild item;
-            char part[32] = {0};
-            more = (bool)(cp_children_next(&items, &item) == CP_KLIB_OK);
-            if (more && cp_text_is(item.word, "pin") == pins) {
-                more = cp_symbol_token_hash(&t->text[item.start],
-                                            item.end - item.start, part);
-                cp_part_digest_text(&hash, part);
-            }
+        if (!add_items(t, &unit, pins, &hash)) {
+            return false;
         }
     }
     return (bool)(status == CP_KLIB_END && cp_hash_format(out, hash));

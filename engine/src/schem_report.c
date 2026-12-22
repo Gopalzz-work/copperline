@@ -226,6 +226,27 @@ static void write_statements(CpJsonWriter *w, const CpSchematic *d,
     cp_json_write_end(w);
 }
 
+static void write_override(CpJsonWriter *w, const CpSchemRun *run,
+                           size_t component, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSchematic *d = &run->design;
+    const CpCircuitStatement *s = &d->graph.statements[at];
+    const CpSchemComponent *own = &d->components[component];
+    if (d->statements[at].result != CP_STATEMENT_OVERRIDDEN) {
+        return;
+    }
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "component",
+                       d->graph.components[component].source_component_id);
+    cp_json_write_text(w, "field", cp_circuit_field_name(s->field));
+    cp_json_write_text(w, "circuit", s->text);
+    cp_json_write_text(w, "project", s->field == CP_FIELD_PART_NUMBER
+        ? d->parts[own->part].orderable_id : own->value);
+    cp_json_write_text(w, "reason",
+        run->plan.overrides[d->statements[at].override].reason);
+    cp_json_write_end(w);
+}
+
 /* Each value of the circuit that the project does not have, with the value of
  * the project and the reason of the plan. */
 static void write_overrides(CpJsonWriter *w, const CpSchemRun *run)
@@ -235,21 +256,7 @@ static void write_overrides(CpJsonWriter *w, const CpSchemRun *run)
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
         const CpCircuitComponent *c = &d->graph.components[i];
         for (size_t k = 0U; k < c->statement_count; ++k) {
-            size_t at = c->statement_start + k;
-            const CpCircuitStatement *s = &d->graph.statements[at];
-            if (d->statements[at].result != CP_STATEMENT_OVERRIDDEN) {
-                continue;
-            }
-            const CpSchemComponent *own = &d->components[i];
-            cp_json_write_object(w, NULL);
-            cp_json_write_text(w, "component", c->source_component_id);
-            cp_json_write_text(w, "field", cp_circuit_field_name(s->field));
-            cp_json_write_text(w, "circuit", s->text);
-            cp_json_write_text(w, "project", s->field == CP_FIELD_PART_NUMBER
-                ? d->parts[own->part].orderable_id : own->value);
-            cp_json_write_text(w, "reason",
-                run->plan.overrides[d->statements[at].override].reason);
-            cp_json_write_end(w);
+            write_override(w, run, i, c->statement_start + k);
         }
     }
     cp_json_write_end(w);

@@ -139,6 +139,15 @@ static void take_value(Reader *r, const CpJsonToken *token, const char *text)
     }
 }
 
+static void select_field(Reader *r, unsigned index)
+{
+    r->field = (int)index;
+    if ((r->seen & (1U << index)) != 0U) {
+        note_error(r);
+    }
+    r->seen |= 1U << index;
+}
+
 static void take_key(Reader *r, const CpJsonToken *token, const char *key)
 {
     r->field = -1;
@@ -148,11 +157,7 @@ static void take_key(Reader *r, const CpJsonToken *token, const char *key)
                        && cp_text_is(key, "source_component_id"));
     for (int i = 0; i < CP_CIRCUIT_FIELD_COUNT && !token->truncated; ++i) {
         if (cp_text_is(key, stated_fields[i].key)) {
-            r->field = i;
-            if ((r->seen & (1U << (unsigned)i)) != 0U) {
-                note_error(r);
-            }
-            r->seen |= 1U << (unsigned)i;
+            select_field(r, (unsigned)i);
         }
     }
 }
@@ -287,6 +292,20 @@ static void place(CpCircuitGraph *graph, size_t first,
     graph->statement_count++;
 }
 
+static void take_record(const CpCircuitWorkspace *ws, CpCircuitGraph *graph,
+                        const CpCircuitComponent *component,
+                        const CpCircuitComponentRecord *record)
+{
+    if (!cp_text_is(record->source_component_id,
+                    component->source_component_id)) {
+        return;
+    }
+    for (size_t k = 0U; k < record->statement_count; ++k) {
+        place(graph, component->statement_start,
+              &ws->statements[record->statement_start + k]);
+    }
+}
+
 /* The components of the graph have their final order. */
 static void take_statements(const CpCircuitWorkspace *ws, CpCircuitGraph *graph)
 {
@@ -294,15 +313,7 @@ static void take_statements(const CpCircuitWorkspace *ws, CpCircuitGraph *graph)
         CpCircuitComponent *component = &graph->components[c];
         component->statement_start = graph->statement_count;
         for (size_t i = 0U; i < ws->component_count; ++i) {
-            const CpCircuitComponentRecord *record = &ws->components[i];
-            if (!cp_text_is(record->source_component_id,
-                            component->source_component_id)) {
-                continue;
-            }
-            for (size_t k = 0U; k < record->statement_count; ++k) {
-                place(graph, component->statement_start,
-                      &ws->statements[record->statement_start + k]);
-            }
+            take_record(ws, graph, component, &ws->components[i]);
         }
         component->statement_count =
             graph->statement_count - component->statement_start;

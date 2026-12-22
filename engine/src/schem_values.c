@@ -206,6 +206,15 @@ static int scale_of(const CpAmount *a)
     return a->count == 0U ? 0 : scale;
 }
 
+/* The digit at a place, or 0 before the first and after the last one. */
+static char digit_at(const CpAmount *amount, int place)
+{
+    if (place < 0 || place >= (int)amount->count) {
+        return '0';
+    }
+    return amount->digits[place];
+}
+
 bool cp_amount_write(const CpAmount *amount, char out[CP_NAME_CAP])
 {
     static const char *const names[] = {"p", "n", "u", "m", "", "k", "M", "G"};
@@ -221,12 +230,12 @@ bool cp_amount_write(const CpAmount *amount, char out[CP_NAME_CAP])
         cp_text_char(&text, '0');
     }
     for (int i = 0; i < whole; ++i) {
-        cp_text_char(&text, i < (int)amount->count ? amount->digits[i] : '0');
+        cp_text_char(&text, digit_at(amount, i));
     }
     if (whole < (int)amount->count) {
         cp_text_char(&text, '.');
         for (int i = whole; i < (int)amount->count; ++i) {
-            cp_text_char(&text, i < 0 ? '0' : amount->digits[i]);
+            cp_text_char(&text, digit_at(amount, i));
         }
     }
     cp_text_add(&text, names[(scale + 12) / 3]);

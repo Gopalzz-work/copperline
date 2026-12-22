@@ -478,24 +478,31 @@ static bool match_point(Verify *v, size_t instance, size_t index)
                              "A label has a name that the design does not give."));
 }
 
+static bool has_sheet_pin(const CpReadProject *p, const CpReadInstance *item,
+                          const char *name)
+{
+    if (item->parent < 0) {
+        return false;
+    }
+    const CpReadRange points =
+        p->files[p->instances[item->parent].file].points;
+    for (size_t i = 0U; i < points.count; ++i) {
+        const CpReadPoint *pin = &p->points[points.start + i];
+        if (pin->kind == CP_POINT_SHEET_PIN && pin->child == item->child
+            && cp_text_is(pin->name, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A hierarchical label without a pin of its sheet symbol connects nothing. */
 static bool match_port(Verify *v, size_t place, const CpReadPoint *port)
 {
-    const CpReadProject *p = v->project;
-    const CpReadInstance *item = &p->instances[place];
-    if (item->parent >= 0) {
-        const CpReadRange points =
-            p->files[p->instances[item->parent].file].points;
-        for (size_t i = 0U; i < points.count; ++i) {
-            const CpReadPoint *pin = &p->points[points.start + i];
-            if (pin->kind == CP_POINT_SHEET_PIN && pin->child == item->child
-                && cp_text_is(pin->name, port->name)) {
-                return true;
-            }
-        }
-    }
-    return differs(v, port->name,
-                   "A hierarchical label has no pin on its sheet symbol.");
+    return (bool)(has_sheet_pin(v->project, &v->project->instances[place],
+                                port->name)
+                  || differs(v, port->name,
+                        "A hierarchical label has no pin on its sheet symbol."));
 }
 
 static bool match_elements(Verify *v, size_t instance)

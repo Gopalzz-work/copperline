@@ -256,7 +256,7 @@ static bool no_datasheet(const Side *side, const CpSymbolChild *child)
 
 /* The sum of the hashes of all items of a unit, in each order. */
 static bool unit_sum(const Side *side, const CpSymbolChild *unit,
-                     uint64_t *sum, size_t *count)
+                     uint64_t *sum, size_t *count) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSymbolChildren c;
     *sum = 0U;
@@ -292,12 +292,24 @@ static bool same_unit(const Side *a, const CpSymbolChild *x, const Side *b,
                   && left_count == right_count);
 }
 
-/* forward compares each child of the first side. Else each child of the second
- * side must have a partner, or be an addition of the format. */
+/* x is of the source, and y is of the converted definition. */
+static bool same_child(const Side *a, const CpSymbolChild *x, const Side *b,
+                       const CpSymbolChild *y)
+{
+    if (cp_text_is(x->word, "symbol")) {
+        return same_unit(a, x, b, y);
+    }
+    return (bool)(same_group(a, x, b, y)
+                  || (y->empty && no_datasheet(a, x)
+                      && same_field_layout(a, x, b, y)));
+}
+
+/* Each child of the source has a partner. Each child of the converted
+ * definition, also a repeated one, is equal to its partner or is an addition of
+ * the format. */
 static bool same_children(const Side *a, const Side *b, bool forward)
 {
     const Side *own = forward ? a : b;
-    const Side *other = forward ? b : a;
     CpSymbolChildren c;
     if (!cp_children_open(&c, own->text, own->start, own->end)) {
         return false;
@@ -309,17 +321,12 @@ static bool same_children(const Side *a, const Side *b, bool forward)
         if (status != CP_KLIB_OK) {
             return (bool)(status == CP_KLIB_END);
         }
-        bool unit = cp_text_is(child.word, "symbol");
-        bool partner = find_child(other, &child, unit, &found);
-        bool good = partner;
-        if (!forward && !partner) {
-            good = added_default(own, &child);
-        } else if (forward && partner) {
-            good = unit ? same_unit(own, &child, other, &found)
-                        : same_group(own, &child, other, &found);
-            if (!good && found.empty && no_datasheet(own, &child)) {
-                good = same_field_layout(own, &child, other, &found);
-            }
+        bool partner = find_child(forward ? b : a, &child,
+                                  cp_text_is(child.word, "symbol"), &found);
+        bool good = forward ? partner : added_default(b, &child);
+        if (partner) {
+            good = forward ? same_child(a, &child, b, &found)
+                           : same_child(a, &found, b, &child);
         }
         if (!good) {
             return false;
@@ -328,7 +335,7 @@ static bool same_children(const Side *a, const Side *b, bool forward)
     return false;
 }
 
-/* List the symbols of a library. Return the count, or 0 for a bad library. */
+/* List the symbols of a library. Return false for a bad library. */
 static bool list_symbols(const char *text, size_t length, CpConvertWork *work,
                          CpConvertSymbol *out, size_t *count)
 {
