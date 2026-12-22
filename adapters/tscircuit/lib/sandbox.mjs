@@ -26,7 +26,7 @@ export const defaultLimits = Object.freeze({
 
 export const requiredTools = Object.freeze([
   '/usr/bin/unshare', '/usr/bin/setpriv', '/usr/bin/prlimit', '/usr/bin/mount',
-  '/usr/bin/umount', '/usr/sbin/pivot_root', '/bin/sh',
+  '/usr/bin/umount', '/usr/bin/hostname', '/usr/sbin/pivot_root', '/bin/bash',
 ]);
 
 const fallback = 'Use prebuilt Circuit JSON instead: ' +
@@ -75,19 +75,20 @@ export function sandboxArguments(root, request, limits) {
     '/usr/bin/prlimit', `--cpu=${limits.cpuSeconds}`,
     `--data=${limits.dataBytes}`, `--nproc=${limits.processes}`,
     `--nofile=${limits.openFiles}`, '--fsize=0', '--core=0', '--',
-    '/bin/sh', join(here, 'sandbox-setup.sh'), root,
+    '/bin/bash', join(here, 'sandbox-setup.sh'), root,
     realpathSync(request.node ?? process.execPath),
     realpathSync(request.builder), realpathSync(request.modules),
     realpathSync(request.input),
     `--max-old-space-size=${limits.heapMib}`,
     ...(request.nodeFlags ?? ['--permission', '--allow-fs-read=*']),
-    `/app/builder/${request.script}`, ...(request.arguments ?? []),
+    '--import=/app/start.mjs', `/app/builder/${request.script}`, ...(request.arguments ?? []),
   ];
 }
 
 /**
  * Run request.script from request.builder. Resolve with the exact bytes that
- * the program wrote. stopped is null, 'timeout', 'output_limit' or 'log_limit'.
+ * the program wrote. stopped is null, 'timeout', 'output_limit', 'log_limit'
+ * or 'interrupted', which request.signal (an AbortSignal) causes.
  * Reject with IsolationError if the sandbox did not start.
  */
 export async function runSandbox(request) {
@@ -96,13 +97,13 @@ export async function runSandbox(request) {
   const root = mkdtempSync(join(tmpdir(), 'copperline-sandbox-'));
   try {
     return await launch(sandboxArguments(root, request, limits), limits,
-      request.host?.launcher ?? '/usr/bin/setpriv');
+      request.host?.launcher ?? '/usr/bin/setpriv', request.signal);
   } finally {
     rmdirSync(root);
   }
 }
 
-function launch(argv, limits, launcher) {
+function launch(argv, limits, launcher, signal) {
   return new Promise((resolve, reject) => {
     const child = spawn(launcher, argv, {
       cwd: '/', env: {}, shell: false, detached: true,
@@ -132,20 +133,26 @@ function launch(argv, limits, launcher) {
     const output = collect(child.stdio[3], limits.outputBytes, 'output_limit');
     const ready = collect(child.stdio[4], 16, 'log_limit');
     const timer = setTimeout(stop, limits.wallMs, 'timeout');
-    child.on('error', error => {
+    const interrupt = () => stop('interrupted');
+    signal?.addEventListener('abort', interrupt);
+    const settle = () => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', interrupt);
+    };
+    child.on('error', error => {
+      settle();
       reject(new IsolationError(`${launcher} did not start (${error.code}).`));
     });
-    child.on('close', (code, signal) => {
-      clearTimeout(timer);
+    child.on('close', (code, killer) => {
+      settle();
       const bytes = sink => Buffer.concat(sink.chunks);
       if (bytes(ready).toString() !== 'ready\n') {
         const detail = bytes(stderr).toString().trim().split('\n').at(-1);
         reject(new IsolationError(
-          `The sandbox setup failed (${detail || stopped || signal || code}).`));
+          `The sandbox setup failed (${detail || stopped || killer || code}).`));
         return;
       }
-      resolve({ code, signal, stopped, output: bytes(output),
+      resolve({ code, signal: killer, stopped, output: bytes(output),
         stdout: bytes(stdout), stderr: bytes(stderr) });
     });
   });

@@ -2,10 +2,10 @@
 // Optional authoring adapter: trusted TSX or a tscircuit export to the
 // Circuit JSON subset of Copperline. See docs/tscircuit-adapter.md.
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
-  writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
+  statSync, writeFileSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -23,7 +23,7 @@ const usage = `Usage:
 Options:
   --units FILE.json   Explicit graphical units (copperline.unit-mapping.v1)
   --copperline PATH   Check the result with copperline inspect
-  --packages DIR      Directory with the installed node_modules
+  --packages DIR      Directory with the installed node_modules (build only)
 "normalize" runs no package code and needs no isolation.`;
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -78,12 +78,50 @@ function checkPackages(directory) {
   return sha256(lock);
 }
 
-async function runBuilder(design, packages) {
+/**
+ * The files of one run. Each file gets its final name only when it is complete,
+ * so that a full disk or a killed process never leaves a cut file with it.
+ */
+class Output {
+  constructor(directory) {
+    this.directory = directory;
+    this.staged = new Set();
+  }
+
+  partial(name) {
+    return join(this.directory, `${name}.partial`);
+  }
+
+  stage(name, bytes) {
+    this.staged.add(name);
+    writeFileSync(this.partial(name), bytes, { flag: 'wx', flush: true });
+  }
+
+  commit(name) {
+    renameSync(this.partial(name), join(this.directory, name));
+    this.staged.delete(name);
+  }
+
+  save(name, bytes) {
+    this.stage(name, bytes);
+    this.commit(name);
+  }
+
+  /** Remove each incomplete file and a report of success. */
+  retract() {
+    for (const name of this.staged) rmSync(this.partial(name), { force: true });
+    this.staged.clear();
+    rmSync(join(this.directory, 'report.json'), { force: true });
+  }
+}
+
+async function runBuilder(design, packages, signal) {
   const input = mkdtempSync(join(tmpdir(), 'copperline-design-'));
   try {
     writeFileSync(join(input, 'design.tsx'), design);
     return await runSandbox({ builder: join(here, 'builder'),
-      modules: join(packages, 'node_modules'), input, script: 'run.mjs' });
+      modules: join(packages, 'node_modules'), input, script: 'run.mjs',
+      signal });
   } finally {
     rmSync(input, { recursive: true });
   }
@@ -106,10 +144,15 @@ function checkBuilder(run) {
     `${run.output.length} bytes of output. ${lines[0]}`);
 }
 
-function checkEngine(program, path) {
+async function checkEngine(program, path, signal) {
   if (!program) return { status: 'NOT CHECKED' };
-  const child = spawnSync(resolve(program), ['inspect', '--circuit-json', path],
-    { shell: false, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+  const child = await new Promise(done => {
+    execFile(resolve(program), ['inspect', '--circuit-json', path],
+      { shell: false, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, signal,
+        killSignal: 'SIGKILL' },
+      (error, stdout) => done({ status: error ? error.code : 0, stdout }));
+  });
+  signal.throwIfAborted();
   let answer;
   try {
     answer = JSON.parse(child.stdout);
@@ -133,18 +176,25 @@ function command(argv) {
   const { positionals, values } = parseArgs({ args: argv, strict: true,
     allowPositionals: true, options: Object.fromEntries(['design',
       'circuit-json', 'out', 'units', 'copperline', 'packages']
-      .map(name => [name, { type: 'string' }])) });
+      .map(name => [name, { type: 'string', multiple: true }])) });
+  for (const [name, given] of Object.entries(values)) {
+    if (given.length !== 1 || given[0] === '') {
+      throw new Error(`--${name} needs exactly one value`);
+    }
+    [values[name]] = given;
+  }
   const [operation] = positionals;
   const source = { build: 'design', normalize: 'circuit-json' }[operation];
   const other = { build: 'circuit-json', normalize: 'design' }[operation];
   if (positionals.length !== 1 || !source || !values[source] ||
-      values[other] !== undefined || !values.out) {
+      values[other] !== undefined || !values.out ||
+      (operation === 'normalize' && values.packages !== undefined)) {
     throw new Error('missing or conflicting arguments');
   }
   return { operation, source: values[source], ...values };
 }
 
-async function main(argv, report) {
+async function main(argv, report, signal, state) {
   let request;
   try {
     request = command(argv);
@@ -174,13 +224,16 @@ async function main(argv, report) {
     const packages = resolve(request.packages ?? here);
     report.packages_lock_sha256 = checkPackages(packages);
     report.node = process.version;
-    run = await runBuilder(input, packages);
+    run = await runBuilder(input, packages, signal);
+    signal.throwIfAborted();
     raw = run.output;
   }
   mkdirSync(out);
   report.out = out;
+  const output = new Output(out);
+  state.output = output;
   const save = (name, bytes) => {
-    writeFileSync(join(out, name), bytes, { flag: 'wx' });
+    output.save(name, bytes);
     report.files[name] = sha256(bytes);
   };
   if (run) {
@@ -194,36 +247,76 @@ async function main(argv, report) {
     (Array.isArray(records) ? records : []).find(row =>
       row?.type === 'source_project_metadata')?.software_used_string ?? null };
   const result = normalize(records, units);
-  report.rules = result.rules;
-  report.assumptions = result.assumptions;
+  Object.assign(report, result.report);
+  const name = 'design.circuit.json';
   const design = `${JSON.stringify(result.records, null, 1)}\n`;
-  const staging = mkdtempSync(join(tmpdir(), 'copperline-design-'));
-  try {
-    const candidate = join(staging, 'design.circuit.json');
-    writeFileSync(candidate, design);
-    report.engine = checkEngine(request.copperline, candidate);
-  } finally {
-    rmSync(staging, { recursive: true });
+  output.stage(name, design);
+  report.engine = await checkEngine(request.copperline, output.partial(name),
+    signal);
+  if (report.engine.status !== 'PASS') {
+    report.warnings.push({ reason: 'engine_not_checked', message:
+      'The engine has not checked this design. Use --copperline, or run ' +
+      'copperline inspect --circuit-json on the result.' });
   }
-  save('design.circuit.json', design);
+  report.files[name] = sha256(design);
+  report.ok = true;
+  // The design comes last: when it exists, its report exists and says ok.
+  output.save('report.json', `${JSON.stringify(report)}\n`);
+  output.commit(name);
+}
+
+function classifyError(error) {
+  if (error instanceof AdapterError) return error;
+  if (error instanceof IsolationError) {
+    return { category: 'environment', reason: 'isolation_unavailable',
+      recovery: 'Use prebuilt Circuit JSON.' };
+  }
+  if (error.syscall) {
+    return { category: 'environment', reason: 'io_failed',
+      recovery: 'Examine the free space and the permissions. Then use a new ' +
+        'output directory.' };
+  }
+  return { category: 'internal_error', reason: 'internal_error',
+    recovery: 'Report this defect.' };
+}
+
+/** Replace what the run wrote by a report of the failure. */
+function fail(error, report, output, stopped) {
+  const known = stopped
+    ? { category: 'interrupted', reason: 'interrupted',
+      recovery: 'Run the command again with a new output directory.' }
+    : classifyError(error);
+  const code = exitStatus[known.category] +
+    (stopped ? constants.signals[stopped] : 0);
+  report.ok = false;
+  delete report.files['design.circuit.json'];
+  report.error = { category: known.category, code, reason: known.reason,
+    message: stopped ? `${stopped} stopped the adapter.` : error.message,
+    recovery: known.recovery };
+  process.exitCode = code;
+  if (!output) return;
+  try {
+    output.retract();
+    output.save('report.json', `${JSON.stringify(report)}\n`);
+  } catch (second) {
+    report.error.message +=
+      ` The report file is missing too: ${second.message}`;
+  }
 }
 
 const report = { schema: 'copperline.tscircuit-adapter.v1', ok: false,
-  operation: null, files: {}, engine: { status: 'NOT CHECKED' } };
-try {
-  await main(process.argv.slice(2), report);
-  report.ok = true;
-} catch (error) {
-  const known = error instanceof IsolationError
-    ? { category: 'environment', reason: 'isolation_unavailable',
-      recovery: 'Use prebuilt Circuit JSON.' }
-    : error instanceof AdapterError ? error
-      : { category: 'internal_error', reason: 'internal_error',
-        recovery: 'Report this defect.' };
-  report.error = { category: known.category, code: exitStatus[known.category],
-    reason: known.reason, message: error.message, recovery: known.recovery };
-  process.exitCode = report.error.code;
+  operation: null, files: {}, engine: { status: 'NOT CHECKED' }, warnings: [] };
+const control = new AbortController();
+for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(name, () => control.abort(name));
 }
-const text = `${JSON.stringify(report)}\n`;
-if (report.out) writeFileSync(join(report.out, 'report.json'), text);
-process.stdout.write(text);
+const state = {};
+try {
+  await main(process.argv.slice(2), report, control.signal, state);
+} catch (error) {
+  fail(error, report, state.output, control.signal.reason);
+}
+for (const { message } of report.warnings) {
+  process.stderr.write(`warning: ${message}\n`);
+}
+process.stdout.write(`${JSON.stringify(report)}\n`);

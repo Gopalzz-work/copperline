@@ -1,7 +1,7 @@
 // Report what a program can see and do in the sandbox.
 import { readdirSync, readFileSync, writeFileSync, writeSync, mkdirSync }
   from 'node:fs';
-import { networkInterfaces, userInfo } from 'node:os';
+import { hostname, networkInterfaces, userInfo } from 'node:os';
 import { connect } from 'node:net';
 import { spawnSync } from 'node:child_process';
 
@@ -30,6 +30,8 @@ const result = {
   usrBin: attempt(() => readdirSync('/usr/bin')),
   dev: attempt(() => readdirSync('/dev').sort()),
   old: attempt(() => readdirSync('/old')),
+  hostname: hostname(),
+  userLimits: process.report.getReport().userLimits,
   environment: { ...process.env },
   interfaces: attempt(() => networkInterfaces()),
   loopbackHost: await dial('127.0.0.1', Number(port)),

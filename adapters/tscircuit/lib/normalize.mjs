@@ -1,11 +1,13 @@
 // Convert tscircuit Circuit JSON to the records that docs/circuit-json.md
 // accepts. Each change is a named rule in the result. Anything without a rule
 // is refused here or passed through, so that the engine can refuse it.
-import { AdapterError } from './errors.mjs';
+import { droppedMeaning } from './dropped.mjs';
+import { AdapterError, refuse } from './errors.mjs';
 
 const ROOT_ID = '@root';
 const MAX_ID = 63;
 const NAME = /^[A-Za-z0-9_+-]+$/;
+const PIN_NUMBER = /^(?:pin)?0*(\d+)$/i;
 const KEY = 'subcircuit_connectivity_map_key';
 const ELECTRICAL = ['source_group', 'source_component', 'source_port',
   'source_net', 'source_trace'];
@@ -13,10 +15,6 @@ const NOT_ELECTRICAL = /^(pcb_.*|schematic_.*|cad_component|source_board|source_
 // tscircuit writes NaN as null and reports no error for a value it cannot read.
 const VALUES = { simple_resistor: 'resistance', simple_capacitor: 'capacitance',
   simple_inductor: 'inductance', simple_crystal: 'frequency' };
-
-const refuse = (reason, message, recovery) => {
-  throw new AdapterError('invalid_input', reason, message, recovery);
-};
 
 export function diagnostics(records) {
   const typed = Array.isArray(records)
@@ -74,7 +72,7 @@ function identity(parts) {
   return id;
 }
 
-/** Index records by raw ID. Refuse a missing or repeated ID. */
+/** Index records by ID. Refuse a missing or repeated ID. */
 function index(rows, field) {
   const map = new Map();
   for (const row of rows) {
@@ -121,8 +119,10 @@ function groupPaths(groups) {
   return { paths, root: roots[0] };
 }
 
+/** Return the path names of the owner of each net. */
 function renameSubcircuits(byType, paths) {
   const owners = new Map();
+  const scopes = new Map();
   for (const group of byType.source_group) {
     const id = group.subcircuit_id;
     if (id == null) continue;
@@ -136,11 +136,12 @@ function renameSubcircuits(byType, paths) {
       for (const field of ['subcircuit_id', 'parent_subcircuit_id']) {
         if (row[field] == null) continue;
         const names = lookup(owners, row[field], row.type);
-        if (row.type === 'source_net') row.scope = names;
+        if (field === 'subcircuit_id') scopes.set(row, names);
         row[field] = groupId(names);
       }
     }
   }
+  return scopes;
 }
 
 const groupId = names => names.length === 0 ? ROOT_ID : identity(names);
@@ -167,18 +168,13 @@ function checkValues(byType) {
 }
 
 function renameComponents(components, paths) {
-  const seen = new Set();
   for (const part of components) {
     const names = paths.get(part.source_group_id);
     if (!names) {
       refuse('missing_reference', `${part.name} has an unknown group.`);
     }
-    const id = identity([...names, checkName(part.name, 'A part')]);
-    if (seen.has(id)) {
-      refuse('duplicate_identity', `Two parts have the path ${id}.`);
-    }
-    seen.add(id);
-    part.source_component_id = id;
+    part.source_component_id =
+      identity([...names, checkName(part.name, 'A part')]);
     part.source_group_id = groupId(names);
   }
 }
@@ -187,33 +183,37 @@ function renamePorts(ports, components) {
   for (const port of ports) {
     const part = lookup(components, port.source_component_id, 'A pin');
     const number = port.pin_number;
-    const hints = port.port_hints;
+    const hints = Array.isArray(port.port_hints) ? port.port_hints : [];
     if (!Number.isInteger(number) || number < 1) {
       refuse('unmapped_pin',
         `${part.name} pin ${port.name} has no physical pin number.`);
     }
-    if (!Array.isArray(hints) || !(hints.includes(String(number)) ||
-        hints.includes(`pin${number}`))) {
+    // Each label that is a pin number must be this number, or the label is the
+    // name of another pin.
+    const read = labels => labels.map(label => PIN_NUMBER.exec(label)?.[1])
+      .filter(Boolean);
+    if (read(hints).length === 0 ||
+        read([port.name, ...hints]).some(label => label !== String(number))) {
       refuse('unmapped_pin', `${part.name} pin ${number} does not agree with ` +
-        `its hints ${JSON.stringify(hints)}.`);
+        `its name ${port.name} and its hints ${JSON.stringify(hints)}.`);
     }
     port.source_component_id = part.source_component_id;
     port.source_port_id = identity([part.source_component_id, number]);
   }
 }
 
-function renameNets(nets) {
+function renameNets(nets, scopes) {
   for (const net of nets) {
-    if (!net.scope) {
+    const scope = scopes.get(net);
+    if (!scope) {
       refuse('missing_reference', `Net ${net.name} has no owner.`);
     }
     if ((net.member_source_group_ids ?? []).length > 0) {
       refuse('unsupported_construct', `Net ${net.name} lists member groups.`);
     }
-    const names = [...net.scope, checkName(net.name, 'A net')];
+    const names = [...scope, checkName(net.name, 'A net')];
     net.source_net_id = identity(names);
-    if (net.scope.length > 0) net.name = `/${names.join('/')}`;
-    delete net.scope;
+    if (scope.length > 0) net.name = `/${names.join('/')}`;
   }
 }
 
@@ -236,6 +236,10 @@ function renameTraces(traces, ports, nets) {
       refuse('unsupported_connection',
         `Pin ${port.source_port_id} has more than one trace.`);
     }
+    if (trace[KEY] !== net[KEY]) {
+      refuse('connectivity_mismatch',
+        `The builder joins trace "${label}" to another net than ${net.name}.`);
+    }
     joined.set(port, net);
     trace.source_trace_id = port.source_port_id;
     trace.connected_source_port_ids = [port.source_port_id];
@@ -254,6 +258,12 @@ function checkConnectivity(ports, nets, joined) {
     if (port[KEY] !== joined.get(port)?.[KEY]) {
       refuse('connectivity_mismatch', `The builder and the traces disagree ` +
         `about pin ${port.source_port_id}.`);
+    }
+    const [open, needed] = [port.do_not_connect, port.must_be_connected];
+    if (joined.has(port) ? open : needed) {
+      refuse('unsupported_connection', `Pin ${port.source_port_id} ` +
+        (joined.has(port) ? 'must stay open, but it has a connection.'
+          : 'must be connected, but it is open.'));
     }
   }
 }
@@ -307,7 +317,7 @@ function applyUnits(document, components, ports) {
 
 const partPath = part => `/${part.source_component_id.replaceAll('.', '/')}`;
 
-/** Return { records, rules, assumptions } or throw AdapterError. */
+/** Return { records, report } or throw AdapterError. */
 export function normalize(source, units) {
   checkDocument(source);
   const counts = new Map();
@@ -325,12 +335,10 @@ export function normalize(source, units) {
     count('name_root_group');
   }
   checkValues(byType);
-  renameSubcircuits(byType, paths);
+  const scopes = renameSubcircuits(byType, paths);
   renameComponents(parts, paths);
   renamePorts(ports, rawParts);
-  renameNets(nets);
-  const joined = renameTraces(traces, rawPorts, rawNets);
-  checkConnectivity(ports, nets, joined);
+  renameNets(nets, scopes);
   for (const group of groups) {
     if (group !== root) {
       group.parent_source_group_id =
@@ -340,6 +348,14 @@ export function normalize(source, units) {
   for (const group of groups) {
     group.source_group_id = groupId(paths.get(group.source_group_id));
   }
+  // Two sibling blocks, nets or pins with one name must never become one.
+  // A trace gets the ID of its pin, and a pin has one trace.
+  for (const type of ['source_group', 'source_component', 'source_port',
+    'source_net']) index(byType[type], `${type}_id`);
+  const joined = renameTraces(traces, rawPorts, rawNets);
+  checkConnectivity(ports, nets, joined);
+  const { placed, ...lost } = droppedMeaning(source, id =>
+    rawParts.has(id) ? partPath(rawParts.get(id)) : undefined);
   const mappings = applyUnits(units, parts, ports);
   const drop = (rows, field) => {
     for (const row of rows) {
@@ -361,10 +377,18 @@ export function normalize(source, units) {
   return {
     records: [...records, ...mappings.sort((a, b) =>
       a.source_component_id < b.source_component_id ? -1 : 1)],
-    rules: [...counts].sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([rule, total]) => ({ rule, count: total })),
-    assumptions: parts.filter(part => part.ftype === 'simple_chip' &&
-      part.unit_count === undefined)
-      .map(part => ({ component: partPath(part), assumption: 'one_unit' })),
+    report: {
+      rules: [...counts].sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([rule, total]) => ({ rule, count: total })),
+      assumptions: [
+        ...parts.filter(part => part.ftype === 'simple_chip' &&
+          part.unit_count === undefined)
+          .map(part => ({ component: partPath(part), assumption: 'one_unit' })),
+        ...parts.filter(part => !placed.has(partPath(part)))
+          .map(part => ({ component: partPath(part), assumption: 'fitted' }))],
+      no_connects: ports.filter(port => port.do_not_connect).map(port => ({
+        component: partPath(port), pin: port.pin_number })),
+      ...lost,
+    },
   };
 }

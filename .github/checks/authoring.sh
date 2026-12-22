@@ -5,7 +5,7 @@
 # Run as a normal user. Each missing prerequisite is a failure, not a skip.
 set -euo pipefail
 
-minimum_tests=84
+minimum_tests=146
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 out="$repo_root/evidence/authoring"
@@ -52,6 +52,7 @@ exe="$build/installed/bin/copperline"
 
 # Ubuntu 24.04 lets AppArmor forbid unprivileged user namespaces. Prove that
 # the adapter refuses to run then. After that, permit them on this runner.
+# The hosted job must give this proof. Another host can have no restriction.
 knob=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 if [[ -r "$knob" && "$(cat "$knob")" == 1 ]]; then
   status=0
@@ -65,6 +66,8 @@ if [[ -r "$knob" && "$(cat "$knob")" == 1 ]]; then
     fail "the refusal has another reason"
   echo "PASS refusal under the AppArmor restriction" | tee -a "$log"
   run_logged sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  fail "the AppArmor restriction is not active, so the refusal is not proved"
 else
   echo "NOT RUN refusal under the AppArmor restriction: not active" |
     tee -a "$log"

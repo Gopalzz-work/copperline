@@ -1,7 +1,7 @@
 // Exceed one limit of the sandbox. The first argument selects it. Each loop has
 // its own end, so that a missing limit gives a failed test and not a full host.
 import { spawn } from 'node:child_process';
-import { writeFileSync, writeSync } from 'node:fs';
+import { openSync, writeFileSync, writeSync } from 'node:fs';
 import { getHeapStatistics } from 'node:v8';
 
 const GIB = 1024 ** 3;
@@ -42,6 +42,19 @@ const actions = {
     }
     writeSync(3, String(started));
     process.exit(0);
+  },
+  // Open files until the sandbox refuses. Report how many are open.
+  files: () => {
+    let opened = 0;
+    try {
+      while (opened < 1000) {
+        openSync('/dev/null');
+        opened += 1;
+      }
+    } catch (error) {
+      if (error.code !== 'EMFILE') throw error;
+    }
+    writeSync(3, String(opened));
   },
   file: () => writeFileSync('/dev/null', 'x'),
 };

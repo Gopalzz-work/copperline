@@ -16,7 +16,9 @@ node adapters/tscircuit/adapter.mjs build --design design.tsx --out result \
   --units units.json --copperline /path/to/installed/copperline
 ```
 
-`--out` must be a new directory. The adapter never overwrites a result. Without `--copperline` the report says `NOT CHECKED` for the engine.
+`--out` must be a new directory. The adapter never overwrites a result. Without `--copperline`, the engine does not check the result. The report then says `NOT CHECKED` and has the warning `engine_not_checked`, which also goes to standard error. `ok` means only that the conversion is complete. Run `copperline inspect --circuit-json` before you use such a design.
+
+Each option can occur once and needs a value. `--packages` applies only to `build`.
 
 To convert an existing tscircuit export without running package code. This needs no isolation and no installed packages. Only Linux was tested:
 
@@ -28,10 +30,12 @@ node adapters/tscircuit/adapter.mjs normalize --circuit-json export.json --out r
 | --- | --- |
 | `builder-output.json` | The exact bytes from tscircuit. Only `build` writes it. After a failure it can be empty or incomplete. |
 | `builder-stdout.log`, `builder-stderr.log` | The exact diagnostics. Only `build` writes them. |
-| `design.circuit.json` | The converted design. It exists only after a complete success. |
-| `report.json` | The report, which is also on standard output: hashes, versions, each conversion rule with a count, builder warnings and errors, assumptions and the engine result. |
+| `design.circuit.json` | The converted design. It gets its name last. If it exists, `report.json` exists, says `ok` and has its hash. |
+| `report.json` | The report, which is also on standard output: hashes, versions, each conversion rule with a count, builder warnings and errors, assumptions, [dropped choices](#meaning-that-only-layout-records-state) and the engine result. |
 
-Exit status: `0` success, `1` internal error, `2` refused input, `5` builder or engine failure, `6` timeout, `7` missing isolation or packages. The adapter never replaces a failed build with cached or synthetic data.
+Exit status: `0` success, `1` internal error, `2` refused input, `5` builder or engine failure, `6` timeout, `7` missing isolation or packages, or a file that cannot be read or written, `129`, `130` or `143` stopped by SIGHUP, SIGINT or SIGTERM. The adapter never replaces a failed build with cached or synthetic data.
+
+The adapter writes each file as `<name>.partial` and renames it when it is complete. After an error or one of these signals it stops the builder and removes the partial files and its temporary directories. SIGKILL or a power loss can leave `*.partial` files and `copperline-design-*` or `copperline-sandbox-*` directories in the temporary directory. You can delete them.
 
 ## Isolation
 
@@ -39,17 +43,19 @@ Exit status: `0` success, `1` internal error, `2` refused input, `5` builder or 
 
 Ubuntu 24.04 can forbid user namespaces for normal users. The adapter then refuses. An administrator can permit them with `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. This weakens a protection of the whole host, so do it only on a disposable machine. The hosted job does it on its runner after it tests the refusal.
 
-The adapter uses `unshare`, `mount`, `pivot_root`, `prlimit` and `setpriv` from util-linux with argument vectors. [`sandbox-setup.sh`](../adapters/tscircuit/lib/sandbox-setup.sh) is a fixed file and gets all values as arguments.
+The adapter uses `unshare`, `mount`, `umount`, `pivot_root`, `prlimit` and `setpriv` from util-linux, and `hostname` and `bash`, with argument vectors. [`sandbox-setup.sh`](../adapters/tscircuit/lib/sandbox-setup.sh) is a fixed file and gets all values as arguments. The builder counts as started only when Node.js runs without privileges. An earlier failure is an isolation failure, exit status 7.
 
 | Boundary | Rule |
 | --- | --- |
 | Network | A new network namespace without a usable interface. |
 | Files | A read-only root with `/usr/lib`, Node.js, the packages, the build script and a copy of the design. No project, home, `/etc`, `/tmp`, `/run` or process information. |
 | Environment | Empty. No credential, agent socket or inherited variable. |
+| Open files | The setup closes each file and socket that the caller left open, and refuses if one stays open. The builder gets only `/dev/null`, its two log pipes and the output pipe. |
+| Host identity | New IPC, UTS and cgroup namespaces. The host name is `sandbox`. |
 | Privileges | No capabilities and `no_new_privs`. The Node.js permission model also refuses writes, child processes, workers and native add-ons. |
 | Time | 120 s elapsed and 120 s of processor time. |
 | Memory | 2 GiB of private data for each process and 1 GiB of JavaScript heap. |
-| Processes | 48 processes and threads. |
+| Processes | 48 processes and threads. 128 open files for each process. |
 | Output | 16 MiB of Circuit JSON and 1 MiB for each log. |
 
 Limits of this protection:
@@ -68,7 +74,12 @@ The design is one TSX file of at most 256 KiB with a default export that is a co
 - Each part needs a footprint that tscircuit can make locally. Without one, tscircuit reports an error and the build fails. Use `routingDisabled` on the board.
 - The [engine limits](circuit-json.md#limits) apply. An identity has at most 63 characters.
 
-The adapter refuses builder errors, unnamed blocks, pin-to-pin and net-to-net traces, internal pin connections, pins without a physical number, unusable values and unknown record types.
+The adapter refuses builder errors, unnamed blocks, pin-to-pin and net-to-net traces, internal pin connections, pins without a physical number, unusable values and unknown record types. It also refuses:
+
+- Two sibling blocks, two nets in one block or two pins of one part with the same path or number.
+- A pin whose name or hints contain the number of another pin, for example `pinLabels={{ pin1: '2' }}`.
+- A connected pin with `noConnect` or `doNotConnect`, and an open pin with `mustBeConnected`.
+- A part with `doNotPlace`, and each other state in the table below that changes the fitted parts.
 
 ### Graphical units
 
@@ -90,7 +101,7 @@ Each physical pin must be in exactly one unit. A chip without a mapping gets one
 
 ## Conversion rules
 
-The report gives each rule that applied, with a count. Fields without a rule pass unchanged, and the engine refuses a field that it does not know.
+The report gives each rule that applied, with a count. No two records of one type can get the same new ID. Fields without a rule pass unchanged, and the engine refuses a field that it does not know.
 
 | Rule | Reason |
 | --- | --- |
@@ -99,8 +110,26 @@ The report gives each rule that applied, with a count. Fields without a rule pas
 | `name_root_group` | tscircuit gives the board group no name. The engine needs one. It does not become part of a path. |
 | `unit_mapping` | Adds the reviewed units. |
 | `drop_record:<type>` | Removes PCB, schematic, 3D, board and metadata records and warnings. The report keeps each warning. |
-| `drop_field:<type>.subcircuit_connectivity_map_key` | A second statement of the connectivity. The adapter first checks that it agrees with the traces, and refuses a difference. |
-| `drop_field:source_component.symbol_display_value` | A drawing label that tscircuit writes on LEDs. |
+| `drop_field:<type>.subcircuit_connectivity_map_key` | A second statement of the connectivity. The adapter first checks that the key of each trace, pin and net agrees with the traces, and refuses a difference. |
+| `drop_field:source_component.symbol_display_value` | A drawing label that tscircuit writes on LEDs. The report keeps it. |
+
+## Meaning that only layout records state
+
+tscircuit states some design intent only in the records that the adapter removes. The engine has no field for it. The review of `circuit-json` 0.0.574 and `@tscircuit/core` 0.0.2536 found these cases:
+
+| Source | Adapter |
+| --- | --- |
+| `do_not_place` on a PCB or schematic component (`doNotPlace` on a part) | Refused, `unsupported_construct`. |
+| KiCad metadata with `exclude_from_bom`, `exclude_from_pos_files`, `inBom: false` or `onBoard: false` | Refused, `unsupported_construct`. |
+| `bomDisabled`, and `doNotPlace` on a group. tscircuit writes no record for them. | `build` refuses, `invalid_design`. `normalize` **cannot see them** in an export. |
+| A part without a `pcb_component` record in an export | Reported under `assumptions` as `fitted`. |
+| Footprint: `footprinter_string` and the KiCad footprint name | Reported by part path under `dropped_choices`. |
+| Symbol: `symbol_name` and the KiCad symbol name. For a diode or a switch only this name states the kind, for example `zener_diode_right`. | Reported by part path under `dropped_choices`. |
+| `symbol_display_value` on a part | Reported by part path under `dropped_choices`. |
+| Free schematic text | Reported under `drawing_notes`. |
+| Buses, ground planes, placed vias, internal connections, simulation, assembly and BOM records | Refused, because their record types are not supported. |
+
+`do_not_connect` on an open pin stays in the design file, and the report lists the pin under `no_connects`. Supplier part numbers stay in the design file. The adapter does not choose a supplier. The board title, layer and position of parts, and other PCB data stay only in `builder-output.json`.
 
 ## Findings about tscircuit
 
@@ -111,6 +140,7 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 | The fixture agrees with the independent result. | 5 parts, 16 pins, 6 nets, part numbers, values, pin hints and units match [the expected file](../adapters/tscircuit/test/expected). Repeated builds are byte-identical. |
 | The engine refuses each unconverted export. | First `unsupported_construct` for `source_project_metadata`, `cad_component` and `source_*_warning` records. Then `malformed_field`, because the root `source_group` has no `name`. An LED also has `symbol_display_value`, which the `circuit-json` 0.0.574 types do not list for a part. The strict policy is correct, and the engine did not change. |
 | A wrong value gives no error. | `resistance="banana"` gives `"resistance": null` and no error record. The adapter refuses `null` and missing values of resistors, capacitors, inductors and crystals. It cannot find a wrong value that is a number. |
+| Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. The adapter refuses the first two. It **does not find** the last two or other unknown properties. |
 | Equal net names do not connect. | `net.V5` in two subcircuits and on the board gives three separate nets and only a warning. Connect a block from the board, or expect scoped nets. |
 | Upstream packages are not complete. | `@tscircuit/core` and its dependencies import ten packages that they do not declare. `package.json` lists them. The peer versions also conflict, so one override is necessary. |
 | The dependency set is large and changes fast. | 175 locked packages and 310 MB. The full `tscircuit` package needs 767 MB. tscircuit made 36 releases in the 6 days before the measurement. |
@@ -119,7 +149,7 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 
 ## Lost semantics
 
-- PCB placement, routing, footprint geometry, schematic layout and 3D data. The adapter keeps them only in `builder-output.json`. KiCad footprint names (`kicad:...`) do not work, because no resolver exists in the isolation.
+- PCB placement, routing, footprint geometry, schematic layout and 3D data. The adapter keeps them only in `builder-output.json`, but the report has the names of footprints and symbols. KiCad footprint names (`kicad:...`) do not work, because no resolver exists in the isolation.
 - Net roles and pin attributes, such as `is_power` and `do_not_connect`. They stay in the design file, but [the engine does not check them](circuit-json.md#ignored-fields).
 - Part numbers, values and pin hints. They stay in the design file, but the engine graph does not have them.
 - TypeScript type errors. The adapter checks only the syntax.
@@ -136,11 +166,11 @@ Keep the adapter for trusted experiments. Examine the decision again when tscirc
 
 ## Tests
 
-`.github/checks/authoring.sh` runs the tests in the mandatory `authoring` job with a real installed `copperline`. A missing prerequisite is a failure. To run them on Linux as a normal user:
+`.github/checks/authoring.sh` runs the tests in the mandatory `authoring` job with a real installed `copperline`. A missing prerequisite is a failure. On GitHub the job also fails if AppArmor does not restrict user namespaces at the start, because the refusal then has no proof. To run them on Linux as a normal user:
 
 ```sh
 cd adapters/tscircuit
 COPPERLINE_EXE=/path/to/copperline npm test
 ```
 
-To update a package, change `package.json`, run `npm install --ignore-scripts`, review the lockfile, and run the tests. Do not change the expected file to match a new version.
+To update a package, change `package.json`, run `npm install --ignore-scripts`, review the lockfile, and run the tests. Do not change the expected file to match a new version. An AI agent wrote the expected file independently of the adapter. **Human review of it is open.** After an update, compare the record types and fields again with the table of [dropped meaning](#meaning-that-only-layout-records-state).

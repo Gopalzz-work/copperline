@@ -2,8 +2,8 @@
 // switch the Node permission model off, so that they prove the kernel boundary.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync }
-  from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync,
+  readlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,15 @@ function processesWith(text) {
     }
   });
 }
+/** Only the program in the sandbox, not the setup steps before it. */
+const programsWith = text => processesWith(text).filter(pid => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8')
+      .startsWith('/app/node\0');
+  } catch {
+    return false;
+  }
+});
 async function waitUntilGone(text) {
   for (let i = 0; i < 50; i += 1) {
     if (processesWith(text).length === 0) return;
@@ -93,6 +102,105 @@ test('the file system has only the listed inputs', async t => {
   assert.deepEqual(state.dev.value, ['null', 'urandom']);
   assert.deepEqual(state.usrBin.value, ['setpriv', 'umount']);
   assert.equal(state.input.value, 'the design');
+});
+
+test('no descriptor of the caller reaches the program', async t => {
+  // The caller is a shell, because Node.js marks its own files close-on-exec.
+  const work = workspace(t);
+  const secret = join(work, 'secret');
+  writeFileSync(secret, 'do-not-leak');
+  let received = '';
+  const server = createServer(socket => {
+    socket.on('data', chunk => { received += chunk; });
+    socket.on('error', () => {});
+  });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const files = [5, 9, 10, 63, 127, 128, 200, 255, 1000];
+  const sockets = [6, 62, 201];
+  const high = [...files, ...sockets].filter(fd => fd > 60);
+  const code = `import { runSandbox } from ${
+    JSON.stringify(join(adapterRoot, 'lib', 'sandbox.mjs'))};
+    const run = await runSandbox(${JSON.stringify(request(t,
+    'descriptors.mjs', high.map(String)))});
+    process.stdout.write(run.output);
+    process.exitCode = run.code;`;
+  const child = spawn('/bin/bash', ['-c', [
+    ...files.map(fd => `exec ${fd}<"$1"`),
+    ...sockets.map(fd => `exec ${fd}<>"/dev/tcp/127.0.0.1/$2"`),
+    'exec "$3" --input-type=module -e "$4"'].join('\n'), 'bash', secret,
+  String(server.address().port), process.execPath, code]);
+  let [text, errors] = ['', ''];
+  child.stdout.on('data', chunk => { text += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  assert.equal(await new Promise(done => child.on('close', done)), 0, errors);
+  const seen = JSON.parse(text);
+  assert.deepEqual(seen.found, {}, 'no file or socket is open');
+  // Node.js itself uses low numbers.
+  assert.deepEqual(seen.closed, high.map(String));
+  assert.equal(received, '');
+});
+
+test('refuse when a descriptor stays open', async t => {
+  // A copy of the setup script in which the close step does nothing.
+  const work = workspace(t);
+  const original = readFileSync(join(adapterRoot, 'lib', 'sandbox-setup.sh'),
+    'utf8');
+  const changed = original.replace('exec {fd}>&-', ':');
+  assert.notEqual(changed, original);
+  mkdirSync(join(work, 'lib'));
+  for (const name of ['errors.mjs', 'sandbox.mjs', 'sandbox-start.mjs']) {
+    copyFileSync(join(adapterRoot, 'lib', name), join(work, 'lib', name));
+  }
+  writeFileSync(join(work, 'lib', 'sandbox-setup.sh'), changed);
+  const code = `import { runSandbox } from ${
+    JSON.stringify(join(work, 'lib', 'sandbox.mjs'))};
+    await runSandbox(${JSON.stringify(request(t, 'strain.mjs', ['file']))});`;
+  const run = redirect => spawnSync('/bin/bash', ['-c',
+    `${redirect}exec "$1" --input-type=module -e "$2"`, 'bash',
+    process.execPath, code], { encoding: 'utf8' });
+  const leaking = run('exec 200</dev/null; ');
+  assert.equal(leaking.status, 1);
+  assert.match(leaking.stderr, /IsolationError: .*descriptor 200/);
+  assert.equal(run('').status, 0, 'the same copy runs without the descriptor');
+});
+
+test('own namespaces of each kind and an own host name', async t => {
+  const mark = `mark-${process.pid}`; // Another test run can be active.
+  const running = strain(t, 'sleep', { wallMs: 4000 },
+    { arguments: ['sleep', mark] });
+  let inside = [];
+  for (let i = 0; i < 100 && inside.length === 0; i += 1) {
+    await new Promise(done => setTimeout(done, 20));
+    inside = programsWith(mark);
+  }
+  assert.equal(inside.length, 1, 'the program runs');
+  for (const kind of ['user', 'mnt', 'net', 'pid', 'ipc', 'uts', 'cgroup']) {
+    assert.notEqual(readlinkSync(`/proc/${inside[0]}/ns/${kind}`),
+      readlinkSync(`/proc/self/ns/${kind}`), kind);
+  }
+  assert.equal((await running).stopped, 'timeout');
+  const { state } = await probe(t);
+  assert.equal(state.hostname, 'sandbox');
+});
+
+test('each resource limit is in force and cannot be raised', async t => {
+  const { state } = await probe(t);
+  const both = value => ({ soft: value, hard: value });
+  const { userLimits: have } = state;
+  assert.deepEqual(have.cpu_time_seconds, both(defaultLimits.cpuSeconds));
+  assert.deepEqual(have.max_user_processes, both(defaultLimits.processes));
+  assert.deepEqual(have.open_files, both(defaultLimits.openFiles));
+  assert.deepEqual(have.data_seg_size_kbytes ?? have.data_seg_size_bytes,
+    both(defaultLimits.dataBytes));
+  assert.deepEqual(have.file_size_blocks, both(0));
+  assert.deepEqual(have.core_file_size_blocks, both(0));
+});
+
+test('the file limit stops a program that opens many files', async t => {
+  const run = await strain(t, 'files', { openFiles: 64 });
+  const opened = Number(run.output);
+  assert.ok(opened > 0 && opened < 64, `${opened} files are open`);
 });
 
 test('no capability and no way to gain one', async t => {
@@ -158,15 +266,16 @@ test('the sandbox ends when the adapter is killed', async t => {
     JSON.stringify(join(adapterRoot, 'lib', 'sandbox.mjs'))};
     await runSandbox(${JSON.stringify({ builder: join(here, 'probes'),
     modules: join(here, 'probes'), input, script: 'strain.mjs',
-    arguments: ['sleep'] })});`;
+    arguments: ['sleep', input] })});`;
   const adapter = spawn(process.execPath, ['--input-type=module', '-e', code],
     { stdio: 'ignore', env: { ...process.env, TMPDIR: input } });
-  const inside = () => processesWith('/app/builder/strain.mjs')
-    .filter(pid => pid !== String(adapter.pid));
-  for (let i = 0; i < 100 && inside().length < 2; i += 1) {
+  // Wait for the program itself. An earlier step would end without the parent
+  // for another reason, because its status pipe is closed then.
+  for (let i = 0; i < 100 && programsWith(input).length === 0; i += 1) {
     await new Promise(done => setTimeout(done, 100));
   }
-  assert.ok(inside().length >= 2, 'the sandbox started');
+  assert.equal(programsWith(input).length, 1, 'the program runs');
+  await new Promise(done => setTimeout(done, 500));
   adapter.kill('SIGKILL');
   await waitUntilGone(input);
 });
@@ -206,6 +315,19 @@ test('refuse when the kernel or a setup step refuses', async t => {
     { host: { launcher: '/nonexistent' } })), IsolationError);
   await assert.rejects(runSandbox(request(t, 'strain.mjs', ['file'],
     { node: '/etc' })), IsolationError);
+});
+
+test('refuse when the last step fails, not only an early one', async t => {
+  // The file system is complete here. Only the start of Node.js fails.
+  const work = workspace(t);
+  const notExecutable = join(work, 'node');
+  copyFileSync('/usr/bin/true', notExecutable);
+  chmodSync(notExecutable, 0o644);
+  await assert.rejects(runSandbox(request(t, 'strain.mjs', ['file'],
+    { node: notExecutable })), error => error instanceof IsolationError &&
+    /setpriv/.test(error.message));
+  await assert.rejects(runSandbox(request(t, 'strain.mjs', ['file'],
+    { node: '/usr/bin/false' })), IsolationError);
 });
 
 test('refuse when the kernel really forbids user namespaces', t => {

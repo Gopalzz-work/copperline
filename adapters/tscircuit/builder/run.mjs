@@ -1,7 +1,7 @@
 // Evaluate one trusted TSX design inside the sandbox. Never run this file
 // directly: it executes package code and design code.
 // The Circuit JSON goes to file descriptor 3, exactly as tscircuit returns it.
-// Exit status: 0 written, 3 design refused before evaluation, 4 build failed.
+// Exit status: 0 written, 3 design refused, 4 build failed.
 import { readFileSync, writeSync } from 'node:fs';
 
 const OUTPUT = 3;
@@ -29,6 +29,24 @@ function compile(ts, source) {
     return `design.tsx:${(place?.line ?? 0) + 1}: ${text}`;
   });
   return { code: result.outputText, messages };
+}
+
+/**
+ * tscircuit writes no record for these properties, so the output alone would
+ * show a normal fitted part. doNotPlace on a part has a record.
+ */
+function lostState(component) {
+  const props = component.props ?? {};
+  const name = props.name ?? component.lowercaseComponentName ?? 'a block';
+  if (props.bomDisabled) return `${name} has bomDisabled`;
+  if (props.doNotPlace && !component.source_component_id) {
+    return `${name} is not a part and has doNotPlace`;
+  }
+  for (const child of component.children ?? []) {
+    const found = lostState(child);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 async function main() {
@@ -62,6 +80,8 @@ async function main() {
   circuit.add(React.createElement(Design));
   await circuit.renderUntilSettled();
   writeAll(JSON.stringify(circuit.getCircuitJson()));
+  const lost = lostState(circuit);
+  if (lost) finish(3, `design.tsx: ${lost}. tscircuit drops this silently.`);
 }
 
 try {

@@ -1,5 +1,6 @@
 // Real tscircuit builds in the sandbox, checked by the installed copperline.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync }
   from 'node:fs';
 import { join } from 'node:path';
@@ -118,6 +119,33 @@ test('local nets of nested blocks stay separate', t => {
     ['/RIGHT/MID', 2], ['/RIGHT/V5', 1], ['V5', 1]]);
 });
 
+test('a named plain group is part of the path and shares the board nets', t => {
+  const result = build(t, board(`<group name="G">${resistor('R1',
+    "connections={{pin1:'net.V5',pin2:'net.MID'}}")}</group>` +
+    resistor('R2', "connections={{pin1:'net.V5'}}")));
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  const graph = inspect(result.file('design.circuit.json'));
+  assert.deepEqual(graph.components.map(part => part.instance_path +
+    ':' + part.display_reference).sort(), ['/:R2', '/G:R1']);
+  assert.deepEqual(graph.nets.map(net => [net.name, net.pins.length]),
+    [['MID', 1], ['V5', 2]]);
+});
+
+test('the report keeps choices that the design file cannot hold', t => {
+  const result = build(t, board(
+    '<diode name="D1" footprint="sod123" variant="zener" ' +
+    `connections={{pin1:'net.A'}} />` +
+    '<chip name="U1" footprint="soic8" noConnect={["pin3"]} />' +
+    '<schematictext text="Fit after test" schX={0} schY={0} />'));
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  assert.deepEqual(result.report.dropped_choices, [
+    { component: '/D1', footprint: ['sod123'],
+      symbol: ['zener_diode_right'] },
+    { component: '/U1', footprint: ['soic8'] }]);
+  assert.deepEqual(result.report.no_connects, [{ component: '/U1', pin: 3 }]);
+  assert.deepEqual(result.report.drawing_notes, ['Fit after test']);
+});
+
 test('a chip without a unit mapping is reported as an assumption', t => {
   const result = build(t, follower);
   assert.equal(result.status, 0, JSON.stringify(result.report));
@@ -156,6 +184,27 @@ for (const [name, source, status, reason] of [
     board('<chip name="U1" footprint="soic8" ' +
       "internallyConnectedPins={[['pin1','pin2']]} />"), 2,
     'unsupported_construct'],
+  ['two sibling blocks with one name',
+    board(['R1', 'R2'].map(name => `<subcircuit name="A">${resistor(name,
+      "connections={{pin1:'net.MID'}}")}</subcircuit>`).join('')), 2,
+    'duplicate_identity'],
+  ['a part that is not fitted',
+    board(resistor('R1', 'doNotPlace')), 2, 'unsupported_construct'],
+  ['a block that is not fitted',
+    board(`<group name="G" doNotPlace>${resistor('R1')}</group>`), 2,
+    'invalid_design'],
+  ['a block outside the parts list',
+    board(`<group name="G" bomDisabled>${resistor('R1')}</group>`), 2,
+    'invalid_design'],
+  ['a footprint outside the parts list',
+    board(resistor('R1', 'kicadFootprintMetadata=' +
+      '{{attributes:{exclude_from_bom:true}}}')), 2, 'unsupported_construct'],
+  ['a connected pin that must stay open',
+    board('<chip name="U1" footprint="soic8" noConnect={["pin3"]} ' +
+      `connections={{pin3:'net.A'}} />`), 2, 'unsupported_connection'],
+  ['a pin label that is the number of another pin',
+    board(`<chip name="U1" footprint="soic8" pinLabels={{pin1:'2'}} />`), 2,
+    'unmapped_pin'],
   ['a component that throws',
     'const Oops = () => { throw new Error("intentional"); };\n' +
       board('<Oops />'), 5, 'builder_failed'],
@@ -234,7 +283,59 @@ test('the engine decision is not claimed when no engine ran', t => {
     designPath('dual-follower.tsx'), '--out', out, ...units]);
   assert.equal(result.status, 0);
   assert.equal(result.report.engine.status, 'NOT CHECKED');
+  assert.deepEqual(result.report.warnings.map(item => item.reason),
+    ['engine_not_checked']);
+  assert.match(result.stderr, /^warning: .*not checked/i);
 });
+
+/** Convert a small hand-written export, which needs no isolation. */
+function convert(t, change = () => {}, extra = [], environment = process.env) {
+  const work = workspace(t);
+  const rows = [
+    { type: 'source_group', source_group_id: 'g0', subcircuit_id: 's0' },
+    { type: 'source_component', source_component_id: 'c1', name: 'R1',
+      ftype: 'simple_resistor', resistance: 100, source_group_id: 'g0' },
+    { type: 'source_port', source_port_id: 'p1', source_component_id: 'c1',
+      name: 'pin1', pin_number: 1, port_hints: ['pin1'], subcircuit_id: 's0' },
+  ];
+  change(rows);
+  const input = join(work, 'export.json');
+  writeFileSync(input, JSON.stringify(rows));
+  const out = join(work, 'out');
+  const args = ['normalize', '--circuit-json', input, '--out', out, ...extra];
+  return { ...runAdapter(args, environment), out, args,
+    file: name => join(out, name) };
+}
+const engine = () => ['--copperline', copperline()];
+
+test('a checked result has no warning', t => {
+  const result = convert(t, undefined, engine());
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  assert.equal(result.report.engine.status, 'PASS');
+  assert.deepEqual(result.report.warnings, []);
+  assert.equal(result.stderr, '');
+});
+
+test('a field that the engine does not know makes the run fail', t => {
+  const result = convert(t, rows => { rows[1].new_field = 1; }, engine());
+  assertRefused(result, 2, 'engine_refused');
+  assert.match(result.report.error.message, /unsupported_construct/);
+  assert.deepEqual(readdirSync(result.out), ['report.json']);
+});
+
+for (const [name, extra] of [
+  ['an empty unit mapping path', ['--units', '']],
+  ['an empty engine path', ['--copperline', '']],
+  ['an empty package path', ['--packages', '']],
+  ['a package path without a build', ['--packages', adapterRoot]],
+  ['two engine paths', ['--copperline', 'a', '--copperline', 'b']],
+]) {
+  test(`refuse ${name}`, t => {
+    const result = convert(t, undefined, extra);
+    assertRefused(result, 2, 'usage');
+    assert.equal(existsSync(result.out), false);
+  });
+}
 
 test('an engine that refuses the design makes the run fail', t => {
   const work = workspace(t);
@@ -246,3 +347,100 @@ test('an engine that refuses the design makes the run fail', t => {
   assertRefused({ ...result, out, file: name => join(out, name) }, 5,
     'engine_failed');
 });
+
+// A write or a rename in the output directory fails, or the process ends, at
+// the file with this name. Each other call works.
+const fault = `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname } from 'node:path';
+const { FAULT_FILE, FAULT_OUT, FAULT_KIND } = process.env;
+const { writeFileSync, renameSync } = fs;
+const hit = path => dirname(String(path)) === FAULT_OUT &&
+  basename(String(path)).startsWith(FAULT_FILE);
+const fail = syscall => {
+  if (FAULT_KIND === 'kill') process.kill(process.pid, 'SIGKILL');
+  throw Object.assign(new Error('ENOSPC: no space left on device'),
+    { code: 'ENOSPC', syscall });
+};
+let failed = false;
+fs.writeFileSync = (path, data, ...more) => {
+  if (failed || !hit(path) || FAULT_KIND === 'rename') {
+    return writeFileSync(path, data, ...more);
+  }
+  failed = true;
+  writeFileSync(path, data.slice(0, data.length / 2), ...more);
+  return fail('write');
+};
+fs.renameSync = (from, to) => {
+  if (failed || !hit(to) || FAULT_KIND !== 'rename') {
+    return renameSync(from, to);
+  }
+  failed = true;
+  return fail('rename');
+};
+syncBuiltinESMExports();
+`;
+const outputs = ['builder-output.json', 'builder-stdout.log',
+  'builder-stderr.log', 'report.json', 'design.circuit.json'];
+
+for (const kind of ['write', 'rename', 'kill']) {
+  for (const name of outputs) {
+    test(`a ${kind} failure at ${name} leaves no result that looks complete`,
+      t => {
+        const work = workspace(t);
+        const [design, out, loader] = ['design.tsx', 'out', 'fault.mjs']
+          .map(file => join(work, file));
+        writeFileSync(design, board(resistor('R1')));
+        writeFileSync(loader, fault);
+        const child = spawnSync(process.execPath, [`--import=${loader}`,
+          join(adapterRoot, 'adapter.mjs'), 'build', '--design', design,
+          '--out', out], { encoding: 'utf8', env: { ...process.env,
+          FAULT_FILE: name, FAULT_OUT: out, FAULT_KIND: kind } });
+        const files = readdirSync(out);
+        assert.ok(!files.includes('design.circuit.json'), files.join());
+        if (kind === 'kill') {
+          assert.equal(child.signal, 'SIGKILL');
+          assert.ok(!files.includes(name), 'a partial file has a final name');
+          return;
+        }
+        assert.equal(child.status, 7, child.stdout + child.stderr);
+        const report = JSON.parse(child.stdout);
+        assert.equal(report.error.reason, 'io_failed');
+        assert.deepEqual(files.filter(file => file.endsWith('.partial')), []);
+        assert.deepEqual(readJson(join(out, 'report.json')), report);
+        assert.deepEqual(files.sort(),
+          [...Object.keys(report.files), 'report.json'].sort());
+      });
+  }
+}
+
+for (const [signal, status] of [['SIGINT', 130], ['SIGTERM', 143],
+  ['SIGHUP', 129]]) {
+  test(`${signal} stops the builder and leaves no temporary directory`,
+    async t => {
+      const work = workspace(t);
+      const temporary = join(work, 'tmp');
+      mkdirSync(temporary);
+      const design = join(work, 'design.tsx');
+      writeFileSync(design, 'console.log("started"); while (true);');
+      const child = spawn(process.execPath, [join(adapterRoot, 'adapter.mjs'),
+        'build', '--design', design, '--out', join(work, 'out')],
+      { env: { ...process.env, TMPDIR: temporary } });
+      let text = '';
+      child.stdout.on('data', chunk => { text += chunk; });
+      const ended = new Promise(done => child.on('close', done));
+      for (let i = 0; i < 100; i += 1) {
+        if (readdirSync(temporary).length === 2) break;
+        await new Promise(done => setTimeout(done, 50));
+      }
+      assert.equal(readdirSync(temporary).length, 2, 'the builder started');
+      await new Promise(done => setTimeout(done, 500));
+      const sent = Date.now();
+      child.kill(signal);
+      assert.equal(await ended, status);
+      assert.ok(Date.now() - sent < 10_000, 'the builder ran to its limit');
+      assert.equal(JSON.parse(text).error.reason, 'interrupted');
+      assert.deepEqual(readdirSync(work).sort(), ['design.tsx', 'tmp']);
+      assert.deepEqual(readdirSync(temporary), []);
+    });
+}

@@ -55,7 +55,7 @@ test('record order does not change the result', () => {
 
 test('the input is not changed and each rule is reported', () => {
   const rows = raw();
-  const { rules } = normalize(rows);
+  const { report: { rules } } = normalize(rows);
   assert.deepEqual(rows, raw());
   assert.deepEqual(rules.map(rule => [rule.rule, rule.count]), [
     ['drop_field:source_net.subcircuit_connectivity_map_key', 2],
@@ -68,14 +68,49 @@ test('the input is not changed and each rule is reported', () => {
 test('an unknown field is kept, so that the engine can refuse it', () => {
   const rows = raw();
   find(rows, 'source_component_id', 'c1').new_field = 1;
-  assert.equal(normalize(rows).records
-    .find(row => row.source_component_id === 'A.R1').new_field, 1);
+  find(rows, 'source_net_id', 'n1').scope = ['X'];
+  const { records } = normalize(rows);
+  assert.equal(records.find(row => row.source_component_id === 'A.R1')
+    .new_field, 1);
+  const net = records.find(row => row.type === 'source_net' &&
+    row.name === 'IN');
+  assert.deepEqual(net.scope, ['X']);
+  assert.equal(net.source_net_id, 'IN');
+});
+
+test('dropped choices, notes and unconnected pins stay in the report', () => {
+  const rows = raw();
+  const left = find(rows, 'source_component_id', 'c1');
+  left.symbol_display_value = 'red';
+  rows.splice(rows.findIndex(row => row.source_trace_id === 't11'), 1);
+  const open = find(rows, 'source_port_id', 'p11');
+  delete open.subcircuit_connectivity_map_key;
+  open.do_not_connect = true;
+  rows.push({ type: 'pcb_component', source_component_id: 'c1',
+    do_not_place: false, metadata: { kicad_footprint: {
+      footprintName: 'R_0603', attributes: { exclude_from_bom: false } } } },
+  { type: 'cad_component', source_component_id: 'c1',
+    footprinter_string: 'res0603' },
+  { type: 'schematic_component', source_component_id: 'c1',
+    symbol_name: 'zener_diode_right',
+    metadata: { kicad_symbol: { symbolName: 'D_Zener', inBom: true } } },
+  { type: 'schematic_text', text: 'Fit after test' },
+  { type: 'schematic_text', text: 'R1', schematic_component_id: 'x' });
+  const { report } = normalize(rows);
+  assert.deepEqual(report.dropped_choices, [{ component: '/A/R1',
+    display_value: ['red'], footprint: ['res0603'],
+    kicad_footprint: ['R_0603'], kicad_symbol: ['D_Zener'],
+    symbol: ['zener_diode_right'] }]);
+  assert.deepEqual(report.drawing_notes, ['Fit after test']);
+  assert.deepEqual(report.no_connects, [{ component: '/A/R1', pin: 1 }]);
+  assert.deepEqual(report.assumptions,
+    [{ component: '/B/R1', assumption: 'fitted' }]);
 });
 
 test('the undocumented LED label is removed and reported', () => {
   const rows = raw();
   find(rows, 'source_component_id', 'c1').symbol_display_value = 'red';
-  const { records, rules } = normalize(rows);
+  const { records, report: { rules } } = normalize(rows);
   assert.ok(!records.some(row => 'symbol_display_value' in row));
   assert.ok(rules.some(rule => rule.rule ===
     'drop_field:source_component.symbol_display_value' && rule.count === 1));
@@ -130,6 +165,67 @@ for (const [name, change, reason] of [
         row.subcircuit_connectivity_map_key = 'k1';
       }
     } }, 'connectivity_mismatch'],
+  ['a trace key that contradicts its net',
+    rows => { find(rows, 'source_trace_id', 't11')
+      .subcircuit_connectivity_map_key = 'k2'; }, 'connectivity_mismatch'],
+  ['a trace without the key of its net',
+    rows => { delete find(rows, 'source_trace_id', 't11')
+      .subcircuit_connectivity_map_key; }, 'connectivity_mismatch'],
+  ['two parts without pins and with one path',
+    rows => rows.push(part(3, 'H1', 1), part(4, 'H1', 1)),
+    'duplicate_identity'],
+  ['two groups with one path', rows => { rows[3].name = 'A';
+    rows[5].name = 'R2'; }, 'duplicate_identity'],
+  ['two empty groups with one path',
+    rows => rows.push(group(3, 'C'), group(4, 'C')), 'duplicate_identity'],
+  ['a group and a nested subcircuit with one path',
+    rows => rows.push({ type: 'source_group', source_group_id: 'g3',
+      name: 'A', parent_source_group_id: 'g0' }), 'duplicate_identity'],
+  ['two nets with one name in one block',
+    rows => { find(rows, 'source_net_id', 'n2').name = 'IN'; },
+    'duplicate_identity'],
+  ['two nets with one name in one nested block',
+    rows => { for (const id of ['n1', 'n2']) {
+      Object.assign(find(rows, 'source_net_id', id),
+        { name: 'MID', subcircuit_id: 's1' });
+    } }, 'duplicate_identity'],
+  ['two pins with one number',
+    rows => { Object.assign(find(rows, 'source_port_id', 'p12'),
+      { name: 'pin1', pin_number: 1, port_hints: ['pin1', '1'] }); },
+    'duplicate_identity'],
+  ['a pin without a number in its hints',
+    rows => { find(rows, 'source_port_id', 'p11').port_hints = ['anode']; },
+    'unmapped_pin'],
+  ['a pin whose hints name two numbers',
+    rows => { find(rows, 'source_port_id', 'p11').port_hints.push('2'); },
+    'unmapped_pin'],
+  ['a pin whose name is another number',
+    rows => { find(rows, 'source_port_id', 'p11').name = 'pin2'; },
+    'unmapped_pin'],
+  ['a connected pin that must stay open',
+    rows => { find(rows, 'source_port_id', 'p11').do_not_connect = true; },
+    'unsupported_connection'],
+  ['an open pin that must be connected',
+    rows => { rows.splice(rows.findIndex(
+      row => row.source_trace_id === 't11'), 1);
+    const open = find(rows, 'source_port_id', 'p11');
+    delete open.subcircuit_connectivity_map_key;
+    open.must_be_connected = true; }, 'unsupported_connection'],
+  ...[['a part that is not fitted', 'pcb_component', { do_not_place: true }],
+    ['a fitted state that is not a boolean', 'pcb_component',
+      { do_not_place: 'yes' }],
+    ['a drawn part that is not fitted', 'schematic_component',
+      { do_not_place: true }],
+    ['a footprint outside the parts list', 'pcb_component', { metadata: {
+      kicad_footprint: { attributes: { exclude_from_bom: true } } } }],
+    ['a footprint outside the position file', 'pcb_component', { metadata: {
+      kicad_footprint: { attributes: { exclude_from_pos_files: true } } } }],
+    ['a symbol outside the parts list', 'schematic_symbol',
+      { metadata: { kicad_symbol: { inBom: false } } }],
+    ['a symbol that is not on the board', 'schematic_component',
+      { metadata: { kicad_symbol: { onBoard: false } } }],
+  ].map(([name, type, more]) => [name, rows => rows.push(
+    { type, source_component_id: 'c2', ...more }), 'unsupported_construct']),
 ]) {
   test(`refuse ${name}`, () => {
     const rows = raw();
