@@ -1239,6 +1239,29 @@ static bool commit_numbers(Parser *p)
     return true;
 }
 
+static bool commit_kind(Parser *p, RecordKind kind)
+{
+    switch (kind) {
+    case RK_GROUP:
+        return commit_group(p);
+    case RK_COMPONENT:
+        return commit_component(p);
+    case RK_PORT:
+        return commit_port(p);
+    case RK_NET:
+        return commit_net(p);
+    case RK_TRACE:
+        return commit_trace(p);
+    case RK_MAPPING:
+        return commit_mapping(p);
+    case RK_NUMBERS:
+        return commit_numbers(p);
+    default:
+        return parser_fail(p, "unsupported_construct",
+                           "Unsupported record kind.", RECOVERY_FIX);
+    }
+}
+
 static bool commit_record(Parser *p)
 {
     Record *rec = &p->rec;
@@ -1282,25 +1305,7 @@ static bool commit_record(Parser *p)
         return parser_fail(p, rec->error_reason, rec->error_message,
                            rec->error_recovery);
     }
-    switch (kind) {
-    case RK_GROUP:
-        return commit_group(p);
-    case RK_COMPONENT:
-        return commit_component(p);
-    case RK_PORT:
-        return commit_port(p);
-    case RK_NET:
-        return commit_net(p);
-    case RK_TRACE:
-        return commit_trace(p);
-    case RK_MAPPING:
-        return commit_mapping(p);
-    case RK_NUMBERS:
-        return commit_numbers(p);
-    default:
-        return parser_fail(p, "unsupported_construct",
-                           "Unsupported record kind.", RECOVERY_FIX);
-    }
+    return commit_kind(p, kind);
 }
 
 static void plan_container_plan(ContainerPlan *plan, bool is_obj)
@@ -1658,9 +1663,6 @@ static void store_string_scalar(Parser *p, ScalarPlan plan,
     case SC_MEMBER_GROUP:
         store_member_token(p, token, len);
         break;
-    case SC_TEXT_NUMBER:
-        store_pin_text(p, plan.unit_index, token, len);
-        break;
     default:
         record_error(&p->rec, "malformed_field",
                      "A numeric Circuit JSON field has a string value.");
@@ -1807,6 +1809,10 @@ static void consume_string_scalar(Parser *p, ScalarPlan plan,
     if (string_field_is_number(plan.field)) {
         record_error(&p->rec, "malformed_field",
                      "A numeric Circuit JSON field has a string value.");
+        return;
+    }
+    if (plan.field == SC_TEXT_NUMBER) {
+        store_pin_text(p, plan.unit_index, bytes, len);
         return;
     }
     store_string_scalar(p, plan, bytes, len);

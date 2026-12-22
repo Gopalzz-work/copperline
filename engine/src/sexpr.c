@@ -432,7 +432,7 @@ static bool skip_to_group_end(Sp *p)
 }
 
 static bool property_value(Sp *p, PropTarget *targets, size_t count,
-                           const SpToken *name, const SpToken *value)
+                           const SpToken *name, const SpToken *value) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < count; ++i) {
         if (sp_token_equals(p, name, targets[i].name)) {

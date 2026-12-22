@@ -402,7 +402,7 @@ static size_t bounded_length(const char *text, size_t cap)
     return length;
 }
 
-bool cp_text_clean(const char *text, size_t cap, CpTextRule rule)
+bool cp_text_clean(const char *text, size_t cap, CpTextRule rule) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (text == NULL) {
         return false;

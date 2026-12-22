@@ -719,17 +719,24 @@ static bool check_pin_texts(const CpCircuitGraph *graph, const PinSpan *span,
     return true;
 }
 
+static size_t first_pin_text(const CpCircuitGraph *graph, size_t start, // NOLINT(bugprone-easily-swappable-parameters)
+                             size_t end)
+{
+    size_t best = start;
+    for (size_t j = start + 1U; j < end; ++j) {
+        if (cp_natural_compare(graph->pins[j].number,
+                               graph->pins[best].number) < 0) {
+            best = j;
+        }
+    }
+    return best;
+}
+
 /* Put A2 before A10. Decimal numbers are already in this order. */
 static void sort_pin_texts(CpCircuitGraph *graph, const PinSpan *span)
 {
     for (size_t i = span->start; i < span->end; ++i) {
-        size_t best = i;
-        for (size_t j = i + 1U; j < span->end; ++j) {
-            if (cp_natural_compare(graph->pins[j].number,
-                                   graph->pins[best].number) < 0) {
-                best = j;
-            }
-        }
+        size_t best = first_pin_text(graph, i, span->end);
         if (best != i) {
             CpCircuitPin temp = graph->pins[i];
             graph->pins[i] = graph->pins[best];
