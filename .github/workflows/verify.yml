@@ -129,7 +129,10 @@ jobs:
             requirements_cli.c \
             json_tree.c json_write.c part_record.c part_check.c \
             kicad_library.c part_match.c part_binding.c part_search.c \
-            part_resolve.c part_report.c part_cli.c; do
+            part_resolve.c part_report.c part_cli.c \
+            requirements_input.c sink.c mcp_message.c mcp_path.c \
+            mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
+            mcp_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -160,7 +163,9 @@ jobs:
             unit_requirements_cli unit_requirements_fixtures \
             unit_requirements_operation_fixtures \
             unit_part_record unit_part_library installed_part_evidence \
-            installed_part_review; do
+            installed_part_review \
+            unit_mcp unit_mcp_server installed_mcp \
+            installed_mcp_session; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

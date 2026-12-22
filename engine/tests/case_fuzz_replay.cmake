@@ -40,6 +40,7 @@ set(modes
   klib-table
   klib-symbol
   klib-footprint
+  mcp-message
 )
 set(case_count 0)
 set(mode_count 0)
@@ -92,7 +93,7 @@ endforeach()
 string(REPEAT "{" 1048600 oversized_json)
 file(WRITE "${base}/oversized.json" "${oversized_json}")
 foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
-    requirements-json part-record klib-symbol klib-footprint)
+    requirements-json part-record klib-symbol klib-footprint mcp-message)
   set(work_dir "${base}/work-${oversized_mode}")
   file(MAKE_DIRECTORY "${work_dir}")
   execute_process(
@@ -114,7 +115,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
   math(EXPR case_count "${case_count}+1")
 endforeach()
 
-if(NOT mode_count EQUAL 17 OR case_count LESS 20)
+if(NOT mode_count EQUAL 18 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()

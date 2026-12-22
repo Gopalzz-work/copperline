@@ -34,6 +34,16 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/requirements_input.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
+  engine/src/platform/interrupt.c
 )
