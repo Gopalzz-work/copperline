@@ -8,7 +8,7 @@ The importer and inspection operation are offline. They do not execute TSX or an
 
 The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Surrogate escape sequences in strings must be valid pairs; an unpaired surrogate returns `invalid_json`. For valid input, object field order and record order do not change the normalized result.
 
-Unknown fields are ignored. An accepted record type accepts only `type` and the fields listed in its table row. A known field that belongs to another record type returns `malformed_field`. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
+The importer fails closed on fields. An accepted record type accepts only `type`, the fields listed in its table row and the fields listed for it in [Ignored fields](#ignored-fields). A `units` entry accepts only `unit` and `pins`. Each other field returns `unsupported_construct` with an empty graph, because the graph could lose a connection or an identity. This includes a misspelled name such as `source_groupid`. The position and the JSON type of the field make no difference. A field from the table row of another record type returns `malformed_field`, unless the lists permit it. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
 
 ### Accepted records
 
@@ -25,13 +25,41 @@ A required identifier field does not accept `null`; a `null`, missing, empty or 
 | `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
 | `copperline_unit_mapping` | `source_component_id`, `units` | none | Explicit graphical-unit mapping for one component. See below. |
 
-Fields such as `ftype`, `manufacturer_part_number`, `resistance`, `is_subcircuit` and `name` on a trace are ignored.
+`name` on a port or a trace is an ignored label, but it must be a valid name token.
+
+### Ignored fields
+
+The importer accepts these fields and ignores their values, whatever the JSON type is. They do not change the components, pins, nets or identities in the graph. The lists come from the types of the npm package `circuit-json` version 0.0.574 (`SourceComponentBase` and all of its `ftype` variants, `SourcePort` with `SourcePinAttributes`, `SourceTrace`, `SourceNet` and `SourceGroup`). A later package version can add a field. The importer rejects that field until it is reviewed and added here, to `permitted_keys` in `engine/src/circuit_json.c` and to the test.
+
+| Record | Ignored fields |
+| --- | --- |
+| `source_group` | `subcircuit_id`, `parent_subcircuit_id`, `is_subcircuit`, `default_schematic_length_unit`, `show_as_schematic_box`, `was_automatically_named` |
+| `source_component` | `subcircuit_id`, `display_name`, `ftype`, `manufacturer_part_number`, `supplier_part_numbers`, `display_value`, `are_pins_interchangeable`, `capacitance`, `capacity`, `channel_type`, `color`, `current`, `current_rating_amps`, `display_capacitance`, `display_frequency`, `display_inductance`, `display_load_capacitance`, `display_max_resistance`, `display_resistance`, `duty_cycle`, `equivalent_series_resistance`, `fall_time`, `footprint_variant`, `frequency`, `gender`, `height`, `hole_diameter`, `inductance`, `load_capacitance`, `material`, `max_current_rating`, `max_decoupling_trace_length`, `max_resistance`, `max_voltage_rating`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `resistance`, `rise_time`, `standard`, `transistor_type`, `voltage`, `voltage_rating_volts`, `wave_shape`, `wavelength`, `width` |
+| `source_port` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `port_hints`, `most_frequently_referenced_by_name`, `is_input`, `is_output`, `is_bidirectional`, `is_passive`, `can_use_tri_state`, `is_using_tri_state`, `can_use_open_collector`, `is_using_open_collector`, `can_use_open_emitter`, `is_using_open_emitter`, `is_gpio`, `highlight_color`, `must_be_connected`, `provides_power`, `requires_power`, `provides_ground`, `requires_ground`, `provides_voltage`, `requires_voltage`, `required_voltage_tolerance`, `do_not_connect`, `include_in_board_pinout`, `can_use_internal_pullup`, `is_using_internal_pullup`, `needs_external_pullup`, `can_use_internal_pulldown`, `is_using_internal_pulldown`, `needs_external_pulldown`, `can_use_open_drain`, `is_using_open_drain`, `can_use_push_pull`, `is_using_push_pull`, `should_have_decoupling_capacitor`, `recommended_decoupling_capacitor_capacitance`, `is_configured_for_i2c_sda`, `is_configured_for_i2c_scl`, `is_configured_for_spi_mosi`, `is_configured_for_spi_miso`, `is_configured_for_spi_sck`, `is_configured_for_spi_cs`, `is_configured_for_uart_tx`, `is_configured_for_uart_rx`, `supports_i2c_sda`, `supports_i2c_scl`, `supports_spi_mosi`, `supports_spi_miso`, `supports_spi_sck`, `supports_spi_cs`, `supports_uart_tx`, `supports_uart_rx` |
+| `source_net` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `is_power`, `is_ground`, `is_digital_signal`, `is_analog_signal`, `is_positive_voltage_source`, `trace_width`, `min_trace_clearance` |
+| `source_trace` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `display_name`, `max_length`, `max_via_count`, `min_trace_thickness` |
+| `copperline_unit_mapping` | none |
+| Entry in `units` | none |
+
+These ignored fields can carry design intent that the importer **does not check**:
+
+- Pin attributes, for example `do_not_connect`, `must_be_connected`, `requires_power` and `provides_ground`, and net attributes such as `is_power` and `is_ground`. A successful import does not show that a design obeys them.
+- `pin_count` and `pin_variant`. The importer does not compare them with the `source_port` records.
+- `are_pins_interchangeable`. The importer keeps the given pin numbers and does not swap pins.
+- `ftype`. The importer does not give a component a behaviour. For example, an `interconnect` or `simple_ground` component does not connect its pins.
+- `subcircuit_connectivity_map_key`. The generator derives it. Only `source_trace` records connect pins in the graph.
+
+One field is accepted only when it states nothing. `internally_connected_source_port_ids` on a `source_component` lists ports that the part connects internally. The graph cannot express that connection. An empty array is ignored. Each other value, which includes `null`, `[[]]` and a list with one port, returns `unsupported_construct`. The separate record type `source_component_internal_connection` is also outside the accepted table and returns `unsupported_construct`.
+
+The type `SourcePort` also has `source_group_id`, which can state another owner for the port. The subset takes the group from the component, so this field on a `source_port` returns `malformed_field`.
+
+### Record classification
 
 Records with a decoded `type` equal to `source_board` or starting with `pcb_` or `schematic_` are ignored as non-electrical data. Classification uses the decoded string independently of field token, ASCII and capacity checks. An ignored `type` can contain spaces, non-ASCII text, escaped controls or an overlong suffix and is still ignored. `source_board` matches only the exact string; suffixed lookalikes such as `source_board_extra` are not ignored. JSON syntax and global document limits are still validated.
 
 Builder errors are checked first for all records: a decoded `type` that contains the ASCII substring `error` or a record with an `error_type` field is rejected with reason `builder_error`, including under an ignored prefix or after the type storage capacity. Detection uses the decoded string and does not depend on raw UTF-8, `\uXXXX` escapes or escaped controls; a non-ASCII or control character interrupts the substring. For example, `source_error\u00e9`, raw UTF-8 for U+00E9, `source_error\u0000` and `source\u0000error` all return `builder_error`. Invalid JSON syntax, invalid UTF-8 and raw control bytes in strings still return `invalid_json`.
 
-Except for builder errors, ignored records ignore field-level checks: duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject an ignored record, and it retains no fields. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field` unless a builder error applies; repeated `type` fields that both classify as ignored remain ignored. A nonempty string `type` that is neither accepted nor ignored returns `unsupported_construct`, even when its token, ASCII or capacity checks fail. That check runs after builder errors, JSON syntax checks and global limits, and before field-level errors.
+Except for builder errors, ignored records ignore field-level checks: unlisted fields, duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject an ignored record, and it retains no fields. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field` unless a builder error applies; repeated `type` fields that both classify as ignored remain ignored. A nonempty string `type` that is neither accepted nor ignored returns `unsupported_construct`, even when its token, ASCII or capacity checks fail. That check runs after builder errors, JSON syntax checks and global limits, and before field-level errors.
 
 ### Unsupported electrical constructs
 
@@ -40,6 +68,8 @@ The subset rejects these constructs without emitting a graph:
 - a `source_trace` with zero or multiple entries in either connection array;
 - a `source_net` with nonempty `member_source_group_ids`;
 - any electrical record type outside the accepted table;
+- a field that is not used and not listed in [Ignored fields](#ignored-fields), in an accepted record or a `units` entry;
+- an `internally_connected_source_port_ids` value other than an empty array;
 - more than one trace for a port;
 - more than one port with the same `pin_number` on a component.
 
@@ -99,10 +129,11 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 3. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field`.
 4. If the record has a missing, empty or non-string `type`: return the first recorded field error when one exists, otherwise `malformed_record`.
 5. Ignored record types are skipped. Unknown nonempty string record types return `unsupported_construct`.
-6. For accepted record types, a known field that is not valid for the record type returns `malformed_field`.
-7. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
-8. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
-9. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
+6. For accepted record types, an unlisted field in the record or in a `units` entry, or an `internally_connected_source_port_ids` value other than an empty array, returns `unsupported_construct`.
+7. A known field that is not valid for the record type returns `malformed_field`.
+8. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
+9. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
+10. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
 
 | Reason | Meaning |
 | --- | --- |
@@ -122,7 +153,7 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
 | `missing_unit_mapping` | A multi-unit component has no mapping, a mapping has an empty `units` array, or the mapping misses a unit or physical pin. |
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
-| `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape or nonempty net group scoping. |
+| `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape, nonempty net group scoping, an unlisted field, or a stated internal connection. |
 | `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
 | `limit_exceeded` | A documented size, count, depth, token, path or storage budget is exceeded. |
 
@@ -148,7 +179,7 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | Type storage capacity | 128 bytes including the null byte (127 stored characters); classification uses the decoded text without this cap |
 | Instance path capacity | 512 bytes including the null byte (511 characters) |
 
-Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record identifier, name and array-element capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them. Type storage capacity does not reject input: ignored overlong types are ignored and overlong unknown nonempty string types return `unsupported_construct`.
+Numeric value range errors return `malformed_number`. Input size, record count, nesting, token, inventory, hierarchy depth, instance path capacity and accepted-record identifier, name and array-element capacity overflow return `limit_exceeded`. Checks fail closed at the boundary. Ignored non-electrical records are checked only for JSON syntax, global document limits and builder errors. They retain no fields, so unlisted fields, duplicate known fields, wrong JSON types, invalid tokens, field capacity overflows and mapping limits do not reject them. Type storage capacity does not reject input: ignored overlong types are ignored and overlong unknown nonempty string types return `unsupported_construct`.
 
 ## Offline inspection and report
 
@@ -249,7 +280,7 @@ The graph structures are:
 
 | File | Use |
 | --- | --- |
-| `dual-follower.json` | Two repeated divider instances with local references `R1` and `R2`, one multi-unit `U1`, ignored PCB/schematic/board records and ignored extra fields. |
+| `dual-follower.json` | Two repeated divider instances with local references `R1` and `R2`, one multi-unit `U1`, ignored PCB/schematic/board records and permitted ignored fields. |
 | `dual-follower-reordered.json` | Same records in reversed and reordered sequence, including some reversed field order. |
 | `dual-follower-right-r2-pin1.json` | Same as the base fixture with only `RIGHT/R2` pin 1 moved from `BIAS_B` to `BIAS_A`. |
 
@@ -266,7 +297,7 @@ The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the 
 
 `U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
 
-The focused importer test also covers open pins, a valid single-unit control, all rejection categories, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
+The focused importer test also covers open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
 
 ## Local verification
 
@@ -290,7 +321,7 @@ The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_
 
 Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
-The bounded fuzz harness `engine/tests/fuzz_parsers.c` includes `json-scan` for the shared scanner and `circuit-json` for the importer. `engine/fuzz/corpus/json-scan/` and `engine/fuzz/corpus/circuit-json/` contain redistributable valid, invalid, type-classification, unit-mapping and rejection seeds. `fuzz_replay` replays every seed and an oversized input for both modes; the hosted `engine-fuzz` job runs bounded AFL++ sessions for all eleven modes.
+The bounded fuzz harness `engine/tests/fuzz_parsers.c` includes `json-scan` for the shared scanner and `circuit-json` for the importer. `engine/fuzz/corpus/json-scan/` and `engine/fuzz/corpus/circuit-json/` contain redistributable valid, invalid, type-classification, unit-mapping, field-policy and rejection seeds. `fuzz_replay` replays every seed and an oversized input for both modes; the hosted `engine-fuzz` job runs bounded AFL++ sessions for all eleven modes.
 
 The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers five mandatory cases:
 
@@ -309,7 +340,7 @@ The serialized integration chunk wires the shared files. `engine/src/json_scan.c
 Remaining work outside this ticket chunk:
 
 1. The MCP `inspect` operation and server belong to ticket #24.
-2. Hosted fuzzing and coverage runs for the production Circuit JSON parser and scanner remain pending; the local `json-scan` and `circuit-json` fuzz modes, replay corpus and coverage gate include them.
+2. The hosted `engine-fuzz` and `engine-coverage` jobs passed at `8758c9b`, with the `json-scan` and `circuit-json` modes. A later candidate revision needs its own hosted runs.
 3. The recorded coverage snapshot in `engine/coverage-baseline.json` was measured at `cf74bfc` in a local Ubuntu 24.04 container with Clang and LLVM 18.1.3, as root. It covers all 16 owned sources, but it is not a hosted export. The hosted `engine-coverage` job must still pass on the candidate revision. Do not change the reviewed thresholds.
 4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 

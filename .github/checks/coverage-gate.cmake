@@ -8,8 +8,8 @@
 #         -DTHRESHOLDS=<engine/coverage-baseline.json>
 #         -DSOURCE_ROOT=<repository root>
 #         -DRESULT=<result.json>
-#         [-DREFERENCE_EXPORT=<hosted coverage.json>
-#          -DREFERENCE_LOG=<hosted coverage.log>]
+#         [-DREFERENCE_EXPORT=<reference coverage.json, hosted or local>
+#          -DREFERENCE_LOG=<its coverage.log>]
 #         -P .github/checks/coverage-gate.cmake
 
 cmake_policy(SET CMP0054 NEW)

@@ -2,7 +2,7 @@
   "schema": "copperline.coverage-baseline.v1",
   "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
   "baseline": {
-    "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
+    "measured_with": "PENDING: counts and revision are from cf74bfc, before the circuit_json.c field policy; only the source manifest is current. Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-22",
     "provenance": {
       "measured_revision": "cf74bfccdf5e060b5b7542de9fa7dd486ecb529d",
@@ -25,7 +25,7 @@
         "engine/src/sexpr.c": "779cfced66ce7cb9eff6a9131afac22c3bcf34a496aa213de9884f63bd7ba843",
         "engine/src/json_parse.c": "d4e90e886ded86145d757a379245eaa5f1bc7c3e347c6d5585f160825f1c4ffa",
         "engine/src/json_scan.c": "0259ee7353f58bd930c3af893588c9bef44cfc2c9a3bdbf43bfc1736215fe6d2",
-        "engine/src/circuit_json.c": "5adf09746f2b64363937c494d418e778a404a88667627821ab943caa082c940f",
+        "engine/src/circuit_json.c": "aa4ffb0016437927ae5ec2467bc2eec95e10224380327a00bfef35d86d980b16",
         "engine/src/circuit_graph.c": "926c39e2550cb4dafd2118c19f5a3f38f24e9174742eb5209e6cdf9d23a48c6d",
         "engine/src/circuit_inspect.c": "ce0a3088cb7b21816e8dd2e0fe33cb727ca4df048c4c34408b55d5f47308ce57",
         "engine/src/circuit_report.c": "55103330ce8ff5342623b30d6805087bd0d7eb06a472c784b653d84be3ff322f",

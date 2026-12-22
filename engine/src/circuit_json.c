@@ -52,6 +52,15 @@ typedef enum {
 #define RF_UNITS 0x2000U
 #define RF_ERROR_TYPE 0x4000U
 
+/* Record types that permit an ignored field. */
+#define PR_GROUP 0x01U
+#define PR_COMPONENT 0x02U
+#define PR_PORT 0x04U
+#define PR_NET 0x08U
+#define PR_TRACE 0x10U
+#define PR_MAPPING 0x20U
+#define PR_ALL 0x3FU
+
 typedef struct {
     char type[CP_CIRCUIT_TYPE_CAP];
     char component_id[CP_CIRCUIT_ID_CAP];
@@ -81,6 +90,7 @@ typedef struct {
     TypeOutcome type_outcome;
     unsigned type_observations;
     bool type_ambiguous;
+    unsigned permitted_records;
     const char *error_reason;
     const char *error_message;
     const char *error_recovery;
@@ -178,6 +188,141 @@ static const struct {
     {"member_source_group_ids", RF_MEMBER_GROUPS},
     {"units", RF_UNITS},
     {"error_type", RF_ERROR_TYPE}
+};
+
+/* The one permitted field with a checked value: only [] states nothing. */
+#define INTERNAL_CONNECTIONS "internally_connected_source_port_ids"
+
+/* Fields that the importer ignores by design. They cannot change the graph.
+   The names come from the circuit-json 0.0.574 types. A field that is not in
+   this table or in record_keys rejects the record. See docs/circuit-json.md. */
+static const struct {
+    const char *key;
+    unsigned records;
+} permitted_keys[] = {
+    {INTERNAL_CONNECTIONS, PR_COMPONENT},
+    {"subcircuit_id", PR_GROUP | PR_COMPONENT | PR_PORT | PR_NET | PR_TRACE},
+    {"subcircuit_connectivity_map_key", PR_PORT | PR_NET | PR_TRACE},
+    {"display_name", PR_COMPONENT | PR_TRACE},
+    {"parent_subcircuit_id", PR_GROUP},
+    {"is_subcircuit", PR_GROUP},
+    {"default_schematic_length_unit", PR_GROUP},
+    {"show_as_schematic_box", PR_GROUP},
+    {"was_automatically_named", PR_GROUP},
+    {"ftype", PR_COMPONENT},
+    {"manufacturer_part_number", PR_COMPONENT},
+    {"supplier_part_numbers", PR_COMPONENT},
+    {"display_value", PR_COMPONENT},
+    {"are_pins_interchangeable", PR_COMPONENT},
+    {"capacitance", PR_COMPONENT},
+    {"capacity", PR_COMPONENT},
+    {"channel_type", PR_COMPONENT},
+    {"color", PR_COMPONENT},
+    {"current", PR_COMPONENT},
+    {"current_rating_amps", PR_COMPONENT},
+    {"display_capacitance", PR_COMPONENT},
+    {"display_frequency", PR_COMPONENT},
+    {"display_inductance", PR_COMPONENT},
+    {"display_load_capacitance", PR_COMPONENT},
+    {"display_max_resistance", PR_COMPONENT},
+    {"display_resistance", PR_COMPONENT},
+    {"duty_cycle", PR_COMPONENT},
+    {"equivalent_series_resistance", PR_COMPONENT},
+    {"fall_time", PR_COMPONENT},
+    {"footprint_variant", PR_COMPONENT},
+    {"frequency", PR_COMPONENT},
+    {"gender", PR_COMPONENT},
+    {"height", PR_COMPONENT},
+    {"hole_diameter", PR_COMPONENT},
+    {"inductance", PR_COMPONENT},
+    {"load_capacitance", PR_COMPONENT},
+    {"material", PR_COMPONENT},
+    {"max_current_rating", PR_COMPONENT},
+    {"max_decoupling_trace_length", PR_COMPONENT},
+    {"max_resistance", PR_COMPONENT},
+    {"max_voltage_rating", PR_COMPONENT},
+    {"mosfet_mode", PR_COMPONENT},
+    {"pad_diameter", PR_COMPONENT},
+    {"pad_shape", PR_COMPONENT},
+    {"peak_to_peak_current", PR_COMPONENT},
+    {"peak_to_peak_voltage", PR_COMPONENT},
+    {"period", PR_COMPONENT},
+    {"phase", PR_COMPONENT},
+    {"pin_count", PR_COMPONENT},
+    {"pin_variant", PR_COMPONENT},
+    {"pulse_delay", PR_COMPONENT},
+    {"pulse_width", PR_COMPONENT},
+    {"resistance", PR_COMPONENT},
+    {"rise_time", PR_COMPONENT},
+    {"standard", PR_COMPONENT},
+    {"transistor_type", PR_COMPONENT},
+    {"voltage", PR_COMPONENT},
+    {"voltage_rating_volts", PR_COMPONENT},
+    {"wave_shape", PR_COMPONENT},
+    {"wavelength", PR_COMPONENT},
+    {"width", PR_COMPONENT},
+    {"port_hints", PR_PORT},
+    {"most_frequently_referenced_by_name", PR_PORT},
+    {"is_input", PR_PORT},
+    {"is_output", PR_PORT},
+    {"is_bidirectional", PR_PORT},
+    {"is_passive", PR_PORT},
+    {"can_use_tri_state", PR_PORT},
+    {"is_using_tri_state", PR_PORT},
+    {"can_use_open_collector", PR_PORT},
+    {"is_using_open_collector", PR_PORT},
+    {"can_use_open_emitter", PR_PORT},
+    {"is_using_open_emitter", PR_PORT},
+    {"is_gpio", PR_PORT},
+    {"highlight_color", PR_PORT},
+    {"must_be_connected", PR_PORT},
+    {"provides_power", PR_PORT},
+    {"requires_power", PR_PORT},
+    {"provides_ground", PR_PORT},
+    {"requires_ground", PR_PORT},
+    {"provides_voltage", PR_PORT},
+    {"requires_voltage", PR_PORT},
+    {"required_voltage_tolerance", PR_PORT},
+    {"do_not_connect", PR_PORT},
+    {"include_in_board_pinout", PR_PORT},
+    {"can_use_internal_pullup", PR_PORT},
+    {"is_using_internal_pullup", PR_PORT},
+    {"needs_external_pullup", PR_PORT},
+    {"can_use_internal_pulldown", PR_PORT},
+    {"is_using_internal_pulldown", PR_PORT},
+    {"needs_external_pulldown", PR_PORT},
+    {"can_use_open_drain", PR_PORT},
+    {"is_using_open_drain", PR_PORT},
+    {"can_use_push_pull", PR_PORT},
+    {"is_using_push_pull", PR_PORT},
+    {"should_have_decoupling_capacitor", PR_PORT},
+    {"recommended_decoupling_capacitor_capacitance", PR_PORT},
+    {"is_configured_for_i2c_sda", PR_PORT},
+    {"is_configured_for_i2c_scl", PR_PORT},
+    {"is_configured_for_spi_mosi", PR_PORT},
+    {"is_configured_for_spi_miso", PR_PORT},
+    {"is_configured_for_spi_sck", PR_PORT},
+    {"is_configured_for_spi_cs", PR_PORT},
+    {"is_configured_for_uart_tx", PR_PORT},
+    {"is_configured_for_uart_rx", PR_PORT},
+    {"supports_i2c_sda", PR_PORT},
+    {"supports_i2c_scl", PR_PORT},
+    {"supports_spi_mosi", PR_PORT},
+    {"supports_spi_miso", PR_PORT},
+    {"supports_spi_sck", PR_PORT},
+    {"supports_spi_cs", PR_PORT},
+    {"supports_uart_tx", PR_PORT},
+    {"supports_uart_rx", PR_PORT},
+    {"is_power", PR_NET},
+    {"is_ground", PR_NET},
+    {"is_digital_signal", PR_NET},
+    {"is_analog_signal", PR_NET},
+    {"is_positive_voltage_source", PR_NET},
+    {"trace_width", PR_NET},
+    {"min_trace_clearance", PR_NET},
+    {"max_length", PR_TRACE},
+    {"max_via_count", PR_TRACE},
+    {"min_trace_thickness", PR_TRACE}
 };
 
 static void copy_field(char *dst, size_t cap, const char *src)
@@ -432,6 +577,17 @@ static unsigned record_key_bit(const char *key)
     return 0U;
 }
 
+static unsigned permitted_key_records(const char *key)
+{
+    const size_t count = sizeof permitted_keys / sizeof permitted_keys[0];
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_text_is(key, permitted_keys[i].key)) {
+            return permitted_keys[i].records;
+        }
+    }
+    return 0U;
+}
+
 static bool build_value_path(const Parser *p, char *out, size_t cap)
 {
     CpText text;
@@ -477,6 +633,7 @@ static void record_reset(Record *rec)
     rec->type_outcome = TO_NONE;
     rec->type_observations = 0U;
     rec->type_ambiguous = false;
+    rec->permitted_records = PR_ALL;
     rec->error_reason = NULL;
     rec->error_message = NULL;
     rec->error_recovery = NULL;
@@ -522,6 +679,26 @@ static unsigned allowed_mask(RecordKind kind)
                | RF_CONNECTED_NETS | RF_NAME;
     case RK_MAPPING:
         return RF_TYPE | RF_COMPONENT_ID | RF_UNITS;
+    default:
+        return 0U;
+    }
+}
+
+static unsigned permitted_record_bit(RecordKind kind)
+{
+    switch (kind) {
+    case RK_GROUP:
+        return PR_GROUP;
+    case RK_COMPONENT:
+        return PR_COMPONENT;
+    case RK_PORT:
+        return PR_PORT;
+    case RK_NET:
+        return PR_NET;
+    case RK_TRACE:
+        return PR_TRACE;
+    case RK_MAPPING:
+        return PR_MAPPING;
     default:
         return 0U;
     }
@@ -649,45 +826,63 @@ static bool workspace_has_trace(const CpCircuitWorkspace *ws, const char *id)
     return false;
 }
 
-static bool note_record_key(Parser *p)
+static void note_direct_key(Parser *p, PFrame *frame)
+{
+    unsigned bit = frame->key_ok ? record_key_bit(frame->key) : 0U;
+    if (bit == 0U) {
+        /* The record type can follow, so keep every type that permits it. */
+        p->rec.permitted_records &=
+            frame->key_ok ? permitted_key_records(frame->key) : 0U;
+        return;
+    }
+    if ((frame->seen_mask & bit) != 0U) {
+        record_error(&p->rec, "malformed_field",
+                     "A record contains a duplicate known field.");
+        return;
+    }
+    frame->seen_mask |= bit;
+    p->rec_mask |= bit;
+}
+
+static void note_unit_key(Parser *p, PFrame *frame)
+{
+    unsigned bit = 0U;
+    if (frame->key_ok && cp_text_is(frame->key, "unit")) {
+        bit = 1U;
+    } else if (frame->key_ok && cp_text_is(frame->key, "pins")) {
+        bit = 2U;
+    }
+    if (bit == 0U) {
+        p->rec.permitted_records = 0U;
+        return;
+    }
+    if ((frame->seen_mask & bit) != 0U) {
+        record_error(&p->rec, "malformed_field",
+                     "A unit mapping entry contains a duplicate field.");
+        return;
+    }
+    frame->seen_mask |= bit;
+}
+
+static void note_record_key(Parser *p)
 {
     PFrame *frame = &p->frames[p->depth - 1U];
-    if (!frame->key_ok || !frame->is_object) {
-        return true;
-    }
     if (p->depth == 2U) {
-        unsigned bit = record_key_bit(frame->key);
-        if (bit == 0U) {
-            return true;
-        }
-        if ((frame->seen_mask & bit) != 0U) {
-            record_error(&p->rec, "malformed_field",
-                         "A record contains a duplicate known field.");
-            return true;
-        }
-        frame->seen_mask |= bit;
-        p->rec_mask |= bit;
-        return true;
+        note_direct_key(p, frame);
+    } else if (p->depth == 4U && !p->frames[2].is_object
+               && cp_text_is(p->frames[1].key, "units")) {
+        note_unit_key(p, frame);
     }
-    if (p->depth == 4U && frame->map_unit >= 0
-        && cp_text_is(p->frames[1].key, "units")) {
-        unsigned bit = 0U;
-        if (cp_text_is(frame->key, "unit")) {
-            bit = 1U;
-        } else if (cp_text_is(frame->key, "pins")) {
-            bit = 2U;
-        }
-        if (bit == 0U) {
-            return true;
-        }
-        if ((frame->seen_mask & bit) != 0U) {
-            record_error(&p->rec, "malformed_field",
-                         "A unit mapping entry contains a duplicate field.");
-            return true;
-        }
-        frame->seen_mask |= bit;
+}
+
+/* Reject each internal connection value except an empty array. */
+static void note_internal_connection(Parser *p, bool array_begin)
+{
+    if (p->depth < 2U || !cp_text_is(p->frames[1].key, INTERNAL_CONNECTIONS)
+        || (p->depth == 2U && array_begin)) {
+        return;
     }
-    return true;
+    p->rec.permitted_records = 0U;
 }
 
 static bool required_fields(Parser *p, unsigned required)
@@ -975,6 +1170,11 @@ static bool commit_record(Parser *p)
     if (kind == RK_UNKNOWN) {
         return parser_fail(p, "unsupported_construct",
             "The record type is not supported by the Circuit JSON subset.",
+            RECOVERY_FIX);
+    }
+    if ((rec->permitted_records & permitted_record_bit(kind)) == 0U) {
+        return parser_fail(p, "unsupported_construct",
+            "A record contains a field or value that the subset does not support.",
             RECOVERY_FIX);
     }
     if ((p->rec_mask & ~allowed_mask(kind)) != 0U) {
@@ -1552,7 +1752,8 @@ static bool consume_key_token(Parser *p, const CpJsonToken *token,
         }
         frame->key[len] = '\0';
     }
-    return note_record_key(p);
+    note_record_key(p);
+    return true;
 }
 
 static bool consume_container_begin(Parser *p, bool is_obj)
@@ -1589,6 +1790,7 @@ static bool consume_container_begin(Parser *p, bool is_obj)
         return parser_fail(p, "limit_exceeded",
                            "JSON nesting exceeds 32 levels.", RECOVERY_LIMIT);
     }
+    note_internal_connection(p, (bool)(!is_obj));
     ContainerPlan plan;
     if (!plan_container(p, is_obj, &plan)) {
         return false;
@@ -1674,6 +1876,7 @@ static bool consume_scalar_token(Parser *p, const CpJsonToken *token,
             "Each top-level array element must be a JSON object.",
             RECOVERY_FIX);
     }
+    note_internal_connection(p, false);
     ScalarPlan plan;
     classify_scalar(p, &plan);
     switch (token->kind) {

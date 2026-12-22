@@ -1623,14 +1623,15 @@ static int boundary_json_depth(TestEnv *env)
 {
     CpText text;
     cp_text_init(&text, env->input, sizeof env->input);
-    cp_text_add(&text, "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\",\"x\":");
+    cp_text_add(&text, "[{\"type\":\"source_board\",\"x\":");
     for (unsigned i = 0U; i < 30U; ++i) {
         cp_text_char(&text, '[');
     }
     for (unsigned i = 0U; i < 30U; ++i) {
         cp_text_char(&text, ']');
     }
-    cp_text_add(&text, "},{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
+    cp_text_add(&text, "},{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+        "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]");
     if (text.failed) {
         return fail_text("boundary json depth", "generated input too large");
     }
@@ -3587,6 +3588,513 @@ static int run_populated_failure_cases(TestEnv *env, const char *dir)
     return 0;
 }
 
+/* Field policy: each accepted record and unit mapping entry is a target. The
+   base document connects both pins of a two-unit component, so a changed
+   component, pin, net or unit shows in the graph comparison. */
+typedef enum {
+    TG_GROUP = 0,
+    TG_COMPONENT,
+    TG_PORT,
+    TG_NET,
+    TG_TRACE,
+    TG_MAPPING,
+    TG_UNIT,
+    TG_IGNORED,
+    TG_NONE
+} FieldTarget;
+
+#define TB(target) (1U << (unsigned)(target))
+
+typedef struct {
+    const char *name;
+    const char *value;
+    unsigned targets;
+} PermittedField;
+
+typedef struct {
+    FieldTarget target;
+    const char *before;
+    const char *after;
+} FieldProbe;
+
+typedef struct {
+    FieldTarget target;
+    const char *name;
+} NearMissField;
+
+typedef struct {
+    const char *label;
+    const char *reason;
+    FieldProbe probe;
+} FieldPrecedenceCase;
+
+/* Independent copy of the documented lists in docs/circuit-json.md. */
+static const PermittedField permitted_fields[] = {
+    {"internally_connected_source_port_ids", "[]", TB(TG_COMPONENT)},
+    {"subcircuit_id", "\"some value\"", TB(TG_GROUP) | TB(TG_COMPONENT) | TB(TG_PORT) | TB(TG_NET) | TB(TG_TRACE)},
+    {"subcircuit_connectivity_map_key", "\"some value\"", TB(TG_PORT) | TB(TG_NET) | TB(TG_TRACE)},
+    {"display_name", "\"some value\"", TB(TG_COMPONENT) | TB(TG_TRACE)},
+    {"parent_subcircuit_id", "\"some value\"", TB(TG_GROUP)},
+    {"is_subcircuit", "true", TB(TG_GROUP)},
+    {"default_schematic_length_unit", "\"some value\"", TB(TG_GROUP)},
+    {"show_as_schematic_box", "true", TB(TG_GROUP)},
+    {"was_automatically_named", "true", TB(TG_GROUP)},
+    {"ftype", "\"some value\"", TB(TG_COMPONENT)},
+    {"manufacturer_part_number", "\"some value\"", TB(TG_COMPONENT)},
+    {"supplier_part_numbers", "{\"jlcpcb\":[\"C1\",\"C2\"]}", TB(TG_COMPONENT)},
+    {"display_value", "\"some value\"", TB(TG_COMPONENT)},
+    {"are_pins_interchangeable", "true", TB(TG_COMPONENT)},
+    {"capacitance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"capacity", "-1.5e-3", TB(TG_COMPONENT)},
+    {"channel_type", "\"some value\"", TB(TG_COMPONENT)},
+    {"color", "\"some value\"", TB(TG_COMPONENT)},
+    {"current", "-1.5e-3", TB(TG_COMPONENT)},
+    {"current_rating_amps", "-1.5e-3", TB(TG_COMPONENT)},
+    {"display_capacitance", "\"some value\"", TB(TG_COMPONENT)},
+    {"display_frequency", "\"some value\"", TB(TG_COMPONENT)},
+    {"display_inductance", "\"some value\"", TB(TG_COMPONENT)},
+    {"display_load_capacitance", "\"some value\"", TB(TG_COMPONENT)},
+    {"display_max_resistance", "\"some value\"", TB(TG_COMPONENT)},
+    {"display_resistance", "\"some value\"", TB(TG_COMPONENT)},
+    {"duty_cycle", "-1.5e-3", TB(TG_COMPONENT)},
+    {"equivalent_series_resistance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"fall_time", "-1.5e-3", TB(TG_COMPONENT)},
+    {"footprint_variant", "\"some value\"", TB(TG_COMPONENT)},
+    {"frequency", "-1.5e-3", TB(TG_COMPONENT)},
+    {"gender", "\"some value\"", TB(TG_COMPONENT)},
+    {"height", "-1.5e-3", TB(TG_COMPONENT)},
+    {"hole_diameter", "-1.5e-3", TB(TG_COMPONENT)},
+    {"inductance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"load_capacitance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"material", "\"some value\"", TB(TG_COMPONENT)},
+    {"max_current_rating", "-1.5e-3", TB(TG_COMPONENT)},
+    {"max_decoupling_trace_length", "-1.5e-3", TB(TG_COMPONENT)},
+    {"max_resistance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"max_voltage_rating", "-1.5e-3", TB(TG_COMPONENT)},
+    {"mosfet_mode", "\"some value\"", TB(TG_COMPONENT)},
+    {"pad_diameter", "-1.5e-3", TB(TG_COMPONENT)},
+    {"pad_shape", "\"some value\"", TB(TG_COMPONENT)},
+    {"peak_to_peak_current", "-1.5e-3", TB(TG_COMPONENT)},
+    {"peak_to_peak_voltage", "-1.5e-3", TB(TG_COMPONENT)},
+    {"period", "-1.5e-3", TB(TG_COMPONENT)},
+    {"phase", "-1.5e-3", TB(TG_COMPONENT)},
+    {"pin_count", "-1.5e-3", TB(TG_COMPONENT)},
+    {"pin_variant", "\"some value\"", TB(TG_COMPONENT)},
+    {"pulse_delay", "-1.5e-3", TB(TG_COMPONENT)},
+    {"pulse_width", "-1.5e-3", TB(TG_COMPONENT)},
+    {"resistance", "-1.5e-3", TB(TG_COMPONENT)},
+    {"rise_time", "-1.5e-3", TB(TG_COMPONENT)},
+    {"standard", "\"some value\"", TB(TG_COMPONENT)},
+    {"transistor_type", "\"some value\"", TB(TG_COMPONENT)},
+    {"voltage", "-1.5e-3", TB(TG_COMPONENT)},
+    {"voltage_rating_volts", "-1.5e-3", TB(TG_COMPONENT)},
+    {"wave_shape", "\"some value\"", TB(TG_COMPONENT)},
+    {"wavelength", "\"some value\"", TB(TG_COMPONENT)},
+    {"width", "-1.5e-3", TB(TG_COMPONENT)},
+    {"port_hints", "[\"pin1\",\"A\"]", TB(TG_PORT)},
+    {"most_frequently_referenced_by_name", "\"some value\"", TB(TG_PORT)},
+    {"is_input", "true", TB(TG_PORT)},
+    {"is_output", "true", TB(TG_PORT)},
+    {"is_bidirectional", "true", TB(TG_PORT)},
+    {"is_passive", "true", TB(TG_PORT)},
+    {"can_use_tri_state", "true", TB(TG_PORT)},
+    {"is_using_tri_state", "true", TB(TG_PORT)},
+    {"can_use_open_collector", "true", TB(TG_PORT)},
+    {"is_using_open_collector", "true", TB(TG_PORT)},
+    {"can_use_open_emitter", "true", TB(TG_PORT)},
+    {"is_using_open_emitter", "true", TB(TG_PORT)},
+    {"is_gpio", "true", TB(TG_PORT)},
+    {"highlight_color", "\"some value\"", TB(TG_PORT)},
+    {"must_be_connected", "true", TB(TG_PORT)},
+    {"provides_power", "true", TB(TG_PORT)},
+    {"requires_power", "true", TB(TG_PORT)},
+    {"provides_ground", "true", TB(TG_PORT)},
+    {"requires_ground", "true", TB(TG_PORT)},
+    {"provides_voltage", "-1.5e-3", TB(TG_PORT)},
+    {"requires_voltage", "-1.5e-3", TB(TG_PORT)},
+    {"required_voltage_tolerance", "-1.5e-3", TB(TG_PORT)},
+    {"do_not_connect", "true", TB(TG_PORT)},
+    {"include_in_board_pinout", "true", TB(TG_PORT)},
+    {"can_use_internal_pullup", "true", TB(TG_PORT)},
+    {"is_using_internal_pullup", "true", TB(TG_PORT)},
+    {"needs_external_pullup", "true", TB(TG_PORT)},
+    {"can_use_internal_pulldown", "true", TB(TG_PORT)},
+    {"is_using_internal_pulldown", "true", TB(TG_PORT)},
+    {"needs_external_pulldown", "true", TB(TG_PORT)},
+    {"can_use_open_drain", "true", TB(TG_PORT)},
+    {"is_using_open_drain", "true", TB(TG_PORT)},
+    {"can_use_push_pull", "true", TB(TG_PORT)},
+    {"is_using_push_pull", "true", TB(TG_PORT)},
+    {"should_have_decoupling_capacitor", "true", TB(TG_PORT)},
+    {"recommended_decoupling_capacitor_capacitance", "-1.5e-3", TB(TG_PORT)},
+    {"is_configured_for_i2c_sda", "true", TB(TG_PORT)},
+    {"is_configured_for_i2c_scl", "true", TB(TG_PORT)},
+    {"is_configured_for_spi_mosi", "true", TB(TG_PORT)},
+    {"is_configured_for_spi_miso", "true", TB(TG_PORT)},
+    {"is_configured_for_spi_sck", "true", TB(TG_PORT)},
+    {"is_configured_for_spi_cs", "true", TB(TG_PORT)},
+    {"is_configured_for_uart_tx", "true", TB(TG_PORT)},
+    {"is_configured_for_uart_rx", "true", TB(TG_PORT)},
+    {"supports_i2c_sda", "true", TB(TG_PORT)},
+    {"supports_i2c_scl", "true", TB(TG_PORT)},
+    {"supports_spi_mosi", "true", TB(TG_PORT)},
+    {"supports_spi_miso", "true", TB(TG_PORT)},
+    {"supports_spi_sck", "true", TB(TG_PORT)},
+    {"supports_spi_cs", "true", TB(TG_PORT)},
+    {"supports_uart_tx", "true", TB(TG_PORT)},
+    {"supports_uart_rx", "true", TB(TG_PORT)},
+    {"is_power", "true", TB(TG_NET)},
+    {"is_ground", "true", TB(TG_NET)},
+    {"is_digital_signal", "true", TB(TG_NET)},
+    {"is_analog_signal", "true", TB(TG_NET)},
+    {"is_positive_voltage_source", "true", TB(TG_NET)},
+    {"trace_width", "-1.5e-3", TB(TG_NET)},
+    {"min_trace_clearance", "-1.5e-3", TB(TG_NET)},
+    {"max_length", "-1.5e-3", TB(TG_TRACE)},
+    {"max_via_count", "-1.5e-3", TB(TG_TRACE)},
+    {"min_trace_thickness", "-1.5e-3", TB(TG_TRACE)}
+};
+
+static const NearMissField near_miss_fields[] = {
+    {TG_GROUP, "\"source_groupid\""},
+    {TG_GROUP, "\"parent_group_id\""},
+    {TG_GROUP, "\"parent_source_group_ids\""},
+    {TG_COMPONENT, "\"source_groupid\""},
+    {TG_COMPONENT, "\"unitcount\""},
+    {TG_COMPONENT, "\"Unit_count\""},
+    {TG_COMPONENT, "\"internally_connected_source_port_id\""},
+    {TG_COMPONENT, "\"internally_connected_source_port_ids \""},
+    {TG_COMPONENT, "\"ftypes\""},
+    {TG_COMPONENT, "\"ftype\\u0000\""},
+    {TG_PORT, "\"pin_numbers\""},
+    {TG_PORT, "\"source_net_ids\""},
+    {TG_PORT, "\"do_not_connects\""},
+    {TG_NET, "\"member_source_group_id\""},
+    {TG_NET, "\"connected_source_port_id\""},
+    {TG_TRACE, "\"connected_source_net_id\""},
+    {TG_TRACE, "\"connected_source_port_ids2\""},
+    {TG_MAPPING, "\"unit\""},
+    {TG_MAPPING, "\"unit_mapping\""},
+    {TG_UNIT, "\"pin\""},
+    {TG_UNIT, "\"units\""},
+    {TG_UNIT, "\"name\""},
+    {TG_UNIT, "\"unit \""}
+};
+
+static const char *const unlisted_names[] = {
+    "\"x\"", "\"\"", "\"types\"", "\"Name\"", "\"\\u00e9\"", "\"bad key\"",
+    "\"a_field_name_that_is_longer_than_the_sixty_three_byte_key_storage_of_the_importer\""
+};
+
+static const char *const unlisted_values[] = {
+    "\"text\"", "\"\"", "\"bad \\u00e9 token\"", "1", "-1.5e3", "true",
+    "false", "null", "[]", "{}", "[\"p1\",\"p2\"]", "[[\"p1\",\"p2\"]]",
+    "{\"type\":\"pcb_x\",\"unit\":[1]}"
+};
+
+static const char *const stated_connections[] = {
+    "[[\"p1\",\"p2\"]]", "[[\"p1\"]]", "[\"p1\",\"p2\"]", "[[]]", "[{}]",
+    "[1]", "[null]", "[false]", "{}", "{\"a\":[]}", "\"\"", "\"p1\"", "0",
+    "true", "null"
+};
+
+static void append_probe_open(CpText *text, const FieldProbe *probe,
+                              FieldTarget target, const char *open)
+{
+    cp_text_add(text, open);
+    if (probe->target == target) {
+        cp_text_add(text, probe->before);
+    }
+}
+
+static void append_probe_close(CpText *text, const FieldProbe *probe,
+                               FieldTarget target, const char *close)
+{
+    if (probe->target == target) {
+        cp_text_add(text, probe->after);
+    }
+    cp_text_add(text, close);
+}
+
+static int build_probe_text(TestEnv *env, const FieldProbe *probe, size_t *len)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    append_probe_open(&text, probe, TG_IGNORED, "[{");
+    cp_text_add(&text, "\"type\":\"source_board\"");
+    append_probe_close(&text, probe, TG_IGNORED, "},{");
+    append_probe_open(&text, probe, TG_GROUP, "");
+    cp_text_add(&text, "\"type\":\"source_group\",\"source_group_id\":\"g1\",\"name\":\"A\"");
+    append_probe_close(&text, probe, TG_GROUP, "},{");
+    append_probe_open(&text, probe, TG_COMPONENT, "");
+    cp_text_add(&text, "\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"U1\",\"source_group_id\":\"g1\",\"unit_count\":2");
+    append_probe_close(&text, probe, TG_COMPONENT, "},{");
+    append_probe_open(&text, probe, TG_PORT, "");
+    cp_text_add(&text, "\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1");
+    append_probe_close(&text, probe, TG_PORT,
+        "},{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"c1\",\"pin_number\":2},{");
+    append_probe_open(&text, probe, TG_NET, "");
+    cp_text_add(&text, "\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\"");
+    append_probe_close(&text, probe, TG_NET, "},{");
+    append_probe_open(&text, probe, TG_TRACE, "");
+    cp_text_add(&text, "\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"]");
+    append_probe_close(&text, probe, TG_TRACE, "},{");
+    append_probe_open(&text, probe, TG_MAPPING, "");
+    cp_text_add(&text, "\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"c1\",\"units\":[{\"unit\":1,\"pins\":[1]},{");
+    append_probe_open(&text, probe, TG_UNIT, "");
+    cp_text_add(&text, "\"unit\":2,\"pins\":[2]");
+    append_probe_close(&text, probe, TG_UNIT, "}]");
+    append_probe_close(&text, probe, TG_MAPPING, "}]");
+    if (text.failed) {
+        return fail_text("field probe", "generated input too large");
+    }
+    *len = text.len;
+    return 0;
+}
+
+static int expect_probe(TestEnv *env, const FieldProbe *probe,
+                        const char *reason, const char *label)
+{
+    size_t len = 0U;
+    if (build_probe_text(env, probe, &len) != 0) {
+        return 1;
+    }
+    if (reason != NULL) {
+        RejectCase item = {label, reason, env->input, len};
+        return expect_reject(env, &item);
+    }
+    if (expect_success_text(env, env->input, len, label) != 0) {
+        return 1;
+    }
+    if (graphs_equal(&env->graph_a, &env->graph_b) == 0) {
+        return fail_text(label, "an ignored field changed the graph");
+    }
+    return 0;
+}
+
+/* Put one member first and then last in the target object. */
+static int expect_member(TestEnv *env, FieldTarget target, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *value, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char before[256];
+    char after[256];
+    CpText text;
+    cp_text_init(&text, before, sizeof before);
+    cp_text_add(&text, name);
+    cp_text_char(&text, ':');
+    cp_text_add(&text, value);
+    cp_text_char(&text, ',');
+    CpText tail;
+    cp_text_init(&tail, after, sizeof after);
+    cp_text_char(&tail, ',');
+    cp_text_add(&tail, name);
+    cp_text_char(&tail, ':');
+    cp_text_add(&tail, value);
+    if (text.failed || tail.failed) {
+        return fail_text(name, "generated member too large");
+    }
+    const FieldProbe first = {target, before, ""};
+    const FieldProbe last = {target, "", after};
+    if (expect_probe(env, &first, reason, before) != 0) {
+        return 1;
+    }
+    return expect_probe(env, &last, reason, after);
+}
+
+static int check_probe_base(TestEnv *env)
+{
+    const FieldProbe none = {TG_NONE, "", ""};
+    size_t len = 0U;
+    if (build_probe_text(env, &none, &len) != 0
+        || import_text(env, env->input, len, &env->graph_b,
+                       "field probe base") != 0) {
+        return 1;
+    }
+    const CpCircuitGraph *graph = &env->graph_b;
+    int p1 = cp_circuit_find_port(graph, "p1");
+    int p2 = cp_circuit_find_port(graph, "p2");
+    if (graph->component_count != 1U || graph->pin_count != 2U
+        || graph->net_count != 1U || graph->net_pin_count != 1U
+        || cp_circuit_find_component(graph, "/", "c1") != 0
+        || p1 < 0 || p2 < 0 || graph->pins[(size_t)p1].net_index != 0
+        || graph->pins[(size_t)p2].net_index != -1
+        || graph->pins[(size_t)p1].unit != 1U
+        || graph->pins[(size_t)p2].unit != 2U) {
+        return fail_text("field probe base", "unexpected graph");
+    }
+    return 0;
+}
+
+/* A listed field imports in its own records and rejects in all others. */
+static int permitted_field_case(TestEnv *env, const PermittedField *field)
+{
+    char name[CP_CIRCUIT_ID_CAP + 2U];
+    CpText text;
+    cp_text_init(&text, name, sizeof name);
+    cp_text_char(&text, '"');
+    cp_text_add(&text, field->name);
+    cp_text_char(&text, '"');
+    if (text.failed) {
+        return fail_text(field->name, "generated name too large");
+    }
+    int failures = 0;
+    for (unsigned t = 0U; t <= (unsigned)TG_IGNORED; ++t) {
+        bool allowed = (bool)(t == (unsigned)TG_IGNORED
+                              || (field->targets & TB(t)) != 0U);
+        failures += expect_member(env, (FieldTarget)t, name, field->value,
+                                  allowed ? NULL : "unsupported_construct");
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+static int permitted_field_matrix(TestEnv *env)
+{
+    const size_t count = sizeof permitted_fields / sizeof permitted_fields[0];
+    int failures = 0;
+    for (size_t i = 0U; i < count; ++i) {
+        failures += permitted_field_case(env, &permitted_fields[i]);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+static int unlisted_field_matrix(TestEnv *env, const char *name,
+                                 FieldTarget target)
+{
+    const size_t count = sizeof unlisted_values / sizeof unlisted_values[0];
+    for (size_t v = 0U; v < count; ++v) {
+        if (expect_member(env, target, name, unlisted_values[v],
+                          "unsupported_construct") != 0
+            || expect_member(env, TG_IGNORED, name, unlisted_values[v],
+                             NULL) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int run_unlisted_field_cases(TestEnv *env)
+{
+    int failures = check_probe_base(env);
+    for (unsigned t = 0U; t <= (unsigned)TG_UNIT; ++t) {
+        for (size_t n = 0U;
+             n < sizeof unlisted_names / sizeof unlisted_names[0]; ++n) {
+            failures += unlisted_field_matrix(env, unlisted_names[n],
+                                              (FieldTarget)t);
+        }
+    }
+    for (size_t n = 0U;
+         n < sizeof near_miss_fields / sizeof near_miss_fields[0]; ++n) {
+        failures += unlisted_field_matrix(env, near_miss_fields[n].name,
+                                          near_miss_fields[n].target);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+static int run_permitted_field_cases(TestEnv *env)
+{
+    if (check_probe_base(env) != 0 || permitted_field_matrix(env) != 0) {
+        return 1;
+    }
+    for (size_t v = 0U;
+         v < sizeof unlisted_values / sizeof unlisted_values[0]; ++v) {
+        /* A permitted field is not interpreted, whatever its value type is. */
+        if (expect_member(env, TG_COMPONENT, "\"ftype\"", unlisted_values[v],
+                          NULL) != 0
+            || expect_member(env, TG_PORT, "\"port\\u005fhints\"",
+                             unlisted_values[v], NULL) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int run_internal_connection_cases(TestEnv *env)
+{
+    static const char name[] = "\"internally_connected_source_port_ids\"";
+    static const char stated_first[] =
+        "\"internally_connected_source_port_ids\":[[\"p1\",\"p2\"]],"
+        "\"internally_connected_source_port_ids\":[],";
+    int failures = check_probe_base(env);
+    failures += expect_member(env, TG_COMPONENT, name, "[]", NULL);
+    failures += expect_member(env, TG_COMPONENT, name, "[ \n]", NULL);
+    for (size_t v = 0U;
+         v < sizeof stated_connections / sizeof stated_connections[0]; ++v) {
+        failures += expect_member(env, TG_COMPONENT, name,
+                                  stated_connections[v],
+                                  "unsupported_construct");
+        failures += expect_member(env, TG_IGNORED, name,
+                                  stated_connections[v], NULL);
+    }
+    const FieldProbe repeated = {TG_COMPONENT, stated_first, ""};
+    failures += expect_probe(env, &repeated, "unsupported_construct",
+                             "repeated internal connection");
+    return failures == 0 ? 0 : 1;
+}
+
+static const FieldPrecedenceCase field_precedence_cases[] = {
+    {"unlisted before builder error", "builder_error",
+     {TG_COMPONENT, "\"x\":1,", ",\"error_type\":\"e\""}},
+    {"unlisted after builder error", "builder_error",
+     {TG_COMPONENT, "\"error_type\":\"e\",", ",\"x\":1"}},
+    {"unlisted before bad JSON", "invalid_json",
+     {TG_COMPONENT, "\"x\":1,", ",\"ftype\":01"}},
+    {"unlisted before bad UTF-8", "invalid_json",
+     {TG_COMPONENT, "\"x\":1,", ",\"ftype\":\"\xff\""}},
+    {"unlisted before depth limit", "limit_exceeded",
+     {TG_COMPONENT, "\"x\":1,",
+      ",\"ftype\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"}},
+    {"unlisted with conflicting types", "malformed_field",
+     {TG_COMPONENT, "\"x\":1,\"type\":\"source_net\",", ""}},
+    {"unlisted before wrong-record field", "unsupported_construct",
+     {TG_COMPONENT, "\"x\":1,", ",\"pin_number\":1"}},
+    {"unlisted after wrong-record field", "unsupported_construct",
+     {TG_COMPONENT, "\"pin_number\":1,", ",\"x\":1"}},
+    {"unlisted before duplicate field", "unsupported_construct",
+     {TG_COMPONENT, "\"x\":1,", ",\"name\":\"U2\""}},
+    {"unlisted after bad field value", "unsupported_construct",
+     {TG_PORT, "\"name\":\"bad token\",", ",\"x\":1"}},
+    {"unlisted unit field after bad unit", "unsupported_construct",
+     {TG_UNIT, "\"unit\":\"bad\",", ",\"x\":1"}},
+    {"port group identity stays rejected", "malformed_field",
+     {TG_PORT, "", ",\"source_group_id\":\"g1\""}}
+};
+
+/* An unlisted field wins over the unit limit at each entry position. */
+static int unlisted_unit_over_limit_case(TestEnv *env, bool field_first)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    cp_text_add(&text, "[{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"c1\",\"units\":[");
+    cp_text_add(&text, field_first ? "{\"x\":1}," : "");
+    append_empty_objects(&text, 33U);
+    cp_text_add(&text, field_first ? "]}]" : ",{\"x\":1}]}]");
+    if (text.failed) {
+        return fail_text("unit limit and field", "generated input too large");
+    }
+    RejectCase item = {"unit limit and field", "unsupported_construct",
+                       env->input, text.len};
+    return expect_reject(env, &item);
+}
+
+static int run_field_precedence_cases(TestEnv *env)
+{
+    static const RejectCase no_type = {
+        "unlisted without type", "malformed_record", "[{\"x\":1}]", 0U};
+    for (size_t i = 0U; i < sizeof field_precedence_cases
+         / sizeof field_precedence_cases[0]; ++i) {
+        const FieldPrecedenceCase *item = &field_precedence_cases[i];
+        if (expect_probe(env, &item->probe, item->reason, item->label) != 0) {
+            return 1;
+        }
+    }
+    if (expect_reject(env, &no_type) != 0
+        || unlisted_unit_over_limit_case(env, true) != 0
+        || unlisted_unit_over_limit_case(env, false) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
 typedef int (*EnvGroupRunner)(TestEnv *env);
 
 static int run_env_groups(TestEnv *env, int *checks)
@@ -3606,7 +4114,11 @@ static int run_env_groups(TestEnv *env, int *checks)
         run_precedence_cases,
         run_type_classification_cases,
         run_required_identity_cases,
-        run_null_storage_cases
+        run_null_storage_cases,
+        run_unlisted_field_cases,
+        run_permitted_field_cases,
+        run_internal_connection_cases,
+        run_field_precedence_cases
     };
     int failures = 0;
     for (size_t i = 0U; i < sizeof groups / sizeof groups[0]; ++i) {
