@@ -374,8 +374,22 @@ static bool replace_text(char *line, size_t cap, const char *from, const char *t
                            bounded_len(from, 2048U), to);
 }
 
-static bool upgrade_line(char *line, size_t cap, bool corrupt)
+/* The new format of a symbol library, with one change that a test asks for. */
+static bool upgrade_library_line(char *line, size_t cap, bool corrupt)
 {
+    if (!replace_text(line, cap, "(version 20231120)", "(version 20251024)")
+        || !replace_text(line, cap, "(version 20241209)", "(version 20251024)")) {
+        return false;
+    }
+    return (bool)(!corrupt
+                  || replace_text(line, cap, "(number \"1\"", "(number \"9\""));
+}
+
+static bool upgrade_line(char *line, size_t cap, bool library, bool corrupt) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (library) {
+        return upgrade_library_line(line, cap, corrupt);
+    }
     if (!replace_text(line, cap, "(version 20231120)", "(version 20260306)")) {
         return false;
     }
@@ -383,7 +397,7 @@ static bool upgrade_line(char *line, size_t cap, bool corrupt)
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool copy_upgrade_lines(FILE *in, FILE *out, bool corrupt)
+static bool copy_upgrade_lines(FILE *in, FILE *out, bool library, bool corrupt)
 {
     char line[2048];
     for (unsigned i = 0U; i < 4096U; ++i) {
@@ -393,7 +407,7 @@ static bool copy_upgrade_lines(FILE *in, FILE *out, bool corrupt)
         if (find_text(line, "\n") == NULL && feof(in) == 0) {
             return false;
         }
-        if (!upgrade_line(line, sizeof line, corrupt) || fputs(line, out) == EOF) {
+        if (!upgrade_line(line, sizeof line, library, corrupt) || fputs(line, out) == EOF) {
             return false;
         }
     }
@@ -428,12 +442,12 @@ static int open_upgrade(UpgradeFiles *files, const char *path)
     return 2;
 }
 
-static int rewrite_upgrade_file(const char *path, bool corrupt)
+static int rewrite_upgrade_file(const char *path, bool library, bool corrupt) // NOLINT(bugprone-easily-swappable-parameters)
 {
     UpgradeFiles files = {NULL, NULL, {0}};
     int status = open_upgrade(&files, path);
     if (status == 0) {
-        bool copied = copy_upgrade_lines(files.in, files.out, corrupt);
+        bool copied = copy_upgrade_lines(files.in, files.out, library, corrupt);
         bool in_ok = fclose(files.in) == 0;
         bool out_ok = fclose(files.out) == 0;
         if (!copied || !in_ok || !out_ok) {
@@ -888,7 +902,9 @@ static int apply_upgrade_stage_modes(const char *directory,
 
 static int run_upgrade_stub(const char *directory, int argc, char **argv)
 {
-    if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
+    bool library = (bool)(argc == 4 && cp_text_is(argv[1], "sym"));
+    if (argc != 4 || (!library && !cp_text_is(argv[1], "sch"))
+        || !cp_text_is(argv[2], "upgrade")) {
         return 2;
     }
     if (marker_present(directory, "stub-create-destination")
@@ -935,8 +951,9 @@ static int run_upgrade_stub(const char *directory, int argc, char **argv)
     if (marker_present(directory, "stub-upgrade-noop")) {
         return print_line("Schematic file was not updated");
     }
-    bool corrupt = marker_present(directory, "stub-upgrade-corrupt");
-    if (rewrite_upgrade_file(argv[3], corrupt) != 0) {
+    bool corrupt = marker_present(directory, library
+        ? "stub-upgrade-corrupt-library" : "stub-upgrade-corrupt");
+    if (rewrite_upgrade_file(argv[3], library, corrupt) != 0) {
         return 2;
     }
     return print_line("Successfully saved schematic file using the latest format");
@@ -1054,7 +1071,8 @@ static int run_stub(const char *directory, int argc, char **argv)
         return status;
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2
-        && cp_text_is(argv[1], "sch")) {
+        && (cp_text_is(argv[1], "sch") || (cp_text_is(argv[1], "sym")
+            && argc >= 3 && cp_text_is(argv[2], "upgrade")))) {
         int upgrade_status = run_upgrade_stub(directory, argc, argv);
 #ifndef COPPERLINE_TEST_WINDOWS
         if (upgrade_status == 0 && argc == 4

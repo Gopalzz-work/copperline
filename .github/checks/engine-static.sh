@@ -85,6 +85,7 @@ sources=(
   engine/src/mcp_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
+  engine/src/library_convert.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c

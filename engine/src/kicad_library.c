@@ -562,7 +562,26 @@ CpKlibStatus cp_klib_reader_init(CpKlibReader *reader, const char *text,
         return CP_KLIB_MALFORMED;
     }
     reader->version = 0U;
+    reader->older = false;
     return cp_walk_open(&reader->reader, text, len, "kicad_symbol_lib");
+}
+
+CpKlibStatus cp_klib_reader_init_older(CpKlibReader *reader, const char *text,
+                                       size_t len)
+{
+    CpKlibStatus status = cp_klib_reader_init(reader, text, len);
+    if (status == CP_KLIB_OK) {
+        reader->older = true;
+    }
+    return status;
+}
+
+static bool format_ok(const CpKlibReader *reader)
+{
+    unsigned expected = cp_adapter_symbol_format();
+    return (bool)(reader->version == expected
+                  || (reader->older && reader->version > 0U
+                      && reader->version < expected));
 }
 
 /* The end of the library must have the supported format. */
@@ -572,13 +591,12 @@ static CpKlibStatus end_library(CpKlibReader *reader)
     if (status != CP_KLIB_OK) {
         return status;
     }
-    return reader->version == cp_adapter_symbol_format() ? CP_KLIB_END
-                                                         : CP_KLIB_FORMAT;
+    return format_ok(reader) ? CP_KLIB_END : CP_KLIB_FORMAT;
 }
 
 static CpKlibStatus start_symbol(CpKlibReader *reader, CpKlibSymbol *symbol)
 {
-    if (reader->version != cp_adapter_symbol_format()) {
+    if (!format_ok(reader)) {
         return CP_KLIB_FORMAT;
     }
     /* The group starts at the parenthesis before the keyword. */

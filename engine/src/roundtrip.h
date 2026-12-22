@@ -5,7 +5,11 @@
 #include <stddef.h>
 #include "cp_limits.h"
 #include "inspect.h"
+#include "library_convert.h"
 #include "status.h"
+
+/* Each sheet, each converted symbol library, and the recorded profile. */
+enum { CP_RT_MAX_CHANGED = CP_MAX_SHEETS + CP_CONVERT_MAX_LIBRARIES + 1 };
 
 typedef enum {
     CP_RT_MODE_ROUND_TRIP = 0,
@@ -85,7 +89,11 @@ typedef struct {
     size_t source_format_count;
     char converted_sheets[CP_MAX_SHEETS][CP_SHEET_FILE_CAP];
     size_t converted_sheet_count;
-    char changed_files[CP_MAX_SHEETS + 1U][CP_SHEET_FILE_CAP];
+    unsigned source_symbol_formats[CP_CONVERT_MAX_LIBRARIES];
+    size_t source_symbol_format_count;
+    char converted_libraries[CP_CONVERT_MAX_LIBRARIES][CP_SHEET_FILE_CAP];
+    size_t converted_library_count;
+    char changed_files[CP_RT_MAX_CHANGED][CP_SHEET_FILE_CAP];
     size_t changed_count;
     char summary[CP_SUMMARY_CAP];
 } CpRoundtripResult;

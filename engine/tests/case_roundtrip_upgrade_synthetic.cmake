@@ -631,16 +631,88 @@ cp_make_old_project("${base}/k3-old-lib")
 file(READ "${base}/k3-old-lib/roundtrip-local.kicad_sym" old_lib)
 string(REPLACE "(version 20251024)" "(version 20231120)" old_lib "${old_lib}")
 file(WRITE "${base}/k3-old-lib/roundtrip-local.kicad_sym" "${old_lib}")
+string(REPLACE "(version 20231120)" "(version 20241209)" second_lib "${old_lib}")
+file(MAKE_DIRECTORY "${base}/k3-old-lib/lib")
+file(WRITE "${base}/k3-old-lib/lib/second.kicad_sym" "${second_lib}")
 cp_snapshot("${base}/k3-old-lib" k3_old_lib_before)
 cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_old_lib err_old_lib res_old_lib
   roundtrip "${base}/k3-old-lib" --copy "${base}/copy-k3-old-lib" --convert)
-cp_expect_error("${res_old_lib}" "${out_old_lib}" "4" "unsupported_format"
-  "unsupported_format" "old local symbol format")
+cp_assert_eq("${res_old_lib}" "0" "old local symbol format exit (${out_old_lib})")
 cp_assert_empty_stderr("${err_old_lib}" "old local symbol format")
-cp_assert_no_partial_output("${base}/copy-k3-old-lib" "old local symbol format")
+cp_json_length("${out_old_lib}" old_lib_count "conversion" "converted_libraries")
+cp_assert_eq("${old_lib_count}" "2" "old local symbol format library count")
+cp_json_length("${out_old_lib}" old_lib_formats "conversion" "source_symbol_formats")
+cp_assert_eq("${old_lib_formats}" "2" "old local symbol format source formats")
+cp_json_assert_eq("${out_old_lib}" "20251024" "old local symbol format target"
+  "conversion" "target_symbol_format")
+cp_json_assert_eq("${out_old_lib}" "20251024" "old local symbol format of the copy"
+  "formats" "symbol")
+cp_json_length("${out_old_lib}" old_lib_changed "changed_files")
+cp_assert_eq("${old_lib_changed}" "5" "old local symbol format changed files")
+string(REPLACE "(version 20231120)" "(version 20251024)" new_lib "${old_lib}")
+foreach(rel roundtrip-local.kicad_sym lib/second.kicad_sym)
+  file(READ "${base}/copy-k3-old-lib/${rel}" converted_lib)
+  cp_assert_eq("${converted_lib}" "${new_lib}" "converted bytes of ${rel}")
+endforeach()
 cp_snapshot("${base}/k3-old-lib" k3_old_lib_after)
 cp_assert_unchanged("${k3_old_lib_before}" "${k3_old_lib_after}"
   "old local symbol format source preservation")
+
+# Only the library is older. The sheets and all other files stay.
+cp_prepare_roundtrip_project("${base}/k3-lib-only")
+file(WRITE "${base}/k3-lib-only/roundtrip-local.kicad_sym" "${old_lib}")
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_lib_only err_lib_only res_lib_only
+  roundtrip "${base}/k3-lib-only" --copy "${base}/copy-k3-lib-only" --convert)
+cp_assert_eq("${res_lib_only}" "0" "old library only exit (${out_lib_only})")
+cp_json_length("${out_lib_only}" lib_only_changed "changed_files")
+cp_assert_eq("${lib_only_changed}" "1" "old library only changed files")
+cp_json_assert_eq("${out_lib_only}" "roundtrip-local.kicad_sym"
+  "old library only changed file" "changed_files" 0)
+
+# KiCad changed a pin number, or did not convert the library.
+foreach(mode corrupt noop)
+  file(COPY "${base}/upgrade/" DESTINATION "${base}/upgrade-library-${mode}")
+endforeach()
+file(WRITE "${base}/upgrade-library-corrupt/bin/stub-upgrade-corrupt-library" "corrupt\n")
+file(WRITE "${base}/upgrade-library-noop/bin/stub-upgrade-noop" "noop\n")
+foreach(row "corrupt;conversion_mismatch" "noop;conversion_incomplete")
+  list(GET row 0 mode)
+  list(GET row 1 reason)
+  cp_run_stub("${base}/upgrade-library-${mode}" "${base}/empty" "${base}/cwd"
+    out_lib_bad err_lib_bad res_lib_bad
+    roundtrip "${base}/k3-lib-only" --copy "${base}/copy-k3-lib-${mode}" --convert)
+  cp_expect_error("${res_lib_bad}" "${out_lib_bad}" "5" "external_tool_failure"
+    "${reason}" "library conversion ${mode}")
+  string(FIND "${out_lib_bad}" "roundtrip-local.kicad_sym" named)
+  if(named EQUAL -1)
+    message(FATAL_ERROR "library conversion ${mode} names no library: ${out_lib_bad}")
+  endif()
+  cp_assert_no_partial_output("${base}/copy-k3-lib-${mode}" "library conversion ${mode}")
+endforeach()
+
+# One library more than the budget.
+cp_prepare_roundtrip_project("${base}/k3-many-libs")
+foreach(number RANGE 1 17)
+  file(WRITE "${base}/k3-many-libs/old-${number}.kicad_sym" "${old_lib}")
+endforeach()
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_many err_many res_many
+  roundtrip "${base}/k3-many-libs" --copy "${base}/copy-k3-many-libs" --convert)
+cp_expect_error("${res_many}" "${out_many}" "2" "invalid_input"
+  "limit_exceeded" "too many old local libraries")
+file(REMOVE "${base}/k3-many-libs/old-17.kicad_sym")
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_many err_many res_many
+  roundtrip "${base}/k3-many-libs" --copy "${base}/copy-k3-many-libs" --convert)
+cp_assert_eq("${res_many}" "0" "sixteen old local libraries (${out_many})")
+
+# A library of a newer KiCad stays refused.
+cp_make_old_project("${base}/k3-new-lib")
+string(REPLACE "(version 20231120)" "(version 20991231)" future_lib "${old_lib}")
+file(WRITE "${base}/k3-new-lib/roundtrip-local.kicad_sym" "${future_lib}")
+cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out_new_lib err_new_lib res_new_lib
+  roundtrip "${base}/k3-new-lib" --copy "${base}/copy-k3-new-lib" --convert)
+cp_expect_error("${res_new_lib}" "${out_new_lib}" "4" "unsupported_format"
+  "unsupported_format" "newer local symbol format")
+cp_assert_no_partial_output("${base}/copy-k3-new-lib" "newer local symbol format")
 
 cp_make_old_project("${base}/k3-old-table")
 file(READ "${base}/k3-old-table/sym-lib-table" old_table)
@@ -735,7 +807,7 @@ file(WRITE "${base}/rt-old-lib/roundtrip-local.kicad_sym" "${rt_lib}")
 cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd" out_rt_lib err_rt_lib res_rt_lib
   roundtrip "${base}/rt-old-lib" --copy "${base}/copy-rt-old-lib")
 cp_expect_error("${res_rt_lib}" "${out_rt_lib}" "4" "unsupported_format"
-  "unsupported_format" "old local symbol format round trip")
+  "format_conversion_required" "old local symbol format round trip")
 cp_assert_no_partial_output("${base}/copy-rt-old-lib" "old local symbol format round trip")
 
 cp_prepare_roundtrip_project("${base}/k2-old-table")

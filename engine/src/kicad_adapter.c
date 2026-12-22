@@ -868,16 +868,16 @@ void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *repo
     }
 }
 
-bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path, // NOLINT(bugprone-easily-swappable-parameters)
-                             const char *argv[5])
+bool cp_adapter_upgrade_argv(const char *cli, const char *path, // NOLINT(bugprone-easily-swappable-parameters)
+                             bool library, const char *argv[5])
 {
-    if (cli == NULL || sheet_path == NULL || argv == NULL) {
+    if (cli == NULL || path == NULL || argv == NULL) {
         return false;
     }
     argv[0] = cli;
-    argv[1] = "sch";
+    argv[1] = library ? "sym" : "sch";
     argv[2] = "upgrade";
-    argv[3] = sheet_path;
+    argv[3] = path;
     argv[4] = NULL;
     return true;
 }

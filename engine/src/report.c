@@ -773,6 +773,18 @@ static void rt_write_string_array(Rw *w, const char *items,
     rw_char(w, ']');
 }
 
+static void rt_write_versions(Rw *w, const unsigned *versions, size_t count)
+{
+    rw_char(w, '[');
+    for (size_t i = 0U; i < count; ++i) {
+        if (i > 0U) {
+            rw_char(w, ',');
+        }
+        rw_uint(w, (unsigned long long)versions[i]);
+    }
+    rw_char(w, ']');
+}
+
 static void rt_write_conversion(Rw *w, const CpRoundtripResult *result)
 {
     bool first = true;
@@ -781,20 +793,23 @@ static void rt_write_conversion(Rw *w, const CpRoundtripResult *result)
     rw_pair_bool(w, &first, "performed", result->conversion_performed);
     rw_comma(w, &first);
     rw_key(w, "source_schematic_formats");
-    rw_char(w, '[');
-    for (size_t i = 0U; i < result->source_format_count; ++i) {
-        if (i > 0U) {
-            rw_char(w, ',');
-        }
-        rw_uint(w, (unsigned long long)result->source_formats[i]);
-    }
-    rw_char(w, ']');
+    rt_write_versions(w, result->source_formats, result->source_format_count);
     rw_pair_uint(w, &first, "target_schematic_format",
                  (unsigned long long)result->format_schematic);
     rw_comma(w, &first);
     rw_key(w, "converted_sheets");
     rt_write_string_array(w, &result->converted_sheets[0][0],
                           (unsigned long long)result->converted_sheet_count);
+    rw_comma(w, &first);
+    rw_key(w, "source_symbol_formats");
+    rt_write_versions(w, result->source_symbol_formats,
+                      result->source_symbol_format_count);
+    rw_pair_uint(w, &first, "target_symbol_format",
+                 (unsigned long long)cp_adapter_symbol_format());
+    rw_comma(w, &first);
+    rw_key(w, "converted_libraries");
+    rt_write_string_array(w, &result->converted_libraries[0][0],
+                          (unsigned long long)result->converted_library_count);
     rw_pair_bool(w, &first, "semantic_identity_preserved",
                  result->semantic_identity_preserved);
     rw_char(w, '}');

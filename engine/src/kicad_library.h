@@ -126,6 +126,7 @@ typedef struct {
 typedef struct {
     CpSexprReader reader;
     unsigned version;
+    bool older; /* Also read the formats before the profile format. */
 } CpKlibReader;
 
 CpKlibStatus cp_klib_table_parse(const char *text, size_t len, bool symbols,
@@ -136,6 +137,8 @@ size_t cp_klib_table_find(const CpKlibTable *table, const char *name);
 /* Read the symbols of one library in file order. */
 CpKlibStatus cp_klib_reader_init(CpKlibReader *reader, const char *text,
                                  size_t len);
+CpKlibStatus cp_klib_reader_init_older(CpKlibReader *reader, const char *text,
+                                       size_t len);
 CpKlibStatus cp_klib_reader_next(CpKlibReader *reader, CpKlibSymbol *symbol);
 /* Read again one symbol definition that starts at offset start. */
 CpKlibStatus cp_klib_symbol_at(const char *text, size_t len, size_t start,

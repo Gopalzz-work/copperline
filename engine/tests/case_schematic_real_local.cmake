@@ -68,31 +68,82 @@ electrical_rules("${base}/saved" dual-switch)
 file(GLOB rescue "${base}/saved/*rescue*")
 cp_assert_eq("${rescue}" "" "switch: no rescue library")
 
-# K3: the same project with sheets in the format of KiCad 9. The conversion copy keeps the
-# nets, the fields and the identifiers, and the old files stay.
+# K3: the same project with its sheets and its library in the formats of KiCad 9.
+# The conversion copy keeps the nets, the fields and the identifiers.
 file(COPY "${base}/moved/" DESTINATION "${base}/old")
 file(REMOVE_RECURSE "${base}/old/copperline-review")
-file(GLOB old "${base}/old/copperline-*.json" "${base}/old/*.kicad_prl")
+file(GLOB old "${base}/old/copperline-*" "${base}/old/*.kicad_prl")
 file(REMOVE ${old})
-file(GLOB old "${base}/old/*.kicad_sch")
+file(GLOB old "${base}/old/*.kicad_sch" "${base}/old/*.kicad_sym")
 foreach(file IN LISTS old)
   file(READ "${file}" text)
   string(REGEX REPLACE
     "\n\t*\\((show_name no|do_not_autoplace no|in_pos_files yes|duplicate_pin_numbers_are_jumpers no|body_style 1)\\)"
     "" text "${text}")
   string(REPLACE "(version 20260306)" "(version 20250114)" text "${text}")
+  string(REPLACE "(version 20251024)" "(version 20241209)" text "${text}")
   string(REPLACE "(generator_version \"10.0\")" "(generator_version \"9.0\")"
     text "${text}")
   file(WRITE "${file}" "${text}")
 endforeach()
-cp_snapshot("${base}/old" before)
 copperline("upgrade" 0 roundtrip "${base}/old" --copy "${base}/new" --convert)
-cp_snapshot("${base}/old" after)
-cp_assert_unchanged("${before}" "${after}" "upgrade: original files")
+cp_json_assert_eq("${out}" "Copperline_Local.kicad_sym" "upgrade: library"
+  conversion converted_libraries 0)
 kicad_nets("${base}/new" dual-switch nets upgraded)
 cp_assert_eq("${nets}" "${switch_nets}" "upgrade: nets")
 cp_assert_eq("${upgraded}" "${components}" "upgrade: components")
 electrical_rules("${base}/new" dual-switch)
+
+# K3: a project in the formats of KiCad 9 throughout: two sheets, a local
+# library, both tables, a part with two units on two sheets, values with
+# quotation marks and other characters.
+set(kicad9_nets "R1.1
+R1.2 U1.1
+R2.1 U1.2
+R2.2 U1.3
+U1.4
+")
+set(source "${FIXTURES}/kicad9-mini")
+function(assert_text text part label)
+  string(FIND "${text}" "${part}" at)
+  if(at EQUAL -1)
+    message(FATAL_ERROR "${label}: no ${part} in ${text}")
+  endif()
+endfunction()
+foreach(row "kicad9-mini.kicad_sch;20250114" "sheets/second.kicad_sch;20250114"
+    "Kicad9_Local.kicad_sym;20241209" "sym-lib-table;7" "fp-lib-table;7")
+  list(GET row 0 name)
+  list(GET row 1 version)
+  file(READ "${source}/${name}" text)
+  assert_text("${text}" "(version ${version})" "KiCad 9 fixture: ${name}")
+endforeach()
+file(COPY "${source}/" DESTINATION "${base}/nine")
+cp_snapshot("${base}/nine" before)
+copperline("KiCad 9" 0 roundtrip "${base}/nine" --copy "${base}/ten" --convert)
+cp_snapshot("${base}/nine" after)
+cp_assert_unchanged("${before}" "${after}" "KiCad 9: original files")
+cp_json_length("${out}" count changed_files)
+cp_assert_eq("${count}" "3" "KiCad 9: changed files")
+foreach(name IN ITEMS sym-lib-table fp-lib-table kicad9-mini.kicad_pro)
+  cp_assert_file_equal("${base}/nine/${name}" "${base}/ten/${name}"
+    "KiCad 9: ${name}")
+endforeach()
+kicad_nets("${base}/ten" kicad9-mini nets upgraded)
+cp_assert_eq("${nets}" "${kicad9_nets}" "KiCad 9: nets")
+foreach(text IN ITEMS "<value>10k \"1 %\" Ω</value>"
+    "<value>DUAL \"é\"</value>" "<value>4k7</value>")
+  assert_text("${upgraded}" "${text}" "KiCad 9: value")
+endforeach()
+# No warning about a definition: each embedded symbol is that of the library.
+electrical_rules("${base}/ten" kicad9-mini)
+# KiCad reads and writes the converted library without a further change.
+file(COPY "${base}/ten/Kicad9_Local.kicad_sym" DESTINATION "${base}/again")
+kicad("KiCad 9: library re-save" sym upgrade --force
+  "${base}/again/Kicad9_Local.kicad_sym")
+cp_assert_file_equal("${base}/ten/Kicad9_Local.kicad_sym"
+  "${base}/again/Kicad9_Local.kicad_sym" "KiCad 9: library re-save")
+file(GLOB_RECURSE rescue "${base}/ten/*rescue*")
+cp_assert_eq("${rescue}" "" "KiCad 9: no rescue library")
 
 check_installation()
 message(STATUS "PASS installed_schematic_real_local")

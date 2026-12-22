@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "schem_harness.h"
+#include "../src/library_convert.h"
 #include "../src/schem_values.h"
 #include "../src/schem_run.h"
 #include "../src/text.h"
@@ -893,6 +894,98 @@ static void test_library_match(TestState *state)
                "match: no definition");
 }
 
+/* The same library in the format of KiCad 9 and in that of KiCad 10. The second
+ * text has the changes that kicad-cli 10.0.8 sym upgrade makes. */
+static const char library_nine[] =
+    "(kicad_symbol_lib (version 20241209) (generator \"kicad_symbol_editor\")\n"
+    "(symbol \"A\" (pin_numbers (hide yes)) (exclude_from_sim no) (in_bom yes)\n"
+    "(property \"Reference\" \"U\" (at 0 1 0) (effects (font (size 1 1))))\n"
+    "(property \"Value\" \"A \\\"b\\\" Ω\" (at 0 2 0) (effects (font (size 1 1))))\n"
+    "(property \"Datasheet\" \"~\" (at 0 3 0) (effects (font (size 1 1)) (hide yes)))\n"
+    "(symbol \"A_0_1\" (rectangle (start 0 0) (end 1 1)) (circle (radius 2)))\n"
+    "(symbol \"A_1_1\" (pin input line (at 0 4 90) (length 2) hide\n"
+    "(name \"~\" (effects (font (size 1 1)))) (number \"1\" (effects (font (size 1 1)))))\n"
+    "(pin output line (at 0 5 90) (length 2) (name \"Q\" (effects (font (size 1 1))))\n"
+    "(number \"2\" (effects (font (size 1 1)) (hide yes))))))\n"
+    "(symbol \"B\" (extends \"A\") (property \"Value\" \"B\" (at 0 2 0) (hide yes))))\n";
+static const char library_ten[] =
+    "(kicad_symbol_lib (version 20251024) (generator \"kicad_symbol_editor\")\n"
+    "(symbol \"B\" (extends \"A\") (property \"Value\" \"B\" (at 0 2 0) (hide yes))\n"
+    "(property \"Description\" \"\" (at 0 0 0)))\n"
+    "(symbol \"A\" (pin_numbers (hide yes)) (exclude_from_sim no) (in_bom yes)\n"
+    "(in_pos_files yes) (duplicate_pin_numbers_are_jumpers no)\n"
+    "(property \"Reference\" \"U\" (at 0 1 0) (show_name no) (effects (font (size 1 1))))\n"
+    "(property \"Value\" \"A \\\"b\\\" Ω\" (at 0 2 0) (do_not_autoplace no) (effects (font (size 1 1))))\n"
+    "(property \"Datasheet\" \"\" (at 0 3 0) (show_name no) (hide yes) (effects (font (size 1 1))))\n"
+    "(symbol \"A_0_1\" (circle (radius 2)) (rectangle (start 0 0) (end 1 1)))\n"
+    "(symbol \"A_1_1\" (pin input line (at 0 4 90) (length 2) (hide yes)\n"
+    "(name \"\" (effects (font (size 1 1)))) (number \"1\" (effects (font (size 1 1)))))\n"
+    "(pin output line (at 0 5 90) (length 2) (name \"Q\" (effects (font (size 1 1))))\n"
+    "(number \"2\" (effects (font (size 1 1)) (hide yes))))) (embedded_fonts no)))\n";
+
+/* The comparison after a conversion accepts the changes of the format only. */
+static void test_library_convert(TestState *state)
+{
+    static CpConvertWork work;
+    static char after[8192];
+    static const struct {
+        const char *from;
+        const char *to;
+    } edits[] = {
+        {"(version 20251024)", "(version 20991231)"},
+        {"(symbol \"B\"", "(symbol \"C\""},
+        {"(extends \"A\")", "(extends \"D\")"},
+        {"(in_bom yes)", "(in_bom no)"},
+        {"(in_bom yes)", ""},
+        {"(in_pos_files yes)", "(in_pos_files no)"},
+        {"(in_pos_files yes)", "(in_pos_files yes) (power)"},
+        {"are_jumpers no", "are_jumpers yes"},
+        {"\"Description\" \"\"", "\"Description\" \"new\""},
+        {"\"Reference\" \"U\"", "\"Reference\" \"\""},
+        {"\"Reference\" \"U\" (at 0 1 0)", "\"Reference\" \"U\" (at 0 1 90)"},
+        {"\"b\\\" Ω", "\"b\\\" O"},
+        {"\"Datasheet\" \"\" (at 0 3 0) (show_name no) (hide yes)",
+         "\"Datasheet\" \"\" (at 0 3 0) (show_name no)"},
+        {"\"Datasheet\" \"\" (at 0 3 0)", "\"Datasheet\" \"\" (at 0 3 1)"},
+        {"\"Datasheet\" \"\"", "\"Datasheet\" \"x\""},
+        {"(circle (radius 2))", "(circle (radius 3))"},
+        {"(circle (radius 2))", ""},
+        {"(circle (radius 2))", "(circle (radius 2)) (circle (radius 2))"},
+        {"\"A_0_1\"", "\"A_2_1\""},
+        {"pin input", "pin output"},
+        {"(number \"1\"", "(number \"3\""},
+        {"(length 2) (hide yes)", "(length 2)"},
+        {"(length 2) (hide yes)", "(length 2) (hide no)"},
+        {"(length 2) (hide yes)\n(name \"\" (effects (font (size 1 1))))",
+         "(length 2)\n(name \"\" (effects (font (size 1 1)) (hide yes)))"},
+        {"(name \"\"", "(name \"x\""},
+        {"(name \"Q\"", "(name \"\""},
+        {"(at 0 5 90)", "(at 0 5.1 90)"},
+        {"(symbol \"B\" (extends \"A\")",
+         "(symbol \"N\" (in_bom yes)) (symbol \"B\" (extends \"A\")"}};
+    size_t before = sizeof library_nine - 1U;
+    size_t length = sizeof library_ten - 1U;
+    check_cond(state, cp_library_same(library_nine, before, library_ten, length,
+                                      &work) && work.symbol_name[0] == '\0',
+               "convert: format changes only");
+    check_cond(state, cp_library_same(library_nine, before, library_nine, before,
+                                      &work), "convert: same text");
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        (void)memcpy(after, library_ten, sizeof library_ten);
+        check_cond(state, harness_edit(after, sizeof after, edits[i].from,
+                                       edits[i].to)
+                   && !cp_library_same(library_nine, before, after,
+                                       strlen(after), &work), edits[i].to);
+    }
+    check_cond(state, !cp_library_same(NULL, 0U, library_ten, length, &work)
+               && !cp_library_same(library_nine, before, NULL, 0U, &work)
+               && !cp_library_same(library_nine, before, library_ten, length,
+                                   NULL)
+               && !cp_library_same("(", 1U, library_ten, length, &work)
+               && !cp_library_same(library_nine, before, library_ten,
+                                   length - 4U, &work), "convert: bad input");
+}
+
 /* The exact conversion of a JSON number to the notation of KiCad. */
 static void test_amounts(TestState *state)
 {
@@ -1080,6 +1173,7 @@ int main(void)
     test_old_manifest(&state);
     test_derived(&state);
     test_library_match(&state);
+    test_library_convert(&state);
     test_old_find(&state);
     test_differences(&state);
     test_difference_limits(&state);
