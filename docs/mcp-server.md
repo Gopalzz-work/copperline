@@ -120,7 +120,7 @@ The IDs of open items are stable. The same input gives the same IDs, and they us
 | `validation:<issue>:<ID or index>:<detail>` | The requirements file has missing or incorrect information. The state tells which. |
 | `missing:<code>:<path>`, `conflict:<code>:<path>` | A part record has missing information or a conflict. |
 | `not_checked:requirements` | The file has no requirement. |
-| `not_checked:content` | The project or the Circuit JSON file has no part and no net. |
+| `not_checked:content` | The project has no part and no net. A Circuit JSON file without a part is refused. |
 | `not_checked:<code>` | A limit of the part check, also for a match. The codes are those of `not_checked` in the report. |
 | `open_symbols:<orderable ID>` | An unresolved part check has open symbols. The message has the number of all of them. |
 | `blocker:<code>:<subject>`, `library:<code>:<subject>` | The part check or the library search has an open problem. |

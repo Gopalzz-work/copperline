@@ -274,6 +274,12 @@ compare("circuit" "" inspect_circuit_json
   [=[{"file":"circuit-json/dual-follower.json"}]=]
   inspect --circuit-json "${root}/circuit-json/dual-follower.json")
 expect_result("circuit" none ON)
+file(WRITE "${root}/no-parts.json" "[]")
+compare("circuit without parts" "" inspect_circuit_json
+  [=[{"file":"no-parts.json"}]=]
+  inspect --circuit-json "${root}/no-parts.json")
+expect_result("circuit without parts" error OFF)
+file(REMOVE "${root}/no-parts.json")
 foreach(name IN ITEMS broken absent invalid-utf8)
   compare("circuit ${name}" "" inspect_circuit_json
     "{\"file\":\"${name}.json\"}"
@@ -547,7 +553,7 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 43)
+if(NOT compare_count EQUAL 44)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

@@ -179,14 +179,11 @@ static bool run_circuit(const Run *run)
     const CpCircuitInspectRequest request = {run->path, run->root};
     if (cp_circuit_inspect_file(&request, inspect)) {
         view->ok = true;
-        view->complete = (bool)(inspect->graph.component_count > 0U
-                                || inspect->graph.net_count > 0U);
+        /* The importer refuses a file without a component. */
+        view->complete = true;
         view->verdict = "none";
         cp_circuit_report_summary(&inspect->graph, view->summary,
                                   sizeof view->summary);
-        if (!view->complete) {
-            empty_input_item(view);
-        }
         inspection_limits(view);
     } else {
         cp_mcp_view_fail(view, &inspect->error);
