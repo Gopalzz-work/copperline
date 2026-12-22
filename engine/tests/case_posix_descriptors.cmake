@@ -77,6 +77,16 @@ cp_run_closed("${close_stdout_check}" out7 err7 res7)
 cp_assert_eq("${res7}" "1" "closed stdout check requirements exit")
 cp_assert_eq("${out7}" "" "closed stdout check requirements no report")
 
+# The MCP server ends at once without input, and fails without output.
+set(close_stdin_mcp [=[exec 0<&-; exec "$CP_CLI" mcp --root "$CP_PROJECT"]=])
+cp_run_closed("${close_stdin_mcp}" out8 err8 res8)
+cp_assert_eq("${res8}" "0" "closed stdin mcp exit (${err8})")
+cp_assert_eq("${out8}" "" "closed stdin mcp output")
+set(close_stdout_mcp [=[exec 1>&-; exec "$CP_CLI" mcp --root "$CP_PROJECT"]=])
+cp_run_closed("${close_stdout_mcp}" out9 err9 res9)
+cp_assert_eq("${res9}" "1" "closed stdout mcp exit")
+cp_assert_eq("${out9}" "" "closed stdout mcp output")
+
 # A stdout pipe without a reader is an output write failure with exit 1. The
 # command must not die from SIGPIPE, and its kicad-cli child must receive the
 # SIGPIPE disposition of the caller. The helper sets that disposition, so the

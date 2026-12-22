@@ -1,0 +1,331 @@
+# The command line and the MCP server give the same result for each operation:
+# the same report bytes, exit status and open items, also for a failure and for
+# an incomplete check.
+cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/mcp_helpers.cmake" NO_POLICY_SCOPE)
+
+set(base "${WORK}/mcp")
+cp_make_empty("${base}")
+file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/root/parts"
+  "${base}/root/many")
+set(MCP_ROOT "${base}/root")
+set(MCP_OPTIONS "")
+set(kicad "${base}/kicad")
+set(root "${base}/root")
+cp_part_install("${kicad}")
+cp_install_stub("${base}/other" "10.0.9"
+  "1111111111111111111111111111111111111111")
+cp_install_stub("${base}/failing" "10.0.8" "${part_commit}")
+file(WRITE "${base}/failing/bin/stub-fail" "fail\n")
+cp_prepare_project("${root}/project")
+cp_prepare_recorded_project("${root}/recorded")
+file(MAKE_DIRECTORY "${root}/no-project")
+file(COPY "${FIXTURES}/requirements" "${FIXTURES}/circuit-json"
+  DESTINATION "${root}")
+foreach(name IN ITEMS resistor diode dual-amplifier no-stock-symbol)
+  cp_part_record("${name}" "${root}/parts/${name}.json")
+endforeach()
+file(WRITE "${root}/broken.json" "{not json")
+file(WRITE "${root}/invalid-utf8.json" "[{\"type\":\"")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E cat
+  "${FIXTURES}/encoding/project-invalid-utf8.json"
+  OUTPUT_FILE "${root}/invalid-utf8.json" RESULT_VARIABLE result)
+cp_assert_eq("${result}" "0" "invalid UTF-8 input")
+cp_snapshot("${root}" root_before)
+cp_snapshot("${kicad}" kicad_before)
+set(compare_count 0)
+
+# Compare one operation: LABEL INSTALL TOOL ARGUMENTS CLI-ARGUMENT...
+# Set out to the command line report and envelope to the MCP result.
+function(compare label install tool arguments)
+  mcp_one("${install}" "${label}" "${tool}" "${arguments}")
+  mcp_environment(environment "${install}")
+  cp_run("${base}/cwd" out err status ${environment} "${CLI}" ${ARGN})
+  cp_assert_empty_stderr("${err}" "${label}: command line")
+  cp_json_assert_eq("${envelope}" "${status}" "${label}: exit status"
+    exit_status)
+  string(REGEX REPLACE "\n$" "" report "${out}")
+  string(FIND "${answer}" "\"error\":null,\"report\":${report}}" success)
+  string(FIND "${answer}" "},\"report\":${report}}" failure)
+  if(success EQUAL -1 AND failure EQUAL -1)
+    cp_fail("${label}: the reports differ:\n${out}\n${answer}")
+  endif()
+  string(LENGTH "${report}" length)
+  cp_json_assert_eq("${envelope}" "${length}" "${label}: size" report_bytes)
+  cp_json_assert_off("${envelope}" "${label}: truncated" report_truncated)
+  string(JSON ok GET "${report}" ok)
+  cp_json_assert_eq("${envelope}" "${ok}" "${label}: ok" ok)
+  string(JSON kind ERROR_VARIABLE none TYPE "${report}" error)
+  if(kind STREQUAL "OBJECT")
+    foreach(member IN ITEMS category reason message)
+      string(JSON value GET "${report}" error ${member})
+      cp_json_assert_eq("${envelope}" "${value}" "${label}: ${member}" error
+        ${member})
+    endforeach()
+    cp_json_assert_on("${answer}" "${label}: error flag" result isError)
+  else()
+    cp_json_assert_type("${envelope}" "NULL" "${label}: error" error)
+    cp_json_assert_off("${answer}" "${label}: error flag" result isError)
+  endif()
+  math(EXPR count "${compare_count}+1")
+  set(compare_count "${count}" PARENT_SCOPE)
+  set(out "${report}" PARENT_SCOPE)
+  set(envelope "${envelope}" PARENT_SCOPE)
+endfunction()
+
+function(expect_result label verdict complete)
+  cp_json_assert_eq("${envelope}" "${verdict}" "${label}: verdict" verdict)
+  cp_json_assert_eq("${envelope}" "${complete}" "${label}: complete" complete)
+endfunction()
+
+function(expect_open label id state)
+  cp_part_find("${envelope}" "${label}" outstanding -- id "${id}"
+    state "${state}")
+endfunction()
+
+# Each part note and each issue of the report has one open item.
+function(expect_part_items label)
+  set(expected 0)
+  foreach(list IN ITEMS missing_information conflicts blockers)
+    set(prefix "blocker:")
+    set(member subject)
+    if(list STREQUAL "missing_information")
+      set(prefix "missing:")
+      set(member path)
+    elseif(list STREQUAL "conflicts")
+      set(prefix "conflict:")
+      set(member path)
+    endif()
+    string(JSON count LENGTH "${out}" ${list})
+    math(EXPR expected "${expected}+${count}")
+    set(index 0)
+    while(index LESS count)
+      string(JSON code GET "${out}" ${list} ${index} code)
+      string(JSON subject GET "${out}" ${list} ${index} ${member})
+      string(JSON message GET "${out}" ${list} ${index} message)
+      cp_part_find("${envelope}" "${label}" outstanding -- id
+        "${prefix}${code}:${subject}" reason "${code}" message "${message}")
+      math(EXPR index "${index}+1")
+    endwhile()
+  endforeach()
+  cp_json_assert_eq("${envelope}" "${expected}" "${label}: open items"
+    outstanding_count)
+endfunction()
+
+# Inspections and the installation inventory
+compare("project" "${kicad}" inspect_project [=[{"project":"project"}]=]
+  inspect "${root}/project")
+expect_result("project" none ON)
+expect_open("project" "not_checked:design" not_checked)
+cp_json_assert_eq("${out}" "10.0.8" "selected version" toolchain selected
+  version)
+cp_json_assert_eq("${envelope}" "inspection" "project" kind)
+compare("project file" "${kicad}" inspect_project
+  [=[{"project":"project/inspect-mini.kicad_pro"}]=]
+  inspect "${root}/project/inspect-mini.kicad_pro")
+compare("part" "${kicad}" inspect_part
+  [=[{"project":"project","reference":"R1"}]=]
+  inspect "${root}/project" --part R1)
+cp_json_assert_on("${out}" "part found" selection found)
+compare("absent part" "${kicad}" inspect_part
+  [=[{"project":"project","reference":"R99"}]=]
+  inspect "${root}/project" --part R99)
+expect_open("absent part" "selection:part:R99" missing)
+compare("net" "${kicad}" inspect_net
+  [=[{"project":"project","name":"VCC"}]=] inspect "${root}/project" --net VCC)
+compare("absent net" "${kicad}" inspect_net
+  [=[{"project":"project","name":"-5V"}]=] inspect "${root}/project" --net -5V)
+expect_open("absent net" "selection:net:-5V" missing)
+compare("recorded profile" "${kicad}" inspect_project
+  [=[{"project":"recorded"}]=] inspect "${root}/recorded")
+# Neither interface selects another version or installs one.
+compare("other version" "${base}/other" inspect_project
+  [=[{"project":"recorded"}]=] inspect "${root}/recorded")
+expect_result("other version" error OFF)
+expect_open("other version" "not_checked:operation" not_checked)
+cp_json_assert_type("${out}" "NULL" "no switch" toolchain selected)
+string(JSON recovery GET "${out}" error recovery)
+cp_json_assert_eq("${envelope}" "${recovery}" "remediation" error recovery)
+compare("no installation" "" inspect_part
+  [=[{"project":"project","reference":"R1"}]=]
+  inspect "${root}/project" --part R1)
+cp_json_assert_eq("${out}" "missing_cli" "no installation" error reason)
+compare("failing tool" "${base}/failing" inspect_project
+  [=[{"project":"project"}]=] inspect "${root}/project")
+compare("no project" "${kicad}" inspect_project
+  [=[{"project":"no-project"}]=] inspect "${root}/no-project")
+compare("absent project" "${kicad}" inspect_project
+  [=[{"project":"absent"}]=] inspect "${root}/absent")
+
+# Circuit JSON
+compare("circuit" "" inspect_circuit_json
+  [=[{"file":"circuit-json/dual-follower.json"}]=]
+  inspect --circuit-json "${root}/circuit-json/dual-follower.json")
+expect_result("circuit" none ON)
+foreach(name IN ITEMS broken absent invalid-utf8)
+  compare("circuit ${name}" "" inspect_circuit_json
+    "{\"file\":\"${name}.json\"}"
+    inspect --circuit-json "${root}/${name}.json")
+  expect_result("circuit ${name}" error OFF)
+endforeach()
+
+# Requirements
+set(resolved "${root}/requirements/requirements-resolved.json")
+set(ambiguous "${root}/requirements/requirements-ambiguous.json")
+compare("no measurement" "" check_requirements
+  [=[{"file":"requirements/requirements-resolved.json"}]=]
+  check requirements "${resolved}")
+expect_result("no measurement" incomplete OFF)
+foreach(point IN ITEMS nominal worst_case transient)
+  expect_open("no measurement" "requirement:PWR-01/${point}" not_checked)
+endforeach()
+compare("measurement in the limits" "" check_requirements
+  [=[{"file":"requirements/requirements-resolved.json","measurements":[{"requirement_id":"PWR-01","point":"nominal","value":5,"unit":"V"},{"requirement_id":"PWR-01","point":"worst_case","value":"5","unit":"V"},{"requirement_id":"PWR-01","point":"transient","value":5.0,"unit":"V"}]}]=]
+  check requirements "${resolved}" --measure PWR-01 nominal 5 V
+  --measure PWR-01 worst_case 5 V --measure PWR-01 transient 5 V)
+expect_result("measurement in the limits" pass ON)
+cp_json_assert_eq("${envelope}" "0" "no open item" outstanding_count)
+cp_part_find("${envelope}" "measurement claim" unverified_claims -- id
+  measurements value caller)
+compare("measurement above the limit" "" check_requirements
+  [=[{"file":"requirements/requirements-resolved.json","measurements":[{"requirement_id":"PWR-01","point":"nominal","value":900,"unit":"V"}]}]=]
+  check requirements "${resolved}" --measure PWR-01 nominal 900 V)
+expect_result("measurement above the limit" fail OFF)
+expect_open("measurement above the limit" "requirement:PWR-01/nominal" fail)
+compare("ambiguous load" "" check_requirements
+  [=[{"file":"requirements/requirements-ambiguous.json"}]=]
+  check requirements "${ambiguous}")
+expect_result("ambiguous load" incomplete OFF)
+expect_open("ambiguous load" "question:PWR-01/nominal/load" question)
+compare("resolution" "" check_requirements
+  [=[{"file":"requirements/requirements-ambiguous.json","resolution":{"requirement_id":"PWR-01","point":"nominal","mode":"peak","source":"brief#load"}}]=]
+  check requirements "${ambiguous}" --resolve PWR-01 nominal peak "brief#load")
+compare("resolution of an unknown requirement" "" check_requirements
+  [=[{"file":"requirements/requirements-ambiguous.json","resolution":{"requirement_id":"NONE","point":"nominal","mode":"peak","source":"brief#load"}}]=]
+  check requirements "${ambiguous}" --resolve NONE nominal peak "brief#load")
+compare("partial requirements" "" check_requirements
+  [=[{"file":"requirements/requirements-partial.json"}]=]
+  check requirements "${root}/requirements/requirements-partial.json")
+string(JSON count LENGTH "${out}" validation)
+cp_json_assert_type("${out}" "ARRAY" "validation" validation)
+if(count EQUAL 0)
+  cp_fail("the partial fixture has no validation item")
+endif()
+foreach(name IN ITEMS broken absent)
+  compare("requirements ${name}" "" check_requirements
+    "{\"file\":\"${name}.json\"}" check requirements "${root}/${name}.json")
+  expect_result("requirements ${name}" error OFF)
+endforeach()
+
+# Part evidence
+compare("matched part" "${kicad}" check_part
+  [=[{"record":"parts/dual-amplifier.json"}]=]
+  check part "${root}/parts/dual-amplifier.json")
+expect_result("matched part" pass ON)
+expect_part_items("matched part")
+string(JSON binding GET "${out}" binding)
+file(WRITE "${root}/parts/binding.json" "${binding}")
+compare("current review" "${kicad}" check_part
+  [=[{"record":"parts/dual-amplifier.json","reviewed":"parts/binding.json"}]=]
+  check part "${root}/parts/dual-amplifier.json"
+  --reviewed "${root}/parts/binding.json")
+expect_result("current review" pass ON)
+compare("other part for the review" "${kicad}" check_part
+  [=[{"record":"parts/resistor.json","reviewed":"parts/binding.json"}]=]
+  check part "${root}/parts/resistor.json"
+  --reviewed "${root}/parts/binding.json")
+expect_result("other part for the review" incomplete OFF)
+expect_part_items("other part for the review")
+compare("confirmed miss" "${kicad}" check_part
+  [=[{"record":"parts/no-stock-symbol.json"}]=]
+  check part "${root}/parts/no-stock-symbol.json")
+expect_result("confirmed miss" fail ON)
+cp_part_record(resistor "${root}/parts/incomplete.json"
+  "\"manufacturer\"" "\"note\"")
+compare("rejected record" "${kicad}" check_part
+  [=[{"record":"parts/incomplete.json"}]=]
+  check part "${root}/parts/incomplete.json")
+cp_part_record(dual-amplifier "${root}/parts/omitted.json"
+  "\"revision\": \"A\"" "\"revision\": \"\"")
+compare("missing evidence" "${kicad}" check_part
+  [=[{"record":"parts/omitted.json"}]=] check part "${root}/parts/omitted.json")
+expect_result("missing evidence" incomplete OFF)
+expect_part_items("missing evidence")
+compare("open symbols" "${kicad}" check_part
+  [=[{"record":"parts/diode.json","open_symbols":true}]=]
+  check part "${root}/parts/diode.json" --open-symbols)
+cp_json_assert_type("${out}" "ARRAY" "open symbols" open_symbols symbols)
+set(diode_report "${out}")
+compare("part without an installation" "" check_part
+  [=[{"record":"parts/resistor.json","open_symbols":false}]=]
+  check part "${root}/parts/resistor.json")
+expect_result("part without an installation" incomplete OFF)
+expect_open("part without an installation" "not_checked:operation" not_checked)
+compare("absent record" "${kicad}" check_part
+  [=[{"record":"parts/absent.json"}]=] check part "${root}/parts/absent.json")
+compare("absent review" "${kicad}" check_part
+  [=[{"record":"parts/resistor.json","reviewed":"parts/absent.json"}]=]
+  check part "${root}/parts/resistor.json"
+  --reviewed "${root}/parts/absent.json")
+
+# The reviewer of a record is a claim of the record.
+cp_part_record(diode "${root}/parts/rejected.json")
+cp_part_reject("${root}/parts/rejected.json" "${diode_report}" "[]")
+compare("reviewed rejection" "${kicad}" check_part
+  [=[{"record":"parts/rejected.json"}]=]
+  check part "${root}/parts/rejected.json")
+cp_part_find("${envelope}" "reviewer claim" unverified_claims -- id
+  reviewed_rejection value "R. Example")
+expect_part_items("reviewed rejection")
+
+# One server process keeps no state between operations.
+set(calls "")
+set(index 0)
+foreach(repeat IN ITEMS 1 2)
+  foreach(call IN ITEMS
+      [=[inspect_part|{"project":"project","reference":"R1"}]=]
+      [=[check_part|{"record":"parts/omitted.json"}]=]
+      [=[check_part|{"record":"parts/dual-amplifier.json","open_symbols":true}]=]
+      [=[inspect_circuit_json|{"file":"circuit-json/dual-follower.json"}]=]
+      [=[check_requirements|{"file":"requirements/requirements-ambiguous.json"}]=]
+      [=[check_requirements|{"file":"absent.json"}]=]
+      [=[inspect_net|{"project":"recorded","name":"NONE"}]=])
+    string(FIND "${call}" "|" bar)
+    string(SUBSTRING "${call}" 0 ${bar} tool)
+    math(EXPR bar "${bar}+1")
+    string(SUBSTRING "${call}" ${bar} -1 arguments)
+    math(EXPR index "${index}+1")
+    mcp_call(line "${index}" "${tool}" "${arguments}")
+    string(APPEND calls "${line}\n")
+  endforeach()
+endforeach()
+mcp_session("${kicad}" "${calls}")
+cp_assert_eq("${session_result}" "0" "one session")
+set(rest "${session_out}")
+foreach(index RANGE 1 14)
+  string(FIND "${rest}" "\n" end)
+  string(SUBSTRING "${rest}" 0 ${end} line_${index})
+  math(EXPR end "${end}+1")
+  string(SUBSTRING "${rest}" ${end} -1 rest)
+endforeach()
+cp_assert_eq("${rest}" "" "14 answers")
+foreach(index RANGE 1 7)
+  math(EXPR again "${index}+7")
+  string(REPLACE "\"id\":${index},\"result\"" "\"id\":${again},\"result\""
+    expected "${line_${index}}")
+  if(NOT "${expected}" STREQUAL "${line_${again}}")
+    cp_fail("call ${again} differs from call ${index}:\n${expected}\n${line_${again}}")
+  endif()
+endforeach()
+
+if(NOT compare_count EQUAL 36)
+  cp_fail("only ${compare_count} operations were compared")
+endif()
+cp_snapshot("${kicad}" kicad_after)
+cp_assert_unchanged("${kicad_before}" "${kicad_after}" "installation")
+foreach(name IN ITEMS binding incomplete omitted rejected)
+  file(REMOVE "${root}/parts/${name}.json")
+endforeach()
+cp_snapshot("${root}" root_after)
+cp_assert_unchanged("${root_before}" "${root_after}" "server root")
+message(STATUS "PASS installed_mcp (${compare_count} operations)")
