@@ -158,10 +158,8 @@ static void write_part(CpJsonWriter *w, const CpPartRecord *r)
 static void write_issues(CpJsonWriter *w, const char *key,
                          const CpPartIssues *issues, CpPartIssueKind kind)
 {
-    size_t stored = issues->count < (size_t)CP_PART_MAX_ISSUES
-        ? issues->count : (size_t)CP_PART_MAX_ISSUES;
     cp_json_write_array(w, key);
-    for (size_t i = 0U; i < stored; ++i) {
+    for (size_t i = 0U; i < issues->stored; ++i) {
         const CpPartIssue *issue = &issues->items[i];
         if (issue->kind != kind) {
             continue;
@@ -246,6 +244,10 @@ static void write_search(CpJsonWriter *w, const CpPartSearch *search)
                    &search->excluded);
     write_unlisted(w, "unconfirmed_unlisted_count", "unconfirmed_unlisted",
                    &search->unconfirmed);
+    write_unlisted(w, "type_or_unit_unlisted_count", "type_or_unit_unlisted",
+                   &search->type_or_unit);
+    write_unlisted(w, "type_or_unit_ruled_out_count", "type_or_unit_ruled_out",
+                   &search->ruled_out);
     cp_json_write_end(w);
 }
 
@@ -400,6 +402,12 @@ static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
         "A shift of all pad numbers around the package is not detected. Compare the position of pad 1 with the package drawing.");
     write_limit(w, (bool)(found && m->unnumbered > 0U), "unnumbered_pads",
         "The footprint has copper pads without a number. Copperline counted them and did not find their function.");
+    write_limit(w, (bool)(found && m->unnumbered == 0U
+                          && m->exposed_pad == CP_CHECK_NOT_CHECKED),
+        "exposed_pad",
+        "The footprint has a large pad between the terminals, and the record states no exposed pad. Compare it with the package drawing.");
+    write_limit(w, (bool)(check->search.ruled_out.count > 0U), "pin_types",
+        "The search ruled out symbols that have the pin numbers of the record because of an electrical type or a unit and few confirmed names. A data sheet does not state KiCad types. Compare the symbols in type_or_unit_ruled_out.");
     write_limit(w, has_hidden_pin(check->selected), "hidden_pins",
         "The symbol has hidden pins. A sheet does not show them, and the connections that they cause were not checked.");
     write_limit(w, (bool)!found, "footprint",
@@ -522,6 +530,11 @@ static void write_body(CpJsonWriter *w, const CpPartCheck *check)
     write_issues(w, "conflicts", &check->issues, CP_PART_ISSUE_CONFLICT);
     cp_json_write_uint(w, "issue_count",
                        (unsigned long long)check->issues.count);
+    cp_json_write_uint(w, "missing_count",
+                       (unsigned long long)check->issues.missing);
+    cp_json_write_uint(w, "conflict_count",
+                       (unsigned long long)check->issues.conflicts);
+    cp_json_write_bool(w, "issues_truncated", check->issues.truncated);
     write_toolchain(w, check);
     write_search(w, &check->search);
     write_candidates(w, &check->search);

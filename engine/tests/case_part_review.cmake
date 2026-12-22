@@ -80,7 +80,7 @@ expect_stale("changed mapping" stale_review symbol_definition)
 cp_part_find("${out}" "changed mapping" review changes -- item symbol_pin_name
   pad 8 reviewed V+ target V-)
 cp_part_find("${out}" "changed mapping" candidates -- library_id
-  Copperline_Analog:CPA201 status incompatible)
+  Copperline_Analog:CPA201 status unconfirmed)
 cp_json_assert_type("${out}" "NULL" "changed mapping: no substitution" review
   possible_substitution)
 

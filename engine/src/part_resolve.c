@@ -237,7 +237,10 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
 {
     for (size_t i = 0U; i < search->candidate_count; ++i) {
         const CpPartCandidate *c = &search->candidates[i];
-        if (c->match.status == CP_MATCH_UNCONFIRMED) {
+        if (c->match.status == CP_MATCH_UNCONFIRMED && c->match.type_or_unit) {
+            cp_part_note(blockers, "type_or_unit_conflict", c->library_id,
+                "An electrical type or a unit differs, but no pin number or function proves another part. Compare the record and the symbol.");
+        } else if (c->match.status == CP_MATCH_UNCONFIRMED) {
             cp_part_note(blockers, "unconfirmed_functions", c->library_id,
                 "The symbol agrees only in part. The record does not confirm each pin name, or one body style differs.");
         } else if (c->match.status == CP_MATCH_COMPATIBLE) {
@@ -257,6 +260,9 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
         blockers);
     note_unlisted(&search->unconfirmed, "unconfirmed_functions",
         "The record does not name this symbol. The numbers, types and units agree, but the record does not confirm each pin name.",
+        blockers);
+    note_unlisted(&search->type_or_unit, "type_or_unit_conflict",
+        "The record does not name this symbol. The numbers and most names agree, but an electrical type or a unit differs.",
         blockers);
 }
 

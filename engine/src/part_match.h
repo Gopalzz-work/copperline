@@ -25,23 +25,27 @@ typedef struct {
 } CpFinding;
 
 /* style is the symbol body style of the next finding, or 0 when the symbol has
- * one style. mismatch and open describe that style only: a proved difference and
- * a statement that the record does not confirm. count and unconfirmed include
- * the findings that items does not hold. */
+ * one style. mismatch, open and type_or_unit describe that style only: a proved
+ * difference, a statement that the record does not confirm, and another
+ * electrical type or unit. count includes the findings that items does not
+ * hold. */
 typedef struct {
     CpFinding items[CP_MATCH_MAX_FINDINGS];
     size_t stored;
     size_t count;
-    size_t unconfirmed;
     unsigned style;
     bool mismatch;
     bool open;
+    bool type_or_unit;
 } CpFindings;
 
-/* sym_unit[u] is the symbol unit for record unit u, or 0 when it is unused. */
+/* sym_unit[u] is the symbol unit for record unit u, or 0 when it is unused.
+ * type_or_unit is true when a style has another type or unit and no proved
+ * difference. An incompatible symbol with this mark is only not probable. */
 typedef struct {
     CpMatchStatus status;
     unsigned sym_unit[CP_PART_MAX_UNIT + 1];
+    bool type_or_unit;
     char alternate[CP_PART_NAME_CAP];
     CpFindings findings;
 } CpSymbolMatch;

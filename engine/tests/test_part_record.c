@@ -70,7 +70,7 @@ static CpPartLoadStatus load(const char *text)
 
 static bool has_issue(const char *code, const char *path, const char *pin)
 {
-    for (size_t i = 0U; i < g_issues.count; ++i) {
+    for (size_t i = 0U; i < g_issues.stored; ++i) {
         const CpPartIssue *issue = &g_issues.items[i];
         if (strcmp(issue->code, code) == 0
             && (path == NULL || strcmp(issue->path, path) == 0)
@@ -391,6 +391,74 @@ static void test_limits(TestState *state)
                && strcmp(g_error.path, "pins[512]") == 0, "pin limit");
 }
 
+/* The counts are complete also when the list is full. */
+static void test_issue_count(TestState *state)
+{
+    size_t counts[2] = {0U, 0U};
+    for (unsigned extra = 0U; extra < 2U; ++extra) {
+        CpText text;
+        cp_text_init(&text, g_text, sizeof g_text);
+        cp_text_add(&text, "{\"schema\":\"copperline.part.v1\",\"pins\":[");
+        for (unsigned i = 0U; i < 70U + extra; ++i) {
+            cp_text_add(&text, i == 0U ? "{}" : ",{}");
+        }
+        cp_text_add(&text, "]}");
+        check_cond(state, load(g_text) == CP_PART_LOAD_OK
+                   && g_issues.stored == (size_t)CP_PART_MAX_ISSUES
+                   && g_issues.truncated && g_issues.count > 560U
+                   && g_issues.count == g_issues.missing + g_issues.conflicts,
+                   "more issues than the list holds");
+        counts[extra] = g_issues.count;
+    }
+    check_cond(state, counts[1] == counts[0] + 8U,
+               "one more empty pin gives eight more issues");
+    CpPartIssue issue;
+    cp_zero_bytes(&issue, sizeof issue);
+    cp_zero_bytes(&g_issues, sizeof g_issues);
+    for (size_t i = 0U; i < (size_t)CP_PART_MAX_ISSUES; ++i) {
+        cp_part_issue_add(&g_issues, &issue);
+    }
+    check_cond(state, g_issues.count == 64U && g_issues.stored == 64U
+               && !g_issues.truncated, "a full list is complete");
+    issue.kind = CP_PART_ISSUE_CONFLICT;
+    cp_part_issue_add(&g_issues, &issue);
+    check_cond(state, g_issues.count == 65U && g_issues.stored == 64U
+               && g_issues.conflicts == 1U && g_issues.truncated,
+               "a conflict after a full list is counted");
+}
+
+#define SUPPLY(parameter, max) "\"parameter\": \"" parameter \
+    "\",\n        \"conditions\": \"25 degC ambient\",\n" \
+    "        \"min\": 3,\n        \"max\": " max
+
+/* Letter case and spaces around the text do not hide a conflict. */
+static void test_rating_names(TestState *state)
+{
+    static const char *const same[] = {
+        SUPPLY("Supply Voltage", "33"), SUPPLY("supply voltage ", "33"),
+        SUPPLY("  SUPPLY VOLTAGE", "33")};
+    static const char *const other[] = {
+        SUPPLY("supply voltage", "30"), SUPPLY("Supply Voltage", "30"),
+        SUPPLY("supply voltages", "33"), SUPPLY("supplyvoltage", "33"),
+        SUPPLY("supply", "33")};
+    check_cond(state, read_file(
+        "fixtures/part-evidence/records/dual-amplifier.json", g_base),
+        "amplifier record");
+    for (size_t i = 0U; i < sizeof same / sizeof same[0]; ++i) {
+        check_cond(state, replace_text(g_base, SUPPLY("supply voltage", "30"),
+                                       same[i])
+                   && load(g_text) == CP_PART_LOAD_OK && g_issues.count == 1U
+                   && has_issue("rating_conflict", "ratings.recommended", ""),
+                   same[i]);
+    }
+    for (size_t i = 0U; i < sizeof other / sizeof other[0]; ++i) {
+        check_cond(state, replace_text(g_base, SUPPLY("supply voltage", "30"),
+                                       other[i])
+                   && load(g_text) == CP_PART_LOAD_OK && g_issues.count == 0U,
+                   other[i]);
+    }
+}
+
 static void test_names(TestState *state)
 {
     check_cond(state, cp_pin_type_parse("power_in", 8U) == CP_PIN_POWER_IN
@@ -652,6 +720,8 @@ int main(void)
     test_shared_names(&state);
     test_missing_information(&state);
     test_limits(&state);
+    test_issue_count(&state);
+    test_rating_names(&state);
     test_names(&state);
     test_json_writer(&state);
     test_binding(&state);

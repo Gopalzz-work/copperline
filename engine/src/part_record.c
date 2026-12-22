@@ -87,12 +87,13 @@ void cp_part_issue_add(CpPartIssues *issues, const CpPartIssue *issue)
     } else {
         issues->conflicts++;
     }
-    if (issues->count >= (size_t)CP_PART_MAX_ISSUES) {
+    issues->count++;
+    if (issues->stored >= (size_t)CP_PART_MAX_ISSUES) {
         issues->truncated = true;
         return;
     }
-    issues->items[issues->count] = *issue;
-    issues->count++;
+    issues->items[issues->stored] = *issue;
+    issues->stored++;
 }
 
 static void fill(char *out, size_t cap, const char *text)

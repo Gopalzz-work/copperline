@@ -87,6 +87,55 @@ if(open_count LESS 100)
   message(FATAL_ERROR "no names: only ${open_count} open stock symbols")
 endif()
 
+# The stock symbol repeats the name GND at the exposed pad, and the record does
+# not state that name. The symbol is not ruled out, named or not.
+file(READ "${records}/stock/drv8870-hsop8.json" text)
+string(REPLACE "\r" "" text "${text}")
+function(exposed_pad_check label status outcome reason)
+  set(edited "${text}")
+  set(edits ${ARGN})
+  while(edits)
+    list(POP_FRONT edits from to)
+    string(FIND "${edited}" "${from}" position)
+    if(position EQUAL -1)
+      message(FATAL_ERROR "${label}: no text ${from}")
+    endif()
+    string(REPLACE "${from}" "${to}" edited "${edited}")
+  endwhile()
+  file(WRITE "${base}/exposed-pad.json" "${edited}")
+  real_check("${status}" "${outcome}" "${label}" "${base}/exposed-pad.json")
+  cp_json_assert_eq("${out}" "${reason}" "${label}: reason" reason)
+  if(NOT outcome STREQUAL "verified_match")
+    cp_json_assert_off("${out}" "${label}: generation"
+      generation_request_permitted)
+  endif()
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+set(stated_pad "\"function\": \"EP\", \"symbol_names\": [\"GND\"],")
+exposed_pad_check("unnamed exposed pad" 3 unresolved_evidence
+  unconfirmed_functions)
+cp_json_assert_eq("${out}" "Driver_Motor:DRV8870DDA" "unnamed exposed pad"
+  candidates 0 library_id)
+cp_json_assert_eq("${out}" "unconfirmed" "unnamed exposed pad" candidates 0
+  status)
+cp_json_assert_eq("${out}" "function_unconfirmed" "unnamed exposed pad"
+  candidates 0 findings 0 code)
+exposed_pad_check("unnamed symbol" 3 unresolved_evidence unconfirmed_functions
+  "\"DRV8870DDA\"" "\"ZQ77\"" "DRV8870DDAR" "ZQ77-1")
+exposed_pad_check("stated exposed pad" 0 verified_match compatible_symbol
+  "\"function\": \"EP\"," "${stated_pad}")
+exposed_pad_check("only a type differs" 3 unresolved_evidence
+  type_or_unit_conflict "\"function\": \"EP\"," "${stated_pad}"
+  "\"passive\"" "\"input\"" "\"DRV8870DDA\"" "\"ZQ77\"" "DRV8870DDAR" "ZQ77-1")
+# Control: a real exchange of the two supply pins stays incompatible.
+exposed_pad_check("exchanged supply" 3 unresolved_evidence
+  type_or_unit_conflict "\"VM\"" "\"SAVED\"" "\"GND\"" "\"VM\""
+  "\"SAVED\"" "\"GND\"")
+cp_json_assert_eq("${out}" "incompatible" "exchanged supply" candidates 0
+  status)
+cp_json_assert_eq("${out}" "swapped_pin" "exchanged supply" candidates 0
+  findings 0 code)
+
 # A part with a pinout that no stock symbol has is a confirmed miss.
 real_check(3 confirmed_miss "confirmed miss"
   "${records}/stock/no-stock-sensor.json")

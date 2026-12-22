@@ -102,6 +102,42 @@ cp_part_find("${out}" "regulator no-connect" selection pin_map -- pad 3
 cp_part_find("${out}" "regulator exposed pin" part pins -- number 9
   exposed_pad ON)
 
+# The ground name of the exposed pad is not stated. The symbol repeats the name
+# at pins 4 and 9, so this is not a swap. The record names the symbol or not.
+set(pad_alias "\"function\": \"EP\",\n      \"symbol_names\": [\n        \"GND\"\n      ],")
+foreach(name IN ITEMS CPR330QN ZQ77-1)
+  cp_part_record(regulator "${record}" "${pad_alias}" "\"function\": \"EP\","
+    "CPR330QN" "${name}" "\"CPR330\"" "\"CPR999\"")
+  cp_part_check("${kicad}" "unnamed exposed pad ${name}" 3 unresolved_evidence
+    unconfirmed_functions "${record}")
+  cp_part_blocker("${out}" unconfirmed_functions "unnamed exposed pad ${name}")
+endforeach()
+cp_part_record(regulator "${record}" "${pad_alias}" "\"function\": \"EP\",")
+cp_part_check("${kicad}" "unnamed exposed pad" 3 unresolved_evidence
+  unconfirmed_functions "${record}")
+cp_part_find("${out}" "unnamed exposed pad" candidates -- library_id
+  Copperline_Power:CPR330 status unconfirmed)
+cp_part_find("${out}" "unnamed exposed pad pin" candidates ${found_index}
+  findings -- code function_unconfirmed number 9 expected EP actual GND)
+# A real exchange of the supply pins is still a proved difference.
+cp_part_record(regulator "${record}" "${pad_alias}" "\"function\": \"EP\","
+  "\"IN\"" "\"SAVED\"" "\"GND\"" "\"IN\"" "\"SAVED\"" "\"GND\"")
+cp_part_check("${kicad}" "exchanged supply pins" 3 confirmed_miss
+  no_compatible_symbol "${record}")
+cp_part_find("${out}" "exchanged supply pins" candidates ${found_index}
+  findings -- code swapped_pin number 2)
+
+# Only an electrical type differs. A data sheet does not state KiCad types.
+foreach(name IN ITEMS CPR330QN ZQ77-1)
+  cp_part_record(regulator "${record}" "\"power_out\"" "\"output\""
+    "CPR330QN" "${name}" "\"CPR330\"" "\"CPR999\"")
+  cp_part_check("${kicad}" "other type ${name}" 3 unresolved_evidence
+    type_or_unit_conflict "${record}")
+endforeach()
+cp_json_assert_eq("${out}" "1" "other type" search type_or_unit_unlisted_count)
+cp_json_assert_eq("${out}" "Copperline_Power:CPR330" "other type" search
+  type_or_unit_unlisted 0)
+
 # The symbol of an alternate package has another pinout.
 cp_part_record(dual-amplifier "${record}" "\"CPA201\"" "\"CPA201C\"")
 cp_part_check("${kicad}" "alternate package" 3 unresolved_evidence
@@ -162,6 +198,25 @@ cp_assert_eq("${conflict_count}" "0" "missing function is not a conflict")
 cp_json_assert_eq("${out}" "CPA201DR" "missing function part" part
   orderable_id)
 
+# The counts are complete also when the list of 64 issues is full.
+set(empty_pins "{}")
+foreach(index RANGE 2 70)
+  string(APPEND empty_pins ",{}")
+endforeach()
+file(WRITE "${record}"
+  "{\"schema\":\"copperline.part.v1\",\"pins\":[${empty_pins}]}")
+cp_part_check("${kicad}" "many issues" 3 unresolved_evidence missing_evidence
+  "${record}")
+cp_json_length("${out}" listed missing_information)
+cp_assert_eq("${listed}" "64" "many issues: list")
+cp_json_get(issue_count error "${out}" issue_count)
+cp_json_assert_eq("${out}" "${issue_count}" "many issues" missing_count)
+cp_json_assert_eq("${out}" "0" "many issues" conflict_count)
+cp_json_assert_on("${out}" "many issues: truncated" issues_truncated)
+if(issue_count LESS 560)
+  message(FATAL_ERROR "many issues: issue_count is only ${issue_count}")
+endif()
+
 # The record states the reviewed library revision.
 cp_part_record(no-stock-symbol "${record}" "\"symbols\": \"10.0.8\""
   "\"symbols\": \"10.0.7\"")
@@ -187,6 +242,17 @@ cp_json_assert_eq("${out}" "2" "unconfirmed symbols" search
   unconfirmed_unlisted_count)
 cp_part_find("${out}" "unconfirmed symbols" blockers -- code
   unconfirmed_functions subject Copperline_Analog:CPA200)
+# Another type and few confirmed names rule a symbol out. The report names it.
+file(READ "${record}" text)
+string(REPLACE "\"output\"" "\"open_collector\"" text "${text}")
+file(WRITE "${record}" "${text}")
+cp_part_check("${kicad}" "ruled out by type" 3 confirmed_miss
+  no_compatible_symbol "${record}")
+cp_json_assert_eq("${out}" "2" "ruled out by type" search
+  type_or_unit_ruled_out_count)
+cp_json_assert_eq("${out}" "Copperline_Analog:CPA200" "ruled out by type"
+  search type_or_unit_ruled_out 0)
+cp_part_find("${out}" "ruled out by type" not_checked -- code pin_types)
 cp_part_record(dual-amplifier "${record}" "\"CPA201\"" "\"CPA999\"" "CPA201DR" "ZQ77-1"
   "Copperline_Packages:SOIC8" "Copperline_Packages:MSOP8")
 cp_part_check("${kicad}" "excluded package" 3 unresolved_evidence
@@ -264,6 +330,16 @@ expect_open_pad("(pad \"\" smd rect (at 0 0) (size 2.4 3.3) (layers \"F.Paste\")
   0 verified_match compatible_symbol pass 0)
 expect_open_pad("(pad \"\" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers \"*.Cu\" \"*.Mask\"))"
   0 verified_match compatible_symbol pass 0)
+
+# A large numbered pad between the terminals. The record states no exposed pad.
+cp_part_install("${many}")
+cp_part_edit("${land}" "\t(pad \"1\""
+  "(pad \"4\" thru_hole rect (at 0 0) (size 2.4 3.3) (drill 0.3) (layers \"*.Cu\"))\n\t(pad \"1\"")
+cp_run_stub("${many}" "${base}/empty" "${base}/cwd" out err res check part
+  "${part_records}/dual-amplifier.json")
+cp_json_assert_eq("${out}" "not_checked" "numbered inner pad" footprint checks
+  exposed_pad)
+cp_part_find("${out}" "numbered inner pad" not_checked -- code exposed_pad)
 
 # A file system that ignores case can find a file of another name.
 cp_part_install("${many}")
