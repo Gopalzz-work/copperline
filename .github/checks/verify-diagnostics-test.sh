@@ -298,6 +298,57 @@ scenario_large() {
     "$size" "$diag_size"
 }
 
+# A large CTest log. The failure is far from both ends of the log, or the
+# checker stopped CTest during a test. The diagnostics must name the test.
+scenario_ctest() {
+  local kind="$1" copy="$tmp_root/ctest-$1" logdir="$tmp_root/ctest-$1-logs"
+  local log="$logdir/test.log" diag="$copy/evidence/local-diagnostics.log"
+  local diag_size
+  new_copy "$copy"
+  mkdir -p "$logdir"
+  awk -v kind="$kind" 'BEGIN {
+    s = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+    for (i = 1; i <= 9; i++) {
+      printf "test %d\n      Start  %d: injected_case_%d\n\n", i, i, i
+      for (k = 1; k <= 60; k++) printf "%d: line %02d %s\n", i, k, s
+      if (kind == "stopped" && i == 9) exit
+      if (kind == "failed" && i == 5) {
+        printf "5: CI6-CAUSE-MARKER got 1\n"
+        printf "5/9 Test  #5: injected_case_5 ....***Failed   41.50 sec\n"
+      } else {
+        printf "%d/9 Test  #%d: injected_case_%d ....   Passed    %d.25 sec\n", \
+          i, i, i, i
+      }
+    }
+    printf "\n89%% tests passed, 1 tests failed out of 9\n"
+  }' > "$log"
+  [[ "$(file_size "$log")" -gt 32768 ]] || fail "ctest $kind: log is small"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=fail \
+    VERIFY_PROPERTY_LOG="$log" VERIFY_PROPERTY_CAUSE="injected-$kind"
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "ctest $kind: exit status"
+  assert_exists "$diag"
+  diag_size="$(file_size "$diag")"
+  [[ "$diag_size" -le 32768 ]] || fail "ctest $kind: not bounded: $diag_size"
+  if [[ "$kind" == stopped ]]; then
+    assert_contains "$logdir/verify.stderr" \
+      "completed tests: 8 in 38.0 seconds" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" \
+      "CTest stopped without a summary" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" \
+      "running at the end: Start  9: injected_case_9" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" "8.25 injected_case_8" "ctest stopped"
+  else
+    assert_contains "$logdir/verify.stderr" \
+      "failed: 5/9 Test  #5: injected_case_5" "ctest failed"
+    assert_contains "$logdir/verify.stderr" "5: CI6-CAUSE-MARKER got 1" "ctest failed"
+    assert_contains "$logdir/verify.stderr" "1 tests failed out of 9" "ctest failed"
+    assert_not_contains "$logdir/verify.stderr" "running at the end" "ctest failed"
+    assert_not_contains "$logdir/verify.stderr" "without a summary" "ctest failed"
+  fi
+  printf 'PASS verify diagnostics: ctest %s (%s byte diagnostics)\n' \
+    "$kind" "$diag_size"
+}
+
 scenario_empty() {
   local copy="$tmp_root/empty" logdir="$tmp_root/empty-logs"
   local diag="$copy/evidence/local-diagnostics.log" status
@@ -358,5 +409,7 @@ CMAKE
 
 scenario_small
 scenario_large
+scenario_ctest stopped
+scenario_ctest failed
 scenario_empty
 scenario_stale
