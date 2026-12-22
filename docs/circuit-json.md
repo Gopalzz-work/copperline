@@ -310,6 +310,7 @@ Remaining work outside this ticket chunk:
 
 1. The MCP `inspect` operation and server belong to ticket #24.
 2. Hosted fuzzing and coverage runs for the production Circuit JSON parser and scanner remain pending; the local `json-scan` and `circuit-json` fuzz modes, replay corpus and coverage gate include them.
-3. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
+3. The recorded coverage snapshot in `engine/coverage-baseline.json` was measured at `d33ce36`, before the merge with ticket #4. It has no `roundtrip.c` counts and its source manifest does not match the merged sources, so the `engine-coverage` gate fails closed. Bind the snapshot to a hosted export of the merged sources. Do not change the reviewed thresholds.
+4. Keep `engine/src/json_parse.c` unchanged for project and profile facts until a separate reviewed migration replaces its callers. Circuit JSON consumes the shared token scanner in `engine/src/json_scan.*`; it keeps schema rules, graph mapping and error precedence in `circuit_json.c` and reuses the existing `text`, `status`, `cp_limits` and `CpError` contracts.
 
 Local results from this chunk do not replace hosted GitHub checks or human review.
