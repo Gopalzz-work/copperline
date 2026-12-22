@@ -1,4 +1,5 @@
 #include "part_record.h"
+#include "copperline/copperline.h"
 #include "requirements_internal.h"
 #include "status.h"
 #include "text.h"
@@ -1135,7 +1136,7 @@ static bool load_schema(Loader *l)
     if (!need_text(l, 0, &field)) {
         return false;
     }
-    if (schema[0] != '\0' && !cp_text_is(schema, CP_PART_RECORD_SCHEMA)) {
+    if (schema[0] != '\0' && !cp_text_is(schema, COPPERLINE_PART_SCHEMA)) {
         return fail(l, cp_json_tree_member(l->tree, 0, "schema"),
                     "unsupported_schema");
     }

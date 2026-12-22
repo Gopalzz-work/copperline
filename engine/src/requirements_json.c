@@ -1,4 +1,5 @@
 #include "requirements.h"
+#include "copperline/copperline.h"
 #include "requirements_internal.h"
 #include "json_scan.h"
 #include "text.h"
@@ -1617,7 +1618,7 @@ static bool req_parse_schema(ReqReader *reader)
     if (!req_read_small_string(reader, buffer, sizeof buffer)) {
         return false;
     }
-    if (!cp_text_is(buffer, CP_REQUIREMENTS_SCHEMA)) {
+    if (!cp_text_is(buffer, COPPERLINE_REQUIREMENTS_SCHEMA)) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_SCHEMA);
     }
     return true;

@@ -1,4 +1,5 @@
 #include "requirements_operation.h"
+#include "copperline/copperline.h"
 #include "text.h"
 
 typedef struct {
@@ -493,7 +494,7 @@ bool cp_requirements_check_write_json(const CpRequirementsCheckResult *result,
     rw_init(&w, out, cap);
     rw_char(&w, '{');
     bool first = true;
-    rw_pair_str(&w, &first, "schema", CP_REQUIREMENTS_REPORT_SCHEMA, 32U);
+    rw_pair_str(&w, &first, "schema", COPPERLINE_REQUIREMENTS_REPORT_SCHEMA, 32U);
     rw_pair_str(&w, &first, "operation", "check_requirements", 32U);
     rw_char(&w, ',');
     if (result->status == CP_REQ_OP_OK) {

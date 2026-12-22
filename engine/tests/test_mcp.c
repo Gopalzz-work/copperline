@@ -11,6 +11,7 @@
 #include "../src/requirements_input.h"
 #include "../src/sink.h"
 #include "../src/text.h"
+#include "copperline/copperline.h"
 
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpJsonTree tree; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -422,7 +423,7 @@ static void test_descriptions(void)
 {
     static char list[65536];
     static CpRequirementsDocument document;
-    static const char wrong[] = "{\"schema\":\"" CP_REQUIREMENTS_REPORT_SCHEMA "\"}";
+    static const char wrong[] = "{\"schema\":\"" COPPERLINE_REQUIREMENTS_REPORT_SCHEMA "\"}";
     CpSink sink;
     const CpMcpId id = {true, true, "1"};
     cp_sink_buffer(&sink, list, sizeof list);
@@ -430,10 +431,10 @@ static void test_descriptions(void)
     check(!sink.failed && sink.len < sizeof list, "description", "tools list");
     list[sink.len < sizeof list ? sink.len : 0U] = '\0';
     check(listed(list, "\"file\":{\"description\":\"Relative path of the requirements",
-                 CP_REQUIREMENTS_SCHEMA "."), "description", "requirements input");
-    check(strstr(list, CP_REQUIREMENTS_REPORT_SCHEMA) == NULL, "description",
+                 COPPERLINE_REQUIREMENTS_SCHEMA "."), "description", "requirements input");
+    check(strstr(list, COPPERLINE_REQUIREMENTS_REPORT_SCHEMA) == NULL, "description",
           "no input has the report schema");
-    check(listed(list, "\"record\":", CP_PART_RECORD_SCHEMA "."), "description",
+    check(listed(list, "\"record\":", COPPERLINE_PART_SCHEMA "."), "description",
           "part record");
     check(listed(list, "\"ok\":", "also when the result omits the report"),
           "description", "ok of an omitted report");

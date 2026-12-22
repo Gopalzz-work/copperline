@@ -466,9 +466,6 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                                       CpRequirementReport *report,
                                       CpResolutionTrace *trace);
 void cp_requirements_document_init(CpRequirementsDocument *document);
-/* The schema of the input file. The report has another schema. */
-#define CP_REQUIREMENTS_SCHEMA "copperline.requirements/1"
-#define CP_REQUIREMENTS_REPORT_SCHEMA "copperline.requirements.v1"
 
 CpRequirementsLoadStatus cp_requirements_load(const char *text, size_t len,
                                               CpRequirementsDocument *document);

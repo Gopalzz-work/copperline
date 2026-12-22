@@ -1,4 +1,5 @@
 #include "mcp_tools.h"
+#include "copperline/copperline.h"
 #include "part_record.h"
 #include "requirements.h"
 #include "text.h"
@@ -32,7 +33,7 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
      CP_MCP_OP_CHECK_REQUIREMENTS,
      "Check one structured requirements file against measurements that you supply. A requirement without a measurement is not checked. The measurements and the resolution are your statements. Copperline does not verify their origin, and they are not an approval.",
      {{"file", CP_MCP_ARG_PATH, true,
-       "Relative path of the requirements file, with the schema " CP_REQUIREMENTS_SCHEMA "."},
+       "Relative path of the requirements file, with the schema " COPPERLINE_REQUIREMENTS_SCHEMA "."},
       {"measurements", CP_MCP_ARG_MEASUREMENTS, false,
        "Measured values, at most 256."},
       {"resolution", CP_MCP_ARG_RESOLUTION, false,
@@ -40,7 +41,7 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
      3U},
     {"check_part", "Check a part record", CP_MCP_OP_CHECK_PART,
      "Compare one part record with the installed KiCad 10 symbol and footprint libraries. The tool does not approve a part, choose a reviewer or replace a reviewed symbol.",
-     {{"record", CP_MCP_ARG_PATH, true, "Relative path of the part record, with the schema " CP_PART_RECORD_SCHEMA "."},
+     {{"record", CP_MCP_ARG_PATH, true, "Relative path of the part record, with the schema " COPPERLINE_PART_SCHEMA "."},
       {"reviewed", CP_MCP_ARG_OTHER_PATH, false,
        "Relative path of an earlier binding to compare."},
       {"open_symbols", CP_MCP_ARG_BOOLEAN, false,
