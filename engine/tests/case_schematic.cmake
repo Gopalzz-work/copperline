@@ -1,0 +1,249 @@
+# Ticket #12: generate KiCad sheets with the synthetic libraries. KiCad itself
+# is not necessary: the engine reads the files back. The registered KiCad case
+# proves the same files with the real tool.
+cmake_policy(SET CMP0054 NEW)
+include("${SCRIPTS}/part_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/schematic_helpers.cmake" NO_POLICY_SCOPE)
+set(base "${WORK}/schematic")
+cp_make_empty("${base}")
+file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd")
+set(kicad "${base}/kicad")
+set(symbols "${kicad}/share/kicad/symbols")
+set(table "${kicad}/share/kicad/template/sym-lib-table")
+set(marker "${kicad}/bin/stub-svg")
+
+cp_part_install("${kicad}")
+file(COPY_FILE "${FIXTURES}/schematic/share/kicad/symbols/power.kicad_sym"
+  "${symbols}/power.kicad_sym")
+cp_schem_edit("${table}" "(version 7)"
+  "(version 7)\n\t(lib (name \"power\") (type \"KiCad\") (uri \"\${KICAD10_SYMBOL_DIR}/power.kicad_sym\") (options \"\") (descr \"\"))")
+file(WRITE "${marker}" "1\n")
+
+set(resistor "resistor=part-evidence/records/resistor.json")
+set(amplifier "amplifier=part-evidence/records/dual-amplifier.json")
+set(switch "switch=schematic/switch.json")
+cp_schem_input("${base}/follower" dual-follower "${resistor};${amplifier}")
+cp_schem_input("${base}/switch" dual-switch "${resistor};${switch}")
+
+# Run one generation. The installation and the inputs must not change.
+function(generate label status)
+  cp_snapshot("${kicad}/share" before)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    generate schematic ${ARGN})
+  cp_snapshot("${kicad}/share" after)
+  cp_assert_unchanged("${before}" "${after}" "${label}: installed libraries")
+  cp_assert_empty_stderr("${err}" "${label}")
+  cp_assert_eq("${result}" "${status}" "${label}: exit status (${out})")
+  cp_json_assert_eq("${out}" "copperline.schematic.v1" "${label}" schema)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+# A refusal names its reason and leaves no file.
+function(refuse label status reason output)
+  generate("${label}" "${status}" ${ARGN} --output "${output}")
+  cp_json_assert_eq("${out}" "${reason}" "${label}" error reason)
+  cp_json_assert_eq("${out}" "refused" "${label}" status)
+  cp_json_assert_off("${out}" "${label}: ok" ok)
+  cp_assert_absent("${output}.copperline-stage" "${label}: staging directory")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+# Both designs. A second run and a run from another directory give the same
+# bytes.
+foreach(design IN ITEMS follower switch)
+  generate("${design}" 0 "${base}/${design}/plan.json" --output
+    "${base}/${design}-1")
+  cp_json_assert_on("${out}" "${design}: ok" ok)
+  cp_json_assert_eq("${out}" "equal" "${design}" readback status)
+  cp_json_assert_eq("${out}" "available" "${design}" drawings status)
+  cp_json_assert_eq("${out}" "draft" "${design}" authority)
+  set(${design}_report "${out}")
+  file(COPY "${base}/${design}/" DESTINATION "${base}/other/${design}")
+  generate("${design} again" 0 "${base}/other/${design}/plan.json" --output
+    "${base}/${design}-2")
+  cp_schem_same_files("${base}/${design}-1" "${base}/${design}-2" "${design}")
+  cp_schem_portable("${base}/${design}-1" "${design}")
+endforeach()
+
+# Stock symbols stay in the installation: no local library, no local copy.
+cp_part_find("${follower_report}" "stock" parts -- id amplifier origin stock
+  library_id "Copperline_Analog:CPA201" outcome verified_match
+  edited_after_generation OFF)
+cp_assert_absent("${base}/follower-1/Copperline_Local.kicad_sym" "no library")
+cp_assert_absent("${base}/follower-1/sym-lib-table" "no library table")
+cp_json_assert_eq("${follower_report}" "7" "follower units" readback units)
+
+# One physical part with both channels and the supply unit.
+file(READ "${base}/follower-1/dual-follower.kicad_sch" sheet)
+string(REGEX MATCHALL "\\(reference \"U1\"\\)" units "${sheet}")
+list(LENGTH units count)
+cp_assert_eq("${count}" "3" "three units of one part")
+
+# A confirmed miss gives one local definition and a relative table.
+cp_part_find("${switch_report}" "generated" parts -- id switch origin generated
+  library_id "Copperline_Local:CPS220D_TR" outcome confirmed_miss
+  miss_basis proved_differences)
+cp_json_assert_type("${switch_report}" "NULL" "no reviewer" parts
+  ${found_index} reviewed_statement)
+cp_part_find("${switch_report}" "stock beside generated" parts -- id resistor
+  origin stock library_id "Device:R")
+file(READ "${base}/switch-1/Copperline_Local.kicad_sym" library)
+string(REGEX MATCHALL "\n\t\\(symbol \"" definitions "${library}")
+list(LENGTH definitions count)
+cp_assert_eq("${count}" "1" "one local definition")
+file(READ "${base}/switch-1/sym-lib-table" text)
+cp_assert_match("${text}"
+  "\\(uri \"\\\${KIPRJMOD}/Copperline_Local.kicad_sym\"\\)" "relative table")
+
+# The comparison shows each pin of the record beside the pin of the symbol.
+file(READ "${base}/switch-1/copperline-pins.json" pins)
+cp_json_assert_eq("${pins}" "copperline.pin-comparison.v1" "pins" schema)
+cp_part_find("${pins}" "pin comparison" pin_comparison -- part switch
+  origin generated)
+set(at "${found_index}")
+string(JSON count LENGTH "${pins}" pin_comparison ${at} pins)
+cp_assert_eq("${count}" "10" "compared pins")
+foreach(index RANGE 9)
+  foreach(key IN ITEMS number type unit)
+    string(JSON left GET "${pins}" pin_comparison ${at} pins ${index} ${key})
+    string(JSON right GET "${pins}" pin_comparison ${at} pins ${index} symbol 0
+      ${key})
+    cp_assert_eq("${right}" "${left}" "pin ${index} ${key}")
+  endforeach()
+endforeach()
+
+# Without a drawing the project is complete, and the report says why.
+file(REMOVE "${marker}")
+generate("no drawing" 0 "${base}/switch/plan.json" --output "${base}/plain")
+cp_json_assert_eq("${out}" "not_available" "no drawing" drawings status)
+cp_json_assert_eq("${out}" "kicad_cli_failed" "no drawing" drawings reason)
+cp_assert_absent("${base}/plain/copperline-review" "no drawing directory")
+file(WRITE "${kicad}/bin/stub-svg-empty" "1\n")
+generate("empty drawing" 0 "${base}/switch/plan.json" --output
+  "${base}/plain-2")
+cp_json_assert_eq("${out}" "no_drawing" "empty drawing" drawings reason)
+file(REMOVE "${kicad}/bin/stub-svg-empty")
+file(WRITE "${marker}" "1\n")
+
+# Destinations. An existing directory, file or staging directory stays.
+set(plan "${base}/switch/plan.json")
+cp_snapshot("${base}/switch-1" before)
+generate("existing" 2 "${plan}" --output "${base}/switch-1")
+cp_json_assert_eq("${out}" "destination_exists" "existing" error reason)
+cp_snapshot("${base}/switch-1" after)
+cp_assert_unchanged("${before}" "${after}" "existing destination")
+file(MAKE_DIRECTORY "${base}/new.copperline-stage")
+file(WRITE "${base}/new.copperline-stage/mine.txt" "mine\n")
+generate("existing stage" 2 "${plan}" --output "${base}/new")
+cp_json_assert_eq("${out}" "staging_exists" "existing stage" error reason)
+if(NOT EXISTS "${base}/new.copperline-stage/mine.txt")
+  cp_fail("a staging directory of another owner was changed")
+endif()
+refuse("no parent" 2 invalid_destination "${base}/none/new" "${plan}")
+refuse("in the libraries" 2 invalid_destination "${kicad}/share/kicad/new"
+  "${plan}")
+refuse("in the previous revision" 2 invalid_destination
+  "${base}/switch-1/new" "${plan}" --previous "${base}/switch-1")
+refuse("no previous revision" 2 invalid_previous "${base}/x" "${plan}"
+  --previous "${base}/switch")
+refuse("no plan" 2 unreadable_input "${base}/x" "${base}/none.json")
+
+# A relative output is below the current directory.
+file(COPY "${base}/switch" DESTINATION "${base}/cwd")
+generate("relative" 0 switch/plan.json --output out)
+cp_schem_same_files("${base}/switch-1" "${base}/cwd/out" "relative output")
+
+# Inputs that cannot be joined.
+macro(changed_input name)
+  file(COPY "${base}/switch/" DESTINATION "${base}/${name}")
+endmacro()
+changed_input(open)
+cp_schem_edit("${base}/open/plan.json" "\"p_r9_2\"" "")
+generate("open pin" 0 "${base}/open/plan.json" --output "${base}/open-1")
+cp_part_find("${out}" "an open pin stays visible" open_pins -- port p_r9_2)
+changed_input(missing)
+cp_schem_edit("${base}/missing/plan.json" "\"c_r9\"" "\"c_zz\"")
+refuse("missing component" 2 missing_component "${base}/x"
+  "${base}/missing/plan.json")
+cp_assert_match("${out}" "c_r9" "the refusal names the component")
+changed_input(unresolved)
+cp_schem_edit("${base}/unresolved/switch.json" "\"type\": \"open_collector\""
+  "\"type\": \"unspecified\"")
+cp_schem_edit("${base}/unresolved/switch.json" "\"terminal_count\": 10"
+  "\"terminal_count\": 11")
+refuse("unresolved part" 2 part_not_resolved "${base}/x"
+  "${base}/unresolved/plan.json")
+
+# S9: the evidence has no pin 5. Copperline names the gap and invents no pin.
+changed_input(gap)
+file(READ "${base}/gap/switch.json" text)
+string(REGEX REPLACE "{[^{}]*\"number\": \"5\"[^{}]*},[ \n\r]*" "" text
+  "${text}")
+file(WRITE "${base}/gap/switch.json" "${text}")
+refuse("missing evidence" 2 part_not_resolved "${base}/x"
+  "${base}/gap/plan.json")
+cp_schem_edit("${base}/gap/switch.json" "\"terminal_count\": 10"
+  "\"terminal_count\": 9")
+cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+  generate schematic "${base}/gap/plan.json" --output "${base}/x")
+cp_json_assert_off("${out}" "pin only in the circuit: ok" ok)
+cp_assert_absent("${base}/x" "pin only in the circuit")
+changed_input(link)
+cp_schem_edit("${base}/link/plan.json" "\"switch.json\"" "\"../switch.json\"")
+refuse("record outside" 2 invalid_path "${base}/x" "${base}/link/plan.json")
+file(REMOVE "${base}/link/resistor.json")
+cp_schem_edit("${base}/link/plan.json" "\"../switch.json\"" "\"switch.json\"")
+refuse("no record" 2 missing_file "${base}/x" "${base}/link/plan.json")
+
+# Another library can already have the name of the project library.
+file(COPY_FILE "${table}" "${base}/table")
+cp_schem_edit("${table}" "(name \"Copperline_Other\")"
+  "(name \"Copperline_Local\")")
+refuse("library name" 2 library_name_conflict "${base}/x" "${plan}")
+file(COPY_FILE "${base}/table" "${table}")
+
+# A close that fails at each step leaves nothing and keeps the revision.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  cp_stub_cli(fault_kicad "${kicad}")
+  cp_stub_share(fault_share "${kicad}")
+  foreach(step IN ITEMS destination:dual-switch.kicad_pro:1
+      destination:channel.kicad_sch:1 source:channel.kicad_sch:1
+      destination:Copperline_Local.kicad_sym:1 destination:sym-lib-table:1
+      destination:copperline-pins.json:1
+      destination:copperline-schematic.json:1)
+    string(REGEX REPLACE "[:.]" "_" name "fault_${step}")
+    cp_snapshot("${base}/switch-1" before)
+    cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=${step}"
+      "${FAULT_CLI}" generate schematic "${plan}" --previous
+      "${base}/switch-1" --output "${base}/${name}")
+    cp_assert_empty_stderr("${err}" "${step}")
+    cp_json_assert_off("${out}" "${step}: ok" ok)
+    if(result EQUAL 0)
+      cp_fail("${step}: a close failure was not reported: ${out}")
+    endif()
+    cp_assert_absent("${base}/${name}" "${step}: output")
+    cp_assert_absent("${base}/${name}.copperline-stage" "${step}: stage")
+    cp_snapshot("${base}/switch-1" after)
+    cp_assert_unchanged("${before}" "${after}" "${step}: previous revision")
+  endforeach()
+endif()
+
+# Usage
+foreach(arguments IN ITEMS "" "${plan}" "${plan};--output"
+    "${plan};--output;x;--output;y" "${plan};--output;x;--review;y"
+    "${plan};--output;x;--local-symbols;keep"
+    "${plan};--output;x;--local-symbols;keep;--review;y"
+    "${plan};--output;x;--local-symbols;maybe;--review;y;--previous;z"
+    "${plan};${plan};--output;x" "${plan};--output;x;--grid")
+  generate("usage ${arguments}" 2 ${arguments})
+  cp_json_assert_eq("${out}" "usage" "usage ${arguments}" error reason)
+endforeach()
+cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+  generate schematic --help)
+cp_assert_eq("${result}" "0" "help")
+cp_assert_match("${out}" "Usage: copperline generate schematic" "help")
+message(STATUS "PASS installed_schematic")

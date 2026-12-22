@@ -177,7 +177,13 @@ bool cp_symbol_take_part(CpSchematic *design, size_t index,
                        && check->generation_permitted
                        && check->search.status == CP_SEARCH_COMPLETE);
     if (!check->has_binding || (!match && !miss)) {
-        return cp_schem_refuse(error, "part_not_resolved", p->id,
+        char subject[CP_SCHEM_SUBJECT_CAP];
+        CpText text;
+        cp_text_init(&text, subject, sizeof subject);
+        cp_text_add(&text, p->id);
+        cp_text_add(&text, ": ");
+        cp_text_add(&text, check->reason);
+        return cp_schem_refuse(error, "part_not_resolved", subject,
             "The part check does not give a verified match or a confirmed miss. Run check part for this record.");
     }
     take_record(p, &check->record);

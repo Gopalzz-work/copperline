@@ -304,7 +304,7 @@ static void test_contacts(TestState *state)
         {"(global_label \"G\" (shape input) (at 0 0 0))"
          "(global_label \"G\" (shape input) (at 9 0 0))", "aa"},
         {"(global_label \"G\" (shape input) (at 0 0 0))" LABEL("G", "9", "0"),
-         "ab"},
+         "aa"},
         {WIRE("0", "0", "5", "5"), "sheet_unsupported"},
         {WIRE("0", "0", "0", "0"), "sheet_unsupported"},
         {"(wire (pts (xy 0 0)))", "sheet_malformed"},
@@ -413,42 +413,71 @@ static size_t collect_pins(void)
     return count;
 }
 
-/* One line for each net with its pins in byte order. */
-static int print_nets(char *directory, const char *name)
+/* One line for each net with its pins in byte order. Return the number of
+ * lines, or -1 after an error. */
+static int list_nets(char *directory, const char *name)
 {
     const CpReadSource source = {read_disk, directory};
     if (!cp_read_project(&harness.project, name, &source, &harness.error)
         || !cp_read_connect(&harness.project, &harness.error)) {
         (void)fprintf(stderr, "%s: %s\n", harness.error.error.reason,
                       harness.error.subject);
-        return 1;
+        return -1;
     }
     size_t count = collect_pins();
-    size_t lines = 0U;
+    int lines = 0;
     qsort(net_pins, count, sizeof net_pins[0], compare_pins);
     for (size_t i = 0U; i < count; ++i) {
         if (i > 0U && net_pins[i].net == net_pins[i - 1U].net) {
             /* A pin of all units is in the list more than one time. */
             if (strcmp(net_pins[i].pin, net_pins[i - 1U].pin) != 0) {
-                size_t used = strlen(net_lines[lines - 1U]);
-                (void)snprintf(&net_lines[lines - 1U][used],
+                size_t used = strlen(net_lines[lines - 1]);
+                (void)snprintf(&net_lines[lines - 1][used],
                                sizeof net_lines[0] - used, " %s",
                                net_pins[i].pin);
             }
             continue;
         }
-        if (lines >= 4096U) {
-            return 1;
+        if (lines >= 4096) {
+            return -1;
         }
         (void)snprintf(net_lines[lines], sizeof net_lines[0], "%s",
                        net_pins[i].pin);
         lines++;
     }
-    qsort(net_lines, lines, sizeof net_lines[0], compare_lines);
-    for (size_t i = 0U; i < lines; ++i) {
+    qsort(net_lines, (size_t)lines, sizeof net_lines[0], compare_lines);
+    return lines;
+}
+
+/* KiCad 10.0.8 saved the project and gave the expected nets. The registered
+ * KiCad case compares the same file with the installed tool. */
+static void test_kicad_nets(TestState *state)
+{
+    static char directory[] = "fixtures/schematic/contacts";
+    static char expected[8192];
+    static char actual[8192];
+    check_cond(state, harness_load("fixtures/schematic/contacts/nets.txt",
+                                   expected, sizeof expected), "nets of KiCad");
+    (void)memset(&harness.error, 0, sizeof harness.error);
+    int lines = list_nets(directory, "contacts");
+    for (int i = 0; i < lines; ++i) {
+        size_t used = strlen(actual);
+        size_t length = strlen(net_lines[i]);
+        if (used + length + 2U <= sizeof actual) {
+            (void)memcpy(&actual[used], net_lines[i], length);
+            (void)memcpy(&actual[used + length], "\n", 2U);
+        }
+    }
+    check_text(state, actual, expected, "nets of KiCad");
+}
+
+static int print_nets(char *directory, const char *name)
+{
+    int lines = list_nets(directory, name);
+    for (int i = 0; i < lines; ++i) {
         (void)printf("%s\n", net_lines[i]);
     }
-    return 0;
+    return lines < 0 ? 1 : 0;
 }
 
 int main(int argc, char **argv)
@@ -464,6 +493,7 @@ int main(int argc, char **argv)
     test_truncated(&state);
     test_identifiers(&state);
     test_contacts(&state);
+    test_kicad_nets(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);
         return 0;

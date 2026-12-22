@@ -1067,6 +1067,31 @@ static int run_stub(const char *directory, int argc, char **argv)
     return run_version_probe(directory, argc, argv);
 }
 
+/* kicad-cli sym export svg --output=DIRECTORY --symbol=NAME LIBRARY. Without a
+ * marker file the command is not available. */
+static int export_svg(const char *directory, char **argv)
+{
+    static const char output[] = "--output=";
+    static const char symbol[] = "--symbol=";
+    char name[CP_NAME_CAP];
+    char path[CP_PATH_CAP];
+    if (marker_present(directory, "stub-svg-empty")) {
+        return 0;
+    }
+    if (!marker_present(directory, "stub-svg")
+        || find_text(argv[4], output) != argv[4]
+        || find_text(argv[5], symbol) != argv[5]
+        || cp_platform_path_kind(argv[6]) != CP_FS_FILE) {
+        return 2;
+    }
+    CpText text;
+    cp_text_init(&text, name, sizeof name);
+    cp_text_add(&text, argv[5] + sizeof symbol - 1U);
+    cp_text_add(&text, "_unit1.svg");
+    return !text.failed && cp_path_join(path, argv[4] + sizeof output - 1U, name)
+        ? write_stub_text(path, "<svg/>\n") : 2;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 1 || argv == NULL || argv[0] == NULL) {
@@ -1090,6 +1115,10 @@ int main(int argc, char **argv)
             return 1;
         }
         return 2;
+    }
+    if (argc == 7 && cp_text_is(argv[1], "sym")
+        && cp_text_is(argv[3], "svg")) {
+        return export_svg(directory, argv);
     }
     return run_stub(directory, argc, argv);
 }

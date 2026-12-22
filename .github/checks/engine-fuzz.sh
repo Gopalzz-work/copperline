@@ -109,6 +109,9 @@ modes=(
   klib-symbol
   klib-footprint
   mcp-message
+  schematic-plan
+  schematic-manifest
+  schematic-sheet
 )
 : > "$out/replay.log"
 mode_json=""

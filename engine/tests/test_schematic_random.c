@@ -39,7 +39,7 @@ static Lines circuit;
 static Lines components;
 static Lines sheets;
 static uint32_t seed;
-static char net_names[MAX_NETS][16];
+static char net_names[MAX_NETS][32];
 static int net_count;
 static char first_store[HARNESS_STORE_CAP];
 

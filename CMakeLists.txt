@@ -684,6 +684,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_schematic case_schematic.cmake)
+  copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -735,5 +737,21 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
+    foreach(_real_case IN ITEMS kicad local)
+      add_test(NAME installed_schematic_real_${_real_case}
+        COMMAND ${CMAKE_COMMAND}
+          "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+          "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+          "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+          "-DWORK=${COPPERLINE_TEST_WORK}"
+          "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+          "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+          "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+          "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+          -P "${CMAKE_SOURCE_DIR}/engine/tests/case_schematic_real_${_real_case}.cmake")
+      set_tests_properties(installed_schematic_real_${_real_case} PROPERTIES
+        FIXTURES_REQUIRED installed_cli TIMEOUT 240
+        LABELS "production;installed;mandatory;real-kicad")
+    endforeach()
   endif()
 endif()

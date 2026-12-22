@@ -1,0 +1,1 @@
+(kicad_sch (version 20260306) (generator "t") (uuid "00000000-0000-4000-8000-000000000001") (paper "A4") (wire (pts (xy 0 5) (xy 10 5))) (wire (pts (xy 5 0) (xy 5 5))) (junction (at 5 5) (diameter 0)) (label "A" (at 0 5 0)) (hierarchical_label "A{slash}B" (shape input) (at 5 0 0)) (global_label "G" (shape input) (at 9 9 0)) (no_connect (at 1 1)))

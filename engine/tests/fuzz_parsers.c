@@ -5,7 +5,7 @@
  *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
- *   mcp-message
+ *   mcp-message schematic-plan schematic-manifest schematic-sheet
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -13,6 +13,9 @@
  * call the readers of the installed symbol and footprint libraries.
  * mcp-message calls the reader of one MCP message and the argument decoder of
  * the named tool.
+ * schematic-plan and schematic-manifest call the loaders of the generation.
+ * schematic-sheet reads a project in which each file is the input, and finds
+ * its nets.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -32,7 +35,10 @@
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/requirements.h"
+#include "../src/schem_plan.h"
+#include "../src/schem_run.h"
 #include "../src/sexpr.h"
+#include "../src/sheet_read.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -56,6 +62,10 @@ static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-g
 
 static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -366,6 +376,49 @@ static void fuzz_mcp_message(size_t len, unsigned *sink)
     }
 }
 
+static void fuzz_schematic_plan(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    *sink ^= (unsigned)cp_schem_plan_load(fuzz_input, len, &fuzz_tree,
+                                          &fuzz_plan, &error);
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(cp_schem_plan_component(&fuzz_plan, "c") & 0xFFU);
+}
+
+static void fuzz_schematic_manifest(size_t len, unsigned *sink)
+{
+    *sink ^= (unsigned)cp_schem_old_load(fuzz_input, len, &fuzz_tree,
+                                         &fuzz_old);
+    *sink ^= (unsigned)(fuzz_old.count & 0xFFU);
+}
+
+/* context is the length of the input. */
+static bool read_input(void *context, const char *name, char *text, size_t cap,
+                       size_t *length)
+{
+    const size_t *len = context;
+    if (name[0] == '\0' || *len >= cap) {
+        return false;
+    }
+    (void)memcpy(text, fuzz_input, *len);
+    text[*len] = '\0';
+    *length = *len;
+    return true;
+}
+
+static void fuzz_schematic_sheet(size_t len, unsigned *sink)
+{
+    size_t length = len;
+    const CpReadSource source = {read_input, &length};
+    CpSchemError error;
+    clear_bytes(&error, sizeof error);
+    if (cp_read_project(&fuzz_project, "fuzz", &source, &error)
+        && cp_read_connect(&fuzz_project, &error)) {
+        *sink ^= (unsigned)(fuzz_project.set_count & 0xFFU);
+    }
+    *sink ^= (unsigned)(unsigned char)error.error.reason[0];
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -380,7 +433,10 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"klib-table", fuzz_klib_table},
         {"klib-symbol", fuzz_klib_symbol},
         {"klib-footprint", fuzz_klib_footprint},
-        {"mcp-message", fuzz_mcp_message}};
+        {"mcp-message", fuzz_mcp_message},
+        {"schematic-plan", fuzz_schematic_plan},
+        {"schematic-manifest", fuzz_schematic_manifest},
+        {"schematic-sheet", fuzz_schematic_sheet}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

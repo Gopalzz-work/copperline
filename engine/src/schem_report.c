@@ -402,6 +402,8 @@ bool cp_schem_report_write(const CpSchemRun *run, FILE *out)
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.schematic.v1");
     cp_json_write_text(&w, "operation", "generate_schematic");
+    cp_json_write_bool(&w, "ok", (bool)(run->published
+        && run->error.error.status == CP_STATUS_OK));
     cp_json_write_text(&w, "status", status_name(run));
     cp_json_write_text(&w, "summary", summary(run));
     if (run->published) {

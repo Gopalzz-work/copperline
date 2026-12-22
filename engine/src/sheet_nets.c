@@ -227,15 +227,34 @@ static bool join_symbol(Nets *n, size_t symbol)
     return true;
 }
 
-/* A local label and a port with the same name in one sheet are one net. */
+static bool drives_name(const CpReadProject *p, const CpReadSymbol *s)
+{
+    const CpReadDefinition *d = &p->definitions[s->definition];
+    return (bool)(d->power && d->pins.count > 0U
+                  && p->pins[d->pins.start].type == CP_PIN_POWER_IN);
+}
+
+/* All labels of one sheet with the same name are one net, also a local label
+ * and a global label. A power symbol gives its value as a name. */
 static void join_names(Nets *n)
 {
-    const CpReadPoint *points = &n->project->points[n->file->points.start];
+    const CpReadProject *p = n->project;
+    const CpReadPoint *points = &p->points[n->file->points.start];
     for (size_t i = 0U; i < n->file->points.count; ++i) {
-        for (size_t k = 0U; k < i && points[i].kind <= CP_POINT_PORT; ++k) {
-            if (points[k].kind <= CP_POINT_PORT
+        if (points[i].kind > CP_POINT_GLOBAL) {
+            continue;
+        }
+        for (size_t k = 0U; k < i; ++k) {
+            if (points[k].kind <= CP_POINT_GLOBAL
                 && cp_text_is(points[k].name, points[i].name)) {
                 join(n->project->local, point_node(n, i), point_node(n, k));
+            }
+        }
+        for (size_t k = 0U; k < n->file->symbols.count; ++k) {
+            const CpReadSymbol *s = &p->symbols[n->file->symbols.start + k];
+            if (drives_name(p, s) && cp_text_is(s->value, points[i].name)) {
+                join(n->project->local, point_node(n, i),
+                     (unsigned)s->node_start);
             }
         }
     }
@@ -407,10 +426,7 @@ static bool same_global(CpReadProject *p, const Global *item)
         }
         for (size_t k = 0U; k < file->symbols.count; ++k) {
             const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
-            const CpReadDefinition *d = &p->definitions[s->definition];
-            if (d->power && d->pins.count > 0U
-                && p->pins[d->pins.start].type == CP_PIN_POWER_IN
-                && cp_text_is(s->value, item->name)) {
+            if (drives_name(p, s) && cp_text_is(s->value, item->name)) {
                 join(p->set, item->node, instance_node(p, i, s->node_start));
             }
         }
@@ -432,9 +448,7 @@ static void join_globals(CpReadProject *p)
         }
         for (size_t k = 0U; k < file->symbols.count; ++k) {
             const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
-            const CpReadDefinition *d = &p->definitions[s->definition];
-            if (d->power && d->pins.count > 0U
-                && p->pins[d->pins.start].type == CP_PIN_POWER_IN) {
+            if (drives_name(p, s)) {
                 const Global item = {s->value,
                     instance_node(p, i, s->node_start)};
                 (void)same_global(p, &item);
