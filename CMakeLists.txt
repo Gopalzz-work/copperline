@@ -78,6 +78,22 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/uuid.c
+  engine/src/schem_text.c
+  engine/src/schem_plan.c
+  engine/src/schem_model.c
+  engine/src/schem_define.c
+  engine/src/schem_generate.c
+  engine/src/schem_parts.c
+  engine/src/schem_layout.c
+  engine/src/schem_write.c
+  engine/src/sheet_read.c
+  engine/src/sheet_nets.c
+  engine/src/schem_verify.c
+  engine/src/schem_files.c
+  engine/src/schem_report.c
+  engine/src/schem_run.c
+  engine/src/schem_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c

@@ -1,0 +1,409 @@
+#include "schem_plan.h"
+#include "status.h"
+#include "text.h"
+
+typedef struct {
+    const CpJsonTree *tree;
+    CpSchemPlan *plan;
+    CpPlanError *error;
+} Loader;
+
+typedef struct {
+    const char *key;
+    char *out;
+    size_t cap;
+    bool optional;
+} TextField;
+
+#define COUNT_OF(items) (sizeof(items) / sizeof((items)[0]))
+
+static bool fail(const Loader *l, int node, const char *reason)
+{
+    if (l->error->reason[0] == '\0') {
+        CpText text;
+        cp_text_init(&text, l->error->reason, sizeof l->error->reason);
+        cp_text_add(&text, reason);
+        cp_json_tree_path(l->tree, node, l->error->path,
+                          sizeof l->error->path);
+    }
+    return false;
+}
+
+static const CpJsonNode *of_kind(const Loader *l, int node,
+                                 CpJsonTokenKind kind) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpJsonNode *found = cp_json_tree_node(l->tree, node);
+    return found != NULL && found->kind == kind ? found : NULL;
+}
+
+static bool known(const Loader *l, int object, const char *const *keys,
+                  size_t count)
+{
+    const CpJsonNode *node = of_kind(l, object, CP_JSON_TOKEN_OBJECT_BEGIN);
+    if (node == NULL) {
+        return fail(l, object, "malformed_field");
+    }
+    int child = node->first;
+    for (size_t i = 0U; i < node->count && child >= 0; ++i) {
+        const char *key = cp_json_tree_key(l->tree, child);
+        bool found = false;
+        for (size_t k = 0U; k < count && !found; ++k) {
+            found = cp_text_is(key, keys[k]);
+        }
+        if (!found) {
+            return fail(l, child, "unsupported_field");
+        }
+        child = cp_json_tree_node(l->tree, child)->next;
+    }
+    return true;
+}
+
+/* Each text of a plan can become text of a KiCad file. */
+static bool copy_text(const Loader *l, int node, char *out, size_t cap)
+{
+    if (of_kind(l, node, CP_JSON_TOKEN_STRING) == NULL) {
+        return fail(l, node, "malformed_field");
+    }
+    const char *text = cp_json_tree_text(l->tree, node);
+    if (text[0] == '\0') {
+        return fail(l, node, "invalid_value");
+    }
+    if (cp_schem_text_problem(text) != NULL) {
+        return fail(l, node, "unsupported_text");
+    }
+    return cp_copy(out, cap, text) ? true : fail(l, node, "limit_exceeded");
+}
+
+static bool read_texts(const Loader *l, int object, const TextField *fields,
+                       size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        int node = cp_json_tree_member(l->tree, object, fields[i].key);
+        if (node < 0) {
+            if (fields[i].optional) {
+                continue;
+            }
+            return fail(l, object, "missing_field");
+        }
+        if (!copy_text(l, node, fields[i].out, fields[i].cap)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A path stays below the directory of the plan. */
+static bool check_path(const Loader *l, int object, const char *key,
+                       const char *path) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (path[0] == '\0' || cp_is_relative_name(path)) {
+        return true;
+    }
+    return fail(l, cp_json_tree_member(l->tree, object, key), "invalid_path");
+}
+
+typedef bool (*ReadItem)(const Loader *l, int node);
+
+static bool read_items(const Loader *l, int object, const char *key,
+                       ReadItem read)
+{
+    int array = cp_json_tree_member(l->tree, object, key);
+    const CpJsonNode *node = of_kind(l, array, CP_JSON_TOKEN_ARRAY_BEGIN);
+    if (array < 0) {
+        return true;
+    }
+    if (node == NULL) {
+        return fail(l, array, "malformed_field");
+    }
+    int child = node->first;
+    for (size_t i = 0U; i < node->count && child >= 0; ++i) {
+        if (!read(l, child)) {
+            return false;
+        }
+        child = cp_json_tree_node(l->tree, child)->next;
+    }
+    return true;
+}
+
+static bool read_part(const Loader *l, int node)
+{
+    static const char *const keys[] = {"id", "record", "reviewed"};
+    CpSchemPlan *plan = l->plan;
+    if (plan->part_count >= (size_t)CP_PLAN_MAX_PARTS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanPart *part = &plan->parts[plan->part_count];
+    const TextField fields[] = {
+        {"id", part->id, sizeof part->id, false},
+        {"record", part->record, sizeof part->record, false},
+        {"reviewed", part->reviewed, sizeof part->reviewed, true}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))
+        || !check_path(l, node, "record", part->record)
+        || !check_path(l, node, "reviewed", part->reviewed)) {
+        return false;
+    }
+    if (cp_schem_plan_part(plan, part->id) < plan->part_count) {
+        return fail(l, node, "duplicate_part");
+    }
+    plan->part_count++;
+    return true;
+}
+
+static bool read_fitted(const Loader *l, int object, bool *out)
+{
+    int node = cp_json_tree_member(l->tree, object, "fitted");
+    if (node < 0) {
+        return fail(l, object, "missing_field");
+    }
+    *out = (bool)(of_kind(l, node, CP_JSON_TOKEN_TRUE) != NULL);
+    return *out || of_kind(l, node, CP_JSON_TOKEN_FALSE) != NULL
+        ? true : fail(l, node, "malformed_field");
+}
+
+/* KiCad needs letters and then a number, without a zero at the start. */
+static bool reference_ok(const char *text)
+{
+    size_t i = 0U;
+    while ((text[i] >= 'A' && text[i] <= 'Z')
+           || (text[i] >= 'a' && text[i] <= 'z') || text[i] == '_') {
+        i++;
+    }
+    if (i == 0U || text[i] < '1' || text[i] > '9') {
+        return false;
+    }
+    while (text[i] >= '0' && text[i] <= '9') {
+        i++;
+    }
+    return (bool)(text[i] == '\0');
+}
+
+static bool read_component(const Loader *l, int node)
+{
+    static const char *const keys[] = {"component", "part", "reference",
+                                       "value", "fitted"};
+    CpSchemPlan *plan = l->plan;
+    if (plan->component_count >= (size_t)CP_CIRCUIT_MAX_COMPONENTS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanComponent *c = &plan->components[plan->component_count];
+    const TextField fields[] = {
+        {"component", c->component, sizeof c->component, false},
+        {"part", c->part, sizeof c->part, false},
+        {"reference", c->reference, sizeof c->reference, true},
+        {"value", c->value, sizeof c->value, true}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))
+        || !read_fitted(l, node, &c->fitted)) {
+        return false;
+    }
+    if (c->reference[0] != '\0' && !reference_ok(c->reference)) {
+        return fail(l, cp_json_tree_member(l->tree, node, "reference"),
+                    "invalid_reference");
+    }
+    if (cp_schem_plan_part(plan, c->part) >= plan->part_count) {
+        return fail(l, cp_json_tree_member(l->tree, node, "part"),
+                    "unknown_part");
+    }
+    if (cp_schem_plan_component(plan, c->component) < plan->component_count) {
+        return fail(l, node, "duplicate_component");
+    }
+    plan->component_count++;
+    return true;
+}
+
+static bool read_instance(const Loader *l, int node)
+{
+    CpSchemPlan *plan = l->plan;
+    if (plan->instance_count >= (size_t)CP_PLAN_MAX_INSTANCES) {
+        return fail(l, node, "limit_exceeded");
+    }
+    char *path = plan->instances[plan->instance_count];
+    if (!copy_text(l, node, path, sizeof plan->instances[0])) {
+        return false;
+    }
+    if (path[0] != '/' || path[1] == '\0') {
+        return fail(l, node, "invalid_value");
+    }
+    for (size_t i = 0U; i < plan->instance_count; ++i) {
+        if (cp_text_is(plan->instances[i], path)) {
+            return fail(l, node, "duplicate_instance");
+        }
+    }
+    plan->instance_count++;
+    return true;
+}
+
+static bool read_pin(const Loader *l, int object, unsigned *out)
+{
+    int node = cp_json_tree_member(l->tree, object, "pin");
+    if (of_kind(l, node, CP_JSON_TOKEN_NUMBER) == NULL) {
+        return fail(l, node < 0 ? object : node,
+                    node < 0 ? "missing_field" : "malformed_field");
+    }
+    const char *text = cp_json_tree_text(l->tree, node);
+    unsigned value = 0U;
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] < '0' || text[i] > '9' || i >= 4U) {
+            return fail(l, node, "invalid_value");
+        }
+        value = value * 10U + (unsigned)(text[i] - '0');
+    }
+    *out = value;
+    return value > 0U ? true : fail(l, node, "invalid_value");
+}
+
+static bool read_label(const Loader *l, int node)
+{
+    static const char *const keys[] = {"name", "component", "pin"};
+    CpSchemPlan *plan = l->plan;
+    if (plan->label_count >= (size_t)CP_PLAN_MAX_LABELS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanLabel *label = &plan->labels[plan->label_count];
+    const TextField fields[] = {
+        {"name", label->name, sizeof label->name, false},
+        {"component", label->component, sizeof label->component, false}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))
+        || !read_pin(l, node, &label->pin)) {
+        return false;
+    }
+    if (cp_schem_net_problem(label->name) != NULL) {
+        return fail(l, node, "unsupported_text");
+    }
+    plan->label_count++;
+    return true;
+}
+
+static bool read_sheet(const Loader *l, int node)
+{
+    static const char *const keys[] = {"file", "title", "instances", "labels"};
+    CpSchemPlan *plan = l->plan;
+    if (plan->sheet_count >= (size_t)CP_PLAN_MAX_SHEETS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanSheet *sheet = &plan->sheets[plan->sheet_count];
+    const TextField fields[] = {
+        {"file", sheet->file, sizeof sheet->file, false},
+        {"title", sheet->title, sizeof sheet->title, true}};
+    sheet->instance_start = plan->instance_count;
+    sheet->label_start = plan->label_count;
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))
+        || !read_items(l, node, "instances", read_instance)
+        || !read_items(l, node, "labels", read_label)) {
+        return false;
+    }
+    sheet->instance_count = plan->instance_count - sheet->instance_start;
+    sheet->label_count = plan->label_count - sheet->label_start;
+    if (sheet->instance_count == 0U) {
+        return fail(l, node, "missing_field");
+    }
+    if (!cp_schem_stem_ok(sheet->file)) {
+        return fail(l, cp_json_tree_member(l->tree, node, "file"),
+                    "invalid_file_name");
+    }
+    plan->sheet_count++;
+    return true;
+}
+
+static bool read_no_connect(const Loader *l, int node)
+{
+    CpSchemPlan *plan = l->plan;
+    if (plan->no_connect_count >= (size_t)CP_CIRCUIT_MAX_PINS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    if (!copy_text(l, node, plan->no_connects[plan->no_connect_count],
+                   sizeof plan->no_connects[0])) {
+        return false;
+    }
+    plan->no_connect_count++;
+    return true;
+}
+
+static bool read_power_flag(const Loader *l, int node)
+{
+    CpSchemPlan *plan = l->plan;
+    if (plan->power_flag_count >= (size_t)CP_CIRCUIT_MAX_NETS) {
+        return fail(l, node, "limit_exceeded");
+    }
+    if (!copy_text(l, node, plan->power_flags[plan->power_flag_count],
+                   sizeof plan->power_flags[0])) {
+        return false;
+    }
+    plan->power_flag_count++;
+    return true;
+}
+
+static bool read_document(const Loader *l)
+{
+    static const char *const keys[] = {"schema", "project", "circuit", "parts",
+        "components", "sheets", "no_connects", "power_flags"};
+    CpSchemPlan *plan = l->plan;
+    char schema[40] = {0};
+    const TextField fields[] = {
+        {"schema", schema, sizeof schema, false},
+        {"project", plan->project, sizeof plan->project, false},
+        {"circuit", plan->circuit, sizeof plan->circuit, false}};
+    if (!known(l, 0, keys, COUNT_OF(keys))
+        || !read_texts(l, 0, fields, 1U)) {
+        return false;
+    }
+    if (!cp_text_is(schema, "copperline.schematic-plan.v1")) {
+        return fail(l, cp_json_tree_member(l->tree, 0, "schema"),
+                    "unsupported_schema");
+    }
+    if (!read_texts(l, 0, &fields[1], COUNT_OF(fields) - 1U)
+        || !check_path(l, 0, "circuit", plan->circuit)) {
+        return false;
+    }
+    if (!cp_schem_stem_ok(plan->project)) {
+        return fail(l, cp_json_tree_member(l->tree, 0, "project"),
+                    "invalid_file_name");
+    }
+    return (bool)(read_items(l, 0, "parts", read_part)
+        && read_items(l, 0, "components", read_component)
+        && read_items(l, 0, "sheets", read_sheet)
+        && read_items(l, 0, "no_connects", read_no_connect)
+        && read_items(l, 0, "power_flags", read_power_flag));
+}
+
+size_t cp_schem_plan_part(const CpSchemPlan *plan, const char *id)
+{
+    for (size_t i = 0U; i < plan->part_count; ++i) {
+        if (cp_text_is(plan->parts[i].id, id)) {
+            return i;
+        }
+    }
+    return plan->part_count;
+}
+
+size_t cp_schem_plan_component(const CpSchemPlan *plan, const char *component)
+{
+    for (size_t i = 0U; i < plan->component_count; ++i) {
+        if (cp_text_is(plan->components[i].component, component)) {
+            return i;
+        }
+    }
+    return plan->component_count;
+}
+
+bool cp_schem_plan_load(const char *text, size_t len, CpJsonTree *tree,
+                        CpSchemPlan *plan, CpPlanError *error)
+{
+    if (text == NULL || tree == NULL || plan == NULL || error == NULL) {
+        return false;
+    }
+    cp_zero_bytes(plan, sizeof *plan);
+    cp_zero_bytes(error, sizeof *error);
+    const Loader loader = {tree, plan, error};
+    CpJsonTreeStatus status = cp_json_tree_parse(tree, text, len);
+    if (status != CP_JSON_TREE_OK) {
+        return fail(&loader, tree->error_node < 0 ? 0 : tree->error_node,
+            status == CP_JSON_TREE_LIMIT ? "limit_exceeded"
+            : status == CP_JSON_TREE_DUPLICATE_KEY ? "duplicate_field"
+                                                   : "invalid_json");
+    }
+    return read_document(&loader);
+}
