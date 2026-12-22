@@ -150,12 +150,44 @@ static bool condition_is(const CpCondition *condition, const char *name,
 }
 
 static const char TRACE_PREFIX[] =
-    "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#x\","
+    "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#load\","
     "\"source_excerpt\":\"e\",\"subject\":\"X\",\"point\":\"nominal\","
     "\"condition_name\":\"load\"";
 static const char TRACE_SUFFIX[] =
     ",\"resolved_mode\":\"continuous\","
     "\"resolution_source\":\"engineer:r\"}";
+static const char TRACED_PREFIX[] =
+    "{\"id\":\"R-1\",\"sources\":[{\"reference\":\"brief#load\","
+    "\"excerpt\":\"e\"}],\"subject\":\"X\",\"measurement\":\"voltage\","
+    "\"limits\":{\"min\":{\"value\":2,\"unit\":\"V\"}},"
+    "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[";
+static const char TRACED_SUFFIX[] =
+    "]}],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+    "\"required_at\":[\"schematic\"]}],\"mandatory\":true}";
+
+/* Build the requirement that a trace with these bounds describes. */
+static bool build_traced_requirement(char *out, size_t cap,
+                                     const char *fields)
+{
+    if (out == NULL || cap == 0U || fields == NULL) {
+        return false;
+    }
+    size_t used = 0U;
+    out[0] = '\0';
+    bool ok = append_text(out, cap, &used, TRACED_PREFIX);
+    if (ok && fields[0] != '\0') {
+        ok = (bool)(append_text(out, cap, &used, "{\"name\":\"load\"")
+                    && append_text(out, cap, &used, fields)
+                    && append_text(out, cap, &used,
+                                   "},{\"name\":\"load_mode\","));
+    } else if (ok) {
+        ok = append_text(out, cap, &used, "{\"name\":\"load\",");
+    }
+    return (bool)(ok && append_text(out, cap, &used,
+                                    "\"kind\":\"load_mode\","
+                                    "\"mode\":\"continuous\"}")
+                  && append_text(out, cap, &used, TRACED_SUFFIX));
+}
 
 static bool build_trace_document(char *out, size_t cap, size_t *len,
                                  const char *fields)
@@ -174,19 +206,29 @@ static bool build_trace_document(char *out, size_t cap, size_t *len,
     return ok;
 }
 
+/* The trace itself is malformed, so the loader stops before it compares the
+ * trace with a requirement and gives no diagnostic. */
 static void expect_trace_status(TestState *state, const char *fields,
                                 CpRequirementsLoadStatus expected,
                                 const char *label)
 {
     char trace[1024] = {0};
+    char requirement[1024] = {0};
     size_t trace_len = 0U;
     char json[4096] = {0};
     size_t len = 0U;
     bool built = (bool)(
         build_trace_document(trace, sizeof trace, &trace_len, fields)
-        && build_document(json, sizeof json, &len, "", trace));
+        && build_traced_requirement(requirement, sizeof requirement,
+                                    ",\"min\":1,\"max\":2,\"unit\":\"A\"")
+        && build_document(json, sizeof json, &len, requirement, trace));
     check_cond(state, built ? 1 : 0, "trace document builds");
     expect_status(state, json, expected, label);
+    CpRequirementsDocument document;
+    CpRequirementReport report;
+    check_cond(state, cp_requirements_load_report(json, len, &document,
+                                                  &report) == expected
+               && report.count == 0U ? 1 : 0, label);
 }
 
 static void expect_trace_ok(TestState *state, const char *fields,
@@ -194,13 +236,15 @@ static void expect_trace_ok(TestState *state, const char *fields,
                             const char *label)
 {
     char trace[1024] = {0};
+    char requirement[1024] = {0};
     size_t trace_len = 0U;
     char json[4096] = {0};
     size_t len = 0U;
     set_sentinel(document);
     bool built = (bool)(
         build_trace_document(trace, sizeof trace, &trace_len, fields)
-        && build_document(json, sizeof json, &len, "", trace));
+        && build_traced_requirement(requirement, sizeof requirement, fields)
+        && build_document(json, sizeof json, &len, requirement, trace));
     check_cond(state, built ? 1 : 0, "trace document builds");
     if (!built) {
         return;
@@ -404,7 +448,7 @@ static bool build_unit_document(char *out, size_t cap, size_t *len,
         && append_text(requirement, sizeof requirement, &used,
                        "]}],\"verification\":[{\"name\":\"v\","
                        "\"kind\":\"bench\",\"required_at\":"
-                       "[\"schematic\"]}]}"));
+                       "[\"schematic\"]}],\"mandatory\":false}"));
     if (!ok) {
         return false;
     }
@@ -1054,7 +1098,7 @@ static void test_millivolt_units(TestState *state)
         "{\"name\":\"load_mode\",\"kind\":\"load_mode\","
         "\"mode\":\"continuous\"}]}],"
         "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"schematic\"]}]}";
+        "\"required_at\":[\"schematic\"]}],\"mandatory\":false}";
     char json[2048] = {0};
     size_t len = 0U;
     check_cond(state, build_document(json, sizeof json, &len, REQUIREMENT,
@@ -1105,7 +1149,7 @@ static CpRequirementsLoadStatus load_number_doc(TestState *state,
                        "\"kind\":\"load_mode\",\"mode\":\"continuous\"}]}],"
                        "\"verification\":[{\"name\":\"v\","
                        "\"kind\":\"bench\",\"required_at\":["
-                       "\"schematic\"]}]}"));
+                       "\"schematic\"]}],\"mandatory\":false}"));
     if (!ok) {
         check_cond(state, 0, "number document formats");
         return CP_REQ_LOAD_INVALID_ARGUMENT;
@@ -1173,7 +1217,7 @@ static void test_one_sided_limits(TestState *state)
         "{\"name\":\"load_mode\",\"kind\":\"load_mode\","
         "\"mode\":\"continuous\"}]}],"
         "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"schematic\"]}]}";
+        "\"required_at\":[\"schematic\"]}],\"mandatory\":false}";
     char json[2048] = {0};
     size_t len = 0U;
     check_cond(state, build_document(json, sizeof json, &len, REQUIREMENT,
@@ -1346,6 +1390,12 @@ static void test_invalid_requirement_modes(TestState *state)
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[],\"verification\":[{\"name\":\"v\","
+         "\"kind\":\"bench\",\"required_at\":[\"production\","
+         "\"schematic\",\"production\"]}]}",
+         CP_REQ_LOAD_INVALID_VALUE, "duplicate approval stage"},
+        {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
+         "\"measurement\":\"voltage\",\"limits\":{},"
+         "\"operating_points\":[],\"verification\":[{\"name\":\"v\","
          "\"required_at\":[\"schematic\"]}]}",
          CP_REQ_LOAD_INVALID_VALUE, "missing verification kind"},
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
@@ -1395,7 +1445,7 @@ static void test_invalid_requirement_validation(TestState *state)
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[],\"verification\":[]}",
-         CP_REQ_LOAD_INVALID_REQUIREMENT, "typed validation failure"},
+         CP_REQ_LOAD_MISSING_INFORMATION, "missing information status"},
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
@@ -1444,7 +1494,7 @@ static void test_incompatible_and_range_requirements(TestState *state)
         "{\"name\":\"load_mode\",\"kind\":\"load_mode\","
         "\"mode\":\"continuous\"}]}],"
         "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"schematic\"]}]}";
+        "\"required_at\":[\"schematic\"]}],\"mandatory\":false}";
     static const char BAD_RANGE[] =
         "{\"id\":\"R-1\",\"sources\":[{\"reference\":\"brief#x\"}],"
         "\"subject\":\"X\",\"measurement\":\"voltage\","
@@ -1454,7 +1504,7 @@ static void test_incompatible_and_range_requirements(TestState *state)
         "{\"name\":\"load_mode\",\"kind\":\"load_mode\","
         "\"mode\":\"continuous\"}]}],"
         "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"schematic\"]}]}";
+        "\"required_at\":[\"schematic\"]}],\"mandatory\":false}";
     check_cond(state, build_document(json, sizeof json, &len, BAD_UNIT, NULL)
                ? 1 : 0, "bad unit document builds");
     expect_status(state, json, CP_REQ_LOAD_INVALID_REQUIREMENT,
@@ -1470,13 +1520,20 @@ static void test_invalid_resolution(TestState *state)
     char json[4096] = {0};
     size_t len = 0U;
     static const char TRACE[] =
-        "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#x\","
+        "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#load\","
         "\"source_excerpt\":\"e\",\"subject\":\"X\",\"point\":\"nominal\","
         "\"condition_name\":\"load\",\"min\":{\"value\":1,\"unit\":\"A\"},"
         "\"max\":{\"value\":2,\"unit\":\"A\"},"
         "\"resolved_mode\":\"continuous\","
         "\"resolution_source\":\"engineer:r\"}";
     check_cond(state, build_document(json, sizeof json, &len, "", TRACE)
+               ? 1 : 0, "orphan trace document builds");
+    expect_status(state, json, CP_REQ_LOAD_INVALID_RESOLUTION,
+                  "trace without its requirement rejected");
+    char requirement[1024] = {0};
+    check_cond(state, build_traced_requirement(requirement,
+                   sizeof requirement, ",\"min\":1,\"max\":2,\"unit\":\"A\"")
+               && build_document(json, sizeof json, &len, requirement, TRACE)
                ? 1 : 0, "valid trace document builds");
     CpRequirementsDocument document;
     set_sentinel(&document);
@@ -1485,9 +1542,9 @@ static void test_invalid_resolution(TestState *state)
                && strcmp(document.resolutions[0].condition_name, "load") == 0
                && document.resolutions[0].resolved_mode
                     == CP_LOAD_MODE_CONTINUOUS ? 1 : 0,
-               "valid resolution decodes with empty requirements");
+               "valid resolution decodes with its requirement");
     static const char BAD_TRACE[] =
-        "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#x\","
+        "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#load\","
         "\"source_excerpt\":\"e\",\"subject\":\"X\",\"point\":\"nominal\","
         "\"condition_name\":\"load\",\"min\":{\"value\":1,\"unit\":\"A\"},"
         "\"max\":{\"value\":2,\"unit\":\"A\"},"
@@ -1532,7 +1589,7 @@ static bool append_numbered_requirement(char *out, size_t cap, size_t *used,
                        "\"kind\":\"load_mode\",\"mode\":\"continuous\"}]}],"
                        "\"verification\":[{\"name\":\"v\","
                        "\"kind\":\"bench\",\"required_at\":["
-                       "\"schematic\"]}]}"));
+                       "\"schematic\"]}],\"mandatory\":false}"));
 }
 
 static bool append_requirement_item(char *out, size_t cap, size_t *used,
@@ -1591,7 +1648,7 @@ static bool build_length_requirement(char *out, size_t cap, size_t *used,
             "\"name\":\"")
         && append_repeat(out, cap, used, 'm', spec->method_len)
         && append_text(out, cap, used,
-            "\",\"kind\":\"bench\",\"required_at\":[\"schematic\"]}]}"));
+            "\",\"kind\":\"bench\",\"required_at\":[\"schematic\"]}],\"mandatory\":false}"));
 }
 
 static void expect_length_status(TestState *state, const LengthSpec *spec,
@@ -1616,6 +1673,20 @@ typedef struct {
     size_t source_len;
 } TraceLengths;
 
+/* A trace reference must end with the condition name. Pad a longer reference
+ * in front of that name. */
+static bool append_reference(char *out, size_t cap, size_t *used,
+                             const TraceLengths *lens)
+{
+    if (lens->ref_len <= lens->cond_len) {
+        return append_repeat(out, cap, used, 'c', lens->ref_len);
+    }
+    return (bool)(append_repeat(out, cap, used, 'a',
+                                lens->ref_len - lens->cond_len - 1U)
+                  && append_text(out, cap, used, "#")
+                  && append_repeat(out, cap, used, 'c', lens->cond_len));
+}
+
 static bool build_length_trace(char *out, size_t cap, size_t *used,
                                const TraceLengths *lens)
 {
@@ -1624,7 +1695,7 @@ static bool build_length_trace(char *out, size_t cap, size_t *used,
         && append_repeat(out, cap, used, 'R', lens->id_len)
         && append_text(out, cap, used,
             "\",\"source_reference\":\"")
-        && append_repeat(out, cap, used, 'a', lens->ref_len)
+        && append_reference(out, cap, used, lens)
         && append_text(out, cap, used, "\",\"source_excerpt\":\"")
         && append_repeat(out, cap, used, 'b', lens->excerpt_len)
         && append_text(out, cap, used, "\",\"subject\":\"")
@@ -1638,17 +1709,45 @@ static bool build_length_trace(char *out, size_t cap, size_t *used,
         && append_text(out, cap, used, "\"}"));
 }
 
+static bool append_length_traced(char *out, size_t cap, size_t *used,
+                                 const TraceLengths *lens)
+{
+    return (bool)(
+        append_text(out, cap, used, "{\"id\":\"")
+        && append_repeat(out, cap, used, 'R', lens->id_len)
+        && append_text(out, cap, used, "\",\"sources\":[{\"reference\":\"")
+        && append_reference(out, cap, used, lens)
+        && append_text(out, cap, used, "\",\"excerpt\":\"")
+        && append_repeat(out, cap, used, 'b', lens->excerpt_len)
+        && append_text(out, cap, used, "\"}],\"subject\":\"")
+        && append_repeat(out, cap, used, 'S', lens->subject_len)
+        && append_text(out, cap, used,
+            "\",\"measurement\":\"voltage\",\"limits\":{\"min\":1,"
+            "\"unit\":\"V\"},\"operating_points\":[{\"point\":\"nominal\","
+            "\"conditions\":[{\"name\":\"")
+        && append_repeat(out, cap, used, 'c', lens->cond_len)
+        && append_text(out, cap, used,
+            "\",\"kind\":\"load_mode\",\"mode\":\"continuous\"")
+        && append_text(out, cap, used, "}")
+        && append_text(out, cap, used, TRACED_SUFFIX));
+}
+
+/* Put the trace first, so an overlong trace field is the first error. */
 static void expect_trace_length_status(TestState *state,
                                        const TraceLengths *lens,
                                        CpRequirementsLoadStatus expected,
                                        const char *label)
 {
-    char trace[2048] = {0};
-    size_t used = 0U;
     char doc[4096] = {0};
-    size_t len = 0U;
-    bool built = (bool)(build_length_trace(trace, sizeof trace, &used, lens)
-                        && build_document(doc, sizeof doc, &len, "", trace));
+    size_t used = 0U;
+    bool built = (bool)(
+        append_text(doc, sizeof doc, &used,
+                    "{\"schema\":\"copperline.requirements/1\","
+                    "\"resolutions\":[")
+        && build_length_trace(doc, sizeof doc, &used, lens)
+        && append_text(doc, sizeof doc, &used, "],\"requirements\":[")
+        && append_length_traced(doc, sizeof doc, &used, lens)
+        && append_text(doc, sizeof doc, &used, "]}"));
     check_cond(state, built ? 1 : 0, "trace length document builds");
     expect_status(state, doc, expected, label);
 }
@@ -1730,12 +1829,14 @@ static void test_trace_string_capacity_boundaries(TestState *state)
                                "trace subject 48 bytes rejected");
     lens.subject_len = 3U;
     lens.cond_len = 31U;
+    lens.ref_len = 31U;
     expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
                                "trace condition 31 bytes accepted");
     lens.cond_len = 32U;
     expect_trace_length_status(state, &lens, CP_REQ_LOAD_LIMIT_EXCEEDED,
                                "trace condition 32 bytes rejected");
     lens.cond_len = 3U;
+    lens.ref_len = 3U;
     lens.source_len = 63U;
     expect_trace_length_status(state, &lens, CP_REQ_LOAD_OK,
                                "trace source 63 bytes accepted");
@@ -1806,7 +1907,7 @@ static bool append_token_requirement(char *out, size_t cap, size_t *used,
     return (bool)(
         append_text(out, cap, used,
             "],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-            "\"required_at\":[\"schematic\"]}]}"));
+            "\"required_at\":[\"schematic\"]}],\"mandatory\":false}"));
 }
 
 static bool build_max_condition_document(char *out, size_t cap, size_t *len,
@@ -1912,34 +2013,42 @@ static void test_requirement_capacity_boundary(TestState *state)
                   "requirement cap one over rejected");
 }
 
-static bool append_trace_item(char *out, size_t cap, size_t *used, bool comma)
+static bool append_trace_item(char *out, size_t cap, size_t *used,
+                              unsigned number, bool comma)
 {
-    static const char TRACE[] =
-        "{\"requirement_id\":\"R-1\",\"source_reference\":\"brief#x\","
-        "\"source_excerpt\":\"e\",\"subject\":\"X\",\"point\":\"nominal\","
-        "\"condition_name\":\"load\",\"min\":{\"value\":1,\"unit\":\"A\"},"
-        "\"max\":{\"value\":2,\"unit\":\"A\"},"
-        "\"resolved_mode\":\"continuous\","
-        "\"resolution_source\":\"engineer:r\"}";
+    char id[4] = {0};
+    id[0] = (char)('0' + (int)((number / 10U) % 10U));
+    id[1] = (char)('0' + (int)(number % 10U));
     return (bool)((!comma || append_text(out, cap, used, ","))
-                  && append_text(out, cap, used, TRACE));
+                  && append_text(out, cap, used, "{\"requirement_id\":\"R-")
+                  && append_text(out, cap, used, id)
+                  && append_text(out, cap, used,
+                      "\",\"source_reference\":\"\",\"source_excerpt\":\"\","
+                      "\"subject\":\"X\",\"point\":\"nominal\","
+                      "\"condition_name\":\"load_mode\","
+                      "\"resolved_mode\":\"continuous\","
+                      "\"resolution_source\":\"engineer:r\"}"));
 }
 
 static void test_resolution_capacity_boundary(TestState *state)
 {
     char traces[12000] = {0};
+    char many[16384] = {0};
     size_t used = 0U;
+    size_t many_used = 0U;
     bool built = true;
-    for (size_t i = 0U; i < CP_REQ_MAX_RESOLUTIONS; ++i) {
-        if (!append_trace_item(traces, sizeof traces, &used, i > 0U)) {
-            built = false;
-            break;
-        }
+    for (size_t i = 0U; built && i < CP_REQ_MAX_RESOLUTIONS; ++i) {
+        built = (bool)(append_trace_item(traces, sizeof traces, &used,
+                                         (unsigned)(i + 1U), i > 0U)
+                       && append_requirement_item(many, sizeof many,
+                                                  &many_used,
+                                                  (unsigned)(i + 1U),
+                                                  i > 0U));
     }
     check_cond(state, built ? 1 : 0, "thirty-two resolutions build");
-    char json[16384] = {0};
+    static char json[32768];
     size_t len = 0U;
-    check_cond(state, build_document(json, sizeof json, &len, "", traces)
+    check_cond(state, build_document(json, sizeof json, &len, many, traces)
                ? 1 : 0, "thirty-two resolution document builds");
     CpRequirementsDocument document;
     set_sentinel(&document);
@@ -1947,9 +2056,10 @@ static void test_resolution_capacity_boundary(TestState *state)
                == CP_REQ_LOAD_OK
                && document.resolution_count == CP_REQ_MAX_RESOLUTIONS ? 1 : 0,
                "resolution capacity boundary accepted");
-    check_cond(state, append_trace_item(traces, sizeof traces, &used, true)
+    check_cond(state, append_trace_item(traces, sizeof traces, &used, 1U,
+                                        true)
                ? 1 : 0, "thirty-third resolution builds");
-    check_cond(state, build_document(json, sizeof json, &len, "", traces)
+    check_cond(state, build_document(json, sizeof json, &len, many, traces)
                ? 1 : 0, "thirty-three resolution document builds");
     expect_status(state, json, CP_REQ_LOAD_LIMIT_EXCEEDED,
                   "resolution cap one over rejected");
@@ -2025,6 +2135,18 @@ static void test_arguments_and_status_names(TestState *state)
                == CP_REQ_LOAD_SYNTAX && document_is_empty(&document) ? 1 : 0,
                "trailing buffer bytes inside length reject");
     cp_requirements_document_init(NULL);
+    CpRequirementReport report;
+    check_cond(state, cp_requirements_load_report("{}", 2U, &document, NULL)
+               == CP_REQ_LOAD_INVALID_ARGUMENT
+               && document_is_empty(&document)
+               && cp_requirements_load_report("{}", 2U, NULL, &report)
+                    == CP_REQ_LOAD_INVALID_ARGUMENT
+               && report.count == 0U ? 1 : 0,
+               "null report and null document rejected");
+    check_cond(state, strcmp(cp_requirements_load_status_name(
+                                 CP_REQ_LOAD_MISSING_INFORMATION),
+                             "missing_information") == 0 ? 1 : 0,
+               "missing information status name is stable");
     check_cond(state, strcmp(cp_requirements_load_status_name(
                                  CP_REQ_LOAD_OK), "ok") == 0
                && strcmp(cp_requirements_load_status_name(

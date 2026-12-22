@@ -417,7 +417,7 @@ static void test_ambiguous_fixture(CliTestEnv *env)
         "ambiguous question");
     check_contains(env, env->out,
         "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
-        "\"index\":0,\"detail\":\"load_mode\"}",
+        "\"index\":0,\"detail\":\"load_mode\",\"class\":\"missing\"}",
         "ambiguous validation");
     s = run_fixture(env, "requirements-ambiguous.json", NULL, 0U,
                     env->out2, sizeof env->out2, NULL);
@@ -525,6 +525,9 @@ static void test_evidence_errors(CliTestEnv *env)
     EXPECT_ERROR(env, s, env->out, "unknown_requirement", "The measured evidence was rejected: unknown_requirement.", "measure unknown requirement");
     s = run_fixture(env, "requirements-resolved.json", nine, sizeof nine / sizeof nine[0], env->out, sizeof env->out, NULL);
     EXPECT_ERROR(env, s, env->out, "limit_exceeded", "The measured evidence was rejected: limit_exceeded.", "measure per requirement budget");
+    char *undeclared[] = {"--measure", "PWR-01", "nominal", "5", "V", "--measure", "PWR-01", "worst_case", "9", "V"};
+    s = run_fixture(env, "requirements-ambiguous.json", undeclared, sizeof undeclared / sizeof undeclared[0], env->out, sizeof env->out, NULL);
+    EXPECT_ERROR(env, s, env->out, "unknown_case", "The measured evidence was rejected: unknown_case.", "measure undeclared case");
     env->argv[0] = "copperline";
     env->argv[1] = "check";
     env->argv[2] = "requirements";

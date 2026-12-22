@@ -37,7 +37,8 @@ Each requirement is a `CpRequirement` value. The caller initializes it with `cp_
 | `case_count` | `size_t` | Number of used operating cases. |
 | `verifications` | `CpVerificationMethod[8]` | One or more verification methods and their approval stages. |
 | `verification_count` | `size_t` | Number of used verification methods. |
-| `mandatory` | `bool` | True when the requirement is mandatory. |
+| `has_mandatory` | `bool` | True when the document states `mandatory`. A false value gives `missing_mandatory`. |
+| `mandatory` | `bool` | True when the requirement is mandatory. There is no default. |
 
 A source clause has a `reference` token, such as `brief#load`, and an optional `excerpt`.
 The reference is a stable pointer to a clause in the design brief.
@@ -57,6 +58,15 @@ Measurements and limits can use different compatible units, such as 5000 mV agai
 `value_micro` is the value in the stated unit multiplied by `CP_QUANTITY_SCALE` (1,000,000).
 The representation uses `int64_t`. It does not use floating point.
 Conversion to a canonical integer uses exact powers of 1000. It rejects overflow.
+The canonical `int64_t` value sets the largest magnitude. Each scale step above the smallest unit of a dimension divides the range by 1000.
+Resistance and capacitance have the largest scale, 10^12, so their largest supported values are small:
+
+| Dimension | Largest magnitude | Largest `value_micro` in the largest unit |
+| --- | --- | --- |
+| Resistance | 9.223372 Mohm (9223372.036854 ohm) | 9223372 in `Mohm` |
+| Capacitance | 9.223372 F (9223372.036854 uF) | 9223372 in `F` |
+
+A resistance of 10 Mohm is not supported in any unit. As a limit, it gives `value_overflow` with the requirement ID. As a measured value, it gives `NOT CHECKED` with reason `value_overflow`. It never gives `PASS` or `FAIL`.
 
 | Dimension | Supported units | Canonical scale unit |
 | --- | --- | --- |
@@ -140,6 +150,7 @@ A method must name at least one stage. Bits outside these two stages are invalid
 `cp_requirement_validate_one` checks one requirement. `cp_requirement_set_validate` checks a set, including duplicate IDs. `cp_requirement_set_add` validates a requirement, rejects a duplicate ID and adds it only when valid. A rejected item does not change the set.
 
 `CpRequirementReport` stores up to 32 diagnostics. Each diagnostic stores an issue code, the requirement index, the requirement ID and a bounded detail string.
+Each issue has a class. `cp_requirement_issue_is_missing` returns true for class Missing and false for class Invalid.
 `report.ok` is true only when the report has no diagnostics and is not truncated.
 If more than 32 issues occur, `report.truncated` becomes true and `report.ok` becomes false.
 `cp_requirement_validate_one` reports `multiple_load_mode` when an operating case has more than one load-mode condition.
@@ -175,11 +186,13 @@ It reports `ambiguous_source` when more than one source clause matches any condi
 | `CP_REQ_ISSUE_MISSING_VERIFICATION` | `missing_verification` | Missing | The requirement has no verification method. |
 | `CP_REQ_ISSUE_INVALID_VERIFICATION` | `invalid_verification` | Invalid | A verification name or kind is invalid. |
 | `CP_REQ_ISSUE_DUPLICATE_VERIFICATION` | `duplicate_verification` | Invalid | Two methods have the same name. |
+| `CP_REQ_ISSUE_MISSING_MANDATORY` | `missing_mandatory` | Missing | The requirement does not state `mandatory`. |
 | `CP_REQ_ISSUE_MISSING_APPROVAL_STAGE` | `missing_approval_stage` | Missing | A method has an empty stage mask. |
 | `CP_REQ_ISSUE_INVALID_APPROVAL_STAGE` | `invalid_approval_stage` | Invalid | A method has unknown stage bits. |
 | `CP_REQ_ISSUE_TOO_MANY_ITEMS` | `too_many_items` | Invalid | A count field is above its fixed capacity. |
 | `CP_REQ_ISSUE_LIMIT_EXCEEDED` | `limit_exceeded` | Invalid | A set or resolution operation exceeds a capacity. |
 
+Stored resolution traces also use `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_DUPLICATE_RESOLUTION` (`duplicate_resolution`) and `CP_REQ_ISSUE_CONFLICTING_RESOLUTION` (`conflicting_resolution`). Their class is Invalid. See [Stored resolution traces](#stored-resolution-traces).
 Resolution operations also use `CP_REQ_ISSUE_INVALID_ARGUMENT`, `CP_REQ_ISSUE_DUPLICATE_CONDITION`, `CP_REQ_ISSUE_LIMIT_EXCEEDED`, `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE`, `CP_REQ_ISSUE_AMBIGUOUS_SOURCE`, `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
 
 ## Evidence evaluation
@@ -281,6 +294,27 @@ Both bounds can be absent for a case with no load current condition.
 An enclosing `unit` must agree with any endpoint object `unit` and requires at least one bound.
 A trace that fails these rules fails trace validation with `invalid_resolution`.
 
+### Stored resolution traces
+
+After the requirements pass validation, the loader compares each stored trace with them. It rejects the document with `invalid_resolution` and one diagnostic for each contradiction.
+In these diagnostics, `index` is the position in `resolutions` and `detail` starts with `resolution.`.
+
+| Contradiction | Issue | Detail |
+| --- | --- | --- |
+| No requirement has the ID. | `unknown_requirement` | `resolution.requirement_id` |
+| The requirement does not declare the operating case. | `unknown_case` | `resolution.point` |
+| An earlier trace answers the same case. | `duplicate_resolution` | `resolution.point` |
+| The subject differs. | `conflicting_resolution` | `resolution.subject` |
+| The condition name differs. | `conflicting_resolution` | `resolution.condition_name` |
+| The source clause differs. | `conflicting_resolution` | `resolution.source_reference` or `resolution.source_excerpt` |
+| The load bounds differ. | `conflicting_resolution` | `resolution.bounds` |
+| The case has the other load mode. | `conflicting_resolution` | `resolution.resolved_mode` |
+
+The expected fields are those that `cp_requirement_resolve_load_mode` writes. Bounds compare by canonical value, so 2 A and 2000 mA agree.
+A trace for a case that is still ambiguous is valid when its other fields agree. It does not answer the question. The case stays `NOT CHECKED` until its load mode is set.
+A resolution request for such a case must give the same mode and resolution source as the stored trace. Then the operation applies it and keeps one trace. A different mode or source gives `conflicting_resolution`.
+You can store the `resolutions` of a report in the document together with the selected load mode. The document then loads and gives the same trace.
+
 ## JSON schema
 
 The canonical document has a `schema` field with value `copperline.requirements/1`, an optional `brief` path and a `requirements` array.
@@ -330,14 +364,15 @@ Each requirement entry maps to the typed model:
 Schema rules for `cp_requirements_load`:
 
 - The top-level object has a required `schema` string with value `copperline.requirements/1`, an optional `brief` string path, a required `requirements` array and an optional `resolutions` array. Each object rejects unknown fields and duplicate keys after string decoding.
-- A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and optional `mandatory` (default `false`). A source entry accepts `reference` and optional `excerpt` (default empty). Case entries require `point` and accept `conditions`.
+- A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and `mandatory`. `mandatory` is a required boolean. The ticket and the specification state no default, so the loader does not assume one. An omitted `mandatory` gives `missing_mandatory` with the requirement ID. A source entry accepts `reference` and optional `excerpt` (default empty). Case entries require `point` and accept `conditions`.
 - A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). An enclosing `unit` must have at least one endpoint in the same object and must equal every endpoint object's `unit`; a different unit is a contradiction, even when the dimensions agree. Limits and conditions reject a contradiction or an unused enclosing `unit` with `invalid_value`. Resolution traces reject them with `invalid_resolution`. Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
-- `verification[]` entries require `name`, `kind` and `required_at`. `kind` is `calculation`, `simulation`, `bench`, `inspection` or `review`. `required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask.
+- `verification[]` entries require `name`, `kind` and `required_at`. `kind` is `calculation`, `simulation`, `bench`, `inspection` or `review`. `required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask. It rejects a repeated stage with `invalid_value`.
 - A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`. When `min` and `max` are present, both use the Current dimension, use compatible units and satisfy `min <= max` after exact canonical conversion. Equal bounds and compatible scaled current units are valid. Both bounds can be absent together. A `unit` with no bounds is invalid. A trace with only one bound, another dimension, incompatible units, a reversed range, an overflowing quantity, a scalar bound without an enclosing `unit` or a conflicting enclosing `unit` fails trace validation with `invalid_resolution`.
 - JSON numbers are converted exactly to `value_micro` with integer arithmetic. The parser removes insignificant leading and trailing zeros, applies the decimal exponent, rejects values that need more than six fractional digits of the stated unit and rejects values outside `int64_t`. For example, `4.75` becomes `4750000` and `2500e-3` becomes `2500000`.
 - The loader rejects duplicate keys after decoding, invalid UTF-8, lone or reversed surrogate pairs, trailing data, unknown fields, unsupported units and invalid enum values. String fields must fit their fixed capacities and reject embedded NUL bytes.
-- After decoding, the loader runs `cp_requirement_set_validate`. It accepts diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics, including duplicate IDs, incompatible units, contradictory ranges, missing fields and capacity errors.
+- After decoding, the loader runs `cp_requirement_set_validate`. It accepts up to 32 diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics. If one stored diagnostic has class Invalid, the status is `invalid_requirement`. If all have class Missing, the status is `missing_information`. If all are `ambiguous_load_mode` and there are more than 32, the status is `limit_exceeded`: the document is not invalid, but it is above a stated limit. Then the loader checks the stored traces.
 - `cp_requirements_load` clears the output document before parsing. On failure, it clears the document again and returns a status. It never leaves partial requirements, resolutions or brief state.
+- `cp_requirements_load_report` does the same and also gives the diagnostics of a rejected requirement or trace. The report is empty for success and for all other failures.
 
 The brief source example in the Phase 1 specification uses a singular `source` string and top-level `conditions`.
 This model supports the same facts with `sources` and `operating_points`. The canonical parser accepts only the `sources` and `operating_points` form. A future compatibility adapter can map the singular form to one source and one `nominal` case.
@@ -355,9 +390,9 @@ The standalone fixture check reads the three fixture files with the CMake built-
 cmake -P engine/tests/test_requirements_fixtures.cmake
 ```
 
-`engine/tests/test_requirements_json.c` loads all three delivered fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, partial ambiguity, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. The CTest target `unit_requirements_json` runs it from the source root so the relative fixture paths resolve.
+`engine/tests/test_requirements_json.c` loads all three delivered fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, partial ambiguity, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, orphan traces, repeated approval stages, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. The CTest target `unit_requirements_json` runs it from the source root so the relative fixture paths resolve.
 
-`engine/tests/test_requirements_operation.c` loads the ambiguous and resolved fixtures through the check operation and builds partial-resolution documents in memory. It checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. The CLI tests load the delivered partial fixture. `engine/tests/test_requirements_operation_fixtures.cmake` runs the operation test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts. The CTest target `unit_requirements_operation_fixtures` runs this oracle with a private build-directory output path:
+`engine/tests/test_requirements_operation.c` loads the ambiguous and resolved fixtures through the check operation and builds partial-resolution documents in memory. It checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, undeclared operating cases, missing and invalid information by requirement ID and index, the diagnostic capacity, the resistance and capacitance range, contradictory traces, the resolution round trip, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. The CLI tests load the delivered partial fixture. `engine/tests/test_requirements_operation_fixtures.cmake` runs the operation test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts. The CTest target `unit_requirements_operation_fixtures` runs this oracle with a private build-directory output path:
 
 ```sh
 cmake -DOPERATION_EXE=<test-executable> -DWORK_DIR=<output-dir> -P engine/tests/test_requirements_operation_fixtures.cmake
@@ -410,10 +445,10 @@ It is caller-owned and is about 172 KiB. Put it in static or long-lived storage 
 The operation runs these steps in order:
 
 1. It validates the request arguments. A null request, null text, a null evidence pointer with a nonzero count or a count above `CP_REQ_OP_MAX_EVIDENCE` gives `invalid_argument`.
-2. It clears the result and calls `cp_requirements_load`. A load failure gives `CP_REQ_OP_LOAD_FAILED`. The result document is empty. The error reason is the load status name, such as `syntax`, `encoding`, `invalid_value`, `invalid_requirement` or `invalid_resolution`. The error message is `Requirements input rejected: <reason>.`
-3. When `apply_resolution` is true, it finds the requirement by ID and checks the resolution trace capacity. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy and commits the requirement and trace together. Remaining `ambiguous_load_mode` diagnostics are acceptable when validating the copy. Any other diagnostic, or a truncated validation report, gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition`, `ambiguous_source` or `limit_exceeded`. A successful resolution that leaves another case ambiguous keeps the committed requirement and trace, and the remaining case stays open.
+2. It clears the result and calls `cp_requirements_load_report`. A load failure gives `CP_REQ_OP_LOAD_FAILED`. The result document is empty and nothing is evaluated. The result keeps the diagnostics in `validation`. The error reason is the load status name, such as `syntax`, `encoding`, `invalid_value`, `invalid_requirement`, `invalid_resolution`, `missing_information` or `limit_exceeded`. The error message is `Requirements input rejected: <reason>.`, except for missing information and too many open diagnostics, which have their own messages.
+3. When `apply_resolution` is true, it finds the requirement by ID. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy, compares the trace with a stored trace of the same case, checks the trace capacity and commits the requirement and trace together. A stored trace with the same mode and source is kept and no second trace is added. Remaining `ambiguous_load_mode` diagnostics are acceptable when validating the copy. Any other diagnostic, or a truncated validation report, gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition`, `ambiguous_source`, `conflicting_resolution` or `limit_exceeded`. A successful resolution that leaves another case ambiguous keeps the committed requirement and trace, and the remaining case stays open.
 4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable and the report must not be truncated. Any other result gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`. A document with only remaining load-mode ambiguity continues to questions and evaluation.
-5. It validates the evidence binding. Each entry must name a requirement ID in the loaded document. An unknown ID gives `CP_REQ_OP_VALIDATION_FAILED` with reason `unknown_requirement`. More than `CP_REQ_MAX_EVIDENCE` entries for one requirement gives `CP_REQ_OP_VALIDATION_FAILED` with reason `limit_exceeded`. The error message is `The measured evidence was rejected: <reason>.` The result is empty on failure.
+5. It validates the evidence binding. Each entry must name a requirement ID in the loaded document. An unknown ID gives `CP_REQ_OP_VALIDATION_FAILED` with reason `unknown_requirement`. An operating point that the requirement does not declare gives reason `unknown_case`. The operation does not drop the entry, whatever its value is. More than `CP_REQ_MAX_EVIDENCE` entries for one requirement gives `CP_REQ_OP_VALIDATION_FAILED` with reason `limit_exceeded`. The error message is `The measured evidence was rejected: <reason>.` The result is empty on failure.
 6. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
 7. It evaluates each requirement with `cp_requirement_evaluate` and only the evidence entries bound to that requirement ID. Other requirement IDs and other operating points do not supply its cases. A requirement with only untruncated `ambiguous_load_mode` diagnostics evaluates its resolved cases normally and reports each ambiguous case as `NOT CHECKED` with reason `ambiguous_load_mode` and `measured: null`. A failure in a resolved case sets the requirement aggregate state to `FAIL`.
 8. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
@@ -458,10 +493,27 @@ The question prompt is the same text that `cp_requirement_questions` returns. Wh
 Each resolution object has `requirement_id`, `subject`, `point`, `condition_name`, `source_reference`, `source_excerpt`, `min`, `max`, `resolved_mode` and `resolution_source`.
 These fields are copied from the typed `CpResolutionTrace`. `min` and `max` are formatted quantities or `null` when no bounds are stored.
 
-Each validation object has `issue`, `requirement_id`, `index` and `detail`. `issue` is the stable issue name.
+Each validation object has `issue`, `requirement_id`, `index`, `detail` and `class`. `issue` is the stable issue name. `class` is `missing` when the document does not give the information and `invalid` when the information is wrong or contradictory.
+`index` is the zero-based position in `requirements`, or in `resolutions` when `detail` starts with `resolution.`. Use it when `requirement_id` is empty, invalid or not unique.
 
-An error report has `ok: false`, `complete: false`, `truncated: false`, `changed: false`, a failure summary, an `error` object, `brief: null`, zero counts and empty `requirements`, `questions`, `resolutions` and `validation` arrays.
-The `error` object has `category`, `reason` and `message`. `category` is `invalid_input` for rejected input, evidence or resolution. `reason` is a stable load status name, issue name or `invalid_argument`.
+An error report has `ok: false`, `complete: false`, `changed: false`, a failure summary, an `error` object, `brief: null` and empty `requirements`, `questions` and `resolutions` arrays.
+When the loader rejects a requirement or a stored trace, `validation` lists up to 32 diagnostics and `counts.validation_issues` is their number. `truncated` is true when there are more diagnostics than the list can hold. For all other errors, `validation` is empty and `truncated` is false. All other counts are zero.
+The `error` object has `category`, `reason` and `message`. `reason` is a stable load status name, issue name or `invalid_argument`. `category` has one of these values:
+
+| Category | Meaning |
+| --- | --- |
+| `missing_information` | The document is incomplete, but no reported diagnostic is invalid. `reason` is also `missing_information`. |
+| `limit_exceeded` | The document has more than 32 open load modes. `reason` is also `limit_exceeded`. |
+| `invalid_input` | All other rejected input, evidence or resolutions. This includes the other size limits, which have reason `limit_exceeded`. |
+
+A truncated list can hide a diagnostic after the first 32. Correct the reported items and run the check again.
+
+These changes to `copperline.requirements.v1` were made before the first release:
+
+- Added: the last field `class` in each validation object, and the issues `missing_mandatory`, `duplicate_resolution` and `conflicting_resolution`.
+- Error reports can have a nonempty `validation`, a nonzero `counts.validation_issues` and `truncated: true`. No field was removed, renamed or moved.
+- A document that only lacks information has category and reason `missing_information`. Before, it had `invalid_input` and `invalid_requirement`. The exit code stays `2`.
+- The command now rejects input that it accepted before: an omitted `mandatory`, a repeated approval stage, a stored trace that contradicts the requirements, and evidence for an undeclared operating case.
 
 `cp_requirements_check_write_json` returns true when the complete document fits the buffer and is null-terminated.
 Use a buffer of at least `CP_REQ_OP_JSON_CAP` bytes for every valid result.
@@ -486,13 +538,13 @@ copperline check requirements --help
   - `POINT`: `nominal`, `worst_case` or `transient`.
   - `VALUE`: exact decimal value. The grammar is optional `-`, 1 to 13 decimal digits, and an optional `.` followed by 1 to 6 decimal digits. The adapter rejects `+`, exponent notation, spaces, more than six fractional digits, more than 13 whole digits and values that do not fit `int64_t` in millionths. Examples: `5`, `4.75`, `5000`, `-2.5` and `0.000001`.
   - `UNIT`: one supported unit name from the units table, such as `V`, `mV`, `A` or `degC`.
-  Each entry binds one measured quantity to one requirement ID and operating point. An unknown requirement ID fails with `unknown_requirement`. More than eight entries for one requirement fail with `limit_exceeded`. Duplicate entries for the same ID and point stay a check result with `not_checked` and reason `duplicate_measurement`.
+  Each entry binds one measured quantity to one requirement ID and operating point. An unknown requirement ID fails with `unknown_requirement`. An operating point that the requirement does not declare fails with `unknown_case`. More than eight entries for one requirement fail with `limit_exceeded`. Duplicate entries for the same ID and point stay a check result with `not_checked` and reason `duplicate_measurement`.
 - `--resolve` is optional and accepted at most once. It takes exactly four values:
   - `ID`: requirement ID.
   - `POINT`: `nominal`, `worst_case` or `transient`.
   - `MODE`: `continuous` or `peak`. The adapter rejects `unspecified` as an option error.
   - `SOURCE`: nonempty printable non-space token of 1 to 63 characters (ASCII 33 to 126), such as `engineer:review-1`.
-  The adapter sets `apply_resolution` on the operation request. Operation failures such as `unknown_requirement`, `unknown_case`, `not_ambiguous` or `ambiguous_source` give exit `2` and an error report.
+  The adapter sets `apply_resolution` on the operation request. Operation failures such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `ambiguous_source` or `conflicting_resolution` give exit `2` and an error report.
 - A value position that contains `--measure`, `--resolve`, `--help` or `-h` is rejected as a missing argument.
 
 Strict option errors occur before the adapter reads `<file>`.
@@ -519,7 +571,7 @@ The report error reasons `usage`, `missing_file`, `unreadable_file` and file or 
 Exit mapping:
 
 - `0`: the check ran. This includes `FAIL`, `NOT CHECKED`, open questions and `complete: false`.
-- `2`: invalid option, invalid input document, rejected evidence or rejected resolution.
+- `2`: invalid option, invalid or incomplete input document, exceeded limit, rejected evidence or rejected resolution.
 - `1`: internal error or output failure.
 
 The command is not an approval gate. It does not return exit `3`.
@@ -541,7 +593,7 @@ Adding `--resolve PWR-01 transient continuous engineer:review-1` to the partial 
 
 `engine/tests/test_requirements_cli.c` covers quantity parsing boundaries, strict option errors before read, help, file errors, path and option value lengths, the delivered fixture reports, `FAIL` precedence beside ambiguity, resolution, deterministic output, null arguments, the 256/257 measure option budget and fixture preservation.
 `engine/tests/case_requirements_cli.cmake` is the installed CLI case registered as `installed_requirements_cli`.
-It checks help, the delivered fixtures, resolution, measurement states, partial-resolution precedence, the exact 131072 byte read boundary, 131073 byte rejection, missing and unreadable file errors, malformed JSON, option errors before read, path and source length limits, ambiguous source refusal, evidence limits, deterministic output and unchanged fixture and work directories.
+It checks help, the delivered fixtures, resolution, measurement states, partial-resolution precedence, the exact 131072 byte read boundary, 131073 byte rejection, missing and unreadable file errors, malformed JSON, option errors before read, path and source length limits, ambiguous source refusal, evidence limits, evidence for undeclared cases, missing and invalid information by requirement ID and index, the diagnostic capacity, contradictory stored traces, the resolution round trip, deterministic output and unchanged fixture and work directories.
 
 ### Stack budget, static storage and desktop exception
 
@@ -557,7 +609,7 @@ File access stays in the platform adapter. All loops have fixed bounds. Validati
 Error paths leave the static result initialized and produce an error report.
 
 The operation, loader and core modules use caller-owned storage. `CpRequirementsDocument` is about 160 KiB and `CpRequirementsCheckResult` about 172 KiB. Callers must place these objects in static or long-lived storage or add their size to the caller stack budget.
-Internal frames use bounded automatic storage. The documented per-function internal frame budget is 16384 bytes and the internal call-path budget is below 32768 bytes above caller-owned document and result storage. Measured with GCC 16.2.0 `-O2 -fstack-usage` on the Windows host, the largest single frame was `op_apply_resolution` at 9616 bytes; `op_collect_questions` used 9232 bytes, the loader entry `req_run` 5600 bytes, `cp_requirement_evaluate` 4784 bytes, `cp_requirement_resolve_load_mode` 656 bytes, `cp_requirements_check_write_json` 336 bytes, `cp_requirements_cli_run` 304 bytes and `cp_requirements_check_run` 288 bytes. WSL Clang 21.1.8 `-O2 -fstack-usage` measured `cp_requirements_check_run` at 14056 bytes after inlining, `cp_requirements_load` at 5480 bytes and `cp_requirement_evaluate` at 4760 bytes. Recorded stack-usage logs are part of the ticket verification evidence. Tests that place `CpRequirementsCheckResult` or `CpRequirementsDocument` on the stack need at least 256 KiB of stack above the internal frames. The CLI adapter's own frames stay near 0.3 KiB because its large objects are static.
+Internal frames use bounded automatic storage. The documented per-function internal frame budget is 16384 bytes and the internal call-path budget is below 32768 bytes above caller-owned document and result storage. Measured with GCC 16.2.0 `-O2 -fstack-usage` on the Windows host, the largest single frame was `op_apply_resolution` at 9616 bytes; `op_collect_questions` used 9232 bytes, the loader entry `req_run` 5600 bytes, `cp_requirement_evaluate` 4784 bytes, `cp_requirement_resolve_load_mode` 656 bytes, `cp_requirements_check_write_json` 336 bytes, `cp_requirements_cli_run` 304 bytes and `cp_requirements_check_run` 288 bytes. WSL Clang 21.1.8 `-O2 -fstack-usage` measured `cp_requirements_check_run` at 14056 bytes after inlining, `cp_requirements_load` at 5480 bytes and `cp_requirement_evaluate` at 4760 bytes. After the diagnostics reached the error report, GCC 13.3.0 and Clang 18.1.3 on Ubuntu 24.04 measured similar maxima, `op_apply_resolution` at 9584 bytes and `cp_requirements_check_run` at 14056 bytes. `cp_requirements_load`, which holds an unused report, used 4656 bytes. Recorded stack-usage logs are part of the ticket verification evidence. Tests that place `CpRequirementsCheckResult` or `CpRequirementsDocument` on the stack need at least 256 KiB of stack above the internal frames. The CLI adapter's own frames stay near 0.3 KiB because its large objects are static.
 
 Power of Ten rule 5 (assertions): this Desktop target uses explicit checked error returns instead of runtime assertions.
 Record this as a desktop exception note. Do not add an assertion library.
@@ -572,10 +624,10 @@ Header: `engine/src/requirements.h`.
 | Initialization | `cp_requirement_init`, `cp_requirement_set_init`, `cp_requirement_report_init`, `cp_question_list_init`, `cp_requirement_result_init`, `cp_requirements_document_init` |
 | Units and quantities | `cp_unit_name`, `cp_unit_parse`, `cp_unit_dimension`, `cp_quantity_canonical`, `cp_quantity_compare`, `cp_quantity_format` |
 | Measurements and names | `cp_measurement_name`, `cp_measurement_parse`, `cp_measurement_dimension`, `cp_operating_point_name`, `cp_load_mode_name`, `cp_requirement_issue_name`, `cp_evidence_state_name`, `cp_evidence_reason_name`, `cp_requirements_load_status_name` |
-| Validation | `cp_requirement_validate_one`, `cp_requirement_set_validate`, `cp_requirement_set_add`, `cp_requirement_requires_stage` |
+| Validation | `cp_requirement_validate_one`, `cp_requirement_set_validate`, `cp_requirement_set_add`, `cp_requirement_requires_stage`, `cp_requirement_issue_is_missing` |
 | Evaluation | `cp_requirement_evaluate` |
 | Ambiguity and trace | `cp_requirement_case_is_load_ambiguous`, `cp_requirement_questions`, `cp_requirement_resolve_load_mode` |
-| JSON loading | `cp_requirements_load` |
+| JSON loading | `cp_requirements_load`, `cp_requirements_load_report` |
 | Check operation | `cp_requirements_check_init`, `cp_requirements_check_run`, `cp_requirements_check_write_json` (header `requirements_operation.h`) |
 
 `CpRequirementsDocument` contains the optional brief path, the decoded `CpRequirementSet` and a fixed array of decoded `CpResolutionTrace` records.
@@ -586,19 +638,20 @@ Header: `engine/src/requirements.h`.
 | `invalid_argument` | A required argument is null. |
 | `syntax` | JSON syntax or trailing-data error. |
 | `encoding` | Invalid raw UTF-8 or invalid surrogate sequence. |
-| `limit_exceeded` | A documented size, depth, token, string or item limit was exceeded. |
+| `limit_exceeded` | A documented size, depth, token, string or item limit was exceeded, or more than 32 load modes are open. |
 | `duplicate_key` | Two keys in one object decode to the same string. |
 | `unknown_field` | A field is not part of the selected object schema. |
 | `invalid_schema` | The schema field is missing, wrong or malformed at document level. |
 | `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit, an unused or conflicting enclosing unit, or an embedded NUL. |
 | `number_precision` | A decimal number cannot be represented exactly in millionths. |
 | `number_overflow` | A decimal number does not fit `int64_t` in millionths. |
-| `invalid_requirement` | Typed requirement validation failed for a reason other than ambiguous load mode. |
-| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation, including quantity dimension, ordering, unit conflicts, unused unit and overflow. |
+| `invalid_requirement` | Typed requirement validation reported an issue of class Invalid. |
+| `missing_information` | Typed requirement validation reported only issues of class Missing, and not only ambiguous load modes. |
+| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation, including quantity dimension, ordering, unit conflicts, unused unit and overflow, or it contradicts the requirements. |
 
 The modules use fixed storage. They do not allocate memory, use recursion, call the operating system or depend on the network.
 Each loop has a fixed bound. Validation stays active in release builds.
-The caller owns all structures and checks each result. On failure, `cp_requirements_load` leaves the document initialized and empty.
+The caller owns all structures and checks each result. On failure, `cp_requirements_load` and `cp_requirements_load_report` leave the document initialized and empty.
 
 ## Fixed budgets
 
@@ -655,7 +708,7 @@ The lists in this section describe the ticket #6 change against `f68f722`. The l
 - Ticket #5 and ticket #6 carried byte-identical copies of `json_scan.c`, `json_scan.h` and `test_json_scan.c`. The tree keeps one scanner and one test source. Both mandatory CTest names, `json_scan_unit` and `unit_json_scan`, run that one test program.
 - The ticket #6 seeds `duplicate-keys.json` and `valid-object.json` had the same names as different ticket #5 seeds. They are now `duplicate-keys-flat.json` and `valid-nested-object.json`. No seed was removed.
 - The fuzz harness has 12 modes, and the owned-source lists have 24 POSIX/common sources.
-- `engine/coverage-baseline.json` keeps the thresholds of all tickets. Its recorded snapshot has counts for all 24 owned sources. The snapshot was measured in a local Ubuntu 24.04 container and is not a hosted export. `engine-coverage.sh` also requires the four instrumented requirements test programs.
+- `engine/coverage-baseline.json` keeps the thresholds of all tickets. Its recorded snapshot has counts for all 24 owned sources. The snapshot was measured in a local Ubuntu 24.04 container and is not a hosted export. `engine-coverage.sh` also checks that the four instrumented requirements test programs exist. This is an existence check. The coverage mapping comes from the `copperline` program only.
 
 The ticket #6 integration changes against `f68f722` add 44 files and modify 19 shared files. This D1 documentation correction also modifies the existing `docs/inspect-cli.md` and `docs/manual-review-c11.md`; it changes no product, test, fixture, build or CI file.
 

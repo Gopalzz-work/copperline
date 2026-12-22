@@ -109,6 +109,23 @@ void cp_requirements_check_init(CpRequirementsCheckResult *result)
     result->status = CP_REQ_OP_NONE;
 }
 
+/* Describe an error. The caller clears each part of the result that is not
+ * evidence for this error. */
+static void op_fill_error(CpRequirementsCheckResult *result,
+                          const char *category, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *message)
+{
+    op_copy_text(result->error.category, sizeof result->error.category,
+                 category);
+    op_copy_text(result->error.reason, sizeof result->error.reason, reason);
+    op_copy_text(result->error.message, sizeof result->error.message,
+                 message);
+    op_build_text(result->summary, sizeof result->summary,
+                  "Requirements check failed: ",
+                  reason == NULL || reason[0] == '\0' ? "error" : reason,
+                  ".");
+}
+
 static void op_set_error(CpRequirementsCheckResult *result,
                          CpRequirementsOperationStatus status,
                          CpRequirementsLoadStatus load_status,
@@ -119,26 +136,38 @@ static void op_set_error(CpRequirementsCheckResult *result,
     result->status = status;
     result->load_status = load_status;
     result->resolution_issue = issue;
-    op_copy_text(result->error.category, sizeof result->error.category,
-                 "invalid_input");
-    op_copy_text(result->error.reason, sizeof result->error.reason, reason);
-    op_copy_text(result->error.message, sizeof result->error.message,
-                 message);
-    op_build_text(result->summary, sizeof result->summary,
-                  "Requirements check failed: ",
-                  reason == NULL || reason[0] == '\0' ? "error" : reason,
-                  ".");
+    op_fill_error(result, "invalid_input", reason, message);
 }
 
+_Static_assert(CP_REQ_MAX_DIAGNOSTICS == 32,
+               "The limit message states the diagnostic capacity.");
+
+/* The loader has already cleared the document. Keep its bounded diagnostics,
+ * so the report names each rejected requirement. */
 static void op_set_load_error(CpRequirementsCheckResult *result,
                               CpRequirementsLoadStatus load_status)
 {
     const char *reason = cp_requirements_load_status_name(load_status);
+    result->status = CP_REQ_OP_LOAD_FAILED;
+    result->load_status = load_status;
+    result->counts.validation_issues = result->validation.count;
+    if (load_status == CP_REQ_LOAD_MISSING_INFORMATION) {
+        op_fill_error(result, reason, reason,
+                      "The document lacks required information. See the "
+                      "validation list for each requirement.");
+        return;
+    }
+    if (load_status == CP_REQ_LOAD_LIMIT_EXCEEDED
+        && result->validation.truncated) {
+        op_fill_error(result, reason, reason,
+                      "The document has more than 32 open diagnostics. Set "
+                      "the listed load modes in the document or split it.");
+        return;
+    }
     char message[CP_REQ_OP_MESSAGE_CAP];
     op_build_text(message, sizeof message,
                   "Requirements input rejected: ", reason, ".");
-    op_set_error(result, CP_REQ_OP_LOAD_FAILED, load_status,
-                 CP_REQ_ISSUE_NONE, reason, message);
+    op_fill_error(result, "invalid_input", reason, message);
 }
 
 static void op_set_resolution_error(CpRequirementsCheckResult *result,
@@ -227,6 +256,43 @@ static CpRequirementIssue op_validation_rejection(
     return CP_REQ_ISSUE_INVALID_ARGUMENT;
 }
 
+/* Find the stored trace of the case that a new trace describes. */
+static const CpResolutionTrace *op_find_trace(
+    const CpRequirementsDocument *document, const CpResolutionTrace *trace)
+{
+    for (size_t i = 0U; i < document->resolution_count
+                        && i < CP_REQ_MAX_RESOLUTIONS; ++i) {
+        const CpResolutionTrace *stored = &document->resolutions[i];
+        if (stored->point == trace->point
+            && op_text_equal(stored->requirement_id, trace->requirement_id,
+                             CP_REQ_ID_CAP)) {
+            return stored;
+        }
+    }
+    return NULL;
+}
+
+/* Keep one trace for each case. The loader has already compared the other
+ * fields of a stored trace with the requirement. */
+static CpRequirementIssue op_record_trace(CpRequirementsDocument *document,
+                                          const CpResolutionTrace *trace)
+{
+    const CpResolutionTrace *stored = op_find_trace(document, trace);
+    if (stored != NULL) {
+        bool same = (bool)(stored->resolved_mode == trace->resolved_mode
+            && op_text_equal(stored->resolution_source,
+                             trace->resolution_source, CP_REQ_SOURCE_CAP));
+        return same ? CP_REQ_ISSUE_NONE
+                    : CP_REQ_ISSUE_CONFLICTING_RESOLUTION;
+    }
+    if (document->resolution_count >= CP_REQ_MAX_RESOLUTIONS) {
+        return CP_REQ_ISSUE_LIMIT_EXCEEDED;
+    }
+    document->resolutions[document->resolution_count] = *trace;
+    document->resolution_count++;
+    return CP_REQ_ISSUE_NONE;
+}
+
 static CpRequirementIssue op_apply_resolution(
     CpRequirementsCheckResult *result,
     const CpRequirementsCheckRequest *request)
@@ -235,9 +301,6 @@ static CpRequirementIssue op_apply_resolution(
                                                 request->requirement_id);
     if (target == NULL) {
         return CP_REQ_ISSUE_UNKNOWN_REQUIREMENT;
-    }
-    if (result->document.resolution_count >= CP_REQ_MAX_RESOLUTIONS) {
-        return CP_REQ_ISSUE_LIMIT_EXCEEDED;
     }
     CpRequirement working = *target;
     CpRequirementReport report;
@@ -254,10 +317,11 @@ static CpRequirementIssue op_apply_resolution(
             return op_validation_rejection(&report);
         }
     }
+    CpRequirementIssue issue = op_record_trace(&result->document, &trace);
+    if (issue != CP_REQ_ISSUE_NONE) {
+        return issue;
+    }
     *target = working;
-    size_t index = result->document.resolution_count;
-    result->document.resolutions[index] = trace;
-    result->document.resolution_count++;
     result->resolution_trace = trace;
     result->resolution_applied = true;
     return CP_REQ_ISSUE_NONE;
@@ -304,6 +368,18 @@ static bool op_collect_questions(CpRequirementsCheckResult *result)
     return true;
 }
 
+static bool op_case_declared(const CpRequirement *requirement,
+                             CpOperatingPoint point)
+{
+    for (size_t i = 0U; i < requirement->case_count
+                        && i < CP_REQ_MAX_CASES; ++i) {
+        if (requirement->cases[i].point == point) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static CpRequirementIssue op_validate_evidence(
     const CpRequirementsCheckResult *result,
     const CpRequirementsCheckRequest *request)
@@ -316,6 +392,11 @@ static CpRequirementIssue op_validate_evidence(
             request->evidence[i].requirement_id);
         if (index >= CP_REQ_MAX_REQUIREMENTS) {
             return CP_REQ_ISSUE_UNKNOWN_REQUIREMENT;
+        }
+        if (!op_case_declared(
+                &result->document.requirements.requirements[index],
+                request->evidence[i].point)) {
+            return CP_REQ_ISSUE_UNKNOWN_CASE;
         }
         if (counts[index] >= CP_REQ_MAX_EVIDENCE) {
             return CP_REQ_ISSUE_LIMIT_EXCEEDED;
@@ -493,8 +574,8 @@ CpRequirementsOperationStatus cp_requirements_check_run(
                      "The requirements check request is invalid.");
         return CP_REQ_OP_INVALID_ARGUMENT;
     }
-    CpRequirementsLoadStatus load = cp_requirements_load(
-        request->text, request->len, &result->document);
+    CpRequirementsLoadStatus load = cp_requirements_load_report(
+        request->text, request->len, &result->document, &result->validation);
     if (load != CP_REQ_LOAD_OK) {
         op_set_load_error(result, load);
         return CP_REQ_OP_LOAD_FAILED;

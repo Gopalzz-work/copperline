@@ -17,6 +17,7 @@
 - Added the offline prebuilt Circuit JSON importer, bounded shared JSON scanner, normalized physical pin graph, deterministic inspection report and `copperline inspect --circuit-json <file>` CLI operation without KiCad, network or project writes. [Issue #5](https://github.com/Gopalzz-work/copperline/issues/5).
 - Added typed engineering requirements validation, the shared bounded JSON scanner, the requirements JSON loader, the read-only `copperline check requirements` command with deterministic machine reports, question and resolution traceability, fixture oracles and the installed CTest case. [Issue #6](https://github.com/Gopalzz-work/copperline/issues/6).
 - Corrected output to a POSIX pipe without a reader for all commands: they return exit 1 instead of ending by SIGPIPE, and `kicad-cli` keeps the signal disposition of the caller. Requirement evaluation with invalid arguments now replaces an earlier result with `NOT CHECKED`.
+- Corrected the requirements check. Evidence for an undeclared operating case and stored resolutions that contradict the requirements are refused. Rejected documents list each issue by requirement ID and index, and missing information is separate from invalid input. The `mandatory` field is now required.
 
 ### Changed
 

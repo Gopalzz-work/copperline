@@ -73,6 +73,11 @@ printf 'profile files: %s\n' "${#profraws[@]}" | tee -a "$log"
 rm -f -- "$out/coverage.profdata" "$out/coverage.json"
 run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profdata"
 
+# This list is an existence check. It proves that each instrumented program was
+# built. It does not select what is measured: the export below takes its coverage
+# mapping from the first program, build/coverage/copperline, only. llvm-cov reads
+# a second program only after -object. The merged profile holds the counts of all
+# programs that CTest ran.
 binaries=(
   "$build/copperline"
   "$build/copperline-unit-tests"

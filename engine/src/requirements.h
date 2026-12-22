@@ -181,6 +181,7 @@ typedef struct {
     size_t case_count;
     CpVerificationMethod verifications[CP_REQ_MAX_VERIFICATIONS];
     size_t verification_count;
+    bool has_mandatory;
     bool mandatory;
 } CpRequirement;
 
@@ -284,7 +285,8 @@ typedef enum {
     CP_REQ_LOAD_NUMBER_PRECISION = 9,
     CP_REQ_LOAD_NUMBER_OVERFLOW = 10,
     CP_REQ_LOAD_INVALID_REQUIREMENT = 11,
-    CP_REQ_LOAD_INVALID_RESOLUTION = 12
+    CP_REQ_LOAD_INVALID_RESOLUTION = 12,
+    CP_REQ_LOAD_MISSING_INFORMATION = 13
 } CpRequirementsLoadStatus;
 
 typedef struct {
@@ -334,9 +336,15 @@ typedef enum {
     CP_REQ_ISSUE_INVALID_LOAD_MODE = 34,
     CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE = 35,
     CP_REQ_ISSUE_MULTIPLE_LOAD_MODE = 36,
-    CP_REQ_ISSUE_AMBIGUOUS_SOURCE = 37
+    CP_REQ_ISSUE_AMBIGUOUS_SOURCE = 37,
+    CP_REQ_ISSUE_MISSING_MANDATORY = 38,
+    CP_REQ_ISSUE_DUPLICATE_RESOLUTION = 39,
+    CP_REQ_ISSUE_CONFLICTING_RESOLUTION = 40
 } CpRequirementIssue;
 
+/* requirement_index is the position in the requirements. For a stored
+ * resolution trace, detail starts with "resolution." and the index is the
+ * position in the resolutions. */
 typedef struct {
     CpRequirementIssue issue;
     size_t requirement_index;
@@ -376,6 +384,9 @@ bool cp_requirement_set_add(CpRequirementSet *set,
 bool cp_requirement_requires_stage(const CpRequirement *requirement,
                                    CpApprovalStage stage);
 const char *cp_requirement_issue_name(CpRequirementIssue issue);
+/* True when the issue asks for information that the document does not give.
+ * False when the document gives invalid or contradictory information. */
+bool cp_requirement_issue_is_missing(CpRequirementIssue issue);
 void cp_requirement_result_init(CpRequirementResult *result);
 bool cp_requirement_evaluate(const CpRequirement *requirement,
                              const CpMeasuredPoint *points, size_t point_count,
@@ -394,6 +405,12 @@ bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
 void cp_requirements_document_init(CpRequirementsDocument *document);
 CpRequirementsLoadStatus cp_requirements_load(const char *text, size_t len,
                                               CpRequirementsDocument *document);
+/* Load a document and explain a rejection. When the decoded requirements or
+ * traces are rejected, report holds the bounded diagnostics and its truncated
+ * flag. For success and for all other failures the report has no items. */
+CpRequirementsLoadStatus cp_requirements_load_report(
+    const char *text, size_t len, CpRequirementsDocument *document,
+    CpRequirementReport *report);
 const char *cp_requirements_load_status_name(CpRequirementsLoadStatus status);
 
 #endif

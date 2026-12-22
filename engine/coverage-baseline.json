@@ -2,7 +2,7 @@
   "schema": "copperline.coverage-baseline.v1",
   "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
   "baseline": {
-    "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
+    "measured_with": "PENDING: only the source manifest is current; the counts and provenance are from 427d88f. Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-22",
     "provenance": {
       "measured_revision": "427d88fa1b2fd437db5c2f22be46da58c8556559",
@@ -17,7 +17,7 @@
       "profile_files": 1245,
       "test_count": 48,
       "source_sha256": {
-        "engine/src/main.c": "a617c30d9715961478306b6103d4797701f306581fe3f04b4d39c43ac3277ced",
+        "engine/src/main.c": "7161cc0c024db8b521f49e1c19d274a77e8e524d20fde0b97c1b0ae47aa0d993",
         "engine/src/inspect.c": "646c399030c4c236c16d057a0d60039024e05957b3929ed3dc4730aa7e31ee40",
         "engine/src/roundtrip.c": "63e22ae1b879062a5841db063fe6ff7854ca1697f53e479f75c8341379bd4ede",
         "engine/src/toolchain.c": "bcfef04ce5c2e9a89941c41e095555a6a6ebbc306b88b9bd68226f6256e12be3",
@@ -31,13 +31,13 @@
         "engine/src/circuit_report.c": "55103330ce8ff5342623b30d6805087bd0d7eb06a472c784b653d84be3ff322f",
         "engine/src/report.c": "6caaa9f282e6b8d2b557e69dc3e72edd9de4e8c8b5d5bb1dca0237f2703b850b",
         "engine/src/text.c": "0268834f765a921ac4c240c451f2024b6b0e95d68cc9020755f7629ba6347d65",
-        "engine/src/requirements.c": "c75fd1486dbb62a3899709d94199a76a7f11f6cecaddc2e1e43af681ee7af16a",
+        "engine/src/requirements.c": "6c9336c5bc696c7f7c7899caf93bd122ea4f8cb6e29b2cd5e30c8cb5460ed60c",
         "engine/src/requirements_units.c": "cec9209ff6dd8149383adc3510b1dc8917731dd2c050abdb07c76c3c36a126d6",
         "engine/src/requirements_eval.c": "fde27f9ba13c60552944b10676a37c8ac259a766cbe9b63dc0ba9dbafd01fe7e",
-        "engine/src/requirements_trace.c": "bf22e7b50bb2d0ac31166c8c2956863814543e74c7cbb94eca82fff66f73919d",
-        "engine/src/requirements_json.c": "db4b35f029f92db19c6bdfae6da8ba76c99e470200d4472e188198f6e9a127d6",
-        "engine/src/requirements_operation.c": "1fca92ecda468270412800f7136144dadf784a4b864f77cf2fb813bf0366651f",
-        "engine/src/requirements_report.c": "a080d27a6ee576af0e0f4f136b2e8cbbd3a8b6b1edfd28c1d72ac8e2d5ff3583",
+        "engine/src/requirements_trace.c": "f67467ea6b45431485f1529deb1cf637713e116a31800931c0a548b623cfd0e0",
+        "engine/src/requirements_json.c": "506995ba4d86613183056467a8e4c49cd2b119541f6f432ed27fdf8512636fc7",
+        "engine/src/requirements_operation.c": "4735cb2c55b454e0a1ef7d09e999f0512f2b98d35b4c122c880e265cb5919dfa",
+        "engine/src/requirements_report.c": "1cdbfd52f5c64e5b7ab5721020a31fcf1d6833610327ade873e0d9d1d246c045",
         "engine/src/requirements_cli.c": "e823cd78f09aac11708262b8a8f92de79133dd642e586329aa4bfb61968edb92",
         "engine/src/platform/posix.c": "cea5fb2c410de6e681211c34e76ffb2d2c7b88d6693887314a78b3d51561029a",
         "engine/src/platform/list_common.c": "832db510d0c804453948cf115a337d48cc5bf049088f9812e41de810dd4a7fed"

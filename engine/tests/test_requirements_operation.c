@@ -220,6 +220,17 @@ static bool result_body_empty(const CpRequirementsCheckResult *result)
                   && result->counts.requirements == 0U);
 }
 
+/* A rejected document gives diagnostics but no design result. */
+static bool rejected_body_empty(const CpRequirementsCheckResult *result)
+{
+    return (bool)(document_is_empty(&result->document)
+                  && result->questions.count == 0U
+                  && result->evaluation_count == 0U
+                  && !result->resolution_applied
+                  && result->counts.requirements == 0U
+                  && !result->complete);
+}
+
 static void write_report(TestEnv *env)
 {
     size_t len = 0U;
@@ -287,7 +298,7 @@ static void check_ambiguous_json(TestEnv *env)
         "ambiguous JSON question");
     check_contains(env, env->json,
         "\"resolutions\":[],\"validation\":[{\"issue\":\"ambiguous_load_mode\","
-        "\"requirement_id\":\"PWR-01\",\"index\":0,\"detail\":\"load_mode\"}]}",
+        "\"requirement_id\":\"PWR-01\",\"index\":0,\"detail\":\"load_mode\",\"class\":\"missing\"}]}",
         "ambiguous JSON validation tail");
 }
 
@@ -500,7 +511,7 @@ static const char CUSTOM_MODE_JSON[] =
     "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},"
     "{\"name\":\"mode_sel\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}"
     "]}],\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static void test_custom_mode_name_control(TestEnv *env)
 {
@@ -642,8 +653,11 @@ static void test_load_failures(TestEnv *env)
                    strlen("{\"schema\":\"copperline.requirements/1\","
                           "\"requirements\":[{\"id\":\"R\"}]}"))
                == CP_REQ_OP_LOAD_FAILED
-               && strcmp(env->result.error.reason, "invalid_requirement") == 0
-               ? 1 : 0, "invalid requirement rejected");
+               && strcmp(env->result.error.reason, "missing_information") == 0
+               && env->result.validation.items[0].issue
+                    == CP_REQ_ISSUE_MISSING_SOURCE
+               && strcmp(env->result.validation.items[0].requirement_id, "R")
+                    == 0 ? 1 : 0, "requirement with only an ID rejected");
 }
 
 static bool build_excerpt_doc(TestEnv *env, const char *fragment,
@@ -661,7 +675,7 @@ static bool build_excerpt_doc(TestEnv *env, const char *fragment,
         "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
         "\"name\":\"c\",\"value\":1,\"unit\":\"V\"}]}],"
         "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"production\"]}]}]}";
+        "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
     if (!append_text(env->build, sizeof env->build, &used, PREFIX)
         || used + fragment_len >= sizeof env->build) {
         return false;
@@ -704,7 +718,10 @@ static void expect_excerpt_status(TestEnv *env, const char *fragment,
     } else {
         check_cond(env, status == CP_REQ_OP_LOAD_FAILED
                    && env->result.load_status == expected
-                   && result_body_empty(&env->result) ? 1 : 0, label);
+                   && env->result.validation.count
+                        == (expected == CP_REQ_LOAD_INVALID_REQUIREMENT
+                            ? 1U : 0U)
+                   && rejected_body_empty(&env->result) ? 1 : 0, label);
     }
 }
 
@@ -717,7 +734,7 @@ static const char ESCAPING_JSON[] =
     "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
     "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static void test_escaping_document(TestEnv *env)
 {
@@ -795,7 +812,7 @@ static bool build_many_ambiguous(TestEnv *env, size_t *len)
                 "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
                 "{\"name\":\"load\",\"min\":1,\"max\":1,\"unit\":\"A\"}]}],"
                 "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-                "\"required_at\":[\"production\"]}]}"));
+                "\"required_at\":[\"production\"]}],\"mandatory\":false}"));
         if (!ok) {
             return false;
         }
@@ -833,7 +850,7 @@ static bool build_full_case_document(TestEnv *env, size_t *len)
         "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}";
     static const char SUFFIX[] =
         "]}],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"production\"]}]}]}";
+        "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
     size_t used = 0U;
     env->build[0] = '\0';
     if (!append_text(env->build, sizeof env->build, &used, PREFIX)) {
@@ -851,49 +868,67 @@ static bool build_full_case_document(TestEnv *env, size_t *len)
     return true;
 }
 
+static void make_index_id(char out[8], char prefix, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    out[0] = prefix;
+    out[1] = '-';
+    out[2] = (char)('0' + (int)((index / 10U) % 10U));
+    out[3] = (char)('0' + (int)(index % 10U));
+    out[4] = '\0';
+}
+
+static bool append_capacity_requirement(char *out, size_t cap, size_t *used,
+                                        size_t index)
+{
+    char id[8] = {0};
+    make_index_id(id, 'R', index);
+    return (bool)(
+        append_text(out, cap, used, index > 0U ? "," : "")
+        && append_text(out, cap, used, "{\"id\":\"")
+        && append_text(out, cap, used, id)
+        && append_text(out, cap, used,
+            "\",\"sources\":[{\"reference\":\"brief#x\"}],"
+            "\"subject\":\"X\",\"measurement\":\"voltage\","
+            "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
+            "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+            "{\"name\":\"mode\",\"kind\":\"load_mode\","
+            "\"mode\":\"continuous\"}]}")
+        && append_text(out, cap, used, index > 0U ? "" :
+            ",{\"point\":\"transient\",\"conditions\":["
+            "{\"name\":\"mode\",\"kind\":\"load_mode\","
+            "\"mode\":\"unspecified\"}]}")
+        && append_text(out, cap, used,
+            "],\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+            "\"required_at\":[\"production\"]}],\"mandatory\":false}"));
+}
+
 static bool append_trace(char *out, size_t cap, size_t *used, size_t index)
 {
     char id[8] = {0};
-    id[0] = 'T';
-    id[1] = '-';
-    id[2] = (char)('0' + (int)(index / 10U));
-    id[3] = (char)('0' + (int)(index % 10U));
+    make_index_id(id, 'R', index);
     return (bool)(
         append_text(out, cap, used, index > 0U ? "," : "")
-        && append_text(out, cap, used,
-            "{\"requirement_id\":\"")
+        && append_text(out, cap, used, "{\"requirement_id\":\"")
         && append_text(out, cap, used, id)
         && append_text(out, cap, used,
-            "\",\"source_reference\":\"brief#x\","
-            "\"source_excerpt\":\"e\",\"subject\":\"X\","
-            "\"point\":\"nominal\",\"condition_name\":\"load\","
-            "\"min\":{\"value\":1,\"unit\":\"A\"},"
-            "\"max\":{\"value\":2,\"unit\":\"A\"},"
-            "\"resolved_mode\":\"continuous\","
+            "\",\"source_reference\":\"\",\"source_excerpt\":\"\","
+            "\"subject\":\"X\",\"point\":\"nominal\","
+            "\"condition_name\":\"mode\",\"resolved_mode\":\"continuous\","
             "\"resolution_source\":\"engineer:r\"}"));
 }
 
 static bool build_trace_capacity_document(TestEnv *env, size_t *len)
 {
     char traces[16384] = {0};
-    char reqs[2048] = {0};
+    char reqs[32768] = {0};
     size_t used = 0U;
+    size_t req_used = 0U;
     for (size_t i = 0U; i < CP_REQ_MAX_RESOLUTIONS; ++i) {
-        if (!append_trace(traces, sizeof traces, &used, i)) {
+        if (!append_trace(traces, sizeof traces, &used, i)
+            || !append_capacity_requirement(reqs, sizeof reqs, &req_used,
+                                            i)) {
             return false;
         }
-    }
-    static const char REQ[] =
-        "{\"id\":\"R-1\",\"sources\":[{\"reference\":\"brief#x\"}],"
-        "\"subject\":\"X\",\"measurement\":\"voltage\","
-        "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},"
-        "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
-        "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
-        "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-        "\"required_at\":[\"production\"]}]}";
-    size_t req_used = 0U;
-    if (!append_text(reqs, sizeof reqs, &req_used, REQ)) {
-        return false;
     }
     return build_document(env->build, sizeof env->build, len, reqs, traces);
 }
@@ -1056,7 +1091,7 @@ static const char COLLISION_JSON[] =
     "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},{"
     "\"name\":\"load_mode\",\"min\":1,\"max\":1,\"unit\":\"V\"}]}],"
     "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static void test_resolution_capacity_failures(TestEnv *env)
 {
@@ -1072,8 +1107,8 @@ static void test_resolution_capacity_failures(TestEnv *env)
         CP_REQ_ISSUE_LIMIT_EXCEEDED, "full condition capacity refused");
     check_cond(env, build_trace_capacity_document(env, &len) ? 1 : 0,
                "full trace capacity document builds");
-    expect_resolution_failure(env, env->build, len, "R-1",
-        CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
+    expect_resolution_failure(env, env->build, len, "R-00",
+        CP_OPERATING_TRANSIENT, CP_LOAD_MODE_CONTINUOUS, "engineer:r",
         CP_REQ_ISSUE_LIMIT_EXCEEDED, "full resolution capacity refused");
 }
 
@@ -1190,14 +1225,14 @@ static const char TWO_LIMIT_JSON[] =
     "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
     "\"name\":\"input\",\"min\":24,\"max\":24,\"unit\":\"V\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]},"
+    "\"required_at\":[\"production\"]}],\"mandatory\":false},"
     "{\"id\":\"R-3V3\",\"sources\":[{\"reference\":\"brief#input\"}],"
     "\"subject\":\"+3V3\",\"measurement\":\"steady_state_voltage\","
     "\"limits\":{\"min\":3.135,\"max\":3.465,\"unit\":\"V\"},"
     "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
     "\"name\":\"input\",\"min\":24,\"max\":24,\"unit\":\"V\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static const char TWO_AMBIGUOUS_CASE_JSON[] =
     "{\"schema\":\"copperline.requirements/1\","
@@ -1212,16 +1247,7 @@ static const char TWO_AMBIGUOUS_CASE_JSON[] =
     "{\"point\":\"transient\",\"conditions\":["
     "{\"name\":\"load\",\"min\":3,\"max\":3,\"unit\":\"A\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
-
-static void make_index_id(char out[8], char prefix, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    out[0] = prefix;
-    out[1] = '-';
-    out[2] = (char)('0' + (int)((index / 10U) % 10U));
-    out[3] = (char)('0' + (int)(index % 10U));
-    out[4] = '\0';
-}
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static bool append_case_json(char *out, size_t cap, size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
                              const char *point, const char *load,
@@ -1275,7 +1301,7 @@ static bool build_two_case_doc(TestEnv *env, bool nominal_resolved, // NOLINT(bu
                             transient_resolved ? "peak" : NULL)
         && append_text(env->build, sizeof env->build, &used,
             "],\"verification\":[{\"name\":\"bench:dc\","
-            "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}]}"));
+            "\"kind\":\"bench\",\"required_at\":[\"production\"]}],\"mandatory\":false}]}"));
     if (!ok) {
         return false;
     }
@@ -1310,7 +1336,7 @@ static bool build_many_simple_requirements(TestEnv *env, size_t count,
                 "\"conditions\":[{\"name\":\"input\",\"min\":24,"
                 "\"max\":24,\"unit\":\"V\"}]}],"
                 "\"verification\":[{\"name\":\"bench:dc\","
-                "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}"));
+                "\"kind\":\"bench\",\"required_at\":[\"production\"]}],\"mandatory\":false}"));
     }
     if (ok) {
         ok = append_text(env->build, sizeof env->build, &used, "]}");
@@ -1374,7 +1400,7 @@ static bool build_ambiguous_grid(TestEnv *env, size_t req_count, // NOLINT(bugpr
         if (ok) {
             ok = append_text(env->build, sizeof env->build, &used,
                 "],\"verification\":[{\"name\":\"bench:dc\","
-                "\"kind\":\"bench\",\"required_at\":[\"production\"]}]}");
+                "\"kind\":\"bench\",\"required_at\":[\"production\"]}],\"mandatory\":false}");
         }
     }
     if (ok) {
@@ -1477,22 +1503,21 @@ static void test_evidence_binding_serialized(TestEnv *env)
 
 static void test_evidence_case_selection(TestEnv *env)
 {
-    size_t len = strlen(TWO_LIMIT_JSON);
-    CpRequirementEvidence items[2];
-    set_evidence(&items[0], "R-5V", CP_OPERATING_WORST_CASE,
+    size_t len = 0U;
+    check_cond(env, build_two_case_doc(env, true, true, &len) ? 1 : 0,
+               "case selection document builds");
+    CpRequirementEvidence item;
+    set_evidence(&item, "PWR-01", CP_OPERATING_TRANSIENT,
                  INT64_C(5000000), CP_UNIT_V);
-    set_evidence(&items[1], "R-3V3", CP_OPERATING_NOMINAL,
-                 INT64_C(3300000), CP_UNIT_V);
-    check_cond(env, run_with_evidence(env, TWO_LIMIT_JSON, len, items, 2U)
+    check_cond(env, run_with_evidence(env, env->build, len, &item, 1U)
                == CP_REQ_OP_OK
                && env->result.evaluations[0].state
                     == CP_EVIDENCE_NOT_CHECKED
-               && env->result.evaluations[0].reason
+               && env->result.evaluations[0].cases[0].reason
                     == CP_EVIDENCE_REASON_MISSING_MEASUREMENT
-               && env->result.evaluations[1].state == CP_EVIDENCE_PASS
-               && env->result.evaluations[1].cases[0].state
+               && env->result.evaluations[0].cases[1].state
                     == CP_EVIDENCE_PASS ? 1 : 0,
-               "wrong operating point is not applied to another case");
+               "evidence for one declared case is not applied to another");
 }
 
 static void test_evidence_limits_boundaries(TestEnv *env)
@@ -1756,7 +1781,7 @@ static const char INVALID_AMBIGUOUS_JSON[] =
     "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
     "\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static const char EXPLICIT_MODE_ONLY_JSON[] =
     "{\"schema\":\"copperline.requirements/1\",\"requirements\":[{"
@@ -1767,7 +1792,7 @@ static const char EXPLICIT_MODE_ONLY_JSON[] =
     "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[{"
     "\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static void test_two_ambiguous_questions_control(TestEnv *env)
 {
@@ -1930,7 +1955,7 @@ static void check_remaining_ambiguity_json(TestEnv *env)
         "remaining ambiguity JSON resolution");
     check_contains(env, env->json,
         "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
-        "\"index\":0,\"detail\":\"load_mode\"}",
+        "\"index\":0,\"detail\":\"load_mode\",\"class\":\"missing\"}",
         "remaining ambiguity JSON validation");
 }
 
@@ -2132,31 +2157,31 @@ static void test_operation_refuses_invalid_validation(TestEnv *env)
     check_cond(env, run_text(env, INVALID_AMBIGUOUS_JSON, invalid_len)
                == CP_REQ_OP_LOAD_FAILED
                && env->result.load_status
-                    == CP_REQ_LOAD_INVALID_REQUIREMENT
-               && strcmp(env->result.error.reason, "invalid_requirement") == 0
-               && result_body_empty(&env->result) ? 1 : 0,
-               "invalid diagnostic beside ambiguity is not masked");
+                    == CP_REQ_LOAD_MISSING_INFORMATION
+               && strcmp(env->result.error.reason, "missing_information") == 0
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               "missing subject beside ambiguity is not masked");
     check_cond(env, emit_resolution_request(env, INVALID_AMBIGUOUS_JSON,
                invalid_len, "BAD-1", CP_OPERATING_NOMINAL,
                CP_LOAD_MODE_CONTINUOUS, "engineer:r")
                == CP_REQ_OP_LOAD_FAILED
-               && strcmp(env->result.error.reason, "invalid_requirement") == 0
-               && result_body_empty(&env->result) ? 1 : 0,
-               "resolution does not mask an invalid diagnostic");
+               && strcmp(env->result.error.reason, "missing_information") == 0
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               "resolution does not mask a missing subject");
     size_t len = 0U;
     check_cond(env, build_ambiguous_grid(env, 11U, 3U, &len) ? 1 : 0,
                "truncated validation document builds");
     check_cond(env, run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
                && env->result.load_status
-                    == CP_REQ_LOAD_INVALID_REQUIREMENT
-               && strcmp(env->result.error.reason, "invalid_requirement") == 0
-               && result_body_empty(&env->result) ? 1 : 0,
+                    == CP_REQ_LOAD_LIMIT_EXCEEDED
+               && strcmp(env->result.error.reason, "limit_exceeded") == 0
+               && rejected_body_empty(&env->result) ? 1 : 0,
                "truncated validation report is not masked");
     check_cond(env, emit_resolution_request(env, env->build, len, "R-00",
                CP_OPERATING_NOMINAL, CP_LOAD_MODE_CONTINUOUS, "engineer:r")
                == CP_REQ_OP_LOAD_FAILED
-               && strcmp(env->result.error.reason, "invalid_requirement") == 0
-               && result_body_empty(&env->result) ? 1 : 0,
+               && strcmp(env->result.error.reason, "limit_exceeded") == 0
+               && rejected_body_empty(&env->result) ? 1 : 0,
                "resolution does not mask validation truncation");
 }
 
@@ -2306,7 +2331,7 @@ static const char REVERSED_MIXED_CASE_JSON[] =
     "{\"name\":\"load\",\"min\":2,\"max\":2,\"unit\":\"A\"},"
     "{\"name\":\"load_mode\",\"kind\":\"load_mode\",\"mode\":\"continuous\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static const char MIXED_MULTI_JSON[] =
     "{\"schema\":\"copperline.requirements/1\",\"requirements\":["
@@ -2320,7 +2345,7 @@ static const char MIXED_MULTI_JSON[] =
     "{\"point\":\"transient\",\"conditions\":[{\"name\":\"load\",\"min\":3,"
     "\"max\":3,\"unit\":\"A\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]},"
+    "\"required_at\":[\"production\"]}],\"mandatory\":false},"
     "{\"id\":\"PWR-B\",\"sources\":[{\"reference\":\"brief#load\"}],"
     "\"subject\":\"+3V3\",\"measurement\":\"steady_state_voltage\","
     "\"limits\":{\"min\":3.135,\"max\":3.465,\"unit\":\"V\"},"
@@ -2332,7 +2357,7 @@ static const char MIXED_MULTI_JSON[] =
     "\"max\":2,\"unit\":\"A\"},{\"name\":\"load_mode\",\"kind\":\"load_mode\","
     "\"mode\":\"peak\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]},"
+    "\"required_at\":[\"production\"]}],\"mandatory\":false},"
     "{\"id\":\"PWR-C\",\"sources\":[{\"reference\":\"brief#load\"}],"
     "\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\","
     "\"limits\":{\"min\":4.75,\"max\":5.25,\"unit\":\"V\"},"
@@ -2343,7 +2368,7 @@ static const char MIXED_MULTI_JSON[] =
     "{\"point\":\"transient\",\"conditions\":[{\"name\":\"load\",\"min\":3,"
     "\"max\":3,\"unit\":\"A\"}]}],"
     "\"verification\":[{\"name\":\"bench:dc\",\"kind\":\"bench\","
-    "\"required_at\":[\"production\"]}]}]}";
+    "\"required_at\":[\"production\"]}],\"mandatory\":false}]}";
 
 static void check_mixed_failure_state(TestEnv *env, bool resolved_this_call)
 {
@@ -2442,7 +2467,7 @@ static void check_mixed_failure_json(TestEnv *env, bool resolved)
         "mixed failure JSON remaining question");
     check_contains(env, env->json,
         "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"PWR-01\","
-        "\"index\":0,\"detail\":\"load_mode\"}",
+        "\"index\":0,\"detail\":\"load_mode\",\"class\":\"missing\"}",
         "mixed failure JSON validation");
     check_contains(env, env->json,
         resolved
@@ -3003,6 +3028,592 @@ static void test_mixed_ambiguity_fail_closed(TestEnv *env)
                "empty input fails closed");
 }
 
+/* Members of one requirement. A test replaces or omits one member, so the
+ * document has exactly the named defect. */
+enum {
+    PART_ID = 0,
+    PART_SOURCES = 1,
+    PART_LIMITS = 2,
+    PART_POINTS = 3,
+    PART_VERIFICATION = 4,
+    PART_MANDATORY = 5,
+    PART_COUNT = 6
+};
+
+static bool append_parts(char *out, size_t cap, size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
+                         size_t slot, const char *text)
+{
+    static const char *const good[PART_COUNT] = {
+        ",\"id\":\"BAD-1\"",
+        ",\"sources\":[{\"reference\":\"brief#load\",\"excerpt\":\"e\"}]",
+        ",\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"}",
+        ",\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+        "{\"name\":\"input\",\"value\":24,\"unit\":\"V\"}]}]",
+        ",\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+        "\"required_at\":[\"production\"]}]",
+        ",\"mandatory\":true"
+    };
+    bool ok = append_text(out, cap, used,
+                          "{\"subject\":\"X\",\"measurement\":\"voltage\"");
+    for (size_t i = 0U; ok && i < PART_COUNT; ++i) {
+        ok = append_text(out, cap, used, i == slot ? text : good[i]);
+    }
+    return (bool)(ok && append_text(out, cap, used, "}"));
+}
+
+/* Put one valid requirement first, so a correct index is 1 and not 0. */
+static bool build_second_requirement(TestEnv *env, size_t slot, // NOLINT(bugprone-easily-swappable-parameters)
+                                     const char *text, size_t *len)
+{
+    char items[4096] = {0};
+    size_t used = 0U;
+    return (bool)(append_parts(items, sizeof items, &used, PART_ID,
+                               ",\"id\":\"OK-1\"")
+                  && append_text(items, sizeof items, &used, ",")
+                  && append_parts(items, sizeof items, &used, slot, text)
+                  && build_document(env->build, sizeof env->build, len,
+                                    items, NULL));
+}
+
+typedef struct {
+    size_t slot;
+    const char *text;
+    const char *category;
+    const char *reason;
+    const char *diagnostic;
+} RejectCase;
+
+static void check_rejection(TestEnv *env, const RejectCase *item)
+{
+    size_t len = 0U;
+    check_cond(env, build_second_requirement(env, item->slot, item->text,
+                                             &len) ? 1 : 0,
+               "defective requirement document builds");
+    CpRequirementEvidence evidence;
+    set_evidence(&evidence, "OK-1", CP_OPERATING_NOMINAL, INT64_C(1500000),
+                 CP_UNIT_V);
+    check_cond(env, run_with_evidence(env, env->build, len, &evidence, 1U)
+               == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.category, item->category) == 0
+               && strcmp(env->result.error.reason, item->reason) == 0
+               && env->result.validation.count == 1U
+               && !env->result.validation.truncated
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               item->diagnostic);
+    write_report(env);
+    char tail[512] = {0};
+    size_t used = 0U;
+    check_cond(env, append_text(tail, sizeof tail, &used,
+                   "\"validation_issues\":1},\"requirements\":[],"
+                   "\"questions\":[],\"resolutions\":[],\"validation\":[")
+               && append_text(tail, sizeof tail, &used, item->diagnostic)
+               && append_text(tail, sizeof tail, &used, "]}") ? 1 : 0,
+               "expected diagnostic builds");
+    check_contains(env, env->json, tail, item->diagnostic);
+    check_contains(env, env->json,
+        "\"ok\":false,\"complete\":false,\"truncated\":false,"
+        "\"changed\":false", "rejection report header");
+}
+
+static void test_missing_information_diagnostics(TestEnv *env)
+{
+    static const RejectCase cases[] = {
+        {PART_LIMITS, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_limit\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"limits\",\"class\":\"missing\"}"},
+        {PART_LIMITS, ",\"limits\":{}", "missing_information",
+         "missing_information",
+         "{\"issue\":\"missing_limit\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"limits\",\"class\":\"missing\"}"},
+        {PART_SOURCES, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_source\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"sources\",\"class\":\"missing\"}"},
+        {PART_VERIFICATION, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_verification\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"verifications\",\"class\":\"missing\"}"},
+        {PART_POINTS, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_case\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"cases\",\"class\":\"missing\"}"},
+        {PART_MANDATORY, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_mandatory\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"mandatory\",\"class\":\"missing\"}"},
+        {PART_ID, "", "missing_information", "missing_information",
+         "{\"issue\":\"missing_id\",\"requirement_id\":\"\","
+         "\"index\":1,\"detail\":\"id\",\"class\":\"missing\"}"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_rejection(env, &cases[i]);
+    }
+    size_t len = 0U;
+    check_cond(env, build_second_requirement(env, PART_COUNT, "", &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_OK
+               && env->result.counts.requirements == 2U ? 1 : 0,
+               "complete requirement pair is accepted");
+}
+
+static void test_invalid_input_diagnostics(TestEnv *env)
+{
+    static const RejectCase cases[] = {
+        {PART_ID, ",\"id\":\"OK-1\"", "invalid_input", "invalid_requirement",
+         "{\"issue\":\"duplicate_id\",\"requirement_id\":\"OK-1\","
+         "\"index\":1,\"detail\":\"duplicate id\",\"class\":\"invalid\"}"},
+        {PART_ID, ",\"id\":\"BAD 1\"", "invalid_input", "invalid_requirement",
+         "{\"issue\":\"invalid_id\",\"requirement_id\":\"BAD 1\","
+         "\"index\":1,\"detail\":\"id\",\"class\":\"invalid\"}"},
+        {PART_LIMITS, ",\"limits\":{\"min\":1,\"unit\":\"A\"}",
+         "invalid_input", "invalid_requirement",
+         "{\"issue\":\"incompatible_unit\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"limits.min\",\"class\":\"invalid\"}"},
+        {PART_LIMITS, ",\"limits\":{\"min\":3,\"max\":2,\"unit\":\"V\"}",
+         "invalid_input", "invalid_requirement",
+         "{\"issue\":\"contradictory_range\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"limits.range\",\"class\":\"invalid\"}"},
+        {PART_LIMITS, ",\"limits\":{\"max\":9223.373,\"unit\":\"kV\"}",
+         "invalid_input", "invalid_requirement",
+         "{\"issue\":\"value_overflow\",\"requirement_id\":\"BAD-1\","
+         "\"index\":1,\"detail\":\"limits.max\",\"class\":\"invalid\"}"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_rejection(env, &cases[i]);
+    }
+    size_t len = 0U;
+    check_cond(env, build_second_requirement(env, PART_LIMITS,
+                   ",\"limits\":{\"min\":3,\"max\":2,\"unit\":\"V\"},"
+                   "\"brief\":1", &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "unknown_field") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "schema errors have no requirement diagnostics");
+    check_cond(env, run_text(env, INVALID_AMBIGUOUS_JSON,
+                             strlen(INVALID_AMBIGUOUS_JSON))
+               == CP_REQ_OP_LOAD_FAILED
+               && env->result.validation.count == 2U
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               "missing subject beside ambiguity lists both diagnostics");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"validation\":[{\"issue\":\"missing_subject\","
+        "\"requirement_id\":\"BAD-1\",\"index\":0,\"detail\":\"subject\","
+        "\"class\":\"missing\"},{\"issue\":\"ambiguous_load_mode\","
+        "\"requirement_id\":\"BAD-1\",\"index\":0,\"detail\":\"load_mode\","
+        "\"class\":\"missing\"}]}", "missing subject diagnostics JSON");
+}
+
+static bool build_repeated_parts(TestEnv *env, size_t slot, // NOLINT(bugprone-easily-swappable-parameters)
+                                 const char *first, size_t count, size_t *len)
+{
+    char items[32768] = {0};
+    size_t used = 0U;
+    bool ok = append_parts(items, sizeof items, &used, slot, first);
+    for (size_t i = 1U; ok && i < count; ++i) {
+        ok = (bool)(append_text(items, sizeof items, &used,
+                                ",{\"subject\":\"X\"")
+                    && append_text(items, sizeof items, &used, "}"));
+    }
+    return (bool)(ok && build_document(env->build, sizeof env->build, len,
+                                       items, NULL));
+}
+
+static void test_diagnostic_capacity(TestEnv *env)
+{
+    size_t len = 0U;
+    static const char LIMIT_ERROR[] =
+        "\"ok\":false,\"complete\":false,\"truncated\":true,"
+        "\"changed\":false,\"summary\":\"Requirements check failed: "
+        "limit_exceeded.\",\"error\":{\"category\":\"limit_exceeded\","
+        "\"reason\":\"limit_exceeded\",\"message\":\"The document has more "
+        "than 32 open diagnostics. Set the listed load modes in the document "
+        "or split it.\"}";
+    check_cond(env, build_ambiguous_grid(env, 11U, 3U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && env->result.load_status == CP_REQ_LOAD_LIMIT_EXCEEDED
+               && env->result.validation.truncated
+               && env->result.validation.count == CP_REQ_MAX_DIAGNOSTICS
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               "thirty-three ambiguous cases report a stated limit");
+    write_report(env);
+    check_contains(env, env->json, LIMIT_ERROR,
+                   "ambiguous capacity error JSON");
+    check_contains(env, env->json,
+        "\"validation_issues\":32},", "ambiguous capacity count JSON");
+    check_contains(env, env->json,
+        "{\"issue\":\"ambiguous_load_mode\",\"requirement_id\":\"R-10\","
+        "\"index\":10,\"detail\":\"load_mode\",\"class\":\"missing\"}]}",
+        "ambiguous capacity keeps the last stored ID");
+    check_cond(env, build_repeated_parts(env, PART_COUNT, "", 32U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "missing_information") == 0
+               && env->result.validation.truncated
+               && env->result.validation.count == CP_REQ_MAX_DIAGNOSTICS
+               && env->result.validation.items[0].requirement_index == 1U
+               ? 1 : 0, "missing information overflow keeps its class");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"ok\":false,\"complete\":false,\"truncated\":true,",
+        "missing information truncation marker");
+    check_cond(env, build_repeated_parts(env, PART_ID, ",\"id\":\"BAD 1\"",
+                                         32U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_requirement") == 0
+               && strcmp(env->result.error.category, "invalid_input") == 0
+               && env->result.validation.truncated ? 1 : 0,
+               "invalid input overflow stays invalid input");
+}
+
+static void test_undeclared_case_evidence(TestEnv *env)
+{
+    static const CpOperatingPoint points[] = {
+        CP_OPERATING_WORST_CASE, CP_OPERATING_TRANSIENT, CP_OPERATING_COUNT
+    };
+    static const int64_t values[] = {INT64_C(5000000), INT64_C(9000000)};
+    static const char MESSAGE[] =
+        "The measured evidence was rejected: unknown_case.";
+    size_t len = strlen(TWO_LIMIT_JSON);
+    for (size_t i = 0U; i < 6U; ++i) {
+        CpRequirementEvidence items[2];
+        set_evidence(&items[0], "R-5V", points[i % 3U], values[i / 3U],
+                     CP_UNIT_V);
+        set_evidence(&items[1], "R-5V", CP_OPERATING_NOMINAL,
+                     INT64_C(5000000), CP_UNIT_V);
+        expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 1U,
+            "unknown_case", MESSAGE, "undeclared case evidence alone");
+        write_report(env);
+        check_error_json(env, "unknown_case", MESSAGE,
+                         "undeclared case evidence JSON");
+        expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 2U,
+            "unknown_case", MESSAGE,
+            "undeclared case evidence before a passing nominal case");
+        CpRequirementEvidence swap = items[0];
+        items[0] = items[1];
+        items[1] = swap;
+        expect_validation_failure(env, TWO_LIMIT_JSON, len, items, 2U,
+            "unknown_case", MESSAGE,
+            "undeclared case evidence after a passing nominal case");
+        expect_validation_failure(env, env->text, env->amb_len, &items[1], 1U,
+            "unknown_requirement",
+            "The measured evidence was rejected: unknown_requirement.",
+            "unknown requirement stays the first reason");
+    }
+}
+
+static bool build_unit_range_document(TestEnv *env, const char *measurement, // NOLINT(bugprone-easily-swappable-parameters)
+                                      const char *limit, size_t *len)
+{
+    char item[2048] = {0};
+    size_t used = 0U;
+    return (bool)(
+        append_text(item, sizeof item, &used,
+            "{\"id\":\"RNG-1\",\"subject\":\"X\","
+            "\"sources\":[{\"reference\":\"brief#x\"}],\"measurement\":\"")
+        && append_text(item, sizeof item, &used, measurement)
+        && append_text(item, sizeof item, &used, "\",\"limits\":{\"max\":")
+        && append_text(item, sizeof item, &used, limit)
+        && append_text(item, sizeof item, &used,
+            "},\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
+            "{\"name\":\"input\",\"value\":24,\"unit\":\"V\"}]}],"
+            "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+            "\"required_at\":[\"production\"]}],\"mandatory\":true}")
+        && build_document(env->build, sizeof env->build, len, item, NULL));
+}
+
+static void test_resistance_and_capacitance_range(TestEnv *env)
+{
+    static const struct {
+        const char *measurement;
+        const char *limit;
+        bool accepted;
+    } cases[] = {
+        {"resistance", "{\"value\":9.223372,\"unit\":\"Mohm\"}", true},
+        {"resistance", "{\"value\":9.223373,\"unit\":\"Mohm\"}", false},
+        {"resistance", "{\"value\":10,\"unit\":\"Mohm\"}", false},
+        {"resistance", "{\"value\":10000,\"unit\":\"kohm\"}", false},
+        {"capacitance", "{\"value\":9.223372,\"unit\":\"F\"}", true},
+        {"capacitance", "{\"value\":9.223373,\"unit\":\"F\"}", false},
+        {"capacitance", "{\"value\":10000,\"unit\":\"mF\"}", false}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        size_t len = 0U;
+        check_cond(env, build_unit_range_document(env, cases[i].measurement,
+                                                  cases[i].limit, &len)
+                   ? 1 : 0, "range document builds");
+        CpRequirementsOperationStatus status = run_text(env, env->build, len);
+        write_report(env);
+        if (cases[i].accepted) {
+            check_cond(env, status == CP_REQ_OP_OK ? 1 : 0,
+                       "maximum representable limit is accepted");
+            continue;
+        }
+        check_cond(env, status == CP_REQ_OP_LOAD_FAILED ? 1 : 0,
+                   "limit over the representable range is rejected");
+        check_contains(env, env->json,
+            "\"validation\":[{\"issue\":\"value_overflow\","
+            "\"requirement_id\":\"RNG-1\",\"index\":0,"
+            "\"detail\":\"limits.max\",\"class\":\"invalid\"}]}",
+            "range overflow names the requirement");
+    }
+    size_t len = 0U;
+    CpRequirementEvidence item;
+    set_evidence(&item, "RNG-1", CP_OPERATING_NOMINAL, INT64_C(10000000),
+                 CP_UNIT_MEGOHM);
+    check_cond(env, build_unit_range_document(env, "resistance",
+                   "{\"value\":1,\"unit\":\"Mohm\"}", &len)
+               && run_with_evidence(env, env->build, len, &item, 1U)
+                    == CP_REQ_OP_OK
+               && env->result.evaluations[0].state == CP_EVIDENCE_NOT_CHECKED
+               && env->result.evaluations[0].reason
+                    == CP_EVIDENCE_REASON_VALUE_OVERFLOW ? 1 : 0,
+               "10 Mohm measurement is not checked and never passes");
+}
+
+/* Stored traces for one requirement: nominal is resolved as continuous,
+ * worst_case is resolved as peak and transient is still ambiguous. */
+static const char TRACED_REQUIREMENT[] =
+    "{\"id\":\"T-1\",\"sources\":[{\"reference\":\"brief#output\","
+    "\"excerpt\":\"o\"},{\"reference\":\"brief#load\",\"excerpt\":\"e\"}],"
+    "\"subject\":\"X\",\"measurement\":\"voltage\","
+    "\"limits\":{\"min\":1,\"max\":2,\"unit\":\"V\"},\"operating_points\":["
+    "{\"point\":\"nominal\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":1,\"max\":2,\"unit\":\"A\"},"
+    "{\"name\":\"load_mode\",\"kind\":\"load_mode\","
+    "\"mode\":\"continuous\"}]},"
+    "{\"point\":\"worst_case\",\"conditions\":["
+    "{\"name\":\"mode\",\"kind\":\"load_mode\",\"mode\":\"peak\"}]},"
+    "{\"point\":\"transient\",\"conditions\":["
+    "{\"name\":\"load\",\"min\":3,\"max\":3,\"unit\":\"A\"}]}],"
+    "\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
+    "\"required_at\":[\"production\"]}],\"mandatory\":true}";
+
+typedef struct {
+    const char *id;
+    const char *reference;
+    const char *excerpt;
+    const char *subject;
+    const char *point;
+    const char *condition;
+    const char *bounds;
+    const char *mode;
+} TraceParts;
+
+static bool append_trace_parts(char *out, size_t cap, size_t *used,
+                               const TraceParts *trace)
+{
+    const char *const pairs[][2] = {
+        {"{\"requirement_id\":\"", trace->id},
+        {"\",\"source_reference\":\"", trace->reference},
+        {"\",\"source_excerpt\":\"", trace->excerpt},
+        {"\",\"subject\":\"", trace->subject},
+        {"\",\"point\":\"", trace->point},
+        {"\",\"condition_name\":\"", trace->condition},
+        {"\"", trace->bounds},
+        {",\"resolved_mode\":\"", trace->mode}
+    };
+    bool ok = true;
+    for (size_t i = 0U; ok && i < sizeof pairs / sizeof pairs[0]; ++i) {
+        ok = (bool)(append_text(out, cap, used, pairs[i][0])
+                    && append_text(out, cap, used, pairs[i][1]));
+    }
+    return (bool)(ok && append_text(out, cap, used,
+        "\",\"resolution_source\":\"engineer:r\"}"));
+}
+
+static bool build_traced_document(TestEnv *env, const TraceParts *traces,
+                                  size_t count, size_t *len)
+{
+    char items[4096] = {0};
+    size_t used = 0U;
+    bool ok = true;
+    for (size_t i = 0U; ok && i < count; ++i) {
+        ok = (bool)(append_text(items, sizeof items, &used,
+                                i > 0U ? "," : "")
+                    && append_trace_parts(items, sizeof items, &used,
+                                          &traces[i]));
+    }
+    return (bool)(ok && build_document(env->build, sizeof env->build, len,
+                                       TRACED_REQUIREMENT, items));
+}
+
+typedef struct {
+    TraceParts trace;
+    const char *diagnostic;
+} TraceRejectCase;
+
+static void check_trace_rejection(TestEnv *env, const TraceRejectCase *item)
+{
+    size_t len = 0U;
+    const TraceParts traces[2] = {
+        {"T-1", "", "", "X", "worst_case", "mode", "", "peak"}, item->trace
+    };
+    check_cond(env, build_traced_document(env, traces, 2U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && env->result.load_status == CP_REQ_LOAD_INVALID_RESOLUTION
+               && strcmp(env->result.error.category, "invalid_input") == 0
+               && strcmp(env->result.error.reason, "invalid_resolution") == 0
+               && rejected_body_empty(&env->result) ? 1 : 0,
+               item->diagnostic);
+    write_report(env);
+    check_contains(env, env->json, item->diagnostic, item->diagnostic);
+    check_contains(env, env->json,
+                   "\"requirements\":[],\"questions\":[],"
+                   "\"resolutions\":[],\"validation\":[{",
+                   "contradictory trace is not echoed");
+}
+
+static void test_contradictory_traces(TestEnv *env)
+{
+    static const TraceRejectCase cases[] = {
+        {{"NOPE", "brief#load", "e", "X", "nominal", "load",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "continuous"},
+         "[{\"issue\":\"unknown_requirement\",\"requirement_id\":\"NOPE\","
+         "\"index\":1,\"detail\":\"resolution.requirement_id\","
+         "\"class\":\"invalid\"}]"},
+        {{"T-1", "brief#output", "e", "X", "nominal", "load",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "continuous"},
+         "[{\"issue\":\"conflicting_resolution\",\"requirement_id\":\"T-1\","
+         "\"index\":1,\"detail\":\"resolution.source_reference\","
+         "\"class\":\"invalid\"}]"},
+        {{"T-1", "brief#load", "other", "X", "nominal", "load",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "continuous"},
+         "\"index\":1,\"detail\":\"resolution.source_excerpt\","},
+        {{"T-1", "brief#load", "e", "Y", "nominal", "load",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "continuous"},
+         "\"index\":1,\"detail\":\"resolution.subject\","},
+        {{"T-1", "brief#load", "e", "X", "nominal", "load_mode",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "continuous"},
+         "\"index\":1,\"detail\":\"resolution.condition_name\","},
+        {{"T-1", "brief#load", "e", "X", "nominal", "load",
+          ",\"min\":1,\"max\":3,\"unit\":\"A\"", "continuous"},
+         "[{\"issue\":\"conflicting_resolution\",\"requirement_id\":\"T-1\","
+         "\"index\":1,\"detail\":\"resolution.bounds\","
+         "\"class\":\"invalid\"}]"},
+        {{"T-1", "brief#load", "e", "X", "nominal", "load", "",
+          "continuous"},
+         "\"index\":1,\"detail\":\"resolution.bounds\","},
+        {{"T-1", "brief#load", "e", "X", "nominal", "load",
+          ",\"min\":1,\"max\":2,\"unit\":\"A\"", "peak"},
+         "[{\"issue\":\"conflicting_resolution\",\"requirement_id\":\"T-1\","
+         "\"index\":1,\"detail\":\"resolution.resolved_mode\","
+         "\"class\":\"invalid\"}]"},
+        {{"T-1", "", "", "X", "worst_case", "mode", "", "peak"},
+         "[{\"issue\":\"duplicate_resolution\",\"requirement_id\":\"T-1\","
+         "\"index\":1,\"detail\":\"resolution.point\","
+         "\"class\":\"invalid\"}]"},
+        {{"T-1", "", "", "X", "worst_case", "mode", "", "continuous"},
+         "[{\"issue\":\"duplicate_resolution\",\"requirement_id\":\"T-1\","
+         "\"index\":1,\"detail\":\"resolution.point\","
+         "\"class\":\"invalid\"},{\"issue\":\"conflicting_resolution\","}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_trace_rejection(env, &cases[i]);
+    }
+}
+
+static void test_undeclared_case_trace(TestEnv *env)
+{
+    static const char TRACE[] =
+        "{\"requirement_id\":\"R-5V\",\"source_reference\":\"\","
+        "\"source_excerpt\":\"\",\"subject\":\"+5V\","
+        "\"point\":\"transient\",\"condition_name\":\"input\","
+        "\"resolved_mode\":\"peak\",\"resolution_source\":\"engineer:r\"}";
+    /* Reuse the two-requirement document and add the traces member. */
+    size_t used = strlen(TWO_LIMIT_JSON) - 1U;
+    copy_text(env->build, sizeof env->build, TWO_LIMIT_JSON);
+    env->build[used] = '\0';
+    check_cond(env, append_text(env->build, sizeof env->build, &used,
+                                ",\"resolutions\":[")
+               && append_text(env->build, sizeof env->build, &used, TRACE)
+               && append_text(env->build, sizeof env->build, &used, "]}")
+               && run_text(env, env->build, used) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_resolution") == 0
+               ? 1 : 0, "trace for an undeclared case is rejected");
+    write_report(env);
+    check_contains(env, env->json,
+        "\"validation\":[{\"issue\":\"unknown_case\","
+        "\"requirement_id\":\"R-5V\",\"index\":0,"
+        "\"detail\":\"resolution.point\",\"class\":\"invalid\"}]}",
+        "undeclared case trace JSON");
+}
+
+static void test_consistent_trace_controls(TestEnv *env)
+{
+    const TraceParts traces[3] = {
+        {"T-1", "", "", "X", "worst_case", "mode", "", "peak"},
+        {"T-1", "brief#load", "e", "X", "nominal", "load",
+         ",\"min\":1000,\"max\":2000,\"unit\":\"mA\"", "continuous"},
+        {"T-1", "brief#load", "e", "X", "transient", "load",
+         ",\"min\":3,\"max\":3,\"unit\":\"A\"", "peak"}
+    };
+    size_t len = 0U;
+    check_cond(env, build_traced_document(env, traces, 3U, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_OK
+               && env->result.document.resolution_count == 3U
+               && env->result.questions.count == 1U
+               && env->result.questions.items[0].point
+                    == CP_OPERATING_TRANSIENT
+               && env->result.evaluations[0].cases[2].reason
+                    == CP_EVIDENCE_REASON_AMBIGUOUS_LOAD_MODE ? 1 : 0,
+               "matching traces load and do not answer an open question");
+    check_cond(env, emit_resolution_request(env, env->build, len, "T-1",
+                   CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK, "engineer:r")
+               == CP_REQ_OP_OK
+               && env->result.document.resolution_count == 3U
+               && env->result.questions.count == 0U
+               && env->result.resolution_applied ? 1 : 0,
+               "resolution equal to its stored trace adds no duplicate");
+    check_cond(env, emit_resolution_request(env, env->build, len, "T-1",
+                   CP_OPERATING_TRANSIENT, CP_LOAD_MODE_CONTINUOUS,
+                   "engineer:r") == CP_REQ_OP_RESOLUTION_FAILED
+               && strcmp(env->result.error.reason,
+                         "conflicting_resolution") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "resolution mode that contradicts a stored trace is refused");
+    check_cond(env, emit_resolution_request(env, env->build, len, "T-1",
+                   CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK, "engineer:other")
+               == CP_REQ_OP_RESOLUTION_FAILED
+               && strcmp(env->result.error.reason,
+                         "conflicting_resolution") == 0
+               && result_body_empty(&env->result) ? 1 : 0,
+               "resolution source that contradicts a stored trace is refused");
+}
+
+/* Insert the reported trace into the original document and check it again. */
+static void test_resolution_round_trip(TestEnv *env)
+{
+    static const char TRACE[] =
+        ",\"resolutions\":[{\"requirement_id\":\"PWR-01\","
+        "\"source_reference\":\"brief#load\","
+        "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+        "\"subject\":\"+5V\",\"point\":\"transient\","
+        "\"condition_name\":\"load\",\"min\":3,\"max\":3,\"unit\":\"A\","
+        "\"resolved_mode\":\"peak\",\"resolution_source\":\"engineer:r\"}]}";
+    for (size_t i = 0U; i < 2U; ++i) {
+        bool applied = (bool)(i == 1U);
+        size_t used = 0U;
+        check_cond(env, build_two_case_doc(env, true, false, &used)
+                   && emit_resolution_request(env, env->build, used, "PWR-01",
+                        CP_OPERATING_TRANSIENT, CP_LOAD_MODE_PEAK,
+                        "engineer:r") == CP_REQ_OP_OK ? 1 : 0,
+                   "round trip source resolution succeeds");
+        write_report(env);
+        check_contains(env, env->json,
+            "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\","
+            "\"point\":\"transient\",\"condition_name\":\"load\","
+            "\"source_reference\":\"brief#load\","
+            "\"source_excerpt\":\"The supply shall deliver 2 A.\","
+            "\"min\":\"3 A\",\"max\":\"3 A\",\"resolved_mode\":\"peak\","
+            "\"resolution_source\":\"engineer:r\"}", "round trip trace");
+        check_cond(env, build_two_case_doc(env, true, applied, &used)
+                   ? 1 : 0, "round trip document builds");
+        used--;
+        env->build[used] = '\0';
+        check_cond(env, append_text(env->build, sizeof env->build, &used,
+                                    TRACE)
+                   && run_text(env, env->build, used) == CP_REQ_OP_OK
+                   && env->result.document.resolution_count == 1U
+                   && env->result.questions.count == (applied ? 0U : 1U)
+                   ? 1 : 0, "stored report resolution loads");
+    }
+}
+
 static void run_all_tests(TestEnv *env)
 {
     test_ambiguous_fixture_check(env, env->text, env->amb_len);
@@ -3049,6 +3660,15 @@ static void run_all_tests(TestEnv *env)
     test_mixed_ambiguity_multiple_ids(env);
     test_fully_resolved_controls(env);
     test_mixed_ambiguity_fail_closed(env);
+    test_missing_information_diagnostics(env);
+    test_invalid_input_diagnostics(env);
+    test_diagnostic_capacity(env);
+    test_undeclared_case_evidence(env);
+    test_resistance_and_capacitance_range(env);
+    test_contradictory_traces(env);
+    test_undeclared_case_trace(env);
+    test_consistent_trace_controls(env);
+    test_resolution_round_trip(env);
 }
 
 int main(int argc, char **argv)

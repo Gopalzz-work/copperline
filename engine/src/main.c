@@ -10,7 +10,7 @@
 #include "status.h"
 #include "text.h"
 
-/* Fixed storage; keep the roughly 2.7 MiB Circuit JSON workspace off the
+/* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 

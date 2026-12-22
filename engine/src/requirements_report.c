@@ -381,6 +381,10 @@ static void rw_validation(ReqWriter *w,
                     CP_REQ_ID_CAP);
         rw_pair_uint(w, &first, "index", item->requirement_index);
         rw_pair_str(w, &first, "detail", item->detail, CP_REQ_DETAIL_CAP);
+        rw_sep(w, &first);
+        rw_key(w, "class");
+        rw_named(w, cp_requirement_issue_is_missing(item->issue)
+                        ? "missing" : "invalid");
         rw_char(w, '}');
     }
     rw_char(w, ']');
@@ -430,7 +434,7 @@ static void rw_error(ReqWriter *w, const CpRequirementsCheckResult *result)
     bool first = true;
     rw_pair_bool(w, &first, "ok", false);
     rw_pair_bool(w, &first, "complete", false);
-    rw_pair_bool(w, &first, "truncated", false);
+    rw_pair_bool(w, &first, "truncated", result->validation.truncated);
     rw_pair_bool(w, &first, "changed", false);
     rw_pair_str(w, &first, "summary", result->summary,
                 CP_REQ_OP_SUMMARY_CAP);
@@ -450,10 +454,12 @@ static void rw_error(ReqWriter *w, const CpRequirementsCheckResult *result)
     rw_raw(w, "null");
     rw_sep(w, &first);
     rw_key(w, "counts");
-    CpRequirementsCheckCounts zero = {0};
-    rw_counts(w, &zero);
+    CpRequirementsCheckCounts counts = {0};
+    counts.validation_issues = result->validation.count;
+    rw_counts(w, &counts);
     rw_raw(w, ",\"requirements\":[],\"questions\":[],"
-               "\"resolutions\":[],\"validation\":[]");
+               "\"resolutions\":[],\"validation\":");
+    rw_validation(w, result);
 }
 
 static bool rw_finish(ReqWriter *w)

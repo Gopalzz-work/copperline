@@ -134,6 +134,7 @@ static void build_valid_power_requirement(TestState *state,
                      (unsigned)CP_STAGE_SCHEMATIC);
     add_verification(state, requirement, "bench:dc-load",
                      CP_VERIFICATION_BENCH, (unsigned)CP_STAGE_PRODUCTION);
+    requirement->has_mandatory = true;
     requirement->mandatory = true;
 }
 
@@ -2200,6 +2201,43 @@ static void test_issue_names_and_invalid_argument_diagnostics(TestState *state)
                "N4 null resolution requirement reports invalid_argument");
 }
 
+static void test_mandatory_field_and_issue_classes(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    build_valid_power_requirement(state, &requirement);
+    requirement.mandatory = false;
+    check_bool(state, cp_requirement_validate_one(&requirement, &report),
+               "N1 explicit false mandatory is valid");
+    requirement.has_mandatory = false;
+    requirement.mandatory = true;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has(&report, CP_REQ_ISSUE_MISSING_MANDATORY, "PWR-01")
+               && strcmp(report.items[0].detail, "mandatory") == 0 ? 1 : 0,
+               "N1 unset mandatory is missing information by ID");
+    check_cond(state, strcmp(cp_requirement_issue_name(
+                                 CP_REQ_ISSUE_MISSING_MANDATORY),
+                             "missing_mandatory") == 0
+               && strcmp(cp_requirement_issue_name(
+                             CP_REQ_ISSUE_DUPLICATE_RESOLUTION),
+                         "duplicate_resolution") == 0
+               && strcmp(cp_requirement_issue_name(
+                             CP_REQ_ISSUE_CONFLICTING_RESOLUTION),
+                         "conflicting_resolution") == 0 ? 1 : 0,
+               "new issue names match documented codes");
+    for (int code = 0; code <= (int)CP_REQ_ISSUE_CONFLICTING_RESOLUTION;
+         ++code) {
+        CpRequirementIssue issue = (CpRequirementIssue)code;
+        const char *name = cp_requirement_issue_name(issue);
+        bool missing = (bool)(strncmp(name, "missing_", 8U) == 0
+                              || issue == CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE);
+        check_bool(state,
+                   (bool)(cp_requirement_issue_is_missing(issue) == missing),
+                   "issue class agrees with the issue name");
+    }
+}
+
 static void build_partial_two_case_requirement(TestState *state,
                                                CpRequirement *requirement,
                                                bool transient_first)
@@ -2593,6 +2631,7 @@ int main(void)
     test_count_limits(&state);
     test_resolution_capacity(&state);
     test_issue_names_and_invalid_argument_diagnostics(&state);
+    test_mandatory_field_and_issue_classes(&state);
     test_evaluation_partial_ambiguity_cases(&state);
     test_evaluation_partial_ambiguity_reversed(&state);
     test_evaluation_partial_ambiguity_fail_closed(&state);

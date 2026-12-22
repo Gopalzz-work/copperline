@@ -1,4 +1,5 @@
 #include "requirements.h"
+#include "requirements_internal.h"
 #include "json_scan.h"
 #include "text.h"
 #include <stdint.h>
@@ -994,13 +995,16 @@ static bool req_parse_stages(ReqReader *reader, unsigned *stages)
         if (reader->token.kind != CP_JSON_TOKEN_STRING) {
             return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
         }
+        unsigned stage = 0U;
         if (cp_text_is(reader->text, "schematic")) {
-            *stages |= (unsigned)CP_STAGE_SCHEMATIC;
+            stage = (unsigned)CP_STAGE_SCHEMATIC;
         } else if (cp_text_is(reader->text, "production")) {
-            *stages |= (unsigned)CP_STAGE_PRODUCTION;
-        } else {
+            stage = (unsigned)CP_STAGE_PRODUCTION;
+        }
+        if (stage == 0U || (*stages & stage) != 0U) {
             return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
         }
+        *stages |= stage;
     }
     return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
 }
@@ -1208,6 +1212,7 @@ static bool req_requirement_field(ReqReader *reader, size_t index,
     case 6:
         return req_parse_verifications_array(reader, requirement);
     default:
+        requirement->has_mandatory = true;
         return req_read_bool(reader, &requirement->mandatory);
     }
 }
@@ -1601,28 +1606,49 @@ static bool req_parse_document_body(ReqReader *reader,
     return true;
 }
 
-static bool req_validate_requirements(ReqReader *reader,
-                                      const CpRequirementsDocument *document)
+/* Classify a rejected report. One invalid value makes the document invalid.
+ * Otherwise the document only lacks information. Ambiguous load modes alone
+ * are acceptable until they exceed the diagnostic capacity. */
+static CpRequirementsLoadStatus req_report_status(
+    const CpRequirementReport *report)
 {
-    CpRequirementReport report;
-    bool ok = cp_requirement_set_validate(&document->requirements, &report);
-    if (ok) {
-        return true;
-    }
-    if (report.truncated || report.count == 0U
-        || report.count > CP_REQ_MAX_DIAGNOSTICS) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_REQUIREMENT);
-    }
-    for (size_t i = 0U; i < report.count; ++i) {
-        if (report.items[i].issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
-            return req_fail(reader, CP_REQ_LOAD_INVALID_REQUIREMENT);
+    bool missing = false;
+    for (size_t i = 0U; i < report->count && i < CP_REQ_MAX_DIAGNOSTICS;
+         ++i) {
+        CpRequirementIssue issue = report->items[i].issue;
+        if (!cp_requirement_issue_is_missing(issue)) {
+            return CP_REQ_LOAD_INVALID_REQUIREMENT;
         }
+        missing = (bool)(missing
+                         || issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE);
+    }
+    if (missing) {
+        return CP_REQ_LOAD_MISSING_INFORMATION;
+    }
+    return report->truncated ? CP_REQ_LOAD_LIMIT_EXCEEDED : CP_REQ_LOAD_OK;
+}
+
+static bool req_validate_document(ReqReader *reader,
+                                  const CpRequirementsDocument *document,
+                                  CpRequirementReport *report)
+{
+    if (!cp_requirement_set_validate(&document->requirements, report)) {
+        CpRequirementsLoadStatus status = req_report_status(report);
+        if (status != CP_REQ_LOAD_OK) {
+            return req_fail(reader, status);
+        }
+    }
+    if (!cp_resolution_traces_validate(&document->requirements,
+                                       document->resolutions,
+                                       document->resolution_count, report)) {
+        return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
     return true;
 }
 
 static CpRequirementsLoadStatus req_run(const char *text, size_t len,
-                                        CpRequirementsDocument *document)
+                                        CpRequirementsDocument *document,
+                                        CpRequirementReport *report)
 {
     ReqReader reader;
     req_zero(&reader, sizeof reader);
@@ -1639,7 +1665,7 @@ static CpRequirementsLoadStatus req_run(const char *text, size_t len,
     if (!req_expect_begin(&reader, CP_JSON_TOKEN_OBJECT_BEGIN)
         || !req_parse_document_body(&reader, document)
         || !req_finish(&reader)
-        || !req_validate_requirements(&reader, document)) {
+        || !req_validate_document(&reader, document, report)) {
         return reader.status;
     }
     return CP_REQ_LOAD_OK;
@@ -1656,17 +1682,26 @@ void cp_requirements_document_init(CpRequirementsDocument *document)
 CpRequirementsLoadStatus cp_requirements_load(const char *text, size_t len,
                                               CpRequirementsDocument *document)
 {
+    CpRequirementReport report;
+    return cp_requirements_load_report(text, len, document, &report);
+}
+
+CpRequirementsLoadStatus cp_requirements_load_report(
+    const char *text, size_t len, CpRequirementsDocument *document,
+    CpRequirementReport *report)
+{
+    cp_requirement_report_init(report);
     if (document == NULL) {
         return CP_REQ_LOAD_INVALID_ARGUMENT;
     }
     cp_requirements_document_init(document);
-    if (text == NULL) {
+    if (text == NULL || report == NULL) {
         return CP_REQ_LOAD_INVALID_ARGUMENT;
     }
     if (len > (size_t)CP_REQ_JSON_MAX_BYTES) {
         return CP_REQ_LOAD_LIMIT_EXCEEDED;
     }
-    CpRequirementsLoadStatus status = req_run(text, len, document);
+    CpRequirementsLoadStatus status = req_run(text, len, document, report);
     if (status != CP_REQ_LOAD_OK) {
         cp_requirements_document_init(document);
     }
@@ -1689,6 +1724,7 @@ const char *cp_requirements_load_status_name(CpRequirementsLoadStatus status)
     case CP_REQ_LOAD_NUMBER_OVERFLOW: return "number_overflow";
     case CP_REQ_LOAD_INVALID_REQUIREMENT: return "invalid_requirement";
     case CP_REQ_LOAD_INVALID_RESOLUTION: return "invalid_resolution";
+    case CP_REQ_LOAD_MISSING_INFORMATION: return "missing_information";
     default: return "unknown";
     }
 }

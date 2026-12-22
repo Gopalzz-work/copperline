@@ -666,6 +666,9 @@ static void validate_into(const CpRequirement *requirement,
     validate_cases(&ctx, requirement);
     validate_source_bindings(&ctx, requirement);
     validate_verifications(&ctx, requirement);
+    if (!requirement->has_mandatory) {
+        ctx_diagnostic(&ctx, CP_REQ_ISSUE_MISSING_MANDATORY, "mandatory");
+    }
 }
 
 bool cp_requirement_validate_one(const CpRequirement *requirement,
@@ -786,6 +789,27 @@ bool cp_requirement_requires_stage(const CpRequirement *requirement,
     return false;
 }
 
+bool cp_requirement_issue_is_missing(CpRequirementIssue issue)
+{
+    switch (issue) {
+    case CP_REQ_ISSUE_MISSING_ID:
+    case CP_REQ_ISSUE_MISSING_SOURCE:
+    case CP_REQ_ISSUE_MISSING_SUBJECT:
+    case CP_REQ_ISSUE_MISSING_MEASUREMENT:
+    case CP_REQ_ISSUE_MISSING_LIMIT:
+    case CP_REQ_ISSUE_MISSING_CASE:
+    case CP_REQ_ISSUE_MISSING_CONDITION:
+    case CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE:
+    case CP_REQ_ISSUE_MISSING_VERIFICATION:
+    case CP_REQ_ISSUE_MISSING_APPROVAL_STAGE:
+    case CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE:
+    case CP_REQ_ISSUE_MISSING_MANDATORY:
+        return true;
+    default:
+        return false;
+    }
+}
+
 const char *cp_requirement_issue_name(CpRequirementIssue issue)
 {
     switch (issue) {
@@ -827,6 +851,9 @@ const char *cp_requirement_issue_name(CpRequirementIssue issue)
     case CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE: return "missing_resolution_source";
     case CP_REQ_ISSUE_MULTIPLE_LOAD_MODE: return "multiple_load_mode";
     case CP_REQ_ISSUE_AMBIGUOUS_SOURCE: return "ambiguous_source";
+    case CP_REQ_ISSUE_MISSING_MANDATORY: return "missing_mandatory";
+    case CP_REQ_ISSUE_DUPLICATE_RESOLUTION: return "duplicate_resolution";
+    case CP_REQ_ISSUE_CONFLICTING_RESOLUTION: return "conflicting_resolution";
     default: return "unknown";
     }
 }

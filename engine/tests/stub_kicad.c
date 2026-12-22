@@ -989,7 +989,7 @@ static bool record_sigpipe(void)
     return ok;
 }
 
-static void exec_readerless(const int ends[2], bool ignore, char **command)
+static void exec_readerless(int writer, bool ignore, char **command)
 {
     struct sigaction action = {0};
     sigset_t pipe_set;
@@ -997,8 +997,8 @@ static void exec_readerless(const int ends[2], bool ignore, char **command)
     if (sigaction(SIGPIPE, &action, NULL) == 0 && sigemptyset(&pipe_set) == 0
         && sigaddset(&pipe_set, SIGPIPE) == 0
         && sigprocmask(SIG_UNBLOCK, &pipe_set, NULL) == 0 // NOLINT(concurrency-mt-unsafe)
-        && close(ends[0]) == 0 && dup2(ends[1], STDOUT_FILENO) == STDOUT_FILENO
-        && close(ends[1]) == 0 && execv(command[0], command) != 0) {
+        && dup2(writer, STDOUT_FILENO) == STDOUT_FILENO
+        && close(writer) == 0 && execv(command[0], command) != 0) {
         _exit(126);
     }
     _exit(125);
@@ -1006,7 +1006,9 @@ static void exec_readerless(const int ends[2], bool ignore, char **command)
 
 /* Run a command whose stdout is a pipe that has no reader. Set the inherited
  * SIGPIPE disposition so that the result does not depend on the CI host.
- * Report how the command ended as "exit N" or "signal N". */
+ * Close the read end before the fork. Then the command cannot write while the
+ * parent still holds a reader. Report how the command ended as "exit N" or
+ * "signal N". */
 static int run_readerless(const char *disposition, char **command)
 {
     bool ignore = cp_text_is(disposition, "ignore");
@@ -1014,11 +1016,15 @@ static int run_readerless(const char *disposition, char **command)
     if ((!ignore && !cp_text_is(disposition, "default")) || pipe(ends) != 0) {
         return 2;
     }
+    if (close(ends[0]) != 0) {
+        (void)close(ends[1]);
+        return 2;
+    }
     pid_t pid = fork();
     if (pid == 0) {
-        exec_readerless(ends, ignore, command);
+        exec_readerless(ends[1], ignore, command);
     }
-    bool closed = (bool)(close(ends[0]) == 0 && close(ends[1]) == 0);
+    bool closed = (bool)(close(ends[1]) == 0);
     int status = 0;
     if (pid < 0 || waitpid(pid, &status, 0) != pid || !closed) {
         return 2;

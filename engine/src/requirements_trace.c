@@ -40,9 +40,10 @@ static bool trace_text_equal(const char *left, const char *right, size_t cap)
     return false;
 }
 
-static void trace_diagnostic(CpRequirementReport *report,
-                             CpRequirementIssue issue, const char *requirement_id,
-                             const char *detail) // NOLINT(bugprone-easily-swappable-parameters)
+static void trace_diagnostic_at(CpRequirementReport *report,
+                                CpRequirementIssue issue, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
+                                const char *requirement_id,
+                                const char *detail) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (report == NULL) {
         return;
@@ -54,12 +55,19 @@ static void trace_diagnostic(CpRequirementReport *report,
     }
     CpRequirementDiagnostic *item = &report->items[report->count];
     item->issue = issue;
-    item->requirement_index = 0U;
+    item->requirement_index = index;
     trace_copy_text(item->requirement_id, sizeof item->requirement_id,
                     requirement_id);
     trace_copy_text(item->detail, sizeof item->detail, detail);
     report->count++;
     report->ok = false;
+}
+
+static void trace_diagnostic(CpRequirementReport *report,
+                             CpRequirementIssue issue, const char *requirement_id,
+                             const char *detail) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    trace_diagnostic_at(report, issue, 0U, requirement_id, detail);
 }
 
 void cp_question_list_init(CpQuestionList *list)
@@ -357,6 +365,135 @@ static void build_trace(const CpRequirement *requirement,
     trace->resolved_mode = spec->mode;
     trace_copy_text(trace->resolution_source, sizeof trace->resolution_source,
                     spec->resolution_source);
+}
+
+static bool trace_bound_matches(const CpQuantity *stored,
+                                const CpQuantity *expected)
+{
+    if (stored->unit == CP_UNIT_NONE || expected->unit == CP_UNIT_NONE) {
+        return (bool)(stored->unit == expected->unit);
+    }
+    int order = 0;
+    return (bool)(cp_quantity_compare(stored, expected, &order)
+                  && order == 0);
+}
+
+/* A case without a selected mode does not conflict. Its question stays open
+ * and the stored trace does not answer it. */
+static bool trace_mode_matches(const CpOperatingCase *operating_case,
+                               CpLoadMode mode)
+{
+    size_t index = 0U;
+    if (!find_mode_condition(operating_case, &index)) {
+        return true;
+    }
+    CpLoadMode selected = operating_case->conditions[index].load_mode;
+    return (bool)(selected == CP_LOAD_MODE_UNSPECIFIED || selected == mode);
+}
+
+/* Build the trace that a resolution of this case would give and report each
+ * field of the stored trace that differs. */
+static void validate_trace_fields(const CpRequirement *requirement,
+                                  size_t case_index, size_t trace_index, // NOLINT(bugprone-easily-swappable-parameters)
+                                  const CpResolutionTrace *trace,
+                                  CpRequirementReport *report)
+{
+    const TraceSpec spec = {case_index, trace->resolved_mode,
+                            trace->resolution_source};
+    CpResolutionTrace expected;
+    build_trace(requirement, &spec, &expected);
+    const struct {
+        bool matches;
+        const char *detail;
+    } checks[] = {
+        {trace_text_equal(trace->subject, expected.subject,
+                          CP_REQ_SUBJECT_CAP), "resolution.subject"},
+        {trace_text_equal(trace->condition_name, expected.condition_name,
+                          CP_REQ_CONDITION_CAP), "resolution.condition_name"},
+        {trace_text_equal(trace->source_reference, expected.source_reference,
+                          CP_REQ_SOURCE_CAP), "resolution.source_reference"},
+        {trace_text_equal(trace->source_excerpt, expected.source_excerpt,
+                          CP_REQ_EXCERPT_CAP), "resolution.source_excerpt"},
+        {(bool)(trace_bound_matches(&trace->min, &expected.min)
+                && trace_bound_matches(&trace->max, &expected.max)),
+         "resolution.bounds"},
+        {trace_mode_matches(&requirement->cases[case_index],
+                            trace->resolved_mode), "resolution.resolved_mode"}
+    };
+    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+        if (!checks[i].matches) {
+            trace_diagnostic_at(report, CP_REQ_ISSUE_CONFLICTING_RESOLUTION,
+                                trace_index, trace->requirement_id,
+                                checks[i].detail);
+        }
+    }
+}
+
+static const CpRequirement *find_traced_requirement(
+    const CpRequirementSet *set, const char *requirement_id)
+{
+    for (size_t i = 0U; i < set->requirement_count
+                        && i < CP_REQ_MAX_REQUIREMENTS; ++i) {
+        if (trace_text_equal(set->requirements[i].id, requirement_id,
+                             CP_REQ_ID_CAP)) {
+            return &set->requirements[i];
+        }
+    }
+    return NULL;
+}
+
+static bool trace_case_seen_earlier(const CpResolutionTrace *traces,
+                                    size_t index)
+{
+    for (size_t i = 0U; i < index; ++i) {
+        if (traces[i].point == traces[index].point
+            && trace_text_equal(traces[i].requirement_id,
+                                traces[index].requirement_id,
+                                CP_REQ_ID_CAP)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_resolution_traces_validate(const CpRequirementSet *set,
+                                   const CpResolutionTrace *traces,
+                                   size_t trace_count,
+                                   CpRequirementReport *report)
+{
+    if (report == NULL) {
+        return false;
+    }
+    cp_requirement_report_init(report);
+    if (set == NULL || traces == NULL
+        || trace_count > CP_REQ_MAX_RESOLUTIONS) {
+        trace_diagnostic(report, CP_REQ_ISSUE_INVALID_ARGUMENT, "",
+                         "resolutions");
+        return false;
+    }
+    for (size_t i = 0U; i < trace_count && i < CP_REQ_MAX_RESOLUTIONS; ++i) {
+        const CpResolutionTrace *trace = &traces[i];
+        const CpRequirement *requirement =
+            find_traced_requirement(set, trace->requirement_id);
+        size_t case_index = 0U;
+        if (requirement == NULL) {
+            trace_diagnostic_at(report, CP_REQ_ISSUE_UNKNOWN_REQUIREMENT, i,
+                                trace->requirement_id,
+                                "resolution.requirement_id");
+            continue;
+        }
+        if (!find_case_index(requirement, trace->point, &case_index)) {
+            trace_diagnostic_at(report, CP_REQ_ISSUE_UNKNOWN_CASE, i,
+                                trace->requirement_id, "resolution.point");
+            continue;
+        }
+        if (trace_case_seen_earlier(traces, i)) {
+            trace_diagnostic_at(report, CP_REQ_ISSUE_DUPLICATE_RESOLUTION, i,
+                                trace->requirement_id, "resolution.point");
+        }
+        validate_trace_fields(requirement, case_index, i, trace, report);
+    }
+    return report->ok;
 }
 
 static bool condition_name_in_use(const CpOperatingCase *operating_case,
