@@ -249,7 +249,7 @@ static bool modern_ready(CpMcpServer *s, int meta)
         return false;
     }
     const char *requested = cp_json_tree_text(&s->tree, version);
-    if (!cp_text_is(requested, CP_MCP_VERSION_MODERN)) {
+    if (!cp_text_is(requested, cp_mcp_era_version(CP_MCP_ERA_MODERN))) {
         send_version_error(s, requested);
         return false;
     }
@@ -323,8 +323,8 @@ static void initialize(CpMcpServer *s)
     }
     /* For another version, offer the latest version that has initialize. */
     s->era = cp_text_is(cp_json_tree_text(&s->tree, version),
-                        CP_MCP_VERSION_OLD) ? CP_MCP_ERA_OLD
-                                            : CP_MCP_ERA_LEGACY;
+                        cp_mcp_era_version(CP_MCP_ERA_OLD))
+        ? CP_MCP_ERA_OLD : CP_MCP_ERA_LEGACY;
     s->phase = CP_MCP_PHASE_INITIALIZED;
     send_fixed(s, SEND_INITIALIZE, s->era);
 }

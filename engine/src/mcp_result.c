@@ -3,6 +3,9 @@
 #include "text.h"
 
 #define RESULT_SCHEMA "copperline.mcp-result.v1"
+#define VERSION_MODERN "2026-07-28"
+#define VERSION_LEGACY "2025-11-25"
+#define VERSION_OLD "2025-06-18"
 
 static const char instructions[] =
     "Copperline gives read-only access to KiCad 10 projects and design data below one server root. "
@@ -16,11 +19,11 @@ static const char instructions[] =
 const char *cp_mcp_era_version(CpMcpEra era)
 {
     switch (era) {
-    case CP_MCP_ERA_OLD: return CP_MCP_VERSION_OLD;
-    case CP_MCP_ERA_MODERN: return CP_MCP_VERSION_MODERN;
+    case CP_MCP_ERA_OLD: return VERSION_OLD;
+    case CP_MCP_ERA_MODERN: return VERSION_MODERN;
     case CP_MCP_ERA_LEGACY:
     case CP_MCP_ERA_NONE:
-    default: return CP_MCP_VERSION_LEGACY;
+    default: return VERSION_LEGACY;
     }
 }
 
@@ -120,7 +123,7 @@ void cp_mcp_write_initialize(CpSink *sink, const CpMcpId *id, CpMcpEra era)
 static void write_versions(CpJsonWriter *w, const char *key)
 {
     cp_json_write_array(w, key);
-    cp_json_write_text(w, NULL, CP_MCP_VERSION_MODERN);
+    cp_json_write_text(w, NULL, VERSION_MODERN);
     cp_json_write_end(w);
 }
 

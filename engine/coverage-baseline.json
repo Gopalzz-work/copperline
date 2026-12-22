@@ -5,8 +5,8 @@
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-22",
     "provenance": {
-      "measured_revision": "8a9fc298d46a48de8ae46b6cc59d6322083bd698",
-      "measured_tree": "9ec7034c07344c2d73e0faf7dc2c6cd1f7ffe359",
+      "measured_revision": "2c70bb9f7110e14fe4ef5fa2be7455d1ec5e0bcb",
+      "measured_tree": "129222cfee36463a7384134b79ce15f01e75c1f3",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
@@ -58,8 +58,8 @@
         "engine/src/mcp_path.c": "d35b4e48e53664313666113f2a5d90cd55e8970956bb6c0d96d6e2297435a551",
         "engine/src/mcp_tools.c": "6426033cccbe9648bf771b0a725a69e5d60b243103f1ece432c4f29c693729c3",
         "engine/src/mcp_run.c": "b99bab2a2b679852f0804950e36e675e2a3f1bf7a0fac11cfa776a2ff828a077",
-        "engine/src/mcp_result.c": "5ad45c3dc054130736fa404c2a15c1aa9e70461fc7d105d9bf00a853d4862bfa",
-        "engine/src/mcp_server.c": "2f485f22a4f46aba31afcffc1f33061dfc75723d02054c72901e13c4ca0ca4b1",
+        "engine/src/mcp_result.c": "0143960360431f373ccf06406e40c488595426e7a4eac5b84df14db77e27942c",
+        "engine/src/mcp_server.c": "504003088fff9c7ae0b32c152c18701566a53d14574ccb80f79e4557e7a6b571",
         "engine/src/mcp_cli.c": "f2f184fcdb45081f6c6da559ea672f4e2d5e0205d2ddd21a8bf4b8af8beb9185",
         "engine/src/platform/interrupt.c": "77b526fee62170791fb8c988df09c07c90bb2b13a48f0d81833172b5a39033b9"
       }

@@ -6,10 +6,6 @@
 #include "mcp_message.h"
 #include "mcp_tools.h"
 
-#define CP_MCP_VERSION_MODERN "2026-07-28"
-#define CP_MCP_VERSION_LEGACY "2025-11-25"
-#define CP_MCP_VERSION_OLD "2025-06-18"
-
 /* How the answer is written. Only the 2026-07-28 revision has a result type
  * and the server information in each result. */
 typedef enum {
@@ -19,6 +15,7 @@ typedef enum {
     CP_MCP_ERA_MODERN = 3
 } CpMcpEra;
 
+/* The revision name, for example 2026-07-28. */
 const char *cp_mcp_era_version(CpMcpEra era);
 
 /* Each function writes one message and its line end. */
