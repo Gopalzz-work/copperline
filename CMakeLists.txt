@@ -56,6 +56,17 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/requirements_operation.c
   engine/src/requirements_report.c
   engine/src/requirements_cli.c
+  engine/src/json_tree.c
+  engine/src/json_write.c
+  engine/src/part_record.c
+  engine/src/part_check.c
+  engine/src/kicad_library.c
+  engine/src/part_match.c
+  engine/src/part_binding.c
+  engine/src/part_search.c
+  engine/src/part_resolve.c
+  engine/src/part_report.c
+  engine/src/part_cli.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -329,6 +340,18 @@ if(BUILD_TESTING)
   set_target_properties(copperline-requirements-cli-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-part-record-tests
+    engine/tests/test_part_record.c)
+  target_link_libraries(copperline-part-record-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-record-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-part-library-tests
+    engine/tests/test_part_library.c)
+  target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-library-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
@@ -379,6 +402,16 @@ if(BUILD_TESTING)
   add_test(NAME unit_requirements_cli
     COMMAND $<TARGET_FILE:copperline-requirements-cli-tests>)
   set_tests_properties(unit_requirements_cli PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_part_record
+    COMMAND $<TARGET_FILE:copperline-part-record-tests>)
+  set_tests_properties(unit_part_record PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_part_library
+    COMMAND $<TARGET_FILE:copperline-part-library-tests>)
+  set_tests_properties(unit_part_library PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_requirements_fixtures
@@ -578,6 +611,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_roundtrip_synthetic case_roundtrip_synthetic.cmake)
   copperline_add_installed_case(installed_roundtrip_upgrade_synthetic case_roundtrip_upgrade_synthetic.cmake)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
+  copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
+  copperline_add_installed_case(installed_part_review case_part_review.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()
@@ -611,6 +646,20 @@ if(BUILD_TESTING)
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_roundtrip_real_kicad.cmake")
     set_tests_properties(installed_roundtrip_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
+      LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_real_part_evidence
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake")
+    set_tests_properties(installed_real_part_evidence PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
   endif()
 endif()

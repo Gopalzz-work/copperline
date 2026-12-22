@@ -103,6 +103,11 @@ modes=(
   library-fp-table
   library-symbol
   library-footprint
+  part-record
+  part-binding
+  klib-table
+  klib-symbol
+  klib-footprint
 )
 : > "$out/replay.log"
 mode_json=""

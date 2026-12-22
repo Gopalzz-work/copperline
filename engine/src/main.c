@@ -3,6 +3,7 @@
 #include "circuit_report.h"
 #include "copperline/copperline.h"
 #include "inspect.h"
+#include "part_cli.h"
 #include "platform/platform.h"
 #include "report.h"
 #include "requirements_cli.h"
@@ -33,13 +34,15 @@ static bool write_usage(FILE *out)
         "       copperline inspect --circuit-json <file>\n"
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
+        "       copperline check part <record.json> [--reviewed <binding.json>]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
+        "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
-        "Exits: 0 success, 1 internal error, 2 invalid input, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
+        "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
     }
@@ -51,7 +54,8 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
         "copperline inspect --circuit-json <file> | "
-        "copperline check requirements <file>");
+        "copperline check requirements <file> | "
+        "copperline check part <record.json>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -349,6 +353,10 @@ int copperline_main(int argc, char **argv)
     }
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "check")
+        && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);

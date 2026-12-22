@@ -83,7 +83,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation \
   unit_requirements_cli unit_requirements_fixtures \
-  unit_requirements_operation_fixtures)
+  unit_requirements_operation_fixtures \
+  unit_part_record unit_part_library installed_part_evidence \
+  installed_part_review installed_real_part_evidence)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -115,6 +117,9 @@ write_pass_logs() {
     requirements.c requirements_units.c requirements_eval.c \
     requirements_trace.c requirements_json.c requirements_operation.c \
     requirements_report.c requirements_cli.c \
+    json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+    part_match.c part_binding.c part_search.c part_resolve.c \
+    part_report.c part_cli.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do

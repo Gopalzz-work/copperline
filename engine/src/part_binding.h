@@ -1,0 +1,83 @@
+#ifndef COPPERLINE_PART_BINDING_H
+#define COPPERLINE_PART_BINDING_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "json_tree.h"
+#include "kicad_library.h"
+#include "part_record.h"
+
+/* A binding joins one part check result to the content that it used. It is not
+ * an approval. A later run refuses a binding when any joined content changed. */
+
+enum {
+    CP_BINDING_MAX_CHANGES = 64,
+    CP_BINDING_ID_CAP = 256
+};
+
+/* One footprint pad, the reviewed manufacturer pin and the symbol pin. */
+typedef struct {
+    char pad[CP_PART_NUMBER_CAP];
+    char number[CP_PART_NUMBER_CAP];
+    char function[CP_PART_NAME_CAP];
+    char name[CP_PART_NAME_CAP];
+    char type[CP_PART_NUMBER_CAP];
+    unsigned unit;
+} CpBindingPin;
+
+typedef struct {
+    char outcome[24];
+    char orderable_id[CP_PART_ID_CAP];
+    char record_hash[32];
+    char profile[32];
+    char build[CP_EXACT_BUILD_CAP];
+    char symbol_table_hash[32];
+    char footprint_table_hash[32];
+    char symbols_hash[32];
+    char footprint[CP_BINDING_ID_CAP];
+    char footprint_hash[32];
+    char symbol[CP_BINDING_ID_CAP];
+    char library_hash[32];
+    char definition_hash[32];
+    CpBindingPin pins[CP_PART_MAX_PADS];
+    size_t pin_count;
+    char digest[32];
+} CpPartBinding;
+
+/* pad is empty for a change that does not concern one pad. stale is false for
+ * a change that does not affect the reviewed selection. */
+typedef struct {
+    char item[40];
+    char pad[CP_PART_NUMBER_CAP];
+    char reviewed[CP_BINDING_ID_CAP];
+    char target[CP_BINDING_ID_CAP];
+    bool stale;
+} CpBindingChange;
+
+typedef struct {
+    CpBindingChange items[CP_BINDING_MAX_CHANGES];
+    size_t stored;
+    size_t count;
+    size_t stale;
+} CpBindingChanges;
+
+/* Compute the digest of all members except digest. */
+bool cp_part_binding_digest(const CpPartBinding *binding, char out[32]);
+/* Load a binding. Refuse unknown, repeated or omitted members and a digest
+ * that does not agree with the content. */
+bool cp_part_binding_load(const char *text, size_t len, CpJsonTree *tree,
+                          CpPartBinding *binding, CpPartLoadError *error);
+/* Append each difference between the reviewed binding and the target. An empty
+ * target member was not available and is not compared. */
+void cp_part_binding_compare(const CpPartBinding *reviewed,
+                             const CpPartBinding *target,
+                             CpBindingChanges *changes);
+/* Compare the pin maps. The target map describes the same symbol in the target
+ * library. */
+void cp_part_binding_compare_pins(const CpPartBinding *reviewed,
+                                  const CpPartBinding *target,
+                                  CpBindingChanges *changes);
+void cp_part_binding_change(CpBindingChanges *changes,
+                            const CpBindingChange *change);
+
+#endif
