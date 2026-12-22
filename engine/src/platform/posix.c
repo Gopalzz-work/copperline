@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -718,7 +719,7 @@ CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NO
     file->handle = NULL;
     file->writable = false;
     file->name[0] = '\0';
-    if (!cp_printable(path)) {
+    if (!cp_printable(path) || cp_platform_interrupted()) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -779,6 +780,9 @@ CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
         return CP_FILE_UNREADABLE;
     }
 #endif
+    if (cp_platform_interrupted()) {
+        return CP_FILE_UNREADABLE;
+    }
     ssize_t result = read_bounded_retry(file->fd, buffer, cap);
     if (result < 0) {
         return CP_FILE_UNREADABLE;
@@ -946,6 +950,104 @@ CpFileResult cp_platform_file_write(CpPlatformFile *file, const char *data,
         offset += (size_t)part;
     }
     return CP_FILE_OK;
+}
+
+/* A shorter limit keeps the test of a stalled reader fast. */
+#ifdef COPPERLINE_TEST_FAULTS
+enum { POSIX_STALL_MS = 2 * CP_STREAM_WAIT_MS };
+#else
+enum { POSIX_STALL_MS = CP_STREAM_STALL_MS };
+#endif
+
+/* A pipe that is ready takes at least PIPE_BUF bytes without a block. */
+#ifdef PIPE_BUF
+enum { POSIX_PIPE_CHUNK = PIPE_BUF };
+#else
+enum { POSIX_PIPE_CHUNK = 512 };
+#endif
+
+bool cp_platform_stdin_open(void)
+{
+    return (bool)(fcntl(STDIN_FILENO, F_GETFD) != -1);
+}
+
+bool cp_platform_stdout_open(void)
+{
+    return (bool)(fcntl(STDOUT_FILENO, F_GETFD) != -1);
+}
+
+/* Return 1 when fd is ready, 0 when it is not and -1 on an error. */
+static int stream_ready(int fd, short event, int timeout_ms) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct pollfd item = {fd, event, 0};
+    int ready = poll(&item, 1U, timeout_ms);
+    if (ready < 0) {
+        return errno == EINTR ? 0 : -1;
+    }
+    if (ready == 0) {
+        return 0;
+    }
+    return (item.revents & POLLNVAL) != 0 ? -1 : 1;
+}
+
+CpStreamStatus cp_platform_stdin_read(char *buffer, size_t cap, bool wait,
+                                      size_t *got)
+{
+    if (buffer == NULL || cap == 0U || got == NULL) {
+        return CP_STREAM_ERROR;
+    }
+    *got = 0U;
+    int ready = stream_ready(STDIN_FILENO, POLLIN,
+                             wait ? (int)CP_STREAM_WAIT_MS : 0);
+    if (ready <= 0) {
+        return ready == 0 ? CP_STREAM_EMPTY : CP_STREAM_ERROR;
+    }
+    ssize_t count = read_bounded_retry(STDIN_FILENO, buffer, cap);
+    if (count > 0) {
+        *got = (size_t)count;
+        return CP_STREAM_DATA;
+    }
+    if (count == 0) {
+        return CP_STREAM_END;
+    }
+    return errno == EAGAIN || errno == EINTR ? CP_STREAM_EMPTY
+                                             : CP_STREAM_ERROR;
+}
+
+bool cp_platform_stdout_write(const char *data, size_t len)
+{
+    if (data == NULL && len != 0U) {
+        return false;
+    }
+    size_t offset = 0U;
+    unsigned stalled = 0U;
+    while (offset < len) {
+        int ready = stream_ready(STDOUT_FILENO, POLLOUT, CP_STREAM_WAIT_MS);
+        if (ready < 0) {
+            return false;
+        }
+        ssize_t part = 0;
+        if (ready > 0) {
+            size_t rest = len - offset;
+            part = write_chunk_retry(STDOUT_FILENO, data + offset,
+                rest > (size_t)POSIX_PIPE_CHUNK ? (size_t)POSIX_PIPE_CHUNK
+                                                : rest);
+        }
+        if (part < 0 && errno != EAGAIN) {
+            return false;
+        }
+        if (part > 0) {
+            offset += (size_t)part;
+            stalled = 0U;
+            continue;
+        }
+        stalled++;
+        if (stalled * (unsigned)CP_STREAM_WAIT_MS
+            >= (unsigned)POSIX_STALL_MS) {
+            return false;
+        }
+    }
+    return true;
 }
 
 CpEntryKind cp_platform_entry_kind(const char *path)
@@ -2069,7 +2171,8 @@ static int wait_tick(WaitState *wait, int *status)
     if (!cp_platform_clock_ms(&now) || now < wait->start) {
         return -1;
     }
-    if (now - wait->start >= (uint64_t)wait->timeout_ms) {
+    if (now - wait->start >= (uint64_t)wait->timeout_ms
+        || cp_platform_interrupted()) {
         return 0;
     }
     cp_platform_sleep_ms(2U);

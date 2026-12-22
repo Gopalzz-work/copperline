@@ -656,6 +656,7 @@ typedef struct {
     const char *path;
     const char *missing;
     const char *unreadable;
+    const char *root;
 } InputFile;
 
 static bool input_error(CpPartCheck *check, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
@@ -670,8 +671,8 @@ static bool input_error(CpPartCheck *check, const char *reason, // NOLINT(bugpro
 static bool read_input(CpPartCheck *check, const InputFile *input,
                        CpPartWork *work, size_t *length)
 {
-    CpReadStatus status = cp_project_read_bounded(NULL, input->path, work->text,
-                                                  CP_PART_MAX_BYTES, length);
+    CpReadStatus status = cp_project_read_bounded(input->root, input->path,
+        work->text, CP_PART_MAX_BYTES, length);
     if (status == CP_READ_OK) {
         return true;
     }
@@ -697,7 +698,8 @@ static bool load_inputs(const CpPartRequest *request, CpPartWork *work,
     CpPartLoadError error;
     const InputFile record = {request->record_path,
         "The part record does not exist.",
-        "The part record cannot be read in the documented budget."};
+        "The part record cannot be read in the documented budget.",
+        request->root};
     if (!read_input(check, &record, work, &length)) {
         return false;
     }
@@ -710,7 +712,8 @@ static bool load_inputs(const CpPartRequest *request, CpPartWork *work,
     }
     const InputFile reviewed = {request->reviewed_path,
         "The reviewed binding does not exist.",
-        "The reviewed binding cannot be read in the documented budget."};
+        "The reviewed binding cannot be read in the documented budget.",
+        request->root};
     if (!read_input(check, &reviewed, work, &length)) {
         return false;
     }

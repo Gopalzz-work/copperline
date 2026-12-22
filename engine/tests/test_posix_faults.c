@@ -4026,6 +4026,151 @@ static int run_stage_boundary_tests(void)
     return failures;
 }
 
+/* Replace a standard stream with one end of a pipe. */
+typedef struct {
+    int saved;
+    int other;
+} StreamSwap;
+
+static bool stream_swap(StreamSwap *swap, int target)
+{
+    int ends[2] = {-1, -1};
+    swap->saved = dup(target);
+    if (pipe(ends) != 0) {
+        return false;
+    }
+    int own = target == STDIN_FILENO ? ends[0] : ends[1];
+    swap->other = target == STDIN_FILENO ? ends[1] : ends[0];
+    return (bool)(swap->saved >= 0 && dup2(own, target) == target
+                  && close(own) == 0);
+}
+
+static bool stream_restore(const StreamSwap *swap, int target)
+{
+    return (bool)(dup2(swap->saved, target) == target
+                  && close(swap->saved) == 0);
+}
+
+static int run_stdin_stream_test(void)
+{
+    const char *label = "stdin stream";
+    char buffer[16] = {0};
+    size_t got = 9U;
+    StreamSwap swap = {-1, -1};
+    int failures = check_bool(stream_swap(&swap, STDIN_FILENO), label, "pipe");
+    failures += check_bool(cp_platform_stdin_open(), label, "open");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_EMPTY && got == 0U, label, "empty without wait");
+    failures += check_bool(write(swap.other, "a\r\nb", 4U) == 4, label, "write");
+    cp_test_set_eintr(3U);
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, true,
+        &got) == CP_STREAM_DATA && got == 4U
+        && memcmp(buffer, "a\r\nb", 4U) == 0, label, "bytes after EINTR");
+    failures += check_bool(write(swap.other, "xyz", 3U) == 3, label, "write");
+    failures += check_bool(cp_platform_stdin_read(buffer, 2U, false, &got)
+        == CP_STREAM_DATA && got == 2U, label, "capacity");
+    failures += check_bool(close(swap.other) == 0, label, "close");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_DATA && got == 1U, label, "rest after close");
+    failures += check_bool(cp_platform_stdin_read(buffer, sizeof buffer, false,
+        &got) == CP_STREAM_END && got == 0U, label, "end");
+    failures += check_bool(close(STDIN_FILENO) == 0
+        && !cp_platform_stdin_open()
+        && cp_platform_stdin_read(buffer, sizeof buffer, false, &got)
+        == CP_STREAM_ERROR, label, "closed descriptor");
+    failures += check_bool(cp_platform_stdin_read(NULL, 1U, false, &got)
+        == CP_STREAM_ERROR, label, "no buffer");
+    failures += check_bool(stream_restore(&swap, STDIN_FILENO), label, "restore");
+    return failures;
+}
+
+static int run_stdout_stream_test(void)
+{
+    const char *label = "stdout stream";
+    static char data[20000]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char copy[20001]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    for (size_t i = 0U; i < sizeof data; ++i) {
+        data[i] = (char)('a' + (int)(i % 26U));
+    }
+    StreamSwap swap = {-1, -1};
+    int swapped = check_bool(stream_swap(&swap, STDOUT_FILENO), label, "pipe");
+    cp_test_set_short_writes(7U);
+    cp_test_set_write_eintr(3U);
+    bool wrote = cp_platform_stdout_write(data, sizeof data);
+    ssize_t got = read(swap.other, copy, sizeof copy);
+    /* Fill the pipe and never read it. */
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    bool nonblocking = (bool)(fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK)
+                              == 0);
+    bool filled = true;
+    for (unsigned i = 0U; i < 1000U && filled; ++i) {
+        filled = (bool)(write(STDOUT_FILENO, data, 4096U) > 0);
+    }
+    bool stalled = !cp_platform_stdout_write(data, 5000U);
+    bool closed = (bool)(close(swap.other) == 0);
+    bool gone = !cp_platform_stdout_write("x", 1U);
+    bool shut = (bool)(close(STDOUT_FILENO) == 0
+                       && !cp_platform_stdout_open()
+                       && !cp_platform_stdout_write("x", 1U));
+    int failures = swapped + check_bool(stream_restore(&swap, STDOUT_FILENO),
+                                        label, "restore");
+    failures += check_bool(wrote && got == (ssize_t)sizeof data
+        && memcmp(copy, data, sizeof data) == 0, label, "partial writes");
+    failures += check_bool(nonblocking && !filled && stalled, label,
+                           "a stalled reader ends the write");
+    failures += check_bool(closed && gone, label, "no reader");
+    failures += check_bool(shut, label, "closed descriptor");
+    failures += check_bool(!cp_platform_stdout_write(NULL, 1U), label, "no data");
+    failures += check_bool(cp_platform_stdout_open(), label, "open");
+    return failures;
+}
+
+static bool interrupt_after(void *context)
+{
+    unsigned *left = (unsigned *)context;
+    if (*left == 0U) {
+        return true;
+    }
+    (*left)--;
+    return false;
+}
+
+static int run_interrupt_test(void)
+{
+    const char *label = "interrupt";
+    CpPlatformFile file;
+    char buffer[64] = {0};
+    size_t got = 0U;
+    int code = 0;
+    unsigned left = 1U;
+    uint64_t start = 0U;
+    uint64_t stop = 0U;
+    cp_platform_set_interrupt(interrupt_after, &left);
+    int failures = check_bool(cp_platform_file_open(&file, NULL,
+        "/etc/passwd") == CP_FILE_OK, label, "open");
+    failures += check_bool(cp_platform_file_read(&file, buffer, sizeof buffer,
+        &got) == CP_FILE_UNREADABLE && got == 0U, label, "read stops");
+    failures += check_bool(cp_platform_file_close(&file), label, "close");
+    left = 9U;
+    failures += check_bool(cp_platform_file_open(&file, NULL, "/etc/passwd")
+        == CP_FILE_UNREADABLE && cp_platform_interrupted(), label,
+        "the stop stays");
+    left = 5U;
+    cp_platform_set_interrupt(interrupt_after, &left);
+    const char *const arguments[] = {"/bin/sleep", "20", NULL};
+    failures += check_bool(cp_platform_clock_ms(&start), label, "clock");
+    failures += check_bool(cp_platform_spawn_capture(arguments, 15000U, "/etc",
+        "/etc", buffer, sizeof buffer, &got, &code) == CP_SPAWN_TIMEOUT, label,
+        "the child stops");
+    failures += check_bool(cp_platform_clock_ms(&stop) && stop - start < 5000U,
+                           label, "the stop is early");
+    cp_platform_set_interrupt(NULL, NULL);
+    failures += check_bool(!cp_platform_interrupted()
+        && cp_platform_file_open(&file, NULL, "/etc/passwd") == CP_FILE_OK
+        && cp_platform_file_close(&file), label, "no check");
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -4039,6 +4184,7 @@ int main(int argc, char **argv)
         return run_args_probe(argc, argv);
     }
     int failures = 0;
+    failures += run_interrupt_test();
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
@@ -4059,6 +4205,9 @@ int main(int argc, char **argv)
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);
+    failures += check_bool(cp_platform_output_init(), "output", "init");
+    failures += run_stdin_stream_test();
+    failures += run_stdout_stream_test();
 #ifdef COPPERLINE_PLATFORM_LINUX
     failures += run_proc_group_scan_test();
     failures += run_subreaper_zombie_test(argc > 0 ? argv[0] : NULL);

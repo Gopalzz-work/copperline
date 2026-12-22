@@ -563,7 +563,7 @@ static void write_error(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_end(w);
 }
 
-static const char *summary(const CpPartCheck *check)
+const char *cp_part_report_summary(const CpPartCheck *check)
 {
     switch (check->outcome) {
     case CP_OUTCOME_VERIFIED_MATCH:
@@ -612,11 +612,18 @@ static void write_body(CpJsonWriter *w, const CpPartCheck *check)
 
 bool cp_part_report_write(const CpPartCheck *check, FILE *out)
 {
-    if (check == NULL || out == NULL) {
+    CpSink sink;
+    cp_sink_file(&sink, out);
+    return cp_part_report_write_sink(check, &sink);
+}
+
+bool cp_part_report_write_sink(const CpPartCheck *check, CpSink *sink)
+{
+    if (check == NULL || sink == NULL) {
         return false;
     }
     CpJsonWriter w;
-    cp_json_write_init(&w, out);
+    cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.part-check.v1");
     cp_json_write_text(&w, "operation", "check_part");
@@ -625,7 +632,7 @@ bool cp_part_report_write(const CpPartCheck *check, FILE *out)
                        (bool)(check->outcome == CP_OUTCOME_VERIFIED_MATCH));
     cp_json_write_bool(&w, "complete", check->complete);
     cp_json_write_bool(&w, "changed", false);
-    cp_json_write_text(&w, "summary", summary(check));
+    cp_json_write_text(&w, "summary", cp_part_report_summary(check));
     cp_json_write_optional(&w, "outcome", cp_part_outcome_name(check->outcome));
     cp_json_write_optional(&w, "reason", check->reason);
     cp_json_write_bool(&w, "generation_request_permitted",

@@ -55,6 +55,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/requirements_json.c
   engine/src/requirements_operation.c
   engine/src/requirements_report.c
+  engine/src/requirements_input.c
   engine/src/requirements_cli.c
   engine/src/json_tree.c
   engine/src/json_write.c
@@ -67,6 +68,8 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_resolve.c
   engine/src/part_report.c
   engine/src/part_cli.c
+  engine/src/sink.c
+  engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -278,7 +281,9 @@ if(BUILD_TESTING)
       engine/tests/test_win32_faults.c
       ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/win32.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
     target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll advapi32)
@@ -294,7 +299,9 @@ if(BUILD_TESTING)
       engine/tests/test_posix_faults.c
       ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/posix.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-posix-fault-tests PRIVATE engine/src)
     target_compile_definitions(copperline-posix-fault-tests PRIVATE COPPERLINE_TEST_FAULTS=1)

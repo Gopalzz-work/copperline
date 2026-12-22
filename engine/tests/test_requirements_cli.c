@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/requirements_cli.h"
+#include "../src/requirements_input.h"
 #include "../src/requirements_operation.h"
 
 enum {
@@ -265,7 +266,7 @@ static void test_parse_quantity(CliTestEnv *env)
     };
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         CpQuantity quantity = {INT64_C(123), CP_UNIT_V};
-        bool ok = cp_requirements_cli_parse_quantity(
+        bool ok = cp_requirements_parse_quantity(
             cases[i].value, cases[i].unit, &quantity);
         check_cond(env, ok == cases[i].valid ? 1 : 0, "quantity validity");
         if (cases[i].valid) {
@@ -280,11 +281,11 @@ static void test_parse_quantity(CliTestEnv *env)
                 "invalid quantity clears output");
         }
     }
-    check_cond(env, cp_requirements_cli_parse_quantity("5", "V", NULL) ? 0 : 1,
+    check_cond(env, cp_requirements_parse_quantity("5", "V", NULL) ? 0 : 1,
                "quantity null output");
-    check_cond(env, cp_requirements_cli_parse_quantity(NULL, "V", &(CpQuantity){0}) ? 0 : 1,
+    check_cond(env, cp_requirements_parse_quantity(NULL, "V", &(CpQuantity){0}) ? 0 : 1,
                "quantity null value");
-    check_cond(env, cp_requirements_cli_parse_quantity("5", NULL, &(CpQuantity){0}) ? 0 : 1,
+    check_cond(env, cp_requirements_parse_quantity("5", NULL, &(CpQuantity){0}) ? 0 : 1,
                "quantity null unit");
 }
 

@@ -109,6 +109,7 @@ void cp_context_init(CpContext *context)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = NULL;
     cp_error_clear(&context->error);
 }
 
@@ -293,6 +294,13 @@ bool cp_project_locate(CpContext *context, const char *input, CpError *error)
         set_input_error(error, "missing_project",
             "Project path does not exist or cannot be resolved.",
             "Pass the path to a local KiCad project directory or .kicad_pro file.");
+        return false;
+    }
+    if (context->allowed_root != NULL
+        && !cp_platform_is_within(context->allowed_root, canonical)) {
+        set_input_error(error, "path_escape",
+            "The project resolves outside the allowed root directory.",
+            "Keep the project inside the allowed root directory.");
         return false;
     }
     CpFileKind kind = cp_platform_path_kind(canonical);
@@ -815,6 +823,7 @@ int cp_inspect_run(CpContext *context, const CpInspectRequest *request)
     context->selection_query[0] = '\0';
     context->selection_found = false;
     context->selected_part_index = -1;
+    context->allowed_root = request->allowed_root;
     if (request->part_query != NULL) {
         context->selection_kind = CP_SELECT_PART;
         copy_into(context->selection_query, CP_NAME_CAP, request->part_query);
