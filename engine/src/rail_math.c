@@ -96,7 +96,7 @@ static const char *unit_text(CpDimension dimension)
     }
 }
 
-bool cp_rail_format(int64_t value, CpDimension dimension,
+bool cp_rail_format(int64_t value, CpDimension dimension, // NOLINT(bugprone-easily-swappable-parameters)
                     char out[CP_RAIL_VALUE_CAP])
 {
     size_t places = dimension == CP_DIM_NONE ? (size_t)RATIO_DIGITS

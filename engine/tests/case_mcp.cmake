@@ -21,6 +21,7 @@ cp_prepare_project("${root}/project")
 cp_prepare_recorded_project("${root}/recorded")
 file(MAKE_DIRECTORY "${root}/no-project")
 file(COPY "${FIXTURES}/requirements" "${FIXTURES}/circuit-json"
+  "${FIXTURES}/rails"
   DESTINATION "${root}")
 foreach(name IN ITEMS resistor diode dual-amplifier no-stock-symbol)
   cp_part_record("${name}" "${root}/parts/${name}.json")
@@ -353,6 +354,50 @@ foreach(name IN ITEMS broken absent)
   expect_result("requirements ${name}" error OFF)
 endforeach()
 
+# Rails. Each failure, each open result and each limit of the check is an open
+# item. The reviewer of a declaration is a claim of the model.
+function(expect_rail_items label)
+  set(expected 0)
+  foreach(name IN ITEMS fail not_checked)
+    string(JSON count GET "${out}" counts ${name})
+    math(EXPR expected "${expected}+${count}")
+  endforeach()
+  string(JSON count LENGTH "${out}" not_checked)
+  math(EXPR expected "${expected}+${count}")
+  cp_json_assert_eq("${envelope}" "${expected}" "${label}: open items"
+    outstanding_count)
+  expect_open("${label}" "not_checked:transient_response" not_checked)
+  cp_part_find("${envelope}" "${label}: reviewer" unverified_claims -- id
+    "rail_review:1" value "Fixture reviewer")
+endfunction()
+foreach(row IN ITEMS
+    "nominal|pass|ON|not_checked:thermal|not_checked|thermal"
+    "overload|fail|OFF|rail:V3V3/worst_case/continuous|fail|over_capacity"
+    "logic-mismatch|fail|ON|logic_high:HOST_TX/worst_case|fail|high_below_threshold"
+    "missing-rating|incomplete|OFF|supply:sensors/c_u3/worst_case|not_checked|absolute_maximum_only"
+    "back-power|fail|ON|back_power:HOST_TX/worst_case|fail|back_power"
+    "sequence|fail|ON|sequence:sensors-before-logic/worst_case|fail|sequence_order")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 name)
+  list(GET row 1 verdict)
+  list(GET row 2 complete)
+  list(GET row 3 id)
+  list(GET row 4 state)
+  list(GET row 5 reason)
+  compare("rails ${name}" "" check_rails
+    "{\"model\":\"rails/${name}.rails.json\"}"
+    check rails "${root}/rails/${name}.rails.json")
+  expect_result("rails ${name}" "${verdict}" "${complete}")
+  expect_rail_items("rails ${name}")
+  cp_part_find("${envelope}" "rails ${name}" outstanding -- id "${id}"
+    state "${state}" reason "${reason}")
+endforeach()
+foreach(name IN ITEMS broken absent)
+  compare("rails ${name}" "" check_rails "{\"model\":\"${name}.json\"}"
+    check rails "${root}/${name}.json")
+  expect_result("rails ${name}" error OFF)
+endforeach()
+
 # Part evidence
 compare("matched part" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=]
@@ -502,6 +547,8 @@ expect_omission("omitted pass" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=] pass)
 expect_omission("omitted failure" "${kicad}" check_part
   [=[{"record":"parts/no-stock-symbol.json"}]=] fail)
+expect_omission("omitted rails" "" check_rails
+  [=[{"model":"rails/overload.rails.json"}]=] fail)
 expect_omission("omitted unresolved check" "${kicad}" check_part
   [=[{"record":"parts/open.json"}]=] incomplete)
 set(entries "{}")
@@ -553,7 +600,7 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 44)
+if(NOT compare_count EQUAL 52)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

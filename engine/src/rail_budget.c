@@ -68,7 +68,7 @@ static void check_rail(const Item *item)
 
 /* True when the current of the rail comes into this return from outside: the
  * source is external, or it has its input on a rail with another return. */
-static bool enters_return(const Item *item, CpRailTrace *trace, int source,
+static bool enters_return(const Item *item, CpRailTrace *trace, int source, // NOLINT(bugprone-easily-swappable-parameters)
                           int ret)
 {
     const CpRailFacts *f = item->eval->facts;
@@ -267,18 +267,28 @@ static void check_source(const Item *item)
     }
 }
 
-static void check_item(Item *item)
+static void check_modes(Item *item, bool rail)
 {
-    const CpRailDeclaration *d = &item->eval->facts->model.items[item->index];
-    if (d->kind == CP_RAIL_DECL_RAIL || d->kind == CP_RAIL_DECL_RETURN) {
-        for (int mode = 0; mode < CP_RAIL_MODE_COUNT; ++mode) {
-            item->mode = mode;
-            if (d->kind == CP_RAIL_DECL_RAIL) {
-                check_rail(item);
-            } else {
-                check_return(item);
-            }
+    for (int mode = 0; mode < CP_RAIL_MODE_COUNT; ++mode) {
+        item->mode = mode;
+        if (rail) {
+            check_rail(item);
+        } else {
+            check_return(item);
         }
+    }
+}
+
+static void check_item(const CpRailEval *e, size_t index, int point)
+{
+    Item copy = {e, (int)index, point, 0};
+    Item *item = &copy;
+    const CpRailDeclaration *d = &e->facts->model.items[index];
+    if (!cp_rail_case_used(e, point)) {
+        return;
+    }
+    if (d->kind == CP_RAIL_DECL_RAIL || d->kind == CP_RAIL_DECL_RETURN) {
+        check_modes(item, (bool)(d->kind == CP_RAIL_DECL_RAIL));
     } else if (d->kind == CP_RAIL_DECL_SOURCE) {
         check_source(item);
     } else if (d->kind == CP_RAIL_DECL_LOAD
@@ -295,10 +305,7 @@ void cp_rail_check_budgets(const CpRailEval *e)
 {
     for (size_t i = 0U; i < e->facts->model.count; ++i) {
         for (int point = 0; point < CP_OPERATING_COUNT; ++point) {
-            Item item = {e, (int)i, point, 0};
-            if (cp_rail_case_used(e, point)) {
-                check_item(&item);
-            }
+            check_item(e, i, point);
         }
     }
 }

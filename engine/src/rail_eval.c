@@ -101,7 +101,7 @@ const CpRailNet *cp_rail_read_net(const CpRailEval *e, CpRailTrace *trace,
 
 /* Numbers */
 
-bool cp_rail_states(const CpRailEval *e, int index, CpRailSlot slot, int point)
+bool cp_rail_states(const CpRailEval *e, int index, CpRailSlot slot, int point) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailModel *m = &e->facts->model;
     const CpRailSpan *span = &m->items[index].statements;
@@ -114,7 +114,7 @@ bool cp_rail_states(const CpRailEval *e, int index, CpRailSlot slot, int point)
     return false;
 }
 
-static void block_number(const CpRailEval *e, CpRailTrace *trace, int index,
+static void block_number(const CpRailEval *e, CpRailTrace *trace, int index, // NOLINT(bugprone-easily-swappable-parameters)
                          CpRailSlot slot, int point)
 {
     const CpRailDeclaration *d = &e->facts->model.items[index];
@@ -137,7 +137,7 @@ static void block_number(const CpRailEval *e, CpRailTrace *trace, int index,
 
 /* Block when the evidence of a number is not usable. */
 static bool statement_usable(const CpRailEval *e, CpRailTrace *trace,
-                             size_t at, CpRailNeed need)
+                             size_t at, CpRailNeed need) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailStatement *s = &e->facts->model.statements[at];
     CpRailCode code = CP_RAIL_CODE_NONE;
@@ -170,7 +170,7 @@ static bool same_value(const CpRailStatement *a, const CpRailStatement *b)
 }
 
 bool cp_rail_number(const CpRailEval *e, CpRailTrace *trace, int index, // NOLINT(bugprone-easily-swappable-parameters)
-                    CpRailSlot slot, int point, CpRailNeed need,
+                    CpRailSlot slot, int point, CpRailNeed need, // NOLINT(bugprone-easily-swappable-parameters)
                     CpRailValue *out)
 {
     const CpRailModel *m = &e->facts->model;
@@ -243,24 +243,26 @@ bool cp_rail_reuse_figure(const CpRailEval *e, const CpRailFigure *old,
     return true;
 }
 
+static int find_input(const CpRailCheck *check, const char *id)
+{
+    for (size_t i = 0U; i < check->input_count; ++i) {
+        if (cp_text_is(check->inputs[i].id, id)) {
+            return (int)i;
+        }
+    }
+    return CP_RAIL_NONE;
+}
+
 static void map_inputs(const CpRailEval *e)
 {
     CpRailCheck *check = e->check;
     for (size_t i = 0U; e->previous != NULL && i < e->previous->input_count;
          ++i) {
         const char *id = e->previous->inputs[i].id;
-        check->map[i] = CP_RAIL_NONE;
         /* Most inputs keep their position. */
-        if (i < check->input_count && cp_text_is(check->inputs[i].id, id)) {
-            check->map[i] = (int)i;
-            continue;
-        }
-        for (size_t k = 0U; k < check->input_count; ++k) {
-            if (cp_text_is(check->inputs[k].id, id)) {
-                check->map[i] = (int)k;
-                break;
-            }
-        }
+        bool same = (bool)(i < check->input_count
+                           && cp_text_is(check->inputs[i].id, id));
+        check->map[i] = same ? (int)i : find_input(check, id);
     }
 }
 

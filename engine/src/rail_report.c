@@ -276,18 +276,25 @@ static void write_results(const Report *r)
 
 /* Explanations */
 
+static bool result_has_code(const CpRailResult *item, CpRailCode code)
+{
+    if (item->reason == code) {
+        return true;
+    }
+    for (size_t i = 0U; i < item->trace.blocker_count
+                        && i < (size_t)CP_RAIL_MAX_BLOCKERS; ++i) {
+        if (item->trace.blockers[i].code == code) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool code_used(const CpRailCheck *check, CpRailCode code)
 {
     for (size_t i = 0U; i < check->result_count; ++i) {
-        const CpRailResult *item = &check->results[i];
-        if (item->reason == code) {
+        if (result_has_code(&check->results[i], code)) {
             return true;
-        }
-        for (size_t k = 0U; k < item->trace.blocker_count
-                            && k < (size_t)CP_RAIL_MAX_BLOCKERS; ++k) {
-            if (item->trace.blockers[k].code == code) {
-                return true;
-            }
         }
     }
     return false;
@@ -326,28 +333,35 @@ static void write_explanations(const Report *r)
     cp_json_write_end(r->w);
 }
 
+static const CpRailLimit limits[] = {
+    {"thermal", "Temperature, power loss and derating."},
+    {"transient_response",
+     "Voltage dips, overshoot, inrush waveforms and the duration of a peak."},
+    {"conductor_drop",
+     "The voltage drop and the current limit of copper, vias and single connector contacts."},
+    {"signal_integrity",
+     "Rise time, reflections, crosstalk, timing, and the strength of drivers and pull-ups."},
+    {"negative_levels", "Signal levels below 0 V and the minimum input voltage."},
+    {"power_down", "The order and the decay of the rails at power-down."},
+    {"faults", "Component tolerances that the model does not state, and faults."},
+    {"no_load_parts",
+     "The voltage rating of a part that states no load and no supply range."},
+    {"source_documents",
+     "Copperline did not read the documents that the evidence names."},
+    {"reviewers",
+     "Copperline did not verify who wrote a review. A digest is not a signature or an approval."}};
+
+const CpRailLimit *cp_rail_report_limits(size_t *count)
+{
+    *count = sizeof limits / sizeof limits[0];
+    return limits;
+}
+
 static void write_not_checked(CpJsonWriter *w)
 {
-    static const char *const items[][2] = {
-        {"thermal", "Temperature, power loss and derating."},
-        {"transient_response",
-         "Voltage dips, overshoot, inrush waveforms and the duration of a peak."},
-        {"conductor_drop",
-         "The voltage drop and the current limit of copper, vias and single connector contacts."},
-        {"signal_integrity",
-         "Rise time, reflections, crosstalk, timing, and the strength of drivers and pull-ups."},
-        {"negative_levels", "Signal levels below 0 V and the minimum input voltage."},
-        {"power_down", "The order and the decay of the rails at power-down."},
-        {"faults", "Component tolerances that the model does not state, and faults."},
-        {"no_load_parts",
-         "The voltage rating of a part that states no load and no supply range."},
-        {"source_documents",
-         "Copperline did not read the documents that the evidence names."},
-        {"reviewers",
-         "Copperline did not verify who wrote a review. A digest is not a signature or an approval."}};
     cp_json_write_array(w, "not_checked");
-    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
-        write_explanation(w, items[i][0], items[i][1]);
+    for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {
+        write_explanation(w, limits[i].code, limits[i].message);
     }
     cp_json_write_end(w);
 }

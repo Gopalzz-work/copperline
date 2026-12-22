@@ -123,7 +123,7 @@ static const char *const *choice_words(CpRailDeclKind kind)
     }
 }
 
-const char *cp_rail_choice_name(CpRailDeclKind kind, unsigned choice)
+const char *cp_rail_choice_name(CpRailDeclKind kind, unsigned choice) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const char *const *words = choice_words(kind);
     return words == NULL ? "" : word_at(words, choice);
@@ -349,7 +349,7 @@ static bool read_case(const Loader *l, int node, unsigned *mask)
     static const char *const words[] = {"", "nominal", "worst_case",
                                         "transient", NULL};
     unsigned word = 0U;
-    if (!read_word(l, node, words, &word)) {
+    if (!read_word(l, node, words, &word) || word == 0U) {
         return false;
     }
     unsigned bit = 1U << (word - 1U);
@@ -386,7 +386,7 @@ typedef struct {
     bool *present;
 } Bound;
 
-static bool read_unit(const Loader *l, int object, CpDimension wanted,
+static bool read_unit(const Loader *l, int object, CpDimension wanted, // NOLINT(bugprone-easily-swappable-parameters)
                       CpUnit *unit)
 {
     char word[CP_PART_NAME_CAP] = {0};
@@ -535,7 +535,7 @@ static bool range_ok(const CpRailStatement *s)
             && (!s->has_high || (s->high > 0 && s->high <= (int64_t)MICRO))));
 }
 
-static bool read_statement(const Loader *l, int node, CpRailSlot slot)
+static bool read_statement(const Loader *l, int node, CpRailSlot slot) // NOLINT(bugprone-easily-swappable-parameters)
 {
     static const char *const keys[] = {"cases", "value", "min", "max", "unit",
         "of_supply", "rating", "conditions", "evidence"};
@@ -643,7 +643,7 @@ static bool read_review(const Loader *l, int node, CpRailDeclaration *d)
 
 /* Declarations */
 
-static bool read_text_field(const Loader *l, int node, FieldKind kind,
+static bool read_text_field(const Loader *l, int node, FieldKind kind, // NOLINT(bugprone-easily-swappable-parameters)
                             CpRailDeclaration *d)
 {
     switch (kind) {
@@ -765,7 +765,7 @@ static bool load_consistent(const Loader *l, int object,
     return good ? true : fail(l, object, "conflicting_fields");
 }
 
-static bool read_declaration(const Loader *l, int node, CpRailDeclKind kind)
+static bool read_declaration(const Loader *l, int node, CpRailDeclKind kind) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpRailModel *m = l->model;
     const CpJsonNode *object = of_kind(l, node, CP_JSON_TOKEN_OBJECT_BEGIN);

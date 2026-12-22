@@ -112,6 +112,7 @@ modes=(
   schematic-plan
   schematic-manifest
   schematic-sheet
+  rail-model
 )
 : > "$out/replay.log"
 mode_json=""

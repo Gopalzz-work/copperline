@@ -142,7 +142,7 @@ static bool signal_type(CpPinType type)
                   || type == CP_PIN_UNSPECIFIED);
 }
 
-static void block_pin(CpRailTrace *trace, const CpRailFacts *f, int pin,
+static void block_pin(CpRailTrace *trace, const CpRailFacts *f, int pin, // NOLINT(bugprone-easily-swappable-parameters)
                       CpRailCode code)
 {
     char subject[CP_RAIL_ID_CAP] = {0};
@@ -496,6 +496,19 @@ static void compare_logic(const Signal *s, Search *search, const Contact *driver
     }
 }
 
+/* Compare one receiver with each contact that gives the level. */
+static void compare_drivers(const Signal *s, Search *search, size_t index,
+                            bool high)
+{
+    bool output = (bool)(count_roles(s).outputs > 0U);
+    for (size_t i = 0U; i < s->count; ++i) {
+        if (i != index && gives_level(&s->contacts[i], high, output)) {
+            compare_logic(s, search, &s->contacts[i], &s->contacts[index],
+                          high);
+        }
+    }
+}
+
 static void check_logic(const Signal *s, bool high)
 {
     CpRailResult *r = begin(s, high ? "logic_high" : "logic_low", s->point);
@@ -506,7 +519,6 @@ static void check_logic(const Signal *s, bool high)
         high ? CP_RAIL_CODE_HIGH_BELOW_THRESHOLD
              : CP_RAIL_CODE_LOW_ABOVE_THRESHOLD};
     bool tied = (bool)(s->tie.rail >= 0 || s->ret >= 0);
-    bool output = (bool)(count_roles(s).outputs > 0U);
     for (size_t i = 0U; i < s->count; ++i) {
         const Contact *receiver = &s->contacts[i];
         if (!has_bit(receiver, ROLE_RECEIVES)) {
@@ -514,12 +526,8 @@ static void check_logic(const Signal *s, bool high)
         }
         if (tied) {
             compare_logic(s, &search, NULL, receiver, high);
-            continue;
-        }
-        for (size_t k = 0U; k < s->count; ++k) {
-            if (k != i && gives_level(&s->contacts[k], high, output)) {
-                compare_logic(s, &search, &s->contacts[k], receiver, high);
-            }
+        } else {
+            compare_drivers(s, &search, i, high);
         }
     }
     conclude(s, &search, count_roles(s).receivers > 0U
@@ -596,6 +604,24 @@ static bool powered_together(const Signal *s, const Contact *driver,
                       == pins[receiver->pin].component_index);
 }
 
+/* Compare one receiver with the rail of the net and with each driver. */
+static void compare_limits(const Signal *s, Search *search, size_t index,
+                           bool unpowered)
+{
+    const Contact *receiver = &s->contacts[index];
+    if (s->tie.rail >= 0
+        && (!unpowered || !powered_together(s, NULL, receiver))) {
+        compare_limit(s, search, NULL, receiver, unpowered);
+    }
+    for (size_t i = 0U; i < s->count; ++i) {
+        const Contact *driver = &s->contacts[i];
+        if (i != index && gives_level(driver, true, false)
+            && (!unpowered || !powered_together(s, driver, receiver))) {
+            compare_limit(s, search, driver, receiver, unpowered);
+        }
+    }
+}
+
 static void check_limit(const Signal *s, bool unpowered)
 {
     CpRailResult *r = begin(s, unpowered ? "back_power" : "input_limit",
@@ -606,19 +632,8 @@ static void check_limit(const Signal *s, bool unpowered)
     Search search = {r, {false, {0, 0}, 0}, false,
         unpowered ? CP_RAIL_CODE_BACK_POWER : CP_RAIL_CODE_INPUT_ABOVE_LIMIT};
     for (size_t i = 0U; i < s->count; ++i) {
-        const Contact *receiver = &s->contacts[i];
-        if (receiver->role == CP_RAIL_PULL_UP) {
-            continue;
-        }
-        if (s->tie.rail >= 0 && (!unpowered || !powered_together(s, NULL, receiver))) {
-            compare_limit(s, &search, NULL, receiver, unpowered);
-        }
-        for (size_t k = 0U; k < s->count; ++k) {
-            const Contact *driver = &s->contacts[k];
-            if (k != i && gives_level(driver, true, false)
-                && (!unpowered || !powered_together(s, driver, receiver))) {
-                compare_limit(s, &search, driver, receiver, unpowered);
-            }
+        if (s->contacts[i].role != CP_RAIL_PULL_UP) {
+            compare_limits(s, &search, i, unpowered);
         }
     }
     conclude(s, &search, unpowered ? CP_RAIL_CODE_SAME_DOMAIN

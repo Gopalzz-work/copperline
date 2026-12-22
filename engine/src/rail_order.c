@@ -131,7 +131,7 @@ static bool receives(CpRailRole role)
 }
 
 /* True when the port of the pin has the direction of a signal contact. */
-static bool direction_agrees(const CpRailFacts *f, int pin,
+static bool direction_agrees(const CpRailFacts *f, int pin, // NOLINT(bugprone-easily-swappable-parameters)
                              CpRailContactRole role)
 {
     if (f->pins[pin].port < 0) {
@@ -221,7 +221,7 @@ static CpRailCode contact_code(const CpRailFacts *f, const CpRailDeclaration *d,
     return mate_code(contact->role, contact->mate_role);
 }
 
-static void check_contact(const CpRailEval *e, int index, int pin)
+static void check_contact(const CpRailEval *e, int index, int pin) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailFacts *f = e->facts;
     const CpRailDeclaration *d = &f->model.items[index];
@@ -271,17 +271,22 @@ static void check_connector(const CpRailEval *e, int index)
     }
 }
 
+static void check_sequence_cases(const CpRailEval *e, int index)
+{
+    for (int point = 0; point < CP_OPERATING_COUNT; ++point) {
+        if (cp_rail_case_used(e, point)) {
+            check_sequence(e, index, point);
+        }
+    }
+}
+
 void cp_rail_check_order(const CpRailEval *e)
 {
     const CpRailModel *m = &e->facts->model;
     for (size_t i = 0U; i < m->count; ++i) {
-        for (int point = 0; point < CP_OPERATING_COUNT; ++point) {
-            if (m->items[i].kind == CP_RAIL_DECL_SEQUENCE
-                && cp_rail_case_used(e, point)) {
-                check_sequence(e, (int)i, point);
-            }
-        }
-        if (m->items[i].kind == CP_RAIL_DECL_CONNECTOR) {
+        if (m->items[i].kind == CP_RAIL_DECL_SEQUENCE) {
+            check_sequence_cases(e, (int)i);
+        } else if (m->items[i].kind == CP_RAIL_DECL_CONNECTOR) {
             check_connector(e, (int)i);
         }
     }

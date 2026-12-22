@@ -326,6 +326,13 @@ int cp_rail_of_pin(const CpRailFacts *facts, int pin);
 const char *cp_rail_name(const CpRailFacts *facts, const CpRailSpan *span,
                          size_t index);
 
+/* What the check does not examine. The report names each of them. */
+typedef struct {
+    const char *code;
+    const char *message;
+} CpRailLimit;
+
+const CpRailLimit *cp_rail_report_limits(size_t *count);
 bool cp_rail_report_write(const CpRailRun *run, FILE *out);
 bool cp_rail_report_write_sink(const CpRailRun *run, CpSink *sink);
 int cp_rail_cli_run(int argc, char **argv, FILE *out);

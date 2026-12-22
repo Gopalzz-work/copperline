@@ -45,7 +45,11 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
       {"reviewed", CP_MCP_ARG_OTHER_PATH, false,
        "Relative path of an earlier binding to compare."},
       {"open_symbols", CP_MCP_ARG_BOOLEAN, false,
-       "Set true to list each stock symbol that no proof rules out."}}, 3U}
+       "Set true to list each stock symbol that no proof rules out."}}, 3U},
+    {"check_rails", "Check rails and interfaces", CP_MCP_OP_CHECK_RAILS,
+     "Check the current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences that a rail model states. A missing, unreviewed or stale statement is not checked and does not pass. The tool does not review a statement and does not verify a design.",
+     {{"model", CP_MCP_ARG_PATH, true,
+       "Relative path of the rail model, with the schema " COPPERLINE_RAIL_MODEL_SCHEMA "."}}, 1U}
 };
 
 const CpMcpTool *cp_mcp_tool_at(size_t index)
@@ -66,7 +70,8 @@ const CpMcpTool *cp_mcp_tool_find(const char *name)
 const char *cp_mcp_tool_kind(const CpMcpTool *tool)
 {
     return tool->operation == CP_MCP_OP_CHECK_REQUIREMENTS
-        || tool->operation == CP_MCP_OP_CHECK_PART ? "check" : "inspection";
+        || tool->operation == CP_MCP_OP_CHECK_PART
+        || tool->operation == CP_MCP_OP_CHECK_RAILS ? "check" : "inspection";
 }
 
 bool cp_mcp_tool_unsupported(const char *name)

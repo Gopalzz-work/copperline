@@ -20,7 +20,7 @@ bool cp_rail_refuse(CpRailError *error, const char *reason, const char *path, //
 
 /* Refuse a name in a declaration. */
 static bool refuse_name(CpRailError *error, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
-                        const CpRailDeclaration *d, const char *name,
+                        const CpRailDeclaration *d, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
                         const char *message)
 {
     char path[CP_RAIL_ID_CAP] = {0};
@@ -124,6 +124,26 @@ static bool set_net(CpRailFacts *f, size_t index, const char *name,
     return true;
 }
 
+/* Give the nets that one declaration names to it. */
+static bool bind_net_names(CpRailFacts *f, size_t index, CpRailError *error)
+{
+    const CpRailDeclaration *d = &f->model.items[index];
+    bool owner = (bool)(d->kind == CP_RAIL_DECL_RAIL
+                        || d->kind == CP_RAIL_DECL_RETURN
+                        || d->kind == CP_RAIL_DECL_INTERFACE);
+    const char *name = owner ? d->id : d->net;
+    if ((owner || (d->kind == CP_RAIL_DECL_EXCLUSION && name[0] != '\0'))
+        && !set_net(f, index, name, error)) {
+        return false;
+    }
+    for (size_t i = 0U; i < d->nets.count; ++i) {
+        if (!set_net(f, index, cp_rail_name(f, &d->nets, i), error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool bind_nets(CpRailFacts *f, CpRailError *error)
 {
     for (size_t i = 0U; i < (size_t)CP_CIRCUIT_MAX_NETS; ++i) {
@@ -131,19 +151,8 @@ static bool bind_nets(CpRailFacts *f, CpRailError *error)
                                  CP_RAIL_NONE};
     }
     for (size_t i = 0U; i < f->model.count; ++i) {
-        const CpRailDeclaration *d = &f->model.items[i];
-        bool owner = (bool)(d->kind == CP_RAIL_DECL_RAIL
-                            || d->kind == CP_RAIL_DECL_RETURN
-                            || d->kind == CP_RAIL_DECL_INTERFACE);
-        const char *name = owner ? d->id : d->net;
-        if ((owner || (d->kind == CP_RAIL_DECL_EXCLUSION && name[0] != '\0'))
-            && !set_net(f, i, name, error)) {
+        if (!bind_net_names(f, i, error)) {
             return false;
-        }
-        for (size_t k = 0U; k < d->nets.count; ++k) {
-            if (!set_net(f, i, cp_rail_name(f, &d->nets, k), error)) {
-                return false;
-            }
         }
     }
     return true;
@@ -181,6 +190,17 @@ static bool own_pin(const PinJob *job, int component, const char *number)
     return true;
 }
 
+static bool own_component_pins(const PinJob *job, int component,
+                               const CpRailSpan *pins)
+{
+    for (size_t i = 0U; i < pins->count; ++i) {
+        if (!own_pin(job, component, cp_rail_name(job->facts, pins, i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Give each pin of the span in each component to the declaration. */
 static bool own_pins(const PinJob *job, const CpRailSpan *pins)
 {
@@ -188,10 +208,8 @@ static bool own_pins(const PinJob *job, const CpRailSpan *pins)
     const CpRailDeclaration *d = &f->model.items[job->index];
     for (size_t c = 0U; c < d->components.count; ++c) {
         int component = cp_rail_component(f, cp_rail_name(f, &d->components, c));
-        for (size_t p = 0U; p < pins->count; ++p) {
-            if (!own_pin(job, component, cp_rail_name(f, pins, p))) {
-                return false;
-            }
+        if (!own_component_pins(job, component, pins)) {
+            return false;
         }
         if (d->kind == CP_RAIL_DECL_PORT && d->other[0] != '\0'
             && cp_rail_pin(f, component, d->other) < 0) {
@@ -577,20 +595,29 @@ static bool uses_part(const CpRailFacts *f, const CpRailDeclaration *d,
     return false;
 }
 
+static bool number_overridden(const CpRailFacts *f, const char *component)
+{
+    size_t at = cp_schem_plan_component(&f->plan, component);
+    if (at >= f->plan.component_count) {
+        return false;
+    }
+    const CpPlanComponent *planned = &f->plan.components[at];
+    for (size_t i = 0U; i < planned->override_count; ++i) {
+        if (f->plan.overrides[planned->override_start + i].field
+            == CP_FIELD_PART_NUMBER) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The circuit states another part number, and the plan has no override. */
 static bool number_differs(const CpRailFacts *f, size_t index,
                            const CpPartRecord *record)
 {
     const CpCircuitComponent *c = &f->graph.components[index];
-    size_t at = cp_schem_plan_component(&f->plan, c->source_component_id);
-    if (at < f->plan.component_count) {
-        const CpPlanComponent *planned = &f->plan.components[at];
-        for (size_t i = 0U; i < planned->override_count; ++i) {
-            if (f->plan.overrides[planned->override_start + i].field
-                == CP_FIELD_PART_NUMBER) {
-                return false;
-            }
-        }
+    if (number_overridden(f, c->source_component_id)) {
+        return false;
     }
     for (size_t i = 0U; i < c->statement_count; ++i) {
         const CpCircuitStatement *s =
@@ -601,6 +628,19 @@ static bool number_differs(const CpRailFacts *f, size_t index,
         }
     }
     return false;
+}
+
+/* The digest of a declaration covers the ratings that it names. */
+static void apply_ratings(CpRailModel *m, CpRailDeclaration *d,
+                          const CpPartRecord *record)
+{
+    for (size_t i = 0U; i < d->statements.count; ++i) {
+        CpRailStatement *s = &m->statements[d->statements.start + i];
+        resolve_statement(d, s, record);
+        if (s->rating[0] != '\0') {
+            digest_statement(&d->hash, s);
+        }
+    }
 }
 
 void cp_rail_apply_record(CpRailFacts *facts, const CpPartRecord *record,
@@ -625,13 +665,7 @@ void cp_rail_apply_record(CpRailFacts *facts, const CpPartRecord *record,
         cp_part_digest_text(&d->hash, record->source_sha256);
         d->absolute_voltage = (bool)(d->absolute_voltage
                                      || has_absolute_voltage(record));
-        for (size_t k = 0U; k < d->statements.count; ++k) {
-            CpRailStatement *s = &m->statements[d->statements.start + k];
-            resolve_statement(d, s, record);
-            if (s->rating[0] != '\0') {
-                digest_statement(&d->hash, s);
-            }
-        }
+        apply_ratings(m, d, record);
     }
 }
 
