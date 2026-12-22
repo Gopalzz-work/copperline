@@ -125,7 +125,7 @@ The data lists what each list can contain. It does not describe the order, requi
 
 - An item is missing, occurs two times or is in the wrong position. An example is `locked` after the other items of a track.
 - A name refers to a layer that does not exist, or a number is outside its range.
-- A value has one more word in `generated` parameters or after `portrait` in `paper`.
+- One value too many occurs in a `generated` parameter, in the `net` of a pad, in `dimension` or in `paper`.
 
 Copperline refuses these items, which KiCad ignores and never writes:
 

@@ -571,5 +571,9 @@ if(BUILD_TESTING)
     set_tests_properties(installed_board_real_kicad PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
+    # KiCad programs share one lock file in the temporary directory. Two at the
+    # same time can write a warning that these tests do not accept.
+    set_tests_properties(installed_real_kicad installed_roundtrip_real_kicad
+      installed_board_real_kicad PROPERTIES RESOURCE_LOCK kicad_cli)
   endif()
 endif()

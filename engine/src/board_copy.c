@@ -148,7 +148,7 @@ static bool compare_file(CpPlatformFile *file, const CpBoardCopyRequest *request
 {
     char chunk[CHUNK_BYTES];
     size_t offset = 0U;
-    *hash = CP_BOARD_HASH_START;
+    *hash = cp_board_hash_start();
     for (size_t step = 0U; step <= expected + 1U; ++step) {
         size_t got = 0U;
         if (cp_platform_file_read(file, chunk, sizeof chunk, &got) != CP_FILE_OK) {

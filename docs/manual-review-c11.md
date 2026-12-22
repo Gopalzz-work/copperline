@@ -9,6 +9,7 @@ Reviewed owned production C11 sources:
 
 - `engine/src/main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c` and `text.c`.
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
+- `engine/src/board_*.c` for ticket #53. See [the board reader](#board-reader-ticket-53).
 - Public headers under `engine/include` and internal headers under `engine/src`.
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
@@ -19,7 +20,7 @@ Excluded from production claims: tests, the fuzz harness, the bundled verifier, 
 | --- | --- | --- |
 | Simple control flow | No production `goto` or recursion. Loops are bounded by fixed budgets or by bounded input length. | `cppcoreguidelines-avoid-goto`, `misc-no-recursion` in `.clang-tidy`; `engine-static.sh`; parser replay and fuzzing. |
 | Fixed upper bounds | All buffers are fixed at compile time. No variable-length arrays or unbounded scans. | `-Wvla`; `engine/src/cp_limits.h`; limit tests in `installed_limits`; parser fuzz harness caps input at 1 MiB. |
-| No dynamic allocation after initialization | Production engine sources contain no `malloc`, `calloc`, `realloc` or `free`. Storage is fixed buffers and caller-owned arrays. | `cppcoreguidelines-no-malloc`; source scan; ASan+UBSan run. |
+| No dynamic allocation after initialization | Production engine sources contain no `malloc`, `calloc`, `realloc` or `free`, except [one allocation for an open board](#one-allocation-for-an-open-board). Other storage is fixed buffers and caller-owned arrays. | `cppcoreguidelines-no-malloc`; source scan; ASan+UBSan run. |
 | Short functions | Functions stay within the 60-line, 60-statement and nesting-3 limits. `collect_power_defs` in `sexpr.c` exceeded the limit and was split into `collect_power_group` plus the scan. | `readability-function-size`; `engine-static.sh`; `unit_path_join` power-symbol semantics test. |
 | Assertions (rule 5) | Literal assertion count is 0: no `assert`, `static_assert`/`_Static_assert` or `NDEBUG` conditional exists in the 11 production C files or 11 headers. Validation is instead unconditional runtime checking: 95 explicit error-reporting call sites (`cp_error_set` and `set_*error` helpers) plus Boolean and status-returning checks in the JSON, S-expression, adapter, report and platform modules. Every failure returns a defined status and preserves project and library bytes. The desktop exception, risk and tests are recorded below. | Source scan of `engine/src` and `engine/include`; `test_text.c`; `unit_path_join`; `installed_limits`; `installed_settings`; `installed_invalid_input`; `installed_temp_confinement`; POSIX and Win32 fault tests; `fuzz_replay`; ASan+UBSan and Release build jobs. |
 | Low nesting | Top-level helpers keep nesting at most three. Directory listing and power-definition helpers split complex steps. | `readability-function-size.NestingThreshold`; `engine-static.sh`; #2 regression tests remain in the production job. |
@@ -52,6 +53,32 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
 - `platform/posix.c`/`win32.c`: platform includes and Win32/POSIX types stay behind platform adapters; core modules use ISO C11 only.
 
+## Board reader (ticket #53)
+
+Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c`, `board_workspace.c`, `board_edit.c`, `board_copy.c`, `board_report.c`, `board_cli.c` and their headers.
+
+### One allocation for an open board
+
+- **Rule:** no dynamic memory (Power of Ten rule 3, `cppcoreguidelines-no-malloc`).
+- **Exception:** `board_workspace.c` calls `malloc` one time when it opens a board and `free` one time when it releases it. No other file allocates memory. Both calls have a `NOLINTNEXTLINE` comment.
+- **Reason:** boards have a size from some kilobytes to more than 80 MB. A fixed buffer for the 256 MiB limit would use that memory for each small command.
+- **Bounds:** the size comes from the open file handle. It is checked against the limit before the allocation. The allocation has 128 additional bytes for one edit. The pointer never moves, so no pointer into the board becomes invalid.
+- **Failure:** the command returns exit `7` with the reason `out_of_memory`. A file that grows or shrinks during the read is refused.
+- **Risk:** a system can promise memory that it does not have and stop the process later. The original board and existing files stay unchanged, but a staging directory can remain.
+- **Tests:** `unit_board` (size limit), `installed_board_faults` (no memory, close failure), and the ASan run with leak detection.
+
+### Other findings
+
+| Subject | Review result |
+| --- | --- |
+| Recursion and loops | The reader keeps open lists in an array of 64 frames. Each token uses at least one byte, so the file length bounds the main loop. The generated tables use binary search. |
+| Integer safety | Lengths use unsigned 32-bit limbs with 64-bit carries. The digit count, exponent and value range are checked first, so a value fits in 7 limbs. `unit_board` compares 200,000 lengths with the floating-point calculation that KiCad uses. |
+| Pointers and strings | Tokens are offsets into one buffer with a known length. No function needs a terminating null byte in the board. Reports replace bytes that are not printable ASCII. |
+| Files | The copy uses the existing directory-handle functions: exclusive creation, no-replace rename and identity checks. It does not use the schematic writer in `roundtrip.c` or `sexpr.c`. |
+| Edits | A workspace that a refused edit changed is never written. The complete result is read with the same rules before a write, and the file is compared with the original after it. |
+| Test hooks | `COPPERLINE_TEST_BOARD_ALLOC_FAIL` and `COPPERLINE_TEST_BOARD_EDIT_TEXT` exist only with `COPPERLINE_TEST_FAULTS`. The installed program does not have them. |
+| Assertions | The board files have no `assert`. The desktop exception for rule 5 applies. |
+
 ## Tools and evidence
 
 - `.clang-tidy` applies the Safety-critical policy (`clang-analyzer-*`, `bugprone-*`, `cert-*`, `concurrency-*`, selected `cppcoreguidelines-*`, `readability-*` and `misc-no-recursion`) with warnings as errors.
@@ -65,3 +92,4 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
 | Pending candidate | Pending human reviewer | Pending | Pending | No human review or waiver recorded for ticket #3. |
+| Pending candidate | Pending human reviewer | Pending | Pending | No human review or waiver recorded for ticket #53, which includes the allocation exception. |

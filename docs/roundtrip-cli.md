@@ -4,7 +4,7 @@ The second production slice adds `copperline roundtrip`. It copies a local KiCad
 
 `copperline` is portable ISO C11. Platform operations live in the Windows and POSIX adapters. The command needs no Python runtime, network connection, running KiCad GUI or board file for a copy or edit. Format conversion uses the selected tested `kicad-cli` build.
 
-For read-only inspection, see [the inspection CLI](inspect-cli.md). This slice does not provide preview digests, apply transactions, recovery journals, editor locks, project upgrade adoption or qualification. Those remain in issues #17 and #35.
+For a `.kicad_pcb` board file, see [the board format reference](kicad-board-format.md). For read-only inspection, see [the inspection CLI](inspect-cli.md). This slice does not provide preview digests, apply transactions, recovery journals, editor locks, project upgrade adoption or qualification. Those remain in issues #17 and #35.
 
 ## Command
 

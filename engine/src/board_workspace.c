@@ -102,10 +102,15 @@ bool cp_board_workspace_open(CpBoardWorkspace *workspace, const char *path,
         cp_board_workspace_release(workspace);
         return false;
     }
-    workspace->hash = CP_BOARD_HASH_START;
+    workspace->hash = cp_board_hash_start();
     cp_hash_fnv1a_update(&workspace->hash, (const unsigned char *)workspace->data,
                          workspace->len);
     return true;
+}
+
+uint64_t cp_board_hash_start(void)
+{
+    return 14695981039346656037ULL;
 }
 
 void cp_board_workspace_release(CpBoardWorkspace *workspace)

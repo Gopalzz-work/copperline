@@ -11,9 +11,6 @@ enum {
     CP_BOARD_EDIT_SLACK = 128
 };
 
-/* The start value of the FNV-1a hash in the reports. */
-#define CP_BOARD_HASH_START 14695981039346656037ULL
-
 /* The original bytes of one open board. This is the only heap allocation in
  * the engine: one allocation at open, sized from the file, and one release. */
 typedef struct {
@@ -25,6 +22,8 @@ typedef struct {
 
 bool cp_board_workspace_open(CpBoardWorkspace *workspace, const char *path,
                              CpError *error);
+/* The start value of the FNV-1a hash in the reports. */
+uint64_t cp_board_hash_start(void);
 void cp_board_workspace_release(CpBoardWorkspace *workspace);
 
 #endif

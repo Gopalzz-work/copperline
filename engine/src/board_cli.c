@@ -192,7 +192,7 @@ static void run_board(const BoardArgs *args, CpBoardWorkspace *board,
     if (cp_board_copy_write(&request, result->copy_path, &result->error)) {
         result->copied = true;
         result->copy_bytes = board->len;
-        result->copy_hash = CP_BOARD_HASH_START;
+        result->copy_hash = cp_board_hash_start();
         cp_hash_fnv1a_update(&result->copy_hash, (const unsigned char *)board->data,
                              board->len);
     }
