@@ -473,7 +473,13 @@ static int run_json_utf8_tests(void)
         CP_JSON_PROFILE, &facts, false, "profile invalid utf8 ignored string");
     failures += check_cond(cp_utf8_valid("a\xC3\xA9", 3U)
         && !cp_utf8_valid("a\xFF", 2U) && !cp_utf8_valid("\xED\xA0\x80", 3U)
-        && !cp_utf8_valid("\xC0\xAF", 2U),
+        && !cp_utf8_valid("\xC0\xAF", 2U)
+        && cp_utf8_valid("\xE0\xA0\x80", 3U)
+        && !cp_utf8_valid("\xE0\x9F\xBF", 3U)
+        && cp_utf8_valid("\xF0\x90\x80\x80", 4U)
+        && !cp_utf8_valid("\xF0\x8F\xBF\xBF", 4U)
+        && cp_utf8_valid("\xF4\x8F\xBF\xBF", 4U)
+        && !cp_utf8_valid("\xF4\x90\x80\x80", 4U),
         "utf8 validator", "utf8 validator boundary differs");
     return failures;
 }
@@ -971,6 +977,9 @@ static int run_json_char_tests(void)
         && cp_text_is_name("a\"") && !cp_text_is_name("")
         && cp_is_relative_name("a\xC3\xA9/b") && !cp_is_relative_name("a/../b")
         && !cp_is_relative_name("a\\b"), "path text", "rule differs");
+    /* A text that fills its buffer has no end. */
+    failures += check_cond(cp_text_clean("abc", 4U, CP_TEXT_NAME)
+        && !cp_text_clean("abc", 3U, CP_TEXT_NAME), "text end", "rule differs");
     return failures;
 }
 
