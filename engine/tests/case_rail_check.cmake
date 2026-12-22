@@ -142,6 +142,22 @@ rail_run("two paths" 2 "${rails}/nominal.rails.json" "${rails}/overload.rails.js
 rail_run("help" 0 --help)
 cp_assert_match("${report}" "does not verify the design" "help")
 
+# The operator document explains each code and each assumption.
+file(READ "${SOURCE_DIR}/engine/src/rail_text.c" codes)
+file(READ "${SOURCE_DIR}/docs/rail-check.md" document)
+string(REGEX MATCHALL "{\"[a-z_]+\"," codes "${codes}")
+list(LENGTH codes code_count)
+if(code_count LESS 70)
+  cp_fail("only ${code_count} codes were found")
+endif()
+foreach(code IN LISTS codes)
+  string(REGEX REPLACE "[^a-z_]" "" code "${code}")
+  string(FIND "${document}" "| `${code}` |" position)
+  if(position EQUAL -1)
+    cp_fail("docs/rail-check.md does not explain ${code}")
+  endif()
+endforeach()
+
 cp_snapshot("${rails}" after)
 cp_assert_eq("${after}" "${before}" "the check changed its input")
 if(check_count LESS 15)

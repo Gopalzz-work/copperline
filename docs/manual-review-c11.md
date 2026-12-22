@@ -158,6 +158,26 @@ This section records the additions of ticket #12. It does not claim approval.
 - **Accepted risk:** the hashes in the manifest find accidental changes. They do not resist a person who makes a collision on purpose.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 21-mode `fuzz_replay` and a libFuzzer run of the three new modes. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #18 inventory and evidence
+
+This section records the additions of ticket #18. It does not claim approval.
+
+| Item | Inventory after ticket #18 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 85 | 71 before ticket #18 plus 14: `engine/src/rail_math.c`, `rail_model.c`, `rail_join.c`, `rail_load.c`, `rail_inputs.c`, `rail_eval.c`, `rail_figures.c`, `rail_budget.c`, `rail_requirements.c`, `rail_signal.c`, `rail_order.c`, `rail_text.c`, `rail_report.c` and `rail_cli.c`. |
+| Headers | 59 | 55 before ticket #18 plus 4: `rail.h`, `rail_eval.h`, `rail_math.h` and `rail_model.h`. |
+| Owned static and coverage sources | 84 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the JSON tree, the JSON writer, the plan, circuit, requirement and record loaders, the units, the bounded file reader and the FNV-1a hash are the existing ones. `part_record.c` gives its digest of a JSON object and two text checks to the rail model.
+- **Exact values:** `rail_math.c` uses 64-bit integers with checked addition and subtraction. A product has 128 bits in two words, and the division has 64 fixed steps. It rounds one time in the direction that the caller gives. There is no floating-point number (CERT INT30-C and INT32-C apply, FLP30-C does not).
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The passes over the rails stop after at most one pass for each rail, and what remains is a source cycle. The chain of start events stops after 32 rails. The operation object has about 18 MB of zero storage in `rail_cli.c`, and the MCP server has one in the union of its operations.
+- **Stack:** the largest frame of the new sources is 4240 bytes, in `cp_rail_check_signals`. The deepest path is `cp_rail_cli_run` with 20384 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call. They use the bounded reader and the path functions of `platform/`.
+- **Dependencies of a result:** each rule reads a fact through a function of `rail_eval.h` that records it. A rule that reads a fact directly would give a wrong partial evaluation. The random test compares a partial evaluation with a full one. No tool proves that a later rule obeys this.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** a digest finds accidental changes. It does not resist a person who makes a collision on purpose, and it does not prove who wrote a review.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
