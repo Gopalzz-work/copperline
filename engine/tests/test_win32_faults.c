@@ -5,8 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "../src/circuit_inspect.h"
 #include "../src/cp_limits.h"
 #include "../src/platform/platform.h"
+#include "../src/status.h"
 #include "../src/text.h"
 
 enum {
@@ -19,7 +21,15 @@ bool cp_test_normalize_final_path(const wchar_t *full, size_t count,
                                   char out[CP_PATH_CAP]);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
 void cp_test_set_capture_hook(void (*hook)(void));
+
+static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static const char CIRCUIT_FILE_JSON[] =
+    "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+    "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
 
 static int fail_text(const char *label, const char *what)
 {
@@ -842,6 +852,84 @@ static void remove_quiet(const char *path, bool directory)
     }
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_ok(const char *path, const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    if (!cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_OK
+        || g_circuit_inspect.graph.component_count != 1U
+        || g_circuit_inspect.graph.pin_count != 1U) {
+        return fail_text(label, "control inspection failed");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_unreadable(const char *path,
+                                             const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    if (cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_INPUT
+        || strcmp(g_circuit_inspect.error.category, "invalid_input") != 0
+        || strcmp(g_circuit_inspect.error.reason, "unreadable_input") != 0
+        || g_circuit_inspect.error.message[0] == '\0'
+        || g_circuit_inspect.error.recovery[0] == '\0'
+        || g_circuit_inspect.graph.component_count != 0U
+        || g_circuit_inspect.graph.pin_count != 0U
+        || g_circuit_inspect.graph.net_count != 0U
+        || g_circuit_inspect.graph.net_pin_count != 0U) {
+        return fail_text(label, "unexpected failure state or partial graph");
+    }
+    return 0;
+}
+
+static int expect_circuit_close_count(unsigned expected, const char *label)
+{
+    if (cp_test_file_close_count() != expected) {
+        return fail_text(label, "unexpected file close count");
+    }
+    return 0;
+}
+
+static int run_circuit_file_fault_test(void)
+{
+    const char *label = "windows circuit inspect file failures";
+    char dir[CP_PATH_CAP] = {0};
+    char path[CP_PATH_CAP] = {0};
+    if (!make_temp_dir(dir) || !cp_path_join(path, dir, "circuit.json")
+        || !write_file(path, CIRCUIT_FILE_JSON)) {
+        remove_quiet(dir, true);
+        return fail_text(label, "fixture setup failed");
+    }
+    cp_test_reset_file_close_count();
+    int failures = expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect control");
+    cp_test_reset_file_close_count();
+    cp_test_fail_next_file_read();
+    failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect read failure");
+    cp_test_reset_file_close_count();
+    failures += expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect read control");
+    cp_test_reset_file_close_count();
+    cp_test_fail_next_file_close();
+    failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect close failure");
+    cp_test_reset_file_close_count();
+    failures += expect_circuit_inspect_ok(path, label);
+    failures += expect_circuit_close_count(1U, "windows circuit inspect close control");
+    cp_test_reset_file_close_count();
+    remove_quiet(path, false);
+    remove_quiet(dir, true);
+    return failures;
+}
+
 static int check_case_escape_results(const char *label, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
                                      const char *sibling, const char *secret)
 {
@@ -878,11 +966,11 @@ static int check_case_escape_results(const char *label, const char *root, // NOL
 
 static int check_case_sensitive_escape(const char *label)
 {
-    char parent[CP_PATH_CAP];
-    char root[CP_PATH_CAP];
-    char sibling[CP_PATH_CAP];
-    char inside[CP_PATH_CAP];
-    char secret[CP_PATH_CAP];
+    char parent[CP_PATH_CAP] = {0};
+    char root[CP_PATH_CAP] = {0};
+    char sibling[CP_PATH_CAP] = {0};
+    char inside[CP_PATH_CAP] = {0};
+    char secret[CP_PATH_CAP] = {0};
     if (!make_temp_dir(parent)) {
         return fail_text(label, "case parent setup failed");
     }
@@ -910,9 +998,9 @@ static int check_case_sensitive_escape(const char *label)
 
 static int check_case_insensitive_control(const char *label)
 {
-    char normal[CP_PATH_CAP];
-    char mixed_dir[CP_PATH_CAP];
-    char mixed_file[CP_PATH_CAP];
+    char normal[CP_PATH_CAP] = {0};
+    char mixed_dir[CP_PATH_CAP] = {0};
+    char mixed_file[CP_PATH_CAP] = {0};
     if (!make_temp_dir(normal) || !cp_path_join(mixed_dir, normal, "MixedRoot")
         || !cp_path_join(mixed_file, mixed_dir, "Inside.txt")
         || CreateDirectoryA(mixed_dir, NULL) == 0
@@ -1415,6 +1503,7 @@ int main(int argc, char **argv)
     failures += run_stage_handle_isolation_test();
     failures += run_stage_publish_ref_test();
     failures += run_capture_redirect_test();
+    failures += run_circuit_file_fault_test();
     failures += run_spawn_args_test();
     if (failures != 0) {
         return 1;

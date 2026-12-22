@@ -93,6 +93,8 @@ run_logged cmake --build "$build" --target copperline-fuzz-parser
 modes=(
   json-project
   json-profile
+  json-scan
+  circuit-json
   sheet
   sheet-header
   adapter

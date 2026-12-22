@@ -47,6 +47,11 @@ sources=(
   engine/src/kicad_adapter.c
   engine/src/sexpr.c
   engine/src/json_parse.c
+  engine/src/json_scan.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c
   engine/src/report.c
   engine/src/text.c
   engine/src/platform/posix.c

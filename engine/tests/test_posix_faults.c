@@ -10,6 +10,7 @@
 #include <sys/prctl.h>
 #endif
 #include <unistd.h>
+#include "../src/circuit_inspect.h"
 #include "../src/cp_limits.h"
 #include "../src/platform/platform.h"
 #include "../src/status.h"
@@ -23,6 +24,14 @@ unsigned cp_test_capture_events(void);
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
 void cp_test_set_rename_unsupported(bool unavailable);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
+
+static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static const char CIRCUIT_FILE_JSON[] =
+    "[{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"},"
+    "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1}]";
 size_t cp_test_scan_standard(const char *const *paths, size_t path_count,
                              CpDiscoveredCli *out, size_t max);
 
@@ -271,6 +280,113 @@ static int write_test_file(const char *path, const char *text, // NOLINT(bugpron
         ok = false;
     }
     return ok ? 0 : fail_text(label, "write file failed");
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_ok(const char *path, const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    if (!cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_OK
+        || g_circuit_inspect.graph.component_count != 1U
+        || g_circuit_inspect.graph.pin_count != 1U) {
+        return fail_text(label, "control inspection failed");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_circuit_inspect_file_error(const char *path, const char *root,
+                                             const char *reason, const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = root;
+    if (cp_circuit_inspect_file(&request, &g_circuit_inspect)
+        || g_circuit_inspect.error.status != CP_STATUS_INPUT
+        || strcmp(g_circuit_inspect.error.category, "invalid_input") != 0
+        || strcmp(g_circuit_inspect.error.reason, reason) != 0
+        || g_circuit_inspect.error.message[0] == '\0'
+        || g_circuit_inspect.error.recovery[0] == '\0'
+        || g_circuit_inspect.graph.component_count != 0U
+        || g_circuit_inspect.graph.pin_count != 0U
+        || g_circuit_inspect.graph.net_count != 0U
+        || g_circuit_inspect.graph.net_pin_count != 0U) {
+        return fail_text(label, "unexpected failure state or partial graph");
+    }
+    return 0;
+}
+
+static int expect_circuit_close_count(unsigned expected, const char *label)
+{
+    if (cp_test_file_close_count() != expected) {
+        return fail_text(label, "unexpected file close count");
+    }
+    return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int circuit_inspect_root_case(const char *dir, const char *path,
+                                     const char *label)
+{
+    if (geteuid() == 0) {
+        return 0;
+    }
+    if (chmod(dir, 0) != 0) {
+        return fail_text(label, "chmod 000 failed");
+    }
+    int failure = expect_circuit_inspect_file_error(path, dir, "invalid_path",
+                                                    label);
+    if (chmod(dir, S_IRWXU) != 0) {
+        failure += fail_text(label, "chmod restore failed");
+    }
+    return failure;
+}
+
+static int run_circuit_file_fault_test(void)
+{
+    const char *label = "circuit inspect file failures";
+    char dir[] = "/tmp/copperline-circuit-fault-XXXXXX";
+    char path[CP_PATH_CAP] = {0};
+    if (mkdtemp(dir) == NULL) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    int failure = 0;
+    if (!cp_path_join(path, dir, "circuit.json")
+        || write_test_file(path, CIRCUIT_FILE_JSON, label) != 0) {
+        cleanup_quiet(dir, true);
+        return fail_text(label, "fixture write failed");
+    }
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect control");
+    cp_test_reset_faults();
+    cp_test_fail_next_file_read();
+    failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
+                                                 label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read failure");
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect read control");
+    cp_test_reset_faults();
+    cp_test_fail_next_file_close();
+    failure += expect_circuit_inspect_file_error(path, NULL, "unreadable_input",
+                                                 label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close failure");
+    cp_test_reset_faults();
+    failure += expect_circuit_inspect_ok(path, label);
+    failure += expect_circuit_close_count(1U, "circuit inspect close control");
+    cp_test_reset_faults();
+    failure += circuit_inspect_root_case(dir, path, label);
+    if (unlink(path) != 0) {
+        failure += fail_text(label, "unlink failed");
+    }
+    if (cleanup_result(dir, true) != 0) {
+        failure += fail_text(label, "rmdir failed");
+    }
+    return failure;
 }
 
 static bool canonicalize_fixture_root(char path[CP_PATH_CAP])
@@ -3864,6 +3980,7 @@ int main(int argc, char **argv)
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
+    failures += run_circuit_file_fault_test();
     failures += run_rename_no_replace_test();
     failures += run_rename_fail_closed_test();
     failures += run_write_adapter_tests();

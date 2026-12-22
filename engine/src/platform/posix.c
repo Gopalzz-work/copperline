@@ -35,6 +35,8 @@ static unsigned cp_test_write_eintr_remaining; // NOLINT(cppcoreguidelines-avoid
 static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
 void cp_test_set_eintr(unsigned count);
@@ -45,6 +47,8 @@ void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
 bool cp_test_close_fault(const CpPlatformFile *file);
 void cp_test_set_rename_unsupported(bool unavailable);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
 
 void cp_test_set_rename_unsupported(bool unavailable)
 {
@@ -167,6 +171,18 @@ void cp_test_reset_faults(void)
     cp_test_write_eintr_remaining = 0U;
     cp_test_short_writes = 0U;
     cp_test_rename_unavailable = false;
+    cp_test_file_read_failures = 0U;
+    cp_test_file_close_failures = 0U;
+}
+
+void cp_test_fail_next_file_read(void)
+{
+    cp_test_file_read_failures = 1U;
+}
+
+void cp_test_fail_next_file_close(void)
+{
+    cp_test_file_close_failures = 1U;
 }
 
 void cp_test_set_eintr(unsigned count)
@@ -734,6 +750,12 @@ CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
     if (file == NULL || file->fd < 0 || buffer == NULL || cap == 0U || got == NULL) {
         return CP_FILE_UNREADABLE;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_file_read_failures > 0U) {
+        cp_test_file_read_failures--;
+        return CP_FILE_UNREADABLE;
+    }
+#endif
     ssize_t result = read_bounded_retry(file->fd, buffer, cap);
     if (result < 0) {
         return CP_FILE_UNREADABLE;
@@ -754,6 +776,10 @@ bool cp_platform_file_close(CpPlatformFile *file)
     file->fd = -1;
 #ifdef COPPERLINE_TEST_FAULTS
     bool fault = cp_test_close_fault(file);
+    if (cp_test_file_close_failures > 0U) {
+        cp_test_file_close_failures--;
+        fault = true;
+    }
     return (bool)(result == 0 && !fault);
 #else
     return result == 0;
