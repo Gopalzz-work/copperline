@@ -37,9 +37,15 @@ cp_assert_match("${settings}" "^LC_ALL=C\nLANGUAGE=\nKICAD10_SYMBOL_DIR=[^\n]*st
 file(SHA256 "${base}/expect.json" first)
 refused("no replacement" 2 destination_exists generate expectation
   --project "${base}/project" --output "${base}/expect.json")
+# A name without a directory is a file in the working directory.
 copperline("same baseline" 0 generate expectation --project "${base}/project"
-  --output "${base}/expect-2.json")
-cp_assert_file_equal("${base}/expect.json" "${base}/expect-2.json" "baseline")
+  --output expect-2.json)
+cp_assert_file_equal("${base}/expect.json" "${base}/cwd/expect-2.json" "baseline")
+file(REMOVE "${base}/cwd/expect-2.json")
+foreach(name IN ITEMS "no-directory/new.json" "new/")
+  refused("output '${name}'" 2 destination_exists generate expectation
+    --project "${base}/project" --output "${name}")
+endforeach()
 
 # The same project. Each part of the check has a result.
 design("same" 0 pass 0)

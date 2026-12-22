@@ -200,6 +200,21 @@ static bool design_expectation(CpCheck *c, const Arguments *a,
     return add_inputs(c, a->input);
 }
 
+/* A name without a directory is in the working directory. */
+static bool split_output(char parent[CP_PATH_CAP], char name[CP_NAME_CAP],
+                         const char *output)
+{
+    char local[CP_PATH_CAP];
+    CpText text;
+    if (cp_path_split_parent(parent, name, output)) {
+        return true;
+    }
+    cp_text_init(&text, local, sizeof local);
+    cp_text_add(&text, "./");
+    cp_text_add(&text, output);
+    return (bool)(!text.failed && cp_path_split_parent(parent, name, local));
+}
+
 /* The directory of the output must exist, and the file must not. */
 static bool store_output(CpCheck *c, const char *output, size_t length)
 {
@@ -208,7 +223,7 @@ static bool store_output(CpCheck *c, const char *output, size_t length)
     char path[CP_PATH_CAP];
     char name[CP_NAME_CAP];
     CpPlatformFile file = {-1, NULL, false, {0}};
-    if (!cp_path_split_parent(raw, name, output)
+    if (!split_output(raw, name, output)
         || !cp_platform_canonical(parent, raw)
         || !cp_path_join(path, parent, name)
         || cp_platform_entry_kind(path) != CP_ENTRY_NONE) {
