@@ -49,6 +49,8 @@ typedef struct {
     unsigned schematic_format;
     CpToolchain toolchain;
     CpSheetRecord sheets[CP_MAX_SHEETS];
+    /* Work storage for the child sheets of the sheet that is read. */
+    ParsedChildSheet children[CP_MAX_SHEETS];
     size_t sheet_count;
     ParsedPart parts[CP_MAX_PARTS];
     int part_sheet[CP_MAX_PARTS];

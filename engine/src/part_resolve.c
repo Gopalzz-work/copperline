@@ -1,5 +1,6 @@
 #include "part_resolve.h"
 #include "inspect.h"
+#include "platform/platform.h"
 #include "text.h"
 
 enum {
@@ -403,11 +404,15 @@ static void count_required(CpPartOpenList *open)
     }
 }
 
-/* A statement never rejects a compatible symbol. */
+/* A statement never rejects a compatible symbol. The caller can stop the
+ * comparison of a long list. Then the statement is not accepted. */
 static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
                                        const CpPartOpenList *open)
 {
     for (size_t i = 0U; i < rejection->named_count; ++i) {
+        if (cp_platform_interrupted()) {
+            return CP_REJECTION_NOT_COMPARED;
+        }
         if (find_open(open, rejection->named[i]) == NULL) {
             return CP_REJECTION_CONTRADICTORY;
         }
@@ -418,8 +423,13 @@ static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
         if (item->compatible && item->fit != CP_FIT_EXCLUDED) {
             return CP_REJECTION_CONTRADICTORY;
         }
-        if (cp_part_needs_entry(item)
-            && !is_named(rejection, item->library_id)) {
+        if (!cp_part_needs_entry(item)) {
+            continue;
+        }
+        if (cp_platform_interrupted()) {
+            return CP_REJECTION_NOT_COMPARED;
+        }
+        if (!is_named(rejection, item->library_id)) {
             status = CP_REJECTION_PARTIAL;
         }
     }

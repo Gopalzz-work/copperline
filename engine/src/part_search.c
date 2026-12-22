@@ -1,5 +1,6 @@
 #include "inspect.h"
 #include "part_resolve.h"
+#include "platform/platform.h"
 #include "text.h"
 
 /* Search the installed symbol libraries. The installed library table gives the
@@ -12,6 +13,9 @@ enum {
     TIER_SIMILAR = 64,
     TIER_UNLISTED = 65
 };
+
+/* The number of symbols between two interrupt checks. */
+enum { INTERRUPT_STEP = 8 };
 
 typedef struct {
     const CpPartRecord *record;
@@ -71,6 +75,16 @@ static void problem(const Search *s, const char *code, const char *message) // N
 {
     cp_part_note(&s->search->problems, code,
                  s->row == NULL ? "sym-lib-table" : s->row->name, message);
+}
+
+/* A stopped search is never complete. */
+static bool stopped(const Search *s, size_t index)
+{
+    if (index % (size_t)INTERRUPT_STEP != 0U || !cp_platform_interrupted()) {
+        return false;
+    }
+    problem(s, "interrupted", "The caller stopped the search.");
+    return true;
 }
 
 static void read_problem(const Search *s, CpReadStatus status)
@@ -153,7 +167,7 @@ static bool read_entries(const Search *s)
     for (size_t i = 0U; i <= (size_t)CP_KLIB_MAX_SYMBOLS
                         && status == CP_KLIB_OK; ++i) {
         status = cp_klib_reader_next(&work->reader, &work->symbol);
-        if (status == CP_KLIB_OK && !add_entry(s)) {
+        if (status == CP_KLIB_OK && (stopped(s, i) || !add_entry(s))) {
             return false;
         }
     }
@@ -519,6 +533,9 @@ static bool search_library(Search *s, const char *directory)
     }
     bool ok = true;
     for (size_t i = 0U; i < s->work->entry_count; ++i) {
+        if (stopped(s, i)) {
+            return false;
+        }
         ok = (bool)(examine(s, i) && ok);
     }
     s->search->reviewed_library_read =
@@ -580,6 +597,9 @@ void cp_part_search_run(const CpPartRecord *record, const char *share,
     search->libraries = work->table.count;
     for (size_t i = 0U; i < work->table.count; ++i) {
         s.row = &work->table.rows[i];
+        if (stopped(&s, 0U)) {
+            return;
+        }
         if (search_library(&s, directory)) {
             search->libraries_read++;
         }

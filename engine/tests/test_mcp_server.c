@@ -370,14 +370,22 @@ static void test_cancel_at_each_poll(void)
     /* Each poll of the operation reads the clock. The poll after it does not. */
     check(script.late_at_write == 1U, "each poll",
           "one poll comes after the last step of the operation");
+    static char expected[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    check(run_text(CALL("2", "check_requirements", CHECK_ONE)) == 0
+          && script.output_length < sizeof expected, "each poll", "next call");
+    memcpy(expected, output, script.output_length + 1U);
     for (size_t hold = 0U; hold <= polls && hold < 1000U; ++hold) {
         begin();
-        script.steps[0].text = CALL("1", "check_requirements", CHECK_ONE);
+        script.steps[0].text = CALL("1", "check_requirements", CHECK_ONE)
+            CALL("2", "check_requirements", CHECK_ONE);
         script.steps[1] = (Step){CANCEL("1"), true, false, false, 0U};
         script.hold = hold;
         check(run() == 0, "each poll", "exit");
         check(has("\"id\":1,") == (hold == polls), "each poll",
               "only a cancellation after the answer has no effect");
+        const char *next = strstr(output, "{\"jsonrpc\":\"2.0\",\"id\":2,");
+        check(next != NULL && strcmp(next, expected) == 0, "each poll",
+              "the next call has no data of the stopped call");
     }
 }
 

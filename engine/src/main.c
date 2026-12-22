@@ -14,6 +14,8 @@
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
+/* One process runs one command. The state is too large for the stack. */
+static CpContext g_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static size_t text_len(const char *text, size_t cap)
@@ -204,23 +206,23 @@ static int roundtrip_parse(CpContext *context, int argc, char **argv,
 
 static int roundtrip_cli(int argc, char **argv)
 {
-    CpContext context;
-    cp_context_init(&context);
+    CpContext *context = &g_context;
+    cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
                                   CP_RT_MODE_ROUND_TRIP};
-    int parsed = roundtrip_parse(&context, argc, argv, &args, &request);
+    int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
     }
     CpRoundtripResult result;
     cp_roundtrip_result_init(&result);
-    int status = cp_roundtrip_run(&context, &request, &result) ? 0
-        : (int)context.error.status;
+    int status = cp_roundtrip_run(context, &request, &result) ? 0
+        : (int)context->error.status;
     if (status < 0) {
         status = 1;
     }
-    if (!cp_roundtrip_report_write(&context, &result, stdout)
+    if (!cp_roundtrip_report_write(context, &result, stdout)
         || fflush(stdout) != 0) {
         return 1;
     }
@@ -340,8 +342,8 @@ static int run_circuit_inspect(const char *path)
 
 int copperline_main(int argc, char **argv)
 {
-    CpContext context;
-    cp_context_init(&context);
+    CpContext *context = &g_context;
+    cp_context_init(context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
         if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
             || fflush(stdout) != 0) {
@@ -369,20 +371,20 @@ int copperline_main(int argc, char **argv)
         return cp_mcp_cli_run(argc, argv);
     }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
-        return usage_error(&context, "usage",
+        return usage_error(context, "usage",
             "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>', 'copperline check requirements <file>' or --help.");
     }
     CpInspectRequest request = {NULL, NULL, NULL, NULL};
     const char *circuit_json = NULL;
-    int parsed = parse_args(&context, argc, argv, &request, &circuit_json);
+    int parsed = parse_args(context, argc, argv, &request, &circuit_json);
     if (parsed >= 0) {
         return parsed;
     }
     if (circuit_json != NULL) {
         return run_circuit_inspect(circuit_json);
     }
-    int status = cp_inspect_run(&context, &request);
-    if (!cp_report_write(&context, stdout) || fflush(stdout) != 0) {
+    int status = cp_inspect_run(context, &request);
+    if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
     return status;

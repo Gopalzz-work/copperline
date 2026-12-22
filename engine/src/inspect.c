@@ -663,7 +663,7 @@ static bool process_sheet(CpContext *context, size_t index, CpSheetFormatMode mo
     if (!read_sheet_relative(context, context->sheets[index].file, &len)) {
         return false;
     }
-    ParsedChildSheet children[CP_MAX_SHEETS];
+    ParsedChildSheet *children = context->children;
     size_t part_start = context->part_count;
     size_t label_start = context->label_count;
     ParsedPart *parts = part_start < CP_MAX_PARTS
