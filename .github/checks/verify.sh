@@ -15,6 +15,43 @@ native_path() {
   printf '%s/%s\n' "$(native_dir "$dir")" "$base"
 }
 
+# Name the tests that failed, or the test that ran when the log stopped. The
+# checker stops the complete CTest command after 300 seconds, and CTest then
+# writes no summary. The output has at most 7000 bytes.
+show_ctest_state() {
+  local log="$1"
+  grep -qE '^ *Start +[0-9]+: ' -- "$log" || return 0
+  {
+    echo "--- CTest state ---"
+    awk '
+      /^ *Start +[0-9]+: / { running = $0; sub(/^ */, "", running) }
+      /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+        running = ""; done++
+        if (match($0, /[0-9.]+ sec/)) {
+          seconds += substr($0, RSTART, RLENGTH - 4)
+        }
+        if ($0 !~ / Passed /) { failed[++bad] = $0 }
+      }
+      /tests? failed out of/ { summary = $0 }
+      END {
+        printf "completed tests: %d in %.1f seconds\n", done, seconds
+        for (i = 1; i <= bad && i <= 20; i++) print "failed: " failed[i]
+        if (summary != "") print summary
+        else print "CTest stopped without a summary (time limit or crash)."
+        if (running != "") print "running at the end: " running
+      }' "$log" | cut -c1-200
+    echo "slowest tests (seconds):"
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: +([A-Za-z0-9_]+).* ([0-9.]+) sec.*/\2 \1/p' \
+      "$log" | sort -rn | sed -n '1,8p'
+    local number
+    sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#([0-9]+): .*(Failed|Timeout|Exception|Not Run).*/\1/p' \
+      "$log" | sed -n '1,3p' | while IFS= read -r number; do
+      echo "last output of test #${number}:"
+      grep -E "^${number}: " -- "$log" | tail -n 8 | cut -c1-160
+    done
+  } | head -c 7000 || true
+}
+
 show_local_failure() {
   local reason="$1"
   local out="evidence/local-diagnostics.log"
@@ -42,6 +79,7 @@ show_local_failure() {
           [[ -n "$log_path" ]] || continue
           echo "--- log: ${log_path} ---"
           if [[ -f "$log_path" ]]; then
+            show_ctest_state "$log_path" || true
             size=$(wc -c < "$log_path" || echo 0)
             if (( size <= 32768 )); then
               cat -- "$log_path" || true
@@ -153,10 +191,12 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log
+local_start=$SECONDS
 set +e
 ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
 local_status=$?
 set -e
+echo "c-cpp local: $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
 if [[ $local_status -ne 0 ]]; then
   show_local_failure "c-cpp local exited with status ${local_status}"
   exit 1
