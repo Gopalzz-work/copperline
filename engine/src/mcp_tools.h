@@ -13,7 +13,8 @@ enum {
     CP_MCP_TOOL_COUNT = 6,
     CP_MCP_MAX_PARAMETERS = 3,
     CP_MCP_MAX_OUTSTANDING = 64,
-    CP_MCP_MAX_CLAIMS = 4,
+    CP_MCP_MAX_CLAIMS = 40,
+    CP_MCP_CLAIM_ID_CAP = 128,
     CP_MCP_ITEM_CAP = 384,
     CP_MCP_REPORT_MAX = 4194304
 };
@@ -73,14 +74,17 @@ typedef struct {
 } CpMcpItem;
 
 typedef struct {
-    const char *id;
+    char id[CP_MCP_CLAIM_ID_CAP];
     char value[CP_MCP_ITEM_CAP];
     const char *message;
 } CpMcpClaim;
 
 /* The result of one call. The counts include the items that are not stored.
  * outstanding_more is true when the operation itself stopped its list early.
- * report_bytes is the full size of the report, also when it did not fit. */
+ * report_bytes is the full size of the report, also when it did not fit.
+ * miss_basis says what a confirmed miss rests on, or is empty. open_symbols is
+ * the full number of stock symbols that no proof rules out, and has_open is
+ * true when a part check compared the symbols. */
 typedef struct {
     CpStatus status;
     bool ok;
@@ -94,6 +98,9 @@ typedef struct {
     bool outstanding_more;
     CpMcpClaim claims[CP_MCP_MAX_CLAIMS];
     size_t claim_count;
+    char miss_basis[24];
+    size_t open_symbols;
+    bool has_open;
     CpError error;
     size_t report_bytes;
     size_t report_limit;

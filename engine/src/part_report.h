@@ -12,4 +12,13 @@ bool cp_part_report_write_sink(const CpPartCheck *check, CpSink *sink);
 
 const char *cp_part_report_summary(const CpPartCheck *check);
 
+/* What the check did not examine: the items of not_checked in the report. */
+enum { CP_PART_MAX_LIMITS = 12 };
+typedef struct {
+    const char *code;
+    const char *message;
+} CpPartLimit;
+size_t cp_part_report_limits(const CpPartCheck *check,
+                             CpPartLimit limits[CP_PART_MAX_LIMITS]);
+
 #endif

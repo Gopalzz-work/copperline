@@ -83,7 +83,8 @@ function(expect_open label id state)
     state "${state}")
 endfunction()
 
-# Each part note and each issue of the report has one open item.
+# Each part note, each issue and each limit of the report has one open item. The
+# open symbols of an unresolved check have one more, with their full number.
 function(expect_part_items label)
   set(expected 0)
   foreach(list IN ITEMS missing_information conflicts blockers)
@@ -108,8 +109,48 @@ function(expect_part_items label)
       math(EXPR index "${index}+1")
     endwhile()
   endforeach()
+  string(JSON count LENGTH "${out}" not_checked)
+  math(EXPR expected "${expected}+${count}")
+  set(index 0)
+  while(index LESS count)
+    string(JSON code GET "${out}" not_checked ${index} code)
+    string(JSON message GET "${out}" not_checked ${index} message)
+    cp_part_find("${envelope}" "${label}" outstanding -- id
+      "not_checked:${code}" state not_checked reason "${code}" message
+      "${message}")
+    math(EXPR index "${index}+1")
+  endwhile()
+  string(JSON count GET "${out}" open_symbols count)
+  string(JSON status GET "${out}" search status)
+  if(status STREQUAL "not_run")
+    cp_json_assert_type("${envelope}" "NULL" "${label}: open symbols"
+      open_symbol_count)
+  else()
+    cp_json_assert_eq("${envelope}" "${count}" "${label}: open symbols"
+      open_symbol_count)
+  endif()
+  string(JSON outcome GET "${out}" outcome)
+  if(outcome STREQUAL "unresolved_evidence" AND count GREATER 0)
+    math(EXPR expected "${expected}+1")
+    string(JSON id GET "${out}" part orderable_id)
+    cp_part_find("${envelope}" "${label}" outstanding -- id
+      "open_symbols:${id}" state blocked reason open_symbols)
+    string(JSON message GET "${envelope}" outstanding ${found_index} message)
+    cp_assert_match("${message}" " ${count} stock symbols" "${label}")
+  endif()
   cp_json_assert_eq("${envelope}" "${expected}" "${label}: open items"
     outstanding_count)
+endfunction()
+
+# The basis of a miss comes from the binding. All other results have none.
+function(expect_basis label basis)
+  string(JSON found ERROR_VARIABLE none GET "${out}" binding miss_basis)
+  if(basis STREQUAL "")
+    cp_json_assert_type("${envelope}" "NULL" "${label}: basis" miss_basis)
+  else()
+    cp_assert_eq("${found}" "${basis}" "${label}: basis of the report")
+    cp_json_assert_eq("${envelope}" "${basis}" "${label}: basis" miss_basis)
+  endif()
 endfunction()
 
 # Inspections and the installation inventory
@@ -187,6 +228,15 @@ expect_result("measurement in the limits" pass ON)
 cp_json_assert_eq("${envelope}" "0" "no open item" outstanding_count)
 cp_part_find("${envelope}" "measurement claim" unverified_claims -- id
   measurements value caller)
+# The file states who answered a question. A pass can rest on this statement.
+cp_part_find("${envelope}" "recorded answer" unverified_claims -- id
+  recorded_resolution:PWR-01/nominal value "engineer:review-1")
+file(WRITE "${root}/none.json"
+  "{\"schema\":\"copperline.requirements/1\",\"requirements\":[]}")
+compare("file without a requirement" "" check_requirements
+  [=[{"file":"none.json"}]=] check requirements "${root}/none.json")
+expect_result("file without a requirement" incomplete OFF)
+expect_open("file without a requirement" "not_checked:requirements" not_checked)
 compare("measurement above the limit" "" check_requirements
   [=[{"file":"requirements/requirements-resolved.json","measurements":[{"requirement_id":"PWR-01","point":"nominal","value":900,"unit":"V"}]}]=]
   check requirements "${resolved}" --measure PWR-01 nominal 900 V)
@@ -223,6 +273,8 @@ compare("matched part" "${kicad}" check_part
   check part "${root}/parts/dual-amplifier.json")
 expect_result("matched part" pass ON)
 expect_part_items("matched part")
+expect_basis("matched part" "")
+expect_open("matched part" "not_checked:source_document" not_checked)
 string(JSON binding GET "${out}" binding)
 file(WRITE "${root}/parts/binding.json" "${binding}")
 compare("current review" "${kicad}" check_part
@@ -230,6 +282,9 @@ compare("current review" "${kicad}" check_part
   check part "${root}/parts/dual-amplifier.json"
   --reviewed "${root}/parts/binding.json")
 expect_result("current review" pass ON)
+string(JSON digest GET "${binding}" digest)
+cp_part_find("${envelope}" "reviewed binding" unverified_claims -- id
+  reviewed_binding value "${digest}")
 compare("other part for the review" "${kicad}" check_part
   [=[{"record":"parts/resistor.json","reviewed":"parts/binding.json"}]=]
   check part "${root}/parts/resistor.json"
@@ -240,6 +295,8 @@ compare("confirmed miss" "${kicad}" check_part
   [=[{"record":"parts/no-stock-symbol.json"}]=]
   check part "${root}/parts/no-stock-symbol.json")
 expect_result("confirmed miss" fail ON)
+expect_part_items("confirmed miss")
+expect_basis("confirmed miss" proved_differences)
 cp_part_record(resistor "${root}/parts/incomplete.json"
   "\"manufacturer\"" "\"note\"")
 compare("rejected record" "${kicad}" check_part
@@ -251,11 +308,19 @@ compare("missing evidence" "${kicad}" check_part
   [=[{"record":"parts/omitted.json"}]=] check part "${root}/parts/omitted.json")
 expect_result("missing evidence" incomplete OFF)
 expect_part_items("missing evidence")
+# No proof rules out a symbol with other pin names.
+set(open_edits "CPD100-0603" "ZQ77-1" "\"D\"" "\"D9\"" "Device:D" "Device:D9"
+  "\"function\": \"K\"" "\"function\": \"CAT\""
+  "\"function\": \"A\"" "\"function\": \"AN\"")
+cp_part_record(diode "${root}/parts/open.json" ${open_edits})
 compare("open symbols" "${kicad}" check_part
-  [=[{"record":"parts/diode.json","open_symbols":true}]=]
-  check part "${root}/parts/diode.json" --open-symbols)
+  [=[{"record":"parts/open.json","open_symbols":true}]=]
+  check part "${root}/parts/open.json" --open-symbols)
 cp_json_assert_type("${out}" "ARRAY" "open symbols" open_symbols symbols)
 set(diode_report "${out}")
+expect_result("open symbols" incomplete OFF)
+expect_part_items("open symbols")
+expect_basis("open symbols" "")
 compare("part without an installation" "" check_part
   [=[{"record":"parts/resistor.json","open_symbols":false}]=]
   check part "${root}/parts/resistor.json")
@@ -269,7 +334,7 @@ compare("absent review" "${kicad}" check_part
   --reviewed "${root}/parts/absent.json")
 
 # The reviewer of a record is a claim of the record.
-cp_part_record(diode "${root}/parts/rejected.json")
+cp_part_record(diode "${root}/parts/rejected.json" ${open_edits})
 cp_part_reject("${root}/parts/rejected.json" "${diode_report}" "[]")
 compare("reviewed rejection" "${kicad}" check_part
   [=[{"record":"parts/rejected.json"}]=]
@@ -277,6 +342,72 @@ compare("reviewed rejection" "${kicad}" check_part
 cp_part_find("${envelope}" "reviewer claim" unverified_claims -- id
   reviewed_rejection value "R. Example")
 expect_part_items("reviewed rejection")
+expect_result("reviewed rejection" fail ON)
+expect_basis("reviewed rejection" reviewed_rejection)
+expect_open("reviewed rejection" "not_checked:reviewed_rejection" not_checked)
+
+# A statement that is not accepted never gives a miss, and says why.
+foreach(row IN ITEMS "stale_rejection|synthetic data sheet|other data sheet"
+    "contradictory_rejection|\"named_symbols\": []|\"named_symbols\": [\"Device:None\"]")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 code)
+  list(GET row 1 from)
+  list(GET row 2 to)
+  file(READ "${root}/parts/rejected.json" text)
+  string(FIND "${text}" "${from}" position)
+  if(position EQUAL -1)
+    cp_fail("the statement has no text: ${from}")
+  endif()
+  string(REPLACE "${from}" "${to}" text "${text}")
+  file(WRITE "${root}/parts/refused.json" "${text}")
+  compare("${code}" "${kicad}" check_part [=[{"record":"parts/refused.json"}]=]
+    check part "${root}/parts/refused.json")
+  expect_result("${code}" incomplete OFF)
+  expect_part_items("${code}")
+  expect_basis("${code}" "")
+  expect_open("${code}" "blocker:${code}:ZQ77-1" blocked)
+endforeach()
+
+# More open symbols than named_symbols can hold, and a report that is larger
+# than the limit. The result keeps the counts and says how to continue.
+cp_part_install("${base}/large")
+set(library "${base}/large/share/kicad/symbols/Copperline_Large.kicad_sym")
+set(symbols "")
+foreach(index RANGE 1 1025)
+  string(APPEND symbols "(symbol \"L${index}\" (property \"ki_fp_filters\" \"Other*\") (symbol \"L${index}_1_1\" (pin passive line (at 0 0 0) (length 1) (name \"CAT\") (number \"1\")) (pin passive line (at 9 0 0) (length 1) (name \"AN\") (number \"2\"))))\n")
+endforeach()
+file(WRITE "${library}" "(kicad_symbol_lib (version 20251024) (generator \"case\")\n${symbols})\n")
+cp_part_edit("${base}/large/share/kicad/template/sym-lib-table"
+  "(version 7)" "(version 7)\n  (lib (name \"Copperline_Large\") (type \"KiCad\") (uri \"\${KICAD10_SYMBOL_DIR}/Copperline_Large.kicad_sym\") (options \"\") (descr \"\"))")
+compare("many named symbols" "${base}/large" check_part
+  [=[{"record":"parts/rejected.json"}]=]
+  check part "${root}/parts/rejected.json")
+expect_result("many named symbols" incomplete OFF)
+expect_part_items("many named symbols")
+expect_open("many named symbols" "blocker:named_rejection_limit:ZQ77-1"
+  blocked)
+set(open_count "0")
+string(JSON open_count GET "${out}" open_symbols count)
+set(MCP_OPTIONS --report-limit-bytes 65536)
+mcp_one("${base}/large" "large list" check_part
+  [=[{"record":"parts/rejected.json","open_symbols":true}]=])
+set(MCP_OPTIONS "")
+cp_json_assert_on("${envelope}" "large list" report_truncated)
+cp_json_assert_type("${envelope}" "NULL" "large list" report)
+cp_json_assert_eq("${envelope}" "report_limit" "large list" error reason)
+cp_json_assert_eq("${envelope}" "3" "large list: exit status" exit_status)
+cp_json_assert_eq("${envelope}" "error" "large list" verdict)
+cp_json_assert_eq("${envelope}" "${open_count}" "large list: open symbols"
+  open_symbol_count)
+expect_open("large list" "blocker:named_rejection_limit:ZQ77-1" blocked)
+expect_open("large list" "open_symbols:ZQ77-1" blocked)
+expect_open("large list" "not_checked:operation" not_checked)
+string(JSON recovery GET "${envelope}" error recovery)
+cp_assert_match("${recovery}" "without open_symbols" "large list: recovery")
+string(JSON large_size GET "${envelope}" report_bytes)
+if(large_size LESS 100000)
+  cp_fail("the large report has only ${large_size} bytes")
+endif()
 
 # One server process keeps no state between operations.
 set(calls "")
@@ -318,12 +449,13 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 36)
+if(NOT compare_count EQUAL 40)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)
 cp_assert_unchanged("${kicad_before}" "${kicad_after}" "installation")
-foreach(name IN ITEMS binding incomplete omitted rejected)
+file(REMOVE "${root}/none.json")
+foreach(name IN ITEMS binding incomplete omitted open rejected refused)
   file(REMOVE "${root}/parts/${name}.json")
 endforeach()
 cp_snapshot("${root}" root_after)

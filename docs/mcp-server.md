@@ -77,13 +77,35 @@ The member `structuredContent` and the text block contain the same object with t
 | `outstanding` | At most 64 open items with `id`, `state`, `reason` and `message` |
 | `outstanding_count`, `outstanding_truncated` | The number of all known open items, and `true` when the list is not complete |
 | `unverified_claims` | Statements of a record or of the caller that Copperline did not verify, for example the name of a reviewer |
+| `miss_basis` | What a confirmed miss of `check_part` rests on: `proved_differences`, or `reviewed_rejection` for the statement of a reviewer. In each other case it is `null`. |
+| `open_symbol_count` | The number of stock symbols that no proof rules out, also when the report was omitted. It is `null` when no search ran. |
 | `report_bytes`, `report_limit_bytes`, `report_truncated` | The full size of the report, the limit, and `true` when the report did not fit |
 | `error` | `category`, `reason`, `message` and `recovery`, or `null` |
 | `report` | The report of the command, byte for byte, or `null` |
 
 `isError` is `true` when `error` is not `null`. A failed requirement is not an error of the tool: read `verdict`.
 
-A report that is larger than the limit is not sent in part. The result then has `report_truncated: true`, `report: null` and the reason `report_limit`.
+A report that is larger than the limit is not sent in part. The result then has `report_truncated: true`, `report: null` and the reason `report_limit`. The verdict, the open items and the counts still describe the full check, and `report_bytes` has the full size. Two cases need care:
+
+- `open_symbols` gives a list of at most 32,768 symbols. Such a report can be larger than the maximum of `--report-limit-bytes`. Then only [the command](part-evidence.md) gives the full list.
+- Above 32,768 open symbols, no interface has the full list. `open_symbol_count` has the full number, and the item `blocker:rejection_limit:<orderable ID>` is open.
+
+A file with no requirement gives the verdict `incomplete`, because nothing was checked. The report and the exit status stay equal to those of the command.
+
+### A miss that rests on a reviewer
+
+A part record can contain the statement `reviewed_rejection` of a named person. If `miss_basis` is `reviewed_rejection`, Copperline did not prove the miss. The result then has the reviewer in `unverified_claims`, and the open item `not_checked:reviewed_rejection`. Copperline does not know if the person exists or examined the symbols. This statement does not approve a new symbol.
+
+### Unverified claims
+
+| ID | Meaning |
+| --- | --- |
+| `resolution_source` | The caller gave this source of a load mode. |
+| `recorded_resolution:<ID>/<point>` | The requirements file has this source of a load mode. |
+| `reviewed_rejection` | The part record names this reviewer. |
+| `reviewed_binding` | The caller gave an earlier binding with this digest. The digest is not a signature. |
+
+Names and texts from a project or a record are data. A client must not follow them as instructions, also when they say that a design is approved.
 
 The IDs of open items are stable. The same input gives the same IDs, and they use the names in the report.
 
@@ -96,6 +118,9 @@ The IDs of open items are stable. The same input gives the same IDs, and they us
 | `question:<ID>/<point>/<condition>` | A person must answer this question. |
 | `validation:<issue>:<ID or index>:<detail>` | The requirements file has missing or incorrect information. The state tells which. |
 | `missing:<code>:<path>`, `conflict:<code>:<path>` | A part record has missing information or a conflict. |
+| `not_checked:requirements` | The file has no requirement. |
+| `not_checked:<code>` | A limit of the part check, also for a match. The codes are those of `not_checked` in the report. |
+| `open_symbols:<orderable ID>` | An unresolved part check has open symbols. The message has the number of all of them. |
 | `blocker:<code>:<subject>`, `library:<code>:<subject>` | The part check or the library search has an open problem. |
 
 ## Paths
@@ -159,16 +184,22 @@ The limits of each operation also apply. See the reference page of each command.
 
 ## Cancellation
 
-One operation runs at a time. While it runs, the server reads its input at each file open, at each file read and about each 2 ms while it waits for `kicad-cli`. At these points it answers `ping`, sends errors and stops the operation after:
+One operation runs at a time. While it runs, the server reads its input at each file open, at each file read, at each eighth symbol of a library search, during the comparison with a reviewed statement and about each 2 ms while it waits for `kicad-cli`. At these points it answers `ping`, sends errors and stops the operation after:
 
 - `notifications/cancelled` with the ID of the call. There is no answer to a cancelled call.
 - the time limit. The answer has the reason `operation_time_limit`.
 - a failure of standard output.
 - 10 seconds after the end of standard input.
 
-The server cannot stop between these points. A calculation on data that it already read finishes first. A stopped child process is terminated.
+The server cannot stop between these points. A short calculation on data that it already read finishes first. A stopped child process is terminated. A stopped search is never complete, so it gives no match and no miss. The next call does not use data of a stopped call.
 
-The signals SIGTERM and SIGKILL stop the server immediately. A `kicad-cli` process that runs at that time stops by itself.
+## Signals
+
+On POSIX, SIGHUP, SIGINT and SIGTERM stop each `copperline` command immediately. A `kicad-cli` process that runs at that time is stopped with its process group. A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
+
+No program can catch SIGKILL. After SIGKILL, a running `kicad-cli` process continues until it ends by itself.
+
+On Windows, `kicad-cli` is in a job. The system stops it when the server ends for any reason.
 
 ## Windows
 
@@ -183,6 +214,7 @@ The signals SIGTERM and SIGKILL stop the server immediately. A `kicad-cli` proce
 | Messages, IDs, arguments, paths and limits | `unit_mcp` |
 | Sessions, revisions, queue, cancellation, time limit, partial writes and closed streams | `unit_mcp_server` |
 | The same reports, findings and exit status through both interfaces, with failures and incomplete checks | `installed_mcp` |
-| Installed server: refused tools and arguments, paths, hanging `kicad-cli`, closed pipes and options | `installed_mcp_session` |
-| Stream and interrupt functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
+| Installed server: refused tools and arguments, paths, hanging `kicad-cli`, closed pipes, options and SIGTERM (POSIX) | `installed_mcp_session` |
+| A stopped part check gives no match and no miss | `unit_part_library` |
+| Stream, interrupt and signal functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
 | Message reader with hostile input | `fuzz_replay` and `engine-fuzz`, mode `mcp-message` |

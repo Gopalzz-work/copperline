@@ -47,14 +47,19 @@ static CpMcpItem *item_add(CpMcpView *view, const char *state) // NOLINT(bugpron
     return item;
 }
 
-/* Join the parts of an ID. NULL ends the list. */
-static void item_id(CpMcpItem *item, const char *const parts[8])
+/* Join the parts of a text. NULL ends the list. */
+static void join(char *out, size_t cap, const char *const parts[8])
 {
     CpText text;
-    cp_text_init(&text, item->id, sizeof item->id);
+    cp_text_init(&text, out, cap);
     for (size_t i = 0U; i < 8U && parts[i] != NULL; ++i) {
         cp_text_add(&text, parts[i]);
     }
+}
+
+static void item_id(CpMcpItem *item, const char *const parts[8])
+{
+    join(item->id, sizeof item->id, parts);
 }
 
 static void item_text(CpMcpItem *item, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
@@ -76,7 +81,7 @@ static void claim_add(CpMcpView *view, const char *id, const char *value, // NOL
     CpText text;
     cp_text_init(&text, claim->value, sizeof claim->value);
     cp_text_add(&text, value);
-    claim->id = id;
+    join(claim->id, sizeof claim->id, (const char *const[8]){id, NULL});
     claim->message = message;
     view->claim_count++;
 }
@@ -201,9 +206,23 @@ static void empty_requirement_item(CpMcpView *view,
     }
 }
 
+/* A file without a requirement is not a design that passed. */
+static void no_requirement_item(CpMcpView *view)
+{
+    CpMcpItem *item = item_add(view, "not_checked");
+    if (item != NULL) {
+        item_id(item, (const char *const[8]){"not_checked:requirements", NULL});
+        item_text(item, "no_requirements",
+                  "The file has no requirement, so nothing was checked.");
+    }
+}
+
 static void requirement_items(CpMcpView *view,
                               const CpRequirementsCheckResult *result)
 {
+    if (result->evaluation_count == 0U) {
+        no_requirement_item(view);
+    }
     view->outstanding_more = result->questions.truncated;
     for (size_t i = 0U; i < result->evaluation_count; ++i) {
         const CpRequirementResult *one = &result->evaluations[i];
@@ -253,7 +272,8 @@ static void requirements_view(const CpRequirementsCheckResult *result,
 {
     const CpRequirementsCheckCounts *counts = &result->counts;
     view->ok = true;
-    view->complete = (bool)(result->complete && counts->not_checked == 0U
+    view->complete = (bool)(result->complete && counts->requirements > 0U
+                            && counts->not_checked == 0U
                             && counts->cases_not_checked == 0U
                             && counts->questions == 0U);
     if (counts->fail > 0U) {
@@ -265,6 +285,22 @@ static void requirements_view(const CpRequirementsCheckResult *result,
         view->summary[0] = '\0';
     }
     requirement_items(view, result);
+}
+
+/* The file can state who answered a question. A result can rest on it. The
+ * claims have room for each stored answer. */
+static void recorded_claims(CpMcpView *view,
+                            const CpRequirementsDocument *document)
+{
+    for (size_t i = 0U; i < document->resolution_count; ++i) {
+        const CpResolutionTrace *trace = &document->resolutions[i];
+        char id[CP_MCP_CLAIM_ID_CAP] = {0};
+        join(id, sizeof id, (const char *const[8]){"recorded_resolution:",
+            trace->requirement_id, "/", cp_operating_point_name(trace->point),
+            NULL});
+        claim_add(view, id, trace->resolution_source,
+            "This source of a load mode is a statement. Copperline did not verify it, and it is not an approval.");
+    }
 }
 
 static bool run_requirements(const Run *run)
@@ -293,6 +329,9 @@ static bool run_requirements(const Run *run)
     if (request->apply_resolution) {
         claim_add(run->view, "resolution_source", request->resolution_source,
             "The caller supplied the source of the resolution. It is not an approval.");
+    }
+    if (run->view->status == CP_STATUS_OK) {
+        recorded_claims(run->view, &work->result.document);
     }
     size_t length = 0U;
     if (!cp_requirements_check_write_json(&work->result, work->json,
@@ -360,6 +399,54 @@ static void part_claims(const CpPartCheck *check, CpMcpView *view)
         claim_add(view, "reviewed_rejection", check->record.rejection.reviewer,
             "The record states this reviewer. Copperline did not verify the person, and the statement is not an approval.");
     }
+    if (check->review.binding.digest[0] != '\0') {
+        claim_add(view, "reviewed_binding", check->review.binding.digest,
+            "The caller supplied this earlier binding. Copperline did not verify that a person reviewed it. The digest is not a signature.");
+    }
+}
+
+/* What the check did not examine, also for a match. */
+static void limit_items(CpMcpView *view, const CpPartCheck *check)
+{
+    CpPartLimit limits[CP_PART_MAX_LIMITS];
+    size_t count = cp_part_report_limits(check, limits);
+    for (size_t i = 0U; i < count; ++i) {
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:",
+                                                 limits[i].code, NULL});
+            item_text(item, limits[i].code, limits[i].message);
+        }
+    }
+}
+
+/* The blockers name only some of the open symbols. This item has the number of
+ * all of them. */
+static void open_symbols_item(CpMcpView *view, const CpPartCheck *check)
+{
+    view->has_open = (bool)(check->search.status != CP_SEARCH_NOT_RUN);
+    view->open_symbols = check->search.open.count;
+    if (check->outcome != CP_OUTCOME_UNRESOLVED || view->open_symbols == 0U) {
+        return;
+    }
+    CpMcpItem *item = item_add(view, "blocked");
+    if (item == NULL) {
+        return;
+    }
+    char number[24] = {0};
+    CpText text;
+    cp_text_init(&text, number, sizeof number);
+    cp_text_uint(&text, (unsigned long long)view->open_symbols);
+    item_id(item, (const char *const[8]){"open_symbols:",
+                                         check->record.orderable_id, NULL});
+    item_text(item, "open_symbols", "");
+    join(item->message, sizeof item->message, (const char *const[8]){
+        check->search.status == CP_SEARCH_COMPLETE ? "No proof rules out "
+            : "The search is not complete. In its result, no proof rules out ",
+        number,
+        view->open_symbols > (size_t)CP_PART_MAX_OPEN
+            ? " stock symbols. A list has at most 32768 of them."
+            : " stock symbols. The argument open_symbols lists them.", NULL});
 }
 
 static bool run_part(const Run *run)
@@ -381,9 +468,15 @@ static bool run_part(const Run *run)
         }
     }
     view->verdict = part_verdict(check->outcome);
+    if (check->has_binding) {
+        join(view->miss_basis, sizeof view->miss_basis,
+             (const char *const[8]){check->binding.miss_basis, NULL});
+    }
     issue_items(view, &check->issues);
+    open_symbols_item(view, check);
     note_items(view, &check->blockers, "blocker:");
     note_items(view, &check->search.problems, "library:");
+    limit_items(view, check);
     part_claims(check, view);
     return cp_part_report_write_sink(check, run->sink);
 }
@@ -411,11 +504,29 @@ static bool report_valid(const char *data, size_t length)
     return (bool)(status == CP_JSON_SCAN_DONE);
 }
 
+/* The next step after a report that did not fit. */
+static const char *report_recovery(const CpMcpArguments *arguments,
+                                   size_t length)
+{
+    if (arguments->tool->operation == CP_MCP_OP_CHECK_PART && arguments->flag) {
+        return "Call the tool without open_symbols. The command copperline check part --open-symbols writes the list, with at most 32768 symbols.";
+    }
+    if (length > (size_t)CP_MCP_REPORT_MAX) {
+        return "The report is larger than the server can send. Use the copperline command for the same input.";
+    }
+    if (arguments->tool->operation == CP_MCP_OP_INSPECT_PROJECT) {
+        return "Select one part or net, or start the server with a larger --report-limit-bytes value.";
+    }
+    return "Start the server with a larger --report-limit-bytes value.";
+}
+
 /* Attach the report, or replace the result with an error. The view keeps the
  * exit status and the open items of the operation. */
-static void attach_report(CpMcpView *view, const CpMcpReport *report,
-                          const CpSink *sink, bool written)
+static void attach_report(const Run *run, const CpMcpReport *report,
+                          bool written)
 {
+    CpMcpView *view = run->view;
+    const CpSink *sink = run->sink;
     size_t length = sink->len;
     if (length > 0U) {
         length--;
@@ -426,7 +537,7 @@ static void attach_report(CpMcpView *view, const CpMcpReport *report,
     if (written && length > report->limit) {
         cp_error_set(&error, CP_STATUS_SCOPE, "limit_exceeded", "report_limit",
             "The report is larger than the report limit of the server, so this result omits it.",
-            "Select one part or net, or start the server with a larger --report-limit-bytes value.");
+            report_recovery(run->arguments, length));
     } else if (!written || !report_valid(report->data, length)) {
         cp_error_set(&error, CP_STATUS_INTERNAL, "internal", "invalid_report",
             "The operation gave a report that is not valid JSON or UTF-8, so this result omits it.",
@@ -477,5 +588,5 @@ void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,
         written = run_inspect(&run);
         break;
     }
-    attach_report(view, report, &sink, written);
+    attach_report(&run, report, written);
 }

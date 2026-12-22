@@ -284,12 +284,12 @@ static void write_input_schema(CpJsonWriter *w, const CpMcpTool *tool)
     cp_json_write_end(w);
 }
 
-static void write_nullable(CpJsonWriter *w, const char *key, // NOLINT(bugprone-easily-swappable-parameters)
+static void write_nullable(CpJsonWriter *w, const char *key, const char *type, // NOLINT(bugprone-easily-swappable-parameters)
                            const char *description)
 {
     cp_json_write_object(w, key);
     cp_json_write_array(w, "type");
-    cp_json_write_text(w, NULL, "object");
+    cp_json_write_text(w, NULL, type);
     cp_json_write_text(w, NULL, "null");
     cp_json_write_end(w);
     cp_json_write_text(w, "description", description);
@@ -333,14 +333,20 @@ static void write_output_schema(CpJsonWriter *w)
         write_type(w, members[i].name, members[i].type,
                    members[i].description);
     }
-    write_nullable(w, "error", "Category, reason, message and recovery.");
-    write_nullable(w, "report",
+    write_nullable(w, "miss_basis", "string",
+        "What a confirmed miss of check_part rests on: proved_differences, or reviewed_rejection for the unverified statement of a reviewer. Otherwise null.");
+    write_nullable(w, "open_symbol_count", "integer",
+        "Number of stock symbols that no proof rules out, also when the report was omitted. Null when check_part did not compare symbols.");
+    write_nullable(w, "error", "object", "Category, reason, message and recovery.");
+    write_nullable(w, "report", "object",
         "The same report that the copperline command writes for this input.");
     cp_json_write_end(w);
     cp_json_write_array(w, "required");
     for (size_t i = 0U; i < sizeof members / sizeof members[0]; ++i) {
         cp_json_write_text(w, NULL, members[i].name);
     }
+    cp_json_write_text(w, NULL, "miss_basis");
+    cp_json_write_text(w, NULL, "open_symbol_count");
     cp_json_write_text(w, NULL, "error");
     cp_json_write_text(w, NULL, "report");
     cp_json_write_end(w);
@@ -454,6 +460,13 @@ static void write_envelope(CpSink *sink, const CpMcpTool *tool,
     cp_json_write_end(&w);
     write_outstanding(&w, view);
     write_claims(&w, view);
+    cp_json_write_optional(&w, "miss_basis", view->miss_basis);
+    if (view->has_open) {
+        cp_json_write_uint(&w, "open_symbol_count",
+                           (unsigned long long)view->open_symbols);
+    } else {
+        cp_json_write_null(&w, "open_symbol_count");
+    }
     cp_json_write_uint(&w, "report_bytes",
                        (unsigned long long)view->report_bytes);
     cp_json_write_uint(&w, "report_limit_bytes",
