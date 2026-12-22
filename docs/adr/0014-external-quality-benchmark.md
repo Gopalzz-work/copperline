@@ -10,7 +10,7 @@ A board can pass DRC and still be a poor design. In the DeepPCB preprint, 97% of
 
 ## Decision
 
-Gate the Phase 2 release on DeepPCB and on private tasks graded by an engineer. Use the benchmark's reviewer, not Copperline's own checks. Record a baseline of the same models without Copperline.
+Gate the Phase 2 release on DeepPCB and on private tasks. Grade DeepPCB with its own reviewer, not Copperline's checks. Claude judges the private tasks blind against professional boards, after it passes a test with planted faults. Record a baseline of the same models without Copperline.
 
 ## Alternatives
 
@@ -18,4 +18,4 @@ Rely on DRC results, or grade boards only with Copperline's own checks.
 
 ## Consequences
 
-Benchmark runs cost money and need a budget. Keep task answers and thresholds out of the engine, the layout profile and the agent guide. State the benchmark and date with any quality claim.
+Benchmark runs cost money and need a budget. Keep task answers and thresholds out of the engine, the layout profile and the agent guide. Runs are internal tests: keep the results and boards out of the public repository and make no ranking claim from them. An AI judge can share the blind spots of the AI that made the board, so do not describe its result as an engineer's review.
