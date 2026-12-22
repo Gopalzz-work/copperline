@@ -5,8 +5,8 @@
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-22",
     "provenance": {
-      "measured_revision": "736f274106826d05b9374749ee2ef8d13c2e59ac",
-      "measured_tree": "ee65ad564697e81d169e43df69f24ed8c78fd015",
+      "measured_revision": "dc301e9e96391b1b11c78d1781cc84c3186794b3",
+      "measured_tree": "ca726aac6ce2951cc8fa8f264005295fc130ecd3",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
