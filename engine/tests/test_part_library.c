@@ -168,6 +168,27 @@ static void test_symbols(TestState *state)
                && strcmp(g_symbol.pins[1].number, "2") == 0
                && strcmp(g_symbol.pins[4].number, "6") == 0
                && g_symbol.pins[5].unit == 0U, "symbol content");
+    static const struct {
+        const char *place;
+        unsigned angle;
+        CpKlibStatus status;
+    } places[] = {{"0 0 90", 90U, CP_KLIB_OK}, {"0 0 270", 270U, CP_KLIB_OK},
+                  {"0 0", 0U, CP_KLIB_OK},
+                  {"0 0 45", CP_KLIB_BAD_ANGLE, CP_KLIB_OK},
+                  {"0 0 (x)", CP_KLIB_BAD_ANGLE, CP_KLIB_OK},
+                  {"0", 0U, CP_KLIB_MALFORMED}};
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        char text[256];
+        (void)snprintf(text, sizeof text, LIB("(symbol \"S\" (power %s)"
+            "(symbol \"S_1_1\" (pin input line (at %s) (name \"A\")"
+            " (number \"1\"))))"), i == 0U ? "local" : "global",
+            places[i].place);
+        check_cond(state, first_symbol(text) == places[i].status
+                   && (places[i].status != CP_KLIB_OK
+                       || (g_symbol.pins[0].angle == places[i].angle
+                           && g_symbol.power
+                           && g_symbol.power_local == (i == 0U))), text);
+    }
     check_cond(state, cp_klib_reader_next(&g_reader, &g_symbol) == CP_KLIB_END,
                "end of library");
     static const char *const bad[] = {
@@ -1592,7 +1613,8 @@ static void test_review_result(TestState *state)
     static const char *const versions[] = {"", "copperline.part-checker.1",
                                           "copperline.part-checker.2",
                                           "copperline.part-checker.3",
-                                          "copperline.part-checker.4"};
+                                          "copperline.part-checker.4",
+                                          "copperline.part-checker.5"};
     for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
         g_reviewed = g_first;
         (void)strcpy(g_reviewed.checker, versions[i]);

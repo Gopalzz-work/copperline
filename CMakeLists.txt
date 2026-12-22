@@ -70,6 +70,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/json_write.c
   engine/src/part_record.c
   engine/src/part_check.c
+  engine/src/sexpr_walk.c
   engine/src/kicad_library.c
   engine/src/part_match.c
   engine/src/part_binding.c

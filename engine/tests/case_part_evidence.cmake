@@ -599,6 +599,14 @@ expect_incomplete("missing library" library_missing)
 cp_part_install("${broken}")
 file(APPEND "${library}" ")")
 expect_incomplete("malformed library" library_malformed)
+# A library that parses but has no symbols is a damaged installation.
+foreach(empty IN ITEMS
+    "(kicad_symbol_lib (version 20251024) (generator \"g\") (generator_version \"10.0\"))"
+    "(kicad_symbol_lib (version 20251024))")
+  cp_part_install("${broken}")
+  file(WRITE "${library}" "${empty}\n")
+  expect_incomplete("empty library" library_empty)
+endforeach()
 cp_part_install("${broken}")
 cp_part_edit("${library}" "20251024" "20231120")
 expect_incomplete("older library" library_format)

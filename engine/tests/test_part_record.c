@@ -768,8 +768,8 @@ static void test_miss_basis(TestState *state)
     "\"symbols_hash\":\"fnv1a64:0000000000000004\",\"footprint\":\"F:P\"," \
     "\"footprint_hash\":\"fnv1a64:0000000000000005\",\"symbol\":\"\"," \
     "\"library_hash\":\"\",\"definition_hash\":\"\"," ZERO_DIGEST
-#define CURRENT "\"checker\":\"copperline.part-checker.5\","
-#define EARLIER "\"checker\":\"copperline.part-checker.4\","
+#define CURRENT "\"checker\":\"copperline.part-checker.6\","
+#define EARLIER "\"checker\":\"copperline.part-checker.5\","
 #define PROOFS "\"miss_basis\":\"proved_differences\","
 #define REVIEWER "\"miss_basis\":\"reviewed_rejection\","
     static const BasisCase cases[] = {
@@ -780,7 +780,7 @@ static void test_miss_basis(TestState *state)
         {MISS(CURRENT, "\"miss_basis\":\"\","), "miss_basis"},
         {MISS(CURRENT, "\"miss_basis\":1,"), "miss_basis"}};
     check_cond(state, strcmp(cp_part_checker_id(),
-                             "copperline.part-checker.5") == 0, "checker");
+                             "copperline.part-checker.6") == 0, "checker");
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         check_cond(state, cp_copy(g_other_text, sizeof g_other_text,
                                   cases[i].text), "miss text");

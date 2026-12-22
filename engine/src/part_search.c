@@ -175,6 +175,11 @@ static bool read_entries(const Search *s)
         parse_problem(s, status);
         return false;
     }
+    /* No official library is empty. A damaged installation is not a miss. */
+    if (work->entry_count == 0U) {
+        problem(s, "library_empty", "The library has no symbols.");
+        return false;
+    }
     return true;
 }
 

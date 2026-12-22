@@ -1,168 +1,11 @@
 #include "kicad_library.h"
 #include "kicad_adapter.h"
-#include "requirements_internal.h"
+#include "sexpr_walk.h"
 #include "status.h"
 #include "text.h"
 
 /* The parsers here read a file that can be damaged or hostile. Each function
  * that consumes a group ends directly after the closing parenthesis. */
-
-enum { KEYWORD_CAP = 64 };
-
-static CpKlibStatus reader_status(const CpSexprReader *r)
-{
-    if (r->error == CP_SEXPR_TOKENS || r->error == CP_SEXPR_LIMIT
-        || r->error == CP_SEXPR_DEPTH) {
-        return CP_KLIB_LIMIT;
-    }
-    return CP_KLIB_MALFORMED;
-}
-
-static CpKlibStatus next(CpSexprReader *r, CpSexprToken *token)
-{
-    if (!cp_sexpr_reader_next(r, token)) {
-        return reader_status(r);
-    }
-    return token->kind == CP_SEXPR_TOKEN_EOF ? CP_KLIB_MALFORMED : CP_KLIB_OK;
-}
-
-/* Read tokens until the depth is below the depth of the open group. */
-static CpKlibStatus skip_group(CpSexprReader *r, unsigned depth)
-{
-    for (size_t step = 0U; step < r->max_tokens; ++step) {
-        if (r->depth < depth) {
-            return CP_KLIB_OK;
-        }
-        CpSexprToken token;
-        CpKlibStatus status = next(r, &token);
-        if (status != CP_KLIB_OK) {
-            return status;
-        }
-    }
-    return CP_KLIB_LIMIT;
-}
-
-/* Read the next child of a group. END means that the group closed. A child
- * group leaves the reader after its keyword and gives CP_KLIB_OK. Atoms and
- * strings between the children are not used. */
-static CpKlibStatus next_child(CpSexprReader *r, char keyword[KEYWORD_CAP])
-{
-    for (size_t step = 0U; step < r->max_tokens; ++step) {
-        CpSexprToken token;
-        CpKlibStatus status = next(r, &token);
-        if (status != CP_KLIB_OK) {
-            return status;
-        }
-        if (token.kind == CP_SEXPR_TOKEN_CLOSE) {
-            return CP_KLIB_END;
-        }
-        if (token.kind != CP_SEXPR_TOKEN_OPEN) {
-            continue;
-        }
-        status = next(r, &token);
-        if (status != CP_KLIB_OK) {
-            return status;
-        }
-        if (token.kind != CP_SEXPR_TOKEN_ATOM
-            || token.len >= (size_t)KEYWORD_CAP) {
-            return CP_KLIB_MALFORMED;
-        }
-        for (size_t i = 0U; i < token.len; ++i) {
-            keyword[i] = r->text[token.start + i];
-        }
-        keyword[token.len] = '\0';
-        return CP_KLIB_OK;
-    }
-    return CP_KLIB_LIMIT;
-}
-
-static CpKlibStatus read_text(CpSexprReader *r, char *out, size_t cap)
-{
-    CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
-    if (status != CP_KLIB_OK) {
-        return status;
-    }
-    CpSexprStatus text = cp_sexpr_token_text(r, &token, out, cap);
-    if (text == CP_SEXPR_LIMIT) {
-        return CP_KLIB_LIMIT;
-    }
-    return text == CP_SEXPR_OK ? CP_KLIB_OK : CP_KLIB_MALFORMED;
-}
-
-static CpKlibStatus read_length(CpSexprReader *r, int64_t *out)
-{
-    /* One metre. The limit keeps all products of two lengths in 64 bits. */
-    const int64_t limit = 1000000000;
-    CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
-    if (status != CP_KLIB_OK) {
-        return status;
-    }
-    if (token.kind != CP_SEXPR_TOKEN_ATOM
-        || !cp_json_number_micro(&r->text[token.start], token.len, out)
-        || *out > limit || *out < -limit) {
-        return CP_KLIB_MALFORMED;
-    }
-    return CP_KLIB_OK;
-}
-
-static CpKlibStatus read_point(CpSexprReader *r, int64_t *x, int64_t *y)
-{
-    CpKlibStatus status = read_length(r, x);
-    return status == CP_KLIB_OK ? read_length(r, y) : status;
-}
-
-static CpKlibStatus read_version(CpSexprReader *r, unsigned *out)
-{
-    CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
-    if (status != CP_KLIB_OK) {
-        return status;
-    }
-    if (token.kind != CP_SEXPR_TOKEN_ATOM || token.len == 0U || token.len > 9U
-        || *out != 0U) {
-        return CP_KLIB_MALFORMED;
-    }
-    unsigned value = 0U;
-    for (size_t i = 0U; i < token.len; ++i) {
-        char c = r->text[token.start + i];
-        if (c < '0' || c > '9') {
-            return CP_KLIB_MALFORMED;
-        }
-        value = value * 10U + (unsigned)(c - '0');
-    }
-    *out = value;
-    return CP_KLIB_OK;
-}
-
-static CpKlibStatus open_root(CpSexprReader *r, const char *text, size_t len,
-                              const char *word)
-{
-    if (!cp_sexpr_reader_init(r, text, len, (size_t)CP_KLIB_MAX_TOKENS)) {
-        return CP_KLIB_MALFORMED;
-    }
-    CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
-    if (status != CP_KLIB_OK || token.kind != CP_SEXPR_TOKEN_OPEN) {
-        return status == CP_KLIB_OK ? CP_KLIB_MALFORMED : status;
-    }
-    status = next(r, &token);
-    if (status != CP_KLIB_OK) {
-        return status;
-    }
-    return cp_sexpr_token_is(r, &token, word) ? CP_KLIB_OK : CP_KLIB_FORMAT;
-}
-
-/* Only white space can follow the root group. */
-static CpKlibStatus close_root(CpSexprReader *r)
-{
-    CpSexprToken token;
-    if (!cp_sexpr_reader_next(r, &token)) {
-        return reader_status(r);
-    }
-    return token.kind == CP_SEXPR_TOKEN_EOF ? CP_KLIB_OK : CP_KLIB_MALFORMED;
-}
 
 /* Library table */
 
@@ -205,13 +48,13 @@ static CpKlibStatus read_row_field(CpSexprReader *r, const char *keyword,
                                    CpKlibRow *row, RowParts *parts)
 {
     if (cp_text_is(keyword, "name")) {
-        return read_text(r, row->name, sizeof row->name);
+        return cp_walk_text(r, row->name, sizeof row->name);
     }
     if (cp_text_is(keyword, "type")) {
-        return read_text(r, parts->type, sizeof parts->type);
+        return cp_walk_text(r, parts->type, sizeof parts->type);
     }
     if (cp_text_is(keyword, "uri")) {
-        return read_text(r, parts->uri, sizeof parts->uri);
+        return cp_walk_text(r, parts->uri, sizeof parts->uri);
     }
     if (!cp_text_is(keyword, "options") && !cp_text_is(keyword, "descr")) {
         parts->other = true;
@@ -221,19 +64,19 @@ static CpKlibStatus read_row_field(CpSexprReader *r, const char *keyword,
 
 static CpKlibStatus read_row(CpSexprReader *r, bool symbols, CpKlibRow *row)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     RowParts parts;
     cp_zero_bytes(&parts, sizeof parts);
     cp_zero_bytes(row, sizeof *row);
     unsigned depth = r->depth + 1U;
     CpKlibStatus status = CP_KLIB_OK;
     for (size_t step = 0U; step < 32U && status == CP_KLIB_OK; ++step) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status == CP_KLIB_OK) {
             status = read_row_field(r, keyword, row, &parts);
         }
         if (status == CP_KLIB_OK) {
-            status = skip_group(r, depth);
+            status = cp_walk_skip(r, depth);
         }
     }
     if (status != CP_KLIB_END) {
@@ -287,24 +130,24 @@ CpKlibStatus cp_klib_table_parse(const char *text, size_t len, bool symbols,
     table->count = 0U;
     CpSexprReader r;
     unsigned version = 0U;
-    CpKlibStatus status = open_root(&r, text, len,
+    CpKlibStatus status = cp_walk_open(&r, text, len,
         symbols ? "sym_lib_table" : "fp_lib_table");
     while (status == CP_KLIB_OK) {
-        char keyword[KEYWORD_CAP];
-        status = next_child(&r, keyword);
+        char keyword[CP_WALK_WORD_CAP];
+        status = cp_walk_child(&r, keyword);
         if (status != CP_KLIB_OK) {
             break;
         }
         if (cp_text_is(keyword, "lib")) {
             status = add_row(&r, symbols, table);
         } else if (cp_text_is(keyword, "version")) {
-            status = read_version(&r, &version);
-            status = status == CP_KLIB_OK ? skip_group(&r, 2U) : status;
+            status = cp_walk_version(&r, &version);
+            status = status == CP_KLIB_OK ? cp_walk_skip(&r, 2U) : status;
         } else {
             status = CP_KLIB_FORMAT;
         }
     }
-    status = status == CP_KLIB_END ? close_root(&r) : status;
+    status = status == CP_KLIB_END ? cp_walk_close(&r) : status;
     if (status == CP_KLIB_OK && version != cp_adapter_table_format()) {
         status = CP_KLIB_FORMAT;
     }
@@ -438,17 +281,36 @@ static CpKlibStatus add_stack(CpKlibSymbol *symbol, PinParts *parts)
     return add_item(symbol, &parts->pin, item);
 }
 
+/* The point and the optional angle of a pin. The caller skips the rest. */
+static CpKlibStatus read_pin_place(CpSexprReader *r, CpKlibPin *pin)
+{
+    static const char *const angles[] = {"0", "90", "180", "270"};
+    CpKlibStatus status = cp_walk_point(r, &pin->x, &pin->y);
+    CpSexprToken token;
+    status = status == CP_KLIB_OK ? cp_walk_next(r, &token) : status;
+    if (status != CP_KLIB_OK || token.kind == CP_SEXPR_TOKEN_CLOSE) {
+        return status;
+    }
+    pin->angle = CP_KLIB_BAD_ANGLE;
+    for (unsigned i = 0U; i < 4U; ++i) {
+        if (cp_sexpr_token_is(r, &token, angles[i])) {
+            pin->angle = i * 90U;
+        }
+    }
+    return CP_KLIB_OK;
+}
+
 static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
                                    PinParts *parts)
 {
     if (cp_text_is(keyword, "at")) {
-        return read_point(r, &parts->pin.x, &parts->pin.y);
+        return read_pin_place(r, &parts->pin);
     }
     if (cp_text_is(keyword, "name")) {
-        return read_text(r, parts->pin.name, sizeof parts->pin.name);
+        return cp_walk_text(r, parts->pin.name, sizeof parts->pin.name);
     }
     if (cp_text_is(keyword, "number")) {
-        return read_text(r, parts->number, sizeof parts->number);
+        return cp_walk_text(r, parts->number, sizeof parts->number);
     }
     if (cp_text_is(keyword, "alternate")) {
         parts->pin.alternates = true;
@@ -456,7 +318,7 @@ static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
     }
     if (cp_text_is(keyword, "hide")) {
         CpSexprToken token;
-        CpKlibStatus status = next(r, &token);
+        CpKlibStatus status = cp_walk_next(r, &token);
         parts->pin.hidden = (bool)(status == CP_KLIB_OK
                                    && cp_sexpr_token_is(r, &token, "yes"));
         return status;
@@ -472,13 +334,13 @@ typedef struct {
 static CpKlibStatus read_pin(CpSexprReader *r, const UnitName *place,
                              CpKlibSymbol *symbol)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     PinParts parts;
     cp_zero_bytes(&parts, sizeof parts);
     parts.pin.unit = place->unit;
     parts.pin.style = place->style;
     CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
+    CpKlibStatus status = cp_walk_next(r, &token);
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -491,12 +353,12 @@ static CpKlibStatus read_pin(CpSexprReader *r, const UnitName *place,
     }
     unsigned depth = r->depth + 1U;
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status == CP_KLIB_OK) {
             status = read_pin_field(r, keyword, &parts);
         }
         if (status == CP_KLIB_OK) {
-            status = skip_group(r, depth);
+            status = cp_walk_skip(r, depth);
         }
     }
     if (status != CP_KLIB_END) {
@@ -537,9 +399,9 @@ static bool read_digits(const char *text, size_t *end, unsigned *out)
 /* A nested symbol has the name BASE_UNIT_STYLE. */
 static CpKlibStatus read_unit(CpSexprReader *r, CpKlibSymbol *symbol)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     char name[CP_LIB_ID_CAP + 16] = {0};
-    CpKlibStatus status = read_text(r, name, sizeof name);
+    CpKlibStatus status = cp_walk_text(r, name, sizeof name);
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -561,12 +423,12 @@ static CpKlibStatus read_unit(CpSexprReader *r, CpKlibSymbol *symbol)
         ? place.style : symbol->style_count;
     unsigned depth = r->depth + 1U;
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status != CP_KLIB_OK) {
             break;
         }
         status = cp_text_is(keyword, "pin") ? read_pin(r, &place, symbol)
-                                            : skip_group(r, depth);
+                                            : cp_walk_skip(r, depth);
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
 }
@@ -575,13 +437,13 @@ static CpKlibStatus read_property(CpSexprReader *r, CpKlibSymbol *symbol)
 {
     CpSexprToken token;
     char name[CP_NAME_CAP];
-    CpKlibStatus status = next(r, &token);
+    CpKlibStatus status = cp_walk_next(r, &token);
     if (status != CP_KLIB_OK) {
         return status;
     }
     /* KiCad writes (property private "NAME" "VALUE") for a private field. */
     if (cp_sexpr_token_is(r, &token, "private")) {
-        status = next(r, &token);
+        status = cp_walk_next(r, &token);
         if (status != CP_KLIB_OK) {
             return status;
         }
@@ -591,29 +453,41 @@ static CpKlibStatus read_property(CpSexprReader *r, CpKlibSymbol *symbol)
         return CP_KLIB_MALFORMED;
     }
     if (cp_text_is(name, "Footprint")) {
-        return read_text(r, symbol->footprint, sizeof symbol->footprint);
+        return cp_walk_text(r, symbol->footprint, sizeof symbol->footprint);
     }
     if (cp_text_is(name, "ki_fp_filters")) {
-        return read_text(r, symbol->filters, sizeof symbol->filters);
+        return cp_walk_text(r, symbol->filters, sizeof symbol->filters);
     }
     return CP_KLIB_OK;
+}
+
+/* KiCad writes (power global) or (power local), and older files (power). */
+static CpKlibStatus read_power(CpSexprReader *r, CpKlibSymbol *symbol)
+{
+    CpSexprToken token;
+    symbol->power = true;
+    CpKlibStatus status = cp_walk_next(r, &token);
+    symbol->power_local = (bool)(status == CP_KLIB_OK
+                                 && cp_sexpr_token_is(r, &token, "local"));
+    return status;
 }
 
 /* The reader is after the word symbol. */
 static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     symbol->extends[0] = '\0';
     symbol->footprint[0] = '\0';
     symbol->filters[0] = '\0';
     symbol->power = false;
+    symbol->power_local = false;
     symbol->unit_count = 0U;
     symbol->style_count = 0U;
     symbol->pin_count = 0U;
     unsigned depth = r->depth + 1U;
-    CpKlibStatus status = read_text(r, symbol->name, sizeof symbol->name);
+    CpKlibStatus status = cp_walk_text(r, symbol->name, sizeof symbol->name);
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status != CP_KLIB_OK) {
             break;
         }
@@ -622,13 +496,13 @@ static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
             continue;
         }
         if (cp_text_is(keyword, "extends")) {
-            status = read_text(r, symbol->extends, sizeof symbol->extends);
+            status = cp_walk_text(r, symbol->extends, sizeof symbol->extends);
         } else if (cp_text_is(keyword, "property")) {
             status = read_property(r, symbol);
         } else if (cp_text_is(keyword, "power")) {
-            symbol->power = true;
+            status = read_power(r, symbol);
         }
-        status = status == CP_KLIB_OK ? skip_group(r, depth) : status;
+        status = status == CP_KLIB_OK ? cp_walk_skip(r, depth) : status;
     }
     if (status != CP_KLIB_END) {
         return status;
@@ -644,13 +518,13 @@ CpKlibStatus cp_klib_reader_init(CpKlibReader *reader, const char *text,
         return CP_KLIB_MALFORMED;
     }
     reader->version = 0U;
-    return open_root(&reader->reader, text, len, "kicad_symbol_lib");
+    return cp_walk_open(&reader->reader, text, len, "kicad_symbol_lib");
 }
 
 /* The end of the library must have the supported format. */
 static CpKlibStatus end_library(CpKlibReader *reader)
 {
-    CpKlibStatus status = close_root(&reader->reader);
+    CpKlibStatus status = cp_walk_close(&reader->reader);
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -679,8 +553,8 @@ CpKlibStatus cp_klib_reader_next(CpKlibReader *reader, CpKlibSymbol *symbol)
     }
     CpSexprReader *r = &reader->reader;
     for (size_t step = 0U; step < 64U; ++step) {
-        char keyword[KEYWORD_CAP];
-        CpKlibStatus status = next_child(r, keyword);
+        char keyword[CP_WALK_WORD_CAP];
+        CpKlibStatus status = cp_walk_child(r, keyword);
         if (status == CP_KLIB_END) {
             return end_library(reader);
         }
@@ -691,9 +565,9 @@ CpKlibStatus cp_klib_reader_next(CpKlibReader *reader, CpKlibSymbol *symbol)
             return start_symbol(reader, symbol);
         }
         if (cp_text_is(keyword, "version")) {
-            status = read_version(r, &reader->version);
+            status = cp_walk_version(r, &reader->version);
         }
-        status = status == CP_KLIB_OK ? skip_group(r, 2U) : status;
+        status = status == CP_KLIB_OK ? cp_walk_skip(r, 2U) : status;
         if (status != CP_KLIB_OK) {
             return status;
         }
@@ -708,7 +582,7 @@ CpKlibStatus cp_klib_symbol_at(const char *text, size_t len, size_t start,
         return CP_KLIB_MALFORMED;
     }
     CpSexprReader r;
-    CpKlibStatus status = open_root(&r, &text[start], len - start, "symbol");
+    CpKlibStatus status = cp_walk_open(&r, &text[start], len - start, "symbol");
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -748,7 +622,7 @@ static CpKlibStatus read_corner(CpSexprReader *r, Box *box)
 {
     int64_t x = 0;
     int64_t y = 0;
-    CpKlibStatus status = read_point(r, &x, &y);
+    CpKlibStatus status = cp_walk_point(r, &x, &y);
     if (status == CP_KLIB_OK) {
         box_add(box, x, y);
     }
@@ -757,16 +631,16 @@ static CpKlibStatus read_corner(CpSexprReader *r, Box *box)
 
 static CpKlibStatus read_points(CpSexprReader *r, Box *box)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     unsigned depth = r->depth + 1U;
     CpKlibStatus status = CP_KLIB_OK;
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status == CP_KLIB_OK && cp_text_is(keyword, "xy")) {
             status = read_corner(r, box);
         }
         if (status == CP_KLIB_OK) {
-            status = skip_group(r, depth);
+            status = cp_walk_skip(r, depth);
         }
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
@@ -803,19 +677,19 @@ static CpKlibStatus read_shape_field(CpSexprReader *r, const char *keyword,
     int64_t y = 0;
     if (cp_text_is(keyword, "layer")) {
         char layer[CP_NAME_CAP];
-        CpKlibStatus status = read_text(r, layer, sizeof layer);
+        CpKlibStatus status = cp_walk_text(r, layer, sizeof layer);
         shape->fab = (bool)(status == CP_KLIB_OK && cp_text_is(layer, "F.Fab"));
         return status;
     }
     if (cp_text_is(keyword, "center")) {
         shape->circle = true;
-        return read_point(r, &shape->x, &shape->y);
+        return cp_walk_point(r, &shape->x, &shape->y);
     }
     if (!cp_text_is(keyword, "start") && !cp_text_is(keyword, "mid")
         && !cp_text_is(keyword, "end")) {
         return CP_KLIB_OK;
     }
-    CpKlibStatus status = read_point(r, &x, &y);
+    CpKlibStatus status = cp_walk_point(r, &x, &y);
     if (status != CP_KLIB_OK) {
         return status;
     }
@@ -831,13 +705,13 @@ static CpKlibStatus read_shape_field(CpSexprReader *r, const char *keyword,
 
 static CpKlibStatus read_shape(CpSexprReader *r, Box *outline)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     Shape shape;
     cp_zero_bytes(&shape, sizeof shape);
     unsigned depth = r->depth + 1U;
     CpKlibStatus status = CP_KLIB_OK;
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status != CP_KLIB_OK) {
             break;
         }
@@ -846,7 +720,7 @@ static CpKlibStatus read_shape(CpSexprReader *r, Box *outline)
             continue;
         }
         status = read_shape_field(r, keyword, &shape);
-        status = status == CP_KLIB_OK ? skip_group(r, depth) : status;
+        status = status == CP_KLIB_OK ? cp_walk_skip(r, depth) : status;
     }
     if (status != CP_KLIB_END) {
         return status;
@@ -866,7 +740,7 @@ static CpKlibStatus read_layers(CpSexprReader *r, bool *copper)
     *copper = false;
     for (size_t step = 0U; step < (size_t)CP_KLIB_MAX_STACK; ++step) {
         CpSexprToken token;
-        status = next(r, &token);
+        status = cp_walk_next(r, &token);
         if (status != CP_KLIB_OK || r->depth < depth) {
             return status;
         }
@@ -897,16 +771,16 @@ static CpKlibStatus read_pad_field(CpSexprReader *r, const char *keyword,
         return read_layers(r, &parts->copper);
     }
     if (cp_text_is(keyword, "at")) {
-        return read_point(r, &pad->x, &pad->y);
+        return cp_walk_point(r, &pad->x, &pad->y);
     }
     if (cp_text_is(keyword, "size")) {
-        return read_point(r, &pad->width, &pad->height);
+        return cp_walk_point(r, &pad->width, &pad->height);
     }
     if (!cp_text_is(keyword, "property")) {
         return CP_KLIB_OK;
     }
     CpSexprToken token;
-    CpKlibStatus status = next(r, &token);
+    CpKlibStatus status = cp_walk_next(r, &token);
     if (status == CP_KLIB_OK
         && cp_sexpr_token_is(r, &token, "pad_prop_heatsink")) {
         pad->heatsink = true;
@@ -930,14 +804,14 @@ static CpKlibStatus keep_pad(CpKlibFootprint *footprint, const CpKlibPad *pad)
 
 static CpKlibStatus read_pad(CpSexprReader *r, CpKlibFootprint *footprint)
 {
-    char keyword[KEYWORD_CAP];
+    char keyword[CP_WALK_WORD_CAP];
     PadParts parts;
     cp_zero_bytes(&parts, sizeof parts);
     CpKlibPad *pad = &parts.pad;
-    CpKlibStatus status = read_text(r, pad->number, sizeof pad->number);
+    CpKlibStatus status = cp_walk_text(r, pad->number, sizeof pad->number);
     CpSexprToken token;
     if (status == CP_KLIB_OK) {
-        status = next(r, &token);
+        status = cp_walk_next(r, &token);
     }
     if (status != CP_KLIB_OK) {
         return status;
@@ -946,12 +820,12 @@ static CpKlibStatus read_pad(CpSexprReader *r, CpKlibFootprint *footprint)
     pad->through = cp_sexpr_token_is(r, &token, "thru_hole");
     unsigned depth = r->depth + 1U;
     while (status == CP_KLIB_OK) {
-        status = next_child(r, keyword);
+        status = cp_walk_child(r, keyword);
         if (status == CP_KLIB_OK) {
             status = read_pad_field(r, keyword, &parts);
         }
         if (status == CP_KLIB_OK) {
-            status = skip_group(r, depth);
+            status = cp_walk_skip(r, depth);
         }
     }
     if (status != CP_KLIB_END) {
@@ -983,9 +857,9 @@ static CpKlibStatus read_footprint_child(CpSexprReader *r, const char *keyword,
     }
     CpKlibStatus status = CP_KLIB_OK;
     if (cp_text_is(keyword, "version")) {
-        status = read_version(r, &footprint->version);
+        status = cp_walk_version(r, &footprint->version);
     }
-    return status == CP_KLIB_OK ? skip_group(r, 2U) : status;
+    return status == CP_KLIB_OK ? cp_walk_skip(r, 2U) : status;
 }
 
 CpKlibStatus cp_klib_footprint_parse(const char *text, size_t len,
@@ -1001,18 +875,18 @@ CpKlibStatus cp_klib_footprint_parse(const char *text, size_t len,
     Box outline;
     cp_zero_bytes(&outline, sizeof outline);
     CpSexprReader r;
-    CpKlibStatus status = open_root(&r, text, len, "footprint");
+    CpKlibStatus status = cp_walk_open(&r, text, len, "footprint");
     if (status == CP_KLIB_OK) {
-        status = read_text(&r, footprint->name, sizeof footprint->name);
+        status = cp_walk_text(&r, footprint->name, sizeof footprint->name);
     }
     while (status == CP_KLIB_OK) {
-        char keyword[KEYWORD_CAP];
-        status = next_child(&r, keyword);
+        char keyword[CP_WALK_WORD_CAP];
+        status = cp_walk_child(&r, keyword);
         if (status == CP_KLIB_OK) {
             status = read_footprint_child(&r, keyword, footprint, &outline);
         }
     }
-    status = status == CP_KLIB_END ? close_root(&r) : status;
+    status = status == CP_KLIB_END ? cp_walk_close(&r) : status;
     if (status == CP_KLIB_OK
         && footprint->version != cp_adapter_footprint_format()) {
         status = CP_KLIB_FORMAT;

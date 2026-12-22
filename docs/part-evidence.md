@@ -81,7 +81,7 @@ A recommended limit outside the absolute maximum rating of the same parameter is
 
 The installed `sym-lib-table` gives the list of libraries. The command reads each listed library, each symbol and each `extends` alias. An alias uses the pins of its base symbol, and its own footprint and filter statements replace those of the base.
 
-A search is complete only if every row was read. A missing, unreadable, malformed or too large library, a duplicate symbol, a broken alias or an unsupported row makes it `incomplete`. An incomplete search always blocks the result, also when a compatible symbol was found.
+A search is complete only if every row was read. A missing, unreadable, malformed, too large or empty library (`library_empty`), a duplicate symbol, a broken alias or an unsupported row makes it `incomplete`. An incomplete search always blocks the result, also when a compatible symbol was found.
 
 The command selects a symbol in this order:
 

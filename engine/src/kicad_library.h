@@ -20,7 +20,8 @@ enum {
     CP_KLIB_MAX_ALIAS_DEPTH = 8,
     CP_KLIB_MAX_STACK = 256,
     CP_KLIB_MAX_STYLES = 16,
-    CP_KLIB_FILTER_CAP = 1024
+    CP_KLIB_FILTER_CAP = 1024,
+    CP_KLIB_BAD_ANGLE = 1000
 };
 
 typedef enum {
@@ -56,18 +57,22 @@ typedef struct {
     bool alternates;
     int64_t x;
     int64_t y;
+    unsigned angle;
 } CpKlibPin;
 
 /* pins holds one entry for each physical number. The stacked notation [1,2]
  * gives one entry for each number. unit 0 is common to all units.
  * style 0 is common to all body styles. alternates is true for a pin that has
- * alternate functions. */
+ * alternate functions. angle is the direction from the connection point to the
+ * body: 0, 90, 180 or 270, or CP_KLIB_BAD_ANGLE. power_local is true for a
+ * power symbol that names a net of one sheet only. */
 typedef struct {
     char name[CP_LIB_ID_CAP];
     char extends[CP_LIB_ID_CAP];
     char footprint[CP_FOOTPRINT_CAP];
     char filters[CP_KLIB_FILTER_CAP];
     bool power;
+    bool power_local;
     size_t start;
     size_t end;
     unsigned unit_count;
