@@ -377,7 +377,7 @@ static void test_reviewed_rejection(TestState *state)
         {"fnv1a64:", "sha256:", "invalid_value", "digest", ""},
         {"\"symbol_count\": 2", "\"symbol_count\": 0", "invalid_value",
          "symbol_count", ""},
-        {"\"symbol_count\": 2", "\"symbol_count\": 4097", "invalid_value",
+        {"\"symbol_count\": 2", "\"symbol_count\": 8193", "invalid_value",
          "symbol_count", ""},
         {"\"A:B\"", "\"B\"", "invalid_value", "named_symbols[0]", ""},
         {"\"A:B\"", "1", "malformed_field", "named_symbols[0]", ""},

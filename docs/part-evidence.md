@@ -105,7 +105,7 @@ These symbols are the *open symbols*. A symbol that the record names, or that ha
 
 ### Reviewed rejection
 
-Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols have the pins 1 through 8, and 940 symbols have the pins 1 and 2. For such a part, no proof rules out each symbol. The result is `unresolved_evidence`, also if no stock symbol is correct. Then a reviewer can examine the open symbols and reject them:
+Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols have the pins 1 through 8, and 940 symbols have the pins 1 and 2. A symbol can also leave out an unconnected pin, so a record with many `no_connect` pins has more open symbols (6,997 for one temperature sensor with eight pins). For such a part, no proof rules out each symbol. The result is `unresolved_evidence`, also if no stock symbol is correct. Then a reviewer can examine the open symbols and reject them:
 
 1. Run the check with `--open-symbols`. `open_symbols.symbols` lists each open symbol: `library_id`, `definition_hash`, `reason` (why no proof rules it out), `differences`, `package_fit` and `basis`. The symbols that the record names, or that have a similar name, are first. Then the symbols with the fewest differences are first. Thus a correct symbol is usually near the top, but this order is not a proof.
 2. If a symbol is correct, add its name to `symbols` and its pin names to `symbol_names`. Do not reject it.
@@ -122,7 +122,7 @@ Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols hav
 }
 ```
 
-If `reviewed_rejection` is present, each member is necessary. `date` is `YYYY-MM-DD`. `symbol_count` is 1 through 4,096. `named_symbols` has at most 32 full identifiers and can be empty.
+If `reviewed_rejection` is present, each member is necessary. `date` is `YYYY-MM-DD`. `symbol_count` is 1 through 8,192. `named_symbols` has at most 32 full identifiers and can be empty.
 
 The digest covers the checker version, each member of the record except `reviewed_rejection`, the KiCad build, both library tables, all symbol libraries, the footprint, and each open symbol in order with its definition hash, reason and package fit. Each change of them makes the statement stale. Spaces between the members do not change the digest. Another order of the members and another form of a number do.
 
@@ -139,7 +139,7 @@ A statement never rejects a compatible symbol, never completes an incomplete sea
 | `stale` | `stale_rejection` | The digest differs. The record, the libraries, the rules or the statement changed. |
 | `partial` | `partial_rejection` | A symbol that needs its own entry has none. |
 | `contradictory` | `contradictory_rejection` | A symbol is compatible, a symbol in `named_symbols` is not open, or the count differs. |
-| `limit_exceeded` | `rejection_limit` | More than 4,096 symbols are open. The list and the digest are not complete, so no statement is accepted. |
+| `limit_exceeded` | `rejection_limit` | More than 8,192 symbols are open. The list and the digest are not complete, so no statement is accepted. |
 | `not_compared` | `incomplete_search` | The search did not run or is not complete. |
 
 A statement that omits a member gives `missing_evidence`.
@@ -255,7 +255,7 @@ To do an upgrade check, set `KICAD_CLI` and `KICAD_SHARE` to the target installa
 | Alias depth, body styles of one symbol | 8, 16 |
 | Stored candidates, blockers | 32 each |
 | Stored identifiers in each list of unnamed symbols | 16 |
-| Open symbols in the complete list | 4,096 (`open_symbols.complete` is `false` above it) |
+| Open symbols in the complete list | 8,192 (`open_symbols.complete` is `false` above it) |
 | Entries in `named_symbols` | 32 |
 
 An input above a limit gives `limit_exceeded`. A library above a limit makes the search incomplete. More than 32 candidates also make it incomplete.
