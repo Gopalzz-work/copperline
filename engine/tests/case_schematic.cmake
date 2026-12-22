@@ -330,6 +330,25 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
     cp_snapshot("${base}/switch-1" after)
     cp_assert_unchanged("${before}" "${after}" "${step}: previous revision")
   endforeach()
+
+  # The sheets are compared with the installed library, not only with the text
+  # in memory: the library is read when the symbol is copied, and once more
+  # before the publication. Each of these reads can fail.
+  set(reasons "")
+  foreach(number RANGE 1 9)
+    cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+      "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_FAIL_CLOSE=source:Device.kicad_sym:${number}"
+      "${FAULT_CLI}" generate schematic "${plan}"
+      --output "${base}/library-${number}")
+    string(JSON reason ERROR_VARIABLE none GET "${out}" error reason)
+    list(APPEND reasons "${reason}")
+  endforeach()
+  list(FILTER reasons INCLUDE REGEX "^symbol_not_available$")
+  cp_assert_eq("${reasons}" "symbol_not_available;symbol_not_available"
+    "reads of the installed symbol")
 endif()
 
 # Usage

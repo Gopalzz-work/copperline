@@ -901,6 +901,7 @@ static const char library_nine[] =
     "(symbol \"A\" (pin_numbers (hide yes)) (exclude_from_sim no) (in_bom yes)\n"
     "(property \"Reference\" \"U\" (at 0 1 0) (effects (font (size 1 1))))\n"
     "(property \"Value\" \"A \\\"b\\\" Ω\" (at 0 2 0) (effects (font (size 1 1))))\n"
+    "(property \"Note\" \"~\" (at 0 3 0))\n"
     "(property \"Datasheet\" \"~\" (at 0 3 0) (effects (font (size 1 1)) (hide yes)))\n"
     "(symbol \"A_0_1\" (rectangle (start 0 0) (end 1 1)) (circle (radius 2)))\n"
     "(symbol \"A_1_1\" (pin input line (at 0 4 90) (length 2) hide\n"
@@ -916,6 +917,7 @@ static const char library_ten[] =
     "(in_pos_files yes) (duplicate_pin_numbers_are_jumpers no)\n"
     "(property \"Reference\" \"U\" (at 0 1 0) (show_name no) (effects (font (size 1 1))))\n"
     "(property \"Value\" \"A \\\"b\\\" Ω\" (at 0 2 0) (do_not_autoplace no) (effects (font (size 1 1))))\n"
+    "(property \"Note\" \"~\" (at 0 3 0))\n"
     "(property \"Datasheet\" \"\" (at 0 3 0) (show_name no) (hide yes) (effects (font (size 1 1))))\n"
     "(symbol \"A_0_1\" (circle (radius 2)) (rectangle (start 0 0) (end 1 1)))\n"
     "(symbol \"A_1_1\" (pin input line (at 0 4 90) (length 2) (hide yes)\n"
@@ -948,6 +950,7 @@ static void test_library_convert(TestState *state)
         {"\"Reference\" \"U\"", "\"Reference\" \"\""},
         {"\"Reference\" \"U\" (at 0 1 0)", "\"Reference\" \"U\" (at 0 1 90)"},
         {"\"b\\\" Ω", "\"b\\\" O"},
+        {"\"Note\" \"~\"", "\"Note\" \"\""},
         {"\"Datasheet\" \"\" (at 0 3 0) (show_name no) (hide yes)",
          "\"Datasheet\" \"\" (at 0 3 0) (show_name no)"},
         {"\"Datasheet\" \"\" (at 0 3 0)", "\"Datasheet\" \"\" (at 0 3 1)"},
