@@ -3,7 +3,8 @@
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
-foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE REAL_KICAD_COMMIT)
+foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE REAL_KICAD_COMMIT
+    SWEEP_EXE)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")
   endif()
@@ -178,6 +179,35 @@ if(better GREATER 63)
   message(FATAL_ERROR "data sheet names: ${better} symbols before MCP6002-xSN")
 endif()
 
+# The stock footprint of this connector has no pad for the pin without a
+# connection, and its symbol has that pin. The symbol is correct for the part.
+real_check(3 unresolved_evidence "connector" "${records}/stock/rj45-halo.json"
+  --open-symbols)
+cp_json_assert_off("${out}" "connector generation"
+  generation_request_permitted)
+cp_json_assert_on("${out}" "connector list" open_symbols complete)
+cp_json_assert_eq("${out}" "Connector:RJ45_Halo_HFJ11-x2450ERL" "connector"
+  open_symbols symbols 0 library_id)
+
+# Each stock symbol with an installed footprint. A record with the pads of that
+# footprint and the names of the symbol must not rule the symbol out. The list
+# of exceptions has the errors of the libraries and their explanations.
+cp_run("${base}/cwd" out err result "${SWEEP_EXE}" "${REAL_KICAD_SHARE}")
+cp_assert_eq("${result}" "0" "sweep exit (${err})")
+string(REGEX MATCH "SWEEP symbols [^\n]*" totals "${out}")
+message(STATUS "${totals}")
+string(REGEX MATCH " compatible ([0-9]+) open ([0-9]+) " counts "${totals}")
+if("${counts}" STREQUAL "" OR CMAKE_MATCH_1 LESS 15000
+   OR CMAKE_MATCH_2 LESS 500)
+  message(FATAL_ERROR "sweep: too few symbols: ${totals}")
+endif()
+string(REGEX MATCHALL "RULED_OUT [^\r\n]+" ruled_out "${out}")
+list(TRANSFORM ruled_out REPLACE "^RULED_OUT " "")
+file(STRINGS "${records}/stock/ruled-out.txt" known REGEX "^[^#]")
+list(SORT ruled_out)
+list(SORT known)
+cp_assert_eq("${ruled_out}" "${known}" "stock symbols that are ruled out")
+
 # A part with a pinout that no stock symbol has. The pin numbers are usual, so
 # no proof rules out each symbol. A miss needs the statement of a reviewer.
 real_check(3 unresolved_evidence "no stock symbol"
@@ -192,6 +222,8 @@ string(REPLACE "\"schema\":" "${statement}, \"schema\":" text "${text}")
 file(WRITE "${base}/rejected.json" "${text}")
 real_check(3 confirmed_miss "reviewed rejection" "${base}/rejected.json")
 cp_json_assert_eq("${out}" "reviewed_rejection" "reviewed rejection" reason)
+cp_json_assert_eq("${out}" "reviewed_rejection" "reviewed rejection" binding
+  miss_basis)
 cp_json_assert_eq("${out}" "R. Example" "reviewed rejection"
   reviewed_rejection reviewer)
 cp_json_assert_on("${out}" "reviewed rejection generation"

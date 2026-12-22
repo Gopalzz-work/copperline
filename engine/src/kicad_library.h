@@ -53,13 +53,15 @@ typedef struct {
     unsigned unit;
     unsigned style;
     bool hidden;
+    bool alternates;
     int64_t x;
     int64_t y;
 } CpKlibPin;
 
 /* pins holds one entry for each physical number. The stacked notation [1,2]
  * gives one entry for each number. unit 0 is common to all units.
- * style 0 is common to all body styles. */
+ * style 0 is common to all body styles. alternates is true for a pin that has
+ * alternate functions. */
 typedef struct {
     char name[CP_LIB_ID_CAP];
     char extends[CP_LIB_ID_CAP];

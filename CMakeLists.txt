@@ -657,6 +657,7 @@ if(BUILD_TESTING)
         "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
         "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
         "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        "-DSWEEP_EXE=$<TARGET_FILE:copperline-part-library-tests>"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake")
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300

@@ -132,11 +132,13 @@ static bool add_entry(const Search *s)
     entry->status = CP_MATCH_INCOMPATIBLE;
     entry->type_or_unit = false;
     entry->differences = 0U;
+    entry->numbers = 0U;
     if (symbol->extends[0] == '\0') {
         cp_part_match_symbol(s->record, symbol, false, &work->match);
         entry->status = work->match.status;
         entry->type_or_unit = work->match.type_or_unit;
         entry->differences = work->match.findings.count;
+        entry->numbers = work->match.numbers;
     }
     work->entry_count++;
     return true;
@@ -337,6 +339,7 @@ static void add_open(const Search *s, size_t index,
         item->basis = basis->name;
         item->fit = fit;
         item->differences = base->differences;
+        item->numbers = base->numbers;
         item->named = (bool)(basis->tier != (unsigned)TIER_UNLISTED);
         item->compatible = (bool)(base->status == CP_MATCH_COMPATIBLE);
     }
@@ -376,24 +379,58 @@ static bool agrees_better(const CpPartOpen *a, const CpPartOpen *b)
     if (a->named != b->named) {
         return a->named;
     }
+    if (a->numbers != b->numbers) {
+        return (bool)(a->numbers < b->numbers);
+    }
     if (a->differences != b->differences) {
         return (bool)(a->differences < b->differences);
     }
     return (bool)(a->fit < b->fit);
 }
 
-/* A stable insertion sort of at most CP_PART_MAX_OPEN indexes. */
+typedef struct {
+    size_t start;
+    size_t middle;
+    size_t end;
+} Run;
+
+/* Merge two sorted runs of order. For equal symbols, the left run is first. */
+static void merge_runs(CpPartOpenList *open, const Run *run)
+{
+    size_t left = run->start;
+    size_t right = run->middle;
+    for (size_t at = run->start; at < run->end; ++at) {
+        bool take_right = (bool)(right < run->end
+            && (left >= run->middle
+                || agrees_better(&open->items[open->order[right]],
+                                 &open->items[open->order[left]])));
+        open->spare[at] = open->order[take_right ? right : left];
+        right += take_right ? 1U : 0U;
+        left += take_right ? 0U : 1U;
+    }
+    for (size_t at = run->start; at < run->end; ++at) {
+        open->order[at] = open->spare[at];
+    }
+}
+
+static size_t least(size_t a, size_t b)
+{
+    return a < b ? a : b;
+}
+
+/* A stable merge sort of at most CP_PART_MAX_OPEN indexes. */
 static void sort_open(CpPartOpenList *open)
 {
-    for (size_t i = 0U; i < open->count && i < (size_t)CP_PART_MAX_OPEN; ++i) {
-        size_t at = i;
-        while (at > 0U
-               && agrees_better(&open->items[i],
-                                &open->items[open->order[at - 1U]])) {
-            open->order[at] = open->order[at - 1U];
-            at--;
+    size_t count = least(open->count, (size_t)CP_PART_MAX_OPEN);
+    for (size_t i = 0U; i < count; ++i) {
+        open->order[i] = (unsigned short)i;
+    }
+    for (size_t width = 1U; width < count; width *= 2U) {
+        for (size_t start = 0U; start < count; start += 2U * width) {
+            const Run run = {start, least(start + width, count),
+                             least(start + 2U * width, count)};
+            merge_runs(open, &run);
         }
-        open->order[at] = (unsigned short)i;
     }
 }
 

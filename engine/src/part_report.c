@@ -257,6 +257,8 @@ static void write_open(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_uint(w, "count", (unsigned long long)open->count);
     cp_json_write_uint(w, "limit", (unsigned long long)CP_PART_MAX_OPEN);
     cp_json_write_bool(w, "complete", (bool)(open->digest[0] != '\0'));
+    cp_json_write_uint(w, "named_required", (unsigned long long)open->required);
+    cp_json_write_uint(w, "named_limit", (unsigned long long)CP_PART_MAX_NAMED);
     cp_json_write_optional(w, "digest", open->digest);
     if (!check->list_open) {
         cp_json_write_null(w, "symbols");
@@ -272,6 +274,9 @@ static void write_open(CpJsonWriter *w, const CpPartCheck *check)
         cp_json_write_text(w, "reason", item->reason);
         cp_json_write_uint(w, "differences",
                            (unsigned long long)item->differences);
+        cp_json_write_uint(w, "number_differences",
+                           (unsigned long long)item->numbers);
+        cp_json_write_bool(w, "named_required", cp_part_needs_entry(item));
         cp_json_write_text(w, "package_fit", cp_package_fit_name(item->fit));
         cp_json_write_text(w, "basis", item->basis);
         cp_json_write_end(w);
@@ -530,6 +535,9 @@ static void write_binding(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_text(w, "schema", "copperline.part-binding.v1");
     cp_json_write_text(w, "checker", b->checker);
     cp_json_write_text(w, "outcome", b->outcome);
+    if (b->miss_basis[0] != '\0') {
+        cp_json_write_text(w, "miss_basis", b->miss_basis);
+    }
     cp_json_write_text(w, "orderable_id", b->orderable_id);
     cp_json_write_text(w, "record_hash", b->record_hash);
     cp_json_write_text(w, "profile", b->profile);

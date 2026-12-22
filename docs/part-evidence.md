@@ -96,8 +96,8 @@ The command never selects a symbol that the record does not name. If no named sy
 | --- | --- | --- |
 | `unlisted_compatible_symbol` | It is compatible. A reviewer can add its name to the record. | `compatible_unlisted` |
 | `package_filter_conflict` | Its pins agree, but its footprint statements exclude the reviewed footprint. | `excluded_unlisted` |
-| `unconfirmed_functions` | Its numbers, types and units agree, but the record does not confirm each pin name, or only one body style agrees. A reviewer can add the names to `symbol_names`. | `unconfirmed_unlisted` |
-| `type_or_unit_conflict` | Its numbers agree, but an electrical type or a unit differs. A reviewer must compare the types and units. | `type_or_unit_unlisted` |
+| `unconfirmed_functions` | No proof rules it out, but the record does not confirm each pin name or pin number, or only one body style agrees. A reviewer can add the names to `symbol_names`. | `unconfirmed_unlisted` |
+| `type_or_unit_conflict` | No proof rules it out, but an electrical type or a unit differs. A reviewer must compare the types and units. | `type_or_unit_unlisted` |
 
 These symbols are the *open symbols*. A symbol that the record names, or that has a similar name, blocks a miss in the same way. The footprint filter of a symbol never removes it from the count.
 
@@ -105,9 +105,9 @@ These symbols are the *open symbols*. A symbol that the record names, or that ha
 
 ### Reviewed rejection
 
-Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols have the pins 1 through 8, and 940 symbols have the pins 1 and 2. A symbol can also leave out an unconnected pin, so a record with many `no_connect` pins has more open symbols (6,997 for one temperature sensor with eight pins). For such a part, no proof rules out each symbol. The result is `unresolved_evidence`, also if no stock symbol is correct. Then a reviewer can examine the open symbols and reject them:
+Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols have the pins 1 through 8, and 940 symbols have the pins 1 and 2. A symbol can also leave out a pin without a function, or have one more. Thus a record with many `passive` or `no_connect` pins has more open symbols, for example 2,034 for one connector and 4,561 for one diode with two pads. Of the 22,808 stock symbols that are not power symbols, about 20,000 are open for a record with 64 passive pins. For such a part, no proof rules out each symbol. The result is `unresolved_evidence`, also if no stock symbol is correct. Then a reviewer can examine the open symbols and reject them:
 
-1. Run the check with `--open-symbols`. `open_symbols.symbols` lists each open symbol: `library_id`, `definition_hash`, `reason` (why no proof rules it out), `differences`, `package_fit` and `basis`. The symbols that the record names, or that have a similar name, are first. Then the symbols with the fewest differences are first. Thus a correct symbol is usually near the top, but this order is not a proof.
+1. Run the check with `--open-symbols`. `open_symbols.symbols` lists each open symbol: `library_id`, `definition_hash`, `reason` (why no proof rules it out), `differences`, `number_differences`, `named_required`, `package_fit` and `basis`. The symbols that the record names, or that have a similar name, are first. Then the symbols with the fewest unexpected pin numbers are first (`number_differences`), and then the symbols with the fewest differences. **This order is not a proof. Read the complete list.** In a measurement with 499 stock symbols of KiCad 10.0.8, each record had only data sheet names, one unit and one other type. The correct symbol was the first one for 260 records. It was below position 10 for 108, below 32 for 48, below 100 for 28 and below 500 for 8. The largest position was 1,570.
 2. If a symbol is correct, add its name to `symbols` and its pin names to `symbol_names`. Do not reject it.
 3. If no symbol is correct, add `reviewed_rejection` to the record. Copy `open_symbols.count` and `open_symbols.digest`.
 
@@ -122,7 +122,7 @@ Many stock symbols have the same pin numbers. In KiCad 10.0.8, 2,360 symbols hav
 }
 ```
 
-If `reviewed_rejection` is present, each member is necessary. `date` is `YYYY-MM-DD`. `symbol_count` is 1 through 8,192. `named_symbols` has at most 32 full identifiers and can be empty.
+If `reviewed_rejection` is present, each member is necessary. `date` is `YYYY-MM-DD`. `symbol_count` is 1 through 32,768. `named_symbols` has at most 1,024 full identifiers and can be empty. A repeated entry is an `invalid_value`.
 
 The digest covers the checker version, each member of the record except `reviewed_rejection`, the KiCad build, both library tables, all symbol libraries, the footprint, and each open symbol in order with its definition hash, reason and package fit. Each change of them makes the statement stale. Spaces between the members do not change the digest. Another order of the members and another form of a number do.
 
@@ -130,6 +130,8 @@ These symbols need their own entry in `named_symbols`, because they are the most
 
 - An open symbol that the record names, or that has a similar name.
 - An open symbol whose pins all agree and whose footprint statements exclude the reviewed footprint.
+
+`named_required` is `true` for each of them, and `open_symbols.named_required` is their number.
 
 A statement never rejects a compatible symbol, never completes an incomplete search and never resolves missing or conflicting evidence.
 
@@ -139,12 +141,13 @@ A statement never rejects a compatible symbol, never completes an incomplete sea
 | `stale` | `stale_rejection` | The digest differs. The record, the libraries, the rules or the statement changed. |
 | `partial` | `partial_rejection` | A symbol that needs its own entry has none. |
 | `contradictory` | `contradictory_rejection` | A symbol is compatible, a symbol in `named_symbols` is not open, or the count differs. |
-| `limit_exceeded` | `rejection_limit` | More than 8,192 symbols are open. The list and the digest are not complete, so no statement is accepted. |
+| `named_limit_exceeded` | `named_rejection_limit` | More than 1,024 symbols need their own entry, so no statement is accepted. State the names or the footprint of the part more exactly. |
+| `limit_exceeded` | `rejection_limit` | More than 32,768 symbols are open. The list and the digest are not complete, so no statement is accepted. |
 | `not_compared` | `incomplete_search` | The search did not run or is not complete. |
 
 A statement that omits a member gives `missing_evidence`.
 
-For a miss that rests on a statement, the report has the `reason` `reviewed_rejection`, the reviewer, the date and the text of the statement, and the item `reviewed_rejection` in `not_checked`. A tool that reads `generation_request_permitted` must show this to the person who approves the new symbol.
+For a miss that rests on a statement, the report has the `reason` `reviewed_rejection`, the reviewer, the date and the text of the statement, and the item `reviewed_rejection` in `not_checked`. `binding.miss_basis` is `reviewed_rejection`. For a miss without open symbols, it is `proved_differences`. A tool that reads `generation_request_permitted` must show this to the person who approves the new symbol.
 
 **The digest is not a signature.** A person or a tool that can edit the record can also write a statement with any name. Copperline checks only that the statement belongs to this list. It does not check who wrote it, and it does not find a wrong decision. Human approval is the subject of [issue #25](https://github.com/Gopalzz-work/copperline/issues/25).
 
@@ -169,8 +172,10 @@ A wrong proof can permit a new symbol although the correct stock symbol is insta
 
 | Reason | Why it is a proof |
 | --- | --- |
-| `missing_pin` for a connected pin, `extra_pin` | The pad numbers of the record agree with the reviewed footprint, or the footprint check blocks the result. A symbol without one of these numbers, or with another number, cannot connect that footprint. |
-| `swapped_pin` | The symbol names lead back to the first pin: pin A has the name of pin B, and pin B has the name of pin A. A cycle can have more pins and can cross units. No pin in the cycle has a name of its own. A pin on a path between two cycles is not a part of a cycle. |
+| `extra_pin`, if the symbol gives the pin a function: each type except `passive`, `free`, `unspecified` and `no_connect` | The symbol has a signal or a supply at a pad that the part does not have. The pin has a number, and it is not another number of a known terminal (see the next table). |
+| `missing_pin`, if the record gives the pin a function: the same types, and not an exposed pad or a repeated function | The symbol does not connect a signal or a supply of the part. |
+| `missing_pin`, if the symbol has no connected pin of the part | The symbol cannot connect the reviewed footprint. |
+| `swapped_pin` between pins of different kinds | The symbol names lead back to the first pin: pin A has the name of pin B, and pin B has the name of pin A. A cycle can have more pins and can cross units. No pin in the cycle has a name of its own. A pin on a path between two cycles is not a part of a cycle. |
 | `power_symbol` | A power symbol is a net name and not a part. |
 
 All other differences are not a proof:
@@ -181,10 +186,22 @@ All other differences are not a proof:
 | A pin has the name of another pin, and that other pin has an unknown name | A symbol can use other words. For example, the record has `AGND` and `GND`, and the symbol has `GND` and `PGND`. | `function_unconfirmed` |
 | The names of the two passive terminals of a part without polarity changed places | The terminals can change places. | `function_unconfirmed` |
 | An electrical type, a unit, or a repeated number with another type or unit | A data sheet does not state KiCad types or units, and stock symbols differ in them. For example, the current sense pin of a stock motor driver is `passive`. | Blocks as `type_or_unit_conflict`, also if the record confirms no pin name. |
-| `missing_pin` for a pin with `no_connect` | A symbol can leave out a pin without an internal connection. | `unconfirmed` |
+| `missing_pin` for a pin with `no_connect` or for an exposed pad | A symbol can leave out a pin without an internal connection. Many stock symbols do not have the exposed pad. | `unconfirmed` |
+| `missing_pin` for a pin whose function another pin of the symbol has | The symbol can show two equal pins one time. | `unconfirmed` |
+| `missing_pin` or `extra_pin` with the type `passive`, `free` or `unspecified` | The type does not say what the pin does. It can be a shield, a case, a tab, a mounting pad or a substrate. | `unconfirmed` |
+| `extra_pin` with the type `no_connect` | The stock footprint can leave out the pad of such a pin. | `unconfirmed` |
+| `extra_pin` that is another number of a known terminal | The pin has the name or the position of another pin of the symbol, for example a tab. Or its number is a pin number of the record. Or it can be the exposed pad: data sheets do not agree on that number. | `unconfirmed` |
+| `swapped_pin` between pins of the same kind: the same type and polarity, and names that differ only in digits or in one letter | Data sheets do not agree on which of two channels is the first one, for example `OUT1` and `OUT2`. | `unconfirmed` |
+| `swapped_pin` at a symbol pin with alternate functions | The name in the symbol is only one of the functions of the pin. | `unconfirmed` |
 | `polarity_mismatch`, `polarity_not_stated` | A name such as `A` can have another meaning. | `unconfirmed` |
 | The footprint statements of the symbol | The same part can use another footprint name. | `package_filter_conflict` |
 | Pads, pitch, body, pad order and exposed pad of the footprint | These compare the record with the footprint, not with a symbol. | Each finding blocks the result as `footprint_mismatch`. |
+
+A proof is only as good as the record. The type of each pin must say what the data sheet says:
+
+- Use `passive` or `no_connect` for a pin that the data sheet reserves, uses for a test or connects to the substrate. A symbol can leave out such a pin. With another type, `missing_pin` is a proof.
+- State the same function for pins that the data sheet connects internally. With the functions `GND1` and `GND2`, a symbol that has only one of them is ruled out.
+- Set `exposed_pad` for each exposed pad. If a symbol gives a function to the exposed pad and the record has no such pad, the symbol is ruled out as another package.
 
 The command compares each body style of a symbol separately. `body_style` in a finding gives the style of a symbol with more than one. If only some styles agree, the status is `unconfirmed`, because a sheet can show each style.
 
@@ -232,6 +249,7 @@ A later check with `--reviewed` compares each item. `review.status` is `current`
 - A change in another symbol library is reported for a match and does not make it stale. It makes a confirmed miss stale.
 - Equal hashes are not sufficient. The reviewed outcome, symbol and pin map must also be the result of the new search. If not, the review is `stale` with the change `outcome`, `symbol_selection` or `symbol_pin_*`. A reviewed miss never hides a compatible symbol.
 - A binding without `checker` is from an earlier version and is always `stale`.
+- For a confirmed miss, `miss_basis` says what the miss rests on: `proved_differences` or `reviewed_rejection`. Another basis makes the review `stale`. A binding of a match does not have this member. The digest covers it.
 - A missing or unreadable library, or a missing symbol, blocks the result. Copperline does not use another symbol and does not permit a new symbol.
 - If another named symbol is compatible, `review.possible_substitution` shows it with its changed mappings. `applied` is always `false`.
 
@@ -255,8 +273,8 @@ To do an upgrade check, set `KICAD_CLI` and `KICAD_SHARE` to the target installa
 | Alias depth, body styles of one symbol | 8, 16 |
 | Stored candidates, blockers | 32 each |
 | Stored identifiers in each list of unnamed symbols | 16 |
-| Open symbols in the complete list | 8,192 (`open_symbols.complete` is `false` above it) |
-| Entries in `named_symbols` | 32 |
+| Open symbols in the complete list | 32,768 (`open_symbols.complete` is `false` above it) |
+| Entries in `named_symbols` | 1,024 |
 
 An input above a limit gives `limit_exceeded`. A library above a limit makes the search incomplete. More than 32 candidates also make it incomplete.
 
@@ -273,7 +291,7 @@ A check of the 223 symbol libraries of KiCad 10.0.8 took about two seconds on on
 
 ## Tests
 
-The records and libraries in `fixtures/part-evidence` are original synthetic data. The records in `stock` exist only to test the lookup in the real KiCad libraries. Four name real KiCad symbols. `no-stock-sensor.json` has a pin table that no stock symbol has, but its pin numbers are usual. They are not data sheets. Do not use them for a design.
+The records and libraries in `fixtures/part-evidence` are original synthetic data. The records in `stock` exist only to test the lookup in the real KiCad libraries. `rj45-halo.json` has the pads of one stock connector footprint. `ruled-out.txt` lists the stock symbols that the pads of their own stock footprint rule out, with the reasons. Four records name real KiCad symbols. `no-stock-sensor.json` has a pin table that no stock symbol has, but its pin numbers are usual. They are not data sheets. Do not use them for a design.
 
 | Behaviour | Test |
 | --- | --- |
@@ -281,5 +299,6 @@ The records and libraries in `fixtures/part-evidence` are original synthetic dat
 | Library reader, symbol and footprint checks, body styles, open symbols, reviewed rejections, selection and reviewed result | `unit_part_library` |
 | Outcomes for resistor, diode, amplifier, regulator, swapped pads, wrong pitch, wrong body, incomplete search, open symbols and reviewed rejections | `installed_part_evidence` |
 | Stale results, changed evidence, missing target library and substitutions | `installed_part_review` |
+| Each symbol against a record with the pads of its own footprint | `unit_part_library` for the libraries in `share` and `sweep`, `installed_real_part_evidence` for the real libraries |
 | Real KiCad 10.0.8 libraries | `installed_real_part_evidence`, only in the hosted `production` job |
 | Parsers with hostile input | `fuzz_replay` and `engine-fuzz`, modes `part-record`, `part-binding`, `klib-table`, `klib-symbol` and `klib-footprint` |
