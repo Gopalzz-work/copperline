@@ -602,6 +602,13 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 180
     LABELS "production;installed;mandatory")
 
+  # A stub with a sanitizer needs more address space than the engine gives to a
+  # child, unless the engine also has the sanitizer. The candidate engine of the
+  # qualification case is a separate build, so it gets the same flags.
+  set(_cp_sanitizer_flags "")
+  if("${CMAKE_C_FLAGS}" MATCHES "-fsanitize=")
+    set(_cp_sanitizer_flags "${CMAKE_C_FLAGS}")
+  endif()
   function(copperline_add_installed_case name script)
     add_test(NAME ${name}
       COMMAND ${CMAKE_COMMAND}
@@ -615,6 +622,8 @@ if(BUILD_TESTING)
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
+        "-DSANITIZER_FLAGS=${_cp_sanitizer_flags}"
+        "-DSANITIZER_COMPILER=${CMAKE_C_COMPILER}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
