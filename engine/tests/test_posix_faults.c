@@ -28,6 +28,7 @@ unsigned cp_test_file_close_count(void);
 void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
+void cp_test_miss_group_kills(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -4154,78 +4155,193 @@ static int run_stdout_stream_test(void)
 
 enum { SIGNAL_MARK = 9 };
 
-/* Run one child that starts another process. Both hold the descriptor
- * SIGNAL_MARK, so the end of that pipe shows that no process is left. */
-static void signal_runner(const char *script, const char *root)
+/* The child writes its process ID, which is also the number of its group, to
+ * the descriptor SIGNAL_MARK. Each process of the group holds that descriptor,
+ * so the end of the pipe shows that no process is left. */
+typedef struct {
+    const char *label;
+    const char *script;
+    unsigned delay_ms;
+    /* The number of group signals that reach only the leader, as if the other
+     * processes were still in the fork call that made them. */
+    unsigned missed;
+} SignalCase;
+
+#define FORK_LOOP "i=0; while [ $i -lt 40 ]; do sleep 30 & i=$((i+1)); done; wait"
+
+static void signal_runner(const SignalCase *item, unsigned timeout_ms,
+                          const char *root)
 {
-    const char *const argv[] = {"/bin/sh", "-c", script, NULL};
+    const char *const argv[] = {"/bin/sh", "-c", item->script, NULL};
     char text[16] = {0};
     size_t length = 0U;
     int code = 0;
-    CpSpawnResult result = cp_platform_spawn_capture(argv, 20000U, root, root,
-        text, sizeof text, &length, &code);
-    _exit(result == CP_SPAWN_OK ? 0 : 1);
+    cp_test_miss_group_kills(item->missed);
+    CpSpawnResult result = cp_platform_spawn_capture(argv, timeout_ms, root,
+        root, text, sizeof text, &length, &code);
+    _exit(result == CP_SPAWN_OK ? 0 : result == CP_SPAWN_TIMEOUT ? 3 : 1);
 }
 
+static bool read_group(int fd, long *group)
+{
+    char byte = 0;
+    *group = 0L;
+    while (read(fd, &byte, 1U) == 1) {
+        if (byte == '\n') {
+            return *group > 1L;
+        }
+        if (byte < '0' || byte > '9' || *group > 99999999L) {
+            return false;
+        }
+        *group = *group * 10L + (byte - '0');
+    }
+    return false;
+}
+
+/* Read to the end without poll, so that a defect of poll cannot look like a
+ * process that is left. */
 static bool pipe_ends(int fd)
 {
-    struct pollfd item = {fd, POLLIN, 0};
-    char byte = 0;
-    return (bool)(poll(&item, 1U, 5000) == 1 && read(fd, &byte, 1U) == 0);
+    char part[64];
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
+        return false;
+    }
+    for (unsigned i = 0U; i < 2500U; ++i) {
+        ssize_t got = read(fd, part, sizeof part);
+        if (got == 0) {
+            return true;
+        }
+        if (got < 0) {
+            cp_platform_sleep_ms(2U);
+        }
+    }
+    return false;
 }
 
-/* Send one signal while the child runs. */
-static int signal_case(int number, bool ignored, const char *root)
+/* Name each process that is left, so that the log of a hosted job is a proof. */
+static void show_survivors(int fd, long group)
 {
-    const char *label = ignored ? "ignored signal" : "signal";
+    char command[256];
+    struct pollfd item = {fd, POLLIN, 0};
+    int ready = poll(&item, 1U, 0);
+    int alive = kill((pid_t)-group, 0);
+    int reason = errno;
+    if (fprintf(stderr, "group %ld: poll %d events %d, kill 0 gives %d errno %d\n"
+                "PID PPID PGID STAT COMMAND\n", group, ready,
+                (int)item.revents, alive, alive == 0 ? 0 : reason) < 0
+        || snprintf(command, sizeof command,
+            "ps -A -o pid= -o ppid= -o pgid= -o stat= -o command= "
+            "| awk '$3 == %ld || /[s]leep 30/' >&2", group) <= 0) {
+        return;
+    }
+    pid_t shell = fork();
+    if (shell == 0) {
+        (void)execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(1);
+    }
+    int status = 0;
+    if (shell < 0 || waitpid(shell, &status, 0) != shell) {
+        return;
+    }
+    (void)kill((pid_t)-group, SIGKILL);
+}
+
+/* Run a child and send one signal, or none for number 0. expected is the
+ * exit status of a runner that does not end by the signal. */
+static int signal_case(const SignalCase *item, int number, bool ignored, // NOLINT(bugprone-easily-swappable-parameters)
+                       int expected)
+{
+    const char *label = item->label;
     int ends[2] = {-1, -1};
     if (pipe(ends) != 0) {
         return fail_text(label, "pipe");
     }
     pid_t runner = fork();
     if (runner == 0) {
+        const struct rlimit none = {0U, 0U};
         (void)close(ends[0]);
-        bool ready = (bool)(signal(number, ignored ? SIG_IGN : SIG_DFL)
-                                != SIG_ERR
+        bool ready = (bool)(setrlimit(RLIMIT_CORE, &none) == 0
+                            && (number == 0
+                                || signal(number, ignored ? SIG_IGN : SIG_DFL)
+                                   != SIG_ERR)
                             && dup2(ends[1], SIGNAL_MARK) == SIGNAL_MARK
                             && (ends[1] == SIGNAL_MARK || close(ends[1]) == 0));
         if (ready) {
-            signal_runner(ignored ? "echo x >&9; sleep 1"
-                                  : "echo x >&9; sleep 30 & wait", root);
+            signal_runner(item, expected == 3 ? 200U : 20000U, "/usr");
         }
         _exit(2);
     }
-    char mark = 0;
+    long group = 0L;
     int status = 0;
     bool started = (bool)(close(ends[1]) == 0 && runner > 0
-                          && read(ends[0], &mark, 1U) == 1 && mark == 'x');
-    bool sent = (bool)(started && kill(runner, number) == 0);
+                          && read_group(ends[0], &group));
+    if (item->delay_ms > 0U) {
+        cp_platform_sleep_ms(item->delay_ms);
+    }
+    bool sent = (bool)(started && (number == 0 || kill(runner, number) == 0));
     bool waited = (bool)(runner > 0 && waitpid(runner, &status, 0) == runner);
     int failures = check_bool(started && sent && waited, label, "started");
-    failures += check_bool(ignored
-        ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == 0)
+    failures += check_bool(number == 0 || ignored
+        ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == expected)
         : (bool)(WIFSIGNALED(status) && WTERMSIG(status) == number), label,
         "status of the process");
-    /* The byte after the mark is the line end of echo. */
-    failures += check_bool(read(ends[0], &mark, 1U) == 1
-                           && pipe_ends(ends[0]), label, "no process is left");
+    if (!pipe_ends(ends[0])) {
+        failures += fail_text(label, "no process is left");
+        show_survivors(ends[0], group);
+    }
     return failures + check_bool(close(ends[0]) == 0, label, "close");
+}
+
+/* The signal arrives before, during and after the child starts processes. */
+static int run_signal_moments(int number)
+{
+    static const SignalCase cases[] = {
+        {"signal before a fork",
+         "echo $$ >&9; i=0; while [ $i -lt 9000 ]; do i=$((i+1)); done; sleep 30 & wait",
+         0U, 0U},
+        {"signal at a fork", "echo $$ >&9; sleep 30 & wait", 0U, 0U},
+        {"signal during forks", "echo $$ >&9; " FORK_LOOP, 0U, 0U},
+        {"signal later during forks", "echo $$ >&9; " FORK_LOOP, 3U, 0U},
+        {"signal during nested forks",
+         "echo $$ >&9; (" FORK_LOOP ") & " FORK_LOOP, 2U, 0U},
+        {"signal after a fork", "sleep 30 & echo $$ >&9; wait", 0U, 0U},
+        {"signal and one missed kill", "sleep 30 & echo $$ >&9; wait", 0U, 1U},
+        {"signal and more missed kills", "sleep 30 & echo $$ >&9; wait", 0U, 7U}
+    };
+    static const SignalCase ignored = {"ignored signal",
+        "echo $$ >&9; sleep 0.2", 0U, 0U};
+    int failures = signal_case(&ignored, number, true, 0);
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        failures += signal_case(&cases[i], number, false, 0);
+    }
+    return failures;
+}
+
+/* The same settlement stops the group after a timeout and after a leader that
+ * leaves a process. */
+static int run_settlement_test(void)
+{
+    static const SignalCase left = {"leader leaves a process",
+        "sleep 30 & echo $$ >&9", 0U, 3U};
+    static const SignalCase late = {"timeout", "sleep 30 & echo $$ >&9; wait",
+        0U, 3U};
+    return signal_case(&left, 0, false, 0) + signal_case(&late, 0, false, 3);
 }
 
 static int run_signal_test(void)
 {
-    static const int numbers[] = {SIGHUP, SIGINT, SIGTERM};
+    static const int numbers[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     const char *label = "signal state";
-    int failures = 0;
+    int failures = run_settlement_test();
     for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
-        failures += signal_case(numbers[i], false, "/usr");
-        failures += signal_case(numbers[i], true, "/usr");
+        failures += run_signal_moments(numbers[i]);
     }
     const char *const argv[] = {"/bin/echo", "ok", NULL};
     char text[16] = {0};
     size_t length = 0U;
     int code = 0;
-    struct sigaction before[3];
+    struct sigaction before[4];
     for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
         failures += check_bool(sigaction(numbers[i], NULL, &before[i]) == 0,
                                label, "before");

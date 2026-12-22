@@ -331,6 +331,8 @@ jq -e '.schema == "copperline.inspect.v1" and .ok and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
 requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-resolved.json"
+# One failure and one point without a result: the exit status must be 3.
+requirements_status=0
 (
   cd "$clean_cwd"
   env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
@@ -338,10 +340,15 @@ requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-re
     "$exe" check requirements "$requirements_fixture" \
       --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V \
     > "$work/installed-requirements.json"
-)
+) || requirements_status=$?
+if [[ "$requirements_status" -ne 3 ]]; then
+  echo "check requirements exit status: $requirements_status, expected 3" >&2
+  exit 1
+fi
 cp "$work/installed-requirements.json" evidence/production/installed-requirements.json
 jq -e '.schema == "copperline.requirements.v1" and
-  .operation == "check_requirements" and .ok and .complete and
+  .operation == "check_requirements" and (.ok | not) and
+  (.complete | not) and .incomplete_reason == "not_checked" and
   .counts.requirements == 1 and .counts.fail == 1 and
   .counts.cases_pass == 1 and .counts.cases_fail == 1 and
   .counts.cases_not_checked == 1 and

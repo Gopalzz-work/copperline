@@ -130,7 +130,31 @@ static void test_messages(void)
         {"method type", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":4}",
          CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, "3"},
         {"extra member", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"x\",\"approve\":true}",
+         CP_MCP_REQUEST, 0, "3"},
+        {"extra member in a notification", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"note\":[{\"id\":1}]}",
+         CP_MCP_NOTIFICATION, 0, ""},
+        {"notification without a version", "{\"method\":\"x\"}",
+         CP_MCP_NOTIFICATION, 0, ""},
+        {"notification with a repeated member", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"a\":1,\"a\":{\"id\":2}}",
+         CP_MCP_NOTIFICATION, 0, ""},
+        {"repeated member before the ID", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"a\":1,\"a\":2,\"\\u0069d\":4}",
+         CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, ""},
+        {"deep notification", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"params\":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]}",
+         CP_MCP_NOTIFICATION, 0, ""},
+        {"deep request", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"params\":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]],\"id\":1}",
+         CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, ""},
+        {"no version", "{\"id\":3,\"method\":\"x\"}",
          CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, "3"},
+        {"method type without an ID", "{\"jsonrpc\":\"2.0\",\"method\":1}",
+         CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, ""},
+        {"member names only", "{\"foo\":\"boo\"}",
+         CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, ""},
+        {"cut notification", "{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"a\":1,\"a\":2",
+         CP_MCP_REJECTED, CP_MCP_INVALID_REQUEST, ""},
+        {"invalid UTF-8 outside a string", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\"}\xC3\xA9",
+         CP_MCP_REJECTED, CP_MCP_PARSE_ERROR, ""},
+        {"invalid UTF-8 in a name", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"\xFF\":1}",
+         CP_MCP_REJECTED, CP_MCP_PARSE_ERROR, ""},
         {"params type", "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"x\",\"params\":[]}",
          CP_MCP_REJECTED, CP_MCP_INVALID_PARAMS, "3"}
     };
@@ -362,7 +386,7 @@ static void test_operation_roots(void)
             "fixtures/requirements/requirements-resolved.json"};
         CpStatus status = cp_requirements_check_file(&file, &request,
                                                      &storage.requirements);
-        check(status == (i == 0U ? CP_STATUS_OK : CP_STATUS_INPUT), label,
+        check(status == (i == 0U ? CP_STATUS_GATE : CP_STATUS_INPUT), label,
               "status");
         check(strcmp(storage.requirements.result.error.reason,
                      i == 0U ? "" : "unreadable_file") == 0, label, "reason");

@@ -102,6 +102,9 @@ typedef struct {
     size_t open_symbols;
     bool has_open;
     CpError error;
+    /* Why the result has no report although the operation has a result. It does
+     * not change the verdict. The status is CP_STATUS_OK without an omission. */
+    CpError omission;
     size_t report_bytes;
     size_t report_limit;
     bool has_report;

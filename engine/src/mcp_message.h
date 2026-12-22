@@ -51,7 +51,8 @@ typedef struct {
     const char *problem;
 } CpMcpMessage;
 
-/* Read one message without its line end. */
+/* Read one message without its line end. A notification with a defect has no
+ * method, so it has no effect and gets no answer. */
 void cp_mcp_message_read(CpJsonTree *tree, const char *line, size_t len,
                          CpMcpMessage *message);
 /* Read a string or an integer as a request ID. */

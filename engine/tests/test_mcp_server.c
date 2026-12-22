@@ -179,7 +179,7 @@ static void test_modern(void)
     check(status == 0, "modern", "exit");
     check(count_of("\n") == 6U, "modern", "one line for each answer");
     check(has("\"id\":1,\"result\":{\"resultType\":\"complete\"")
-          && has("\"supportedVersions\":[\"2026-07-28\"]"), "modern", "discover");
+          && has("\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"]"), "modern", "discover");
     check(has("\"id\":\"two\",\"result\":{\"resultType\":\"complete\"")
           && has("\"ttlMs\":0,\"cacheScope\":\"private\""), "modern", "list");
     check(has("\"id\":3,\"error\":{\"code\":-32601"), "modern", "no ping");
@@ -200,11 +200,15 @@ static void test_modern_meta(void)
         WITH("5", "[]") WITH("6", "{}")
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\",\"params\":{\"cursor\":\"x\"," META "}}\n"
         "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"check_part\",\"requestState\":\"x\"," META "}}\n"
-        PLAIN("9", "server/discover"));
+        PLAIN("9", "server/discover")
+        WITH("10", "{\"io.modelcontextprotocol/protocolVersion\":\"2025-11-25\",\"io.modelcontextprotocol/clientCapabilities\":{}}")
+        WITH("11", "{\"io.modelcontextprotocol/protocolVersion\":\"2025-06-18\",\"io.modelcontextprotocol/clientCapabilities\":{}}"));
     check(status == 0, "meta", "exit");
-    check(has("\"id\":1,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2027-01-01\"}}"),
+    check(has("\"id\":1,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2026-07-28\",\"2025-11-25\",\"2025-06-18\"],\"requested\":\"2027-01-01\"}}"),
           "meta", "unsupported version");
-    check(count_of("\"code\":-32602") == 8U, "meta", "invalid params");
+    check(count_of("\"code\":-32602") == 10U, "meta", "invalid params");
+    check(count_of("This protocol revision uses a session. Send initialize first")
+          == 2U, "meta", "a listed session revision says how to start");
     check(count_of("\"result\"") == 0U, "meta", "no result");
 }
 
@@ -274,6 +278,56 @@ static void test_malformed(void)
           "params");
     check(count_of("\n") == 9U && count_of("\"id\":") == 1U, "malformed",
           "no answer to a response or a notification");
+}
+
+/* A notification never gets an answer. An unknown member does not stop its
+ * effect. A wrong version, a repeated member or too much depth does. */
+static void test_notifications(void)
+{
+#define INITIALIZED(extra) \
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"" extra "}\n"
+#define DEEP ",\"params\":[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]"
+    static const struct {
+        const char *line;
+        bool effect;
+    } cases[] = {
+        {INITIALIZED(""), true},
+        {INITIALIZED(",\"trace\":\"x\""), true},
+        {INITIALIZED(",\"params\":{\"_meta\":{\"a/b\":1},\"later\":2}"), true},
+        {INITIALIZED(",\"params\":[]"), true},
+        {INITIALIZED(",\"a\":1,\"a\":2"), false},
+        {INITIALIZED(DEEP), false},
+        {"{\"jsonrpc\":\"1.0\",\"method\":\"notifications/initialized\"}\n", false},
+        {"{\"method\":\"notifications/initialized\"}\n", false},
+        {"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/later\",\"x\":1}\n", false}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        begin();
+        script.steps[0].text = INITIALIZE("1", "2025-11-25");
+        script.steps[1].text = cases[i].line;
+        script.steps[2].text = PLAIN("2", "tools/list");
+        check(run() == 0, "notification", "exit");
+        check(count_of("\n") == 2U, "notification", cases[i].line);
+        check(has("\"id\":2,\"result\"") == cases[i].effect, "notification",
+              cases[i].line);
+    }
+    /* A cancellation with an unknown member still cancels. */
+    begin();
+    script.steps[0].text = CALL("1", "check_requirements", CHECK_ONE)
+        CALL("2", "check_requirements", CHECK_ONE)
+        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"trace\":1,\"params\":{\"requestId\":2,\"later\":true}}\n";
+    check(run() == 0 && has("\"id\":1,\"result\"") && !has("\"id\":2,"),
+          "notification", "cancellation with an unknown member");
+    /* An unknown envelope member has no effect. An unknown argument or
+     * parameter is always an error. */
+    check(run_text("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"trace\":1,\"params\":{\"name\":\"check_requirements\",\"arguments\":" CHECK_ONE "," META "}}\n"
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"check_requirements\",\"file\":\"x\",\"arguments\":" CHECK_ONE "," META "}}\n"
+        CALL("3", "check_requirements", "{\"file\":\"requirements/requirements-resolved.json\",\"later\":1}")) == 0,
+          "unknown members", "exit");
+    check(has("\"id\":1,\"result\"") && has("\"id\":2,\"error\":{\"code\":-32602")
+          && count_of("no such argument") >= 1U
+          && count_of("\"isError\":true") == 1U, "unknown members",
+          "only the envelope member is ignored");
 }
 
 static void test_message_size(void)
@@ -526,10 +580,13 @@ static void test_report_limit(void)
     check(run() == 0, "report limit", "exit");
     check(has("\"report_bytes\":4169,\"report_limit_bytes\":4096,\"report_truncated\":true"),
           "report limit", "exact size");
-    check(has("\"ok\":false,\"exit_status\":0,\"complete\":false,\"verdict\":\"error\"")
-          && has("\"reason\":\"report_limit\"") && has("\"report\":null"),
-          "report limit", "an omitted report is an error");
-    check(count_of("\"isError\":false") == 1U, "report limit", "small report");
+    check(has("\"ok\":true,\"exit_status\":0,\"complete\":true,\"verdict\":\"none\"")
+          && has("\"error\":null,\"report_omitted\":{\"reason\":\"report_limit\"")
+          && has("\"report\":null") && !has("not_checked:operation"),
+          "report limit", "an omitted report does not change the result");
+    check(count_of("\"isError\":false") == 2U
+          && has("\"report_omitted\":null,\"report\":{"), "report limit",
+          "small report");
 }
 
 int main(void)
@@ -542,6 +599,7 @@ int main(void)
     test_legacy();
     test_versions();
     test_malformed();
+    test_notifications();
     test_message_size();
     test_calls();
     test_pass_verdict();

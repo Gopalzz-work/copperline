@@ -164,6 +164,7 @@ typedef struct {
 typedef struct {
     CpPartOutcome outcome;
     char reason[40];
+    /* True only for a match or a miss. search.status describes the search. */
     bool complete;
     bool generation_permitted;
     bool list_open;

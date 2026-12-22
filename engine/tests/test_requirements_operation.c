@@ -264,8 +264,9 @@ static void check_ambiguous_json(TestEnv *env)
 {
     check_contains(env, env->json,
         "\"schema\":\"copperline.requirements.v1\","
-        "\"operation\":\"check_requirements\",\"ok\":true,"
-        "\"complete\":true,\"truncated\":false,\"changed\":false",
+        "\"operation\":\"check_requirements\",\"ok\":false,"
+        "\"complete\":false,\"truncated\":false,\"changed\":false,"
+        "\"incomplete_reason\":\"open_questions\"",
         "ambiguous JSON header");
     check_contains(env, env->json,
         "\"summary\":\"Requirements check: 1 requirement, 0 pass, 0 fail, "
@@ -308,7 +309,9 @@ static void test_ambiguous_fixture_check(TestEnv *env, const char *json,
 {
     check_cond(env, run_text(env, json, len) == CP_REQ_OP_OK ? 1 : 0,
                "ambiguous fixture check succeeds");
-    check_cond(env, env->result.complete && !env->result.resolution_applied
+    check_cond(env, !env->result.complete && !env->result.passed
+               && env->result.incomplete == CP_REQ_INCOMPLETE_OPEN_QUESTIONS
+               && !env->result.resolution_applied
                && strcmp(env->result.summary,
                     "Requirements check: 1 requirement, 0 pass, 0 fail, "
                     "1 not checked, 1 question, 0 resolutions, "
@@ -374,12 +377,70 @@ static void check_resolved_json(TestEnv *env)
         "resolved JSON trace");
 }
 
+/* complete needs at least one requirement and a result for each point. Vary the
+ * number of measured points, the failure and an empty document. */
+static void test_completion_rule(TestEnv *env, const char *json, size_t len)
+{
+    static const CpOperatingPoint points[] = {CP_OPERATING_NOMINAL,
+        CP_OPERATING_WORST_CASE, CP_OPERATING_TRANSIENT};
+    static const char empty[] =
+        "{\"schema\":\"copperline.requirements/1\",\"requirements\":[]}";
+    CpRequirementEvidence evidence[3];
+    memset(evidence, 0, sizeof evidence);
+    for (size_t i = 0U; i < 3U; ++i) {
+        memcpy(evidence[i].requirement_id, "PWR-01", sizeof "PWR-01");
+        evidence[i].point = points[i];
+        evidence[i].measured.unit = CP_UNIT_V;
+    }
+    for (size_t count = 0U; count <= 3U; ++count) {
+        for (size_t bad = 0U; bad <= count; ++bad) {
+            CpRequirementsCheckRequest request;
+            memset(&request, 0, sizeof request);
+            request.text = json;
+            request.len = len;
+            request.evidence = count > 0U ? evidence : NULL;
+            request.evidence_count = count;
+            for (size_t i = 0U; i < 3U; ++i) {
+                evidence[i].measured.value_micro =
+                    i + 1U == bad ? INT64_C(9000000) : INT64_C(5000000);
+            }
+            bool complete = (bool)(count == 3U);
+            bool passed = (bool)(complete && bad == 0U);
+            check_cond(env, cp_requirements_check_run(&request, &env->result)
+                       == CP_REQ_OP_OK
+                       && env->result.complete == complete
+                       && env->result.passed == passed
+                       && env->result.incomplete
+                          == (complete ? CP_REQ_INCOMPLETE_NONE
+                                       : CP_REQ_INCOMPLETE_NOT_CHECKED) ? 1 : 0,
+                       "completion follows the measured points");
+            write_report(env);
+            check_contains(env, env->json, passed ? "\"ok\":true,"
+                           : "\"ok\":false,", "ok follows passed");
+            check_contains(env, env->json, complete
+                ? "\"complete\":true,\"truncated\":false,\"changed\":false,\"incomplete_reason\":null,"
+                : "\"complete\":false,\"truncated\":false,\"changed\":false,\"incomplete_reason\":\"not_checked\",",
+                "report completion");
+        }
+    }
+    check_cond(env, run_text(env, empty, sizeof empty - 1U) == CP_REQ_OP_OK
+               && !env->result.complete && !env->result.passed
+               && env->result.incomplete == CP_REQ_INCOMPLETE_NO_REQUIREMENTS
+               ? 1 : 0, "an empty document is not complete");
+    write_report(env);
+    check_contains(env, env->json,
+                   "\"incomplete_reason\":\"no_requirements\"",
+                   "empty document reason");
+}
+
 static void test_resolved_fixture_check(TestEnv *env, const char *json,
                                         size_t len)
 {
     check_cond(env, run_text(env, json, len) == CP_REQ_OP_OK ? 1 : 0,
                "resolved fixture check succeeds");
-    check_cond(env, env->result.complete && env->result.validation.count == 0U
+    check_cond(env, !env->result.complete && !env->result.passed
+               && env->result.incomplete == CP_REQ_INCOMPLETE_NOT_CHECKED
+               && env->result.validation.count == 0U
                && env->result.questions.count == 0U
                && env->result.document.resolution_count == 1U
                && env->result.evaluation_count == 1U
@@ -963,7 +1024,8 @@ static void test_capacity_truncation_and_writer(TestEnv *env)
                && json_len < sizeof env->json ? 1 : 0,
                "large report fits fixed output budget");
     check_contains(env, env->json,
-        "\"ok\":true,\"complete\":false,\"truncated\":true,\"changed\":false",
+        "\"ok\":false,\"complete\":false,\"truncated\":true,\"changed\":false,"
+        "\"incomplete_reason\":\"question_limit\"",
         "truncated report header");
     check_contains(env, env->json,
         "\"summary\":\"Requirements check: 32 requirements, 0 pass, 0 fail, "
@@ -1832,7 +1894,7 @@ static void test_two_ambiguous_questions_control(TestEnv *env)
                && env->result.counts.questions == 2U
                && env->result.counts.cases_not_checked == 2U
                && env->result.counts.validation_issues == 2U
-               && env->result.complete ? 1 : 0,
+               && !env->result.complete && !env->result.passed ? 1 : 0,
                "two ambiguous cases report both questions and validation");
 }
 
@@ -1904,7 +1966,7 @@ static void check_remaining_evaluation(TestEnv *env)
                && env->result.counts.questions == 1U
                && env->result.counts.resolutions == 1U
                && env->result.counts.validation_issues == 1U
-               && env->result.complete ? 1 : 0,
+               && !env->result.complete && !env->result.passed ? 1 : 0,
                "nominal resolution retains remaining question and NOT CHECKED");
 }
 
@@ -2239,7 +2301,7 @@ static void test_resolution_with_truncated_questions(TestEnv *env)
                "resolution retains truncation and remaining ambiguity");
     write_report(env);
     check_contains(env, env->json,
-        "\"ok\":true,\"complete\":false,\"truncated\":true,"
+        "\"ok\":false,\"complete\":false,\"truncated\":true,"
         "\"changed\":false", "truncated resolution JSON header");
     check_contains(env, env->json,
         "\"counts\":{\"requirements\":9,\"pass\":0,\"fail\":0,"
@@ -2424,7 +2486,7 @@ static void check_mixed_failure_state(TestEnv *env, bool resolved_this_call)
                && env->result.counts.resolutions
                     == (resolved_this_call ? 1U : 0U)
                && env->result.counts.validation_issues == 1U
-               && env->result.complete ? 1 : 0,
+               && !env->result.complete && !env->result.passed ? 1 : 0,
                "mixed failure keeps question, validation and counts");
 }
 
@@ -4117,6 +4179,7 @@ static void run_all_tests(TestEnv *env)
 {
     test_ambiguous_fixture_check(env, env->text, env->amb_len);
     test_resolved_fixture_check(env, env->text2, env->res_len);
+    test_completion_rule(env, env->text2, env->res_len);
     test_evidence_states(env, env->text2, env->res_len);
     test_ambiguous_resolution(env, env->text, env->amb_len);
     test_custom_mode_name_control(env);

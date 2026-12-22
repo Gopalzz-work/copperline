@@ -35,6 +35,63 @@ cp_snapshot("${root}" root_before)
 cp_snapshot("${kicad}" kicad_before)
 set(compare_count 0)
 
+# The envelope and the report in it never disagree about the completion, and ok,
+# the exit status and the verdict agree with it. This runs for each operation.
+function(expect_agreement label status report)
+  foreach(name IN ITEMS ok complete verdict kind)
+    string(JSON ${name} GET "${envelope}" ${name})
+  endforeach()
+  string(JSON report_complete ERROR_VARIABLE absent GET "${report}" complete)
+  if(absent STREQUAL "NOTFOUND"
+     AND NOT "${complete}" STREQUAL "${report_complete}")
+    cp_fail("${label}: complete is ${complete} and the report says ${report_complete}")
+  endif()
+  string(JSON found ERROR_VARIABLE absent GET "${report}" selection found)
+  if(absent STREQUAL "NOTFOUND" AND NOT found AND complete)
+    cp_fail("${label}: an absent selection is complete")
+  endif()
+  if((status EQUAL 0 AND NOT ok) OR (NOT status EQUAL 0 AND ok))
+    cp_fail("${label}: ok is ${ok} and the exit status is ${status}")
+  endif()
+  if(verdict STREQUAL "pass" AND (NOT complete OR NOT ok))
+    cp_fail("${label}: a pass is not complete")
+  endif()
+  if(complete AND verdict MATCHES "^(error|incomplete)$")
+    cp_fail("${label}: the verdict ${verdict} is complete")
+  endif()
+  if(kind STREQUAL "check" AND status EQUAL 0 AND NOT verdict STREQUAL "pass")
+    cp_fail("${label}: the verdict ${verdict} has the exit status 0")
+  endif()
+endfunction()
+
+# A report limit removes only the report. Each other member stays.
+function(expect_omission label install tool arguments verdict)
+  mcp_one("${install}" "${label}" "${tool}" "${arguments}")
+  set(full "${envelope}")
+  cp_json_assert_eq("${full}" "${verdict}" "${label}" verdict)
+  set(MCP_OPTIONS --report-limit-bytes 4096)
+  mcp_one("${install}" "${label}" "${tool}" "${arguments}")
+  cp_json_assert_on("${envelope}" "${label}: omitted" report_truncated)
+  cp_json_assert_type("${envelope}" "NULL" "${label}: omitted" report)
+  cp_json_assert_eq("${envelope}" "report_limit" "${label}: omitted"
+    report_omitted reason)
+  string(JSON kind TYPE "${full}" error)
+  if(kind STREQUAL "NULL")
+    cp_json_assert_off("${answer}" "${label}: error flag" result isError)
+  else()
+    cp_json_assert_on("${answer}" "${label}: error flag" result isError)
+  endif()
+  foreach(name IN ITEMS report report_omitted report_truncated
+      report_limit_bytes)
+    string(JSON full REMOVE "${full}" ${name})
+    string(JSON envelope REMOVE "${envelope}" ${name})
+  endforeach()
+  string(JSON same EQUAL "${full}" "${envelope}")
+  if(NOT same)
+    cp_fail("${label}: the omission changed the result:\n${full}\n${envelope}")
+  endif()
+endfunction()
+
 # Compare one operation: LABEL INSTALL TOOL ARGUMENTS CLI-ARGUMENT...
 # Set out to the command line report and envelope to the MCP result.
 function(compare label install tool arguments)
@@ -45,9 +102,9 @@ function(compare label install tool arguments)
   cp_json_assert_eq("${envelope}" "${status}" "${label}: exit status"
     exit_status)
   string(REGEX REPLACE "\n$" "" report "${out}")
-  string(FIND "${answer}" "\"error\":null,\"report\":${report}}" success)
-  string(FIND "${answer}" "},\"report\":${report}}" failure)
-  if(success EQUAL -1 AND failure EQUAL -1)
+  string(FIND "${answer}" ",\"report_omitted\":null,\"report\":${report}}"
+    position)
+  if(position EQUAL -1)
     cp_fail("${label}: the reports differ:\n${out}\n${answer}")
   endif()
   string(LENGTH "${report}" length)
@@ -67,6 +124,7 @@ function(compare label install tool arguments)
     cp_json_assert_type("${envelope}" "NULL" "${label}: error" error)
     cp_json_assert_off("${answer}" "${label}: error flag" result isError)
   endif()
+  expect_agreement("${label}" "${status}" "${report}")
   math(EXPR count "${compare_count}+1")
   set(compare_count "${count}" PARENT_SCOPE)
   set(out "${report}" PARENT_SCOPE)
@@ -172,11 +230,24 @@ compare("absent part" "${kicad}" inspect_part
   [=[{"project":"project","reference":"R99"}]=]
   inspect "${root}/project" --part R99)
 expect_open("absent part" "selection:part:R99" missing)
+expect_result("absent part" none OFF)
 compare("net" "${kicad}" inspect_net
   [=[{"project":"project","name":"VCC"}]=] inspect "${root}/project" --net VCC)
 compare("absent net" "${kicad}" inspect_net
   [=[{"project":"project","name":"-5V"}]=] inspect "${root}/project" --net -5V)
 expect_open("absent net" "selection:net:-5V" missing)
+expect_result("absent net" none OFF)
+# A project without a part and without a net is not a completed inspection.
+file(MAKE_DIRECTORY "${root}/blank")
+file(WRITE "${root}/blank/blank.kicad_pro"
+  "{\"meta\":{\"filename\":\"blank.kicad_pro\",\"version\":3}}")
+file(WRITE "${root}/blank/blank.kicad_sch"
+  "(kicad_sch (version 20260306) (generator \"case\") (uuid \"00000000-0000-4000-8000-000000000001\") (paper \"A4\") (lib_symbols) (sheet_instances (path \"/\" (page \"1\"))))")
+compare("blank project" "${kicad}" inspect_project
+  [=[{"project":"blank"}]=] inspect "${root}/blank")
+expect_result("blank project" none OFF)
+expect_open("blank project" "not_checked:content" not_checked)
+file(REMOVE_RECURSE "${root}/blank")
 compare("recorded profile" "${kicad}" inspect_project
   [=[{"project":"recorded"}]=] inspect "${root}/recorded")
 # Neither interface selects another version or installs one.
@@ -247,6 +318,15 @@ compare("ambiguous load" "" check_requirements
   check requirements "${ambiguous}")
 expect_result("ambiguous load" incomplete OFF)
 expect_open("ambiguous load" "question:PWR-01/nominal/load" question)
+compare("some measurements" "" check_requirements
+  [=[{"file":"requirements/requirements-resolved.json","measurements":[{"requirement_id":"PWR-01","point":"nominal","value":5,"unit":"V"}]}]=]
+  check requirements "${resolved}" --measure PWR-01 nominal 5 V)
+expect_result("some measurements" incomplete OFF)
+compare("complete failure" "" check_requirements
+  [=[{"file":"requirements/requirements-ambiguous.json","resolution":{"requirement_id":"PWR-01","point":"nominal","mode":"peak","source":"brief#load"},"measurements":[{"requirement_id":"PWR-01","point":"nominal","value":9,"unit":"V"}]}]=]
+  check requirements "${ambiguous}" --resolve PWR-01 nominal peak "brief#load"
+  --measure PWR-01 nominal 9 V)
+expect_result("complete failure" fail ON)
 compare("resolution" "" check_requirements
   [=[{"file":"requirements/requirements-ambiguous.json","resolution":{"requirement_id":"PWR-01","point":"nominal","mode":"peak","source":"brief#load"}}]=]
   check requirements "${ambiguous}" --resolve PWR-01 nominal peak "brief#load")
@@ -394,20 +474,38 @@ mcp_one("${base}/large" "large list" check_part
 set(MCP_OPTIONS "")
 cp_json_assert_on("${envelope}" "large list" report_truncated)
 cp_json_assert_type("${envelope}" "NULL" "large list" report)
-cp_json_assert_eq("${envelope}" "report_limit" "large list" error reason)
+cp_json_assert_eq("${envelope}" "report_limit" "large list" report_omitted
+  reason)
+cp_json_assert_type("${envelope}" "NULL" "large list: error" error)
 cp_json_assert_eq("${envelope}" "3" "large list: exit status" exit_status)
-cp_json_assert_eq("${envelope}" "error" "large list" verdict)
+cp_json_assert_eq("${envelope}" "incomplete" "large list" verdict)
 cp_json_assert_eq("${envelope}" "${open_count}" "large list: open symbols"
   open_symbol_count)
 expect_open("large list" "blocker:named_rejection_limit:ZQ77-1" blocked)
 expect_open("large list" "open_symbols:ZQ77-1" blocked)
-expect_open("large list" "not_checked:operation" not_checked)
-string(JSON recovery GET "${envelope}" error recovery)
+string(JSON recovery GET "${envelope}" report_omitted recovery)
 cp_assert_match("${recovery}" "without open_symbols" "large list: recovery")
 string(JSON large_size GET "${envelope}" report_bytes)
 if(large_size LESS 100000)
   cp_fail("the large report has only ${large_size} bytes")
 endif()
+
+# The omission of a report changes no verdict: a pass, a failure, an unresolved
+# check and an operation that failed.
+expect_omission("omitted pass" "${kicad}" check_part
+  [=[{"record":"parts/dual-amplifier.json"}]=] pass)
+expect_omission("omitted failure" "${kicad}" check_part
+  [=[{"record":"parts/no-stock-symbol.json"}]=] fail)
+expect_omission("omitted unresolved check" "${kicad}" check_part
+  [=[{"record":"parts/open.json"}]=] incomplete)
+set(entries "{}")
+foreach(index RANGE 10 40)
+  string(APPEND entries ",{\"id\":\"REQUIREMENT-WITH-LONG-NAME-${index}\"}")
+endforeach()
+file(WRITE "${root}/none.json"
+  "{\"schema\":\"copperline.requirements/1\",\"requirements\":[${entries}]}")
+expect_omission("omitted error" "" check_requirements
+  [=[{"file":"none.json"}]=] error)
 
 # One server process keeps no state between operations.
 set(calls "")
@@ -449,7 +547,7 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 40)
+if(NOT compare_count EQUAL 43)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

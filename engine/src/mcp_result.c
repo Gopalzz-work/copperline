@@ -120,10 +120,14 @@ void cp_mcp_write_initialize(CpSink *sink, const CpMcpId *id, CpMcpEra era)
     message_close(&w, sink);
 }
 
+/* All revisions that the server supports, the latest first. The specification
+ * says for the error: "listing the versions it does support". */
 static void write_versions(CpJsonWriter *w, const char *key)
 {
     cp_json_write_array(w, key);
     cp_json_write_text(w, NULL, VERSION_MODERN);
+    cp_json_write_text(w, NULL, VERSION_LEGACY);
+    cp_json_write_text(w, NULL, VERSION_OLD);
     cp_json_write_end(w);
 }
 
@@ -309,7 +313,7 @@ static const Member members[] = {
     {"kind", "string", "inspection or check."},
     {"ok", "boolean", "The member ok of the report. False when there is no report."},
     {"exit_status", "integer", "Exit status of the copperline command for the same input."},
-    {"complete", "boolean", "True when each requested check has a result."},
+    {"complete", "boolean", "True when the operation had something to examine and each item has a result. The report never says something else."},
     {"verdict", "string", "none for an inspection. pass, fail, incomplete or error for a check."},
     {"design_verified", "boolean", "Always false. No tool of this server verifies a design."},
     {"authority", "string", "Always none. The result is not an approval."},
@@ -338,6 +342,8 @@ static void write_output_schema(CpJsonWriter *w)
     write_nullable(w, "open_symbol_count", "integer",
         "Number of stock symbols that no proof rules out, also when the report was omitted. Null when check_part did not compare symbols.");
     write_nullable(w, "error", "object", "Category, reason, message and recovery.");
+    write_nullable(w, "report_omitted", "object",
+        "Reason, message and recovery when a finished operation has a result but the report is not in it. The other members still describe the full operation.");
     write_nullable(w, "report", "object",
         "The same report that the copperline command writes for this input.");
     cp_json_write_end(w);
@@ -348,6 +354,7 @@ static void write_output_schema(CpJsonWriter *w)
     cp_json_write_text(w, NULL, "miss_basis");
     cp_json_write_text(w, NULL, "open_symbol_count");
     cp_json_write_text(w, NULL, "error");
+    cp_json_write_text(w, NULL, "report_omitted");
     cp_json_write_text(w, NULL, "report");
     cp_json_write_end(w);
     cp_json_write_bool(w, "additionalProperties", false);
@@ -437,6 +444,19 @@ static void write_failure(CpJsonWriter *w, const CpError *error)
     cp_json_write_end(w);
 }
 
+static void write_omission(CpJsonWriter *w, const CpError *omission)
+{
+    if (omission->status == CP_STATUS_OK) {
+        cp_json_write_null(w, "report_omitted");
+        return;
+    }
+    cp_json_write_object(w, "report_omitted");
+    cp_json_write_text(w, "reason", omission->reason);
+    cp_json_write_text(w, "message", omission->message);
+    cp_json_write_text(w, "recovery", omission->recovery);
+    cp_json_write_end(w);
+}
+
 static void write_envelope(CpSink *sink, const CpMcpTool *tool,
                            const CpMcpView *view, const char *report)
 {
@@ -474,6 +494,7 @@ static void write_envelope(CpSink *sink, const CpMcpTool *tool,
     cp_json_write_bool(&w, "report_truncated",
         (bool)(!view->has_report && view->report_bytes > view->report_limit));
     write_failure(&w, &view->error);
+    write_omission(&w, &view->omission);
     if (view->has_report) {
         cp_json_write_checked(&w, "report", report, view->report_bytes);
     } else {

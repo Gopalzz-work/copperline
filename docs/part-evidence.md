@@ -227,7 +227,7 @@ The name in the footprint file must agree with the identifier. If not, the resul
 
 ## Report
 
-The report has the schema `copperline.part-check.v1`. `selection` gives the library identifier, the `extends` base, the library revision, the hashes, the pin map and the pads of hidden symbol pins (`hidden_pins`). `candidates` gives each named or similar symbol with its findings. `open_symbols` gives the count and the digest of the open symbols, and with `--open-symbols` the complete list. `reviewed_rejection` gives the statement of the record and its status, or `null`. `blockers` says what is missing or wrong. `changed` is always `false`.
+The report has the schema `copperline.part-check.v1`. `complete` is `true` only for a verified match or a confirmed miss. `search.status` describes only the library search: it can be `complete` while the check is not complete, for example with open symbols. `selection` gives the library identifier, the `extends` base, the library revision, the hashes, the pin map and the pads of hidden symbol pins (`hidden_pins`). `candidates` gives each named or similar symbol with its findings. `open_symbols` gives the count and the digest of the open symbols, and with `--open-symbols` the complete list. `reviewed_rejection` gives the statement of the record and its status, or `null`. `blockers` says what is missing or wrong. `changed` is always `false`.
 
 All `fnv1a64:` hashes find accidental changes. They do not resist a person who makes a collision on purpose.
 Copperline does not read the manufacturer document or the model. It reports the SHA-256 values from the record.

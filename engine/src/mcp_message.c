@@ -55,38 +55,43 @@ static bool text_member(const CpJsonTree *tree, int object, const char *key, // 
                   && cp_text_is(cp_json_tree_text(tree, node), expected));
 }
 
-/* Refuse each member that JSON-RPC does not define for a request. */
-static bool members_known(const CpJsonTree *tree, int root)
+/* A message with a method and without an ID is a notification. */
+static void ignore(CpMcpMessage *message)
 {
-    static const char *const known[] = {"jsonrpc", "id", "method", "params"};
-    int node = cp_json_tree_node(tree, root)->first;
-    for (size_t i = 0U; i < (size_t)CP_JSON_TREE_MAX_MEMBERS
-                        && node != CP_JSON_TREE_NONE; ++i) {
-        bool found = false;
-        for (size_t k = 0U; k < sizeof known / sizeof known[0]; ++k) {
-            found = (bool)(found || cp_text_is(cp_json_tree_key(tree, node),
-                                               known[k]));
+    message->kind = CP_MCP_NOTIFICATION;
+    message->method[0] = '\0';
+    message->code = 0;
+    message->problem = NULL;
+}
+
+/* Examine only the member names of a message that has no tree. */
+static bool notification_names(const char *line, size_t len)
+{
+    CpJsonScanner scanner;
+    bool id = false;
+    bool method = false;
+    CpJsonScanStatus status = cp_json_scan_init(&scanner, line, len, NULL);
+    for (size_t i = 0U; i <= (size_t)CP_JSON_SCAN_TOKEN_CAP
+                        && status == CP_JSON_SCAN_OK; ++i) {
+        CpJsonToken token;
+        char name[8] = {0};
+        status = cp_json_scan_next(&scanner, &token, name, sizeof name);
+        if (status == CP_JSON_SCAN_OK && token.kind == CP_JSON_TOKEN_KEY
+            && scanner.depth == 1U && !token.truncated) {
+            id = (bool)(id || cp_text_is(name, "id"));
+            method = (bool)(method || cp_text_is(name, "method"));
         }
-        if (!found) {
-            return false;
-        }
-        node = cp_json_tree_node(tree, node)->next;
     }
-    return true;
+    return (bool)(status == CP_JSON_SCAN_DONE && method && !id);
 }
 
 static bool parse(CpJsonTree *tree, const char *line, size_t len,
                   CpMcpMessage *message)
 {
-    if (!cp_utf8_valid(line, len)) {
-        reject(message, CP_MCP_PARSE_ERROR,
-               "The message is not valid UTF-8.");
-        return false;
-    }
     CpJsonTreeStatus status = cp_json_tree_parse(tree, line, len);
     if (status == CP_JSON_TREE_INVALID) {
         reject(message, CP_MCP_PARSE_ERROR,
-               "The message is not one valid JSON value on one line.");
+               "The message is not one valid JSON value in UTF-8 on one line.");
     } else if (status == CP_JSON_TREE_DUPLICATE_KEY) {
         reject(message, CP_MCP_INVALID_REQUEST,
                "The message has an object with a repeated member name.");
@@ -94,10 +99,15 @@ static bool parse(CpJsonTree *tree, const char *line, size_t len,
         reject(message, CP_MCP_INVALID_REQUEST,
                "The message has more than 16 nested levels, 64 members in one object or 20480 values.");
     }
+    if ((status == CP_JSON_TREE_DUPLICATE_KEY || status == CP_JSON_TREE_LIMIT)
+        && notification_names(line, len)) {
+        ignore(message);
+    }
     return (bool)(status == CP_JSON_TREE_OK);
 }
 
-/* Read the ID before the other checks, so that an error can name it. */
+/* Read the ID before the other checks, so that an error can name it. A member
+ * that JSON-RPC does not define has no effect and is no error. */
 static bool envelope(const CpJsonTree *tree, CpMcpMessage *message)
 {
     int id = cp_json_tree_member(tree, 0, "id");
@@ -106,21 +116,21 @@ static bool envelope(const CpJsonTree *tree, CpMcpMessage *message)
                "The request ID must be a string of at most 128 bytes or an integer.");
         return false;
     }
+    int method = cp_json_tree_member(tree, 0, "method");
+    const CpJsonNode *name = cp_json_tree_node(tree, method);
+    bool named = (bool)(name != NULL && name->kind == CP_JSON_TOKEN_STRING);
     if (!text_member(tree, 0, "jsonrpc", "2.0")) {
+        if (named && !message->id.present) {
+            ignore(message);
+            return false;
+        }
         reject(message, CP_MCP_INVALID_REQUEST,
                "The member jsonrpc must be \"2.0\".");
         return false;
     }
-    int method = cp_json_tree_member(tree, 0, "method");
-    const CpJsonNode *name = cp_json_tree_node(tree, method);
-    if (name == NULL || name->kind != CP_JSON_TOKEN_STRING) {
+    if (!named) {
         reject(message, CP_MCP_INVALID_REQUEST,
                "The member method must be a string.");
-        return false;
-    }
-    if (!members_known(tree, 0)) {
-        reject(message, CP_MCP_INVALID_REQUEST,
-               "The message has an unknown member beside jsonrpc, id, method and params.");
         return false;
     }
     /* A longer name is not a method of this server. */

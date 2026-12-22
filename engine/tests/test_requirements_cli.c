@@ -185,6 +185,24 @@ static void expect_ok(CliTestEnv *env, int status, const char *json,
     check_contains(env, json, "\"ok\":true", label);
 }
 
+/* A check that ran, but that is not complete or has a failure, has status 3.
+ * reason is NULL for a complete check with a failure. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void expect_open(CliTestEnv *env, int status, const char *json,
+                        const char *reason, const char *label)
+{
+    char needle[128] = {0};
+    check_cond(env, status == 3 ? 1 : 0, label);
+    check_contains(env, json, "\"operation\":\"check_requirements\",\"ok\":false,",
+                   label);
+    check_cond(env, snprintf(needle, sizeof needle,
+        "\"complete\":%s,\"truncated\":false,\"changed\":false,"
+        "\"incomplete_reason\":%s%s%s,", reason == NULL ? "true" : "false",
+        reason == NULL ? "" : "\"", reason == NULL ? "null" : reason,
+        reason == NULL ? "" : "\"") > 0 ? 1 : 0, label);
+    check_contains(env, json, needle, label);
+}
+
 typedef struct {
     const char *reason;
     const char *message;
@@ -384,11 +402,11 @@ static void test_ambiguous_fixture(CliTestEnv *env)
     size_t len = 0U;
     int s = run_fixture(env, "requirements-ambiguous.json", NULL, 0U,
                         env->out, sizeof env->out, &len);
-    expect_ok(env, s, env->out, "ambiguous exit");
+    expect_open(env, s, env->out, "open_questions", "ambiguous exit");
     check_cond(env, len > 0U && env->out[len - 1U] == '\n' ? 1 : 0,
                "ambiguous trailing newline");
     check_contains(env, env->out,
-        "\"ok\":true,\"complete\":true,\"truncated\":false,\"changed\":false",
+        "\"ok\":false,\"complete\":false,\"truncated\":false,\"changed\":false",
         "ambiguous flags");
     check_contains(env, env->out, "\"brief\":\"fixtures/requirements/brief.md\"",
                    "ambiguous brief");
@@ -422,7 +440,7 @@ static void test_ambiguous_fixture(CliTestEnv *env)
         "ambiguous validation");
     s = run_fixture(env, "requirements-ambiguous.json", NULL, 0U,
                     env->out2, sizeof env->out2, NULL);
-    check_cond(env, s == 0 && strcmp(env->out, env->out2) == 0 ? 1 : 0,
+    check_cond(env, s == 3 && strcmp(env->out, env->out2) == 0 ? 1 : 0,
                "ambiguous deterministic");
 }
 
@@ -432,11 +450,11 @@ static void test_resolved_fixture_states(CliTestEnv *env)
     char *all_pass[] = {"--measure", "PWR-01", "nominal", "5", "V", "--measure", "PWR-01", "worst_case", "5", "V", "--measure", "PWR-01", "transient", "5200", "mV"};
     char *nominal_only[] = {"--measure", "PWR-01", "nominal", "5", "V"};
     int s = run_fixture(env, "requirements-resolved.json", NULL, 0U, env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "resolved no evidence exit");
+    expect_open(env, s, env->out, "not_checked", "resolved no evidence exit");
     check_contains(env, env->out, "\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null},{\"point\":\"worst_case\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null},{\"point\":\"transient\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null}]", "resolved no evidence cases");
     check_contains(env, env->out, "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\",\"point\":\"nominal\",\"condition_name\":\"load\",\"source_reference\":\"brief#load\",\"source_excerpt\":\"The supply shall deliver 2 A.\",\"min\":\"2 A\",\"max\":\"2 A\",\"resolved_mode\":\"continuous\",\"resolution_source\":\"engineer:review-1\"}", "resolved fixture trace");
     s = run_fixture(env, "requirements-resolved.json", mixed, sizeof mixed / sizeof mixed[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "resolved mixed exit");
+    expect_open(env, s, env->out, "not_checked", "resolved mixed exit");
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,\"not_checked\":0,\"cases_pass\":1,\"cases_fail\":1,\"cases_not_checked\":1,\"questions\":0,\"resolutions\":1,\"validation_issues\":0}", "resolved mixed counts");
     check_contains(env, env->out, "{\"id\":\"PWR-01\",\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\",\"mandatory\":true,\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":[{\"point\":\"nominal\",\"state\":\"pass\",\"reason\":\"none\",\"measured\":\"5 V\"},{\"point\":\"worst_case\",\"state\":\"fail\",\"reason\":\"above_max\",\"measured\":\"5.4 V\"},{\"point\":\"transient\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null}]}", "resolved mixed requirement");
     s = run_fixture(env, "requirements-resolved.json", all_pass, sizeof all_pass / sizeof all_pass[0], env->out, sizeof env->out, NULL);
@@ -444,7 +462,7 @@ static void test_resolved_fixture_states(CliTestEnv *env)
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":1,\"fail\":0,\"not_checked\":0,\"cases_pass\":3,\"cases_fail\":0,\"cases_not_checked\":0,\"questions\":0,\"resolutions\":1,\"validation_issues\":0}", "resolved pass counts");
     check_contains(env, env->out, "\"state\":\"pass\",\"reason\":\"none\",\"cases\":[{\"point\":\"nominal\",\"state\":\"pass\",\"reason\":\"none\",\"measured\":\"5 V\"},{\"point\":\"worst_case\",\"state\":\"pass\",\"reason\":\"none\",\"measured\":\"5 V\"},{\"point\":\"transient\",\"state\":\"pass\",\"reason\":\"none\",\"measured\":\"5200 mV\"}]", "resolved pass cases");
     s = run_fixture(env, "requirements-resolved.json", nominal_only, sizeof nominal_only / sizeof nominal_only[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "resolved nominal exit");
+    expect_open(env, s, env->out, "not_checked", "resolved nominal exit");
     check_contains(env, env->out, "\"state\":\"not_checked\",\"reason\":\"missing_measurement\"", "resolved nominal missing aggregate");
     check_contains(env, env->out, "\"cases_pass\":1,\"cases_fail\":0,\"cases_not_checked\":2", "resolved nominal independent counts");
 }
@@ -457,7 +475,7 @@ static void test_measurement_edge_states(CliTestEnv *env)
     int s = run_fixture(env, "requirements-resolved.json", incompatible,
                         sizeof incompatible / sizeof incompatible[0], env->out,
                         sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "incompatible exit");
+    expect_open(env, s, env->out, "not_checked", "incompatible exit");
     check_contains(env, env->out,
         "\"state\":\"not_checked\",\"reason\":\"incompatible_unit\","
         "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
@@ -466,7 +484,7 @@ static void test_measurement_edge_states(CliTestEnv *env)
     s = run_fixture(env, "requirements-resolved.json", duplicate,
                     sizeof duplicate / sizeof duplicate[0], env->out,
                     sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "duplicate exit");
+    expect_open(env, s, env->out, "not_checked", "duplicate exit");
     check_contains(env, env->out,
         "\"state\":\"not_checked\",\"reason\":\"duplicate_measurement\","
         "\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\","
@@ -482,12 +500,12 @@ static void test_resolution_cli(CliTestEnv *env)
     char *unknown_req[] = {"--resolve", "NOPE", "nominal", "continuous", "engineer:review-1"};
     char *unknown_case[] = {"--resolve", "PWR-01", "worst_case", "continuous", "engineer:review-1"};
     int s = run_fixture(env, "requirements-ambiguous.json", resolve, sizeof resolve / sizeof resolve[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "resolve exit");
+    expect_open(env, s, env->out, "not_checked", "resolve exit");
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":0,\"not_checked\":1,\"cases_pass\":0,\"cases_fail\":0,\"cases_not_checked\":1,\"questions\":0,\"resolutions\":1,\"validation_issues\":0}", "resolve counts");
     check_contains(env, env->out, "\"state\":\"not_checked\",\"reason\":\"missing_measurement\"", "resolve requirement state");
     check_contains(env, env->out, "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\",\"point\":\"nominal\",\"condition_name\":\"load\",\"source_reference\":\"brief#load\",\"source_excerpt\":\"The supply shall deliver 2 A.\",\"min\":\"2 A\",\"max\":\"2 A\",\"resolved_mode\":\"continuous\",\"resolution_source\":\"engineer:review-1\"}", "resolve trace");
     s = run_fixture(env, "requirements-ambiguous.json", resolve_fail, sizeof resolve_fail / sizeof resolve_fail[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "resolve fail exit");
+    expect_open(env, s, env->out, NULL, "resolve fail exit");
     check_contains(env, env->out, "\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":[{\"point\":\"nominal\",\"state\":\"fail\",\"reason\":\"above_max\",\"measured\":\"5.4 V\"}]", "resolve fail case");
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,\"cases_not_checked\":0,\"questions\":0,\"resolutions\":1,\"validation_issues\":0}", "resolve fail counts");
     s = run_fixture(env, "requirements-resolved.json", resolve_again, sizeof resolve_again / sizeof resolve_again[0], env->out, sizeof env->out, NULL);
@@ -503,16 +521,16 @@ static void test_partial_fixture(CliTestEnv *env)
     char *fail_only[] = {"--measure", "PWR-01", "nominal", "5.4", "V"};
     char *resolve_partial[] = {"--resolve", "PWR-01", "transient", "continuous", "engineer:review-1", "--measure", "PWR-01", "nominal", "5.4", "V"};
     int s = run_fixture(env, "requirements-partial.json", NULL, 0U, env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "partial no evidence exit");
+    expect_open(env, s, env->out, "open_questions", "partial no evidence exit");
     check_contains(env, env->out, "\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"cases\":[{\"point\":\"nominal\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null},{\"point\":\"transient\",\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\",\"measured\":null}]", "partial no evidence cases");
     check_contains(env, env->out, "\"questions\":1,\"resolutions\":0,\"validation_issues\":1", "partial no evidence counts");
     s = run_fixture(env, "requirements-partial.json", fail_only, sizeof fail_only / sizeof fail_only[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "partial fail exit");
+    expect_open(env, s, env->out, "open_questions", "partial fail exit");
     check_contains(env, env->out, "{\"id\":\"PWR-01\",\"subject\":\"+5V\",\"measurement\":\"steady_state_voltage\",\"mandatory\":true,\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":[{\"point\":\"nominal\",\"state\":\"fail\",\"reason\":\"above_max\",\"measured\":\"5.4 V\"},{\"point\":\"transient\",\"state\":\"not_checked\",\"reason\":\"ambiguous_load_mode\",\"measured\":null}]}", "partial fail precedence");
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,\"cases_not_checked\":1,\"questions\":1,\"resolutions\":0,\"validation_issues\":1}", "partial fail counts");
     check_contains(env, env->out, "\"prompt\":\"PWR-01 (brief#load): is the 2 A load continuous or peak?\"", "partial fail question prompt");
     s = run_fixture(env, "requirements-partial.json", resolve_partial, sizeof resolve_partial / sizeof resolve_partial[0], env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "partial resolve exit");
+    expect_open(env, s, env->out, "not_checked", "partial resolve exit");
     check_contains(env, env->out, "\"state\":\"fail\",\"reason\":\"above_max\",\"cases\":[{\"point\":\"nominal\",\"state\":\"fail\",\"reason\":\"above_max\",\"measured\":\"5.4 V\"},{\"point\":\"transient\",\"state\":\"not_checked\",\"reason\":\"missing_measurement\",\"measured\":null}]", "partial resolve fail precedence");
     check_contains(env, env->out, "\"counts\":{\"requirements\":1,\"pass\":0,\"fail\":1,\"not_checked\":0,\"cases_pass\":0,\"cases_fail\":1,\"cases_not_checked\":1,\"questions\":0,\"resolutions\":1,\"validation_issues\":0}", "partial resolve counts");
     check_contains(env, env->out, "{\"requirement_id\":\"PWR-01\",\"subject\":\"+5V\",\"point\":\"transient\",\"condition_name\":\"load\",\"source_reference\":\"brief#load\",\"source_excerpt\":\"The supply shall deliver 2 A.\",\"min\":\"2 A\",\"max\":\"2 A\",\"resolved_mode\":\"continuous\",\"resolution_source\":\"engineer:review-1\"}", "partial resolve trace");
@@ -601,7 +619,7 @@ static void test_boundary_arguments(CliTestEnv *env)
                           source63};
     s = run_fixture(env, "requirements-ambiguous.json", max_source, 5U,
                     env->out, sizeof env->out, NULL);
-    expect_ok(env, s, env->out, "max length resolve source");
+    expect_open(env, s, env->out, "not_checked", "max length resolve source");
     check_contains(env, env->out, source63, "max source trace");
     char *long_source[] = {"--resolve", "PWR-01", "nominal", "continuous",
                            source64};
@@ -641,7 +659,7 @@ static void test_determinism(CliTestEnv *env)
     int s2 = run_fixture(env, "requirements-resolved.json", args,
                          sizeof args / sizeof args[0], env->out2,
                          sizeof env->out2, NULL);
-    check_cond(env, s1 == 0 && s2 == 0 && strcmp(env->out, env->out2) == 0
+    check_cond(env, s1 == 3 && s2 == 3 && strcmp(env->out, env->out2) == 0
                    ? 1 : 0,
                "resolved deterministic");
 }

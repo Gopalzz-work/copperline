@@ -187,8 +187,10 @@ mcp_one("" "report limit" inspect_circuit_json
 cp_json_assert_on("${envelope}" "report limit" report_truncated)
 cp_json_assert_eq("${envelope}" "4169" "report limit" report_bytes)
 cp_json_assert_type("${envelope}" "NULL" "report limit" report)
-cp_json_assert_eq("${envelope}" "report_limit" "report limit" error reason)
-cp_json_assert_on("${answer}" "report limit" result isError)
+cp_json_assert_eq("${envelope}" "report_limit" "report limit" report_omitted
+  reason)
+cp_json_assert_type("${envelope}" "NULL" "report limit" error)
+cp_json_assert_off("${answer}" "report limit" result isError)
 
 # A child process that hangs: time limit, cancellation and end of input
 function(hanging_session options first second wait)

@@ -66,9 +66,9 @@ The member `structuredContent` and the text block contain the same object with t
 | Member | Meaning |
 | --- | --- |
 | `tool`, `kind` | The tool, and `inspection` or `check` |
-| `ok` | The member `ok` of the report. It is `false` when there is no report. |
+| `ok` | The same value as `ok` in the report of the command, also when the report was omitted. It is `false` when the operation failed. |
 | `exit_status` | The exit status of the command for the same input |
-| `complete` | `true` when each requested check has a result |
+| `complete` | `true` when at least one item was in scope and each item in scope has a result. It is `false` for an absent part or net, a project without parts and nets, a requirements file without a requirement, and a part result that is not a match or a miss. |
 | `verdict` | `none` for an inspection. `pass`, `fail` or `incomplete` for a check. `error` when the operation failed. |
 | `design_verified` | Always `false` |
 | `authority` | Always `none` |
@@ -80,17 +80,18 @@ The member `structuredContent` and the text block contain the same object with t
 | `miss_basis` | What a confirmed miss of `check_part` rests on: `proved_differences`, or `reviewed_rejection` for the statement of a reviewer. In each other case it is `null`. |
 | `open_symbol_count` | The number of stock symbols that no proof rules out, also when the report was omitted. It is `null` when no search ran. |
 | `report_bytes`, `report_limit_bytes`, `report_truncated` | The full size of the report, the limit, and `true` when the report did not fit |
-| `error` | `category`, `reason`, `message` and `recovery`, or `null` |
+| `error` | `category`, `reason`, `message` and `recovery` of an operation that failed, or `null` |
+| `report_omitted` | `reason`, `message` and `recovery` when the report is not in the result, or `null`. The reason is `report_limit`. |
 | `report` | The report of the command, byte for byte, or `null` |
 
 `isError` is `true` when `error` is not `null`. A failed requirement is not an error of the tool: read `verdict`.
 
-A report that is larger than the limit is not sent in part. The result then has `report_truncated: true`, `report: null` and the reason `report_limit`. The verdict, the open items and the counts still describe the full check, and `report_bytes` has the full size. Two cases need care:
+A report that is larger than the limit is not sent in part. The result then has `report_truncated: true`, `report: null` and the reason `report_limit` in `report_omitted`. This is not an error of the operation. `ok`, `complete`, `verdict`, `summary`, `exit_status`, the open items and the counts still describe the full check, and `report_bytes` has the full size. Two cases need care:
 
 - `open_symbols` gives a list of at most 32,768 symbols. Such a report can be larger than the maximum of `--report-limit-bytes`. Then only [the command](part-evidence.md) gives the full list.
 - Above 32,768 open symbols, no interface has the full list. `open_symbol_count` has the full number, and the item `blocker:rejection_limit:<orderable ID>` is open.
 
-A file with no requirement gives the verdict `incomplete`, because nothing was checked. The report and the exit status stay equal to those of the command.
+A file with no requirement gives the verdict `incomplete`, because nothing was checked. The engine computes the completion of a requirements check and of a part check one time. The result, the report and the exit status use this value, so they do not disagree. An inspection report has no `complete` for a selection; there, only the result has it.
 
 ### A miss that rests on a reviewer
 
@@ -119,6 +120,7 @@ The IDs of open items are stable. The same input gives the same IDs, and they us
 | `validation:<issue>:<ID or index>:<detail>` | The requirements file has missing or incorrect information. The state tells which. |
 | `missing:<code>:<path>`, `conflict:<code>:<path>` | A part record has missing information or a conflict. |
 | `not_checked:requirements` | The file has no requirement. |
+| `not_checked:content` | The project or the Circuit JSON file has no part and no net. |
 | `not_checked:<code>` | A limit of the part check, also for a match. The codes are those of `not_checked` in the report. |
 | `open_symbols:<orderable ID>` | An unresolved part check has open symbols. The message has the number of all of them. |
 | `blocker:<code>:<subject>`, `library:<code>:<subject>` | The part check or the library search has an open problem. |
@@ -131,7 +133,7 @@ All paths are relative to the root and use `/`. The server refuses:
 - a backslash or a colon, and thus Windows drive, UNC, device and stream paths (`path_escape`)
 - a symbolic link or a junction in the path, also when it points into the root (`path_escape`)
 - Windows device names such as `NUL` and `COM1`, names that end with a dot or a space, and empty names (`invalid_path`)
-- characters outside printable ASCII, and names or paths that are too long.
+- characters outside printable ASCII, the double quote `"`, and names or paths that are too long.
 
 These rules apply on each operating system. The engine also examines each opened project, record and requirements file: its real path must be below the root.
 
@@ -149,12 +151,12 @@ These rules apply on each operating system. The engine also examines each opened
 | `2026-07-28` | Each request has `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `params._meta`. There is no session. The methods are `server/discover`, `tools/list` and `tools/call`. |
 | `2025-11-25`, `2025-06-18` | The client sends `initialize`, then `notifications/initialized`. The methods are `ping`, `tools/list` and `tools/call`. |
 
-`initialize` with another version gives `2025-11-25`. A request with another version in `_meta` gives error -32022 with the list of supported versions. Before `notifications/initialized`, the server accepts only `initialize` and `ping`. A session does not permit the same request ID again. The server compares with the last 1024 IDs. In revision `2026-07-28`, an ID can be used again after its answer.
+`initialize` with another version gives `2025-11-25`. A request with another version in `_meta` gives error -32022. `error.data.supported`, and `supportedVersions` of `server/discover`, list all three revisions. A request with `2025-11-25` or `2025-06-18` in `_meta` gives error -32602 with the instruction to send `initialize`, because these revisions use a session. Before `notifications/initialized`, the server accepts only `initialize` and `ping`. A session does not permit the same request ID again. The server compares with the last 1024 IDs. In revision `2026-07-28`, an ID can be used again after its answer.
 
 | Code | Cause |
 | --- | --- |
 | -32700 | Incorrect JSON, incorrect UTF-8, an escaped NUL character, an empty line or an end of input in a message |
-| -32600 | A batch, a duplicate key, an unknown envelope member, a null or fractional ID, an ID in use, a message that is too large or too deep, a second `initialize`, or a session that is not ready |
+| -32600 | A batch, a duplicate key, a null or fractional ID, an ID in use, a message that is too large or too deep, a second `initialize`, or a session that is not ready |
 | -32601 | An unknown method |
 | -32602 | An unknown tool, an unsupported operation, incorrect parameters, a cursor or no protocol version. In revision `2025-06-18`, also incorrect tool arguments. |
 | -32603 | An internal error |
@@ -162,7 +164,19 @@ These rules apply on each operating system. The engine also examines each opened
 | -31000 | Too many pending calls. Send the call again later. |
 | -31001 | The input ended before the call was complete. |
 
-The answer has no `id` when the server cannot read the ID. An unknown notification gets no answer, and the server ignores it.
+The answer has no `id` when the server cannot read the ID.
+
+A member of the message that the server does not know, beside `jsonrpc`, `id`, `method` and `params`, has no effect. The server does not refuse the message. An unknown member of `params` or an unknown argument of a tool is refused.
+
+A message with a method and without an ID is a notification. It never gets an answer:
+
+| Notification | Effect |
+| --- | --- |
+| A known notification, also with unknown members beside `method` | It takes effect. |
+| An unknown method, or a request method without an ID | None |
+| An incorrect or missing `jsonrpc`, a duplicate key, more than 16 levels, or incorrect `params` | None |
+
+The server answers with an error without an ID when it cannot see that a message is a notification: incorrect JSON, a message that is too large, more than 32 levels, and a message without a text in `method`.
 
 ## Limits
 
@@ -195,7 +209,7 @@ The server cannot stop between these points. A short calculation on data that it
 
 ## Signals
 
-On POSIX, SIGHUP, SIGINT and SIGTERM stop each `copperline` command immediately. A `kicad-cli` process that runs at that time is stopped with its process group. A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
+On POSIX, SIGHUP, SIGINT, SIGQUIT and SIGTERM stop each `copperline` command. If `kicad-cli` runs at that time, the command first stops the process group of `kicad-cli` and then ends by the signal. The kill is repeated until no process of the group runs. This takes at most about one second. A signal that the parent process ignores stays ignored. A temporary directory of the operation can remain.
 
 No program can catch SIGKILL. After SIGKILL, a running `kicad-cli` process continues until it ends by itself.
 
@@ -214,7 +228,7 @@ On Windows, `kicad-cli` is in a job. The system stops it when the server ends fo
 | Messages, IDs, arguments, paths and limits | `unit_mcp` |
 | Sessions, revisions, queue, cancellation, time limit, partial writes and closed streams | `unit_mcp_server` |
 | The same reports, findings and exit status through both interfaces, with failures and incomplete checks | `installed_mcp` |
-| Installed server: refused tools and arguments, paths, hanging `kicad-cli`, closed pipes, options and SIGTERM (POSIX) | `installed_mcp_session` |
+| Installed server: refused tools and arguments, paths, hanging `kicad-cli`, closed pipes, options and signals (POSIX) | `installed_mcp_session` |
 | A stopped part check gives no match and no miss | `unit_part_library` |
 | Stream, interrupt and signal functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
 | Message reader with hostile input | `fuzz_replay` and `engine-fuzz`, mode `mcp-message` |

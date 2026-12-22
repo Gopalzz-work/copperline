@@ -551,7 +551,7 @@ It binds one measured quantity to one requirement ID and operating point.
 - `apply_resolution`: when true, apply one load-mode resolution before validation, questions and evaluation.
 - `requirement_id`, `point`, `mode` and `resolution_source`: the resolution request. These fields are ignored when `apply_resolution` is false.
 
-`CpRequirementsCheckResult` contains the status, load status, resolution issue, `complete`, `resolution_applied`, `summary`, `error`, `counts`, the decoded document, validation report, questions, evaluation results and the applied trace.
+`CpRequirementsCheckResult` contains the status, load status, resolution issue, `complete`, `passed`, `incomplete`, `resolution_applied`, `summary`, `error`, `counts`, the decoded document, validation report, questions, evaluation results and the applied trace.
 It is caller-owned and is about 173 KiB. Put it in static or long-lived storage when the stack budget is small.
 
 The operation runs these steps in order:
@@ -561,12 +561,26 @@ The operation runs these steps in order:
 3. When `apply_resolution` is true, it finds the requirement by ID. It copies the affected requirement, calls `cp_requirement_resolve_load_mode` on the copy, validates the copy, compares the trace with a stored trace of the same case, checks the trace capacity and commits the requirement and trace together. A stored trace with the same mode and source is kept and no second trace is added. Remaining `ambiguous_load_mode` diagnostics are acceptable when validating the copy. Any other diagnostic, or a truncated validation report, gives `CP_REQ_OP_RESOLUTION_FAILED`. The result is cleared, the requirement and trace stay unchanged and the input text is never modified. The error reason is the issue name, such as `unknown_requirement`, `unknown_case`, `not_ambiguous`, `invalid_load_mode`, `missing_resolution_source`, `duplicate_condition`, `ambiguous_source`, `conflicting_resolution` or `limit_exceeded`. A successful resolution that leaves another case ambiguous keeps the committed requirement and trace, and the remaining case stays open.
 4. It validates the requirement set with `cp_requirement_set_validate`. Only `ambiguous_load_mode` diagnostics are acceptable and the report must not be truncated. Any other result gives `CP_REQ_OP_VALIDATION_FAILED` with reason `invalid_requirement`. A document with only remaining load-mode ambiguity continues to questions and evaluation.
 5. It validates the evidence binding. Each entry must name a requirement ID in the loaded document. An unknown ID gives `CP_REQ_OP_VALIDATION_FAILED` with reason `unknown_requirement`. An operating point that the requirement does not declare gives reason `unknown_case`. The operation does not drop the entry, whatever its value is. More than `CP_REQ_MAX_EVIDENCE` entries for one requirement gives `CP_REQ_OP_VALIDATION_FAILED` with reason `limit_exceeded`. The error message is `The measured evidence was rejected: <reason>.` The result is empty on failure.
-6. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false. The operation keeps `ok` true.
+6. It collects questions for each requirement with `cp_requirement_questions`. The combined list has at most `CP_REQ_MAX_QUESTIONS` items. A full list sets `truncated` to true and `complete` to false.
 7. It evaluates each requirement with `cp_requirement_evaluate` and only the evidence entries bound to that requirement ID. Other requirement IDs and other operating points do not supply its cases. A requirement with only untruncated `ambiguous_load_mode` diagnostics evaluates its resolved cases normally and reports each ambiguous case as `NOT CHECKED` with reason `ambiguous_load_mode` and `measured: null`. A failure in a resolved case sets the requirement aggregate state to `FAIL`.
 8. It computes deterministic counts and a concise summary. The status is `CP_REQ_OP_OK`.
+9. It computes `complete`, `passed` and `incomplete` by [the completion rule](#completion-rule). No other code computes them. The command and the MCP server read them.
 
 `apply_resolution` is the caller-facing resolution path. On failure, no requirement, trace, question or evaluation from the request stays in the result.
 The input text is `const` and is not changed.
+
+### Completion rule
+
+A check is complete only if at least one requirement was in scope and each operating case of each requirement has a result, `PASS` or `FAIL`. `complete: false` has one `incomplete_reason`. The first reason that applies is given:
+
+| `incomplete_reason` | Meaning |
+| --- | --- |
+| `no_requirements` | The document has no requirement. Nothing was checked. |
+| `question_limit` | The question list is full, so more questions can exist. |
+| `open_questions` | A person must answer a load-mode question. |
+| `not_checked` | At least one operating case has no result, for example because no measurement was supplied. |
+
+`complete` does not say that the requirements are met: a complete check can have a failure. A check passes only if it is complete and no requirement failed.
 
 ### Machine-readable JSON
 
@@ -578,10 +592,11 @@ Success top-level fields, in order:
 | --- | --- |
 | `schema` | `copperline.requirements.v1` |
 | `operation` | `check_requirements` |
-| `ok` | `true` when the check ran |
-| `complete` | `true` when the question list is not truncated |
+| `ok` | `true` when the check passed: it is complete and no requirement failed. It is `true` exactly when the exit status is `0`. |
+| `complete` | `true` when at least one requirement was in scope and each one has a result. See [the completion rule](#completion-rule). |
 | `truncated` | `true` when the question list reached its budget |
 | `changed` | Always `false`. The operation changes no file. |
+| `incomplete_reason` | Why the check is not complete, or `null` |
 | `summary` | One concise summary line |
 | `brief` | Decoded brief path or `null` |
 | `counts` | Counts described below |
@@ -623,6 +638,9 @@ The loader does not compare stored traces with incomplete requirements. A contra
 
 These changes to `copperline.requirements.v1` were made before the first release:
 
+- `complete` is `true` only if at least one requirement was in scope and each one has a result. Before, it was `true` when the question list was not truncated.
+- `ok` is `true` only for a complete check without a failure. Before, it was `true` when the check ran. The exit status is `3` when a check ran and did not pass. Before, it was `0`.
+- Added: the field `incomplete_reason` after `changed` in a success report. An error report does not have it.
 - Added: the last field `class` in each validation object, and the issues `missing_mandatory`, `duplicate_resolution` and `conflicting_resolution`.
 - Error reports can have a nonempty `validation`, a nonzero `counts.validation_issues` and `truncated: true`. No field was removed, renamed or moved.
 - A document that only lacks information has category and reason `missing_information`. Before, it had `invalid_input` with `invalid_requirement`, `invalid_value`, `invalid_resolution` or `invalid_schema`. The exit code stays `2`.
@@ -684,11 +702,12 @@ The report error reasons `usage`, `missing_file`, `unreadable_file` and file or 
 
 Exit mapping:
 
-- `0`: the check ran. This includes `FAIL`, `NOT CHECKED`, open questions and `complete: false`.
+- `0`: the check is complete and no requirement failed.
+- `3`: the check ran, but a requirement failed or the check is not complete. This includes a file without a requirement, a missing measurement and an open question. The report is on stdout. `check part` uses the same status.
 - `2`: invalid option, invalid or incomplete input document, exceeded limit, rejected evidence or rejected resolution.
 - `1`: internal error or output failure.
 
-The command is not an approval gate. It does not return exit `3`.
+Exit `0` is not an approval. It says only that the supplied measurements agree with the stated limits. The measurements are statements of the caller.
 
 Examples from the repository root (after the shared `main.c` hook is wired):
 
@@ -699,10 +718,10 @@ copperline check requirements fixtures/requirements/requirements-resolved.json -
 copperline check requirements fixtures/requirements/requirements-partial.json --measure PWR-01 nominal 5.4 V
 ```
 
-The ambiguous example exits `0` with one `ambiguous_load_mode` question for `PWR-01`, state `not_checked` and one validation issue.
-The resolution example exits `0` with one trace, no remaining question and state `not_checked` with `missing_measurement`.
-The resolved example exits `0` with aggregate `fail` reason `above_max`: the nominal case is `pass` with `5 V`, the worst-case case is `fail` with `5.4 V`, and the transient case is `not_checked` with `missing_measurement`. This shows `FAIL` precedence and independent cases.
-The partial example exits `0` with aggregate `fail` reason `above_max` for the nominal case and a remaining `not_checked` transient case with reason `ambiguous_load_mode`, question, validation issue and `measured: null`.
+The ambiguous example exits `3` with one `ambiguous_load_mode` question for `PWR-01`, state `not_checked` and one validation issue.
+The resolution example exits `3` with one trace, no remaining question and state `not_checked` with `missing_measurement`.
+The resolved example exits `3` with aggregate `fail` reason `above_max`: the nominal case is `pass` with `5 V`, the worst-case case is `fail` with `5.4 V`, and the transient case is `not_checked` with `missing_measurement`. This shows `FAIL` precedence and independent cases.
+The partial example exits `3` with aggregate `fail` reason `above_max` for the nominal case and a remaining `not_checked` transient case with reason `ambiguous_load_mode`, question, validation issue and `measured: null`.
 Adding `--resolve PWR-01 transient continuous engineer:review-1` to the partial example keeps the nominal failure and resolves the transient question.
 
 `engine/tests/test_requirements_cli.c` covers quantity parsing boundaries, strict option errors before read, help, file errors, path and option value lengths, the delivered fixture reports, `FAIL` precedence beside ambiguity, resolution, deterministic output, null arguments, the 256/257 measure option budget and fixture preservation.

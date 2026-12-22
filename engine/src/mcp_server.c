@@ -249,6 +249,12 @@ static bool modern_ready(CpMcpServer *s, int meta)
         return false;
     }
     const char *requested = cp_json_tree_text(&s->tree, version);
+    if (cp_text_is(requested, cp_mcp_era_version(CP_MCP_ERA_LEGACY))
+        || cp_text_is(requested, cp_mcp_era_version(CP_MCP_ERA_OLD))) {
+        refuse(s, CP_MCP_INVALID_PARAMS,
+               "This protocol revision uses a session. Send initialize first, and no " META_VERSION " in params._meta.");
+        return false;
+    }
     if (!cp_text_is(requested, cp_mcp_era_version(CP_MCP_ERA_MODERN))) {
         send_version_error(s, requested);
         return false;

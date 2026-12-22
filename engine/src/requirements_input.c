@@ -324,10 +324,13 @@ static CpStatus read_failure(CpRequirementsWork *work, CpReadStatus read)
     return CP_STATUS_INPUT;
 }
 
-static CpStatus exit_status(CpRequirementsOperationStatus status)
+/* A check that is not complete or has a failure stops a pipeline, the same as
+ * a part check without a match. */
+static CpStatus exit_status(CpRequirementsOperationStatus status,
+                            const CpRequirementsCheckResult *result)
 {
     if (status == CP_REQ_OP_OK) {
-        return CP_STATUS_OK;
+        return result->passed ? CP_STATUS_OK : CP_STATUS_GATE;
     }
     if (status == CP_REQ_OP_INVALID_ARGUMENT || status == CP_REQ_OP_LOAD_FAILED
         || status == CP_REQ_OP_VALIDATION_FAILED
@@ -349,5 +352,7 @@ CpStatus cp_requirements_check_file(const CpRequirementsFile *file,
     }
     request->text = work->text;
     request->len = length;
-    return exit_status(cp_requirements_check_run(request, &work->result));
+    CpRequirementsOperationStatus status =
+        cp_requirements_check_run(request, &work->result);
+    return exit_status(status, &work->result);
 }

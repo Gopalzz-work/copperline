@@ -23,7 +23,8 @@ extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variab
 /* POSIX subprocess and process-group settlement budgets. */
 enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
-       POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500 };
+       POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
+       POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8 };
 
 #ifdef COPPERLINE_TEST_FAULTS
 enum { CP_TEST_EV_MKSTEMP_LOW = 1U, CP_TEST_EV_DUPFD_FAIL = 2U,
@@ -37,6 +38,7 @@ static unsigned cp_test_short_writes; // NOLINT(cppcoreguidelines-avoid-non-cons
 static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
@@ -50,6 +52,12 @@ bool cp_test_close_fault(const CpPlatformFile *file);
 void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
+void cp_test_miss_group_kills(unsigned count);
+
+void cp_test_miss_group_kills(unsigned count)
+{
+    cp_test_missed_group_kills = count;
+}
 
 void cp_test_set_rename_unsupported(bool unavailable)
 {
@@ -174,6 +182,7 @@ void cp_test_reset_faults(void)
     cp_test_rename_unavailable = false;
     cp_test_file_read_failures = 0U;
     cp_test_file_close_failures = 0U;
+    cp_test_missed_group_kills = 0U;
 }
 
 void cp_test_fail_next_file_read(void)
@@ -1838,27 +1847,20 @@ static int create_capture_fd(const char *project_root, const char *library_root)
 }
 
 /* The signals that ask a process to end. */
-enum { END_SIGNALS = 3 };
-static const int end_signals[END_SIGNALS] = {SIGHUP, SIGINT, SIGTERM};
+enum { END_SIGNALS = 4 };
+static const int end_signals[END_SIGNALS] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 
-/* The process group of the running child, or 0. The child has its own group, so
- * a signal to this process or a key of the terminal does not reach it. */
+/* The first end signal that arrived while a child runs, or 0. The handler only
+ * records the signal. It does not know the child, so it cannot stop a process
+ * group that no longer exists or that another program now uses. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static volatile sig_atomic_t running_group;
-_Static_assert(sizeof(pid_t) <= sizeof(sig_atomic_t),
-               "a process ID fits in the signal state");
+static volatile sig_atomic_t end_signal;
 
-/* Stop the child, then end this process with the default action. Only
- * async-signal-safe calls are permitted here. The signal is blocked in its
- * handler, so the raised signal arrives after the return. */
-static void end_with_child(int number)
+static void end_requested(int number)
 {
-    pid_t group = (pid_t)running_group;
-    if (group > 0) {
-        (void)kill(-group, SIGKILL);
+    if (end_signal == 0) {
+        end_signal = number;
     }
-    (void)signal(number, SIG_DFL);
-    (void)raise(number);
 }
 
 typedef struct {
@@ -1869,7 +1871,7 @@ typedef struct {
 } EndGuard;
 
 /* Hold the signals back, so that none can arrive between the start of a child
- * and the record of its group. */
+ * and the change of the handlers. */
 static bool guard_block(EndGuard *guard)
 {
     bool ok = sigemptyset(&guard->blocked) == 0;
@@ -1888,12 +1890,12 @@ static void guard_release(const EndGuard *guard)
 
 /* Use the handler only for a signal with the default action. A signal that the
  * caller ignores stays ignored. */
-static void guard_start(EndGuard *guard, pid_t group)
+static void guard_start(EndGuard *guard)
 {
-    running_group = (sig_atomic_t)group;
+    end_signal = 0;
     for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
         struct sigaction action = {0};
-        action.sa_handler = end_with_child;
+        action.sa_handler = end_requested;
         action.sa_mask = guard->blocked;
         guard->changed[i] = (bool)(
             sigaction(end_signals[i], NULL, &guard->before[i]) == 0
@@ -1903,14 +1905,21 @@ static void guard_start(EndGuard *guard, pid_t group)
     guard_release(guard);
 }
 
+/* Restore the signals after the end of the child and its group. If a signal
+ * asked for the end, this process now ends by its default action. The raised
+ * signal waits until the release. */
 static void guard_stop(const EndGuard *guard)
 {
     (void)pthread_sigmask(SIG_BLOCK, &guard->blocked, NULL);
-    running_group = 0;
     for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
         if (guard->changed[i]) {
             (void)sigaction(end_signals[i], &guard->before[i], NULL);
         }
+    }
+    int number = (int)end_signal;
+    end_signal = 0;
+    if (number != 0) {
+        (void)raise(number);
     }
     guard_release(guard);
 }
@@ -1951,11 +1960,20 @@ static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
     return false;
 }
 
-static void kill_group(pid_t pid)
+/* Call this only while the leader is not reaped: its zombie keeps the number of
+ * the group, so no other group can have it. Return false if the system found
+ * no process that it could stop. */
+static bool kill_group(pid_t pid)
 {
-    if (kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
-        return;
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_missed_group_kills > 0U) {
+        /* A process that is in a fork call can miss the signal of its group. */
+        cp_test_missed_group_kills--;
+        (void)kill(pid, SIGKILL);
+        return true;
     }
+#endif
+    return kill(-pid, SIGKILL) == 0;
 }
 
 typedef enum {
@@ -2210,19 +2228,59 @@ bool cp_test_wait_group_empty(pid_t pid, const char *proc_root,
 #endif
 #endif
 
-static bool reap_bounded(pid_t pid, int *status)
+/* 1: the child ended and is not reaped. 0: it runs. -1: failure. */
+static int child_ended(pid_t pid)
 {
-    for (unsigned i = 0U; i < 200U; ++i) {
-        pid_t result = waitpid(pid, status, WNOHANG);
+    siginfo_t info = {0};
+    if (waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
+        return errno == EINTR ? 0 : -1;
+    }
+    return info.si_pid == pid ? 1 : 0;
+}
+
+static bool reap(pid_t pid, int *status)
+{
+    for (unsigned i = 0U; i < POSIX_READ_EINTR_MAX; ++i) {
+        pid_t result = waitpid(pid, status, 0);
         if (result == pid) {
             return true;
         }
         if (result < 0 && errno != EINTR) {
             return false;
         }
-        cp_platform_sleep_ms(2U);
     }
     return false;
+}
+
+/* Stop the group, then reap its leader. One signal is not sufficient on each
+ * system: a process that a member starts at the same time can join the group
+ * after the signal. So repeat the signal until the leader ended and no other
+ * live process is in the group. Only then reap the leader, because its zombie
+ * keeps the number of the group. */
+static bool settle_group(pid_t pid, int *status)
+{
+    unsigned work = POSIX_GROUP_WORK_MAX;
+    unsigned unknown = 0U;
+    bool ended = false;
+    for (unsigned i = 0U; i < POSIX_SETTLE_MAX; ++i) {
+        int state = ended ? 1 : child_ended(pid);
+        if (state < 0) {
+            return false;
+        }
+        ended = (bool)(state == 1);
+        bool stopped = kill_group(pid);
+        if (ended) {
+            GroupState group = stopped
+                ? group_state(pid, "/proc", POSIX_PROC_SCAN_MAX, &work)
+                : CP_GROUP_EMPTY;
+            unknown += group == CP_GROUP_UNKNOWN ? 1U : 0U;
+            if (group == CP_GROUP_EMPTY || unknown >= POSIX_UNKNOWN_MAX) {
+                break;
+            }
+        }
+        cp_platform_sleep_ms(2U);
+    }
+    return (bool)(ended && reap(pid, status) && wait_group_empty(pid));
 }
 
 typedef struct {
@@ -2234,7 +2292,7 @@ typedef struct {
     size_t out_cap;
 } WaitState;
 
-static int wait_tick(WaitState *wait, int *status)
+static int wait_tick(const WaitState *wait)
 {
     struct stat info = {0};
     if (fstat(wait->output_fd, &info) != 0 || !S_ISREG(info.st_mode)
@@ -2244,30 +2302,27 @@ static int wait_tick(WaitState *wait, int *status)
     if ((unsigned long long)info.st_size >= (unsigned long long)wait->out_cap) {
         return 3;
     }
-    pid_t result = waitpid(wait->pid, status, WNOHANG);
-    if (result == wait->pid) {
-        return 1;
-    }
-    if (result < 0 && errno != EINTR) {
-        return -1;
+    int ended = child_ended(wait->pid);
+    if (ended != 0) {
+        return ended;
     }
     uint64_t now = 0U;
     if (!cp_platform_clock_ms(&now) || now < wait->start) {
         return -1;
     }
     if (now - wait->start >= (uint64_t)wait->timeout_ms
-        || cp_platform_interrupted()) {
+        || end_signal != 0 || cp_platform_interrupted()) {
         return 0;
     }
     cp_platform_sleep_ms(2U);
     return 2;
 }
 
-static int wait_loop(WaitState *wait, int *status)
+static int wait_loop(const WaitState *wait)
 {
     unsigned ticks = wait->timeout_ms / 2U + 4U;
     for (unsigned tick = 0U; tick < ticks; ++tick) {
-        int step = wait_tick(wait, status);
+        int step = wait_tick(wait);
         if (step != 2) {
             return step;
         }
@@ -2291,19 +2346,16 @@ static CpSpawnResult wait_result(WaitState *wait, int status)
 static CpSpawnResult wait_child(pid_t pid, WaitState *wait)
 {
     int status = 0;
-    int outcome = wait_loop(wait, &status);
-    if (outcome == 1) {
-        kill_group(pid);
-        return wait_group_empty(pid) ? wait_result(wait, status) : CP_SPAWN_FAILED;
+    int outcome = wait_loop(wait);
+    if (!settle_group(pid, &status)) {
+        return CP_SPAWN_FAILED;
     }
-    kill_group(pid);
-    bool reaped = reap_bounded(pid, &status);
-    bool settled = wait_group_empty(pid);
-    if (outcome == 3 && reaped && settled) {
-        return CP_SPAWN_TOO_LARGE;
+    switch (outcome) {
+    case 0: return CP_SPAWN_TIMEOUT;
+    case 1: return wait_result(wait, status);
+    case 3: return CP_SPAWN_TOO_LARGE;
+    default: return CP_SPAWN_FAILED;
     }
-    return (bool)(outcome == 0 && reaped && settled) ? CP_SPAWN_TIMEOUT
-                                                     : CP_SPAWN_FAILED;
 }
 
 static CpSpawnResult read_capture(int fd, char *out, size_t cap, size_t *out_len)
@@ -2381,7 +2433,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
         close_quiet(fd);
         return CP_SPAWN_FAILED;
     }
-    guard_start(&guard, pid);
+    guard_start(&guard);
     WaitState wait = {pid, timeout_ms, 0U, 0, fd, out_cap};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;

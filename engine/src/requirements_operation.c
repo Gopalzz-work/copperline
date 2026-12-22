@@ -528,6 +528,39 @@ static bool op_request_valid(const CpRequirementsCheckRequest *request)
                     && request->evidence == NULL);
 }
 
+const char *cp_requirements_incomplete_name(CpRequirementsIncomplete reason)
+{
+    switch (reason) {
+    case CP_REQ_INCOMPLETE_NO_REQUIREMENTS: return "no_requirements";
+    case CP_REQ_INCOMPLETE_QUESTION_LIMIT: return "question_limit";
+    case CP_REQ_INCOMPLETE_OPEN_QUESTIONS: return "open_questions";
+    case CP_REQ_INCOMPLETE_NOT_CHECKED: return "not_checked";
+    case CP_REQ_INCOMPLETE_NONE:
+    default: return NULL;
+    }
+}
+
+static CpRequirementsIncomplete op_incomplete(
+    const CpRequirementsCheckResult *result)
+{
+    const CpRequirementsCheckCounts *counts = &result->counts;
+    if (counts->requirements == 0U) {
+        return CP_REQ_INCOMPLETE_NO_REQUIREMENTS;
+    }
+    if (result->questions.truncated) {
+        return CP_REQ_INCOMPLETE_QUESTION_LIMIT;
+    }
+    if (counts->questions > 0U) {
+        return CP_REQ_INCOMPLETE_OPEN_QUESTIONS;
+    }
+    /* A state other than pass and fail is not a result. */
+    if (counts->pass + counts->fail != counts->requirements
+        || counts->cases_not_checked > 0U) {
+        return CP_REQ_INCOMPLETE_NOT_CHECKED;
+    }
+    return CP_REQ_INCOMPLETE_NONE;
+}
+
 static CpRequirementsOperationStatus op_finish_check(
     CpRequirementsCheckResult *result,
     const CpRequirementsCheckRequest *request)
@@ -557,7 +590,9 @@ static CpRequirementsOperationStatus op_finish_check(
     }
     op_compute_counts(result);
     op_build_summary(result);
-    result->complete = (bool)!result->questions.truncated;
+    result->incomplete = op_incomplete(result);
+    result->complete = (bool)(result->incomplete == CP_REQ_INCOMPLETE_NONE);
+    result->passed = (bool)(result->complete && result->counts.fail == 0U);
     result->status = CP_REQ_OP_OK;
     return CP_REQ_OP_OK;
 }

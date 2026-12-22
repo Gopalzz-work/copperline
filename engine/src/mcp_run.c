@@ -88,6 +88,7 @@ static void claim_add(CpMcpView *view, const char *id, const char *value, // NOL
 
 void cp_mcp_view_fail(CpMcpView *view, const CpError *error)
 {
+    bool again = (bool)(view->error.status != CP_STATUS_OK);
     view->error = *error;
     view->status = error->status;
     view->ok = false;
@@ -96,7 +97,7 @@ void cp_mcp_view_fail(CpMcpView *view, const CpError *error)
     if (!cp_copy(view->summary, sizeof view->summary, error->message)) {
         view->summary[0] = '\0';
     }
-    CpMcpItem *item = item_add(view, "not_checked");
+    CpMcpItem *item = again ? NULL : item_add(view, "not_checked");
     if (item != NULL) {
         item_id(item, (const char *const[8]){"not_checked:operation", NULL});
         item_text(item, error->reason,
@@ -115,12 +116,26 @@ static void inspection_limits(CpMcpView *view)
     }
 }
 
+/* An empty input is not a completed inspection. */
+static void empty_input_item(CpMcpView *view)
+{
+    CpMcpItem *item = item_add(view, "not_checked");
+    if (item != NULL) {
+        item_id(item, (const char *const[8]){"not_checked:content", NULL});
+        item_text(item, "empty_input",
+                  "The input has no part and no net, so nothing was inspected.");
+    }
+}
+
 /* Inspections */
 
 static void inspect_view(const CpContext *context, CpMcpView *view)
 {
+    bool empty = (bool)(context->part_count == 0U && context->net_count == 0U);
     view->ok = true;
-    view->complete = true;
+    view->complete = (bool)(!empty
+        && (context->selection_kind == CP_SELECT_NONE
+            || context->selection_found));
     view->verdict = "none";
     cp_report_summary(context, view->summary, sizeof view->summary);
     if (context->selection_kind != CP_SELECT_NONE && !context->selection_found) {
@@ -132,6 +147,9 @@ static void inspect_view(const CpContext *context, CpMcpView *view)
             item_text(item, "not_found",
                 "The project does not have the selected part or net.");
         }
+    }
+    if (empty) {
+        empty_input_item(view);
     }
     inspection_limits(view);
 }
@@ -161,10 +179,14 @@ static bool run_circuit(const Run *run)
     const CpCircuitInspectRequest request = {run->path, run->root};
     if (cp_circuit_inspect_file(&request, inspect)) {
         view->ok = true;
-        view->complete = true;
+        view->complete = (bool)(inspect->graph.component_count > 0U
+                                || inspect->graph.net_count > 0U);
         view->verdict = "none";
         cp_circuit_report_summary(&inspect->graph, view->summary,
                                   sizeof view->summary);
+        if (!view->complete) {
+            empty_input_item(view);
+        }
         inspection_limits(view);
     } else {
         cp_mcp_view_fail(view, &inspect->error);
@@ -220,7 +242,7 @@ static void no_requirement_item(CpMcpView *view)
 static void requirement_items(CpMcpView *view,
                               const CpRequirementsCheckResult *result)
 {
-    if (result->evaluation_count == 0U) {
+    if (result->incomplete == CP_REQ_INCOMPLETE_NO_REQUIREMENTS) {
         no_requirement_item(view);
     }
     view->outstanding_more = result->questions.truncated;
@@ -270,13 +292,9 @@ static void diagnostic_items(CpMcpView *view, const CpRequirementReport *report)
 static void requirements_view(const CpRequirementsCheckResult *result,
                               CpMcpView *view)
 {
-    const CpRequirementsCheckCounts *counts = &result->counts;
-    view->ok = true;
-    view->complete = (bool)(result->complete && counts->requirements > 0U
-                            && counts->not_checked == 0U
-                            && counts->cases_not_checked == 0U
-                            && counts->questions == 0U);
-    if (counts->fail > 0U) {
+    view->ok = result->passed;
+    view->complete = result->complete;
+    if (result->counts.fail > 0U) {
         view->verdict = "fail";
     } else {
         view->verdict = view->complete ? "pass" : "incomplete";
@@ -313,7 +331,8 @@ static bool run_requirements(const Run *run)
         ? run->arguments->evidence : NULL;
     cp_requirements_check_init(&work->result);
     run->view->status = cp_requirements_check_file(&file, request, work);
-    if (run->view->status == CP_STATUS_OK) {
+    bool checked = (bool)(work->result.status == CP_REQ_OP_OK);
+    if (checked) {
         requirements_view(&work->result, run->view);
     } else {
         CpError error;
@@ -330,7 +349,7 @@ static bool run_requirements(const Run *run)
         claim_add(run->view, "resolution_source", request->resolution_source,
             "The caller supplied the source of the resolution. It is not an approval.");
     }
-    if (run->view->status == CP_STATUS_OK) {
+    if (checked) {
         recorded_claims(run->view, &work->result.document);
     }
     size_t length = 0U;
@@ -460,8 +479,7 @@ static bool run_part(const Run *run)
         cp_mcp_view_fail(view, &check->error);
     } else {
         view->ok = (bool)(view->status == CP_STATUS_OK);
-        view->complete = (bool)(check->complete
-            && check->outcome != CP_OUTCOME_UNRESOLVED);
+        view->complete = check->complete;
         if (!cp_copy(view->summary, sizeof view->summary,
                      cp_part_report_summary(check))) {
             view->summary[0] = '\0';
@@ -520,35 +538,35 @@ static const char *report_recovery(const CpMcpArguments *arguments,
     return "Start the server with a larger --report-limit-bytes value.";
 }
 
-/* Attach the report, or replace the result with an error. The view keeps the
- * exit status and the open items of the operation. */
+/* Attach the report, or say why the result omits it. An omission does not
+ * change the result of the operation. */
 static void attach_report(const Run *run, const CpMcpReport *report,
                           bool written)
 {
     CpMcpView *view = run->view;
-    const CpSink *sink = run->sink;
-    size_t length = sink->len;
+    size_t length = run->sink->len;
     if (length > 0U) {
         length--;
     }
     view->report_bytes = length;
-    CpStatus status = view->status;
-    CpError error;
     if (written && length > report->limit) {
-        cp_error_set(&error, CP_STATUS_SCOPE, "limit_exceeded", "report_limit",
+        cp_error_set(&view->omission, CP_STATUS_SCOPE, "limit_exceeded",
+            "report_limit",
             "The report is larger than the report limit of the server, so this result omits it.",
             report_recovery(run->arguments, length));
-    } else if (!written || !report_valid(report->data, length)) {
-        cp_error_set(&error, CP_STATUS_INTERNAL, "internal", "invalid_report",
-            "The operation gave a report that is not valid JSON or UTF-8, so this result omits it.",
-            "Check the input files for text that is not UTF-8.");
-    } else {
+        return;
+    }
+    if (written && report_valid(report->data, length)) {
         view->has_report = true;
         return;
     }
-    cp_mcp_view_fail(view, &error);
-    view->status = status == CP_STATUS_OK && !written ? CP_STATUS_INTERNAL
-                                                      : status;
+    cp_error_set(&view->omission, CP_STATUS_INTERNAL, "internal",
+        "invalid_report",
+        "The operation gave a report that is not valid JSON or UTF-8, so this result omits it.",
+        "Check the input files for text that is not UTF-8.");
+    if (!written) {
+        view->status = CP_STATUS_INTERNAL;
+    }
 }
 
 void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,

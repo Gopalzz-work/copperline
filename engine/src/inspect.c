@@ -157,7 +157,9 @@ CpReadStatus cp_project_read_bounded(const char *root, const char *path,
 static bool locate_directory(CpContext *context, const char *canonical,
                              CpError *error)
 {
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread, this function does not
+     * call itself, and it reads only the names that this listing wrote. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names(canonical, names,
                                                CP_MAX_SCAN_ENTRIES, &listed);

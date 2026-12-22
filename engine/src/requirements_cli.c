@@ -117,7 +117,8 @@ static bool cli_write_help(FILE *out)
         "POINT is nominal, worst_case or transient. MODE is continuous or peak.\n"
         "VALUE is an exact decimal with at most six fractional digits. "
         "UNIT is a supported unit name.\n"
-        "Exits: 0 check ran, 2 invalid input or rejected document, 1 internal error.\n";
+        "Exits: 0 complete check without a failure, 3 failed or incomplete check, "
+        "2 invalid input or rejected document, 1 internal error.\n";
     if (out == NULL) {
         return false;
     }

@@ -94,8 +94,8 @@ cp_json_get(raw_unit "${ambiguous_raw}" "raw unit" requirements 0 operating_poin
 
 cp_expect_json("copperline.requirements.v1" "${ambiguous_check}" "ambiguous schema" schema)
 cp_expect_json("check_requirements" "${ambiguous_check}" "ambiguous operation" operation)
-cp_expect_bool(TRUE "${ambiguous_check}" "ambiguous ok" ok)
-cp_expect_bool(TRUE "${ambiguous_check}" "ambiguous complete" complete)
+cp_expect_bool(FALSE "${ambiguous_check}" "ambiguous ok" ok)
+cp_expect_bool(FALSE "${ambiguous_check}" "ambiguous complete" complete)
 cp_expect_bool(FALSE "${ambiguous_check}" "ambiguous truncated" truncated)
 cp_expect_bool(FALSE "${ambiguous_check}" "ambiguous changed" changed)
 cp_expect_json("fixtures/requirements/brief.md" "${ambiguous_check}" "ambiguous brief" brief)
@@ -150,8 +150,8 @@ cp_json_get(res_trace_max "${resolved_raw}" "resolved trace max" resolutions 0 m
 cp_json_get(res_trace_unit "${resolved_raw}" "resolved trace unit" resolutions 0 min unit)
 
 cp_expect_json("copperline.requirements.v1" "${resolved_check}" "resolved schema" schema)
-cp_expect_bool(TRUE "${resolved_check}" "resolved ok" ok)
-cp_expect_bool(TRUE "${resolved_check}" "resolved complete" complete)
+cp_expect_bool(FALSE "${resolved_check}" "resolved ok" ok)
+cp_expect_bool(FALSE "${resolved_check}" "resolved complete" complete)
 cp_expect_bool(FALSE "${resolved_check}" "resolved truncated" truncated)
 cp_expect_json("Requirements check: 1 requirement, 0 pass, 0 fail, 1 not checked, 0 questions, 1 resolution, 0 validation issues." "${resolved_check}" "resolved summary" summary)
 cp_expect_json(1 "${resolved_check}" "resolved requirement count" counts requirements)
@@ -186,7 +186,7 @@ cp_expect_json("continuous" "${resolved_check}" "resolved trace mode" resolution
 cp_expect_json("engineer:review-1" "${resolved_check}" "resolved trace source token" resolutions 0 resolution_source)
 
 # Evidence report distinguishes missing from failed cases.
-cp_expect_bool(TRUE "${resolved_evidence}" "evidence ok" ok)
+cp_expect_bool(FALSE "${resolved_evidence}" "evidence ok" ok)
 cp_expect_json(1 "${resolved_evidence}" "evidence fail count" counts fail)
 cp_expect_json(0 "${resolved_evidence}" "evidence requirement not checked count" counts not_checked)
 cp_expect_json(1 "${resolved_evidence}" "evidence case pass count" counts cases_pass)
@@ -204,8 +204,8 @@ cp_expect_json("missing_measurement" "${resolved_evidence}" "evidence case 2 rea
 cp_expect_type("NULL" "${resolved_evidence}" "evidence case 2 measured" requirements 0 cases 2 measured)
 
 # Operation resolution of the ambiguous fixture matches the delivered trace.
-cp_expect_bool(TRUE "${ambiguous_resolution}" "resolution ok" ok)
-cp_expect_bool(TRUE "${ambiguous_resolution}" "resolution complete" complete)
+cp_expect_bool(FALSE "${ambiguous_resolution}" "resolution ok" ok)
+cp_expect_bool(FALSE "${ambiguous_resolution}" "resolution complete" complete)
 cp_expect_json(0 "${ambiguous_resolution}" "resolution validation count" counts validation_issues)
 cp_expect_json(1 "${ambiguous_resolution}" "resolution count" counts resolutions)
 cp_expect_json(1 "${ambiguous_resolution}" "resolution case not checked count" counts cases_not_checked)
@@ -249,7 +249,7 @@ cp_expect_length(0 "${failure_resolution}" "resolution failure requirements leng
 cp_expect_length(0 "${failure_resolution}" "resolution failure resolutions length" resolutions)
 
 # Escaped input strings round-trip as JSON strings.
-cp_expect_bool(TRUE "${escaping}" "escaping ok" ok)
+cp_expect_bool(FALSE "${escaping}" "escaping ok" ok)
 cp_expect_length(1 "${escaping}" "escaping questions length" questions)
 cp_expect_json([=[+5"V\]=] "${escaping}" "escaping subject" requirements 0 subject)
 cp_expect_json([=[br"ie\f#load]=] "${escaping}" "escaping source reference" questions 0 source_reference)
@@ -257,7 +257,7 @@ cp_expect_json([=[The "supply" \ path delivers 2 A.]=] "${escaping}" "escaping s
 cp_expect_json([=[ESC-1 (br"ie\f#load): is the 2 A load continuous or peak?]=] "${escaping}" "escaping prompt" questions 0 prompt)
 
 # Fixed question capacity reports truncation without claiming completeness.
-cp_expect_bool(TRUE "${truncated_questions}" "truncated ok" ok)
+cp_expect_bool(FALSE "${truncated_questions}" "truncated ok" ok)
 cp_expect_bool(FALSE "${truncated_questions}" "truncated complete" complete)
 cp_expect_bool(TRUE "${truncated_questions}" "truncated flag" truncated)
 cp_expect_json(32 "${truncated_questions}" "truncated requirement count" counts requirements)

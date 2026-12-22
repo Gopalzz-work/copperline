@@ -676,13 +676,16 @@ void cp_part_decide(CpPartCheck *check, CpPartWork *work)
     check->search.rejection = judge_rejection(check);
     compare_review(check, work);
     apply_selection(check, work);
-    check->complete = (bool)(check->search.status == CP_SEARCH_COMPLETE);
+    /* A complete check has a result: a match or a miss. search.status says
+     * separately if the search read each library. */
+    check->complete = false;
     if (check->blockers.count > 0U) {
         check->selected = NULL;
         check->outcome = CP_OUTCOME_UNRESOLVED;
         put(check->reason, sizeof check->reason, check->blockers.items[0].code);
         return;
     }
+    check->complete = true;
     check->outcome = check->selected == NULL ? CP_OUTCOME_CONFIRMED_MISS
                                              : CP_OUTCOME_VERIFIED_MATCH;
     /* Only a complete search without a compatible symbol, with a verified pin
