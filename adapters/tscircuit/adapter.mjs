@@ -144,6 +144,16 @@ function checkBuilder(run) {
     `${run.output.length} bytes of output. ${lines[0]}`);
 }
 
+/** Values of parts for which tscircuit writes no record. See run.mjs. */
+function unrecorded(stderr) {
+  const lines = stderr.toString()
+    .matchAll(/^copperline-unrecorded: (\S+) (tolerance|powerRating)$/gm);
+  return Array.from(lines, ([, part, property]) => ({
+    reason: 'property_without_record',
+    message: `${part} has ${property}. tscircuit writes no record for it, so ` +
+      'the design file does not have it.' }));
+}
+
 async function checkEngine(program, path, signal) {
   if (!program) return { status: 'NOT CHECKED' };
   const child = await new Promise(done => {
@@ -241,6 +251,7 @@ async function main(argv, report, signal, state) {
     save('builder-stdout.log', run.stdout);
     save('builder-stderr.log', run.stderr);
     checkBuilder(run);
+    report.warnings.push(...unrecorded(run.stderr));
   }
   const records = parseJson(raw, 'invalid_document', 'The builder output');
   report.builder = { ...diagnostics(records), circuit_json_writer:
@@ -260,7 +271,8 @@ async function main(argv, report, signal, state) {
   }
   report.files[name] = sha256(design);
   report.ok = true;
-  // The design comes last: when it exists, its report exists and says ok.
+  // The design comes last: when it exists, its report exists and says ok. A kill
+  // between the two leaves a report that says ok and design.circuit.json.partial.
   output.save('report.json', `${JSON.stringify(report)}\n`);
   output.commit(name);
 }

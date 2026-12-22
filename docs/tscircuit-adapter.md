@@ -20,7 +20,7 @@ node adapters/tscircuit/adapter.mjs build --design design.tsx --out result \
 
 Each option can occur once and needs a value. `--packages` applies only to `build`.
 
-To convert an existing tscircuit export without running package code. This needs no isolation and no installed packages. Only Linux was tested:
+This command converts an existing tscircuit export without running package code. It needs no isolation and no installed packages. Only Linux was tested:
 
 ```sh
 node adapters/tscircuit/adapter.mjs normalize --circuit-json export.json --out result
@@ -30,12 +30,12 @@ node adapters/tscircuit/adapter.mjs normalize --circuit-json export.json --out r
 | --- | --- |
 | `builder-output.json` | The exact bytes from tscircuit. Only `build` writes it. After a failure it can be empty or incomplete. |
 | `builder-stdout.log`, `builder-stderr.log` | The exact diagnostics. Only `build` writes them. |
-| `design.circuit.json` | The converted design. It gets its name last. If it exists, `report.json` exists, says `ok` and has its hash. |
+| `design.circuit.json` | The converted design. It gets its name last. If it exists, `report.json` exists, says `ok` and has its hash. A report that says `ok` is not a proof that this file exists. |
 | `report.json` | The report, which is also on standard output: hashes, versions, each conversion rule with a count, builder warnings and errors, assumptions, [dropped choices](#meaning-that-only-layout-records-state) and the engine result. |
 
 Exit status: `0` success, `1` internal error, `2` refused input, `5` builder or engine failure, `6` timeout, `7` missing isolation or packages, or a file that cannot be read or written, `129`, `130` or `143` stopped by SIGHUP, SIGINT or SIGTERM. The adapter never replaces a failed build with cached or synthetic data.
 
-The adapter writes each file as `<name>.partial` and renames it when it is complete. After an error or one of these signals it stops the builder and removes the partial files and its temporary directories. SIGKILL or a power loss can leave `*.partial` files and `copperline-design-*` or `copperline-sandbox-*` directories in the temporary directory. You can delete them.
+The adapter writes each file as `<name>.partial` and renames it when it is complete. After an error or one of these signals it stops the builder and removes the partial files and its temporary directories. SIGKILL or a power loss can leave `*.partial` files and `copperline-design-*` or `copperline-sandbox-*` directories in the temporary directory. You can delete them. If SIGKILL comes between the last two renames, `report.json` says `ok`, but only `design.circuit.json.partial` exists. Use a result only if the exit status is `0` or `design.circuit.json` exists. In all other cases, run the command again with a new directory.
 
 ## Isolation
 
@@ -69,7 +69,7 @@ Limits of this protection:
 
 The design is one TSX file of at most 256 KiB with a default export that is a component. It can import only `react` and `tscircuit`.
 
-- One `<board>` with parts, and nested `<subcircuit>` and `<group>` blocks. Each part, block and net needs an explicit name of letters, digits, `_`, `+` and `-`.
+- One `<board>` with parts, and nested `<subcircuit>` and `<group>` blocks. Each part and block needs an explicit name of letters, digits, `_`, `+` and `-`. A net name has only letters, digits and `_`, and does not start with a digit. tscircuit refuses `net.V+`, `net.V-` and `net.3V3`. Use a name such as `V_P`.
 - Each connection joins one pin to one named net: `<trace from=".R1 .pin1" to="net.V5" />` or `connections={{ pin1: 'net.V5' }}`. One pin has one connection.
 - Each part needs a footprint that tscircuit can make locally. Without one, tscircuit reports an error and the build fails. Use `routingDisabled` on the board.
 - The [engine limits](circuit-json.md#limits) apply. An identity has at most 63 characters.
@@ -80,6 +80,20 @@ The adapter refuses builder errors, unnamed blocks, pin-to-pin and net-to-net tr
 - A pin whose name or hints contain the number of another pin, for example `pinLabels={{ pin1: '2' }}`.
 - A connected pin with `noConnect` or `doNotConnect`, and an open pin with `mustBeConnected`.
 - A part with `doNotPlace`, and each other state in the table below that changes the fitted parts.
+- `circuitJson` or `_subcircuitCachingEnabled` on any component, with any value, also `false`. `build` refuses them before it renders the design. See [the reason](#blocks-that-tscircuit-renders-apart).
+
+### Blocks that tscircuit renders apart
+
+With `_subcircuitCachingEnabled`, tscircuit renders the children of a block in a separate circuit. Then it builds a reduced copy of them in the design. With `circuitJson`, it builds the same type of copy from the given records. A block inherits the caching from the blocks around it. The copy loses these items without an error:
+
+- Builder errors in the block, for example a trace to a pin that does not exist.
+- `bomDisabled`, and KiCad metadata such as `exclude_from_bom`.
+- Part numbers of resistors, capacitors and LEDs.
+- The net scope of nested blocks. Two separate local nets with one name become one net, which is a short circuit.
+
+A `<group>` ignores `circuitJson` and loses its content. For these reasons `build` refuses both properties on each component. After the render it examines the design again and also refuses each block that tscircuit marks as a copy.
+
+To use a prebuilt block, convert it with `normalize` as a separate design.
 
 ### Graphical units
 
@@ -122,6 +136,8 @@ tscircuit states some design intent only in the records that the adapter removes
 | `do_not_place` on a PCB or schematic component (`doNotPlace` on a part) | Refused, `unsupported_construct`. |
 | KiCad metadata with `exclude_from_bom`, `exclude_from_pos_files`, `inBom: false` or `onBoard: false` | Refused, `unsupported_construct`. |
 | `bomDisabled`, and `doNotPlace` on a group. tscircuit writes no record for them. | `build` refuses, `invalid_design`. `normalize` **cannot see them** in an export. |
+| A block with `circuitJson` or `_subcircuitCachingEnabled`. | `build` refuses, `invalid_design`. `normalize` **cannot see it** in an export. |
+| `tolerance` and `powerRating` on a part. tscircuit writes no record for them. | `build` gives the warning `property_without_record` with the part path. `normalize` **cannot see them** in an export. |
 | A part without a `pcb_component` record in an export | Reported under `assumptions` as `fitted`. |
 | Footprint: `footprinter_string` and the KiCad footprint name | Reported by part path under `dropped_choices`. |
 | Symbol: `symbol_name` and the KiCad symbol name. For a diode or a switch only this name states the kind, for example `zener_diode_right`. | Reported by part path under `dropped_choices`. |
@@ -140,7 +156,8 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 | The fixture agrees with the independent result. | 5 parts, 16 pins, 6 nets, part numbers, values, pin hints and units match [the expected file](../adapters/tscircuit/test/expected). Repeated builds are byte-identical. |
 | The engine refuses each unconverted export. | First `unsupported_construct` for `source_project_metadata`, `cad_component` and `source_*_warning` records. Then `malformed_field`, because the root `source_group` has no `name`. An LED also has `symbol_display_value`, which the `circuit-json` 0.0.574 types do not list for a part. The strict policy is correct, and the engine did not change. |
 | A wrong value gives no error. | `resistance="banana"` gives `"resistance": null` and no error record. The adapter refuses `null` and missing values of resistors, capacitors, inductors and crystals. It cannot find a wrong value that is a number. |
-| Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. The adapter refuses the first two. It **does not find** the last two or other unknown properties. |
+| Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. The adapter refuses the first two and gives a warning for the last two. It **does not find** other unknown properties. |
+| A copied block loses data without an error. | Measured with `_subcircuitCachingEnabled` on a block: a trace to a missing pin gave no error, `bomDisabled` and a part number disappeared, and the net `MID` of two nested blocks became one net with two pins. The adapter refuses [such blocks](#blocks-that-tscircuit-renders-apart). |
 | Equal net names do not connect. | `net.V5` in two subcircuits and on the board gives three separate nets and only a warning. Connect a block from the board, or expect scoped nets. |
 | Upstream packages are not complete. | `@tscircuit/core` and its dependencies import ten packages that they do not declare. `package.json` lists them. The peer versions also conflict, so one override is necessary. |
 | The dependency set is large and changes fast. | 175 locked packages and 310 MB. The full `tscircuit` package needs 767 MB. tscircuit made 36 releases in the 6 days before the measurement. |
@@ -153,6 +170,7 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 - Net roles and pin attributes, such as `is_power` and `do_not_connect`. They stay in the design file, but [the engine does not check them](circuit-json.md#ignored-fields).
 - Part numbers, values and pin hints. They stay in the design file, but the engine graph does not have them.
 - TypeScript type errors. The adapter checks only the syntax.
+- A part that a React effect adds after the first render. tscircuit does not wait for it, and the adapter cannot see that it is missing.
 - Interchangeable pins, supplier queries, simulation and autorouting.
 
 ## Recommendation

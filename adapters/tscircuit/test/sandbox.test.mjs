@@ -156,13 +156,43 @@ test('refuse when a descriptor stays open', async t => {
   const code = `import { runSandbox } from ${
     JSON.stringify(join(work, 'lib', 'sandbox.mjs'))};
     await runSandbox(${JSON.stringify(request(t, 'strain.mjs', ['file']))});`;
-  const run = redirect => spawnSync('/bin/bash', ['-c',
-    `${redirect}exec "$1" --input-type=module -e "$2"`, 'bash',
+  // A hosted runner leaves its own descriptors open. The shell closes them, so
+  // that only the tested one can stay open. The first shell stands for a runner.
+  const run = (redirect, noise) => spawnSync('/bin/bash', ['-c',
+    `${noise}exec /bin/bash -c "$1" bash "$2" "$3"`, 'bash',
+    `for path in /proc/self/fd/*; do
+      fd=\${path##*/}
+      if ((fd > 2)); then exec {fd}>&-; fi
+    done
+    ${redirect}exec "$1" --input-type=module -e "$2"`,
     process.execPath, code], { encoding: 'utf8' });
-  const leaking = run('exec 200</dev/null; ');
-  assert.equal(leaking.status, 1);
-  assert.match(leaking.stderr, /IsolationError: .*descriptor 200/);
-  assert.equal(run('').status, 0, 'the same copy runs without the descriptor');
+  for (const noise of ['', 'exec 142</dev/null 145</dev/null; ']) {
+    const leaking = run('exec 200</dev/null; ', noise);
+    assert.equal(leaking.status, 1);
+    assert.match(leaking.stderr, /IsolationError: .*descriptor 200 stays open/);
+    const control = run('', noise);
+    assert.equal(control.status, 0,
+      `the same copy runs without the descriptor: ${control.stderr}`);
+  }
+});
+
+test('close a descriptor whose target is gone', async t => {
+  // The descriptor list of a process that ended is still open, but a test that
+  // follows the link says that it does not exist.
+  const code = `import { runSandbox } from ${
+    JSON.stringify(join(adapterRoot, 'lib', 'sandbox.mjs'))};
+    const run = await runSandbox(${JSON.stringify(request(t,
+    'descriptors.mjs', ['60']))});
+    process.stdout.write(run.output);
+    process.exitCode = run.code;`;
+  const child = spawnSync('/bin/bash', ['-c', `sleep 60 & exec 60<"/proc/$!/fd"
+    kill $!
+    wait $! 2>/dev/null
+    [[ -L /proc/self/fd/60 ]] || exit 9
+    exec "$1" --input-type=module -e "$2"`, 'bash', process.execPath, code],
+  { encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), { found: {}, closed: ['60'] });
 });
 
 test('own namespaces of each kind and an own host name', async t => {

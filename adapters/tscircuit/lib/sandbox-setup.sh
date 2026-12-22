@@ -19,8 +19,9 @@ find_inherited() {
   for path in /proc/self/fd/*; do
     fd=${path##*/}
     [[ $fd =~ ^[0-9]+$ ]] || fail 'cannot list the open descriptors'
-    # The shell opened the list itself, and that descriptor is gone now.
-    if ((fd <= 4)) || [[ ! -e $path ]]; then continue; fi
+    # The shell opened the list itself, and that descriptor is gone now. -L
+    # examines the entry. -e follows it, and can fail for an open descriptor.
+    if ((fd <= 4)) || [[ ! -L $path ]]; then continue; fi
     while read -r key value; do
       # 02000000 is close-on-exec. The shell keeps this script open that way.
       if [[ $key == flags: ]] && ! ((8#$value & 8#2000000)); then

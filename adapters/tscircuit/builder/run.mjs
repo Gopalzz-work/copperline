@@ -31,22 +31,58 @@ function compile(ts, source) {
   return { code: result.outputText, messages };
 }
 
+const nameOf = component =>
+  component.props?.name ?? component.lowercaseComponentName ?? 'a block';
+
+/** The first message that the check gives for a component or its children. */
+function findState(component, check) {
+  const found = check(component);
+  if (found) return `${nameOf(component)} ${found}`;
+  for (const child of component.children ?? []) {
+    const inner = findState(child, check);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * With one of these properties, on the component or on a block around it,
+ * tscircuit renders the children in a separate circuit or takes them from
+ * Circuit JSON. It then builds a reduced copy. The copy loses errors, fitted
+ * states, part numbers and net scopes, and the original children are gone.
+ * Each value counts, because tscircuit has its own idea of an empty one.
+ */
+const APART = ['circuitJson', '_subcircuitCachingEnabled'];
+
+function renderedApart(component) {
+  const property = APART.find(name => component.props?.[name] !== undefined);
+  if (property) return `has ${property}`;
+  // tscircuit sets this mark itself, whatever the reason was.
+  return component._isInflatedFromCircuitJson
+    ? 'was rendered apart from the design' : undefined;
+}
+
 /**
  * tscircuit writes no record for these properties, so the output alone would
  * show a normal fitted part. doNotPlace on a part has a record.
  */
-function lostState(component) {
-  const props = component.props ?? {};
-  const name = props.name ?? component.lowercaseComponentName ?? 'a block';
-  if (props.bomDisabled) return `${name} has bomDisabled`;
-  if (props.doNotPlace && !component.source_component_id) {
-    return `${name} is not a part and has doNotPlace`;
+function lostState({ props = {}, source_component_id: part }) {
+  if (props.bomDisabled) return 'has bomDisabled';
+  return props.doNotPlace && !part
+    ? 'is not a part and has doNotPlace' : undefined;
+}
+
+/** Name each value of a part without a record. adapter.mjs reads the lines. */
+function reportUnrecorded(component, path = '') {
+  const inside = component.props?.name && component.parent !== component.root
+    ? `${path}/${component.props.name}` : path;
+  if (component.source_component_id) {
+    for (const property of ['tolerance', 'powerRating']) {
+      if (component.props?.[property] === undefined) continue;
+      process.stderr.write(`copperline-unrecorded: ${inside} ${property}\n`);
+    }
   }
-  for (const child of component.children ?? []) {
-    const found = lostState(child);
-    if (found) return found;
-  }
-  return undefined;
+  for (const child of component.children ?? []) reportUnrecorded(child, inside);
 }
 
 async function main() {
@@ -78,10 +114,20 @@ async function main() {
   }
   const circuit = new core.RootCircuit();
   circuit.add(React.createElement(Design));
+  const refuse = found => finish(3,
+    `design.tsx: ${found}. tscircuit drops this or its content silently.`);
+  const early = findState(circuit, renderedApart);
+  if (early) {
+    refuse(early);
+    return;
+  }
   await circuit.renderUntilSettled();
   writeAll(JSON.stringify(circuit.getCircuitJson()));
-  const lost = lostState(circuit);
-  if (lost) finish(3, `design.tsx: ${lost}. tscircuit drops this silently.`);
+  // Again, because an element in a property becomes a child only now.
+  const lost = findState(circuit, renderedApart) ??
+    findState(circuit, lostState);
+  if (lost) refuse(lost);
+  else reportUnrecorded(circuit);
 }
 
 try {
