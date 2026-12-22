@@ -490,7 +490,8 @@ static bool rt_tree_scan_dir(ProjectTree *tree, const char *root,
     } else if (!cp_path_join(dir_path, root, rel_dir)) {
         return rt_set_limit(error, "A project directory path exceeds the documented budget.");
     }
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names(dir_path, names,
                                                CP_MAX_SCAN_ENTRIES, &listed);
@@ -729,7 +730,8 @@ static bool rt_stream_copy(CpPlatformFile *src, CpPlatformFile *dst,
                            unsigned long long total_limit, uint64_t *hash,
                            CpError *error)
 {
-    char chunk[16384];
+    /* Too large for the stack. The engine has one thread. */
+    static char chunk[16384];
     unsigned long long file_bytes = 0ULL;
     size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
     for (size_t step = 0U; step < steps; ++step) {
@@ -1821,8 +1823,10 @@ static CpReadStatus rt_profile_unchanged(CopyState *state, const char *profile_r
 static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
                                     CpError *error)
 {
-    char profile[CP_MAX_PROFILE_BYTES] = {0};
+    /* Too large for the stack. The engine has one thread. */
+    static char profile[CP_MAX_PROFILE_BYTES];
     size_t profile_len = 0U;
+    cp_zero_bytes(profile, sizeof profile);
     if (!rt_render_profile(result, profile, &profile_len)) {
         return rt_set_io(error, "write_failed",
             "Cannot render the recorded toolchain profile.");
@@ -2044,7 +2048,8 @@ static bool rt_hash_open_file(CpPlatformFile *file, unsigned long long *size,
                               uint64_t *hash, const char *read_reason,
                               CpError *error)
 {
-    char chunk[16384];
+    /* Too large for the stack. The engine has one thread. */
+    static char chunk[16384];
     unsigned long long total = 0ULL;
     uint64_t value = rt_initial_hash();
     size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
@@ -2487,7 +2492,8 @@ static bool rt_staged_list_dir(StagedVerify *verify, const char *rel_dir)
             "A converted project directory cannot be verified.");
     }
     const CpDirRef *dir = is_root ? verify->stage_root : &opened;
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names_at(dir, names,
                                                   CP_MAX_SCAN_ENTRIES, &listed);
@@ -2516,11 +2522,17 @@ static bool rt_verify_staged_inventory(const CpDirRef *stage_root,
                                        CpRoundtripResult *result,
                                        CpError *error)
 {
-    StagedVerify verify = {.stage_root = stage_root, .plan = plan,
-        .state = state, .error = error, .stack = {{0}}, .stack_count = 1U,
-        .file_count = 0U, .dir_count = 1U, .total_bytes = 0ULL,
-        .converted = (bool)(result->mode == CP_RT_MODE_CONVERT),
-        .edit_changed = false};
+    /* Too large for the stack. The engine has one thread, and each run clears
+     * it first. */
+    static StagedVerify verify;
+    cp_zero_bytes(&verify, sizeof verify);
+    verify.stage_root = stage_root;
+    verify.plan = plan;
+    verify.state = state;
+    verify.error = error;
+    verify.stack_count = 1U;
+    verify.dir_count = 1U;
+    verify.converted = (bool)(result->mode == CP_RT_MODE_CONVERT);
     verify.stack[0][0] = '\0';
     while (verify.stack_count > 0U) {
         char current[CP_SHEET_FILE_CAP];

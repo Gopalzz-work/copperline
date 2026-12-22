@@ -1849,8 +1849,8 @@ static int create_capture_fd(const char *project_root, const char *library_root)
     /* The compiler can merge this function into its caller. Then a buffer on
      * the stack stays there while the child runs. One child runs at a time. */
     static char directory[CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    char canonical[CP_PATH_CAP];
-    char pattern[CP_PATH_CAP];
+    static char canonical[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char pattern[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const char *base = "/tmp";
     CpEnvResult env = cp_platform_env_get("TMPDIR", directory, sizeof directory);
     if (env == CP_ENV_OVER_LIMIT) {
@@ -2497,7 +2497,8 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     out_len[0] = 0U;
     out[0] = '\0';
     exit_code[0] = 0;
-    char storage[POSIX_MAX_ARGS][CP_PATH_CAP];
+    /* Too large for the stack. One child runs at a time. */
+    static char storage[POSIX_MAX_ARGS][CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char *args[POSIX_MAX_ARGS + 1];
     if (!copy_args(storage, args, argv)) {
         return CP_SPAWN_FAILED;
