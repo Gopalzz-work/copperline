@@ -65,11 +65,12 @@ foreach(part 1 7 50 99)
   cp_assert_no_partial_output("${base}/out/cut.kicad_pcb" "a file cut at ${part}%")
 endforeach()
 
-# A short write: the file size limit of the shell stops the copy.
+# A short write: the file size limit of the shell stops the copy. The limit also
+# applies to a coverage profile, so an instrumented program must not write one.
 if(UNIX)
   set(copy "${base}/out/short.kicad_pcb")
   execute_process(COMMAND sh -c
-      "trap '' XFSZ; ulimit -f 16; exec \"$1\" roundtrip \"$2\" --copy \"$3\"" sh
+      "trap '' XFSZ; ulimit -f 16; LLVM_PROFILE_FILE=/dev/null exec \"$1\" roundtrip \"$2\" --copy \"$3\"" sh
       "${CLI}" "${source}" "${copy}"
     WORKING_DIRECTORY "${base}/cwd"
     RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
