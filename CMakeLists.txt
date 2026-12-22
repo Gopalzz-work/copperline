@@ -392,6 +392,16 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+    string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
+    add_executable(copperline-${_schematic_test}-tests
+      engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
+    target_link_libraries(copperline-${_schematic_test}-tests
+      PRIVATE copperline_core)
+    set_target_properties(copperline-${_schematic_test}-tests PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  endforeach()
+
   foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
     string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
     add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
@@ -467,6 +477,14 @@ if(BUILD_TESTING)
   set_tests_properties(unit_part_library PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
+  foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random)
+    string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
+    add_test(NAME ${_schematic_case}
+      COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
+    set_tests_properties(${_schematic_case} PROPERTIES
+      TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      LABELS "production;unit;mandatory")
+  endforeach()
   add_test(NAME unit_requirements_fixtures
     COMMAND ${CMAKE_COMMAND} -P
       "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_fixtures.cmake")

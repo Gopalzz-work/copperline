@@ -4,6 +4,7 @@
 /* Connections from positions. Two wires connect at a common end or at a
  * junction. A crossing without a junction does not connect. A wire end or a pin
  * on the middle of a wire without a junction is not clear, so it is a refusal.
+ * Three wire ends without a junction are also not clear.
  * A label connects to each wire and pin at its point. */
 
 typedef struct {
@@ -64,7 +65,7 @@ static bool unclear(const Nets *n, int64_t x, int64_t y) // NOLINT(bugprone-easi
 {
     return (bool)(has_junction(n, x, y)
         || cp_schem_refuse(n->error, "unclear_contact", n->file->name,
-            "A wire end or a pin touches the middle of a wire without a junction."));
+            "A wire end or a pin touches the middle of a wire, or three wires meet, without a junction."));
 }
 
 static unsigned wire_node(const Nets *n, size_t wire)
@@ -75,6 +76,18 @@ static unsigned wire_node(const Nets *n, size_t wire)
 static unsigned point_node(const Nets *n, size_t point)
 {
     return (unsigned)(n->file->node_start + n->file->wires.count + point);
+}
+
+/* KiCad connects three wire ends without a junction, but the drawing then looks
+ * like a crossing. */
+static bool ends_clear(const Nets *n, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t ends = 0U;
+    for (size_t i = 0U; i < n->file->wires.count; ++i) {
+        ends += at_end(&n->project->wires[n->file->wires.start + i], x, y)
+            ? 1U : 0U;
+    }
+    return (bool)(ends < 3U || unclear(n, x, y));
 }
 
 /* Join each wire at this point to the node. A junction joins also at the
@@ -103,12 +116,14 @@ static bool join_wire_ends(Nets *n)
         cp_zero_bytes(&end, sizeof end);
         end.x = w->x1;
         end.y = w->y1;
-        if (!join_wires(n, wire_node(n, i), &end, false)) {
+        if (!join_wires(n, wire_node(n, i), &end, false)
+            || !ends_clear(n, end.x, end.y)) {
             return false;
         }
         end.x = w->x2;
         end.y = w->y2;
-        if (!join_wires(n, wire_node(n, i), &end, false)) {
+        if (!join_wires(n, wire_node(n, i), &end, false)
+            || !ends_clear(n, end.x, end.y)) {
             return false;
         }
     }

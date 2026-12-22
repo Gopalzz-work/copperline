@@ -1,0 +1,529 @@
+/* Schematic plan, design and generated symbol tests. The working directory is
+ * the repository root. */
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "schem_harness.h"
+#include "../src/schem_run.h"
+#include "../src/text.h"
+#include "../src/uuid.h"
+
+typedef struct {
+    int failures;
+    int checks;
+} TestState;
+
+static CpSchemOld old_manifest;
+
+static void check_cond(TestState *state, bool condition, const char *label)
+{
+    state->checks++;
+    if (!condition) {
+        state->failures++;
+        (void)fprintf(stderr, "FAIL %s\n", label);
+    }
+}
+
+static void check_text(TestState *state, const char *actual,
+                       const char *expected, const char *label)
+{
+    state->checks++;
+    if (strcmp(actual, expected) != 0) {
+        state->failures++;
+        (void)fprintf(stderr, "FAIL %s: %s, expected %s (%s %s)\n", label,
+                      actual, expected, harness.error.subject,
+                      harness.error.error.message);
+    }
+}
+
+/* Python uuid.uuid5 gave the expected values. The lengths are at the block and
+ * padding limits of SHA-1. */
+static void test_uuid(TestState *state)
+{
+    static const struct {
+        size_t length;
+        const char *expected;
+    } cases[] = {
+        {0U, "808b40d8-ce42-5bbf-9200-6b81635ce7ab"},
+        {1U, "d5109453-151a-5ccc-8e3a-6e252ed9e6aa"},
+        {38U, "053b3b38-7429-50c2-b419-7b8ca6aad897"},
+        {39U, "5e01f620-74cb-5ffa-a948-6f66bf2861f7"},
+        {40U, "7cfe4117-a937-599c-9a18-9ca0cb47b408"},
+        {47U, "c70d56f4-d1ff-5ba0-87c3-36207762a392"},
+        {48U, "c9f473d8-6da6-56d7-a0a4-5bcca1941515"},
+        {103U, "26aca137-5862-5a50-b6bf-591fadf3730b"},
+        {104U, "b4cb1ae9-b68e-5a8b-8750-39580c8eb0e5"},
+        {111U, "62aab794-db8d-5e8a-84ed-df914da30b19"},
+        {112U, "1db65924-37b0-51f7-b0fa-23f4c2a72150"},
+        {300U, "aacf018f-584d-54e6-9ff4-704bfc218dae"}};
+    char out[CP_UUID_TEXT_CAP];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char name[301];
+        (void)memset(name, 'a', sizeof name);
+        name[cases[i].length] = '\0';
+        const char *const parts[] = {name};
+        check_cond(state, cp_uuid_v5(parts, 1U, out), "uuid result");
+        check_text(state, out, cases[i].expected, "uuid value");
+    }
+    const char *const root[] = {"copperline.schematic.v1", "dual-switch",
+                                "root", "/"};
+    check_cond(state, cp_uuid_v5(root, 4U, out), "uuid parts");
+    check_text(state, out, "2eb8e814-a30b-5dc6-a103-54438a9d2969",
+               "uuid of a root sheet");
+    const char *const broken[] = {"a\nb"};
+    check_cond(state, (bool)!cp_uuid_v5(broken, 1U, out), "uuid line feed");
+    check_cond(state, (bool)!cp_uuid_v5(NULL, 0U, out), "uuid null");
+}
+
+static void check_problem(TestState *state, const char *actual,
+                          const char *expected, const char *label)
+{
+    check_text(state, actual == NULL ? "" : actual, expected, label);
+}
+
+static void test_text(TestState *state)
+{
+    check_problem(state, cp_schem_text_problem("4k7 \"1%\" \\ $5 {x}"), "",
+                  "plain text");
+    check_problem(state, cp_schem_text_problem("\xC3\x96 \xCE\xA9 \xE2\x84\xA6"),
+                  "", "unicode text");
+    check_problem(state, cp_schem_text_problem("\xC3"), "invalid_utf8", "utf8");
+    check_problem(state, cp_schem_text_problem("a\tb"), "control_character",
+                  "tab");
+    check_problem(state, cp_schem_text_problem("a\xC2\x85"),
+                  "control_character", "C1 control");
+    check_problem(state, cp_schem_text_problem("${A}"), "text_variable", "$");
+    check_problem(state, cp_schem_text_problem("@{1+1}"), "text_variable", "@");
+    check_problem(state, cp_schem_text_problem("A{slash}B"), "escape_token",
+                  "token");
+    check_problem(state, cp_schem_net_problem("~{RESET}"), "", "overbar");
+    check_problem(state, cp_schem_net_problem("V_{CC}"), "", "subscript");
+    check_problem(state, cp_schem_net_problem("OUT/A"), "", "slash");
+    check_problem(state, cp_schem_net_problem("D[1]"), "", "one index");
+    check_problem(state, cp_schem_net_problem("D[0..7]"), "bus_name", "range");
+    check_problem(state, cp_schem_net_problem("USB{DP DM}"), "bus_name",
+                  "group");
+    check_problem(state, cp_schem_net_problem("${A}"), "text_variable",
+                  "net variable");
+    static const char *const good[] = {"a", "A-1_b", "com", "com10", "console"};
+    static const char *const bad[] = {"", "-a", "a b", "a.b", "a/b", "CON",
+        "nul", "Com1", "LPT9", "\xC3\x96",
+        "a1234567890123456789012345678901234567890123456789012345678901234"};
+    for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
+        check_cond(state, cp_schem_stem_ok(good[i]), good[i]);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, (bool)!cp_schem_stem_ok(bad[i]), bad[i]);
+    }
+    char stem[CP_STEM_CAP];
+    check_cond(state, cp_schem_sheet_stem("/A B/con", stem), "sheet stem");
+    check_text(state, stem, "sheet-A_B-con", "sheet stem value");
+    check_cond(state, (bool)(cp_schem_natural_compare("A2", "A10") < 0
+                             && cp_schem_natural_compare("10", "9") > 0
+                             && cp_schem_natural_compare("A1", "A1") == 0
+                             && cp_schem_natural_compare("01", "1") != 0
+                             && cp_schem_natural_compare("A", "A1") < 0
+                             && cp_schem_natural_compare("B1", "A2") > 0),
+               "natural order");
+    check_cond(state, (bool)(cp_schem_columns("\xCE\xA9" "1") == 2U),
+               "columns");
+}
+
+typedef struct {
+    const char *from;
+    const char *to;
+    const char *reason;
+} Edit;
+
+static bool load_switch(void)
+{
+    return harness_fixture("dual-switch.plan.json", "dual-switch.json");
+}
+
+/* Each edit is one change of a correct input. */
+static void run_edits(TestState *state, const Edit *edits, size_t count,
+                      bool circuit)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        char *text = circuit ? harness.circuit_text : harness.plan_text;
+        bool ready = (bool)(load_switch()
+            && harness_edit(text, HARNESS_TEXT_CAP, edits[i].from,
+                            edits[i].to));
+        check_cond(state, ready, edits[i].from);
+        check_text(state, harness_run(), edits[i].reason, edits[i].to);
+        check_cond(state, (bool)(edits[i].reason[0] == '\0'
+                                 || harness.error.subject[0] != '\0'),
+                   "a refusal names its subject");
+    }
+}
+
+static void test_plan(TestState *state)
+{
+    static const Edit edits[] = {
+        {"schematic-plan.v1", "schematic-plan.v2", "unsupported_schema"},
+        {"\"schema\": \"copperline.schematic-plan.v1\",", "", "missing_field"},
+        {"\"project\": \"dual-switch\"", "\"project\": \"con\"",
+         "invalid_file_name"},
+        {"\"project\": \"dual-switch\"", "\"project\": \"a/b\"",
+         "invalid_file_name"},
+        {"\"project\": \"dual-switch\"", "\"project\": 5", "malformed_field"},
+        {"\"project\": \"dual-switch\"", "\"project\": \"\"", "invalid_value"},
+        {"\"project\":", "\"grid\": 1, \"project\":", "unsupported_field"},
+        {"\"project\":", "\"project\": \"x\", \"project\":", "duplicate_field"},
+        {"\"parts\": [", "\"parts\": ", "invalid_json"},
+        {"\"dual-switch.json\"", "\"../dual-switch.json\"", "invalid_path"},
+        {"\"dual-switch.json\"", "\"/tmp/x.json\"", "invalid_path"},
+        {"\"switch.json\"", "\"..\\\\switch.json\"", "invalid_path"},
+        {"\"record\": \"switch.json\"",
+         "\"record\": \"switch.json\", \"reviewed\": \"../b.json\"",
+         "invalid_path"},
+        {"\"id\": \"switch\"", "\"id\": \"resistor\"", "duplicate_part"},
+        {"\"part\": \"switch\"", "\"part\": \"none\"", "unknown_part"},
+        {"\"component\": \"c_r9\"", "\"component\": \"c_u1\"",
+         "duplicate_component"},
+        {"\"fitted\": false", "\"fitted\": 0", "malformed_field"},
+        {",\n      \"fitted\": false", "", "missing_field"},
+        {"\"value\": \"10k\"", "\"value\": \"${VALUE}\"", "unsupported_text"},
+        {"\"component\": \"c_r9\"",
+         "\"reference\": \"R\", \"component\": \"c_r9\"", "invalid_reference"},
+        {"\"component\": \"c_r9\"",
+         "\"reference\": \"R01\", \"component\": \"c_r9\"",
+         "invalid_reference"},
+        {"\"/CH_B\"", "\"/CH_A\"", "duplicate_instance"},
+        {"\"/CH_B\"", "\"CH_B\"", "invalid_value"},
+        {"\"/CH_B\"", "\"/\"", "invalid_value"},
+        {"\"instances\": [\n        \"/CH_A/FILTER\"\n      ],", "",
+         "missing_field"},
+        {"\"file\": \"channel\"", "\"file\": \"../channel\"",
+         "invalid_file_name"},
+        {"\"name\": \"OUT\"", "\"name\": \"OUT[0..3]\"", "unsupported_text"},
+        {"\"pin\": 1", "\"pin\": 0", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": 1.5", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": \"1\"", "malformed_field"},
+        {",\n          \"pin\": 1", "", "missing_field"},
+        {"\"no_connects\": [\n    \"p_r9_2\"\n  ]", "\"no_connects\": 1",
+         "malformed_field"},
+        {"\"p_r9_2\"", "7", "malformed_field"},
+        {"\"VDD\",", "{},", "malformed_field"}};
+    run_edits(state, edits, sizeof edits / sizeof edits[0], false);
+}
+
+/* One item more than each limit of the plan. */
+static void test_plan_limits(TestState *state)
+{
+    static const struct {
+        const char *before;
+        const char *item;
+        const char *after;
+        int count;
+    } lists[] = {
+        {"\"parts\":[", "{\"id\":\"p%d\",\"record\":\"r.json\"}", "]", 64},
+        {"\"sheets\":[", "{\"file\":\"s%d\",\"instances\":[\"/a%d\"]}", "]",
+         64},
+        {"\"sheets\":[{\"file\":\"s\",\"instances\":[", "\"/i%d\"", "]}]", 128},
+        {"\"sheets\":[{\"file\":\"s\",\"instances\":[\"/i\"],\"labels\":[",
+         "{\"name\":\"n%d\",\"component\":\"R1\",\"pin\":1}", "]}]", 512},
+        {"\"no_connects\":[", "\"p%d\"", "]", 2048},
+        {"\"power_flags\":[", "\"n%d\"", "]", 512}};
+    for (size_t i = 0U; i < sizeof lists / sizeof lists[0]; ++i) {
+        for (int extra = 0; extra < 2; ++extra) {
+            char *text = harness.plan_text;
+            size_t used = (size_t)snprintf(text, HARNESS_TEXT_CAP,
+                "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"p\","
+                "\"circuit\":\"c.json\",%s", lists[i].before);
+            for (int k = 0; k < lists[i].count + extra; ++k) {
+                used += (size_t)snprintf(&text[used], HARNESS_TEXT_CAP - used,
+                                         "%s", k == 0 ? "" : ",");
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+#endif
+                used += (size_t)snprintf(&text[used], HARNESS_TEXT_CAP - used,
+                                         lists[i].item, k, k);
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+            }
+            (void)snprintf(&text[used], HARNESS_TEXT_CAP - used, "%s}",
+                           lists[i].after);
+            bool good = cp_schem_plan_load(text, strlen(text),
+                &harness.work.tree, &harness.plan, &harness.plan_error);
+            check_cond(state, (bool)(good == (extra == 0)), lists[i].before);
+            check_text(state, harness.plan_error.reason,
+                       extra == 0 ? "" : "limit_exceeded", "plan limit");
+        }
+    }
+}
+
+static void test_refused_plans(TestState *state)
+{
+    static const Edit edits[] = {
+        {"\"c_r9\"", "\"c_zz\"", "missing_component"},
+        {"\"components\": [", "\"components\": [{\"component\": \"c_zz\", \"part\": \"resistor\", \"fitted\": true},",
+         "unknown_component"},
+        {"\"parts\": [", "\"parts\": [{\"id\": \"x\", \"record\": \"driver.json\"},",
+         "unused_part"},
+        {"\"part\": \"switch\"", "\"part\": \"resistor\"", "unknown_pin"},
+        {"\"component\": \"c_r9\",\n      \"part\": \"resistor\"",
+         "\"component\": \"c_r9\",\n      \"part\": \"switch\"", "missing_pin"},
+        {"\"p_r9_2\"", "\"p_zz\"", "unknown_port"},
+        {"\"p_r9_2\"", "\"p_r9_2\", \"p_r9_2\"", "duplicate_no_connect"},
+        {"\"p_r9_2\"", "\"p_r9_1\"", "no_connect_conflict"},
+        {"\"VDD\"", "\"VDX\"", "unknown_net"},
+        {"\"VDD\"", "\"GND\"", "duplicate_power_flag"},
+        {"\"VDD\"", "\"MID_A\"", "power_flag_conflict"},
+        {"\"VDD\"", "\"MID_A\", \"MID_B\"", ""},
+        {"\"/CH_B\"", "\"/CH_Z\"", "unknown_instance"},
+        {"\"/CH_A\",\n        \"/CH_B\"", "\"/CH_B\", \"/CH_B/FILTER\"",
+         "recursive_sheet"},
+        {"\"component\": \"c_b_r1\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\"",
+         "\"component\": \"c_b_r1\",\n      \"part\": \"resistor\",\n      \"value\": \"11k\"",
+         "sheet_instances_differ"},
+        {"\"component\": \"c_b_r3\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\",\n      \"fitted\": true",
+         "\"component\": \"c_b_r3\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\",\n      \"fitted\": false",
+         "sheet_instances_differ"},
+        {"\"file\": \"filter\"", "\"file\": \"CHANNEL\"",
+         "sheet_name_conflict"},
+        {"\"file\": \"filter\"", "\"file\": \"Dual-Switch\"",
+         "sheet_name_conflict"},
+        {"\"sheets\": [", "\"sheets\": [{\"file\": \"again\", \"instances\": [\"/CH_B/FILTER\"]},",
+         "duplicate_sheet"},
+        {"\"component\": \"R2\"", "\"component\": \"R7\"", "unknown_label"},
+        {"\"component\": \"R2\"", "\"component\": \"R1\"", "unknown_label"},
+        {"\"name\": \"MID\"", "\"name\": \"OUT\"", "ambiguous_label"},
+        {"\"labels\": [", "\"labels\": [{\"name\": \"XX\", \"component\": \"R2\", \"pin\": 2}, {\"name\": \"YY\", \"component\": \"R3\", \"pin\": 1},",
+         "unknown_label"},
+        {"\"name\": \"IN\",\n          \"component\": \"R2\",\n          \"pin\": 2\n        }",
+         "\"name\": \"IN\", \"component\": \"R2\", \"pin\": 2}, {\"name\": \"IX\", \"component\": \"R3\", \"pin\": 1}",
+         "duplicate_label"},
+        {"\"component\": \"c_r9\"", "\"reference\": \"r201\", \"component\": \"c_r9\"",
+         "duplicate_reference"},
+        {"\"component\": \"c_r9\"", "\"reference\": \"R77\", \"component\": \"c_r9\"",
+         ""}};
+    run_edits(state, edits, sizeof edits / sizeof edits[0], false);
+}
+
+static void test_refused_circuits(TestState *state)
+{
+    static const Edit edits[] = {
+        {"[1, 2, 6]}, {\"unit\": 2, \"pins\": [3, 5, 10]}",
+         "[1, 2, 5]}, {\"unit\": 2, \"pins\": [3, 6, 10]}",
+         "unit_mapping_conflict"},
+        {"{\"unit\": 1, \"pins\": [1, 2, 6]}, {\"unit\": 2, \"pins\": [3, 5, 10]}",
+         "{\"unit\": 2, \"pins\": [1, 2, 6]}, {\"unit\": 1, \"pins\": [3, 5, 10]}",
+         ""},
+        {"\"OUT/A\"", "\"OUT[0..3]\"", "unsupported_net_name"},
+        {"\"OUT/A\"", "\"${OUT}\"", "unsupported_net_name"},
+        {"\"OUT/A\"", "\"~{OUT}\"", ""},
+        {"\"name\": \"FILTER\"", "\"name\": \"{slash}\"", "unsupported_text"},
+        {"\"name\": \"U1\"", "\"name\": \"U\"", "invalid_reference"},
+        {"\"name\": \"U1\"", "\"name\": \"U01\"", "invalid_reference"},
+        {"\"name\": \"U1\"", "\"name\": \"1U\"", "invalid_reference"},
+        {"[\"p_b_r2_2\"], \"connected_source_net_ids\": [\"n_in_b\"]",
+         "[\"p_b_r2_2\"], \"connected_source_net_ids\": [\"n_out_b\"]",
+         "sheet_instances_differ"},
+        {"[\"p_b_r3_2\"], \"connected_source_net_ids\": [\"n_gnd\"]",
+         "[\"p_b_r3_2\"], \"connected_source_net_ids\": [\"n_out_b\"]",
+         "sheet_instances_differ"},
+        {"\"source_component_id\": \"c_b_r3\", \"name\": \"R3\"",
+         "\"source_component_id\": \"c_b_r3\", \"name\": \"R4\"",
+         "sheet_instances_differ"},
+        {"\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"source_group_id\": \"g_bf\"",
+         "\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"source_group_id\": \"g_b\"",
+         "sheet_instances_differ"}};
+    run_edits(state, edits, sizeof edits / sizeof edits[0], true);
+    check_cond(state, load_switch(), "empty design");
+    harness.design.graph.component_count = 0U;
+    CpSchemError error;
+    (void)memset(&error, 0, sizeof error);
+    check_cond(state, (bool)!cp_schem_model_build(&harness.design,
+                                                  &harness.plan, &error),
+               "empty design result");
+    check_text(state, error.error.reason, "empty_design", "empty design");
+}
+
+static void test_fixtures(TestState *state)
+{
+    check_cond(state, load_switch(), "dual switch");
+    check_text(state, harness_run(), "", "dual switch");
+    const CpSchemProof *p = &harness.proof;
+    check_cond(state, (bool)(p->instances == 5U && p->components == 8U
+                             && p->units == 10U && p->pins == 24U
+                             && p->nets == 8U && p->open_pins == 2U
+                             && p->no_connects == 2U && p->power_flags == 2U),
+               "dual switch proof");
+    check_cond(state, harness_fixture("dual-follower.plan.json",
+                                      "dual-follower.json"), "dual follower");
+    check_text(state, harness_run(), "", "dual follower");
+    check_cond(state, (bool)(p->instances == 3U && p->components == 5U
+                             && p->units == 7U), "dual follower proof");
+}
+
+/* One part with a common unit, an exposed pad with two pads and one resistor. */
+static bool load_driver(void)
+{
+    static const char circuit[] =
+        "[{\"type\":\"source_board\",\"source_board_id\":\"b\",\"name\":\"b\"},"
+        "{\"type\":\"source_group\",\"source_group_id\":\"g\",\"name\":\"b\"},"
+        "{\"type\":\"source_component\",\"source_component_id\":\"u\",\"name\":\"U1\",\"ftype\":\"simple_chip\",\"source_group_id\":\"g\",\"unit_count\":2},"
+        "{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"u\",\"units\":[{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}]},"
+        "{\"type\":\"source_net\",\"source_net_id\":\"n\",\"name\":\"GND\",\"member_source_group_ids\":[]},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t\",\"connected_source_port_ids\":[\"p7\"],\"connected_source_net_ids\":[\"n\"]},"
+        "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n\"]}";
+    static const char plan[] =
+        "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"d\",\"circuit\":\"c\","
+        "\"parts\":[{\"id\":\"driver\",\"record\":\"driver.json\"}],"
+        "\"components\":[{\"component\":\"u\",\"part\":\"driver\",\"fitted\":true}]}";
+    char *text = harness.circuit_text;
+    size_t used = (size_t)snprintf(text, HARNESS_TEXT_CAP, "%s", circuit);
+    for (int i = 1; i <= 7; ++i) {
+        used += (size_t)snprintf(&text[used], HARNESS_TEXT_CAP - used,
+            ",{\"type\":\"source_port\",\"source_port_id\":\"p%d\",\"source_component_id\":\"u\",\"name\":\"pin%d\",\"pin_number\":%d}",
+            i, i, i);
+    }
+    (void)snprintf(&text[used], HARNESS_TEXT_CAP - used, "]");
+    (void)snprintf(harness.plan_text, HARNESS_TEXT_CAP, "%s", plan);
+    return true;
+}
+
+static const CpSchemSymbolPin *symbol_pin(const char *number)
+{
+    const CpSchemPart *part = &harness.design.parts[0];
+    for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
+        const CpSchemSymbolPin *pin =
+            &harness.design.symbol_pins[part->symbol_pin_start + i];
+        if (strcmp(pin->number, number) == 0) {
+            return pin;
+        }
+    }
+    return NULL;
+}
+
+/* angle is the direction from the end of the pin to the body. */
+static void test_generated(TestState *state)
+{
+    static const struct {
+        const char *number;
+        const char *name;
+        CpPinType type;
+        unsigned unit;
+        unsigned angle;
+    } pins[] = {
+        {"1", "IN1", CP_PIN_INPUT, 1U, 0U},
+        {"2", "OUT1", CP_PIN_TRI_STATE, 1U, 180U},
+        {"3", "IN2", CP_PIN_INPUT, 2U, 0U},
+        {"4", "OUT2", CP_PIN_TRI_STATE, 2U, 180U},
+        {"5", "VM", CP_PIN_POWER_IN, 0U, 270U},
+        {"6", "SYNC", CP_PIN_BIDIRECTIONAL, 0U, 180U},
+        {"7", "EP", CP_PIN_POWER_IN, 0U, 90U},
+        {"8", "EP", CP_PIN_POWER_IN, 0U, 90U}};
+    check_cond(state, load_driver(), "driver input");
+    check_text(state, harness_run(), "", "driver");
+    const CpSchemPart *part = &harness.design.parts[0];
+    check_cond(state, (bool)(part->symbol_pin_count == 8U && part->common
+                             && part->unit_count == 2U
+                             && part->origin == CP_ORIGIN_GENERATED),
+               "driver symbol");
+    check_text(state, part->library_id, "Copperline_Local:CPD300",
+               "driver identifier");
+    for (size_t i = 0U; i < sizeof pins / sizeof pins[0]; ++i) {
+        const CpSchemSymbolPin *pin = symbol_pin(pins[i].number);
+        check_cond(state, (bool)(pin != NULL
+            && strcmp(pin->name, pins[i].name) == 0
+            && pin->type == pins[i].type && pin->unit == pins[i].unit
+            && pin->angle == pins[i].angle && pin->x % 1270000 == 0
+            && pin->y % 1270000 == 0), pins[i].number);
+        for (size_t k = 0U; k < i && pin != NULL; ++k) {
+            const CpSchemSymbolPin *other = symbol_pin(pins[k].number);
+            check_cond(state, (bool)(other != NULL
+                && (other->x != pin->x || other->y != pin->y)),
+                "two pins have two places");
+        }
+    }
+    /* A pin of all units is in each placed unit. */
+    check_cond(state, (bool)(harness.proof.units == 2U
+                             && harness.proof.pins == 7U), "driver proof");
+}
+
+/* Only a confirmed miss that permits generation makes a symbol. */
+static void test_permission(TestState *state)
+{
+    check_cond(state, load_driver(), "permission input");
+    check_text(state, harness_run(), "", "permission");
+    CpSchemPart *part = &harness.design.parts[0];
+    CpPartCheck *check = &harness.check;
+    CpSchemError error;
+    for (int i = 0; i < 4; ++i) {
+        (void)memset(&error, 0, sizeof error);
+        check->outcome = i == 0 ? CP_OUTCOME_UNRESOLVED
+                                : CP_OUTCOME_CONFIRMED_MISS;
+        check->generation_permitted = (bool)(i != 1);
+        check->search.status = i == 2 ? CP_SEARCH_INCOMPLETE
+                                      : CP_SEARCH_COMPLETE;
+        check->has_binding = (bool)(i != 3);
+        check_cond(state, (bool)!cp_symbol_take_part(&harness.design, 0U,
+                                                     check, &error),
+                   "refused part");
+        check_text(state, error.error.reason, "part_not_resolved",
+                   "refused part");
+    }
+    (void)memset(&error, 0, sizeof error);
+    (void)snprintf(part->outcome, sizeof part->outcome, "verified_match");
+    check_cond(state, (bool)!cp_symbol_generate(&harness.design, 0U, &error),
+               "no generation for a match");
+    check_text(state, error.error.reason, "generation_not_permitted",
+               "no generation for a match");
+}
+
+static void test_old_manifest(TestState *state)
+{
+    static const char good[] =
+        "{\"schema\":\"copperline.schematic-manifest.v1\",\"parts\":[{"
+        "\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"origin\":\"generated\","
+        "\"library_id\":\"Copperline_Local:P\",\"content_hash\":\"a\","
+        "\"definition_hash\":\"b\",\"generated_hash\":\"c\",\"miss_basis\":null}]}";
+    static const Edit edits[] = {
+        {"manifest.v1", "manifest.v2", ""}, {"\"parts\"", "\"items\"", ""},
+        {"\"M\"", "1", ""}, {"\"manufacturer\"", "\"maker\"", ""},
+        {"\"a\"", "null", ""}, {"[{", "{\"x\":{", ""},
+        {"\"P\"", "\"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\"", ""}};
+    char text[2048];
+    CpJsonTree *tree = &harness.work.tree;
+    check_cond(state, (bool)(cp_schem_old_load(good, sizeof good - 1U, tree,
+                                               &old_manifest)
+                             && old_manifest.count == 1U
+                             && strcmp(old_manifest.parts[0].generated_hash,
+                                       "c") == 0), "manifest");
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        (void)snprintf(text, sizeof text, "%s", good);
+        check_cond(state, (bool)(harness_edit(text, sizeof text, edits[i].from,
+                                              edits[i].to)
+                                 && !cp_schem_old_load(text, strlen(text), tree,
+                                                       &old_manifest)),
+                   edits[i].to);
+    }
+    check_cond(state, (bool)!cp_schem_old_load(NULL, 0U, tree, &old_manifest),
+               "manifest null");
+}
+
+int main(void)
+{
+    TestState state = {0, 0};
+    test_uuid(&state);
+    test_text(&state);
+    test_plan(&state);
+    test_plan_limits(&state);
+    test_refused_plans(&state);
+    test_refused_circuits(&state);
+    test_fixtures(&state);
+    test_generated(&state);
+    test_permission(&state);
+    test_old_manifest(&state);
+    if (state.failures == 0) {
+        (void)printf("PASS %d checks\n", state.checks);
+        return 0;
+    }
+    (void)fprintf(stderr, "FAIL %d of %d checks\n", state.failures,
+                  state.checks);
+    return 1;
+}
