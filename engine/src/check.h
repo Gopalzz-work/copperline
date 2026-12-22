@@ -143,6 +143,15 @@ bool cp_check_files(CpCheck *check);
 CpStatus cp_check_conclude(CpCheck *check);
 const char *cp_check_result_name(CpCheckResult result);
 
+/* What no check examines. */
+typedef struct {
+    const char *code;
+    const char *message;
+} CpCheckLimit;
+
+size_t cp_check_limit_count(void);
+const CpCheckLimit *cp_check_limit_at(size_t index);
+
 /* The report, in check_report.c. */
 bool cp_check_report_write(const CpCheck *check, CpSink *sink);
 

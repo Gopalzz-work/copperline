@@ -4,16 +4,21 @@
 
 enum { MAX_LISTED_FINDINGS = 256 };
 
-typedef struct {
-    const char *code;
-    const char *message;
-} Limit;
-
-static const Limit limits[] = {
+static const CpCheckLimit limits[] = {
     {"review", "The digest finds a change of the expectation. It does not prove who reviewed it."},
     {"circuit_function", "Equal connections and a clean rules check do not prove that the circuit works."},
     {"other_statements", "The statements exclude_from_sim and in_pos_files, simulation models, and design variants are not compared."},
     {"user_libraries", "Library tables of the user are not read. A finding of KiCad names each library that is not in the project or in the installation."}};
+
+size_t cp_check_limit_count(void)
+{
+    return sizeof limits / sizeof limits[0];
+}
+
+const CpCheckLimit *cp_check_limit_at(size_t index)
+{
+    return index < cp_check_limit_count() ? &limits[index] : NULL;
+}
 
 static const char *verdict_name(const CpCheck *c)
 {

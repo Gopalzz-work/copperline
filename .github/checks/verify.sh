@@ -289,6 +289,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_upgrade_check \
   installed_schematic_check \
   unit_snapshot_compare \
+  unit_expectation \
   unit_kicad_readers \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_check)

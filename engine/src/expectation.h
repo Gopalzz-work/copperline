@@ -8,6 +8,8 @@
 #include "snapshot.h"
 #include "status.h"
 
+#define CP_EXPECTATION_SCHEMA "copperline.expectation.v1"
+
 /* The file copperline.expectation.v1: a statement of a design intent that a
  * person can review. The digest is the hash of the bytes of the member
  * content. It finds a change of the file. It is not a signature, and it does

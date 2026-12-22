@@ -5,7 +5,7 @@
 #include "schem_symbol.h"
 #include "text.h"
 
-static const char schema[] = "copperline.expectation.v1";
+static const char schema[] = CP_EXPECTATION_SCHEMA;
 
 void cp_expect_reset(CpExpectation *e)
 {
@@ -37,7 +37,15 @@ typedef struct {
     const CpExpectation *e;
     CpExpectWork *work;
     CpJsonWriter *w;
+    CpSink *sink;
 } Write;
+
+/* End one item. A review and a comparison of two files need short lines. */
+static void end_item(const Write *x)
+{
+    cp_json_write_end(x->w);
+    cp_sink_char(x->sink, '\n');
+}
 
 static void put(const Write *x, const char *key, CpSnapText text)
 {
@@ -77,7 +85,7 @@ static void write_sheets(const Write *x)
         put(x, "path", sheet->path);
         put(x, "name", sheet->name);
         put(x, "file", sheet->file);
-        cp_json_write_end(x->w);
+        end_item(x);
     }
     cp_json_write_end(x->w);
 }
@@ -111,7 +119,7 @@ static void write_component(const Write *x, const CpSnapComponent *item)
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
-    cp_json_write_end(w);
+    end_item(x);
 }
 
 /* The pins in the order of their nets. */
@@ -132,7 +140,7 @@ static void write_pin(const Write *x, const CpSnapPin *pin)
     put(x, "type", pin->type);
     put(x, "function", pin->function);
     cp_json_write_bool(x->w, "no_connect", pin->no_connect);
-    cp_json_write_end(x->w);
+    end_item(x);
 }
 
 static void write_nets(const Write *x)
@@ -152,7 +160,7 @@ static void write_nets(const Write *x)
             next++;
         }
         cp_json_write_end(x->w);
-        cp_json_write_end(x->w);
+        end_item(x);
     }
     cp_json_write_end(x->w);
 }
@@ -177,7 +185,7 @@ static void write_finding(const Write *x, const CpSnapFinding *finding)
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
-    cp_json_write_end(w);
+    end_item(x);
 }
 
 /* null says that the statement has no findings, and not that there are none. */
@@ -219,7 +227,7 @@ static void write_content(const Write *x)
         cp_json_write_object(w, NULL);
         put(x, "file", x->s->drawings[i].name);
         put(x, "hash", x->s->drawings[i].hash);
-        cp_json_write_end(w);
+        end_item(x);
     }
     cp_json_write_end(w);
     cp_json_write_end(w);
@@ -230,7 +238,7 @@ bool cp_expect_write(const CpSnapshot *snapshot, CpExpectation *e, // NOLINT(rea
                      CpExpectWork *work, char *buffer, size_t cap,
                      size_t *length)
 {
-    static const char head[] = "{\"schema\":\"copperline.expectation.v1\",\n"
+    static const char head[] = "{\"schema\":\"" CP_EXPECTATION_SCHEMA "\",\n"
         "\"digest\":\"fnv1a64:0000000000000000\",\n\"content\":";
     const size_t start = sizeof head - 1U;
     const size_t digest = start - 37U;
@@ -243,7 +251,7 @@ bool cp_expect_write(const CpSnapshot *snapshot, CpExpectation *e, // NOLINT(rea
     cp_sink_buffer(&sink, buffer, cap);
     cp_sink_text(&sink, head);
     cp_json_write_init_sink(&w, &sink);
-    const Write x = {snapshot, e, work, &w};
+    const Write x = {snapshot, e, work, &w, &sink};
     write_content(&x);
     const size_t end = sink.len;
     if (!cp_json_write_finish(&w) || cp_sink_overflowed(&sink)) {

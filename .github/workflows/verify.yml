@@ -180,6 +180,7 @@ jobs:
             installed_upgrade_check \
             installed_schematic_check \
             unit_snapshot_compare \
+            unit_expectation \
             unit_kicad_readers; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"

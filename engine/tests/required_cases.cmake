@@ -67,6 +67,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_upgrade_check
   installed_schematic_check
   unit_snapshot_compare
+  unit_expectation
   unit_kicad_readers
 )
 set(CP_MANDATORY_CASES_POSIX

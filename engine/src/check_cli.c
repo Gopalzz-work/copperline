@@ -121,17 +121,12 @@ static const char *check_arguments(const Arguments *a)
         ? "The option --findings-from needs a plan path." : NULL;
 }
 
-static bool write_line_end(FILE *out)
-{
-    return (bool)(fputc('\n', out) != EOF && fflush(out) == 0);
-}
-
 static int write_check(FILE *out, CpStatus status)
 {
     CpSink sink;
     cp_sink_file(&sink, out);
     return cp_check_report_write(&cli_check, &sink) && cp_sink_flush(&sink)
-        && write_line_end(out) ? (int)status : (int)CP_STATUS_INTERNAL;
+        && fflush(out) == 0 ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
 /* Expectation */
@@ -291,7 +286,7 @@ static bool write_expectation_report(const CpCheck *c, const Arguments *a,
         cp_json_write_end(&w);
     }
     cp_json_write_end(&w);
-    return (bool)(cp_json_write_finish(&w) && write_line_end(out));
+    return (bool)(cp_json_write_finish(&w) && fflush(out) == 0);
 }
 
 static int run_expectation(const Arguments *a, CpContext *context, FILE *out)
