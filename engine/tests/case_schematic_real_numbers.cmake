@@ -23,6 +23,9 @@ cp_json_assert_eq("${out}" "stock" "grid" parts 0 origin)
 cp_json_assert_eq("${out}" "generated" "grid" parts 1 origin)
 cp_json_assert_eq("${out}" "A8" "grid: textual number" no_connects 0 pin)
 electrical_rules("${base}/grid-1" grid-numbers)
+short_profile(Device power Connector Memory_EEPROM Reference_Voltage MCU_Texas
+  Resistor_SMD Connector_USB Package_SO Package_SO_J-Lead Package_SON)
+set(profile short)
 kicad_nets("${base}/grid-1" grid-numbers nets components)
 cp_assert_eq("${nets}" "J1.A1 J1.A12 J1.B1 J1.B12 J1.SH J2.A1 J2.A12 J2.B1 J2.B12 J2.SH R1.2 R2.2
 J1.A4 J1.A9 J1.B4 J1.B9 J2.A4 J2.A9 J2.B4 J2.B9
