@@ -10,6 +10,8 @@
 - [Prototype](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md): C11 import, ordering and spacing with Bun adapters. The TSX trial preserved five parts, 16 pins and six nets across three sheets.
 - [Overview](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/OVERVIEW.md) and [component](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/COMPONENTS.md) trials changed copies of two overviews and ten A4 detail sheets. Both netlists matched after re-save.
 - The [separate prototype run](https://github.com/Gopalzz-work/copperline/actions/runs/50038065462) passed all 15 jobs at `37a5dfb`. This is fixture evidence only.
+- Read-only `copperline check part` compares a part record with the installed KiCad libraries for ticket #8. See [part evidence](part-evidence.md).
+- Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

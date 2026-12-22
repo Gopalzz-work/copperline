@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
+
+# A build without a stated type is the build that the README describes. The
+# local verifier states no type and limits the time of the complete test suite.
+get_property(_cp_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT _cp_multi_config AND NOT CMAKE_BUILD_TYPE
+   AND "$ENV{CMAKE_BUILD_TYPE}" STREQUAL "")
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
 project(copperline VERSION 0.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
@@ -31,6 +40,13 @@ else()
   endif()
 endif()
 
+set(COPPERLINE_CIRCUIT_SOURCES
+  engine/src/json_scan.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c)
+
 set(COPPERLINE_CORE_SOURCES
   engine/src/text.c
   engine/src/json_parse.c
@@ -39,7 +55,37 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/toolchain.c
   engine/src/inspect.c
   engine/src/roundtrip.c
+  ${COPPERLINE_CIRCUIT_SOURCES}
   engine/src/report.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_input.c
+  engine/src/requirements_cli.c
+  engine/src/json_tree.c
+  engine/src/json_write.c
+  engine/src/part_record.c
+  engine/src/part_check.c
+  engine/src/kicad_library.c
+  engine/src/part_match.c
+  engine/src/part_binding.c
+  engine/src/part_search.c
+  engine/src/part_resolve.c
+  engine/src/part_report.c
+  engine/src/part_cli.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
+  engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -218,6 +264,21 @@ if(BUILD_TESTING)
   set_target_properties(copperline-unit-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-json-scan-tests engine/tests/test_json_scan.c)
+  target_link_libraries(copperline-json-scan-tests PRIVATE copperline_core)
+  set_target_properties(copperline-json-scan-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-circuit-json-tests engine/tests/test_circuit_json.c)
+  target_link_libraries(copperline-circuit-json-tests PRIVATE copperline_core)
+  set_target_properties(copperline-circuit-json-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-circuit-inspect-tests engine/tests/test_circuit_inspect.c)
+  target_link_libraries(copperline-circuit-inspect-tests PRIVATE copperline_core)
+  set_target_properties(copperline-circuit-inspect-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
@@ -234,8 +295,11 @@ if(BUILD_TESTING)
   if(WIN32)
     add_executable(copperline-win32-fault-tests
       engine/tests/test_win32_faults.c
+      ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/win32.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-win32-fault-tests PRIVATE engine/src)
     target_link_libraries(copperline-win32-fault-tests PRIVATE ntdll advapi32)
@@ -249,8 +313,11 @@ if(BUILD_TESTING)
   else()
     add_executable(copperline-posix-fault-tests
       engine/tests/test_posix_faults.c
+      ${COPPERLINE_CIRCUIT_SOURCES}
       engine/src/platform/posix.c
+      engine/src/platform/interrupt.c
       engine/src/platform/list_common.c
+      engine/src/sink.c
       engine/src/text.c)
     target_include_directories(copperline-posix-fault-tests PRIVATE engine/src)
     target_compile_definitions(copperline-posix-fault-tests PRIVATE COPPERLINE_TEST_FAULTS=1)
@@ -273,9 +340,71 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   set(_cp_discovery_probe "$<TARGET_FILE:copperline-discovery-probe>")
 
+  add_executable(copperline-requirements-tests engine/tests/test_requirements.c)
+  target_link_libraries(copperline-requirements-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-json-tests
+    engine/tests/test_requirements_json.c)
+  target_link_libraries(copperline-requirements-json-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-json-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-operation-tests
+    engine/tests/test_requirements_operation.c)
+  target_link_libraries(copperline-requirements-operation-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-operation-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-requirements-cli-tests
+    engine/tests/test_requirements_cli.c)
+  target_link_libraries(copperline-requirements-cli-tests PRIVATE copperline_core)
+  set_target_properties(copperline-requirements-cli-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-part-record-tests
+    engine/tests/test_part_record.c)
+  target_link_libraries(copperline-part-record-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-record-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  add_executable(copperline-part-library-tests
+    engine/tests/test_part_library.c)
+  target_link_libraries(copperline-part-library-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-library-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
+    string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
+    add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
+    target_link_libraries(${_cp_mcp_target} PRIVATE copperline_core)
+    set_target_properties(${_cp_mcp_target} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME unit_${_cp_mcp_test}
+      COMMAND $<TARGET_FILE:${_cp_mcp_target}>)
+    set_tests_properties(unit_${_cp_mcp_test} PROPERTIES
+      TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      LABELS "production;unit;mandatory")
+  endforeach()
+
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
     TIMEOUT 30 LABELS "production;unit;mandatory")
+  add_test(NAME json_scan_unit
+    COMMAND $<TARGET_FILE:copperline-json-scan-tests>)
+  set_tests_properties(json_scan_unit PROPERTIES
+    TIMEOUT 30 LABELS "production;unit;mandatory")
+  add_test(NAME circuit_json_focused
+    COMMAND $<TARGET_FILE:copperline-circuit-json-tests>
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/circuit-json")
+  set_tests_properties(circuit_json_focused PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
+  add_test(NAME circuit_json_inspect
+    COMMAND $<TARGET_FILE:copperline-circuit-inspect-tests>
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/circuit-json")
+  set_tests_properties(circuit_json_inspect PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
   if(WIN32)
     add_test(NAME unit_win32_faults
       COMMAND $<TARGET_FILE:copperline-win32-fault-tests>)
@@ -287,6 +416,52 @@ if(BUILD_TESTING)
     set_tests_properties(unit_posix_faults PROPERTIES
       TIMEOUT 30 LABELS "production;unit;mandatory")
   endif()
+
+  add_test(NAME unit_json_scan
+    COMMAND $<TARGET_FILE:copperline-json-scan-tests>)
+  set_tests_properties(unit_json_scan PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements
+    COMMAND $<TARGET_FILE:copperline-requirements-tests>)
+  set_tests_properties(unit_requirements PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_json
+    COMMAND $<TARGET_FILE:copperline-requirements-json-tests>)
+  set_tests_properties(unit_requirements_json PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_operation
+    COMMAND $<TARGET_FILE:copperline-requirements-operation-tests>)
+  set_tests_properties(unit_requirements_operation PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_cli
+    COMMAND $<TARGET_FILE:copperline-requirements-cli-tests>)
+  set_tests_properties(unit_requirements_cli PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_part_record
+    COMMAND $<TARGET_FILE:copperline-part-record-tests>)
+  set_tests_properties(unit_part_record PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_part_library
+    COMMAND $<TARGET_FILE:copperline-part-library-tests>)
+  set_tests_properties(unit_part_library PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_fixtures
+    COMMAND ${CMAKE_COMMAND} -P
+      "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_fixtures.cmake")
+  set_tests_properties(unit_requirements_fixtures PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
+  add_test(NAME unit_requirements_operation_fixtures
+    COMMAND ${CMAKE_COMMAND}
+      "-DOPERATION_EXE=$<TARGET_FILE:copperline-requirements-operation-tests>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/requirements-operation-fixtures"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/test_requirements_operation_fixtures.cmake")
+  set_tests_properties(unit_requirements_operation_fixtures PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
 
   include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineTestRoot.cmake)
   if(WIN32)
@@ -320,6 +495,17 @@ if(BUILD_TESTING)
     "${COPPERLINE_TEST_INSTALL}/${CMAKE_INSTALL_BINDIR}/copperline${CMAKE_EXECUTABLE_SUFFIX}")
   file(WRITE "${CMAKE_BINARY_DIR}/copperline-test-root.txt"
     "${COPPERLINE_TEST_ROOT}\n${COPPERLINE_TEST_INSTALL}\n${COPPERLINE_INSTALLED_CLI}\n")
+
+  add_test(NAME circuit_builder_contract
+    COMMAND ${CMAKE_COMMAND}
+      "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+      "-DWORK=${CMAKE_BINARY_DIR}/test-work"
+      "-DCOMPILER=${CMAKE_C_COMPILER}"
+      "-DCOMPILER_ID=${CMAKE_C_COMPILER_ID}"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_builder_contract.cmake")
+  set_tests_properties(circuit_builder_contract PROPERTIES
+    TIMEOUT 120 LABELS "production;unit;mandatory")
 
   add_test(NAME production_install
     COMMAND ${CMAKE_COMMAND}
@@ -374,6 +560,7 @@ if(BUILD_TESTING)
   endfunction()
 
   copperline_add_installed_case(installed_inspect_synthetic case_inspect_synthetic.cmake)
+  copperline_add_installed_case(installed_circuit_json case_circuit_json.cmake)
   copperline_add_installed_case(installed_tested_builds case_tested_builds.cmake)
   copperline_add_installed_case(installed_qualification case_qualification.cmake)
   set_tests_properties(installed_qualification PROPERTIES TIMEOUT 300)
@@ -461,6 +648,11 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_roundtrip_upgrade_synthetic case_roundtrip_upgrade_synthetic.cmake)
   copperline_add_installed_case(installed_roundtrip_shared_sheets case_roundtrip_shared_sheets.cmake)
   copperline_add_installed_case(installed_roundtrip_line_endings case_roundtrip_line_endings.cmake)
+  copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
+  copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
+  copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_mcp case_mcp.cmake)
+  copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
     copperline_add_installed_case(installed_posix_descriptors case_posix_descriptors.cmake)
   endif()
@@ -506,6 +698,21 @@ if(BUILD_TESTING)
         "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/case_roundtrip_connectivity_real_kicad.cmake")
     set_tests_properties(installed_roundtrip_connectivity_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 300
+      LABELS "production;installed;mandatory;real-kicad")
+    add_test(NAME installed_real_part_evidence
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        "-DSWEEP_EXE=$<TARGET_FILE:copperline-part-library-tests>"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_real_part_evidence.cmake")
+    set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
   endif()

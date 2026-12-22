@@ -2,10 +2,7 @@
 #include "roundtrip.h"
 #include "text.h"
 
-typedef struct {
-    FILE *out;
-    bool failed;
-} Rw;
+typedef CpSink Rw;
 
 typedef struct {
     const char *key;
@@ -14,22 +11,12 @@ typedef struct {
 
 static void rw_char(Rw *w, char value)
 {
-    if (w == NULL || w->out == NULL || w->failed) {
-        return;
-    }
-    if (fputc((int)(unsigned char)value, w->out) == EOF) {
-        w->failed = true;
-    }
+    cp_sink_char(w, value);
 }
 
 static void rw_raw(Rw *w, const char *text)
 {
-    if (w == NULL || text == NULL || w->failed) {
-        return;
-    }
-    if (fputs(text, w->out) == EOF) {
-        w->failed = true;
-    }
+    cp_sink_text(w, text);
 }
 
 static void rw_json_str(Rw *w, const char *text)
@@ -484,7 +471,7 @@ static void write_selection(Rw *w, const CpContext *context)
     }
 }
 
-static void build_summary(const CpContext *context, char *out, size_t cap)
+void cp_report_summary(const CpContext *context, char *out, size_t cap)
 {
     CpText text;
     cp_text_init(&text, out, cap);
@@ -553,7 +540,7 @@ static void write_success_document(Rw *w, const CpContext *context)
     rw_raw(w, ",\"toolchain\":");
     write_toolchain(w, &context->toolchain);
     char summary[CP_SUMMARY_CAP] = {0};
-    build_summary(context, summary, sizeof summary);
+    cp_report_summary(context, summary, sizeof summary);
     rw_raw(w, ",\"summary\":");
     rw_json_str(w, summary);
 }
@@ -568,25 +555,28 @@ static void write_error_document(Rw *w, const CpContext *context)
 
 bool cp_report_write(const CpContext *context, FILE *out)
 {
-    if (context == NULL || out == NULL) {
+    CpSink sink;
+    cp_sink_file(&sink, out);
+    return cp_report_write_sink(context, &sink);
+}
+
+bool cp_report_write_sink(const CpContext *context, CpSink *w)
+{
+    if (context == NULL || w == NULL) {
         return false;
     }
-    Rw w = {out, false};
     bool ok = (bool)(context->error.status == CP_STATUS_OK);
-    rw_raw(&w, "{\"schema\":");
-    rw_json_str(&w, cp_adapter_report_schema());
+    rw_raw(w, "{\"schema\":");
+    rw_json_str(w, cp_adapter_report_schema());
     if (ok) {
-        rw_raw(&w, ",\"ok\":true,\"operation\":\"inspect\"");
-        write_success_document(&w, context);
+        rw_raw(w, ",\"ok\":true,\"operation\":\"inspect\"");
+        write_success_document(w, context);
     } else {
-        rw_raw(&w, ",\"ok\":false,\"operation\":\"inspect\"");
-        write_error_document(&w, context);
+        rw_raw(w, ",\"ok\":false,\"operation\":\"inspect\"");
+        write_error_document(w, context);
     }
-    rw_raw(&w, "}\n");
-    if (w.failed) {
-        return false;
-    }
-    return true;
+    rw_raw(w, "}\n");
+    return (bool)!w->failed;
 }
 
 static void rt_write_formats(Rw *w, const CpRoundtripResult *result)
@@ -851,7 +841,8 @@ bool cp_roundtrip_report_write(const CpContext *context,
     if (context == NULL || result == NULL || out == NULL) {
         return false;
     }
-    Rw w = {out, false};
+    Rw w;
+    cp_sink_file(&w, out);
     bool ok = (bool)(context->error.status == CP_STATUS_OK);
     rw_raw(&w, "{\"schema\":\"copperline.roundtrip.v1\"");
     if (ok) {

@@ -1,10 +1,22 @@
 #include <stdio.h>
+#include "circuit_inspect.h"
+#include "circuit_report.h"
 #include "copperline/copperline.h"
 #include "inspect.h"
+#include "mcp_cli.h"
+#include "part_cli.h"
+#include "platform/platform.h"
 #include "report.h"
+#include "requirements_cli.h"
 #include "roundtrip.h"
 #include "status.h"
 #include "text.h"
+
+/* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
+ * process stack. */
+/* One process runs one command. The state is too large for the stack. */
+static CpContext g_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static size_t text_len(const char *text, size_t cap)
 {
@@ -22,12 +34,20 @@ static bool write_usage(FILE *out)
 {
     const char *usage =
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
+        "       copperline inspect --circuit-json <file>\n"
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
+        "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
+        "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
+        "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
+        "Read-only check of structured requirements with check requirements.\n"
+        "Read-only check of a part record against the installed KiCad libraries with check part.\n"
+        "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
-        "Exits: 0 success, 1 internal error, 2 invalid input, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
+        "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
     }
@@ -37,7 +57,11 @@ static bool write_usage(FILE *out)
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]");
+        "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
+        "copperline inspect --circuit-json <file> | "
+        "copperline check requirements <file> | "
+        "copperline check part <record.json> | "
+        "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -86,6 +110,9 @@ typedef struct {
 static int roundtrip_set_option(CpContext *context, int argc, char **argv,
                                 int *index, RoundtripArgs *args)
 {
+    if (args == NULL) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     const char *arg = argv[*index];
     const char **slot = NULL;
     if (cp_text_is(arg, "--copy")) {
@@ -179,23 +206,23 @@ static int roundtrip_parse(CpContext *context, int argc, char **argv,
 
 static int roundtrip_cli(int argc, char **argv)
 {
-    CpContext context;
-    cp_context_init(&context);
+    CpContext *context = &g_context;
+    cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
                                   CP_RT_MODE_ROUND_TRIP};
-    int parsed = roundtrip_parse(&context, argc, argv, &args, &request);
+    int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
     }
     CpRoundtripResult result;
     cp_roundtrip_result_init(&result);
-    int status = cp_roundtrip_run(&context, &request, &result) ? 0
-        : (int)context.error.status;
+    int status = cp_roundtrip_run(context, &request, &result) ? 0
+        : (int)context->error.status;
     if (status < 0) {
         status = 1;
     }
-    if (!cp_roundtrip_report_write(&context, &result, stdout)
+    if (!cp_roundtrip_report_write(context, &result, stdout)
         || fflush(stdout) != 0) {
         return 1;
     }
@@ -208,9 +235,16 @@ static bool query_valid(const char *value)
     return (bool)(len > 0U && len < CP_NAME_CAP && cp_printable(value));
 }
 
+static bool path_valid(const char *value)
+{
+    return (bool)(cp_printable(value)
+                  && text_len(value, CP_PATH_CAP) < CP_PATH_CAP);
+}
+
 static bool known_option(const char *arg)
 {
     return (bool)(cp_text_is(arg, "--part") || cp_text_is(arg, "--net")
+                  || cp_text_is(arg, "--circuit-json")
                   || cp_text_is(arg, "--help") || cp_text_is(arg, "-h"));
 }
 
@@ -218,6 +252,7 @@ typedef struct {
     const char *path;
     const char *part;
     const char *net;
+    const char *circuit_json;
 } ArgState;
 
 static int parse_arg(CpContext *context, int argc, char **argv, int *index, ArgState *state)
@@ -241,25 +276,44 @@ static int parse_arg(CpContext *context, int argc, char **argv, int *index, ArgS
         state->net = argv[*index];
         return -1;
     }
+    if (cp_text_is(arg, "--circuit-json")) {
+        if (state->circuit_json != NULL || *index + 1 >= argc
+            || argv[*index + 1][0] == '-' || !path_valid(argv[*index + 1])) {
+            return usage_error(context, "usage",
+                "Invalid or missing --circuit-json value.");
+        }
+        (*index)++;
+        state->circuit_json = argv[*index];
+        return -1;
+    }
     if (arg[0] == '-') {
         return usage_error(context, "usage", "Unknown option.");
     }
-    if (state->path == NULL && cp_printable(arg)
-        && text_len(arg, CP_PATH_CAP) < CP_PATH_CAP) {
+    if (state->path == NULL && path_valid(arg)) {
         state->path = arg;
         return -1;
     }
     return usage_error(context, "usage", "Provide exactly one project path.");
 }
 
-static int parse_args(CpContext *context, int argc, char **argv, CpInspectRequest *request)
+static int parse_args(CpContext *context, int argc, char **argv,
+                      CpInspectRequest *request, const char **circuit_json)
 {
-    ArgState state = {NULL, NULL, NULL};
+    ArgState state = {NULL, NULL, NULL, NULL};
+    *circuit_json = NULL;
     for (int i = 2; i < argc; ++i) {
         int status = parse_arg(context, argc, argv, &i, &state);
         if (status >= 0) {
             return status;
         }
+    }
+    if (state.circuit_json != NULL) {
+        if (state.path != NULL || state.part != NULL || state.net != NULL) {
+            return usage_error(context, "usage",
+                "Use --circuit-json <file> without a project path, --part or --net.");
+        }
+        *circuit_json = state.circuit_json;
+        return -1;
     }
     if (state.path == NULL) {
         return usage_error(context, "usage", "A project path is required.");
@@ -273,10 +327,23 @@ static int parse_args(CpContext *context, int argc, char **argv, CpInspectReques
     return -1;
 }
 
+static int run_circuit_inspect(const char *path)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    bool ok = cp_circuit_inspect_file(&request, &g_circuit_inspect);
+    if (!cp_circuit_report_write(&g_circuit_inspect, stdout)
+        || fflush(stdout) != 0) {
+        return 1;
+    }
+    return ok ? 0 : (int)g_circuit_inspect.error.status;
+}
+
 int copperline_main(int argc, char **argv)
 {
-    CpContext context;
-    cp_context_init(&context);
+    CpContext *context = &g_context;
+    cp_context_init(context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
         if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
             || fflush(stdout) != 0) {
@@ -293,17 +360,31 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
-        return usage_error(&context, "usage",
-            "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>' or --help.");
+    if (argc >= 3 && cp_text_is(argv[1], "check")
+        && cp_text_is(argv[2], "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
     }
-    CpInspectRequest request = {NULL, NULL, NULL};
-    int parsed = parse_args(&context, argc, argv, &request);
+    if (argc >= 2 && cp_text_is(argv[1], "check")) {
+        return cp_requirements_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
+        return cp_mcp_cli_run(argc, argv);
+    }
+    if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
+        return usage_error(context, "usage",
+            "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>', 'copperline check requirements <file>' or --help.");
+    }
+    CpInspectRequest request = {NULL, NULL, NULL, NULL};
+    const char *circuit_json = NULL;
+    int parsed = parse_args(context, argc, argv, &request, &circuit_json);
     if (parsed >= 0) {
         return parsed;
     }
-    int status = cp_inspect_run(&context, &request);
-    if (!cp_report_write(&context, stdout) || fflush(stdout) != 0) {
+    if (circuit_json != NULL) {
+        return run_circuit_inspect(circuit_json);
+    }
+    int status = cp_inspect_run(context, &request);
+    if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
     return status;
@@ -311,5 +392,8 @@ int copperline_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (!cp_platform_output_init()) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     return copperline_main(argc, argv);
 }

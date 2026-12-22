@@ -75,6 +75,10 @@ typedef enum {
     CP_ENV_OVER_LIMIT = 2
 } CpEnvResult;
 
+/* Make a write to a pipe without a reader return an error instead of ending
+ * the process. Call it once at process entry, before any output. Child
+ * processes keep the disposition that the caller of this process selected. */
+bool cp_platform_output_init(void);
 CpFileKind cp_platform_path_kind(const char *path);
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path);
 bool cp_platform_is_absolute(const char *path);
@@ -192,6 +196,44 @@ void cp_test_stage_env_swap(const char *stage_path, const char *swap_var);
 bool cp_test_stage_env_identity_fail(const char *stage_path,
                                      const char *fail_var);
 #endif
+
+/* The caller can stop a running operation. While a check is set, each file
+ * open, each file read and each wait step of a child process calls it. When it
+ * returns true, the open or read fails, the child process is stopped as after a
+ * timeout, and each later step also fails until the caller sets a new check.
+ * The caller must discard the result of a stopped operation. NULL removes the
+ * check. */
+typedef bool (*CpInterruptCheck)(void *context);
+void cp_platform_set_interrupt(CpInterruptCheck check, void *context);
+bool cp_platform_interrupted(void);
+
+typedef enum {
+    CP_STREAM_DATA = 0,
+    CP_STREAM_EMPTY = 1,
+    CP_STREAM_END = 2,
+    CP_STREAM_ERROR = 3
+} CpStreamStatus;
+
+enum {
+    CP_STREAM_WAIT_MS = 1000,
+    CP_STREAM_STALL_MS = 60000
+};
+
+/* Raw binary access to standard input and standard output for a message
+ * protocol. Do not mix these calls with stdio on the same stream. The state
+ * calls report if the stream was open at process start: call them before the
+ * process opens another file. */
+bool cp_platform_stdin_open(void);
+bool cp_platform_stdout_open(void);
+/* Read the bytes that are available. With wait, block until there is input.
+ * CP_STREAM_EMPTY can also occur with wait: call again. Without wait, a
+ * terminal on Windows always gives CP_STREAM_EMPTY. */
+CpStreamStatus cp_platform_stdin_read(char *buffer, size_t cap, bool wait,
+                                      size_t *got);
+/* Write all bytes, also after partial writes. Return false when the reader is
+ * gone. On POSIX, also return false when a pipe takes no byte for
+ * CP_STREAM_STALL_MS. */
+bool cp_platform_stdout_write(const char *data, size_t len);
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.

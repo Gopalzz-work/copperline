@@ -93,6 +93,9 @@ run_logged cmake --build "$build" --target copperline-fuzz-parser
 modes=(
   json-project
   json-profile
+  json-scan
+  circuit-json
+  requirements-json
   sheet
   sheet-header
   adapter
@@ -100,6 +103,12 @@ modes=(
   library-fp-table
   library-symbol
   library-footprint
+  part-record
+  part-binding
+  klib-table
+  klib-symbol
+  klib-footprint
+  mcp-message
 )
 : > "$out/replay.log"
 mode_json=""

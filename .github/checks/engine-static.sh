@@ -47,10 +47,44 @@ sources=(
   engine/src/kicad_adapter.c
   engine/src/sexpr.c
   engine/src/json_parse.c
+  engine/src/json_scan.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c
   engine/src/report.c
   engine/src/text.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_cli.c
+  engine/src/json_tree.c
+  engine/src/json_write.c
+  engine/src/part_record.c
+  engine/src/part_check.c
+  engine/src/kicad_library.c
+  engine/src/part_match.c
+  engine/src/part_binding.c
+  engine/src/part_search.c
+  engine/src/part_resolve.c
+  engine/src/part_report.c
+  engine/src/part_cli.c
+  engine/src/requirements_input.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
+  engine/src/platform/interrupt.c
 )
 if [[ ${#sources[@]} -eq 0 ]]; then
   echo "no production sources configured for static analysis" | tee -a "$log" >&2

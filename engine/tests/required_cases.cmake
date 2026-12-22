@@ -4,6 +4,17 @@ set(CP_MANDATORY_CASES_COMMON
   production_install
   production_cleanup
   unit_path_join
+  json_scan_unit
+  circuit_json_focused
+  circuit_json_inspect
+  circuit_builder_contract
+  unit_json_scan
+  unit_requirements
+  unit_requirements_json
+  unit_requirements_operation
+  unit_requirements_cli
+  unit_requirements_fixtures
+  unit_requirements_operation_fixtures
   unit_profile_data
   fuzz_replay
   unit_coverage_gate
@@ -14,6 +25,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_cmake_config
   installed_qualification
   installed_inspect_synthetic
+  installed_circuit_json
   installed_tested_builds
   installed_input_preservation
   installed_s6_missing_cli
@@ -36,12 +48,22 @@ set(CP_MANDATORY_CASES_COMMON
   installed_roundtrip_upgrade_synthetic
   installed_roundtrip_shared_sheets
   installed_roundtrip_line_endings
+  installed_requirements_cli
+  unit_part_record
+  unit_part_library
+  installed_part_evidence
+  installed_part_review
+  unit_mcp
+  unit_mcp_server
+  installed_mcp
+  installed_mcp_session
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
   installed_real_kicad
   installed_roundtrip_real_kicad
   installed_roundtrip_connectivity_real_kicad
+  installed_real_part_evidence
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -52,7 +74,9 @@ set(CP_MANDATORY_CASES_WINDOWS
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
 # real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
+  installed_real_part_evidence)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
+  installed_real_part_evidence)

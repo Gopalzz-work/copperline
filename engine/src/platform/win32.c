@@ -48,15 +48,31 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
 
 #ifdef COPPERLINE_TEST_WINDOWS
 static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_capture_hook)(void); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
 void cp_test_set_capture_hook(void (*hook)(void));
 
 void cp_test_reset_file_close_count(void)
 {
     cp_test_file_closes = 0U;
+    cp_test_file_read_failures = 0U;
+    cp_test_file_close_failures = 0U;
+}
+
+void cp_test_fail_next_file_read(void)
+{
+    cp_test_file_read_failures = 1U;
+}
+
+void cp_test_fail_next_file_close(void)
+{
+    cp_test_file_close_failures = 1U;
 }
 
 unsigned cp_test_file_close_count(void)
@@ -643,6 +659,108 @@ bool cp_platform_clock_ms(uint64_t *now)
     return true;
 }
 
+/* Windows has no SIGPIPE. A write to a closed pipe already returns an error. */
+bool cp_platform_output_init(void)
+{
+    return true;
+}
+
+static bool stream_open(DWORD name)
+{
+    HANDLE handle = GetStdHandle(name);
+    return (bool)(handle != NULL && handle != INVALID_HANDLE_VALUE);
+}
+
+bool cp_platform_stdin_open(void)
+{
+    return stream_open(STD_INPUT_HANDLE);
+}
+
+bool cp_platform_stdout_open(void)
+{
+    return stream_open(STD_OUTPUT_HANDLE);
+}
+
+/* True when a read cannot block, or when the pipe has ended. */
+static bool stdin_ready(HANDLE handle, DWORD type)
+{
+    if (type == FILE_TYPE_DISK) {
+        return true;
+    }
+    if (type != FILE_TYPE_PIPE) {
+        return false;
+    }
+    DWORD available = 0U;
+    if (PeekNamedPipe(handle, NULL, 0U, NULL, &available, NULL) == 0) {
+        return true;
+    }
+    return (bool)(available > 0U);
+}
+
+/* ReadFile and WriteFile do not change line ends, so the streams are binary. */
+CpStreamStatus cp_platform_stdin_read(char *buffer, size_t cap, bool wait,
+                                      size_t *got)
+{
+    if (buffer == NULL || cap == 0U || cap > (size_t)0x7FFFFFFFU
+        || got == NULL) {
+        return CP_STREAM_ERROR;
+    }
+    *got = 0U;
+    HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
+    if (handle == NULL || handle == INVALID_HANDLE_VALUE) {
+        return CP_STREAM_ERROR;
+    }
+    DWORD type = GetFileType(handle);
+    if (!wait && !stdin_ready(handle, type)) {
+        return CP_STREAM_EMPTY;
+    }
+    DWORD count = 0U;
+    if (ReadFile(handle, buffer, (DWORD)cap, &count, NULL) == 0) {
+        DWORD error = GetLastError();
+        if (error == ERROR_NO_DATA) {
+            Sleep(1U);
+            return CP_STREAM_EMPTY;
+        }
+        return (error == ERROR_BROKEN_PIPE || error == ERROR_HANDLE_EOF)
+            ? CP_STREAM_END : CP_STREAM_ERROR;
+    }
+    if (count == 0U) {
+        return type == FILE_TYPE_PIPE ? CP_STREAM_EMPTY : CP_STREAM_END;
+    }
+    *got = (size_t)count;
+    return CP_STREAM_DATA;
+}
+
+bool cp_platform_stdout_write(const char *data, size_t len)
+{
+    HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+    if ((data == NULL && len != 0U) || handle == NULL
+        || handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    size_t offset = 0U;
+    unsigned stalled = 0U;
+    while (offset < len) {
+        size_t rest = len - offset;
+        DWORD part = 0U;
+        if (WriteFile(handle, data + offset,
+                      (DWORD)(rest > 4096U ? 4096U : rest), &part, NULL) == 0) {
+            return false;
+        }
+        if (part > 0U) {
+            offset += (size_t)part;
+            stalled = 0U;
+            continue;
+        }
+        stalled++;
+        if (stalled >= (unsigned)CP_STREAM_STALL_MS) {
+            return false;
+        }
+        Sleep(1U);
+    }
+    return true;
+}
+
 void cp_platform_sleep_ms(unsigned ms)
 {
     Sleep((DWORD)ms);
@@ -1154,7 +1272,7 @@ CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NO
     file->handle = NULL;
     file->writable = false;
     file->name[0] = '\0';
-    if (!cp_printable(path)) {
+    if (!cp_printable(path) || cp_platform_interrupted()) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -1196,6 +1314,15 @@ CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
         || got == NULL || cap > (size_t)0xFFFFFFFFU) {
         return CP_FILE_UNREADABLE;
     }
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (cp_test_file_read_failures > 0U) {
+        cp_test_file_read_failures--;
+        return CP_FILE_UNREADABLE;
+    }
+#endif
+    if (cp_platform_interrupted()) {
+        return CP_FILE_UNREADABLE;
+    }
     DWORD read_count = 0U;
     if (ReadFile(file->handle, buffer, (DWORD)cap, &read_count, NULL) == 0) {
         return CP_FILE_UNREADABLE;
@@ -1214,6 +1341,12 @@ bool cp_platform_file_close(CpPlatformFile *file)
 #endif
     bool closed = CloseHandle(file->handle) != 0;
     file->handle = NULL;
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (cp_test_file_close_failures > 0U) {
+        cp_test_file_close_failures--;
+        closed = false;
+    }
+#endif
 #ifdef COPPERLINE_TEST_FAULTS
     bool fault = close_fault(file);
     return (bool)(closed && !fault);
@@ -2574,7 +2707,8 @@ static WaitStep wait_step(const WaitState *wait)
     if (!cp_platform_clock_ms(&now) || now < wait->start) {
         return WAIT_STEP_FAILED;
     }
-    if (now - wait->start >= (uint64_t)wait->timeout_ms) {
+    if (now - wait->start >= (uint64_t)wait->timeout_ms
+        || cp_platform_interrupted()) {
         return WAIT_STEP_TIMEOUT;
     }
     uint64_t remaining = (uint64_t)wait->timeout_ms - (now - wait->start);
