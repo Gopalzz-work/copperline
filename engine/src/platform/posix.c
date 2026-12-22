@@ -1878,12 +1878,12 @@ static bool guard_block(EndGuard *guard)
         ok = (bool)(ok && sigaddset(&guard->blocked, end_signals[i]) == 0);
     }
     return (bool)(ok
-        && sigprocmask(SIG_BLOCK, &guard->blocked, &guard->mask) == 0);
+        && pthread_sigmask(SIG_BLOCK, &guard->blocked, &guard->mask) == 0);
 }
 
 static void guard_release(const EndGuard *guard)
 {
-    (void)sigprocmask(SIG_SETMASK, &guard->mask, NULL);
+    (void)pthread_sigmask(SIG_SETMASK, &guard->mask, NULL);
 }
 
 /* Use the handler only for a signal with the default action. A signal that the
@@ -1905,7 +1905,7 @@ static void guard_start(EndGuard *guard, pid_t group)
 
 static void guard_stop(const EndGuard *guard)
 {
-    (void)sigprocmask(SIG_BLOCK, &guard->blocked, NULL);
+    (void)pthread_sigmask(SIG_BLOCK, &guard->blocked, NULL);
     running_group = 0;
     for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
         if (guard->changed[i]) {
