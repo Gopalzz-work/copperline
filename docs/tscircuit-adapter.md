@@ -1,0 +1,146 @@
+# Optional tscircuit authoring adapter
+
+The adapter in [`adapters/tscircuit`](../adapters/tscircuit) converts one trusted TSX design to the [Circuit JSON subset](circuit-json.md) of the engine. It is a separate Node.js program. The C11 engine does not start it, link it or need it. The engine does not need Node.js.
+
+**Prebuilt Circuit JSON is the default path.** `copperline inspect --circuit-json <file>` reads it on each supported platform, without this adapter.
+
+**Recommendation: do not adopt TSX as the default front end. Keep this adapter optional and experimental.** See [the reasons](#recommendation). A person must make the decision.
+
+## Install and run
+
+Installation is a separate step. It downloads the exact versions in `package-lock.json`, checks the SHA-512 value of each package and runs no package script.
+
+```sh
+npm ci --ignore-scripts --prefix adapters/tscircuit
+node adapters/tscircuit/adapter.mjs build --design design.tsx --out result \
+  --units units.json --copperline /path/to/installed/copperline
+```
+
+`--out` must be a new directory. The adapter never overwrites a result. Without `--copperline` the report says `NOT CHECKED` for the engine.
+
+To convert an existing tscircuit export without running package code. This needs no isolation and no installed packages. Only Linux was tested:
+
+```sh
+node adapters/tscircuit/adapter.mjs normalize --circuit-json export.json --out result
+```
+
+| File in `--out` | Content |
+| --- | --- |
+| `builder-output.json` | The exact bytes from tscircuit. Only `build` writes it. After a failure it can be empty or incomplete. |
+| `builder-stdout.log`, `builder-stderr.log` | The exact diagnostics. Only `build` writes them. |
+| `design.circuit.json` | The converted design. It exists only after a complete success. |
+| `report.json` | The report, which is also on standard output: hashes, versions, each conversion rule with a count, builder warnings and errors, assumptions and the engine result. |
+
+Exit status: `0` success, `1` internal error, `2` refused input, `5` builder or engine failure, `6` timeout, `7` missing isolation or packages. The adapter never replaces a failed build with cached or synthetic data.
+
+## Isolation
+
+`build` runs only on **Linux**, as a normal user, with Node.js 22.13 or later in version 22, or 24 or later. It was tested on Ubuntu 24.04 x86-64. It refuses on Windows, on macOS, as root, and when an isolation step fails. The builder does not start then, and the message points to prebuilt Circuit JSON.
+
+Ubuntu 24.04 can forbid user namespaces for normal users. The adapter then refuses. An administrator can permit them with `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. This weakens a protection of the whole host, so do it only on a disposable machine. The hosted job does it on its runner after it tests the refusal.
+
+The adapter uses `unshare`, `mount`, `pivot_root`, `prlimit` and `setpriv` from util-linux with argument vectors. [`sandbox-setup.sh`](../adapters/tscircuit/lib/sandbox-setup.sh) is a fixed file and gets all values as arguments.
+
+| Boundary | Rule |
+| --- | --- |
+| Network | A new network namespace without a usable interface. |
+| Files | A read-only root with `/usr/lib`, Node.js, the packages, the build script and a copy of the design. No project, home, `/etc`, `/tmp`, `/run` or process information. |
+| Environment | Empty. No credential, agent socket or inherited variable. |
+| Privileges | No capabilities and `no_new_privs`. The Node.js permission model also refuses writes, child processes, workers and native add-ons. |
+| Time | 120 s elapsed and 120 s of processor time. |
+| Memory | 2 GiB of private data for each process and 1 GiB of JavaScript heap. |
+| Processes | 48 processes and threads. |
+| Output | 16 MiB of Circuit JSON and 1 MiB for each log. |
+
+Limits of this protection:
+
+- The memory limit applies to each process, not to the total.
+- There is no system call filter. A kernel defect could break the boundary. Build only designs that you trust.
+- `npm ci` runs outside the isolation with network access. It runs no package script. The adapter compares the installed package list with the lockfile, but it does not hash the installed files again.
+- `/usr/lib` of the host is readable.
+
+## Supported subset
+
+The design is one TSX file of at most 256 KiB with a default export that is a component. It can import only `react` and `tscircuit`.
+
+- One `<board>` with parts, and nested `<subcircuit>` and `<group>` blocks. Each part, block and net needs an explicit name of letters, digits, `_`, `+` and `-`.
+- Each connection joins one pin to one named net: `<trace from=".R1 .pin1" to="net.V5" />` or `connections={{ pin1: 'net.V5' }}`. One pin has one connection.
+- Each part needs a footprint that tscircuit can make locally. Without one, tscircuit reports an error and the build fails. Use `routingDisabled` on the board.
+- The [engine limits](circuit-json.md#limits) apply. An identity has at most 63 characters.
+
+The adapter refuses builder errors, unnamed blocks, pin-to-pin and net-to-net traces, internal pin connections, pins without a physical number, unusable values and unknown record types.
+
+### Graphical units
+
+tscircuit has no field for graphical units. A dual device is one `<chip>` with all physical pins. Give the units in a separate reviewed file:
+
+```json
+{
+  "schema": "copperline.unit-mapping.v1",
+  "components": [
+    { "component": "/U1", "units": [
+      { "unit": 1, "pins": [1, 2, 3] },
+      { "unit": 2, "pins": [5, 6, 7] },
+      { "unit": 3, "pins": [4, 8] } ] }
+  ]
+}
+```
+
+Each physical pin must be in exactly one unit. A chip without a mapping gets one unit, and the report lists it under `assumptions`. The adapter cannot know that such a chip is a multi-unit device.
+
+## Conversion rules
+
+The report gives each rule that applied, with a count. Fields without a rule pass unchanged, and the engine refuses a field that it does not know.
+
+| Rule | Reason |
+| --- | --- |
+| `path_identity` | tscircuit numbers its IDs by position, for example `source_component_0`. An earlier part changes them. The adapter makes each ID from the block path and name: part `LEFT.R1`, pin `LEFT.R1.2`. |
+| `scoped_net_name` | A net in a subcircuit is local to it. Net `V5` in `LEFT` is not the board net `V5`. The adapter names it `/LEFT/V5`. It never joins nets by name. |
+| `name_root_group` | tscircuit gives the board group no name. The engine needs one. It does not become part of a path. |
+| `unit_mapping` | Adds the reviewed units. |
+| `drop_record:<type>` | Removes PCB, schematic, 3D, board and metadata records and warnings. The report keeps each warning. |
+| `drop_field:<type>.subcircuit_connectivity_map_key` | A second statement of the connectivity. The adapter first checks that it agrees with the traces, and refuses a difference. |
+| `drop_field:source_component.symbol_display_value` | A drawing label that tscircuit writes on LEDs. |
+
+## Findings about tscircuit
+
+Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.0.3366 release uses, on Node.js 22.24.0.
+
+| Finding | Evidence and effect |
+| --- | --- |
+| The fixture agrees with the independent result. | 5 parts, 16 pins, 6 nets, part numbers, values, pin hints and units match [the expected file](../adapters/tscircuit/test/expected). Repeated builds are byte-identical. |
+| The engine refuses each unconverted export. | First `unsupported_construct` for `source_project_metadata`, `cad_component` and `source_*_warning` records. Then `malformed_field`, because the root `source_group` has no `name`. An LED also has `symbol_display_value`, which the `circuit-json` 0.0.574 types do not list for a part. The strict policy is correct, and the engine did not change. |
+| A wrong value gives no error. | `resistance="banana"` gives `"resistance": null` and no error record. The adapter refuses `null` and missing values of resistors, capacitors, inductors and crystals. It cannot find a wrong value that is a number. |
+| Equal net names do not connect. | `net.V5` in two subcircuits and on the board gives three separate nets and only a warning. Connect a block from the board, or expect scoped nets. |
+| Upstream packages are not complete. | `@tscircuit/core` and its dependencies import ten packages that they do not declare. `package.json` lists them. The peer versions also conflict, so one override is necessary. |
+| The dependency set is large and changes fast. | 175 locked packages and 310 MB. The full `tscircuit` package needs 767 MB. tscircuit made 36 releases in the 6 days before the measurement. |
+| Licenses need a review. | 44 of the 175 lockfile entries state no license. Copperline does not redistribute the packages. |
+| Builds are slow for an interactive step. | About 2 s for the fixture and 9 s for 200 resistors in 20 blocks. |
+
+## Lost semantics
+
+- PCB placement, routing, footprint geometry, schematic layout and 3D data. The adapter keeps them only in `builder-output.json`. KiCad footprint names (`kicad:...`) do not work, because no resolver exists in the isolation.
+- Net roles and pin attributes, such as `is_power` and `do_not_connect`. They stay in the design file, but [the engine does not check them](circuit-json.md#ignored-fields).
+- Part numbers, values and pin hints. They stay in the design file, but the engine graph does not have them.
+- TypeScript type errors. The adapter checks only the syntax.
+- Interchangeable pins, supplier queries, simulation and autorouting.
+
+## Recommendation
+
+Do not adopt TSX as the default front end now.
+
+- **For:** Repeated blocks are short to write. Connectivity, part numbers, values and pin hints survived without a loss in the fixture. The builds are deterministic.
+- **Against:** Identity, units, net scope and value errors need rules or files outside TSX. Upstream has no stable release, incomplete packages and a large dependency set. Isolation works only on Linux and needs a weaker host setting on Ubuntu 24.04.
+
+Keep the adapter for trusted experiments. Examine the decision again when tscircuit has a stable release with complete dependencies, stable identities and an error for an unusable value. ADR 0002 stays in force: TSX is not the internal model.
+
+## Tests
+
+`.github/checks/authoring.sh` runs the tests in the mandatory `authoring` job with a real installed `copperline`. A missing prerequisite is a failure. To run them on Linux as a normal user:
+
+```sh
+cd adapters/tscircuit
+COPPERLINE_EXE=/path/to/copperline npm test
+```
+
+To update a package, change `package.json`, run `npm install --ignore-scripts`, review the lockfile, and run the tests. Do not change the expected file to match a new version.
