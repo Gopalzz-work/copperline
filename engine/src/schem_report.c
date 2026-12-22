@@ -100,6 +100,28 @@ static void write_parts(CpJsonWriter *w, const CpSchemRun *run)
     cp_json_write_end(w);
 }
 
+/* Local symbols without a part, which stay in the project library. */
+static void write_kept(CpJsonWriter *w, const CpSchematic *d)
+{
+    cp_json_write_array(w, "kept_symbols");
+    for (size_t i = 0U; i < d->kept_count; ++i) {
+        const CpSchemKeptSymbol *k = &d->kept[i];
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "id", k->id);
+        cp_json_write_text(w, "manufacturer", k->manufacturer);
+        cp_json_write_text(w, "orderable_id", k->orderable_id);
+        cp_json_write_text(w, "origin", cp_schem_origin_name(CP_ORIGIN_KEPT));
+        cp_json_write_bool(w, "edited_after_generation", k->hand_edited);
+        cp_json_write_text(w, "library_id", k->library_id);
+        cp_json_write_text(w, "content_hash", k->content_hash);
+        cp_json_write_text(w, "definition_hash", k->definition_hash);
+        cp_json_write_optional(w, "generated_hash", k->generated_hash);
+        cp_json_write_optional(w, "miss_basis", k->miss_basis);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 /* The symbol was accepted only when each pin agrees with the record, so the
  * list shows both sides and gives no separate result. */
 static void write_symbol_pins(CpJsonWriter *w, const CpSchematic *d,
@@ -356,7 +378,54 @@ static void write_files(CpJsonWriter *w, const CpSchemRun *run)
     cp_json_write_end(w);
 }
 
-static void write_changes(CpJsonWriter *w, const CpSchemChanges *changes)
+static void write_differences(CpJsonWriter *w, const char *key,
+                              const CpSymbolDifferences *list)
+{
+    cp_json_write_object(w, key);
+    cp_json_write_uint(w, "count", (unsigned long long)list->count);
+    cp_json_write_bool(w, "complete", (bool)(list->stored == list->count));
+    cp_json_write_array(w, "items");
+    for (size_t i = 0U; i < list->stored; ++i) {
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "item", list->items[i].item);
+        cp_json_write_optional(w, "before", list->items[i].before);
+        cp_json_write_optional(w, "after", list->items[i].after);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+/* The manifest has the hashes only. The report also has each difference. */
+static void write_symbols(CpJsonWriter *w, const CpSchemChanges *changes,
+                          bool details)
+{
+    cp_json_write_array(w, "symbols");
+    for (size_t i = 0U; i < changes->symbol_count; ++i) {
+        const CpSchemSymbolReview *s = &changes->symbols[i];
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "part", s->part);
+        cp_json_write_text(w, "library_id", s->library_id);
+        cp_json_write_optional(w, "current_hash", s->current_hash);
+        cp_json_write_optional(w, "generated_hash", s->generated_hash);
+        cp_json_write_bool(w, "edited_after_generation", s->edited);
+        cp_json_write_optional(w, "replacement_id", s->replacement_id);
+        cp_json_write_optional(w, "replacement_hash", s->replacement_hash);
+        if (details && s->edit_known) {
+            write_differences(w, "edit", &s->edit);
+        } else if (details) {
+            cp_json_write_null(w, "edit");
+        }
+        if (details) {
+            write_differences(w, "replacement", &s->difference);
+        }
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
+static void write_changes(CpJsonWriter *w, const CpSchemChanges *changes,
+                          bool details)
 {
     if (changes->count == 0U) {
         cp_json_write_null(w, "changes");
@@ -374,6 +443,7 @@ static void write_changes(CpJsonWriter *w, const CpSchemChanges *changes)
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
+    write_symbols(w, changes, details);
     cp_json_write_end(w);
 }
 
@@ -399,6 +469,7 @@ static void write_project(CpJsonWriter *w, const CpSchemRun *run)
     cp_json_write_end(w);
     write_toolchain(w, run);
     write_parts(w, run);
+    write_kept(w, &run->design);
     write_components(w, &run->design);
     write_overrides(w, run);
     write_sheets(w, &run->design);
@@ -420,7 +491,7 @@ bool cp_schem_manifest_write(const CpSchemRun *run, CpSink *sink)
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.schematic-manifest.v1");
     write_project(&w, run);
-    write_changes(&w, &run->changes);
+    write_changes(&w, &run->changes, false);
     cp_json_write_end(&w);
     return cp_json_write_finish(&w);
 }
@@ -494,7 +565,7 @@ bool cp_schem_report_write(const CpSchemRun *run, FILE *out)
         write_project(&w, run);
         write_comparison(&w, run);
     }
-    write_changes(&w, &run->changes);
+    write_changes(&w, &run->changes, true);
     write_error(&w, run);
     cp_json_write_end(&w);
     return cp_json_write_finish(&w);

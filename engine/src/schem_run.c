@@ -103,6 +103,7 @@ static void start(CpSchemRun *run)
     cp_zero_bytes(run->design.no_connect, sizeof run->design.no_connect);
     run->design.project[0] = '\0';
     run->design.part_count = 0U;
+    run->design.kept_count = 0U;
     run->design.record_pin_count = 0U;
     run->design.pad_count = 0U;
     run->design.symbol_pin_count = 0U;

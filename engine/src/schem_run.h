@@ -7,6 +7,7 @@
 #include "part_resolve.h"
 #include "platform/platform.h"
 #include "schem.h"
+#include "schem_diff.h"
 #include "schem_layout.h"
 #include "schem_plan.h"
 #include "schem_verify.h"
@@ -15,6 +16,7 @@
 enum {
     CP_SCHEM_MAX_CHANGES = 256,
     CP_SCHEM_CHANGE_CAP = 288,
+    CP_SCHEM_MAX_OLD = 2 * CP_PLAN_MAX_PARTS,
     CP_SCHEM_MAX_FILES = CP_SCHEM_MAX_SHEETS + 8,
     CP_SCHEM_MAX_DRAWINGS = 4096,
     CP_SCHEM_MANIFEST_BYTES = CP_JSON_TREE_MAX_BYTES
@@ -37,8 +39,10 @@ typedef struct {
     const char *review;
 } CpSchemRequest;
 
-/* One part of the manifest of an earlier revision. */
+/* One part of the manifest of an earlier revision. unused is true for a local
+ * symbol that had no part in that revision. */
 typedef struct {
+    char id[CP_PART_NAME_CAP];
     char manufacturer[CP_PART_ID_CAP];
     char orderable_id[CP_PART_ID_CAP];
     char origin[16];
@@ -47,10 +51,12 @@ typedef struct {
     char definition_hash[32];
     char generated_hash[32];
     char miss_basis[24];
+    bool unused;
+    bool matched;
 } CpSchemOldPart;
 
 typedef struct {
-    CpSchemOldPart parts[CP_PLAN_MAX_PARTS];
+    CpSchemOldPart parts[CP_SCHEM_MAX_OLD];
     size_t count;
 } CpSchemOld;
 
@@ -62,9 +68,29 @@ typedef struct {
     char after[CP_SCHEM_CHANGE_CAP];
 } CpSchemChange;
 
+/* An earlier local symbol with a change. current is the definition in the
+ * project library of the previous revision, and replacement is the definition
+ * that the option replace gives. A hash is empty if there is no such
+ * definition. edit has the changes of a person after the generation, and
+ * edit_known is false if the generated definition is not available. */
+typedef struct {
+    char part[CP_PART_NAME_CAP];
+    char library_id[CP_SCHEM_ID_CAP];
+    char current_hash[32];
+    char generated_hash[32];
+    bool edited;
+    bool edit_known;
+    char replacement_id[CP_SCHEM_ID_CAP];
+    char replacement_hash[32];
+    CpSymbolDifferences edit;
+    CpSymbolDifferences difference;
+} CpSchemSymbolReview;
+
 typedef struct {
     CpSchemChange items[CP_SCHEM_MAX_CHANGES];
     size_t count;
+    CpSchemSymbolReview symbols[CP_SCHEM_MAX_OLD];
+    size_t symbol_count;
     char digest[32];
 } CpSchemChanges;
 
@@ -95,6 +121,7 @@ typedef struct {
     CpSchemOld old;
     CpSchemOld manifest_check;
     CpSchemChanges changes;
+    CpDiffWork diff;
     CpSchemProof proof;
     CpCandidate toolchain;
     unsigned timeout_ms;
@@ -117,9 +144,25 @@ typedef struct {
  * refusal, a failed comparison or a preview. */
 CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run);
 
-/* Steps. */
+/* The previous revision. */
 bool cp_schem_old_load(const char *text, size_t length, CpJsonTree *tree,
                        CpSchemOld *old);
+/* The part with the same manufacturer and part number, or the local symbol with
+ * the library identifier that this part gets. NULL without one. */
+CpSchemOldPart *cp_schem_old_find(CpSchemOld *old, const CpSchemPart *part);
+/* Read the project library of the previous revision to run->work.text. */
+bool cp_schem_old_library(CpSchemRun *run, size_t *length);
+/* Copy the generated definition of an earlier part to the design. The span is
+ * empty if it is not available or does not have the hash of the manifest. */
+CpSchemSpan cp_schem_old_generated(CpSchemRun *run, const CpSchemOldPart *old);
+/* Record what happened to the earlier symbol, and what replace would change.
+ * index is a part of the plan, or CP_SCHEM_NONE for a part that is not in the
+ * plan any more. The design keeps its state. */
+bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index);
+/* Keep an earlier local symbol that no part uses. */
+bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old);
+
+/* Steps. */
 /* Check the destination before the long steps. cp_schem_publish checks it
  * again. */
 bool cp_schem_destination_check(const CpSchemRequest *request, CpSchemRun *run);

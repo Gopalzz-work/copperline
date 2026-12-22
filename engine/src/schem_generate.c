@@ -23,6 +23,11 @@ const char *cp_symbol_local_nickname(void)
     return "Copperline_Local";
 }
 
+const char *cp_symbol_generated_file(void)
+{
+    return "copperline-generated.kicad_sym";
+}
+
 const char *cp_symbol_local_file(void)
 {
     return "Copperline_Local.kicad_sym";
@@ -568,23 +573,31 @@ static void put_properties(const CpSchematic *d, const CpSchemPart *p,
     }
 }
 
-bool cp_symbol_name_local(CpSchemPart *part)
+bool cp_symbol_local_name(const char *orderable_id, char out[CP_LIB_ID_CAP])
 {
     CpText name;
-    cp_text_init(&name, part->symbol_name, sizeof part->symbol_name);
-    for (size_t i = 0U; part->orderable_id[i] != '\0'; ++i) {
-        char c = part->orderable_id[i];
+    cp_text_init(&name, out, (size_t)CP_LIB_ID_CAP);
+    for (size_t i = 0U; orderable_id[i] != '\0'; ++i) {
+        char c = orderable_id[i];
         bool plain = (bool)((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')
                             || (c >= 'a' && c <= 'z') || c == '-' || c == '.'
                             || c == '+');
         cp_text_char(&name, (char)(plain ? c : '_'));
+    }
+    return (bool)(!name.failed && out[0] != '\0');
+}
+
+bool cp_symbol_name_local(CpSchemPart *part)
+{
+    if (!cp_symbol_local_name(part->orderable_id, part->symbol_name)) {
+        return false;
     }
     CpText id;
     cp_text_init(&id, part->library_id, sizeof part->library_id);
     cp_text_add(&id, cp_symbol_local_nickname());
     cp_text_char(&id, ':');
     cp_text_add(&id, part->symbol_name);
-    return (bool)(!name.failed && !id.failed && part->symbol_name[0] != '\0');
+    return (bool)!id.failed;
 }
 
 static void find_units(const CpSchematic *d, CpSchemPart *p)
@@ -629,12 +642,22 @@ bool cp_symbol_generate(CpSchematic *design, size_t index, CpSchemError *error)
     p->origin = CP_ORIGIN_GENERATED;
     p->local.start = used;
     p->local.length = out.len;
+    p->generated = p->local;
     design->definition_used += out.len + 1U;
     return cp_symbol_token_hash(out.data, out.len, p->generated_hash);
 }
 
-bool cp_symbol_write_library(const CpSchematic *design, CpPartWork *work,
-                             size_t *length)
+static void put_symbol(const CpSchematic *design, const CpSchemSpan *span,
+                       CpText *out)
+{
+    if (span->length > 0U) {
+        cp_text_add(out, "\n\t");
+        cp_text_add(out, &design->definitions[span->start]);
+    }
+}
+
+static bool write_symbols(const CpSchematic *design, bool generated,
+                          CpPartWork *work, size_t *length)
 {
     if (design == NULL || work == NULL || length == NULL) {
         return false;
@@ -646,14 +669,27 @@ bool cp_symbol_write_library(const CpSchematic *design, CpPartWork *work,
     cp_text_add(&out, ")\n\t(generator \"copperline\")\n\t(generator_version \"10.0\")");
     for (size_t i = 0U; i < design->part_count; ++i) {
         const CpSchemPart *p = &design->parts[i];
-        if (p->local.length > 0U) {
-            cp_text_add(&out, "\n\t");
-            cp_text_add(&out, &design->definitions[p->local.start]);
-        }
+        put_symbol(design, generated ? &p->generated : &p->local, &out);
+    }
+    for (size_t i = 0U; i < design->kept_count; ++i) {
+        const CpSchemKeptSymbol *k = &design->kept[i];
+        put_symbol(design, generated ? &k->generated : &k->local, &out);
     }
     cp_text_add(&out, "\n)\n");
     *length = out.len;
     return (bool)!out.failed;
+}
+
+bool cp_symbol_write_library(const CpSchematic *design, CpPartWork *work,
+                             size_t *length)
+{
+    return write_symbols(design, false, work, length);
+}
+
+bool cp_symbol_write_generated(const CpSchematic *design, CpPartWork *work,
+                               size_t *length)
+{
+    return write_symbols(design, true, work, length);
 }
 
 /* Comparison with the record */

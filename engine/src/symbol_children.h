@@ -32,5 +32,7 @@ bool cp_children_open(CpSymbolChildren *c, const char *text, size_t start,
                       size_t end);
 /* CP_KLIB_END is the end of the definition. */
 CpKlibStatus cp_children_next(CpSymbolChildren *c, CpSymbolChild *child);
+/* The text of a nested name after the name of its owner: _1_1 of NAME_1_1. */
+const char *cp_children_unit_suffix(const char *name);
 
 #endif

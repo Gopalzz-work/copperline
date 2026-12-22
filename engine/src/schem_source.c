@@ -71,21 +71,6 @@ static CpKlibStatus next_body(CpSymbolChildren *c, CpSymbolChild *child)
     return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;
 }
 
-/* The text of a nested name after its base: _1_1 of NAME_1_1. */
-static const char *suffix(const char *name)
-{
-    size_t at = 0U;
-    size_t last = 0U;
-    size_t before = 0U;
-    for (; name[at] != '\0'; ++at) {
-        if (name[at] == '_') {
-            before = last;
-            last = at;
-        }
-    }
-    return &name[before];
-}
-
 /* A nested symbol has the name of its owner, so only the rest is equal. */
 static bool same_group(const Pair *p, const CpSymbolChild *own,
                        const CpSymbolChild *other)
@@ -96,8 +81,9 @@ static bool same_group(const Pair *p, const CpSymbolChild *own,
     const Range right = {p->library, nested ? other->name_end : other->start,
                          nested ? other->end - 1U : other->end};
     return (bool)(cp_text_is(own->word, other->word)
-                  && (!nested || cp_text_is(suffix(own->name),
-                                            suffix(other->name)))
+                  && (!nested
+                      || cp_text_is(cp_children_unit_suffix(own->name),
+                                    cp_children_unit_suffix(other->name)))
                   && same_tokens(&left, &right));
 }
 

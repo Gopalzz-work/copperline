@@ -60,6 +60,8 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/sheet_nets.c
   engine/src/schem_verify.c
   engine/src/schem_run.c
+  engine/src/schem_diff.c
+  engine/src/schem_previous.c
   engine/src/schem_parts.c
   engine/src/schem_files.c
   engine/src/schem_report.c

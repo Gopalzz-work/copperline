@@ -64,3 +64,17 @@ CpKlibStatus cp_children_next(CpSymbolChildren *c, CpSymbolChild *child)
     child->name_end += c->base;
     return status;
 }
+
+const char *cp_children_unit_suffix(const char *name)
+{
+    size_t at = 0U;
+    size_t last = 0U;
+    size_t before = 0U;
+    for (; name[at] != '\0'; ++at) {
+        if (name[at] == '_') {
+            before = last;
+            last = at;
+        }
+    }
+    return &name[before];
+}

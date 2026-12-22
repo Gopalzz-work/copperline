@@ -234,6 +234,12 @@ static bool write_library(Stage *s)
                    || cp_schem_limit(&run->error, cp_symbol_local_file()))
                   && write_file(s, cp_symbol_local_file(), run->work.text,
                                 length)
+                  && (cp_symbol_write_generated(&run->design, &run->work,
+                                                &length)
+                      || cp_schem_limit(&run->error,
+                                        cp_symbol_generated_file()))
+                  && write_file(s, cp_symbol_generated_file(), run->work.text,
+                                length)
                   && write_small(s, "sym-lib-table", table_text));
 }
 
@@ -533,7 +539,8 @@ static bool write_manifest(Stage *s)
     if (!read_staged(s, name, run->work.text, sizeof run->work.text, &length)
         || !cp_schem_old_load(run->work.text, length, &run->work.tree,
                               &run->manifest_check)
-        || run->manifest_check.count != run->design.part_count) {
+        || run->manifest_check.count
+            != run->design.part_count + run->design.kept_count) {
         return io_error(run, "readback_mismatch", name,
                         "The manifest cannot be read again.");
     }

@@ -134,7 +134,7 @@ write_pass_logs() {
     mcp_server.c mcp_cli.c \
     uuid.c library_guard.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
     schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
-    schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
+    schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
     schem_cli.c sexpr_walk.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \

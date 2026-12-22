@@ -113,6 +113,107 @@ cp_part_find("${out}" "replace" parts -- id switch origin generated
 file(READ "${base}/replace/${local_file}" text)
 cp_assert_match("${text}" "revision B" "the new evidence is in the symbol")
 
+# The preview shows the edit, and what replace would change.
+generate("details" 3 edited "${changed}" --output "${base}/none")
+cp_part_find("${out}" "details" changes symbols -- part switch library_id
+  "Copperline_Local:CPS220D_TR" edited_after_generation ON replacement_id
+  "Copperline_Local:CPS220D_TR")
+cp_part_find("${out}" "details: edit" changes symbols 0 edit items -- item
+  "field value Description" after "A person reviewed this symbol")
+cp_part_find("${out}" "details: replacement" changes symbols 0 replacement items
+  -- item "field value Description" before "A person reviewed this symbol")
+cp_json_assert_on("${out}" "details: complete" changes symbols 0 edit complete)
+cp_json_length("${out}" count changes symbols 0 edit items)
+cp_assert_eq("${count}" "1" "details: one edit")
+
+# An edit after the preview needs a new review: the decision is not used and
+# the edit is not lost.
+file(COPY "${base}/edited/" DESTINATION "${base}/later")
+cp_schem_edit("${base}/later/${local_file}" "A person reviewed this symbol"
+  "A person changed this symbol again")
+foreach(choice IN ITEMS keep replace)
+  generate("later ${choice}" 2 later "${changed}" --output "${base}/none"
+    --local-symbols ${choice} --review "${record_digest}")
+  cp_json_assert_eq("${out}" "stale_review" "later ${choice}" error reason)
+endforeach()
+
+# A pin of the edited symbol: one line for each property.
+file(COPY "${base}/first/" DESTINATION "${base}/pins")
+cp_schem_edit("${base}/pins/${local_file}" "(number \"10\"" "(number \"11\"")
+preview("pins" pins "${changed}" part_record)
+cp_part_find("${out}" "pins: removed" changes symbols 0 edit items -- item
+  "pin 10" before present)
+cp_part_find("${out}" "pins: added" changes symbols 0 edit items -- item
+  "pin 11" after present)
+cp_part_find("${out}" "pins: back" changes symbols 0 replacement items -- item
+  "pin 10" after present)
+
+# A revision without the generated definitions: the edit is not known, and the
+# report says so.
+file(REMOVE "${base}/pins/copperline-generated.kicad_sym")
+preview("no baseline" pins "${changed}" part_record)
+cp_part_find("${out}" "no baseline" changes symbols -- edited_after_generation
+  ON)
+cp_json_assert_type("${out}" "NULL" "no baseline: edit" changes symbols 0 edit)
+
+# A corrected manufacturer does not hide the earlier symbol.
+file(COPY "${base}/input/" DESTINATION "${base}/maker")
+cp_schem_edit("${base}/maker/switch.json"
+  "\"manufacturer\": \"Copperline Test Parts\""
+  "\"manufacturer\": \"Copperline Test Parts Ltd\"")
+preview("manufacturer" edited "${base}/maker/plan.json" manufacturer)
+cp_part_find("${out}" "manufacturer" changes symbols -- edited_after_generation
+  ON)
+generate("manufacturer keep" 0 edited "${base}/maker/plan.json" --output
+  "${base}/maker-keep" --local-symbols keep --review "${digest}")
+same_file(edited maker-keep "${local_file}" "manufacturer keep")
+generate("manufacturer again" 0 maker-keep "${base}/maker/plan.json" --output
+  "${base}/maker-again")
+same_file(edited maker-again "${local_file}" "manufacturer again")
+
+# A part that left the plan. Its symbol stays or goes only with a decision.
+cp_schem_input("${base}/left" dual-follower
+  "resistor=part-evidence/records/resistor.json;amplifier=part-evidence/records/dual-amplifier.json")
+set(left "${base}/left/plan.json")
+preview("removed" edited "${left}" part_removed)
+cp_part_find("${out}" "removed" changes items -- item part_removed part switch
+  previous "Copperline_Local:CPS220D_TR")
+cp_part_find("${out}" "removed" changes symbols -- edited_after_generation ON)
+cp_json_assert_type("${out}" "NULL" "removed" changes symbols 0
+  replacement_hash)
+generate("removed replace" 0 edited "${left}" --output "${base}/gone"
+  --local-symbols replace --review "${digest}")
+cp_assert_absent("${base}/gone/${local_file}" "removed replace")
+generate("removed keep" 0 edited "${left}" --output "${base}/left-1"
+  --local-symbols keep --review "${digest}")
+cp_part_find("${out}" "removed keep" kept_symbols -- id switch
+  edited_after_generation ON)
+same_file(edited left-1 "${local_file}" "removed keep")
+generate("still unused" 0 left-1 "${left}" --output "${base}/left-2")
+same_file(edited left-2 "${local_file}" "still unused")
+generate("used again" 0 left-2 "${plan}" --output "${base}/left-3")
+cp_part_find("${out}" "used again" parts -- id switch origin kept
+  edited_after_generation ON)
+cp_json_length("${out}" count kept_symbols)
+cp_assert_eq("${count}" "0" "used again")
+same_file(edited left-3 "${local_file}" "used again")
+file(REMOVE "${base}/left-2/${local_file}")
+preview("unused missing" left-2 "${left}" unused_symbol_missing)
+generate("unused missing keep" 2 left-2 "${left}" --output "${base}/none"
+  --local-symbols keep --review "${digest}")
+cp_json_assert_eq("${out}" "local_symbol_not_usable" "unused missing" error
+  reason)
+
+# Two parts that get the same name in the project library.
+file(COPY "${base}/input/" DESTINATION "${base}/twice")
+file(READ "${base}/twice/switch.json" text)
+string(REPLACE "\"CPS220D/TR\"" "\"CPS220D_TR\"" text "${text}")
+file(WRITE "${base}/twice/second.json" "${text}")
+cp_schem_edit("${base}/twice/plan.json" "\"parts\": ["
+  "\"parts\": [{\"id\": \"second\", \"record\": \"second.json\"},")
+generate("one name" 2 "" "${base}/twice/plan.json" --output "${base}/none")
+cp_json_assert_eq("${out}" "duplicate_local_symbol" "one name" error reason)
+
 # After the decision, the next run has no change.
 generate("after keep" 0 keep "${changed}" --output "${base}/keep-2")
 same_file(keep keep-2 "${local_file}" "after keep")

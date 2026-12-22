@@ -89,6 +89,8 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_define.c
   engine/src/schem_source.c
   engine/src/schem_generate.c
+  engine/src/schem_diff.c
+  engine/src/schem_previous.c
   engine/src/schem_parts.c
   engine/src/schem_layout.c
   engine/src/schem_write.c

@@ -12,6 +12,8 @@ typedef struct {
     CpSchemRun *run;
     size_t index;
     const CpSchemOldPart *old;
+    /* The described changes of the earlier symbol, or NULL. */
+    const CpSchemSymbolReview *review;
 } Step;
 
 static void put(char *out, size_t cap, const char *text)
@@ -36,83 +38,6 @@ static bool is_miss(const CpSchemPart *part)
     return cp_text_is(part->outcome, "confirmed_miss");
 }
 
-/* Manifest of the previous revision */
-
-typedef struct {
-    const char *key;
-    char *out;
-    size_t cap;
-} OldField;
-
-static bool read_old_part(const CpJsonTree *tree, int node, CpSchemOldPart *old)
-{
-    const OldField fields[] = {
-        {"manufacturer", old->manufacturer, sizeof old->manufacturer},
-        {"orderable_id", old->orderable_id, sizeof old->orderable_id},
-        {"origin", old->origin, sizeof old->origin},
-        {"library_id", old->library_id, sizeof old->library_id},
-        {"content_hash", old->content_hash, sizeof old->content_hash},
-        {"definition_hash", old->definition_hash, sizeof old->definition_hash},
-        {"generated_hash", old->generated_hash, sizeof old->generated_hash},
-        {"miss_basis", old->miss_basis, sizeof old->miss_basis}};
-    cp_zero_bytes(old, sizeof *old);
-    for (size_t i = 0U; i < sizeof fields / sizeof fields[0]; ++i) {
-        int at = cp_json_tree_member(tree, node, fields[i].key);
-        const CpJsonNode *found = cp_json_tree_node(tree, at);
-        /* The last two are null for a stock symbol. */
-        if (found != NULL && found->kind == CP_JSON_TOKEN_NULL && i > 5U) {
-            continue;
-        }
-        if (found == NULL || found->kind != CP_JSON_TOKEN_STRING
-            || !cp_copy(fields[i].out, fields[i].cap,
-                        cp_json_tree_text(tree, at))) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool cp_schem_old_load(const char *text, size_t length, CpJsonTree *tree,
-                       CpSchemOld *old)
-{
-    if (text == NULL || tree == NULL || old == NULL
-        || cp_json_tree_parse(tree, text, length) != CP_JSON_TREE_OK) {
-        return false;
-    }
-    old->count = 0U;
-    int schema = cp_json_tree_member(tree, 0, "schema");
-    const CpJsonNode *parts =
-        cp_json_tree_node(tree, cp_json_tree_member(tree, 0, "parts"));
-    if (schema < 0 || parts == NULL || parts->kind != CP_JSON_TOKEN_ARRAY_BEGIN
-        || cp_json_tree_node(tree, schema)->kind != CP_JSON_TOKEN_STRING
-        || !cp_text_is(cp_json_tree_text(tree, schema),
-                       "copperline.schematic-manifest.v1")) {
-        return false;
-    }
-    int child = parts->first;
-    for (size_t i = 0U; i < parts->count && child >= 0; ++i) {
-        if (i >= (size_t)CP_PLAN_MAX_PARTS
-            || !read_old_part(tree, child, &old->parts[i])) {
-            return false;
-        }
-        old->count++;
-        child = cp_json_tree_node(tree, child)->next;
-    }
-    return true;
-}
-
-static const CpSchemOldPart *find_old(const CpSchemOld *old,
-                                      const CpSchemPart *part)
-{
-    for (size_t i = 0U; i < old->count; ++i) {
-        if (cp_text_is(old->parts[i].manufacturer, part->manufacturer)
-            && cp_text_is(old->parts[i].orderable_id, part->orderable_id)) {
-            return &old->parts[i];
-        }
-    }
-    return NULL;
-}
-
 /* Changes */
 
 typedef struct {
@@ -121,14 +46,14 @@ typedef struct {
     const char *after;
 } Change;
 
-static bool add_change(const Step *s, const Change *change)
+static bool add_change(CpSchemRun *run, const char *part, const Change *change)
 {
-    CpSchemChanges *list = &s->run->changes;
+    CpSchemChanges *list = &run->changes;
     if (list->count >= (size_t)CP_SCHEM_MAX_CHANGES) {
-        return cp_schem_limit(&s->run->error, part_of(s)->id);
+        return cp_schem_limit(&run->error, part);
     }
     CpSchemChange *item = &list->items[list->count];
-    put(item->part, sizeof item->part, part_of(s)->id);
+    put(item->part, sizeof item->part, part);
     put(item->item, sizeof item->item, change->item);
     put(item->before, sizeof item->before, change->before);
     put(item->after, sizeof item->after, change->after);
@@ -140,7 +65,7 @@ static bool changed(const Step *s, const char *item, const char *before, // NOLI
                     const char *after)
 {
     const Change change = {item, before, after};
-    return (bool)(cp_text_is(before, after) || add_change(s, &change));
+    return (bool)(cp_text_is(before, after) || add_change(s->run, part_of(s)->id, &change));
 }
 
 /* Compare with the previous revision before a symbol is selected. */
@@ -152,6 +77,12 @@ static bool compare(const Step *s)
         return true;
     }
     bool local = was_local(old);
+    if (local && (!changed(s, "manufacturer", old->manufacturer,
+                           part->manufacturer)
+                  || !changed(s, "orderable_id", old->orderable_id,
+                              part->orderable_id))) {
+        return false;
+    }
     if (local && !is_miss(part)) {
         return changed(s, "stock_symbol_available", old->library_id,
                        part->library_id);
@@ -206,16 +137,6 @@ static bool use_stock(const Step *s)
                   && verify(s, &run->error));
 }
 
-static bool read_local(const Step *s, size_t *length)
-{
-    char path[CP_PATH_CAP];
-    CpSchemRun *run = s->run;
-    return (bool)(cp_path_join(path, run->previous, cp_symbol_local_file())
-        && cp_project_read_bounded(run->previous, path, run->work.text,
-                                   (size_t)CP_KLIB_MAX_BYTES, length)
-            == CP_READ_OK);
-}
-
 /* Use the local symbol of the previous revision without a change. On a failure
  * the part and the design get their earlier state. */
 static bool use_previous(const Step *s, CpSchemError *error)
@@ -227,7 +148,7 @@ static bool use_previous(const Step *s, CpSchemError *error)
     size_t used = d->definition_used;
     size_t length = 0U;
     char hash[32] = {0};
-    if (!cp_symbol_name_local(part) || !read_local(s, &length)) {
+    if (!cp_symbol_name_local(part) || !cp_schem_old_library(s->run, &length)) {
         (void)cp_schem_refuse(error, "local_symbol_missing", part->id,
             "The previous project library cannot be read.");
     } else if (cp_symbol_keep(d, s->index, length, &s->run->work, error)
@@ -236,13 +157,29 @@ static bool use_previous(const Step *s, CpSchemError *error)
                                        part->local.length, hash)) {
         put(part->generated_hash, sizeof part->generated_hash,
             s->old->generated_hash);
+        part->generated = cp_schem_old_generated(s->run, s->old);
         part->hand_edited = (bool)!cp_text_is(hash, part->generated_hash);
-        return true;
+        if (s->review == NULL || cp_text_is(hash, s->review->current_hash)) {
+            return true;
+        }
+        (void)cp_schem_refuse(error, "stale_review", part->id,
+            "The local symbol changed during the operation.");
     }
     *part = before;
     d->symbol_pin_count = pins;
     d->definition_used = used;
     return false;
+}
+
+/* Describe the change of the earlier local symbol. */
+static bool describe(Step *s)
+{
+    const CpSchemChanges *list = &s->run->changes;
+    if (!cp_schem_describe(s->run, s->old, (int)s->index)) {
+        return false;
+    }
+    s->review = &list->symbols[list->symbol_count - 1U];
+    return true;
 }
 
 static bool select_changed(const Step *s)
@@ -267,7 +204,7 @@ static bool select_unchanged(const Step *s)
     }
     const Change change = {"local_symbol", s->old->library_id,
                            problem.error.reason};
-    return add_change(s, &change);
+    return add_change(s->run, part_of(s)->id, &change);
 }
 
 static bool same_part_twice(const Step *s)
@@ -277,6 +214,26 @@ static bool same_part_twice(const Step *s)
         const CpSchemPart *other = &s->run->design.parts[i];
         if (cp_text_is(other->manufacturer, part->manufacturer)
             && cp_text_is(other->orderable_id, part->orderable_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Two parts from different manufacturers can have one name in the library. */
+static bool same_local_name(const Step *s)
+{
+    char name[CP_LIB_ID_CAP];
+    char other[CP_LIB_ID_CAP];
+    const CpSchematic *d = &s->run->design;
+    if (!is_miss(part_of(s))
+        || !cp_symbol_local_name(part_of(s)->orderable_id, name)) {
+        return false;
+    }
+    for (size_t i = 0U; i < s->index; ++i) {
+        if (is_miss(&d->parts[i])
+            && cp_symbol_local_name(d->parts[i].orderable_id, other)
+            && cp_text_is(name, other)) {
             return true;
         }
     }
@@ -357,15 +314,46 @@ static bool resolve_part(Step *s)
         return cp_schem_refuse(&run->error, "duplicate_part_record", part->id,
             "Two parts of the plan have the same manufacturer and part number.");
     }
-    s->old = find_old(&run->old, part);
+    if (same_local_name(s)) {
+        return cp_schem_refuse(&run->error, "duplicate_local_symbol", part->id,
+            "Two parts of the plan get the same symbol name in the project library.");
+    }
+    s->old = cp_schem_old_find(&run->old, part);
     size_t changes = run->changes.count;
     if (!compare(s)) {
         return false;
     }
     if (run->changes.count == changes) {
-        return select_unchanged(s);
+        return (bool)(select_unchanged(s) && (run->changes.count == changes
+                                              || describe(s)));
+    }
+    if (was_local(s->old) && !describe(s)) {
+        return false;
     }
     return s->request->local == CP_LOCAL_UNSTATED ? true : select_changed(s);
+}
+
+/* An earlier local symbol does not disappear without a decision. */
+static bool finish_unused(const CpSchemRequest *request, CpSchemRun *run,
+                          const CpSchemOldPart *old)
+{
+    if (old->unused && cp_schem_keep_unused(run, old)) {
+        return true;
+    }
+    if (run->error.error.status != CP_STATUS_OK) {
+        return false;
+    }
+    const Change change = {old->unused ? "unused_symbol_missing"
+                                       : "part_removed", old->library_id, ""};
+    if (!add_change(run, old->id, &change)
+        || !cp_schem_describe(run, old, CP_SCHEM_NONE)) {
+        return false;
+    }
+    return (bool)(request->local != CP_LOCAL_KEEP
+                  || cp_schem_keep_unused(run, old)
+                  || cp_schem_refuse(&run->error, "local_symbol_not_usable",
+                         old->id,
+                         "The previous local symbol cannot be kept. Correct it, or use replace."));
 }
 
 static void digest_changes(CpSchemChanges *changes)
@@ -377,6 +365,17 @@ static void digest_changes(CpSchemChanges *changes)
         cp_part_digest_text(&hash, item->item);
         cp_part_digest_text(&hash, item->before);
         cp_part_digest_text(&hash, item->after);
+    }
+    /* The hash of the current definition: an edit after the preview needs a
+     * new review. */
+    for (size_t i = 0U; i < changes->symbol_count; ++i) {
+        const CpSchemSymbolReview *item = &changes->symbols[i];
+        cp_part_digest_text(&hash, item->part);
+        cp_part_digest_text(&hash, item->library_id);
+        cp_part_digest_text(&hash, item->current_hash);
+        cp_part_digest_text(&hash, item->generated_hash);
+        cp_part_digest_text(&hash, item->replacement_id);
+        cp_part_digest_text(&hash, item->replacement_hash);
     }
     (void)cp_hash_format(changes->digest, hash);
 }
@@ -416,7 +415,7 @@ static bool finish_part(Step *s)
 static bool resolve_all(const CpSchemRequest *request, CpSchemRun *run)
 {
     for (size_t i = 0U; i < run->plan.part_count; ++i) {
-        Step step = {request, run, i, NULL};
+        Step step = {request, run, i, NULL, NULL};
         run->design.part_count = i + 1U;
         if (!resolve_part(&step)) {
             return false;
@@ -432,6 +431,15 @@ static bool resolve_all(const CpSchemRequest *request, CpSchemRun *run)
         run->local_library = (bool)(run->local_library
                                     || part->local.length > 0U);
     }
+    for (size_t i = 0U; i < run->old.count; ++i) {
+        const CpSchemOldPart *old = &run->old.parts[i];
+        if (!old->matched && was_local(old)
+            && !finish_unused(request, run, old)) {
+            return false;
+        }
+    }
+    run->local_library = (bool)(run->local_library
+                                || run->design.kept_count > 0U);
     return true;
 }
 

@@ -572,11 +572,17 @@ static void test_old_manifest(TestState *state)
 {
     static const char good[] =
         "{\"schema\":\"copperline.schematic-manifest.v1\",\"parts\":[{"
-        "\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"origin\":\"generated\","
+        "\"id\":\"i\",\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"origin\":\"generated\","
         "\"library_id\":\"Copperline_Local:P\",\"content_hash\":\"a\","
-        "\"definition_hash\":\"b\",\"generated_hash\":\"c\",\"miss_basis\":null}]}";
+        "\"definition_hash\":\"b\",\"generated_hash\":\"c\",\"miss_basis\":null}],"
+        "\"kept_symbols\":[{\"id\":\"k\",\"manufacturer\":\"N\","
+        "\"orderable_id\":\"Q\",\"origin\":\"kept\","
+        "\"library_id\":\"Copperline_Local:Q\",\"content_hash\":\"d\","
+        "\"definition_hash\":\"e\",\"generated_hash\":\"f\","
+        "\"miss_basis\":null}]}";
     static const Edit edits[] = {
         {"manifest.v1", "manifest.v2", ""}, {"\"parts\"", "\"items\"", ""},
+        {"\"kept_symbols\"", "\"items\"", ""}, {"\"k\"", "null", ""},
         {"\"M\"", "1", ""}, {"\"manufacturer\"", "\"maker\"", ""},
         {"\"a\"", "null", ""}, {"[{", "{\"x\":{", ""},
         {"\"P\"", "\"0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\"", ""}};
@@ -584,7 +590,9 @@ static void test_old_manifest(TestState *state)
     CpJsonTree *tree = &harness.work.tree;
     check_cond(state, (bool)(cp_schem_old_load(good, sizeof good - 1U, tree,
                                                &old_manifest)
-                             && old_manifest.count == 1U
+                             && old_manifest.count == 2U
+                             && !old_manifest.parts[0].unused
+                             && old_manifest.parts[1].unused
                              && strcmp(old_manifest.parts[0].generated_hash,
                                        "c") == 0), "manifest");
     for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
@@ -689,6 +697,144 @@ static void test_derived(TestState *state)
         check_text(state, harness.error.error.reason, "unsupported_symbol",
                    refused[i].name);
     }
+}
+
+/* An earlier part is found by its part number, and then by its place in the
+ * project library. */
+static void test_old_find(TestState *state)
+{
+    static CpSchemPart part;
+    CpSchemOldPart *item = old_manifest.parts;
+    (void)memset(&old_manifest, 0, sizeof old_manifest);
+    old_manifest.count = 2U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        (void)cp_copy(item[i].orderable_id, sizeof item[i].orderable_id, "P/1");
+        (void)cp_copy(item[i].library_id, sizeof item[i].library_id,
+                      "Copperline_Local:P_1");
+    }
+    (void)cp_copy(item[0].manufacturer, sizeof item[0].manufacturer, "M");
+    (void)cp_copy(item[1].manufacturer, sizeof item[1].manufacturer, "N");
+    (void)cp_copy(part.orderable_id, sizeof part.orderable_id, "P/1");
+    (void)cp_copy(part.manufacturer, sizeof part.manufacturer, "N");
+    check_cond(state, cp_schem_old_find(&old_manifest, &part) == &item[1]
+               && item[1].matched && !item[0].matched, "old: exact first");
+    (void)cp_copy(part.manufacturer, sizeof part.manufacturer, "O");
+    check_cond(state, cp_schem_old_find(&old_manifest, &part) == &item[0]
+               && item[0].matched, "old: library identifier");
+    check_cond(state, cp_schem_old_find(&old_manifest, &part) == NULL,
+               "old: each one once");
+    (void)cp_copy(part.orderable_id, sizeof part.orderable_id, "P2");
+    check_cond(state, cp_schem_old_find(&old_manifest, &part) == NULL,
+               "old: another part");
+}
+
+static CpSymbolDifferences found_differences;
+
+/* Each single change of a definition has a line with both values. */
+static void test_differences(TestState *state)
+{
+    static const char symbol[] =
+        "(symbol \"P\" (pin_names (offset 1)) (in_bom yes)"
+        " (property \"Value\" \"P\" (at 0 0 0)) (property \"Note\" \"n\" (at 0 0 0))"
+        " (symbol \"P_0_1\" (rectangle (start 0 0) (end 1 1)))"
+        " (symbol \"P_1_1\" (pin input line (at 0 0 0) (length 1) (name \"A\") (number \"1\"))"
+        " (pin output line (at 1 0 180) (length 1) (name \"B\") (number \"2\"))))";
+    static const struct {
+        const char *from;
+        const char *to;
+        const char *item;
+        const char *before;
+        const char *after;
+    } edits[] = {
+        {"(offset 1)", "(offset 2)", "statement pin_names",
+         "(pin_names (offset 1))", "(pin_names (offset 2))"},
+        {"(in_bom yes)", "", "statement in_bom", "(in_bom yes)", ""},
+        {"\"Value\" \"P\"", "\"Value\" \"Q\"", "field value Value", "P", "Q"},
+        {"\"n\" (at 0 0 0)", "\"n\" (at 0 1 0)", "field layout Note", "earlier", "changed"},
+        {"\"Note\"", "\"Memo\"", "field Note", "present", ""},
+        {"\"Note\"", "\"Memo\"", "field Memo", "", "present"},
+        {"\"Note\"", "\"Memo\"", "field value Memo", "", "n"},
+        {"(name \"A\")", "(name \"X\")", "pin 1 name", "A", "X"},
+        {"input line", "passive line", "pin 1 type", "input", "passive"},
+        {"(at 1 0 180)", "(at 2 0 90)", "pin 2 position", "1 0 180", "2 0 90"},
+        {"(at 1 0 180)", "(at 1 0 180) (hide yes)", "pin 2 hidden", "no", "yes"},
+        {"P_1_1", "P_2_1", "pin 2 unit", "1", "2"},
+        {"(number \"2\")", "(number \"3\")", "pin 2", "present", ""},
+        {"(number \"2\")", "(number \"3\")", "pin 3", "", "present"},
+        {"(end 1 1)", "(end 1 2)", "graphics", NULL, NULL},
+        {"(length 1)", "(length 2)", "all pin statements", NULL, NULL},
+        {"(symbol \"P\"", "(symbol \"Z\"", "symbol name", "P", "Z"}};
+    static CpDiffWork work;
+    char text[2048];
+    CpSymbolDifferences *found = &found_differences;
+    const CpSymbolText before = {symbol, sizeof symbol - 1U};
+    check_cond(state, cp_symbol_differences(&before, &before, &work, found)
+               && found->count == 0U, "difference: none");
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        (void)snprintf(text, sizeof text, "%s", symbol);
+        check_cond(state, harness_edit(text, sizeof text, edits[i].from,
+                                       edits[i].to), edits[i].from);
+        const CpSymbolText after = {text, strlen(text)};
+        check_cond(state, cp_symbol_differences(&before, &after, &work, found),
+                   edits[i].item);
+        bool seen = false;
+        for (size_t k = 0U; k < found->stored; ++k) {
+            const CpSymbolDifference *d = &found->items[k];
+            seen = (bool)(seen || (strcmp(d->item, edits[i].item) == 0
+                && (edits[i].before == NULL
+                    || (strcmp(d->before, edits[i].before) == 0
+                        && strcmp(d->after, edits[i].after) == 0))));
+        }
+        check_cond(state, seen, edits[i].item);
+    }
+    const CpSymbolText broken = {symbol, sizeof symbol - 3U};
+    check_cond(state, !cp_symbol_differences(&before, &broken, &work, found)
+               && !cp_symbol_differences(NULL, &before, &work, found),
+               "difference: broken");
+}
+
+/* A long value ends at a complete character, and the count goes on after the
+ * last stored item. */
+static void test_difference_limits(TestState *state)
+{
+    static char left[65536];
+    static char right[65536];
+    static CpDiffWork work;
+    CpText a;
+    CpText b;
+    cp_text_init(&a, left, sizeof left);
+    cp_text_init(&b, right, sizeof right);
+    cp_text_add(&a, "(symbol \"P\"");
+    cp_text_add(&b, "(symbol \"P\"");
+    for (unsigned i = 0U; i < 130U; ++i) {
+        cp_text_add(&a, "(property \"F");
+        cp_text_uint(&a, i);
+        cp_text_add(&a, "\" \"");
+        cp_text_add(&b, "(property \"F");
+        cp_text_uint(&b, i);
+        cp_text_add(&b, "\" \"b");
+        for (unsigned k = 0U; k < 100U; ++k) {
+            cp_text_add(&a, "\xC3\x96");
+            cp_text_add(&b, "\xC3\x96");
+        }
+        cp_text_add(&a, "\")");
+        cp_text_add(&b, "\")");
+    }
+    cp_text_add(&a, ")");
+    cp_text_add(&b, ")");
+    const CpSymbolText before = {left, a.len};
+    const CpSymbolText after = {right, b.len};
+    CpSymbolDifferences *found = &found_differences;
+    check_cond(state, !a.failed && !b.failed
+               && cp_symbol_differences(&before, &after, &work, found)
+               && found->count == 130U
+               && found->stored == (size_t)CP_DIFF_LIST_CAP,
+               "difference: list limit");
+    const char *value = found->items[0].before;
+    size_t length = strlen(value);
+    check_cond(state, length > 3U && cp_utf8_valid(value, length)
+               && strcmp(&value[length - 3U], "...") == 0,
+               "difference: long value");
 }
 
 /* The definition of the sheets is compared with the text of the library. Each
@@ -934,6 +1080,9 @@ int main(void)
     test_old_manifest(&state);
     test_derived(&state);
     test_library_match(&state);
+    test_old_find(&state);
+    test_differences(&state);
+    test_difference_limits(&state);
     test_amounts(&state);
     test_amount_texts(&state);
     test_values(&state);

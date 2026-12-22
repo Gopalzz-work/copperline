@@ -124,6 +124,8 @@ typedef struct {
     char binding_digest[32];
     CpSchemSpan embedded;
     CpSchemSpan local;
+    /* The definition behind generated_hash, or empty if it is not known. */
+    CpSchemSpan generated;
     CpKlibUse use;
     unsigned unit_count;
     bool common;
@@ -135,6 +137,22 @@ typedef struct {
     size_t symbol_pin_count;
     CpSchemBox box;
 } CpSchemPart;
+
+/* A local symbol of an earlier revision that no part of the plan uses. It stays
+ * in the project library after an explicit decision. */
+typedef struct {
+    char id[CP_PART_NAME_CAP];
+    char manufacturer[CP_PART_ID_CAP];
+    char orderable_id[CP_PART_ID_CAP];
+    char library_id[CP_SCHEM_ID_CAP];
+    char content_hash[32];
+    char definition_hash[32];
+    char generated_hash[32];
+    char miss_basis[24];
+    bool hand_edited;
+    CpSchemSpan local;
+    CpSchemSpan generated;
+} CpSchemKeptSymbol;
 
 /* Where the value of a component comes from. */
 typedef enum {
@@ -205,6 +223,8 @@ typedef struct {
     /* The item after the last part is the symbol of the power flags. */
     CpSchemPart parts[CP_PLAN_MAX_PARTS + 1];
     size_t part_count;
+    CpSchemKeptSymbol kept[CP_PLAN_MAX_PARTS];
+    size_t kept_count;
     CpSchemRecordPin record_pins[CP_SCHEM_MAX_RECORD_PINS];
     size_t record_pin_count;
     CpSchemPad pads[CP_SCHEM_MAX_PADS];
