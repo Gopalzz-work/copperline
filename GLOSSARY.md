@@ -83,5 +83,21 @@ An open check, a question or missing information in a tool result, with a stable
 A statement of a record or of the caller that Copperline repeats but did not verify, for example the name of a reviewer.
 _Avoid_: Evidence, approval
 
+**Expectation**:
+A reviewed file that says which sheets, parts, connected pins and findings KiCad must read from a project.
+It comes from a schematic plan or from an accepted project, never from the project under test.
+_Avoid_: Snapshot, golden file
+
+**Finding**:
+One result of the electrical rules check of KiCad. Its identity is the rule, the severity, the sheet and the objects.
+_Avoid_: Error count
+
+**Upgrade check**:
+The comparison of a project with its copy that a selected KiCad saved. It gives one verdict and does not adopt the copy.
+_Avoid_: Migration
+
+**Source evidence**:
+A stored expectation of the project before an upgrade. It is valid only for the same files, KiCad build and libraries.
+
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.

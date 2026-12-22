@@ -13,6 +13,7 @@
 - Read-only `copperline check part` compares a part record with the installed KiCad libraries for ticket #8. See [part evidence](part-evidence.md).
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
 - `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
+- `copperline check schematic` and `copperline check upgrade` compare what KiCad reads with a reviewed expectation, or a project with its upgrade, for ticket #16. See [schematic check](schematic-check.md). `check upgrade` gives #17 one summary and the state of the adoption. `kicad_run.h` runs KiCad privately for #20, `snapshot.h` has the parts, pins and nets, and the report has the hashes of the inputs for #25 and #26. The hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

@@ -38,6 +38,8 @@
 - Added physical pin numbers such as `A1` for BGA parts and connectors. The new Circuit JSON record `copperline_pin_numbers` states them, and `generate schematic` uses them in the symbols, the labels and the report. `A2` is before `A10`.
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
+- Added `copperline generate expectation`, `copperline check schematic` and `copperline check upgrade`, and the MCP tool `check_schematic`. They run the verified KiCad on private copies and compare sheets, parts, fields, fitted states, sets of connected pins, findings, drawings and the result of a re-save with a reviewed file, or a project with its upgrade. An incomplete result never passes. [Issue #16](https://github.com/Gopalzz-work/copperline/issues/16).
+- The round trip and the start of KiCad use less stack. The deepest path has less than 32,768 bytes.
 
 ### Changed
 

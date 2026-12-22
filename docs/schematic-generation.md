@@ -152,7 +152,7 @@ This reader is not an electrical rules check. It accepts only the elements that 
 
 ### Upgrade of an older project
 
-To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries.
+To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries. Then compare the copy with its source: [`check upgrade`](schematic-check.md#upgrade-a-project).
 
 ### Stable identifiers
 
@@ -253,7 +253,7 @@ The report lists these items in `not_checked`:
 - All other fields of the circuit that Copperline does not read, for example `do_not_connect`.
 - Alternate pin functions.
 - Edits in the sheets of an earlier revision.
-- The electrical rules. Run the check in KiCad.
+- The electrical rules. Make an expectation from the same plan and run [`check schematic`](schematic-check.md).
 - Readability.
 
 ## Tests

@@ -25,6 +25,8 @@ The `check part` command compares a reviewed part record with the installed offi
 
 The `generate schematic` command writes a draft KiCad 10 project from a Circuit JSON file and part records: `copperline generate schematic <plan.json> --output <new-directory>`. It uses the official symbols first and generates a symbol in the project library only for a confirmed miss. It reads the files again and compares each part, pin and net with the input before it publishes them. It never changes an earlier revision or an installed library. See [schematic generation](docs/schematic-generation.md) for the plan, the output, the refusals and the limits.
 
+The `check schematic` and `check upgrade` commands run KiCad on private copies: `copperline check schematic <project> --expect <expectation.json>` compares the parts, the connected pins and the findings of KiCad with a reviewed file from `copperline generate expectation`, and `copperline check upgrade <project>` compares a project with its upgrade and gives one verdict. They do not change the project. See [schematic check](docs/schematic-check.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
