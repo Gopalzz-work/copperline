@@ -103,6 +103,37 @@ static void fill(char *out, size_t cap, const char *text)
     cp_text_add(&writer, text);
 }
 
+void cp_part_digest_text(uint64_t *hash, const char *text)
+{
+    size_t length = 0U;
+    while (text[length] != '\0') {
+        length++;
+    }
+    unsigned char size[4];
+    for (size_t i = 0U; i < sizeof size; ++i) {
+        size[i] = (unsigned char)((length >> (8U * i)) & 0xFFU);
+    }
+    cp_hash_fnv1a_update(hash, size, sizeof size);
+    cp_hash_fnv1a_update(hash, (const unsigned char *)text, length);
+}
+
+bool cp_part_hash_ok(const char *text)
+{
+    const char prefix[] = "fnv1a64:";
+    for (size_t i = 0U; i < sizeof prefix - 1U; ++i) {
+        if (text[i] != prefix[i]) {
+            return false;
+        }
+    }
+    const char *digits = &text[sizeof prefix - 1U];
+    for (size_t i = 0U; digits[i] != '\0'; ++i) {
+        if (digits[i] >= 'A' && digits[i] <= 'F') {
+            return false;
+        }
+    }
+    return cp_is_hex(digits, 16U, 16U);
+}
+
 /* Record the first structural error only. */
 static void note_error(Loader *l, int node, const char *reason)
 {
@@ -975,12 +1006,131 @@ static bool load_ratings(Loader *l)
                                       &r->absolute_maximum));
 }
 
+/* Read YYYY-MM-DD. */
+static bool date_ok(const char *text)
+{
+    static const unsigned days[] = {31U, 29U, 31U, 30U, 31U, 30U, 31U, 31U,
+                                    30U, 31U, 30U, 31U};
+    unsigned value[3] = {0U, 0U, 0U};
+    size_t part = 0U;
+    size_t i = 0U;
+    for (; i < 10U && text[i] != '\0'; ++i) {
+        bool dash = (bool)(i == 4U || i == 7U);
+        if (dash ? text[i] != '-' : (text[i] < '0' || text[i] > '9')) {
+            return false;
+        }
+        part += dash ? 1U : 0U;
+        value[part] = dash ? 0U
+            : value[part] * 10U + (unsigned)(text[i] - '0');
+    }
+    return (bool)(i == 10U && text[i] == '\0' && value[1] >= 1U
+                  && value[1] <= 12U && value[2] >= 1U
+                  && value[2] <= days[value[1] - 1U]);
+}
+
+/* An empty text was already reported as missing. */
+static bool valid_or_empty(Loader *l, int object, const char *key,
+                           bool valid)
+{
+    return valid ? true : fail(l, cp_json_tree_member(l->tree, object, key),
+                               "invalid_value");
+}
+
+static bool load_named(Loader *l, int object, CpPartRejection *rejection)
+{
+    const TextList list = {&rejection->named[0][0], CP_PART_TEXT_CAP,
+                           CP_PART_MAX_NAMED, &rejection->named_count, false};
+    int array = need(l, object, "named_symbols");
+    if (array < 0) {
+        return true;
+    }
+    if (!read_list(l, array, &list)) {
+        return false;
+    }
+    int child = cp_json_tree_node(l->tree, array)->first;
+    for (size_t i = 0U; i < rejection->named_count && child >= 0; ++i) {
+        if (!library_id_ok(rejection->named[i])) {
+            return fail(l, child, "invalid_value");
+        }
+        child = cp_json_tree_node(l->tree, child)->next;
+    }
+    return true;
+}
+
+/* The statement is optional. If it is present, each member is necessary. */
+static bool load_rejection(Loader *l)
+{
+    static const char *const keys[] = {"reviewer", "date", "reason",
+        "symbol_count", "digest", "named_symbols"};
+    int object = cp_json_tree_member(l->tree, 0, "reviewed_rejection");
+    if (object < 0) {
+        return true;
+    }
+    CpPartRejection *rejection = &l->record->rejection;
+    const TextField fields[] = {
+        {"reviewer", rejection->reviewer, sizeof rejection->reviewer},
+        {"date", rejection->date, sizeof rejection->date},
+        {"reason", rejection->reason, sizeof rejection->reason},
+        {"digest", rejection->digest, sizeof rejection->digest}};
+    if (!known_members(l, object, keys, KEY_COUNT(keys))
+        || !need_texts(l, object, fields, KEY_COUNT(fields))
+        || !valid_or_empty(l, object, "date",
+               (bool)(rejection->date[0] == '\0' || date_ok(rejection->date)))
+        || !valid_or_empty(l, object, "digest",
+               (bool)(rejection->digest[0] == '\0'
+                      || cp_part_hash_ok(rejection->digest)))) {
+        return false;
+    }
+    rejection->stated = true;
+    int count = need(l, object, "symbol_count");
+    if (count >= 0) {
+        if (!read_count(l, count, (unsigned)CP_PART_MAX_OPEN,
+                        &rejection->count)) {
+            return false;
+        }
+        if (rejection->count == 0U) {
+            return fail(l, count, "invalid_value");
+        }
+    }
+    return load_named(l, object, rejection);
+}
+
+/* Hash each member except the statement of the reviewer, which contains a
+ * digest of this hash. The nodes are in document order, so the statement is one
+ * range. The kind, the key, the text and the number of children of each node
+ * describe the document without its spaces. */
+static bool content_hash(const CpJsonTree *tree, char out[32])
+{
+    int skip = cp_json_tree_member(tree, 0, "reviewed_rejection");
+    int resume = skip < 0 ? 0 : cp_json_tree_node(tree, skip)->next;
+    if (resume < 0) {
+        resume = (int)tree->node_count;
+    }
+    uint64_t hash = 14695981039346656037ULL;
+    for (int i = 0; i < (int)tree->node_count; ++i) {
+        if (i >= skip && i < resume) {
+            continue;
+        }
+        const CpJsonNode *node = cp_json_tree_node(tree, i);
+        size_t count = node->count - (i == 0 && skip >= 0 ? 1U : 0U);
+        const unsigned char shape[4] = {(unsigned char)node->kind,
+            (unsigned char)(count & 0xFFU),
+            (unsigned char)((count >> 8U) & 0xFFU),
+            (unsigned char)((count >> 16U) & 0xFFU)};
+        cp_hash_fnv1a_update(&hash, shape, sizeof shape);
+        cp_part_digest_text(&hash, i == 0 ? "" : cp_json_tree_key(tree, i));
+        cp_part_digest_text(&hash, node->text_len == 0U
+                                       ? "" : cp_json_tree_text(tree, i));
+    }
+    return cp_hash_format(out, hash);
+}
+
 static bool load_schema(Loader *l)
 {
     static const char *const keys[] = {"schema", "manufacturer",
         "orderable_id", "source", "package", "libraries", "symbols",
         "footprint", "model", "pin_evidence", "pins", "alternate_packages",
-        "ratings"};
+        "ratings", "reviewed_rejection"};
     if (kind_of(l, 0, CP_JSON_TOKEN_OBJECT_BEGIN) == NULL) {
         return fail(l, 0, "malformed_field");
     }
@@ -1007,7 +1157,8 @@ static bool load_document(Loader *l)
                   && need_texts(l, 0, fields, KEY_COUNT(fields))
                   && load_source(l) && load_package(l) && load_libraries(l)
                   && load_symbols(l) && load_footprint(l) && load_model(l)
-                  && load_pins(l) && load_alternates(l) && load_ratings(l));
+                  && load_pins(l) && load_alternates(l) && load_ratings(l)
+                  && load_rejection(l));
 }
 
 static const char *tree_reason(CpJsonTreeStatus status)
@@ -1043,7 +1194,8 @@ CpPartLoadStatus cp_part_record_load(const char *text, size_t len,
     }
     uint64_t hash = 14695981039346656037ULL;
     cp_hash_fnv1a_update(&hash, (const unsigned char *)text, len);
-    if (!cp_hash_format(record->hash, hash)) {
+    if (!cp_hash_format(record->hash, hash)
+        || !content_hash(tree, record->content_hash)) {
         return CP_PART_LOAD_INVALID;
     }
     cp_part_record_check(record, issues);

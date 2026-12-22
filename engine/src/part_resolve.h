@@ -67,12 +67,47 @@ typedef struct {
     size_t count;
 } CpPartUnlisted;
 
+/* One stock symbol that no proved difference rules out. reason says why it
+ * stays open. named is true when the record names the symbol or its name is
+ * similar. differences is the number of findings. */
+typedef struct {
+    char library_id[CP_BINDING_ID_CAP];
+    char definition_hash[32];
+    const char *reason;
+    const char *basis;
+    CpPackageFit fit;
+    size_t differences;
+    bool named;
+    bool compatible;
+} CpPartOpen;
+
+/* order lists the items with the best agreement first. count includes the
+ * symbols that items does not hold. digest is empty when the list or the search
+ * is not complete. */
+typedef struct {
+    CpPartOpen items[CP_PART_MAX_OPEN];
+    unsigned short order[CP_PART_MAX_OPEN];
+    size_t count;
+    char digest[32];
+} CpPartOpenList;
+
+/* The state of the reviewed_rejection statement of the record. Only
+ * CP_REJECTION_ACCEPTED lets a miss rest on it. */
+typedef enum {
+    CP_REJECTION_NONE = 0,
+    CP_REJECTION_ACCEPTED = 1,
+    CP_REJECTION_STALE = 2,
+    CP_REJECTION_PARTIAL = 3,
+    CP_REJECTION_CONTRADICTORY = 4,
+    CP_REJECTION_LIMIT = 5,
+    CP_REJECTION_NOT_COMPARED = 6
+} CpRejectionStatus;
+
 /* unlisted holds the compatible symbols, excluded the compatible symbols whose
  * footprint statements exclude the reviewed footprint, and unconfirmed the
  * symbols that agree only in part. type_or_unit holds the symbols with another
- * type or unit in which the record confirms half of the names or more. These
- * four lists block a miss. ruled_out does not: it holds the symbols for the
- * reviewed footprint with another type or unit and fewer confirmed names. */
+ * type or unit. Each of them blocks a miss. open has all of them and also the
+ * open candidates. */
 typedef struct {
     CpSearchStatus status;
     size_t libraries;
@@ -88,7 +123,8 @@ typedef struct {
     CpPartUnlisted excluded;
     CpPartUnlisted unconfirmed;
     CpPartUnlisted type_or_unit;
-    CpPartUnlisted ruled_out;
+    CpPartOpenList open;
+    CpRejectionStatus rejection;
     bool reviewed_library_found;
     bool reviewed_library_read;
     bool reviewed_found;
@@ -124,6 +160,7 @@ typedef struct {
     char reason[40];
     bool complete;
     bool generation_permitted;
+    bool list_open;
     CpPartRecord record;
     CpPartIssues issues;
     CpToolchain toolchain;
@@ -149,6 +186,7 @@ typedef struct {
     size_t end;
     CpMatchStatus status;
     bool type_or_unit;
+    size_t differences;
 } CpPartEntry;
 
 typedef struct {
@@ -167,6 +205,7 @@ typedef struct {
 typedef struct {
     const char *record_path;
     const char *reviewed_path;
+    bool list_open;
 } CpPartRequest;
 
 /* One bounded, read-only part check. The return value is the exit status. */
@@ -192,5 +231,6 @@ void cp_part_decide(CpPartCheck *check, CpPartWork *work);
 const char *cp_part_outcome_name(CpPartOutcome outcome);
 const char *cp_search_status_name(CpSearchStatus status);
 const char *cp_review_status_name(CpReviewStatus status);
+const char *cp_rejection_status_name(CpRejectionStatus status);
 
 #endif

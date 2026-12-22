@@ -246,8 +246,60 @@ static void write_search(CpJsonWriter *w, const CpPartSearch *search)
                    &search->unconfirmed);
     write_unlisted(w, "type_or_unit_unlisted_count", "type_or_unit_unlisted",
                    &search->type_or_unit);
-    write_unlisted(w, "type_or_unit_ruled_out_count", "type_or_unit_ruled_out",
-                   &search->ruled_out);
+    cp_json_write_end(w);
+}
+
+/* Each symbol that no proof rules out, with the best agreement first. */
+static void write_open(CpJsonWriter *w, const CpPartCheck *check)
+{
+    const CpPartOpenList *open = &check->search.open;
+    cp_json_write_object(w, "open_symbols");
+    cp_json_write_uint(w, "count", (unsigned long long)open->count);
+    cp_json_write_uint(w, "limit", (unsigned long long)CP_PART_MAX_OPEN);
+    cp_json_write_bool(w, "complete", (bool)(open->digest[0] != '\0'));
+    cp_json_write_optional(w, "digest", open->digest);
+    if (!check->list_open) {
+        cp_json_write_null(w, "symbols");
+        cp_json_write_end(w);
+        return;
+    }
+    cp_json_write_array(w, "symbols");
+    for (size_t i = 0U; i < open->count && i < (size_t)CP_PART_MAX_OPEN; ++i) {
+        const CpPartOpen *item = &open->items[open->order[i]];
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "library_id", item->library_id);
+        cp_json_write_text(w, "definition_hash", item->definition_hash);
+        cp_json_write_text(w, "reason", item->reason);
+        cp_json_write_uint(w, "differences",
+                           (unsigned long long)item->differences);
+        cp_json_write_text(w, "package_fit", cp_package_fit_name(item->fit));
+        cp_json_write_text(w, "basis", item->basis);
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+static void write_rejection(CpJsonWriter *w, const CpPartCheck *check)
+{
+    const CpPartRejection *rejection = &check->record.rejection;
+    if (!rejection->stated) {
+        cp_json_write_null(w, "reviewed_rejection");
+        return;
+    }
+    cp_json_write_object(w, "reviewed_rejection");
+    cp_json_write_text(w, "status",
+                       cp_rejection_status_name(check->search.rejection));
+    cp_json_write_optional(w, "reviewer", rejection->reviewer);
+    cp_json_write_optional(w, "date", rejection->date);
+    cp_json_write_optional(w, "reason", rejection->reason);
+    cp_json_write_uint(w, "symbol_count", (unsigned long long)rejection->count);
+    cp_json_write_optional(w, "digest", rejection->digest);
+    cp_json_write_array(w, "named_symbols");
+    for (size_t i = 0U; i < rejection->named_count; ++i) {
+        cp_json_write_text(w, NULL, rejection->named[i]);
+    }
+    cp_json_write_end(w);
     cp_json_write_end(w);
 }
 
@@ -380,6 +432,12 @@ static bool has_hidden_pin(const CpPartCandidate *c)
     return hidden;
 }
 
+static bool rests_on_review(const CpPartCheck *check)
+{
+    return (bool)(check->outcome == CP_OUTCOME_CONFIRMED_MISS
+                  && check->search.rejection == CP_REJECTION_ACCEPTED);
+}
+
 static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
 {
     const CpFootprintMatch *m = &check->footprint.match;
@@ -406,8 +464,8 @@ static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
                           && m->exposed_pad == CP_CHECK_NOT_CHECKED),
         "exposed_pad",
         "The footprint has a large pad between the terminals, and the record states no exposed pad. Compare it with the package drawing.");
-    write_limit(w, (bool)(check->search.ruled_out.count > 0U), "pin_types",
-        "The search ruled out symbols that have the pin numbers of the record because of an electrical type or a unit and few confirmed names. A data sheet does not state KiCad types. Compare the symbols in type_or_unit_ruled_out.");
+    write_limit(w, rests_on_review(check), "reviewed_rejection",
+        "No proof rules out the open symbols. The miss rests on the statement of the reviewer in reviewed_rejection. Copperline did not check who wrote it. The digest is not a signature, and the statement is not an approval.");
     write_limit(w, has_hidden_pin(check->selected), "hidden_pins",
         "The symbol has hidden pins. A sheet does not show them, and the connections that they cause were not checked.");
     write_limit(w, (bool)!found, "footprint",
@@ -511,7 +569,9 @@ static const char *summary(const CpPartCheck *check)
     case CP_OUTCOME_VERIFIED_MATCH:
         return "A stock symbol and the footprint agree with the part record.";
     case CP_OUTCOME_CONFIRMED_MISS:
-        return "The complete search found no compatible stock symbol. Generation can be requested.";
+        return rests_on_review(check)
+            ? "No stock symbol is compatible. A reviewer rejected the open symbols, and no proof rules them out. Generation can be requested."
+            : "The complete search found no compatible stock symbol. Generation can be requested.";
     case CP_OUTCOME_UNRESOLVED:
         return "The evidence is not resolved. Approval and generation are blocked.";
     case CP_OUTCOME_UNAVAILABLE:
@@ -537,6 +597,8 @@ static void write_body(CpJsonWriter *w, const CpPartCheck *check)
     cp_json_write_bool(w, "issues_truncated", check->issues.truncated);
     write_toolchain(w, check);
     write_search(w, &check->search);
+    write_open(w, check);
+    write_rejection(w, check);
     write_candidates(w, &check->search);
     write_selection(w, check);
     write_footprint(w, check);

@@ -24,10 +24,13 @@ static int write_help(FILE *out)
 {
     const char *text =
         "Usage: copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "                                           [--open-symbols]\n"
         "Read-only, offline check of one part record against the installed\n"
         "KiCad 10 symbol and footprint libraries.\n"
         "--reviewed compares an earlier binding object with the installed\n"
         "libraries. Copperline does not replace a reviewed symbol.\n"
+        "--open-symbols lists each stock symbol that no proof rules out, with\n"
+        "the best agreement first.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
         "Exits: 0 verified match, 1 internal error, 2 invalid input,\n"
         "       3 confirmed miss or unresolved evidence,\n"
@@ -43,7 +46,7 @@ static int usage_error(FILE *out, const char *message)
     cp_zero_bytes(&cli_check, sizeof cli_check);
     cp_error_set(&cli_check.error, CP_STATUS_INPUT, "invalid_input", "usage",
         message,
-        "Usage: copperline check part <record.json> [--reviewed <binding.json>]");
+        "Usage: copperline check part <record.json> [--reviewed <binding.json>] [--open-symbols]");
     return cp_part_report_write(&cli_check, out) ? (int)CP_STATUS_INPUT
                                                  : (int)CP_STATUS_INTERNAL;
 }
@@ -70,6 +73,11 @@ static int read_argument(int argc, char **argv, int index, CliArguments *a)
         }
         a->request.reviewed_path = argv[index + 1];
         return index + 1;
+    }
+    if (cp_text_is(arg, "--open-symbols")) {
+        a->problem = a->request.list_open ? "Repeated --open-symbols." : NULL;
+        a->request.list_open = true;
+        return index;
     }
     if (arg[0] == '-') {
         a->problem = "Unknown option.";

@@ -14,7 +14,8 @@ cp_run_no_cli("${base}/empty" "${base}/cwd" out err res check part --help)
 cp_assert_eq("${res}" "0" "help exit")
 cp_assert_match("${out}" "^Usage: copperline check part <record.json>" "help")
 foreach(arguments IN ITEMS "" "--unknown" "--reviewed" "a.json;b.json"
-    "a.json;--reviewed;b.json;--reviewed;c.json")
+    "a.json;--reviewed;b.json;--reviewed;c.json"
+    "a.json;--open-symbols;--open-symbols")
   cp_run_no_cli("${base}/empty" "${base}/cwd" out err res
     check part ${arguments})
   cp_expect_error("${res}" "${out}" 2 invalid_input usage
@@ -242,17 +243,188 @@ cp_json_assert_eq("${out}" "2" "unconfirmed symbols" search
   unconfirmed_unlisted_count)
 cp_part_find("${out}" "unconfirmed symbols" blockers -- code
   unconfirmed_functions subject Copperline_Analog:CPA200)
-# Another type and few confirmed names rule a symbol out. The report names it.
-file(READ "${record}" text)
-string(REPLACE "\"output\"" "\"open_collector\"" text "${text}")
+# A type or a unit is not a proof. The record has only the names of a data
+# sheet. The supply pins are in unit 1, and one type differs.
+function(write_sheet supply type)
+  read_without_names(dual-amplifier "\"CPA201\"")
+  file(READ "${record}" text)
+  foreach(pair IN ITEMS OUT1=VOUTA IN1-=VINA- IN1+=VINA+ IN2+=VINB+
+      IN2-=VINB- OUT2=VOUTB V-=VSS V+=VDD)
+    string(REPLACE "=" ";" pair "${pair}")
+    list(GET pair 0 from)
+    list(GET pair 1 to)
+    string(REPLACE "\"function\": \"${from}\"" "\"function\": \"${to}\"" text
+      "${text}")
+  endforeach()
+  string(REPLACE "\"unit\": 3" "\"unit\": ${supply}" text "${text}")
+  string(REPLACE "\"output\"" "\"${type}\"" text "${text}")
+  file(WRITE "${record}" "${text}")
+endfunction()
+foreach(row IN ITEMS "0:output:type_or_unit_conflict"
+    "1:output:type_or_unit_conflict" "3:output:unconfirmed_functions"
+    "1:open_collector:type_or_unit_conflict"
+    "3:open_collector:type_or_unit_conflict")
+  string(REPLACE ":" ";" row "${row}")
+  list(GET row 0 supply)
+  list(GET row 1 type)
+  list(GET row 2 code)
+  write_sheet("${supply}" "${type}")
+  cp_part_check("${kicad}" "data sheet names ${row}" 3 unresolved_evidence
+    "${code}" "${record}")
+  cp_part_check("${kicad}" "data sheet names list ${row}" 3 unresolved_evidence
+    "${code}" "${record}" --open-symbols)
+  cp_json_assert_eq("${out}" "5" "data sheet names ${row}" open_symbols count)
+  cp_json_assert_eq("${out}" "Copperline_Analog:CPA200"
+    "data sheet names ${row}" open_symbols symbols 0 library_id)
+  cp_part_find("${out}" "data sheet names ${row}" open_symbols symbols --
+    library_id Copperline_Analog:CPA200 reason "${code}")
+  # A symbol with an excluding footprint filter also counts.
+  cp_part_find("${out}" "excluded symbol ${row}" open_symbols symbols --
+    library_id Copperline_Analog:CPA201C reason type_or_unit_conflict
+    package_fit excluded)
+endforeach()
+
+# A reviewer rejects the complete list. The report names the reviewer.
+write_sheet(1 output)
+cp_part_check("${kicad}" "open symbols" 3 unresolved_evidence
+  type_or_unit_conflict "${record}")
+cp_json_assert_type("${out}" "NULL" "the list is optional" open_symbols symbols)
+cp_json_assert_type("${out}" "NULL" "no statement" reviewed_rejection)
+cp_json_assert_on("${out}" "open symbols" open_symbols complete)
+cp_part_reject("${record}" "${out}" "[]")
+file(READ "${record}" rejected)
+cp_part_check("${kicad}" "reviewed rejection" 3 confirmed_miss
+  reviewed_rejection "${record}")
+cp_json_assert_eq("${out}" "accepted" "reviewed rejection" reviewed_rejection
+  status)
+cp_json_assert_eq("${out}" "R. Example" "reviewed rejection"
+  reviewed_rejection reviewer)
+cp_json_assert_eq("${out}" "2026-12-22" "reviewed rejection"
+  reviewed_rejection date)
+cp_json_assert_match("${out}" "A reviewer rejected" "reviewed rejection"
+  summary)
+cp_part_find("${out}" "reviewed rejection" not_checked -- code
+  reviewed_rejection)
+string(JSON text GET "${out}" binding)
+file(WRITE "${base}/rejection.json" "${text}")
+cp_part_check("${kicad}" "reviewed rejection again" 3 confirmed_miss
+  reviewed_rejection "${record}" --reviewed "${base}/rejection.json")
+cp_json_assert_eq("${out}" "current" "reviewed rejection again" review status)
+
+# A changed or an incomplete statement never permits generation.
+function(expect_refused label status reason from to)
+  string(FIND "${rejected}" "${from}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "${label}: no text ${from}")
+  endif()
+  string(REPLACE "${from}" "${to}" text "${rejected}")
+  file(WRITE "${record}" "${text}")
+  cp_part_check("${kicad}" "${label}" 3 unresolved_evidence "${reason}"
+    "${record}")
+  cp_json_assert_eq("${out}" "${status}" "${label}" reviewed_rejection status)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+string(JSON digest GET "${rejected}" reviewed_rejection digest)
+expect_refused("changed digest" stale stale_rejection "${digest}"
+  "fnv1a64:0123456789abcdef")
+expect_refused("changed evidence" stale stale_rejection "Page 2, table 1"
+  "Page 3, table 1")
+expect_refused("changed count" contradictory contradictory_rejection
+  "\"symbol_count\": 5" "\"symbol_count\": 4")
+expect_refused("symbol that is not open" contradictory contradictory_rejection
+  "\"named_symbols\": []" "\"named_symbols\": [\"Device:R\"]")
+expect_refused("no reviewer" not_compared missing_evidence "R. Example" "TBD")
+expect_refused("no date" not_compared missing_evidence
+  "\"date\": \"2026-12-22\"," "")
+expect_refused("no names" not_compared missing_evidence
+  ", \"named_symbols\": []" "")
+cp_part_find("${out}" "no names" missing_information -- path
+  reviewed_rejection.named_symbols)
+expect_refused("conflicting rating" not_compared conflicting_evidence
+  "\"max\": 30" "\"max\": 40")
+string(REPLACE "\"reviewer\":" "\"approved\": true, \"reviewer\":" text
+  "${rejected}")
 file(WRITE "${record}" "${text}")
-cp_part_check("${kicad}" "ruled out by type" 3 confirmed_miss
-  no_compatible_symbol "${record}")
-cp_json_assert_eq("${out}" "2" "ruled out by type" search
-  type_or_unit_ruled_out_count)
-cp_json_assert_eq("${out}" "Copperline_Analog:CPA200" "ruled out by type"
-  search type_or_unit_ruled_out 0)
-cp_part_find("${out}" "ruled out by type" not_checked -- code pin_types)
+cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err res check part
+  "${record}")
+cp_expect_error("${res}" "${out}" 2 invalid_input unsupported_field
+  "unknown statement member")
+
+# A library change, an incomplete search and a compatible symbol.
+file(WRITE "${record}" "${rejected}")
+set(changed "${base}/changed")
+cp_part_install("${changed}")
+cp_part_edit("${changed}/share/kicad/symbols/Device.kicad_sym" "\"D_*\""
+  "\"D_* LED_*\"")
+cp_part_check("${changed}" "changed library" 3 unresolved_evidence
+  stale_rejection "${record}")
+cp_part_install("${changed}")
+file(REMOVE "${changed}/share/kicad/symbols/Copperline_Power.kicad_sym")
+cp_part_check("${changed}" "rejection, incomplete search" 3
+  unresolved_evidence incomplete_search "${record}" --open-symbols)
+cp_json_assert_eq("${out}" "not_compared" "rejection, incomplete search"
+  reviewed_rejection status)
+cp_json_assert_type("${out}" "NULL" "rejection, incomplete search" open_symbols
+  digest)
+cp_json_assert_off("${out}" "rejection, incomplete search" open_symbols
+  complete)
+cp_part_record(dual-amplifier "${record}" "CPA201DR" "ZQ77-1" "\"CPA201\""
+  "\"CPA999\"")
+cp_part_check("${kicad}" "compatible symbol" 3 unresolved_evidence
+  unlisted_compatible_symbol "${record}")
+cp_part_reject("${record}" "${out}"
+  "[\"Copperline_Analog:CPA200\", \"Copperline_Analog:CPA201\"]")
+cp_part_check("${kicad}" "rejected compatible symbol" 3 unresolved_evidence
+  contradictory_rejection "${record}")
+cp_part_blocker("${out}" unlisted_compatible_symbol
+  "rejected compatible symbol")
+cp_part_record(dual-amplifier "${record}")
+cp_part_check("${kicad}" "selected symbol" 0 verified_match compatible_symbol
+  "${record}")
+cp_part_reject("${record}" "${out}" "[\"Copperline_Analog:CPA201\"]")
+cp_part_check("${kicad}" "rejected selected symbol" 3 unresolved_evidence
+  contradictory_rejection "${record}")
+
+# The symbol with the name of the part needs its own entry.
+write_sheet(1 output)
+file(READ "${record}" text)
+string(REPLACE "ZQ77-1" "CPA201DR" text "${text}")
+file(WRITE "${record}" "${text}")
+cp_part_check("${kicad}" "similar open symbol" 3 unresolved_evidence
+  type_or_unit_conflict "${record}")
+set(similar "${out}")
+cp_part_reject("${record}" "${similar}" "[]")
+cp_part_check("${kicad}" "similar symbol without entry" 3 unresolved_evidence
+  partial_rejection "${record}")
+file(WRITE "${record}" "${text}")
+cp_part_reject("${record}" "${similar}" "[\"Copperline_Analog:CPA201\"]")
+cp_part_check("${kicad}" "similar symbol with entry" 3 confirmed_miss
+  reviewed_rejection "${record}")
+
+# The list shows each of more than 16 symbols. The correct symbol comes last in
+# the libraries, and the agreement moves it to the front.
+cp_part_install("${changed}")
+set(symbols_text "")
+foreach(index RANGE 1 30)
+  string(APPEND symbols_text "(symbol \"Q${index}\" (symbol \"Q${index}_1_1\"")
+  foreach(number RANGE 1 8)
+    string(APPEND symbols_text " (pin bidirectional line (at ${number} 0 0)"
+      " (name \"X${number}\") (number \"${number}\"))")
+  endforeach()
+  string(APPEND symbols_text "))\n")
+endforeach()
+cp_part_edit("${changed}/share/kicad/symbols/Copperline_Analog.kicad_sym"
+  "(symbol \"CPA200\"\n" "${symbols_text}(symbol \"CPA200\"\n")
+write_sheet(1 output)
+cp_part_check("${changed}" "more than 16 symbols" 3 unresolved_evidence
+  type_or_unit_conflict "${record}" --open-symbols)
+cp_json_assert_eq("${out}" "35" "more than 16 symbols" open_symbols count)
+cp_json_length("${out}" shown open_symbols symbols)
+cp_assert_eq("${shown}" "35" "more than 16 symbols: complete list")
+cp_json_assert_eq("${out}" "Copperline_Analog:CPA200" "more than 16 symbols"
+  open_symbols symbols 0 library_id)
+cp_json_assert_eq("${out}" "Copperline_Analog:Q16" "more than 16 symbols"
+  search type_or_unit_unlisted 15)
 cp_part_record(dual-amplifier "${record}" "\"CPA201\"" "\"CPA999\"" "CPA201DR" "ZQ77-1"
   "Copperline_Packages:SOIC8" "Copperline_Packages:MSOP8")
 cp_part_check("${kicad}" "excluded package" 3 unresolved_evidence

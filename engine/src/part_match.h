@@ -41,7 +41,8 @@ typedef struct {
 
 /* sym_unit[u] is the symbol unit for record unit u, or 0 when it is unused.
  * type_or_unit is true when a style has another type or unit and no proved
- * difference. An incompatible symbol with this mark is only not probable. */
+ * difference. Only a proved difference in each style gives
+ * CP_MATCH_INCOMPATIBLE. */
 typedef struct {
     CpMatchStatus status;
     unsigned sym_unit[CP_PART_MAX_UNIT + 1];

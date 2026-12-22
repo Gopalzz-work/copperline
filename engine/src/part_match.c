@@ -9,16 +9,28 @@ enum {
     SIMILAR_MIN = 4
 };
 
+/* The states of a pad in the search for exchanged pins. */
+enum {
+    UNSEEN = 0,
+    REACHED = 1,
+    GROUPED = 2
+};
+
+_Static_assert((unsigned)CP_KLIB_MAX_PINS <= 65535U
+               && (unsigned)CP_PART_MAX_PADS <= 65535U,
+               "pin and pad indexes fit in unsigned short");
+
 typedef struct {
     const CpPartRecord *record;
     const CpKlibSymbol *symbol;
     CpSymbolMatch *match;
     bool seen[CP_PART_MAX_PADS];
-    size_t first[CP_PART_MAX_PADS];
+    unsigned short first[CP_PART_MAX_PADS];
     bool swapped[CP_PART_MAX_PADS];
-    unsigned short out[CP_PART_MAX_PADS];
-    unsigned short in[CP_PART_MAX_PADS];
-    size_t confirmed;
+    unsigned char mark[CP_PART_MAX_PADS];
+    unsigned short next[CP_PART_MAX_PADS];
+    unsigned short stack[CP_PART_MAX_PADS];
+    unsigned short order[CP_PART_MAX_PADS];
     unsigned rec_unit[CP_PART_MAX_UNIT + 1];
     unsigned style;
 } Matcher;
@@ -158,74 +170,111 @@ static bool leads(const Matcher *m, size_t a, size_t b) // NOLINT(bugprone-easil
 /* Start with each pad that has the name of another pin and does not have a name
  * of its own pin. A repeated name, for example a second ground pin, is not
  * here at the pad that states it correctly. */
-static size_t start_swaps(Matcher *m)
+static void start_swaps(Matcher *m)
 {
-    size_t count = 0U;
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
         m->swapped[i] = false;
-        m->out[i] = 0U;
-        m->in[i] = 0U;
+        m->mark[i] = (unsigned char)UNSEEN;
         if (m->seen[i] && pad_name(m, i)[0] != '\0'
             && !cp_part_pin_accepts(pad_pin(m, i), pad_name(m, i))) {
             m->swapped[i] = true;
-            count++;
-        }
-    }
-    return count;
-}
-
-static void count_links(Matcher *m, size_t pad)
-{
-    for (size_t i = 0U; i < m->record->pad_count; ++i) {
-        if (m->swapped[i] && leads(m, pad, i)) {
-            m->out[pad]++;
-            m->in[i]++;
         }
     }
 }
 
-static void drop_pad(Matcher *m, size_t pad)
+/* Return the next unseen pad to which the name at this pad leads. */
+static size_t next_link(const Matcher *m, size_t pad)
 {
-    m->swapped[pad] = false;
+    size_t k = m->next[pad];
+    while (k < m->record->pad_count
+           && (!m->swapped[k] || m->mark[k] != (unsigned char)UNSEEN
+               || !leads(m, pad, k))) {
+        k++;
+    }
+    return k;
+}
+
+static void reach(Matcher *m, size_t pad, size_t *depth)
+{
+    m->mark[pad] = (unsigned char)REACHED;
+    m->next[pad] = 0U;
+    m->stack[*depth] = (unsigned short)pad;
+    *depth += 1U;
+}
+
+/* Follow the names from one pad. Add each pad to order after all pads that its
+ * name reaches. Each pad enters the stack one time. */
+static void follow_names(Matcher *m, size_t start, size_t *done)
+{
+    size_t depth = 0U;
+    reach(m, start, &depth);
+    while (depth > 0U) {
+        size_t pad = m->stack[depth - 1U];
+        size_t link = next_link(m, pad);
+        if (link < m->record->pad_count) {
+            m->next[pad] = (unsigned short)(link + 1U);
+            reach(m, link, &depth);
+        } else {
+            depth--;
+            m->order[*done] = (unsigned short)pad;
+            *done += 1U;
+        }
+    }
+}
+
+/* Add each ungrouped pad whose name leads to this pad. */
+static void add_sources(Matcher *m, size_t pad, size_t *count)
+{
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
-        if (m->swapped[i] && leads(m, pad, i)) {
-            m->in[i]--;
+        if (m->mark[i] == (unsigned char)REACHED && leads(m, i, pad)) {
+            m->mark[i] = (unsigned char)GROUPED;
+            m->stack[*count] = (unsigned short)i;
+            *count += 1U;
         }
-        if (m->swapped[i] && leads(m, i, pad)) {
-            m->out[i]--;
-        }
+    }
+}
+
+/* Collect the pads that lead back to this pad. All of them are also reached
+ * from it. A pad alone is not in a cycle. */
+static void group_pads(Matcher *m, size_t start)
+{
+    size_t count = 1U;
+    m->mark[start] = (unsigned char)GROUPED;
+    m->stack[0] = (unsigned short)start;
+    for (size_t at = 0U; at < count; ++at) {
+        add_sources(m, m->stack[at], &count);
+    }
+    if (count == 1U) {
+        m->swapped[start] = false;
     }
 }
 
 /* Functions changed places only when the names lead back to the first pad: A
  * has the name of B, B has the name of C and C has the name of A. A chain that
  * ends at an unknown or a repeated name is not a proof, because a symbol can
- * use other names than the data sheet. Remove each pad that no name leads to
- * or that leads to no other pad, until only closed exchanges stay. */
+ * use other names than the data sheet. A pad on a path between two cycles is
+ * in no cycle and is also not a proof. The groups are the strongly connected
+ * components of the names (Kosaraju), so the work is bounded by the square of
+ * the pad count. */
 static void find_swaps(Matcher *m)
 {
-    size_t count = start_swaps(m);
+    start_swaps(m);
     if (cp_part_interchangeable(m->record)) {
         for (size_t i = 0U; i < m->record->pad_count; ++i) {
             m->swapped[i] = false;
         }
         return;
     }
+    size_t done = 0U;
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
-        if (m->swapped[i]) {
-            count_links(m, i);
+        if (m->swapped[i] && m->mark[i] == (unsigned char)UNSEEN) {
+            follow_names(m, i, &done);
         }
     }
-    for (size_t round = 0U; round < count; ++round) {
-        size_t pad = 0U;
-        while (pad < m->record->pad_count
-               && (!m->swapped[pad] || (m->out[pad] > 0U && m->in[pad] > 0U))) {
-            pad++;
+    for (size_t i = done; i > 0U; --i) {
+        if (m->mark[m->order[i - 1U]] == (unsigned char)REACHED) {
+            group_pads(m, m->order[i - 1U]);
         }
-        if (pad >= m->record->pad_count) {
-            return;
-        }
-        drop_pad(m, pad);
     }
 }
 
@@ -273,7 +322,6 @@ static void compare_name(Matcher *m, size_t pad)
     Difference d = {"function_unconfirmed", actual->number, pin->function,
                     name};
     if (cp_part_pin_accepts(pin, name)) {
-        m->confirmed++;
         compare_polarity(m, pin, actual);
         if (name[0] == '\0' && pin->polarity > CP_POLARITY_NONE) {
             d.code = "polarity_not_stated";
@@ -401,7 +449,7 @@ static void compare_pin(Matcher *m, size_t index)
     size_t pad = cp_part_find_pad(m->record, actual->number);
     if (pad >= (size_t)CP_PART_MAX_PADS) {
         const Difference d = {"extra_pin", actual->number, "", actual->name};
-        add_finding(&m->match->findings, &d, false);
+        add_finding(&m->match->findings, &d, PROVED);
         return;
     }
     if (m->seen[pad]) {
@@ -409,7 +457,7 @@ static void compare_pin(Matcher *m, size_t index)
         return;
     }
     m->seen[pad] = true;
-    m->first[pad] = index;
+    m->first[pad] = (unsigned short)index;
     const CpPartPin *pin = pad_pin(m, pad);
     if (actual->type != pin->type && !stacked_passive(m, actual, pin->type)) {
         const Difference d = {"electrical_type_mismatch", actual->number,
@@ -497,9 +545,8 @@ static void find_missing(Matcher *m)
     }
 }
 
-/* Without a proved difference, a type or a unit rules a symbol out only when
- * the record also confirms fewer than half of the pin names. */
-static CpMatchStatus style_status(Matcher *m)
+/* Only a proved difference rules a style out. */
+static CpMatchStatus style_status(const Matcher *m)
 {
     const CpFindings *findings = &m->match->findings;
     if (findings->mismatch) {
@@ -507,8 +554,7 @@ static CpMatchStatus style_status(Matcher *m)
     }
     if (findings->type_or_unit) {
         m->match->type_or_unit = true;
-        return m->confirmed * 2U < m->record->pad_count
-            ? CP_MATCH_INCOMPATIBLE : CP_MATCH_UNCONFIRMED;
+        return CP_MATCH_UNCONFIRMED;
     }
     return findings->open ? CP_MATCH_UNCONFIRMED : CP_MATCH_COMPATIBLE;
 }
@@ -520,7 +566,6 @@ static CpMatchStatus match_style(Matcher *m, bool detail)
     findings->mismatch = false;
     findings->open = false;
     findings->type_or_unit = false;
-    m->confirmed = 0U;
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
         m->seen[i] = false;
     }
