@@ -336,9 +336,8 @@ static CpKlibStatus read_pin(CpSexprReader *r, const UnitName *place,
 {
     char keyword[CP_WALK_WORD_CAP];
     PinParts parts;
-    cp_zero_bytes(&parts, sizeof parts);
-    parts.pin.unit = place->unit;
-    parts.pin.style = place->style;
+    parts.pin = (CpKlibPin){.unit = place->unit, .style = place->style};
+    parts.number[0] = '\0';
     CpSexprToken token;
     CpKlibStatus status = cp_walk_next(r, &token);
     if (status != CP_KLIB_OK) {

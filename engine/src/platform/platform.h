@@ -79,6 +79,13 @@ typedef enum {
  * the process. Call it once at process entry, before any output. Child
  * processes keep the disposition that the caller of this process selected. */
 bool cp_platform_output_init(void);
+/* True for path text that this platform passes to the file system unchanged:
+ * UTF-8 without control characters and double quotes on POSIX, and printable
+ * ASCII on Windows, where the adapter uses the ANSI calls. */
+bool cp_platform_path_ok(const char *path);
+/* False when a command-line argument can have other bytes than the user typed.
+ * The Windows C runtime replaces characters outside the ANSI code page. */
+bool cp_platform_arguments_ok(void);
 CpFileKind cp_platform_path_kind(const char *path);
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path);
 bool cp_platform_is_absolute(const char *path);

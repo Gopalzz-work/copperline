@@ -1,3 +1,4 @@
+#include "platform/platform.h"
 #include "requirements_cli.h"
 #include "requirements_input.h"
 #include "status.h"
@@ -51,7 +52,7 @@ static bool cli_path_valid(const char *path)
         return false;
     }
     size_t len = cli_text_len(path, (size_t)CP_PATH_CAP);
-    return (bool)(len > 0U && len < (size_t)CP_PATH_CAP && cp_printable(path));
+    return (bool)(len > 0U && len < (size_t)CP_PATH_CAP && cp_platform_path_ok(path));
 }
 
 static bool cli_known_option(const char *arg)

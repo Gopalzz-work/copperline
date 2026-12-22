@@ -65,11 +65,11 @@ typedef struct {
     CpRoundtripToolchain toolchain;
     bool edit_present;
     char edit_sheet[CP_SHEET_FILE_CAP];
-    char edit_reference[CP_NAME_CAP];
-    char edit_old_value[CP_NAME_CAP];
-    char edit_new_value[CP_NAME_CAP];
+    char edit_reference[CP_TEXT_CAP];
+    char edit_old_value[CP_TEXT_CAP];
+    char edit_new_value[CP_TEXT_CAP];
     size_t edit_instance_sheets[CP_MAX_SHEETS];
-    char edit_instance_references[CP_MAX_SHEETS][CP_NAME_CAP];
+    char edit_instance_references[CP_MAX_SHEETS][CP_TEXT_CAP];
     size_t edit_instance_count;
     bool formats_unchanged;
     bool libraries_unchanged;

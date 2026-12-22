@@ -21,26 +21,17 @@ static void rw_raw(Rw *w, const char *text)
 
 static void rw_json_str(Rw *w, const char *text)
 {
-    static const char hex[] = "0123456789abcdef";
+    char out[CP_JSON_CHAR_CAP];
     if (w == NULL || text == NULL || w->failed) {
         return;
     }
     rw_char(w, '"');
-    for (size_t i = 0U; i < CP_PATH_CAP && !w->failed; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (c == 0U) {
-            break;
-        }
-        if (c == (unsigned char)'"' || c == (unsigned char)'\\') {
-            rw_char(w, '\\');
-            rw_char(w, (char)c);
-        } else if (c < 32U) {
-            rw_raw(w, "\\u00");
-            rw_char(w, hex[((unsigned int)c >> 4U) & 0x0FU]);
-            rw_char(w, hex[(unsigned int)c & 0x0FU]);
-        } else {
-            rw_char(w, (char)c);
-        }
+    size_t i = 0U;
+    size_t used = 1U;
+    while (used > 0U && !w->failed) {
+        used = cp_json_char(&text[i], CP_PATH_CAP - i, out);
+        rw_raw(w, out);
+        i += used;
     }
     rw_char(w, '"');
 }

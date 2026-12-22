@@ -128,8 +128,19 @@ cp_prepare_project("${nonascii_path}")
 cp_snapshot("${nonascii_path}" nonascii_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out12 err12 res12
   inspect "${nonascii_path}" --part R1)
-cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
-  "non-ASCII project path")
+# The POSIX adapter passes UTF-8 paths unchanged. The Windows adapter does not.
+if(WIN32)
+  cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
+    "non-ASCII project path")
+else()
+  cp_assert_eq("${res12}" "0" "non-ASCII project path exit (${out12})")
+  cp_json_assert_eq("${out12}" "10k" "non-ASCII project path" "selection" "value")
+  string(ASCII 194 133 control_suffix)
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out12 err12 res12
+    inspect "${nonascii_path}${control_suffix}" --part R1)
+  cp_expect_error("${res12}" "${out12}" "2" "invalid_input" "usage"
+    "control character in a path")
+endif()
 cp_snapshot("${nonascii_path}" nonascii_after)
 cp_assert_unchanged("${nonascii_before}" "${nonascii_after}"
   "non-ASCII path preservation")
@@ -140,8 +151,13 @@ file(RENAME "${base}/ascii-project-nonascii-file/inspect-mini.kicad_pro"
 cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_before)
 cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out13 err13 res13
   inspect "${base}/ascii-project-nonascii-file" --part R1)
-cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
-  "invalid_project_path" "non-ASCII project file name")
+if(WIN32)
+  cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
+    "invalid_project_path" "non-ASCII project file name")
+else()
+  cp_expect_error("${res13}" "${out13}" "2" "invalid_input"
+    "missing_sheet" "non-ASCII project file name without its sheet")
+endif()
 cp_snapshot("${base}/ascii-project-nonascii-file" nonascii_file_after)
 cp_assert_unchanged("${nonascii_file_before}" "${nonascii_file_after}"
   "non-ASCII file name preservation")

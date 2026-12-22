@@ -92,7 +92,7 @@ function(cp_endings_edit style sheet reference old new stored name)
   file(REMOVE_RECURSE "${copy}")
 endfunction()
 
-string(REPEAT "x" 127 longest)
+string(REPEAT "x" 511 longest)
 foreach(style IN LISTS styles)
   set(source "${FIXTURES}/line-endings/${style}")
   foreach(file IN LISTS files)
@@ -109,6 +109,8 @@ foreach(style IN LISTS styles)
   cp_endings_edit(${style} child.kicad_sch R2 "4k7" "1" "1" shorter)
   cp_endings_edit(${style} child.kicad_sch R2 "4k7" "5k6" "5k6" equal)
   cp_endings_edit(${style} child.kicad_sch R2 "4k7" "\\" "\\\\" escaped)
+  cp_endings_edit(${style} child.kicad_sch R2 "4k7" "1\"a\"" "1\\\"a\\\""
+    quoted)
   cp_endings_edit(${style} child.kicad_sch R2 "4k7" "${longest}" "${longest}"
     longest)
   cp_endings_edit(${style} endings.kicad_sch R1 "10k" "1" "1" shorter)

@@ -58,7 +58,7 @@ typedef struct {
     const CpMcpTool *tool;
     char path[CP_PATH_CAP];
     char other_path[CP_PATH_CAP];
-    char name[CP_NAME_CAP];
+    char name[CP_TEXT_CAP];
     bool flag;
     CpRequirementsCheckRequest requirements;
     CpRequirementEvidence evidence[CP_REQ_OP_MAX_EVIDENCE];

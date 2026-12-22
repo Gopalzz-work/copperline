@@ -1617,7 +1617,7 @@ static bool req_parse_schema(ReqReader *reader)
     if (!req_read_small_string(reader, buffer, sizeof buffer)) {
         return false;
     }
-    if (!cp_text_is(buffer, "copperline.requirements/1")) {
+    if (!cp_text_is(buffer, CP_REQUIREMENTS_SCHEMA)) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_SCHEMA);
     }
     return true;

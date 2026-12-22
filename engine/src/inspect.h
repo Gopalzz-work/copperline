@@ -28,7 +28,7 @@ typedef enum {
 } CpReadStatus;
 
 typedef struct {
-    char name[CP_NAME_CAP];
+    char name[CP_TEXT_CAP];
     char file[CP_SHEET_FILE_CAP];
     char uuid[CP_UUID_CAP];
     char file_uuid[CP_UUID_CAP];
@@ -61,10 +61,10 @@ typedef struct {
     ParsedLabel labels[CP_MAX_LABELS];
     int label_sheet[CP_MAX_LABELS];
     size_t label_count;
-    char net_names[CP_MAX_NETS][CP_NAME_CAP];
+    char net_names[CP_MAX_NETS][CP_TEXT_CAP];
     size_t net_count;
     CpSelectionKind selection_kind;
-    char selection_query[CP_NAME_CAP];
+    char selection_query[CP_TEXT_CAP];
     bool selection_found;
     int selected_part_index;
     CpError error;

@@ -1149,7 +1149,7 @@ static bool load_schema(Loader *l)
     if (!need_text(l, 0, &field)) {
         return false;
     }
-    if (schema[0] != '\0' && !cp_text_is(schema, "copperline.part.v1")) {
+    if (schema[0] != '\0' && !cp_text_is(schema, CP_PART_RECORD_SCHEMA)) {
         return fail(l, cp_json_tree_member(l->tree, 0, "schema"),
                     "unsupported_schema");
     }

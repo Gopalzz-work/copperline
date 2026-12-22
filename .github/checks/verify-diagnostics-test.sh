@@ -80,6 +80,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
   installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_unicode_texts installed_unicode_texts_real_kicad \
   installed_roundtrip_integrity \
   unit_cmake_config \
   installed_posix_descriptors unit_posix_faults \
@@ -193,6 +194,7 @@ for case in installed_roundtrip_synthetic \
   installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad \
   installed_roundtrip_connectivity_real_kicad \
   installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_unicode_texts installed_unicode_texts_real_kicad \
   installed_roundtrip_integrity \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract installed_circuit_json; do

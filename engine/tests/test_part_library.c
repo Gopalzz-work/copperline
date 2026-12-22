@@ -974,7 +974,7 @@ static bool stock_footprint(const char *directory, const char *id)
 static bool sheet_record(void)
 {
     CpPartRecord *r = &g_record;
-    cp_zero_bytes(r, sizeof *r);
+    (void)memset(r, 0, sizeof *r);
     for (size_t i = 0U; i < g_footprint.pad_count; ++i) {
         const CpKlibPad *land = &g_footprint.pads[i];
         if (cp_part_find_pad(r, land->number) < (size_t)CP_PART_MAX_PADS) {

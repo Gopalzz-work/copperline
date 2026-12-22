@@ -8,6 +8,8 @@
 #include "json_tree.h"
 #include "requirements.h"
 
+#define CP_PART_RECORD_SCHEMA "copperline.part.v1"
+
 /* Fixed budgets for one part record. Keep docs/part-evidence.md in step. */
 enum {
     CP_PART_MAX_BYTES = CP_JSON_TREE_MAX_BYTES,

@@ -50,7 +50,7 @@ static bool root_is_valid(const char *root, char out[CP_PATH_CAP])
         out[0] = '\0';
         return true;
     }
-    if (!cp_printable(root) || !cp_platform_canonical(out, root)) {
+    if (!cp_platform_path_ok(root) || !cp_platform_canonical(out, root)) {
         return false;
     }
     if (cp_platform_path_kind(out) != CP_FS_DIR) {
@@ -130,7 +130,7 @@ bool cp_circuit_inspect_text(const char *text, size_t len, // NOLINT(bugprone-ea
 static bool check_request_path(CpCircuitInspect *inspect,
                                const CpCircuitInspectRequest *request)
 {
-    if (!cp_printable(request->path)) {
+    if (!cp_platform_path_ok(request->path)) {
         return inspect_fail(inspect, "invalid_path",
             "The Circuit JSON input path is not a printable local path.",
             RECOVERY_PATH);

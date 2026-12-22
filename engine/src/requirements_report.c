@@ -1,4 +1,5 @@
 #include "requirements_operation.h"
+#include "text.h"
 
 typedef struct {
     char *out;
@@ -66,16 +67,9 @@ static void rw_bool(ReqWriter *w, bool value)
     rw_raw(w, value ? "true" : "false");
 }
 
-static void rw_hex_escape(ReqWriter *w, unsigned char value)
-{
-    static const char hex[] = "0123456789abcdef";
-    rw_raw(w, "\\u00");
-    rw_char(w, hex[((unsigned int)value >> 4U) & 0x0FU]);
-    rw_char(w, hex[(unsigned int)value & 0x0FU]);
-}
-
 static void rw_string(ReqWriter *w, const char *text, size_t cap)
 {
+    char out[CP_JSON_CHAR_CAP];
     if (w->failed) {
         return;
     }
@@ -84,23 +78,14 @@ static void rw_string(ReqWriter *w, const char *text, size_t cap)
         return;
     }
     rw_char(w, '"');
-    bool terminated = false;
-    for (size_t i = 0U; i < cap; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (c == 0U) {
-            terminated = true;
-            break;
-        }
-        if (c == (unsigned char)'"' || c == (unsigned char)'\\') {
-            rw_char(w, '\\');
-            rw_char(w, (char)c);
-        } else if (c < 32U) {
-            rw_hex_escape(w, c);
-        } else {
-            rw_char(w, (char)c);
-        }
+    size_t i = 0U;
+    size_t used = 1U;
+    while (used > 0U && !w->failed) {
+        used = cp_json_char(&text[i], cap - i, out);
+        rw_raw(w, out);
+        i += used;
     }
-    if (!terminated) {
+    if (i >= cap) {
         w->failed = true;
         return;
     }
@@ -508,7 +493,7 @@ bool cp_requirements_check_write_json(const CpRequirementsCheckResult *result,
     rw_init(&w, out, cap);
     rw_char(&w, '{');
     bool first = true;
-    rw_pair_str(&w, &first, "schema", "copperline.requirements.v1", 32U);
+    rw_pair_str(&w, &first, "schema", CP_REQUIREMENTS_REPORT_SCHEMA, 32U);
     rw_pair_str(&w, &first, "operation", "check_requirements", 32U);
     rw_char(&w, ',');
     if (result->status == CP_REQ_OP_OK) {

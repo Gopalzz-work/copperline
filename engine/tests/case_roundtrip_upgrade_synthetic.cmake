@@ -77,8 +77,8 @@ function(cp_upgrade_fill_to_total directory target_size)
   set(index 1)
   while(written LESS remaining)
     math(EXPR left "${remaining}-${written}")
-    if(left GREATER 8388608)
-      set(chunk 8388608)
+    if(left GREATER 16777216)
+      set(chunk 16777216)
     else()
       set(chunk "${left}")
     endif()
@@ -1316,7 +1316,7 @@ cp_snapshot("${base}/r4-ambiguous-src" r4_ambiguous_after)
 cp_assert_unchanged("${r4_ambiguous_before}" "${r4_ambiguous_after}"
   "R4 ambiguous directory source preservation")
 
-# R5: the rendered toolchain profile counts toward the 32 MiB output budget for
+# R5: the rendered toolchain profile counts toward the 64 MiB output budget for
 # new profile files and for replacements of an existing smaller profile.
 cp_prepare_roundtrip_project("${base}/r5-probe-src")
 cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
@@ -1329,7 +1329,7 @@ if(r5_profile_len LESS 1)
 endif()
 
 cp_prepare_roundtrip_project("${base}/r5-np-exact-src")
-math(EXPR r5_np_target "33554432-${r5_profile_len}")
+math(EXPR r5_np_target "67108864-${r5_profile_len}")
 cp_upgrade_fill_to_total("${base}/r5-np-exact-src" "${r5_np_target}")
 cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
   out_r5ne err_r5ne res_r5ne
@@ -1339,10 +1339,10 @@ cp_assert_empty_stderr("${err_r5ne}" "R5 no-profile exact boundary")
 cp_json_assert_on("${out_r5ne}" "R5 no-profile exact ok" "ok")
 cp_assert_published("${base}/copy-r5-np-exact" "R5 no-profile exact")
 cp_upgrade_tree_bytes("${base}/copy-r5-np-exact" r5_np_exact_bytes)
-cp_assert_eq("${r5_np_exact_bytes}" "33554432" "R5 no-profile exact output bytes")
+cp_assert_eq("${r5_np_exact_bytes}" "67108864" "R5 no-profile exact output bytes")
 
 cp_prepare_roundtrip_project("${base}/r5-np-over-src")
-math(EXPR r5_np_over_target "33554433-${r5_profile_len}")
+math(EXPR r5_np_over_target "67108865-${r5_profile_len}")
 cp_upgrade_fill_to_total("${base}/r5-np-over-src" "${r5_np_over_target}")
 cp_snapshot("${base}/r5-np-over-src" r5_np_over_before)
 cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
@@ -1365,7 +1365,7 @@ endif()
 cp_prepare_roundtrip_project("${base}/r5-replace-exact-src")
 file(WRITE "${base}/r5-replace-exact-src/copperline-toolchain.json"
   "${r5_old_profile}")
-math(EXPR r5_replace_target "33554432-${r5_profile_len}")
+math(EXPR r5_replace_target "67108864-${r5_profile_len}")
 math(EXPR r5_replace_source_total "${r5_replace_target}+${r5_old_len}")
 cp_upgrade_fill_to_total("${base}/r5-replace-exact-src" "${r5_replace_source_total}")
 cp_run_stub("${base}/stub-official" "${base}/empty" "${base}/cwd"
@@ -1380,14 +1380,14 @@ cp_json_assert_eq("${out_r5re}" "copperline-toolchain.json"
   "R5 replacement changed profile" "changed_files" 0)
 cp_assert_published("${base}/copy-r5-replace-exact" "R5 replacement exact")
 cp_upgrade_tree_bytes("${base}/copy-r5-replace-exact" r5_re_exact_bytes)
-cp_assert_eq("${r5_re_exact_bytes}" "33554432" "R5 replacement exact output bytes")
+cp_assert_eq("${r5_re_exact_bytes}" "67108864" "R5 replacement exact output bytes")
 
 cp_prepare_roundtrip_project("${base}/r5-replace-over-src")
 file(WRITE "${base}/r5-replace-over-src/copperline-toolchain.json"
   "${r5_old_profile}")
-math(EXPR r5_replace_over_target "33554432-${r5_profile_len}")
+math(EXPR r5_replace_over_target "67108864-${r5_profile_len}")
 math(EXPR r5_replace_over_total "${r5_replace_over_target}+${r5_old_len}+1")
-if(r5_replace_over_total GREATER 33554432)
+if(r5_replace_over_total GREATER 67108864)
   message(FATAL_ERROR "R5 replacement over source fixture exceeds source budget")
 endif()
 cp_upgrade_fill_to_total("${base}/r5-replace-over-src" "${r5_replace_over_total}")

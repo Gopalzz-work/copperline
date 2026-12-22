@@ -16,12 +16,12 @@ typedef struct {
 } GuardedPath;
 
 typedef struct {
-    char ref_ok[CP_NAME_CAP];
-    char ref_over[CP_NAME_CAP + 1U];
-    char value_ok[CP_NAME_CAP];
-    char value_over[CP_NAME_CAP + 1U];
-    char lib_ok[CP_LIB_ID_CAP];
-    char lib_over[CP_LIB_ID_CAP + 1U];
+    char ref_ok[CP_TEXT_CAP];
+    char ref_over[CP_TEXT_CAP + 1U];
+    char value_ok[CP_TEXT_CAP];
+    char value_over[CP_TEXT_CAP + 1U];
+    char lib_ok[CP_SHEET_ID_CAP];
+    char lib_over[CP_SHEET_ID_CAP + 1U];
     char footprint_ok[CP_FOOTPRINT_CAP];
     char footprint_over[CP_FOOTPRINT_CAP + 1U];
     char path_ok[CP_INSTANCE_CAP];
@@ -814,6 +814,166 @@ static int run_name_scan_tests(void)
     return failures;
 }
 
+typedef struct {
+    const char *text;
+    const char *value;
+    CpSexprStatus status;
+    const char *label;
+} TextRow;
+
+/* The text is a part value in the file. value is the decoded text. */
+static const TextRow text_rows[] = {
+    {"4k7 \\\"1%\\\" \xCE\xA9", "4k7 \"1%\" \xCE\xA9", CP_SEXPR_OK, "value quote and omega"},
+    {"\xC2\xB5 \xC2\xB1 \xC2\xB0", "\xC2\xB5 \xC2\xB1 \xC2\xB0", CP_SEXPR_OK, "value signs"},
+    {"a\\\\b\tc", "a\\b\tc", CP_SEXPR_OK, "value backslash and raw tab"},
+    {"a\\nb\\rc\\td", "a\nb\rc\td", CP_SEXPR_OK, "value line breaks"},
+    {"\xE2\x80\xAEx", "\xE2\x80\xAEx", CP_SEXPR_OK, "value bidirectional"},
+    {"\xF0\x9F\x98\x80", "\xF0\x9F\x98\x80", CP_SEXPR_OK, "value four bytes"},
+    {"\xFF", "", CP_SEXPR_MALFORMED, "value invalid byte"},
+    {"\xC0\xA9", "", CP_SEXPR_MALFORMED, "value overlong form"},
+    {"\xED\xA0\x80", "", CP_SEXPR_MALFORMED, "value surrogate"},
+    {"\xE2\x82", "", CP_SEXPR_MALFORMED, "value incomplete character"},
+    {"a\x01", "", CP_SEXPR_MALFORMED, "value control byte"},
+    {"a\nb", "", CP_SEXPR_MALFORMED, "value raw line feed"},
+    {"a\x7F", "", CP_SEXPR_FIELD, "value delete character"},
+    {"a\xC2\x85", "", CP_SEXPR_FIELD, "value C1 control"},
+    {"a\\q", "", CP_SEXPR_MALFORMED, "value unknown escape"}
+};
+
+static CpSexprStatus parse_one_part(const char *value, const char *label,
+                                    ParsedPart *part, ParsedLabel *net)
+{
+    char text[2048];
+    CpText t;
+    ParsedChildSheet children[1];
+    SheetParseResult result;
+    fill_bytes(&result, sizeof result, 0U);
+    result.children = children;
+    result.child_cap = 1U;
+    result.parts = part;
+    result.part_cap = 1U;
+    result.labels = net;
+    result.label_cap = 1U;
+    cp_text_init(&t, text, sizeof text);
+    cp_text_add(&t, "(kicad_sch (version 20260306) (uuid \"u\") "
+        "(symbol (lib_id \"D:R\") (property \"Reference\" \"R1\") "
+        "(property \"\xC3\x9C\xC3\x9F \\\"1\\\"\" \"a\tb\") (property \"Value\" \"");
+    cp_text_add(&t, value);
+    cp_text_add(&t, "\")) (label \"");
+    cp_text_add(&t, label);
+    cp_text_add(&t, "\"))");
+    return t.failed ? CP_SEXPR_LIMIT : cp_sheet_parse(text, t.len, "/u", &result);
+}
+
+static int run_sheet_text_tests(void)
+{
+    ParsedPart part;
+    ParsedLabel net;
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof text_rows / sizeof text_rows[0]; ++i) {
+        const TextRow *row = &text_rows[i];
+        CpSexprStatus status = parse_one_part(row->text, "N", &part, &net);
+        failures += check_cond(status == row->status, row->label, "status differs");
+        failures += check_cond(status != CP_SEXPR_OK
+            || strcmp(part.value, row->value) == 0, row->label, "text differs");
+    }
+    /* A name has one line. A label is compared by its bytes: the two forms of
+     * the same letter are different names. */
+    failures += check_cond(parse_one_part("1", "a\\nb", &part, &net) == CP_SEXPR_FIELD
+        && parse_one_part("1", "a\tb", &part, &net) == CP_SEXPR_FIELD,
+        "label line break", "accepted");
+    failures += check_cond(parse_one_part("1", "\xC3\xA9 \\\"A\\\"", &part, &net)
+        == CP_SEXPR_OK && strcmp(net.name, "\xC3\xA9 \"A\"") == 0
+        && !cp_text_is(net.name, "e\xCC\x81 \"A\""), "label text", "differs");
+    /* 127 characters of four bytes are 508 bytes. */
+    char wide[CP_TEXT_CAP + 1];
+    CpText t;
+    cp_text_init(&t, wide, sizeof wide);
+    for (size_t i = 0U; i < 127U; ++i) {
+        cp_text_add(&t, "\xF0\x9F\x98\x80");
+    }
+    failures += check_cond(parse_one_part(wide, wide, &part, &net) == CP_SEXPR_OK
+        && strcmp(part.value, wide) == 0 && strcmp(net.name, wide) == 0,
+        "127 wide characters", "refused or cut");
+    cp_text_add(&t, "\xF0\x9F\x98\x80");
+    failures += check_cond(parse_one_part(wide, "N", &part, &net) == CP_SEXPR_LIMIT,
+        "128 wide characters", "accepted");
+    return failures;
+}
+
+/* A replaced value reads back as the same text, whatever stands after it. */
+static int run_value_edit_tests(void)
+{
+    static const char *const values[] = {"4k7 \"1%\" \xCE\xA9", "a\\", "\\\"", "\"",
+        "a\nb\rc\td", "\xE2\x80\xAE\xC2\xB1", "x"};
+    static const char *const refused[] = {"", "a\x01", "a\x7F", "\xC2\x9F", "\xFF"};
+    static const char start[] = "(kicad_sch (version 1) (uuid \"u\") "
+        "(symbol (lib_id \"D:R\") (property \"Reference\" \"\xCE\xA9\") "
+        "(property \"Value\" \"old \\\"\xC2\xB5\\\"\") (note \"\xC3\xA9\")))";
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof values / sizeof values[0]; ++i) {
+        char buffer[512];
+        CpEditSpan span;
+        CpSexprStatus status = CP_SEXPR_OK;
+        size_t len = strlen(start);
+        bool ok = cp_copy(buffer, sizeof buffer, start)
+            && cp_sheet_find_value(buffer, len, "/u", "\xCE\xA9", &span, &status)
+                == CP_EDIT_FOUND
+            && cp_text_is(span.old_value, "old \"\xC2\xB5\"")
+            && cp_sheet_replace_value(buffer, sizeof buffer, len, &span, values[i],
+                                      &len) == CP_EDIT_FOUND
+            && cp_sheet_find_value(buffer, len, "/u", "\xCE\xA9", &span, &status)
+                == CP_EDIT_FOUND
+            && cp_text_is(span.old_value, values[i]);
+        failures += check_cond(ok, "value edit", values[i]);
+    }
+    for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
+        char buffer[512];
+        CpEditSpan span = {1U, 1U, {0}};
+        size_t len = 2U;
+        buffer[0] = '\0';
+        failures += check_cond(cp_sheet_replace_value(buffer, sizeof buffer, 2U, &span,
+            refused[i], &len) == CP_EDIT_ERROR, "value edit", "control accepted");
+    }
+    return failures;
+}
+
+typedef struct {
+    const char *text;
+    const char *json;
+} JsonRow;
+
+static int run_json_char_tests(void)
+{
+    static const JsonRow rows[] = {
+        {"a", "a"}, {"\"", "\\\""}, {"\\", "\\\\"}, {"\n", "\\u000a"},
+        {"\x7F", "\\u007f"}, {"\xC2\x85", "\\u0085"}, {"\xC2\xA0", "\\u00a0"},
+        {"\xCE\xA9", "\xCE\xA9"}, {"\xC2\xB5", "\xC2\xB5"},
+        {"\xE2\x80\x8B", "\\u200b"}, {"\xE2\x80\x8F", "\\u200f"},
+        {"\xE2\x80\xAA", "\\u202a"}, {"\xE2\x80\xAE", "\\u202e"},
+        {"\xE2\x81\xA6", "\\u2066"}, {"\xE2\x81\xA9", "\\u2069"},
+        {"\xE2\x80\xA8", "\\u2028"}, {"\xEF\xBB\xBF", "\\ufeff"},
+        {"\xD8\x9C", "\\u061c"}, {"\xEF\xBF\xBE", "\\ufffe"},
+        {"\xE2\x80\x90", "\xE2\x80\x90"}, {"\xE2\x82\xAC", "\xE2\x82\xAC"},
+        {"\xF3\xA0\x81\x81", "\\udb40\\udc41"},
+        {"\xF0\x9F\x98\x80", "\xF0\x9F\x98\x80"},
+        {"\xFF", "\\ufffd"}, {"\xE2\x82", "\\ufffd"}, {"\xC0\xA9", "\\ufffd"}
+    };
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        char out[CP_JSON_CHAR_CAP];
+        size_t used = cp_json_char(rows[i].text, 4U, out);
+        failures += check_cond(used > 0U && strcmp(out, rows[i].json) == 0,
+                               "json character", rows[i].json);
+    }
+    failures += check_cond(cp_text_is_path("a\xC3\xA9/b") && !cp_text_is_path("a\"")
+        && !cp_text_is_path("a\tb") && !cp_text_is_path("a\xFF")
+        && cp_text_is_name("a\"") && !cp_text_is_name("")
+        && cp_is_relative_name("a\xC3\xA9/b") && !cp_is_relative_name("a/../b")
+        && !cp_is_relative_name("a\\b"), "path text", "rule differs");
+    return failures;
+}
+
 int main(void)
 {
     char base[CP_PATH_CAP + 1];
@@ -865,6 +1025,9 @@ int main(void)
     failures += run_connection_tests();
     failures += run_power_semantics_test();
     failures += run_name_scan_tests();
+    failures += run_sheet_text_tests();
+    failures += run_value_edit_tests();
+    failures += run_json_char_tests();
 
     if (failures != 0) {
         return 1;

@@ -193,12 +193,10 @@ static void fuzz_requirements(size_t len, unsigned *sink)
 
 static void fuzz_sheet(size_t len, unsigned *sink)
 {
-    ParsedChildSheet children[CP_MAX_SHEETS];
-    ParsedPart parts[CP_MAX_PARTS];
-    ParsedLabel labels[CP_MAX_LABELS];
-    clear_bytes(children, sizeof children);
-    clear_bytes(parts, sizeof parts);
-    clear_bytes(labels, sizeof labels);
+    /* Too large for the stack. The counts of the result limit each read. */
+    static ParsedChildSheet children[CP_MAX_SHEETS];
+    static ParsedPart parts[CP_MAX_PARTS];
+    static ParsedLabel labels[CP_MAX_LABELS];
     SheetParseResult result;
     clear_bytes(&result, sizeof result);
     result.children = children;

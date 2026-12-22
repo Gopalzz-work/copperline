@@ -71,7 +71,7 @@ static bool component_ok(const char *name, size_t length, CpError *error)
 
 static bool syntax_ok(const char *path, CpError *error)
 {
-    if (!cp_printable(path)) {
+    if (!cp_platform_path_ok(path)) {
         return refuse(error, "invalid_path",
             "The path is empty, too long or has unsupported characters.");
     }

@@ -21,26 +21,17 @@ static void cw_raw(Cw *w, const char *text)
 
 static void cw_json_str(Cw *w, const char *text, size_t cap)
 {
-    static const char hex[] = "0123456789abcdef";
+    char out[CP_JSON_CHAR_CAP];
     if (w == NULL || text == NULL || w->failed) {
         return;
     }
     cw_char(w, '"');
-    for (size_t i = 0U; i < cap && !w->failed; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (c == 0U) {
-            break;
-        }
-        if (c == (unsigned char)'"' || c == (unsigned char)'\\') {
-            cw_char(w, '\\');
-            cw_char(w, (char)c);
-        } else if (c < 32U) {
-            cw_raw(w, "\\u00");
-            cw_char(w, hex[((unsigned int)c >> 4U) & 0x0FU]);
-            cw_char(w, hex[(unsigned int)c & 0x0FU]);
-        } else {
-            cw_char(w, (char)c);
-        }
+    size_t i = 0U;
+    size_t used = 1U;
+    while (used > 0U && !w->failed) {
+        used = cp_json_char(&text[i], cap - i, out);
+        cw_raw(w, out);
+        i += used;
     }
     cw_char(w, '"');
 }

@@ -23,16 +23,16 @@ typedef enum {
 } CpLabelKind;
 
 typedef struct {
-    char name[CP_NAME_CAP];
+    char name[CP_TEXT_CAP];
     char file[CP_SHEET_FILE_CAP];
     char uuid[CP_UUID_CAP];
     char page[16];
 } ParsedChildSheet;
 
 typedef struct {
-    char reference[CP_NAME_CAP];
-    char value[CP_NAME_CAP];
-    char library_id[CP_LIB_ID_CAP];
+    char reference[CP_TEXT_CAP];
+    char value[CP_TEXT_CAP];
+    char library_id[CP_SHEET_ID_CAP];
     char footprint[CP_FOOTPRINT_CAP];
     char uuid[CP_UUID_CAP];
     unsigned unit;
@@ -40,7 +40,7 @@ typedef struct {
 
 typedef struct {
     CpLabelKind kind;
-    char name[CP_NAME_CAP];
+    char name[CP_TEXT_CAP];
 } ParsedLabel;
 
 typedef enum {
@@ -55,7 +55,7 @@ typedef enum {
 typedef struct {
     size_t content_start;
     size_t content_end;
-    char old_value[CP_NAME_CAP];
+    char old_value[CP_TEXT_CAP];
 } CpEditSpan;
 
 typedef struct {
@@ -134,10 +134,14 @@ CpEditStatus cp_sheet_find_value(const char *text, size_t len,
 /* Read the reference of the symbol with its Value content at value_start, as
  * seen from another instance path of the same sheet file. */
 CpEditStatus cp_sheet_value_reference(const char *text, size_t len,
-    const char *sheet_path, size_t value_start, char reference[CP_NAME_CAP],
+    const char *sheet_path, size_t value_start, char reference[CP_TEXT_CAP],
     CpSexprStatus *sexpr_status);
 
 /* Replace the span content in place with the escaped new value. */
+/* Write the text that KiCad writes for one byte of a string: an escape for a
+ * double quote, a backslash, a line feed and a carriage return, or the same
+ * byte. Return true for an escape. */
+bool cp_sheet_escape_char(char value, char out[3]);
 CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     const CpEditSpan *span, const char *new_value, size_t *new_len);
 

@@ -1,3 +1,4 @@
+#include "platform/platform.h"
 #include "schem_cli.h"
 #include "schem_run.h"
 #include "text.h"
@@ -19,7 +20,7 @@ static bool value_ok(const char *value)
         length++;
     }
     return (bool)(length > 0U && length < (size_t)CP_PATH_CAP
-                  && value[0] != '-' && cp_printable(value));
+                  && value[0] != '-' && cp_platform_path_ok(value));
 }
 
 static int write_help(FILE *out)

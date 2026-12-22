@@ -162,6 +162,7 @@ jobs:
             installed_settings installed_roundtrip_synthetic \
             installed_roundtrip_upgrade_synthetic \
             installed_roundtrip_shared_sheets \
+            installed_unicode_texts \
             installed_roundtrip_line_endings \
             installed_roundtrip_integrity installed_posix_descriptors \
             unit_cmake_config unit_posix_faults \

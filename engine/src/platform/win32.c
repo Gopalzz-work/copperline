@@ -510,6 +510,35 @@ bool cp_test_normalize_final_path(const wchar_t *full, size_t count,
 }
 #endif
 
+bool cp_platform_path_ok(const char *path)
+{
+    return cp_printable(path);
+}
+
+bool cp_platform_arguments_ok(void)
+{
+    enum { MAX_COMMAND_LINE = 32768 };
+    const wchar_t *line = GetCommandLineW();
+    if (line == NULL) {
+        return false;
+    }
+    /* Skip the program name: its directory can have any name. */
+    bool quoted = false;
+    size_t at = 0U;
+    while (at < (size_t)MAX_COMMAND_LINE && line[at] != L'\0'
+           && (quoted || (line[at] != L' ' && line[at] != L'\t'))) {
+        quoted = (bool)(quoted != (line[at] == L'"'));
+        at++;
+    }
+    while (at < (size_t)MAX_COMMAND_LINE && line[at] != L'\0') {
+        if (line[at] > (wchar_t)126) {
+            return false;
+        }
+        at++;
+    }
+    return (bool)(at < (size_t)MAX_COMMAND_LINE);
+}
+
 CpFileKind cp_platform_path_kind(const char *path)
 {
     if (!cp_printable(path)) {

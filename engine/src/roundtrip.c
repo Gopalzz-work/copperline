@@ -113,8 +113,7 @@ void cp_roundtrip_result_init(CpRoundtripResult *result)
     if (result == NULL) {
         return;
     }
-    CpRoundtripResult empty = {0};
-    *result = empty;
+    cp_zero_bytes(result, sizeof *result);
     result->mode = CP_RT_MODE_ROUND_TRIP;
     result->formats_unchanged = true;
     result->libraries_unchanged = true;
@@ -533,7 +532,7 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
                                 char dest[CP_PATH_CAP], CpError *error)
 {
     char raw_parent[CP_PATH_CAP];
-    if (!cp_printable(copy_path)
+    if (!cp_platform_path_ok(copy_path)
         || !rt_split_copy_path(copy_path, raw_parent, dest_base)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must name a new directory below an existing parent.");
@@ -809,7 +808,7 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
     }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
-            "A schematic sheet exceeds the documented 128 KiB read budget.");
+            "A schematic sheet exceeds the documented 16 MiB read budget.");
     }
     if (read != CP_READ_OK) {
         return rt_set_input(error, "unreadable_sheet", "The edit sheet cannot be read.");
@@ -826,7 +825,7 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
         CP_MAX_SHEET_BYTES + 1U, len, &state->edit_span, state->edit_value, &new_len);
     if (edited == CP_EDIT_LIMIT) {
         return rt_set_limit(error,
-            "The edited schematic exceeds the documented 128 KiB sheet budget.");
+            "The edited schematic exceeds the documented 16 MiB sheet budget.");
     }
     if (edited != CP_EDIT_FOUND) {
         return rt_set_input(error, "invalid_target", "The edit cannot be applied to the target field.");
@@ -1415,17 +1414,18 @@ static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *er
         return rt_set_input(error, "usage",
             "Provide --edit-sheet, --edit-ref and --edit-value together.");
     }
-    size_t value_len = rt_text_len(request->edit_value, CP_NAME_CAP);
-    if (value_len >= CP_NAME_CAP) {
-        return rt_set_limit(error, "The edit value exceeds the documented name budget.");
+    size_t value_len = rt_text_len(request->edit_value, CP_TEXT_CAP);
+    if (value_len >= CP_TEXT_CAP) {
+        return rt_set_limit(error, "The edit value exceeds the documented text budget.");
     }
-    if (value_len == 0U || !cp_printable(request->edit_value)) {
+    if (value_len == 0U
+        || !cp_text_clean(request->edit_value, CP_TEXT_CAP, CP_TEXT_FIELD)) {
         return rt_set_input(error, "invalid_value",
-            "The edit value must be nonempty printable ASCII without a double quote.");
+            "The edit value must be nonempty valid UTF-8. A tab and a line break are the only control characters that it can have.");
     }
-    size_t ref_len = rt_text_len(request->edit_reference, CP_NAME_CAP);
-    if (ref_len == 0U || ref_len >= CP_NAME_CAP
-        || !cp_printable(request->edit_reference)
+    size_t ref_len = rt_text_len(request->edit_reference, CP_TEXT_CAP);
+    if (ref_len == 0U || ref_len >= CP_TEXT_CAP
+        || !cp_text_is_name(request->edit_reference)
         || !cp_is_relative_name(request->edit_sheet)) {
         return rt_set_input(error, "invalid_target",
             "The edit sheet or reference is not a valid project-relative target.");
@@ -1447,7 +1447,7 @@ static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
     }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
-            "A schematic sheet exceeds the documented 128 KiB read budget.");
+            "A schematic sheet exceeds the documented 16 MiB read budget.");
     }
     if (read != CP_READ_OK) {
         return rt_set_input(error, "unreadable_sheet", "The edit sheet cannot be read.");
@@ -1612,7 +1612,7 @@ static bool rt_check_edit_size(CpContext *context, const CpRoundtripRequest *req
         CP_MAX_SHEET_BYTES + 1U, len, &plan->edit_span, request->edit_value, &new_len);
     if (checked == CP_EDIT_LIMIT) {
         return rt_set_limit(error,
-            "The edited schematic exceeds the documented 128 KiB sheet budget.");
+            "The edited schematic exceeds the documented 16 MiB sheet budget.");
     }
     if (checked != CP_EDIT_FOUND) {
         return rt_set_input(error, "invalid_target",
@@ -1655,9 +1655,9 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
     plan->edit_has_span = true;
     result->edit_present = true;
     if (!cp_copy(result->edit_sheet, CP_SHEET_FILE_CAP, plan->sheet_files[sheet_index])
-        || !cp_copy(result->edit_reference, CP_NAME_CAP, request->edit_reference)
-        || !cp_copy(result->edit_old_value, CP_NAME_CAP, plan->edit_span.old_value)
-        || !cp_copy(result->edit_new_value, CP_NAME_CAP, request->edit_value)) {
+        || !cp_copy(result->edit_reference, CP_TEXT_CAP, request->edit_reference)
+        || !cp_copy(result->edit_old_value, CP_TEXT_CAP, plan->edit_span.old_value)
+        || !cp_copy(result->edit_new_value, CP_TEXT_CAP, request->edit_value)) {
         return rt_set_limit(error, "The edit report exceeds the documented name budget.");
     }
     plan->source_digest = rt_compute_digest(context, result);
@@ -2083,17 +2083,17 @@ typedef struct {
     bool edit_changed;
 } StagedVerify;
 
-/* Compare an escaped text with a value: only a backslash gets an escape. */
+/* Compare the text of a sheet with the escaped form of a value. */
 static bool rt_escaped_is(const char *text, size_t len, const char *value)
 {
     size_t used = 0U;
-    for (size_t i = 0U; i < CP_NAME_CAP && value[i] != '\0'; ++i) {
-        size_t escape = value[i] == '\\' ? 1U : 0U;
-        if (len - used <= escape || (escape == 1U && text[used] != '\\')
-            || text[used + escape] != value[i]) {
+    for (size_t i = 0U; i < CP_TEXT_CAP && value[i] != '\0'; ++i) {
+        char escaped[3];
+        size_t width = cp_sheet_escape_char(value[i], escaped) ? 2U : 1U;
+        if (len - used < width || !rt_bytes_equal(&text[used], width, escaped, width)) {
             return false;
         }
-        used += escape + 1U;
+        used += width;
     }
     return (bool)(used == len);
 }
@@ -2756,13 +2756,12 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     }
     cp_roundtrip_result_init(result);
     result->mode = request->mode;
-    ProjectTree tree = {.files = {{0}}, .file_count = 0U, .dirs = {{0}},
-                        .dir_count = 0U, .total_bytes = 0ULL,
-                        .board_present = false};
-    RoundtripPlan plan = {.sheet_files = {{0}}, .sheet_file_count = 0U,
-        .sheet_formats = {0},
-        .source_digest = {0U, 0U, 0U, 0U, 0U}, .edit_sheet_index = 0U,
-        .edit_span = {0U, 0U, {0}}, .edit_has_span = false};
+    /* Too large for the stack. The engine has one thread, and each run clears
+     * them first. */
+    static ProjectTree tree;
+    static RoundtripPlan plan;
+    cp_zero_bytes(&tree, sizeof tree);
+    cp_zero_bytes(&plan, sizeof plan);
     if (!cp_project_open(context, request->project_path, CP_SHEET_FORMATS_UPGRADE,
                          &context->error)) {
         return false;

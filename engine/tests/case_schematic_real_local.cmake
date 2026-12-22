@@ -69,8 +69,7 @@ file(GLOB rescue "${base}/saved/*rescue*")
 cp_assert_eq("${rescue}" "" "switch: no rescue library")
 
 # K3: the same project with sheets in the format of KiCad 9. The conversion copy keeps the
-# nets, the fields and the identifiers, and the old files stay. The commands
-# inspect and roundtrip do not read a quotation mark in a value.
+# nets, the fields and the identifiers, and the old files stay.
 file(COPY "${base}/moved/" DESTINATION "${base}/old")
 file(REMOVE_RECURSE "${base}/old/copperline-review")
 file(GLOB old "${base}/old/copperline-*.json" "${base}/old/*.kicad_prl")
@@ -84,10 +83,8 @@ foreach(file IN LISTS old)
   string(REPLACE "(version 20260306)" "(version 20250114)" text "${text}")
   string(REPLACE "(generator_version \"10.0\")" "(generator_version \"9.0\")"
     text "${text}")
-  string(REPLACE "4k7 \\\"1%\\\"" "4k7" text "${text}")
   file(WRITE "${file}" "${text}")
 endforeach()
-string(REPLACE "4k7 \"1%\"" "4k7" components "${components}")
 cp_snapshot("${base}/old" before)
 copperline("upgrade" 0 roundtrip "${base}/old" --copy "${base}/new" --convert)
 cp_snapshot("${base}/old" after)

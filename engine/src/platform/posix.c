@@ -329,7 +329,7 @@ static bool posix_name_ok(const char *name)
 {
     if (name == NULL || name[0] == '\0' || name[0] == '/'
         || cp_text_is(name, ".") || cp_text_is(name, "..")
-        || !cp_printable(name)) {
+        || !cp_text_is_path(name)) {
         return false;
     }
     for (size_t i = 0U; i < CP_NAME_CAP; ++i) {
@@ -350,10 +350,20 @@ static void close_quiet(int fd)
     }
 }
 
+bool cp_platform_path_ok(const char *path)
+{
+    return cp_text_is_path(path);
+}
+
+bool cp_platform_arguments_ok(void)
+{
+    return true;
+}
+
 CpFileKind cp_platform_path_kind(const char *path)
 {
     struct stat info = {0};
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_FS_ERROR;
     }
     if (stat(path, &info) != 0) {
@@ -378,10 +388,10 @@ bool cp_platform_is_absolute(const char *path)
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path)
 {
     char resolved[4096] = {0};
-    if (out == NULL || !cp_printable(path) || realpath(path, resolved) == NULL) {
+    if (out == NULL || !cp_text_is_path(path) || realpath(path, resolved) == NULL) {
         return false;
     }
-    return (bool)(cp_printable(resolved) && cp_copy(out, CP_PATH_CAP, resolved));
+    return (bool)(cp_text_is_path(resolved) && cp_copy(out, CP_PATH_CAP, resolved));
 }
 
 bool cp_platform_paths_equal(const char *left, const char *right)
@@ -494,7 +504,7 @@ static void add_found(CpDiscoveredCli *out, size_t max, size_t *count,
     char canonical_path[CP_PATH_CAP];
     const char *source = standard_root ? "standard_root" : "path";
     if (out == NULL || count == NULL || *count >= max || path == NULL
-        || !cp_printable(path) || !cp_platform_is_absolute(path)
+        || !cp_text_is_path(path) || !cp_platform_is_absolute(path)
         || !cp_platform_canonical(canonical_path, path)) {
         return;
     }
@@ -560,7 +570,7 @@ static void try_path_entry(CpDiscoveredCli *out, size_t max, size_t *count,
         dir[i] = value[start + i];
     }
     dir[end - start] = '\0';
-    if (cp_platform_is_absolute(dir) && cp_printable(dir)
+    if (cp_platform_is_absolute(dir) && cp_text_is_path(dir)
         && cp_path_join(candidate, dir, "kicad-cli")
         && cp_platform_path_kind(candidate) == CP_FS_FILE) {
         add_found(out, max, count, candidate, false);
@@ -660,7 +670,7 @@ CpScanStatus cp_platform_list_names(const char *directory,
     if (count != NULL) {
         *count = 0U;
     }
-    if (directory == NULL || names == NULL || max == 0U || !cp_printable(directory)) {
+    if (directory == NULL || names == NULL || max == 0U || !cp_text_is_path(directory)) {
         return CP_SCAN_ERROR;
     }
     int dir_fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -728,7 +738,7 @@ CpFileResult cp_platform_file_open(CpPlatformFile *file, const char *root, // NO
     file->handle = NULL;
     file->writable = false;
     file->name[0] = '\0';
-    if (!cp_printable(path) || cp_platform_interrupted()) {
+    if (!cp_text_is_path(path) || cp_platform_interrupted()) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -824,7 +834,7 @@ bool cp_platform_file_close(CpPlatformFile *file)
 
 CpDirResult cp_platform_mkdir(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_DIR_ERROR;
     }
     if (mkdir(path, 0755) == 0) {
@@ -885,7 +895,7 @@ CpFileResult cp_platform_file_create(CpPlatformFile *file, const char *root, // 
     file->handle = NULL;
     file->writable = true;
     file->name[0] = '\0';
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_FILE_UNREADABLE;
     }
     if (cp_path_basename(file->name, path) != CP_PATH_NAME_OK) {
@@ -1062,7 +1072,7 @@ bool cp_platform_stdout_write(const char *data, size_t len)
 CpEntryKind cp_platform_entry_kind(const char *path)
 {
     struct stat info = {0};
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return CP_ENTRY_ERROR;
     }
     if (lstat(path, &info) != 0) {
@@ -1080,7 +1090,7 @@ CpEntryKind cp_platform_entry_kind(const char *path)
 
 bool cp_platform_remove_link(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (unlink(path) == 0) {
@@ -1091,7 +1101,7 @@ bool cp_platform_remove_link(const char *path)
 
 bool cp_platform_unlink(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (unlink(path) == 0) {
@@ -1102,7 +1112,7 @@ bool cp_platform_unlink(const char *path)
 
 bool cp_platform_rmdir(const char *path)
 {
-    if (!cp_printable(path)) {
+    if (!cp_text_is_path(path)) {
         return false;
     }
     if (rmdir(path) == 0) {
@@ -1113,7 +1123,7 @@ bool cp_platform_rmdir(const char *path)
 
 bool cp_platform_rename(const char *from, const char *to)
 {
-    if (!cp_printable(from) || !cp_printable(to)) {
+    if (!cp_text_is_path(from) || !cp_text_is_path(to)) {
         return false;
     }
 #ifdef COPPERLINE_TEST_FAULTS
@@ -1134,7 +1144,7 @@ bool cp_platform_rename(const char *from, const char *to)
 bool cp_platform_file_size(const char *path, unsigned long long *size)
 {
     struct stat info = {0};
-    if (size == NULL || !cp_printable(path) || stat(path, &info) != 0
+    if (size == NULL || !cp_text_is_path(path) || stat(path, &info) != 0
         || !S_ISREG(info.st_mode) || info.st_size < 0) {
         return false;
     }
@@ -1144,7 +1154,7 @@ bool cp_platform_file_size(const char *path, unsigned long long *size)
 
 bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
 {
-    if (identity == NULL || !cp_printable(path)) {
+    if (identity == NULL || !cp_text_is_path(path)) {
         return false;
     }
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -1189,7 +1199,7 @@ bool cp_platform_dir_close(CpDirRef *dir)
 
 bool cp_platform_dir_open(CpDirRef *dir, const char *path)
 {
-    if (dir == NULL || !cp_printable(path)) {
+    if (dir == NULL || !cp_text_is_path(path)) {
         return false;
     }
     cp_platform_dir_init(dir);
@@ -1744,7 +1754,7 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
 
 bool cp_platform_remove_owned_tree(const char *root, const CpDirIdentity *owned)
 {
-    if (!cp_printable(root) || owned == NULL) {
+    if (!cp_text_is_path(root) || owned == NULL) {
         return false;
     }
     char parent_path[CP_PATH_CAP];

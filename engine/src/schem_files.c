@@ -1,3 +1,4 @@
+#include "platform/platform.h"
 #include "schem_run.h"
 #include "schem_symbol.h"
 #include "schem_write.h"
@@ -47,7 +48,7 @@ static bool names_ok(Stage *s, const char *output)
     cp_text_init(&full, path, sizeof path);
     cp_text_add(&full, cp_platform_is_absolute(output) ? "" : "./");
     cp_text_add(&full, output);
-    if (full.failed || !cp_printable(output)
+    if (full.failed || !cp_platform_path_ok(output)
         || !cp_path_split_parent(parent, s->base, path)
         || !cp_platform_canonical(s->parent_path, parent)) {
         return cp_schem_refuse(&s->run->error, "invalid_destination", output,
@@ -202,9 +203,10 @@ static bool toolchain_text(const CpSchemRun *run, CpText *out)
 
 static bool write_small(Stage *s, const char *name, WriteText write)
 {
-    char buffer[CP_MAX_PROFILE_BYTES];
+    /* A local buffer would need half of the stack budget. */
+    char *buffer = s->run->work.text;
     CpText out;
-    cp_text_init(&out, buffer, sizeof buffer);
+    cp_text_init(&out, buffer, CP_MAX_PROFILE_BYTES);
     return (bool)((write(s->run, &out) || cp_schem_limit(&s->run->error, name))
                   && write_file(s, name, buffer, out.len));
 }

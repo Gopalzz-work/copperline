@@ -4,6 +4,7 @@
 #include "../src/json_tree.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_path.h"
+#include "../src/mcp_result.h"
 #include "../src/mcp_tools.h"
 #include "../src/part_resolve.h"
 #include "../src/platform/platform.h"
@@ -226,7 +227,8 @@ static void test_paths(void)
         {"com1.kicad_pro", "invalid_path"}, {"x/LPT9", "invalid_path"},
         {"nul .txt", "invalid_path"}, {"CONIN$", "invalid_path"},
         {"a./b", "invalid_path"}, {"a /b", "invalid_path"},
-        {"a\nb", "invalid_path"}, {"\xC3\xA9", "invalid_path"}
+        {"a\nb", "invalid_path"}, {"\xFF", "invalid_path"},
+        {"a\xC2\x85", "invalid_path"}, {"a\"b", "invalid_path"}
     };
     char root[CP_PATH_CAP] = {0};
     check(cp_platform_canonical(root, "fixtures"), "path", "root");
@@ -405,10 +407,45 @@ static void test_operation_roots(void)
           "project outside the root", "reason");
 }
 
+/* Give the part of the tools list that starts at key, up to the next close. */
+static bool listed(const char *list, const char *key, const char *text)
+{
+    const char *at = strstr(list, key);
+    const char *end = at == NULL ? NULL : strchr(at, '}');
+    const char *found = at == NULL ? NULL : strstr(at, text);
+    return (bool)(end != NULL && found != NULL && found < end);
+}
+
+/* The descriptions tell a client which file to give and what ok means. They
+ * must agree with the constants that the loaders and the reports use. */
+static void test_descriptions(void)
+{
+    static char list[65536];
+    static CpRequirementsDocument document;
+    static const char wrong[] = "{\"schema\":\"" CP_REQUIREMENTS_REPORT_SCHEMA "\"}";
+    CpSink sink;
+    const CpMcpId id = {true, true, "1"};
+    cp_sink_buffer(&sink, list, sizeof list);
+    cp_mcp_write_tools(&sink, &id, CP_MCP_ERA_MODERN);
+    check(!sink.failed && sink.len < sizeof list, "description", "tools list");
+    list[sink.len < sizeof list ? sink.len : 0U] = '\0';
+    check(listed(list, "\"file\":{\"description\":\"Relative path of the requirements",
+                 CP_REQUIREMENTS_SCHEMA "."), "description", "requirements input");
+    check(strstr(list, CP_REQUIREMENTS_REPORT_SCHEMA) == NULL, "description",
+          "no input has the report schema");
+    check(listed(list, "\"record\":", CP_PART_RECORD_SCHEMA "."), "description",
+          "part record");
+    check(listed(list, "\"ok\":", "also when the result omits the report"),
+          "description", "ok of an omitted report");
+    check(cp_requirements_load(wrong, strlen(wrong), &document)
+          == CP_REQ_LOAD_INVALID_SCHEMA, "description", "report schema as input");
+}
+
 int main(void)
 {
     test_sink();
     test_messages();
+    test_descriptions();
     test_message_limits();
     test_paths();
     test_arguments();
