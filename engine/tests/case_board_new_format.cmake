@@ -45,8 +45,8 @@ set(NEW_CLI "${base}/build/copperline${EXE_SUFFIX}")
 # without a name and an empty list.
 set(segment "11111111-aaaa-4aaa-8aaa-000000000001")
 file(READ "${FIXTURES}/boards/kicad-10/current/all-objects.kicad_pcb" board)
-string(REPLACE "(version 20260206)" "(version 29990101)" board "${board}")
-string(REPLACE "(generator_version \"10.0\")" "(generator_version \"99.0\")" board "${board}")
+string(REGEX REPLACE "\\(version [0-9]+\\)" "(version 29990101)" board "${board}")
+string(REGEX REPLACE "\\(generator_version \"[^\"]*\"\\)" "(generator_version \"99.0\")" board "${board}")
 set(new_item "(teardrop_rule automatic (uuid \"99999999-0000-4000-8000-000000000001\") () ((xy 1 2) (xy 3 4)))")
 string(REGEX REPLACE "\\)[\r\n]*$" "\t${new_item}\n)\n" board "${board}")
 file(WRITE "${base}/new.kicad_pcb" "${board}")
@@ -58,26 +58,57 @@ macro(cp_expect_no_format label)
 endmacro()
 cp_expect_no_format("a new format without its data")
 
-# The newest supported format, with a new number, version, list and word. It has
-# no writer.
-file(READ "${SOURCE_DIR}/profiles/kicad-10-board.json" format)
-foreach(change
-    "\"profile_id\": \"kicad-10\"=>\"profile_id\": \"kicad-99\""
-    "\"kicad\": \"10\"=>\"kicad\": \"99\""
-    "\"format\": 20260206=>\"format\": 29990101"
-    "\"writers\": [ {\"generator\": \"pcbnew\", \"versions\": [\"10.0\"]} ]=>\"writers\": []"
-    "\"kicad_pcb/generated\",=>\"kicad_pcb/generated\", \"kicad_pcb/teardrop_rule\","
-    "\"contexts\": [=>\"contexts\": [\n    {\"name\": \"teardrop_rule\", \"lists\": [\"*none:pts\", \"uuid\"], \"words\": [\"automatic\"]},"
-    "{\"name\": \"kicad_pcb\",\n     \"lists\": [=>{\"name\": \"kicad_pcb\",\n     \"lists\": [\"teardrop_rule\", ")
-  string(FIND "${change}" "=>" position)
-  string(SUBSTRING "${change}" 0 ${position} from)
-  math(EXPR position "${position}+2")
-  string(SUBSTRING "${change}" ${position} -1 to)
-  string(REPLACE "${from}" "${to}" changed "${format}")
-  if("${changed}" STREQUAL "${format}")
-    message(FATAL_ERROR "The format file does not have the expected text: ${from}")
+# The data for the new version comes from a supported format. It has a new number
+# and version, one more list and word, and no writer. The changes set fields by
+# name, so they do not depend on the values or the layout of the supported data.
+function(cp_new_format source out)
+  set(json "${source}")
+  string(JSON root GET "${json}" "root")
+  foreach(change "profile_id=\"kicad-99\"" "kicad=\"99\"" "format=29990101" "writers=[]")
+    string(REGEX MATCH "^([a-z_]+)=(.*)$" matched "${change}")
+    set(field "${CMAKE_MATCH_1}")
+    set(value "${CMAKE_MATCH_2}")
+    # GET stops the test if the field does not exist.
+    string(JSON old GET "${json}" "${field}")
+    string(JSON json SET "${json}" "${field}" "${value}")
+  endforeach()
+  string(JSON end LENGTH "${json}" "counts")
+  string(JSON json SET "${json}" "counts" ${end} "\"${root}/teardrop_rule\"")
+  string(JSON end LENGTH "${json}" "contexts")
+  set(root_index -1)
+  math(EXPR last "${end}-1")
+  foreach(index RANGE 0 ${last})
+    string(JSON name GET "${json}" "contexts" ${index} "name")
+    if("${name}" STREQUAL "${root}")
+      set(root_index ${index})
+      break()
+    endif()
+  endforeach()
+  if(root_index EQUAL -1)
+    message(FATAL_ERROR "The format data has no context with the name ${root}")
   endif()
-  set(format "${changed}")
+  string(JSON json SET "${json}" "contexts" ${end}
+    "{\"name\": \"teardrop_rule\", \"lists\": [\"*none:pts\", \"uuid\"], \"words\": [\"automatic\"]}")
+  string(JSON end LENGTH "${json}" "contexts" ${root_index} "lists")
+  string(JSON json SET "${json}" "contexts" ${root_index} "lists" ${end} "\"teardrop_rule\"")
+  set(${out} "${json}" PARENT_SCOPE)
+endfunction()
+
+file(READ "${SOURCE_DIR}/profiles/kicad-10-board.json" supported)
+cp_new_format("${supported}" format)
+
+# Property: a patch of the supported data that changes only a value, for example
+# one more tested version in "writers", gives the same data for the new version.
+foreach(patch
+    "writers=[ {\"generator\": \"pcbnew\", \"versions\": [\"10.0\", \"10.1\"]} ]"
+    "writers=[ {\"generator\": \"pcbnew\", \"versions\": [\"10.1\"]}, {\"generator\": \"other\", \"versions\": [\"1\"]} ]"
+    "writers=[]" "profile_id=\"kicad-10a\"" "kicad=\"10.1\"" "format=20260207")
+  string(REGEX MATCH "^([a-z_]+)=(.*)$" matched "${patch}")
+  string(JSON patched SET "${supported}" "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}")
+  cp_new_format("${patched}" patched_format)
+  if(NOT "${patched_format}" STREQUAL "${format}")
+    message(FATAL_ERROR "The new format depends on a value of the supported data: ${patch}")
+  endif()
 endforeach()
 file(WRITE "${base}/formats/kicad-99-board.json" "${format}")
 
@@ -129,7 +160,8 @@ cp_run("${base}/cwd" out err res "${NEW_CLI}" inspect "${old}")
 cp_assert_eq("${res}" "0" "read a board in the old format (${err}${out})")
 cp_json_assert_eq("${out}" "kicad-10" "old profile" "board" "profile")
 cp_json_assert_off("${out}" "the old writer can be edited" "board" "read_only")
-string(REPLACE "(version 29990101)" "(version 20260206)" board "${board}")
+string(JSON old_number GET "${supported}" "format")
+string(REPLACE "(version 29990101)" "(version ${old_number})" board "${board}")
 file(WRITE "${base}/mixed.kicad_pcb" "${board}")
 cp_run("${base}/cwd" out err res "${NEW_CLI}" inspect "${base}/mixed.kicad_pcb")
 cp_expect_error("${res}" "${out}" 4 unsupported_format unknown_board_items
@@ -138,11 +170,8 @@ cp_json_assert_eq("${out}" "kicad_pcb/teardrop_rule" "the new item is unknown"
   "unknown_items" "items" 0 "path")
 
 # The last step: add the writer. The same board can then be edited.
-string(REPLACE "\"writers\": []" "\"writers\": [ {\"generator\": \"pcbnew\", \"versions\": [\"99.0\"]} ]"
-  changed "${format}")
-if("${changed}" STREQUAL "${format}")
-  message(FATAL_ERROR "The format file does not have an empty list of writers")
-endif()
+string(JSON changed SET "${format}" "writers"
+  "[ {\"generator\": \"pcbnew\", \"versions\": [\"99.0\"]} ]")
 file(WRITE "${base}/formats/kicad-99-board.json" "${changed}")
 cp_build_only("a changed format file")
 cp_expect_new_format()
