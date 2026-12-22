@@ -211,8 +211,8 @@ for (const [name, source, status, reason] of [
   ['a syntax error', 'export default () => (<board', 2, 'invalid_design'],
   ['a missing default export', 'export const x = 1;', 2, 'invalid_design'],
   ['an import outside the subset',
-    `import fs from 'node:fs';\n${board('')}\nfs.existsSync('/');`, 5,
-    'builder_failed'],
+    `import fs from 'node:fs';\n${board('')}\nfs.existsSync('/');`, 2,
+    'invalid_design'],
   ['an exit with status 0 and no output',
     `process.exit(0);\n${board('')}`, 5, 'builder_failed'],
 ]) {
@@ -322,15 +322,318 @@ for (const [name, source, found] of [
   });
 }
 
-test('a tolerance and a power rating give a warning by part path', t => {
+test('a value without a record gives a warning by part path', t => {
+  const led = (name, more) =>
+    `<led name="${name}" footprint="0603" ${more} />`;
   const result = build(t, board(block('A', '',
-    resistor('R1', 'tolerance="1%" powerRating="0.25W"')) + resistor('R2')));
+    resistor('R1', 'tolerance="1%" powerRating="0.25W"') +
+      led('D1', 'laser')) + resistor('R2') + led('D2', 'laser={false}')));
   assert.equal(result.status, 0, JSON.stringify(result.report));
-  assert.deepEqual(result.report.warnings, ['tolerance', 'powerRating']
-    .map(property => ({ reason: 'property_without_record', message:
-      `/A/R1 has ${property}. tscircuit writes no record for it, so the ` +
-      'design file does not have it.' })));
+  assert.deepEqual(result.report.warnings.filter(item =>
+    item.reason === 'property_without_record'), [['R1', 'tolerance'],
+    ['R1', 'powerRating'], ['D1', 'laser']].map(([part, property]) => ({
+    reason: 'property_without_record', message: `/A/${part} has ${property}. ` +
+      'tscircuit writes no record for it, so the design file does not have ' +
+      'it.' })));
   assert.match(result.stderr, /warning: \/A\/R1 has tolerance\./);
+  assert.match(result.stderr, /warning: \/A\/D1 has laser\./);
+});
+
+// tscircuit renders a design once and ignores each later change of React.
+const component = (head, body, parts) =>
+  `${head}\nexport default () => { ${body}\nreturn (<board width="60mm" ` +
+  `height="40mm" routingDisabled>${parts}</board>); };\n`;
+const later = (effect, parts) => component(
+  `import { useState, ${effect} } from 'react';`,
+  `const [on, set] = useState(false); ${effect}(() => set(true), []);`, parts);
+const oneState = 'React.useState(0);';
+const plain = resistor('R1');
+
+for (const [name, source, found] of [
+  ['an effect that adds a part',
+    later('useEffect', `${plain}{on && ${resistor('R2')}}`), 'useState'],
+  ['an effect that changes a resistance', later('useEffect',
+    `<resistor name="R1" resistance={on ? '1k' : '10k'} footprint="0603" />`),
+  'useState'],
+  ['an effect that changes a net', later('useEffect',
+    resistor('R1', "connections={{ pin1: on ? 'net.B' : 'net.A' }}")),
+  'useState'],
+  ['an effect that sets doNotPlace',
+    later('useEffect', resistor('R1', 'doNotPlace={on}')), 'useState'],
+  ['an effect that removes a part',
+    later('useEffect', `${plain}{!on && ${resistor('R2')}}`), 'useState'],
+  ['a layout effect', later('useLayoutEffect',
+    `${plain}{on && ${resistor('R2')}}`), 'useState'],
+  ['a state without an effect', component("import React from 'react';",
+    oneState, plain), 'useState'],
+  ['an effect without a state', component("import { useEffect } from 'react';",
+    'useEffect(() => {});', plain), 'useEffect'],
+  ['Suspense', component("import { Suspense } from 'react';", '',
+    `<Suspense fallback={${resistor('R9')}}>${plain}</Suspense>`), 'Suspense'],
+  ['a class component', component("import React from 'react';\nclass Part " +
+    `extends React.Component { render() { return ${plain}; } }`, '',
+  '<Part />'), 'Component'],
+  ...['PureComponent', 'StrictMode', 'lazy', 'use', 'useReducer', 'useId',
+    'useDeferredValue', 'useTransition', 'startTransition',
+    'useSyncExternalStore', 'useInsertionEffect', 'useImperativeHandle',
+    'useOptimistic', 'useActionState', 'act', 'notInReact',
+    '__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE']
+    .map(item => [`a read of ${item}`,
+      component("import React from 'react';", `void React.${item};`, plain),
+      item]),
+  ['a hook from a named import with another name', component(
+    "import { useState as keep } from 'react';", 'keep(0);', plain),
+  'useState'],
+  ['a hook from a namespace import', component(
+    "import * as React from 'react';", oneState, plain), 'useState'],
+  ['a hook from both import forms', component(
+    "import React, { useMemo } from 'react';", `useMemo(() => 1, []); ${
+      oneState}`, plain), 'useState'],
+  ['a hook from the default of a namespace', component(
+    "import * as All from 'react'; const React = (All as any).default;",
+    oneState, plain), 'useState'],
+  ['a hook from require', component("const React = require('react');",
+    oneState, plain), 'useState'],
+  ['a hook from import()', component(
+    "import('react').then(React => React.useState);", '', plain), 'useState'],
+  ['a hook that the design catches', component("import React from 'react';",
+    `try { ${oneState} } catch {}`, plain), 'useState'],
+  ['a hook of tscircuit', component(
+    "import { useRenderedCircuit } from 'tscircuit';",
+    'useRenderedCircuit(null as any);', plain), 'useRenderedCircuit'],
+  ['a hook of @tscircuit/core', component(
+    "import * as core from '@tscircuit/core';",
+    'core.useRenderedCircuit(null as any);', plain), 'useRenderedCircuit'],
+  ['a name that the JSX module does not have', component(
+    "import * as jsx from 'react/jsx-runtime';", 'void (jsx as any).jsxDEV;',
+    plain), 'jsxDEV'],
+]) {
+  test(`refuse ${name}`, t => {
+    const result = build(t, source);
+    assertRefused(result, 2, 'invalid_design');
+    assert.ok(result.report.error.message.startsWith(`design.tsx: "${found}" ` +
+      'of "'), result.report.error.message);
+    assert.equal(readFileSync(result.file('builder-output.json')).length, 0);
+  });
+}
+
+for (const name of ['react/jsx-dev-runtime', 'react/compiler-runtime',
+  'react/index.js', 'react-dom', 'react-reconciler', 'jscad-fiber']) {
+  test(`refuse an import of ${name}`, t => {
+    const result = build(t, component(`import * as all from '${name}';`,
+      'void all;', plain));
+    assertRefused(result, 2, 'invalid_design');
+    assert.equal(result.report.error.message, `design.tsx: Import "${name}" ` +
+      'is not in the supported subset.');
+  });
+}
+
+// These designs do not read a refused name of a module. The check of the
+// rendered tree must find them.
+const hidden = 'const React = (process as any).getBuiltinModule("module")' +
+  '.createRequire("/app/builder/run.mjs")("react");';
+const late = `const Late = async () => ${resistor('R2')};`;
+for (const [name, source, found] of [
+  ['a hidden effect that adds a part', component(hidden,
+    'const [on, set] = React.useState(false); ' +
+      'React.useEffect(() => set(true), []);',
+    `${plain}{on && ${resistor('R2')}}`), /uses useState/],
+  ['a hidden effect that removes a part', component(hidden,
+    'const [on, set] = React.useState(false); ' +
+      'React.useEffect(() => set(true), []);',
+    `${plain}{!on && ${resistor('R2')}}`), /uses useState/],
+  ['a hidden effect in a footprint', component(`${hidden}\nconst Land = () => ` +
+    '{ React.useEffect(() => {}); return <footprint><smtpad portHints=' +
+    '{["pin1"]} shape="rect" width="1mm" height="1mm" /></footprint>; };', '',
+  '<resistor name="R1" resistance="1k" footprint={<Land />} />'),
+  /Land uses useEffect/],
+  ['a hidden hook in memo', component(`${hidden}\nconst Part = React.memo(` +
+    `() => { React.useState(0); return ${plain}; });`, '',
+  `${resistor('R2')}<Part />`),
+  /uses useState/],
+  ['a hidden Suspense', component(hidden, '',
+    `<React.Suspense fallback={null}>${plain}</React.Suspense>`),
+  /special React element/],
+  ['a hidden StrictMode', component(hidden, '',
+    `<React.StrictMode>${plain}</React.StrictMode>`), /special React element/],
+  ['a class component of its own', component('function Part(this: any) {}\n' +
+    'Part.prototype.isReactComponent = {};\nPart.prototype.render = ' +
+    `function () { return ${plain}; };`, '', '<Part />'),
+  /Part is a class component/],
+  ['an async component', component(late, '', `${plain}<Late />`),
+    /waits for a promise/],
+  ['an async design', `export default async () => (<board>${plain}</board>);`,
+    /waits for a promise/],
+  ['a component that throws a promise', component('const Late = () => ' +
+    '{ throw new Promise(() => {}); };', '', `${plain}<Late />`),
+  /waits for a promise/],
+  ['a promise between the parts', component('', '',
+    `${plain}{Promise.resolve(${resistor('R2')}) as any}`),
+  /waits for a promise/],
+  ['an async footprint', component('const Land = async () => <footprint />;',
+    '', '<resistor name="R1" resistance="1k" footprint={<Land />} />'),
+  /waits for a promise/],
+  ['await outside a function', `const v = await Promise.resolve('1k');\n${
+    board(plain)}`, /await is only valid/],
+  ...['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask']
+    .map(timer => [timer, component(`let v = '1k'; ${timer}(() => { v = ` +
+      "'2k'; });", '', plain), new RegExp(`${timer} is not in the`)]),
+]) {
+  test(`refuse ${name}`, t => {
+    const result = build(t, source);
+    assertRefused(result, 2, 'invalid_design');
+    assert.match(result.report.error.message, found);
+    assert.match(result.report.error.message, /^design\.tsx: [^\n]+$/);
+  });
+}
+
+test('pure React works in each import form', t => {
+  const result = build(t, `import React, { Children, Fragment, cloneElement,
+    createContext, forwardRef, isValidElement, memo, useCallback, useContext,
+    useMemo, useRef } from 'react';
+  import * as All from 'react';
+  import type { ReactNode } from 'react';
+  import { createElement, sel, useResistor } from 'tscircuit';
+  const { createElement: make } = require('react');
+  const Net = createContext('DEFAULT');
+  const Leaf = memo(({ name }: { name: string }) => {
+    const net = useContext(Net);
+    const pins = useMemo(() => ({ pin1: 'net.' + net }), [net]);
+    const land = useCallback(() => '0603', []);
+    const value = useRef('1k');
+    return <resistor name={name} resistance={value.current}
+      footprint={land()} connections={pins} />;
+  });
+  const Link = forwardRef((props: any, ref: any) =>
+    <resistor ref={ref} footprint="0603" {...props} />);
+  const Same = ({ children }: { children: ReactNode }) => <Fragment>
+    {Children.map(children, child => isValidElement(child)
+      ? cloneElement(child as any, { resistance: '5k' }) : child)}</Fragment>;
+  export default () => {
+    const R8 = useResistor('R8', { resistance: '8k', footprint: '0603' });
+    return (<board width="60mm" height="40mm" routingDisabled>
+      <Net.Provider value="A"><Leaf name="R1" /></Net.Provider>
+      <All.Fragment><Leaf name="R2" /></All.Fragment>
+      <Net.Consumer>{net => <Link name="R3" resistance="3k"
+        connections={{ pin1: 'net.' + net, pin2: sel.net.B }} />}</Net.Consumer>
+      <Same><Link name="R4" resistance="1k" /></Same>
+      {React.createElement('resistor',
+        { name: 'R5', resistance: '6k', footprint: '0603' } as any)}
+      {make('resistor', { name: 'R6', resistance: '6k', footprint: '0603' })}
+      {createElement('resistor',
+        { name: 'R7', resistance: '7k', footprint: '0603' } as any)}
+      <R8 pin1="net.A" />
+    </board>);
+  };`);
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  const parts = describe(result.file('design.circuit.json'));
+  assert.deepEqual(Object.entries(parts).map(([path, part]) =>
+    [path, part.resistance, part.pins[1].net, part.pins[2].net]).sort(), [
+    ['/R1', 1000, 'A', null], ['/R2', 1000, 'DEFAULT', null],
+    ['/R3', 3000, 'DEFAULT', 'B'], ['/R4', 5000, null, null],
+    ['/R5', 6000, null, null], ['/R6', 6000, null, null],
+    ['/R7', 7000, null, null], ['/R8', 8000, 'A', null]]);
+});
+
+// tscircuit accepts these properties and makes no trace for them.
+const part = (type, name, more) =>
+  `<${type} name="${name}" footprint="0603" ${more} />`;
+const capacitor = more => part('capacitor', 'C1', `capacitance="1uF" ${more}`);
+const joined = "connections={{pin1:'net.A'}}";
+const land = (type, more) => '<chip name="U1" footprint={<footprint>' +
+  `<${type} portHints={["pin1"]} connectsTo="net.A" ${more} />` +
+  '</footprint>} />';
+for (const [name, body, found] of [
+  ['bypassFor and bypassTo', capacitor('bypassFor="net.A" bypassTo="net.B"'),
+    'C1 has bypassFor "net.A"'],
+  ...['bypassFor', 'bypassTo', 'decouplingFor', 'decouplingTo'].map(item =>
+    [`only ${item}`, capacitor(`${item}="net.A"`), `C1 has ${item} "net.A"`]),
+  ...['pullupFor', 'pullupTo', 'pulldownFor', 'pulldownTo'].map(item =>
+    [`only ${item}`, resistor('R1', `${item}="net.A"`),
+      `R1 has ${item} "net.A"`]),
+  ['pullupFor with pulldownTo',
+    resistor('R1', 'pullupFor="net.A" pulldownTo="net.B"'),
+    'R1 has pullupFor "net.A"'],
+  ['pullupFor beside another connection to that net',
+    resistor('R1', "pullupFor=\"net.A\" connections={{pin2:'net.A'}}"),
+    'R1 has '],
+  ['a pull-up on a capacitor',
+    capacitor('pullupFor="net.A" pullupTo="net.B"'), 'C1 has pullupFor'],
+  ...[['resonator', 'frequency="8MHz" loadCapacitance="10pF"'],
+    ['powersource', 'voltage="5V"'], ['antenna', '']].map(([type, more]) =>
+    [`connections on a ${type}`, part(type, 'X1', `${more} ${joined}`),
+      'X1 has connections "net.A"']),
+  ['externallyConnectedPins on a jumper', '<jumper name="J1" ' +
+    'footprint="pinrow2" externallyConnectedPins={[["pin1", "pin2"]]} />',
+  'J1 has externallyConnectedPins "pin1"'],
+  ['internallyConnectedPins on a pin header', '<pinheader name="J1" ' +
+    'pinCount={2} footprint="pinrow2" internallyConnectedPins=' +
+    '{[["pin1", "pin2"]]} />', 'J1 has internallyConnectedPins'],
+  ['connectsTo on a trace', `${plain}<trace from=".R1 .pin1" to="net.A" ` +
+    'connectsTo="net.B" />', 'trace has connectsTo "net.B"'],
+  ['connectsTo on a plated hole', `${plain}<platedhole shape="circle" ` +
+    'connectsTo=".R1 .pin1" pcbX={10} holeDiameter="1mm" ' +
+    'outerDiameter="2mm" />', 'platedhole has connectsTo ".R1 .pin1"'],
+  ['connectsTo on a plated hole of a footprint', land('platedhole',
+    'shape="circle" holeDiameter="1mm" outerDiameter="2mm"'),
+  'platedhole has connectsTo "net.A"'],
+  ['connectsTo on a pad of a footprint',
+    land('smtpad', 'shape="rect" width="1mm" height="1mm"'),
+    'smtpad has connectsTo "net.A"'],
+  ['connectsTo on a port of a chip', '<chip name="U1" footprint="soic8">' +
+    '<port name="pin1" pinNumber={1} connectsTo="net.A" /></chip>',
+  'pin1 has connectsTo "net.A"'],
+  ['connectsTo on a port of a symbol', '<chip name="U1" footprint="soic8" ' +
+    'symbol={<symbol><port name="pin1" pinNumber={1} connectsTo="net.A" ' +
+    'schX={-1} /></symbol>} />', 'pin1 has connectsTo "net.A"'],
+  ['a pin name as a property', resistor('R1', 'pin1="net.A"'),
+    'R1 has pin1 "net.A"'],
+]) {
+  test(`refuse ${name}, because no trace exists`, t => {
+    const result = build(t, board(body));
+    assertRefused(result, 2, 'invalid_design');
+    assert.ok(result.report.error.message.startsWith(`design.tsx: ${found}`),
+      result.report.error.message);
+  });
+}
+
+test('refuse connections on the board, because no trace exists', t => {
+  const result = build(t, wholeBoard("connections={{ X: 'net.A' }}"));
+  assertRefused(result, 2, 'invalid_design');
+  assert.match(result.report.error.message, /board has connections "net\.A"/);
+});
+
+test('connection properties that make a trace stay supported', t => {
+  const result = build(t, board(
+    capacitor('decouplingFor="net.A" decouplingTo="net.B"') +
+    resistor('R1', 'pullupFor="net.A" pullupTo="net.B"') +
+    resistor('R2', 'pulldownFor="net.A" pulldownTo="net.B"') +
+    resistor('R3', "connections={{pin1:'net.A',pin2:['net.A']}}") +
+    resistor('R4') + '<net name="A" connectsTo=".R4 .pin1" />' +
+    '<netlabel net="B" connectsTo=".R4 .pin2" anchorSide="left" />' +
+    resistor('R5') + '<trace path={[".R5 .pin1", "net.A"]} />' +
+    '<copperpour connectsTo="net.A" layer="top" />'));
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  const parts = describe(result.file('design.circuit.json'));
+  assert.deepEqual(Object.entries(parts).map(([path, { pins }]) =>
+    [path, pins[1].net, pins[2].net]).sort(), [['/C1', 'A', 'B'],
+    ['/R1', 'A', 'B'], ['/R2', 'A', 'B'], ['/R3', 'A', 'A'],
+    ['/R4', 'A', 'B'], ['/R5', 'A', null]]);
+});
+
+test('builder warnings about connections reach the user', t => {
+  const result = build(t, board(block('A', '', resistor('R1',
+    "connections={{pin1:'net.V5'}}")) + resistor('R2',
+    "connections={{pin1:'net.V5',pin2:'net.B'}}") +
+    '<chip name="U1" footprint="soic8" />'));
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  assert.deepEqual(result.report.warnings.map(item => item.reason),
+    ['builder_connectivity', 'builder_connectivity']);
+  const [open, names] = result.report.warnings.map(item => item.message).sort();
+  assert.equal(open, '/A/R1: Port pin2 on R1 is missing a trace');
+  assert.match(names, /^Nets named "V5" are not all connected/);
+  assert.ok(result.stderr.includes(`warning: ${open}\n`));
+  assert.ok(result.stderr.includes(`warning: ${names}\n`));
 });
 
 for (const [name, reference] of [['V+', 'net.V+'], ['V-', 'net.V-'],
@@ -442,6 +745,18 @@ test('a checked result has no warning', t => {
   assert.equal(result.report.engine.status, 'PASS');
   assert.deepEqual(result.report.warnings, []);
   assert.equal(result.stderr, '');
+});
+
+test('a builder warning about an open pin is a warning of the conversion', t => {
+  const result = convert(t, rows => rows.push(
+    { type: 'source_pin_missing_trace_warning', source_component_id: 'c1',
+      source_port_id: 'p1', message: 'Port pin1 is open' },
+    { type: 'source_refdes_convention_warning', source_component_id: 'c1',
+      message: 'other' }), engine());
+  assert.equal(result.status, 0, JSON.stringify(result.report));
+  assert.deepEqual(result.report.warnings, [{ reason: 'builder_connectivity',
+    message: '/R1: Port pin1 is open' }]);
+  assert.equal(result.stderr, 'warning: /R1: Port pin1 is open\n');
 });
 
 test('a field that the engine does not know makes the run fail', t => {

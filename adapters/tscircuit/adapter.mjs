@@ -138,7 +138,11 @@ function checkBuilder(run) {
   }
   if (run.code === 0 && run.output.length > 0) return;
   const lines = run.stderr.toString().trim().split('\n');
-  if (run.code === 3) throw invalid('invalid_design', lines.join(' '));
+  if (run.code === 3) {
+    // Without the messages of React and of the design itself.
+    throw invalid('invalid_design',
+      lines.filter(line => line.startsWith('design.tsx:')).join(' '));
+  }
   throw new AdapterError('builder_failed', 'builder_failed',
     `The builder stopped with ${run.signal ?? `status ${run.code}`} and ` +
     `${run.output.length} bytes of output. ${lines[0]}`);
@@ -147,7 +151,7 @@ function checkBuilder(run) {
 /** Values of parts for which tscircuit writes no record. See run.mjs. */
 function unrecorded(stderr) {
   const lines = stderr.toString()
-    .matchAll(/^copperline-unrecorded: (\S+) (tolerance|powerRating)$/gm);
+    .matchAll(/^copperline-unrecorded: (\S+) (tolerance|powerRating|laser)$/gm);
   return Array.from(lines, ([, part, property]) => ({
     reason: 'property_without_record',
     message: `${part} has ${property}. tscircuit writes no record for it, so ` +
@@ -259,6 +263,7 @@ async function main(argv, report, signal, state) {
       row?.type === 'source_project_metadata')?.software_used_string ?? null };
   const result = normalize(records, units);
   Object.assign(report, result.report);
+  report.warnings.push(...result.warnings);
   const name = 'design.circuit.json';
   const design = `${JSON.stringify(result.records, null, 1)}\n`;
   output.stage(name, design);

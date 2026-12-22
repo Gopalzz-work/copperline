@@ -317,7 +317,7 @@ function applyUnits(document, components, ports) {
 
 const partPath = part => `/${part.source_component_id.replaceAll('.', '/')}`;
 
-/** Return { records, report } or throw AdapterError. */
+/** Return { records, report, warnings } or throw AdapterError. */
 export function normalize(source, units) {
   checkDocument(source);
   const counts = new Map();
@@ -354,7 +354,7 @@ export function normalize(source, units) {
     'source_net']) index(byType[type], `${type}_id`);
   const joined = renameTraces(traces, rawPorts, rawNets);
   checkConnectivity(ports, nets, joined);
-  const { placed, ...lost } = droppedMeaning(source, id =>
+  const { placed, warnings, ...lost } = droppedMeaning(source, id =>
     rawParts.has(id) ? partPath(rawParts.get(id)) : undefined);
   const mappings = applyUnits(units, parts, ports);
   const drop = (rows, field) => {
@@ -390,5 +390,6 @@ export function normalize(source, units) {
         component: partPath(port), pin: port.pin_number })),
       ...lost,
     },
+    warnings,
   };
 }

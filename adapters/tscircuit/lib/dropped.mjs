@@ -28,11 +28,16 @@ const CHOICES = [
     ? row.symbol_name : undefined],
 ];
 
+/** Builder warnings about connections. The others stay in the report only. */
+const CONNECTIVITY = ['source_pin_missing_trace_warning',
+  'source_confusing_net_name_warning'];
+
 /** pathOf gives the part path for a raw component ID, or undefined. */
 export function droppedMeaning(records, pathOf) {
   const choices = new Map();
   const placed = new Set();
   const notes = [];
+  const warnings = [];
   for (const row of records) {
     const path = pathOf(row.source_component_id);
     for (const [read, neutral, name] of FITTED) {
@@ -42,6 +47,10 @@ export function droppedMeaning(records, pathOf) {
           `${JSON.stringify(value)}, so it is not a normal fitted part.`,
         recovery);
       }
+    }
+    if (CONNECTIVITY.includes(row.type)) {
+      warnings.push({ reason: 'builder_connectivity',
+        message: `${path === undefined ? '' : `${path}: `}${row.message}` });
     }
     if (row.type === 'pcb_component') placed.add(path);
     if (row.type === 'schematic_text' && !row.schematic_component_id &&
@@ -56,7 +65,7 @@ export function droppedMeaning(records, pathOf) {
       entry[name] = [...new Set([...(entry[name] ?? []), value])].sort();
     }
   }
-  return { placed, drawing_notes: notes.sort(),
+  return { placed, warnings, drawing_notes: notes.sort(),
     dropped_choices: [...choices].sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([component, entry]) => ({ component, ...Object.fromEntries(
         CHOICES.filter(([name]) => name in entry)
