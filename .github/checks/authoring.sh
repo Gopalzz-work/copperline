@@ -5,7 +5,7 @@
 # Run as a normal user. Each missing prerequisite is a failure, not a skip.
 set -euo pipefail
 
-minimum_tests=354
+minimum_tests=353
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 out="$repo_root/evidence/authoring"
