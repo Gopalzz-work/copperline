@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "cp_limits.h"
 
 typedef enum {
@@ -69,6 +70,11 @@ typedef struct {
     ParsedLabel *labels;
     size_t label_count;
     size_t label_cap;
+    /* Wires, buses, bus entries, connection dots and no-connect marks. The sum
+     * of one hash for each item does not depend on their order in the file or
+     * on the form of a number. cp_sheet_parse sets both members. */
+    uint64_t connection_hash;
+    size_t connection_count;
 } SheetParseResult;
 
 typedef enum {
@@ -123,6 +129,12 @@ CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
  * this sheet instance path. All other bytes stay untouched. */
 CpEditStatus cp_sheet_find_value(const char *text, size_t len,
     const char *sheet_path, const char *reference, CpEditSpan *span,
+    CpSexprStatus *sexpr_status);
+
+/* Read the reference of the symbol with its Value content at value_start, as
+ * seen from another instance path of the same sheet file. */
+CpEditStatus cp_sheet_value_reference(const char *text, size_t len,
+    const char *sheet_path, size_t value_start, char reference[CP_NAME_CAP],
     CpSexprStatus *sexpr_status);
 
 /* Replace the span content in place with the escaped new value. */

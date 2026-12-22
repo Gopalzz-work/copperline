@@ -78,7 +78,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_roundtrip_integrity \
+  unit_cmake_config \
   installed_posix_descriptors unit_posix_faults \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation \
@@ -118,7 +121,7 @@ write_pass_logs() {
   local src
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
     json_parse.c json_scan.c circuit_json.c circuit_graph.c \
-    circuit_inspect.c circuit_report.c report.c text.c \
+    circuit_inspect.c circuit_report.c report.c text.c roundtrip.c \
     requirements.c requirements_units.c requirements_eval.c \
     requirements_trace.c requirements_json.c requirements_operation.c \
     requirements_report.c requirements_cli.c \
@@ -188,6 +191,9 @@ if ! cmp -s "$verify_cases" "$stub_cases"; then
 fi
 for case in installed_roundtrip_synthetic \
   installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad \
+  installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_roundtrip_integrity \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract installed_circuit_json; do
   grep -qx -- "$case" "$stub_cases" \
@@ -311,7 +317,8 @@ scenario_large() {
 }
 
 # A large CTest log. The failure is far from both ends of the log, or the
-# checker stopped CTest during a test. The diagnostics must name the test.
+# checker stopped CTest during one test or during several tests that ran at the
+# same time. The diagnostics must name each of them.
 scenario_ctest() {
   local kind="$1" copy="$tmp_root/ctest-$1" logdir="$tmp_root/ctest-$1-logs"
   local log="$logdir/test.log" diag="$copy/evidence/local-diagnostics.log"
@@ -324,6 +331,8 @@ scenario_ctest() {
       printf "test %d\n      Start  %d: injected_case_%d\n\n", i, i, i
       for (k = 1; k <= 60; k++) printf "%d: line %02d %s\n", i, k, s
       if (kind == "stopped" && i == 9) exit
+      if (kind == "parallel" && (i == 3 || i == 7)) continue
+      if (kind == "parallel" && i == 9) exit
       if (kind == "failed" && i == 5) {
         printf "5: CI6-CAUSE-MARKER got 1\n"
         printf "5/9 Test  #5: injected_case_5 ....***Failed   41.50 sec\n"
@@ -349,6 +358,16 @@ scenario_ctest() {
     assert_contains "$logdir/verify.stderr" \
       "running at the end: Start  9: injected_case_9" "ctest stopped"
     assert_contains "$logdir/verify.stderr" "8.25 injected_case_8" "ctest stopped"
+  elif [[ "$kind" == parallel ]]; then
+    local number
+    assert_contains "$logdir/verify.stderr" "completed tests: 6 in" "ctest parallel"
+    for number in 3 7 9; do
+      assert_contains "$logdir/verify.stderr" \
+        "running at the end: Start  $number: injected_case_$number" \
+        "ctest parallel"
+    done
+    assert_not_contains "$logdir/verify.stderr" \
+      "running at the end: Start  8: injected_case_8" "ctest parallel"
   else
     assert_contains "$logdir/verify.stderr" \
       "failed: 5/9 Test  #5: injected_case_5" "ctest failed"
@@ -422,6 +441,7 @@ CMAKE
 scenario_small
 scenario_large
 scenario_ctest stopped
+scenario_ctest parallel
 scenario_ctest failed
 scenario_empty
 scenario_stale

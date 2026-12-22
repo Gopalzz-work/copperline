@@ -127,15 +127,15 @@ The top-level schema is `copperline.inspect.v1`. Success has `"ok": true`; failu
 | `schema` | `copperline.inspect.v1` |
 | `ok` | `true` |
 | `operation` | `inspect` |
-| `project` | `name`, canonical `directory`, `project_file`, `project_version` from `meta.version`, `schematic_format`, `root_sheet`, `sheet_count`, `parts_count`, `nets_count` |
+| `project` | `name`, canonical `directory`, `project_file`, `project_version` from `meta.version`, `schematic_format`, `root_sheet`, `sheet_count`, `parts_count`, `nets_count`. `sheet_count` and `parts_count` count every instance of a sheet file that is used more than once. `nets_count` counts different label names in the project. It is not the number of electrical nets: the same local label in three sheet instances is one name but three nets |
 | `sheets` | Ordered inventory: `index`, `name`, `file`, `uuid` (instance UUID), `file_uuid`, `page`, instance `path`, `parent_index`, `format_version` |
 | `selection` | `null` without a query; otherwise the part or net object described below |
 | `toolchain` | Toolchain report described below |
 | `summary` | One concise human-readable summary line |
 
-Part selection fields: `kind: "part"`, `query`, `found`. When found: `reference`, `value`, `library_id`, `footprint`, `unit`, `uuid`, `sheet_index`, `sheet`, `sheet_file`.
+Part selection fields: `kind: "part"`, `query`, `found`. When found: `reference`, `value`, `library_id`, `footprint`, `unit`, `uuid`, `sheet_index`, `sheet`, `sheet_file`. `value` is the stored text. KiCad resolves a text variable such as `${NAME}` for each instance; this command does not.
 
-Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `occurrences` with `sheet_index`, `sheet`, `file` and `kind` (`local_label`, `global_label`, `hierarchical_label` or `power`).
+Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `occurrences` with `sheet_index`, `sheet`, `file` and `kind` (`local_label`, `global_label`, `hierarchical_label` or `power`). A label in a sheet file that is used more than once has one occurrence for each instance.
 
 ### Toolchain fields
 

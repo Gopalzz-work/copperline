@@ -24,9 +24,14 @@ show_ctest_state() {
   {
     echo "--- CTest state ---"
     awk '
-      /^ *Start +[0-9]+: / { running = $0; sub(/^ */, "", running) }
+      /^ *Start +[0-9]+: / {
+        text = $0; sub(/^ */, "", text)
+        number = text; sub(/^Start +/, "", number); sub(/:.*/, "", number)
+        order[++started] = number; running[number] = text
+      }
       /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
-        running = ""; done++
+        number = $0; sub(/^[^#]*#/, "", number); sub(/:.*/, "", number)
+        delete running[number]; done++
         if (match($0, /[0-9.]+ sec/)) {
           seconds += substr($0, RSTART, RLENGTH - 4)
         }
@@ -38,7 +43,8 @@ show_ctest_state() {
         for (i = 1; i <= bad && i <= 20; i++) print "failed: " failed[i]
         if (summary != "") print summary
         else print "CTest stopped without a summary (time limit or crash)."
-        if (running != "") print "running at the end: " running
+        for (i = 1; i <= started; i++)
+          if (order[i] in running) print "running at the end: " running[order[i]]
       }' "$log" | cut -c1-200
     echo "slowest tests (seconds):"
     sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: +([A-Za-z0-9_]+).* ([0-9.]+) sec.*/\2 \1/p' \
@@ -204,9 +210,12 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log
+# One after the other, the tests need more than the 300 second limit of the
+# checker when KiCad is installed. Each test has its own work directory.
+parallel_level="${CTEST_PARALLEL_LEVEL:-3}"
 local_start=$SECONDS
 set +e
-./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
+CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
 local_status=$?
 set -e
 echo "c-cpp local: $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
@@ -231,7 +240,7 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
 fi
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
-  circuit_report.c report.c text.c \
+  circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
   requirements_report.c requirements_cli.c \
@@ -263,7 +272,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_roundtrip_integrity \
+  unit_cmake_config \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation unit_requirements_cli \
   unit_requirements_fixtures unit_requirements_operation_fixtures \
@@ -416,7 +428,8 @@ cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
 rm -f -- "$binding_src"
-ctest --test-dir build/verify --no-tests=error --output-on-failure \
+CTEST_PARALLEL_LEVEL="$parallel_level" \
+  ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
 if [[ ! -f "$binding_src" ]]; then
   echo "CTest did not record the tested executable binding: $binding_src" >&2
@@ -452,7 +465,7 @@ gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
 cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
   -DBINDING="$(native_path "$evidence_binding")" \
   -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
-  -DCOMMAND_TEXT="ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
+  -DCOMMAND_TEXT="CTEST_PARALLEL_LEVEL=$parallel_level ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
   -P .github/checks/production-evidence.cmake
 cmake -DMODE=check -DMANIFEST="$manifest" \
   -DEXPECTED_REVISION="$expected_revision" -DRESULT="$gate_result" \
