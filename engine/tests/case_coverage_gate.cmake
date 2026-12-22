@@ -542,6 +542,33 @@ cp_expect_gate("inconsistent_measured_percent" "${bad_percent}" "${thresholds_ok
 cp_write_coverage("${base}/fake-totals.json" "${entry_a};${entry_b}" 20 17 85.0 20 14 70.0)
 cp_expect_gate("fake_totals" "${base}/fake-totals.json" "${thresholds_ok}" FALSE "invalid_coverage")
 
+# Check the committed baseline against the real owned sources. The gate checks
+# the baseline structure and source manifest before the measurement, so a valid
+# baseline without a measurement must stop only at missing_coverage. The gate
+# hashes LF-normalized text, so Windows line endings do not change the result.
+get_filename_component(repo_root "${GATE_SCRIPT}/../../.." ABSOLUTE)
+set(committed_result "${base}/committed-baseline.result.json")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DTHRESHOLDS=${repo_root}/engine/coverage-baseline.json"
+    "-DSOURCE_ROOT=${repo_root}"
+    "-DRESULT=${committed_result}"
+    -P "${GATE_SCRIPT}"
+  RESULT_VARIABLE committed_exit
+  OUTPUT_VARIABLE committed_out
+  ERROR_VARIABLE committed_err
+  TIMEOUT 30)
+set(committed_reason "")
+if(EXISTS "${committed_result}")
+  file(READ "${committed_result}" committed_json)
+  string(JSON committed_reason ERROR_VARIABLE committed_json_error
+    GET "${committed_json}" "reason")
+endif()
+if(committed_exit EQUAL 0 OR NOT committed_reason STREQUAL "missing_coverage")
+  message(FATAL_ERROR
+    "Committed coverage baseline is invalid or stale (${committed_reason}): ${committed_err}")
+endif()
+
 if(NOT proof_ok)
   message(FATAL_ERROR "Coverage gate failure proofs failed; see ${base}")
 endif()

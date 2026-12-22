@@ -849,6 +849,23 @@ static int temp_base_path(char base[CP_PATH_CAP])
     return 0;
 }
 
+/* Windows rejects these characters in a file or directory name, and treats a
+ * colon as an alternate data stream. Check on every platform so a POSIX run
+ * finds the defect. */
+static bool portable_name(const char *name)
+{
+    static const char reserved[] = "<>:\"/\\|?*";
+    size_t len = strlen(name);
+    for (size_t i = 0U; i < len; ++i) {
+        unsigned char value = (unsigned char)name[i];
+        if (value < 0x20U || value == 0x7FU
+            || strchr(reserved, (int)value) != NULL) {
+            return false;
+        }
+    }
+    return len > 0U;
+}
+
 static int storage_name(char name[CP_NAME_CAP], const char *dir,
                         unsigned attempt)
 {
@@ -858,13 +875,50 @@ static int storage_name(char name[CP_NAME_CAP], const char *dir,
     if (!cp_hash_format(suffix, hash)) {
         return fail_text("temp storage", "hash format failed");
     }
+    char *separator = strchr(suffix, ':');
+    if (separator != NULL) {
+        *separator = '-';
+    }
     CpText text;
     cp_text_init(&text, name, CP_NAME_CAP);
     cp_text_add(&text, "copperline-circuit-inspect-");
     cp_text_add(&text, suffix);
     cp_text_char(&text, '-');
     cp_text_uint(&text, (unsigned long long)attempt);
-    return text.failed ? fail_text("temp storage", "temp name too long") : 0;
+    if (text.failed) {
+        return fail_text("temp storage", "temp name too long");
+    }
+    return portable_name(name) ? 0
+        : fail_text("temp storage", "temp name is not portable");
+}
+
+/* Each reserved character must be rejected, and each generated name must be
+ * accepted for any fixture directory and attempt. */
+static int run_storage_names(TestEnv *env, const char *dir)
+{
+    (void)env;
+    static const char *const bad[] = {
+        "", "a<b", "a>b", "a:b", "a\"b", "a/b", "a\\b", "a|b", "a?b", "a*b",
+        "a\001b", "a\nb", "a\037b", "a\177b",
+        "copperline-circuit-inspect-fnv1a64:0123456789abcdef-0"
+    };
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        if (portable_name(bad[i])) {
+            failures += fail_text("storage names", "reserved name accepted");
+        }
+    }
+    const char *const dirs[] = {
+        dir, "fixtures/circuit-json", "C:\\RUNNER~1\\Temp\\", "a b?*", ""
+    };
+    static const unsigned attempts[] = {0U, 1U, STORAGE_ATTEMPTS - 1U};
+    for (size_t i = 0U; i < sizeof dirs / sizeof dirs[0]; ++i) {
+        for (size_t j = 0U; j < sizeof attempts / sizeof attempts[0]; ++j) {
+            char name[CP_NAME_CAP] = {0};
+            failures += storage_name(name, dirs[i], attempts[j]);
+        }
+    }
+    return failures;
 }
 
 /* Create one directory that belongs to this invocation. Directory creation is
@@ -934,9 +988,9 @@ static int write_capacity_temp(const char *path, size_t total)
             remaining -= chunk;
         }
     }
-    if (remaining != 0U || fclose(file) != 0) {
-        ok = false;
-    }
+    /* Always close the file: Windows cannot delete a file that is open. */
+    bool closed = (bool)(fclose(file) == 0);
+    ok = (bool)(ok && remaining == 0U && closed);
     if (!ok) {
         return fail_text("capacity temp file", "temp write failed");
     }
@@ -1297,6 +1351,7 @@ int main(int argc, char **argv)
         run_multi_unit,
         run_open_pin,
         run_invalid_capacity,
+        run_storage_names,
         run_storage_isolation,
         run_json_escaping,
         run_output_failure

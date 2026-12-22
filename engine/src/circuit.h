@@ -67,6 +67,10 @@ typedef struct {
     char name[CP_CIRCUIT_NAME_CAP];
     char parent_id[CP_CIRCUIT_ID_CAP];
     bool has_parent;
+    /* Stated subcircuit ownership. An empty string states nothing. */
+    char subcircuit_id[CP_CIRCUIT_ID_CAP];
+    char parent_subcircuit_id[CP_CIRCUIT_ID_CAP];
+    int subcircuit_group; /* Nearest group that states an ID, or -1. */
     char path[CP_CIRCUIT_INSTANCE_CAP];
 } CpCircuitGroupRecord;
 
@@ -75,12 +79,14 @@ typedef struct {
     char name[CP_CIRCUIT_NAME_CAP];
     char group_id[CP_CIRCUIT_ID_CAP];
     bool has_group;
+    char subcircuit_id[CP_CIRCUIT_ID_CAP];
     unsigned unit_count;
 } CpCircuitComponentRecord;
 
 typedef struct {
     char source_port_id[CP_CIRCUIT_ID_CAP];
     char component_id[CP_CIRCUIT_ID_CAP];
+    char subcircuit_id[CP_CIRCUIT_ID_CAP];
     unsigned pin_number;
 } CpCircuitPortRecord;
 
