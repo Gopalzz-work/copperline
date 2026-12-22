@@ -2472,6 +2472,78 @@ static void test_evaluation_partial_ambiguity_truncation(TestState *state)
                "O3 truncated report beside ambiguity fails closed");
 }
 
+/* Fill every field with a passing or failing earlier result before the call. */
+static void fill_earlier_result(CpRequirementResult *result,
+                                CpEvidenceState earlier)
+{
+    cp_requirement_result_init(result);
+    result->state = earlier;
+    result->reason = earlier == CP_EVIDENCE_FAIL ? CP_EVIDENCE_REASON_ABOVE_MAX
+                                                 : CP_EVIDENCE_REASON_NONE;
+    result->requirement_id[0] = 'X';
+    result->case_count = CP_REQ_MAX_CASES;
+    for (size_t i = 0U; i < CP_REQ_MAX_CASES; ++i) {
+        result->cases[i].state = earlier;
+        result->cases[i].has_measured = true;
+        result->cases[i].measured.value_micro = 1;
+    }
+}
+
+static void check_rejected_result(TestState *state,
+                                  const CpRequirementResult *result,
+                                  const char *id, const char *message)
+{
+    bool cases_clear = true;
+    for (size_t i = 0U; i < CP_REQ_MAX_CASES; ++i) {
+        if (result->cases[i].state != CP_EVIDENCE_NOT_CHECKED
+            || result->cases[i].has_measured
+            || result->cases[i].measured.value_micro != 0) {
+            cases_clear = false;
+        }
+    }
+    check_cond(state, result->state == CP_EVIDENCE_NOT_CHECKED
+                   && result->reason == CP_EVIDENCE_REASON_INVALID_REQUIREMENT
+                   && result->case_count == 0U && cases_clear
+                   && strcmp(result->requirement_id, id) == 0 ? 1 : 0,
+               message);
+}
+
+static void test_evaluation_invalid_arguments_clear_result(TestState *state)
+{
+    static const CpEvidenceState earlier[] = {CP_EVIDENCE_PASS,
+                                              CP_EVIDENCE_FAIL};
+    CpRequirement requirement;
+    CpMeasuredPoint points[CP_REQ_MAX_EVIDENCE + 1U] = {0};
+    build_valid_power_requirement(state, &requirement);
+    points[0] = measured(CP_OPERATING_NOMINAL, q_value(5, 0, CP_UNIT_V));
+    for (size_t i = 0U; i < sizeof earlier / sizeof earlier[0]; ++i) {
+        CpRequirementResult result;
+        fill_earlier_result(&result, earlier[i]);
+        check_cond(state, !cp_requirement_evaluate(NULL, points, 1U, &result)
+                       ? 1 : 0, "null requirement accepted");
+        check_rejected_result(state, &result, "",
+                              "null requirement kept an earlier result");
+        fill_earlier_result(&result, earlier[i]);
+        check_cond(state, !cp_requirement_evaluate(&requirement, NULL, 1U,
+                                                   &result) ? 1 : 0,
+                   "null evidence accepted");
+        check_rejected_result(state, &result, requirement.id,
+                              "null evidence kept an earlier result");
+        fill_earlier_result(&result, earlier[i]);
+        check_cond(state, !cp_requirement_evaluate(&requirement, points,
+                       CP_REQ_MAX_EVIDENCE + 1U, &result) ? 1 : 0,
+                   "evidence over budget accepted");
+        check_rejected_result(state, &result, requirement.id,
+                              "over-budget evidence kept an earlier result");
+        fill_earlier_result(&result, earlier[i]);
+        check_cond(state, cp_requirement_evaluate(&requirement, points, 1U,
+                                                  &result)
+                       && result.state == CP_EVIDENCE_PASS
+                       && result.case_count == 1U ? 1 : 0,
+                   "valid arguments after an earlier result");
+    }
+}
+
 int main(void)
 {
     TestState state = {0};
@@ -2525,6 +2597,7 @@ int main(void)
     test_evaluation_partial_ambiguity_reversed(&state);
     test_evaluation_partial_ambiguity_fail_closed(&state);
     test_evaluation_partial_ambiguity_truncation(&state);
+    test_evaluation_invalid_arguments_clear_result(&state);
     if (state.failures != 0) {
         return 1;
     }

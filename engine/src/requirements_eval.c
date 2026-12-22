@@ -224,13 +224,19 @@ bool cp_requirement_evaluate(const CpRequirement *requirement,
                              const CpMeasuredPoint *points, size_t point_count,
                              CpRequirementResult *result)
 {
-    if (requirement == NULL || result == NULL || point_count > CP_REQ_MAX_EVIDENCE
-        || (point_count > 0U && points == NULL)) {
+    if (result == NULL) {
         return false;
     }
     cp_requirement_result_init(result);
-    eval_copy_text(result->requirement_id, sizeof result->requirement_id,
-                   requirement->id);
+    if (requirement != NULL) {
+        eval_copy_text(result->requirement_id, sizeof result->requirement_id,
+                       requirement->id);
+    }
+    if (requirement == NULL || point_count > CP_REQ_MAX_EVIDENCE
+        || (point_count > 0U && points == NULL)) {
+        result->reason = CP_EVIDENCE_REASON_INVALID_REQUIREMENT;
+        return false;
+    }
     CpRequirementReport report;
     bool report_ok = cp_requirement_validate_one(requirement, &report);
     if (!report_is_ambiguous_only(&report, report_ok)) {

@@ -16,6 +16,7 @@
 - Corrected round-trip ownership findings R1-R5: pinned destination-parent and staging-root handles for all staged writes, verification and exclusive publication; no-follow staged inventory and source scanning that rejects links, reparse points and nonregular entries; cleanup reporting `cleanup_failed` for missing, renamed or replaced roots and identity-capture uncertainty without deleting unowned replacements; explicit project-file reuse during staged conversion verification; and rendered toolchain profile budget charging including replacement.
 - Added the offline prebuilt Circuit JSON importer, bounded shared JSON scanner, normalized physical pin graph, deterministic inspection report and `copperline inspect --circuit-json <file>` CLI operation without KiCad, network or project writes. [Issue #5](https://github.com/Gopalzz-work/copperline/issues/5).
 - Added typed engineering requirements validation, the shared bounded JSON scanner, the requirements JSON loader, the read-only `copperline check requirements` command with deterministic machine reports, question and resolution traceability, fixture oracles and the installed CTest case. [Issue #6](https://github.com/Gopalzz-work/copperline/issues/6).
+- Corrected output to a POSIX pipe without a reader for all commands: they return exit 1 instead of ending by SIGPIPE, and `kicad-cli` keeps the signal disposition of the caller. Requirement evaluation with invalid arguments now replaces an earlier result with `NOT CHECKED`.
 
 ### Changed
 

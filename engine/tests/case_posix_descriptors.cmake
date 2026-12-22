@@ -77,6 +77,63 @@ cp_run_closed("${close_stdout_check}" out7 err7 res7)
 cp_assert_eq("${res7}" "1" "closed stdout check requirements exit")
 cp_assert_eq("${out7}" "" "closed stdout check requirements no report")
 
+# A stdout pipe without a reader is an output write failure with exit 1. The
+# command must not die from SIGPIPE, and its kicad-cli child must receive the
+# SIGPIPE disposition of the caller. The helper sets that disposition, so the
+# result does not depend on how the CI host starts this test.
+set(requirements_dir "${FIXTURES}/requirements")
+set(readerless_version --version)
+set(readerless_help --help)
+set(readerless_usage_error inspect)
+set(readerless_check_help check requirements --help)
+set(readerless_check_json check requirements
+  "${requirements_dir}/requirements-resolved.json"
+  --measure PWR-01 nominal 5 V)
+set(readerless_check_error check requirements "${base}/missing.json")
+set(readerless_circuit inspect --circuit-json
+  "${FIXTURES}/circuit-json/dual-follower.json")
+set(readerless_inspect inspect "${base}/project" --part R1)
+set(readerless_roundtrip roundtrip "${base}/project")
+set(readerless_count 0)
+foreach(disposition IN ITEMS default ignore)
+  if(disposition STREQUAL "ignore")
+    set(expected_child "ignored")
+  else()
+    set(expected_child "default")
+  endif()
+  foreach(output IN ITEMS version help usage_error check_help check_json
+      check_error circuit inspect roundtrip)
+    set(label "readerless ${output} with ${disposition} SIGPIPE")
+    set(child_log "${base}/sigpipe-${disposition}-${output}.log")
+    set(arguments ${readerless_${output}})
+    if(output STREQUAL "roundtrip")
+      list(APPEND arguments --copy "${base}/copy-${disposition}")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+      "PATH=${base}/empty"
+      "KICAD_CLI=${stub_cli}"
+      "KICAD_SHARE=${stub_share}"
+      "COPPERLINE_KICAD_TIMEOUT_MS="
+      "COPPERLINE_TEST_SIGPIPE_LOG=${child_log}"
+      "${STUB_EXE}" --readerless-pipe ${disposition} "${CLI}" ${arguments}
+      WORKING_DIRECTORY "${base}/cwd"
+      RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
+    cp_assert_eq("${res}" "0" "${label} helper exit (${err})")
+    cp_assert_eq("${out}" "exit 1\n" "${label} result")
+    if(output STREQUAL "inspect" OR output STREQUAL "roundtrip")
+      if(NOT EXISTS "${child_log}")
+        message(FATAL_ERROR "${label} did not start the kicad-cli stub")
+      endif()
+      file(STRINGS "${child_log}" child_states)
+      list(REMOVE_DUPLICATES child_states)
+      cp_assert_eq("${child_states}" "${expected_child}"
+        "${label} child disposition")
+    endif()
+    math(EXPR readerless_count "${readerless_count}+1")
+  endforeach()
+endforeach()
+cp_assert_eq("${readerless_count}" "18" "readerless pipe case count")
+
 execute_process(COMMAND "${CLI}" --version RESULT_VARIABLE ver_res
   OUTPUT_VARIABLE ver_out ERROR_VARIABLE ver_err TIMEOUT 10)
 cp_assert_eq("${ver_res}" "0" "normal --version exit (${ver_err})")

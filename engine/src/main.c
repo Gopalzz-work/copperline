@@ -3,6 +3,7 @@
 #include "circuit_report.h"
 #include "copperline/copperline.h"
 #include "inspect.h"
+#include "platform/platform.h"
 #include "report.h"
 #include "requirements_cli.h"
 #include "roundtrip.h"
@@ -99,6 +100,9 @@ typedef struct {
 static int roundtrip_set_option(CpContext *context, int argc, char **argv,
                                 int *index, RoundtripArgs *args)
 {
+    if (args == NULL) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     const char *arg = argv[*index];
     const char **slot = NULL;
     if (cp_text_is(arg, "--copy")) {
@@ -371,5 +375,8 @@ int copperline_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (!cp_platform_output_init()) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     return copperline_main(argc, argv);
 }

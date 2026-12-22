@@ -159,7 +159,7 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 | Exit | Category | Meaning |
 | --- | --- | --- |
 | `0` | — | Success |
-| `1` | — | Internal error or output write failure |
+| `1` | — | Internal error or output write failure, including a stdout pipe without a reader |
 | `2` | `invalid_input` | Missing or invalid project, profile, sheet, query, limit or usage |
 | `4` | `unsupported_format` | Schematic format identifier is not in the active adapter profile |
 | `5` | `external_tool_failure` | A discovered or explicit `kicad-cli` probe failed or returned malformed output |
@@ -203,6 +203,8 @@ Name budgets are buffer capacities that include the terminating null byte, so th
 Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
 
 The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and settles the owned process group before returning a probe result. On Linux, settlement scans `/proc` with an 8192-entry scan cap, a 65536-entry total work budget across retries and a 500 ms retry window; an exhausted or unreliable scan fails closed as a failed probe instead of reporting success. Temporary capture files are outside the project and library trees, and containment compares canonical paths.
+
+On POSIX, every `copperline` command catches SIGPIPE, so an output pipe without a reader gives exit `1`. The engine does not ignore the signal, because `kicad-cli` would inherit that. The child receives the SIGPIPE disposition of the caller.
 
 ## Redistributable fixture
 

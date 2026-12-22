@@ -217,6 +217,7 @@ Each ambiguous case gives `NOT CHECKED` with reason `ambiguous_load_mode` and st
 Supplied evidence for an ambiguous case is not compared with limits and cannot give `PASS` or `FAIL`.
 Resolved cases in the same requirement are evaluated independently, so a failure in a resolved case gives aggregate `FAIL` beside an ambiguous or missing case.
 Any other validation diagnostic, a truncated validation report or invalid arguments fail closed with aggregate `NOT CHECKED`, a rejection reason and no case results.
+Invalid arguments are a null requirement, null evidence with a nonzero count, or more evidence than the budget. The function then returns `false`, uses reason `invalid_requirement` and replaces any earlier content of a non-null result.
 
 ## Ambiguous peak versus continuous load
 
@@ -510,7 +511,7 @@ All file errors have category `invalid_input` and exit `2`.
 The adapter never writes to the input file or to any other file. Success reports keep `changed: false`.
 
 The adapter serializes the complete report in a fixed buffer before writing, then writes one compact `copperline.requirements.v1` JSON report to `out` followed by a newline.
-It checks every write, the final newline and the flush. Serialization failure returns exit `1` and writes no bytes. An output write or flush failure returns exit `1`; bytes already accepted by `out` before the failure can form a partial report and are not retracted.
+It checks every write, the final newline and the flush. Serialization failure returns exit `1` and writes no bytes. An output write or flush failure returns exit `1`. This includes a closed stdout and a pipe without a reader, for reports and for help. Bytes already accepted by `out` before the failure can form a partial report and are not retracted.
 Success reports and error reports use the same schema and field order as the operation report.
 Repeated calls with the same input and options give the same bytes.
 The report error reasons `usage`, `missing_file`, `unreadable_file` and file or option `limit_exceeded` use the same error object shape with category `invalid_input`.
