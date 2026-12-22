@@ -1,3 +1,4 @@
+#include <string.h>
 #include "library_guard.h"
 #include "platform/platform.h"
 #include "schem_run.h"
@@ -119,20 +120,25 @@ static bool open_stage(Stage *s, const char *output)
 
 /* Files */
 
+static bool store_file(const CpDirRef *folder, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *text, size_t length)
+{
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (cp_platform_file_create_at(&file, folder, name) != CP_FILE_OK) {
+        return false;
+    }
+    CpFileResult wrote = cp_platform_file_write(&file, text, length);
+    return (bool)(cp_platform_file_close(&file) && wrote == CP_FILE_OK);
+}
+
 static bool write_file(Stage *s, const char *name, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
                        size_t length)
 {
     CpSchemRun *run = s->run;
-    CpPlatformFile file = {-1, NULL, false, {0}};
     if (run->file_count >= (size_t)CP_SCHEM_MAX_FILES) {
         return cp_schem_limit(&run->error, name);
     }
-    if (cp_platform_file_create_at(&file, &s->stage, name) != CP_FILE_OK) {
-        return io_error(run, "write_failed", name,
-                        "A file of the project cannot be created.");
-    }
-    CpFileResult wrote = cp_platform_file_write(&file, text, length);
-    if (!cp_platform_file_close(&file) || wrote != CP_FILE_OK) {
+    if (!store_file(&s->stage, name, text, length)) {
         return io_error(run, "write_failed", name,
                         "A file of the project cannot be written.");
     }
@@ -143,12 +149,11 @@ static bool write_file(Stage *s, const char *name, const char *text, // NOLINT(b
     return true;
 }
 
-static bool read_staged(void *context, const char *name, char *text, size_t cap,
-                        size_t *length)
+static bool load_file(const CpDirRef *folder, const char *name, char *text, // NOLINT(bugprone-easily-swappable-parameters)
+                      size_t cap, size_t *length)
 {
-    const Stage *s = context;
     CpPlatformFile file = {-1, NULL, false, {0}};
-    if (cp_platform_file_open_at(&file, &s->stage, name) != CP_FILE_OK) {
+    if (cp_platform_file_open_at(&file, folder, name) != CP_FILE_OK) {
         return false;
     }
     size_t total = 0U;
@@ -165,6 +170,13 @@ static bool read_staged(void *context, const char *name, char *text, size_t cap,
     text[total < cap ? total : cap - 1U] = '\0';
     *length = total;
     return (bool)(cp_platform_file_close(&file) && good);
+}
+
+static bool read_staged(void *context, const char *name, char *text, size_t cap,
+                        size_t *length)
+{
+    const Stage *s = context;
+    return load_file(&s->stage, name, text, cap, length);
 }
 
 static bool write_sheets(Stage *s)
@@ -268,6 +280,50 @@ static bool same_library(Stage *s)
     return true;
 }
 
+/* The definition in the sheets is equal to the one in memory. Compare it also
+ * with the files: the installed library, or the staged project library. */
+static bool same_source(Stage *s, size_t index)
+{
+    CpSchemRun *run = s->run;
+    const CpSchemPart *part = &run->design.parts[index];
+    size_t length = 0U;
+    char hash[32] = {0};
+    if (part->origin == CP_ORIGIN_STOCK) {
+        if (!cp_symbol_read_installed(part->library_id,
+                                      run->toolchain.library_root, &run->work,
+                                      &length)) {
+            return cp_schem_refuse(&run->error, "symbol_not_available",
+                part->library_id, "The installed symbol library cannot be read.");
+        }
+        cp_symbol_hash(run->work.text, length, hash);
+        if (!cp_text_is(hash, part->library_hash)) {
+            return cp_schem_refuse(&run->error, "symbol_changed",
+                part->library_id,
+                "The installed library changed during the operation.");
+        }
+    } else if (!read_staged(s, cp_symbol_local_file(), run->work.text,
+                            (size_t)CP_READ_FILE_BYTES, &length)) {
+        return io_error(run, "readback_mismatch", cp_symbol_local_file(),
+                        "The project library cannot be read again.");
+    }
+    return (bool)(cp_symbol_match_library(&run->design, index, length,
+                                          &run->work)
+                  || io_error(run, "readback_mismatch", part->library_id,
+                         "The definition in the sheets differs from the library."));
+}
+
+static bool same_sources(Stage *s)
+{
+    size_t count = s->run->design.part_count
+        + (s->run->plan.power_flag_count > 0U ? 1U : 0U);
+    for (size_t i = 0U; i < count; ++i) {
+        if (!same_source(s, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool compare(Stage *s)
 {
     CpSchemRun *run = s->run;
@@ -277,7 +333,7 @@ static bool compare(Stage *s)
                   && cp_read_connect(&run->readback, &run->error)
                   && cp_schem_verify(&run->design, &run->readback, &run->proof,
                                      &run->error)
-                  && same_library(s));
+                  && same_library(s) && same_sources(s));
 }
 
 /* Drawings of the symbols */
@@ -385,6 +441,49 @@ static bool drawn_before(const CpSchematic *d, size_t part)
     return false;
 }
 
+/* KiCad writes the time of the export in the title. Remove it, because the
+ * same input must give the same project. */
+static size_t remove_time(char *text, size_t length)
+{
+    char *title = strstr(text, "<title>");
+    char *end = title == NULL ? NULL : strstr(title, "</title>");
+    char *from = title == NULL ? NULL : strstr(title, " date ");
+    if (end == NULL || from == NULL || from > end) {
+        return length;
+    }
+    size_t left = length - (size_t)(end - text);
+    for (size_t i = 0U; i <= left; ++i) {
+        from[i] = end[i];
+    }
+    return length - (size_t)(end - from);
+}
+
+/* Write each drawing again without the time, and keep its hash. */
+static bool settle_drawings(Stage *s)
+{
+    CpSchemRun *run = s->run;
+    CpSchemDrawings *d = &run->drawings;
+    CpDirRef folder;
+    cp_platform_dir_init(&folder);
+    if (!cp_platform_dir_open_at(&s->stage, drawing_directory, &folder)) {
+        return false;
+    }
+    bool good = true;
+    for (size_t i = 0U; i < d->count && good; ++i) {
+        char *text = run->work.text;
+        size_t length = 0U;
+        good = load_file(&folder, d->names[i], text, sizeof run->work.text,
+                         &length);
+        if (good) {
+            length = remove_time(text, length);
+            cp_symbol_hash(text, length, d->hashes[i]);
+            good = (bool)(cp_platform_unlink_at(&folder, d->names[i])
+                          && store_file(&folder, d->names[i], text, length));
+        }
+    }
+    return (bool)(cp_platform_dir_close(&folder) && good);
+}
+
 /* Each symbol must add one or more drawings. */
 static void draw_parts(Stage *s)
 {
@@ -409,6 +508,10 @@ static void draw_parts(Stage *s)
         before = run->drawings.count;
     }
     cp_name_sort(run->drawings.names, run->drawings.count);
+    if (!settle_drawings(s)) {
+        drop_drawings(s, "drawing_unreadable");
+        return;
+    }
     run->drawings.available = true;
 }
 

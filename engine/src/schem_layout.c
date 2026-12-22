@@ -39,6 +39,7 @@ typedef struct {
     bool stacked;
     bool used;
     size_t pin;
+    int graph;
 } Contact;
 
 typedef struct {
@@ -154,8 +155,8 @@ static bool stack_contact(const Placer *p, Contact *c, size_t index)
         }
         if (item->net != c[k].net || item->no_connect != c[k].no_connect) {
             return cp_schem_refuse(p->error, "stacked_pins_conflict",
-                p->sheet->file,
-                "A symbol has two pins at one point, and the circuit does not connect them to the same net.");
+                p->design->graph.pins[item->graph].source_port_id,
+                "A symbol has this pin and another pin at one point. The input must give both the same net, or leave both open with the same no-connect statement.");
         }
         item->stacked = true;
     }
@@ -396,6 +397,7 @@ static bool add_pin(Placer *p, size_t component, size_t index) // NOLINT(bugpron
                      : cp_schem_local_net(d, p->sheet, (size_t)net);
     c->no_connect = d->no_connect[graph];
     c->pin = index;
+    c->graph = graph;
     p->contact_count++;
     return (bool)(net < 0 || c->net >= 0 || limit(p));
 }

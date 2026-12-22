@@ -131,7 +131,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
@@ -248,7 +248,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c; do
@@ -318,7 +318,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c; do

@@ -22,6 +22,12 @@ copperline("follower" 0 generate schematic "${base}/follower/plan.json"
 cp_json_assert_eq("${out}" "available" "follower" drawings status)
 cp_json_length("${out}" drawings drawings files)
 cp_assert_eq("${drawings}" "4" "follower: one drawing for each unit")
+file(GLOB drawings "${base}/follower-1/copperline-review/*.svg")
+foreach(file IN LISTS drawings)
+  file(READ "${file}" text)
+  cp_assert_match("${text}" "<title>[^<]*unit[0-9]+.svg</title>"
+    "follower: drawing without a time")
+endforeach()
 electrical_rules("${base}/follower-1" dual-follower)
 kicad_nets("${base}/follower-1" dual-follower nets components)
 cp_assert_eq("${nets}" "R201.1 R301.1 U1.8

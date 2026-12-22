@@ -11,7 +11,7 @@
 
 enum {
     MAX_LINES = 2048, LINE_CAP = 256, MAX_NETS = 200, ROOT_NETS = 6,
-    LOCAL_NETS = 5, MAX_ITEMS = 7, DEFAULT_ROUNDS = 60
+    LOCAL_NETS = 5, MAX_ITEMS = 7, MAX_PINS = 11, DEFAULT_ROUNDS = 60
 };
 
 typedef struct {
@@ -19,11 +19,14 @@ typedef struct {
     size_t count;
 } Lines;
 
-/* kind 0 is a resistor, 1 a switch and 2 a driver. nets gives a local net or
- * -1 for each pin. sub is true for a part in the group SUB. */
+/* kind 0 is a resistor, 1 a switch, 2 a driver and 3 a part with stacked pins
+ * and a pin that both of its units show. nets gives a local net or -1 for each
+ * pin, and marked is true for an open pin with a no-connect statement. sub is
+ * true for a part in the group SUB. */
 typedef struct {
     int kind;
-    int nets[10];
+    int nets[MAX_PINS];
+    bool marked[MAX_PINS];
     bool sub;
 } Item;
 
@@ -37,6 +40,7 @@ typedef struct {
 static Lines circuit;
 static Lines components;
 static Lines sheets;
+static Lines marks;
 static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
@@ -103,16 +107,19 @@ static int net_index(const char *name)
 
 static int pins_of(int kind)
 {
-    return kind == 0 ? 2 : kind == 1 ? 10 : 7;
+    static const int counts[] = {2, 10, 7, MAX_PINS};
+    return counts[kind];
 }
 
 static void add_component(const Item *item, const char *id, const char *name,
                           const char *group)
 {
-    static const char *const parts[] = {"resistor", "switch", "driver"};
+    static const char *const parts[] = {"resistor", "switch", "driver",
+                                        "stack"};
     static const char *const maps[] = {
         "{\"unit\":1,\"pins\":[1,2,6]},{\"unit\":2,\"pins\":[3,5,10]},{\"unit\":3,\"pins\":[4,7,8,9]}",
-        "{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}"};
+        "{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}",
+        "{\"unit\":1,\"pins\":[1,2,3,4,5,6,7,8,9,10]},{\"unit\":2,\"pins\":[11]}"};
     LINE(&circuit, "{\"type\":\"source_component\",\"source_component_id\":\"%s\","
          "\"name\":\"%s\",\"ftype\":\"simple_chip\",\"source_group_id\":\"%s\"%s}",
          id, name, group, item->kind == 0 ? "" : item->kind == 1
@@ -126,6 +133,9 @@ static void add_component(const Item *item, const char *id, const char *name,
         LINE(&circuit, "{\"type\":\"source_port\",\"source_port_id\":\"%s_%d\","
              "\"source_component_id\":\"%s\",\"name\":\"pin%d\",\"pin_number\":%d}",
              id, p, id, p, p);
+        if (item->marked[p - 1]) {
+            LINE(&marks, "\"%s_%d\"", id, p);
+        }
     }
     LINE(&components, "{\"component\":\"%s\",\"part\":\"%s\",\"fitted\":%s}", id,
          parts[item->kind], strlen(id) % 2U == 0U ? "true" : "false");
@@ -139,16 +149,38 @@ static void connect(const char *id, int pin, const char *net)
          "\"connected_source_net_ids\":[\"n_%s\"]}", id, pin, id, pin, net);
 }
 
+/* Pins 2 and 3 are one supply, 4 to 7 are not connected, and 8 and 9 have the
+ * same net or are both open. */
+static void stack_pins(Item *item)
+{
+    item->nets[2] = item->nets[1];
+    item->marked[2] = item->marked[1];
+    for (int p = 3; p < 7; ++p) {
+        item->nets[p] = -1;
+    }
+    item->nets[7] = pick(2U) == 0U ? -1 : item->nets[7];
+    item->marked[7] = (bool)(pick(2U) == 0U);
+    item->nets[8] = item->nets[7];
+    item->marked[8] = item->marked[7];
+}
+
 static void make_item(Item *item, unsigned nets)
 {
-    unsigned choice = pick(8U);
-    item->kind = choice < 5U ? 0 : choice < 7U ? 1 : 2;
+    unsigned choice = pick(10U);
+    item->kind = choice < 5U ? 0 : choice < 7U ? 1 : choice < 8U ? 2 : 3;
     item->sub = (bool)(pick(4U) == 0U);
-    for (int p = 0; p < 10; ++p) {
+    for (int p = 0; p < MAX_PINS; ++p) {
         item->nets[p] = pick(5U) == 0U ? -1 : (int)pick(nets);
+        item->marked[p] = (bool)(item->nets[p] < 0 && pick(2U) == 0U);
     }
     if (item->kind == 1) {
         item->nets[3] = -1;
+    }
+    if (item->kind == 3) {
+        stack_pins(item);
+    }
+    for (int p = 0; p < MAX_PINS; ++p) {
+        item->marked[p] = (bool)(item->marked[p] && item->nets[p] < 0);
     }
 }
 
@@ -238,8 +270,9 @@ static void write_texts(void)
         "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"random\","
         "\"circuit\":\"c.json\",\"parts\":[");
     bool comma = false;
-    static const char *const parts[] = {"resistor", "switch", "driver"};
-    for (size_t i = 0U; i < 3U; ++i) {
+    static const char *const parts[] = {"resistor", "switch", "driver",
+                                        "stack"};
+    for (size_t i = 0U; i < 4U; ++i) {
         char needle[40];
         char entry[96];
         (void)snprintf(needle, sizeof needle, "\"part\":\"%s\"", parts[i]);
@@ -259,6 +292,8 @@ static void write_texts(void)
     join(plan, &components);
     append(plan, "],\"sheets\":[");
     join(plan, &sheets);
+    append(plan, "],\"no_connects\":[");
+    join(plan, &marks);
     append(plan, "],\"power_flags\":[\"ROOT0\"]}");
 }
 
@@ -267,6 +302,7 @@ static void make_design(void)
     circuit.count = 0U;
     components.count = 0U;
     sheets.count = 0U;
+    marks.count = 0U;
     net_count = 0;
     LINE(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
          "\"name\":\"board\"}");
@@ -284,6 +320,7 @@ static void make_design(void)
         char name[16];
         make_item(&item, (unsigned)ROOT_NETS);
         item.nets[0] = i == 0 ? 0 : item.nets[0];
+        item.marked[0] = (bool)(item.marked[0] && i > 0);
         (void)snprintf(id, sizeof id, "root_%d", i);
         (void)snprintf(name, sizeof name, "X%d", i + 1);
         add_component(&item, id, name, "g_root");
@@ -325,6 +362,17 @@ static bool layout_clean(void)
     return true;
 }
 
+static size_t stacked_groups(void)
+{
+    size_t count = 0U;
+    const CpSchematic *d = &harness.design;
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        count += strcmp(d->parts[d->components[i].part].id, "stack") == 0
+            ? 1U : 0U;
+    }
+    return count;
+}
+
 static bool run_once(uint32_t start)
 {
     seed = start;
@@ -341,6 +389,7 @@ static bool run_once(uint32_t start)
     shuffle(&circuit);
     shuffle(&components);
     shuffle(&sheets);
+    shuffle(&marks);
     write_texts();
     reason = harness_run();
     if (reason[0] != '\0' || harness.store_used != used
@@ -360,7 +409,7 @@ int main(int argc, char **argv)
                       || sscanf(argv[2], "%u", &rounds) != 1)) {
         return 2;
     }
-    size_t totals[5] = {0U};
+    size_t totals[6] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         if (!run_once((first + i) * 2654435761U)) {
             return 1;
@@ -370,15 +419,17 @@ int main(int argc, char **argv)
         totals[2] += harness.proof.instances;
         totals[3] += harness.proof.open_pins;
         totals[4] += harness.design.instance_count - harness.design.sheet_count;
+        totals[5] += stacked_groups();
     }
     /* The run is empty without each kind of object. */
-    for (size_t i = 0U; i < 5U; ++i) {
+    for (size_t i = 0U; i < 6U; ++i) {
         if (totals[i] == 0U) {
             (void)fprintf(stderr, "FAIL no object of kind %zu\n", i);
             return 1;
         }
     }
-    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets\n",
-                 rounds, totals[0], totals[1], totals[2], totals[3], totals[4]);
+    (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins\n",
+                 rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
+                 totals[5]);
     return 0;
 }

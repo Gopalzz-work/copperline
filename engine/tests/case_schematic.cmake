@@ -63,6 +63,20 @@ foreach(design IN ITEMS follower switch)
     "${base}/${design}-2")
   cp_schem_same_files("${base}/${design}-1" "${base}/${design}-2" "${design}")
   cp_schem_portable("${base}/${design}-1" "${design}")
+  # The drawings have no time, and the manifest has the hash of each one.
+  cp_schem_same_files("${base}/${design}-1/copperline-review"
+    "${base}/${design}-2/copperline-review" "${design} drawings")
+  file(GLOB drawings "${base}/${design}-1/copperline-review/*")
+  list(LENGTH drawings count)
+  cp_json_length("${out}" listed drawings files)
+  cp_assert_eq("${listed}" "${count}" "${design}: listed drawings")
+  foreach(file IN LISTS drawings)
+    file(READ "${file}" text)
+    cp_assert_eq("${text}" "<svg>\n<title>SVG Image</title>\n</svg>\n"
+      "${design}: drawing without a time")
+  endforeach()
+  cp_json_assert_match("${out}" "^fnv1a64:[0-9a-f]+$" "${design}: hash"
+    drawings files 0 hash)
 endforeach()
 
 # Stock symbols stay in the installation: no local library, no local copy.

@@ -1,13 +1,13 @@
 #include "schem_symbol.h"
 #include "inspect.h"
 #include "sexpr_walk.h"
+#include "symbol_children.h"
 #include "text.h"
 
 /* Definitions of symbols: find one in a library, make a derived symbol flat and
  * write it for lib_symbols. The library text can be damaged. */
 
 enum {
-    MAX_CHILDREN = 8192,
     SYMBOL_TOKENS = 1048576,
     MARGIN = 2540000
 };
@@ -182,86 +182,10 @@ static bool find_chain(Define *d, const char *name)
 
 /* Children of one definition */
 
-/* start and end are offsets in the library text. empty is true for a property
- * with an empty value. */
-typedef struct {
-    char word[CP_WALK_WORD_CAP];
-    char name[CP_LIB_ID_CAP + 16];
-    size_t start;
-    size_t end;
-    size_t name_end;
-    bool empty;
-} Child;
-
-typedef struct {
-    CpSexprReader reader;
-    const char *text;
-    size_t base;
-} Children;
-
-static bool open_children(const Define *d, size_t link, Children *c)
+static bool open_children(const Define *d, size_t link, CpSymbolChildren *c)
 {
     const CpPartEntry *entry = &d->work->entries[d->chain[link]];
-    char name[CP_LIB_ID_CAP];
-    c->base = entry->start;
-    c->text = &d->work->text[entry->start];
-    return (bool)(cp_walk_open(&c->reader, c->text, entry->end - entry->start,
-                               "symbol") == CP_KLIB_OK
-                  && cp_walk_text(&c->reader, name, sizeof name) == CP_KLIB_OK);
-}
-
-/* Read the name and the value state of a property. A private property has one
- * more word. */
-static CpKlibStatus read_name(CpSexprReader *r, Child *child)
-{
-    CpSexprToken token;
-    CpKlibStatus status = cp_walk_next(r, &token);
-    if (status == CP_KLIB_OK && cp_sexpr_token_is(r, &token, "private")) {
-        status = cp_walk_next(r, &token);
-    }
-    if (status != CP_KLIB_OK
-        || cp_sexpr_token_text(r, &token, child->name, sizeof child->name)
-            != CP_SEXPR_OK) {
-        return CP_KLIB_MALFORMED;
-    }
-    child->name_end = r->pos;
-    if (!cp_text_is(child->word, "property")) {
-        return CP_KLIB_OK;
-    }
-    status = cp_walk_next(r, &token);
-    child->empty = (bool)(status == CP_KLIB_OK
-                          && token.kind == CP_SEXPR_TOKEN_STRING
-                          && token.len <= 2U);
-    return status;
-}
-
-/* CP_KLIB_END is the end of the definition. */
-static CpKlibStatus next_child(Children *c, Child *child)
-{
-    CpSexprReader *r = &c->reader;
-    size_t before = r->pos;
-    cp_zero_bytes(child, sizeof *child);
-    CpKlibStatus status = cp_walk_child(r, child->word);
-    if (status != CP_KLIB_OK) {
-        return status;
-    }
-    size_t start = before;
-    while (start < r->pos && c->text[start] != '(') {
-        if (c->text[start] != ' ' && c->text[start] != '\t'
-            && c->text[start] != '\n' && c->text[start] != '\r') {
-            return CP_KLIB_MALFORMED;
-        }
-        start++;
-    }
-    if (cp_text_is(child->word, "property")
-        || cp_text_is(child->word, "symbol")) {
-        status = read_name(r, child);
-    }
-    status = status == CP_KLIB_OK ? cp_walk_skip(r, 2U) : status;
-    child->start = c->base + start;
-    child->end = c->base + r->pos;
-    child->name_end += c->base;
-    return status;
+    return cp_children_open(c, d->work->text, entry->start, entry->end);
 }
 
 /* Output */
@@ -310,14 +234,14 @@ typedef struct {
 /* Find the property in one link. An empty value of a standard field takes the
  * value of the base, so only any finds it. */
 static bool find_in_link(const Define *d, size_t link, bool any,
-                         const char *name, Child *out)
+                         const char *name, CpSymbolChild *out)
 {
-    Children c;
+    CpSymbolChildren c;
     CpKlibStatus status = open_children(d, link, &c) ? CP_KLIB_OK
                                                      : CP_KLIB_MALFORMED;
-    for (size_t i = 0U; i < (size_t)MAX_CHILDREN && status == CP_KLIB_OK;
+    for (size_t i = 0U; i < (size_t)CP_CHILDREN_MAX && status == CP_KLIB_OK;
          ++i) {
-        status = next_child(&c, out);
+        status = cp_children_next(&c, out);
         if (status == CP_KLIB_OK && cp_text_is(out->word, "property")
             && cp_text_is(out->name, name)
             && (any || !out->empty || !inherits(name))) {
@@ -328,7 +252,7 @@ static bool find_in_link(const Define *d, size_t link, bool any,
 }
 
 static bool find_property(const Define *d, Links links, const char *name,
-                          Child *out)
+                          CpSymbolChild *out)
 {
     for (size_t link = links.first; link < links.end; ++link) {
         if (find_in_link(d, link, links.any, name, out)) {
@@ -345,16 +269,16 @@ static void put_break(Define *d)
 
 /* A property that no lower link has is new in this link. The text is that of
  * the last link that states it. */
-static void put_if_new(Define *d, size_t link, const Child *child)
+static void put_if_new(Define *d, size_t link, const CpSymbolChild *child)
 {
     const Links lower = {link, d->depth, true};
     const Links upper = {0U, link, false};
-    Child other;
+    CpSymbolChild other;
     if (!cp_text_is(child->word, "property")
         || find_property(d, lower, child->name, &other)) {
         return;
     }
-    const Child *item = find_property(d, upper, child->name, &other)
+    const CpSymbolChild *item = find_property(d, upper, child->name, &other)
         ? &other : child;
     put_break(d);
     copy_text(d, item->start, item->end);
@@ -363,14 +287,14 @@ static void put_if_new(Define *d, size_t link, const Child *child)
 static bool put_new_properties(Define *d)
 {
     for (size_t link = d->depth - 1U; link > 0U; --link) {
-        Children c;
-        Child child;
+        CpSymbolChildren c;
+        CpSymbolChild child;
         CpKlibStatus status = open_children(d, link - 1U, &c)
-            ? next_child(&c, &child) : CP_KLIB_MALFORMED;
-        for (size_t i = 0U; i < (size_t)MAX_CHILDREN
+            ? cp_children_next(&c, &child) : CP_KLIB_MALFORMED;
+        for (size_t i = 0U; i < (size_t)CP_CHILDREN_MAX
                             && status == CP_KLIB_OK; ++i) {
             put_if_new(d, link, &child);
-            status = next_child(&c, &child);
+            status = cp_children_next(&c, &child);
         }
         if (status != CP_KLIB_END) {
             return false;
@@ -380,7 +304,7 @@ static bool put_new_properties(Define *d)
 }
 
 /* A unit has the name BASE_UNIT_STYLE. A derived symbol gives its own name. */
-static bool put_unit(Define *d, const Child *unit, const char *base, // NOLINT(bugprone-easily-swappable-parameters)
+static bool put_unit(Define *d, const CpSymbolChild *unit, const char *base, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *name)
 {
     size_t length = 0U;
@@ -402,16 +326,16 @@ static bool put_unit(Define *d, const Child *unit, const char *base, // NOLINT(b
     return (bool)!text.failed;
 }
 
-static bool put_child(Define *d, const Child *child, const char *base,
+static bool put_child(Define *d, const CpSymbolChild *child, const char *base,
                       const char *name)
 {
     if (cp_text_is(child->word, "symbol")) {
         return put_unit(d, child, base, name);
     }
-    Child item = *child;
+    CpSymbolChild item = *child;
     if (cp_text_is(child->word, "property")) {
         const Links upper = {0U, d->depth - 1U, false};
-        Child other;
+        CpSymbolChild other;
         if (find_property(d, upper, child->name, &other)) {
             item = other;
         }
@@ -426,23 +350,23 @@ static bool put_child(Define *d, const Child *child, const char *base,
 static bool put_definition(Define *d, const char *name)
 {
     const char *base = d->work->entries[d->chain[d->depth - 1U]].name;
-    Children c;
-    Child child;
+    CpSymbolChildren c;
+    CpSymbolChild child;
     bool fields = false;
     cp_text_add(&d->out, "(symbol ");
     cp_symbol_put_string(&d->out, d->part->library_id);
     if (!open_children(d, d->depth - 1U, &c)) {
         return false;
     }
-    CpKlibStatus status = next_child(&c, &child);
-    for (size_t i = 0U; i < (size_t)MAX_CHILDREN && status == CP_KLIB_OK; ++i) {
+    CpKlibStatus status = cp_children_next(&c, &child);
+    for (size_t i = 0U; i < (size_t)CP_CHILDREN_MAX && status == CP_KLIB_OK; ++i) {
         bool first = (bool)(!fields && cp_text_is(child.word, "symbol"));
         fields = (bool)(fields || first);
         if ((first && !put_new_properties(d))
             || !put_child(d, &child, base, name)) {
             return false;
         }
-        status = next_child(&c, &child);
+        status = cp_children_next(&c, &child);
     }
     cp_text_add(&d->out, "\n\t\t)");
     return (bool)(status == CP_KLIB_END && (fields || d->depth == 1U));
@@ -540,6 +464,7 @@ static bool take_pins(const Define *d)
     const CpKlibSymbol *symbol = &d->work->symbol;
     d->part->symbol_pin_start = design->symbol_pin_count;
     d->part->symbol_pin_count = 0U;
+    d->part->use = symbol->use;
     d->part->unit_count = symbol->unit_count == 0U ? 1U : symbol->unit_count;
     for (size_t i = 0U; i < symbol->pin_count; ++i) {
         const CpKlibPin *pin = &symbol->pins[i];
@@ -563,6 +488,8 @@ static bool take_pins(const Define *d)
         out->alternates = pin->alternates;
         out->x = pin->x;
         out->y = pin->y;
+        out->identity_start = pin->identity_start;
+        out->identity_length = pin->identity_length;
         design->symbol_pin_count++;
         d->part->symbol_pin_count++;
     }
@@ -658,6 +585,16 @@ static bool read_library(const char *share, const char *library, // NOLINT(bugpr
         && cp_project_read_bounded(NULL, path, work->text,
                                    (size_t)CP_KLIB_MAX_BYTES, length)
             == CP_READ_OK);
+}
+
+bool cp_symbol_read_installed(const char *library_id, const char *share, // NOLINT(bugprone-easily-swappable-parameters)
+                              CpPartWork *work, size_t *length)
+{
+    char library[CP_NAME_CAP];
+    char name[CP_LIB_ID_CAP];
+    return (bool)(library_id != NULL && share != NULL && work != NULL
+                  && length != NULL && split_id(library_id, library, name)
+                  && read_library(share, library, work, length));
 }
 
 bool cp_symbol_nickname_free(const char *share, CpPartWork *work)

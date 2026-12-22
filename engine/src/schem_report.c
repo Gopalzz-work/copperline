@@ -260,7 +260,10 @@ static void write_drawings(CpJsonWriter *w, const CpSchemDrawings *d)
                                                         : "");
     cp_json_write_array(w, "files");
     for (size_t i = 0U; i < d->count; ++i) {
-        cp_json_write_text(w, NULL, d->names[i]);
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "name", d->names[i]);
+        cp_json_write_text(w, "hash", d->hashes[i]);
+        cp_json_write_end(w);
     }
     cp_json_write_end(w);
     cp_json_write_end(w);

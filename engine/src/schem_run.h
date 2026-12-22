@@ -79,6 +79,7 @@ typedef struct {
     bool available;
     char reason[40];
     char names[CP_SCHEM_MAX_DRAWINGS][CP_NAME_CAP];
+    char hashes[CP_SCHEM_MAX_DRAWINGS][32];
     size_t count;
 } CpSchemDrawings;
 

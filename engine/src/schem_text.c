@@ -38,7 +38,7 @@ static bool escape_token(const char *text)
 {
     static const char *const tokens[] = {"{slash}", "{backslash}", "{space}",
         "{dblquote}", "{quote}", "{lt}", "{gt}", "{bar}", "{colon}", "{comma}",
-        "{tab}", "{return}", "{brace}", "{amp}"};
+        "{tab}", "{return}", "{brace}", "{amp}", "{dollar}"};
     for (size_t i = 0U; i < sizeof tokens / sizeof tokens[0]; ++i) {
         if (starts_with(text, tokens[i])) {
             return true;

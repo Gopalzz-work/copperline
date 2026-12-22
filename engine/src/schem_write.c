@@ -323,8 +323,28 @@ static void put_fields(const Writer *w, const CpLayoutItem *item,
     }
 }
 
-/* Each pin number has one identifier. KiCad writes the pins of all units for
- * each unit. */
+static const char *identity_of(const Writer *w, const CpSchemPart *part,
+                               const CpSchemSymbolPin *pin)
+{
+    return &w->design->definitions[part->embedded.start + pin->identity_start];
+}
+
+static bool same_identity(const Writer *w, const CpSchemPart *part,
+                          const CpSchemSymbolPin *a, const CpSchemSymbolPin *b)
+{
+    const char *left = identity_of(w, part, a);
+    const char *right = identity_of(w, part, b);
+    size_t i = 0U;
+    while (i < a->identity_length && i < b->identity_length
+           && left[i] == right[i]) {
+        i++;
+    }
+    return (bool)(i == a->identity_length && i == b->identity_length);
+}
+
+/* Each pin of the definition has one identifier. Its number is the text of the
+ * definition, so that KiCad finds it: pins with the notation [3,9] are one
+ * pin. KiCad writes the pins of all units for each unit. */
 static bool put_pins(const Writer *w, const CpLayoutOwner *owner,
                      const CpSchemPart *part)
 {
@@ -333,7 +353,7 @@ static bool put_pins(const Writer *w, const CpLayoutOwner *owner,
     for (size_t i = 0U; i < part->symbol_pin_count; ++i) {
         bool own = true;
         for (size_t k = 0U; k < i && own; ++k) {
-            own = (bool)!cp_text_is(pins[k].number, pins[i].number);
+            own = (bool)!same_identity(w, part, &pins[k], &pins[i]);
         }
         if (!own) {
             continue;
@@ -344,8 +364,12 @@ static bool put_pins(const Writer *w, const CpLayoutOwner *owner,
         if (!element_uuid(w, "pin", &pin, uuid)) {
             return false;
         }
-        add(w, "\n\t\t(pin ");
-        string(w, pins[i].number);
+        add(w, "\n\t\t(pin \"");
+        const char *identity = identity_of(w, part, &pins[i]);
+        for (size_t k = 0U; k < pins[i].identity_length; ++k) {
+            cp_text_char(w->out, identity[k]);
+        }
+        cp_text_char(w->out, '"');
         uuid_line(w, "\n\t\t\t", uuid);
         add(w, "\n\t\t)");
     }
@@ -418,6 +442,19 @@ static bool put_instances(const Writer *w, const CpLayoutItem *item)
     return true;
 }
 
+static void put_use(const Writer *w, const CpKlibUse *use, bool fitted)
+{
+    const bool values[] = {use->exclude_from_sim, use->in_bom, use->on_board,
+                           use->in_pos_files, !fitted};
+    static const char *const names[] = {"exclude_from_sim", "in_bom",
+        "on_board", "in_pos_files", "dnp"};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        add(w, "\n\t\t(");
+        add(w, names[i]);
+        add(w, values[i] ? " yes)" : " no)");
+    }
+}
+
 static bool put_symbol(const Writer *w, const Keyed *key)
 {
     const CpSchematic *d = w->design;
@@ -436,8 +473,8 @@ static bool put_symbol(const Writer *w, const Keyed *key)
     at(w, item->x, item->y);
     add(w, " 0)\n\t\t(unit ");
     number(w, (unsigned long long)item->unit);
-    add(w, ")\n\t\t(body_style 1)\n\t\t(exclude_from_sim no)\n\t\t(in_bom yes)\n\t\t(on_board yes)\n\t\t(in_pos_files yes)\n\t\t(dnp ");
-    add(w, fitted ? "no)" : "yes)");
+    add(w, ")\n\t\t(body_style 1)");
+    put_use(w, &part->use, fitted);
     uuid_line(w, "\n\t\t", key->uuid);
     put_fields(w, item, part, reference,
                flag ? "PWR_FLAG" : d->components[item->index].value);

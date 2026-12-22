@@ -8,8 +8,10 @@
 #include "schem.h"
 
 /* Read a flat KiCad 10 project back from its files, and find the pins of each
- * net from the positions only. It shares no code with the writer. It accepts
- * the subset that Copperline writes and that KiCad writes for it: symbols
+ * net from the positions only. It uses no placement and no text of the writer.
+ * Both use the same S-expression scanner, symbol parser, hash and text
+ * functions, so a defect in one of these can hide from this comparison. The
+ * tests with KiCad cover it. It accepts the subset that Copperline writes and that KiCad writes for it: symbols
  * without rotation, sheets in one directory, and no buses. Each other element
  * that can change a connection is a refusal. */
 enum {
@@ -47,6 +49,7 @@ typedef struct {
     char id[CP_SCHEM_ID_CAP];
     char hash[32];
     bool power;
+    CpKlibUse use;
     CpReadRange pins;
 } CpReadDefinition;
 
@@ -65,6 +68,7 @@ typedef struct {
     char mpn[CP_PART_ID_CAP];
     unsigned unit;
     bool fitted;
+    CpKlibUse use;
     int64_t x;
     int64_t y;
     size_t definition;
@@ -181,6 +185,8 @@ unsigned cp_read_pin_net(CpReadProject *project, size_t instance,
 /* The net of a label or a sheet pin in one instance. */
 unsigned cp_read_point_net(CpReadProject *project, size_t instance,
                            size_t point);
+/* The net of a wire in one instance. */
+unsigned cp_read_wire_net(CpReadProject *project, size_t instance, size_t wire);
 /* True when a pin of the definition belongs to this unit and body style 1. */
 bool cp_read_pin_used(const CpReadPin *pin, unsigned unit);
 

@@ -541,3 +541,11 @@ unsigned cp_read_point_net(CpReadProject *project, size_t instance, // NOLINT(bu
     return find(project->set, instance_node(project, instance,
                                             point_index(file, point)));
 }
+
+unsigned cp_read_wire_net(CpReadProject *project, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
+                          size_t wire)
+{
+    const CpReadSheet *file = &project->files[project->instances[instance].file];
+    return find(project->set, instance_node(project, instance,
+        file->node_start + wire - file->wires.start));
+}

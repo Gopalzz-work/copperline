@@ -1,0 +1,134 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "DS2431P",
+  "source": {
+    "title": "Copperline stock lookup test record, not a data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "TSOC-6",
+    "terminal_count": 6,
+    "pitch_mm": 1.27,
+    "body_mm": [
+      3.94,
+      3.76
+    ],
+    "numbering": "counterclockwise",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [
+      "DS2431P"
+    ],
+    "generic": []
+  },
+  "footprint": "Package_SO_J-Lead:TSOC-6_3.76x3.94mm_P1.27mm",
+  "model": {
+    "applicable": false,
+    "reason": "Test record"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "GND",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "IO",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ]
+    },
+    {
+      "number": "3",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": [
+        "3"
+      ]
+    },
+    {
+      "number": "4",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": [
+        "4"
+      ]
+    },
+    {
+      "number": "5",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": [
+        "5"
+      ]
+    },
+    {
+      "number": "6",
+      "function": "NC",
+      "type": "no_connect",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": true,
+      "pads": [
+        "6"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "min": 3,
+        "max": 30,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "max": 32,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

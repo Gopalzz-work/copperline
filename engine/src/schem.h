@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "circuit.h"
+#include "kicad_library.h"
 #include "part_binding.h"
 #include "part_record.h"
 #include "schem_plan.h"
@@ -50,7 +51,9 @@ typedef struct {
 } CpSchemPad;
 
 /* One connection point of a symbol. y points up, as in a library. record is an
- * index into record_pins. */
+ * index into record_pins. The identity is the number as the definition writes
+ * it, for example [3,9] for two stacked pins, with an offset from the start of
+ * the embedded definition. */
 typedef struct {
     char number[CP_PART_NUMBER_CAP];
     char name[CP_PART_NAME_CAP];
@@ -62,6 +65,8 @@ typedef struct {
     int64_t x;
     int64_t y;
     size_t record;
+    size_t identity_start;
+    size_t identity_length;
 } CpSchemSymbolPin;
 
 typedef struct {
@@ -119,6 +124,7 @@ typedef struct {
     char binding_digest[32];
     CpSchemSpan embedded;
     CpSchemSpan local;
+    CpKlibUse use;
     unsigned unit_count;
     bool common;
     size_t record_pin_start;

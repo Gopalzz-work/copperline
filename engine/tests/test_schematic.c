@@ -96,6 +96,8 @@ static void test_text(TestState *state)
     check_problem(state, cp_schem_text_problem("@{1+1}"), "text_variable", "@");
     check_problem(state, cp_schem_text_problem("A{slash}B"), "escape_token",
                   "token");
+    check_problem(state, cp_schem_text_problem("A{dollar}B"), "escape_token",
+                  "dollar token");
     check_problem(state, cp_schem_net_problem("~{RESET}"), "", "overbar");
     check_problem(state, cp_schem_net_problem("V_{CC}"), "", "subscript");
     check_problem(state, cp_schem_net_problem("OUT/A"), "", "slash");
@@ -592,6 +594,7 @@ static const char derived_library[] =
     "\t)\n"
     "\t(symbol \"Mid\" (extends \"Base\")\n"
     "\t\t(property \"Value\" \"Mid\" (at 0 0 0))\n"
+    "\t\t(property \"Reference\" \"IC\" (at 0 0 0))\n"
     "\t\t(property \"Note\" \"say \\\"(hi)\\\"\" (at 0 0 0))\n"
     "\t)\n"
     "\t(symbol \"Leaf\" (extends \"Mid\")\n"
@@ -613,6 +616,8 @@ static bool embed(const char *text, const char *name)
     design->part_count = 1U;
     (void)cp_copy(design->parts[0].library_id,
                   sizeof design->parts[0].library_id, "Lib:Name");
+    (void)cp_copy(design->parts[0].symbol_name,
+                  sizeof design->parts[0].symbol_name, name);
     return (bool)(cp_copy(work->text, sizeof work->text, text)
                   && cp_symbol_embed(design, 0U, name, strlen(text), work,
                                      &harness.error));
@@ -635,6 +640,8 @@ static void test_derived(TestState *state)
     check_cond(state, box.left < -7620000 && box.right > 5080000
                && box.top < -5080000 && box.bottom > 5080000,
                "derived: the circle and the pin are in the box");
+    check_cond(state, strstr(out, "\"Reference\" \"IC\"") != NULL,
+               "derived: a field of two characters is not empty");
     check_cond(state, embed(derived_library, "Leaf"), "derived: leaf");
     check_cond(state, strstr(out, "\"Value\" \"Leaf\"") != NULL
                && strstr(out, "\"base-sheet\"") != NULL
@@ -663,6 +670,62 @@ static void test_derived(TestState *state)
         check_text(state, harness.error.error.reason, "unsupported_symbol",
                    refused[i].name);
     }
+}
+
+/* The definition of the sheets is compared with the text of the library. Each
+ * change of the library, and each change of the definition, is a difference. */
+static void test_library_match(TestState *state)
+{
+    static const char *const names[] = {"Base", "Mid", "Leaf"};
+    static const struct {
+        const char *name;
+        const char *from;
+        const char *to;
+    } edits[] = {
+        {"Base", "(in_bom yes)", "(in_bom no)"},
+        {"Base", "(in_bom yes)", ""},
+        {"Base", "input line", "output line"},
+        {"Base", "(radius 5.08)", "(radius 5.09)"},
+        {"Base", "\"Base_0_1\"", "\"Base_0_2\""},
+        {"Base", "\"base-sheet\"", "\"base-sheet2\""},
+        {"Base", "(number \"1\")))\n", "(number \"1\")) (text \"x\"))\n"},
+        {"Base", "(symbol \"Base\"", "(symbol \"Case\""},
+        {"Mid", "(property \"Note\" \"say", "(property \"Memo\" \"say"},
+        {"Mid", "(symbol \"Mid\" (extends \"Base\")",
+         "(symbol \"Mid\" (extends \"Base\") (property \"New\" \"n\" (at 0 0 0))"},
+        {"Mid", "\"Reference\" \"IC\"", "\"Reference\" \"\""},
+        {"Mid", "(extends \"Base\")", "(extends \"Absent\")"},
+        {"Mid", "(extends \"Base\")", "(extends \"Mid\")"},
+        {"Leaf", "\"base-sheet\"", "\"other\""},
+        {"Leaf", "\"Note\" \"low\"", "\"Note\" \"\""},
+        {"Leaf", "\"Datasheet\" \"\"", "\"Datasheet\" \"leaf-sheet\""}};
+    CpPartWork *work = &harness.work;
+    size_t length = strlen(derived_library);
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        check_cond(state, embed(derived_library, names[i])
+                   && cp_symbol_match_library(&harness.design, 0U, length,
+                                              work), names[i]);
+    }
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        check_cond(state, embed(derived_library, edits[i].name)
+                   && harness_edit(work->text, sizeof work->text,
+                                   edits[i].from, edits[i].to)
+                   && !cp_symbol_match_library(&harness.design, 0U,
+                          strlen(work->text), work), edits[i].to);
+    }
+    CpSchemPart *part = &harness.design.parts[0];
+    check_cond(state, embed(derived_library, "Mid")
+               && harness_edit(harness.design.definitions,
+                      sizeof harness.design.definitions, "\"Note\"",
+                      "\"Nota\"")
+               && !cp_symbol_match_library(&harness.design, 0U, length, work),
+               "match: changed definition");
+    part->embedded.length = 0U;
+    check_cond(state, !cp_symbol_match_library(&harness.design, 0U, length,
+                                               work)
+               && !cp_symbol_match_library(NULL, 0U, length, work)
+               && !cp_symbol_match_library(&harness.design, 0U, length, NULL),
+               "match: no definition");
 }
 
 /* The report never states that a reviewer is a known person. */
@@ -705,6 +768,7 @@ int main(void)
     test_permission(&state);
     test_old_manifest(&state);
     test_derived(&state);
+    test_library_match(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);

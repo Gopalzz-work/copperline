@@ -303,6 +303,23 @@ static CpKlibStatus read_pin_place(CpSexprReader *r, CpKlibPin *pin)
     return CP_KLIB_OK;
 }
 
+static CpKlibStatus read_pin_number(CpSexprReader *r, PinParts *parts)
+{
+    CpSexprToken token;
+    CpKlibStatus status = cp_walk_next(r, &token);
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
+    parts->pin.identity_start = token.start;
+    parts->pin.identity_length = token.len;
+    CpSexprStatus text = cp_sexpr_token_text(r, &token, parts->number,
+                                             sizeof parts->number);
+    if (text == CP_SEXPR_LIMIT) {
+        return CP_KLIB_LIMIT;
+    }
+    return text == CP_SEXPR_OK ? CP_KLIB_OK : CP_KLIB_MALFORMED;
+}
+
 static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
                                    PinParts *parts)
 {
@@ -313,7 +330,7 @@ static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
         return cp_walk_text(r, parts->pin.name, sizeof parts->pin.name);
     }
     if (cp_text_is(keyword, "number")) {
-        return cp_walk_text(r, parts->number, sizeof parts->number);
+        return read_pin_number(r, parts);
     }
     if (cp_text_is(keyword, "alternate")) {
         parts->pin.alternates = true;
@@ -474,6 +491,26 @@ static CpKlibStatus read_power(CpSexprReader *r, CpKlibSymbol *symbol)
     return status;
 }
 
+/* False for a keyword that is not a statement about the use. */
+static bool read_use(CpSexprReader *r, const char *keyword, CpKlibUse *use,
+                     CpKlibStatus *status)
+{
+    bool *const values[] = {&use->exclude_from_sim, &use->in_bom,
+                            &use->on_board, &use->in_pos_files};
+    static const char *const names[] = {"exclude_from_sim", "in_bom",
+                                        "on_board", "in_pos_files"};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (cp_text_is(keyword, names[i])) {
+            CpSexprToken token;
+            *status = cp_walk_next(r, &token);
+            *values[i] = (bool)(*status == CP_KLIB_OK
+                                && cp_sexpr_token_is(r, &token, "yes"));
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The reader is after the word symbol. */
 static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
 {
@@ -483,6 +520,7 @@ static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
     symbol->filters[0] = '\0';
     symbol->power = false;
     symbol->power_local = false;
+    symbol->use = (CpKlibUse){false, true, true, true};
     symbol->unit_count = 0U;
     symbol->style_count = 0U;
     symbol->pin_count = 0U;
@@ -495,6 +533,10 @@ static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
         }
         if (cp_text_is(keyword, "symbol")) {
             status = read_unit(r, symbol);
+            continue;
+        }
+        if (read_use(r, keyword, &symbol->use, &status)) {
+            status = status == CP_KLIB_OK ? cp_walk_skip(r, depth) : status;
             continue;
         }
         if (cp_text_is(keyword, "extends")) {

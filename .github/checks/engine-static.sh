@@ -87,7 +87,9 @@ sources=(
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_model.c
+  engine/src/symbol_children.c
   engine/src/schem_define.c
+  engine/src/schem_source.c
   engine/src/schem_generate.c
   engine/src/schem_layout.c
   engine/src/schem_write.c

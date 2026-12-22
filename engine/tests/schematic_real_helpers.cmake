@@ -104,7 +104,9 @@ function(electrical_rules directory name)
   endforeach()
 endfunction()
 
-# A re-save by KiCad keeps each net, field and identifier.
+# A re-save by KiCad keeps each net, field and identifier. The last argument has
+# the nets of the reader if they are not equal to those of KiCad: KiCad gives
+# each pin of the type no_connect its own net, also for pins at one point.
 function(resave directory name before components label)
   file(GLOB sheets "${directory}/*.kicad_sch")
   foreach(sheet IN LISTS sheets)
@@ -123,7 +125,11 @@ function(resave directory name before components label)
   cp_assert_eq("${components_after}" "${components}"
     "${label}: components after a re-save")
   reader_nets("${directory}" "${name}" read)
-  cp_assert_eq("${read}" "${before}" "${label}: reader after a re-save")
+  set(expected "${before}")
+  if(ARGC GREATER 5)
+    set(expected "${ARGV5}")
+  endif()
+  cp_assert_eq("${read}" "${expected}" "${label}: reader after a re-save")
 endfunction()
 
 cp_snapshot("${REAL_KICAD_SHARE}/template" templates)

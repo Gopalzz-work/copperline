@@ -7,14 +7,27 @@
 
 #define NO_NET 0xFFFFFFFFU
 
+/* What a group of connected nodes is: a net of the design, or the point of one
+ * symbol with one or more open pins. */
+typedef struct {
+    bool used;
+    int net;
+    size_t symbol;
+    size_t instance;
+    int64_t x;
+    int64_t y;
+} Owner;
+
 typedef struct {
     const CpSchematic *design;
     CpReadProject *project;
     CpSchemProof *proof;
     CpSchemError *error;
     size_t instance_of[CP_SCHEM_MAX_SHEETS];
-    unsigned pin_net[CP_CIRCUIT_MAX_PINS];
+    bool pin_seen[CP_CIRCUIT_MAX_PINS];
     unsigned net_of[CP_CIRCUIT_MAX_NETS];
+    Owner owners[CP_READ_MAX_NODES];
+    bool mark_used[CP_READ_MAX_POINTS];
     size_t uses;
 } Verify;
 
@@ -127,14 +140,16 @@ static size_t find_symbol(const Verify *v, size_t instance, // NOLINT(bugprone-e
 
 /* Pins */
 
-static size_t count_marks(const Verify *v, const CpReadSheet *file, int64_t x, // NOLINT(bugprone-easily-swappable-parameters)
+static size_t count_marks(Verify *v, const CpReadSheet *file, int64_t x, // NOLINT(bugprone-easily-swappable-parameters)
                           int64_t y)
 {
     size_t count = 0U;
     for (size_t i = 0U; i < file->points.count; ++i) {
         const CpReadPoint *p = &v->project->points[file->points.start + i];
-        count += p->kind == CP_POINT_NO_CONNECT && p->x == x && p->y == y
-            ? 1U : 0U;
+        if (p->kind == CP_POINT_NO_CONNECT && p->x == x && p->y == y) {
+            v->mark_used[file->points.start + i] = true;
+            count++;
+        }
     }
     return count;
 }
@@ -170,22 +185,66 @@ static bool label_in_group(const Verify *v, size_t place, const char *name, // N
     return false;
 }
 
-/* The label at the net of the pin has the name that the design gives. */
-static bool has_label(const Verify *v, size_t component, size_t net, // NOLINT(bugprone-easily-swappable-parameters)
-                      unsigned group)
+/* The local net of a design net in this instance, or NULL. */
+static const CpSchemLocalNet *local_of(const CpSchematic *d, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
+                                       int net)
 {
-    const CpSchematic *d = v->design;
-    size_t instance = d->components[component].instance;
     const CpSchemSheet *sheet = &d->sheets[d->instances[instance].sheet];
-    size_t place = v->instance_of[instance];
     for (size_t n = 0U; n < sheet->net_count; ++n) {
         const CpSchemLocalNet *local = &d->nets[sheet->net_start + n];
-        if ((int)d->instances[instance].net_of[local->net] == (int)net
-            && label_in_group(v, place, local->name, group)) {
-            return true;
+        if ((int)d->instances[instance].net_of[local->net] == net) {
+            return local;
         }
     }
-    return false;
+    return NULL;
+}
+
+/* The label at the net of the pin has the name that the design gives. */
+static bool has_label(const Verify *v, size_t component, int net, // NOLINT(bugprone-easily-swappable-parameters)
+                      unsigned group)
+{
+    size_t instance = v->design->components[component].instance;
+    const CpSchemLocalNet *local = local_of(v->design, instance, net);
+    return (bool)(local != NULL
+                  && label_in_group(v, v->instance_of[instance], local->name,
+                                    group));
+}
+
+/* Each place of a pin counts, because a pin can be in more than one unit. The
+ * first place gives the group its owner. */
+static bool own_net(Verify *v, unsigned group, const Owner *place)
+{
+    const CpCircuitNet *net = &v->design->graph.nets[place->net];
+    Owner *owner = &v->owners[group];
+    if (v->net_of[place->net] == NO_NET) {
+        v->net_of[place->net] = group;
+        v->proof->nets++;
+    }
+    if (v->net_of[place->net] != group) {
+        return differs(v, net->name, "The files divide a net into parts.");
+    }
+    if (owner->used && owner->net != place->net) {
+        return differs(v, net->name, owner->net < 0
+            ? "The files connect an open pin." : "The files join two nets.");
+    }
+    *owner = *place;
+    return true;
+}
+
+/* KiCad connects the pins at one point of a symbol. Open pins at one point are
+ * one group, and no other pin is in it. */
+static bool own_open(Verify *v, unsigned group, const Owner *place,
+                     const char *port)
+{
+    Owner *owner = &v->owners[group];
+    if (owner->used
+        && (owner->net >= 0 || owner->symbol != place->symbol
+            || owner->instance != place->instance || owner->x != place->x
+            || owner->y != place->y)) {
+        return differs(v, port, "The files connect an open pin.");
+    }
+    *owner = *place;
+    return true;
 }
 
 static bool match_pin(Verify *v, size_t component, size_t symbol, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
@@ -202,19 +261,21 @@ static bool match_pin(Verify *v, size_t component, size_t symbol, size_t index) 
     }
     unsigned group = cp_read_pin_net(p, place, symbol, index);
     int net = d->graph.pins[graph].net_index;
-    if (v->pin_net[graph] != NO_NET && net >= 0
-        && v->pin_net[graph] != group) {
-        return differs(v, d->graph.pins[graph].source_port_id,
-                       "Two symbol pins of one pin are not connected.");
+    const Owner owner = {true, net, symbol, place, s->x + pin->x,
+                         s->y - pin->y};
+    v->pin_seen[graph] = true;
+    if (!(net >= 0 ? own_net(v, group, &owner)
+                   : own_open(v, group, &owner,
+                              d->graph.pins[graph].source_port_id))) {
+        return false;
     }
-    v->pin_net[graph] = group;
     size_t marks = count_marks(v, &p->files[p->instances[place].file],
-                               s->x + pin->x, s->y - pin->y);
+                               owner.x, owner.y);
     if (marks != (d->no_connect[graph] ? 1U : 0U)) {
         return differs(v, d->graph.pins[graph].source_port_id,
                        "The no-connect mark of a pin differs.");
     }
-    if (net >= 0 && !has_label(v, component, (size_t)net, group)) {
+    if (net >= 0 && !has_label(v, component, net, group)) {
         return differs(v, d->graph.nets[net].name,
                        "A pin has no label with the name of its net.");
     }
@@ -228,7 +289,12 @@ static bool same_fields(const Verify *v, size_t component,
 {
     const CpSchemComponent *c = &v->design->components[component];
     const CpSchemPart *part = &v->design->parts[c->part];
-    return (bool)(cp_text_is(s->id, part->library_id)
+    const CpKlibUse *use = &v->project->definitions[s->definition].use;
+    return (bool)(s->use.exclude_from_sim == use->exclude_from_sim
+                  && s->use.in_bom == use->in_bom
+                  && s->use.on_board == use->on_board
+                  && s->use.in_pos_files == use->in_pos_files
+                  && cp_text_is(s->id, part->library_id)
                   && cp_text_is(s->value, c->value)
                   && cp_text_is(s->footprint, part->footprint)
                   && cp_text_is(s->manufacturer, part->manufacturer)
@@ -245,7 +311,7 @@ static bool match_unit(Verify *v, size_t component, unsigned unit)
                             &count);
     if (count != 1U || !same_fields(v, component, &v->project->symbols[at])) {
         return differs(v, c->reference,
-            "A unit, its library, value, footprint, part number or fitted state differs.");
+            "A unit, its library, value, footprint, part number, fitted state or use differs.");
     }
     const CpReadSymbol *s = &v->project->symbols[at];
     const CpReadRange pins = v->project->definitions[s->definition].pins;
@@ -279,8 +345,8 @@ static bool match_component(Verify *v, size_t index)
 static bool match_components(Verify *v)
 {
     const CpSchematic *d = v->design;
-    for (size_t i = 0U; i < d->graph.pin_count; ++i) {
-        v->pin_net[i] = NO_NET;
+    for (size_t i = 0U; i < d->graph.net_count; ++i) {
+        v->net_of[i] = NO_NET;
     }
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
         if (!match_component(v, i)) {
@@ -290,68 +356,20 @@ static bool match_components(Verify *v)
     return true;
 }
 
-/* Nets: each pin of one net is in one group, and no other pin is in it. */
-
-static bool match_net_pins(Verify *v)
+/* Each pin of the design has a place in the files. */
+static bool match_pins(Verify *v)
 {
     const CpCircuitGraph *g = &v->design->graph;
-    for (size_t i = 0U; i < g->net_count; ++i) {
-        v->net_of[i] = NO_NET;
-    }
     for (size_t i = 0U; i < g->pin_count; ++i) {
-        int net = g->pins[i].net_index;
-        if (v->pin_net[i] == NO_NET) {
+        if (!v->pin_seen[i]) {
             return differs(v, g->pins[i].source_port_id,
                            "The files do not have this pin.");
         }
         v->proof->pins++;
-        if (net < 0) {
-            continue;
+        if (g->pins[i].net_index < 0) {
+            v->proof->open_pins++;
+            v->proof->no_connects += v->design->no_connect[i] ? 1U : 0U;
         }
-        if (v->net_of[net] == NO_NET) {
-            v->net_of[net] = v->pin_net[i];
-            v->proof->nets++;
-        }
-        if (v->net_of[net] != v->pin_net[i]) {
-            return differs(v, g->nets[net].name,
-                           "The files divide a net into parts.");
-        }
-    }
-    return true;
-}
-
-/* The number of items of the list with this group. */
-static size_t count_group(const unsigned *groups, size_t count, // NOLINT(bugprone-easily-swappable-parameters)
-                          unsigned group)
-{
-    size_t found = 0U;
-    for (size_t i = 0U; i < count; ++i) {
-        found += groups[i] == group ? 1U : 0U;
-    }
-    return found;
-}
-
-static bool match_nets(Verify *v)
-{
-    const CpCircuitGraph *g = &v->design->graph;
-    if (!match_net_pins(v)) {
-        return false;
-    }
-    for (size_t i = 0U; i < g->net_count; ++i) {
-        if (count_group(v->net_of, g->net_count, v->net_of[i]) != 1U) {
-            return differs(v, g->nets[i].name, "The files join two nets.");
-        }
-    }
-    for (size_t i = 0U; i < g->pin_count; ++i) {
-        if (g->pins[i].net_index >= 0) {
-            continue;
-        }
-        if (count_group(v->pin_net, g->pin_count, v->pin_net[i]) != 1U) {
-            return differs(v, g->pins[i].source_port_id,
-                           "The files connect an open pin.");
-        }
-        v->proof->open_pins++;
-        v->proof->no_connects += v->design->no_connect[i] ? 1U : 0U;
     }
     return true;
 }
@@ -433,6 +451,87 @@ static bool match_file_definitions(Verify *v, const CpReadSheet *file)
     return true;
 }
 
+/* A label, a port or a sheet pin is on a net of the design. A label and a port
+ * have the name that this sheet gives to the net. */
+static bool match_point(Verify *v, size_t instance, size_t index)
+{
+    const CpReadPoint *point = &v->project->points[index];
+    size_t place = v->instance_of[instance];
+    if (point->kind == CP_POINT_NO_CONNECT) {
+        return v->mark_used[index] ? true
+            : differs(v, v->design->instances[instance].path,
+                      "A no-connect mark is not at an open pin.");
+    }
+    const Owner *owner =
+        &v->owners[cp_read_point_net(v->project, place, index)];
+    if (!owner->used || owner->net < 0 || point->kind == CP_POINT_GLOBAL) {
+        return differs(v, point->name,
+            "The files have a label or a junction that the design does not have.");
+    }
+    if (point->kind != CP_POINT_LABEL && point->kind != CP_POINT_PORT) {
+        return true;
+    }
+    const CpSchemLocalNet *local = local_of(v->design, instance, owner->net);
+    return (bool)((local != NULL && cp_text_is(local->name, point->name)
+                   && (point->kind == CP_POINT_LABEL || local->port))
+                  || differs(v, point->name,
+                             "A label has a name that the design does not give."));
+}
+
+/* A hierarchical label without a pin of its sheet symbol connects nothing. */
+static bool match_port(Verify *v, size_t place, const CpReadPoint *port)
+{
+    const CpReadProject *p = v->project;
+    const CpReadInstance *item = &p->instances[place];
+    if (item->parent >= 0) {
+        const CpReadRange points =
+            p->files[p->instances[item->parent].file].points;
+        for (size_t i = 0U; i < points.count; ++i) {
+            const CpReadPoint *pin = &p->points[points.start + i];
+            if (pin->kind == CP_POINT_SHEET_PIN && pin->child == item->child
+                && cp_text_is(pin->name, port->name)) {
+                return true;
+            }
+        }
+    }
+    return differs(v, port->name,
+                   "A hierarchical label has no pin on its sheet symbol.");
+}
+
+static bool match_elements(Verify *v, size_t instance)
+{
+    CpReadProject *p = v->project;
+    size_t place = v->instance_of[instance];
+    const CpReadSheet *file = &p->files[p->instances[place].file];
+    for (size_t i = 0U; i < file->points.count; ++i) {
+        size_t at = file->points.start + i;
+        if (!match_point(v, instance, at)
+            || (p->points[at].kind == CP_POINT_PORT
+                && !match_port(v, place, &p->points[at]))) {
+            return false;
+        }
+    }
+    for (size_t i = 0U; i < file->wires.count; ++i) {
+        const Owner *owner = &v->owners[cp_read_wire_net(p, place,
+            file->wires.start + i)];
+        if (!owner->used || owner->net < 0) {
+            return differs(v, v->design->instances[instance].path,
+                           "A wire is not on a net of the design.");
+        }
+    }
+    return true;
+}
+
+static bool match_drawn(Verify *v)
+{
+    for (size_t i = 0U; i < v->design->instance_count; ++i) {
+        if (!match_elements(v, i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool match_totals(Verify *v)
 {
     const CpReadProject *p = v->project;
@@ -496,7 +595,7 @@ bool cp_schem_verify(const CpSchematic *design, CpReadProject *project,
     v->project = project;
     v->proof = proof;
     v->error = error;
-    return (bool)(match_instances(v) && match_components(v) && match_nets(v)
-                  && match_flags(v) && match_totals(v)
+    return (bool)(match_instances(v) && match_components(v) && match_pins(v)
+                  && match_flags(v) && match_drawn(v) && match_totals(v)
                   && match_identifiers(v));
 }

@@ -146,6 +146,7 @@ static bool read_definition(Reader *r)
         return unsupported(r, d->id, "A local power symbol is not supported.");
     }
     d->power = p->symbol.power;
+    d->use = p->symbol.use;
     p->definition_count++;
     r->file->definitions.count++;
     return take_pins(r, d);
@@ -370,10 +371,29 @@ typedef struct {
     bool turned;
 } Placement;
 
+/* NULL for a word that is not a statement about the use. */
+static bool *use_field(CpKlibUse *use, const char *word)
+{
+    if (cp_text_is(word, "exclude_from_sim")) {
+        return &use->exclude_from_sim;
+    }
+    if (cp_text_is(word, "in_bom")) {
+        return &use->in_bom;
+    }
+    if (cp_text_is(word, "on_board")) {
+        return &use->on_board;
+    }
+    return cp_text_is(word, "in_pos_files") ? &use->in_pos_files : NULL;
+}
+
 static CpKlibStatus read_symbol_field(Reader *r, const char *word,
                                       CpReadSymbol *s, Placement *place)
 {
     CpSexprReader *reader = &r->reader;
+    bool *use = use_field(&s->use, word);
+    if (use != NULL) {
+        return read_yes(reader, use);
+    }
     if (cp_text_is(word, "lib_id")) {
         return cp_walk_text(reader, s->id, sizeof s->id);
     }
@@ -467,6 +487,7 @@ static bool read_symbol(Reader *r)
     cp_zero_bytes(s, sizeof *s);
     cp_zero_bytes(&place, sizeof place);
     s->fitted = true;
+    s->use = (CpKlibUse){false, true, true, true};
     s->uses.start = p->use_count;
     p->symbol_count++;
     r->file->symbols.count++;

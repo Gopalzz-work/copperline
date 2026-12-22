@@ -102,6 +102,27 @@ static bool load_record(const char *name)
     return false;
 }
 
+/* The part with stacked pins has a stock symbol, because a generated symbol
+ * has no two pins at one point. */
+static bool take_stack(size_t index)
+{
+    Harness *h = &harness;
+    CpSchemPart *part = &h->design.parts[index];
+    h->check.outcome = CP_OUTCOME_VERIFIED_MATCH;
+    h->check.has_binding = true;
+    static CpPartCandidate stock;
+    (void)snprintf(stock.library_id, sizeof stock.library_id, "Test:STACK");
+    h->check.selected = &stock;
+    return (bool)(cp_symbol_take_part(&h->design, index, &h->check, &h->error)
+        && harness_load("fixtures/schematic/stack.kicad_sym", h->work.text,
+                        sizeof h->work.text)
+        && cp_copy(part->symbol_name, sizeof part->symbol_name, "STACK")
+        && cp_symbol_embed(&h->design, index, "STACK", strlen(h->work.text),
+                           &h->work, &h->error)
+        && cp_symbol_verify(&h->design, index, &h->check, &h->work,
+                            &h->error));
+}
+
 static bool take_part(size_t index)
 {
     Harness *h = &harness;
@@ -115,6 +136,9 @@ static bool take_part(size_t index)
     }
     (void)snprintf(part->id, sizeof part->id, "%s", h->plan.parts[index].id);
     h->design.part_count = index + 1U;
+    if (strcmp(h->plan.parts[index].record, "stack.json") == 0) {
+        return take_stack(index);
+    }
     h->check.outcome = CP_OUTCOME_CONFIRMED_MISS;
     h->check.generation_permitted = true;
     h->check.search.status = CP_SEARCH_COMPLETE;

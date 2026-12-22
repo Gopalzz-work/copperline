@@ -37,6 +37,14 @@ bool cp_symbol_embed_stock(CpSchematic *design, size_t index,
 /* The installed PWR_FLAG symbol becomes the part after the last part. */
 bool cp_symbol_embed_flag(CpSchematic *design, const char *share,
                           CpPartWork *work, CpSchemError *error);
+/* Read the installed library of this library identifier again to work->text. */
+bool cp_symbol_read_installed(const char *library_id, const char *share,
+                              CpPartWork *work, size_t *length);
+/* Compare the embedded definition with the library text of length bytes in
+ * work->text: each graphic, pin, statement and field, also for a derived
+ * symbol. */
+bool cp_symbol_match_library(const CpSchematic *design, size_t index,
+                             size_t length, CpPartWork *work);
 /* True when no installed library has the name of the project library. */
 bool cp_symbol_nickname_free(const char *share, CpPartWork *work);
 /* Copy one symbol of the earlier project library in work->text without a

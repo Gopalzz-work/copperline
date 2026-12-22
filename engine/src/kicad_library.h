@@ -58,14 +58,28 @@ typedef struct {
     int64_t x;
     int64_t y;
     unsigned angle;
+    size_t identity_start;
+    size_t identity_length;
 } CpKlibPin;
+
+/* The four statements of a symbol about its use. A placed symbol takes them
+ * from the library. */
+typedef struct {
+    bool exclude_from_sim;
+    bool in_bom;
+    bool on_board;
+    bool in_pos_files;
+} CpKlibUse;
 
 /* pins holds one entry for each physical number. The stacked notation [1,2]
  * gives one entry for each number. unit 0 is common to all units.
  * style 0 is common to all body styles. alternates is true for a pin that has
  * alternate functions. angle is the direction from the connection point to the
  * body: 0, 90, 180 or 270, or CP_KLIB_BAD_ANGLE. power_local is true for a
- * power symbol that names a net of one sheet only. */
+ * power symbol that names a net of one sheet only. The identity of a pin is the
+ * text of its number in the file with its escapes, for example [1,2]. KiCad uses it for the
+ * pins of a placed symbol. The offset is from the start of the text of the
+ * reader, and from the start of the symbol in cp_klib_symbol_at. */
 typedef struct {
     char name[CP_LIB_ID_CAP];
     char extends[CP_LIB_ID_CAP];
@@ -73,6 +87,7 @@ typedef struct {
     char filters[CP_KLIB_FILTER_CAP];
     bool power;
     bool power_local;
+    CpKlibUse use;
     size_t start;
     size_t end;
     unsigned unit_count;

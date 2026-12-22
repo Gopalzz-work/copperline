@@ -1088,8 +1088,17 @@ static int export_svg(const char *directory, char **argv)
     cp_text_init(&text, name, sizeof name);
     cp_text_add(&text, argv[5] + sizeof symbol - 1U);
     cp_text_add(&text, "_unit1.svg");
-    return !text.failed && cp_path_join(path, argv[4] + sizeof output - 1U, name)
-        ? write_stub_text(path, "<svg/>\n") : 2;
+    if (text.failed
+        || !cp_path_join(path, argv[4] + sizeof output - 1U, name)) {
+        return 2;
+    }
+    /* KiCad writes the time here. The path is different in each run too. */
+    char drawing[CP_PATH_CAP + 64];
+    cp_text_init(&text, drawing, sizeof drawing);
+    cp_text_add(&text, "<svg>\n<title>SVG Image date ");
+    cp_text_add(&text, path);
+    cp_text_add(&text, " </title>\n</svg>\n");
+    return text.failed ? 2 : write_stub_text(path, drawing);
 }
 
 int main(int argc, char **argv)
