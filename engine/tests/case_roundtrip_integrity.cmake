@@ -151,7 +151,8 @@ cp_assert_eq("${res}" "0" "good escaped edit exit (${out})")
 set(good "${base}/good/channel.kicad_sch")
 cp_change_file("${good}" 1 "(paper \"A4\")" "(paper \"A3\")" "${changed}/prefix")
 file(READ "${good}" text)
-string(REGEX REPLACE "\n\\)(\n?)$" "\n )\\1" text_suffix "${text}")
+# The length stays the same, so only a comparison of the last part finds it.
+string(REGEX REPLACE "\n\\)(\n?)$" " )\\1" text_suffix "${text}")
 if(text_suffix STREQUAL text)
   message(FATAL_ERROR "test setup: the suffix did not change")
 endif()
@@ -210,6 +211,13 @@ foreach(item "edit|connectivity-mini.kicad_sch|other-sheet"
   cp_expect_refused("staged ${file} ${mode}" "${out}" "${res}" 1 copy_mismatch
     "${copy}")
 endforeach()
+
+# Control: the first recorded profile is a new file in the copy.
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+  roundtrip "${plain}" --copy "${base}/good-toolchain" --toolchain-only)
+cp_assert_eq("${res}" "0" "good toolchain-only copy (${out})")
+cp_json_assert_on("${out}" "toolchain-only identity"
+  "conversion" "semantic_identity_preserved")
 
 # A conversion keeps each wire and dot. KiCad can write a number in another form.
 cp_connectivity_project("${base}/old")
