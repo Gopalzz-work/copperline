@@ -168,6 +168,8 @@ static void test_symbols(TestState *state)
                && strcmp(g_symbol.pins[1].number, "2") == 0
                && strcmp(g_symbol.pins[4].number, "6") == 0
                && g_symbol.pins[5].unit == 0U, "symbol content");
+    check_cond(state, cp_klib_reader_next(&g_reader, &g_symbol) == CP_KLIB_END,
+               "end of library");
     static const struct {
         const char *place;
         unsigned angle;
@@ -189,8 +191,6 @@ static void test_symbols(TestState *state)
                            && g_symbol.power
                            && g_symbol.power_local == (i == 0U))), text);
     }
-    check_cond(state, cp_klib_reader_next(&g_reader, &g_symbol) == CP_KLIB_END,
-               "end of library");
     static const char *const bad[] = {
         "", "(kicad_symbol_lib", LIB("(symbol)"), LIB("(symbol \"S\"") ,
         LIB("(symbol \"S\" (symbol \"S\"))"),
