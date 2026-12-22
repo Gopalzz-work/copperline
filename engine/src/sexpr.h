@@ -86,6 +86,12 @@ CpEditStatus cp_sheet_find_value(const char *text, size_t len,
     const char *sheet_path, const char *reference, CpEditSpan *span,
     CpSexprStatus *sexpr_status);
 
+/* Read the reference of the symbol with its Value content at value_start, as
+ * seen from another instance path of the same sheet file. */
+CpEditStatus cp_sheet_value_reference(const char *text, size_t len,
+    const char *sheet_path, size_t value_start, char reference[CP_NAME_CAP],
+    CpSexprStatus *sexpr_status);
+
 /* Replace the span content in place with the escaped new value. */
 CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     const CpEditSpan *span, const char *new_value, size_t *new_len);

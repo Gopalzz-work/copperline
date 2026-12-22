@@ -1322,6 +1322,26 @@ static bool rt_collect_formats(CpContext *context, const ProjectTree *tree,
     return true;
 }
 
+/* Accept one sheet file that matches without regard to letter case. Several
+ * instances of the same file are one match. */
+static bool rt_sheet_lookup_ci(const CpContext *context, const RoundtripPlan *plan,
+                               const char *sheet, size_t *index)
+{
+    bool have = false;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_text_is_ci(context->sheets[i].file, sheet, CP_SHEET_FILE_CAP)
+            && !rt_text_is_ci(plan->sheet_files[i], sheet, CP_SHEET_FILE_CAP)) {
+            continue;
+        }
+        if (have && !cp_text_is(plan->sheet_files[i], plan->sheet_files[*index])) {
+            return false;
+        }
+        *index = i;
+        have = true;
+    }
+    return have;
+}
+
 static bool rt_sheet_lookup(const CpContext *context, const RoundtripPlan *plan,
                             const char *sheet, size_t *index)
 {
@@ -1332,20 +1352,7 @@ static bool rt_sheet_lookup(const CpContext *context, const RoundtripPlan *plan,
             return true;
         }
     }
-    size_t matches = 0U;
-    size_t found = 0U;
-    for (size_t i = 0U; i < context->sheet_count; ++i) {
-        if (rt_text_is_ci(context->sheets[i].file, sheet, CP_SHEET_FILE_CAP)
-            || rt_text_is_ci(plan->sheet_files[i], sheet, CP_SHEET_FILE_CAP)) {
-            matches++;
-            found = i;
-        }
-    }
-    if (matches != 1U) {
-        return false;
-    }
-    *index = found;
-    return true;
+    return rt_sheet_lookup_ci(context, plan, sheet, index);
 }
 
 static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *error)
@@ -1395,13 +1402,9 @@ static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
     return true;
 }
 
-static bool rt_check_edit_span(CpContext *context, const CpRoundtripRequest *request,
-                               RoundtripPlan *plan, size_t len, CpError *error)
+static bool rt_set_edit_error(CpEditStatus found, CpSexprStatus sexpr,
+                              CpError *error)
 {
-    CpSexprStatus sexpr = CP_SEXPR_OK;
-    CpEditStatus found = cp_sheet_find_value(context->sheet_buffer, len,
-        context->sheets[plan->edit_sheet_index].path, request->edit_reference,
-        &plan->edit_span, &sexpr);
     if (found == CP_EDIT_LIMIT) {
         return rt_set_limit(error, "The edit target exceeds the documented field budget.");
     }
@@ -1421,10 +1424,74 @@ static bool rt_check_edit_span(CpContext *context, const CpRoundtripRequest *req
         return rt_set_input(error, "invalid_target",
             "The reference or its Value field is ambiguous on the edit sheet.");
     }
-    if (found == CP_EDIT_MISSING_FIELD) {
-        return rt_set_input(error, "invalid_target",
-            "The target symbol has no Value property on the edit sheet.");
+    return rt_set_input(error, "invalid_target",
+        "The target symbol has no Value property on the edit sheet.");
+}
+
+static bool rt_is_edit_file(const RoundtripPlan *plan, size_t index)
+{
+    return cp_text_is(plan->sheet_files[index],
+                      plan->sheet_files[plan->edit_sheet_index]);
+}
+
+/* A sheet file can have several instances with different references. Find the
+ * symbol from every instance and refuse a reference that names two symbols. */
+static bool rt_find_edit_span(const CpContext *context,
+                              const CpRoundtripRequest *request,
+                              RoundtripPlan *plan, size_t len, CpError *error)
+{
+    bool have = false;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_is_edit_file(plan, i)) {
+            continue;
+        }
+        CpEditSpan span = {0U, 0U, {0}};
+        CpSexprStatus sexpr = CP_SEXPR_OK;
+        CpEditStatus found = cp_sheet_find_value(context->sheet_buffer, len,
+            context->sheets[i].path, request->edit_reference, &span, &sexpr);
+        if (found == CP_EDIT_NOT_FOUND) {
+            continue;
+        }
+        if (found != CP_EDIT_FOUND) {
+            return rt_set_edit_error(found, sexpr, error);
+        }
+        if (have && span.content_start != plan->edit_span.content_start) {
+            return rt_set_input(error, "invalid_target",
+                "The reference names different symbols in different instances of the edit sheet.");
+        }
+        plan->edit_span = span;
+        have = true;
     }
+    return have ? true : rt_set_edit_error(CP_EDIT_NOT_FOUND, CP_SEXPR_OK, error);
+}
+
+/* Record every sheet instance that shows the edited symbol. */
+static bool rt_list_edit_instances(const CpContext *context,
+                                   const RoundtripPlan *plan, size_t len,
+                                   CpRoundtripResult *result, CpError *error)
+{
+    result->edit_instance_count = 0U;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_is_edit_file(plan, i)) {
+            continue;
+        }
+        size_t slot = result->edit_instance_count;
+        CpSexprStatus sexpr = CP_SEXPR_OK;
+        CpEditStatus found = cp_sheet_value_reference(context->sheet_buffer, len,
+            context->sheets[i].path, plan->edit_span.content_start,
+            result->edit_instance_references[slot], &sexpr);
+        if (found != CP_EDIT_FOUND) {
+            return rt_set_edit_error(found, sexpr, error);
+        }
+        result->edit_instance_sheets[slot] = i;
+        result->edit_instance_count++;
+    }
+    return true;
+}
+
+static bool rt_check_edit_size(CpContext *context, const CpRoundtripRequest *request,
+                               const RoundtripPlan *plan, size_t len, CpError *error)
+{
     size_t new_len = 0U;
     CpEditStatus checked = cp_sheet_replace_value(context->sheet_buffer,
         CP_MAX_SHEET_BYTES + 1U, len, &plan->edit_span, request->edit_value, &new_len);
@@ -1459,7 +1526,9 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
         return false;
     }
     plan->edit_sheet_index = sheet_index;
-    if (!rt_check_edit_span(context, request, plan, len, error)) {
+    if (!rt_find_edit_span(context, request, plan, len, error)
+        || !rt_list_edit_instances(context, plan, len, result, error)
+        || !rt_check_edit_size(context, request, plan, len, error)) {
         return false;
     }
     plan->edit_has_span = true;
@@ -2181,6 +2250,11 @@ static void rt_build_summary(CpRoundtripResult *result)
     cp_text_add(&text, " files, ");
     cp_text_uint(&text, (unsigned long long)result->changed_count);
     cp_text_add(&text, " changed.");
+    if (result->edit_present && result->edit_instance_count > 1U) {
+        cp_text_add(&text, " The edited Value is shared by ");
+        cp_text_uint(&text, (unsigned long long)result->edit_instance_count);
+        cp_text_add(&text, " instances of the sheet file.");
+    }
     if (text.failed) {
         result->summary[0] = '\0';
     }

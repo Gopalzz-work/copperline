@@ -708,7 +708,29 @@ static void rt_write_toolchain(Rw *w, const CpRoundtripToolchain *tc)
     rw_char(w, '}');
 }
 
-static void rt_write_edit(Rw *w, const CpRoundtripResult *result)
+static void rt_write_edit_instances(Rw *w, const CpContext *context,
+                                    const CpRoundtripResult *result)
+{
+    rw_char(w, '[');
+    for (size_t i = 0U; i < result->edit_instance_count; ++i) {
+        size_t index = result->edit_instance_sheets[i];
+        if (i > 0U) {
+            rw_char(w, ',');
+        }
+        bool first = true;
+        rw_char(w, '{');
+        rw_pair_uint(w, &first, "sheet_index", (unsigned long long)index);
+        rw_pair_str(w, &first, &(StrPair){"sheet", context->sheets[index].name});
+        rw_pair_str(w, &first, &(StrPair){"path", context->sheets[index].path});
+        rw_pair_str(w, &first, &(StrPair){"reference",
+                                          result->edit_instance_references[i]});
+        rw_char(w, '}');
+    }
+    rw_char(w, ']');
+}
+
+static void rt_write_edit(Rw *w, const CpContext *context,
+                          const CpRoundtripResult *result)
 {
     if (!result->edit_present) {
         rw_raw(w, "null");
@@ -721,6 +743,11 @@ static void rt_write_edit(Rw *w, const CpRoundtripResult *result)
     rw_pair_str(w, &first, &(StrPair){"property", "Value"});
     rw_pair_str(w, &first, &(StrPair){"old_value", result->edit_old_value});
     rw_pair_str(w, &first, &(StrPair){"new_value", result->edit_new_value});
+    rw_pair_uint(w, &first, "instance_count",
+                 (unsigned long long)result->edit_instance_count);
+    rw_comma(w, &first);
+    rw_key(w, "instances");
+    rt_write_edit_instances(w, context, result);
     rw_char(w, '}');
 }
 
@@ -792,7 +819,8 @@ static void rt_write_conversion(Rw *w, const CpRoundtripResult *result)
     rw_char(w, '}');
 }
 
-static void rt_write_success(Rw *w, const CpRoundtripResult *result)
+static void rt_write_success(Rw *w, const CpContext *context,
+                             const CpRoundtripResult *result)
 {
     rw_raw(w, ",\"mode\":");
     rw_json_str(w, cp_roundtrip_mode_name(result->mode));
@@ -808,7 +836,7 @@ static void rt_write_success(Rw *w, const CpRoundtripResult *result)
     rw_raw(w, ",\"toolchain\":");
     rt_write_toolchain(w, &result->toolchain);
     rw_raw(w, ",\"edit\":");
-    rt_write_edit(w, result);
+    rt_write_edit(w, context, result);
     rw_raw(w, ",\"compatibility\":");
     rt_write_compat(w, result);
     rw_raw(w, ",\"conversion\":");
@@ -828,7 +856,7 @@ bool cp_roundtrip_report_write(const CpContext *context,
     rw_raw(&w, "{\"schema\":\"copperline.roundtrip.v1\"");
     if (ok) {
         rw_raw(&w, ",\"ok\":true,\"operation\":\"roundtrip\"");
-        rt_write_success(&w, result);
+        rt_write_success(&w, context, result);
     } else {
         rw_raw(&w, ",\"ok\":false,\"operation\":\"roundtrip\",\"error\":");
         write_error(&w, &context->error);

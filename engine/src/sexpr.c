@@ -1449,18 +1449,36 @@ static bool edit_resolved_reference(const EditScan *scan, char out[CP_NAME_CAP])
     return cp_copy(out, CP_NAME_CAP, scan->property_ref);
 }
 
+/* Select one symbol by its reference, or by the position of its Value when
+ * reference is NULL. */
+typedef struct {
+    const char *reference;
+    size_t value_start;
+} EditQuery;
+
 typedef struct {
     size_t matches;
     CpEditSpan candidate;
+    char reference[CP_NAME_CAP];
     CpEditStatus status;
 } EditAccum;
 
-static void edit_record_match(const EditScan *scan, const char *reference,
+static bool edit_query_matches(const EditScan *scan, const EditQuery *query,
+                               const char *resolved)
+{
+    if (query->reference != NULL) {
+        return cp_text_is(resolved, query->reference);
+    }
+    return (bool)(scan->value_count > 0U
+                  && scan->value_start == query->value_start);
+}
+
+static void edit_record_match(const EditScan *scan, const EditQuery *query,
                               EditAccum *acc)
 {
     char resolved[CP_NAME_CAP] = {0};
     if (!edit_resolved_reference(scan, resolved)
-        || !cp_text_is(resolved, reference)) {
+        || !edit_query_matches(scan, query, resolved)) {
         return;
     }
     acc->matches++;
@@ -1477,7 +1495,8 @@ static void edit_record_match(const EditScan *scan, const char *reference,
     }
     acc->candidate.content_start = scan->value_start;
     acc->candidate.content_end = scan->value_end;
-    if (!cp_copy(acc->candidate.old_value, CP_NAME_CAP, scan->value_text)) {
+    if (!cp_copy(acc->candidate.old_value, CP_NAME_CAP, scan->value_text)
+        || !cp_copy(acc->reference, CP_NAME_CAP, resolved)) {
         acc->status = CP_EDIT_ERROR;
         return;
     }
@@ -1499,9 +1518,8 @@ static bool edit_top_head(Sp *p)
     return true;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool edit_process_group(Sp *p, const char *sheet_path,
-                               const char *reference, EditAccum *acc)
+                               const EditQuery *query, EditAccum *acc)
 {
     char keyword[64];
     if (!sp_read_keyword(p, keyword)) {
@@ -1514,7 +1532,7 @@ static bool edit_process_group(Sp *p, const char *sheet_path,
     if (!scan_edit_symbol_block(p, sheet_path, &scan)) {
         return false;
     }
-    edit_record_match(&scan, reference, acc);
+    edit_record_match(&scan, query, acc);
     return true;
 }
 
@@ -1531,7 +1549,7 @@ static bool edit_top_trailing_ok(Sp *p)
     return true;
 }
 
-static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
+static bool edit_top_body(Sp *p, const char *sheet_path, const EditQuery *query,
                           EditAccum *acc)
 {
     bool closed = false;
@@ -1552,7 +1570,7 @@ static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
             p->error = CP_SEXPR_MALFORMED;
             return false;
         }
-        if (!edit_process_group(p, sheet_path, reference, acc)) {
+        if (!edit_process_group(p, sheet_path, query, acc)) {
             return false;
         }
     }
@@ -1563,24 +1581,34 @@ static bool edit_top_body(Sp *p, const char *sheet_path, const char *reference,
     return edit_top_trailing_ok(p);
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static CpEditStatus scan_edit_top(Sp *p, const char *sheet_path,
-                                  const char *reference, CpEditSpan *span)
+                                  const EditQuery *query, EditAccum *acc)
 {
-    EditAccum acc = {0U, {0U, 0U, {0}}, CP_EDIT_NOT_FOUND};
-    if (!edit_top_head(p) || !edit_top_body(p, sheet_path, reference, &acc)) {
+    if (!edit_top_head(p) || !edit_top_body(p, sheet_path, query, acc)) {
         return CP_EDIT_ERROR;
     }
-    if (acc.matches > 1U) {
+    if (acc->matches > 1U) {
         return CP_EDIT_AMBIGUOUS;
     }
-    if (acc.matches == 0U) {
+    if (acc->matches == 0U) {
         return CP_EDIT_NOT_FOUND;
     }
-    if (acc.status == CP_EDIT_FOUND) {
-        *span = acc.candidate;
+    return acc->status;
+}
+
+static CpEditStatus scan_edit_text(const char *text, size_t len,
+    const char *sheet_path, const EditQuery *query, EditAccum *acc,
+    CpSexprStatus *sexpr_status)
+{
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
+            .power_def_cap = 0U, .collect_defs = false};
+    CpEditStatus status = scan_edit_top(&p, sheet_path, query, acc);
+    if (p.error != CP_SEXPR_OK || status == CP_EDIT_ERROR) {
+        *sexpr_status = p.error != CP_SEXPR_OK ? p.error : CP_SEXPR_MALFORMED;
+        return CP_EDIT_ERROR;
     }
-    return acc.status;
+    return status;
 }
 
 CpEditStatus cp_sheet_find_value(const char *text, size_t len,
@@ -1599,12 +1627,35 @@ CpEditStatus cp_sheet_find_value(const char *text, size_t len,
     span->content_start = 0U;
     span->content_end = 0U;
     span->old_value[0] = '\0';
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
-            .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
-            .power_def_cap = 0U, .collect_defs = false};
-    CpEditStatus status = scan_edit_top(&p, sheet_path, reference, span);
-    if (p.error != CP_SEXPR_OK || status == CP_EDIT_ERROR) {
-        *sexpr_status = p.error != CP_SEXPR_OK ? p.error : CP_SEXPR_MALFORMED;
+    EditQuery query = {.reference = reference, .value_start = 0U};
+    EditAccum acc = {0U, {0U, 0U, {0}}, {0}, CP_EDIT_NOT_FOUND};
+    CpEditStatus status = scan_edit_text(text, len, sheet_path, &query, &acc,
+                                         sexpr_status);
+    if (status == CP_EDIT_FOUND) {
+        *span = acc.candidate;
+    }
+    return status;
+}
+
+CpEditStatus cp_sheet_value_reference(const char *text, size_t len,
+    const char *sheet_path, size_t value_start, char reference[CP_NAME_CAP],
+    CpSexprStatus *sexpr_status)
+{
+    if (sexpr_status == NULL) {
+        return CP_EDIT_ERROR;
+    }
+    *sexpr_status = CP_SEXPR_OK;
+    if (text == NULL || len == 0U || sheet_path == NULL || reference == NULL) {
+        *sexpr_status = CP_SEXPR_FIELD;
+        return CP_EDIT_ERROR;
+    }
+    reference[0] = '\0';
+    EditQuery query = {.reference = NULL, .value_start = value_start};
+    EditAccum acc = {0U, {0U, 0U, {0}}, {0}, CP_EDIT_NOT_FOUND};
+    CpEditStatus status = scan_edit_text(text, len, sheet_path, &query, &acc,
+                                         sexpr_status);
+    if (status == CP_EDIT_FOUND
+        && !cp_copy(reference, CP_NAME_CAP, acc.reference)) {
         return CP_EDIT_ERROR;
     }
     return status;
@@ -1637,6 +1688,17 @@ static bool encode_edit_value(const char *value, char *out, size_t cap,
     return true;
 }
 
+/* Move the bytes after the value. The ranges overlap, so a shorter value
+ * needs the first byte first and a longer value needs the last byte first. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void move_tail(char *buffer, size_t from, size_t to, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        size_t at = to < from ? i : count - 1U - i;
+        buffer[to + at] = buffer[from + at];
+    }
+}
+
 CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     const CpEditSpan *span, const char *new_value, size_t *new_len)
 {
@@ -1655,10 +1717,7 @@ CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     if (total >= cap) {
         return CP_EDIT_LIMIT;
     }
-    for (size_t i = tail; i > 0U; --i) {
-        buffer[span->content_start + encoded_len + i - 1U]
-            = buffer[span->content_end + i - 1U];
-    }
+    move_tail(buffer, span->content_end, span->content_start + encoded_len, tail);
     for (size_t i = 0U; i < encoded_len; ++i) {
         buffer[span->content_start + i] = encoded[i];
     }

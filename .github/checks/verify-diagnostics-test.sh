@@ -76,7 +76,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  unit_cmake_config \
   installed_posix_descriptors unit_posix_faults)
 
 write_report() {
@@ -159,7 +161,9 @@ if ! cmp -s "$verify_cases" "$stub_cases"; then
   fail "verify diagnostics stub required cases drifted from verify.sh"
 fi
 for case in installed_roundtrip_synthetic \
-  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad; do
+  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad \
+  installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings; do
   grep -qx -- "$case" "$stub_cases" \
     || fail "verify diagnostics stub is missing mandatory case: $case"
 done
