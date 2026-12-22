@@ -76,6 +76,8 @@ run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profda
 binaries=(
   "$build/copperline"
   "$build/copperline-unit-tests"
+  "$build/copperline-board-tests"
+  "$build/copperline-board-grammar"
   "$build/copperline-posix-fault-tests"
   "$build/copperline-kicad-stub"
   "$build/copperline-discovery-probe"

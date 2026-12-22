@@ -32,6 +32,7 @@ set(modes
   library-fp-table
   library-symbol
   library-footprint
+  board
 )
 set(case_count 0)
 set(mode_count 0)
@@ -100,7 +101,7 @@ if(NOT "${oversized_err}" STREQUAL "")
 endif()
 math(EXPR case_count "${case_count}+1")
 
-if(NOT mode_count EQUAL 9 OR case_count LESS 20)
+if(NOT mode_count EQUAL 10 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()

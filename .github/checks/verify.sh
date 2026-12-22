@@ -95,6 +95,7 @@ test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
 test -f profiles/kicad-10-builds.json
+test -f profiles/kicad-10-board.json
 test -f fixtures/qualification.json
 test -f engine/coverage-baseline.json
 test -f .github/checks/coverage-gate.cmake
@@ -146,7 +147,7 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
   show_local_failure "c-cpp local did not produce normal or TEST logs"
   exit 1
 fi
-for src in main.c inspect.c toolchain.c kicad_adapter.c; do
+for src in main.c inspect.c toolchain.c kicad_adapter.c board_read.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -165,7 +166,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config)
+  installed_roundtrip_real_kicad unit_cmake_config \
+  unit_board unit_board_fixtures unit_board_format_data \
+  installed_board_inspect installed_board_copy installed_board_edit \
+  installed_board_faults installed_board_new_format \
+  installed_board_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac

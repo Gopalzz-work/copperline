@@ -5,6 +5,9 @@ set(CP_MANDATORY_CASES_COMMON
   production_cleanup
   unit_path_join
   unit_profile_data
+  unit_board
+  unit_board_fixtures
+  unit_board_format_data
   fuzz_replay
   unit_coverage_gate
   unit_junit_check
@@ -34,11 +37,17 @@ set(CP_MANDATORY_CASES_COMMON
   installed_settings
   installed_roundtrip_synthetic
   installed_roundtrip_upgrade_synthetic
+  installed_board_inspect
+  installed_board_copy
+  installed_board_edit
+  installed_board_faults
+  installed_board_new_format
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
   installed_real_kicad
   installed_roundtrip_real_kicad
+  installed_board_real_kicad
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -49,7 +58,7 @@ set(CP_MANDATORY_CASES_WINDOWS
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
 # real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad)
+  installed_roundtrip_real_kicad installed_board_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad)
+  installed_roundtrip_real_kicad installed_board_real_kicad)

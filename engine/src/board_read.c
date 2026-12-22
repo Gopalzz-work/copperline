@@ -40,8 +40,12 @@ void cp_board_info_init(CpBoardInfo *info)
     }
 }
 
-static bool fail_at(Reader *reader, const CpBoardToken *token,
-                    const char *reason, const char *problem)
+typedef struct {
+    const char *reason;
+    const char *problem;
+} Fault;
+
+static bool fail_at(Reader *reader, const CpBoardToken *token, const Fault *fault)
 {
     char message[CP_ERROR_CAP];
     CpText text;
@@ -51,17 +55,18 @@ static bool fail_at(Reader *reader, const CpBoardToken *token,
     cp_text_add(&text, ", column ");
     cp_text_uint(&text, token->column);
     cp_text_add(&text, ": ");
-    cp_text_add(&text, problem);
+    cp_text_add(&text, fault->problem);
     reader->info->line = token->line;
     reader->info->column = token->column;
-    cp_error_set(reader->error, CP_STATUS_INPUT, "invalid_input", reason, message,
+    cp_error_set(reader->error, CP_STATUS_INPUT, "invalid_input", fault->reason, message,
         "Provide a complete board file that KiCad can open.");
     return false;
 }
 
 static bool malformed(Reader *reader, const CpBoardToken *token, const char *problem)
 {
-    return fail_at(reader, token, "malformed_board", problem);
+    const Fault fault = {"malformed_board", problem};
+    return fail_at(reader, token, &fault);
 }
 
 static bool token_is(const Reader *reader, const CpBoardToken *token,
@@ -89,7 +94,8 @@ static void show_token(const Reader *reader, const CpBoardToken *token,
     size_t shown = end - start < limit ? end : start + limit;
     for (size_t i = start; i < shown; ++i) {
         char c = reader->text[i];
-        cp_text_char(out, c >= ' ' && c <= '~' && c != '"' && c != '\\' ? c : '?');
+        bool plain = (bool)(c >= ' ' && c <= '~' && c != '"' && c != '\\');
+        cp_text_char(out, (char)(plain ? c : '?'));
     }
     if (shown < end) {
         cp_text_add(out, "...");
@@ -173,6 +179,8 @@ static bool header_list(Reader *reader, bool *more)
 
 static bool board_start(Reader *reader)
 {
+    static const Fault fault = {"not_a_board",
+                                "This is not the start of a KiCad board."};
     CpBoardToken token;
     cp_board_lex_next(&reader->lexer, &token);
     if (token.kind == CP_BOARD_OPEN) {
@@ -182,8 +190,7 @@ static bool board_start(Reader *reader)
             return true;
         }
     }
-    return fail_at(reader, &token, "not_a_board",
-                   "This is not the start of a KiCad board.");
+    return fail_at(reader, &token, &fault);
 }
 
 /* Find the format before the grammar check, so a board in another format gets
@@ -345,11 +352,12 @@ static void enter_list(Reader *reader, Frame *frame, const Frame *parent)
 
 static bool open_list(Reader *reader, const CpBoardToken *open)
 {
+    static const Fault fault = {"limit_exceeded",
+        "The lists are nested deeper than the documented limit of 64."};
     const Frame *parent = reader->depth > 0U
         ? &reader->frames[reader->depth - 1U] : NULL;
     if (reader->depth >= (size_t)CP_BOARD_MAX_DEPTH) {
-        return fail_at(reader, open, "limit_exceeded",
-            "The lists are nested deeper than the documented limit of 64.");
+        return fail_at(reader, open, &fault);
     }
     Frame *frame = &reader->frames[reader->depth];
     frame->skip = (bool)(parent != NULL && parent->skip);
@@ -467,6 +475,21 @@ static void close_list(Reader *reader, const CpBoardToken *token)
     reader->depth--;
 }
 
+/* Apply one token inside the board. */
+static bool read_token(Reader *reader, const CpBoardToken *token)
+{
+    if (token->kind == CP_BOARD_CLOSE) {
+        close_list(reader, token);
+        return true;
+    }
+    if (token->kind == CP_BOARD_OPEN) {
+        return open_list(reader, token);
+    }
+    return reader->frames[reader->depth - 1U].skip ? true
+        : check_value(reader, token);
+}
+
+/* read_header checked that the first token opens the board. */
 static bool read_lists(Reader *reader)
 {
     bool started = false;
@@ -484,14 +507,7 @@ static bool read_lists(Reader *reader)
             return malformed(reader, &token, "Text follows the end of the board.");
         }
         started = true;
-        if (token.kind == CP_BOARD_CLOSE) {
-            close_list(reader, &token);
-        } else if (token.kind == CP_BOARD_OPEN) {
-            if (!open_list(reader, &token)) {
-                return false;
-            }
-        } else if (!reader->frames[reader->depth - 1U].skip
-                   && !check_value(reader, &token)) {
+        if (!read_token(reader, &token)) {
             return false;
         }
     }

@@ -98,11 +98,21 @@ static void read_decimal(const char *text, size_t len, Decimal *out)
     }
 }
 
-static void big_multiply_add(Big *value, uint32_t factor, uint32_t addend)
+static void big_multiply(Big *value, uint32_t factor)
+{
+    uint64_t carry = 0U;
+    for (size_t i = 0U; i < (size_t)LIMBS; ++i) {
+        carry += (uint64_t)value->limb[i] * factor;
+        value->limb[i] = (uint32_t)(carry & 0xFFFFFFFFU);
+        carry >>= 32U;
+    }
+}
+
+static void big_add(Big *value, uint32_t addend)
 {
     uint64_t carry = addend;
     for (size_t i = 0U; i < (size_t)LIMBS; ++i) {
-        carry += (uint64_t)value->limb[i] * factor;
+        carry += value->limb[i];
         value->limb[i] = (uint32_t)(carry & 0xFFFFFFFFU);
         carry >>= 32U;
     }
@@ -135,11 +145,11 @@ static Binary round_ratio(Big top, Big bottom)
 {
     Binary result = {0U, 1 - (int)MANTISSA_BITS};
     for (int i = 0; i < LIMBS * 32 && !big_less(&top, &bottom); ++i) {
-        big_multiply_add(&bottom, 2U, 0U);
+        big_multiply(&bottom, 2U);
         result.exponent++;
     }
     for (int i = 0; i < LIMBS * 32 && big_less(&top, &bottom); ++i) {
-        big_multiply_add(&top, 2U, 0U);
+        big_multiply(&top, 2U);
         result.exponent--;
     }
     for (int i = 0; i < MANTISSA_BITS; ++i) {
@@ -148,7 +158,7 @@ static Binary round_ratio(Big top, Big bottom)
             big_subtract(&top, &bottom);
             result.mantissa++;
         }
-        big_multiply_add(&top, 2U, 0U);
+        big_multiply(&top, 2U);
     }
     if (big_less(&bottom, &top)
         || (!big_less(&top, &bottom) && (result.mantissa & 1U) != 0U)) {
@@ -174,16 +184,17 @@ static uint64_t convert_exact(const Decimal *value)
     Big top = {{0U}};
     Big bottom = {{1U}};
     for (size_t i = 0U; i < value->count; ++i) {
-        big_multiply_add(&top, 10U, value->digits[i]);
+        big_multiply(&top, 10U);
+        big_add(&top, value->digits[i]);
     }
     for (long long i = value->power; i < 0; ++i) {
-        big_multiply_add(&bottom, 10U, 0U);
+        big_multiply(&bottom, 10U);
     }
     Binary millimetres = round_ratio(top, bottom);
     Big product = {{(uint32_t)(millimetres.mantissa & 0xFFFFFFFFU),
                     (uint32_t)(millimetres.mantissa >> 32U)}};
     Big one = {{1U}};
-    big_multiply_add(&product, 1000000U, 0U);
+    big_multiply(&product, 1000000U);
     Binary nanometres = round_ratio(product, one);
     nanometres.exponent += millimetres.exponent;
     return round_integer(nanometres);

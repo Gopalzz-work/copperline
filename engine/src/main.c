@@ -26,7 +26,7 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline inspect <board.kicad_pcb>\n"
         "       copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb> [--edit-track UUID --edit-width MM]\n"
-        "Read-only inspection and lossless copy of a local KiCad 10 project or board.\n"
+        "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"

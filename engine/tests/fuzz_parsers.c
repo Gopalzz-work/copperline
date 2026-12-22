@@ -2,14 +2,17 @@
  * Usage: copperline-fuzz-parser <mode> [work-directory]
  * The input is read from standard input and bounded to 1 MiB. Modes:
  *   json-project json-profile sheet sheet-header adapter
- *   library-sym-table library-fp-table library-symbol library-footprint
+ *   library-sym-table library-fp-table library-symbol library-footprint board
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "../src/board.h"
+#include "../src/board_edit.h"
 #include "../src/cp_limits.h"
 #include "../src/json_parse.h"
 #include "../src/kicad_adapter.h"
@@ -155,6 +158,38 @@ static int fuzz_library(const char *mode, const char *work, size_t len, // NOLIN
     return 0;
 }
 
+/* Read a board and edit the track with the UUID "a". The edit must give a board
+ * that the reader accepts again. A crash tells the fuzzer that it does not. */
+static int fuzz_board(size_t len, unsigned *sink)
+{
+    static CpBoardInfo info; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static CpBoardInfo after; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    CpBoardQuery query = {"a", NULL, 0U};
+    CpBoardTrack track;
+    CpError error;
+    bool ok = cp_board_read(fuzz_input, len, &query, &info, &error);
+    *sink ^= (unsigned)ok;
+    *sink ^= (unsigned)info.unknown_total;
+    if (!ok || !cp_board_track_read(fuzz_input, &info, &track, &error)) {
+        return 0;
+    }
+    CpBoardWorkspace work = {fuzz_input, sizeof fuzz_input, len, 0U};
+    CpBoardEdit edit = {track.width_start, track.width_end, "0.125"};
+    if (!cp_board_edit_apply(&work, &edit, &query, &info, &after, &error)) {
+        if (work.capacity - len >= sizeof "0.125") {
+            abort();
+        }
+        return 0;
+    }
+    ok = (bool)(cp_board_read(work.data, work.len, &query, &after, &error)
+                && cp_board_track_read(work.data, &after, &track, &error)
+                && track.width == 125000);
+    if (!ok) {
+        abort();
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2 || argv[1] == NULL) {
@@ -183,6 +218,8 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-symbol")
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
+    } else if (mode_is(mode, "board")) {
+        status = fuzz_board(len, &sink);
     } else {
         return 2;
     }
