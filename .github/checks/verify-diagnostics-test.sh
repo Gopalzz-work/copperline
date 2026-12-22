@@ -94,6 +94,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_mcp_session \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
+  unit_snapshot_compare \
+  unit_kicad_readers \
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers)
 

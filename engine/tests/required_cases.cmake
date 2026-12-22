@@ -64,6 +64,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_schematic_random
   installed_schematic
   installed_schematic_review
+  unit_snapshot_compare
+  unit_kicad_readers
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

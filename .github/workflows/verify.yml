@@ -176,7 +176,9 @@ jobs:
             unit_mcp unit_mcp_server installed_mcp \
             installed_mcp_session \
             unit_schematic unit_schematic_read unit_schematic_random \
-            installed_schematic installed_schematic_review; do
+            installed_schematic installed_schematic_review \
+            unit_snapshot_compare \
+            unit_kicad_readers; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

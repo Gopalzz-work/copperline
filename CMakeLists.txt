@@ -102,6 +102,14 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_report.c
   engine/src/schem_run.c
   engine/src/schem_cli.c
+  engine/src/index_sort.c
+  engine/src/snapshot.c
+  engine/src/xml_read.c
+  engine/src/netlist_read.c
+  engine/src/json_pull.c
+  engine/src/erc_report.c
+  engine/src/snapshot_compare.c
+  engine/src/finding_compare.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -410,15 +418,16 @@ if(BUILD_TESTING)
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   endforeach()
 
-  foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
-    string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
-    add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
-    target_link_libraries(${_cp_mcp_target} PRIVATE copperline_core)
-    set_target_properties(${_cp_mcp_target} PROPERTIES
+  foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
+      snapshot_compare)
+    string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
+    add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
+    target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
+    set_target_properties(${_cp_unit_target} PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-    add_test(NAME unit_${_cp_mcp_test}
-      COMMAND $<TARGET_FILE:${_cp_mcp_target}>)
-    set_tests_properties(unit_${_cp_mcp_test} PROPERTIES
+    add_test(NAME unit_${_cp_unit_test}
+      COMMAND $<TARGET_FILE:${_cp_unit_target}>)
+    set_tests_properties(unit_${_cp_unit_test} PROPERTIES
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()

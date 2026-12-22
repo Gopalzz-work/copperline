@@ -107,6 +107,14 @@ sources=(
   engine/src/schem_report.c
   engine/src/schem_cli.c
   engine/src/sexpr_walk.c
+  engine/src/finding_compare.c
+  engine/src/snapshot_compare.c
+  engine/src/erc_report.c
+  engine/src/json_pull.c
+  engine/src/netlist_read.c
+  engine/src/xml_read.c
+  engine/src/snapshot.c
+  engine/src/index_sort.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
