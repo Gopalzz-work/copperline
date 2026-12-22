@@ -58,22 +58,33 @@ file(MAKE_DIRECTORY "${base}/dir.kicad_pcb")
 cp_inspect("${base}/dir.kicad_pcb")
 cp_json_assert_eq("${out}" "copperline.inspect.v1" "a directory is a project" "schema")
 
-# Other formats: name the format, the KiCad version and the way forward.
+# Other formats: name the format, the KiCad version and the way forward. The
+# newest format comes from the data, so a new version does not change this test.
+file(GLOB format_files "${SOURCE_DIR}/profiles/kicad-*-board.json")
+set(newest 0)
+foreach(format_file IN LISTS format_files)
+  file(READ "${format_file}" json)
+  string(JSON number GET "${json}" "format")
+  if(number GREATER newest)
+    set(newest "${number}")
+    string(JSON newest_kicad GET "${json}" "kicad")
+  endif()
+endforeach()
 file(WRITE "${base}/old.kicad_pcb"
   "(kicad_pcb (version 20240108) (generator \"pcbnew\") (generator_version \"8.0\") (net 0 \"\"))\n")
 cp_inspect("${base}/old.kicad_pcb")
 cp_expect_error("${res}" "${out}" 4 unsupported_format board_format_older "older format")
-cp_json_assert_match("${out}" "format 20240108, saved by pcbnew 8\\.0\\. .*reads is 20260206 \\(KiCad 10\\)"
+cp_json_assert_match("${out}" "format 20240108, saved by pcbnew 8\\.0\\. .*reads is ${newest} \\(KiCad ${newest_kicad}\\)"
   "older format message" "error" "message")
-cp_json_assert_match("${out}" "^Copy the board\\. Then run 'kicad-cli pcb upgrade --force <copy>' with KiCad 10"
+cp_json_assert_match("${out}" "^Copy the board\\. Then run 'kicad-cli pcb upgrade --force <copy>' with KiCad ${newest_kicad} "
   "older format recovery" "error" "recovery")
 file(WRITE "${base}/new.kicad_pcb"
-  "(kicad_pcb (version 20261031) (generator \"pcbnew\") (generator_version \"11.0\") (future))\n")
+  "(kicad_pcb (version 29991231) (generator \"pcbnew\") (generator_version \"99.9\") (future))\n")
 cp_inspect("${base}/new.kicad_pcb")
 cp_expect_error("${res}" "${out}" 4 unsupported_format board_format_newer "newer format")
-cp_json_assert_match("${out}" "format 20261031, saved by pcbnew 11\\.0\\. .*reads is 20260206"
+cp_json_assert_match("${out}" "format 29991231, saved by pcbnew 99\\.9\\. .*reads is ${newest}"
   "newer format message" "error" "message")
-cp_json_assert_eq("${out}" "20261031" "found format" "board" "format")
+cp_json_assert_eq("${out}" "29991231" "found format" "board" "format")
 
 # A generator or version that the profile does not list.
 file(WRITE "${base}/tool.kicad_pcb"
