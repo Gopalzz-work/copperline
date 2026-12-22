@@ -2,18 +2,18 @@
   "schema": "copperline.coverage-baseline.v1",
   "description": "Reviewed line and branch floors for owned production engine sources, with a compact normalized snapshot of a synthetic-fixture reference export. The export was measured in a local Ubuntu 24.04 container and is not a hosted export. Thresholds include a small margin for hosted compiler variation. Exact count reconciliation applies only to the bound reference export and provenance, not to every fresh measurement from another compiler or changed source.",
   "baseline": {
-    "measured_with": "PENDING: only the source manifest is current; the counts and provenance are from e0088f1. Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
+    "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-22",
     "provenance": {
-      "measured_revision": "e0088f11c441d62c0b1c684c3d2c18209a3f171f",
-      "measured_tree": "43070aafa2e7c05816493097a9ca481e4e0a0273",
+      "measured_revision": "16817346c5b6f4c9a92171479207a121200fd904",
+      "measured_tree": "fd743678e9f834b468e1b1918cdf4db3cdf44a9b",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
       "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
       "export_schema": "llvm.coverage.json.export",
       "export_version": "2.0.1",
-      "export_sha256": "796203b4ab315f71f5c512c3201acfa1c67dd64d851f416de219f3f12488e954",
+      "export_sha256": "4008e1e6621367063abefd83359ad6daa54d29226591db3367d7f0397adb197b",
       "profile_files": 1345,
       "test_count": 48,
       "source_sha256": {
@@ -43,7 +43,7 @@
         "engine/src/platform/list_common.c": "832db510d0c804453948cf115a337d48cc5bf049088f9812e41de810dd4a7fed"
       }
     },
-    "total": {"lines_count": 17543, "lines_covered": 15059, "lines_percent": 85.84, "branches_count": 9614, "branches_covered": 7378, "branches_percent": 76.74},
+    "total": {"lines_count": 17587, "lines_covered": 15105, "lines_percent": 85.89, "branches_count": 9650, "branches_covered": 7416, "branches_percent": 76.85},
     "files": {
       "engine/src/main.c": {"lines_count": 307, "lines_covered": 295, "lines_percent": 96.09, "branches_count": 230, "branches_covered": 189, "branches_percent": 82.17},
       "engine/src/inspect.c": {"lines_count": 748, "lines_covered": 596, "lines_percent": 79.68, "branches_count": 316, "branches_covered": 230, "branches_percent": 72.78},
@@ -59,10 +59,10 @@
       "engine/src/circuit_report.c": {"lines_count": 305, "lines_covered": 295, "lines_percent": 96.72, "branches_count": 136, "branches_covered": 117, "branches_percent": 86.03},
       "engine/src/report.c": {"lines_count": 741, "lines_covered": 721, "lines_percent": 97.30, "branches_count": 200, "branches_covered": 162, "branches_percent": 81.00},
       "engine/src/text.c": {"lines_count": 481, "lines_covered": 381, "lines_percent": 79.21, "branches_count": 436, "branches_covered": 247, "branches_percent": 56.65},
-      "engine/src/requirements.c": {"lines_count": 816, "lines_covered": 760, "lines_percent": 93.14, "branches_count": 596, "branches_covered": 535, "branches_percent": 89.77},
+      "engine/src/requirements.c": {"lines_count": 851, "lines_covered": 797, "lines_percent": 93.65, "branches_count": 620, "branches_covered": 559, "branches_percent": 90.16},
       "engine/src/requirements_units.c": {"lines_count": 252, "lines_covered": 208, "lines_percent": 82.54, "branches_count": 152, "branches_covered": 114, "branches_percent": 75.00},
       "engine/src/requirements_eval.c": {"lines_count": 243, "lines_covered": 210, "lines_percent": 86.42, "branches_count": 162, "branches_covered": 129, "branches_percent": 79.63},
-      "engine/src/requirements_trace.c": {"lines_count": 541, "lines_covered": 493, "lines_percent": 91.13, "branches_count": 268, "branches_covered": 207, "branches_percent": 77.24},
+      "engine/src/requirements_trace.c": {"lines_count": 550, "lines_covered": 502, "lines_percent": 91.27, "branches_count": 280, "branches_covered": 221, "branches_percent": 78.93},
       "engine/src/requirements_json.c": {"lines_count": 1510, "lines_covered": 1305, "lines_percent": 86.42, "branches_count": 830, "branches_covered": 674, "branches_percent": 81.20},
       "engine/src/requirements_operation.c": {"lines_count": 482, "lines_covered": 417, "lines_percent": 86.51, "branches_count": 234, "branches_covered": 170, "branches_percent": 72.65},
       "engine/src/requirements_report.c": {"lines_count": 432, "lines_covered": 411, "lines_percent": 95.14, "branches_count": 122, "branches_covered": 100, "branches_percent": 81.97},
