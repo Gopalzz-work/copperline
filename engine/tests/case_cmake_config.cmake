@@ -211,6 +211,37 @@ foreach(root_name IN ITEMS unmarked wrong cleanup-unmarked cleanup-wrong loose)
   file(WRITE "${refuse}/${root_name}/keep.txt" "keep\n")
 endforeach()
 file(WRITE "${refuse}/cleanup-ok/remove.txt" "remove\n")
+# Git leaves read-only files in a repository. The cleanup removes them, and it
+# removes a link without a change to the target outside the root.
+set(outside "${refuse}/outside")
+foreach(file IN ITEMS "${refuse}/cleanup-ok/read-only.txt"
+    "${refuse}/cleanup-ok/nested/deeper/read-only.txt"
+    "${outside}/read-only.txt")
+  file(WRITE "${file}" "read-only\n")
+  if(WIN32)
+    file(TO_NATIVE_PATH "${file}" native)
+    execute_process(COMMAND "$ENV{SystemRoot}/System32/attrib.exe" +R
+        "${native}" RESULT_VARIABLE read_only_result)
+  else()
+    execute_process(COMMAND chmod 400 "${file}"
+      RESULT_VARIABLE read_only_result)
+  endif()
+  if(NOT read_only_result EQUAL 0)
+    message(FATAL_ERROR "Cannot make a fixture file read-only: ${file}")
+  endif()
+endforeach()
+if(WIN32)
+  file(TO_NATIVE_PATH "${refuse}/cleanup-ok/nested/link" native_link)
+  file(TO_NATIVE_PATH "${outside}" native_target)
+  execute_process(COMMAND cmd /c mklink /J "${native_link}" "${native_target}"
+    RESULT_VARIABLE link_result OUTPUT_QUIET)
+else()
+  file(CREATE_LINK "${outside}" "${refuse}/cleanup-ok/nested/link"
+    RESULT link_result SYMBOLIC)
+endif()
+if(NOT link_result STREQUAL "0")
+  message(FATAL_ERROR "Cannot make a link in the fixture root: ${link_result}")
+endif()
 if(WIN32)
   set(icacls_exe "$ENV{SystemRoot}/System32/icacls.exe")
   execute_process(COMMAND "${icacls_exe}" "${refuse}/loose" /grant
@@ -254,6 +285,20 @@ endforeach()
 cp_run("${CMAKE_COMMAND};-DROOT=${refuse}/cleanup-ok;-DBUILD_DIR=${multi_build};-P;${fixture_cleanup}")
 if(EXISTS "${refuse}/cleanup-ok")
   message(FATAL_ERROR "cleanup fixture did not remove a matching marked root")
+endif()
+if(NOT EXISTS "${outside}/read-only.txt")
+  message(FATAL_ERROR "cleanup fixture removed the target of a link")
+endif()
+if(WIN32)
+  file(TO_NATIVE_PATH "${outside}/read-only.txt" native)
+  set(attrib_exe "$ENV{SystemRoot}/System32/attrib.exe")
+  execute_process(COMMAND "${attrib_exe}" "${native}"
+    OUTPUT_VARIABLE outside_attributes)
+  if(NOT outside_attributes MATCHES "^[A-Z ]*R[A-Z ]* [A-Z]:")
+    message(FATAL_ERROR
+      "cleanup fixture changed the target of a link: ${outside_attributes}")
+  endif()
+  execute_process(COMMAND "${attrib_exe}" -R "${native}")
 endif()
 
 if(WIN32)

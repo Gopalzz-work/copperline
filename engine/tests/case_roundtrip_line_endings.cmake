@@ -160,6 +160,11 @@ foreach(mode rules control)
   elseif(before STREQUAL after)
     message(FATAL_ERROR "the control checkout did not convert line endings")
   endif()
+  # Git makes its object files read-only. Do not leave them for the cleanup.
+  file(REMOVE_RECURSE "${repository}")
+  if(EXISTS "${repository}")
+    message(FATAL_ERROR "the test repository was not removed: ${repository}")
+  endif()
 endforeach()
 
 message(STATUS "PASS installed_roundtrip_line_endings")
