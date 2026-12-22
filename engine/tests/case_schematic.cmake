@@ -148,6 +148,59 @@ refuse("no previous revision" 2 invalid_previous "${base}/x" "${plan}"
   --previous "${base}/switch")
 refuse("no plan" 2 unreadable_input "${base}/x" "${base}/none.json")
 
+# The installation through another spelling of its path is still the
+# installation. The project must not get into it: not with a link in the path,
+# not with a derived share, not in the directory of a linked library and not
+# with other letter case.
+function(protected label share output)
+  cp_snapshot("${kicad}/share" before)
+  cp_stub_cli(cli "${kicad}")
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty" "ProgramFiles=${base}/empty" "KICAD_CLI=${cli}"
+    "KICAD_SHARE=${share}" "COPPERLINE_KICAD_TIMEOUT_MS=" "${CLI}"
+    generate schematic "${plan}" --output "${output}")
+  cp_assert_eq("${result}" "2" "${label}: exit status (${out})")
+  cp_json_assert_eq("${out}" "invalid_destination" "${label}" error reason)
+  cp_assert_absent("${output}" "${label}: output")
+  cp_assert_absent("${output}.copperline-stage" "${label}: stage")
+  cp_snapshot("${kicad}/share" after)
+  cp_assert_unchanged("${before}" "${after}" "${label}: installed libraries")
+endfunction()
+set(share "${kicad}/share/kicad")
+protected("in a derived share" "" "${share}/new")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "${kicad}" "${base}/linked" SYMBOLIC)
+  set(linked "${base}/linked/share/kicad")
+  protected("share through a link" "${linked}" "${share}/new")
+  protected("symbols of a share through a link" "${linked}"
+    "${share}/symbols/new")
+  protected("output through a link" "${share}" "${linked}/footprints/new")
+  protected("both through a link" "${linked}" "${linked}/new")
+  file(MAKE_DIRECTORY "${base}/vendor/deep")
+  file(RENAME "${symbols}/Device.kicad_sym" "${base}/vendor/Device.kicad_sym")
+  file(CREATE_LINK "${base}/vendor/Device.kicad_sym"
+    "${symbols}/Device.kicad_sym" SYMBOLIC)
+  protected("beside a linked library" "${share}" "${base}/vendor/deep/new")
+  file(REMOVE "${symbols}/Device.kicad_sym")
+  file(RENAME "${base}/vendor/Device.kicad_sym" "${symbols}/Device.kicad_sym")
+  file(RENAME "${share}/footprints/Resistor_SMD.pretty"
+    "${base}/vendor/Resistor_SMD.pretty")
+  file(CREATE_LINK "${base}/vendor/Resistor_SMD.pretty"
+    "${share}/footprints/Resistor_SMD.pretty" SYMBOLIC)
+  protected("in a linked footprint library" "${share}"
+    "${base}/vendor/Resistor_SMD.pretty/new")
+  file(REMOVE "${share}/footprints/Resistor_SMD.pretty")
+  file(RENAME "${base}/vendor/Resistor_SMD.pretty"
+    "${share}/footprints/Resistor_SMD.pretty")
+  generate("a link outside the libraries" 0 "${plan}" --output
+    "${base}/vendor/new")
+endif()
+string(TOUPPER "${share}" upper)
+if(EXISTS "${upper}")
+  protected("other letter case of the output" "${share}" "${upper}/new")
+  protected("other letter case of the share" "${upper}" "${share}/new")
+endif()
+
 # A relative output is below the current directory.
 file(COPY "${base}/switch" DESTINATION "${base}/cwd")
 generate("relative" 0 switch/plan.json --output out)

@@ -353,9 +353,12 @@ static bool read_uses(Reader *r, CpReadSymbol *s)
 
 static CpKlibStatus read_symbol_place(Reader *r, CpReadSymbol *s, bool *turned)
 {
-    CpSexprToken token;
     CpKlibStatus status = cp_walk_point(&r->reader, &s->x, &s->y);
-    status = status == CP_KLIB_OK ? cp_walk_next(&r->reader, &token) : status;
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
+    CpSexprToken token;
+    status = cp_walk_next(&r->reader, &token);
     if (status == CP_KLIB_OK && token.kind != CP_SEXPR_TOKEN_CLOSE) {
         *turned = (bool)(*turned || !cp_sexpr_token_is(&r->reader, &token, "0"));
     }

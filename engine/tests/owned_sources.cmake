@@ -44,6 +44,7 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
   engine/src/uuid.c
+  engine/src/library_guard.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_model.c

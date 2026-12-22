@@ -286,8 +286,11 @@ static CpKlibStatus read_pin_place(CpSexprReader *r, CpKlibPin *pin)
 {
     static const char *const angles[] = {"0", "90", "180", "270"};
     CpKlibStatus status = cp_walk_point(r, &pin->x, &pin->y);
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
     CpSexprToken token;
-    status = status == CP_KLIB_OK ? cp_walk_next(r, &token) : status;
+    status = cp_walk_next(r, &token);
     if (status != CP_KLIB_OK || token.kind == CP_SEXPR_TOKEN_CLOSE) {
         return status;
     }

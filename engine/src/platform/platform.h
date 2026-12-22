@@ -186,6 +186,9 @@ bool cp_platform_remove_owned_at(const CpDirRef *parent, const char *name,
 /* Capture the device/file identity of an existing real directory without
  * following a final link or reparse point. */
 bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity);
+/* The identity of the file or directory behind the path. This follows links and
+ * needs no right to list the directory. */
+bool cp_platform_path_identity(const char *path, CpDirIdentity *identity);
 /* Remove a directory tree bounded in depth and entry visits using pinned
  * directory handles. The root must still match the captured identity. Never
  * follows links or reparse points and never deletes an unowned replacement. */

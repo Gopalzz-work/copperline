@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "roundtrip.h"
+#include "library_guard.h"
 #include "platform/platform.h"
 #include "sexpr.h"
 #include "text.h"
@@ -553,10 +554,14 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
         return rt_set_input(error, "destination_exists",
             "The copy destination already exists. Copperline never overwrites it.");
     }
-    if (cp_platform_is_within(context->root_dir, dest)
+    if (cp_guard_is_inside(context->root_dir, parent_path)
         || cp_platform_is_within(dest, context->root_dir)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
+    }
+    if (cp_guard_in_libraries(&context->toolchain, parent_path)) {
+        return rt_set_input(error, "invalid_destination",
+            "The copy destination must be outside the installed KiCad libraries.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         return rt_set_input(error, "staging_exists",

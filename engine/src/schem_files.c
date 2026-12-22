@@ -1,3 +1,4 @@
+#include "library_guard.h"
 #include "platform/platform.h"
 #include "schem_run.h"
 #include "schem_symbol.h"
@@ -76,9 +77,8 @@ static bool destination_ok(const Stage *s)
         return cp_schem_refuse(&run->error, "staging_exists", s->stage_name,
             "A staging directory of an earlier run exists. Remove it after you check who owns it.");
     }
-    if ((run->previous[0] != '\0' && cp_platform_is_within(run->previous, out))
-        || (run->toolchain.library_root[0] != '\0'
-            && cp_platform_is_within(run->toolchain.library_root, out))) {
+    if (cp_guard_is_inside(run->previous, s->parent_path)
+        || cp_guard_in_libraries(&run->check.toolchain, s->parent_path)) {
         return cp_schem_refuse(&run->error, "invalid_destination", s->base,
             "The output must be outside the previous revision and outside the KiCad libraries.");
     }

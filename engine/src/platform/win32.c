@@ -1611,6 +1611,17 @@ bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
     return true;
 }
 
+bool cp_platform_path_identity(const char *path, CpDirIdentity *identity)
+{
+    WinFileId id = {0};
+    if (identity == NULL || !cp_printable(path) || !path_file_id(path, &id)) {
+        return false;
+    }
+    identity->part1 = (uint64_t)id.volume;
+    identity->part2 = ((uint64_t)id.high << 32U) | (uint64_t)id.low;
+    return true;
+}
+
 static const NTSTATUS WinStatusCollision = (NTSTATUS)0xC0000035L;
 static const NTSTATUS WinStatusNameNotFound = (NTSTATUS)0xC0000034L;
 static const NTSTATUS WinStatusPathNotFound = (NTSTATUS)0xC000003AL;

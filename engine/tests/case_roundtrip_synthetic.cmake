@@ -265,6 +265,34 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out_inside err_inside r
   roundtrip "${base}/project-dest" --copy "${base}/project-dest/inside-copy")
 cp_expect_error("${res_inside}" "${out_inside}" "2" "invalid_input"
   "invalid_destination" "destination inside project")
+
+# The copy must not get into the installed libraries, also when the path of the
+# installation or the path of the copy has a link.
+cp_snapshot("${base}/stub/share" libraries_before)
+set(guard_installs "${base}/stub")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "${base}/stub" "${base}/stub-link" SYMBOLIC)
+  list(APPEND guard_installs "${base}/stub-link")
+endif()
+foreach(install IN LISTS guard_installs)
+  foreach(output IN LISTS guard_installs)
+    cp_run_stub("${install}" "${base}/empty" "${base}/cwd" out err res
+      roundtrip "${base}/project-noop" --copy
+      "${output}/share/kicad/symbols/copy")
+    cp_expect_error("${res}" "${out}" "2" "invalid_input"
+      "invalid_destination" "destination in the libraries")
+  endforeach()
+endforeach()
+cp_snapshot("${base}/stub/share" libraries_after)
+cp_assert_unchanged("${libraries_before}" "${libraries_after}"
+  "destination in the libraries")
+if(NOT CMAKE_HOST_WIN32)
+  file(CREATE_LINK "${base}/project-noop" "${base}/project-link" SYMBOLIC)
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+    roundtrip "${base}/project-noop" --copy "${base}/project-link/copy")
+  cp_expect_error("${res}" "${out}" "2" "invalid_input"
+    "invalid_destination" "destination in the linked project")
+endif()
 cp_assert_empty_stderr("${err_inside}" "destination inside project")
 cp_assert_absent("${base}/project-dest/inside-copy" "inside destination")
 cp_snapshot("${base}/project-dest" inside_after)

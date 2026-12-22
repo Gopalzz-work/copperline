@@ -1174,6 +1174,17 @@ bool cp_platform_dir_identity(const char *path, CpDirIdentity *identity)
     return true;
 }
 
+bool cp_platform_path_identity(const char *path, CpDirIdentity *identity)
+{
+    struct stat info = {0};
+    if (identity == NULL || !cp_text_is_path(path) || stat(path, &info) != 0) {
+        return false;
+    }
+    identity->part1 = (uint64_t)info.st_dev;
+    identity->part2 = (uint64_t)info.st_ino;
+    return true;
+}
+
 void cp_platform_dir_init(CpDirRef *dir)
 {
     if (dir == NULL) {

@@ -79,6 +79,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/part_report.c
   engine/src/part_cli.c
   engine/src/uuid.c
+  engine/src/library_guard.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_model.c
