@@ -25,7 +25,7 @@ The `check part` command compares a reviewed part record with the installed offi
 
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
-Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
+A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks
 

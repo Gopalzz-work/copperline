@@ -1,4 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
+
+# A build without a stated type is the build that the README describes. The
+# local verifier states no type and limits the time of the complete test suite.
+get_property(_cp_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(NOT _cp_multi_config AND NOT CMAKE_BUILD_TYPE
+   AND "$ENV{CMAKE_BUILD_TYPE}" STREQUAL "")
+  set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
 project(copperline VERSION 0.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)

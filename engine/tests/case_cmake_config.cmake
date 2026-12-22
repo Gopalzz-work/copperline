@@ -145,7 +145,14 @@ if(UNIX AND NOT WIN32)
 endif()
 
 set(sbin_build "${work}/sbin-build")
-cp_run("${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${sbin_build};-G;Ninja;-DCMAKE_BUILD_TYPE=Release;-DCOPPERLINE_REAL_KICAD_TESTS=OFF;-DCMAKE_INSTALL_BINDIR=sbin")
+# This build states no type. c-cpp local also states none, and it stops the
+# complete suite after 300 seconds, so the default must be an optimized build.
+cp_run("${CMAKE_COMMAND};-E;env;--unset=CMAKE_BUILD_TYPE;${CMAKE_COMMAND};-S;${SOURCE_DIR};-B;${sbin_build};-G;Ninja;-DCOPPERLINE_REAL_KICAD_TESTS=OFF;-DCMAKE_INSTALL_BINDIR=sbin")
+file(STRINGS "${sbin_build}/CMakeCache.txt" build_type
+  REGEX "^CMAKE_BUILD_TYPE:STRING=")
+if(NOT "${build_type}" STREQUAL "CMAKE_BUILD_TYPE:STRING=Release")
+  message(FATAL_ERROR "The default build type is not Release: ${build_type}")
+endif()
 cp_read_root("${sbin_build}" sbin_root)
 if(NOT sbin_root_CLI MATCHES "/install/sbin/copperline")
   message(FATAL_ERROR "Installed CLI path does not use CMAKE_INSTALL_BINDIR: ${sbin_root_CLI}")

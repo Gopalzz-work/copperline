@@ -1757,6 +1757,72 @@ static void test_rejection(TestState *state)
                && !cp_part_needs_entry(NULL), "named limit status");
 }
 
+static bool not_compared(void)
+{
+    return (bool)(g_check.review.status == CP_REVIEW_NOT_COMPARED
+                  && g_check.review.changes.count == 0U
+                  && g_check.outcome == CP_OUTCOME_UNRESOLVED
+                  && !g_check.generation_permitted && !g_check.has_binding
+                  && !blocked("stale_review"));
+}
+
+/* Only a complete search that gives a miss has a basis. With each basis of the
+ * reviewed miss, no other result can state another one. */
+static void test_review_basis(TestState *state)
+{
+    for (unsigned i = 0U; i < 2U; ++i) {
+        bool proofs = (bool)(i == 1U);
+        check_cond(state, load_record(proofs ? "no-stock-symbol"
+                                             : "dual-amplifier"), "record");
+        if (!proofs) {
+            sheet_names(1U);
+            decide(NULL);
+            state_rejection();
+        }
+        decide(NULL);
+        check_cond(state, g_check.outcome == CP_OUTCOME_CONFIRMED_MISS
+                   && strcmp(g_check.binding.miss_basis,
+                             proofs ? "proved_differences"
+                                    : "reviewed_rejection") == 0,
+                   "the basis of the reviewed miss");
+        g_reviewed = g_check.binding;
+        /* The search did not run, or it did not read each library. */
+        prepare(&g_reviewed);
+        cp_zero_bytes(&g_check.search, sizeof g_check.search);
+        cp_part_decide(&g_check, &g_work);
+        check_cond(state, not_compared(), "a miss without a search");
+        prepare(&g_reviewed);
+        g_check.search.status = CP_SEARCH_INCOMPLETE;
+        g_check.search.symbols_hash[0] = '\0';
+        cp_part_decide(&g_check, &g_work);
+        check_cond(state, not_compared(), "a miss and an incomplete search");
+        /* A complete search with a blocker does not give a miss. */
+        prepare(&g_reviewed);
+        g_check.search.symbols_hash[8] ^= 1;
+        (void)strcpy(g_check.toolchain.candidates[0].version, "10.0.7");
+        cp_part_decide(&g_check, &g_work);
+        check_cond(state, refused("installed_symbols")
+                   && review_change("outcome") && !review_change("miss_basis"),
+                   "a changed library and a blocker");
+        if (!proofs) {
+            g_record.rejection.digest[8] ^= 1;
+            decide(&g_reviewed);
+            check_cond(state, refused("outcome")
+                       && g_check.search.rejection == CP_REJECTION_STALE
+                       && g_check.review.changes.count == 1U,
+                       "a stale statement proves no difference");
+        }
+        /* Control: a miss with another basis is a change. */
+        check_cond(state, load_record("no-stock-symbol"), "record");
+        decide(NULL);
+        g_reviewed = g_check.binding;
+        (void)strcpy(g_reviewed.miss_basis, "reviewed_rejection");
+        decide(&g_reviewed);
+        check_cond(state, refused("miss_basis")
+                   && g_check.review.changes.count == 1U, "another basis");
+    }
+}
+
 /* A symbol that is compatible, or that the name points to. */
 static void test_named_rejection(TestState *state)
 {
@@ -2000,6 +2066,7 @@ int main(int argc, char **argv)
     test_type_lists(&state);
     test_review_result(&state);
     test_rejection(&state);
+    test_review_basis(&state);
     test_named_rejection(&state);
     test_open_order(&state);
     test_number_order(&state);

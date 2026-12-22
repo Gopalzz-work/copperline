@@ -337,6 +337,40 @@ cp_part_check("${kicad}" "reviewed rejection again" 3 confirmed_miss
   reviewed_rejection "${record}" --reviewed "${base}/rejection.json")
 cp_json_assert_eq("${out}" "current" "reviewed rejection again" review status)
 
+# Without a complete search, nothing says that the basis of the miss changed.
+set(changed "${base}/changed")
+cp_part_install("${changed}")
+file(REMOVE "${changed}/share/kicad/symbols/Copperline_Power.kicad_sym")
+cp_part_check("${changed}" "reviewed miss, incomplete search" 3
+  unresolved_evidence incomplete_search "${record}" --reviewed
+  "${base}/rejection.json")
+cp_json_assert_eq("${out}" "not_compared" "reviewed miss, incomplete search"
+  review status)
+cp_json_assert_eq("${out}" "0" "reviewed miss, incomplete search" review
+  change_count)
+cp_part_install("${changed}")
+file(REMOVE "${changed}/bin/kicad-cli${EXE_SUFFIX}")
+cp_part_check("${changed}" "reviewed miss, no installation" 7
+  unavailable_installation missing_cli "${record}" --reviewed
+  "${base}/rejection.json")
+cp_json_assert_eq("${out}" "not_compared" "reviewed miss, no installation"
+  review status)
+cp_json_assert_eq("${out}" "0" "reviewed miss, no installation" review
+  change_count)
+# A changed library makes the statement stale. That is not a proof.
+cp_part_install("${changed}")
+cp_part_edit("${changed}/share/kicad/symbols/Device.kicad_sym" "\"D_*\""
+  "\"D_* LED_*\"")
+cp_part_check("${changed}" "reviewed miss, changed library" 3
+  unresolved_evidence stale_review "${record}" --reviewed
+  "${base}/rejection.json")
+cp_part_find("${out}" "reviewed miss, changed library" review changes -- item
+  installed_symbols stale ON)
+cp_part_find("${out}" "reviewed miss, changed library" review changes -- item
+  outcome target unresolved_evidence)
+cp_json_assert_eq("${out}" "2" "reviewed miss, changed library" review
+  change_count)
+
 # A changed or an incomplete statement never permits generation.
 function(expect_refused label status reason from to)
   string(FIND "${rejected}" "${from}" position)
@@ -378,7 +412,6 @@ cp_expect_error("${res}" "${out}" 2 invalid_input unsupported_field
 
 # A library change, an incomplete search and a compatible symbol.
 file(WRITE "${record}" "${rejected}")
-set(changed "${base}/changed")
 cp_part_install("${changed}")
 cp_part_edit("${changed}/share/kicad/symbols/Device.kicad_sym" "\"D_*\""
   "\"D_* LED_*\"")

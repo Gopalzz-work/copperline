@@ -462,6 +462,22 @@ static CpRejectionStatus judge_rejection(const CpPartCheck *check)
     return judge_symbols(rejection, open);
 }
 
+/* What a miss rests on. The text is empty unless the search is complete and
+ * its result is a miss. An open symbol without an accepted statement, an
+ * incomplete search and a blocker prove nothing. */
+static const char *miss_basis(const CpPartCheck *check)
+{
+    const CpPartSearch *search = &check->search;
+    if (search->status != CP_SEARCH_COMPLETE || check->blockers.count > 0U) {
+        return "";
+    }
+    if (search->rejection == CP_REJECTION_ACCEPTED) {
+        return "reviewed_rejection";
+    }
+    return search->rejection == CP_REJECTION_NONE && search->open.count == 0U
+        ? "proved_differences" : "";
+}
+
 static void build_binding(const CpPartCheck *check, const CpPartCandidate *c,
                           CpPartBinding *b)
 {
@@ -485,9 +501,7 @@ static void build_binding(const CpPartCheck *check, const CpPartCandidate *c,
     put(b->footprint_hash, sizeof b->footprint_hash,
         check->footprint.definition_hash);
     if (c == NULL) {
-        put(b->miss_basis, sizeof b->miss_basis,
-            check->search.rejection == CP_REJECTION_ACCEPTED
-                ? "reviewed_rejection" : "proved_differences");
+        put(b->miss_basis, sizeof b->miss_basis, miss_basis(check));
     } else {
         put(b->symbol, sizeof b->symbol, c->library_id);
         put(b->library_hash, sizeof b->library_hash, c->library_hash);
