@@ -593,6 +593,31 @@ static void test_derived(TestState *state)
     }
 }
 
+/* The report never states that a reviewer is a known person. */
+static void test_reviewer(TestState *state)
+{
+    static CpSchemRun run;
+    static char text[65536];
+    CpSchemPart *part = &run.design.parts[0];
+    CpSink sink;
+    run.design.part_count = 1U;
+    (void)cp_copy(part->miss_basis, sizeof part->miss_basis,
+                  "reviewed_rejection");
+    (void)cp_copy(part->reviewer, sizeof part->reviewer, "R. Example");
+    cp_sink_buffer(&sink, text, sizeof text);
+    check_cond(state, cp_schem_manifest_write(&run, &sink)
+               && !cp_sink_overflowed(&sink), "reviewer: manifest");
+    check_cond(state, strstr(text, "\"reviewer\":\"R. Example\"") != NULL
+               && strstr(text, "\"identity\":\"not_verified\"") != NULL,
+               "reviewer: the claim is not verified");
+    (void)cp_copy(part->miss_basis, sizeof part->miss_basis,
+                  "proved_differences");
+    cp_sink_buffer(&sink, text, sizeof text);
+    check_cond(state, cp_schem_manifest_write(&run, &sink)
+               && strstr(text, "\"reviewed_statement\":null") != NULL,
+               "reviewer: no statement");
+}
+
 int main(void)
 {
     TestState state = {0, 0};
@@ -607,6 +632,7 @@ int main(void)
     test_permission(&state);
     test_old_manifest(&state);
     test_derived(&state);
+    test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);
         return 0;

@@ -133,6 +133,63 @@ static void test_changes(TestState *state)
     }
 }
 
+/* The text of the root sheet from the first place with this text. */
+static char *root_text(const char *from)
+{
+    const HarnessFile *file = harness_file("dual-switch.kicad_sch");
+    return file == NULL ? NULL : strstr(&harness.store[file->start], from);
+}
+
+/* Put one more label with the name at the first element of this kind. */
+static bool add_label(const char *name, const char *element)
+{
+    const char *at = root_text(element);
+    char place[64];
+    char text[256];
+    at = at == NULL ? NULL : strstr(at, "(at ");
+    size_t length = at == NULL ? sizeof place : strcspn(at, ")");
+    if (length >= sizeof place) {
+        return false;
+    }
+    (void)memcpy(place, at, length);
+    place[length] = '\0';
+    /* The mark has no angle. */
+    const char *angle = strchr(element, '"') == NULL ? " 0" : "";
+    (void)snprintf(text, sizeof text,
+        "\n\t(label \"%.32s\" %s%s) (uuid \"00000000-0000-4000-8000-000000000001\"))"
+        "\n\t(sheet_instances", name, place, angle);
+    return harness_change("dual-switch.kicad_sch", "\n\t(sheet_instances", text);
+}
+
+/* Each of these errors leaves all other checks satisfied. */
+static void test_one_difference(TestState *state)
+{
+    restore_files();
+    check_cond(state, add_label("VDD", "(label \"GND\""), "join: edit");
+    check_text(state, read_again(), "readback_mismatch", "join");
+    check_text(state, harness.error.error.message, "The files join two nets.",
+               "join: message");
+    restore_files();
+    check_cond(state, add_label("VDD", "(no_connect"), "open pin: edit");
+    check_text(state, read_again(), "readback_mismatch", "open pin");
+    check_text(state, harness.error.error.message,
+               "The files connect an open pin.", "open pin: message");
+    restore_files();
+    char *part = root_text("\n\t(symbol\n");
+    part = part == NULL ? NULL : strstr(part, "(property \"MPN\" \"");
+    check_cond(state, part != NULL, "part number: edit");
+    if (part != NULL) {
+        part[sizeof "(property \"MPN\" \"" - 1U] = '_';
+        check_text(state, read_again(), "readback_mismatch", "part number");
+        check_cond(state, strncmp(harness.error.error.message, "A unit, its",
+                                  11U) == 0, "part number: message");
+    }
+    restore_files();
+    check_cond(state, harness_change("dual-switch.kicad_sch",
+        "(pin power_in line", "(pin power_in line (hide yes)"), "hidden: edit");
+    check_text(state, read_again(), "hidden_power_pin", "hidden");
+}
+
 /* Each element of a sheet that carries a connection or an object. */
 static const char *const elements[] = {"\n\t(wire\n", "\n\t(label ",
     "\n\t(hierarchical_label ", "\n\t(junction\n", "\n\t(no_connect\n",
@@ -489,6 +546,7 @@ int main(int argc, char **argv)
     check_cond(&state, save_files("dual-switch.plan.json", "dual-switch.json"),
                "generated files");
     test_changes(&state);
+    test_one_difference(&state);
     test_each_element(&state);
     test_truncated(&state);
     test_identifiers(&state);
