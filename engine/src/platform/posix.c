@@ -2252,6 +2252,17 @@ static bool reap(pid_t pid, int *status)
     return false;
 }
 
+/* Send the kill again. The group is empty when no process takes the signal or
+ * when no live process is in it. */
+static GroupState kill_and_look(pid_t pid, bool look, unsigned *work)
+{
+    if (!kill_group(pid)) {
+        return look ? CP_GROUP_EMPTY : CP_GROUP_LIVE;
+    }
+    return look ? group_state(pid, "/proc", POSIX_PROC_SCAN_MAX, work)
+                : CP_GROUP_LIVE;
+}
+
 /* Stop the group, then reap its leader. One signal is not sufficient on each
  * system: a process that a member starts at the same time can join the group
  * after the signal. So repeat the signal until the leader ended and no other
@@ -2261,26 +2272,21 @@ static bool settle_group(pid_t pid, int *status)
 {
     unsigned work = POSIX_GROUP_WORK_MAX;
     unsigned unknown = 0U;
-    bool ended = false;
-    for (unsigned i = 0U; i < POSIX_SETTLE_MAX; ++i) {
-        int state = ended ? 1 : child_ended(pid);
-        if (state < 0) {
+    int ended = 0;
+    GroupState group = CP_GROUP_LIVE;
+    for (unsigned i = 0U; i < POSIX_SETTLE_MAX && group != CP_GROUP_EMPTY
+                          && unknown < POSIX_UNKNOWN_MAX; ++i) {
+        ended = ended == 1 ? 1 : child_ended(pid);
+        if (ended < 0) {
             return false;
         }
-        ended = (bool)(state == 1);
-        bool stopped = kill_group(pid);
-        if (ended) {
-            GroupState group = stopped
-                ? group_state(pid, "/proc", POSIX_PROC_SCAN_MAX, &work)
-                : CP_GROUP_EMPTY;
-            unknown += group == CP_GROUP_UNKNOWN ? 1U : 0U;
-            if (group == CP_GROUP_EMPTY || unknown >= POSIX_UNKNOWN_MAX) {
-                break;
-            }
+        group = kill_and_look(pid, ended == 1, &work);
+        unknown += group == CP_GROUP_UNKNOWN ? 1U : 0U;
+        if (group != CP_GROUP_EMPTY) {
+            cp_platform_sleep_ms(2U);
         }
-        cp_platform_sleep_ms(2U);
     }
-    return (bool)(ended && reap(pid, status) && wait_group_empty(pid));
+    return (bool)(ended == 1 && reap(pid, status) && wait_group_empty(pid));
 }
 
 typedef struct {
