@@ -12,7 +12,8 @@ typedef struct {
 
 static const Limit limits[] = {
     {"reviewer", "Copperline did not check who wrote a reviewed statement. The statement is not an approval."},
-    {"circuit_part_numbers", "The part numbers and values in the Circuit JSON file were not compared with the part records and the plan."},
+    {"circuit_statements", "A statement of the circuit with the result not_compared has no counterpart in the plan or the part record. These are supplier numbers, ratings and secondary values."},
+    {"circuit_attributes", "The other fields of the circuit are not read and not compared, for example do_not_connect, must_be_connected and ftype. See docs/circuit-json.md."},
     {"alternate_functions", "The part record does not state alternate pin functions. A generated symbol has none."},
     {"earlier_sheet_edits", "Edits in the sheets of the previous revision were not read and are not in the new project."},
     {"electrical_rules", "Copperline did not run the electrical rules check. Run it in KiCad."},
@@ -160,6 +161,78 @@ static void write_comparison(CpJsonWriter *w, const CpSchemRun *run)
 
 /* Design */
 
+static const char *source_name(CpValueSource source)
+{
+    if (source == CP_VALUE_PLAN) {
+        return "plan";
+    }
+    return source == CP_VALUE_CIRCUIT ? "circuit" : "part";
+}
+
+static const char *result_name(CpStatementResult result)
+{
+    switch (result) {
+    case CP_STATEMENT_EQUAL:
+        return "equal";
+    case CP_STATEMENT_USED:
+        return "used";
+    case CP_STATEMENT_OVERRIDDEN:
+        return "overridden";
+    case CP_STATEMENT_NOT_COMPARED:
+    default:
+        return "not_compared";
+    }
+}
+
+/* The part numbers and values that the circuit states for one component. */
+static void write_statements(CpJsonWriter *w, const CpSchematic *d,
+                             const CpCircuitComponent *c)
+{
+    cp_json_write_array(w, "circuit");
+    for (size_t i = 0U; i < c->statement_count; ++i) {
+        size_t at = c->statement_start + i;
+        const CpCircuitStatement *s = &d->graph.statements[at];
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "field", cp_circuit_field_name(s->field));
+        if (s->supplier[0] != '\0') {
+            cp_json_write_text(w, "supplier", s->supplier);
+        }
+        cp_json_write_text(w, "value", s->text);
+        cp_json_write_text(w, "result", result_name(d->statements[at].result));
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
+/* Each value of the circuit that the project does not have, with the value of
+ * the project and the reason of the plan. */
+static void write_overrides(CpJsonWriter *w, const CpSchemRun *run)
+{
+    const CpSchematic *d = &run->design;
+    cp_json_write_array(w, "overrides");
+    for (size_t i = 0U; i < d->graph.component_count; ++i) {
+        const CpCircuitComponent *c = &d->graph.components[i];
+        for (size_t k = 0U; k < c->statement_count; ++k) {
+            size_t at = c->statement_start + k;
+            const CpCircuitStatement *s = &d->graph.statements[at];
+            if (d->statements[at].result != CP_STATEMENT_OVERRIDDEN) {
+                continue;
+            }
+            const CpSchemComponent *own = &d->components[i];
+            cp_json_write_object(w, NULL);
+            cp_json_write_text(w, "component", c->source_component_id);
+            cp_json_write_text(w, "field", cp_circuit_field_name(s->field));
+            cp_json_write_text(w, "circuit", s->text);
+            cp_json_write_text(w, "project", s->field == CP_FIELD_PART_NUMBER
+                ? d->parts[own->part].orderable_id : own->value);
+            cp_json_write_text(w, "reason",
+                run->plan.overrides[d->statements[at].override].reason);
+            cp_json_write_end(w);
+        }
+    }
+    cp_json_write_end(w);
+}
+
 static void write_components(CpJsonWriter *w, const CpSchematic *d)
 {
     cp_json_write_array(w, "components");
@@ -173,7 +246,9 @@ static void write_components(CpJsonWriter *w, const CpSchematic *d)
         cp_json_write_text(w, "reference", c->reference);
         cp_json_write_text(w, "part", d->parts[c->part].id);
         cp_json_write_text(w, "value", c->value);
+        cp_json_write_text(w, "value_source", source_name(c->value_source));
         cp_json_write_bool(w, "fitted", c->fitted);
+        write_statements(w, d, &d->graph.components[i]);
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -325,6 +400,7 @@ static void write_project(CpJsonWriter *w, const CpSchemRun *run)
     write_toolchain(w, run);
     write_parts(w, run);
     write_components(w, &run->design);
+    write_overrides(w, run);
     write_sheets(w, &run->design);
     write_open(w, "no_connects", &run->design, true);
     write_open(w, "open_pins", &run->design, false);
@@ -392,7 +468,7 @@ static const char *status_name(const CpSchemRun *run)
 static const char *summary(const CpSchemRun *run)
 {
     if (run->published) {
-        return "The project is a draft. The files agree with the input.";
+        return "The project is a draft. The files have the components, pins, nets and values of this report. See overrides and not_checked for the statements of the input that differ or were not compared.";
     }
     return run->preview
         ? "The symbols of the previous revision need a decision. Nothing was written."

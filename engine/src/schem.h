@@ -136,6 +136,27 @@ typedef struct {
     CpSchemBox box;
 } CpSchemPart;
 
+/* Where the value of a component comes from. */
+typedef enum {
+    CP_VALUE_PLAN = 0,
+    CP_VALUE_CIRCUIT = 1,
+    CP_VALUE_PART = 2
+} CpValueSource;
+
+/* The result for one statement of the circuit. The index is that of the
+ * statements of the graph. override is an index of the plan. */
+typedef enum {
+    CP_STATEMENT_NOT_COMPARED = 0,
+    CP_STATEMENT_EQUAL = 1,
+    CP_STATEMENT_USED = 2,
+    CP_STATEMENT_OVERRIDDEN = 3
+} CpStatementResult;
+
+typedef struct {
+    CpStatementResult result;
+    size_t override;
+} CpSchemStatement;
+
 /* The index is the component index of the graph. */
 typedef struct {
     size_t part;
@@ -143,6 +164,7 @@ typedef struct {
     size_t instance;
     char reference[CP_NAME_CAP];
     char value[CP_NAME_CAP];
+    CpValueSource value_source;
     bool fitted;
 } CpSchemComponent;
 
@@ -190,6 +212,7 @@ typedef struct {
     CpSchemSymbolPin symbol_pins[CP_SCHEM_MAX_SYMBOL_PINS];
     size_t symbol_pin_count;
     CpSchemComponent components[CP_CIRCUIT_MAX_COMPONENTS];
+    CpSchemStatement statements[CP_CIRCUIT_MAX_STATEMENTS];
     bool no_connect[CP_CIRCUIT_MAX_PINS];
     CpSchemInstance instances[CP_SCHEM_MAX_SHEETS];
     size_t instance_count;

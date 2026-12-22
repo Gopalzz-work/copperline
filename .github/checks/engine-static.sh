@@ -50,6 +50,7 @@ sources=(
   engine/src/json_scan.c
   engine/src/circuit_json.c
   engine/src/circuit_graph.c
+  engine/src/circuit_values.c
   engine/src/circuit_inspect.c
   engine/src/circuit_report.c
   engine/src/report.c
@@ -86,6 +87,7 @@ sources=(
   engine/src/library_guard.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
+  engine/src/schem_values.c
   engine/src/schem_model.c
   engine/src/symbol_children.c
   engine/src/schem_define.c

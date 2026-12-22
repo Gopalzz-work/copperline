@@ -4006,6 +4006,105 @@ static int run_permitted_field_cases(TestEnv *env)
     return 0;
 }
 
+typedef struct {
+    const char *members; /* The members of the component c1. */
+    const char *reason;  /* NULL when the document is valid. */
+    const char *expected; /* One line for each statement. */
+} StatementCase;
+
+static const StatementCase statement_cases[] = {
+    {"\"display_value\":\"10k \xCE\xA9\",\"resistance\":1.0e4,", NULL,
+     "resistance::1.0e4\ndisplay_value::10k \xCE\xA9\n"},
+    {"\"supplier_part_numbers\":{\"z\":[\"9\",\"1\"],\"a\":[],\"b\":[\"2\"]},"
+     "\"manufacturer_part_number\":\"P\\u0041\",", NULL,
+     "manufacturer_part_number::PA\nsupplier_part_numbers:b:2\n"
+     "supplier_part_numbers:z:9\nsupplier_part_numbers:z:1\n"},
+    {"\"resistance\":null,\"supplier_part_numbers\":null,", NULL, ""},
+    {"\"supplier_part_numbers\":{},", NULL, ""},
+    {"\"voltage_rating_volts\":50,\"ftype\":{\"resistance\":\"x\"},", NULL,
+     "voltage_rating_volts::50\n"},
+    {"\"resistance\":\"10k\",", "malformed_field", NULL},
+    {"\"resistance\":[1],", "malformed_field", NULL},
+    {"\"resistance\":true,", "malformed_field", NULL},
+    {"\"resistance\":1,\"resistance\":1,", "malformed_field", NULL},
+    {"\"display_value\":1,", "malformed_field", NULL},
+    {"\"display_value\":\"\",", "malformed_field", NULL},
+    {"\"display_value\":\"a\\nb\",", "malformed_field", NULL},
+    {"\"display_value\":\"a\\u0000b\",", "malformed_field", NULL},
+    {"\"manufacturer_part_number\":{},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":[\"a\"],", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":\"a\",", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":\"1\"},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[1]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[[\"1\"]]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":{\"b\":\"1\"}},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"\":[\"1\"]},", "malformed_field", NULL},
+    {"\"supplier_part_numbers\":{\"a\":[\"1\"],\"a\":[\"1\"]},",
+     "malformed_field", NULL}};
+
+static int statement_case(TestEnv *env, const StatementCase *item)
+{
+    const FieldProbe probe = {TG_COMPONENT, item->members, ""};
+    char actual[512];
+    CpText text;
+    if (item->reason != NULL) {
+        return expect_probe(env, &probe, item->reason, item->members);
+    }
+    size_t len = 0U;
+    if (build_probe_text(env, &probe, &len) != 0
+        || import_text(env, env->input, len, &env->graph_a,
+                       item->members) != 0) {
+        return 1;
+    }
+    cp_text_init(&text, actual, sizeof actual);
+    for (size_t i = 0U; i < env->graph_a.statement_count; ++i) {
+        const CpCircuitStatement *s = &env->graph_a.statements[i];
+        cp_text_add(&text, cp_circuit_field_name(s->field));
+        cp_text_add(&text, ":");
+        cp_text_add(&text, s->supplier);
+        cp_text_add(&text, ":");
+        cp_text_add(&text, s->text);
+        cp_text_add(&text, "\n");
+    }
+    return text.failed || strcmp(actual, item->expected) != 0
+        ? fail_text(item->members, actual) : 0;
+}
+
+/* More statements than one component can have, and a text at each limit. */
+static int statement_limit_case(TestEnv *env, size_t count, size_t length,
+                                const char *reason)
+{
+    static char members[16384];
+    char value[160];
+    CpText text;
+    for (size_t i = 0U; i < length; ++i) {
+        value[i] = 'x';
+    }
+    value[length] = '\0';
+    cp_text_init(&text, members, sizeof members);
+    cp_text_add(&text, "\"supplier_part_numbers\":{\"a\":[\"");
+    for (size_t i = 0U; i < count; ++i) {
+        cp_text_add(&text, value);
+        cp_text_add(&text, i + 1U < count ? "\",\"" : "\"]},");
+    }
+    const FieldProbe probe = {TG_COMPONENT, members, ""};
+    return text.failed ? fail_text("statement limit", "too large")
+        : expect_probe(env, &probe, reason, "statement limit");
+}
+
+static int run_statement_cases(TestEnv *env)
+{
+    int failures = check_probe_base(env);
+    for (size_t i = 0U;
+         i < sizeof statement_cases / sizeof statement_cases[0]; ++i) {
+        failures += statement_case(env, &statement_cases[i]);
+    }
+    failures += statement_limit_case(env, 64U, 127U, NULL);
+    failures += statement_limit_case(env, 65U, 1U, "limit_exceeded");
+    failures += statement_limit_case(env, 1U, 128U, "malformed_field");
+    return failures == 0 ? 0 : 1;
+}
+
 static int run_internal_connection_cases(TestEnv *env)
 {
     static const char name[] = "\"internally_connected_source_port_ids\"";
@@ -4503,6 +4602,7 @@ static int run_env_groups(TestEnv *env, int *checks)
         run_null_storage_cases,
         run_unlisted_field_cases,
         run_permitted_field_cases,
+        run_statement_cases,
         run_internal_connection_cases,
         run_field_precedence_cases,
         run_subcircuit_owner_cases,

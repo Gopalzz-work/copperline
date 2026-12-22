@@ -30,13 +30,13 @@
     {
       "component": "r1",
       "part": "resistor",
-      "value": "5k1",
+      "value": "10k",
       "fitted": true
     },
     {
       "component": "r2",
       "part": "resistor",
-      "value": "5k1",
+      "value": "10k",
       "fitted": true
     }
   ],

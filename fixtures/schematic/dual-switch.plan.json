@@ -21,7 +21,7 @@
     {
       "component": "c_r9",
       "part": "resistor",
-      "value": "4k7 \"1%\"",
+      "value": "10k \"1%\"",
       "fitted": false
     },
     {

@@ -1,4 +1,5 @@
 #include "schem_plan.h"
+#include "schem_values.h"
 #include "status.h"
 #include "text.h"
 
@@ -58,8 +59,7 @@ static bool known(const Loader *l, int object, const char *const *keys,
     return true;
 }
 
-/* Each text of a plan can become text of a KiCad file. */
-static bool copy_text(const Loader *l, int node, char *out, size_t cap)
+static bool copy_plain(const Loader *l, int node, char *out, size_t cap)
 {
     if (of_kind(l, node, CP_JSON_TOKEN_STRING) == NULL) {
         return fail(l, node, "malformed_field");
@@ -68,10 +68,17 @@ static bool copy_text(const Loader *l, int node, char *out, size_t cap)
     if (text[0] == '\0') {
         return fail(l, node, "invalid_value");
     }
-    if (cp_schem_text_problem(text) != NULL) {
+    return cp_copy(out, cap, text) ? true : fail(l, node, "limit_exceeded");
+}
+
+/* Text that can become text of a KiCad file. */
+static bool copy_text(const Loader *l, int node, char *out, size_t cap)
+{
+    if (of_kind(l, node, CP_JSON_TOKEN_STRING) != NULL
+        && cp_schem_text_problem(cp_json_tree_text(l->tree, node)) != NULL) {
         return fail(l, node, "unsupported_text");
     }
-    return cp_copy(out, cap, text) ? true : fail(l, node, "limit_exceeded");
+    return copy_plain(l, node, out, cap);
 }
 
 static bool read_texts(const Loader *l, int object, const TextField *fields,
@@ -178,10 +185,62 @@ static bool reference_ok(const char *text)
     return (bool)(text[i] == '\0');
 }
 
+/* The field of an override, or the count for a field that is not compared. */
+static CpCircuitField override_field(const char *name)
+{
+    for (int i = 0; i < CP_CIRCUIT_FIELD_COUNT; ++i) {
+        CpCircuitField field = (CpCircuitField)i;
+        if (cp_schem_field_compared(field)
+            && cp_text_is(cp_circuit_field_name(field), name)) {
+            return field;
+        }
+    }
+    return CP_CIRCUIT_FIELD_COUNT;
+}
+
+static bool read_override(const Loader *l, int node)
+{
+    static const char *const keys[] = {"field", "circuit", "reason"};
+    CpSchemPlan *plan = l->plan;
+    char name[CP_NAME_CAP] = {0};
+    if (plan->override_count >= (size_t)CP_PLAN_MAX_OVERRIDES) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanOverride *item = &plan->overrides[plan->override_count];
+    const TextField fields[] = {
+        {"field", name, sizeof name, false},
+        {"reason", item->reason, sizeof item->reason, false}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))) {
+        return false;
+    }
+    /* The text of the circuit does not go to a KiCad file. */
+    int stated = cp_json_tree_member(l->tree, node, "circuit");
+    if (stated < 0) {
+        return fail(l, node, "missing_field");
+    }
+    if (!copy_plain(l, stated, item->circuit, sizeof item->circuit)) {
+        return false;
+    }
+    item->field = override_field(name);
+    if (item->field == CP_CIRCUIT_FIELD_COUNT) {
+        return fail(l, cp_json_tree_member(l->tree, node, "field"),
+                    "unsupported_override");
+    }
+    for (size_t i = plan->components[plan->component_count].override_start;
+         i < plan->override_count; ++i) {
+        if (plan->overrides[i].field == item->field) {
+            return fail(l, node, "duplicate_override");
+        }
+    }
+    plan->override_count++;
+    return true;
+}
+
 static bool read_component(const Loader *l, int node)
 {
     static const char *const keys[] = {"component", "part", "reference",
-                                       "value", "fitted"};
+                                       "value", "fitted", "overrides"};
     CpSchemPlan *plan = l->plan;
     if (plan->component_count >= (size_t)CP_CIRCUIT_MAX_COMPONENTS) {
         return fail(l, node, "limit_exceeded");
@@ -192,11 +251,14 @@ static bool read_component(const Loader *l, int node)
         {"part", c->part, sizeof c->part, false},
         {"reference", c->reference, sizeof c->reference, true},
         {"value", c->value, sizeof c->value, true}};
+    c->override_start = plan->override_count;
     if (!known(l, node, keys, COUNT_OF(keys))
         || !read_texts(l, node, fields, COUNT_OF(fields))
-        || !read_fitted(l, node, &c->fitted)) {
+        || !read_fitted(l, node, &c->fitted)
+        || !read_items(l, node, "overrides", read_override)) {
         return false;
     }
+    c->override_count = plan->override_count - c->override_start;
     if (c->reference[0] != '\0' && !reference_ok(c->reference)) {
         return fail(l, cp_json_tree_member(l->tree, node, "reference"),
                     "invalid_reference");

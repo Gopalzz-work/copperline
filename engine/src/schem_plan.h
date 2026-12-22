@@ -15,7 +15,8 @@ enum {
     CP_PLAN_MAX_SHEETS = 64,
     CP_PLAN_MAX_INSTANCES = 128,
     CP_PLAN_MAX_LABELS = 512,
-    CP_PLAN_FILE_CAP = 256
+    CP_PLAN_FILE_CAP = 256,
+    CP_PLAN_MAX_OVERRIDES = 1024
 };
 
 typedef struct {
@@ -24,6 +25,13 @@ typedef struct {
     char reviewed[CP_PLAN_FILE_CAP];
 } CpPlanPart;
 
+/* The plan or the part record applies, and not this value of the circuit. */
+typedef struct {
+    CpCircuitField field;
+    char circuit[CP_CIRCUIT_NAME_CAP];
+    char reason[CP_PART_TEXT_CAP];
+} CpPlanOverride;
+
 /* reference and value are empty when the plan does not state them. */
 typedef struct {
     char component[CP_CIRCUIT_ID_CAP];
@@ -31,6 +39,8 @@ typedef struct {
     char reference[CP_NAME_CAP];
     char value[CP_NAME_CAP];
     bool fitted;
+    size_t override_start;
+    size_t override_count;
 } CpPlanComponent;
 
 /* The name of one net in a sheet. The net is the net of one pin. */
@@ -56,6 +66,8 @@ typedef struct {
     size_t part_count;
     CpPlanComponent components[CP_CIRCUIT_MAX_COMPONENTS];
     size_t component_count;
+    CpPlanOverride overrides[CP_PLAN_MAX_OVERRIDES];
+    size_t override_count;
     CpPlanSheet sheets[CP_PLAN_MAX_SHEETS];
     size_t sheet_count;
     char instances[CP_PLAN_MAX_INSTANCES][CP_CIRCUIT_INSTANCE_CAP];

@@ -29,7 +29,7 @@
   {"type": "source_component", "source_component_id": "r1", "name": "R1", "source_group_id": "g", "ftype": "simple_resistor", "manufacturer_part_number": "CPT-R0603-10K", "resistance": 10000},
   {"type": "source_port", "source_port_id": "p_r1_1", "source_component_id": "r1", "pin_number": 1},
   {"type": "source_port", "source_port_id": "p_r1_2", "source_component_id": "r1", "pin_number": 2},
-  {"type": "source_component", "source_component_id": "r2", "name": "R2", "source_group_id": "g", "ftype": "simple_resistor", "manufacturer_part_number": "RT0603-10K-1", "resistance": 10000},
+  {"type": "source_component", "source_component_id": "r2", "name": "R2", "source_group_id": "g", "ftype": "simple_resistor", "manufacturer_part_number": "CPT-R0603-10K", "resistance": 10000},
   {"type": "source_port", "source_port_id": "p_r2_1", "source_component_id": "r2", "pin_number": 1},
   {"type": "source_port", "source_port_id": "p_r2_2", "source_component_id": "r2", "pin_number": 2},
   {"type": "source_net", "source_net_id": "n_GND", "name": "GND", "member_source_group_ids": []},

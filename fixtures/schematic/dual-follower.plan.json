@@ -8,9 +8,9 @@
   ],
   "components": [
     { "component": "c_left_r1", "part": "bias-resistor", "value": "10k", "fitted": true },
-    { "component": "c_left_r2", "part": "bias-resistor", "value": "10k", "fitted": true },
+    { "component": "c_left_r2", "part": "bias-resistor", "fitted": true },
     { "component": "c_right_r1", "part": "bias-resistor", "value": "10k", "fitted": true },
-    { "component": "c_right_r2", "part": "bias-resistor", "value": "10k", "fitted": true },
+    { "component": "c_right_r2", "part": "bias-resistor", "fitted": true },
     { "component": "c_u1", "part": "amplifier", "fitted": true }
   ],
   "sheets": [

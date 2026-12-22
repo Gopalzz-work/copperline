@@ -122,7 +122,7 @@ jobs:
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c json_scan.c circuit_json.c circuit_graph.c \
-            circuit_inspect.c circuit_report.c report.c text.c \
+            circuit_values.c circuit_inspect.c circuit_report.c report.c text.c \
             roundtrip.c requirements.c requirements_units.c requirements_eval.c \
             requirements_trace.c requirements_json.c \
             requirements_operation.c requirements_report.c \
@@ -133,7 +133,8 @@ jobs:
             requirements_input.c sink.c mcp_message.c mcp_path.c \
             mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
             mcp_cli.c \
-            uuid.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+            uuid.c library_guard.c schem_text.c schem_plan.c schem_values.c \
+            schem_model.c symbol_children.c schem_define.c schem_source.c \
             schem_generate.c schem_layout.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_parts.c \
             schem_files.c schem_report.c schem_cli.c sexpr_walk.c; do

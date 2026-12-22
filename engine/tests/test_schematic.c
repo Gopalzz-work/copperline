@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "schem_harness.h"
+#include "../src/schem_values.h"
 #include "../src/schem_run.h"
 #include "../src/text.h"
 #include "../src/uuid.h"
@@ -213,6 +214,24 @@ static void test_plan(TestState *state)
         {"\"no_connects\": [\n    \"p_r9_2\"\n  ]", "\"no_connects\": 1",
          "malformed_field"},
         {"\"p_r9_2\"", "7", "malformed_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": 1, \"component\": \"c_r9\"", "malformed_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [1], \"component\": \"c_r9\"", "malformed_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"1\"}], \"component\": \"c_r9\"", "missing_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"reason\": \"r\"}], \"component\": \"c_r9\"", "missing_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"circuit\": 1, \"reason\": \"r\"}], \"component\": \"c_r9\"", "malformed_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"\", \"reason\": \"r\"}], \"component\": \"c_r9\"", "invalid_value"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"1\", \"reason\": \"r\", \"x\": 1}], \"component\": \"c_r9\"", "unsupported_field"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"voltage_rating_volts\", \"circuit\": \"1\", \"reason\": \"r\"}], \"component\": \"c_r9\"", "unsupported_override"},
+        {"\"component\": \"c_r9\"",
+         "\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"1\", \"reason\": \"r\"}, {\"field\": \"resistance\", \"circuit\": \"2\", \"reason\": \"r\"}], \"component\": \"c_r9\"", "duplicate_override"},
         {"\"VDD\",", "{},", "malformed_field"}};
     run_edits(state, edits, sizeof edits / sizeof edits[0], false);
 }
@@ -286,7 +305,7 @@ static void test_refused_plans(TestState *state)
         {"\"/CH_A\",\n        \"/CH_B\"", "\"/CH_B\", \"/CH_B/FILTER\"",
          "recursive_sheet"},
         {"\"component\": \"c_b_r1\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\"",
-         "\"component\": \"c_b_r1\",\n      \"part\": \"resistor\",\n      \"value\": \"11k\"",
+         "\"component\": \"c_b_r1\",\n      \"part\": \"resistor\",\n      \"value\": \"10k 5%\"",
          "sheet_instances_differ"},
         {"\"component\": \"c_b_r3\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\",\n      \"fitted\": true",
          "\"component\": \"c_b_r3\",\n      \"part\": \"resistor\",\n      \"value\": \"10k\",\n      \"fitted\": false",
@@ -337,8 +356,8 @@ static void test_refused_circuits(TestState *state)
         {"\"source_component_id\": \"c_b_r3\", \"name\": \"R3\"",
          "\"source_component_id\": \"c_b_r3\", \"name\": \"R4\"",
          "sheet_instances_differ"},
-        {"\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"source_group_id\": \"g_bf\"",
-         "\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"source_group_id\": \"g_b\"",
+        {"\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"manufacturer_part_number\": \"CPT-R0603-10K\", \"resistance\": 10000, \"source_group_id\": \"g_bf\"",
+         "\"source_component_id\": \"c_b_r3\", \"name\": \"R3\", \"ftype\": \"simple_resistor\", \"manufacturer_part_number\": \"CPT-R0603-10K\", \"resistance\": 10000, \"source_group_id\": \"g_b\"",
          "sheet_instances_differ"}};
     run_edits(state, edits, sizeof edits / sizeof edits[0], true);
     check_cond(state, load_switch(), "empty design");
@@ -728,6 +747,152 @@ static void test_library_match(TestState *state)
                "match: no definition");
 }
 
+/* The exact conversion of a JSON number to the notation of KiCad. */
+static void test_amounts(TestState *state)
+{
+    static const struct {
+        const char *number;
+        CpAmountUnit unit;
+        const char *text;
+    } good[] = {
+        {"10000", CP_AMOUNT_OHM, "10k"}, {"4700", CP_AMOUNT_OHM, "4.7k"},
+        {"0", CP_AMOUNT_OHM, "0"}, {"0.0", CP_AMOUNT_OHM, "0"},
+        {"1", CP_AMOUNT_OHM, "1"}, {"999", CP_AMOUNT_OHM, "999"},
+        {"1000", CP_AMOUNT_OHM, "1k"}, {"0.01", CP_AMOUNT_OHM, "10m"},
+        {"1e6", CP_AMOUNT_OHM, "1M"}, {"2.2E+6", CP_AMOUNT_OHM, "2.2M"},
+        {"12345", CP_AMOUNT_OHM, "12.345k"},
+        {"1e-7", CP_AMOUNT_FARAD, "100n"},
+        {"0.0000047", CP_AMOUNT_FARAD, "4.7u"},
+        {"4.699999999999999e-6", CP_AMOUNT_FARAD, "4.699999999999999u"},
+        {"5e-13", CP_AMOUNT_FARAD, "0.5p"},
+        {"2.5e-14", CP_AMOUNT_FARAD, "0.025p"},
+        {"1e12", CP_AMOUNT_OHM, "1000G"},
+        {"16000000", CP_AMOUNT_HERTZ, "16MHz"},
+        {"32768", CP_AMOUNT_HERTZ, "32.768kHz"},
+        {"1e-3", CP_AMOUNT_HENRY, "1m"}};
+    static const char *const bad[] = {"-1", "1e100", "1e-100", "", "1e99999",
+        "1x", "1234567890123456789012345678901234567890123456789012345678901234"};
+    CpAmount amount;
+    CpAmount other;
+    char text[CP_NAME_CAP];
+    for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
+        check_cond(state, cp_amount_from_number(good[i].number, good[i].unit,
+                                                &amount)
+                   && cp_amount_write(&amount, text), good[i].number);
+        check_text(state, text, good[i].text, good[i].number);
+        check_cond(state, cp_amount_from_text(text, &other)
+                   && cp_amount_same(&amount, &other), good[i].text);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, !cp_amount_from_number(bad[i], CP_AMOUNT_OHM,
+                                                 &amount), bad[i]);
+    }
+}
+
+/* Two texts of the same value, and texts that are not equal. */
+static void test_amount_texts(TestState *state)
+{
+    static const struct {
+        const char *left;
+        const char *right;
+        bool same;
+    } pairs[] = {
+        {"4k7", "4.7k", true}, {"4R7", "4.7", true}, {"0R1", "100m", true},
+        {"10k 1%", "10 k\xCE\xA9", true}, {"10K", "10000 ohm", true},
+        {"100nF", "0.1 uF/50V", true}, {"1\xC2\xB5" "F", "1\xCE\xBC", true},
+        {"10kOhm", "10k\xE2\x84\xA6", true}, {"10 1%", "10", true},
+        {"10kohms", "10k", true}, {"1000p", "1n", true}, {"1mH", "1m", true},
+        {"10k", "10", false}, {"10m", "10M", false}, {"10nF", "10nH", false},
+        {"4k7", "4k75", false}, {"1.5k", "1.5M", false},
+        {"16MHz", "16M\xCE\xA9", false}, {"0", "1", false}};
+    static const char *const bad[] = {"", "k", "10 MEG", "10kk", "4.k7",
+        "4.7k7", "1.", "CPT-R0603-10K", "10-1", "10 volts", "10RF"};
+    CpAmount left;
+    CpAmount right;
+    for (size_t i = 0U; i < sizeof pairs / sizeof pairs[0]; ++i) {
+        check_cond(state, cp_amount_from_text(pairs[i].left, &left)
+                   && cp_amount_from_text(pairs[i].right, &right)
+                   && cp_amount_same(&left, &right) == pairs[i].same
+                   && cp_amount_same(&right, &left) == pairs[i].same,
+                   pairs[i].left);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, !cp_amount_from_text(bad[i], &left), bad[i]);
+    }
+}
+
+/* Part numbers and values of the circuit. The edits apply to U1 of the
+ * follower, because it is not in a repeated sheet. */
+static const struct {
+    const char *plan;     /* More members of the component in the plan. */
+    const char *circuit;  /* The statements of the circuit. */
+    const char *reason;
+    const char *value;
+} value_cases[] = {
+    {"", "\"manufacturer_part_number\": \"CPA201DR\"", "", "CPA201DR"},
+    {"", "\"manufacturer_part_number\": null", "", "CPA201DR"},
+    {"", "\"manufacturer_part_number\": \"LM2904P\"", "part_number_conflict", ""},
+    {"", "\"manufacturer_part_number\": \"cpa201dr\"", "part_number_conflict", ""},
+    {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"LM2904P\", \"reason\": \"r\"}], ",
+     "\"manufacturer_part_number\": \"LM2904P\"", "", "CPA201DR"},
+    {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"LM2904P\", \"reason\": \"r\"}], ",
+     "\"manufacturer_part_number\": \"LM2904\"", "stale_override", ""},
+    {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"CPA201DR\", \"reason\": \"r\"}], ",
+     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", ""},
+    {"\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"1\", \"reason\": \"r\"}], ",
+     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", ""},
+    {"", "\"resistance\": 10000", "", "10k"},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"10k\xCE\xA9\", \"display_value\": \"10 k\"", "", "10k"},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"11k\"", "value_conflict", ""},
+    {"", "\"resistance\": 10000, \"display_value\": \"10kF\"", "value_conflict", ""},
+    {"", "\"display_resistance\": \"10k\xCE\xA9\"", "", "10k\xCE\xA9"},
+    {"", "\"display_value\": \"any words\"", "", "any words"},
+    {"", "\"display_value\": \"a${b}\"", "unsupported_text", ""},
+    {"", "\"display_value\": \"10k\", \"display_frequency\": \"1MHz\"", "value_conflict", ""},
+    {"", "\"capacitance\": 1e-7", "", "100n"},
+    {"", "\"inductance\": 0.001", "", "1m"},
+    {"", "\"frequency\": 16000000, \"load_capacitance\": 1.8e-11", "", "16MHz"},
+    {"", "\"resistance\": -1", "unsupported_value", ""},
+    {"", "\"resistance\": 1, \"capacitance\": 1", "ambiguous_value", ""},
+    {"", "\"display_resistance\": \"1\", \"display_capacitance\": \"1\"", "ambiguous_value", ""},
+    {"\"value\": \"4k7 1%\", ", "\"resistance\": 4700", "", "4k7 1%"},
+    {"\"value\": \"4k7\", ", "\"resistance\": 4700, \"display_value\": \"4k7F\"", "value_conflict", ""},
+    {"\"value\": \"4k7\", \"overrides\": [{\"field\": \"display_value\", \"circuit\": \"a${b}\", \"reason\": \"r\"}], ",
+     "\"display_value\": \"a${b}\"", "", "4k7"},
+    {"\"value\": \"4k7\", ", "\"resistance\": 4700.5", "value_conflict", ""},
+    {"\"value\": \"4k7\", ", "\"resistance\": 10000", "value_conflict", ""},
+    {"\"value\": \"4k7\", ", "\"display_value\": \"10k\"", "value_conflict", ""},
+    {"\"value\": \"4k7\", ", "\"capacitance\": 4700, \"resistance\": 4700", "", "4k7"},
+    {"\"value\": \"4k7F\", ", "\"capacitance\": 4700, \"resistance\": 4700", "value_conflict", ""},
+    {"\"value\": \"4k7\", \"overrides\": [{\"field\": \"resistance\", \"circuit\": \"10000\", \"reason\": \"r\"}], ",
+     "\"resistance\": 10000", "", "4k7"},
+    {"", "\"supplier_part_numbers\": {\"a\": [\"C1\"]}, \"voltage_rating_volts\": 50", "", "CPA201DR"}};
+
+static void test_values(TestState *state)
+{
+    static char edit[1024];
+    for (size_t i = 0U; i < sizeof value_cases / sizeof value_cases[0]; ++i) {
+        check_cond(state, harness_fixture("dual-follower.plan.json",
+                                          "dual-follower.json"), "values");
+        (void)snprintf(edit, sizeof edit,
+                       "\"part\": \"amplifier\", %s\"fitted\"",
+                       value_cases[i].plan);
+        check_cond(state, harness_edit(harness.plan_text, HARNESS_TEXT_CAP,
+                       "\"part\": \"amplifier\", \"fitted\"", edit)
+                   && harness_edit(harness.circuit_text, HARNESS_TEXT_CAP,
+                       "\"manufacturer_part_number\": \"CPA201DR\"",
+                       value_cases[i].circuit), "values: edit");
+        const char *reason = harness_run();
+        check_text(state, reason, value_cases[i].reason,
+                   value_cases[i].circuit);
+        int at = cp_circuit_find_component_id(&harness.design.graph, "c_u1");
+        if (reason[0] == '\0' && at >= 0) {
+            check_text(state, harness.design.components[at].value,
+                       value_cases[i].value, value_cases[i].circuit);
+        }
+    }
+}
+
 /* The report never states that a reviewer is a known person. */
 static void test_reviewer(TestState *state)
 {
@@ -769,6 +934,9 @@ int main(void)
     test_old_manifest(&state);
     test_derived(&state);
     test_library_match(&state);
+    test_amounts(&state);
+    test_amount_texts(&state);
+    test_values(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);

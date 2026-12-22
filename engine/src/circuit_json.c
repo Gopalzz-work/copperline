@@ -209,7 +209,8 @@ static const struct {
 /* The one permitted field with a checked value: only [] states nothing. */
 #define INTERNAL_CONNECTIONS "internally_connected_source_port_ids"
 
-/* Fields that the importer ignores by design. They cannot change the graph.
+/* Fields that this parser does not interpret. They cannot change a connection.
+   circuit_values.c reads the part numbers and values of them.
    The names come from the circuit-json 0.0.574 types. A field that is not in
    this table or in record_keys rejects the record. See docs/circuit-json.md. */
 static const struct {
@@ -1018,6 +1019,8 @@ static bool commit_component(Parser *p)
     copy_field(item->subcircuit_id, sizeof item->subcircuit_id,
                rec->subcircuit_id);
     item->unit_count = rec->unit_count;
+    item->statement_start = 0U;
+    item->statement_count = 0U;
     p->workspace->component_count++;
     return true;
 }
@@ -2283,6 +2286,9 @@ void cp_circuit_workspace_init(CpCircuitWorkspace *workspace)
     workspace->mapping_count = 0U;
     workspace->pin_text_count = 0U;
     workspace->numbered_count = 0U;
+    workspace->statement_count = 0U;
+    workspace->statement_error = false;
+    workspace->statement_limit = false;
     workspace->type_text[0] = '\0';
 }
 
@@ -2329,7 +2335,8 @@ bool cp_circuit_import_json(const char *text, size_t len,
         cp_circuit_graph_init(graph);
         return false;
     }
-    if (!cp_circuit_build_graph(workspace, graph, error)) {
+    if (!cp_circuit_build_graph(workspace, graph, error)
+        || !cp_circuit_read_values(text, len, workspace, graph, error)) {
         cp_circuit_graph_init(graph);
         return false;
     }

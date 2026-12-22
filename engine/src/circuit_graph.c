@@ -47,6 +47,7 @@ void cp_circuit_graph_init(CpCircuitGraph *graph)
     graph->pin_count = 0U;
     graph->net_count = 0U;
     graph->net_pin_count = 0U;
+    graph->statement_count = 0U;
 }
 
 static int find_group_index(const CpCircuitWorkspace *workspace,
@@ -390,6 +391,8 @@ static bool fill_component(const CpCircuitWorkspace *workspace,
                src->name);
     part->unit_count = src->unit_count;
     part->stated_numbers = false;
+    part->statement_start = 0U;
+    part->statement_count = 0U;
     return true;
 }
 

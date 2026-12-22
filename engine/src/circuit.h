@@ -25,8 +25,46 @@ enum {
     CP_CIRCUIT_NAME_CAP = CP_NAME_CAP,
     CP_CIRCUIT_TYPE_CAP = CP_NAME_CAP,
     CP_CIRCUIT_INSTANCE_CAP = CP_INSTANCE_CAP,
-    CP_CIRCUIT_MAX_HIERARCHY = CP_MAX_JSON_DEPTH
+    CP_CIRCUIT_MAX_HIERARCHY = CP_MAX_JSON_DEPTH,
+    CP_CIRCUIT_MAX_STATEMENTS = 4096,
+    CP_CIRCUIT_MAX_COMPONENT_STATEMENTS = 64
 };
+
+/* A field of a source_component that states a part number or a value. */
+typedef enum {
+    CP_FIELD_PART_NUMBER = 0,
+    CP_FIELD_SUPPLIER_NUMBER,
+    CP_FIELD_RESISTANCE,
+    CP_FIELD_CAPACITANCE,
+    CP_FIELD_INDUCTANCE,
+    CP_FIELD_FREQUENCY,
+    CP_FIELD_DISPLAY_RESISTANCE,
+    CP_FIELD_DISPLAY_CAPACITANCE,
+    CP_FIELD_DISPLAY_INDUCTANCE,
+    CP_FIELD_DISPLAY_FREQUENCY,
+    CP_FIELD_DISPLAY_VALUE,
+    CP_FIELD_VOLTAGE,
+    CP_FIELD_CURRENT,
+    CP_FIELD_CAPACITY,
+    CP_FIELD_VOLTAGE_RATING,
+    CP_FIELD_CURRENT_RATING,
+    CP_FIELD_MAX_VOLTAGE_RATING,
+    CP_FIELD_MAX_CURRENT_RATING,
+    CP_FIELD_MAX_RESISTANCE,
+    CP_FIELD_LOAD_CAPACITANCE,
+    CP_FIELD_SERIES_RESISTANCE,
+    CP_FIELD_DISPLAY_MAX_RESISTANCE,
+    CP_FIELD_DISPLAY_LOAD_CAPACITANCE,
+    CP_CIRCUIT_FIELD_COUNT
+} CpCircuitField;
+
+/* The exact text of one statement. A number keeps its JSON digits. supplier is
+ * empty for each field other than supplier_part_numbers. */
+typedef struct {
+    CpCircuitField field;
+    char supplier[CP_CIRCUIT_ID_CAP];
+    char text[CP_CIRCUIT_NAME_CAP];
+} CpCircuitStatement;
 
 typedef struct {
     char source_component_id[CP_CIRCUIT_ID_CAP];
@@ -34,6 +72,8 @@ typedef struct {
     char display_reference[CP_CIRCUIT_NAME_CAP];
     unsigned unit_count;
     bool stated_numbers; /* A copperline_pin_numbers record names the pins. */
+    size_t statement_start;
+    size_t statement_count;
 } CpCircuitComponent;
 
 typedef struct {
@@ -63,6 +103,8 @@ typedef struct {
     size_t net_count;
     unsigned net_pins[CP_CIRCUIT_MAX_PINS];
     size_t net_pin_count;
+    CpCircuitStatement statements[CP_CIRCUIT_MAX_STATEMENTS];
+    size_t statement_count;
 } CpCircuitGraph;
 
 /* Parser staging and build storage. The caller must provide fixed storage;
@@ -86,6 +128,8 @@ typedef struct {
     bool has_group;
     char subcircuit_id[CP_CIRCUIT_ID_CAP];
     unsigned unit_count;
+    size_t statement_start;
+    size_t statement_count;
 } CpCircuitComponentRecord;
 
 typedef struct {
@@ -137,6 +181,10 @@ typedef struct {
     size_t pin_text_count;
     char numbered_ids[CP_CIRCUIT_MAX_COMPONENTS][CP_CIRCUIT_ID_CAP];
     size_t numbered_count;
+    CpCircuitStatement statements[CP_CIRCUIT_MAX_STATEMENTS];
+    size_t statement_count;
+    bool statement_error;
+    bool statement_limit;
     /* Bounded decoded scratch for overlong type classification and builder
      * error detection. */
     char type_text[CP_CIRCUIT_MAX_BYTES + 1U];
@@ -152,6 +200,9 @@ void cp_circuit_workspace_init(CpCircuitWorkspace *workspace);
 bool cp_circuit_import_json(const char *text, size_t len,
                             CpCircuitWorkspace *workspace,
                             CpCircuitGraph *graph, CpError *error);
+
+/* The name of the field in the document. */
+const char *cp_circuit_field_name(CpCircuitField field);
 
 int cp_circuit_find_component(const CpCircuitGraph *graph,
                               const char *instance_path,

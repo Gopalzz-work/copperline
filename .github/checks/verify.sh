@@ -122,7 +122,7 @@ test -f CMakeLists.txt
 grep -q 'project(copperline' CMakeLists.txt
 test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
@@ -131,7 +131,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c \
@@ -239,7 +239,7 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
   exit 1
 fi
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
@@ -248,7 +248,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c; do
@@ -309,7 +309,7 @@ cmake --build build/verify
 jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 22' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
-  json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
+  json_scan.c circuit_json.c circuit_graph.c circuit_values.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
@@ -318,7 +318,7 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
-  uuid.c library_guard.c schem_text.c schem_plan.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+  uuid.c library_guard.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
   schem_cli.c sexpr_walk.c; do

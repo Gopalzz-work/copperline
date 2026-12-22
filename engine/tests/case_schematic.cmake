@@ -126,6 +126,39 @@ foreach(index RANGE 9)
   endforeach()
 endforeach()
 
+# The values of R2 come from the circuit in the notation of KiCad. The report
+# has the result for each statement of the circuit.
+foreach(row IN ITEMS "c_left_r1;plan;equal" "c_left_r2;circuit;used")
+  list(GET row 0 component)
+  list(GET row 1 source)
+  list(GET row 2 result)
+  cp_part_find("${follower_report}" "values" components -- component
+    "${component}" value 10k value_source "${source}")
+  cp_part_find("${follower_report}" "statements" components ${found_index}
+    circuit -- field resistance value 10000 result "${result}")
+endforeach()
+cp_json_length("${follower_report}" count overrides)
+cp_assert_eq("${count}" "0" "no override")
+
+# A circuit that states another part or another value than the project.
+file(COPY "${base}/follower/" DESTINATION "${base}/stated")
+cp_schem_edit("${base}/stated/dual-follower.json" "CPA201DR" "LM2904P")
+refuse("other part" 2 part_number_conflict "${base}/stated-1"
+  "${base}/stated/plan.json")
+cp_json_assert_eq("${out}" "c_u1: manufacturer_part_number" "other part" error
+  subject)
+cp_schem_edit("${base}/stated/plan.json" "\"amplifier\", \"fitted\""
+  "\"amplifier\", \"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"LM2904P\", \"reason\": \"Not in stock\"}], \"fitted\"")
+generate("override" 0 "${base}/stated/plan.json" --output "${base}/stated-2")
+cp_part_find("${out}" "override" overrides -- component c_u1 field
+  manufacturer_part_number circuit LM2904P project CPA201DR reason
+  "Not in stock")
+file(READ "${base}/stated-2/copperline-schematic.json" text)
+cp_part_find("${text}" "override in the manifest" overrides -- circuit LM2904P)
+cp_schem_edit("${base}/stated/plan.json" "\"10k\"" "\"11k\"")
+refuse("other value" 2 value_conflict "${base}/stated-3"
+  "${base}/stated/plan.json")
+
 # Without a drawing the project is complete, and the report says why.
 file(REMOVE "${marker}")
 generate("no drawing" 0 "${base}/switch/plan.json" --output "${base}/plain")

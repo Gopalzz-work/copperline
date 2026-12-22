@@ -17,6 +17,7 @@ resave("${base}/contacts" contacts "${expected}" "${components}" contacts)
 # Two stock parts, one of them with three units.
 cp_schem_input("${base}/follower" dual-follower
   "resistor=part-evidence/records/resistor.json;amplifier=part-evidence/stock/lm358-soic8.json")
+cp_schem_edit("${base}/follower/dual-follower.json" "CPA201DR" "LM358DR")
 copperline("follower" 0 generate schematic "${base}/follower/plan.json"
   --output "${base}/follower-1")
 cp_json_assert_eq("${out}" "available" "follower" drawings status)

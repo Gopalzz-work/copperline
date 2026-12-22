@@ -21,6 +21,7 @@ file(MAKE_DIRECTORY "${base}")
 set(include_dir "${SOURCE_DIR}/engine/src")
 set(circuit_json "${include_dir}/circuit_json.c")
 set(circuit_graph "${include_dir}/circuit_graph.c")
+set(circuit_values "${include_dir}/circuit_values.c")
 set(json_scan "${include_dir}/json_scan.c")
 set(text_source "${include_dir}/text.c")
 set(contract_source "${SOURCE_DIR}/engine/tests/test_builder_contract.c")
@@ -42,13 +43,14 @@ endfunction()
 if(COMPILER_ID STREQUAL "MSVC")
   set(msvc_flags /nologo /std:c11 /W4 /WX /D_CRT_SECURE_NO_WARNINGS
     "/I${include_dir}")
-  foreach(unit IN ITEMS circuit_json circuit_graph)
+  foreach(unit IN ITEMS circuit_json circuit_graph circuit_values)
     cp_builder_run("MSVC shared-header compile ${unit}"
       "${COMPILER}" ${msvc_flags} "/FI${internal_header}" /c "${${unit}}"
       "/Fo${base}/${unit}-header.obj")
   endforeach()
   cp_builder_run("MSVC real caller link"
     "${COMPILER}" ${msvc_flags} "${circuit_json}" "${circuit_graph}"
+    "${circuit_values}"
     "${json_scan}" "${text_source}" "${contract_source}"
     "/Fe${contract_exe}" "/Fo${base}/")
   cp_builder_run("MSVC contract executable" "${contract_exe}")
@@ -56,7 +58,7 @@ if(COMPILER_ID STREQUAL "MSVC")
 else()
   set(strict_flags -std=c11 -Wall -Wextra -Wpedantic -Werror
     "-I${include_dir}")
-  foreach(unit IN ITEMS circuit_json circuit_graph)
+  foreach(unit IN ITEMS circuit_json circuit_graph circuit_values)
     cp_builder_run("missing-prototype compile ${unit}"
       "${COMPILER}" ${strict_flags} -Wmissing-prototypes -Wstrict-prototypes
       -c "${${unit}}" -o "${base}/${unit}-prototype.o")
@@ -71,7 +73,8 @@ else()
   endif()
   cp_builder_run("real caller link"
     "${COMPILER}" ${strict_flags} ${lto_flags}
-    "${circuit_json}" "${circuit_graph}" "${json_scan}" "${text_source}"
+    "${circuit_json}" "${circuit_graph}"
+    "${circuit_values}" "${json_scan}" "${text_source}"
     "${contract_source}" -o "${contract_exe}")
   cp_builder_run("contract executable" "${contract_exe}")
   message(STATUS "PASS circuit_builder_contract")

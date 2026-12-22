@@ -83,7 +83,7 @@ static bool load_record(const char *name)
     static const char *const folders[] = {"fixtures/schematic",
         "fixtures/part-evidence/records", "fixtures/part-evidence/stock"};
     const char *file = strcmp(name, "amplifier.json") == 0
-        ? "lm358-soic8.json" : name;
+        ? "dual-amplifier.json" : name;
     CpPartLoadError error;
     for (size_t i = 0U; i < 3U; ++i) {
         char path[160];

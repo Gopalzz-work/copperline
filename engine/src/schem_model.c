@@ -1,4 +1,5 @@
 #include "schem.h"
+#include "schem_values.h"
 #include "text.h"
 #include "uuid.h"
 
@@ -175,9 +176,8 @@ static bool take_component(const Build *b, size_t index)
     const CpSchemPart *part = &d->parts[c->part];
     c->fitted = planned->fitted;
     put(c->reference, sizeof c->reference, planned->reference);
-    put(c->value, sizeof c->value, planned->value[0] != '\0'
-        ? planned->value : part->orderable_id);
-    return (bool)(pins_agree(b, index, part) && units_agree(b, index, part));
+    return (bool)(pins_agree(b, index, part) && units_agree(b, index, part)
+                  && cp_schem_take_values(d, b->plan, index, b->error));
 }
 
 static bool take_components(const Build *b)

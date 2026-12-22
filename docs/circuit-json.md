@@ -365,7 +365,8 @@ The importer uses the shared schema-neutral JSON scanner in `engine/src/json_sca
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
   -Wshadow -Wformat=2 -Werror -Wstrict-prototypes -Wvla -Iengine/src \
   -D_XOPEN_SOURCE=700 -D_GNU_SOURCE -DCOPPERLINE_PLATFORM_LINUX=1 \
-  engine/src/circuit_json.c engine/src/circuit_graph.c engine/src/text.c \
+  engine/src/circuit_json.c engine/src/circuit_graph.c \
+  engine/src/circuit_values.c engine/src/text.c \
   engine/src/json_scan.c engine/src/platform/posix.c \
   engine/src/platform/list_common.c engine/tests/test_circuit_json.c -o test_circuit_json
 ./test_circuit_json fixtures/circuit-json
