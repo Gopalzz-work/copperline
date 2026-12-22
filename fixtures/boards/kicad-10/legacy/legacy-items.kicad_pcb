@@ -41,7 +41,7 @@
 (max_error 0.005)
 (filled_areas_thickness no)
 (tenting front back) (zone_defaults (property (layer "F.Cu") (hatch_position (xy 1 2))))
-(pcbplotparams (layerselection 0x010fc_ffffffff) (excludeedgelayer true) (linewidth 0.1) (hpglpennumber 1) (mirror false) (psnegative true) (outputdirectory plots)))
+(pcbplotparams (layerselection 0x010fc_ffffffff) (excludeedgelayer true) (linewidth 0.1) (hpglpennumber 1) (hpglpenspeed 20) (hpglpenoverlay 2) (svguseinch false) (viasonmask false) (pscolor true) (plotinvisibletext false) (mirror false) (psnegative true) (outputdirectory plots)))
 (net 0 "") (net 1 GND)
 (net_class Default "Legacy class" (clearance 0.2) (trace_width 0.25) (via_dia 0.8) (via_drill 0.4) (uvia_dia 0.3) (uvia_drill 0.1) (diff_pair_width 0.2) (diff_pair_gap 0.25) (add_net GND))
 (module "Copperline:Old" locked placed (version 20200101) (generator pcbnew) (generator_version "5.0") (layer F.Cu) (tedit 5A02FF57) (tstamp c0b0a1d0-0000-4000-9000-000000000001)

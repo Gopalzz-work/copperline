@@ -120,7 +120,7 @@ The list names `*word`, `*number` and `*string` accept every name of that kind. 
 
 ### Skipped items
 
-KiCad 10 skips each unknown list in `general`, `stackup`, its layers, `pcbplotparams`, `units` and `unit`. The data has `*word` in `legacy_lists` for these places. Copperline accepts such a list, and the report names it in `skipped_items`. The list in the report has the same form and limit as `unknown_items`.
+KiCad 10 skips each unknown list in `general`, `stackup`, its layers, `pcbplotparams`, `units` and `unit`. The data has `*word` in `legacy_lists` for these places. Copperline accepts such a list, and the report names it in `skipped_items`. An old item that KiCad still reads there, for example the plot option `viasonmask`, has its own legacy entry and is not in the report. The list in the report has the same form and limit as `unknown_items`.
 
 The parameters of a `generated` object also have free names, but KiCad keeps them. The report does not name them. Compare them in step 5 of the procedure.
 
@@ -165,7 +165,7 @@ A list without a name in a place where the format has none is an unknown item. A
 
 **Read-only boards.** `writers` lists the tested generators. Copperline can inspect and copy a board from another generator or version if it has a supported format. The report has `"read_only": true` with the reason, and an edit is refused. KiCad writes only its major and minor version, for example `10.0`. The file cannot prove the exact KiCad patch or build that saved it.
 
-**Lengths.** Copperline converts a length to whole nanometres with integer arithmetic. The result is the same as in KiCad, which rounds a floating-point value: a half nanometre rounds away from zero, and values above 2147.483637 mm become that value. Copperline accepts every length that KiCad accepts.
+**Lengths.** Copperline converts a length to whole nanometres with integer arithmetic. It uses the rounding rules in the KiCad source: a half nanometre rounds away from zero, and values above 2147.483637 mm become that value. `unit_board` checks these rules for fixed lengths, also at a half nanometre. No automatic test compares the result with KiCad for lengths with more than six decimals.
 
 ## Differences from KiCad
 
@@ -174,6 +174,9 @@ The data lists what each list can contain. It does not describe the order, requi
 - An item is missing, occurs two times or is in the wrong position. An example is `locked` after the other items of a track.
 - A name refers to a layer that does not exist, or a number is outside its range.
 - One value too many occurs in a `generated` parameter, in the `net` of a pad, in `dimension` or in `paper`.
+- An unknown item of `general` contains a list, for example `(new_item (value 2))`. KiCad skips only words, texts and numbers there.
+- The name of a group has no quotes.
+- A word or a number occurs after the first text in a group of `jumper_pad_groups`, for example `("1" 2)`.
 
 Copperline refuses these items, which KiCad accepts and never writes:
 
@@ -183,6 +186,8 @@ Copperline refuses these items, which KiCad accepts and never writes:
 - A text in quotes as the name of a `generated` parameter.
 - An unknown list in the options of a custom pad, and an unknown word in a pad property.
 - An additional value in a row of the layer table or in a stackup layer.
+- A checksum without quotes in an embedded file.
+- The type or the error correction level of a barcode in quotes.
 
 Copperline does not check electrical or geometric rules in this step. KiCad remains the reference for the content of a board.
 

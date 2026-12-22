@@ -85,7 +85,8 @@ set(accepted
   "(segment locked (start 1 2) (end 3 4) (width 0.2) (layer \"F.Cu\"))"
   "(footprint \"a:b\" (layer \"F.Cu\") (at 0 0) (jumper_pad_groups () (\"1\" \"2\")))"
   "(footprint \"a:b\" (layer \"F.Cu\") (at 0 0) (jumper_pad_groups (\"1\" \"2\") () (\"3\") ()))"
-  "(footprint \"a:b\" (layer \"F.Cu\") (at 0 0) (jumper_pad_groups ()))")
+  "(footprint \"a:b\" (layer \"F.Cu\") (at 0 0) (jumper_pad_groups ()))"
+  "(setup (pcbplotparams (svguseinch no) (excludeedgelayer true) (viasonmask yes) (hpglpennumber 1) (hpglpenspeed 20) (hpglpenoverlay 2) (pscolor blue) (plotinvisibletext false)))")
 set(refused
   "(future_item 1)"
     unknown_board_items "kicad_pcb/future_item" "Unknown token 'future_item'"
@@ -120,7 +121,11 @@ set(refused
   "(group \"\" ())"
     unknown_board_items "kicad_pcb/group/*none" "Expecting uuid, locked"
   "(general ())"
-    unknown_board_items "kicad_pcb/general/*none" "Expecting ''\\(''")
+    unknown_board_items "kicad_pcb/general/*none" "Expecting ''\\(''"
+  "(setup (pcbplotparams (viasonmask maybe)))"
+    unknown_board_items "kicad_pcb/setup/pcbplotparams/viasonmask/maybe" "Expecting true, false, yes, or no"
+  "(setup (pcbplotparams (hpglpennumber one)))"
+    unknown_board_items "kicad_pcb/setup/pcbplotparams/hpglpennumber/one" "Expecting ''number''")
 
 macro(cp_inspect_item kind)
   set(file "${base}/${kind}-${index}.kicad_pcb")
@@ -170,5 +175,5 @@ while(NOT "${refused}" STREQUAL "")
   endif()
   math(EXPR index "${index}+1")
 endwhile()
-cp_assert_eq("${index}" "17" "number of refused cases")
+cp_assert_eq("${index}" "19" "number of refused cases")
 message(STATUS "PASS installed_board_real_kicad")

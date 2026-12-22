@@ -57,6 +57,17 @@ string(REGEX MATCHALL "\\((module|footprint) " found "${text}")
 list(LENGTH found count)
 cp_assert_eq("${count}" "1" "modules in the legacy board")
 cp_json_assert_eq("${out}" "1" "a module is a footprint" "counts" "footprint")
+# The report names only the lists that KiCad does not read. An old plot option
+# that KiCad still reads is a legacy item, not a skipped item.
+cp_json_length("${out}" count "skipped_items" "items")
+set(skipped "")
+math(EXPR last "${count}-1")
+foreach(index RANGE 0 ${last})
+  string(JSON path GET "${out}" "skipped_items" "items" ${index} "path")
+  list(APPEND skipped "${path}")
+endforeach()
+cp_assert_eq("${skipped}" "kicad_pcb/general/links;kicad_pcb/setup/stackup/layer/future;kicad_pcb/setup/stackup/future;kicad_pcb/setup/pcbplotparams/linewidth;kicad_pcb/module/units/unit/future;kicad_pcb/module/units/future"
+  "skipped items in the legacy board")
 file(WRITE "${base}/modules.kicad_pcb" "(kicad_pcb (version 20260206) (generator \"pcbnew\")
   (module \"a\" (pad \"1\" smd rect)) (footprint \"b\") (module \"c\" (pad \"1\" smd rect)))\n")
 cp_inspect("${base}/modules.kicad_pcb")
