@@ -14,30 +14,49 @@ The importer fails closed on fields. An accepted record type accepts only `type`
 
 All identifier and name fields are nonempty printable ASCII tokens. A token has bytes 33 to 126 and has no double quote. Identifier fields and `source_group` names reject `/`. Component display names and net names accept `/`. An identifier can have at most 63 bytes. A name can have at most 127 bytes. A `source_group` name also rejects the names `.` and `..`. A record `type` is classified from its decoded string before token, ASCII and capacity checks as described below.
 
-A required identifier field does not accept `null`; a `null`, missing, empty or wrong-type value returns `malformed_field`. Of the documented fields for accepted records, only `source_component.source_group_id` and `source_group.parent_source_group_id` accept JSON `null`. For `source_component`, an absent or `null` `source_group_id` gives the root instance path `/`. For `source_group`, an absent or `null` `parent_source_group_id` makes a top-level group, while `source_group_id` is required and must be a nonempty identifier.
+A required identifier field does not accept `null`; a `null`, missing, empty or wrong-type value returns `malformed_field`. Of the documented fields for accepted records, only `source_component.source_group_id`, `source_group.parent_source_group_id`, `subcircuit_id` and `parent_subcircuit_id` accept JSON `null`. A `null` or absent subcircuit field states nothing. For `source_component`, an absent or `null` `source_group_id` gives the root instance path `/`. For `source_group`, an absent or `null` `parent_source_group_id` makes a top-level group, while `source_group_id` is required and must be a nonempty identifier.
 
 | Record | Required fields | Optional fields | Meaning |
 | --- | --- | --- | --- |
-| `source_group` | `source_group_id`, `name` | `parent_source_group_id` | Hierarchy node. `source_group_id` is a required nonempty identifier and does not accept `null`. `parent_source_group_id` is optional: an absent or `null` value makes a top-level group. At most one group has no parent; it is the root group. A child path is `/<child>` below the root and `/<parent>/<child>` below other groups. |
-| `source_component` | `source_component_id`, `name` | `source_group_id`, `unit_count` | One physical part instance. `name` is the display reference and can repeat. `source_group_id` is optional: an absent or `null` value gives the root instance path `/`. `unit_count` is an integer from 1 to 32; the default is 1. |
-| `source_port` | `source_port_id`, `source_component_id`, `pin_number` | `name` | One physical pin of one component. `pin_number` is an integer from 1 to 9999 and is unique within its component. `name` is an ignored display label. Every component needs at least one port. |
-| `source_net` | `source_net_id`, `name` | `member_source_group_ids` | One named net. Both the ID and the name must be unique. `member_source_group_ids` must be absent or an empty array. |
-| `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
+| `source_group` | `source_group_id`, `name` | `parent_source_group_id`, `subcircuit_id`, `parent_subcircuit_id` | Hierarchy node. `source_group_id` is a required nonempty identifier and does not accept `null`. `parent_source_group_id` is optional: an absent or `null` value makes a top-level group. At most one group has no parent; it is the root group. A child path is `/<child>` below the root and `/<parent>/<child>` below other groups. |
+| `source_component` | `source_component_id`, `name` | `source_group_id`, `subcircuit_id`, `unit_count` | One physical part instance. `name` is the display reference and can repeat. `source_group_id` is optional: an absent or `null` value gives the root instance path `/`. `unit_count` is an integer from 1 to 32; the default is 1. |
+| `source_port` | `source_port_id`, `source_component_id`, `pin_number` | `name`, `subcircuit_id` | One physical pin of one component. `pin_number` is an integer from 1 to 9999 and is unique within its component. `name` is an ignored display label. Every component needs at least one port. |
+| `source_net` | `source_net_id`, `name` | `member_source_group_ids`, `subcircuit_id` | One named net. Both the ID and the name must be unique. `member_source_group_ids` must be absent or an empty array. |
+| `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name`, `subcircuit_id` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
 | `copperline_unit_mapping` | `source_component_id`, `units` | none | Explicit graphical-unit mapping for one component. See below. |
 
 `name` on a port or a trace is an ignored label, but it must be a valid name token.
 
+### Subcircuit ownership
+
+`source_group_id` and `parent_source_group_id` give the hierarchy and the instance paths. `subcircuit_id` and `parent_subcircuit_id` state the same ownership a second time. The importer never makes a path from them. It compares them with the hierarchy and rejects a document that contradicts itself. Record order and field order make no difference.
+
+The *nearest subcircuit* of a group is the first `subcircuit_id` on the path from that group, inclusive, to the root. A plain group usually has no `subcircuit_id`, so its contents belong to the subcircuit around it.
+
+| Stated field | Rule |
+| --- | --- |
+| `subcircuit_id` on a `source_group` | The ID of the nearest subcircuit of the parent makes the group a member of that subcircuit. Each other ID starts a subcircuit, and only one group can start it. |
+| `parent_subcircuit_id` on a `source_group` | Must equal the nearest subcircuit of the parent group. |
+| `subcircuit_id` on a `source_component` | Must equal the nearest subcircuit of its `source_group_id`. |
+| `subcircuit_id` on a `source_port` | Must equal the nearest subcircuit of the group of its component. |
+| `subcircuit_id` on a `source_net` or a `source_trace` | Must be a valid identifier. The graph has no owner for a net or a trace, so the owner is **not represented and not checked**. A net or a trace can connect ports of different subcircuits. |
+
+- A different ID, or two groups that start the same subcircuit, returns `ambiguous_group`.
+- An ID that the hierarchy cannot resolve returns `unsupported_construct`: a component ID without a `source_group_id`, a port ID on a component without a `source_group_id`, a `parent_subcircuit_id` without a `parent_source_group_id`, or a chain of groups that states no ID. A `null` group reference counts as absent.
+- The root group can have a `subcircuit_id`. It cannot have a `parent_subcircuit_id`.
+- `is_subcircuit` is ignored and is not compared with the IDs. A group with `is_subcircuit` and no `subcircuit_id` is treated as a plain group in these rules.
+
 ### Ignored fields
 
-The importer accepts these fields and ignores their values, whatever the JSON type is. They do not change the components, pins, nets or identities in the graph. The lists come from the types of the npm package `circuit-json` version 0.0.574 (`SourceComponentBase` and all of its `ftype` variants, `SourcePort` with `SourcePinAttributes`, `SourceTrace`, `SourceNet` and `SourceGroup`). A later package version can add a field. The importer rejects that field until it is reviewed and added here, to `permitted_keys` in `engine/src/circuit_json.c` and to the test.
+The importer accepts these fields and ignores their values, whatever the JSON type is. It accepts a repeated ignored field, because no value of it is used; only `internally_connected_source_port_ids` must be an empty array each time. They do not change the components, pins, nets or identities in the graph. The lists come from the types of the npm package `circuit-json` version 0.0.574 (`SourceComponentBase` and all of its `ftype` variants, `SourcePort` with `SourcePinAttributes`, `SourceTrace`, `SourceNet` and `SourceGroup`). A later package version can add a field. The importer rejects that field until it is reviewed and added here, to `permitted_keys` in `engine/src/circuit_json.c` and to the test.
 
 | Record | Ignored fields |
 | --- | --- |
-| `source_group` | `subcircuit_id`, `parent_subcircuit_id`, `is_subcircuit`, `default_schematic_length_unit`, `show_as_schematic_box`, `was_automatically_named` |
-| `source_component` | `subcircuit_id`, `display_name`, `ftype`, `manufacturer_part_number`, `supplier_part_numbers`, `display_value`, `are_pins_interchangeable`, `capacitance`, `capacity`, `channel_type`, `color`, `current`, `current_rating_amps`, `display_capacitance`, `display_frequency`, `display_inductance`, `display_load_capacitance`, `display_max_resistance`, `display_resistance`, `duty_cycle`, `equivalent_series_resistance`, `fall_time`, `footprint_variant`, `frequency`, `gender`, `height`, `hole_diameter`, `inductance`, `load_capacitance`, `material`, `max_current_rating`, `max_decoupling_trace_length`, `max_resistance`, `max_voltage_rating`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `resistance`, `rise_time`, `standard`, `transistor_type`, `voltage`, `voltage_rating_volts`, `wave_shape`, `wavelength`, `width` |
-| `source_port` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `port_hints`, `most_frequently_referenced_by_name`, `is_input`, `is_output`, `is_bidirectional`, `is_passive`, `can_use_tri_state`, `is_using_tri_state`, `can_use_open_collector`, `is_using_open_collector`, `can_use_open_emitter`, `is_using_open_emitter`, `is_gpio`, `highlight_color`, `must_be_connected`, `provides_power`, `requires_power`, `provides_ground`, `requires_ground`, `provides_voltage`, `requires_voltage`, `required_voltage_tolerance`, `do_not_connect`, `include_in_board_pinout`, `can_use_internal_pullup`, `is_using_internal_pullup`, `needs_external_pullup`, `can_use_internal_pulldown`, `is_using_internal_pulldown`, `needs_external_pulldown`, `can_use_open_drain`, `is_using_open_drain`, `can_use_push_pull`, `is_using_push_pull`, `should_have_decoupling_capacitor`, `recommended_decoupling_capacitor_capacitance`, `is_configured_for_i2c_sda`, `is_configured_for_i2c_scl`, `is_configured_for_spi_mosi`, `is_configured_for_spi_miso`, `is_configured_for_spi_sck`, `is_configured_for_spi_cs`, `is_configured_for_uart_tx`, `is_configured_for_uart_rx`, `supports_i2c_sda`, `supports_i2c_scl`, `supports_spi_mosi`, `supports_spi_miso`, `supports_spi_sck`, `supports_spi_cs`, `supports_uart_tx`, `supports_uart_rx` |
-| `source_net` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `is_power`, `is_ground`, `is_digital_signal`, `is_analog_signal`, `is_positive_voltage_source`, `trace_width`, `min_trace_clearance` |
-| `source_trace` | `subcircuit_id`, `subcircuit_connectivity_map_key`, `display_name`, `max_length`, `max_via_count`, `min_trace_thickness` |
+| `source_group` | `is_subcircuit`, `default_schematic_length_unit`, `show_as_schematic_box`, `was_automatically_named` |
+| `source_component` | `display_name`, `ftype`, `manufacturer_part_number`, `supplier_part_numbers`, `display_value`, `are_pins_interchangeable`, `capacitance`, `capacity`, `channel_type`, `color`, `current`, `current_rating_amps`, `display_capacitance`, `display_frequency`, `display_inductance`, `display_load_capacitance`, `display_max_resistance`, `display_resistance`, `duty_cycle`, `equivalent_series_resistance`, `fall_time`, `footprint_variant`, `frequency`, `gender`, `height`, `hole_diameter`, `inductance`, `load_capacitance`, `material`, `max_current_rating`, `max_decoupling_trace_length`, `max_resistance`, `max_voltage_rating`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `resistance`, `rise_time`, `standard`, `transistor_type`, `voltage`, `voltage_rating_volts`, `wave_shape`, `wavelength`, `width` |
+| `source_port` | `subcircuit_connectivity_map_key`, `port_hints`, `most_frequently_referenced_by_name`, `is_input`, `is_output`, `is_bidirectional`, `is_passive`, `can_use_tri_state`, `is_using_tri_state`, `can_use_open_collector`, `is_using_open_collector`, `can_use_open_emitter`, `is_using_open_emitter`, `is_gpio`, `highlight_color`, `must_be_connected`, `provides_power`, `requires_power`, `provides_ground`, `requires_ground`, `provides_voltage`, `requires_voltage`, `required_voltage_tolerance`, `do_not_connect`, `include_in_board_pinout`, `can_use_internal_pullup`, `is_using_internal_pullup`, `needs_external_pullup`, `can_use_internal_pulldown`, `is_using_internal_pulldown`, `needs_external_pulldown`, `can_use_open_drain`, `is_using_open_drain`, `can_use_push_pull`, `is_using_push_pull`, `should_have_decoupling_capacitor`, `recommended_decoupling_capacitor_capacitance`, `is_configured_for_i2c_sda`, `is_configured_for_i2c_scl`, `is_configured_for_spi_mosi`, `is_configured_for_spi_miso`, `is_configured_for_spi_sck`, `is_configured_for_spi_cs`, `is_configured_for_uart_tx`, `is_configured_for_uart_rx`, `supports_i2c_sda`, `supports_i2c_scl`, `supports_spi_mosi`, `supports_spi_miso`, `supports_spi_sck`, `supports_spi_cs`, `supports_uart_tx`, `supports_uart_rx` |
+| `source_net` | `subcircuit_connectivity_map_key`, `is_power`, `is_ground`, `is_digital_signal`, `is_analog_signal`, `is_positive_voltage_source`, `trace_width`, `min_trace_clearance` |
+| `source_trace` | `subcircuit_connectivity_map_key`, `display_name`, `max_length`, `max_via_count`, `min_trace_thickness` |
 | `copperline_unit_mapping` | none |
 | Entry in `units` | none |
 
@@ -47,7 +66,8 @@ These ignored fields can carry design intent that the importer **does not check*
 - `pin_count` and `pin_variant`. The importer does not compare them with the `source_port` records.
 - `are_pins_interchangeable`. The importer keeps the given pin numbers and does not swap pins.
 - `ftype`. The importer does not give a component a behaviour. For example, an `interconnect` or `simple_ground` component does not connect its pins.
-- `subcircuit_connectivity_map_key`. The generator derives it. Only `source_trace` records connect pins in the graph.
+- `subcircuit_connectivity_map_key` on a port, net or trace. Only `source_trace` records connect pins in the graph. A key can contradict those connections, and the importer does not report it.
+- `is_subcircuit`. See [Subcircuit ownership](#subcircuit-ownership).
 
 One field is accepted only when it states nothing. `internally_connected_source_port_ids` on a `source_component` lists ports that the part connects internally. The graph cannot express that connection. An empty array is ignored. Each other value, which includes `null`, `[[]]` and a list with one port, returns `unsupported_construct`. The separate record type `source_component_internal_connection` is also outside the accepted table and returns `unsupported_construct`.
 
@@ -70,6 +90,7 @@ The subset rejects these constructs without emitting a graph:
 - any electrical record type outside the accepted table;
 - a field that is not used and not listed in [Ignored fields](#ignored-fields), in an accepted record or a `units` entry;
 - an `internally_connected_source_port_ids` value other than an empty array;
+- a subcircuit ID that the group hierarchy cannot resolve (see [Subcircuit ownership](#subcircuit-ownership));
 - more than one trace for a port;
 - more than one port with the same `pin_number` on a component.
 
@@ -132,8 +153,8 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 6. For accepted record types, an unlisted field in the record or in a `units` entry, or an `internally_connected_source_port_ids` value other than an empty array, returns `unsupported_construct`.
 7. A known field that is not valid for the record type returns `malformed_field`.
 8. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
-9. Missing required fields and record commit checks: empty or `null` required group identity, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
-10. Graph build checks: hierarchy paths, missing references, ports, unit mapping coverage and trace resolution.
+9. Missing required fields and record commit checks: empty or `null` required group identity, a subcircuit ID without a group reference in the same record, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
+10. Graph build checks: hierarchy paths, subcircuit ownership, missing references, ports, unit mapping coverage and trace resolution.
 
 | Reason | Meaning |
 | --- | --- |
@@ -144,7 +165,7 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, duplicate `type` fields conflict, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
 | `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
 | `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
-| `ambiguous_group` | Multiple root groups or two groups that resolve to the same instance path. |
+| `ambiguous_group` | Multiple root groups, two groups that resolve to the same instance path, a stated subcircuit ID that conflicts with the group hierarchy, or two separate groups with the same `subcircuit_id`. |
 | `invalid_hierarchy` | A group parent cycle or a chain that does not reach the root group. |
 | `missing_group` | A referenced `source_group_id` does not exist. |
 | `missing_component` | A component has no records, a port references a missing component, or a mapping references a missing component. |
@@ -153,7 +174,7 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
 | `missing_unit_mapping` | A multi-unit component has no mapping, a mapping has an empty `units` array, or the mapping misses a unit or physical pin. |
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
-| `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape, nonempty net group scoping, an unlisted field, or a stated internal connection. |
+| `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape, nonempty net group scoping, an unlisted field, a stated internal connection, or a stated subcircuit ID that the group hierarchy cannot resolve. |
 | `builder_error` | A builder error record, a decoded `type` that contains `error`, or an `error_type` field is present. |
 | `limit_exceeded` | A documented size, count, depth, token, path or storage budget is exceeded. |
 
@@ -297,7 +318,7 @@ The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the 
 
 `U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
 
-The focused importer test also covers open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
+The focused importer test also covers open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, subcircuit ownership in both record orders, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
 
 ## Local verification
 

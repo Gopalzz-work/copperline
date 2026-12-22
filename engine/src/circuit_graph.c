@@ -235,6 +235,102 @@ static bool resolve_group_paths(CpCircuitWorkspace *workspace, CpError *error)
     return true;
 }
 
+/* Compare a stated ID with the nearest group that states one. */
+static bool check_subcircuit_owner(const CpCircuitWorkspace *workspace,
+                                   const char *stated, int owner,
+                                   CpError *error)
+{
+    if (stated[0] == '\0') {
+        return true;
+    }
+    if (owner < 0) {
+        return graph_fail(error, "unsupported_construct",
+            "A stated subcircuit ID is not resolved by the source_group hierarchy.",
+            RECOVERY_FIX);
+    }
+    if (!cp_text_is(workspace->groups[(size_t)owner].subcircuit_id, stated)) {
+        return graph_fail(error, "ambiguous_group",
+            "A stated subcircuit ID conflicts with the source_group hierarchy.",
+            RECOVERY_FIX);
+    }
+    return true;
+}
+
+/* Find the nearest group, from index to the root, that states an ID.
+   resolve_group_paths already rejected missing parents and cycles. */
+static int nearest_subcircuit_group(const CpCircuitWorkspace *workspace,
+                                    int index)
+{
+    int current = index;
+    for (size_t step = 0U; step < workspace->group_count && current >= 0;
+         ++step) {
+        const CpCircuitGroupRecord *item = &workspace->groups[(size_t)current];
+        if (item->subcircuit_id[0] != '\0') {
+            return current;
+        }
+        current = item->has_parent
+            ? find_group_index(workspace, item->parent_id) : -1;
+    }
+    return -1;
+}
+
+static int parent_subcircuit_group(const CpCircuitWorkspace *workspace,
+                                   const CpCircuitGroupRecord *group)
+{
+    if (!group->has_parent) {
+        return -1;
+    }
+    return nearest_subcircuit_group(workspace,
+        find_group_index(workspace, group->parent_id));
+}
+
+/* A group that repeats the ID of its nearest outer subcircuit is a member of
+   it. Each other group with an ID starts a subcircuit, and needs its own ID. */
+static bool starts_subcircuit(const CpCircuitWorkspace *workspace,
+                              const CpCircuitGroupRecord *group)
+{
+    int outer = parent_subcircuit_group(workspace, group);
+    return (bool)(outer < 0
+        || !cp_text_is(workspace->groups[(size_t)outer].subcircuit_id,
+                       group->subcircuit_id));
+}
+
+static bool subcircuit_repeats(const CpCircuitWorkspace *workspace,
+                               size_t index)
+{
+    const CpCircuitGroupRecord *group = &workspace->groups[index];
+    if (group->subcircuit_id[0] == '\0'
+        || !starts_subcircuit(workspace, group)) {
+        return false;
+    }
+    for (size_t j = 0U; j < index; ++j) {
+        const CpCircuitGroupRecord *other = &workspace->groups[j];
+        if (cp_text_is(other->subcircuit_id, group->subcircuit_id)
+            && starts_subcircuit(workspace, other)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool resolve_subcircuits(CpCircuitWorkspace *workspace, CpError *error)
+{
+    for (size_t i = 0U; i < workspace->group_count; ++i) {
+        CpCircuitGroupRecord *group = &workspace->groups[i];
+        group->subcircuit_group = nearest_subcircuit_group(workspace, (int)i);
+        if (!check_subcircuit_owner(workspace, group->parent_subcircuit_id,
+                parent_subcircuit_group(workspace, group), error)) {
+            return false;
+        }
+        if (subcircuit_repeats(workspace, i)) {
+            return graph_fail(error, "ambiguous_group",
+                "Two separate source_group records state the same subcircuit_id.",
+                RECOVERY_FIX);
+        }
+    }
+    return true;
+}
+
 static bool component_before(const CpCircuitComponent *left,
                              const CpCircuitComponent *right)
 {
@@ -280,6 +376,10 @@ static bool fill_component(const CpCircuitWorkspace *workspace,
         if (gi < 0) {
             return graph_fail(error, "missing_group",
                 "A component source_group_id is missing.", RECOVERY_FIX);
+        }
+        if (!check_subcircuit_owner(workspace, src->subcircuit_id,
+                workspace->groups[(size_t)gi].subcircuit_group, error)) {
+            return false;
         }
         path = workspace->groups[(size_t)gi].path;
     }
@@ -378,6 +478,30 @@ static bool check_component_ports(const CpCircuitGraph *graph, CpError *error)
     return true;
 }
 
+/* The owner of a port is the group of its component. fill_component already
+   compared the ID of the component with that group. */
+static bool check_port_subcircuit(const CpCircuitWorkspace *workspace,
+                                  const CpCircuitPortRecord *port,
+                                  CpError *error)
+{
+    int owner = -1;
+    if (port->subcircuit_id[0] == '\0') {
+        return true;
+    }
+    for (size_t i = 0U; i < workspace->component_count; ++i) {
+        const CpCircuitComponentRecord *item = &workspace->components[i];
+        if (cp_text_is(item->source_component_id, port->component_id)) {
+            int gi = item->has_group
+                ? find_group_index(workspace, item->group_id) : -1;
+            owner = gi < 0 ? -1
+                : workspace->groups[(size_t)gi].subcircuit_group;
+            break;
+        }
+    }
+    return check_subcircuit_owner(workspace, port->subcircuit_id, owner,
+                                  error);
+}
+
 static bool resolve_pins(const CpCircuitWorkspace *workspace,
                          CpCircuitGraph *graph, CpError *error)
 {
@@ -388,6 +512,9 @@ static bool resolve_pins(const CpCircuitWorkspace *workspace,
             return graph_fail(error, "missing_component",
                 "A source_port references a missing source_component_id.",
                 RECOVERY_FIX);
+        }
+        if (!check_port_subcircuit(workspace, src, error)) {
+            return false;
         }
         CpCircuitPin *pin = &graph->pins[graph->pin_count];
         copy_field(pin->source_port_id, sizeof pin->source_port_id,
@@ -699,7 +826,8 @@ bool cp_circuit_build_graph(CpCircuitWorkspace *workspace,
     }
     cp_circuit_graph_init(graph);
     cp_error_clear(error);
-    if (!resolve_group_paths(workspace, error)) {
+    if (!resolve_group_paths(workspace, error)
+        || !resolve_subcircuits(workspace, error)) {
         cp_circuit_graph_init(graph);
         return false;
     }

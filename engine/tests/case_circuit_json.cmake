@@ -23,6 +23,9 @@ file(WRITE "${base}/input/ambiguous-port.json" [=[[{"type":"source_component","s
 file(WRITE "${base}/input/unsupported.json" [=[[{"type":"source_component","source_component_id":"c1","name":"R1"},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1},{"type":"source_port","source_port_id":"p2","source_component_id":"c1","pin_number":2},{"type":"source_net","source_net_id":"n1","name":"V1"},{"type":"source_trace","source_trace_id":"t1","connected_source_port_ids":["p1","p2"],"connected_source_net_ids":["n1"]}]]=])
 file(WRITE "${base}/input/internal-connection.json" [=[[{"type":"source_component","source_component_id":"c1","name":"R1","internally_connected_source_port_ids":[["p1","p2"]]},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1},{"type":"source_port","source_port_id":"p2","source_component_id":"c1","pin_number":2}]]=])
 file(WRITE "${base}/input/unlisted-field.json" [=[[{"type":"source_component","source_component_id":"c1","name":"R1","source_groupid":"g1"},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1},{"type":"source_port","source_port_id":"p2","source_component_id":"c1","pin_number":2}]]=])
+file(WRITE "${base}/input/subcircuit-conflict.json" [=[[{"type":"source_group","source_group_id":"gr","name":"root","subcircuit_id":"s_root"},{"type":"source_group","source_group_id":"gl","name":"LEFT","parent_source_group_id":"gr","subcircuit_id":"s_left","parent_subcircuit_id":"s_root"},{"type":"source_group","source_group_id":"gt","name":"RIGHT","parent_source_group_id":"gr","subcircuit_id":"s_right","parent_subcircuit_id":"s_root"},{"type":"source_component","source_component_id":"c1","name":"R1","source_group_id":"gl","subcircuit_id":"s_right"},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1}]]=])
+file(WRITE "${base}/input/subcircuit-id-only.json" [=[[{"type":"source_group","source_group_id":"gr","name":"root","subcircuit_id":"s_root"},{"type":"source_group","source_group_id":"gl","name":"LEFT","parent_source_group_id":"gr","subcircuit_id":"s_left","parent_subcircuit_id":"s_root"},{"type":"source_group","source_group_id":"gt","name":"RIGHT","parent_source_group_id":"gr","subcircuit_id":"s_right","parent_subcircuit_id":"s_root"},{"type":"source_component","source_component_id":"c1","name":"R1","subcircuit_id":"s_left"},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1}]]=])
+file(WRITE "${base}/input/subcircuit-parent-only.json" [=[[{"type":"source_group","source_group_id":"gl","name":"LEFT","parent_subcircuit_id":"s_root"},{"type":"source_component","source_component_id":"c1","name":"R1","source_group_id":"gl"},{"type":"source_port","source_port_id":"p1","source_component_id":"c1","pin_number":1}]]=])
 file(WRITE "${base}/input/builder-error.json" [=[[{"type":"source_error"}]]=])
 file(WRITE "${base}/input/missing-mapping.json" [=[[{"type":"source_component","source_component_id":"u1","name":"U1","unit_count":2},{"type":"source_port","source_port_id":"p1","source_component_id":"u1","pin_number":1}]]=])
 
@@ -341,6 +344,9 @@ foreach(case IN ITEMS
     "unsupported.json|unsupported_construct|unsupported construct"
     "internal-connection.json|unsupported_construct|internal connection"
     "unlisted-field.json|unsupported_construct|unlisted field"
+    "subcircuit-conflict.json|ambiguous_group|subcircuit conflict"
+    "subcircuit-id-only.json|unsupported_construct|subcircuit ID only"
+    "subcircuit-parent-only.json|unsupported_construct|subcircuit parent only"
     "builder-error.json|builder_error|builder error"
     "records-over.json|limit_exceeded|record limit"
     "bytes-over.json|limit_exceeded|byte limit")

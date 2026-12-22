@@ -51,6 +51,8 @@ typedef enum {
 #define RF_MEMBER_GROUPS 0x1000U
 #define RF_UNITS 0x2000U
 #define RF_ERROR_TYPE 0x4000U
+#define RF_SUBCIRCUIT_ID 0x8000U
+#define RF_PARENT_SUBCIRCUIT_ID 0x10000U
 
 /* Record types that permit an ignored field. */
 #define PR_GROUP 0x01U
@@ -69,6 +71,8 @@ typedef struct {
     char parent_id[CP_CIRCUIT_ID_CAP];
     bool has_group;
     bool has_parent;
+    char subcircuit_id[CP_CIRCUIT_ID_CAP];
+    char parent_subcircuit_id[CP_CIRCUIT_ID_CAP];
     char port_id[CP_CIRCUIT_ID_CAP];
     unsigned pin_number;
     char net_id[CP_CIRCUIT_ID_CAP];
@@ -139,7 +143,9 @@ typedef enum {
     SC_MEMBER_GROUP,
     SC_UNIT_NUMBER,
     SC_UNIT_PIN,
-    SC_ERROR_TYPE
+    SC_ERROR_TYPE,
+    SC_SUBCIRCUIT_ID,
+    SC_PARENT_SUBCIRCUIT_ID
 } ScalarField;
 
 typedef struct {
@@ -187,7 +193,9 @@ static const struct {
     {"connected_source_net_ids", RF_CONNECTED_NETS},
     {"member_source_group_ids", RF_MEMBER_GROUPS},
     {"units", RF_UNITS},
-    {"error_type", RF_ERROR_TYPE}
+    {"error_type", RF_ERROR_TYPE},
+    {"subcircuit_id", RF_SUBCIRCUIT_ID},
+    {"parent_subcircuit_id", RF_PARENT_SUBCIRCUIT_ID}
 };
 
 /* The one permitted field with a checked value: only [] states nothing. */
@@ -201,10 +209,8 @@ static const struct {
     unsigned records;
 } permitted_keys[] = {
     {INTERNAL_CONNECTIONS, PR_COMPONENT},
-    {"subcircuit_id", PR_GROUP | PR_COMPONENT | PR_PORT | PR_NET | PR_TRACE},
     {"subcircuit_connectivity_map_key", PR_PORT | PR_NET | PR_TRACE},
     {"display_name", PR_COMPONENT | PR_TRACE},
-    {"parent_subcircuit_id", PR_GROUP},
     {"is_subcircuit", PR_GROUP},
     {"default_schematic_length_unit", PR_GROUP},
     {"show_as_schematic_box", PR_GROUP},
@@ -617,6 +623,8 @@ static void record_reset(Record *rec)
     rec->parent_id[0] = '\0';
     rec->has_group = false;
     rec->has_parent = false;
+    rec->subcircuit_id[0] = '\0';
+    rec->parent_subcircuit_id[0] = '\0';
     rec->port_id[0] = '\0';
     rec->pin_number = 0U;
     rec->net_id[0] = '\0';
@@ -665,18 +673,20 @@ static unsigned allowed_mask(RecordKind kind)
 {
     switch (kind) {
     case RK_GROUP:
-        return RF_TYPE | RF_GROUP_ID | RF_NAME | RF_PARENT_GROUP_ID;
+        return RF_TYPE | RF_GROUP_ID | RF_NAME | RF_PARENT_GROUP_ID
+               | RF_SUBCIRCUIT_ID | RF_PARENT_SUBCIRCUIT_ID;
     case RK_COMPONENT:
         return RF_TYPE | RF_COMPONENT_ID | RF_NAME | RF_GROUP_ID
-               | RF_UNIT_COUNT;
+               | RF_UNIT_COUNT | RF_SUBCIRCUIT_ID;
     case RK_PORT:
         return RF_TYPE | RF_PORT_ID | RF_COMPONENT_ID | RF_NAME
-               | RF_PIN_NUMBER;
+               | RF_PIN_NUMBER | RF_SUBCIRCUIT_ID;
     case RK_NET:
-        return RF_TYPE | RF_NET_ID | RF_NAME | RF_MEMBER_GROUPS;
+        return RF_TYPE | RF_NET_ID | RF_NAME | RF_MEMBER_GROUPS
+               | RF_SUBCIRCUIT_ID;
     case RK_TRACE:
         return RF_TYPE | RF_TRACE_ID | RF_CONNECTED_PORTS
-               | RF_CONNECTED_NETS | RF_NAME;
+               | RF_CONNECTED_NETS | RF_NAME | RF_SUBCIRCUIT_ID;
     case RK_MAPPING:
         return RF_TYPE | RF_COMPONENT_ID | RF_UNITS;
     default:
@@ -911,6 +921,11 @@ static bool commit_group(Parser *p)
             "A source_group name cannot be '.' or '..' or contain '/'.",
             RECOVERY_FIX);
     }
+    if (rec->parent_subcircuit_id[0] != '\0' && !rec->has_parent) {
+        return parser_fail(p, "unsupported_construct",
+            "A source_group states a parent_subcircuit_id without a parent_source_group_id.",
+            RECOVERY_FIX);
+    }
     if (workspace_has_group(p->workspace, rec->group_id)) {
         return parser_fail(p, "duplicate_identity",
             "A source_group_id appears more than once.", RECOVERY_FIX);
@@ -930,6 +945,11 @@ static bool commit_group(Parser *p)
     } else {
         group->parent_id[0] = '\0';
     }
+    copy_field(group->subcircuit_id, sizeof group->subcircuit_id,
+               rec->subcircuit_id);
+    copy_field(group->parent_subcircuit_id,
+               sizeof group->parent_subcircuit_id, rec->parent_subcircuit_id);
+    group->subcircuit_group = -1;
     group->path[0] = '\0';
     p->workspace->group_count++;
     return true;
@@ -940,6 +960,11 @@ static bool commit_component(Parser *p)
     Record *rec = &p->rec;
     if (!required_fields(p, RF_COMPONENT_ID | RF_NAME)) {
         return false;
+    }
+    if (rec->subcircuit_id[0] != '\0' && !rec->has_group) {
+        return parser_fail(p, "unsupported_construct",
+            "A source_component states a subcircuit_id without a source_group_id.",
+            RECOVERY_FIX);
     }
     if (workspace_has_component(p->workspace, rec->component_id)) {
         return parser_fail(p, "duplicate_identity",
@@ -960,6 +985,8 @@ static bool commit_component(Parser *p)
     } else {
         item->group_id[0] = '\0';
     }
+    copy_field(item->subcircuit_id, sizeof item->subcircuit_id,
+               rec->subcircuit_id);
     item->unit_count = rec->unit_count;
     p->workspace->component_count++;
     return true;
@@ -983,6 +1010,8 @@ static bool commit_port(Parser *p)
         &p->workspace->ports[p->workspace->port_count];
     copy_field(port->source_port_id, sizeof port->source_port_id, rec->port_id);
     copy_field(port->component_id, sizeof port->component_id, rec->component_id);
+    copy_field(port->subcircuit_id, sizeof port->subcircuit_id,
+               rec->subcircuit_id);
     port->pin_number = rec->pin_number;
     p->workspace->port_count++;
     return true;
@@ -1234,7 +1263,9 @@ static bool plan_record_field_container(Parser *p, bool is_obj,
             || cp_text_is(frame->key, "source_port_id")
             || cp_text_is(frame->key, "pin_number")
             || cp_text_is(frame->key, "source_net_id")
-            || cp_text_is(frame->key, "source_trace_id"));
+            || cp_text_is(frame->key, "source_trace_id")
+            || cp_text_is(frame->key, "subcircuit_id")
+            || cp_text_is(frame->key, "parent_subcircuit_id"));
     }
     if (units_field || array_field) {
         if (is_obj) {
@@ -1358,6 +1389,10 @@ static void classify_direct_scalar(Parser *p, const char *path,
         plan->field = SC_NET_ID;
     } else if (cp_text_is(path, "source_trace_id")) {
         plan->field = SC_TRACE_ID;
+    } else if (cp_text_is(path, "subcircuit_id")) {
+        plan->field = SC_SUBCIRCUIT_ID;
+    } else if (cp_text_is(path, "parent_subcircuit_id")) {
+        plan->field = SC_PARENT_SUBCIRCUIT_ID;
     } else if (cp_text_is(path, "error_type")) {
         plan->field = SC_ERROR_TYPE;
     } else if (cp_text_is(path, "connected_source_port_ids")
@@ -1462,6 +1497,14 @@ static void store_string_scalar(Parser *p, ScalarPlan plan,
         set_token_field(p, rec->parent_id, sizeof rec->parent_id, token, len,
                         false);
         rec->has_parent = true;
+        break;
+    case SC_SUBCIRCUIT_ID:
+        set_token_field(p, rec->subcircuit_id, sizeof rec->subcircuit_id,
+                        token, len, false);
+        break;
+    case SC_PARENT_SUBCIRCUIT_ID:
+        set_token_field(p, rec->parent_subcircuit_id,
+                        sizeof rec->parent_subcircuit_id, token, len, false);
         break;
     case SC_PORT_ID:
         set_token_field(p, rec->port_id, sizeof rec->port_id, token, len,
@@ -1710,6 +1753,10 @@ static bool consume_literal_value(Parser *p, ScalarPlan plan,
     }
     if (kind == CP_JSON_TOKEN_NULL && plan.field == SC_PARENT_GROUP_ID) {
         p->rec.has_parent = false;
+        return true;
+    }
+    if (kind == CP_JSON_TOKEN_NULL && (plan.field == SC_SUBCIRCUIT_ID
+                                       || plan.field == SC_PARENT_SUBCIRCUIT_ID)) {
         return true;
     }
     if (plan.field == SC_TYPE) {

@@ -3631,10 +3631,8 @@ typedef struct {
 /* Independent copy of the documented lists in docs/circuit-json.md. */
 static const PermittedField permitted_fields[] = {
     {"internally_connected_source_port_ids", "[]", TB(TG_COMPONENT)},
-    {"subcircuit_id", "\"some value\"", TB(TG_GROUP) | TB(TG_COMPONENT) | TB(TG_PORT) | TB(TG_NET) | TB(TG_TRACE)},
     {"subcircuit_connectivity_map_key", "\"some value\"", TB(TG_PORT) | TB(TG_NET) | TB(TG_TRACE)},
     {"display_name", "\"some value\"", TB(TG_COMPONENT) | TB(TG_TRACE)},
-    {"parent_subcircuit_id", "\"some value\"", TB(TG_GROUP)},
     {"is_subcircuit", "true", TB(TG_GROUP)},
     {"default_schematic_length_unit", "\"some value\"", TB(TG_GROUP)},
     {"show_as_schematic_box", "true", TB(TG_GROUP)},
@@ -4095,6 +4093,225 @@ static int run_field_precedence_cases(TestEnv *env)
     return 0;
 }
 
+/* Subcircuit ownership. Each case runs with its records in the given order and
+   in the reverse order. A NULL reason expects an import with c1 at path. */
+enum { SUB_RECORDS = 6 };
+
+typedef struct {
+    const char *label;
+    const char *reason;
+    const char *path;
+    const char *records[SUB_RECORDS];
+} SubcircuitCase;
+
+#define SUB_GROUP(id, name, more) \
+    "{\"type\":\"source_group\",\"source_group_id\":\"" id "\",\"name\":\"" name "\"" more "}"
+#define SUB_UNDER(id) ",\"parent_source_group_id\":\"" id "\""
+#define SUB_ID(id) ",\"subcircuit_id\":\"" id "\""
+#define SUB_PARENT_ID(id) ",\"parent_subcircuit_id\":\"" id "\""
+#define SUB_COMPONENT(more) \
+    "{\"type\":\"source_component\",\"source_component_id\":\"c1\",\"name\":\"R1\"" more "}"
+#define SUB_IN(id) ",\"source_group_id\":\"" id "\""
+#define SUB_PORT(more) \
+    "{\"type\":\"source_port\",\"source_port_id\":\"p1\",\"source_component_id\":\"c1\",\"pin_number\":1" more "}"
+#define SUB_ROOT SUB_GROUP("gr", "root", SUB_ID("s_root") ",\"is_subcircuit\":true")
+#define SUB_LEFT SUB_GROUP("gl", "LEFT", SUB_UNDER("gr") SUB_ID("s_left") SUB_PARENT_ID("s_root") ",\"is_subcircuit\":true")
+#define SUB_RIGHT SUB_GROUP("gt", "RIGHT", SUB_UNDER("gr") SUB_ID("s_right") SUB_PARENT_ID("s_root") ",\"is_subcircuit\":true")
+#define SUB_PLAIN SUB_GROUP("gp", "PLAIN", SUB_UNDER("gl"))
+#define SUB_PLAIN_ROOT SUB_GROUP("gr", "root", "")
+
+static const SubcircuitCase subcircuit_cases[] = {
+    /* Components. */
+    {"component matches its group", NULL, "/LEFT",
+     {SUB_ROOT, SUB_LEFT, SUB_RIGHT, SUB_COMPONENT(SUB_IN("gl") SUB_ID("s_left")), SUB_PORT("")}},
+    {"component matches the root", NULL, "/",
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gr") SUB_ID("s_root")), SUB_PORT("")}},
+    {"component inherits through a plain group", NULL, "/LEFT/PLAIN",
+     {SUB_ROOT, SUB_LEFT, SUB_PLAIN, SUB_COMPONENT(SUB_ID("s_left") SUB_IN("gp")), SUB_PORT("")}},
+    {"component states no owner ID", NULL, "/LEFT",
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gl")), SUB_PORT("")}},
+    {"component has null owners", NULL, "/",
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(",\"source_group_id\":null,\"subcircuit_id\":null"), SUB_PORT("")}},
+    {"component conflicts with its group", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_RIGHT, SUB_COMPONENT(SUB_IN("gl") SUB_ID("s_right")), SUB_PORT("")}},
+    {"component states an outer subcircuit", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gl") SUB_ID("s_root")), SUB_PORT("")}},
+    {"component states an inner subcircuit", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gr") SUB_ID("s_left")), SUB_PORT("")}},
+    {"component conflicts through a plain group", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_RIGHT, SUB_PLAIN, SUB_COMPONENT(SUB_IN("gp") SUB_ID("s_right")), SUB_PORT("")}},
+    {"component states an unknown ID", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gl") SUB_ID("s_none")), SUB_PORT("")}},
+    {"component ID is not in the chain", "unsupported_construct", NULL,
+     {SUB_PLAIN_ROOT, SUB_GROUP("ga", "A", SUB_UNDER("gr")), SUB_GROUP("gl", "LEFT", SUB_UNDER("gr") SUB_ID("s_left")), SUB_COMPONENT(SUB_IN("ga") SUB_ID("s_left")), SUB_PORT("")}},
+    {"component has an ID only", "unsupported_construct", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_ID("s_left")), SUB_PORT("")}},
+    {"component has an ID and a null group", "unsupported_construct", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_ID("s_left") ",\"source_group_id\":null"), SUB_PORT("")}},
+    {"component has the root ID only", "unsupported_construct", NULL,
+     {SUB_ROOT, SUB_COMPONENT(SUB_ID("s_root")), SUB_PORT("")}},
+    {"component has an ID and no groups exist", "unsupported_construct", NULL,
+     {SUB_COMPONENT(SUB_ID("s_left")), SUB_PORT("")}},
+    {"component group is missing", "missing_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gx") SUB_ID("s_left")), SUB_PORT("")}},
+    /* Groups. */
+    {"plain group repeats the inherited ID", NULL, "/LEFT/P",
+     {SUB_ROOT, SUB_LEFT, SUB_GROUP("gp", "P", SUB_UNDER("gl") SUB_ID("s_left") SUB_PARENT_ID("s_left")), SUB_COMPONENT(SUB_IN("gp") SUB_ID("s_left")), SUB_PORT("")}},
+    {"nested parent skips a plain group", NULL, "/LEFT/PLAIN/IN",
+     {SUB_ROOT, SUB_LEFT, SUB_PLAIN, SUB_GROUP("gi", "IN", SUB_UNDER("gp") SUB_ID("s_in") SUB_PARENT_ID("s_left")), SUB_COMPONENT(SUB_IN("gi") SUB_ID("s_in")), SUB_PORT("")}},
+    {"root group has null parents", NULL, "/",
+     {SUB_GROUP("gr", "root", ",\"parent_source_group_id\":null,\"parent_subcircuit_id\":null" SUB_ID("s_root")), SUB_COMPONENT(SUB_IN("gr") SUB_ID("s_root")), SUB_PORT("")}},
+    {"group parent IDs conflict", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_RIGHT, SUB_GROUP("gi", "IN", SUB_UNDER("gl") SUB_ID("s_in") SUB_PARENT_ID("s_right")), SUB_COMPONENT(SUB_IN("gi")), SUB_PORT("")}},
+    {"group parent ID skips a level", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_GROUP("gi", "IN", SUB_UNDER("gl") SUB_ID("s_in") SUB_PARENT_ID("s_root")), SUB_COMPONENT(SUB_IN("gi")), SUB_PORT("")}},
+    {"group parent ID is its own ID", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_GROUP("gi", "IN", SUB_UNDER("gr") SUB_ID("s_in") SUB_PARENT_ID("s_in")), SUB_COMPONENT(SUB_IN("gi")), SUB_PORT("")}},
+    {"group parent ID is unresolved", "unsupported_construct", NULL,
+     {SUB_PLAIN_ROOT, SUB_LEFT, SUB_COMPONENT(SUB_IN("gl")), SUB_PORT("")}},
+    {"group has a parent ID only", "unsupported_construct", NULL,
+     {SUB_GROUP("gl", "LEFT", SUB_ID("s_left") SUB_PARENT_ID("s_root")), SUB_COMPONENT(SUB_IN("gl")), SUB_PORT("")}},
+    {"group has a parent ID only beside a root", "unsupported_construct", NULL,
+     {SUB_ROOT, SUB_GROUP("gl", "LEFT", SUB_ID("s_left") SUB_PARENT_ID("s_root")), SUB_COMPONENT(SUB_IN("gl")), SUB_PORT("")}},
+    {"group has a parent ID and a null parent", "unsupported_construct", NULL,
+     {SUB_GROUP("gl", "LEFT", SUB_PARENT_ID("s_root") ",\"parent_source_group_id\":null"), SUB_COMPONENT(SUB_IN("gl")), SUB_PORT("")}},
+    {"sibling groups state one ID", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_GROUP("gt", "RIGHT", SUB_UNDER("gr") SUB_ID("s_left")), SUB_COMPONENT(SUB_IN("gt") SUB_ID("s_left")), SUB_PORT("")}},
+    {"nested group states an outer ID again", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_GROUP("gi", "IN", SUB_UNDER("gl") SUB_ID("s_root")), SUB_COMPONENT(SUB_IN("gi") SUB_ID("s_root")), SUB_PORT("")}},
+    {"group cycle with IDs", "invalid_hierarchy", NULL,
+     {SUB_ROOT, SUB_GROUP("ga", "A", SUB_UNDER("gb") SUB_PARENT_ID("s_b")), SUB_GROUP("gb", "B", SUB_UNDER("ga") SUB_ID("s_b")), SUB_COMPONENT(SUB_IN("ga")), SUB_PORT("")}},
+    /* Ports. */
+    {"port matches a component without an ID", NULL, "/LEFT/PLAIN",
+     {SUB_ROOT, SUB_LEFT, SUB_PLAIN, SUB_COMPONENT(SUB_IN("gp")), SUB_PORT(SUB_ID("s_left"))}},
+    {"port conflicts with its component", "ambiguous_group", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_RIGHT, SUB_COMPONENT(SUB_IN("gl") SUB_ID("s_left")), SUB_PORT(SUB_ID("s_right"))}},
+    {"port component states no group", "unsupported_construct", NULL,
+     {SUB_ROOT, SUB_LEFT, SUB_COMPONENT(""), SUB_PORT(SUB_ID("s_left"))}},
+    {"port ID is not in the chain", "unsupported_construct", NULL,
+     {SUB_PLAIN_ROOT, SUB_COMPONENT(SUB_IN("gr")), SUB_PORT(SUB_ID("s_left"))}},
+    {"port component is missing", "missing_component", NULL,
+     {SUB_ROOT, SUB_COMPONENT(SUB_IN("gr")), SUB_PORT(""),
+      "{\"type\":\"source_port\",\"source_port_id\":\"p2\",\"source_component_id\":\"cx\",\"pin_number\":1,\"subcircuit_id\":\"s_root\"}"}},
+    /* Nets and traces have no owner in the graph, so any ID imports. */
+    {"net and trace owners are not checked", NULL, "/",
+     {SUB_ROOT, SUB_COMPONENT(SUB_IN("gr")), SUB_PORT(""),
+      "{\"type\":\"source_net\",\"source_net_id\":\"n1\",\"name\":\"V1\",\"subcircuit_id\":\"s_none\",\"subcircuit_connectivity_map_key\":\"k1\"}",
+      "{\"type\":\"source_trace\",\"source_trace_id\":\"t1\",\"connected_source_port_ids\":[\"p1\"],\"connected_source_net_ids\":[\"n1\"],\"subcircuit_id\":\"s_other\"}"}}
+};
+
+static int subcircuit_text(TestEnv *env, const SubcircuitCase *item,
+                           bool reverse, size_t *len)
+{
+    CpText text;
+    cp_text_init(&text, env->input, sizeof env->input);
+    char separator = '[';
+    for (size_t i = 0U; i < (size_t)SUB_RECORDS; ++i) {
+        const char *record =
+            item->records[reverse ? (size_t)SUB_RECORDS - 1U - i : i];
+        if (record != NULL) {
+            cp_text_char(&text, separator);
+            cp_text_add(&text, record);
+            separator = ',';
+        }
+    }
+    cp_text_char(&text, ']');
+    if (text.failed) {
+        return fail_text(item->label, "generated input too large");
+    }
+    *len = text.len;
+    return 0;
+}
+
+static int subcircuit_case(TestEnv *env, const SubcircuitCase *item,
+                           bool reverse)
+{
+    size_t len = 0U;
+    if (subcircuit_text(env, item, reverse, &len) != 0) {
+        return 1;
+    }
+    if (item->reason != NULL) {
+        RejectCase rejected = {item->label, item->reason, env->input, len};
+        return expect_reject(env, &rejected);
+    }
+    if (expect_success_text(env, env->input, len, item->label) != 0) {
+        return 1;
+    }
+    if (env->graph_a.component_count != 1U || env->graph_a.pin_count != 1U
+        || cp_circuit_find_component(&env->graph_a, item->path, "c1") != 0) {
+        return fail_text(item->label, "unexpected instance path");
+    }
+    return 0;
+}
+
+static int run_subcircuit_owner_cases(TestEnv *env)
+{
+    int failures = 0;
+    for (size_t i = 0U;
+         i < sizeof subcircuit_cases / sizeof subcircuit_cases[0]; ++i) {
+        failures += subcircuit_case(env, &subcircuit_cases[i], false);
+        failures += subcircuit_case(env, &subcircuit_cases[i], true);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+/* An ID states an owner, so its value is checked in each record that has it. */
+static int subcircuit_value_cases(TestEnv *env, const char *name,
+                                  FieldTarget target)
+{
+    static const char *const bad_values[] = {
+        "1", "true", "[]", "{}", "[\"s1\"]", "\"\"", "\"bad token\"",
+        "\"a/b\"", "\"\\u00e9\""
+    };
+    int failures = expect_member(env, target, name, "null", NULL);
+    for (size_t v = 0U; v < sizeof bad_values / sizeof bad_values[0]; ++v) {
+        failures += expect_member(env, target, name, bad_values[v],
+                                  "malformed_field");
+    }
+    failures += expect_member(env, target, name,
+        "\"a123456789012345678901234567890123456789012345678901234567890123\"",
+        "limit_exceeded");
+    return failures;
+}
+
+static int run_subcircuit_field_cases(TestEnv *env)
+{
+    static const char id[] = "\"subcircuit_id\"";
+    static const char parent[] = "\"parent_subcircuit_id\"";
+    static const FieldProbe repeated[] = {
+        {TG_GROUP, "\"subcircuit_id\":\"s1\",", ",\"subcircuit_id\":\"s1\""},
+        {TG_NET, "\"subcircuit_id\":\"s1\",", ",\"subcircuit_id\":null"},
+        {TG_GROUP, "\"parent_subcircuit_id\":null,",
+         ",\"parent_subcircuit_id\":null"}
+    };
+    static const FieldProbe repeated_ignored = {
+        TG_COMPONENT, "\"ftype\":\"a\",", ",\"ftype\":1"};
+    int failures = check_probe_base(env);
+    for (unsigned t = 0U; t <= (unsigned)TG_TRACE; ++t) {
+        failures += subcircuit_value_cases(env, id, (FieldTarget)t);
+        if (t != (unsigned)TG_GROUP) {
+            failures += expect_member(env, (FieldTarget)t, parent, "null",
+                                      "malformed_field");
+        }
+    }
+    failures += subcircuit_value_cases(env, parent, TG_GROUP);
+    failures += expect_member(env, TG_GROUP, id, "\"s1\"", NULL);
+    failures += expect_member(env, TG_NET, id, "\"s1\"", NULL);
+    failures += expect_member(env, TG_TRACE, id, "\"s1\"", NULL);
+    failures += expect_member(env, TG_MAPPING, id, "\"s1\"", "malformed_field");
+    failures += expect_member(env, TG_UNIT, id, "\"s1\"",
+                              "unsupported_construct");
+    failures += expect_member(env, TG_IGNORED, id, "1", NULL);
+    failures += expect_member(env, TG_IGNORED, parent, "1", NULL);
+    for (size_t i = 0U; i < sizeof repeated / sizeof repeated[0]; ++i) {
+        failures += expect_probe(env, &repeated[i], "malformed_field",
+                                 "repeated subcircuit field");
+    }
+    failures += expect_probe(env, &repeated_ignored, NULL,
+                             "repeated ignored field");
+    return failures == 0 ? 0 : 1;
+}
+
 typedef int (*EnvGroupRunner)(TestEnv *env);
 
 static int run_env_groups(TestEnv *env, int *checks)
@@ -4118,7 +4335,9 @@ static int run_env_groups(TestEnv *env, int *checks)
         run_unlisted_field_cases,
         run_permitted_field_cases,
         run_internal_connection_cases,
-        run_field_precedence_cases
+        run_field_precedence_cases,
+        run_subcircuit_owner_cases,
+        run_subcircuit_field_cases
     };
     int failures = 0;
     for (size_t i = 0U; i < sizeof groups / sizeof groups[0]; ++i) {
