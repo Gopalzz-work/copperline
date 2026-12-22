@@ -16,6 +16,28 @@ foreach(name IN ITEMS sym-lib-table fp-lib-table)
     "${base}/profile/10.0/${name}")
 endforeach()
 
+set(profile profile)
+
+# The same rows for the named libraries only. The electrical rules check loads
+# each library of the tables, and that takes most of its time.
+function(short_profile)
+  file(MAKE_DIRECTORY "${base}/short/10.0")
+  foreach(name IN ITEMS sym-lib-table fp-lib-table)
+    file(STRINGS "${base}/profile/10.0/${name}" rows ENCODING UTF-8)
+    set(text "(${name}\n  (version 7)\n")
+    string(REPLACE "-" "_" text "${text}")
+    foreach(row IN LISTS rows)
+      foreach(library IN LISTS ARGN)
+        string(FIND "${row}" "(name \"${library}\")" at)
+        if(NOT at EQUAL -1)
+          string(APPEND text "${row}\n")
+        endif()
+      endforeach()
+    endforeach()
+    file(WRITE "${base}/short/10.0/${name}" "${text})\n")
+  endforeach()
+endfunction()
+
 function(copperline label status)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
     "PATH=${base}/empty" "ProgramFiles=${base}/empty"
@@ -28,7 +50,7 @@ endfunction()
 
 function(kicad label)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
-    "KICAD_CONFIG_HOME=${base}/profile"
+    "KICAD_CONFIG_HOME=${base}/${profile}"
     "KICAD10_SYMBOL_DIR=${REAL_KICAD_SHARE}/symbols"
     "KICAD10_FOOTPRINT_DIR=${REAL_KICAD_SHARE}/footprints"
     "${REAL_KICAD_CLI}" ${ARGN})

@@ -43,6 +43,8 @@ endforeach()
 file(RENAME "${base}/switch-2" "${base}/moved")
 file(REMOVE_RECURSE "${base}/switch" "${base}/switch-1")
 electrical_rules("${base}/moved" dual-switch)
+short_profile(Device power Resistor_SMD Package_SO)
+set(profile short)
 set(switch_nets "R201.1 U1.1
 R201.2 R302.1
 R302.2 R303.1 U1.6
