@@ -162,6 +162,7 @@ test -f engine/tests/test_mcp.c
 test -f engine/tests/test_mcp_server.c
 test -f engine/tests/mcp_helpers.cmake
 test -f engine/tests/mcp_feeder.cmake
+test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
 test -f fixtures/part-evidence/records/dual-amplifier.json

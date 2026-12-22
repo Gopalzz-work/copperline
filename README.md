@@ -38,7 +38,7 @@ ctest --test-dir build/checker --no-tests=error --output-on-failure
 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. On a slow computer with KiCad, the tests can need more time one after the other. Then set `CTEST_PARALLEL_LEVEL=3` for the command. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 

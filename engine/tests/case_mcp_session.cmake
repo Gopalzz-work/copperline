@@ -192,28 +192,22 @@ cp_json_assert_eq("${envelope}" "report_limit" "report limit" report_omitted
 cp_json_assert_type("${envelope}" "NULL" "report limit" error)
 cp_json_assert_off("${answer}" "report limit" result isError)
 
-# A child process that hangs: time limit, cancellation and end of input
-function(hanging_session options first second wait)
-  mcp_environment(environment "${hang}")
-  file(REMOVE "${worker}")
-  file(WRITE "${base}/first.jsonl" "${first}")
-  file(WRITE "${base}/second.jsonl" "${second}")
-  string(TIMESTAMP start "%s")
-  execute_process(
-    COMMAND "${CMAKE_COMMAND}" "-DFIRST=${base}/first.jsonl"
-      "-DSECOND=${base}/second.jsonl" "-DWAIT=${wait}"
-      -P "${SCRIPTS}/mcp_feeder.cmake"
-    COMMAND ${environment} "COPPERLINE_KICAD_TIMEOUT_MS=60000"
-      "COPPERLINE_TEST_WORKER_PID=${worker}"
-      "${CLI}" mcp --root "${root}" ${options}
-    WORKING_DIRECTORY "${base}/cwd" RESULTS_VARIABLE results
-    OUTPUT_VARIABLE session_out ERROR_VARIABLE session_err TIMEOUT 60)
-  string(TIMESTAMP stop "%s")
-  math(EXPR elapsed "${stop}-${start}")
-  cp_assert_eq("${results}" "0;0" "hanging session (${session_err})")
-  cp_assert_empty_stderr("${session_err}" "hanging session")
-  if(NOT EXISTS "${worker}")
-    cp_fail("the hanging process did not start")
+# A child process that hangs: time limit, cancellation and end of input. The
+# sessions run at the same time, because the end of input takes ten seconds.
+function(hanging_input name first second)
+  file(WRITE "${base}/${name}-first.jsonl" "${first}")
+  file(WRITE "${base}/${name}-second.jsonl" "${second}")
+endfunction()
+
+function(hanging_result name)
+  file(READ "${base}/${name}.results" results)
+  file(READ "${base}/${name}.err" session_err)
+  file(READ "${base}/${name}.out" session_out)
+  file(READ "${base}/${name}.seconds" elapsed)
+  cp_assert_eq("${results}" "0;0" "${name} (${session_err})")
+  cp_assert_empty_stderr("${session_err}" "${name}")
+  if(NOT EXISTS "${base}/${name}.pid")
+    cp_fail("${name}: the hanging process did not start")
   endif()
   set(session_out "${session_out}" PARENT_SCOPE)
   set(elapsed "${elapsed}" PARENT_SCOPE)
@@ -223,7 +217,21 @@ mcp_call(slow 1 inspect_project [=[{"project":"project"}]=])
 mcp_call(fast 2 check_requirements "${check_file}")
 string(REPLACE "%" "3" ping_3 "${ping}")
 set(cancel [=[{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"case"}}]=])
-hanging_session("" "${slow}\n${fast}\n" "${ping_3}\n${cancel}\n" 2)
+hanging_input(cancel "${slow}\n${fast}\n" "${ping_3}\n${cancel}\n")
+hanging_input(limit "${slow}\n${fast}\n" "${ping_3}\n")
+hanging_input(close "${slow}\n" "${slow}\n")
+mcp_environment(environment "${hang}")
+set(hanging ${environment} "${CMAKE_COMMAND}" "-DBASE=${base}" "-DCLI=${CLI}"
+  "-DROOT=${root}")
+set(script -P "${SCRIPTS}/mcp_hanging.cmake")
+execute_process(
+  COMMAND ${hanging} -DNAME=cancel -DWAIT=2 -DLIMIT=120000 ${script}
+  COMMAND ${hanging} -DNAME=limit -DWAIT=3 -DLIMIT=1000 ${script}
+  COMMAND ${hanging} -DNAME=close -DWAIT=0 -DLIMIT=120000 ${script}
+  RESULTS_VARIABLE results ERROR_VARIABLE hanging_err TIMEOUT 90)
+cp_assert_eq("${results}" "0;0;0" "hanging sessions (${hanging_err})")
+
+hanging_result(cancel)
 expect_lines(2 "cancel")
 expect_no_text([=["id":1,]=] "no answer after a cancellation")
 expect_text([=["id":3,"result":{}}]=] "ping during the operation")
@@ -237,14 +245,14 @@ if(elapsed GREATER 15)
   cp_fail("the cancellation took ${elapsed} seconds")
 endif()
 
-hanging_session("--time-limit-ms;1000" "${slow}\n${fast}\n" "${ping_3}\n" 3)
+hanging_result(limit)
 expect_lines(3 "time limit")
 expect_text([=["reason":"operation_time_limit"]=] "time limit")
 expect_text([=["exit_status":6,"complete":false,"verdict":"error"]=]
   "time limit")
 expect_text([=["id":2,"result":{"resultType"]=] "call after the time limit")
 
-hanging_session("" "${slow}\n" "${slow}\n" 0)
+hanging_result(close)
 expect_text([=["id":1,"error":{"code":-32600]=] "ID in progress")
 expect_text([=["id":1,"error":{"code":-31001]=] "end of input")
 if(elapsed LESS 8 OR elapsed GREATER 25)
