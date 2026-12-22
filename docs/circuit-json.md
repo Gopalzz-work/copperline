@@ -156,7 +156,7 @@ Numeric value range errors return `malformed_number`. Input size, record count, 
 
 `CpCircuitInspectRequest` has `path` (required local file path) and optional `root`. When `root` is non-NULL it must be a readable directory that can be listed, the input must resolve inside that canonical root and the opened file handle must also resolve inside it. An unreadable or non-listable root returns `invalid_path` with an empty graph. `CpCircuitInspect` holds fixed workspace, graph, error and input storage. Keep it out of small thread stacks. `cp_circuit_inspect_init` clears graph, error and input state. Separate concurrent inspections need separate storage.
 
-File rejection reasons use `CP_STATUS_INPUT`, category `invalid_input`, a message and non-empty recovery text. Every rejection leaves the graph empty:
+File rejection reasons use `CP_STATUS_INPUT`, category `invalid_input`, a message and non-empty recovery text. Every rejection leaves the graph empty. The first failure sets the reason: an input over the read budget stays `limit_exceeded` when its close also fails:
 
 | Reason | Meaning |
 | --- | --- |

@@ -10,7 +10,8 @@
 enum {
     REPORT_CAP = 2 * 1024 * 1024,
     ORACLE_CAP = 32768,
-    BLOCK_CAP = 4096
+    BLOCK_CAP = 4096,
+    STORAGE_ATTEMPTS = 1024
 };
 
 typedef struct {
@@ -20,6 +21,12 @@ typedef struct {
     char scratch[CP_CIRCUIT_MAX_BYTES + 2U];
     char expected[ORACLE_CAP];
 } TestEnv;
+
+/* Temporary storage owned by one test invocation. */
+typedef struct {
+    char dir[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+} TempStorage;
 
 typedef struct {
     const char *path;
@@ -820,15 +827,14 @@ static int capacity_text_cases(TestEnv *env)
     return 0;
 }
 
-static int temp_input_path(char out[CP_PATH_CAP], const char *dir)
+static int temp_base_path(char base[CP_PATH_CAP])
 {
-    char base[CP_PATH_CAP] = {0};
-    CpEnvResult found = cp_platform_env_get("TMPDIR", base, sizeof base);
+    CpEnvResult found = cp_platform_env_get("TMPDIR", base, CP_PATH_CAP);
     if (found == CP_ENV_ABSENT) {
-        found = cp_platform_env_get("TEMP", base, sizeof base);
+        found = cp_platform_env_get("TEMP", base, CP_PATH_CAP);
     }
     if (found == CP_ENV_ABSENT) {
-        found = cp_platform_env_get("TMP", base, sizeof base);
+        found = cp_platform_env_get("TMP", base, CP_PATH_CAP);
     }
     if (found == CP_ENV_OVER_LIMIT) {
         return fail_text("temp path", "temp directory variable too long");
@@ -836,27 +842,67 @@ static int temp_input_path(char out[CP_PATH_CAP], const char *dir)
     if (found == CP_ENV_ABSENT) {
         const char *fallback = cp_platform_path_kind("/tmp") == CP_FS_DIR
             ? "/tmp" : ".";
-        if (!cp_copy(base, sizeof base, fallback)) {
+        if (!cp_copy(base, CP_PATH_CAP, fallback)) {
             return fail_text("temp path", "temp fallback failed");
         }
     }
+    return 0;
+}
+
+static int storage_name(char name[CP_NAME_CAP], const char *dir,
+                        unsigned attempt)
+{
     uint64_t hash = 14695981039346656037ULL;
     cp_hash_fnv1a_text(&hash, dir);
     char suffix[32] = {0};
     if (!cp_hash_format(suffix, hash)) {
-        return fail_text("temp path", "hash format failed");
+        return fail_text("temp storage", "hash format failed");
     }
-    char name[CP_NAME_CAP] = {0};
     CpText text;
-    cp_text_init(&text, name, sizeof name);
-    cp_text_add(&text, "copperline-circuit-inspect-limit-");
+    cp_text_init(&text, name, CP_NAME_CAP);
+    cp_text_add(&text, "copperline-circuit-inspect-");
     cp_text_add(&text, suffix);
-    cp_text_add(&text, ".tmp");
-    if (text.failed) {
-        return fail_text("temp path", "temp name too long");
+    cp_text_char(&text, '-');
+    cp_text_uint(&text, (unsigned long long)attempt);
+    return text.failed ? fail_text("temp storage", "temp name too long") : 0;
+}
+
+/* Create one directory that belongs to this invocation. Directory creation is
+ * exclusive on POSIX and Windows: an existing entry, from a concurrent run or
+ * an interrupted one, moves to the next bounded name and is never reused. */
+static int storage_acquire(TempStorage *storage, const char *dir)
+{
+    *storage = (TempStorage){{0}, {0}};
+    char base[CP_PATH_CAP] = {0};
+    if (temp_base_path(base) != 0) {
+        return 1;
     }
-    if (!cp_path_join(out, base, name)) {
-        return fail_text("temp path", "temp path join failed");
+    for (unsigned attempt = 0U; attempt < STORAGE_ATTEMPTS; ++attempt) {
+        char name[CP_NAME_CAP] = {0};
+        if (storage_name(name, dir, attempt) != 0) {
+            return 1;
+        }
+        if (!cp_path_join(storage->dir, base, name)
+            || !cp_path_join(storage->path, storage->dir, "input.json")) {
+            return fail_text("temp storage", "temp path join failed");
+        }
+        CpDirResult made = cp_platform_mkdir(storage->dir);
+        if (made == CP_DIR_OK) {
+            return 0;
+        }
+        if (made != CP_DIR_EXISTS) {
+            return fail_text("temp storage", "temp directory create failed");
+        }
+    }
+    return fail_text("temp storage", "no free temp directory name");
+}
+
+/* Remove only the file and directory of this invocation. */
+static int storage_release(const TempStorage *storage)
+{
+    bool removed = cp_platform_unlink(storage->path);
+    if (!cp_platform_rmdir(storage->dir) || !removed) {
+        return fail_text("temp storage", "temp storage remove failed");
     }
     return 0;
 }
@@ -897,38 +943,78 @@ static int write_capacity_temp(const char *path, size_t total)
     return 0;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static int expect_file_at_budget(TestEnv *env, const char *path,
+                                 const char *label)
+{
+    CpCircuitInspectRequest request;
+    request.path = path;
+    request.root = NULL;
+    if (!cp_circuit_inspect_file(&request, &env->inspect)) {
+        return fail_import(label, &env->inspect.error);
+    }
+    if (env->inspect.graph.component_count != 1U
+        || env->inspect.graph.pin_count != 1U) {
+        return fail_text(label, "unexpected graph");
+    }
+    return 0;
+}
+
 static int capacity_file_case(TestEnv *env, const char *dir)
 {
-    char path[CP_PATH_CAP] = {0};
-    if (temp_input_path(path, dir) != 0) {
+    TempStorage storage;
+    if (storage_acquire(&storage, dir) != 0) {
         return 1;
     }
-    int status = write_capacity_temp(path, (size_t)CP_CIRCUIT_MAX_BYTES);
+    int status = write_capacity_temp(storage.path,
+                                     (size_t)CP_CIRCUIT_MAX_BYTES);
     if (status == 0) {
-        CpCircuitInspectRequest request;
-        request.path = path;
-        request.root = NULL;
-        if (!cp_circuit_inspect_file(&request, &env->inspect)) {
-            status = fail_import("file at byte budget", &env->inspect.error);
-        } else if (env->inspect.graph.component_count != 1U
-                   || env->inspect.graph.pin_count != 1U) {
-            status = fail_text("file at byte budget", "unexpected graph");
-        }
+        status = expect_file_at_budget(env, storage.path,
+                                       "file at byte budget");
     }
     if (status == 0) {
-        status = write_capacity_temp(path,
+        status = write_capacity_temp(storage.path,
                                      (size_t)CP_CIRCUIT_MAX_BYTES + 1U);
     }
     if (status == 0) {
         status = expect_file_error(env, "file over byte budget",
-                                   "limit_exceeded", path, NULL);
+                                   "limit_exceeded", storage.path, NULL);
     }
-    int removed = remove(path);
-    if (removed != 0 && status == 0) {
-        status = fail_text("file over byte budget",
-                           "temp file remove failed");
+    int released = storage_release(&storage);
+    return status != 0 ? status : released;
+}
+
+/* Interleave two invocations that share the temporary directory and the
+ * fixture directory. Neither may see, replace or remove the other's input. */
+static int run_storage_isolation(TestEnv *env, const char *dir)
+{
+    TempStorage first;
+    TempStorage second;
+    if (storage_acquire(&first, dir) != 0) {
+        return 1;
     }
-    return status;
+    if (storage_acquire(&second, dir) != 0) {
+        return 1 + storage_release(&first);
+    }
+    int failures = 0;
+    if (strcmp(first.path, second.path) == 0) {
+        failures += fail_text("storage isolation",
+                              "concurrent runs share one input path");
+    }
+    failures += write_capacity_temp(first.path, (size_t)CP_CIRCUIT_MAX_BYTES);
+    failures += write_capacity_temp(second.path,
+                                    (size_t)CP_CIRCUIT_MAX_BYTES + 1U);
+    failures += expect_file_at_budget(env, first.path,
+                                      "first run after second write");
+    failures += expect_file_error(env, "second run over budget",
+                                  "limit_exceeded", second.path, NULL);
+    failures += storage_release(&second);
+    failures += expect_file_at_budget(env, first.path,
+                                      "first run after second cleanup");
+    failures += storage_release(&first);
+    /* A concurrent run may take a released name at once, so do not test the
+     * released paths here. storage_release checks its own removal. */
+    return failures;
 }
 
 static int null_request_pointer_case(TestEnv *env)
@@ -1211,6 +1297,7 @@ int main(int argc, char **argv)
         run_multi_unit,
         run_open_pin,
         run_invalid_capacity,
+        run_storage_isolation,
         run_json_escaping,
         run_output_failure
     };

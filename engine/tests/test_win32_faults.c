@@ -868,8 +868,8 @@ static int expect_circuit_inspect_ok(const char *path, const char *label)
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static int expect_circuit_inspect_unreadable(const char *path,
-                                             const char *label)
+static int expect_circuit_inspect_error(const char *path, const char *reason,
+                                        const char *label)
 {
     CpCircuitInspectRequest request;
     request.path = path;
@@ -877,7 +877,7 @@ static int expect_circuit_inspect_unreadable(const char *path,
     if (cp_circuit_inspect_file(&request, &g_circuit_inspect)
         || g_circuit_inspect.error.status != CP_STATUS_INPUT
         || strcmp(g_circuit_inspect.error.category, "invalid_input") != 0
-        || strcmp(g_circuit_inspect.error.reason, "unreadable_input") != 0
+        || strcmp(g_circuit_inspect.error.reason, reason) != 0
         || g_circuit_inspect.error.message[0] == '\0'
         || g_circuit_inspect.error.recovery[0] == '\0'
         || g_circuit_inspect.graph.component_count != 0U
@@ -897,6 +897,67 @@ static int expect_circuit_close_count(unsigned expected, const char *label)
     return 0;
 }
 
+static int write_circuit_sized_file(const char *path, size_t total,
+                                    const char *label)
+{
+    char block[1024];
+    for (size_t i = 0U; i < sizeof block; ++i) {
+        block[i] = ' ';
+    }
+    size_t used = strlen(CIRCUIT_FILE_JSON);
+    if (total < used) {
+        return fail_text(label, "sized fixture too small");
+    }
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return fail_text(label, "sized fixture open failed");
+    }
+    bool ok = fwrite(CIRCUIT_FILE_JSON, 1U, used, file) == used;
+    for (size_t step = 0U; ok && used < total
+         && step <= (size_t)CP_CIRCUIT_MAX_BYTES / sizeof block + 1U; ++step) {
+        size_t chunk = total - used < sizeof block ? total - used : sizeof block;
+        ok = fwrite(block, 1U, chunk, file) == chunk;
+        used += chunk;
+    }
+    ok = (bool)(fclose(file) == 0 && ok && used == total);
+    return ok ? 0 : fail_text(label, "sized fixture write failed");
+}
+
+/* The first failure wins: an over-budget read stays limit_exceeded when the
+ * single close attempt fails too. */
+static int run_circuit_limit_close_test(const char *path)
+{
+    static const struct {
+        const char *label;
+        const char *reason;
+        size_t extra;
+        bool fail_close;
+    } cases[] = {
+        {"windows circuit at budget, clean close", NULL, 0U, false},
+        {"windows circuit at budget, failed close", "unreadable_input", 0U, true},
+        {"windows circuit over budget, clean close", "limit_exceeded", 1U, false},
+        {"windows circuit over budget, failed close", "limit_exceeded", 1U, true}
+    };
+    int failure = 0;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *label = cases[i].label;
+        if (write_circuit_sized_file(path,
+                (size_t)CP_CIRCUIT_MAX_BYTES + cases[i].extra, label) != 0) {
+            return failure + 1;
+        }
+        cp_test_reset_file_close_count();
+        if (cases[i].fail_close) {
+            cp_test_fail_next_file_close();
+        }
+        failure += cases[i].reason == NULL
+            ? expect_circuit_inspect_ok(path, label)
+            : expect_circuit_inspect_error(path, cases[i].reason, label);
+        failure += expect_circuit_close_count(1U, label);
+    }
+    cp_test_reset_file_close_count();
+    return failure;
+}
+
 static int run_circuit_file_fault_test(void)
 {
     const char *label = "windows circuit inspect file failures";
@@ -912,19 +973,22 @@ static int run_circuit_file_fault_test(void)
     failures += expect_circuit_close_count(1U, "windows circuit inspect control");
     cp_test_reset_file_close_count();
     cp_test_fail_next_file_read();
-    failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_inspect_error(path, "unreadable_input",
+                                             label);
     failures += expect_circuit_close_count(1U, "windows circuit inspect read failure");
     cp_test_reset_file_close_count();
     failures += expect_circuit_inspect_ok(path, label);
     failures += expect_circuit_close_count(1U, "windows circuit inspect read control");
     cp_test_reset_file_close_count();
     cp_test_fail_next_file_close();
-    failures += expect_circuit_inspect_unreadable(path, label);
+    failures += expect_circuit_inspect_error(path, "unreadable_input",
+                                             label);
     failures += expect_circuit_close_count(1U, "windows circuit inspect close failure");
     cp_test_reset_file_close_count();
     failures += expect_circuit_inspect_ok(path, label);
     failures += expect_circuit_close_count(1U, "windows circuit inspect close control");
     cp_test_reset_file_close_count();
+    failures += run_circuit_limit_close_test(path);
     remove_quiet(path, false);
     remove_quiet(dir, true);
     return failures;

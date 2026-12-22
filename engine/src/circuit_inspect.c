@@ -101,7 +101,8 @@ static bool read_and_import(CpCircuitInspect *inspect, CpPlatformFile *file)
     size_t length = 0U;
     ReadOutcome status = read_circuit_file(inspect, file, &length);
     bool closed = cp_platform_file_close(file);
-    if (status == READ_LIMIT && closed) {
+    /* The first failure wins: a later close failure does not hide the limit. */
+    if (status == READ_LIMIT) {
         return inspect_fail(inspect, "limit_exceeded",
             "The Circuit JSON input file exceeds the documented 1 MiB budget.",
             RECOVERY_LIMIT);

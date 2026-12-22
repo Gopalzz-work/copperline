@@ -345,6 +345,67 @@ static int circuit_inspect_root_case(const char *dir, const char *path,
     return failure;
 }
 
+static int write_circuit_sized_file(const char *path, size_t total,
+                                    const char *label)
+{
+    char block[1024];
+    for (size_t i = 0U; i < sizeof block; ++i) {
+        block[i] = ' ';
+    }
+    size_t used = strlen(CIRCUIT_FILE_JSON);
+    if (total < used) {
+        return fail_text(label, "sized fixture too small");
+    }
+    FILE *file = fopen(path, "wb");
+    if (file == NULL) {
+        return fail_text(label, "sized fixture open failed");
+    }
+    bool ok = fwrite(CIRCUIT_FILE_JSON, 1U, used, file) == used;
+    for (size_t step = 0U; ok && used < total
+         && step <= (size_t)CP_CIRCUIT_MAX_BYTES / sizeof block + 1U; ++step) {
+        size_t chunk = total - used < sizeof block ? total - used : sizeof block;
+        ok = fwrite(block, 1U, chunk, file) == chunk;
+        used += chunk;
+    }
+    ok = (bool)(fclose(file) == 0 && ok && used == total);
+    return ok ? 0 : fail_text(label, "sized fixture write failed");
+}
+
+/* The first failure wins: an over-budget read stays limit_exceeded when the
+ * single close attempt fails too. */
+static int run_circuit_limit_close_test(const char *path)
+{
+    static const struct {
+        const char *label;
+        const char *reason;
+        size_t extra;
+        bool fail_close;
+    } cases[] = {
+        {"circuit at budget, clean close", NULL, 0U, false},
+        {"circuit at budget, failed close", "unreadable_input", 0U, true},
+        {"circuit over budget, clean close", "limit_exceeded", 1U, false},
+        {"circuit over budget, failed close", "limit_exceeded", 1U, true}
+    };
+    int failure = 0;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const char *label = cases[i].label;
+        if (write_circuit_sized_file(path,
+                (size_t)CP_CIRCUIT_MAX_BYTES + cases[i].extra, label) != 0) {
+            return failure + 1;
+        }
+        cp_test_reset_faults();
+        if (cases[i].fail_close) {
+            cp_test_fail_next_file_close();
+        }
+        failure += cases[i].reason == NULL
+            ? expect_circuit_inspect_ok(path, label)
+            : expect_circuit_inspect_file_error(path, NULL, cases[i].reason, label);
+        failure += expect_circuit_close_count(1U, label);
+    }
+    cp_test_reset_faults();
+    return failure;
+}
+
 static int run_circuit_file_fault_test(void)
 {
     const char *label = "circuit inspect file failures";
@@ -380,6 +441,7 @@ static int run_circuit_file_fault_test(void)
     failure += expect_circuit_close_count(1U, "circuit inspect close control");
     cp_test_reset_faults();
     failure += circuit_inspect_root_case(dir, path, label);
+    failure += run_circuit_limit_close_test(path);
     if (unlink(path) != 0) {
         failure += fail_text(label, "unlink failed");
     }
