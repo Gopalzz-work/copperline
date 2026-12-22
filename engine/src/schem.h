@@ -33,15 +33,12 @@ typedef struct {
     char subject[CP_SCHEM_SUBJECT_CAP];
 } CpSchemError;
 
-/* circuit is the pin number of the circuit, or 0 when the physical number is
- * not a number that the circuit can have. */
 typedef struct {
     char number[CP_PART_NUMBER_CAP];
     char function[CP_PART_NAME_CAP];
     CpPinType type;
     CpPolarity polarity;
     unsigned unit;
-    unsigned circuit;
     bool exposed_pad;
     bool no_connect;
 } CpSchemRecordPin;
@@ -210,9 +207,9 @@ bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
 /* The local net of a graph net in this sheet, or CP_SCHEM_NONE. */
 int cp_schem_local_net(const CpSchematic *design, const CpSchemSheet *sheet,
                        size_t net);
-/* The graph pin of a component with this circuit pin number, or NONE. */
+/* The graph pin of a component with this physical number, or NONE. */
 int cp_schem_graph_pin(const CpSchematic *design, size_t component,
-                       unsigned number);
+                       const char *number);
 /* The component with this display reference in the instance at path, or NONE
  * when there is no such component or more than one. */
 int cp_schem_counterpart(const CpSchematic *design, const char *path,

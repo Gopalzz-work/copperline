@@ -208,7 +208,11 @@ static void write_open(CpJsonWriter *w, const char *key, const CpSchematic *d,
         cp_json_write_text(w, "port", pin->source_port_id);
         cp_json_write_text(w, "reference",
                            d->components[pin->component_index].reference);
-        cp_json_write_uint(w, "pin", (unsigned long long)pin->pin_number);
+        if (d->graph.components[pin->component_index].stated_numbers) {
+            cp_json_write_text(w, "pin", pin->number);
+        } else {
+            cp_json_write_uint(w, "pin", (unsigned long long)pin->pin_number);
+        }
         cp_json_write_end(w);
     }
     cp_json_write_end(w);

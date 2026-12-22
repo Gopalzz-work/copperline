@@ -44,6 +44,8 @@ typedef struct {
 } Harness;
 
 extern Harness harness;
+/* The switch gets textual pin numbers such as A10. */
+extern bool harness_grid;
 
 /* Read one file of the repository into out. */
 bool harness_load(const char *path, char *out, size_t cap);

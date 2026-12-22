@@ -178,18 +178,21 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | --- | --- |
 | Canonical path | 1024 bytes |
 | Environment value | 8192 bytes |
-| Name, library ID, footprint, UUID, version, commit | 128, 128, 192, 64, 32, 64 bytes |
+| File name, footprint, UUID, version, commit | 128, 192, 64, 32, 64 bytes |
+| Reference, value, label name, sheet name, title | 512 bytes each. This is 127 characters of any script |
+| Library ID | 256 bytes |
 | Instance path, sheet file path | 512 bytes each |
 | Error message, recovery, summary | 512 bytes each |
 | `.kicad_pro` read | 65536 bytes |
-| Schematic sheet read | 131072 bytes, maximum 32 sheets |
+| Schematic sheet read | 16777216 bytes, maximum 256 sheets |
 | Recorded profile read | 8192 bytes |
 | Library template table read | 262144 bytes |
 | Stock symbol or footprint read | 8388608 bytes |
 | JSON nesting | 32 levels |
 | S-expression nesting | 32 levels; symbol/sheet instance nesting 15 levels |
-| S-expression tokens per document or group loop | 262144 |
-| Inventory | 128 parts, 256 labels, 64 unique nets |
+| S-expression tokens in one sheet | 4194304 |
+| JSON tokens, and S-expression tokens in one library file | 262144 |
+| Inventory | 2048 parts, 16384 labels, 1024 unique nets |
 | Candidate installations | 8 candidates from 16 discovered paths |
 | Directory scan names | 128 entries |
 | `PATH` entries scanned | 64 per platform adapter |
@@ -198,15 +201,27 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Subprocess command line (Windows) | 8192 bytes |
 | Subprocess timeout | 100 to 60000 ms; default 10000 ms |
 
-Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget. The subprocess argument budget counts `argv[0]`: a NULL-terminated vector of up to 8 arguments is accepted, and a 9th argument fails closed before launch.
+Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. A text that is too long gives `limit_exceeded`. It is never cut. Project file names and directory entry names use the 128-byte name budget. The buffers are static. They have about 330 MB of address space, and the system gives memory only for the part that a project uses. The subprocess argument budget counts `argv[0]`: a NULL-terminated vector of up to 8 arguments is accepted, and a 9th argument fails closed before launch.
 
-Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
+Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8, control characters in names, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
 
 The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and settles the owned process group before returning a probe result. On Linux, settlement scans `/proc` with an 8192-entry scan cap, a 65536-entry total work budget across retries and a 500 ms retry window; an exhausted or unreliable scan fails closed as a failed probe instead of reporting success. Temporary capture files are outside the project and library trees, and containment compares canonical paths.
 
 On POSIX, every `copperline` command catches SIGPIPE, so an output pipe without a reader gives exit `1`. The engine does not ignore the signal, because `kicad-cli` would inherit that. The child receives the SIGPIPE disposition of the caller.
 
 SIGHUP, SIGINT, SIGQUIT and SIGTERM stop a running `kicad-cli` and its process group, and then the command ends by that signal. The command repeats the kill until no process of the group runs, because a process that starts during a kill can escape it. This takes at most about one second. An ignored signal stays ignored. SIGKILL cannot be caught, so a running `kicad-cli` then continues until it ends by itself.
+
+## Texts
+
+These rules apply to `inspect`, `roundtrip` and the MCP tools.
+
+- **Input.** A text of a project is valid UTF-8. An invalid byte, an overlong form, a surrogate and a value above U+10FFFF are refused with `malformed_sheet` or `invalid_json`. A name must not contain a control character (U+0000 to U+001F, U+007F to U+009F). A `Value` can contain a tab and a line end, because KiCad permits them.
+- **Escapes.** KiCad writes `\"`, `\\`, `\n` and `\r` in a sheet. The reader decodes them, and an edit writes them.
+- **Comparison.** Names are equal only if their bytes are equal after decoding. There is no Unicode normalization: `é` as one character and `e` with a combining accent are two names. KiCad 10 also makes two nets of them. Upper case and lower case are different.
+- **KiCad name escapes.** KiCad writes `/` in a label name as `{slash}`. `inspect` reports the text of the file and does not change `{slash}`. A net in the netlist of KiCad also has the path of its sheet before the name.
+- **Reports.** A report is valid UTF-8 JSON. A character without a visible mark, a blank that is not a space, and a character that changes the direction of the text are written as `\u` escapes, for example `\u202e`. A JSON parser gives the original text. A person who reads the report sees the escape.
+- **Paths.** On Linux and macOS, a path can contain each UTF-8 character except a control character and `"`. On Windows, the command line and the paths use ASCII only. Other characters are refused before the command does anything. Texts in the files have no such limit on Windows.
+- **KiCad.** `kicad-cli` cannot open a file whose name is not ASCII if the locale has no UTF-8. For `roundtrip --convert` with such a sheet, set a UTF-8 locale, for example `LC_ALL=C.UTF-8`.
 
 ## Redistributable fixture
 

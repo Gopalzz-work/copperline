@@ -52,6 +52,12 @@ bool cp_hash_format(char out[32], uint64_t hash);
 bool cp_is_hex(const char *text, size_t min_len, size_t max_len);
 bool cp_hex_equals_ci(const char *left, const char *right);
 int cp_string_compare(const char *left, const char *right);
+/* Compare digit groups as numbers, so that A2 is before A10. The result is 0
+ * only for equal texts. */
+int cp_natural_compare(const char *left, const char *right);
+/* A physical pin number: printable ASCII without a space, a quotation mark, a
+ * comma or a square bracket. KiCad uses these characters for pin lists. */
+bool cp_text_is_pin_number(const char *text);
 void cp_zero_bytes(void *object, size_t size);
 
 #endif

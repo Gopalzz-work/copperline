@@ -234,23 +234,30 @@ static bool read_instance(const Loader *l, int node)
     return true;
 }
 
-static bool read_pin(const Loader *l, int object, unsigned *out)
+/* An integer from 1 to 9999, or a text such as "A1". */
+static bool read_pin(const Loader *l, int object,
+                     char out[CP_CIRCUIT_PIN_TEXT_CAP])
 {
     int node = cp_json_tree_member(l->tree, object, "pin");
-    if (of_kind(l, node, CP_JSON_TOKEN_NUMBER) == NULL) {
-        return fail(l, node < 0 ? object : node,
-                    node < 0 ? "missing_field" : "malformed_field");
+    if (node < 0) {
+        return fail(l, object, "missing_field");
     }
     const char *text = cp_json_tree_text(l->tree, node);
-    unsigned value = 0U;
-    for (size_t i = 0U; text[i] != '\0'; ++i) {
-        if (text[i] < '0' || text[i] > '9' || i >= 4U) {
+    if (of_kind(l, node, CP_JSON_TOKEN_NUMBER) != NULL) {
+        bool good = (bool)(text[0] != '0');
+        for (size_t i = 0U; text[i] != '\0'; ++i) {
+            good = (bool)(good && text[i] >= '0' && text[i] <= '9' && i < 4U);
+        }
+        if (!good) {
             return fail(l, node, "invalid_value");
         }
-        value = value * 10U + (unsigned)(text[i] - '0');
+    } else if (of_kind(l, node, CP_JSON_TOKEN_STRING) == NULL) {
+        return fail(l, node, "malformed_field");
+    } else if (!cp_text_is_pin_number(text)) {
+        return fail(l, node, "invalid_value");
     }
-    *out = value;
-    return value > 0U ? true : fail(l, node, "invalid_value");
+    return cp_copy(out, CP_CIRCUIT_PIN_TEXT_CAP, text)
+        ? true : fail(l, node, "limit_exceeded");
 }
 
 static bool read_label(const Loader *l, int node)
@@ -266,7 +273,7 @@ static bool read_label(const Loader *l, int node)
         {"component", label->component, sizeof label->component, false}};
     if (!known(l, node, keys, COUNT_OF(keys))
         || !read_texts(l, node, fields, COUNT_OF(fields))
-        || !read_pin(l, node, &label->pin)) {
+        || !read_pin(l, node, label->pin)) {
         return false;
     }
     if (cp_schem_net_problem(label->name) != NULL) {

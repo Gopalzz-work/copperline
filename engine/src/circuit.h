@@ -21,6 +21,7 @@ enum {
     CP_CIRCUIT_MAX_UNITS = 32,
     CP_CIRCUIT_MAX_PIN_NUMBER = 9999,
     CP_CIRCUIT_ID_CAP = 64,
+    CP_CIRCUIT_PIN_TEXT_CAP = 16,
     CP_CIRCUIT_NAME_CAP = CP_NAME_CAP,
     CP_CIRCUIT_TYPE_CAP = CP_NAME_CAP,
     CP_CIRCUIT_INSTANCE_CAP = CP_INSTANCE_CAP,
@@ -32,11 +33,15 @@ typedef struct {
     char instance_path[CP_CIRCUIT_INSTANCE_CAP];
     char display_reference[CP_CIRCUIT_NAME_CAP];
     unsigned unit_count;
+    bool stated_numbers; /* A copperline_pin_numbers record names the pins. */
 } CpCircuitComponent;
 
 typedef struct {
     char source_port_id[CP_CIRCUIT_ID_CAP];
     unsigned pin_number;
+    /* The physical number, for example A1. Without a copperline_pin_numbers
+     * record it is the decimal text of pin_number. */
+    char number[CP_CIRCUIT_PIN_TEXT_CAP];
     unsigned unit;
     unsigned component_index;
     int net_index; /* -1 when the pin has no trace. */
@@ -108,6 +113,12 @@ typedef struct {
 } CpCircuitUnitPinRecord;
 
 typedef struct {
+    char component_id[CP_CIRCUIT_ID_CAP];
+    unsigned pin_number; /* 0 when the entry does not state it. */
+    char number[CP_CIRCUIT_PIN_TEXT_CAP];
+} CpCircuitPinTextRecord;
+
+typedef struct {
     CpCircuitGroupRecord groups[CP_CIRCUIT_MAX_GROUPS];
     size_t group_count;
     CpCircuitComponentRecord components[CP_CIRCUIT_MAX_COMPONENTS];
@@ -122,6 +133,10 @@ typedef struct {
     size_t unit_pin_count;
     char mapping_ids[CP_CIRCUIT_MAX_COMPONENTS][CP_CIRCUIT_ID_CAP];
     size_t mapping_count;
+    CpCircuitPinTextRecord pin_texts[CP_CIRCUIT_MAX_PINS];
+    size_t pin_text_count;
+    char numbered_ids[CP_CIRCUIT_MAX_COMPONENTS][CP_CIRCUIT_ID_CAP];
+    size_t numbered_count;
     /* Bounded decoded scratch for overlong type classification and builder
      * error detection. */
     char type_text[CP_CIRCUIT_MAX_BYTES + 1U];

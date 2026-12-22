@@ -382,7 +382,7 @@ static bool add_pin(Placer *p, size_t component, size_t index) // NOLINT(bugpron
     const CpSchemSymbolPin *pin =
         &d->symbol_pins[part->symbol_pin_start + index];
     int graph = cp_schem_graph_pin(d, component,
-                                   d->record_pins[pin->record].circuit);
+                                   d->record_pins[pin->record].number);
     if (graph < 0 || p->contact_count >= (size_t)MAX_UNIT_PINS) {
         return limit(p);
     }
@@ -435,10 +435,10 @@ static size_t next_component(const Placer *p, int last)
             continue;
         }
         const char *name = d->components[i].reference;
-        bool after = (bool)(last < 0 || cp_schem_natural_compare(name,
+        bool after = (bool)(last < 0 || cp_natural_compare(name,
             d->components[last].reference) > 0);
         if (after && (best == d->graph.component_count
-                      || cp_schem_natural_compare(name,
+                      || cp_natural_compare(name,
                             d->components[best].reference) < 0)) {
             best = i;
         }

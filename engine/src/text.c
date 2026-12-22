@@ -707,3 +707,69 @@ void cp_zero_bytes(void *object, size_t size)
         bytes[i] = 0U;
     }
 }
+
+static bool is_digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+/* Compare the numbers at the two places and step over them. */
+static int compare_numbers(const char **left, const char **right)
+{
+    while (**left == '0' && is_digit((*left)[1])) {
+        (*left)++;
+    }
+    while (**right == '0' && is_digit((*right)[1])) {
+        (*right)++;
+    }
+    int order = 0;
+    while (is_digit(**left) && is_digit(**right)) {
+        if (order == 0 && **left != **right) {
+            order = **left < **right ? -1 : 1;
+        }
+        (*left)++;
+        (*right)++;
+    }
+    if (is_digit(**left) != is_digit(**right)) {
+        return is_digit(**left) ? 1 : -1;
+    }
+    return order;
+}
+
+int cp_natural_compare(const char *left, const char *right)
+{
+    const char *a = left;
+    const char *b = right;
+    while (*a != '\0' && *b != '\0') {
+        int order = 0;
+        if (is_digit(*a) && is_digit(*b)) {
+            order = compare_numbers(&a, &b);
+        } else {
+            order = (int)(unsigned char)*a - (int)(unsigned char)*b;
+            a++;
+            b++;
+        }
+        if (order != 0) {
+            return order < 0 ? -1 : 1;
+        }
+    }
+    if (*a != *b) {
+        return *a == '\0' ? -1 : 1;
+    }
+    /* 01 and 1 are equal numbers, but not equal texts. */
+    return cp_string_compare(left, right);
+}
+
+bool cp_text_is_pin_number(const char *text)
+{
+    size_t i = 0U;
+    for (; text[i] != '\0'; ++i) {
+        unsigned char c = (unsigned char)text[i];
+        if (c <= 32U || c > 126U || c == (unsigned char)'"'
+            || c == (unsigned char)'[' || c == (unsigned char)']'
+            || c == (unsigned char)',') {
+            return false;
+        }
+    }
+    return (bool)(i > 0U);
+}

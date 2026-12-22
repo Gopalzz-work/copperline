@@ -193,6 +193,10 @@ static void write_pin(Cw *w, const CpCircuitGraph *graph,
         part->source_component_id, sizeof part->source_component_id});
     cw_uint_field(w, &first, "pin_number",
                   (unsigned long long)pin->pin_number);
+    if (part->stated_numbers) {
+        cw_str_field(w, &first, &(CwStrField){"number", pin->number,
+                                              sizeof pin->number});
+    }
     cw_str_field(w, &first, &(CwStrField){"source_port_id",
         pin->source_port_id, sizeof pin->source_port_id});
     cw_uint_field(w, &first, "unit", (unsigned long long)pin->unit);
@@ -224,6 +228,10 @@ static void write_pin_ref(Cw *w, const CpCircuitGraph *graph,
         part->source_component_id, sizeof part->source_component_id});
     cw_uint_field(w, &first, "pin_number",
                   (unsigned long long)pin->pin_number);
+    if (part->stated_numbers) {
+        cw_str_field(w, &first, &(CwStrField){"number", pin->number,
+                                              sizeof pin->number});
+    }
     cw_char(w, '}');
 }
 

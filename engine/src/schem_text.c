@@ -163,53 +163,6 @@ bool cp_schem_same_name(const char *left, const char *right)
     return (bool)(left[i] == '\0' && right[i] == '\0');
 }
 
-/* Compare the numbers at the two places and step over them. */
-static int compare_numbers(const char **left, const char **right)
-{
-    while (**left == '0' && digit((*left)[1])) {
-        (*left)++;
-    }
-    while (**right == '0' && digit((*right)[1])) {
-        (*right)++;
-    }
-    int order = 0;
-    while (digit(**left) && digit(**right)) {
-        if (order == 0 && **left != **right) {
-            order = **left < **right ? -1 : 1;
-        }
-        (*left)++;
-        (*right)++;
-    }
-    if (digit(**left) != digit(**right)) {
-        return digit(**left) ? 1 : -1;
-    }
-    return order;
-}
-
-int cp_schem_natural_compare(const char *left, const char *right)
-{
-    const char *a = left;
-    const char *b = right;
-    while (*a != '\0' && *b != '\0') {
-        int order = 0;
-        if (digit(*a) && digit(*b)) {
-            order = compare_numbers(&a, &b);
-        } else {
-            order = (int)(unsigned char)*a - (int)(unsigned char)*b;
-            a++;
-            b++;
-        }
-        if (order != 0) {
-            return order < 0 ? -1 : 1;
-        }
-    }
-    if (*a != *b) {
-        return *a == '\0' ? -1 : 1;
-    }
-    /* 01 and 1 are equal numbers, but not equal texts. */
-    return cp_string_compare(left, right);
-}
-
 size_t cp_schem_columns(const char *text)
 {
     size_t columns = 0U;

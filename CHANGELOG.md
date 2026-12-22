@@ -33,6 +33,11 @@
 - Corrected the stop of a running `kicad-cli` on POSIX. The command repeats the kill until no process of the group runs, SIGQUIT also stops it, and no kill goes to a group after its end.
 - Added `copperline generate schematic <plan.json> --output <new-directory>`. It writes an editable KiCad 10 project from a Circuit JSON file and part records: a root sheet, reused child sheets with their own references, multi-unit symbols, wires, junctions, labels, no-connect marks and power flags. It places official symbols without a change. It generates a symbol in the project library only for a confirmed miss, and it says when the miss rests on the statement of a reviewer. It finds the nets again from the staged files and compares them with the input before publication. `--previous` keeps earlier local symbols, and changed evidence needs a decision about a preview. [Issue #12](https://github.com/Gopalzz-work/copperline/issues/12).
 - Changed the part search: an installed library that has no symbols makes the search incomplete (`library_empty`). Before, an empty library could support a confirmed miss.
+- `inspect`, `roundtrip` and the MCP tools accept each valid UTF-8 text and the escapes that KiCad writes, for example `4k7 "1%"` or `10 µF`. `--edit-value` accepts the same texts. Reports show hidden characters and direction controls as `\u` escapes. Names compare by bytes, without Unicode normalization.
+- Raised the limits of `inspect` and `roundtrip` to the output of `generate schematic`: 256 sheets, 2048 symbols, 16 MiB for one sheet, 511 bytes for one text and 64 MiB for one copy.
+- Added physical pin numbers such as `A1` for BGA parts and connectors. The new Circuit JSON record `copperline_pin_numbers` states them, and `generate schematic` uses them in the symbols, the labels and the report. `A2` is before `A10`.
+- Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
+- `check part` needs about half of the time.
 
 ### Changed
 

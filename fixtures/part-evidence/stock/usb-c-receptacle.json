@@ -1,0 +1,266 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "ZQC-16",
+  "source": {
+    "title": "Copperline stock lookup test record, not a data sheet",
+    "locator": "docs/part-evidence.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "USB C receptacle",
+    "terminal_count": 17,
+    "pitch_mm": null,
+    "body_mm": [
+      8.94,
+      7.35
+    ],
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [
+      "USB_C_Receptacle_USB2.0_16P"
+    ],
+    "generic": []
+  },
+  "footprint": "Connector_USB:USB_C_Receptacle_GCT_USB4105-xx-A_16P_TopMnt_Horizontal",
+  "model": {
+    "applicable": false,
+    "reason": "Test record"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "A1",
+      "function": "GND",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A1"
+      ]
+    },
+    {
+      "number": "A4",
+      "function": "VBUS",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A4"
+      ]
+    },
+    {
+      "number": "A5",
+      "function": "CC1",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A5"
+      ]
+    },
+    {
+      "number": "A6",
+      "function": "D+",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A6"
+      ]
+    },
+    {
+      "number": "A7",
+      "function": "D-",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A7"
+      ]
+    },
+    {
+      "number": "A8",
+      "function": "SBU1",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A8"
+      ]
+    },
+    {
+      "number": "A9",
+      "function": "VBUS",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A9"
+      ]
+    },
+    {
+      "number": "A12",
+      "function": "GND",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "A12"
+      ]
+    },
+    {
+      "number": "B1",
+      "function": "GND",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B1"
+      ]
+    },
+    {
+      "number": "B4",
+      "function": "VBUS",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B4"
+      ]
+    },
+    {
+      "number": "B5",
+      "function": "CC2",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B5"
+      ]
+    },
+    {
+      "number": "B6",
+      "function": "D+",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B6"
+      ]
+    },
+    {
+      "number": "B7",
+      "function": "D-",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B7"
+      ]
+    },
+    {
+      "number": "B8",
+      "function": "SBU2",
+      "type": "bidirectional",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B8"
+      ]
+    },
+    {
+      "number": "B9",
+      "function": "VBUS",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B9"
+      ]
+    },
+    {
+      "number": "B12",
+      "function": "GND",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "B12"
+      ]
+    },
+    {
+      "number": "SH",
+      "function": "SHIELD",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "SH"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "min": 2.7,
+        "max": 5.5,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "max": 6,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

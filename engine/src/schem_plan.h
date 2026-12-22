@@ -37,7 +37,7 @@ typedef struct {
 typedef struct {
     char name[CP_NAME_CAP];
     char component[CP_NAME_CAP];
-    unsigned pin;
+    char pin[CP_CIRCUIT_PIN_TEXT_CAP]; /* The physical number. */
 } CpPlanLabel;
 
 typedef struct {

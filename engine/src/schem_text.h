@@ -27,8 +27,6 @@ bool cp_schem_stem_ok(const char *stem);
 bool cp_schem_sheet_stem(const char *path, char out[CP_STEM_CAP]);
 /* Compare two names. The case of ASCII letters makes no difference. */
 bool cp_schem_same_name(const char *left, const char *right);
-/* Compare two texts, and each group of digits as one number. */
-int cp_schem_natural_compare(const char *left, const char *right);
 /* The length of the text in characters, not in bytes. */
 size_t cp_schem_columns(const char *text);
 

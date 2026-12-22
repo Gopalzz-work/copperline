@@ -21,7 +21,8 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
   list(REMOVE_ITEM required_cases installed_real_kicad
     installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
     installed_unicode_texts_real_kicad installed_real_part_evidence
-    installed_schematic_real_kicad installed_schematic_real_local)
+    installed_schematic_real_kicad installed_schematic_real_local
+    installed_schematic_real_numbers)
 endif()
 
 function(cp_escape out_var input)

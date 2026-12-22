@@ -147,7 +147,7 @@ static int graph_pin(const Verify *v, size_t component, const char *number)
         const CpSchemPad *pad = &d->pads[part->pad_start + i];
         if (cp_text_is(pad->number, number)) {
             return cp_schem_graph_pin(d, component,
-                                      d->record_pins[pad->record].circuit);
+                                      d->record_pins[pad->record].number);
         }
     }
     return CP_SCHEM_NONE;

@@ -4,6 +4,7 @@
 #include "../src/text.h"
 
 Harness harness;
+bool harness_grid;
 
 static char record_text[262144];
 static char edit_buffer[HARNESS_STORE_CAP];
@@ -59,6 +60,24 @@ bool harness_fixture(const char *plan, const char *circuit)
     return harness_load(path, harness.circuit_text, HARNESS_TEXT_CAP);
 }
 
+/* Give the switch the numbers of a grid, for example A10. */
+static bool grid_numbers(void)
+{
+    static const char *const numbers[10] = {"B1", "A10", "A2", "A1", "C3",
+                                            "C1", "C2", "D1", "D2", "D10"};
+    bool good = harness_edit(record_text, sizeof record_text,
+                             "\"counterclockwise\"", "\"other\"");
+    for (int i = 10; i > 0; --i) {
+        char from[8];
+        char to[8];
+        (void)snprintf(from, sizeof from, "\"%d\"", i);
+        (void)snprintf(to, sizeof to, "\"%s\"", numbers[i - 1]);
+        good = (bool)(good && harness_edit(record_text, sizeof record_text,
+                                           from, to));
+    }
+    return good;
+}
+
 static bool load_record(const char *name)
 {
     static const char *const folders[] = {"fixtures/schematic",
@@ -70,6 +89,10 @@ static bool load_record(const char *name)
         char path[160];
         (void)snprintf(path, sizeof path, "%s/%s", folders[i], file);
         if (harness_load(path, record_text, sizeof record_text)) {
+            if (harness_grid && strcmp(name, "switch.json") == 0
+                && !grid_numbers()) {
+                return false;
+            }
             return (bool)(cp_part_record_load(record_text, strlen(record_text),
                 &harness.work.tree, &harness.check.record,
                 &harness.check.issues, &error) == CP_PART_LOAD_OK

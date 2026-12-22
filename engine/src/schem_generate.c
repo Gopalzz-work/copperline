@@ -37,20 +37,8 @@ static void put(char *out, size_t cap, const char *text)
 
 /* Statements of the record */
 
-static unsigned circuit_number(const char *text)
-{
-    unsigned value = 0U;
-    for (size_t i = 0U; text[i] != '\0'; ++i) {
-        if (text[i] < '0' || text[i] > '9' || (i == 0U && text[i] == '0')) {
-            return 0U;
-        }
-        value = value * 10U + (unsigned)(text[i] - '0');
-        if (value > (unsigned)CP_CIRCUIT_MAX_PIN_NUMBER) {
-            return 0U;
-        }
-    }
-    return value;
-}
+_Static_assert((int)CP_CIRCUIT_PIN_TEXT_CAP == (int)CP_PART_NUMBER_CAP,
+               "the circuit and the record have the same number texts");
 
 static bool take_pin(CpSchematic *d, CpSchemPart *part, const CpPartPin *pin,
                      CpSchemError *error)
@@ -67,19 +55,8 @@ static bool take_pin(CpSchematic *d, CpSchemPart *part, const CpPartPin *pin,
     out->unit = pin->unit;
     out->exposed_pad = pin->exposed_pad;
     out->no_connect = pin->no_connect;
-    out->circuit = circuit_number(pin->number);
     d->record_pin_count++;
     part->record_pin_count++;
-    if (out->circuit == 0U) {
-        char subject[CP_SCHEM_SUBJECT_CAP];
-        CpText text;
-        cp_text_init(&text, subject, sizeof subject);
-        cp_text_add(&text, part->id);
-        cp_text_add(&text, " pin ");
-        cp_text_add(&text, pin->number);
-        return cp_schem_refuse(error, "unsupported_pin_number", subject,
-            "Circuit JSON has decimal pin numbers only, so this pin cannot be joined.");
-    }
     return true;
 }
 
@@ -285,7 +262,7 @@ static int compare_slots(const CpSchematic *d, const Slot *a, const Slot *b)
     if (a->rank != b->rank) {
         return a->rank < b->rank ? -1 : 1;
     }
-    return cp_schem_natural_compare(d->pads[a->pad].number,
+    return cp_natural_compare(d->pads[a->pad].number,
                                     d->pads[b->pad].number);
 }
 
@@ -485,9 +462,9 @@ static bool next_pin(const CpSchematic *d, const Unit *unit, unsigned number,
         }
         const CpSchemPad *pad = &d->pads[unit->slots[side][slot].pad];
         if (d->record_pins[pad->record].unit == number
-            && cp_schem_natural_compare(pad->number, last) > 0
+            && cp_natural_compare(pad->number, last) > 0
             && (best == NULL
-                || cp_schem_natural_compare(pad->number, best) < 0)) {
+                || cp_natural_compare(pad->number, best) < 0)) {
             best = pad->number;
             place->side = side;
             place->slot = slot;

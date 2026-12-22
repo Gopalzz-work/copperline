@@ -286,7 +286,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_mcp_session \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
-  installed_schematic_real_kicad installed_schematic_real_local)
+  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_numbers)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac

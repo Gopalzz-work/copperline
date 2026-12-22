@@ -72,7 +72,7 @@ static bool refuse_pin(const Build *b, size_t pin, const char *reason, // NOLINT
     cp_text_char(&text, ' ');
     cp_text_add(&text, c->source_component_id);
     cp_text_add(&text, " pin ");
-    cp_text_uint(&text, (unsigned long long)p->pin_number);
+    cp_text_add(&text, p->number);
     return cp_schem_refuse(b->error, reason, subject, message);
 }
 
@@ -91,11 +91,11 @@ bool cp_schem_uuid(const CpSchematic *design, const char *kind, // NOLINT(bugpro
 }
 
 int cp_schem_graph_pin(const CpSchematic *design, size_t component, // NOLINT(bugprone-easily-swappable-parameters)
-                       unsigned number)
+                       const char *number)
 {
     for (size_t i = 0U; i < design->graph.pin_count; ++i) {
         if ((size_t)design->graph.pins[i].component_index == component
-            && design->graph.pins[i].pin_number == number) {
+            && cp_text_is(design->graph.pins[i].number, number)) {
             return (int)i;
         }
     }
@@ -115,12 +115,12 @@ static bool pins_agree(const Build *b, size_t index, const CpSchemPart *part)
         }
         bool known = false;
         for (size_t k = 0U; k < part->record_pin_count && !known; ++k) {
-            known = (bool)(d->record_pins[part->record_pin_start + k].circuit
-                           == pin->pin_number);
+            known = cp_text_is(
+                d->record_pins[part->record_pin_start + k].number, pin->number);
         }
         if (!known) {
             return refuse_pin(b, i, "unknown_pin",
-                "The part record does not have this pin of the circuit.");
+                "The part record does not have this pin of the circuit. For a number such as A1, add a copperline_pin_numbers record to the circuit.");
         }
         found++;
     }
@@ -140,7 +140,7 @@ static bool units_agree(const Build *b, size_t index, const CpSchemPart *part)
     unsigned record_of[CP_CIRCUIT_MAX_UNITS + 1] = {0U};
     for (size_t k = 0U; k < part->record_pin_count; ++k) {
         const CpSchemRecordPin *pin = &d->record_pins[part->record_pin_start + k];
-        int graph = cp_schem_graph_pin(d, index, pin->circuit);
+        int graph = cp_schem_graph_pin(d, index, pin->number);
         if (graph < 0 || pin->unit == 0U) {
             continue;
         }
@@ -215,7 +215,7 @@ static bool record_no_connect(const CpSchematic *d, const CpCircuitPin *pin)
     for (size_t k = 0U; k < part->record_pin_count; ++k) {
         const CpSchemRecordPin *r =
             &d->record_pins[part->record_pin_start + k];
-        if (r->circuit == pin->pin_number && r->no_connect) {
+        if (cp_text_is(r->number, pin->number) && r->no_connect) {
             return true;
         }
     }
@@ -664,7 +664,7 @@ static bool same_component(const Build *b, const Pair *instances,
         if ((size_t)p->component_index != pair->left) {
             continue;
         }
-        int other = cp_schem_graph_pin(d, pair->right, p->pin_number);
+        int other = cp_schem_graph_pin(d, pair->right, p->number);
         const CpCircuitPin *q = other < 0 ? NULL : &d->graph.pins[other];
         if (q == NULL || p->unit != q->unit
             || d->no_connect[i] != d->no_connect[other]
@@ -877,7 +877,7 @@ static void name_from_pin(const CpSchematic *d, const char *path, size_t net, //
         }
         cp_text_add(out, c->display_reference);
         cp_text_char(out, '_');
-        cp_text_uint(out, (unsigned long long)pin->pin_number);
+        cp_text_add(out, pin->number);
         return;
     }
 }

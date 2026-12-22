@@ -1,0 +1,67 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "grid-numbers",
+  "circuit": "grid-numbers.json",
+  "parts": [
+    {
+      "id": "receptacle",
+      "record": "receptacle.json"
+    },
+    {
+      "id": "generated",
+      "record": "generated.json"
+    },
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "j1",
+      "part": "receptacle",
+      "fitted": true
+    },
+    {
+      "component": "j2",
+      "part": "generated",
+      "fitted": true
+    },
+    {
+      "component": "r1",
+      "part": "resistor",
+      "value": "5k1",
+      "fitted": true
+    },
+    {
+      "component": "r2",
+      "part": "resistor",
+      "value": "5k1",
+      "fitted": true
+    }
+  ],
+  "sheets": [
+    {
+      "file": "port",
+      "instances": [
+        "/PORT"
+      ],
+      "labels": [
+        {
+          "name": "CC_A",
+          "component": "J1",
+          "pin": "A5"
+        }
+      ]
+    }
+  ],
+  "no_connects": [
+    "p_j1_6",
+    "p_j1_14",
+    "p_j2_3",
+    "p_j2_6",
+    "p_j2_11",
+    "p_j2_14"
+  ],
+  "power_flags": []
+}

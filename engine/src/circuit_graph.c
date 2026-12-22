@@ -389,6 +389,7 @@ static bool fill_component(const CpCircuitWorkspace *workspace,
     copy_field(part->display_reference, sizeof part->display_reference,
                src->name);
     part->unit_count = src->unit_count;
+    part->stated_numbers = false;
     return true;
 }
 
@@ -520,6 +521,9 @@ static bool resolve_pins(const CpCircuitWorkspace *workspace,
         copy_field(pin->source_port_id, sizeof pin->source_port_id,
                    src->source_port_id);
         pin->pin_number = src->pin_number;
+        CpText number;
+        cp_text_init(&number, pin->number, sizeof pin->number);
+        cp_text_uint(&number, (unsigned long long)src->pin_number);
         pin->unit = 0U;
         pin->component_index = (unsigned)ci;
         pin->net_index = -1;
@@ -696,6 +700,92 @@ static bool assign_units(const CpCircuitWorkspace *workspace,
     return true;
 }
 
+static bool check_pin_texts(const CpCircuitGraph *graph, const PinSpan *span,
+                            CpError *error)
+{
+    for (size_t i = span->start; i < span->end; ++i) {
+        if (graph->pins[i].number[0] == '\0') {
+            return graph_fail(error, "missing_pin_number",
+                "A copperline_pin_numbers record does not name every pin of its component.",
+                RECOVERY_FIX);
+        }
+        if (i > span->start && cp_text_is(graph->pins[i - 1U].number,
+                                          graph->pins[i].number)) {
+            return graph_fail(error, "ambiguous_port",
+                "A component has more than one pin with the same physical number.",
+                RECOVERY_FIX);
+        }
+    }
+    return true;
+}
+
+/* Put A2 before A10. Decimal numbers are already in this order. */
+static void sort_pin_texts(CpCircuitGraph *graph, const PinSpan *span)
+{
+    for (size_t i = span->start; i < span->end; ++i) {
+        size_t best = i;
+        for (size_t j = i + 1U; j < span->end; ++j) {
+            if (cp_natural_compare(graph->pins[j].number,
+                                   graph->pins[best].number) < 0) {
+                best = j;
+            }
+        }
+        if (best != i) {
+            CpCircuitPin temp = graph->pins[i];
+            graph->pins[i] = graph->pins[best];
+            graph->pins[best] = temp;
+        }
+    }
+}
+
+static bool name_component_pins(const CpCircuitWorkspace *workspace,
+                                CpCircuitGraph *graph, const char *owner,
+                                CpError *error)
+{
+    PinSpan span;
+    int ci = find_graph_component_id(graph, owner);
+    if (ci < 0 || !pin_range(graph, (unsigned)ci, &span)) {
+        return graph_fail(error, "missing_component",
+            "A copperline_pin_numbers record references a missing source_component_id.",
+            RECOVERY_FIX);
+    }
+    for (size_t i = span.start; i < span.end; ++i) {
+        graph->pins[i].number[0] = '\0';
+    }
+    for (size_t i = 0U; i < workspace->pin_text_count; ++i) {
+        const CpCircuitPinTextRecord *entry = &workspace->pin_texts[i];
+        if (!cp_text_is(entry->component_id, owner)) {
+            continue;
+        }
+        int pi = find_component_pin(graph, span.start, span.end,
+                                    entry->pin_number);
+        if (pi < 0 || graph->pins[(size_t)pi].number[0] != '\0') {
+            return graph_fail(error, "ambiguous_pin_number",
+                "A copperline_pin_numbers record names a pin twice or a pin that is not on the component.",
+                RECOVERY_FIX);
+        }
+        copy_field(graph->pins[(size_t)pi].number,
+                   sizeof graph->pins[(size_t)pi].number, entry->number);
+    }
+    graph->components[(size_t)ci].stated_numbers = true;
+    sort_pin_texts(graph, &span);
+    return check_pin_texts(graph, &span, error);
+}
+
+/* The order of the pins changes here, so this follows each step that needs the
+ * order of pin_number. */
+static bool name_pins(const CpCircuitWorkspace *workspace,
+                      CpCircuitGraph *graph, CpError *error)
+{
+    for (size_t i = 0U; i < workspace->numbered_count; ++i) {
+        if (!name_component_pins(workspace, graph, workspace->numbered_ids[i],
+                                 error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool net_before(const CpCircuitNet *left, const CpCircuitNet *right)
 {
     int order = cp_string_compare(left->name, right->name);
@@ -834,6 +924,7 @@ bool cp_circuit_build_graph(CpCircuitWorkspace *workspace,
     if (!resolve_components(workspace, graph, error)
         || !resolve_pins(workspace, graph, error)
         || !assign_units(workspace, graph, error)
+        || !name_pins(workspace, graph, error)
         || !resolve_nets(workspace, graph, error)
         || !resolve_traces(workspace, graph, error)) {
         cp_circuit_graph_init(graph);

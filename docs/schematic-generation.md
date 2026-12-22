@@ -42,13 +42,14 @@ Paths are relative to the directory of the plan and stay in it. An unknown or re
 
 - The root sheet is the group path `/`. Each other group that contains components is a sheet. Its path is the path of the group, for example `/CH_A/FILTER`.
 - Two groups use one sheet file only if one entry of `sheets` lists both in `instances`. All instances must have the same parts, values, fitted states and connections. If they do not, the command refuses the plan (`sheet_instances_differ`).
-- `labels` gives a net of the sheet a name: `name`, and a `component` and `pin` of the first instance. Without an entry, a net that is the same in each instance keeps its name. Another net gets the name of its first pin, for example `R1_2`.
+- `labels` gives a net of the sheet a name: `name`, and a `component` and `pin` of the first instance. `pin` is the physical number: `1`, or a text such as `"A1"`. Without an entry, a net that is the same in each instance keeps its name. Another net gets the name of its first pin, for example `R1_2`.
 - A component of the root sheet keeps its name as the reference. A component of another sheet gets the page number and its own number: `R1` on page 2 becomes `R201`. State `reference` to select another one. Two equal references are refused.
 
 ### Pins
 
 - A connected pin is on its net. An open pin gets a no-connect mark only if `no_connects` or the part record says that it is not used. Each other open pin stays open, and the report lists it in `open_pins`.
-- The pin number of the circuit must be the physical pin number. A part with a number that is not decimal (`A1`) is refused (`unsupported_pin_number`).
+- The physical pin number joins the circuit, the part record and the symbol. For a number such as `A1`, the circuit needs a [`copperline_pin_numbers`](circuit-json.md#physical-pin-numbers) record. Without the record, the number is the decimal text of `pin_number`, and a part with other numbers is refused (`unknown_pin`).
+- The order of pins puts `A2` before `A10`. In the report, `pin` is a number, or a text if the circuit has the record.
 - A pin with a no-connect statement and a net is refused. Two pins at one point of a symbol must be on the same net.
 
 ## Symbols
@@ -142,7 +143,7 @@ Both use the current stock symbol for a part that was not local. The digest show
 | --- | --- |
 | Plan | `invalid_json`, `unsupported_schema`, `missing_field`, `unsupported_field`, `duplicate_field`, `malformed_field`, `invalid_value`, `invalid_path`, `invalid_file_name`, `invalid_reference`, `unsupported_text`, `limit_exceeded`, `duplicate_part`, `duplicate_component`, `duplicate_instance`, `unknown_part` |
 | Plan and circuit | `missing_component`, `unknown_component`, `unused_part`, `unknown_port`, `unknown_net`, `unknown_label`, `unknown_instance`, `duplicate_reference`, `duplicate_sheet`, `duplicate_label`, `duplicate_no_connect`, `duplicate_power_flag`, `ambiguous_label`, `unsupported_label`, `recursive_sheet`, `sheet_name_conflict`, `sheet_name_limit`, `sheet_instances_differ`, `power_flag_conflict`, `no_connect_conflict`, `net_without_pins`, `unsupported_net_name`, `empty_design` |
-| Part and circuit | `part_not_resolved`, `generation_not_permitted`, `duplicate_part_record`, `unknown_pin`, `missing_pin`, `unsupported_pin_number`, `unit_mapping_conflict` |
+| Part and circuit | `part_not_resolved`, `generation_not_permitted`, `duplicate_part_record`, `unknown_pin`, `missing_pin`, `unit_mapping_conflict` |
 | Symbol | `symbol_not_available`, `symbol_changed`, `symbol_not_compatible`, `unsupported_symbol`, `missing_symbol_pin`, `unknown_symbol_pin`, `hidden_power_pin`, `stacked_pins_conflict`, `library_name_conflict`, `local_symbol_missing`, `local_symbol_not_usable` |
 | Files | `unreadable_input`, `invalid_previous`, `invalid_destination`, `destination_exists`, `staging_exists`, `write_failed`, `publish_failed`, `cleanup_failed`, `toolchain_changed`, `readback_mismatch` |
 
@@ -163,7 +164,7 @@ A hidden power input is refused, because KiCad connects it to a global net that 
 
 The limits of the circuit are those of [Circuit JSON](circuit-json.md).
 
-`copperline inspect` and `copperline roundtrip` have smaller limits than this command. They read sheets of at most 131,072 bytes, 128 parts and instance paths of 512 bytes. They also refuse a value with a quotation mark or a character that is not ASCII. KiCad opens these projects without a problem.
+`copperline inspect` and `copperline roundtrip` read each project within these limits: they accept 256 sheets, 2,048 symbols and 16 MiB for one sheet file. Their [limits](inspect-cli.md#budgets-and-validation) can be smaller for a project that this command did not write. The [round trip](roundtrip-cli.md#budgets) copies at most 64 MiB and 256 files.
 
 ## What the command does not check
 
@@ -187,4 +188,5 @@ The report lists these items in `not_checked`:
 | `installed_schematic_review` | Kept, edited, changed and replaced local symbols (S9) |
 | `installed_schematic_real_kicad` | A stock design with KiCad 10.0.8: netlist, electrical rules, re-save and drawings |
 | `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9) and upgrade of old sheets (K3) |
+| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12` with KiCad 10.0.8: netlist, electrical rules and re-save |
 | `fuzz_replay` | The plan, manifest and sheet readers |

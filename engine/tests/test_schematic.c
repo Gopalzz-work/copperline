@@ -118,12 +118,12 @@ static void test_text(TestState *state)
     char stem[CP_STEM_CAP];
     check_cond(state, cp_schem_sheet_stem("/A B/con", stem), "sheet stem");
     check_text(state, stem, "sheet-A_B-con", "sheet stem value");
-    check_cond(state, (bool)(cp_schem_natural_compare("A2", "A10") < 0
-                             && cp_schem_natural_compare("10", "9") > 0
-                             && cp_schem_natural_compare("A1", "A1") == 0
-                             && cp_schem_natural_compare("01", "1") != 0
-                             && cp_schem_natural_compare("A", "A1") < 0
-                             && cp_schem_natural_compare("B1", "A2") > 0),
+    check_cond(state, (bool)(cp_natural_compare("A2", "A10") < 0
+                             && cp_natural_compare("10", "9") > 0
+                             && cp_natural_compare("A1", "A1") == 0
+                             && cp_natural_compare("01", "1") != 0
+                             && cp_natural_compare("A", "A1") < 0
+                             && cp_natural_compare("B1", "A2") > 0),
                "natural order");
     check_cond(state, (bool)(cp_schem_columns("\xCE\xA9" "1") == 2U),
                "columns");
@@ -199,7 +199,14 @@ static void test_plan(TestState *state)
         {"\"name\": \"OUT\"", "\"name\": \"OUT[0..3]\"", "unsupported_text"},
         {"\"pin\": 1", "\"pin\": 0", "invalid_value"},
         {"\"pin\": 1", "\"pin\": 1.5", "invalid_value"},
-        {"\"pin\": 1", "\"pin\": \"1\"", "malformed_field"},
+        {"\"pin\": 1", "\"pin\": 12345", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": -1", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": true", "malformed_field"},
+        {"\"pin\": 1", "\"pin\": \"1\"", ""},
+        {"\"pin\": 1", "\"pin\": \"\"", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": \"A 1\"", "invalid_value"},
+        {"\"pin\": 1", "\"pin\": \"1234567890123456\"", "limit_exceeded"},
+        {"\"pin\": 1", "\"pin\": \"A1\"", "unknown_label"},
         {",\n          \"pin\": 1", "", "missing_field"},
         {"\"no_connects\": [\n    \"p_r9_2\"\n  ]", "\"no_connects\": 1",
          "malformed_field"},
@@ -400,6 +407,71 @@ static const CpSchemSymbolPin *symbol_pin(const char *number)
 }
 
 /* angle is the direction from the end of the pin to the body. */
+/* The same switch with the numbers of a grid. The order of the texts is not the
+ * order of pin_number. */
+static const char grid_record[] =
+    "{\"type\": \"copperline_pin_numbers\", \"source_component_id\": \"c_u1\", \"numbers\": ["
+    "{\"pin_number\": 1, \"number\": \"B1\"}, {\"pin_number\": 2, \"number\": \"A10\"},"
+    "{\"pin_number\": 3, \"number\": \"A2\"}, {\"pin_number\": 4, \"number\": \"A1\"},"
+    "{\"pin_number\": 5, \"number\": \"C3\"}, {\"pin_number\": 6, \"number\": \"C1\"},"
+    "{\"pin_number\": 7, \"number\": \"C2\"}, {\"pin_number\": 8, \"number\": \"D1\"},"
+    "{\"pin_number\": 9, \"number\": \"D2\"}, {\"pin_number\": 10, \"number\": \"D10\"}]},";
+
+static void test_text_numbers(TestState *state)
+{
+    static const char *const names[10] = {"A1", "A2", "A10", "B1", "C1", "C2",
+                                          "C3", "D1", "D2", "D10"};
+    static const Edit edits[] = {
+        {"\"A10\"", "\"A2\"", "ambiguous_port"},
+        {"\"A10\"", "\"A9\"", "unknown_pin"},
+        {"\"D10\"", "\"D\\u00e9\"", "malformed_field"},
+        {grid_record, "", "unknown_pin"}};
+    char text[sizeof grid_record + 8U];
+    (void)snprintf(text, sizeof text, "[%s", grid_record);
+    for (size_t i = 0U; i <= sizeof edits / sizeof edits[0]; ++i) {
+        const Edit *edit = i == 0U ? NULL : &edits[i - 1U];
+        char *circuit = harness.circuit_text;
+        /* The first bracket of the fixture starts the document. */
+        bool ready = load_switch();
+        if (ready && circuit[0] == '[') {
+            size_t length = strlen(circuit);
+            size_t head = strlen(text);
+            (void)memmove(&circuit[head], &circuit[1], length);
+            (void)memcpy(circuit, text, head);
+        }
+        ready = (bool)(ready && (edit == NULL
+            || harness_edit(circuit, HARNESS_TEXT_CAP, edit->from, edit->to)));
+        check_cond(state, ready, "grid: input");
+        harness_grid = true;
+        const char *reason = harness_run();
+        harness_grid = false;
+        check_text(state, reason, edit == NULL ? "" : edit->reason,
+                   edit == NULL ? "grid" : edit->from);
+        if (edit != NULL) {
+            continue;
+        }
+        const CpCircuitGraph *graph = &harness.design.graph;
+        size_t next = 0U;
+        for (size_t k = 0U; k < graph->pin_count; ++k) {
+            if (graph->components[graph->pins[k].component_index]
+                    .stated_numbers) {
+                check_text(state, graph->pins[k].number,
+                           next < 10U ? names[next] : "none", "grid: order");
+                next++;
+            }
+        }
+        check_cond(state, (bool)(next == 10U), "grid: pins");
+        for (size_t k = 0U; k < 10U; ++k) {
+            bool found = false;
+            for (size_t m = 0U; m < harness.design.symbol_pin_count; ++m) {
+                found = (bool)(found || strcmp(
+                    harness.design.symbol_pins[m].number, names[k]) == 0);
+            }
+            check_cond(state, found, names[k]);
+        }
+    }
+}
+
 static void test_generated(TestState *state)
 {
     static const struct {
@@ -627,6 +699,7 @@ int main(void)
     test_plan_limits(&state);
     test_refused_plans(&state);
     test_refused_circuits(&state);
+    test_text_numbers(&state);
     test_fixtures(&state);
     test_generated(&state);
     test_permission(&state);
