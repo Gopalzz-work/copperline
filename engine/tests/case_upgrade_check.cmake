@@ -100,6 +100,26 @@ cp_json_assert_on("${out}" "older source" adoption format_conversion)
 cp_json_assert_eq("${out}" "no_evidence" "older source" adoption evidence_problem)
 cp_json_assert_eq("${out}" "0" "older source" differences blocking)
 has_difference("older source" differences file_format_only)
+
+# The conversion of a local library is also only another format, and another part
+# in it is a change of the design.
+fresh()
+file(TOUCH "${base}/stub/bin/stub-upgrade")
+file(COPY "${FIXTURES}/kicad9-mini/Kicad9_Local.kicad_sym"
+  "${FIXTURES}/kicad9-mini/sym-lib-table" DESTINATION "${base}/project")
+upgrade("older library" 3 inspection_only blocked)
+cp_json_assert_eq("${out}" "0" "older library" differences blocking)
+has_difference("older library" differences file_format_only)
+file(COPY "${base}/project/" DESTINATION "${base}/target")
+answer(netlist.xml target-netlist.xml)
+answer(rules.json target-rules.json)
+answer(drawings.txt target-drawings)
+cp_schem_edit("${base}/target/Kicad9_Local.kicad_sym" "DUAL_MINI" "DUAL_OTHER")
+cp_schem_edit("${base}/target/Kicad9_Local.kicad_sym" "(version 20241209)"
+  "(version 20251024)")
+upgrade("other library" 3 inspection_only blocked --target "${base}/target")
+cp_json_assert_eq("${out}" "1" "other library" differences blocking)
+has_difference("other library" differences file_changed)
 refused("older baseline" 4 format_conversion_required generate expectation
   --project "${base}/project" --output "${base}/old.json")
 
