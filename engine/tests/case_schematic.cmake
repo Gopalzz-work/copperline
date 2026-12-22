@@ -413,6 +413,16 @@ expectation("intent with findings" 0 "${base}/follower/plan.json"
   --findings-from "${FIXTURES}/schematic-check/project" --output
   "${base}/intent-3.json")
 cp_json_assert_eq("${out}" "2" "intent with findings" findings)
+# A plan that gives no project also gives no expectation.
+foreach(pair IN ITEMS "missing=missing_component" "link=missing_file"
+    "unresolved=part_not_resolved")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 reason)
+  expectation("refused plan ${name}" 2 "${base}/${name}/plan.json" --output
+    "${base}/intent-4.json")
+  cp_json_assert_eq("${out}" "${reason}" "refused plan ${name}" error reason)
+endforeach()
 expectation("no plan" 2 "${base}/absent.json" --output "${base}/intent-4.json")
 expectation("no directory" 2 "${base}/follower/plan.json" --output
   "${base}/absent/intent.json")
