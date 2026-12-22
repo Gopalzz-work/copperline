@@ -14,9 +14,11 @@ function(mcp_request out id method)
 endfunction()
 
 # The environment of the server and of the command line is the same. An empty
-# install directory name means that no KiCad installation is available.
+# install directory name means that no KiCad installation is available. The host
+# can have one in a fixed directory, so KICAD_CLI then names a file that does not
+# exist.
 function(mcp_environment out install)
-  set(cli "")
+  set(cli "${base}/missing-bin/kicad-cli${EXE_SUFFIX}")
   set(share "")
   if(NOT install STREQUAL "")
     cp_stub_cli(cli "${install}")

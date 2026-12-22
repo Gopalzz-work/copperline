@@ -156,6 +156,15 @@ foreach(path IN LISTS escapes)
     math(EXPR escape_count "${escape_count}+1")
   endforeach()
 endforeach()
+if(WIN32)
+  # The cleanup of the test root cannot delete a junction.
+  execute_process(COMMAND cmd /c rmdir "${link}" RESULT_VARIABLE result
+    OUTPUT_QUIET)
+  cp_assert_eq("${result}" "0" "junction removal")
+  if(NOT EXISTS "${base}/outside/requirements-resolved.json")
+    cp_fail("the junction removal changed its target")
+  endif()
+endif()
 if(escape_count LESS 44)
   cp_fail("only ${escape_count} path cases ran")
 endif()
@@ -238,6 +247,20 @@ expect_text([=["id":1,"error":{"code":-32600]=] "ID in progress")
 expect_text([=["id":1,"error":{"code":-31001]=] "end of input")
 if(elapsed LESS 8 OR elapsed GREATER 25)
   cp_fail("the server closed after ${elapsed} seconds")
+endif()
+
+# A signal ends the server and the process group of kicad-cli.
+if(NOT WIN32)
+  file(WRITE "${base}/first.jsonl" "${slow}\n")
+  file(REMOVE "${worker}")
+  mcp_environment(environment "${hang}")
+  execute_process(COMMAND ${environment} "COPPERLINE_KICAD_TIMEOUT_MS=60000"
+      "COPPERLINE_TEST_WORKER_PID=${worker}"
+      /bin/sh "${SCRIPTS}/mcp_signal.sh" "${CLI}" "${root}"
+      "${base}/first.jsonl" "${worker}"
+    WORKING_DIRECTORY "${base}/cwd" RESULT_VARIABLE result
+    OUTPUT_VARIABLE signal_out ERROR_VARIABLE signal_err TIMEOUT 60)
+  cp_assert_eq("${result}" "0" "signal (${signal_out}${signal_err})")
 endif()
 
 # A reader that goes away ends the server with exit 1.

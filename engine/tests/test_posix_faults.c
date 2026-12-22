@@ -1,5 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -4084,20 +4086,46 @@ static int run_stdin_stream_test(void)
     return failures;
 }
 
+/* Read len bytes and compare them. The alarm ends a reader that waits for data
+ * that does not come. */
+static bool read_exactly(int fd, const char *expected, size_t len)
+{
+    char part[1024];
+    size_t used = 0U;
+    (void)alarm(30U);
+    while (used < len) {
+        size_t want = len - used < sizeof part ? len - used : sizeof part;
+        ssize_t got = read(fd, part, want);
+        if (got <= 0 || memcmp(part, expected + used, (size_t)got) != 0) {
+            return false;
+        }
+        used += (size_t)got;
+    }
+    return true;
+}
+
 static int run_stdout_stream_test(void)
 {
     const char *label = "stdout stream";
     static char data[20000]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    static char copy[20001]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     for (size_t i = 0U; i < sizeof data; ++i) {
         data[i] = (char)('a' + (int)(i % 26U));
     }
     StreamSwap swap = {-1, -1};
     int swapped = check_bool(stream_swap(&swap, STDOUT_FILENO), label, "pipe");
+    /* A pipe can hold less than the data, for example 16384 bytes on macOS, so
+     * another process reads while this one writes. */
+    pid_t reader = fork();
+    if (reader == 0) {
+        _exit(read_exactly(swap.other, data, sizeof data) ? 0 : 1);
+    }
     cp_test_set_short_writes(7U);
     cp_test_set_write_eintr(3U);
-    bool wrote = cp_platform_stdout_write(data, sizeof data);
-    ssize_t got = read(swap.other, copy, sizeof copy);
+    bool wrote = (bool)(reader > 0
+                        && cp_platform_stdout_write(data, sizeof data));
+    int status = -1;
+    bool same = (bool)(reader > 0 && waitpid(reader, &status, 0) == reader
+                       && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     /* Fill the pipe and never read it. */
     int flags = fcntl(STDOUT_FILENO, F_GETFL);
     bool nonblocking = (bool)(fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK)
@@ -4114,14 +4142,106 @@ static int run_stdout_stream_test(void)
                        && !cp_platform_stdout_write("x", 1U));
     int failures = swapped + check_bool(stream_restore(&swap, STDOUT_FILENO),
                                         label, "restore");
-    failures += check_bool(wrote && got == (ssize_t)sizeof data
-        && memcmp(copy, data, sizeof data) == 0, label, "partial writes");
+    failures += check_bool(wrote && same, label, "partial writes");
     failures += check_bool(nonblocking && !filled && stalled, label,
                            "a stalled reader ends the write");
     failures += check_bool(closed && gone, label, "no reader");
     failures += check_bool(shut, label, "closed descriptor");
     failures += check_bool(!cp_platform_stdout_write(NULL, 1U), label, "no data");
     failures += check_bool(cp_platform_stdout_open(), label, "open");
+    return failures;
+}
+
+enum { SIGNAL_MARK = 9 };
+
+/* Run one child that starts another process. Both hold the descriptor
+ * SIGNAL_MARK, so the end of that pipe shows that no process is left. */
+static void signal_runner(const char *script, const char *root)
+{
+    const char *const argv[] = {"/bin/sh", "-c", script, NULL};
+    char text[16] = {0};
+    size_t length = 0U;
+    int code = 0;
+    CpSpawnResult result = cp_platform_spawn_capture(argv, 20000U, root, root,
+        text, sizeof text, &length, &code);
+    _exit(result == CP_SPAWN_OK ? 0 : 1);
+}
+
+static bool pipe_ends(int fd)
+{
+    struct pollfd item = {fd, POLLIN, 0};
+    char byte = 0;
+    return (bool)(poll(&item, 1U, 5000) == 1 && read(fd, &byte, 1U) == 0);
+}
+
+/* Send one signal while the child runs. */
+static int signal_case(int number, bool ignored, const char *root)
+{
+    const char *label = ignored ? "ignored signal" : "signal";
+    int ends[2] = {-1, -1};
+    if (pipe(ends) != 0) {
+        return fail_text(label, "pipe");
+    }
+    pid_t runner = fork();
+    if (runner == 0) {
+        (void)close(ends[0]);
+        bool ready = (bool)(signal(number, ignored ? SIG_IGN : SIG_DFL)
+                                != SIG_ERR
+                            && dup2(ends[1], SIGNAL_MARK) == SIGNAL_MARK
+                            && (ends[1] == SIGNAL_MARK || close(ends[1]) == 0));
+        if (ready) {
+            signal_runner(ignored ? "echo x >&9; sleep 1"
+                                  : "echo x >&9; sleep 30 & wait", root);
+        }
+        _exit(2);
+    }
+    char mark = 0;
+    int status = 0;
+    bool started = (bool)(close(ends[1]) == 0 && runner > 0
+                          && read(ends[0], &mark, 1U) == 1 && mark == 'x');
+    bool sent = (bool)(started && kill(runner, number) == 0);
+    bool waited = (bool)(runner > 0 && waitpid(runner, &status, 0) == runner);
+    int failures = check_bool(started && sent && waited, label, "started");
+    failures += check_bool(ignored
+        ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        : (bool)(WIFSIGNALED(status) && WTERMSIG(status) == number), label,
+        "status of the process");
+    /* The byte after the mark is the line end of echo. */
+    failures += check_bool(read(ends[0], &mark, 1U) == 1
+                           && pipe_ends(ends[0]), label, "no process is left");
+    return failures + check_bool(close(ends[0]) == 0, label, "close");
+}
+
+static int run_signal_test(void)
+{
+    static const int numbers[] = {SIGHUP, SIGINT, SIGTERM};
+    const char *label = "signal state";
+    int failures = 0;
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        failures += signal_case(numbers[i], false, "/usr");
+        failures += signal_case(numbers[i], true, "/usr");
+    }
+    const char *const argv[] = {"/bin/echo", "ok", NULL};
+    char text[16] = {0};
+    size_t length = 0U;
+    int code = 0;
+    struct sigaction before[3];
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        failures += check_bool(sigaction(numbers[i], NULL, &before[i]) == 0,
+                               label, "before");
+    }
+    failures += check_bool(cp_platform_spawn_capture(argv, 5000U, "/usr",
+        "/usr", text, sizeof text, &length, &code) == CP_SPAWN_OK, label,
+        "child");
+    sigset_t mask;
+    bool masked = (bool)(sigprocmask(SIG_SETMASK, NULL, &mask) != 0);
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        struct sigaction action;
+        failures += check_bool(!masked && sigismember(&mask, numbers[i]) == 0
+            && sigaction(numbers[i], NULL, &action) == 0
+            && action.sa_handler == before[i].sa_handler, label,
+            "the caller keeps its signal state");
+    }
     return failures;
 }
 
@@ -4185,6 +4305,7 @@ int main(int argc, char **argv)
     }
     int failures = 0;
     failures += run_interrupt_test();
+    failures += run_signal_test();
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();

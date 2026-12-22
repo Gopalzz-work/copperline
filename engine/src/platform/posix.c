@@ -1789,7 +1789,9 @@ static bool path_in_forbidden(const char *forbidden, const char *path)
 
 static int create_capture_fd(const char *project_root, const char *library_root)
 {
-    char directory[CP_ENV_CAP];
+    /* The compiler can merge this function into its caller. Then a buffer on
+     * the stack stays there while the child runs. One child runs at a time. */
+    static char directory[CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char canonical[CP_PATH_CAP];
     char pattern[CP_PATH_CAP];
     const char *base = "/tmp";
@@ -1835,7 +1837,87 @@ static int create_capture_fd(const char *project_root, const char *library_root)
     return fd;
 }
 
-static bool spawn_child(char *const *args, int output_fd, pid_t *pid_out)
+/* The signals that ask a process to end. */
+enum { END_SIGNALS = 3 };
+static const int end_signals[END_SIGNALS] = {SIGHUP, SIGINT, SIGTERM};
+
+/* The process group of the running child, or 0. The child has its own group, so
+ * a signal to this process or a key of the terminal does not reach it. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static volatile sig_atomic_t running_group;
+_Static_assert(sizeof(pid_t) <= sizeof(sig_atomic_t),
+               "a process ID fits in the signal state");
+
+/* Stop the child, then end this process with the default action. Only
+ * async-signal-safe calls are permitted here. The signal is blocked in its
+ * handler, so the raised signal arrives after the return. */
+static void end_with_child(int number)
+{
+    pid_t group = (pid_t)running_group;
+    if (group > 0) {
+        (void)kill(-group, SIGKILL);
+    }
+    (void)signal(number, SIG_DFL);
+    (void)raise(number);
+}
+
+typedef struct {
+    sigset_t blocked;
+    sigset_t mask;
+    struct sigaction before[END_SIGNALS];
+    bool changed[END_SIGNALS];
+} EndGuard;
+
+/* Hold the signals back, so that none can arrive between the start of a child
+ * and the record of its group. */
+static bool guard_block(EndGuard *guard)
+{
+    bool ok = sigemptyset(&guard->blocked) == 0;
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        guard->changed[i] = false;
+        ok = (bool)(ok && sigaddset(&guard->blocked, end_signals[i]) == 0);
+    }
+    return (bool)(ok
+        && sigprocmask(SIG_BLOCK, &guard->blocked, &guard->mask) == 0);
+}
+
+static void guard_release(const EndGuard *guard)
+{
+    (void)sigprocmask(SIG_SETMASK, &guard->mask, NULL);
+}
+
+/* Use the handler only for a signal with the default action. A signal that the
+ * caller ignores stays ignored. */
+static void guard_start(EndGuard *guard, pid_t group)
+{
+    running_group = (sig_atomic_t)group;
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        struct sigaction action = {0};
+        action.sa_handler = end_with_child;
+        action.sa_mask = guard->blocked;
+        guard->changed[i] = (bool)(
+            sigaction(end_signals[i], NULL, &guard->before[i]) == 0
+            && guard->before[i].sa_handler == SIG_DFL
+            && sigaction(end_signals[i], &action, NULL) == 0);
+    }
+    guard_release(guard);
+}
+
+static void guard_stop(const EndGuard *guard)
+{
+    (void)sigprocmask(SIG_BLOCK, &guard->blocked, NULL);
+    running_group = 0;
+    for (size_t i = 0U; i < (size_t)END_SIGNALS; ++i) {
+        if (guard->changed[i]) {
+            (void)sigaction(end_signals[i], &guard->before[i], NULL);
+        }
+    }
+    guard_release(guard);
+}
+
+/* mask is the signal mask of the child. */
+static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
+                        pid_t *pid_out)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attributes;
@@ -1844,7 +1926,9 @@ static bool spawn_child(char *const *args, int output_fd, pid_t *pid_out)
     }
     bool ready = posix_spawnattr_init(&attributes) == 0;
     bool ok = (bool)(ready
-        && posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP) == 0
+        && posix_spawnattr_setflags(&attributes, (short)(
+            POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK)) == 0
+        && posix_spawnattr_setsigmask(&attributes, mask) == 0
         && posix_spawnattr_setpgroup(&attributes, 0) == 0
         && posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
                                             O_RDONLY, 0) == 0
@@ -2287,15 +2371,23 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
         return CP_SPAWN_FAILED;
     }
     pid_t pid = 0;
-    if (!spawn_child(args, fd, &pid)) {
+    EndGuard guard;
+    if (!guard_block(&guard)) {
         close_quiet(fd);
         return CP_SPAWN_FAILED;
     }
+    if (!spawn_child(args, fd, &guard.mask, &pid)) {
+        guard_release(&guard);
+        close_quiet(fd);
+        return CP_SPAWN_FAILED;
+    }
+    guard_start(&guard, pid);
     WaitState wait = {pid, timeout_ms, 0U, 0, fd, out_cap};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }
     CpSpawnResult result = wait_child(pid, &wait);
+    guard_stop(&guard);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
         CpSpawnResult read_res = read_capture(fd, out, out_cap, out_len);
         if (read_res != CP_SPAWN_OK) {

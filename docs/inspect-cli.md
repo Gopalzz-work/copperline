@@ -206,6 +206,8 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 On POSIX, every `copperline` command catches SIGPIPE, so an output pipe without a reader gives exit `1`. The engine does not ignore the signal, because `kicad-cli` would inherit that. The child receives the SIGPIPE disposition of the caller.
 
+SIGHUP, SIGINT and SIGTERM stop a running `kicad-cli` and its process group, and then the command ends by that signal. An ignored signal stays ignored. SIGKILL cannot be caught, so a running `kicad-cli` then continues until it ends by itself.
+
 ## Redistributable fixture
 
 `fixtures/inspect-mini/` contains a two-sheet hierarchical project with no board file:
