@@ -88,7 +88,6 @@ static void claim_add(CpMcpView *view, const char *id, const char *value, // NOL
 
 void cp_mcp_view_fail(CpMcpView *view, const CpError *error)
 {
-    bool again = (bool)(view->error.status != CP_STATUS_OK);
     view->error = *error;
     view->status = error->status;
     view->ok = false;
@@ -97,7 +96,7 @@ void cp_mcp_view_fail(CpMcpView *view, const CpError *error)
     if (!cp_copy(view->summary, sizeof view->summary, error->message)) {
         view->summary[0] = '\0';
     }
-    CpMcpItem *item = again ? NULL : item_add(view, "not_checked");
+    CpMcpItem *item = item_add(view, "not_checked");
     if (item != NULL) {
         item_id(item, (const char *const[8]){"not_checked:operation", NULL});
         item_text(item, error->reason,
@@ -561,8 +560,11 @@ static void attach_report(const Run *run, const CpMcpReport *report,
         "invalid_report",
         "The operation gave a report that is not valid JSON or UTF-8, so this result omits it.",
         "Check the input files for text that is not UTF-8.");
-    if (!written) {
-        view->status = CP_STATUS_INTERNAL;
+    /* Without a report the command also fails. A failure that the operation
+     * already gave stays. */
+    if (!written && view->error.status == CP_STATUS_OK) {
+        const CpError error = view->omission;
+        cp_mcp_view_fail(view, &error);
     }
 }
 
