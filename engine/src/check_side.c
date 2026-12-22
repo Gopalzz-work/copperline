@@ -116,14 +116,18 @@ static bool list_files(CpCheck *c)
     return true;
 }
 
-static bool open_copy(CpCheck *c, CpCheckSide *side)
+/* The first read of a copy also finds the KiCad for it. */
+static bool open_copy(CpCheck *c, CpCheckSide *side, bool with_tool)
 {
     char path[CP_PATH_CAP];
     CpContext *x = c->context;
     cp_context_init(x);
     if (!cp_path_join(path, side->directory, side->project)
         || !cp_append(path, sizeof path, ".kicad_pro")
-        || !cp_project_open(x, path, CP_SHEET_FORMATS_UPGRADE, &x->error)) {
+        || !(with_tool
+             ? cp_project_open(x, path, CP_SHEET_FORMATS_UPGRADE, &x->error)
+             : cp_project_open_files(x, path, CP_SHEET_FORMATS_UPGRADE,
+                                     &x->error))) {
         c->error = x->error;
         return refuse(c, CP_STATUS_INTERNAL, "copy_failed",
                       "The private copy cannot be read.");
@@ -157,7 +161,7 @@ static bool use_symbols(CpCheck *c, const CpCheckSide *side)
 
 bool cp_side_open(CpCheck *c, CpCheckSide *side)
 {
-    return (bool)(open_copy(c, side)
+    return (bool)(open_copy(c, side, true)
                   && cp_kicad_use(&c->kicad, c->context, &c->error)
                   && use_symbols(c, side));
 }
@@ -181,7 +185,7 @@ bool cp_side_netlist(CpCheck *c, CpCheckSide *side, const char *output)
 {
     char name[CP_NAME_CAP];
     size_t length = 0U;
-    return (bool)(open_copy(c, side)
+    return (bool)(open_copy(c, side, false)
         && cp_netlist_hierarchy(c->context, &side->snapshot, &c->netlist_work,
                                 &c->error)
         && output_name(side, output, ".xml", name)

@@ -174,7 +174,9 @@ static bool add_nets(const Expect *x)
     return true;
 }
 
-static const char *pin_type(const CpSchematic *d, const CpCircuitPin *pin)
+/* The connection point of a pin in the symbol of its part, or NULL. */
+static const CpSchemSymbolPin *symbol_pin(const CpSchematic *d,
+                                          const CpCircuitPin *pin)
 {
     const CpSchemPart *part = &d->parts[d->components[pin->component_index]
                                             .part];
@@ -182,15 +184,44 @@ static const char *pin_type(const CpSchematic *d, const CpCircuitPin *pin)
         const CpSchemSymbolPin *item =
             &d->symbol_pins[part->symbol_pin_start + i];
         if (cp_text_is(item->number, pin->number)) {
-            return cp_pin_type_name(item->type);
+            return item;
         }
     }
-    return "";
+    return NULL;
 }
 
-/* A pin without a trace is alone on a net without a real name. */
-static bool open_net(const Expect *x, size_t *net)
+/* One graphic pin can have the numbers of more than one pad. Separate pins at
+ * one point are also one net, but not if the type is no_connect. */
+static bool same_point(const CpSchemSymbolPin *left,
+                       const CpSchemSymbolPin *right)
 {
+    if (left == NULL || right == NULL) {
+        return false;
+    }
+    if (left->identity_start == right->identity_start) {
+        return true;
+    }
+    return (bool)(left->type != CP_PIN_NO_CONNECT
+                  && right->type != CP_PIN_NO_CONNECT
+                  && left->unit == right->unit && left->x == right->x
+                  && left->y == right->y);
+}
+
+/* A pin without a trace is on a net without a real name. It is alone there,
+ * but the symbol connects the pins that it has at the same point. */
+static bool open_net(const Expect *x, size_t pin, size_t *net)
+{
+    const CpCircuitGraph *graph = &x->d->graph;
+    const CpSchemSymbolPin *point = symbol_pin(x->d, &graph->pins[pin]);
+    for (size_t i = 0U; i < pin; ++i) {
+        const CpCircuitPin *other = &graph->pins[i];
+        if (other->net_index < 0
+            && other->component_index == graph->pins[pin].component_index
+            && same_point(point, symbol_pin(x->d, other))) {
+            *net = x->s->pins[i].net;
+            return true;
+        }
+    }
     CpSnapNet *item = cp_snap_add_net(x->s);
     if (item == NULL) {
         return false;
@@ -206,16 +237,19 @@ static bool add_pins(const Expect *x)
     for (size_t i = 0U; i < d->graph.pin_count; ++i) {
         const CpCircuitPin *source = &d->graph.pins[i];
         size_t net = source->net_index < 0 ? 0U : (size_t)source->net_index;
+        const CpSchemSymbolPin *point = symbol_pin(d, source);
         CpSnapPin *pin = cp_snap_add_pin(x->s);
         if (pin == NULL
-            || (source->net_index < 0 && !open_net(x, &net))) {
+            || (source->net_index < 0 && !open_net(x, i, &net))) {
             return false;
         }
         pin->component = source->component_index;
         pin->net = net;
         pin->number = cp_snap_store(x->s, source->number);
-        pin->type = cp_snap_store(x->s, pin_type(d, source));
-        pin->no_connect = d->no_connect[i];
+        pin->type = cp_snap_store(x->s, point == NULL
+            ? "" : cp_pin_type_name(point->type));
+        pin->no_connect = (bool)(d->no_connect[i]
+            || (point != NULL && point->type == CP_PIN_NO_CONNECT));
         x->s->nets[net].pins++;
     }
     return true;

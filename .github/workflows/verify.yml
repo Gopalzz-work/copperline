@@ -177,6 +177,8 @@ jobs:
             installed_mcp_session \
             unit_schematic unit_schematic_read unit_schematic_random \
             installed_schematic installed_schematic_review \
+            installed_upgrade_check \
+            installed_schematic_check \
             unit_snapshot_compare \
             unit_kicad_readers; do
             pattern="Test[[:space:]]+#[0-9]+:"

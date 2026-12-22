@@ -79,5 +79,8 @@ foreach(number IN ITEMS "[3,9]" "[2,3,4,5,7]")
   endif()
 endforeach()
 
+intent_check("${base}/grid" "${base}/grid-1")
+intent_check("${base}/stacked" "${base}/stacked-1")
+
 check_installation()
 message(STATUS "PASS installed_schematic_real_numbers")

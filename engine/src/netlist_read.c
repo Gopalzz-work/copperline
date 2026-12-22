@@ -476,7 +476,9 @@ static bool read_node(const Netlist *n)
         || !attribute(n, "pintype", w->text)) {
         return false;
     }
-    pin->no_connect = split_type(w->text);
+    /* A pin of this type has no mark, but it is also open on purpose. */
+    pin->no_connect = (bool)(split_type(w->text)
+                             || cp_text_is(w->text, "no_connect"));
     return store(n, &pin->type, w->text);
 }
 

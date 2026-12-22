@@ -528,7 +528,7 @@ static void compare_ids(const MarkCompare *m)
             (void)cp_compare_add(m->c, CP_DIFF_ID_MISSING, m->file,
                                  id_at(m->left, i), NULL);
         } else if (order > 0) {
-            (void)cp_compare_add(m->c, CP_DIFF_ID_EXTRA, m->file, NULL,
+            (void)cp_compare_add(m->c, CP_DIFF_ID_ADDED, m->file, NULL,
                                  id_at(m->right, k));
         } else {
             m->c->compared[CP_PART_IDENTIFIERS]++;

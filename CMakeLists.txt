@@ -717,6 +717,8 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
   copperline_add_installed_case(installed_schematic case_schematic.cmake)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
+  copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
+  copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -793,7 +795,7 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers)
+    foreach(_real_case IN ITEMS kicad local numbers check)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"

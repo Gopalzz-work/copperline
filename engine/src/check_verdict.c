@@ -125,7 +125,7 @@ static void add_counts(const CpCheck *c, CpText *out)
 static bool has_added_ids(const CpComparison *c)
 {
     for (size_t i = 0U; i < c->stored; ++i) {
-        if (c->items[i].kind == CP_DIFF_ID_EXTRA) {
+        if (c->items[i].kind == CP_DIFF_ID_ADDED) {
             return true;
         }
     }
