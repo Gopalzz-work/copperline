@@ -118,7 +118,7 @@ static bool open_stage(Stage *s, const char *output)
 
 /* Files */
 
-static bool write_file(Stage *s, const char *name, const char *text,
+static bool write_file(Stage *s, const char *name, const char *text, // NOLINT(bugprone-easily-swappable-parameters)
                        size_t length)
 {
     CpSchemRun *run = s->run;

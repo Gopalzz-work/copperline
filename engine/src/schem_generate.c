@@ -477,17 +477,20 @@ static bool next_pin(const CpSchematic *d, const Unit *unit, unsigned number,
                      const char *last, Place *place)
 {
     const char *best = NULL;
-    for (size_t side = 0U; side < (size_t)SIDE_COUNT; ++side) {
-        for (size_t i = 0U; i < unit->count[side]; ++i) {
-            const CpSchemPad *pad = &d->pads[unit->slots[side][i].pad];
-            if (d->record_pins[pad->record].unit == number
-                && cp_schem_natural_compare(pad->number, last) > 0
-                && (best == NULL
-                    || cp_schem_natural_compare(pad->number, best) < 0)) {
-                best = pad->number;
-                place->side = side;
-                place->slot = i;
-            }
+    for (size_t at = 0U; at < (size_t)SIDE_COUNT * MAX_SIDE; ++at) {
+        size_t side = at / MAX_SIDE;
+        size_t slot = at % MAX_SIDE;
+        if (slot >= unit->count[side]) {
+            continue;
+        }
+        const CpSchemPad *pad = &d->pads[unit->slots[side][slot].pad];
+        if (d->record_pins[pad->record].unit == number
+            && cp_schem_natural_compare(pad->number, last) > 0
+            && (best == NULL
+                || cp_schem_natural_compare(pad->number, best) < 0)) {
+            best = pad->number;
+            place->side = side;
+            place->slot = slot;
         }
     }
     return (bool)(best != NULL);
@@ -597,7 +600,7 @@ bool cp_symbol_name_local(CpSchemPart *part)
         bool plain = (bool)((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')
                             || (c >= 'a' && c <= 'z') || c == '-' || c == '.'
                             || c == '+');
-        cp_text_char(&name, plain ? c : '_');
+        cp_text_char(&name, (char)(plain ? c : '_'));
     }
     CpText id;
     cp_text_init(&id, part->library_id, sizeof part->library_id);
@@ -678,8 +681,8 @@ bool cp_symbol_write_library(const CpSchematic *design, CpPartWork *work,
 
 /* Comparison with the record */
 
-static bool refuse_pin(const CpSchemPart *p, const char *number,
-                       const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
+static bool refuse_pin(const CpSchemPart *p, const char *number, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *reason, const char *message,
                        CpSchemError *error)
 {
     char subject[CP_SCHEM_SUBJECT_CAP];

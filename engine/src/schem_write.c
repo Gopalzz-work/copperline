@@ -81,7 +81,7 @@ static bool element_uuid(const Writer *w, const char *kind,
     const CpLayoutItem *item = &w->layout->items[owner->item];
     char group[24];
     char pin[CP_NAME_CAP] = {0};
-    const char *name = "";
+    const char *name = NULL;
     CpText text;
     cp_text_init(&text, group, sizeof group);
     if (item->kind == CP_ITEM_UNIT) {
@@ -111,18 +111,22 @@ static bool element_uuid(const Writer *w, const char *kind,
     return (bool)(!text.failed && cp_schem_uuid(d, kind, identity, 4U, out));
 }
 
+static void sift_key(Keyed *keys, size_t index, size_t gap) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const Keyed item = keys[index];
+    size_t k = index;
+    while (k >= gap && cp_string_compare(keys[k - gap].uuid, item.uuid) > 0) {
+        keys[k] = keys[k - gap];
+        k -= gap;
+    }
+    keys[k] = item;
+}
+
 static void sort_keys(Keyed *keys, size_t count)
 {
     for (size_t gap = count / 2U; gap > 0U; gap /= 2U) {
         for (size_t i = gap; i < count; ++i) {
-            const Keyed item = keys[i];
-            size_t k = i;
-            while (k >= gap
-                   && cp_string_compare(keys[k - gap].uuid, item.uuid) > 0) {
-                keys[k] = keys[k - gap];
-                k -= gap;
-            }
-            keys[k] = item;
+            sift_key(keys, i, gap);
         }
     }
 }
@@ -609,21 +613,29 @@ static bool part_used(const Writer *w, size_t part)
     return false;
 }
 
+/* The used part with the first library identifier after the last one. */
+static const CpSchemPart *next_definition(const Writer *w, const char *last)
+{
+    const CpSchematic *d = w->design;
+    const CpSchemPart *next = NULL;
+    for (size_t i = 0U; i <= d->part_count; ++i) {
+        const CpSchemPart *part = &d->parts[i];
+        if (part_used(w, i) && cp_string_compare(part->library_id, last) > 0
+            && (next == NULL || cp_string_compare(part->library_id,
+                                                  next->library_id) < 0)) {
+            next = part;
+        }
+    }
+    return next;
+}
+
 static void put_definitions(const Writer *w)
 {
     const CpSchematic *d = w->design;
     const char *last = "";
     add(w, "\n\t(lib_symbols");
     for (size_t step = 0U; step <= d->part_count; ++step) {
-        const CpSchemPart *next = NULL;
-        for (size_t i = 0U; i <= d->part_count; ++i) {
-            const CpSchemPart *part = &d->parts[i];
-            if (part_used(w, i) && cp_string_compare(part->library_id, last) > 0
-                && (next == NULL || cp_string_compare(part->library_id,
-                                                      next->library_id) < 0)) {
-                next = part;
-            }
-        }
+        const CpSchemPart *next = next_definition(w, last);
         if (next == NULL) {
             break;
         }

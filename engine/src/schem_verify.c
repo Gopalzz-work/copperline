@@ -22,7 +22,7 @@ typedef struct {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static Verify verify_state;
 
-static bool differs(const Verify *v, const char *subject, const char *message)
+static bool differs(const Verify *v, const char *subject, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSchemError *error = v->error;
     if (error->error.status == CP_STATUS_OK) {
@@ -86,25 +86,41 @@ static bool match_definition(Verify *v, const CpReadSymbol *s,
     return true;
 }
 
+/* The symbol is this unit of this component in this instance. */
+typedef struct {
+    const char *path;
+    const char *reference;
+    unsigned unit;
+} Sought;
+
+static size_t count_uses(const CpReadProject *p, const CpReadSymbol *s,
+                         const Sought *sought)
+{
+    size_t count = 0U;
+    for (size_t k = 0U; k < s->uses.count; ++k) {
+        const CpReadUse *use = &p->uses[s->uses.start + k];
+        if (use->unit == sought->unit && s->unit == sought->unit
+            && cp_text_is(use->path, sought->path)
+            && cp_text_is(use->reference, sought->reference)) {
+            count++;
+        }
+    }
+    return count;
+}
+
 static size_t find_symbol(const Verify *v, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
                           const char *reference, unsigned unit, size_t *count)
 {
     const CpReadProject *p = v->project;
     const CpReadInstance *place = &p->instances[instance];
     const CpReadRange symbols = p->files[place->file].symbols;
+    const Sought sought = {place->path, reference, unit};
     size_t found = 0U;
     *count = 0U;
     for (size_t i = 0U; i < symbols.count; ++i) {
-        const CpReadSymbol *s = &p->symbols[symbols.start + i];
-        for (size_t k = 0U; k < s->uses.count; ++k) {
-            const CpReadUse *use = &p->uses[s->uses.start + k];
-            if (use->unit == unit && s->unit == unit
-                && cp_text_is(use->path, place->path)
-                && cp_text_is(use->reference, reference)) {
-                found = symbols.start + i;
-                *count += 1U;
-            }
-        }
+        size_t uses = count_uses(p, &p->symbols[symbols.start + i], &sought);
+        found = uses > 0U ? symbols.start + i : found;
+        *count += uses;
     }
     return found;
 }
@@ -137,6 +153,23 @@ static int graph_pin(const Verify *v, size_t component, const char *number)
     return CP_SCHEM_NONE;
 }
 
+/* True when this instance has the label in this group of points. */
+static bool label_in_group(const Verify *v, size_t place, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                           unsigned group)
+{
+    const CpReadSheet *file =
+        &v->project->files[v->project->instances[place].file];
+    for (size_t i = 0U; i < file->points.count; ++i) {
+        size_t at = file->points.start + i;
+        const CpReadPoint *point = &v->project->points[at];
+        if (point->kind == CP_POINT_LABEL && cp_text_is(point->name, name)
+            && cp_read_point_net(v->project, place, at) == group) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The label at the net of the pin has the name that the design gives. */
 static bool has_label(const Verify *v, size_t component, size_t net, // NOLINT(bugprone-easily-swappable-parameters)
                       unsigned group)
@@ -145,27 +178,17 @@ static bool has_label(const Verify *v, size_t component, size_t net, // NOLINT(b
     size_t instance = d->components[component].instance;
     const CpSchemSheet *sheet = &d->sheets[d->instances[instance].sheet];
     size_t place = v->instance_of[instance];
-    const CpReadSheet *file =
-        &v->project->files[v->project->instances[place].file];
     for (size_t n = 0U; n < sheet->net_count; ++n) {
         const CpSchemLocalNet *local = &d->nets[sheet->net_start + n];
-        if ((int)d->instances[instance].net_of[local->net] != (int)net) {
-            continue;
-        }
-        for (size_t i = 0U; i < file->points.count; ++i) {
-            size_t at = file->points.start + i;
-            const CpReadPoint *point = &v->project->points[at];
-            if (point->kind == CP_POINT_LABEL
-                && cp_text_is(point->name, local->name)
-                && cp_read_point_net(v->project, place, at) == group) {
-                return true;
-            }
+        if ((int)d->instances[instance].net_of[local->net] == (int)net
+            && label_in_group(v, place, local->name, group)) {
+            return true;
         }
     }
     return false;
 }
 
-static bool match_pin(Verify *v, size_t component, size_t symbol, size_t index)
+static bool match_pin(Verify *v, size_t component, size_t symbol, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSchematic *d = v->design;
     CpReadProject *p = v->project;
@@ -240,6 +263,19 @@ static bool match_unit(Verify *v, size_t component, unsigned unit)
     return true;
 }
 
+static bool match_component(Verify *v, size_t index)
+{
+    const CpSchematic *d = v->design;
+    const CpSchemPart *part = &d->parts[d->components[index].part];
+    for (unsigned u = 1U; u <= part->unit_count; ++u) {
+        if (!match_unit(v, index, u)) {
+            return false;
+        }
+    }
+    v->proof->components++;
+    return true;
+}
+
 static bool match_components(Verify *v)
 {
     const CpSchematic *d = v->design;
@@ -247,13 +283,9 @@ static bool match_components(Verify *v)
         v->pin_net[i] = NO_NET;
     }
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
-        const CpSchemPart *part = &d->parts[d->components[i].part];
-        for (unsigned u = 1U; u <= part->unit_count; ++u) {
-            if (!match_unit(v, i, u)) {
-                return false;
-            }
+        if (!match_component(v, i)) {
+            return false;
         }
-        v->proof->components++;
     }
     return true;
 }
@@ -288,6 +320,17 @@ static bool match_net_pins(Verify *v)
     return true;
 }
 
+/* The number of items of the list with this group. */
+static size_t count_group(const unsigned *groups, size_t count, // NOLINT(bugprone-easily-swappable-parameters)
+                          unsigned group)
+{
+    size_t found = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        found += groups[i] == group ? 1U : 0U;
+    }
+    return found;
+}
+
 static bool match_nets(Verify *v)
 {
     const CpCircuitGraph *g = &v->design->graph;
@@ -295,21 +338,17 @@ static bool match_nets(Verify *v)
         return false;
     }
     for (size_t i = 0U; i < g->net_count; ++i) {
-        for (size_t k = 0U; k < i; ++k) {
-            if (v->net_of[i] == v->net_of[k]) {
-                return differs(v, g->nets[i].name, "The files join two nets.");
-            }
+        if (count_group(v->net_of, g->net_count, v->net_of[i]) != 1U) {
+            return differs(v, g->nets[i].name, "The files join two nets.");
         }
     }
     for (size_t i = 0U; i < g->pin_count; ++i) {
         if (g->pins[i].net_index >= 0) {
             continue;
         }
-        for (size_t k = 0U; k < g->pin_count; ++k) {
-            if (k != i && v->pin_net[k] == v->pin_net[i]) {
-                return differs(v, g->pins[i].source_port_id,
-                               "The files connect an open pin.");
-            }
+        if (count_group(v->pin_net, g->pin_count, v->pin_net[i]) != 1U) {
+            return differs(v, g->pins[i].source_port_id,
+                           "The files connect an open pin.");
         }
         v->proof->open_pins++;
         v->proof->no_connects += v->design->no_connect[i] ? 1U : 0U;
@@ -344,22 +383,55 @@ static bool match_flag(Verify *v, size_t instance, size_t local)
     return true;
 }
 
-static bool match_flags(Verify *v)
+static bool match_sheet_flags(Verify *v, size_t instance)
 {
     const CpSchematic *d = v->design;
-    for (size_t i = 0U; i < d->instance_count; ++i) {
-        const CpSchemSheet *sheet = &d->sheets[d->instances[i].sheet];
-        for (size_t n = 0U; n < sheet->net_count; ++n) {
-            size_t local = sheet->net_start + n;
-            if (d->nets[local].power_flag && !match_flag(v, i, local)) {
-                return false;
-            }
+    const CpSchemSheet *sheet = &d->sheets[d->instances[instance].sheet];
+    for (size_t n = 0U; n < sheet->net_count; ++n) {
+        size_t local = sheet->net_start + n;
+        if (d->nets[local].power_flag && !match_flag(v, instance, local)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool match_flags(Verify *v)
+{
+    for (size_t i = 0U; i < v->design->instance_count; ++i) {
+        if (!match_sheet_flags(v, i)) {
+            return false;
         }
     }
     return true;
 }
 
 /* Nothing that the design does not have */
+
+static bool definition_used(const CpReadProject *p, const CpReadSheet *file,
+                            size_t definition)
+{
+    for (size_t s = 0U; s < file->symbols.count; ++s) {
+        if (p->symbols[file->symbols.start + s].definition == definition) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool match_file_definitions(Verify *v, const CpReadSheet *file)
+{
+    const CpReadProject *p = v->project;
+    for (size_t k = 0U; k < file->definitions.count; ++k) {
+        size_t at = file->definitions.start + k;
+        if (!definition_used(p, file, at)) {
+            return differs(v, p->definitions[at].id,
+                           "A sheet has a definition without a symbol.");
+        }
+        v->proof->definitions++;
+    }
+    return true;
+}
 
 static bool match_totals(Verify *v)
 {
@@ -369,36 +441,30 @@ static bool match_totals(Verify *v)
                        "The files have a symbol that the design does not have.");
     }
     for (size_t i = 0U; i < p->file_count; ++i) {
-        for (size_t k = 0U; k < p->files[i].definitions.count; ++k) {
-            size_t at = p->files[i].definitions.start + k;
-            bool used = false;
-            for (size_t s = 0U; s < p->files[i].symbols.count && !used; ++s) {
-                used = (bool)(p->symbols[p->files[i].symbols.start + s]
-                              .definition == at);
-            }
-            if (!used) {
-                return differs(v, p->definitions[at].id,
-                               "A sheet has a definition without a symbol.");
-            }
-            v->proof->definitions++;
+        if (!match_file_definitions(v, &p->files[i])) {
+            return false;
         }
     }
     return true;
+}
+
+static void sift_uuid(CpReadProject *p, size_t index, size_t gap) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char item[CP_UUID_CAP];
+    (void)cp_copy(item, sizeof item, p->uuids[index]);
+    size_t k = index;
+    while (k >= gap && cp_string_compare(p->uuids[k - gap], item) > 0) {
+        (void)cp_copy(p->uuids[k], CP_UUID_CAP, p->uuids[k - gap]);
+        k -= gap;
+    }
+    (void)cp_copy(p->uuids[k], CP_UUID_CAP, item);
 }
 
 static void sort_uuids(CpReadProject *p)
 {
     for (size_t gap = p->uuid_count / 2U; gap > 0U; gap /= 2U) {
         for (size_t i = gap; i < p->uuid_count; ++i) {
-            char item[CP_UUID_CAP];
-            (void)cp_copy(item, sizeof item, p->uuids[i]);
-            size_t k = i;
-            while (k >= gap
-                   && cp_string_compare(p->uuids[k - gap], item) > 0) {
-                (void)cp_copy(p->uuids[k], CP_UUID_CAP, p->uuids[k - gap]);
-                k -= gap;
-            }
-            (void)cp_copy(p->uuids[k], CP_UUID_CAP, item);
+            sift_uuid(p, i, gap);
         }
     }
 }

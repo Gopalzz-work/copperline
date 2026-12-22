@@ -90,7 +90,10 @@ const char *cp_schem_net_problem(const char *name)
         return problem;
     }
     for (size_t i = 0U; name[i] != '\0'; ++i) {
-        char before = i == 0U ? ' ' : name[i - 1U];
+        char before = ' ';
+        if (i > 0U) {
+            before = name[i - 1U];
+        }
         bool markup = (bool)(before == '~' || before == '_' || before == '^');
         if ((name[i] == '{' && !markup) || bus_range(&name[i])) {
             return "bus_name";
@@ -140,11 +143,13 @@ bool cp_schem_sheet_stem(const char *path, char out[CP_STEM_CAP])
     cp_text_init(&text, out, CP_STEM_CAP);
     cp_text_add(&text, "sheet");
     for (size_t i = 0U; path[i] != '\0'; ++i) {
-        if (path[i] == '/') {
-            cp_text_char(&text, '-');
-        } else {
-            cp_text_char(&text, stem_char(path[i]) ? path[i] : '_');
+        char c = path[i];
+        if (c == '/') {
+            c = '-';
+        } else if (!stem_char(c)) {
+            c = '_';
         }
+        cp_text_char(&text, c);
     }
     return (bool)!text.failed;
 }
@@ -186,18 +191,17 @@ int cp_schem_natural_compare(const char *left, const char *right)
     const char *a = left;
     const char *b = right;
     while (*a != '\0' && *b != '\0') {
+        int order = 0;
         if (digit(*a) && digit(*b)) {
-            int order = compare_numbers(&a, &b);
-            if (order != 0) {
-                return order;
-            }
-            continue;
+            order = compare_numbers(&a, &b);
+        } else {
+            order = (int)(unsigned char)*a - (int)(unsigned char)*b;
+            a++;
+            b++;
         }
-        if (*a != *b) {
-            return (unsigned char)*a < (unsigned char)*b ? -1 : 1;
+        if (order != 0) {
+            return order < 0 ? -1 : 1;
         }
-        a++;
-        b++;
     }
     if (*a != *b) {
         return *a == '\0' ? -1 : 1;

@@ -145,19 +145,28 @@ static bool wire_to(Placer *p, const Contact *from, const Contact *to,
 /* Contacts */
 
 /* Pins at one point are one contact. Their connections must be equal. */
+static bool stack_contact(const Placer *p, Contact *c, size_t index)
+{
+    Contact *item = &c[index];
+    for (size_t k = 0U; k < index; ++k) {
+        if (item->x != c[k].x || item->y != c[k].y || c[k].stacked) {
+            continue;
+        }
+        if (item->net != c[k].net || item->no_connect != c[k].no_connect) {
+            return cp_schem_refuse(p->error, "stacked_pins_conflict",
+                p->sheet->file,
+                "A symbol has two pins at one point, and the circuit does not connect them to the same net.");
+        }
+        item->stacked = true;
+    }
+    return true;
+}
+
 static bool stack_contacts(const Placer *p, Contact *c, size_t count)
 {
     for (size_t i = 0U; i < count; ++i) {
-        for (size_t k = 0U; k < i; ++k) {
-            if (c[i].x != c[k].x || c[i].y != c[k].y || c[k].stacked) {
-                continue;
-            }
-            if (c[i].net != c[k].net || c[i].no_connect != c[k].no_connect) {
-                return cp_schem_refuse(p->error, "stacked_pins_conflict",
-                    p->sheet->file,
-                    "A symbol has two pins at one point, and the circuit does not connect them to the same net.");
-            }
-            c[i].stacked = true;
+        if (!stack_contact(p, c, i)) {
+            return false;
         }
     }
     return true;
@@ -184,7 +193,7 @@ static size_t next_below(const Placer *p, size_t at)
     return best;
 }
 
-static bool joins(const Placer *p, size_t at, size_t below)
+static bool joins(const Placer *p, size_t at, size_t below) // NOLINT(bugprone-easily-swappable-parameters)
 {
     if (below >= p->contact_count) {
         return false;
@@ -366,7 +375,7 @@ static void start_cell(Placer *p, const CpSchemBox *box)
 
 /* Symbols */
 
-static bool add_pin(Placer *p, size_t component, size_t index)
+static bool add_pin(Placer *p, size_t component, size_t index) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpSchematic *d = p->design;
     const CpSchemPart *part = &d->parts[d->components[component].part];
@@ -437,6 +446,18 @@ static size_t next_component(const Placer *p, int last)
     return best;
 }
 
+static bool place_units(Placer *p, size_t component)
+{
+    const CpSchematic *d = p->design;
+    const CpSchemPart *part = &d->parts[d->components[component].part];
+    for (unsigned u = 1U; u <= part->unit_count; ++u) {
+        if (!place_unit(p, component, u)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool place_components(Placer *p)
 {
     const CpSchematic *d = p->design;
@@ -446,11 +467,8 @@ static bool place_components(Placer *p)
         if (at >= d->graph.component_count) {
             return true;
         }
-        const CpSchemPart *part = &d->parts[d->components[at].part];
-        for (unsigned u = 1U; u <= part->unit_count; ++u) {
-            if (!place_unit(p, at, u)) {
-                return false;
-            }
+        if (!place_units(p, at)) {
+            return false;
         }
         last = (int)at;
     }
@@ -459,7 +477,7 @@ static bool place_components(Placer *p)
 
 /* Child sheets */
 
-int cp_layout_sheet_pin(const CpSchematic *design, size_t instance,
+int cp_layout_sheet_pin(const CpSchematic *design, size_t instance, // NOLINT(bugprone-easily-swappable-parameters)
                         size_t index, size_t *port)
 {
     const CpSchemInstance *child = &design->instances[instance];
@@ -585,10 +603,9 @@ static bool place_nets(Placer *p, bool flags)
     const CpSchematic *d = p->design;
     for (size_t i = 0U; i < p->sheet->net_count; ++i) {
         size_t net = p->sheet->net_start + i;
-        if (flags ? d->nets[net].power_flag : d->nets[net].port) {
-            if (!(flags ? place_flag(p, net) : place_port(p, net))) {
-                return false;
-            }
+        bool wanted = flags ? d->nets[net].power_flag : d->nets[net].port;
+        if (wanted && !(flags ? place_flag(p, net) : place_port(p, net))) {
+            return false;
         }
     }
     return true;

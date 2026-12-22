@@ -208,6 +208,20 @@ static bool take_components(const Build *b)
     return true;
 }
 
+static bool record_no_connect(const CpSchematic *d, const CpCircuitPin *pin)
+{
+    const CpSchemPart *part =
+        &d->parts[d->components[pin->component_index].part];
+    for (size_t k = 0U; k < part->record_pin_count; ++k) {
+        const CpSchemRecordPin *r =
+            &d->record_pins[part->record_pin_start + k];
+        if (r->circuit == pin->pin_number && r->no_connect) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* An open pin gets a no-connect mark only if the plan or the part record states
  * that it is not used. All other open pins stay visible as open. */
 static bool take_no_connects(const Build *b)
@@ -228,14 +242,8 @@ static bool take_no_connects(const Build *b)
     }
     for (size_t i = 0U; i < d->graph.pin_count; ++i) {
         const CpCircuitPin *pin = &d->graph.pins[i];
-        const CpSchemPart *part =
-            &d->parts[d->components[pin->component_index].part];
-        for (size_t k = 0U; k < part->record_pin_count; ++k) {
-            const CpSchemRecordPin *r =
-                &d->record_pins[part->record_pin_start + k];
-            if (r->circuit == pin->pin_number && r->no_connect) {
-                d->no_connect[i] = true;
-            }
+        if (record_no_connect(d, pin)) {
+            d->no_connect[i] = true;
         }
         if (d->no_connect[i] && pin->net_index >= 0) {
             return refuse_pin(b, i, "no_connect_conflict",
@@ -243,6 +251,17 @@ static bool take_no_connects(const Build *b)
         }
     }
     return true;
+}
+
+static bool stated_flag(const CpSchemPlan *plan, size_t count,
+                        const char *name)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_text_is(plan->power_flags[i], name)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool check_nets(const Build *b)
@@ -266,11 +285,9 @@ static bool check_nets(const Build *b)
             return cp_schem_refuse(b->error, "unknown_net", name,
                 "The circuit does not have this net of power_flags.");
         }
-        for (size_t k = 0U; k < i; ++k) {
-            if (cp_text_is(b->plan->power_flags[k], name)) {
-                return cp_schem_refuse(b->error, "duplicate_power_flag", name,
-                    "The plan states this net more than once in power_flags.");
-            }
+        if (stated_flag(b->plan, i, name)) {
+            return cp_schem_refuse(b->error, "duplicate_power_flag", name,
+                "The plan states this net more than once in power_flags.");
         }
     }
     return true;
@@ -404,25 +421,33 @@ static const char *first_of(const CpSchemPlan *plan, const CpPlanSheet *sheet)
 }
 
 /* Replace one instance of a reused sheet by the first instance. */
+static bool rewrite_sheet(const CpSchemPlan *plan, const CpPlanSheet *sheet,
+                          char path[CP_CIRCUIT_INSTANCE_CAP], bool *failed)
+{
+    const char *first = first_of(plan, sheet);
+    for (size_t i = 0U; i < sheet->instance_count; ++i) {
+        const char *item = plan->instances[sheet->instance_start + i];
+        size_t rest = 0U;
+        if (cp_text_is(item, first) || !below(path, item, &rest)) {
+            continue;
+        }
+        char next[CP_CIRCUIT_INSTANCE_CAP];
+        CpText text;
+        cp_text_init(&text, next, sizeof next);
+        cp_text_add(&text, first);
+        cp_text_add(&text, &path[rest]);
+        put(path, CP_CIRCUIT_INSTANCE_CAP, next);
+        *failed = text.failed;
+        return true;
+    }
+    return false;
+}
+
 static bool rewrite_once(const CpSchemPlan *plan,
                          char path[CP_CIRCUIT_INSTANCE_CAP], bool *failed)
 {
     for (size_t s = 0U; s < plan->sheet_count; ++s) {
-        const CpPlanSheet *sheet = &plan->sheets[s];
-        const char *first = first_of(plan, sheet);
-        for (size_t i = 0U; i < sheet->instance_count; ++i) {
-            const char *item = plan->instances[sheet->instance_start + i];
-            size_t rest = 0U;
-            if (cp_text_is(item, first) || !below(path, item, &rest)) {
-                continue;
-            }
-            char next[CP_CIRCUIT_INSTANCE_CAP];
-            CpText text;
-            cp_text_init(&text, next, sizeof next);
-            cp_text_add(&text, first);
-            cp_text_add(&text, &path[rest]);
-            put(path, CP_CIRCUIT_INSTANCE_CAP, next);
-            *failed = text.failed;
+        if (rewrite_sheet(plan, &plan->sheets[s], path, failed)) {
             return true;
         }
     }
@@ -445,6 +470,34 @@ static bool canonical(const Build *b, const char *path,
     return cp_schem_limit(b->error, path);
 }
 
+/* True when the instance is below another instance of the same sheet. */
+static bool inside_itself(const CpSchemPlan *plan, const CpPlanSheet *sheet,
+                          size_t index)
+{
+    const char *item = plan->instances[sheet->instance_start + index];
+    for (size_t k = 0U; k < sheet->instance_count; ++k) {
+        size_t rest = 0U;
+        if (k != index
+            && below(item, plan->instances[sheet->instance_start + k],
+                     &rest)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool check_recursion(const Build *b, const CpPlanSheet *sheet)
+{
+    for (size_t i = 0U; i < sheet->instance_count; ++i) {
+        if (inside_itself(b->plan, sheet, i)) {
+            return cp_schem_refuse(b->error, "recursive_sheet",
+                b->plan->instances[sheet->instance_start + i],
+                "A sheet cannot be an instance of itself.");
+        }
+    }
+    return true;
+}
+
 static bool check_plan_instances(const Build *b)
 {
     const CpSchemPlan *plan = b->plan;
@@ -456,17 +509,8 @@ static bool check_plan_instances(const Build *b)
         }
     }
     for (size_t s = 0U; s < plan->sheet_count; ++s) {
-        const CpPlanSheet *sheet = &plan->sheets[s];
-        for (size_t i = 0U; i < sheet->instance_count; ++i) {
-            const char *item = plan->instances[sheet->instance_start + i];
-            for (size_t k = 0U; k < sheet->instance_count; ++k) {
-                size_t rest = 0U;
-                if (i != k && below(item, plan->instances[
-                                    sheet->instance_start + k], &rest)) {
-                    return cp_schem_refuse(b->error, "recursive_sheet", item,
-                        "A sheet cannot be an instance of itself.");
-                }
-            }
+        if (!check_recursion(b, &plan->sheets[s])) {
+            return false;
         }
     }
     return true;
@@ -538,6 +582,19 @@ static bool name_file(const Build *b, CpSchemSheet *sheet)
     return true;
 }
 
+static bool free_file(const Build *b, size_t index)
+{
+    const CpSchematic *d = b->design;
+    for (size_t k = 0U; k < index; ++k) {
+        if (cp_schem_same_name(d->sheets[k].file, d->sheets[index].file)) {
+            return cp_schem_refuse(b->error, "sheet_name_conflict",
+                d->instances[d->sheets[index].first].path,
+                "Two sheets have the same file name on a file system that ignores case. State a file for one of them in sheets.");
+        }
+    }
+    return true;
+}
+
 static bool name_sheets(const Build *b)
 {
     CpSchematic *d = b->design;
@@ -553,15 +610,8 @@ static bool name_sheets(const Build *b)
         sheet->plan = (int)s;
     }
     for (size_t i = 0U; i < d->sheet_count; ++i) {
-        if (!name_file(b, &d->sheets[i])) {
+        if (!name_file(b, &d->sheets[i]) || !free_file(b, i)) {
             return false;
-        }
-        for (size_t k = 0U; k < i; ++k) {
-            if (cp_schem_same_name(d->sheets[k].file, d->sheets[i].file)) {
-                return cp_schem_refuse(b->error, "sheet_name_conflict",
-                    d->instances[d->sheets[i].first].path,
-                    "Two sheets have the same file name on a file system that ignores case. State a file for one of them in sheets.");
-            }
         }
     }
     return true;
@@ -577,13 +627,14 @@ int cp_schem_counterpart(const CpSchematic *d, const char *path, // NOLINT(bugpr
     int found = CP_SCHEM_NONE;
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
         const CpCircuitComponent *c = &d->graph.components[i];
-        if (cp_text_is(c->instance_path, path)
-            && cp_text_is(c->display_reference, name)) {
-            if (found >= 0) {
-                return CP_SCHEM_NONE;
-            }
-            found = (int)i;
+        if (!cp_text_is(c->instance_path, path)
+            || !cp_text_is(c->display_reference, name)) {
+            continue;
         }
+        if (found >= 0) {
+            return CP_SCHEM_NONE;
+        }
+        found = (int)i;
     }
     return found;
 }
@@ -768,19 +819,24 @@ static bool has_direct_pin(const CpSchematic *d, size_t instance, size_t net) //
     return false;
 }
 
+static bool child_port(const CpSchematic *d, const CpSchemInstance *child,
+                       size_t net)
+{
+    for (size_t n = 0U; n < d->graph.net_count; ++n) {
+        if ((int)child->net_of[n] == (int)net && is_port(d, child->sheet, n)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* True when a child sheet of this instance has a port for the net. */
 static bool child_uses(const CpSchematic *d, size_t instance, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = instance + 1U; i < d->instance_count; ++i) {
         const CpSchemInstance *child = &d->instances[i];
-        if (child->parent != (int)instance) {
-            continue;
-        }
-        for (size_t n = 0U; n < d->graph.net_count; ++n) {
-            if ((int)child->net_of[n] == (int)net
-                && is_port(d, child->sheet, n)) {
-                return true;
-            }
+        if (child->parent == (int)instance && child_port(d, child, net)) {
+            return true;
         }
     }
     return false;
@@ -813,8 +869,8 @@ static void name_from_pin(const CpSchematic *d, const char *path, size_t net, //
         }
         for (size_t k = c->instance_path[rest] == '/' ? rest + 1U : rest;
              c->instance_path[k] != '\0'; ++k) {
-            cp_text_char(out, c->instance_path[k] == '/'
-                              ? '_' : c->instance_path[k]);
+            bool divider = (bool)(c->instance_path[k] == '/');
+            cp_text_char(out, (char)(divider ? '_' : c->instance_path[k]));
         }
         if (c->instance_path[rest] != '\0') {
             cp_text_char(out, '_');
@@ -889,32 +945,51 @@ static bool name_net(const Build *b, size_t sheet, CpSchemLocalNet *net)
     return true;
 }
 
+static bool add_net(const Build *b, size_t index, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpSchematic *d = b->design;
+    CpSchemSheet *sheet = &d->sheets[index];
+    if ((unsigned)d->instances[sheet->first].pins_inside[net] == 0U
+        || (!has_direct_pin(d, sheet->first, net)
+            && !child_uses(d, sheet->first, net))) {
+        return true;
+    }
+    if (d->net_count >= (size_t)CP_SCHEM_MAX_LOCAL_NETS) {
+        return cp_schem_limit(b->error, sheet->file);
+    }
+    CpSchemLocalNet *item = &d->nets[d->net_count];
+    cp_zero_bytes(item, sizeof *item);
+    item->net = net;
+    item->port = is_port(d, index, net);
+    if (!name_net(b, index, item)) {
+        return false;
+    }
+    d->net_count++;
+    sheet->net_count++;
+    return true;
+}
+
+static bool make_sheet_nets(const Build *b, size_t index)
+{
+    CpSchematic *d = b->design;
+    CpSchemSheet *sheet = &d->sheets[index];
+    sheet->net_start = d->net_count;
+    sheet->net_count = 0U;
+    for (size_t n = 0U; n < d->graph.net_count; ++n) {
+        if (!add_net(b, index, n)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool make_nets(const Build *b)
 {
     CpSchematic *d = b->design;
     d->net_count = 0U;
     for (size_t s = 0U; s < d->sheet_count; ++s) {
-        CpSchemSheet *sheet = &d->sheets[s];
-        sheet->net_start = d->net_count;
-        sheet->net_count = 0U;
-        for (size_t n = 0U; n < d->graph.net_count; ++n) {
-            if ((unsigned)d->instances[sheet->first].pins_inside[n] == 0U
-                || (!has_direct_pin(d, sheet->first, n)
-                    && !child_uses(d, sheet->first, n))) {
-                continue;
-            }
-            if (d->net_count >= (size_t)CP_SCHEM_MAX_LOCAL_NETS) {
-                return cp_schem_limit(b->error, sheet->file);
-            }
-            CpSchemLocalNet *net = &d->nets[d->net_count];
-            cp_zero_bytes(net, sizeof *net);
-            net->net = n;
-            net->port = is_port(d, s, n);
-            if (!name_net(b, s, net)) {
-                return false;
-            }
-            d->net_count++;
-            sheet->net_count++;
+        if (!make_sheet_nets(b, s)) {
+            return false;
         }
     }
     return true;
@@ -931,14 +1006,23 @@ int cp_schem_local_net(const CpSchematic *design, const CpSchemSheet *sheet,
     return CP_SCHEM_NONE;
 }
 
-static bool stated_flag(const CpSchemPlan *plan, const char *name)
+/* A flag in a reused sheet is a flag in each instance of the sheet. */
+static bool check_flag(const Build *b, const CpSchemInstance *instance,
+                       size_t net)
 {
-    for (size_t i = 0U; i < plan->power_flag_count; ++i) {
-        if (cp_text_is(plan->power_flags[i], name)) {
-            return true;
+    const CpSchematic *d = b->design;
+    for (size_t i = 0U; i < d->instance_count; ++i) {
+        const CpSchemInstance *other = &d->instances[i];
+        if (other->sheet != instance->sheet || other->net_of[net] < 0) {
+            continue;
+        }
+        const char *name = d->graph.nets[other->net_of[net]].name;
+        if (!stated_flag(b->plan, b->plan->power_flag_count, name)) {
+            return cp_schem_refuse(b->error, "power_flag_conflict", name,
+                "A reused sheet shows the power flag of each instance. State all these nets in power_flags or none.");
         }
     }
-    return false;
+    return true;
 }
 
 /* The deepest instance that has each pin of the net shows the flag. */
@@ -957,15 +1041,8 @@ static bool place_flag(const Build *b, size_t net)
         if ((int)instance->net_of[n] != (int)net) {
             continue;
         }
-        for (size_t i = 0U; i < d->instance_count; ++i) {
-            const CpSchemInstance *other = &d->instances[i];
-            if (other->sheet == instance->sheet && other->net_of[n] >= 0
-                && !stated_flag(b->plan,
-                                d->graph.nets[other->net_of[n]].name)) {
-                return cp_schem_refuse(b->error, "power_flag_conflict",
-                    d->graph.nets[other->net_of[n]].name,
-                    "A reused sheet shows the power flag of each instance. State all these nets in power_flags or none.");
-            }
+        if (!check_flag(b, instance, n)) {
+            return false;
         }
         int local = cp_schem_local_net(d, &d->sheets[instance->sheet], n);
         if (local >= 0) {
@@ -1055,6 +1132,19 @@ static bool derive_reference(const Build *b, size_t index)
     return text.failed ? cp_schem_limit(b->error, name) : true;
 }
 
+static bool free_reference(const Build *b, size_t index)
+{
+    const CpSchematic *d = b->design;
+    for (size_t k = 0U; k < index; ++k) {
+        if (cp_schem_same_name(d->components[k].reference,
+                               d->components[index].reference)) {
+            return refuse_component(b, index, "duplicate_reference",
+                "Two components get the same reference. State a reference for one of them in the plan.");
+        }
+    }
+    return true;
+}
+
 static bool make_references(const Build *b)
 {
     CpSchematic *d = b->design;
@@ -1065,12 +1155,8 @@ static bool make_references(const Build *b)
         }
     }
     for (size_t i = 0U; i < d->graph.component_count; ++i) {
-        for (size_t k = 0U; k < i; ++k) {
-            if (cp_schem_same_name(d->components[k].reference,
-                                   d->components[i].reference)) {
-                return refuse_component(b, i, "duplicate_reference",
-                    "Two components get the same reference. State a reference for one of them in the plan.");
-            }
+        if (!free_reference(b, i)) {
+            return false;
         }
     }
     return true;
@@ -1078,24 +1164,25 @@ static bool make_references(const Build *b)
 
 /* The path of an instance in the file is the list of the sheet identifiers. The
  * identifier of a sheet symbol is the same in each instance of its parent. */
+static bool instance_uuid(const CpSchematic *d, CpSchemInstance *instance)
+{
+    if (instance->parent < 0) {
+        const char *const root[] = {"/"};
+        return cp_schem_uuid(d, "root", root, 1U, instance->uuid);
+    }
+    const CpSchemSheet *parent =
+        &d->sheets[d->instances[instance->parent].sheet];
+    const char *const identity[] = {d->instances[parent->first].path,
+        cp_schem_instance_name(d, instance)};
+    return cp_schem_uuid(d, "sheet", identity, 2U, instance->uuid);
+}
+
 static bool make_uuids(const Build *b)
 {
     CpSchematic *d = b->design;
     for (size_t i = 0U; i < d->instance_count; ++i) {
-        CpSchemInstance *instance = &d->instances[i];
-        if (instance->parent < 0) {
-            const char *const root[] = {"/"};
-            if (!cp_schem_uuid(d, "root", root, 1U, instance->uuid)) {
-                return cp_schem_limit(b->error, instance->path);
-            }
-            continue;
-        }
-        const CpSchemSheet *parent =
-            &d->sheets[d->instances[instance->parent].sheet];
-        const char *const identity[] = {d->instances[parent->first].path,
-            cp_schem_instance_name(d, instance)};
-        if (!cp_schem_uuid(d, "sheet", identity, 2U, instance->uuid)) {
-            return cp_schem_limit(b->error, instance->path);
+        if (!instance_uuid(d, &d->instances[i])) {
+            return cp_schem_limit(b->error, d->instances[i].path);
         }
     }
     return true;

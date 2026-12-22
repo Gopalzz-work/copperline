@@ -2,7 +2,6 @@
  * must give the same connections after the files are read back, and the order of
  * the input must not change a byte. The working directory is the repository
  * root. */
-#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,16 +50,18 @@ static unsigned pick(unsigned count)
     return seed % count;
 }
 
-static void line(Lines *lines, const char *format, ...)
+/* The place of the next line. The last place takes all lines after the limit. */
+static char *next_line(Lines *lines)
 {
-    va_list args;
-    va_start(args, format);
-    if (lines->count < (size_t)MAX_LINES) {
-        (void)vsnprintf(lines->text[lines->count], LINE_CAP, format, args);
+    size_t at = lines->count;
+    if (at + 1U < (size_t)MAX_LINES) {
         lines->count++;
     }
-    va_end(args);
+    return lines->text[at];
 }
+
+#define LINE(lines, ...) \
+    (void)snprintf(next_line(lines), (size_t)LINE_CAP, __VA_ARGS__)
 
 static void shuffle(Lines *lines)
 {
@@ -95,7 +96,7 @@ static int net_index(const char *name)
         }
     }
     (void)snprintf(net_names[net_count], sizeof net_names[0], "%s", name);
-    line(&circuit, "{\"type\":\"source_net\",\"source_net_id\":\"n_%s\","
+    LINE(&circuit, "{\"type\":\"source_net\",\"source_net_id\":\"n_%s\","
          "\"name\":\"%s\",\"member_source_group_ids\":[]}", name, name);
     return net_count++;
 }
@@ -112,28 +113,28 @@ static void add_component(const Item *item, const char *id, const char *name,
     static const char *const maps[] = {
         "{\"unit\":1,\"pins\":[1,2,6]},{\"unit\":2,\"pins\":[3,5,10]},{\"unit\":3,\"pins\":[4,7,8,9]}",
         "{\"unit\":1,\"pins\":[1,2,5,6,7]},{\"unit\":2,\"pins\":[3,4]}"};
-    line(&circuit, "{\"type\":\"source_component\",\"source_component_id\":\"%s\","
+    LINE(&circuit, "{\"type\":\"source_component\",\"source_component_id\":\"%s\","
          "\"name\":\"%s\",\"ftype\":\"simple_chip\",\"source_group_id\":\"%s\"%s}",
          id, name, group, item->kind == 0 ? "" : item->kind == 1
          ? ",\"unit_count\":3" : ",\"unit_count\":2");
     if (item->kind > 0) {
-        line(&circuit, "{\"type\":\"copperline_unit_mapping\","
+        LINE(&circuit, "{\"type\":\"copperline_unit_mapping\","
              "\"source_component_id\":\"%s\",\"units\":[%s]}", id,
              maps[item->kind - 1]);
     }
     for (int p = 1; p <= pins_of(item->kind); ++p) {
-        line(&circuit, "{\"type\":\"source_port\",\"source_port_id\":\"%s_%d\","
+        LINE(&circuit, "{\"type\":\"source_port\",\"source_port_id\":\"%s_%d\","
              "\"source_component_id\":\"%s\",\"name\":\"pin%d\",\"pin_number\":%d}",
              id, p, id, p, p);
     }
-    line(&components, "{\"component\":\"%s\",\"part\":\"%s\",\"fitted\":%s}", id,
+    LINE(&components, "{\"component\":\"%s\",\"part\":\"%s\",\"fitted\":%s}", id,
          parts[item->kind], strlen(id) % 2U == 0U ? "true" : "false");
 }
 
 static void connect(const char *id, int pin, const char *net)
 {
     (void)net_index(net);
-    line(&circuit, "{\"type\":\"source_trace\",\"source_trace_id\":\"t_%s_%d\","
+    LINE(&circuit, "{\"type\":\"source_trace\",\"source_trace_id\":\"t_%s_%d\","
          "\"connected_source_port_ids\":[\"%s_%d\"],"
          "\"connected_source_net_ids\":[\"n_%s\"]}", id, pin, id, pin, net);
 }
@@ -153,7 +154,7 @@ static void make_item(Item *item, unsigned nets)
 
 static void add_group(const char *id, const char *name, const char *parent)
 {
-    line(&circuit, "{\"type\":\"source_group\",\"source_group_id\":\"%s\","
+    LINE(&circuit, "{\"type\":\"source_group\",\"source_group_id\":\"%s\","
          "\"name\":\"%s\",\"parent_source_group_id\":\"%s\"}", id, name, parent);
 }
 
@@ -221,7 +222,7 @@ static void add_template(int index, int *number)
         *number += 1;
     }
     if (t.reused) {
-        line(&sheets, "{\"file\":\"template-%d\",\"instances\":[%s]}", index,
+        LINE(&sheets, "{\"file\":\"template-%d\",\"instances\":[%s]}", index,
              list);
     }
 }
@@ -267,9 +268,9 @@ static void make_design(void)
     components.count = 0U;
     sheets.count = 0U;
     net_count = 0;
-    line(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
+    LINE(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
          "\"name\":\"board\"}");
-    line(&circuit, "{\"type\":\"source_group\",\"source_group_id\":\"g_root\","
+    LINE(&circuit, "{\"type\":\"source_group\",\"source_group_id\":\"g_root\","
          "\"name\":\"board\"}");
     int number = 0;
     int templates = (int)pick(4U);

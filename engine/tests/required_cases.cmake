@@ -55,12 +55,19 @@ set(CP_MANDATORY_CASES_COMMON
   unit_mcp_server
   installed_mcp
   installed_mcp_session
+  unit_schematic
+  unit_schematic_read
+  unit_schematic_random
+  installed_schematic
+  installed_schematic_review
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
   installed_real_kicad
   installed_roundtrip_real_kicad
   installed_real_part_evidence
+  installed_schematic_real_kicad
+  installed_schematic_real_local
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -71,7 +78,9 @@ set(CP_MANDATORY_CASES_WINDOWS
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
 # real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_real_part_evidence)
+  installed_roundtrip_real_kicad installed_real_part_evidence
+  installed_schematic_real_kicad installed_schematic_real_local)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_real_part_evidence)
+  installed_roundtrip_real_kicad installed_real_part_evidence
+  installed_schematic_real_kicad installed_schematic_real_local)

@@ -51,7 +51,7 @@ static CpKlibStatus read_net_name(CpSexprReader *r, char out[CP_NAME_CAP])
         while (token[k] != '\0' && raw[i + k] == token[k]) {
             k++;
         }
-        cp_text_char(&text, token[k] == '\0' ? '/' : raw[i]);
+        cp_text_char(&text, (char)(token[k] == '\0' ? '/' : raw[i]));
         i += token[k] == '\0' ? k : 1U;
     }
     return text.failed ? CP_KLIB_LIMIT : status;
@@ -438,6 +438,20 @@ static bool link_definition(const Reader *r, CpReadSymbol *s,
     return unsupported(r, s->id, "The sheet has no definition of this symbol.");
 }
 
+static bool read_symbol_item(Reader *r, const char *word, CpReadSymbol *s,
+                             Placement *place)
+{
+    if (cp_text_is(word, "instances")) {
+        return read_uses(r, s);
+    }
+    if (cp_text_is(word, "pin")) {
+        return good(r, read_pin_uuid(r));
+    }
+    CpKlibStatus status = read_symbol_field(r, word, s, place);
+    return good(r, status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 3U)
+                                        : status);
+}
+
 static bool read_symbol(Reader *r)
 {
     CpReadProject *p = r->project;
@@ -458,22 +472,7 @@ static bool read_symbol(Reader *r)
         if (status == CP_KLIB_END) {
             return link_definition(r, s, &place);
         }
-        if (status == CP_KLIB_OK && cp_text_is(word, "instances")) {
-            if (!read_uses(r, s)) {
-                return false;
-            }
-            continue;
-        }
-        if (status == CP_KLIB_OK && cp_text_is(word, "pin")) {
-            if (!good(r, read_pin_uuid(r))) {
-                return false;
-            }
-            continue;
-        }
-        status = status == CP_KLIB_OK
-            ? read_symbol_field(r, word, s, &place) : status;
-        status = status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 3U) : status;
-        if (!good(r, status)) {
+        if (!good(r, status) || !read_symbol_item(r, word, s, &place)) {
             return false;
         }
     }
@@ -512,6 +511,16 @@ static CpKlibStatus read_child_field(Reader *r, const char *word,
     return status;
 }
 
+static bool read_child_item(Reader *r, const char *word, CpReadChild *child)
+{
+    if (cp_text_is(word, "pin")) {
+        return read_sheet_pin(r);
+    }
+    CpKlibStatus status = read_child_field(r, word, child);
+    return good(r, status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 3U)
+                                        : status);
+}
+
 static bool plain_file(const char *name)
 {
     if (!cp_is_relative_name(name)) {
@@ -542,16 +551,7 @@ static bool read_child(Reader *r)
             return (bool)(plain_file(child->file) || unsupported(r, child->file,
                 "A child sheet is not in the directory of the project."));
         }
-        if (status == CP_KLIB_OK && cp_text_is(word, "pin")) {
-            if (!read_sheet_pin(r)) {
-                return false;
-            }
-            continue;
-        }
-        status = status == CP_KLIB_OK ? read_child_field(r, word, child)
-                                      : status;
-        status = status == CP_KLIB_OK ? cp_walk_skip(&r->reader, 3U) : status;
-        if (!good(r, status)) {
+        if (!good(r, status) || !read_child_item(r, word, child)) {
             return false;
         }
     }

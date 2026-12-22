@@ -125,6 +125,10 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  uuid.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
   platform/posix.c; do
   test -f "engine/src/$src"
@@ -234,7 +238,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  uuid.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -262,7 +270,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session)
+  installed_mcp_session \
+  unit_schematic unit_schematic_read unit_schematic_random \
+  installed_schematic installed_schematic_review \
+  installed_schematic_real_kicad installed_schematic_real_local)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -292,7 +303,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
-  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c; do
+  mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  uuid.c schem_text.c schem_plan.c schem_model.c schem_define.c \
+  schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+  schem_verify.c schem_run.c schem_parts.c schem_files.c schem_report.c \
+  schem_cli.c sexpr_walk.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 

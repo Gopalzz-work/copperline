@@ -125,6 +125,21 @@ static size_t find_entry(const CpPartWork *work, const char *name)
     return at;
 }
 
+static bool add_entry(const Define *d)
+{
+    CpPartWork *work = d->work;
+    CpPartEntry *entry = &work->entries[work->entry_count];
+    if (find_entry(work, work->symbol.name) < work->entry_count) {
+        return unsupported(d, "The library defines a symbol name more than one time.");
+    }
+    (void)cp_copy(entry->name, sizeof entry->name, work->symbol.name);
+    (void)cp_copy(entry->extends, sizeof entry->extends, work->symbol.extends);
+    entry->start = work->symbol.start;
+    entry->end = work->symbol.end;
+    work->entry_count++;
+    return true;
+}
+
 static bool index_library(const Define *d)
 {
     CpPartWork *work = d->work;
@@ -134,17 +149,8 @@ static bool index_library(const Define *d)
     while (status == CP_KLIB_OK
            && work->entry_count < (size_t)CP_KLIB_MAX_SYMBOLS) {
         status = cp_klib_reader_next(&work->reader, &work->symbol);
-        if (status == CP_KLIB_OK) {
-            CpPartEntry *entry = &work->entries[work->entry_count];
-            if (find_entry(work, work->symbol.name) < work->entry_count) {
-                return unsupported(d, "The library defines a symbol name more than one time.");
-            }
-            (void)cp_copy(entry->name, sizeof entry->name, work->symbol.name);
-            (void)cp_copy(entry->extends, sizeof entry->extends,
-                          work->symbol.extends);
-            entry->start = work->symbol.start;
-            entry->end = work->symbol.end;
-            work->entry_count++;
+        if (status == CP_KLIB_OK && !add_entry(d)) {
+            return false;
         }
     }
     return status == CP_KLIB_END ? true
@@ -301,23 +307,32 @@ typedef struct {
     bool any;
 } Links;
 
-/* Find the property in a part of the chain. An empty value of a standard field
- * takes the value of the base, so only any finds it. */
+/* Find the property in one link. An empty value of a standard field takes the
+ * value of the base, so only any finds it. */
+static bool find_in_link(const Define *d, size_t link, bool any,
+                         const char *name, Child *out)
+{
+    Children c;
+    CpKlibStatus status = open_children(d, link, &c) ? CP_KLIB_OK
+                                                     : CP_KLIB_MALFORMED;
+    for (size_t i = 0U; i < (size_t)MAX_CHILDREN && status == CP_KLIB_OK;
+         ++i) {
+        status = next_child(&c, out);
+        if (status == CP_KLIB_OK && cp_text_is(out->word, "property")
+            && cp_text_is(out->name, name)
+            && (any || !out->empty || !inherits(name))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool find_property(const Define *d, Links links, const char *name,
                           Child *out)
 {
     for (size_t link = links.first; link < links.end; ++link) {
-        Children c;
-        CpKlibStatus status = open_children(d, link, &c) ? CP_KLIB_OK
-                                                         : CP_KLIB_MALFORMED;
-        for (size_t i = 0U; i < (size_t)MAX_CHILDREN
-                            && status == CP_KLIB_OK; ++i) {
-            status = next_child(&c, out);
-            if (status == CP_KLIB_OK && cp_text_is(out->word, "property")
-                && cp_text_is(out->name, name)
-                && (links.any || !out->empty || !inherits(name))) {
-                return true;
-            }
+        if (find_in_link(d, link, links.any, name, out)) {
+            return true;
         }
     }
     return false;
@@ -328,27 +343,33 @@ static void put_break(Define *d)
     cp_text_add(&d->out, "\n\t\t\t");
 }
 
-/* A property that no lower link has is new in this link. */
+/* A property that no lower link has is new in this link. The text is that of
+ * the last link that states it. */
+static void put_if_new(Define *d, size_t link, const Child *child)
+{
+    const Links lower = {link, d->depth, true};
+    const Links upper = {0U, link, false};
+    Child other;
+    if (!cp_text_is(child->word, "property")
+        || find_property(d, lower, child->name, &other)) {
+        return;
+    }
+    const Child *item = find_property(d, upper, child->name, &other)
+        ? &other : child;
+    put_break(d);
+    copy_text(d, item->start, item->end);
+}
+
 static bool put_new_properties(Define *d)
 {
     for (size_t link = d->depth - 1U; link > 0U; --link) {
-        const Links lower = {link, d->depth, true};
-        const Links upper = {0U, link, false};
         Children c;
         Child child;
         CpKlibStatus status = open_children(d, link - 1U, &c)
             ? next_child(&c, &child) : CP_KLIB_MALFORMED;
         for (size_t i = 0U; i < (size_t)MAX_CHILDREN
                             && status == CP_KLIB_OK; ++i) {
-            Child other;
-            if (cp_text_is(child.word, "property")
-                && !find_property(d, lower, child.name, &other)) {
-                if (find_property(d, upper, child.name, &other)) {
-                    child = other;
-                }
-                put_break(d);
-                copy_text(d, child.start, child.end);
-            }
+            put_if_new(d, link, &child);
             status = next_child(&c, &child);
         }
         if (status != CP_KLIB_END) {
@@ -359,7 +380,7 @@ static bool put_new_properties(Define *d)
 }
 
 /* A unit has the name BASE_UNIT_STYLE. A derived symbol gives its own name. */
-static bool put_unit(Define *d, const Child *unit, const char *base,
+static bool put_unit(Define *d, const Child *unit, const char *base, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *name)
 {
     size_t length = 0U;
@@ -415,13 +436,10 @@ static bool put_definition(Define *d, const char *name)
     }
     CpKlibStatus status = next_child(&c, &child);
     for (size_t i = 0U; i < (size_t)MAX_CHILDREN && status == CP_KLIB_OK; ++i) {
-        if (!fields && cp_text_is(child.word, "symbol")) {
-            fields = true;
-            if (!put_new_properties(d)) {
-                return false;
-            }
-        }
-        if (!put_child(d, &child, base, name)) {
+        bool first = (bool)(!fields && cp_text_is(child.word, "symbol"));
+        fields = (bool)(fields || first);
+        if ((first && !put_new_properties(d))
+            || !put_child(d, &child, base, name)) {
             return false;
         }
         status = next_child(&c, &child);
@@ -618,7 +636,7 @@ static bool split_id(const char *id, char library[CP_NAME_CAP],
     return (bool)(!left.failed && !right.failed && name[0] != '\0');
 }
 
-static bool read_library(const char *share, const char *library,
+static bool read_library(const char *share, const char *library, // NOLINT(bugprone-easily-swappable-parameters)
                          CpPartWork *work, size_t *length)
 {
     char table[CP_PATH_CAP];
@@ -658,7 +676,7 @@ bool cp_symbol_nickname_free(const char *share, CpPartWork *work)
             >= work->table.count);
 }
 
-bool cp_symbol_keep(CpSchematic *design, size_t index, size_t length,
+bool cp_symbol_keep(CpSchematic *design, size_t index, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
                     CpPartWork *work, CpSchemError *error)
 {
     if (design == NULL || work == NULL || error == NULL

@@ -43,6 +43,23 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/uuid.c
+  engine/src/schem_text.c
+  engine/src/schem_plan.c
+  engine/src/schem_model.c
+  engine/src/schem_define.c
+  engine/src/schem_generate.c
+  engine/src/schem_layout.c
+  engine/src/schem_write.c
+  engine/src/sheet_read.c
+  engine/src/sheet_nets.c
+  engine/src/schem_verify.c
+  engine/src/schem_run.c
+  engine/src/schem_parts.c
+  engine/src/schem_files.c
+  engine/src/schem_report.c
+  engine/src/schem_cli.c
+  engine/src/sexpr_walk.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

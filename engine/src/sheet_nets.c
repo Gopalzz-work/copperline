@@ -130,6 +130,19 @@ static bool join_wire_ends(Nets *n)
     return true;
 }
 
+/* Join the node to each of the first points at this place. */
+static void join_at(Nets *n, unsigned node, const CpReadPoint *at,
+                    size_t count)
+{
+    const CpReadPoint *points = &n->project->points[n->file->points.start];
+    for (size_t i = 0U; i < count; ++i) {
+        if (points[i].kind != CP_POINT_NO_CONNECT
+            && points[i].x == at->x && points[i].y == at->y) {
+            join(n->project->local, node, point_node(n, i));
+        }
+    }
+}
+
 /* A label at the point of a label or a sheet pin also connects to it. */
 static bool join_points(Nets *n)
 {
@@ -142,12 +155,7 @@ static bool join_points(Nets *n)
         if (!join_wires(n, point_node(n, i), &points[i], middle)) {
             return false;
         }
-        for (size_t k = 0U; k < i; ++k) {
-            if (points[k].kind != CP_POINT_NO_CONNECT
-                && points[k].x == points[i].x && points[k].y == points[i].y) {
-                join(n->project->local, point_node(n, i), point_node(n, k));
-            }
-        }
+        join_at(n, point_node(n, i), &points[i], i);
     }
     return true;
 }
@@ -168,38 +176,39 @@ static CpReadPoint pin_place(const CpReadSymbol *s, const CpReadPin *pin)
 
 static bool join_pin(Nets *n, unsigned node, const CpReadPoint *at)
 {
-    const CpReadPoint *points = &n->project->points[n->file->points.start];
     if (!join_wires(n, node, at, false)) {
         return false;
     }
-    for (size_t i = 0U; i < n->file->points.count; ++i) {
-        if (points[i].x == at->x && points[i].y == at->y
-            && points[i].kind != CP_POINT_NO_CONNECT) {
-            join(n->project->local, node, point_node(n, i));
-        }
-    }
+    join_at(n, node, at, n->file->points.count);
     return true;
 }
 
+/* Join the node to each used pin of the symbol at this place. */
+static void join_symbol_pins(Nets *n, const CpReadSymbol *s, unsigned node,
+                             const CpReadPoint *at)
+{
+    CpReadProject *p = n->project;
+    const CpReadRange pins = p->definitions[s->definition].pins;
+    for (size_t k = 0U; k < pins.count; ++k) {
+        const CpReadPin *item = &p->pins[pins.start + k];
+        const CpReadPoint place = pin_place(s, item);
+        if (cp_read_pin_used(item, s->unit) && place.x == at->x
+            && place.y == at->y) {
+            join(p->local, node, (unsigned)(s->node_start + k));
+        }
+    }
+}
+
 /* Pins at the same point connect without a wire. */
-static void join_same_place(Nets *n, size_t symbol, size_t pin)
+static void join_same_place(Nets *n, size_t symbol, size_t pin) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpReadProject *p = n->project;
     const CpReadSymbol *s = &p->symbols[symbol];
     const CpReadPoint at = pin_place(s, &p->pins[
         p->definitions[s->definition].pins.start + pin]);
     for (size_t i = n->file->symbols.start; i <= symbol; ++i) {
-        const CpReadSymbol *other = &p->symbols[i];
-        const CpReadRange pins = p->definitions[other->definition].pins;
-        for (size_t k = 0U; k < pins.count; ++k) {
-            const CpReadPin *item = &p->pins[pins.start + k];
-            const CpReadPoint place = pin_place(other, item);
-            if (cp_read_pin_used(item, other->unit) && place.x == at.x
-                && place.y == at.y) {
-                join(p->local, (unsigned)(s->node_start + pin),
-                     (unsigned)(other->node_start + k));
-            }
-        }
+        join_symbol_pins(n, &p->symbols[i], (unsigned)(s->node_start + pin),
+                         &at);
     }
 }
 
@@ -236,26 +245,32 @@ static bool drives_name(const CpReadProject *p, const CpReadSymbol *s)
 
 /* All labels of one sheet with the same name are one net, also a local label
  * and a global label. A power symbol gives its value as a name. */
-static void join_names(Nets *n)
+static void join_name(Nets *n, size_t index)
 {
     const CpReadProject *p = n->project;
     const CpReadPoint *points = &p->points[n->file->points.start];
+    const char *name = points[index].name;
+    for (size_t k = 0U; k < index; ++k) {
+        if (points[k].kind <= CP_POINT_GLOBAL
+            && cp_text_is(points[k].name, name)) {
+            join(n->project->local, point_node(n, index), point_node(n, k));
+        }
+    }
+    for (size_t k = 0U; k < n->file->symbols.count; ++k) {
+        const CpReadSymbol *s = &p->symbols[n->file->symbols.start + k];
+        if (drives_name(p, s) && cp_text_is(s->value, name)) {
+            join(n->project->local, point_node(n, index),
+                 (unsigned)s->node_start);
+        }
+    }
+}
+
+static void join_names(Nets *n)
+{
+    const CpReadPoint *points = &n->project->points[n->file->points.start];
     for (size_t i = 0U; i < n->file->points.count; ++i) {
-        if (points[i].kind > CP_POINT_GLOBAL) {
-            continue;
-        }
-        for (size_t k = 0U; k < i; ++k) {
-            if (points[k].kind <= CP_POINT_GLOBAL
-                && cp_text_is(points[k].name, points[i].name)) {
-                join(n->project->local, point_node(n, i), point_node(n, k));
-            }
-        }
-        for (size_t k = 0U; k < n->file->symbols.count; ++k) {
-            const CpReadSymbol *s = &p->symbols[n->file->symbols.start + k];
-            if (drives_name(p, s) && cp_text_is(s->value, points[i].name)) {
-                join(n->project->local, point_node(n, i),
-                     (unsigned)s->node_start);
-            }
+        if (points[i].kind <= CP_POINT_GLOBAL) {
+            join_name(n, i);
         }
     }
 }
@@ -329,6 +344,35 @@ static bool add_instance(CpReadProject *p, const CpReadInstance *instance,
     return true;
 }
 
+static bool add_child(CpReadProject *p, size_t parent, size_t child, // NOLINT(bugprone-easily-swappable-parameters)
+                      CpSchemError *error)
+{
+    const CpReadChild *item = &p->children[child];
+    CpReadInstance next;
+    cp_zero_bytes(&next, sizeof next);
+    next.parent = (int)parent;
+    next.child = child;
+    next.file = find_file(p, item->file);
+    if (!cp_copy(next.path, sizeof next.path, p->instances[parent].path)
+        || !cp_append(next.path, sizeof next.path, "/")
+        || !cp_append(next.path, sizeof next.path, item->uuid)
+        || next.file >= p->file_count) {
+        return cp_schem_limit(error, item->file);
+    }
+    return add_instance(p, &next, error);
+}
+
+static bool add_children(CpReadProject *p, size_t parent, CpSchemError *error)
+{
+    const CpReadRange children = p->files[p->instances[parent].file].children;
+    for (size_t k = 0U; k < children.count; ++k) {
+        if (!add_child(p, parent, children.start + k, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A sheet that contains itself reaches the limit of the instances. */
 static bool add_instances(CpReadProject *p, CpSchemError *error)
 {
@@ -341,23 +385,8 @@ static bool add_instances(CpReadProject *p, CpSchemError *error)
         return false;
     }
     for (size_t i = 0U; i < p->instance_count; ++i) {
-        const CpReadRange children = p->files[p->instances[i].file].children;
-        for (size_t k = 0U; k < children.count; ++k) {
-            const CpReadChild *child = &p->children[children.start + k];
-            CpReadInstance next;
-            cp_zero_bytes(&next, sizeof next);
-            next.parent = (int)i;
-            next.child = children.start + k;
-            next.file = find_file(p, child->file);
-            if (!cp_copy(next.path, sizeof next.path, p->instances[i].path)
-                || !cp_append(next.path, sizeof next.path, "/")
-                || !cp_append(next.path, sizeof next.path, child->uuid)
-                || next.file >= p->file_count) {
-                return cp_schem_limit(error, child->file);
-            }
-            if (!add_instance(p, &next, error)) {
-                return false;
-            }
+        if (!add_children(p, i, error)) {
+            return false;
         }
     }
     return true;
@@ -375,11 +404,28 @@ static size_t point_index(const CpReadSheet *file, size_t point)
     return file->node_start + file->wires.count + point - file->points.start;
 }
 
+/* Join the node of a sheet pin to each port of the instance with its name. */
+static bool join_port(CpReadProject *p, size_t instance, const char *name,
+                      unsigned node)
+{
+    const CpReadSheet *inner = &p->files[p->instances[instance].file];
+    bool found = false;
+    for (size_t k = 0U; k < inner->points.count; ++k) {
+        size_t port = inner->points.start + k;
+        if (p->points[port].kind == CP_POINT_PORT
+            && cp_text_is(p->points[port].name, name)) {
+            found = true;
+            join(p->set, node,
+                 instance_node(p, instance, point_index(inner, port)));
+        }
+    }
+    return found;
+}
+
 /* Join each pin of the child sheet symbol to the port with its name. */
 static bool join_ports(CpReadProject *p, size_t instance, CpSchemError *error)
 {
     const CpReadInstance *child = &p->instances[instance];
-    const CpReadSheet *inner = &p->files[child->file];
     const CpReadSheet *outer = &p->files[p->instances[child->parent].file];
     for (size_t i = 0U; i < outer->points.count; ++i) {
         size_t at = outer->points.start + i;
@@ -387,18 +433,9 @@ static bool join_ports(CpReadProject *p, size_t instance, CpSchemError *error)
         if (pin->kind != CP_POINT_SHEET_PIN || pin->child != child->child) {
             continue;
         }
-        bool found = false;
-        for (size_t k = 0U; k < inner->points.count; ++k) {
-            size_t port = inner->points.start + k;
-            if (p->points[port].kind == CP_POINT_PORT
-                && cp_text_is(p->points[port].name, pin->name)) {
-                found = true;
-                join(p->set, instance_node(p, (size_t)child->parent,
-                                           point_index(outer, at)),
-                     instance_node(p, instance, point_index(inner, port)));
-            }
-        }
-        if (!found) {
+        if (!join_port(p, instance, pin->name,
+                       instance_node(p, (size_t)child->parent,
+                                     point_index(outer, at)))) {
             return cp_schem_refuse(error, "sheet_pin_without_port", pin->name,
                 "A sheet pin has no hierarchical label with its name.");
         }
@@ -412,48 +449,59 @@ typedef struct {
     unsigned node;
 } Global;
 
-static bool same_global(CpReadProject *p, const Global *item)
+static void join_global_in(CpReadProject *p, size_t instance,
+                           const Global *item)
 {
-    for (size_t i = 0U; i < p->instance_count; ++i) {
-        const CpReadSheet *file = &p->files[p->instances[i].file];
-        for (size_t k = 0U; k < file->points.count; ++k) {
-            size_t at = file->points.start + k;
-            if (p->points[at].kind == CP_POINT_GLOBAL
-                && cp_text_is(p->points[at].name, item->name)) {
-                join(p->set, item->node,
-                     instance_node(p, i, point_index(file, at)));
-            }
-        }
-        for (size_t k = 0U; k < file->symbols.count; ++k) {
-            const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
-            if (drives_name(p, s) && cp_text_is(s->value, item->name)) {
-                join(p->set, item->node, instance_node(p, i, s->node_start));
-            }
+    const CpReadSheet *file = &p->files[p->instances[instance].file];
+    for (size_t k = 0U; k < file->points.count; ++k) {
+        size_t at = file->points.start + k;
+        if (p->points[at].kind == CP_POINT_GLOBAL
+            && cp_text_is(p->points[at].name, item->name)) {
+            join(p->set, item->node,
+                 instance_node(p, instance, point_index(file, at)));
         }
     }
-    return true;
+    for (size_t k = 0U; k < file->symbols.count; ++k) {
+        const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
+        if (drives_name(p, s) && cp_text_is(s->value, item->name)) {
+            join(p->set, item->node,
+                 instance_node(p, instance, s->node_start));
+        }
+    }
+}
+
+static void join_global(CpReadProject *p, const Global *item)
+{
+    for (size_t i = 0U; i < p->instance_count; ++i) {
+        join_global_in(p, i, item);
+    }
+}
+
+static void join_globals_of(CpReadProject *p, size_t instance)
+{
+    const CpReadSheet *file = &p->files[p->instances[instance].file];
+    for (size_t k = 0U; k < file->points.count; ++k) {
+        size_t at = file->points.start + k;
+        if (p->points[at].kind == CP_POINT_GLOBAL) {
+            const Global item = {p->points[at].name,
+                instance_node(p, instance, point_index(file, at))};
+            join_global(p, &item);
+        }
+    }
+    for (size_t k = 0U; k < file->symbols.count; ++k) {
+        const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
+        if (drives_name(p, s)) {
+            const Global item = {s->value,
+                instance_node(p, instance, s->node_start)};
+            join_global(p, &item);
+        }
+    }
 }
 
 static void join_globals(CpReadProject *p)
 {
     for (size_t i = 0U; i < p->instance_count; ++i) {
-        const CpReadSheet *file = &p->files[p->instances[i].file];
-        for (size_t k = 0U; k < file->points.count; ++k) {
-            size_t at = file->points.start + k;
-            if (p->points[at].kind == CP_POINT_GLOBAL) {
-                const Global item = {p->points[at].name,
-                    instance_node(p, i, point_index(file, at))};
-                (void)same_global(p, &item);
-            }
-        }
-        for (size_t k = 0U; k < file->symbols.count; ++k) {
-            const CpReadSymbol *s = &p->symbols[file->symbols.start + k];
-            if (drives_name(p, s)) {
-                const Global item = {s->value,
-                    instance_node(p, i, s->node_start)};
-                (void)same_global(p, &item);
-            }
-        }
+        join_globals_of(p, i);
     }
 }
 

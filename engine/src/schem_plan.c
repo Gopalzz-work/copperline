@@ -29,8 +29,8 @@ static bool fail(const Loader *l, int node, const char *reason)
     return false;
 }
 
-static const CpJsonNode *of_kind(const Loader *l, int node,
-                                 CpJsonTokenKind kind) // NOLINT(bugprone-easily-swappable-parameters)
+static const CpJsonNode *of_kind(const Loader *l, int node, // NOLINT(bugprone-easily-swappable-parameters)
+                                 CpJsonTokenKind kind)
 {
     const CpJsonNode *found = cp_json_tree_node(l->tree, node);
     return found != NULL && found->kind == kind ? found : NULL;
@@ -79,10 +79,10 @@ static bool read_texts(const Loader *l, int object, const TextField *fields,
 {
     for (size_t i = 0U; i < count; ++i) {
         int node = cp_json_tree_member(l->tree, object, fields[i].key);
+        if (node < 0 && fields[i].optional) {
+            continue;
+        }
         if (node < 0) {
-            if (fields[i].optional) {
-                continue;
-            }
             return fail(l, object, "missing_field");
         }
         if (!copy_text(l, node, fields[i].out, fields[i].cap)) {
@@ -93,8 +93,8 @@ static bool read_texts(const Loader *l, int object, const TextField *fields,
 }
 
 /* A path stays below the directory of the plan. */
-static bool check_path(const Loader *l, int object, const char *key,
-                       const char *path) // NOLINT(bugprone-easily-swappable-parameters)
+static bool check_path(const Loader *l, int object, const char *key, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *path)
 {
     if (path[0] == '\0' || cp_is_relative_name(path)) {
         return true;

@@ -130,6 +130,18 @@ static void format(const Sha1 *sha, char out[CP_UUID_TEXT_CAP])
     out[at] = '\0';
 }
 
+/* A line feed separates the parts, so a part cannot contain one. */
+static bool put_part(Sha1 *sha, const char *part)
+{
+    for (size_t i = 0U; part[i] != '\0'; ++i) {
+        if (part[i] == '\n') {
+            return false;
+        }
+        put_data(sha, (unsigned char)part[i]);
+    }
+    return true;
+}
+
 bool cp_uuid_v5(const char *const *parts, size_t count,
                 char out[CP_UUID_TEXT_CAP])
 {
@@ -150,11 +162,8 @@ bool cp_uuid_v5(const char *const *parts, size_t count,
         if (i > 0U) {
             put_data(&sha, (unsigned char)'\n');
         }
-        for (size_t k = 0U; parts[i][k] != '\0'; ++k) {
-            if (parts[i][k] == '\n') {
-                return false;
-            }
-            put_data(&sha, (unsigned char)parts[i][k]);
+        if (!put_part(&sha, parts[i])) {
+            return false;
         }
     }
     finish(&sha);
