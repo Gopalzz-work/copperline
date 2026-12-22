@@ -7,7 +7,7 @@ It is also separate from the design brief, but it keeps links to brief source cl
 **Status.** The typed validation core, shared bounded JSON scanner, requirements JSON loader, requirements check operation with machine-readable reporting and the CLI adapter `engine/src/requirements_cli.*` are implemented in `requirements*` and `json_scan.*` files. They are wired into `copperline_core`, the `copperline check requirements` command and the production CTest/CI case lists.
 Standalone tests cover the typed core, the scanner, malformed input, decimal boundaries, the delivered fixtures through the C API and the operation report, and the CLI adapter. The fixture oracles check the delivered fixtures and emitted reports with the CMake JSON parser.
 The installed case `installed_requirements_cli` exercises the installed executable.
-The MCP operation, hosted evidence for the exact candidate and human review remain pending.
+The MCP operation is the tool `check_requirements` of the [MCP server](mcp-server.md). Hosted evidence for the exact candidate and human review remain pending.
 Section [Integration boundary](#integration-boundary) lists the remaining boundary.
 
 ## Design rules
@@ -666,7 +666,7 @@ Unknown options, a missing or extra input path, missing option values, invalid I
 The error reason is `usage` for syntax and value errors, and `limit_exceeded` for the measure option budget.
 `--help` or `-h` as the only argument after `check requirements` writes usage text and exits `0`.
 
-`cp_requirements_cli_parse_quantity` parses one value and unit with integer arithmetic only and clears the output on failure.
+`cp_requirements_parse_quantity` parses one value and unit with integer arithmetic only and clears the output on failure.
 The operation receives the parsed `CpQuantity` values. The adapter never uses floating point.
 
 The adapter reads the input file in binary mode with the platform file adapter.
@@ -890,6 +890,6 @@ Fuzz corpus seeds (16):
 
 Remaining boundary (outside ticket #6):
 
-1. The MCP operation (#24) must reuse `cp_requirements_check_run` and `cp_requirements_check_write_json` with caller-owned evidence, resolution and bounded text. Do not call the CLI adapter or its file reader from MCP.
+1. Ticket #24 added the MCP operation. The command and the MCP server call `cp_requirements_check_file` in `requirements_input.c`, which uses `cp_requirements_check_run`. The MCP server does not call the CLI adapter.
 2. Migrate `cp_json_parse` callers and fixtures to the shared scanner in a separate reviewed change if required. Keep project and profile behavior compatible during migration; the existing `cp_json_parse` parser is unchanged.
 3. Hosted CI results for the exact candidate revision, coverage and fuzzing evidence and human review remain pending. Local evidence and agent checks do not authorize merge or grant approval.

@@ -1,0 +1,188 @@
+# MCP server
+
+`copperline mcp` gives an AI agent the read-only operations of the `copperline` command through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). The server uses standard input and standard output. It has no network code. It changes no file.
+
+**A successful tool call is not a verified design. No tool can approve, waive or sign off.**
+
+```sh
+copperline mcp --root <directory>
+copperline mcp --root <directory> --time-limit-ms 30000 --report-limit-bytes 262144
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--root` | Necessary. The only directory from which the tools read projects, records and requirements. |
+| `--time-limit-ms` | The maximum time of one tool call: 100 to 600000. The default is 120000. |
+| `--report-limit-bytes` | The maximum size of one report: 4096 to 4194304. The default is 1048576. |
+
+The server uses the same trusted machine settings as [the inspection CLI](inspect-cli.md): `KICAD_CLI`, `KICAD_SHARE` and `COPPERLINE_KICAD_TIMEOUT_MS`. A client cannot change them, because no tool has an argument for them.
+
+A typical client configuration is:
+
+```json
+{
+  "mcpServers": {
+    "copperline": {
+      "command": "/opt/copperline/bin/copperline",
+      "args": ["mcp", "--root", "/home/me/boards"]
+    }
+  }
+}
+```
+
+The exit status is 0 after the end of standard input, 1 after an input or output failure and 2 for incorrect options. Usage errors go to standard error. Only protocol messages go to standard output.
+
+## Tools
+
+Each tool calls the same engine function as the command. It does not start the command.
+
+| Tool | Arguments | Command for the same report |
+| --- | --- | --- |
+| `inspect_project` | `project` | `copperline inspect <project>` |
+| `inspect_part` | `project`, `reference` | `copperline inspect <project> --part <reference>` |
+| `inspect_net` | `project`, `name` | `copperline inspect <project> --net <name>` |
+| `inspect_circuit_json` | `file` | `copperline inspect --circuit-json <file>` |
+| `check_requirements` | `file`, optional `measurements` and `resolution` | `copperline check requirements <file>` with `--measure` and `--resolve` |
+| `check_part` | `record`, optional `reviewed` and `open_symbols` | `copperline check part <record>` with `--reviewed` and `--open-symbols` |
+
+Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md) and [part evidence](part-evidence.md) for their rules.
+
+The report of each project inspection has the KiCad installations found, the recorded and the selected profile, the supported operations and the recovery step for a failure. These data are the same through both interfaces. Neither interface changes the KiCad version, installs software or gives a confirmation for a person.
+
+The server refuses an argument that it does not know. It does not ignore it.
+
+### Operations that are not supported
+
+The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
+
+- The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
+- The command line has no upgrade preview, so the server has none.
+- Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
+
+## Result
+
+The member `structuredContent` and the text block contain the same object with the schema `copperline.mcp-result.v1`.
+
+| Member | Meaning |
+| --- | --- |
+| `tool`, `kind` | The tool, and `inspection` or `check` |
+| `ok` | The member `ok` of the report. It is `false` when there is no report. |
+| `exit_status` | The exit status of the command for the same input |
+| `complete` | `true` when each requested check has a result |
+| `verdict` | `none` for an inspection. `pass`, `fail` or `incomplete` for a check. `error` when the operation failed. |
+| `design_verified` | Always `false` |
+| `authority` | Always `none` |
+| `summary` | One sentence |
+| `changed` | The changed scope: `{"changed": false, "files": []}` |
+| `outstanding` | At most 64 open items with `id`, `state`, `reason` and `message` |
+| `outstanding_count`, `outstanding_truncated` | The number of all known open items, and `true` when the list is not complete |
+| `unverified_claims` | Statements of a record or of the caller that Copperline did not verify, for example the name of a reviewer |
+| `report_bytes`, `report_limit_bytes`, `report_truncated` | The full size of the report, the limit, and `true` when the report did not fit |
+| `error` | `category`, `reason`, `message` and `recovery`, or `null` |
+| `report` | The report of the command, byte for byte, or `null` |
+
+`isError` is `true` when `error` is not `null`. A failed requirement is not an error of the tool: read `verdict`.
+
+A report that is larger than the limit is not sent in part. The result then has `report_truncated: true`, `report: null` and the reason `report_limit`.
+
+The IDs of open items are stable. The same input gives the same IDs, and they use the names in the report.
+
+| ID | Meaning |
+| --- | --- |
+| `not_checked:design` | An inspection did not check the design. |
+| `not_checked:operation` | The operation gave no complete result. |
+| `selection:part:<reference>`, `selection:net:<name>` | The project does not have the selected item. |
+| `requirement:<ID>/<point>` | A requirement failed or has no result at this operating point. |
+| `question:<ID>/<point>/<condition>` | A person must answer this question. |
+| `validation:<issue>:<ID or index>:<detail>` | The requirements file has missing or incorrect information. The state tells which. |
+| `missing:<code>:<path>`, `conflict:<code>:<path>` | A part record has missing information or a conflict. |
+| `blocker:<code>:<subject>`, `library:<code>:<subject>` | The part check or the library search has an open problem. |
+
+## Paths
+
+All paths are relative to the root and use `/`. The server refuses:
+
+- absolute paths and `..` (`path_escape`)
+- a backslash or a colon, and thus Windows drive, UNC, device and stream paths (`path_escape`)
+- a symbolic link or a junction in the path, also when it points into the root (`path_escape`)
+- Windows device names such as `NUL` and `COM1`, names that end with a dot or a space, and empty names (`invalid_path`)
+- characters outside printable ASCII, and names or paths that are too long.
+
+These rules apply on each operating system. The engine also examines each opened project, record and requirements file: its real path must be below the root.
+
+**Remaining risks:**
+
+- The engine examines an opened file, so a change between the check and the use cannot give data from outside the root. But a person who can change directories below the root at the same time can make the server test if an outside name exists, or list the names in an outside directory.
+- A hard link or a mount below the root is part of the root.
+- If a person replaces the root directory while the server runs, the server uses the new directory at the same path.
+- The installed KiCad libraries are outside the root. The trusted machine settings select them, not the client.
+
+## Protocol
+
+| Revision | Use |
+| --- | --- |
+| `2026-07-28` | Each request has `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `params._meta`. There is no session. The methods are `server/discover`, `tools/list` and `tools/call`. |
+| `2025-11-25`, `2025-06-18` | The client sends `initialize`, then `notifications/initialized`. The methods are `ping`, `tools/list` and `tools/call`. |
+
+`initialize` with another version gives `2025-11-25`. A request with another version in `_meta` gives error -32022 with the list of supported versions. Before `notifications/initialized`, the server accepts only `initialize` and `ping`. A session does not permit the same request ID again. The server compares with the last 1024 IDs. In revision `2026-07-28`, an ID can be used again after its answer.
+
+| Code | Cause |
+| --- | --- |
+| -32700 | Incorrect JSON, incorrect UTF-8, an escaped NUL character, an empty line or an end of input in a message |
+| -32600 | A batch, a duplicate key, an unknown envelope member, a null or fractional ID, an ID in use, a message that is too large or too deep, a second `initialize`, or a session that is not ready |
+| -32601 | An unknown method |
+| -32602 | An unknown tool, an unsupported operation, incorrect parameters, a cursor or no protocol version. In revision `2025-06-18`, also incorrect tool arguments. |
+| -32603 | An internal error |
+| -32022 | An unsupported protocol version |
+| -31000 | Too many pending calls. Send the call again later. |
+| -31001 | The input ended before the call was complete. |
+
+The answer has no `id` when the server cannot read the ID. An unknown notification gets no answer, and the server ignores it.
+
+## Limits
+
+| Item | Limit |
+| --- | ---: |
+| One message | 65536 bytes |
+| Nesting of one message | 16 levels |
+| Members of one object | 64 |
+| Text of one request ID | 128 bytes |
+| Pending tool calls behind the active call | 16 |
+| Measurements in one call | 256 |
+| Open items in one result | 64, with the full count |
+| Time for one call | `--time-limit-ms` |
+| Time for all calls after the end of input | 10 seconds |
+| Report | `--report-limit-bytes` |
+| Wait for a client that does not read (POSIX) | 60 seconds |
+
+The limits of each operation also apply. See the reference page of each command.
+
+## Cancellation
+
+One operation runs at a time. While it runs, the server reads its input at each file open, at each file read and about each 2 ms while it waits for `kicad-cli`. At these points it answers `ping`, sends errors and stops the operation after:
+
+- `notifications/cancelled` with the ID of the call. There is no answer to a cancelled call.
+- the time limit. The answer has the reason `operation_time_limit`.
+- a failure of standard output.
+- 10 seconds after the end of standard input.
+
+The server cannot stop between these points. A calculation on data that it already read finishes first. A stopped child process is terminated.
+
+The signals SIGTERM and SIGKILL stop the server immediately. A `kicad-cli` process that runs at that time stops by itself.
+
+## Windows
+
+- The streams are in binary mode. The server never writes a carriage return.
+- The server examines a pipe before it reads. When standard input is a file, a read does not wait.
+- A write to a client that does not read has no time limit. The client can end the process.
+
+## Verification
+
+| Behaviour | Test |
+| --- | --- |
+| Messages, IDs, arguments, paths and limits | `unit_mcp` |
+| Sessions, revisions, queue, cancellation, time limit, partial writes and closed streams | `unit_mcp_server` |
+| The same reports, findings and exit status through both interfaces, with failures and incomplete checks | `installed_mcp` |
+| Installed server: refused tools and arguments, paths, hanging `kicad-cli`, closed pipes and options | `installed_mcp_session` |
+| Stream and interrupt functions of the platform | `unit_posix_faults`, `unit_win32_faults` |
+| Message reader with hostile input | `fuzz_replay` and `engine-fuzz`, mode `mcp-message` |

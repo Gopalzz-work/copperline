@@ -58,5 +58,16 @@ Missing, conflicting or changed evidence, or an incomplete search. It permits no
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
 _Avoid_: Approval
 
+**Server root**:
+The one directory from which the MCP server reads projects, records and requirements.
+_Avoid_: Workspace, sandbox
+
+**Outstanding item**:
+An open check, a question or missing information in a tool result, with a stable ID.
+
+**Unverified claim**:
+A statement of a record or of the caller that Copperline repeats but did not verify, for example the name of a reviewer.
+_Avoid_: Evidence, approval
+
 **Reference circuit**:
 A circuit pattern with stated operating limits, evidence and tests. An instance is one use of that pattern in a design.
