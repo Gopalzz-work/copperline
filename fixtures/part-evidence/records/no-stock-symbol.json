@@ -9,11 +9,11 @@
     "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
   },
   "package": {
-    "name": "SOIC-8",
-    "terminal_count": 8,
+    "name": "SOIC-10",
+    "terminal_count": 10,
     "pitch_mm": 1.27,
     "body_mm": [
-      4.9,
+      6.2,
       3.9
     ],
     "numbering": "counterclockwise",
@@ -27,7 +27,7 @@
     "names": [],
     "generic": []
   },
-  "footprint": "Copperline_Packages:SOIC8",
+  "footprint": "Copperline_Packages:SOIC10",
   "model": {
     "applicable": false,
     "reason": "No simulation in this check"
@@ -146,6 +146,30 @@
       "no_connect": false,
       "pads": [
         "8"
+      ]
+    },
+    {
+      "number": "9",
+      "function": "EN2",
+      "type": "input",
+      "unit": 2,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "9"
+      ]
+    },
+    {
+      "number": "10",
+      "function": "EN1",
+      "type": "input",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "10"
       ]
     }
   ],

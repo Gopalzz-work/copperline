@@ -1,0 +1,49 @@
+# Stock symbols of KiCad 10.0.8 that the pads of their own stock footprint rule
+# out. One line has the symbol and the footprint. The real library case fails
+# for each symbol that is not here and for each line that is no longer correct.
+
+# The symbol has a number that its package does not have, at a signal or a
+# supply pin. A layout from the symbol is wrong, so the symbol does not fit.
+# ADG733BRQ exchanges the number and the name of pin 6. The LQFP-44 symbols use
+# 45 to 48 and leave out 37 to 40. The 8-pin symbols use 13 to 16. The DSBGA-64
+# package has no row J. MSP430G2210ID uses the numbers of a 20-pin package.
+Analog_Switch:ADG733BRQ Package_SO:QSOP-16_3.9x4.9mm_P0.635mm
+MCU_NXP_S08:MC9S08AC128xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC16xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC32xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC48xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC60xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC8xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AC96xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AW16xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AW32xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AW48xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08AW60xFGE Package_QFP:LQFP-44_10x10mm_P0.8mm
+MCU_NXP_S08:MC9S08QG4xDNE Package_SO:SOIC-8_3.9x4.9mm_P1.27mm
+MCU_NXP_S08:MC9S08QG4xFQE Package_DFN_QFN:DFN-8-1EP_4x4mm_P0.8mm_EP2.5x3.6mm
+MCU_NXP_S08:MC9S08QG4xPAE Package_DIP:DIP-8_W7.62mm
+MCU_NXP_S08:MC9S08QG8xDNE Package_SO:SOIC-8_3.9x4.9mm_P1.27mm
+MCU_NXP_S08:MC9S08QG8xFQE Package_DFN_QFN:DFN-8-1EP_4x4mm_P0.8mm_EP2.5x3.6mm
+MCU_Texas_MSP430:MSP430F5217IYFF Package_BGA:Texas_DSBGA-64_3.415x3.535mm_Layout8x8_P0.4mm
+MCU_Texas_MSP430:MSP430F5219IYFF Package_BGA:Texas_DSBGA-64_3.415x3.535mm_Layout8x8_P0.4mm
+MCU_Texas_MSP430:MSP430F5227IYFF Package_BGA:Texas_DSBGA-64_3.415x3.535mm_Layout8x8_P0.4mm
+MCU_Texas_MSP430:MSP430F5229IYFF Package_BGA:Texas_DSBGA-64_3.415x3.535mm_Layout8x8_P0.4mm
+MCU_Texas_MSP430:MSP430G2210ID Package_SO:SOIC-8_3.9x4.9mm_P1.27mm
+
+# The footprint has fewer pads than the package of the symbol. A record with the
+# pads of the correct package does not rule the symbol out.
+Analog_ADC:MCP3427x-xMF Package_DFN_QFN:DFN-8-1EP_3x3mm_P0.5mm_EP1.66x2.38mm
+Driver_Motor:DRV8461SPWP Package_SO:Texas_PWP0020A
+Interface_LineDriver:MC3486N Package_DIP:DIP-14_W7.62mm
+MCU_Microchip_PIC18:PIC18F2450-ISO Package_SO:SOIC-20W_7.5x12.8mm_P1.27mm
+MCU_Microchip_PIC18:PIC18LF2450-ISO Package_SO:SOIC-20W_7.5x12.8mm_P1.27mm
+Power_Management:AUIPS6044G Package_SO:SOIC-8_3.9x4.9mm_P1.27mm
+Transistor_FET:IRF6802SD Package_DirectFET:DirectFET_SA
+Transistor_FET:IRL6297SD Package_DirectFET:DirectFET_SA
+
+# The symbol and the footprint number the same balls by exchanged axes. A data
+# sheet agrees with only one of them.
+Driver_Display:TSC2007xYZG Package_BGA:Texas_DSBGA-12_2.11x1.61mm_Layout4x3_P0.5mm
+
+# The symbol and the footprint have no number in common.
+Valve:STABI Valve:Valve_Glimm

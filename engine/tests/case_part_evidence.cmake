@@ -120,11 +120,14 @@ cp_part_find("${out}" "unnamed exposed pad" candidates -- library_id
   Copperline_Power:CPR330 status unconfirmed)
 cp_part_find("${out}" "unnamed exposed pad pin" candidates ${found_index}
   findings -- code function_unconfirmed number 9 expected EP actual GND)
-# A real exchange of the supply pins is still a proved difference.
+# A real exchange of the supply pins is still a proved difference. The symbols
+# without an exposed pad stay open, so the result is not a miss.
 cp_part_record(regulator "${record}" "${pad_alias}" "\"function\": \"EP\","
   "\"IN\"" "\"SAVED\"" "\"GND\"" "\"IN\"" "\"SAVED\"" "\"GND\"")
-cp_part_check("${kicad}" "exchanged supply pins" 3 confirmed_miss
-  no_compatible_symbol "${record}")
+cp_part_check("${kicad}" "exchanged supply pins" 3 unresolved_evidence
+  type_or_unit_conflict "${record}")
+cp_part_find("${out}" "exchanged supply pins" candidates -- library_id
+  Copperline_Power:CPR330 status incompatible)
 cp_part_find("${out}" "exchanged supply pins" candidates ${found_index}
   findings -- code swapped_pin number 2)
 
@@ -135,9 +138,10 @@ foreach(name IN ITEMS CPR330QN ZQ77-1)
   cp_part_check("${kicad}" "other type ${name}" 3 unresolved_evidence
     type_or_unit_conflict "${record}")
 endforeach()
-cp_json_assert_eq("${out}" "1" "other type" search type_or_unit_unlisted_count)
+# The five symbols before it leave out the exposed pad, so they are also open.
+cp_json_assert_eq("${out}" "6" "other type" search type_or_unit_unlisted_count)
 cp_json_assert_eq("${out}" "Copperline_Power:CPR330" "other type" search
-  type_or_unit_unlisted 0)
+  type_or_unit_unlisted 5)
 
 # The symbol of an alternate package has another pinout.
 cp_part_record(dual-amplifier "${record}" "\"CPA201\"" "\"CPA201C\"")
@@ -158,9 +162,29 @@ cp_part_find("${out}" "similar name pin" candidates ${found_index} findings
 cp_part_find("${out}" "similar alias" candidates -- library_id
   Copperline_Other:CPB5xx extends CPB500 status incompatible)
 
+cp_json_assert_eq("${out}" "proved_differences" "miss basis" binding miss_basis)
+
+# The footprint has no pad for the pin without a connection, and the symbol has
+# that pin. The symbol is correct for the part, so the result is not a miss.
+cp_part_install("${base}/lands")
+# file(COPY) keeps a file with the same time, so remove the first tables.
+file(REMOVE_RECURSE "${base}/lands/share/kicad/template")
+file(COPY "${FIXTURES}/part-evidence/sweep/kicad/"
+  DESTINATION "${base}/lands/share/kicad")
+cp_part_check("${base}/lands" "connector" 3 unresolved_evidence
+  unconfirmed_functions "${part_records}/connector.json" --open-symbols)
+cp_json_assert_eq("${out}" "2" "connector" open_symbols count)
+cp_json_assert_eq("${out}" "0" "connector" open_symbols named_required)
+cp_json_assert_eq("${out}" "1024" "connector" open_symbols named_limit)
+cp_part_find("${out}" "connector" open_symbols symbols -- library_id
+  Copperline_Sweep:CPJ10 reason unconfirmed_functions number_differences 0)
+cp_json_assert_off("${out}" "connector" open_symbols symbols 0 named_required)
+cp_part_find("${out}" "connector alias" open_symbols symbols -- library_id
+  Copperline_Sweep:CPJ11)
+
 # Package evidence that does not agree blocks the match and the generation.
 function(expect_footprint footprint code label)
-  cp_part_record(no-stock-symbol "${record}" "Copperline_Packages:SOIC8"
+  cp_part_record(dual-amplifier "${record}" "Copperline_Packages:SOIC8"
     "Copperline_Packages:${footprint}")
   cp_part_check("${kicad}" "${label}" 3 unresolved_evidence
     footprint_mismatch "${record}")
@@ -172,11 +196,11 @@ expect_footprint(SOIC8_Seven_Pads missing_pad "missing pad")
 expect_footprint(MSOP8 pitch_mismatch "wrong pitch")
 expect_footprint(MSOP8 body_mismatch "wrong package")
 expect_footprint(QFN8_EP exposed_pad_mismatch "unexpected exposed pad")
-cp_part_record(no-stock-symbol "${record}" "Copperline_Packages:SOIC8"
+cp_part_record(dual-amplifier "${record}" "Copperline_Packages:SOIC8"
   "Copperline_Packages:Absent")
 cp_part_check("${kicad}" "missing footprint" 3 unresolved_evidence
   missing_footprint "${record}")
-cp_part_record(no-stock-symbol "${record}" "Copperline_Packages:SOIC8"
+cp_part_record(dual-amplifier "${record}" "Copperline_Packages:SOIC8"
   "Absent:SOIC8")
 cp_part_check("${kicad}" "missing footprint library" 3 unresolved_evidence
   missing_footprint_library "${record}")
@@ -273,7 +297,7 @@ foreach(row IN ITEMS "0:output:type_or_unit_conflict"
     "${code}" "${record}")
   cp_part_check("${kicad}" "data sheet names list ${row}" 3 unresolved_evidence
     "${code}" "${record}" --open-symbols)
-  cp_json_assert_eq("${out}" "5" "data sheet names ${row}" open_symbols count)
+  cp_json_assert_eq("${out}" "6" "data sheet names ${row}" open_symbols count)
   cp_json_assert_eq("${out}" "Copperline_Analog:CPA200"
     "data sheet names ${row}" open_symbols symbols 0 library_id)
   cp_part_find("${out}" "data sheet names ${row}" open_symbols symbols --
@@ -299,6 +323,8 @@ cp_json_assert_eq("${out}" "accepted" "reviewed rejection" reviewed_rejection
   status)
 cp_json_assert_eq("${out}" "R. Example" "reviewed rejection"
   reviewed_rejection reviewer)
+cp_json_assert_eq("${out}" "reviewed_rejection" "reviewed rejection" binding
+  miss_basis)
 cp_json_assert_eq("${out}" "2026-12-22" "reviewed rejection"
   reviewed_rejection date)
 cp_json_assert_match("${out}" "A reviewer rejected" "reviewed rejection"
@@ -330,7 +356,7 @@ expect_refused("changed digest" stale stale_rejection "${digest}"
 expect_refused("changed evidence" stale stale_rejection "Page 2, table 1"
   "Page 3, table 1")
 expect_refused("changed count" contradictory contradictory_rejection
-  "\"symbol_count\": 5" "\"symbol_count\": 4")
+  "\"symbol_count\": 6" "\"symbol_count\": 5")
 expect_refused("symbol that is not open" contradictory contradictory_rejection
   "\"named_symbols\": []" "\"named_symbols\": [\"Device:R\"]")
 expect_refused("no reviewer" not_compared missing_evidence "R. Example" "TBD")
@@ -393,6 +419,8 @@ file(WRITE "${record}" "${text}")
 cp_part_check("${kicad}" "similar open symbol" 3 unresolved_evidence
   type_or_unit_conflict "${record}")
 set(similar "${out}")
+cp_json_assert_eq("${out}" "1" "similar open symbol" open_symbols
+  named_required)
 cp_part_reject("${record}" "${similar}" "[]")
 cp_part_check("${kicad}" "similar symbol without entry" 3 unresolved_evidence
   partial_rejection "${record}")
@@ -418,9 +446,9 @@ cp_part_edit("${changed}/share/kicad/symbols/Copperline_Analog.kicad_sym"
 write_sheet(1 output)
 cp_part_check("${changed}" "more than 16 symbols" 3 unresolved_evidence
   type_or_unit_conflict "${record}" --open-symbols)
-cp_json_assert_eq("${out}" "35" "more than 16 symbols" open_symbols count)
+cp_json_assert_eq("${out}" "36" "more than 16 symbols" open_symbols count)
 cp_json_length("${out}" shown open_symbols symbols)
-cp_assert_eq("${shown}" "35" "more than 16 symbols: complete list")
+cp_assert_eq("${shown}" "36" "more than 16 symbols: complete list")
 cp_json_assert_eq("${out}" "Copperline_Analog:CPA200" "more than 16 symbols"
   open_symbols symbols 0 library_id)
 cp_json_assert_eq("${out}" "Copperline_Analog:Q16" "more than 16 symbols"

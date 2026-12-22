@@ -377,10 +377,12 @@ static void test_reviewed_rejection(TestState *state)
         {"fnv1a64:", "sha256:", "invalid_value", "digest", ""},
         {"\"symbol_count\": 2", "\"symbol_count\": 0", "invalid_value",
          "symbol_count", ""},
-        {"\"symbol_count\": 2", "\"symbol_count\": 8193", "invalid_value",
+        {"\"symbol_count\": 2", "\"symbol_count\": 32769", "invalid_value",
          "symbol_count", ""},
         {"\"A:B\"", "\"B\"", "invalid_value", "named_symbols[0]", ""},
         {"\"A:B\"", "1", "malformed_field", "named_symbols[0]", ""},
+        {"[\"A:B\"]", "[\"A:B\", \"A:C\", \"A:B\"]", "invalid_value",
+         "named_symbols[2]", ""},
         {"[\"A:B\"]", "\"A:B\"", "malformed_field", "named_symbols", ""}};
     static const char statement[] = STATEMENT(MEMBERS) "\"schema\":";
     char edited[1024];
@@ -647,6 +649,8 @@ static void test_json_writer(TestState *state)
     "\"pin_map\":[{\"pad\":\"1\",\"number\":\"1\",\"function\":\"IN\"," \
     "\"symbol_name\":\"IN\",\"type\":\"input\",\"symbol_unit\":1}],"
 
+static char g_other_text[2048];
+
 static bool load_binding(const char *text)
 {
     return cp_part_binding_load(text, strlen(text), &g_tree, &g_binding,
@@ -732,6 +736,88 @@ static void test_binding(TestState *state)
                && strcmp(g_error.reason, "invalid_value") == 0
                && strcmp(g_error.path, "outcome") == 0,
                "a miss with a symbol is refused");
+}
+
+static void write_digest(TestState *state)
+{
+    char *found = strstr(g_other_text, "\"digest\":\"");
+    char digest[32];
+    check_cond(state, found != NULL && !load_binding(g_other_text)
+               && cp_part_binding_digest(&g_binding, digest)
+               && strlen(digest) == 24U, "digest text");
+    if (found != NULL) {
+        (void)memcpy(found + 10, digest, 24U);
+    }
+}
+
+/* Each new miss says if it rests on proofs or on a reviewer. An old miss does
+ * not say it, and it is always stale. */
+static void test_miss_basis(TestState *state)
+{
+    typedef struct {
+        const char *text;
+        const char *path;
+    } BasisCase;
+#define ZERO_DIGEST "\"pin_map\":[],\"digest\":\"fnv1a64:0000000000000000\"}"
+#define MISS(checker, basis) "{\"schema\":\"copperline.part-binding.v1\"," \
+    checker "\"outcome\":\"confirmed_miss\"," basis \
+    "\"orderable_id\":\"P1\",\"record_hash\":\"fnv1a64:0000000000000001\"," \
+    "\"profile\":\"kicad-10\",\"build\":\"10.0.8+a\"," \
+    "\"symbol_table_hash\":\"fnv1a64:0000000000000002\"," \
+    "\"footprint_table_hash\":\"fnv1a64:0000000000000003\"," \
+    "\"symbols_hash\":\"fnv1a64:0000000000000004\",\"footprint\":\"F:P\"," \
+    "\"footprint_hash\":\"fnv1a64:0000000000000005\",\"symbol\":\"\"," \
+    "\"library_hash\":\"\",\"definition_hash\":\"\"," ZERO_DIGEST
+#define CURRENT "\"checker\":\"copperline.part-checker.5\","
+#define EARLIER "\"checker\":\"copperline.part-checker.4\","
+#define PROOFS "\"miss_basis\":\"proved_differences\","
+#define REVIEWER "\"miss_basis\":\"reviewed_rejection\","
+    static const BasisCase cases[] = {
+        {MISS(CURRENT, PROOFS), ""},   {MISS(CURRENT, REVIEWER), ""},
+        {MISS(EARLIER, ""), ""},       {MISS("", ""), ""},
+        {MISS(CURRENT, ""), "outcome"},
+        {MISS(CURRENT, "\"miss_basis\":\"other\","), "outcome"},
+        {MISS(CURRENT, "\"miss_basis\":\"\","), "miss_basis"},
+        {MISS(CURRENT, "\"miss_basis\":1,"), "miss_basis"}};
+    check_cond(state, strcmp(cp_part_checker_id(),
+                             "copperline.part-checker.5") == 0, "checker");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_cond(state, cp_copy(g_other_text, sizeof g_other_text,
+                                  cases[i].text), "miss text");
+        bool valid = (bool)(cases[i].path[0] == '\0');
+        if (strcmp(cases[i].path, "miss_basis") != 0) {
+            write_digest(state);
+        }
+        check_cond(state, load_binding(g_other_text) == valid
+                   && (valid || strcmp(g_error.path, cases[i].path) == 0),
+                   cases[i].text);
+    }
+    check_cond(state, cp_copy(g_other_text, sizeof g_other_text,
+                              cases[1].text), "miss text");
+    write_digest(state);
+    char *basis = strstr(g_other_text, "reviewed_rejection");
+    if (basis != NULL) {
+        (void)memcpy(basis, "proved_differences", 18U);
+    }
+    check_cond(state, basis != NULL && !load_binding(g_other_text)
+               && strcmp(g_error.reason, "digest_mismatch") == 0,
+               "the digest covers the basis of a miss");
+    g_other = g_binding;
+    (void)strcpy(g_other.miss_basis, "reviewed_rejection");
+    cp_zero_bytes(&g_changes, sizeof g_changes);
+    cp_part_binding_compare(&g_binding, &g_other, &g_changes);
+    check_cond(state, g_changes.count == 1U && g_changes.stale == 1U
+               && strcmp(g_changes.items[0].item, "miss_basis") == 0,
+               "another basis is stale");
+    /* A match does not have a basis of a miss. */
+    check_cond(state, replace_text(g_base, "\"outcome\":", PROOFS
+                                   "\"outcome\":")
+               && cp_copy(g_other_text, sizeof g_other_text, g_text),
+               "match text");
+    write_digest(state);
+    check_cond(state, !load_binding(g_other_text)
+               && strcmp(g_error.reason, "invalid_value") == 0
+               && strcmp(g_error.path, "outcome") == 0, "a match with a basis");
 }
 
 /* A binding can omit the checker version. It loads and it is stale. */
@@ -830,6 +916,7 @@ int main(void)
     test_json_writer(&state);
     test_binding(&state);
     test_binding_checker(&state);
+    test_miss_basis(&state);
     test_binding_compare(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,

@@ -69,7 +69,8 @@ typedef struct {
 
 /* One stock symbol that no proved difference rules out. reason says why it
  * stays open. named is true when the record names the symbol or its name is
- * similar. differences is the number of findings. */
+ * similar. differences is the number of findings, and numbers counts the
+ * unexpected findings about pin numbers. */
 typedef struct {
     char library_id[CP_BINDING_ID_CAP];
     char definition_hash[32];
@@ -77,17 +78,21 @@ typedef struct {
     const char *basis;
     CpPackageFit fit;
     size_t differences;
+    size_t numbers;
     bool named;
     bool compatible;
 } CpPartOpen;
 
-/* order lists the items with the best agreement first. count includes the
- * symbols that items does not hold. digest is empty when the list or the search
- * is not complete. */
+/* order lists the items with the best agreement first. spare is work storage of
+ * the sort. count includes the symbols that items does not hold. required is
+ * the number of symbols that need an entry in named_symbols. digest is empty
+ * when the list or the search is not complete. */
 typedef struct {
     CpPartOpen items[CP_PART_MAX_OPEN];
     unsigned short order[CP_PART_MAX_OPEN];
+    unsigned short spare[CP_PART_MAX_OPEN];
     size_t count;
+    size_t required;
     char digest[32];
 } CpPartOpenList;
 
@@ -100,7 +105,8 @@ typedef enum {
     CP_REJECTION_PARTIAL = 3,
     CP_REJECTION_CONTRADICTORY = 4,
     CP_REJECTION_LIMIT = 5,
-    CP_REJECTION_NOT_COMPARED = 6
+    CP_REJECTION_NOT_COMPARED = 6,
+    CP_REJECTION_NAMED_LIMIT = 7
 } CpRejectionStatus;
 
 /* unlisted holds the compatible symbols, excluded the compatible symbols whose
@@ -187,6 +193,7 @@ typedef struct {
     CpMatchStatus status;
     bool type_or_unit;
     size_t differences;
+    size_t numbers;
 } CpPartEntry;
 
 typedef struct {
@@ -231,6 +238,8 @@ int cp_part_select(const CpPartRecord *record, const CpPartSearch *search,
 /* Give the outcome from the search, the footprint, the blockers and the
  * review. */
 void cp_part_decide(CpPartCheck *check, CpPartWork *work);
+/* True when a statement must name this open symbol in named_symbols. */
+bool cp_part_needs_entry(const CpPartOpen *item);
 const char *cp_part_outcome_name(CpPartOutcome outcome);
 const char *cp_search_status_name(CpSearchStatus status);
 const char *cp_review_status_name(CpReviewStatus status);

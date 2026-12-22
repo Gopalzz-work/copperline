@@ -450,6 +450,10 @@ static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
     if (cp_text_is(keyword, "number")) {
         return read_text(r, parts->number, sizeof parts->number);
     }
+    if (cp_text_is(keyword, "alternate")) {
+        parts->pin.alternates = true;
+        return CP_KLIB_OK;
+    }
     if (cp_text_is(keyword, "hide")) {
         CpSexprToken token;
         CpKlibStatus status = next(r, &token);

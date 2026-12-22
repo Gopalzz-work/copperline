@@ -35,7 +35,8 @@ const char *cp_review_status_name(CpReviewStatus status)
 const char *cp_rejection_status_name(CpRejectionStatus status)
 {
     static const char *const names[] = {"", "accepted", "stale", "partial",
-        "contradictory", "limit_exceeded", "not_compared"};
+        "contradictory", "limit_exceeded", "not_compared",
+        "named_limit_exceeded"};
     size_t index = (size_t)status;
     return index < sizeof names / sizeof names[0] ? names[index] : "";
 }
@@ -248,7 +249,9 @@ static void note_rejection(const CpPartRecord *record,
         {CP_REJECTION_CONTRADICTORY, "contradictory_rejection",
          "The reviewed rejection does not agree with the search. A symbol is compatible, a named symbol is not open, or the count differs."},
         {CP_REJECTION_LIMIT, "rejection_limit",
-         "More symbols are open than the documented budget. A reviewer cannot read the complete list, so a rejection is not accepted."}};
+         "More symbols are open than the documented budget. A reviewer cannot read the complete list, so a rejection is not accepted."},
+        {CP_REJECTION_NAMED_LIMIT, "named_rejection_limit",
+         "More open symbols need their own entry than named_symbols can hold, so a rejection is not accepted. State the names or the footprint of the part more exactly."}};
     for (size_t i = 0U; i < sizeof refusals / sizeof refusals[0]; ++i) {
         if (refusals[i].status == status) {
             cp_part_note(blockers, refusals[i].code, record->orderable_id,
@@ -276,7 +279,7 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
                 "An electrical type or a unit differs, but no pin number or function proves another part. Compare the record and the symbol.");
         } else if (c->match.status == CP_MATCH_UNCONFIRMED) {
             cp_part_note(blockers, "unconfirmed_functions", c->library_id,
-                "The symbol agrees only in part. The record does not confirm each pin name, or one body style differs.");
+                "No proof rules the symbol out. The record does not confirm each pin name or pin number, or one body style differs.");
         } else if (c->match.status == CP_MATCH_COMPATIBLE) {
             cp_part_note(blockers,
                 c->fit == CP_FIT_EXCLUDED ? "package_filter_conflict"
@@ -293,10 +296,10 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
         "The record does not name this symbol. The pins agree, but its footprint statements exclude the reviewed footprint.",
         blockers);
     note_unlisted(&search->unconfirmed, "unconfirmed_functions",
-        "The record does not name this symbol. The numbers, types and units agree, but the record does not confirm each pin name.",
+        "The record does not name this symbol. No proof rules it out, but the record does not confirm each pin name or pin number.",
         blockers);
     note_unlisted(&search->type_or_unit, "type_or_unit_conflict",
-        "The record does not name this symbol. The numbers agree, but an electrical type or a unit differs. This is not a proof.",
+        "The record does not name this symbol. An electrical type or a unit differs. This is not a proof.",
         blockers);
 }
 
@@ -385,8 +388,22 @@ static bool is_named(const CpPartRejection *rejection, const char *id)
     return false;
 }
 
-/* A statement never rejects a compatible symbol. A symbol that the name points
- * to, or whose pins all agree, needs its own entry in named_symbols. */
+/* A symbol that the name points to, or whose pins all agree, needs its own
+ * entry in named_symbols. */
+bool cp_part_needs_entry(const CpPartOpen *item)
+{
+    return (bool)(item != NULL && (item->compatible || item->named));
+}
+
+static void count_required(CpPartOpenList *open)
+{
+    open->required = 0U;
+    for (size_t i = 0U; i < open->count && i < (size_t)CP_PART_MAX_OPEN; ++i) {
+        open->required += cp_part_needs_entry(&open->items[i]) ? 1U : 0U;
+    }
+}
+
+/* A statement never rejects a compatible symbol. */
 static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
                                        const CpPartOpenList *open)
 {
@@ -401,7 +418,7 @@ static CpRejectionStatus judge_symbols(const CpPartRejection *rejection,
         if (item->compatible && item->fit != CP_FIT_EXCLUDED) {
             return CP_REJECTION_CONTRADICTORY;
         }
-        if ((item->compatible || item->named)
+        if (cp_part_needs_entry(item)
             && !is_named(rejection, item->library_id)) {
             status = CP_REJECTION_PARTIAL;
         }
@@ -421,6 +438,9 @@ static CpRejectionStatus judge_rejection(const CpPartCheck *check)
     }
     if (open->count > (size_t)CP_PART_MAX_OPEN) {
         return CP_REJECTION_LIMIT;
+    }
+    if (open->required > (size_t)CP_PART_MAX_NAMED) {
+        return CP_REJECTION_NAMED_LIMIT;
     }
     if (open->digest[0] == '\0'
         || !cp_text_is(open->digest, rejection->digest)) {
@@ -454,7 +474,11 @@ static void build_binding(const CpPartCheck *check, const CpPartCandidate *c,
     put(b->footprint, sizeof b->footprint, check->record.footprint);
     put(b->footprint_hash, sizeof b->footprint_hash,
         check->footprint.definition_hash);
-    if (c != NULL) {
+    if (c == NULL) {
+        put(b->miss_basis, sizeof b->miss_basis,
+            check->search.rejection == CP_REJECTION_ACCEPTED
+                ? "reviewed_rejection" : "proved_differences");
+    } else {
         put(b->symbol, sizeof b->symbol, c->library_id);
         put(b->library_hash, sizeof b->library_hash, c->library_hash);
         put(b->definition_hash, sizeof b->definition_hash, c->definition_hash);
@@ -624,6 +648,7 @@ void cp_part_decide(CpPartCheck *check, CpPartWork *work)
             "The search did not read each installed symbol library.");
     }
     digest_open(check);
+    count_required(&check->search.open);
     check->search.rejection = judge_rejection(check);
     compare_review(check, work);
     apply_selection(check, work);

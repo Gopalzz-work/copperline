@@ -88,7 +88,8 @@ static bool known_finding(const CpFindings *findings, const Difference *d)
     return false;
 }
 
-/* A proved difference rules a symbol out. An open statement does not. An
+/* A proved difference rules a symbol out. It must be one that no correct
+ * symbol of the part can have. An open statement does not rule it out. An
  * electrical type or a unit is a choice of KiCad and of the record author, not
  * a statement of the data sheet. Alone it does not prove another part. */
 typedef enum {
@@ -165,6 +166,15 @@ static bool leads(const Matcher *m, size_t a, size_t b) // NOLINT(bugprone-easil
     const CpPartPin *owner = pad_pin(m, b);
     return (bool)(!cp_text_is(owner->function, pad_pin(m, a)->function)
                   && cp_part_pin_accepts(owner, pad_name(m, a)));
+}
+
+/* A signal or a supply. The other types do not say what the pin does: a passive
+ * pin can also be a shield, a case, a tab or a substrate. */
+static bool has_role(CpPinType type)
+{
+    return (bool)(type != CP_PIN_PASSIVE && type != CP_PIN_UNSPECIFIED
+                  && type != CP_PIN_FREE && type != CP_PIN_NO_CONNECT
+                  && type != CP_PIN_TYPE_NONE);
 }
 
 /* Start with each pad that has the name of another pin and does not have a name
@@ -278,6 +288,66 @@ static void find_swaps(Matcher *m)
     }
 }
 
+static bool digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+static bool letter(char c)
+{
+    return (bool)((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+}
+
+/* True when two names differ only in their digits or in one letter, for example
+ * OUT1 and OUT2, or Zc and Zd. */
+static bool index_differs(const char *a, const char *b) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t i = 0U;
+    size_t k = 0U;
+    size_t letters = 0U;
+    while (a[i] != '\0' || b[k] != '\0') {
+        if (digit(a[i])) {
+            i++;
+        } else if (digit(b[k])) {
+            k++;
+        } else if (a[i] == b[k]) {
+            i++;
+            k++;
+        } else if (letter(a[i]) && letter(b[k]) && letters == 0U) {
+            letters++;
+            i++;
+            k++;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Two channels or two terminals of the same kind. Data sheets do not agree on
+ * which of them is the first one. */
+static bool same_kind(const CpPartPin *a, const CpPartPin *b)
+{
+    return (bool)(a->type == b->type && a->polarity == b->polarity
+                  && index_differs(a->function, b->function));
+}
+
+/* An exchange is not a proof when the name belongs to a pin of the same kind,
+ * or when the symbol pin has alternate functions. */
+static bool other_label(const Matcher *m, size_t pad)
+{
+    if (m->symbol->pins[m->first[pad]].alternates) {
+        return true;
+    }
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->swapped[i] && leads(m, pad, i)
+            && same_kind(pad_pin(m, pad), pad_pin(m, i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static CpPolarity named_polarity(const char *name)
 {
     static const char *const names[] = {"A", "K", "+", "-"};
@@ -332,7 +402,7 @@ static void compare_name(Matcher *m, size_t pad)
     }
     if (m->swapped[pad]) {
         d.code = "swapped_pin";
-        add_finding(findings, &d, PROVED);
+        add_finding(findings, &d, other_label(m, pad) ? OPEN : PROVED);
         return;
     }
     if (name[0] == '\0') {
@@ -443,21 +513,68 @@ static bool common_pin(const Matcher *m, const CpKlibPin *actual)
     return false;
 }
 
+/* The same name or the same position as the pin at this pad. */
+static bool same_terminal(const Matcher *m, size_t pad, const CpKlibPin *actual)
+{
+    const CpKlibPin *other = &m->symbol->pins[m->first[pad]];
+    if (actual->name[0] != '\0' && cp_text_is(other->name, actual->name)) {
+        return true;
+    }
+    return (bool)(other->unit == actual->unit && other->x == actual->x
+                  && other->y == actual->y);
+}
+
+/* True when the record or the symbol has the terminal of this extra pin at
+ * another number. A name or a position that the symbol repeats is one terminal,
+ * for example a tab. Data sheets do not agree on the number of an exposed pad,
+ * so an exposed pad that the symbol does not have can be this pin. The number
+ * of a pin can differ from the number of its pad. */
+static bool known_terminal(const Matcher *m, const CpKlibPin *actual)
+{
+    for (size_t i = 0U; i < m->record->pin_count; ++i) {
+        const CpPartPin *pin = &m->record->pins[i];
+        if (cp_text_is(pin->number, actual->number)
+            || (pin->exposed_pad && cp_part_pin_accepts(pin, actual->name))) {
+            return true;
+        }
+    }
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->seen[i] ? same_terminal(m, i, actual)
+                       : pad_pin(m, i)->exposed_pad) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An extra pin is a proof only when the symbol says that a signal or a supply
+ * is at a terminal that the part does not have. */
+static void compare_extra(Matcher *m, const CpKlibPin *actual)
+{
+    const Difference d = {"extra_pin", actual->number, "", actual->name};
+    bool open = (bool)(actual->type == CP_PIN_NO_CONNECT
+                       || actual->type == CP_PIN_FREE
+                       || known_terminal(m, actual));
+    if (!open) {
+        m->match->numbers++;
+    }
+    open = (bool)(open || !has_role(actual->type)
+                  || actual->number[0] == '\0');
+    add_finding(&m->match->findings, &d, open ? OPEN : PROVED);
+}
+
 static void compare_pin(Matcher *m, size_t index)
 {
     const CpKlibPin *actual = &m->symbol->pins[index];
     size_t pad = cp_part_find_pad(m->record, actual->number);
     if (pad >= (size_t)CP_PART_MAX_PADS) {
-        const Difference d = {"extra_pin", actual->number, "", actual->name};
-        add_finding(&m->match->findings, &d, PROVED);
+        compare_extra(m, actual);
         return;
     }
-    if (m->seen[pad]) {
+    if (m->first[pad] != index) {
         compare_repeat(m, pad, actual);
         return;
     }
-    m->seen[pad] = true;
-    m->first[pad] = (unsigned short)index;
     const CpPartPin *pin = pad_pin(m, pad);
     if (actual->type != pin->type && !stacked_passive(m, actual, pin->type)) {
         const Difference d = {"electrical_type_mismatch", actual->number,
@@ -531,17 +648,65 @@ static void find_alternate(Matcher *m)
     }
 }
 
-/* A symbol can leave out a pin that has no internal connection. */
-static void find_missing(Matcher *m)
+/* Find the first pin of this body style at each pad of the record. */
+static void find_pads(Matcher *m)
 {
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
-        if (!m->seen[i]) {
-            const CpPartPin *pin = pad_pin(m, i);
-            const Difference d = {"missing_pin", m->record->pads[i].number,
-                                  pin->function, ""};
-            add_finding(&m->match->findings, &d,
-                        pin->no_connect ? OPEN : PROVED);
+        m->seen[i] = false;
+    }
+    for (size_t i = 0U; i < m->symbol->pin_count; ++i) {
+        const CpKlibPin *pin = &m->symbol->pins[i];
+        size_t pad = in_style(m, pin)
+            ? cp_part_find_pad(m->record, pin->number) : CP_PART_MAX_PADS;
+        if (pad < (size_t)CP_PART_MAX_PADS && !m->seen[pad]) {
+            m->seen[pad] = true;
+            m->first[pad] = (unsigned short)i;
         }
+    }
+}
+
+static bool connects_part(const Matcher *m)
+{
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->seen[i] && !pad_pin(m, i)->no_connect) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the symbol has another pad with the same function. */
+static bool has_function(const Matcher *m, const CpPartPin *pin)
+{
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->seen[i] && cp_text_is(pad_pin(m, i)->function, pin->function)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A symbol can leave out a pin without an internal connection, an exposed pad,
+ * a shield, a case, a substrate or one of two pins with the same function. It
+ * cannot leave out each pin of the part. */
+static void find_missing(Matcher *m)
+{
+    bool connected = connects_part(m);
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        const CpPartPin *pin = pad_pin(m, i);
+        if (m->seen[i]) {
+            continue;
+        }
+        const Difference d = {"missing_pin", m->record->pads[i].number,
+                              pin->function, ""};
+        bool open = (bool)(pin->no_connect
+                           || (connected && (pin->exposed_pad
+                                             || has_function(m, pin))));
+        if (!open) {
+            m->match->numbers++;
+        }
+        open = (bool)(open || (connected && !has_role(pin->type)));
+        add_finding(&m->match->findings, &d, open ? OPEN : PROVED);
     }
 }
 
@@ -566,9 +731,7 @@ static CpMatchStatus match_style(Matcher *m, bool detail)
     findings->mismatch = false;
     findings->open = false;
     findings->type_or_unit = false;
-    for (size_t i = 0U; i < m->record->pad_count; ++i) {
-        m->seen[i] = false;
-    }
+    find_pads(m);
     for (size_t i = 0U; i < symbol->pin_count; ++i) {
         if (!detail && findings->mismatch) {
             return CP_MATCH_INCOMPATIBLE;
@@ -614,17 +777,6 @@ static CpMatchStatus match_styles(Matcher *m, bool detail)
     return result;
 }
 
-static size_t connected_pads(const CpPartRecord *record)
-{
-    size_t count = 0U;
-    for (size_t i = 0U; i < record->pad_count; ++i) {
-        if (!record->pins[record->pads[i].pin].no_connect) {
-            count++;
-        }
-    }
-    return count;
-}
-
 void cp_part_match_symbol(const CpPartRecord *record,
                           const CpKlibSymbol *symbol, bool detail,
                           CpSymbolMatch *match)
@@ -634,8 +786,7 @@ void cp_part_match_symbol(const CpPartRecord *record,
     }
     cp_zero_bytes(match, sizeof *match);
     match->status = CP_MATCH_INCOMPATIBLE;
-    if (!detail && (symbol->power
-                    || symbol->pin_count < connected_pads(record))) {
+    if (!detail && symbol->power) {
         return;
     }
     Matcher m;
