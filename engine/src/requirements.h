@@ -126,7 +126,12 @@ typedef enum {
 /* Required members that a decoded document omits. The loader sets these bits
  * and validation reports each one as missing information. A structure without
  * bits omits nothing, so a zeroed structure needs no change. A member that a
- * structure can show as empty, such as a name, needs no bit there. */
+ * structure can show as empty, such as a name, needs no bit there.
+ * A set bit takes precedence over the member: the value counts as not stated,
+ * also when the member has one. A set bit thus always gives a failing report.
+ * It replaces only the checks that it explains. A bit that does not apply to
+ * the structure, or that is not defined here, gives
+ * CP_REQ_ISSUE_INVALID_OMISSION. */
 typedef enum {
     CP_OMIT_UNIT = 1,
     CP_OMIT_MIN = 2,
@@ -387,7 +392,8 @@ typedef enum {
     CP_REQ_ISSUE_MISSING_VERIFICATION_NAME = 50,
     CP_REQ_ISSUE_MISSING_VERIFICATION_KIND = 51,
     CP_REQ_ISSUE_MISSING_SCHEMA = 52,
-    CP_REQ_ISSUE_MISSING_REQUIREMENTS = 53
+    CP_REQ_ISSUE_MISSING_REQUIREMENTS = 53,
+    CP_REQ_ISSUE_INVALID_OMISSION = 54
 } CpRequirementIssue;
 
 /* requirement_index is the position in the requirements. For a stored
@@ -448,8 +454,12 @@ const char *cp_evidence_state_name(CpEvidenceState state);
 const char *cp_evidence_reason_name(CpEvidenceReason reason);
 bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case);
 void cp_question_list_init(CpQuestionList *list);
+/* Return false with an empty list when an ambiguous case has an omitted member
+ * other than its load mode, so no question states a value of such a member. */
 bool cp_requirement_questions(const CpRequirement *requirement,
                               CpQuestionList *list);
+/* A case that omits its point matches no point. On rejection, requirement and
+ * trace do not change. */
 bool cp_requirement_resolve_load_mode(CpRequirement *requirement,
                                       CpOperatingPoint point, CpLoadMode mode,
                                       const char *resolution_source,

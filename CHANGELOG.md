@@ -19,6 +19,7 @@
 - Corrected output to a POSIX pipe without a reader for all commands: they return exit 1 instead of ending by SIGPIPE, and `kicad-cli` keeps the signal disposition of the caller. Requirement evaluation with invalid arguments now replaces an earlier result with `NOT CHECKED`.
 - Corrected the requirements check. Evidence for an undeclared operating case and stored resolutions that contradict the requirements are refused. Rejected documents list each issue by requirement ID and index, and missing information is separate from invalid input. The `mandatory` field is now required.
 - Corrected the requirements check for omitted members. Each omitted required member of a requirement, a stored resolution or the document is reported as missing information with its ID and index, and not as `invalid_value`, `invalid_requirement`, `invalid_resolution` or `invalid_schema`. The error category now includes issues after the first 32. The documentation gives the exact conversion for storing a reported resolution.
+- Corrected omission masks in the typed C API. Each set bit now fails validation, a bit that does not apply gives `invalid_omission`, and a bit hides only the check that it explains. A case without an operating point is no longer treated as `nominal` in questions and resolutions. A stored resolution with one omitted bound and one wrong bound is now `invalid_resolution`.
 
 ### Changed
 

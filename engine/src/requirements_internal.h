@@ -23,6 +23,19 @@ typedef struct {
     const char *detail;
 } CpOmissionRule;
 
+/* All bits that apply to one structure. mask_detail reports the other bits. */
+typedef struct {
+    const CpOmissionRule *rules;
+    size_t count;
+    const char *mask_detail;
+} CpOmissionTable;
+
+/* True when the case omits no member that a question or a trace states. The
+ * load mode can be omitted, because the resolution gives it. Report each other
+ * bit of the case and its conditions. The report can be null. */
+bool cp_requirement_case_is_stated(const CpRequirement *requirement,
+                                   size_t case_index,
+                                   CpRequirementReport *report);
 /* Report the omitted schema and requirements members of a document. */
 void cp_requirements_document_omissions(unsigned omitted,
                                         CpRequirementReport *report);

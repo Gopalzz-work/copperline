@@ -279,8 +279,9 @@ bool cp_requirement_questions(const CpRequirement *requirement,
         }
         AmbiguityInfo info;
         describe_ambiguity(operating_case, &info);
-        if (cp_requirement_source_match_count(requirement,
-                                              info.condition_name) > 1U) {
+        if (!cp_requirement_case_is_stated(requirement, i, NULL)
+            || cp_requirement_source_match_count(requirement,
+                                                 info.condition_name) > 1U) {
             cp_question_list_init(list);
             return false;
         }
@@ -294,13 +295,16 @@ bool cp_requirement_questions(const CpRequirement *requirement,
     return true;
 }
 
+/* An omitted point has the zero value, which is CP_OPERATING_NOMINAL. Such a
+ * case matches no point. */
 static bool find_case_index(const CpRequirement *requirement,
                             CpOperatingPoint point, size_t *index)
 {
     size_t limit = requirement->case_count < CP_REQ_MAX_CASES
         ? requirement->case_count : CP_REQ_MAX_CASES;
     for (size_t i = 0U; i < limit; ++i) {
-        if (requirement->cases[i].point == point) {
+        if ((requirement->cases[i].omitted & (unsigned)CP_OMIT_POINT) == 0U
+            && requirement->cases[i].point == point) {
             *index = i;
             return true;
         }
@@ -344,6 +348,14 @@ static void build_trace(const CpRequirement *requirement,
                     spec->resolution_source);
 }
 
+/* The bits that explain a different bound. */
+static const unsigned trace_min_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE | (unsigned)CP_OMIT_MIN
+    | (unsigned)CP_OMIT_MIN_VALUE | (unsigned)CP_OMIT_MIN_UNIT;
+static const unsigned trace_max_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE | (unsigned)CP_OMIT_MAX
+    | (unsigned)CP_OMIT_MAX_VALUE | (unsigned)CP_OMIT_MAX_UNIT;
+
 static bool trace_bound_matches(const CpQuantity *stored,
                                 const CpQuantity *expected)
 {
@@ -369,15 +381,18 @@ static bool trace_mode_matches(const CpOperatingCase *operating_case,
 }
 
 /* A case with a load current requires the bounds that it states. Absent bounds
- * are missing information and other bounds are a conflict. */
+ * are missing information and other bounds are a conflict. The omission of one
+ * bound does not hide a conflict in the other. */
 static void validate_trace_bounds(const CpResolutionTrace *trace,
                                   const CpResolutionTrace *expected,
                                   size_t trace_index,
                                   CpRequirementReport *report)
 {
-    if ((trace->omitted & (unsigned)CP_OMIT_ANY_BOUND) != 0U
-        || (trace_bound_matches(&trace->min, &expected->min)
-            && trace_bound_matches(&trace->max, &expected->max))) {
+    bool min_ok = (bool)((trace->omitted & trace_min_bits) != 0U
+                         || trace_bound_matches(&trace->min, &expected->min));
+    bool max_ok = (bool)((trace->omitted & trace_max_bits) != 0U
+                         || trace_bound_matches(&trace->max, &expected->max));
+    if (min_ok && max_ok) {
         return;
     }
     bool absent = (bool)(trace->min.unit == CP_UNIT_NONE
@@ -446,11 +461,13 @@ static const CpRequirement *find_traced_requirement(
     return NULL;
 }
 
+/* A trace that omits its ID or its point does not claim a case. */
 static bool trace_case_seen_earlier(const CpResolutionTrace *traces,
                                     size_t index)
 {
+    const unsigned identity = (unsigned)CP_OMIT_ID | (unsigned)CP_OMIT_POINT;
     for (size_t i = 0U; i < index; ++i) {
-        if ((traces[i].omitted & (unsigned)CP_OMIT_POINT) == 0U
+        if ((traces[i].omitted & identity) == 0U
             && traces[i].point == traces[index].point
             && trace_text_equal(traces[i].requirement_id,
                                 traces[index].requirement_id,
@@ -578,6 +595,10 @@ static bool resolution_target_ready(const CpRequirement *requirement,
     }
     const CpOperatingCase *operating_case =
         &requirement->cases[target->case_index];
+    if (!cp_requirement_case_is_stated(requirement, target->case_index,
+                                       report)) {
+        return false;
+    }
     if (cp_requirement_case_mode_count(operating_case) > 1U) {
         trace_diagnostic(report, CP_REQ_ISSUE_MULTIPLE_LOAD_MODE,
                          requirement->id, "condition.load_mode");

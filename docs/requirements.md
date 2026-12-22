@@ -42,7 +42,7 @@ Each requirement is a `CpRequirement` value. The caller initializes it with `cp_
 
 `CpLimit`, `CpCondition`, `CpOperatingCase`, `CpVerificationMethod`, `CpResolutionTrace` and `CpRequirementsDocument` also have an `omitted` bit mask of `CpOmission` values.
 The loader sets a bit for each required member that the document omits. Validation reports each bit as missing information.
-Zero means that nothing is omitted. A caller that fills the typed structures leaves the mask at zero.
+Zero means that nothing is omitted. A caller that fills the typed structures leaves the mask at zero. See [Omission masks](#omission-masks).
 
 A source clause has a `reference` token, such as `brief#load`, and an optional `excerpt`.
 The reference is a stable pointer to a clause in the design brief.
@@ -206,10 +206,43 @@ It reports `ambiguous_source` when more than one source clause matches any condi
 | `CP_REQ_ISSUE_INVALID_APPROVAL_STAGE` | `invalid_approval_stage` | Invalid | A method has unknown stage bits. |
 | `CP_REQ_ISSUE_TOO_MANY_ITEMS` | `too_many_items` | Invalid | A count field is above its fixed capacity. |
 | `CP_REQ_ISSUE_LIMIT_EXCEEDED` | `limit_exceeded` | Invalid | A set or resolution operation exceeds a capacity. |
+| `CP_REQ_ISSUE_INVALID_OMISSION` | `invalid_omission` | Invalid | An `omitted` mask has a bit that does not apply to its structure or is not defined. |
 
 The loader also uses `CP_REQ_ISSUE_MISSING_SCHEMA` (`missing_schema`) and `CP_REQ_ISSUE_MISSING_REQUIREMENTS` (`missing_requirements`) for the document, and `CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT` (`missing_source_excerpt`) for stored traces. Their class is Missing. See [Omitted members](#omitted-members).
 Stored resolution traces also use `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_DUPLICATE_RESOLUTION` (`duplicate_resolution`) and `CP_REQ_ISSUE_CONFLICTING_RESOLUTION` (`conflicting_resolution`). Their class is Invalid. See [Stored resolution traces](#stored-resolution-traces).
 Resolution operations also use `CP_REQ_ISSUE_INVALID_ARGUMENT`, `CP_REQ_ISSUE_DUPLICATE_CONDITION`, `CP_REQ_ISSUE_LIMIT_EXCEEDED`, `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE`, `CP_REQ_ISSUE_AMBIGUOUS_SOURCE`, `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
+
+### Omission masks
+
+These rules apply to a caller that sets an `omitted` mask through the C API. The loader sets only applicable bits.
+
+- A set bit means that the input omitted the member. The bit takes precedence: if the member also has a value, that value counts as not stated.
+- Each set bit gives a diagnostic. A structure with a nonzero mask thus fails validation, `cp_requirement_set_add` refuses it, and evaluation gives `NOT CHECKED` without case results.
+- A bit that does not apply to its structure, or that is not defined, gives `invalid_omission`. Each structure reports this once. The detail is the structure name and `.omitted`.
+- A set bit replaces only the checks that it explains. All other checks still run.
+
+| Structure | Bits that apply (`CP_OMIT_` prefix) | Detail of `invalid_omission` |
+| --- | --- | --- |
+| `CpLimit` | `UNIT`, `MIN_VALUE`, `MIN_UNIT`, `MAX_VALUE`, `MAX_UNIT` | `limits.omitted` |
+| `CpOperatingCase` | `POINT` | `case.omitted` |
+| `CpCondition` | `KIND`, `MODE`, `UNIT`, `VALUE`, `MIN`, `MAX` and the `_VALUE` and `_UNIT` bits of `MIN`, `MAX` and `VALUE` | `condition.omitted` |
+| `CpVerificationMethod` | `KIND` | `verification.omitted` |
+| `CpResolutionTrace` | `ID`, `SOURCE_REFERENCE`, `SOURCE_EXCERPT`, `SUBJECT`, `POINT`, `CONDITION_NAME`, `MODE`, `RESOLUTION_SOURCE`, `UNIT`, `VALUE`, `MIN`, `MAX` and the `_VALUE` and `_UNIT` bits of `MIN` and `MAX` | `resolution.omitted` |
+| `CpRequirementsDocument` | `SCHEMA`, `REQUIREMENTS` | `document.omitted` |
+
+`CpRequirement` and `CpSourceClause` have no mask. An empty text or a zero count shows an omission there.
+
+| Check that a bit replaces | Bits |
+| --- | --- |
+| `missing_unit` of a minimum | `UNIT`, `MIN_UNIT`; also `VALUE`, `VALUE_UNIT` and `MIN` in a condition |
+| `missing_unit` of a maximum | `UNIT`, `MAX_UNIT`; also `VALUE`, `VALUE_UNIT` and `MAX` in a condition |
+| `contradictory_range` | `MIN_VALUE`, `MAX_VALUE`; also `VALUE`, `VALUE_VALUE`, `MIN` and `MAX` in a condition |
+| Range and duplicate checks of a point | `POINT` |
+| Range check of a verification kind | `KIND` |
+| `ambiguous_load_mode` | `MODE` of a load-mode condition |
+| `conflicting_resolution` of a trace member | The bits of that member. A bit of one bound does not replace the check of the other bound. |
+
+A lookup by operating point ignores a case that omits its point, because the zero value of `point` equals `CP_OPERATING_NOMINAL`. A trace that omits its requirement ID or its point does not claim a case.
 
 ## Evidence evaluation
 
@@ -262,6 +295,7 @@ Other cases in the same requirement remain independent and keep their own state 
 
 `cp_requirement_questions` reports one `CpQuestion` for each ambiguous case.
 It returns false and leaves an initialized, empty question list when a case has more than one load-mode condition or when an ambiguous case's condition name matches more than one source clause.
+It also returns false with an empty list when an ambiguous case omits its point or another member that the question states, such as a load bound. `cp_requirement_validate_one` gives the diagnostics. Only the load mode can be omitted, because the question asks for it.
 A full list sets `truncated` and returns true.
 The question stores the requirement ID, source reference, source excerpt, subject, point, condition name, load values and a bounded prompt.
 The question and trace bind the source clause to the condition name.
@@ -284,7 +318,8 @@ PWR-01 (brief#load): is the 2 A load continuous or peak?
 
 - The chosen mode must be `continuous` or `peak`. Other values are rejected with `invalid_load_mode`.
 - The resolution source must be a nonempty printable token, such as `engineer:review-1`. A missing source is rejected with `missing_resolution_source`.
-- The operating point must exist in the requirement. An unknown point is rejected with `unknown_case`.
+- The operating point must exist in the requirement. An unknown point is rejected with `unknown_case`. A case that omits its point matches no point.
+- The case must not omit another member than its load mode. The function rejects it with the validation diagnostics of each other set bit in the case and its conditions.
 - A case that is not ambiguous is rejected with `not_ambiguous`.
 - A case with more than one load-mode condition is rejected with `multiple_load_mode`.
 - If the case already has a load mode condition, the function updates it in place. The trace and question use that condition's actual name.
@@ -312,7 +347,7 @@ A trace with a wrong value fails trace validation with `invalid_resolution`. An 
 
 ### Stored resolution traces
 
-After the requirements pass validation, the loader compares each stored trace with them. It rejects the document with `invalid_resolution` and one diagnostic for each contradiction. The loader does not compare an omitted trace member.
+After the requirements pass validation, the loader compares each stored trace with them. It rejects the document with `invalid_resolution` and one diagnostic for each contradiction. The loader does not compare an omitted trace member. It compares the other members, so a wrong bound beside an omitted bound is still a contradiction.
 In these diagnostics, `index` is the position in `resolutions` and `detail` starts with `resolution.`.
 
 | Contradiction | Issue | Detail |
@@ -591,7 +626,7 @@ These changes to `copperline.requirements.v1` were made before the first release
 - Added: the last field `class` in each validation object, and the issues `missing_mandatory`, `duplicate_resolution` and `conflicting_resolution`.
 - Error reports can have a nonempty `validation`, a nonzero `counts.validation_issues` and `truncated: true`. No field was removed, renamed or moved.
 - A document that only lacks information has category and reason `missing_information`. Before, it had `invalid_input` with `invalid_requirement`, `invalid_value`, `invalid_resolution` or `invalid_schema`. The exit code stays `2`.
-- Added: the issues for [omitted members](#omitted-members) and the detail prefix `document.`.
+- Added: the issues for [omitted members](#omitted-members) and the detail prefix `document.`. The issue `invalid_omission` is for C API callers only. No JSON document gives it.
 - The command now rejects input that it accepted before: an omitted `mandatory`, a repeated approval stage, a stored trace that contradicts the requirements, and evidence for an undeclared operating case.
 
 `cp_requirements_check_write_json` returns true when the complete document fits the buffer and is null-terminated.

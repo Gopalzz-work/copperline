@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/requirements.h"
+#include "../src/requirements_internal.h"
 
 typedef struct {
     int failures;
@@ -1221,13 +1222,15 @@ static bool conditions_equal(const CpCondition *left,
                   && left->kind == right->kind
                   && quantities_equal(left->min, right->min)
                   && quantities_equal(left->max, right->max)
-                  && left->load_mode == right->load_mode);
+                  && left->load_mode == right->load_mode
+                  && left->omitted == right->omitted);
 }
 
 static bool operating_cases_equal(const CpOperatingCase *left,
                                   const CpOperatingCase *right)
 {
     if (left->point != right->point
+        || left->omitted != right->omitted
         || left->condition_count != right->condition_count) {
         return false;
     }
@@ -1268,7 +1271,9 @@ static bool verifications_equal(const CpRequirement *left,
         if (strcmp(left->verifications[i].name,
                    right->verifications[i].name) != 0
             || left->verifications[i].kind != right->verifications[i].kind
-            || left->verifications[i].stages != right->verifications[i].stages) {
+            || left->verifications[i].stages != right->verifications[i].stages
+            || left->verifications[i].omitted
+                != right->verifications[i].omitted) {
             return false;
         }
     }
@@ -1282,6 +1287,7 @@ static bool requirements_equal(const CpRequirement *left,
         || !sources_equal(left, right)
         || strcmp(left->subject, right->subject) != 0
         || left->measurement != right->measurement
+        || left->limits.omitted != right->limits.omitted
         || left->limits.has_min != right->limits.has_min
         || left->limits.has_max != right->limits.has_max
         || !quantities_equal(left->limits.min, right->limits.min)
@@ -2246,7 +2252,7 @@ static void test_mandatory_field_and_issue_classes(TestState *state)
                              CP_REQ_ISSUE_CONFLICTING_RESOLUTION),
                          "conflicting_resolution") == 0 ? 1 : 0,
                "new issue names match documented codes");
-    for (int code = 0; code <= (int)CP_REQ_ISSUE_MISSING_REQUIREMENTS;
+    for (int code = 0; code <= (int)CP_REQ_ISSUE_INVALID_OMISSION;
          ++code) {
         CpRequirementIssue issue = (CpRequirementIssue)code;
         const char *name = cp_requirement_issue_name(issue);
@@ -2283,6 +2289,482 @@ static void test_omitted_mode_resolution(TestState *state)
                && cp_requirement_validate_one(&requirement, &report)
                && !report.has_missing ? 1 : 0,
                "resolution supplies the omitted mode");
+}
+
+/* The structures of a requirement that have an omission mask. */
+typedef enum {
+    MASK_LIMITS = 0,
+    MASK_CASE = 1,
+    MASK_QUANTITY = 2,
+    MASK_MODE = 3,
+    MASK_VERIFICATION = 4,
+    MASK_TARGET_COUNT = 5
+} MaskTarget;
+
+typedef enum {
+    SHAPE_VALID = 0,
+    SHAPE_NO_UNITS = 1,
+    SHAPE_REVERSED = 2,
+    SHAPE_COUNT = 3
+} MaskShape;
+
+typedef struct {
+    MaskTarget target;
+    MaskShape shape;
+    unsigned mask;
+} MaskCase;
+
+/* The documented rule, stated apart from the tables of the engine. */
+typedef struct {
+    unsigned applies;
+    unsigned min_unit;
+    unsigned max_unit;
+    unsigned range;
+    const char *detail;
+} MaskOracle;
+
+enum {
+    MASK_BIT_COUNT = 22, /* 21 defined bits and the first undefined bit. */
+    MASK_UNDEFINED = 1 << 21
+};
+
+static MaskOracle mask_oracle(MaskTarget target)
+{
+    const MaskOracle limits = {
+        (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_MIN_VALUE
+            | (unsigned)CP_OMIT_MIN_UNIT | (unsigned)CP_OMIT_MAX_VALUE
+            | (unsigned)CP_OMIT_MAX_UNIT,
+        (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_MIN_UNIT,
+        (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_MAX_UNIT,
+        (unsigned)CP_OMIT_MIN_VALUE | (unsigned)CP_OMIT_MAX_VALUE,
+        "limits.omitted"};
+    const MaskOracle operating_case = {(unsigned)CP_OMIT_POINT, 0U, 0U, 0U,
+                                       "case.omitted"};
+    const MaskOracle method = {(unsigned)CP_OMIT_KIND, 0U, 0U, 0U,
+                               "verification.omitted"};
+    const unsigned both = (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE
+        | (unsigned)CP_OMIT_VALUE_UNIT;
+    MaskOracle condition = {
+        (unsigned)CP_OMIT_ANY_BOUND | (unsigned)CP_OMIT_KIND
+            | (unsigned)CP_OMIT_MODE,
+        both | (unsigned)CP_OMIT_MIN | (unsigned)CP_OMIT_MIN_UNIT,
+        both | (unsigned)CP_OMIT_MAX | (unsigned)CP_OMIT_MAX_UNIT,
+        (unsigned)CP_OMIT_VALUE | (unsigned)CP_OMIT_MIN
+            | (unsigned)CP_OMIT_MAX | (unsigned)CP_OMIT_MIN_VALUE
+            | (unsigned)CP_OMIT_MAX_VALUE | (unsigned)CP_OMIT_VALUE_VALUE,
+        "condition.omitted"};
+    if (target == MASK_LIMITS) {
+        return limits;
+    }
+    if (target == MASK_CASE) {
+        return operating_case;
+    }
+    if (target == MASK_VERIFICATION) {
+        return method;
+    }
+    if (target == MASK_MODE) {
+        /* The shape is on the load condition, which has no mask here. */
+        condition.min_unit = 0U;
+        condition.max_unit = 0U;
+        condition.range = 0U;
+    }
+    return condition;
+}
+
+static void set_mask(CpRequirement *requirement, const MaskCase *item)
+{
+    const MaskTarget target = item->target;
+    const unsigned mask = item->mask;
+    if (target == MASK_LIMITS) {
+        requirement->limits.omitted = mask;
+    } else if (target == MASK_CASE) {
+        requirement->cases[0].omitted = mask;
+    } else if (target == MASK_QUANTITY) {
+        requirement->cases[0].conditions[1].omitted = mask;
+    } else if (target == MASK_MODE) {
+        requirement->cases[0].conditions[3].omitted = mask;
+    } else {
+        requirement->verifications[0].omitted = mask;
+    }
+}
+
+static void build_masked_requirement(TestState *state, const MaskCase *item,
+                                     CpRequirement *requirement)
+{
+    build_valid_power_requirement(state, requirement);
+    set_mask(requirement, item);
+    CpCondition *load = &requirement->cases[0].conditions[1];
+    CpQuantity *min = item->target == MASK_LIMITS ? &requirement->limits.min
+                                                  : &load->min;
+    CpQuantity *max = item->target == MASK_LIMITS ? &requirement->limits.max
+                                                  : &load->max;
+    if (item->shape == SHAPE_NO_UNITS) {
+        min->unit = CP_UNIT_NONE;
+        max->unit = CP_UNIT_NONE;
+    } else if (item->shape == SHAPE_REVERSED) {
+        min->value_micro = max->value_micro + INT64_C(1000000);
+    }
+}
+
+static bool report_has_detail(const CpRequirementReport *report,
+                              CpRequirementIssue issue, const char *detail)
+{
+    for (size_t i = 0U; i < report->count && i < CP_REQ_MAX_DIAGNOSTICS; ++i) {
+        if (report->items[i].issue == issue
+            && strcmp(report->items[i].requirement_id, "PWR-01") == 0
+            && strcmp(report->items[i].detail, detail) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void check_mask_item(TestState *state, bool condition,
+                            const MaskCase *item, const char *label)
+{
+    static const char digits[] = "0123456789abcdef";
+    check_bool(state, condition, label);
+    if (condition) {
+        return;
+    }
+    /* Name the structure, the shape and the mask in hexadecimal. */
+    char text[] = "  structure 0 shape 0 mask 00000000\n";
+    text[12] = digits[(unsigned)item->target & 15U];
+    text[20] = digits[(unsigned)item->shape & 15U];
+    for (unsigned i = 0U; i < 8U; ++i) {
+        text[27U + i] = digits[(item->mask >> (28U - 4U * i)) & 15U];
+    }
+    if (fputs(text, stderr) == EOF) {
+        state->failures++;
+    }
+}
+
+/* A shape diagnostic is absent only when a bit of the same structure explains
+ * it. */
+static void check_mask_diagnostics(TestState *state, const MaskCase *item,
+                                   const CpRequirementReport *report)
+{
+    const MaskOracle oracle = mask_oracle(item->target);
+    bool limits = (bool)(item->target == MASK_LIMITS);
+    bool no_units = (bool)(item->shape == SHAPE_NO_UNITS);
+    bool foreign = (bool)((item->mask & ~oracle.applies) != 0U);
+    check_mask_item(state,
+        (bool)(report_has_detail(report, CP_REQ_ISSUE_INVALID_OMISSION,
+                                 oracle.detail) == foreign),
+        item, "a bit that does not apply is invalid");
+    check_mask_item(state,
+        (bool)(report_has_detail(report, CP_REQ_ISSUE_MISSING_UNIT,
+                                 limits ? "limits.min" : "condition.min")
+               == (no_units && (item->mask & oracle.min_unit) == 0U)),
+        item, "an unset minimum unit is reported or explained");
+    check_mask_item(state,
+        (bool)(report_has_detail(report, CP_REQ_ISSUE_MISSING_UNIT,
+                                 limits ? "limits.max" : "condition.max")
+               == (no_units && (item->mask & oracle.max_unit) == 0U)),
+        item, "an unset maximum unit is reported or explained");
+    bool reversed = (bool)(item->shape == SHAPE_REVERSED
+                           && (item->mask & oracle.range) == 0U);
+    check_mask_item(state,
+        (bool)(report_has_detail(report, CP_REQ_ISSUE_CONTRADICTORY_RANGE,
+                                 limits ? "limits.range" : "condition.range")
+               == reversed),
+        item, "a reversed range is reported or explained");
+    check_mask_item(state,
+        (bool)(report->has_invalid == (foreign || reversed)
+               && report->has_missing
+                   == (no_units || (item->mask & oracle.applies) != 0U)),
+        item, "class flags follow the mask and the shape");
+}
+
+/* Any set bit, and any unset unit or reversed range, gives a failing report,
+ * a refused set item and NOT CHECKED. */
+static void check_masked_requirement(TestState *state, const MaskCase *item)
+{
+    static CpRequirementSet set;
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpRequirementResult result;
+    CpMeasuredPoint point = measured(CP_OPERATING_NOMINAL,
+                                     q_value(5, 0, CP_UNIT_V));
+    bool expect_ok = (bool)(item->mask == 0U && item->shape == SHAPE_VALID);
+    build_masked_requirement(state, item, &requirement);
+    bool valid = cp_requirement_validate_one(&requirement, &report);
+    check_mask_item(state, (bool)(valid == expect_ok
+                                  && report.ok == expect_ok),
+                    item, "validation follows the mask");
+    check_mask_diagnostics(state, item, &report);
+    cp_requirement_set_init(&set);
+    bool added = cp_requirement_set_add(&set, &requirement, &report);
+    check_mask_item(state, (bool)(added == expect_ok
+                                  && set.requirement_count
+                                      == (expect_ok ? 1U : 0U)),
+                    item, "set add follows the mask");
+    bool evaluated = cp_requirement_evaluate(&requirement, &point, 1U,
+                                             &result);
+    CpEvidenceState expected = expect_ok ? CP_EVIDENCE_PASS
+                                         : CP_EVIDENCE_NOT_CHECKED;
+    check_mask_item(state, (bool)(evaluated && result.state == expected
+                                  && result.case_count
+                                      == (expect_ok ? 1U : 0U)),
+                    item, "evaluation follows the mask");
+}
+
+static void check_masks(TestState *state, MaskCase item)
+{
+    item.mask = 0U;
+    check_masked_requirement(state, &item);
+    for (unsigned bit = 0U; bit < (unsigned)MASK_BIT_COUNT; ++bit) {
+        item.mask = 1U << bit;
+        check_masked_requirement(state, &item);
+        item.mask |= (unsigned)MASK_UNDEFINED;
+        check_masked_requirement(state, &item);
+    }
+    item.mask = ~0U;
+    check_masked_requirement(state, &item);
+}
+
+static void test_omission_masks(TestState *state)
+{
+    for (int target = 0; target < (int)MASK_TARGET_COUNT; ++target) {
+        for (int shape = 0; shape < (int)SHAPE_COUNT; ++shape) {
+            const MaskCase item = {(MaskTarget)target, (MaskShape)shape, 0U};
+            check_masks(state, item);
+        }
+    }
+}
+
+static const unsigned trace_member_bits = (unsigned)CP_OMIT_UNIT
+    | (unsigned)CP_OMIT_MIN | (unsigned)CP_OMIT_MAX | (unsigned)CP_OMIT_VALUE
+    | (unsigned)CP_OMIT_MIN_VALUE | (unsigned)CP_OMIT_MIN_UNIT
+    | (unsigned)CP_OMIT_MAX_VALUE | (unsigned)CP_OMIT_MAX_UNIT
+    | (unsigned)CP_OMIT_MODE | (unsigned)CP_OMIT_POINT | (unsigned)CP_OMIT_ID
+    | (unsigned)CP_OMIT_SOURCE_REFERENCE | (unsigned)CP_OMIT_SOURCE_EXCERPT
+    | (unsigned)CP_OMIT_SUBJECT | (unsigned)CP_OMIT_CONDITION_NAME
+    | (unsigned)CP_OMIT_RESOLUTION_SOURCE;
+
+/* Each set bit refuses the trace. The bits of one bound do not hide a conflict
+ * in the other bound. */
+static void check_masked_trace(TestState *state, const CpRequirementSet *set,
+                               const CpResolutionTrace *stored, unsigned mask)
+{
+    const unsigned both = (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE;
+    const unsigned min_bits = both | (unsigned)CP_OMIT_MIN
+        | (unsigned)CP_OMIT_MIN_VALUE | (unsigned)CP_OMIT_MIN_UNIT;
+    const unsigned max_bits = both | (unsigned)CP_OMIT_MAX
+        | (unsigned)CP_OMIT_MAX_VALUE | (unsigned)CP_OMIT_MAX_UNIT;
+    const unsigned unread = (unsigned)CP_OMIT_ID | (unsigned)CP_OMIT_POINT;
+    CpResolutionTrace trace = *stored;
+    CpRequirementReport report;
+    trace.omitted = mask;
+    bool foreign = (bool)((mask & ~trace_member_bits) != 0U);
+    check_cond(state, !cp_resolution_traces_validate(set, &trace, 1U, &report)
+               && report_has_detail(&report, CP_REQ_ISSUE_INVALID_OMISSION,
+                                    "resolution.omitted") == foreign
+               && report.has_invalid == foreign
+               && report.has_missing
+                   == ((mask & trace_member_bits) != 0U) ? 1 : 0,
+               "masked trace is refused");
+    trace.min = q_value(1, 0, CP_UNIT_A);
+    bool conflict = (bool)((mask & (min_bits | unread)) == 0U);
+    check_cond(state, !cp_resolution_traces_validate(set, &trace, 1U, &report)
+               && report_has_detail(&report,
+                                    CP_REQ_ISSUE_CONFLICTING_RESOLUTION,
+                                    "resolution.bounds") == conflict ? 1 : 0,
+               "only a minimum bit explains a different minimum");
+    trace.min = stored->min;
+    trace.max = q_value(9, 0, CP_UNIT_A);
+    conflict = (bool)((mask & (max_bits | unread)) == 0U);
+    check_cond(state, !cp_resolution_traces_validate(set, &trace, 1U, &report)
+               && report_has_detail(&report,
+                                    CP_REQ_ISSUE_CONFLICTING_RESOLUTION,
+                                    "resolution.bounds") == conflict ? 1 : 0,
+               "only a maximum bit explains a different maximum");
+}
+
+static void test_omission_trace_masks(TestState *state)
+{
+    static CpRequirementSet set;
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpResolutionTrace traces[2];
+    build_ambiguous_load_requirement(state, &requirement);
+    check_bool(state, cp_requirement_resolve_load_mode(&requirement,
+                   CP_OPERATING_NOMINAL, CP_LOAD_MODE_PEAK,
+                   "engineer:review-1", &report, &traces[0]),
+               "trace mask setup resolves");
+    cp_requirement_set_init(&set);
+    check_bool(state, cp_requirement_set_add(&set, &requirement, &report),
+               "trace mask setup is a valid set");
+    check_bool(state, cp_resolution_traces_validate(&set, traces, 1U,
+                                                    &report),
+               "trace without a mask is valid");
+    for (unsigned bit = 0U; bit < (unsigned)MASK_BIT_COUNT; ++bit) {
+        check_masked_trace(state, &set, &traces[0], 1U << bit);
+        check_masked_trace(state, &set, &traces[0],
+                           (1U << bit) | (unsigned)MASK_UNDEFINED);
+    }
+    /* A trace that omits its ID or its point does not claim the case. */
+    traces[1] = traces[0];
+    for (int i = 0; i < 2; ++i) {
+        traces[0].omitted = i == 0 ? (unsigned)CP_OMIT_ID
+                                   : (unsigned)CP_OMIT_POINT;
+        check_cond(state, !cp_resolution_traces_validate(&set, traces, 2U,
+                                                         &report)
+                   && !report_has(&report, CP_REQ_ISSUE_DUPLICATE_RESOLUTION,
+                                  NULL) ? 1 : 0,
+                   "omitted trace identity does not claim a case");
+    }
+}
+
+/* Refuse a resolution with one issue. Keep the requirement and the trace. */
+static void expect_resolution_refused(TestState *state,
+                                      const CpRequirement *original,
+                                      CpOperatingPoint point,
+                                      CpRequirementIssue issue)
+{
+    CpRequirement requirement = *original;
+    CpRequirementReport report;
+    CpResolutionTrace trace = {0};
+    CpResolutionTrace sentinel = {0};
+    set_trace_sentinel(&trace);
+    set_trace_sentinel(&sentinel);
+    check_cond(state, !cp_requirement_resolve_load_mode(&requirement, point,
+                          CP_LOAD_MODE_PEAK, "engineer:review-1", &report,
+                          &trace)
+               && !report.ok && report_has(&report, issue, "PWR-01") ? 1 : 0,
+               "omitted member refuses the resolution");
+    check_cond(state, requirements_equal(&requirement, original)
+               && traces_equal(&trace, &sentinel) ? 1 : 0,
+               "refused resolution keeps the requirement and the trace");
+}
+
+static void expect_questions_refused(TestState *state,
+                                     const CpRequirement *requirement)
+{
+    CpQuestionList list;
+    check_cond(state, !cp_requirement_questions(requirement, &list)
+               && list.count == 0U && !list.truncated ? 1 : 0,
+               "omitted member gives no question that states it");
+}
+
+/* A case that omits its point is not the nominal case, although its zero value
+ * equals CP_OPERATING_NOMINAL. */
+static void test_omitted_point_resolution(TestState *state)
+{
+    CpRequirement requirement;
+    build_ambiguous_load_requirement(state, &requirement);
+    requirement.cases[0].omitted = (unsigned)CP_OMIT_POINT;
+    for (int point = 0; point < (int)CP_OPERATING_COUNT; ++point) {
+        requirement.cases[0].point = (CpOperatingPoint)point;
+        for (int asked = 0; asked < (int)CP_OPERATING_COUNT; ++asked) {
+            expect_resolution_refused(state, &requirement,
+                                      (CpOperatingPoint)asked,
+                                      CP_REQ_ISSUE_UNKNOWN_CASE);
+        }
+        expect_questions_refused(state, &requirement);
+    }
+    for (size_t omitted = 0U; omitted < 2U; ++omitted) {
+        CpRequirementReport report;
+        CpResolutionTrace trace;
+        build_two_ambiguous_cases(state, &requirement);
+        requirement.cases[omitted].point = CP_OPERATING_NOMINAL;
+        requirement.cases[omitted].omitted = (unsigned)CP_OMIT_POINT;
+        requirement.cases[1U - omitted].point = CP_OPERATING_NOMINAL;
+        expect_questions_refused(state, &requirement);
+        const CpRequirement before = requirement;
+        check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                              CP_OPERATING_NOMINAL, CP_LOAD_MODE_PEAK,
+                              "engineer:review-1", &report, &trace)
+                   && operating_cases_equal(&requirement.cases[omitted],
+                                            &before.cases[omitted])
+                   && requirement.cases[1U - omitted].condition_count == 4U
+                   && trace.point == CP_OPERATING_NOMINAL
+                   && quantities_equal(trace.min,
+                          before.cases[1U - omitted].conditions[1].min)
+                   ? 1 : 0,
+                   "resolution changes only the stated nominal case");
+        /* The stated case is now resolved. The other case is not a target. */
+        expect_resolution_refused(state, &requirement, CP_OPERATING_NOMINAL,
+                                  CP_REQ_ISSUE_NOT_AMBIGUOUS);
+    }
+}
+
+/* A question and a trace state the load bounds. An omitted bound has a zero
+ * value that the input did not give. */
+static void test_omitted_members_of_target_case(TestState *state)
+{
+    CpRequirement requirement;
+    for (unsigned bit = 0U; bit < (unsigned)MASK_BIT_COUNT; ++bit) {
+        const unsigned mask = 1U << bit;
+        const bool condition_bit =
+            (bool)((mask & mask_oracle(MASK_QUANTITY).applies) != 0U);
+        build_ambiguous_load_requirement(state, &requirement);
+        requirement.cases[0].conditions[1].omitted = mask;
+        expect_questions_refused(state, &requirement);
+        CpRequirementIssue issue = CP_REQ_ISSUE_INVALID_OMISSION;
+        if (condition_bit) {
+            CpRequirementReport report;
+            check_bool(state, !cp_requirement_validate_one(&requirement,
+                                                           &report),
+                       "omitted load member fails validation");
+            issue = report.items[0].issue;
+        }
+        expect_resolution_refused(state, &requirement, CP_OPERATING_NOMINAL,
+                                  issue);
+        if (mask == (unsigned)CP_OMIT_POINT) {
+            continue;
+        }
+        requirement.cases[0].conditions[1].omitted = 0U;
+        requirement.cases[0].omitted = mask;
+        expect_questions_refused(state, &requirement);
+        expect_resolution_refused(state, &requirement, CP_OPERATING_NOMINAL,
+                                  CP_REQ_ISSUE_INVALID_OMISSION);
+    }
+}
+
+/* A set bit takes precedence over the member. The mode is not stated, so the
+ * question is open and a resolution gives the mode. */
+static void test_omitted_mode_with_value(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    CpQuestionList list;
+    build_valid_power_requirement(state, &requirement);
+    CpCondition *mode = &requirement.cases[0].conditions[3];
+    mode->omitted = (unsigned)CP_OMIT_MODE;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U
+               && report_has_detail(&report, CP_REQ_ISSUE_MISSING_LOAD_MODE,
+                                    "condition.mode")
+               && cp_requirement_questions(&requirement, &list)
+               && list.count == 1U ? 1 : 0,
+               "marked mode is missing although it has a value");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                          CP_OPERATING_NOMINAL, CP_LOAD_MODE_PEAK,
+                          "engineer:review-1", &report, &trace)
+               && mode->load_mode == CP_LOAD_MODE_PEAK && mode->omitted == 0U
+               && cp_requirement_validate_one(&requirement, &report) ? 1 : 0,
+               "resolution replaces the marked mode");
+    /* A mode bit on a quantity does not explain an open load mode. */
+    build_ambiguous_load_requirement(state, &requirement);
+    requirement.cases[0].conditions[0].omitted = (unsigned)CP_OMIT_MODE;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report_has(&report, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE,
+                             "PWR-01")
+               && report_has(&report, CP_REQ_ISSUE_MISSING_LOAD_MODE,
+                             "PWR-01") ? 1 : 0,
+               "mode bit on a quantity keeps the open question");
+}
+
+static void run_omission_tests(TestState *state)
+{
+    test_omitted_mode_resolution(state);
+    test_omission_masks(state);
+    test_omission_trace_masks(state);
+    test_omitted_point_resolution(state);
+    test_omitted_members_of_target_case(state);
+    test_omitted_mode_with_value(state);
 }
 
 static void build_partial_two_case_requirement(TestState *state,
@@ -2688,7 +3170,7 @@ int main(void)
     test_resolution_capacity(&state);
     test_issue_names_and_invalid_argument_diagnostics(&state);
     test_mandatory_field_and_issue_classes(&state);
-    test_omitted_mode_resolution(&state);
+    run_omission_tests(&state);
     run_evaluation_tests(&state);
     if (state.failures != 0) {
         return 1;

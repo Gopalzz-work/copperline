@@ -182,7 +182,7 @@ static void ctx_diagnostic(const ReqCtx *ctx, CpRequirementIssue issue,
                               detail);
 }
 
-static const CpOmissionRule limit_omissions[] = {
+static const CpOmissionRule limit_rules[] = {
     {CP_OMIT_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.unit"},
     {CP_OMIT_MIN_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "limits.min.value"},
     {CP_OMIT_MIN_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.min.unit"},
@@ -190,7 +190,11 @@ static const CpOmissionRule limit_omissions[] = {
     {CP_OMIT_MAX_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.max.unit"}
 };
 
-static const CpOmissionRule condition_omissions[] = {
+static const CpOmissionTable limit_omissions = {
+    limit_rules, sizeof limit_rules / sizeof limit_rules[0], "limits.omitted"
+};
+
+static const CpOmissionRule condition_rules[] = {
     {CP_OMIT_KIND, CP_REQ_ISSUE_MISSING_CONDITION_KIND, "condition.kind"},
     {CP_OMIT_MODE, CP_REQ_ISSUE_MISSING_LOAD_MODE, "condition.mode"},
     {CP_OMIT_VALUE, CP_REQ_ISSUE_MISSING_BOUND, "condition.value"},
@@ -206,7 +210,31 @@ static const CpOmissionRule condition_omissions[] = {
     {CP_OMIT_VALUE_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "condition.value.unit"}
 };
 
-static const CpOmissionRule trace_omissions[] = {
+static const CpOmissionTable condition_omissions = {
+    condition_rules, sizeof condition_rules / sizeof condition_rules[0],
+    "condition.omitted"
+};
+
+static const CpOmissionRule case_rules[] = {
+    {CP_OMIT_POINT, CP_REQ_ISSUE_MISSING_OPERATING_POINT, "case.point"}
+};
+
+static const CpOmissionTable case_omissions = {
+    case_rules, sizeof case_rules / sizeof case_rules[0], "case.omitted"
+};
+
+static const CpOmissionRule verification_rules[] = {
+    {CP_OMIT_KIND, CP_REQ_ISSUE_MISSING_VERIFICATION_KIND,
+     "verification.kind"}
+};
+
+static const CpOmissionTable verification_omissions = {
+    verification_rules,
+    sizeof verification_rules / sizeof verification_rules[0],
+    "verification.omitted"
+};
+
+static const CpOmissionRule trace_rules[] = {
     {CP_OMIT_ID, CP_REQ_ISSUE_MISSING_ID, "resolution.requirement_id"},
     {CP_OMIT_SOURCE_REFERENCE, CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE,
      "resolution.source_reference"},
@@ -231,19 +259,60 @@ static const CpOmissionRule trace_omissions[] = {
      "resolution.resolution_source"}
 };
 
-static const CpOmissionRule document_omissions[] = {
+static const CpOmissionTable trace_omissions = {
+    trace_rules, sizeof trace_rules / sizeof trace_rules[0],
+    "resolution.omitted"
+};
+
+static const CpOmissionRule document_rules[] = {
     {CP_OMIT_SCHEMA, CP_REQ_ISSUE_MISSING_SCHEMA, "document.schema"},
     {CP_OMIT_REQUIREMENTS, CP_REQ_ISSUE_MISSING_REQUIREMENTS,
      "document.requirements"}
 };
 
+static const CpOmissionTable document_omissions = {
+    document_rules, sizeof document_rules / sizeof document_rules[0],
+    "document.omitted"
+};
+
+/* The bits that explain an unset unit, and those that explain a reversed
+ * range. An omitted enclosing unit can explain each endpoint. A unit bit does
+ * not explain a reversed range, because the values are stated. */
+static const unsigned limit_min_unit_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_MIN_UNIT;
+static const unsigned limit_max_unit_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_MAX_UNIT;
+static const unsigned limit_range_bits =
+    (unsigned)CP_OMIT_MIN_VALUE | (unsigned)CP_OMIT_MAX_VALUE;
+static const unsigned condition_min_unit_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE
+    | (unsigned)CP_OMIT_VALUE_UNIT | (unsigned)CP_OMIT_MIN
+    | (unsigned)CP_OMIT_MIN_UNIT;
+static const unsigned condition_max_unit_bits =
+    (unsigned)CP_OMIT_UNIT | (unsigned)CP_OMIT_VALUE
+    | (unsigned)CP_OMIT_VALUE_UNIT | (unsigned)CP_OMIT_MAX
+    | (unsigned)CP_OMIT_MAX_UNIT;
+static const unsigned condition_range_bits =
+    (unsigned)CP_OMIT_VALUE | (unsigned)CP_OMIT_VALUE_VALUE
+    | (unsigned)CP_OMIT_MIN | (unsigned)CP_OMIT_MIN_VALUE
+    | (unsigned)CP_OMIT_MAX | (unsigned)CP_OMIT_MAX_VALUE;
+
+/* Report each set bit. A bit without a rule does not apply to the structure
+ * and is invalid. */
 static void ctx_omissions(const ReqCtx *ctx, unsigned omitted,
-                          const CpOmissionRule *rules, size_t count)
+                          const CpOmissionTable *table)
 {
-    for (size_t i = 0U; i < count; ++i) {
-        if ((omitted & (unsigned)rules[i].omission) != 0U) {
-            ctx_diagnostic(ctx, rules[i].issue, rules[i].detail);
+    unsigned other = omitted;
+    for (size_t i = 0U; i < table->count; ++i) {
+        const CpOmissionRule *rule = &table->rules[i];
+        if ((omitted & (unsigned)rule->omission) != 0U) {
+            ctx_diagnostic(ctx, rule->issue, rule->detail);
+            other &= ~(unsigned)rule->omission;
         }
+    }
+    if (other != 0U) {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_OMISSION,
+                       table->mask_detail);
     }
 }
 
@@ -251,8 +320,7 @@ void cp_requirements_document_omissions(unsigned omitted,
                                         CpRequirementReport *report)
 {
     ReqCtx ctx = {report, 0U, ""};
-    ctx_omissions(&ctx, omitted, document_omissions,
-                  sizeof document_omissions / sizeof document_omissions[0]);
+    ctx_omissions(&ctx, omitted, &document_omissions);
 }
 
 void cp_resolution_traces_omissions(const CpResolutionTrace *traces,
@@ -264,8 +332,7 @@ void cp_resolution_traces_omissions(const CpResolutionTrace *traces,
     }
     for (size_t i = 0U; i < trace_count && i < CP_REQ_MAX_RESOLUTIONS; ++i) {
         ReqCtx ctx = {report, i, traces[i].requirement_id};
-        ctx_omissions(&ctx, traces[i].omitted, trace_omissions,
-                      sizeof trace_omissions / sizeof trace_omissions[0]);
+        ctx_omissions(&ctx, traces[i].omitted, &trace_omissions);
     }
 }
 
@@ -364,9 +431,9 @@ static void validate_subject(const ReqCtx *ctx, const CpRequirement *requirement
     }
 }
 
-/* An unset unit has no diagnostic here when an omission already reports it. */
+/* An unset unit has no diagnostic here when an omission bit explains it. */
 static bool validate_quantity(const ReqCtx *ctx, const char *label,
-                              const CpQuantity *quantity, bool reported,
+                              const CpQuantity *quantity, bool explained,
                               CpDimension expected,
                               CpDimension *dim_out, int64_t *value_out)
 {
@@ -378,7 +445,7 @@ static bool validate_quantity(const ReqCtx *ctx, const char *label,
     *dim_out = CP_DIM_NONE;
     *value_out = 0;
     if (quantity->unit == CP_UNIT_NONE) {
-        if (!reported) {
+        if (!explained) {
             ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_UNIT, label);
         }
         return false;
@@ -408,9 +475,8 @@ static void validate_limits(const ReqCtx *ctx, const CpRequirement *requirement,
     int64_t min_value = 0;
     int64_t max_value = 0;
     CpDimension expected = measurement_ok ? measurement_dim : CP_DIM_NONE;
-    bool omitted = (bool)(requirement->limits.omitted != 0U);
-    ctx_omissions(ctx, requirement->limits.omitted, limit_omissions,
-                  sizeof limit_omissions / sizeof limit_omissions[0]);
+    unsigned omitted = requirement->limits.omitted;
+    ctx_omissions(ctx, omitted, &limit_omissions);
     if (!requirement->limits.has_min && !requirement->limits.has_max) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_LIMIT, "limits");
         return;
@@ -419,18 +485,22 @@ static void validate_limits(const ReqCtx *ctx, const CpRequirement *requirement,
     bool max_ok = false;
     if (requirement->limits.has_min) {
         min_ok = validate_quantity(ctx, "limits.min", &requirement->limits.min,
-                                   omitted, expected, &min_dim, &min_value);
+                                   (bool)((omitted & limit_min_unit_bits)
+                                          != 0U),
+                                   expected, &min_dim, &min_value);
     }
     if (requirement->limits.has_max) {
         max_ok = validate_quantity(ctx, "limits.max", &requirement->limits.max,
-                                   omitted, expected, &max_dim, &max_value);
+                                   (bool)((omitted & limit_max_unit_bits)
+                                          != 0U),
+                                   expected, &max_dim, &max_value);
     }
     if (!min_ok || !max_ok) {
         return;
     }
     if (min_dim != max_dim) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "limits.range");
-    } else if (!omitted && min_value > max_value) {
+    } else if ((omitted & limit_range_bits) == 0U && min_value > max_value) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_CONTRADICTORY_RANGE, "limits.range");
     }
 }
@@ -442,19 +512,22 @@ static void validate_condition_quantity(const ReqCtx *ctx,
     CpDimension max_dim = CP_DIM_NONE;
     int64_t min_value = 0;
     int64_t max_value = 0;
-    bool omitted = (bool)(condition->omitted != 0U);
+    unsigned omitted = condition->omitted;
     bool min_ok = validate_quantity(ctx, "condition.min", &condition->min,
-                                    omitted, CP_DIM_NONE, &min_dim,
-                                    &min_value);
+                                    (bool)((omitted & condition_min_unit_bits)
+                                           != 0U),
+                                    CP_DIM_NONE, &min_dim, &min_value);
     bool max_ok = validate_quantity(ctx, "condition.max", &condition->max,
-                                    omitted, CP_DIM_NONE, &max_dim,
-                                    &max_value);
+                                    (bool)((omitted & condition_max_unit_bits)
+                                           != 0U),
+                                    CP_DIM_NONE, &max_dim, &max_value);
     if (!min_ok || !max_ok) {
         return;
     }
     if (min_dim != max_dim) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "condition.range");
-    } else if (!omitted && min_value > max_value) {
+    } else if ((omitted & condition_range_bits) == 0U
+               && min_value > max_value) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_CONTRADICTORY_RANGE, "condition.range");
     }
 }
@@ -536,6 +609,12 @@ size_t cp_requirement_case_mode_count(const CpOperatingCase *operating_case)
     return count;
 }
 
+static bool condition_omits_mode(const CpCondition *condition)
+{
+    return (bool)((int)condition->kind == (int)CP_CONDITION_LOAD_MODE
+                  && (condition->omitted & (unsigned)CP_OMIT_MODE) != 0U);
+}
+
 bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case)
 {
     if (operating_case == NULL
@@ -549,7 +628,9 @@ bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case
         ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
     for (size_t i = 0U; i < limit; ++i) {
         const CpCondition *condition = &operating_case->conditions[i];
-        if ((int)condition->kind == (int)CP_CONDITION_LOAD_MODE) {
+        if (condition_omits_mode(condition)) {
+            unspecified = true;
+        } else if ((int)condition->kind == (int)CP_CONDITION_LOAD_MODE) {
             unspecified = (bool)(unspecified
                 || condition->load_mode == CP_LOAD_MODE_UNSPECIFIED);
             resolved = (bool)(resolved || mode_is_resolved(condition->load_mode));
@@ -560,14 +641,38 @@ bool cp_requirement_case_is_load_ambiguous(const CpOperatingCase *operating_case
     return (bool)(unspecified || (has_load && !resolved));
 }
 
+bool cp_requirement_case_is_stated(const CpRequirement *requirement,
+                                   size_t case_index,
+                                   CpRequirementReport *report)
+{
+    if (requirement == NULL || case_index >= CP_REQ_MAX_CASES) {
+        return false;
+    }
+    const CpOperatingCase *operating_case = &requirement->cases[case_index];
+    ReqCtx ctx = {report, 0U, requirement->id};
+    bool stated = (bool)(operating_case->omitted == 0U);
+    ctx_omissions(&ctx, operating_case->omitted, &case_omissions);
+    size_t limit = operating_case->condition_count < CP_REQ_MAX_CONDITIONS
+        ? operating_case->condition_count : CP_REQ_MAX_CONDITIONS;
+    for (size_t i = 0U; i < limit; ++i) {
+        const CpCondition *condition = &operating_case->conditions[i];
+        unsigned omitted = condition->omitted;
+        if (condition_omits_mode(condition)) {
+            omitted &= ~(unsigned)CP_OMIT_MODE;
+        }
+        stated = (bool)(stated && omitted == 0U);
+        ctx_omissions(&ctx, omitted, &condition_omissions);
+    }
+    return stated;
+}
+
 static void validate_condition(const ReqCtx *ctx,
                                const CpOperatingCase *operating_case,
                                size_t condition_index)
 {
     const CpCondition *condition = &operating_case->conditions[condition_index];
     validate_condition_name(ctx, operating_case, condition_index);
-    ctx_omissions(ctx, condition->omitted, condition_omissions,
-                  sizeof condition_omissions / sizeof condition_omissions[0]);
+    ctx_omissions(ctx, condition->omitted, &condition_omissions);
     if ((int)condition->kind == (int)CP_CONDITION_QUANTITY) {
         validate_condition_quantity(ctx, condition);
     } else if ((int)condition->kind == (int)CP_CONDITION_LOAD_MODE) {
@@ -581,10 +686,9 @@ static void validate_case_point(const ReqCtx *ctx,
                                 const CpRequirement *requirement,
                                 size_t case_index)
 {
-    if ((requirement->cases[case_index].omitted
-         & (unsigned)CP_OMIT_POINT) != 0U) {
-        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_OPERATING_POINT,
-                       "case.point");
+    unsigned omitted = requirement->cases[case_index].omitted;
+    ctx_omissions(ctx, omitted, &case_omissions);
+    if ((omitted & (unsigned)CP_OMIT_POINT) != 0U) {
         return;
     }
     int point = (int)requirement->cases[case_index].point;
@@ -606,8 +710,7 @@ static bool case_omits_mode(const CpOperatingCase *operating_case,
                             size_t limit)
 {
     for (size_t i = 0U; i < limit; ++i) {
-        if ((operating_case->conditions[i].omitted
-             & (unsigned)CP_OMIT_MODE) != 0U) {
+        if (condition_omits_mode(&operating_case->conditions[i])) {
             return true;
         }
     }
@@ -756,10 +859,9 @@ static void validate_verification(const ReqCtx *ctx,
     const CpVerificationMethod *method = &requirement->verifications[index];
     validate_verification_name(ctx, requirement, index);
     int kind = (int)method->kind;
-    if ((method->omitted & (unsigned)CP_OMIT_KIND) != 0U) {
-        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_VERIFICATION_KIND,
-                       "verification.kind");
-    } else if (kind < 0 || kind >= (int)CP_VERIFICATION_KIND_COUNT) {
+    ctx_omissions(ctx, method->omitted, &verification_omissions);
+    if ((method->omitted & (unsigned)CP_OMIT_KIND) == 0U
+        && (kind < 0 || kind >= (int)CP_VERIFICATION_KIND_COUNT)) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_VERIFICATION,
                        "verification.kind");
     }
@@ -1027,6 +1129,7 @@ const char *cp_requirement_issue_name(CpRequirementIssue issue)
     case CP_REQ_ISSUE_MISSING_VERIFICATION_KIND: return "missing_verification_kind";
     case CP_REQ_ISSUE_MISSING_SCHEMA: return "missing_schema";
     case CP_REQ_ISSUE_MISSING_REQUIREMENTS: return "missing_requirements";
+    case CP_REQ_ISSUE_INVALID_OMISSION: return "invalid_omission";
     default: return "unknown";
     }
 }

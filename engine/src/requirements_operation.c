@@ -256,7 +256,8 @@ static CpRequirementIssue op_validation_rejection(
     return CP_REQ_ISSUE_INVALID_ARGUMENT;
 }
 
-/* Find the stored trace of the case that a new trace describes. */
+/* Find the stored trace of the case that a new trace describes. The loader has
+ * rejected each document with an omission, so each point here is stated. */
 static const CpResolutionTrace *op_find_trace(
     const CpRequirementsDocument *document, const CpResolutionTrace *trace)
 {
@@ -368,6 +369,7 @@ static bool op_collect_questions(CpRequirementsCheckResult *result)
     return true;
 }
 
+/* The document has passed validation, so no case omits its point. */
 static bool op_case_declared(const CpRequirement *requirement,
                              CpOperatingPoint point)
 {

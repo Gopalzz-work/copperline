@@ -233,6 +233,29 @@ static void expect_trace_status(TestState *state, const char *fields,
                ? 1 : 0, label);
 }
 
+/* One bound is omitted and the other bound contradicts the requirement. */
+static void expect_trace_conflict(TestState *state, const char *fields)
+{
+    char trace[1024] = {0};
+    char requirement[1024] = {0};
+    size_t trace_len = 0U;
+    char json[4096] = {0};
+    size_t len = 0U;
+    CpRequirementsDocument document;
+    CpRequirementReport report;
+    check_cond(state, build_trace_document(trace, sizeof trace, &trace_len,
+                                           fields)
+               && build_traced_requirement(requirement, sizeof requirement,
+                                           ",\"min\":1,\"max\":2,\"unit\":\"A\"")
+               && build_document(json, sizeof json, &len, requirement, trace)
+               && cp_requirements_load_report(json, len, &document, &report)
+                   == CP_REQ_LOAD_INVALID_RESOLUTION
+               && report.count == 2U && report.has_missing
+               && report.items[0].issue == CP_REQ_ISSUE_MISSING_BOUND
+               && report.items[1].issue == CP_REQ_ISSUE_CONFLICTING_RESOLUTION
+               ? 1 : 0, "trace conflict is reported beside an omitted bound");
+}
+
 static void expect_trace_ok(TestState *state, const char *fields,
                             CpRequirementsDocument *document,
                             const char *label)
@@ -429,6 +452,14 @@ static void test_trace_omissions(TestState *state)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         expect_trace_status(state, cases[i].fields,
                             CP_REQ_LOAD_MISSING_INFORMATION, cases[i].label);
+    }
+    /* The omission of one bound does not hide a wrong value in the other. */
+    static const char *const conflicts[] = {
+        ",\"min\":{\"value\":3,\"unit\":\"A\"}",
+        ",\"max\":{\"value\":3,\"unit\":\"A\"}"
+    };
+    for (size_t i = 0U; i < sizeof conflicts / sizeof conflicts[0]; ++i) {
+        expect_trace_conflict(state, conflicts[i]);
     }
 }
 
