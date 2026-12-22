@@ -196,10 +196,14 @@ static bool pins_share_name(const CpPartPin *left, const CpPartPin *right)
 /* The two passive terminals of a two-terminal part without polarity can change
  * places. For any other pair, for example the wiper and an end of a
  * potentiometer, a shared symbol name would hide a swap. */
-static bool interchangeable(const CpPartRecord *r, const CpPartPin *left,
-                            const CpPartPin *right)
+bool cp_part_interchangeable(const CpPartRecord *record)
 {
-    return (bool)(r->pin_count == 2U && left->type == CP_PIN_PASSIVE
+    if (record == NULL || record->pin_count != 2U) {
+        return false;
+    }
+    const CpPartPin *left = &record->pins[0];
+    const CpPartPin *right = &record->pins[1];
+    return (bool)(left->type == CP_PIN_PASSIVE
                   && right->type == CP_PIN_PASSIVE
                   && left->polarity == CP_POLARITY_NONE
                   && right->polarity == CP_POLARITY_NONE);
@@ -230,7 +234,7 @@ static bool hides_swap(const CpPartRecord *r, const CpPartPin *pin,
 {
     return (bool)(stated_pair(pin, other) && pin->unit == other->unit
                   && !cp_text_is(pin->function, other->function)
-                  && !interchangeable(r, pin, other)
+                  && !cp_part_interchangeable(r)
                   && !exposed_copy(pin, other)
                   && pins_share_name(pin, other));
 }
@@ -401,11 +405,47 @@ static bool has_unit(const CpPartRating *rating)
                   && rating->parameter[0] != '\0');
 }
 
+static char folded(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+/* Length without the spaces at the end. */
+static size_t trimmed_length(const char *text)
+{
+    size_t length = 0U;
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        length = text[i] == ' ' ? length : i + 1U;
+    }
+    return length;
+}
+
+/* Two entries can write one parameter as "Input voltage" and "input voltage ".
+ * Letter case and spaces around the text do not make another parameter. */
+static bool same_words(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t length = trimmed_length(left);
+    size_t other = trimmed_length(right);
+    size_t i = 0U;
+    size_t k = 0U;
+    while (i < length && left[i] == ' ') {
+        i++;
+    }
+    while (k < other && right[k] == ' ') {
+        k++;
+    }
+    while (i < length && k < other && folded(left[i]) == folded(right[k])) {
+        i++;
+        k++;
+    }
+    return (bool)(i == length && k == other);
+}
+
 static void check_rating_again(const CpPartRating *item,
                                const CpPartRating *other,
                                const RatingScope *scope)
 {
-    if (!has_unit(other) || !cp_text_is(item->parameter, other->parameter)) {
+    if (!has_unit(other) || !same_words(item->parameter, other->parameter)) {
         return;
     }
     if (!same_dimension(item, other)) {
@@ -413,7 +453,7 @@ static void check_rating_again(const CpPartRating *item,
         return;
     }
     if (item->conditions[0] == '\0'
-        || !cp_text_is(item->conditions, other->conditions)) {
+        || !same_words(item->conditions, other->conditions)) {
         return;
     }
     if (two_values((bool)(item->has_min && other->has_min), &item->min,
@@ -450,7 +490,7 @@ static void check_rating_pair(const CpPartRating *use, const CpPartRating *abs,
                               const RatingScope *scope)
 {
     if (!has_unit(use) || !has_unit(abs)
-        || !cp_text_is(use->parameter, abs->parameter)) {
+        || !same_words(use->parameter, abs->parameter)) {
         return;
     }
     if (!same_dimension(use, abs)) {

@@ -69,7 +69,10 @@ typedef struct {
 
 /* unlisted holds the compatible symbols, excluded the compatible symbols whose
  * footprint statements exclude the reviewed footprint, and unconfirmed the
- * symbols that agree only in part. */
+ * symbols that agree only in part. type_or_unit holds the symbols with another
+ * type or unit in which the record confirms half of the names or more. These
+ * four lists block a miss. ruled_out does not: it holds the symbols for the
+ * reviewed footprint with another type or unit and fewer confirmed names. */
 typedef struct {
     CpSearchStatus status;
     size_t libraries;
@@ -84,6 +87,8 @@ typedef struct {
     CpPartUnlisted unlisted;
     CpPartUnlisted excluded;
     CpPartUnlisted unconfirmed;
+    CpPartUnlisted type_or_unit;
+    CpPartUnlisted ruled_out;
     bool reviewed_library_found;
     bool reviewed_library_read;
     bool reviewed_found;
@@ -143,6 +148,7 @@ typedef struct {
     size_t start;
     size_t end;
     CpMatchStatus status;
+    bool type_or_unit;
 } CpPartEntry;
 
 typedef struct {

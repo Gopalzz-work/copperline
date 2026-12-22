@@ -15,6 +15,10 @@ typedef struct {
     CpSymbolMatch *match;
     bool seen[CP_PART_MAX_PADS];
     size_t first[CP_PART_MAX_PADS];
+    bool swapped[CP_PART_MAX_PADS];
+    unsigned short out[CP_PART_MAX_PADS];
+    unsigned short in[CP_PART_MAX_PADS];
+    size_t confirmed;
     unsigned rec_unit[CP_PART_MAX_UNIT + 1];
     unsigned style;
 } Matcher;
@@ -72,21 +76,29 @@ static bool known_finding(const CpFindings *findings, const Difference *d)
     return false;
 }
 
+/* A proved difference rules a symbol out. An open statement does not. An
+ * electrical type or a unit is a choice of KiCad and of the record author, not
+ * a statement of the data sheet. Alone it does not prove another part. */
+typedef enum {
+    PROVED = 0,
+    OPEN = 1,
+    TYPE_OR_UNIT = 2
+} Weight;
+
 static void add_finding(CpFindings *findings, const Difference *d,
-                        bool unconfirmed)
+                        Weight weight)
 {
-    if (unconfirmed) {
+    if (weight == PROVED) {
+        findings->mismatch = true;
+    } else if (weight == OPEN) {
         findings->open = true;
     } else {
-        findings->mismatch = true;
+        findings->type_or_unit = true;
     }
     if (findings->style > 1U && known_finding(findings, d)) {
         return;
     }
     findings->count++;
-    if (unconfirmed) {
-        findings->unconfirmed++;
-    }
     if (findings->stored >= (size_t)CP_MATCH_MAX_FINDINGS) {
         return;
     }
@@ -125,46 +137,171 @@ static bool stacked_passive(const Matcher *m, const CpKlibPin *pin,
     return false;
 }
 
-/* Return a pin with another function that accepts the symbol name. */
-static const CpPartPin *name_owner(const CpPartRecord *record,
-                                   const CpPartPin *pin, const char *name)
+static const CpPartPin *pad_pin(const Matcher *m, size_t pad)
 {
-    for (size_t i = 0U; i < record->pin_count; ++i) {
-        const CpPartPin *other = &record->pins[i];
-        if (other != pin && !cp_text_is(other->function, pin->function)
-            && cp_part_pin_accepts(other, name)) {
-            return other;
-        }
-    }
-    return NULL;
+    return &m->record->pins[m->record->pads[pad].pin];
 }
 
-static void compare_name(Matcher *m, const CpPartPin *pin,
-                         const CpKlibPin *actual)
+static const char *pad_name(const Matcher *m, size_t pad)
 {
+    return m->symbol->pins[m->first[pad]].name;
+}
+
+/* True when the symbol gives pad a the name of the pin at pad b. */
+static bool leads(const Matcher *m, size_t a, size_t b) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpPartPin *owner = pad_pin(m, b);
+    return (bool)(!cp_text_is(owner->function, pad_pin(m, a)->function)
+                  && cp_part_pin_accepts(owner, pad_name(m, a)));
+}
+
+/* Start with each pad that has the name of another pin and does not have a name
+ * of its own pin. A repeated name, for example a second ground pin, is not
+ * here at the pad that states it correctly. */
+static size_t start_swaps(Matcher *m)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        m->swapped[i] = false;
+        m->out[i] = 0U;
+        m->in[i] = 0U;
+        if (m->seen[i] && pad_name(m, i)[0] != '\0'
+            && !cp_part_pin_accepts(pad_pin(m, i), pad_name(m, i))) {
+            m->swapped[i] = true;
+            count++;
+        }
+    }
+    return count;
+}
+
+static void count_links(Matcher *m, size_t pad)
+{
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->swapped[i] && leads(m, pad, i)) {
+            m->out[pad]++;
+            m->in[i]++;
+        }
+    }
+}
+
+static void drop_pad(Matcher *m, size_t pad)
+{
+    m->swapped[pad] = false;
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->swapped[i] && leads(m, pad, i)) {
+            m->in[i]--;
+        }
+        if (m->swapped[i] && leads(m, i, pad)) {
+            m->out[i]--;
+        }
+    }
+}
+
+/* Functions changed places only when the names lead back to the first pad: A
+ * has the name of B, B has the name of C and C has the name of A. A chain that
+ * ends at an unknown or a repeated name is not a proof, because a symbol can
+ * use other names than the data sheet. Remove each pad that no name leads to
+ * or that leads to no other pad, until only closed exchanges stay. */
+static void find_swaps(Matcher *m)
+{
+    size_t count = start_swaps(m);
+    if (cp_part_interchangeable(m->record)) {
+        for (size_t i = 0U; i < m->record->pad_count; ++i) {
+            m->swapped[i] = false;
+        }
+        return;
+    }
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->swapped[i]) {
+            count_links(m, i);
+        }
+    }
+    for (size_t round = 0U; round < count; ++round) {
+        size_t pad = 0U;
+        while (pad < m->record->pad_count
+               && (!m->swapped[pad] || (m->out[pad] > 0U && m->in[pad] > 0U))) {
+            pad++;
+        }
+        if (pad >= m->record->pad_count) {
+            return;
+        }
+        drop_pad(m, pad);
+    }
+}
+
+static CpPolarity named_polarity(const char *name)
+{
+    static const char *const names[] = {"A", "K", "+", "-"};
+    static const CpPolarity values[] = {CP_POLARITY_ANODE, CP_POLARITY_CATHODE,
+        CP_POLARITY_POSITIVE, CP_POLARITY_NEGATIVE};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (cp_text_is(name, names[i])) {
+            return values[i];
+        }
+    }
+    return CP_POLARITY_NONE;
+}
+
+static bool diode_side(CpPolarity polarity)
+{
+    return (bool)(polarity == CP_POLARITY_ANODE
+                  || polarity == CP_POLARITY_CATHODE);
+}
+
+/* A and K are opposite, and + and - are opposite. A name such as A can also
+ * have another meaning, so an opposite name stays open. */
+static void compare_polarity(Matcher *m, const CpPartPin *pin,
+                             const CpKlibPin *actual)
+{
+    CpPolarity named = named_polarity(actual->name);
+    if (pin->polarity <= CP_POLARITY_NONE || named == CP_POLARITY_NONE
+        || named == pin->polarity
+        || diode_side(named) != diode_side(pin->polarity)) {
+        return;
+    }
+    const Difference d = {"polarity_mismatch", actual->number,
+                          cp_polarity_name(pin->polarity), actual->name};
+    add_finding(&m->match->findings, &d, OPEN);
+}
+
+static void compare_name(Matcher *m, size_t pad)
+{
+    const CpPartPin *pin = pad_pin(m, pad);
+    const CpKlibPin *actual = &m->symbol->pins[m->first[pad]];
     const char *name = actual->name;
     CpFindings *findings = &m->match->findings;
     Difference d = {"function_unconfirmed", actual->number, pin->function,
                     name};
     if (cp_part_pin_accepts(pin, name)) {
+        m->confirmed++;
+        compare_polarity(m, pin, actual);
         if (name[0] == '\0' && pin->polarity > CP_POLARITY_NONE) {
             d.code = "polarity_not_stated";
             d.expected = cp_polarity_name(pin->polarity);
-            add_finding(findings, &d, true);
+            add_finding(findings, &d, OPEN);
         }
+        return;
+    }
+    if (m->swapped[pad]) {
+        d.code = "swapped_pin";
+        add_finding(findings, &d, PROVED);
         return;
     }
     if (name[0] == '\0') {
         d.code = "function_not_stated";
-        add_finding(findings, &d, true);
-        return;
     }
-    if (name_owner(m->record, pin, name) != NULL) {
-        d.code = "swapped_pin";
-        add_finding(findings, &d, false);
-        return;
+    add_finding(findings, &d, OPEN);
+    compare_polarity(m, pin, actual);
+}
+
+static void compare_names(Matcher *m)
+{
+    find_swaps(m);
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        if (m->seen[i]) {
+            compare_name(m, i);
+        }
     }
-    add_finding(findings, &d, true);
 }
 
 static void unit_text(char out[16], unsigned unit)
@@ -182,7 +319,7 @@ static void unit_difference(Matcher *m, const CpPartPin *pin,
     unit_text(expected, pin->unit);
     unit_text(found, actual->unit);
     const Difference d = {"unit_mismatch", actual->number, expected, found};
-    add_finding(&m->match->findings, &d, false);
+    add_finding(&m->match->findings, &d, TYPE_OR_UNIT);
 }
 
 /* The unit numbers can differ. The groups of pins must be the same. */
@@ -216,15 +353,28 @@ static void compare_unit(Matcher *m, const CpPartPin *pin,
  * clock in two units. The statements must agree. */
 static void compare_repeat(Matcher *m, size_t pad, const CpKlibPin *actual)
 {
-    const CpPartPin *pin = &m->record->pins[m->record->pads[pad].pin];
+    const CpPartPin *pin = pad_pin(m, pad);
     const CpKlibPin *first = &m->symbol->pins[m->first[pad]];
-    bool same = (bool)(cp_text_is(first->name, actual->name)
-                       && first->type == actual->type
-                       && (first->unit == actual->unit || pin->unit == 0U));
-    if (!same) {
-        const Difference d = {"conflicting_symbol_pin", actual->number,
-                              first->name, actual->name};
-        add_finding(&m->match->findings, &d, false);
+    CpFindings *findings = &m->match->findings;
+    Difference d = {"conflicting_symbol_pin", actual->number, first->name,
+                    actual->name};
+    if (!cp_text_is(first->name, actual->name)
+        && !cp_part_pin_accepts(pin, actual->name)) {
+        add_finding(findings, &d, OPEN);
+    }
+    if (first->type != actual->type) {
+        d.expected = cp_pin_type_name(first->type);
+        d.actual = cp_pin_type_name(actual->type);
+        add_finding(findings, &d, TYPE_OR_UNIT);
+    }
+    if (first->unit != actual->unit && pin->unit != 0U) {
+        char expected[16];
+        char found[16];
+        unit_text(expected, first->unit);
+        unit_text(found, actual->unit);
+        d.expected = expected;
+        d.actual = found;
+        add_finding(findings, &d, TYPE_OR_UNIT);
     }
 }
 
@@ -260,14 +410,13 @@ static void compare_pin(Matcher *m, size_t index)
     }
     m->seen[pad] = true;
     m->first[pad] = index;
-    const CpPartPin *pin = &m->record->pins[m->record->pads[pad].pin];
+    const CpPartPin *pin = pad_pin(m, pad);
     if (actual->type != pin->type && !stacked_passive(m, actual, pin->type)) {
         const Difference d = {"electrical_type_mismatch", actual->number,
                               cp_pin_type_name(pin->type),
                               cp_pin_type_name(actual->type)};
-        add_finding(&m->match->findings, &d, false);
+        add_finding(&m->match->findings, &d, TYPE_OR_UNIT);
     }
-    compare_name(m, pin, actual);
     if (pin->unit != 0U || !common_pin(m, actual)) {
         compare_unit(m, pin, actual);
     }
@@ -334,16 +483,34 @@ static void find_alternate(Matcher *m)
     }
 }
 
+/* A symbol can leave out a pin that has no internal connection. */
 static void find_missing(Matcher *m)
 {
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
         if (!m->seen[i]) {
-            const CpPartPad *pad = &m->record->pads[i];
-            const Difference d = {"missing_pin", pad->number,
-                                  m->record->pins[pad->pin].function, ""};
-            add_finding(&m->match->findings, &d, false);
+            const CpPartPin *pin = pad_pin(m, i);
+            const Difference d = {"missing_pin", m->record->pads[i].number,
+                                  pin->function, ""};
+            add_finding(&m->match->findings, &d,
+                        pin->no_connect ? OPEN : PROVED);
         }
     }
+}
+
+/* Without a proved difference, a type or a unit rules a symbol out only when
+ * the record also confirms fewer than half of the pin names. */
+static CpMatchStatus style_status(Matcher *m)
+{
+    const CpFindings *findings = &m->match->findings;
+    if (findings->mismatch) {
+        return CP_MATCH_INCOMPATIBLE;
+    }
+    if (findings->type_or_unit) {
+        m->match->type_or_unit = true;
+        return m->confirmed * 2U < m->record->pad_count
+            ? CP_MATCH_INCOMPATIBLE : CP_MATCH_UNCONFIRMED;
+    }
+    return findings->open ? CP_MATCH_UNCONFIRMED : CP_MATCH_COMPATIBLE;
 }
 
 static CpMatchStatus match_style(Matcher *m, bool detail)
@@ -352,6 +519,8 @@ static CpMatchStatus match_style(Matcher *m, bool detail)
     CpFindings *findings = &m->match->findings;
     findings->mismatch = false;
     findings->open = false;
+    findings->type_or_unit = false;
+    m->confirmed = 0U;
     for (size_t i = 0U; i < m->record->pad_count; ++i) {
         m->seen[i] = false;
     }
@@ -364,10 +533,10 @@ static CpMatchStatus match_style(Matcher *m, bool detail)
         }
     }
     find_missing(m);
-    if (findings->mismatch) {
-        return CP_MATCH_INCOMPATIBLE;
+    if (detail || !findings->mismatch) {
+        compare_names(m);
     }
-    return findings->open ? CP_MATCH_UNCONFIRMED : CP_MATCH_COMPATIBLE;
+    return style_status(m);
 }
 
 /* The styles of one symbol use the same units. A style that does not agree
@@ -400,6 +569,17 @@ static CpMatchStatus match_styles(Matcher *m, bool detail)
     return result;
 }
 
+static size_t connected_pads(const CpPartRecord *record)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < record->pad_count; ++i) {
+        if (!record->pins[record->pads[i].pin].no_connect) {
+            count++;
+        }
+    }
+    return count;
+}
+
 void cp_part_match_symbol(const CpPartRecord *record,
                           const CpKlibSymbol *symbol, bool detail,
                           CpSymbolMatch *match)
@@ -409,7 +589,8 @@ void cp_part_match_symbol(const CpPartRecord *record,
     }
     cp_zero_bytes(match, sizeof *match);
     match->status = CP_MATCH_INCOMPATIBLE;
-    if (!detail && (symbol->power || symbol->pin_count < record->pad_count)) {
+    if (!detail && (symbol->power
+                    || symbol->pin_count < connected_pads(record))) {
         return;
     }
     Matcher m;
@@ -420,7 +601,8 @@ void cp_part_match_symbol(const CpPartRecord *record,
     CpMatchStatus status = match_styles(&m, detail);
     if (symbol->power) {
         const Difference d = {"power_symbol", "", "part", "power symbol"};
-        add_finding(&match->findings, &d, false);
+        add_finding(&match->findings, &d, PROVED);
+        match->type_or_unit = false;
         status = CP_MATCH_INCOMPATIBLE;
     }
     match->status = status;
@@ -588,14 +770,14 @@ static void check_pads(const Land *land)
             && cp_part_find_pad(land->record, number)
                 >= (size_t)CP_PART_MAX_PADS) {
             const Difference d = {"unmapped_pad", number, "", number};
-            add_finding(findings, &d, false);
+            add_finding(findings, &d, PROVED);
         }
     }
     for (size_t i = 0U; i < land->record->pad_count; ++i) {
         const char *number = land->record->pads[i].number;
         if (find_land(land->footprint, number) >= (size_t)CP_KLIB_MAX_PADS) {
             const Difference d = {"missing_pad", number, number, ""};
-            add_finding(findings, &d, false);
+            add_finding(findings, &d, PROVED);
         }
     }
     land->match->pads = findings->count == before ? CP_CHECK_PASS
@@ -656,7 +838,7 @@ static void check_pitch(const Land *land)
         length_text(actual, land->match->pitch);
     }
     const Difference d = {"pitch_mismatch", "", expected, actual};
-    add_finding(&land->match->findings, &d, false);
+    add_finding(&land->match->findings, &d, PROVED);
 }
 
 static bool near_length(int64_t left, int64_t right)
@@ -701,7 +883,7 @@ static void check_body(const Land *land)
         body_text(actual, width, height);
     }
     const Difference d = {"body_mismatch", "", expected, actual};
-    add_finding(&land->match->findings, &d, false);
+    add_finding(&land->match->findings, &d, PROVED);
 }
 
 typedef struct {
@@ -798,7 +980,7 @@ static void order_failure(const Land *land, size_t pad)
                               ? land->record->pads[pad].number : "",
                           cp_numbering_name(land->record->package.numbering),
                           "another order"};
-    add_finding(&land->match->findings, &d, false);
+    add_finding(&land->match->findings, &d, PROVED);
     land->match->pad_order = CP_CHECK_FAIL;
 }
 
@@ -878,7 +1060,7 @@ static int64_t largest_area(const Land *land, bool want_exposed)
 
 static bool exposed_fail(const Land *land, const Difference *d)
 {
-    add_finding(&land->match->findings, d, false);
+    add_finding(&land->match->findings, d, PROVED);
     return false;
 }
 
@@ -930,6 +1112,28 @@ static bool size_ok(const Land *land)
     return true;
 }
 
+/* True between low and high. A row has no extent across its direction. */
+static bool inside(int64_t value, int64_t low, int64_t high) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(low == high || (value > low && value < high));
+}
+
+/* The record states no exposed pad, but a pad between the terminals is larger
+ * than each terminal at the edge. The pad can have the number of a terminal. */
+static bool large_inner_pad(const Land *land)
+{
+    const Bounds b = terminal_bounds(land);
+    int64_t edge = 0;
+    int64_t inner = 0;
+    for (size_t i = 0U; i < land->footprint->pad_count; ++i) {
+        const CpKlibPad *pad = &land->footprint->pads[i];
+        int64_t *largest = inside(pad->x, b.left, b.right)
+            && inside(pad->y, b.top, b.bottom) ? &inner : &edge;
+        *largest = area(pad) > *largest ? area(pad) : *largest;
+    }
+    return (bool)(edge > 0 && inner > edge);
+}
+
 /* Compare the exposed pad statement with the heat sink mark of the footprint
  * and with the pad sizes. */
 static void check_exposed(const Land *land)
@@ -940,6 +1144,7 @@ static void check_exposed(const Land *land)
         return;
     }
     land->match->exposed_pad = land->match->unnumbered > 0U
+        || (largest_area(land, true) == 0 && large_inner_pad(land))
         ? CP_CHECK_NOT_CHECKED : CP_CHECK_PASS;
 }
 

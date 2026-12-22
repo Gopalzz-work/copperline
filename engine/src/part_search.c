@@ -130,9 +130,11 @@ static bool add_entry(const Search *s)
     entry->start = symbol->start;
     entry->end = symbol->end;
     entry->status = CP_MATCH_INCOMPATIBLE;
+    entry->type_or_unit = false;
     if (symbol->extends[0] == '\0') {
         cp_part_match_symbol(s->record, symbol, false, &work->match);
         entry->status = work->match.status;
+        entry->type_or_unit = work->match.type_or_unit;
     }
     work->entry_count++;
     return true;
@@ -296,20 +298,26 @@ static bool fill(const Search *s, size_t index, const Definition *definition,
     return true;
 }
 
-/* A symbol that the record does not name is ruled out only by a difference in
- * the numbers, the functions, the types or the units. Each other symbol stays
- * open and blocks a confirmed miss. */
+/* A symbol that the record does not name is ruled out by a proved difference in
+ * the numbers or the functions, or by another type or unit together with few
+ * confirmed names. The second group is named in the report. Each other symbol
+ * stays open and blocks a confirmed miss. */
 static void add_unlisted(const Search *s, const CpPartEntry *entry,
                          const Definition *definition)
 {
-    CpMatchStatus status = s->work->entries[definition->base].status;
-    if (status == CP_MATCH_INCOMPATIBLE) {
+    const CpPartEntry *base = &s->work->entries[definition->base];
+    bool excluded = (bool)(cp_part_package_fit(s->record->footprint,
+        definition->footprint, definition->filters) == CP_FIT_EXCLUDED);
+    if (base->status == CP_MATCH_INCOMPATIBLE
+        && (!base->type_or_unit || excluded)) {
         return;
     }
     CpPartUnlisted *list = &s->search->unconfirmed;
-    if (status == CP_MATCH_COMPATIBLE) {
-        bool excluded = (bool)(cp_part_package_fit(s->record->footprint,
-            definition->footprint, definition->filters) == CP_FIT_EXCLUDED);
+    if (base->status == CP_MATCH_INCOMPATIBLE) {
+        list = &s->search->ruled_out;
+    } else if (base->type_or_unit) {
+        list = &s->search->type_or_unit;
+    } else if (base->status == CP_MATCH_COMPATIBLE) {
         list = excluded ? &s->search->excluded : &s->search->unlisted;
     }
     if (list->count < (size_t)CP_PART_MAX_UNLISTED) {
@@ -336,9 +344,13 @@ static bool add_candidate(const Search *s, size_t index,
                 "More symbols have a similar name than the documented budget.");
         return false;
     }
-    if (!fill_basis(s, index, definition,
-                    &search->candidates[search->candidate_count])) {
+    CpPartCandidate *c = &search->candidates[search->candidate_count];
+    if (!fill_basis(s, index, definition, c)) {
         return false;
+    }
+    /* The name also points to this part. Only a proved difference counts. */
+    if (c->match.type_or_unit && c->match.status == CP_MATCH_INCOMPATIBLE) {
+        c->match.status = CP_MATCH_UNCONFIRMED;
     }
     search->candidate_count++;
     return true;

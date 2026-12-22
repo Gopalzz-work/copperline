@@ -47,7 +47,7 @@ static void digest_text(uint64_t *hash, const char *text)
 
 const char *cp_part_checker_id(void)
 {
-    return "copperline.part-checker.2";
+    return "copperline.part-checker.3";
 }
 
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])

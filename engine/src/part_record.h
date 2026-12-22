@@ -178,9 +178,10 @@ typedef struct {
     char message[CP_PART_MESSAGE_CAP];
 } CpPartIssue;
 
-/* The counts include the issues that a truncated list does not hold. */
+/* items holds the first stored issues. The counts include all issues. */
 typedef struct {
     CpPartIssue items[CP_PART_MAX_ISSUES];
+    size_t stored;
     size_t count;
     size_t missing;
     size_t conflicts;
@@ -216,6 +217,9 @@ void cp_part_issue_add(CpPartIssues *issues, const CpPartIssue *issue);
 void cp_part_record_check(const CpPartRecord *record, CpPartIssues *issues);
 /* True when the pin accepts this symbol pin name. */
 bool cp_part_pin_accepts(const CpPartPin *pin, const char *name);
+/* True for the two passive terminals of a part with exactly two pins and
+ * without polarity. They can change places. */
+bool cp_part_interchangeable(const CpPartRecord *record);
 /* Return the pad index, or CP_PART_MAX_PADS. */
 size_t cp_part_find_pad(const CpPartRecord *record, const char *number);
 

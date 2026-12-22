@@ -359,6 +359,249 @@ static void test_body_styles(TestState *state)
         "hidden pins");
 }
 
+static void rename_pin(const char *number, const char *name)
+{
+    (void)strcpy(pin_of(number)->name, name);
+}
+
+/* Both forms of the comparison must agree. */
+static bool status_is(CpMatchStatus status)
+{
+    match(false);
+    bool fast = (bool)(g_match.status == status);
+    match(true);
+    return (bool)(fast && g_match.status == status);
+}
+
+static bool unnamed_pad(void)
+{
+    bool ok = (bool)(load_record("regulator")
+                     && find_symbol("Copperline_Power", "CPR330"));
+    g_record.pins[8].alias_count = 0U;
+    return ok;
+}
+
+/* A repeated name is not a swap. Only names that lead back to the first pin
+ * prove that functions changed places. */
+static void test_repeated_names(TestState *state)
+{
+    const CpFindings *f = &g_match.findings;
+    check_cond(state, unnamed_pad() && status_is(CP_MATCH_UNCONFIRMED)
+               && f->count == 1U && found(f, "function_unconfirmed", "9"),
+               "an exposed pad with the name of the ground pin");
+    rename_pin("2", "GND");
+    rename_pin("4", "IN");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE)
+               && found(f, "swapped_pin", "2") && found(f, "swapped_pin", "4")
+               && found(f, "function_unconfirmed", "9"),
+               "an exchange with a repeated ground name");
+    check_cond(state, load_record("regulator")
+               && status_is(CP_MATCH_INCOMPATIBLE) && f->count == 2U,
+               "the same exchange with the stated name");
+    rename_pin("9", "TAB");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE) && f->count == 3U
+               && found(f, "function_unconfirmed", "9"),
+               "an unknown name beside an exchange is not a part of it");
+    check_cond(state, unnamed_pad(), "regulator");
+    rename_pin("4", "FB");
+    rename_pin("9", "FB");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+               && found(f, "function_unconfirmed", "4"),
+               "a repeated name at a pin with another function");
+    check_cond(state, unnamed_pad(), "regulator");
+    rename_pin("1", "IN");
+    rename_pin("2", "VBUS");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 3U,
+               "a chain that ends at an unknown name");
+    rename_pin("2", "FB");
+    rename_pin("5", "EN");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE)
+               && found(f, "swapped_pin", "1") && found(f, "swapped_pin", "2")
+               && found(f, "swapped_pin", "5"), "a cycle of three pins");
+    check_cond(state, unnamed_pad(), "regulator");
+    (void)strcpy(g_record.pins[3].function, "AGND");
+    (void)strcpy(g_record.pins[8].function, "GND");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+               && found(f, "function_unconfirmed", "4"),
+               "AGND and GND against a repeated GND");
+    rename_pin("9", "PGND");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 2U,
+               "AGND and GND against GND and PGND");
+    check_cond(state, load_record("dual-amplifier")
+               && find_symbol("Copperline_Analog", "CPA200"), "amplifier");
+    g_record.pins[4].alias_count = 0U;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 1U
+               && found(f, "function_unconfirmed", "5"),
+               "a name that the record states for one unit only");
+    g_record.pins[4].alias_count = 1U;
+    rename_pin("5", "IN1+");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 1U,
+               "the other pin has one of its own names");
+    g_record.pins[4].alias_count = 0U;
+    rename_pin("5", "+");
+    rename_pin("3", "-");
+    rename_pin("6", "+");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE)
+               && found(f, "swapped_pin", "3") && found(f, "swapped_pin", "6"),
+               "an exchange across units");
+    check_cond(state, load_record("resistor") && find_symbol("Device", "D"),
+               "resistor");
+    rename_pin("1", "2");
+    rename_pin("2", "1");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED),
+               "two passive terminals without polarity can change places");
+}
+
+/* Follow the names from one pin. The oracle does not use the engine method. */
+static bool returns(const unsigned *names, unsigned start, unsigned hidden)
+{
+    unsigned at = start;
+    for (unsigned step = 0U; step < 4U; ++step) {
+        if (at == hidden || names[at] == at) {
+            return false;
+        }
+        at = names[at];
+        if (at == start) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void one_permutation(TestState *state, const unsigned *names,
+                            unsigned hidden)
+{
+    static const char *const words[] = {"P", "Q", "R", "S"};
+    bool any = false;
+    bool same = true;
+    for (unsigned i = 0U; i < 4U; ++i) {
+        (void)strcpy(g_symbol.pins[i].name,
+                     i == hidden ? "OTHER" : words[names[i]]);
+        any = (bool)(any || returns(names, i, hidden));
+        same = (bool)(same && i != hidden && names[i] == i);
+    }
+    CpMatchStatus open = same ? CP_MATCH_COMPATIBLE : CP_MATCH_UNCONFIRMED;
+    check_cond(state, status_is(any ? CP_MATCH_INCOMPATIBLE : open),
+               "permutation status");
+    for (unsigned i = 0U; i < 4U; ++i) {
+        check_cond(state, found(&g_match.findings, "swapped_pin",
+                                g_symbol.pins[i].number)
+                   == returns(names, i, hidden), "permutation pin");
+    }
+}
+
+/* Each order of four names, with no unknown name or one at each pin. */
+static void test_permutations(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier")
+               && find_symbol("Copperline_Analog", "CPA200"), "amplifier");
+    static const char *const words[] = {"P", "Q", "R", "S"};
+    g_record.pin_count = 4U;
+    g_record.pad_count = 4U;
+    g_symbol.pin_count = 4U;
+    for (size_t i = 0U; i < 4U; ++i) {
+        (void)strcpy(g_record.pins[i].function, words[i]);
+        g_record.pins[i].alias_count = 0U;
+        g_symbol.pins[i].type = g_record.pins[i].type;
+        g_symbol.pins[i].unit = g_record.pins[i].unit;
+        (void)strcpy(g_symbol.pins[i].number, g_record.pads[i].number);
+    }
+    unsigned count = 0U;
+    for (unsigned code = 0U; code < 256U; ++code) {
+        const unsigned names[4] = {code & 3U, (code >> 2U) & 3U,
+                                   (code >> 4U) & 3U, (code >> 6U) & 3U};
+        unsigned used = (1U << names[0]) | (1U << names[1])
+            | (1U << names[2]) | (1U << names[3]);
+        if (used == 15U) {
+            count++;
+            for (unsigned hidden = 0U; hidden <= 4U; ++hidden) {
+                one_permutation(state, names, hidden);
+            }
+        }
+    }
+    check_cond(state, count == 24U, "all orders of four names");
+}
+
+static bool amplifier(void)
+{
+    return (bool)(load_record("dual-amplifier")
+                  && find_symbol("Copperline_Analog", "CPA200"));
+}
+
+/* A data sheet does not state KiCad types or units. */
+static void test_types_and_units(TestState *state)
+{
+    const CpFindings *f = &g_match.findings;
+    check_cond(state, amplifier(), "amplifier");
+    pin_of("1")->type = CP_PIN_OPEN_COLLECTOR;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && g_match.type_or_unit
+               && f->count == 1U, "only a type differs");
+    check_cond(state, amplifier(), "amplifier");
+    g_record.pins[3].unit = 0U;
+    g_record.pins[7].unit = 0U;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && g_match.type_or_unit
+               && found(f, "unit_mismatch", "8"), "only a supply unit differs");
+    static const char *const numbers[] = {"1", "2", "3", "4", "5"};
+    check_cond(state, amplifier(), "amplifier");
+    pin_of("8")->type = CP_PIN_PASSIVE;
+    for (size_t i = 0U; i < 5U; ++i) {
+        rename_pin(numbers[i], "X");
+        check_cond(state, status_is(i < 4U ? CP_MATCH_UNCONFIRMED
+                                           : CP_MATCH_INCOMPATIBLE)
+                   && g_match.type_or_unit, "half of the names");
+    }
+    pin_of("8")->type = CP_PIN_POWER_IN;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+               && !g_match.type_or_unit, "names alone do not rule out");
+    pin_of("8")->type = CP_PIN_PASSIVE;
+    rename_pin("6", "V+");
+    rename_pin("8", "-");
+    check_cond(state, status_is(CP_MATCH_INCOMPATIBLE)
+               && !g_match.type_or_unit, "a proved difference has no mark");
+    check_cond(state, amplifier(), "amplifier");
+    g_symbol.pins[8] = *pin_of("8");
+    g_symbol.pin_count = 9U;
+    check_cond(state, status_is(CP_MATCH_COMPATIBLE), "the same pin again");
+    (void)strcpy(g_symbol.pins[8].name, "VDD");
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED)
+               && found(f, "conflicting_symbol_pin", "8"),
+               "a repeated number with another name");
+    g_symbol.pins[8] = *pin_of("8");
+    g_symbol.pins[8].unit = 1U;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && g_match.type_or_unit
+               && found(f, "conflicting_symbol_pin", "8"),
+               "a repeated number in another unit");
+    check_cond(state, load_record("regulator")
+               && find_symbol("Copperline_Power", "CPR330"), "regulator");
+    g_symbol.pin_count--;
+    (void)strcpy(pin_of("3")->number, g_symbol.pins[8].number);
+    g_symbol.pins[2] = g_symbol.pins[8];
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 1U
+               && found(f, "missing_pin", "3"),
+               "a symbol without a pin that has no connection");
+}
+
+/* A stated polarity and a symbol name with the opposite meaning. */
+static void test_stated_polarity(TestState *state)
+{
+    const CpFindings *f = &g_match.findings;
+    check_cond(state, load_record("diode") && find_symbol("Device", "D"),
+               "diode");
+    g_record.pins[0].polarity = CP_POLARITY_ANODE;
+    g_record.pins[1].polarity = CP_POLARITY_CATHODE;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 2U
+               && found(f, "polarity_mismatch", "1")
+               && found(f, "polarity_mismatch", "2"), "K at the anode");
+    check_cond(state, amplifier(), "amplifier");
+    g_record.pins[2].polarity = CP_POLARITY_NEGATIVE;
+    check_cond(state, status_is(CP_MATCH_UNCONFIRMED) && f->count == 1U
+               && found(f, "polarity_mismatch", "3"), "+ at a negative pin");
+    g_record.pins[2].polarity = CP_POLARITY_POSITIVE;
+    check_cond(state, status_is(CP_MATCH_COMPATIBLE), "+ at a positive pin");
+    g_record.pins[2].polarity = CP_POLARITY_ANODE;
+    check_cond(state, status_is(CP_MATCH_COMPATIBLE), "+ at an anode");
+}
+
 static void test_match_polarity(TestState *state)
 {
     check_cond(state, load_record("diode") && find_symbol("Device", "D"),
@@ -495,6 +738,46 @@ static void add_open_pad(int64_t x, int64_t y, int64_t size)
     pad->width = size;
     pad->height = size;
     g_footprint.unnumbered_count++;
+}
+
+/* A numbered pad between the terminals can be an exposed pad that the record
+ * does not state. */
+static void test_inner_pad(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier")
+               && load_footprint("Copperline_Packages.pretty/SOIC8"), "SOIC8");
+    CpKlibPad *pad = &g_footprint.pads[g_footprint.pad_count];
+    *pad = g_footprint.pads[3];
+    g_footprint.pad_count++;
+    pad->x = 0;
+    pad->y = 0;
+    pad->width = 2400000;
+    pad->height = 3300000;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_NOT_CHECKED
+               && g_land.pads == CP_CHECK_PASS
+               && !found(&g_land.findings, "exposed_pad_mismatch", "4"),
+               "a large pad with the number of a terminal");
+    pad->width = 300000;
+    pad->height = 300000;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_PASS, "a small pad");
+    pad->x = 6000000;
+    pad->width = 2400000;
+    pad->height = 3300000;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_PASS,
+               "a large terminal at the edge, for example a tab");
+    check_cond(state, load_record("regulator")
+               && load_footprint("Copperline_Packages.pretty/QFN8_EP"), "QFN8");
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_PASS,
+               "a stated exposed pad");
+    g_record.pins[8].exposed_pad = false;
+    g_footprint.pads[8].heatsink = false;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_NOT_CHECKED,
+               "a large pad that the record does not state as exposed");
 }
 
 /* A copper pad without a number fails as an exposed pad or is counted. The
@@ -697,6 +980,44 @@ static void test_open_symbols(TestState *state)
                && g_notes.count == 0U, "no open symbol gives a miss");
 }
 
+/* A symbol that differs only in a type blocks a miss. A less probable symbol
+ * for the reviewed footprint is named and does not block. */
+static void test_type_lists(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    forget_names();
+    g_record.pins[0].type = CP_PIN_OPEN_COLLECTOR;
+    search("");
+    check_cond(state, g_search.ruled_out.count == 2U
+               && strcmp(g_search.ruled_out.ids[1],
+                         "Copperline_Analog:CPA201") == 0
+               && g_search.type_or_unit.count == 0U
+               && cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && g_notes.count == 0U, "few names and another type");
+    (void)strcpy(g_record.footprint, "Copperline_Packages:MSOP8");
+    search("");
+    check_cond(state, g_search.ruled_out.count == 0U, "another package");
+    (void)strcpy(g_record.footprint, "Copperline_Packages:SOIC8");
+    (void)strcpy(g_record.orderable_id, "CPA201DR");
+    search("");
+    check_cond(state, g_search.ruled_out.count == 1U
+               && g_search.candidate_count == 1U
+               && g_search.candidates[0].match.status == CP_MATCH_UNCONFIRMED
+               && cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && g_notes.count == 1U && noted("type_or_unit_conflict"),
+               "a symbol with the name of the part blocks a miss");
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    (void)strcpy(g_record.orderable_id, "ZQ77-1");
+    g_record.symbol_name_count = 0U;
+    g_record.pins[0].type = CP_PIN_OPEN_COLLECTOR;
+    search("");
+    check_cond(state, g_search.type_or_unit.count == 2U
+               && g_search.ruled_out.count == 0U
+               && cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && g_notes.count == 2U && noted("type_or_unit_conflict"),
+               "confirmed names and another type block a miss");
+}
+
 /* Run the steps of one check with a synthetic toolchain result. */
 static void decide(const CpPartBinding *reviewed)
 {
@@ -774,7 +1095,8 @@ static void test_review_result(TestState *state)
     g_reviewed.pins[0].unit = 2U;
     decide(&g_reviewed);
     check_cond(state, refused("symbol_pin_unit"), "a changed pin map");
-    static const char *const versions[] = {"", "copperline.part-checker.1"};
+    static const char *const versions[] = {"", "copperline.part-checker.1",
+                                          "copperline.part-checker.2"};
     for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
         g_reviewed = g_first;
         (void)strcpy(g_reviewed.checker, versions[i]);
@@ -850,13 +1172,19 @@ int main(void)
     test_symbols(&state);
     test_match_symbols(&state);
     test_body_styles(&state);
+    test_repeated_names(&state);
+    test_permutations(&state);
+    test_types_and_units(&state);
+    test_stated_polarity(&state);
     test_match_polarity(&state);
     test_fit_and_names(&state);
     test_footprints(&state);
     test_unnumbered_pads(&state);
+    test_inner_pad(&state);
     test_footprint_parser(&state);
     test_search(&state);
     test_open_symbols(&state);
+    test_type_lists(&state);
     test_review_result(&state);
     test_footprint_run(&state);
     if (state.failures != 0) {
