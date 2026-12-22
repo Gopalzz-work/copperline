@@ -13,6 +13,7 @@ typedef struct {
     char build[65536];
     char json[CP_REQ_OP_JSON_CAP];
     char json2[CP_REQ_OP_JSON_CAP];
+    bool id_last;
     size_t amb_len;
     size_t res_len;
     CpRequirementEvidence batch[CP_REQ_OP_MAX_EVIDENCE + 1U];
@@ -3037,11 +3038,15 @@ enum {
     PART_POINTS = 3,
     PART_VERIFICATION = 4,
     PART_MANDATORY = 5,
-    PART_COUNT = 6
+    PART_SUBJECT = 6,
+    PART_MEASUREMENT = 7,
+    PART_COUNT = 8
 };
 
+/* id_last moves the ID behind the other members. The parser then has no ID
+ * when it reads a defective member. */
 static bool append_parts(char *out, size_t cap, size_t *used, // NOLINT(bugprone-easily-swappable-parameters)
-                         size_t slot, const char *text)
+                         size_t slot, const char *text, bool id_last)
 {
     static const char *const good[PART_COUNT] = {
         ",\"id\":\"BAD-1\"",
@@ -3051,12 +3056,19 @@ static bool append_parts(char *out, size_t cap, size_t *used, // NOLINT(bugprone
         "{\"name\":\"input\",\"value\":24,\"unit\":\"V\"}]}]",
         ",\"verification\":[{\"name\":\"v\",\"kind\":\"bench\","
         "\"required_at\":[\"production\"]}]",
-        ",\"mandatory\":true"
+        ",\"mandatory\":true",
+        ",\"subject\":\"X\"",
+        ",\"measurement\":\"voltage\""
     };
-    bool ok = append_text(out, cap, used,
-                          "{\"subject\":\"X\",\"measurement\":\"voltage\"");
+    bool ok = append_text(out, cap, used, "{");
+    bool first = true;
     for (size_t i = 0U; ok && i < PART_COUNT; ++i) {
-        ok = append_text(out, cap, used, i == slot ? text : good[i]);
+        size_t part = (i + (id_last ? 1U : 0U)) % PART_COUNT;
+        const char *member = part == slot ? text : good[part];
+        if (member[0] != '\0') {
+            ok = append_text(out, cap, used, first ? &member[1] : member);
+            first = false;
+        }
     }
     return (bool)(ok && append_text(out, cap, used, "}"));
 }
@@ -3068,9 +3080,10 @@ static bool build_second_requirement(TestEnv *env, size_t slot, // NOLINT(bugpro
     char items[4096] = {0};
     size_t used = 0U;
     return (bool)(append_parts(items, sizeof items, &used, PART_ID,
-                               ",\"id\":\"OK-1\"")
+                               ",\"id\":\"OK-1\"", false)
                   && append_text(items, sizeof items, &used, ",")
-                  && append_parts(items, sizeof items, &used, slot, text)
+                  && append_parts(items, sizeof items, &used, slot, text,
+                                  env->id_last)
                   && build_document(env->build, sizeof env->build, len,
                                     items, NULL));
 }
@@ -3199,12 +3212,303 @@ static void test_invalid_input_diagnostics(TestEnv *env)
         "\"class\":\"missing\"}]}", "missing subject diagnostics JSON");
 }
 
+/* One omitted required member. The first requirement and the first trace are
+ * complete, so a correct index is 1. */
+typedef struct {
+    size_t slot;
+    const char *text;
+    const char *issue;
+    const char *detail;
+} OmitCase;
+
+static bool build_diagnostic(char *out, size_t cap, const char *issue, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *id, const char *detail)
+{
+    size_t used = 0U;
+    return (bool)(append_text(out, cap, &used, "{\"issue\":\"")
+                  && append_text(out, cap, &used, issue)
+                  && append_text(out, cap, &used, "\",\"requirement_id\":\"")
+                  && append_text(out, cap, &used, id)
+                  && append_text(out, cap, &used,
+                                 "\",\"index\":1,\"detail\":\"")
+                  && append_text(out, cap, &used, detail)
+                  && append_text(out, cap, &used,
+                                 "\",\"class\":\"missing\"}"));
+}
+
+#define POINT_WITH(condition) \
+    ",\"operating_points\":[{\"point\":\"nominal\",\"conditions\":[" \
+    condition "]}]"
+#define VERIFY_WITH(members) ",\"verification\":[{" members "}]"
+
+static const OmitCase OMITTED_MEMBERS[] = {
+    {PART_ID, "", "missing_id", "id"},
+    {PART_SOURCES, "", "missing_source", "sources"},
+    {PART_SOURCES, ",\"sources\":[{\"excerpt\":\"e\"}]",
+     "missing_source_reference", "source.reference"},
+    {PART_SOURCES, ",\"sources\":[{}]",
+     "missing_source_reference", "source.reference"},
+    {PART_SUBJECT, "", "missing_subject", "subject"},
+    {PART_MEASUREMENT, "", "missing_measurement", "measurement"},
+    {PART_LIMITS, "", "missing_limit", "limits"},
+    {PART_LIMITS, ",\"limits\":{\"unit\":\"V\"}", "missing_limit", "limits"},
+    {PART_LIMITS, ",\"limits\":{\"min\":1,\"max\":2}",
+     "missing_unit", "limits.unit"},
+    {PART_LIMITS, ",\"limits\":{\"min\":1}", "missing_unit", "limits.unit"},
+    {PART_LIMITS, ",\"limits\":{\"max\":2}", "missing_unit", "limits.unit"},
+    {PART_LIMITS,
+     ",\"limits\":{\"min\":1,\"max\":{\"value\":2,\"unit\":\"V\"}}",
+     "missing_unit", "limits.unit"},
+    {PART_LIMITS, ",\"limits\":{\"min\":{\"value\":1}}",
+     "missing_unit", "limits.min.unit"},
+    {PART_LIMITS, ",\"limits\":{\"max\":{\"value\":2},\"min\":1,"
+     "\"unit\":\"V\"}", "missing_unit", "limits.max.unit"},
+    {PART_LIMITS, ",\"limits\":{\"min\":{\"unit\":\"V\"}}",
+     "missing_value", "limits.min.value"},
+    {PART_LIMITS, ",\"limits\":{\"min\":1,\"max\":{\"unit\":\"V\"},"
+     "\"unit\":\"V\"}", "missing_value", "limits.max.value"},
+    {PART_POINTS, "", "missing_case", "cases"},
+    {PART_POINTS, ",\"operating_points\":[{\"conditions\":["
+     "{\"name\":\"input\",\"value\":24,\"unit\":\"V\"}]}]",
+     "missing_operating_point", "case.point"},
+    {PART_POINTS, ",\"operating_points\":[{\"point\":\"nominal\"}]",
+     "missing_condition", "conditions"},
+    {PART_POINTS, POINT_WITH("{\"value\":24,\"unit\":\"V\"}"),
+     "missing_condition_name", "condition.name"},
+    {PART_POINTS,
+     POINT_WITH("{\"kind\":\"load_mode\",\"mode\":\"peak\"}"),
+     "missing_condition_name", "condition.name"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"value\":24}"),
+     "missing_unit", "condition.unit"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"load\",\"min\":2,\"max\":2}"),
+     "missing_unit", "condition.unit"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"unit\":\"V\"}"),
+     "missing_bound", "condition.value"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\"}"),
+     "missing_bound", "condition.value"},
+    {PART_POINTS,
+     POINT_WITH("{\"name\":\"input\",\"kind\":\"quantity\"}"),
+     "missing_bound", "condition.value"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"max\":2,\"unit\":\"V\"}"),
+     "missing_bound", "condition.min"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"min\":2,\"unit\":\"V\"}"),
+     "missing_bound", "condition.max"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"value\":{\"value\":2}}"),
+     "missing_unit", "condition.value.unit"},
+    {PART_POINTS,
+     POINT_WITH("{\"name\":\"input\",\"value\":{\"unit\":\"V\"}}"),
+     "missing_value", "condition.value.value"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"min\":{\"value\":1},"
+     "\"max\":{\"value\":2,\"unit\":\"V\"}}"),
+     "missing_unit", "condition.min.unit"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"min\":{\"unit\":\"V\"},"
+     "\"max\":{\"value\":-2,\"unit\":\"V\"}}"),
+     "missing_value", "condition.min.value"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"min\":1,"
+     "\"max\":{\"value\":2},\"unit\":\"V\"}"),
+     "missing_unit", "condition.max.unit"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"min\":1,"
+     "\"max\":{\"unit\":\"V\"},\"unit\":\"V\"}"),
+     "missing_value", "condition.max.value"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"kind\":\"load_mode\"}"),
+     "missing_load_mode", "condition.mode"},
+    {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"mode\":\"peak\"}"),
+     "missing_condition_kind", "condition.kind"},
+    {PART_VERIFICATION, "", "missing_verification", "verifications"},
+    {PART_VERIFICATION,
+     VERIFY_WITH("\"kind\":\"bench\",\"required_at\":[\"production\"]"),
+     "missing_verification_name", "verification.name"},
+    {PART_VERIFICATION,
+     VERIFY_WITH("\"name\":\"v\",\"required_at\":[\"production\"]"),
+     "missing_verification_kind", "verification.kind"},
+    {PART_VERIFICATION, VERIFY_WITH("\"name\":\"v\",\"kind\":\"bench\""),
+     "missing_approval_stage", "verification.stages"},
+    {PART_MANDATORY, "", "missing_mandatory", "mandatory"}
+};
+
+static void test_every_omitted_member(TestEnv *env)
+{
+    for (size_t order = 0U; order < 2U; ++order) {
+        env->id_last = (bool)(order == 1U);
+        for (size_t i = 0U;
+             i < sizeof OMITTED_MEMBERS / sizeof OMITTED_MEMBERS[0]; ++i) {
+            const OmitCase *item = &OMITTED_MEMBERS[i];
+            char diagnostic[256] = {0};
+            check_cond(env, build_diagnostic(diagnostic, sizeof diagnostic,
+                           item->issue,
+                           item->slot == PART_ID ? "" : "BAD-1",
+                           item->detail) ? 1 : 0, "omission text builds");
+            const RejectCase expected = {
+                item->slot, item->text, "missing_information",
+                "missing_information", diagnostic
+            };
+            check_rejection(env, &expected);
+        }
+    }
+    env->id_last = false;
+}
+
+typedef struct {
+    size_t slot;
+    const char *text;
+    const char *category;
+    const char *reason;
+    const char *label;
+} SlotCase;
+
+static void run_slot_cases(TestEnv *env, const SlotCase *cases, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        size_t len = 0U;
+        bool built = build_second_requirement(env, cases[i].slot,
+                                              cases[i].text, &len);
+        CpRequirementsOperationStatus expected =
+            cases[i].reason[0] == '\0' ? CP_REQ_OP_OK : CP_REQ_OP_LOAD_FAILED;
+        check_cond(env, built && run_text(env, env->build, len) == expected
+                   && strcmp(env->result.error.category, cases[i].category)
+                        == 0
+                   && strcmp(env->result.error.reason, cases[i].reason) == 0
+                   ? 1 : 0, cases[i].label);
+    }
+}
+
+/* A value that is present and wrong stays invalid, also beside an omission. */
+static void test_wrong_values_stay_invalid(TestEnv *env)
+{
+    static const SlotCase cases[] = {
+        {PART_LIMITS, ",\"limits\":{\"min\":1,\"unit\":\"furlong\"}",
+         "invalid_input", "invalid_value", "unknown limit unit"},
+        {PART_LIMITS, ",\"limits\":{\"min\":1,\"unit\":null}",
+         "invalid_input", "invalid_value", "null limit unit"},
+        {PART_LIMITS, ",\"limits\":{\"min\":{\"value\":\"1\"}}",
+         "invalid_input", "invalid_value", "text value without unit"},
+        {PART_LIMITS, ",\"limits\":{\"min\":{\"unit\":\"mV\"},"
+         "\"unit\":\"V\"}", "invalid_input", "invalid_value",
+         "unit conflict beside an omitted value"},
+        {PART_LIMITS, ",\"limits\":{\"min\":{\"unit\":\"A\"}}",
+         "invalid_input", "invalid_requirement",
+         "wrong dimension beside an omitted value"},
+        {PART_POINTS, ",\"operating_points\":[{\"point\":\"peak\"}]",
+         "invalid_input", "invalid_value", "unknown point"},
+        {PART_POINTS, ",\"operating_points\":[{\"point\":1}]",
+         "invalid_input", "invalid_value", "point with the wrong type"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"bad name\",\"value\":1}"),
+         "invalid_input", "invalid_requirement",
+         "invalid condition name beside an omitted unit"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"input\","
+         "\"min\":{\"value\":2,\"unit\":\"V\"},\"max\":{\"unit\":\"A\"}}"),
+         "invalid_input", "invalid_requirement",
+         "different dimensions beside an omitted value"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"kind\":\"load_mode\","
+         "\"mode\":\"magic\"}"), "invalid_input", "invalid_value",
+         "unknown load mode"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"kind\":\"load_mode\","
+         "\"value\":1}"), "invalid_input", "invalid_value",
+         "quantity field in a load mode without mode"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"mode\":\"peak\","
+         "\"value\":1,\"unit\":\"A\"}"), "invalid_input", "invalid_value",
+         "mode beside a quantity without kind"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"kind\":\"quantity\","
+         "\"mode\":\"peak\"}"), "invalid_input", "invalid_value",
+         "mode in a quantity condition"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"input\",\"value\":1,"
+         "\"min\":1}"), "invalid_input", "invalid_value",
+         "single value beside a bound without unit"},
+        {PART_VERIFICATION, VERIFY_WITH("\"kind\":\"magic\""),
+         "invalid_input", "invalid_value", "unknown verification kind"},
+        {PART_VERIFICATION, VERIFY_WITH("\"name\":\"a b\""),
+         "invalid_input", "invalid_requirement",
+         "invalid verification name beside omissions"},
+        {PART_SOURCES, ",\"sources\":[{\"reference\":\"a b\"}]",
+         "invalid_input", "invalid_requirement", "invalid reference"},
+        {PART_MANDATORY, ",\"mandatory\":1", "invalid_input",
+         "invalid_value", "mandatory with the wrong type"}
+    };
+    run_slot_cases(env, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_optional_members_stay_optional(TestEnv *env)
+{
+    static const SlotCase cases[] = {
+        {PART_SOURCES, ",\"sources\":[{\"reference\":\"brief#load\"}]",
+         "", "", "excerpt is optional"},
+        {PART_LIMITS, ",\"limits\":{\"min\":1,\"unit\":\"V\"}",
+         "", "", "maximum is optional"},
+        {PART_LIMITS, ",\"limits\":{\"max\":{\"value\":2,\"unit\":\"V\"}}",
+         "", "", "minimum and enclosing unit are optional"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"input\","
+         "\"min\":{\"value\":1,\"unit\":\"V\"},"
+         "\"max\":{\"value\":2,\"unit\":\"V\"}}"),
+         "", "", "condition kind and enclosing unit are optional"},
+        {PART_POINTS, POINT_WITH("{\"name\":\"m\",\"kind\":\"load_mode\","
+         "\"mode\":\"unspecified\"}"),
+         "", "", "stated unspecified mode stays a question"}
+    };
+    run_slot_cases(env, cases, sizeof cases / sizeof cases[0]);
+}
+
+/* Several omissions in one requirement are all reported. A complete case is
+ * not a duplicate of a case without a point. */
+static void test_combined_omissions(TestEnv *env)
+{
+    static const char TWO_POINTS[] =
+        ",\"operating_points\":[{\"conditions\":[{\"name\":\"input\","
+        "\"max\":{}}]},{\"point\":\"nominal\",\"conditions\":["
+        "{\"name\":\"input\",\"value\":1,\"unit\":\"V\"}]}]";
+    static const char *const issues[] = {
+        "missing_operating_point", "missing_bound", "missing_value",
+        "missing_unit"
+    };
+    size_t len = 0U;
+    check_cond(env, build_second_requirement(env, PART_POINTS, TWO_POINTS,
+                                             &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.category, "missing_information")
+                    == 0
+               && env->result.validation.count == 4U ? 1 : 0,
+               "combined omissions are all reported");
+    for (size_t i = 0U; i < sizeof issues / sizeof issues[0]; ++i) {
+        check_cond(env, strcmp(cp_requirement_issue_name(
+                       env->result.validation.items[i].issue), issues[i]) == 0
+                   && strcmp(env->result.validation.items[i].requirement_id,
+                             "BAD-1") == 0 ? 1 : 0, issues[i]);
+    }
+}
+
+typedef struct {
+    const char *text;
+    const char *issue;
+    const char *detail;
+} DocumentOmitCase;
+
+static void test_omitted_document_members(TestEnv *env)
+{
+    static const DocumentOmitCase cases[] = {
+        {"{\"requirements\":[]}", "missing_schema", "document.schema"},
+        {"{\"schema\":\"copperline.requirements/1\"}",
+         "missing_requirements", "document.requirements"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_cond(env, run_text(env, cases[i].text, strlen(cases[i].text))
+                   == CP_REQ_OP_LOAD_FAILED
+                   && strcmp(env->result.error.category,
+                             "missing_information") == 0
+                   && env->result.validation.count == 1U
+                   && rejected_body_empty(&env->result)
+                   && strcmp(cp_requirement_issue_name(
+                          env->result.validation.items[0].issue),
+                          cases[i].issue) == 0
+                   && strcmp(env->result.validation.items[0].detail,
+                             cases[i].detail) == 0 ? 1 : 0, cases[i].issue);
+    }
+}
+
 static bool build_repeated_parts(TestEnv *env, size_t slot, // NOLINT(bugprone-easily-swappable-parameters)
                                  const char *first, size_t count, size_t *len)
 {
     char items[32768] = {0};
     size_t used = 0U;
-    bool ok = append_parts(items, sizeof items, &used, slot, first);
+    bool ok = append_parts(items, sizeof items, &used, slot, first, false);
     for (size_t i = 1U; ok && i < count; ++i) {
         ok = (bool)(append_text(items, sizeof items, &used,
                                 ",{\"subject\":\"X\"")
@@ -3258,6 +3562,40 @@ static void test_diagnostic_capacity(TestEnv *env)
                && strcmp(env->result.error.category, "invalid_input") == 0
                && env->result.validation.truncated ? 1 : 0,
                "invalid input overflow stays invalid input");
+}
+
+/* The invalid item is after the diagnostics that the list can hold. */
+static void test_invalid_item_after_capacity(TestEnv *env)
+{
+    static const char BAD_ID[] = "{\"id\":\"BAD 1\"}";
+    static const char NO_LIMIT[] = "{\"id\":\"LATE-1\"}";
+    static const char *const late[] = {BAD_ID, NO_LIMIT};
+    static const char *const categories[] = {
+        "invalid_input", "missing_information"
+    };
+    size_t len = 0U;
+    for (size_t i = 0U; i < 4U; ++i) {
+        bool built = i < 2U ? build_ambiguous_grid(env, 11U, 3U, &len)
+                            : build_repeated_parts(env, PART_COUNT, "", 20U,
+                                                   &len);
+        built = (bool)(built && len > 2U);
+        size_t used = built ? len - 2U : 0U;
+        env->build[used] = '\0';
+        built = (bool)(built
+            && append_text(env->build, sizeof env->build, &used, ",")
+            && append_text(env->build, sizeof env->build, &used, late[i % 2U])
+            && append_text(env->build, sizeof env->build, &used, "]}"));
+        check_cond(env, built
+                   && run_text(env, env->build, used) == CP_REQ_OP_LOAD_FAILED
+                   && env->result.validation.truncated
+                   && env->result.validation.count == CP_REQ_MAX_DIAGNOSTICS
+                   && cp_requirement_issue_is_missing(
+                          env->result.validation.items[31].issue)
+                   && strcmp(env->result.error.category,
+                             categories[i % 2U]) == 0 ? 1 : 0,
+                   i % 2U == 0U ? "invalid item after the capacity"
+                                : "missing item after the capacity");
+    }
 }
 
 static void test_undeclared_case_evidence(TestEnv *env)
@@ -3485,9 +3823,6 @@ static void test_contradictory_traces(TestEnv *env)
          "[{\"issue\":\"conflicting_resolution\",\"requirement_id\":\"T-1\","
          "\"index\":1,\"detail\":\"resolution.bounds\","
          "\"class\":\"invalid\"}]"},
-        {{"T-1", "brief#load", "e", "X", "nominal", "load", "",
-          "continuous"},
-         "\"index\":1,\"detail\":\"resolution.bounds\","},
         {{"T-1", "brief#load", "e", "X", "nominal", "load",
           ",\"min\":1,\"max\":2,\"unit\":\"A\"", "peak"},
          "[{\"issue\":\"conflicting_resolution\",\"requirement_id\":\"T-1\","
@@ -3505,6 +3840,149 @@ static void test_contradictory_traces(TestEnv *env)
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         check_trace_rejection(env, &cases[i]);
     }
+}
+
+static const char COMPLETE_TRACE[] =
+    "{\"requirement_id\":\"T-1\",\"source_reference\":\"\","
+    "\"source_excerpt\":\"\",\"subject\":\"X\",\"point\":\"worst_case\","
+    "\"condition_name\":\"mode\",\"resolved_mode\":\"peak\","
+    "\"resolution_source\":\"engineer:r\"}";
+
+/* Members of a trace for the nominal case. A row replaces one member. */
+enum { TRACE_MEMBER_COUNT = 9 };
+
+typedef struct {
+    size_t slot;
+    const char *text;
+    const char *issue;
+    const char *detail;
+} TraceOmitCase;
+
+static bool build_omitted_trace(TestEnv *env, const TraceOmitCase *item,
+                                const char *requirement, size_t *len)
+{
+    static const char *const good[TRACE_MEMBER_COUNT] = {
+        ",\"requirement_id\":\"T-1\"",
+        ",\"source_reference\":\"brief#load\"",
+        ",\"source_excerpt\":\"e\"",
+        ",\"subject\":\"X\"",
+        ",\"point\":\"nominal\"",
+        ",\"condition_name\":\"load\"",
+        ",\"min\":1,\"max\":2,\"unit\":\"A\"",
+        ",\"resolved_mode\":\"continuous\"",
+        ",\"resolution_source\":\"engineer:r\""
+    };
+    char items[2048] = {0};
+    size_t used = 0U;
+    bool ok = (bool)(append_text(items, sizeof items, &used, COMPLETE_TRACE)
+                     && append_text(items, sizeof items, &used, ",{"));
+    bool first = true;
+    for (size_t i = 0U; ok && i < TRACE_MEMBER_COUNT; ++i) {
+        const char *member = i == item->slot ? item->text : good[i];
+        if (member[0] != '\0') {
+            ok = append_text(items, sizeof items, &used,
+                             first ? &member[1] : member);
+            first = false;
+        }
+    }
+    return (bool)(ok && append_text(items, sizeof items, &used, "}")
+                  && build_document(env->build, sizeof env->build, len,
+                                    requirement, items));
+}
+
+static void check_trace_omission(TestEnv *env, const TraceOmitCase *item)
+{
+    size_t len = 0U;
+    char diagnostic[256] = {0};
+    check_cond(env, build_diagnostic(diagnostic, sizeof diagnostic,
+                                     item->issue,
+                                     item->slot == 0U ? "" : "T-1",
+                                     item->detail)
+               && build_omitted_trace(env, item, TRACED_REQUIREMENT, &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.category, "missing_information")
+                    == 0
+               && strcmp(env->result.error.reason, "missing_information")
+                    == 0
+               && env->result.validation.count == 1U
+               && rejected_body_empty(&env->result) ? 1 : 0, item->detail);
+    write_report(env);
+    check_contains(env, env->json, diagnostic, item->detail);
+}
+
+static void test_omitted_trace_members(TestEnv *env)
+{
+    static const TraceOmitCase cases[] = {
+        {0U, "", "missing_id", "resolution.requirement_id"},
+        {1U, "", "missing_source_reference", "resolution.source_reference"},
+        {2U, "", "missing_source_excerpt", "resolution.source_excerpt"},
+        {3U, "", "missing_subject", "resolution.subject"},
+        {4U, "", "missing_operating_point", "resolution.point"},
+        {5U, "", "missing_condition_name", "resolution.condition_name"},
+        {7U, "", "missing_load_mode", "resolution.resolved_mode"},
+        {8U, "", "missing_resolution_source", "resolution.resolution_source"},
+        {6U, "", "missing_bound", "resolution.bounds"},
+        {6U, ",\"unit\":\"A\"", "missing_bound", "resolution.bounds"},
+        {6U, ",\"min\":1,\"unit\":\"A\"", "missing_bound", "resolution.max"},
+        {6U, ",\"max\":2,\"unit\":\"A\"", "missing_bound", "resolution.min"},
+        {6U, ",\"min\":1,\"max\":2", "missing_unit", "resolution.unit"},
+        {6U, ",\"min\":{\"value\":1},\"max\":2,\"unit\":\"A\"",
+         "missing_unit", "resolution.min.unit"},
+        {6U, ",\"min\":{\"unit\":\"A\"},\"max\":2,\"unit\":\"A\"",
+         "missing_value", "resolution.min.value"},
+        {6U, ",\"min\":1,\"max\":{\"value\":2},\"unit\":\"A\"",
+         "missing_unit", "resolution.max.unit"},
+        {6U, ",\"min\":1,\"max\":{\"unit\":\"A\"},\"unit\":\"A\"",
+         "missing_value", "resolution.max.value"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_trace_omission(env, &cases[i]);
+    }
+}
+
+/* A wrong member stays invalid beside an omitted member of the same trace. */
+static void test_wrong_trace_values_stay_invalid(TestEnv *env)
+{
+    static const TraceOmitCase cases[] = {
+        {3U, ",\"subject\":\"Y\"", "", "conflicting subject"},
+        {4U, ",\"point\":\"peak\"", "", "unknown trace point"},
+        {5U, ",\"condition_name\":\"a b\"", "", "invalid condition name"},
+        {6U, ",\"min\":{\"unit\":\"V\"},\"max\":{\"unit\":\"V\"}", "",
+         "trace dimension beside omitted values"},
+        {6U, ",\"min\":{\"value\":9223372.036855,\"unit\":\"A\"}", "",
+         "trace overflow beside an omitted bound"},
+        {7U, ",\"resolved_mode\":\"unspecified\"", "", "unspecified mode"},
+        {7U, ",\"resolved_mode\":\"peak\",\"min\":1", "",
+         "duplicate trace key"},
+        {8U, ",\"subject\":\"Y\"", "", "duplicate subject key"}
+    };
+    size_t len = 0U;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        check_cond(env, build_omitted_trace(env, &cases[i],
+                                            TRACED_REQUIREMENT, &len)
+                   && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+                   && strcmp(env->result.error.category, "invalid_input") == 0
+                   ? 1 : 0, cases[i].detail);
+    }
+    static const TraceOmitCase mixed = {
+        8U, "", "missing_resolution_source", "resolution.resolution_source"
+    };
+    static const TraceOmitCase conflict = {
+        7U, ",\"resolved_mode\":\"peak\"", "", ""
+    };
+    check_cond(env, build_omitted_trace(env, &mixed, "{\"id\":\"T-1\"}", &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.category, "missing_information")
+                    == 0
+               && env->result.validation.items[
+                      env->result.validation.count - 1U].issue
+                    == CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE ? 1 : 0,
+               "requirement and trace omissions are reported together");
+    check_cond(env, build_omitted_trace(env, &conflict, TRACED_REQUIREMENT,
+                                        &len)
+               && run_text(env, env->build, len) == CP_REQ_OP_LOAD_FAILED
+               && strcmp(env->result.error.reason, "invalid_resolution") == 0
+               ? 1 : 0, "conflicting trace control");
 }
 
 static void test_undeclared_case_trace(TestEnv *env)
@@ -3614,6 +4092,27 @@ static void test_resolution_round_trip(TestEnv *env)
     }
 }
 
+static void run_diagnostic_tests(TestEnv *env)
+{
+    test_missing_information_diagnostics(env);
+    test_every_omitted_member(env);
+    test_wrong_values_stay_invalid(env);
+    test_optional_members_stay_optional(env);
+    test_combined_omissions(env);
+    test_omitted_document_members(env);
+    test_invalid_input_diagnostics(env);
+    test_diagnostic_capacity(env);
+    test_invalid_item_after_capacity(env);
+    test_undeclared_case_evidence(env);
+    test_resistance_and_capacitance_range(env);
+    test_contradictory_traces(env);
+    test_omitted_trace_members(env);
+    test_wrong_trace_values_stay_invalid(env);
+    test_undeclared_case_trace(env);
+    test_consistent_trace_controls(env);
+    test_resolution_round_trip(env);
+}
+
 static void run_all_tests(TestEnv *env)
 {
     test_ambiguous_fixture_check(env, env->text, env->amb_len);
@@ -3660,15 +4159,7 @@ static void run_all_tests(TestEnv *env)
     test_mixed_ambiguity_multiple_ids(env);
     test_fully_resolved_controls(env);
     test_mixed_ambiguity_fail_closed(env);
-    test_missing_information_diagnostics(env);
-    test_invalid_input_diagnostics(env);
-    test_diagnostic_capacity(env);
-    test_undeclared_case_evidence(env);
-    test_resistance_and_capacitance_range(env);
-    test_contradictory_traces(env);
-    test_undeclared_case_trace(env);
-    test_consistent_trace_controls(env);
-    test_resolution_round_trip(env);
+    run_diagnostic_tests(env);
 }
 
 int main(int argc, char **argv)

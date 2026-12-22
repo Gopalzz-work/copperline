@@ -381,6 +381,10 @@ static void test_ac2_rejects_bad_units_ranges_and_duplicates(TestState *state)
                             "AC2 rejects current limit for voltage measurement");
     build_valid_power_requirement(state, &requirement);
     requirement.limits.max.unit = CP_UNIT_NONE;
+    expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_UNIT,
+                            "PWR-01", "AC2 rejects unset limit unit");
+    build_valid_power_requirement(state, &requirement);
+    requirement.limits.max.unit = CP_UNIT_COUNT;
     expect_validation_issue(state, &requirement, CP_REQ_ISSUE_UNKNOWN_UNIT,
                             "PWR-01", "AC2 rejects unknown limit unit");
     build_valid_power_requirement(state, &requirement);
@@ -432,8 +436,13 @@ static void test_ac2_missing_fields_part1(TestState *state)
                             "PWR-01", "AC2 missing source is reported");
     build_valid_power_requirement(state, &requirement);
     requirement.sources[0].reference[0] = '\0';
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE,
+                            "PWR-01", "AC2 empty source reference is missing");
+    build_valid_power_requirement(state, &requirement);
+    requirement.sources[0].reference[0] = ' ';
     expect_validation_issue(state, &requirement, CP_REQ_ISSUE_INVALID_SOURCE,
-                            "PWR-01", "AC2 empty source reference is invalid");
+                            "PWR-01", "AC2 source reference is a token");
     build_valid_power_requirement(state, &requirement);
     requirement.subject[0] = '\0';
     expect_validation_issue(state, &requirement, CP_REQ_ISSUE_MISSING_SUBJECT,
@@ -2063,8 +2072,19 @@ static void test_boundary_validation_negatives(TestState *state)
     copy_text(requirement.verifications[0].name,
               sizeof requirement.verifications[0].name, "");
     expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_VERIFICATION_NAME, "PWR-01",
+                            "AC2 empty verification name is missing");
+    build_valid_power_requirement(state, &requirement);
+    copy_text(requirement.verifications[0].name,
+              sizeof requirement.verifications[0].name, "bad name");
+    expect_validation_issue(state, &requirement,
                             CP_REQ_ISSUE_INVALID_VERIFICATION, "PWR-01",
                             "AC2 invalid verification name is rejected");
+    build_valid_power_requirement(state, &requirement);
+    requirement.cases[0].conditions[0].name[0] = '\0';
+    expect_validation_issue(state, &requirement,
+                            CP_REQ_ISSUE_MISSING_CONDITION_NAME, "PWR-01",
+                            "AC2 empty condition name is missing");
 }
 
 static void set_requirement_id(CpRequirement *requirement, unsigned value)
@@ -2226,7 +2246,7 @@ static void test_mandatory_field_and_issue_classes(TestState *state)
                              CP_REQ_ISSUE_CONFLICTING_RESOLUTION),
                          "conflicting_resolution") == 0 ? 1 : 0,
                "new issue names match documented codes");
-    for (int code = 0; code <= (int)CP_REQ_ISSUE_CONFLICTING_RESOLUTION;
+    for (int code = 0; code <= (int)CP_REQ_ISSUE_MISSING_REQUIREMENTS;
          ++code) {
         CpRequirementIssue issue = (CpRequirementIssue)code;
         const char *name = cp_requirement_issue_name(issue);
@@ -2236,6 +2256,33 @@ static void test_mandatory_field_and_issue_classes(TestState *state)
                    (bool)(cp_requirement_issue_is_missing(issue) == missing),
                    "issue class agrees with the issue name");
     }
+}
+
+/* A typed caller can mark an omitted mode. Its resolution gives the mode. */
+static void test_omitted_mode_resolution(TestState *state)
+{
+    CpRequirement requirement;
+    CpRequirementReport report;
+    CpResolutionTrace trace;
+    build_two_ambiguous_cases(state, &requirement);
+    requirement.case_count = 1U;
+    CpCondition *mode = &requirement.cases[0].conditions[0];
+    copy_text(mode->name, sizeof mode->name, "mode");
+    mode->kind = CP_CONDITION_LOAD_MODE;
+    mode->load_mode = CP_LOAD_MODE_UNSPECIFIED;
+    mode->omitted = (unsigned)CP_OMIT_MODE;
+    requirement.cases[0].condition_count = 1U;
+    check_cond(state, !cp_requirement_validate_one(&requirement, &report)
+               && report.count == 1U && report.has_missing
+               && !report.has_invalid
+               && report.items[0].issue == CP_REQ_ISSUE_MISSING_LOAD_MODE
+               ? 1 : 0, "omitted mode is one missing item");
+    check_cond(state, cp_requirement_resolve_load_mode(&requirement,
+                   requirement.cases[0].point, CP_LOAD_MODE_PEAK,
+                   "engineer:review-1", &report, &trace)
+               && cp_requirement_validate_one(&requirement, &report)
+               && !report.has_missing ? 1 : 0,
+               "resolution supplies the omitted mode");
 }
 
 static void build_partial_two_case_requirement(TestState *state,
@@ -2582,6 +2629,15 @@ static void test_evaluation_invalid_arguments_clear_result(TestState *state)
     }
 }
 
+static void run_evaluation_tests(TestState *state)
+{
+    test_evaluation_partial_ambiguity_cases(state);
+    test_evaluation_partial_ambiguity_reversed(state);
+    test_evaluation_partial_ambiguity_fail_closed(state);
+    test_evaluation_partial_ambiguity_truncation(state);
+    test_evaluation_invalid_arguments_clear_result(state);
+}
+
 int main(void)
 {
     TestState state = {0};
@@ -2632,11 +2688,8 @@ int main(void)
     test_resolution_capacity(&state);
     test_issue_names_and_invalid_argument_diagnostics(&state);
     test_mandatory_field_and_issue_classes(&state);
-    test_evaluation_partial_ambiguity_cases(&state);
-    test_evaluation_partial_ambiguity_reversed(&state);
-    test_evaluation_partial_ambiguity_fail_closed(&state);
-    test_evaluation_partial_ambiguity_truncation(&state);
-    test_evaluation_invalid_arguments_clear_result(&state);
+    test_omitted_mode_resolution(&state);
+    run_evaluation_tests(&state);
     if (state.failures != 0) {
         return 1;
     }

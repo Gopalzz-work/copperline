@@ -145,12 +145,18 @@ void cp_requirement_report_init(CpRequirementReport *report)
     report->ok = true;
 }
 
-static void add_diagnostic(CpRequirementReport *report, CpRequirementIssue issue, // NOLINT(bugprone-easily-swappable-parameters)
-                           size_t requirement_index, const char *requirement_id,
-                           const char *detail)
+void cp_requirement_report_add(CpRequirementReport *report,
+                               CpRequirementIssue issue, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
+                               const char *requirement_id,
+                               const char *detail)
 {
     if (report == NULL) {
         return;
+    }
+    if (!cp_requirement_issue_is_missing(issue)) {
+        report->has_invalid = true;
+    } else if (issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE) {
+        report->has_missing = true;
     }
     if (report->count >= CP_REQ_MAX_DIAGNOSTICS) {
         report->truncated = true;
@@ -159,7 +165,7 @@ static void add_diagnostic(CpRequirementReport *report, CpRequirementIssue issue
     }
     CpRequirementDiagnostic *item = &report->items[report->count];
     item->issue = issue;
-    item->requirement_index = requirement_index;
+    item->requirement_index = index;
     req_copy_text(item->requirement_id, sizeof item->requirement_id, requirement_id);
     req_copy_text(item->detail, sizeof item->detail, detail);
     report->count++;
@@ -172,7 +178,95 @@ static void ctx_diagnostic(const ReqCtx *ctx, CpRequirementIssue issue,
     if (ctx == NULL || ctx->report == NULL) {
         return;
     }
-    add_diagnostic(ctx->report, issue, ctx->index, ctx->id, detail);
+    cp_requirement_report_add(ctx->report, issue, ctx->index, ctx->id,
+                              detail);
+}
+
+static const CpOmissionRule limit_omissions[] = {
+    {CP_OMIT_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.unit"},
+    {CP_OMIT_MIN_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "limits.min.value"},
+    {CP_OMIT_MIN_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.min.unit"},
+    {CP_OMIT_MAX_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "limits.max.value"},
+    {CP_OMIT_MAX_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "limits.max.unit"}
+};
+
+static const CpOmissionRule condition_omissions[] = {
+    {CP_OMIT_KIND, CP_REQ_ISSUE_MISSING_CONDITION_KIND, "condition.kind"},
+    {CP_OMIT_MODE, CP_REQ_ISSUE_MISSING_LOAD_MODE, "condition.mode"},
+    {CP_OMIT_VALUE, CP_REQ_ISSUE_MISSING_BOUND, "condition.value"},
+    {CP_OMIT_MIN, CP_REQ_ISSUE_MISSING_BOUND, "condition.min"},
+    {CP_OMIT_MAX, CP_REQ_ISSUE_MISSING_BOUND, "condition.max"},
+    {CP_OMIT_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "condition.unit"},
+    {CP_OMIT_MIN_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "condition.min.value"},
+    {CP_OMIT_MIN_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "condition.min.unit"},
+    {CP_OMIT_MAX_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "condition.max.value"},
+    {CP_OMIT_MAX_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "condition.max.unit"},
+    {CP_OMIT_VALUE_VALUE, CP_REQ_ISSUE_MISSING_VALUE,
+     "condition.value.value"},
+    {CP_OMIT_VALUE_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "condition.value.unit"}
+};
+
+static const CpOmissionRule trace_omissions[] = {
+    {CP_OMIT_ID, CP_REQ_ISSUE_MISSING_ID, "resolution.requirement_id"},
+    {CP_OMIT_SOURCE_REFERENCE, CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE,
+     "resolution.source_reference"},
+    {CP_OMIT_SOURCE_EXCERPT, CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT,
+     "resolution.source_excerpt"},
+    {CP_OMIT_SUBJECT, CP_REQ_ISSUE_MISSING_SUBJECT, "resolution.subject"},
+    {CP_OMIT_POINT, CP_REQ_ISSUE_MISSING_OPERATING_POINT,
+     "resolution.point"},
+    {CP_OMIT_CONDITION_NAME, CP_REQ_ISSUE_MISSING_CONDITION_NAME,
+     "resolution.condition_name"},
+    {CP_OMIT_VALUE, CP_REQ_ISSUE_MISSING_BOUND, "resolution.bounds"},
+    {CP_OMIT_MIN, CP_REQ_ISSUE_MISSING_BOUND, "resolution.min"},
+    {CP_OMIT_MAX, CP_REQ_ISSUE_MISSING_BOUND, "resolution.max"},
+    {CP_OMIT_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "resolution.unit"},
+    {CP_OMIT_MIN_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "resolution.min.value"},
+    {CP_OMIT_MIN_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "resolution.min.unit"},
+    {CP_OMIT_MAX_VALUE, CP_REQ_ISSUE_MISSING_VALUE, "resolution.max.value"},
+    {CP_OMIT_MAX_UNIT, CP_REQ_ISSUE_MISSING_UNIT, "resolution.max.unit"},
+    {CP_OMIT_MODE, CP_REQ_ISSUE_MISSING_LOAD_MODE,
+     "resolution.resolved_mode"},
+    {CP_OMIT_RESOLUTION_SOURCE, CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE,
+     "resolution.resolution_source"}
+};
+
+static const CpOmissionRule document_omissions[] = {
+    {CP_OMIT_SCHEMA, CP_REQ_ISSUE_MISSING_SCHEMA, "document.schema"},
+    {CP_OMIT_REQUIREMENTS, CP_REQ_ISSUE_MISSING_REQUIREMENTS,
+     "document.requirements"}
+};
+
+static void ctx_omissions(const ReqCtx *ctx, unsigned omitted,
+                          const CpOmissionRule *rules, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if ((omitted & (unsigned)rules[i].omission) != 0U) {
+            ctx_diagnostic(ctx, rules[i].issue, rules[i].detail);
+        }
+    }
+}
+
+void cp_requirements_document_omissions(unsigned omitted,
+                                        CpRequirementReport *report)
+{
+    ReqCtx ctx = {report, 0U, ""};
+    ctx_omissions(&ctx, omitted, document_omissions,
+                  sizeof document_omissions / sizeof document_omissions[0]);
+}
+
+void cp_resolution_traces_omissions(const CpResolutionTrace *traces,
+                                    size_t trace_count,
+                                    CpRequirementReport *report)
+{
+    if (traces == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < trace_count && i < CP_REQ_MAX_RESOLUTIONS; ++i) {
+        ReqCtx ctx = {report, i, traces[i].requirement_id};
+        ctx_omissions(&ctx, traces[i].omitted, trace_omissions,
+                      sizeof trace_omissions / sizeof trace_omissions[0]);
+    }
 }
 
 static bool id_character(unsigned char c)
@@ -222,7 +316,10 @@ static void validate_source(const ReqCtx *ctx, const CpRequirement *requirement,
     const CpSourceClause *source = &requirement->sources[index];
     bool reference_ok = field_ok(source->reference, CP_REQ_SOURCE_CAP,
                                  REQ_TEXT_TOKEN);
-    if (!reference_ok) {
+    if (source->reference[0] == '\0') {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE,
+                       "source.reference");
+    } else if (!reference_ok) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_SOURCE, "source.reference");
     }
     if (!field_ok(source->excerpt, CP_REQ_EXCERPT_CAP, REQ_TEXT_OPTIONAL)) {
@@ -267,8 +364,10 @@ static void validate_subject(const ReqCtx *ctx, const CpRequirement *requirement
     }
 }
 
+/* An unset unit has no diagnostic here when an omission already reports it. */
 static bool validate_quantity(const ReqCtx *ctx, const char *label,
-                              const CpQuantity *quantity, CpDimension expected,
+                              const CpQuantity *quantity, bool reported,
+                              CpDimension expected,
                               CpDimension *dim_out, int64_t *value_out)
 {
     CpDimension dimension = CP_DIM_NONE;
@@ -278,6 +377,12 @@ static bool validate_quantity(const ReqCtx *ctx, const char *label,
     }
     *dim_out = CP_DIM_NONE;
     *value_out = 0;
+    if (quantity->unit == CP_UNIT_NONE) {
+        if (!reported) {
+            ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_UNIT, label);
+        }
+        return false;
+    }
     if (!cp_unit_dimension(quantity->unit, &dimension)) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_UNKNOWN_UNIT, label);
         return false;
@@ -303,6 +408,9 @@ static void validate_limits(const ReqCtx *ctx, const CpRequirement *requirement,
     int64_t min_value = 0;
     int64_t max_value = 0;
     CpDimension expected = measurement_ok ? measurement_dim : CP_DIM_NONE;
+    bool omitted = (bool)(requirement->limits.omitted != 0U);
+    ctx_omissions(ctx, requirement->limits.omitted, limit_omissions,
+                  sizeof limit_omissions / sizeof limit_omissions[0]);
     if (!requirement->limits.has_min && !requirement->limits.has_max) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_LIMIT, "limits");
         return;
@@ -311,18 +419,18 @@ static void validate_limits(const ReqCtx *ctx, const CpRequirement *requirement,
     bool max_ok = false;
     if (requirement->limits.has_min) {
         min_ok = validate_quantity(ctx, "limits.min", &requirement->limits.min,
-                                   expected, &min_dim, &min_value);
+                                   omitted, expected, &min_dim, &min_value);
     }
     if (requirement->limits.has_max) {
         max_ok = validate_quantity(ctx, "limits.max", &requirement->limits.max,
-                                   expected, &max_dim, &max_value);
+                                   omitted, expected, &max_dim, &max_value);
     }
     if (!min_ok || !max_ok) {
         return;
     }
     if (min_dim != max_dim) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "limits.range");
-    } else if (min_value > max_value) {
+    } else if (!omitted && min_value > max_value) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_CONTRADICTORY_RANGE, "limits.range");
     }
 }
@@ -334,16 +442,19 @@ static void validate_condition_quantity(const ReqCtx *ctx,
     CpDimension max_dim = CP_DIM_NONE;
     int64_t min_value = 0;
     int64_t max_value = 0;
+    bool omitted = (bool)(condition->omitted != 0U);
     bool min_ok = validate_quantity(ctx, "condition.min", &condition->min,
-                                    CP_DIM_NONE, &min_dim, &min_value);
+                                    omitted, CP_DIM_NONE, &min_dim,
+                                    &min_value);
     bool max_ok = validate_quantity(ctx, "condition.max", &condition->max,
-                                    CP_DIM_NONE, &max_dim, &max_value);
+                                    omitted, CP_DIM_NONE, &max_dim,
+                                    &max_value);
     if (!min_ok || !max_ok) {
         return;
     }
     if (min_dim != max_dim) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INCOMPATIBLE_UNIT, "condition.range");
-    } else if (min_value > max_value) {
+    } else if (!omitted && min_value > max_value) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_CONTRADICTORY_RANGE, "condition.range");
     }
 }
@@ -365,6 +476,11 @@ static void validate_condition_name(const ReqCtx *ctx,
                                     size_t condition_index)
 {
     const CpCondition *condition = &operating_case->conditions[condition_index];
+    if (condition->name[0] == '\0') {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_CONDITION_NAME,
+                       "condition.name");
+        return;
+    }
     if (!field_ok(condition->name, CP_REQ_CONDITION_CAP, REQ_TEXT_TOKEN)) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_CONDITION, "condition.name");
         return;
@@ -450,6 +566,8 @@ static void validate_condition(const ReqCtx *ctx,
 {
     const CpCondition *condition = &operating_case->conditions[condition_index];
     validate_condition_name(ctx, operating_case, condition_index);
+    ctx_omissions(ctx, condition->omitted, condition_omissions,
+                  sizeof condition_omissions / sizeof condition_omissions[0]);
     if ((int)condition->kind == (int)CP_CONDITION_QUANTITY) {
         validate_condition_quantity(ctx, condition);
     } else if ((int)condition->kind == (int)CP_CONDITION_LOAD_MODE) {
@@ -463,17 +581,37 @@ static void validate_case_point(const ReqCtx *ctx,
                                 const CpRequirement *requirement,
                                 size_t case_index)
 {
+    if ((requirement->cases[case_index].omitted
+         & (unsigned)CP_OMIT_POINT) != 0U) {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_OPERATING_POINT,
+                       "case.point");
+        return;
+    }
     int point = (int)requirement->cases[case_index].point;
     if (point < 0 || point >= (int)CP_OPERATING_COUNT) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_OPERATING_POINT, "case.point");
         return;
     }
     for (size_t j = 0U; j < case_index; ++j) {
-        if ((int)requirement->cases[j].point == point) {
+        if ((requirement->cases[j].omitted & (unsigned)CP_OMIT_POINT) == 0U
+            && (int)requirement->cases[j].point == point) {
             ctx_diagnostic(ctx, CP_REQ_ISSUE_DUPLICATE_CASE, "case.point");
             return;
         }
     }
+}
+
+/* An omitted mode is already reported as missing. */
+static bool case_omits_mode(const CpOperatingCase *operating_case,
+                            size_t limit)
+{
+    for (size_t i = 0U; i < limit; ++i) {
+        if ((operating_case->conditions[i].omitted
+             & (unsigned)CP_OMIT_MODE) != 0U) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void validate_case(const ReqCtx *ctx, const CpRequirement *requirement,
@@ -496,7 +634,8 @@ static void validate_case(const ReqCtx *ctx, const CpRequirement *requirement,
     for (size_t i = 0U; i < limit; ++i) {
         validate_condition(ctx, operating_case, i);
     }
-    if (cp_requirement_case_is_load_ambiguous(operating_case)) {
+    if (cp_requirement_case_is_load_ambiguous(operating_case)
+        && !case_omits_mode(operating_case, limit)) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE, "load_mode");
     }
 }
@@ -590,6 +729,11 @@ static void validate_verification_name(const ReqCtx *ctx,
                                        size_t index)
 {
     const CpVerificationMethod *method = &requirement->verifications[index];
+    if (method->name[0] == '\0') {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_VERIFICATION_NAME,
+                       "verification.name");
+        return;
+    }
     if (!field_ok(method->name, CP_REQ_METHOD_CAP, REQ_TEXT_TOKEN)) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_VERIFICATION,
                        "verification.name");
@@ -612,7 +756,10 @@ static void validate_verification(const ReqCtx *ctx,
     const CpVerificationMethod *method = &requirement->verifications[index];
     validate_verification_name(ctx, requirement, index);
     int kind = (int)method->kind;
-    if (kind < 0 || kind >= (int)CP_VERIFICATION_KIND_COUNT) {
+    if ((method->omitted & (unsigned)CP_OMIT_KIND) != 0U) {
+        ctx_diagnostic(ctx, CP_REQ_ISSUE_MISSING_VERIFICATION_KIND,
+                       "verification.kind");
+    } else if (kind < 0 || kind >= (int)CP_VERIFICATION_KIND_COUNT) {
         ctx_diagnostic(ctx, CP_REQ_ISSUE_INVALID_VERIFICATION,
                        "verification.kind");
     }
@@ -679,7 +826,7 @@ bool cp_requirement_validate_one(const CpRequirement *requirement,
     }
     cp_requirement_report_init(report);
     if (requirement == NULL) {
-        add_diagnostic(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
+        cp_requirement_report_add(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
                        "null requirement");
         return false;
     }
@@ -704,7 +851,7 @@ static void validate_set_duplicates(const CpRequirementSet *set, size_t limit,
     for (size_t i = 1U; i < limit; ++i) {
         if (set->requirements[i].id[0] != '\0'
             && earlier_id_matches(set, i)) {
-            add_diagnostic(report, CP_REQ_ISSUE_DUPLICATE_ID, i,
+            cp_requirement_report_add(report, CP_REQ_ISSUE_DUPLICATE_ID, i,
                            set->requirements[i].id, "duplicate id");
         }
     }
@@ -718,12 +865,12 @@ bool cp_requirement_set_validate(const CpRequirementSet *set,
     }
     cp_requirement_report_init(report);
     if (set == NULL) {
-        add_diagnostic(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
+        cp_requirement_report_add(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
                        "null set");
         return false;
     }
     if (set->requirement_count > CP_REQ_MAX_REQUIREMENTS) {
-        add_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, 0U, "",
+        cp_requirement_report_add(report, CP_REQ_ISSUE_LIMIT_EXCEEDED, 0U, "",
                        "requirement capacity");
     }
     size_t limit = set->requirement_count < CP_REQ_MAX_REQUIREMENTS
@@ -744,7 +891,7 @@ bool cp_requirement_set_add(CpRequirementSet *set,
     }
     if (set == NULL || requirement == NULL) {
         cp_requirement_report_init(report);
-        add_diagnostic(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
+        cp_requirement_report_add(report, CP_REQ_ISSUE_INVALID_ARGUMENT, 0U, "",
                        "null argument");
         return false;
     }
@@ -756,14 +903,14 @@ bool cp_requirement_set_add(CpRequirementSet *set,
     for (size_t i = 0U; i < existing; ++i) {
         if (text_equal(set->requirements[i].id, requirement->id,
                        CP_REQ_ID_CAP)) {
-            add_diagnostic(report, CP_REQ_ISSUE_DUPLICATE_ID,
+            cp_requirement_report_add(report, CP_REQ_ISSUE_DUPLICATE_ID,
                            set->requirement_count, requirement->id,
                            "duplicate id");
             return false;
         }
     }
     if (set->requirement_count >= CP_REQ_MAX_REQUIREMENTS) {
-        add_diagnostic(report, CP_REQ_ISSUE_LIMIT_EXCEEDED,
+        cp_requirement_report_add(report, CP_REQ_ISSUE_LIMIT_EXCEEDED,
                        set->requirement_count, requirement->id,
                        "requirement capacity");
         return false;
@@ -804,6 +951,19 @@ bool cp_requirement_issue_is_missing(CpRequirementIssue issue)
     case CP_REQ_ISSUE_MISSING_APPROVAL_STAGE:
     case CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE:
     case CP_REQ_ISSUE_MISSING_MANDATORY:
+    case CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE:
+    case CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT:
+    case CP_REQ_ISSUE_MISSING_UNIT:
+    case CP_REQ_ISSUE_MISSING_VALUE:
+    case CP_REQ_ISSUE_MISSING_BOUND:
+    case CP_REQ_ISSUE_MISSING_OPERATING_POINT:
+    case CP_REQ_ISSUE_MISSING_CONDITION_NAME:
+    case CP_REQ_ISSUE_MISSING_CONDITION_KIND:
+    case CP_REQ_ISSUE_MISSING_LOAD_MODE:
+    case CP_REQ_ISSUE_MISSING_VERIFICATION_NAME:
+    case CP_REQ_ISSUE_MISSING_VERIFICATION_KIND:
+    case CP_REQ_ISSUE_MISSING_SCHEMA:
+    case CP_REQ_ISSUE_MISSING_REQUIREMENTS:
         return true;
     default:
         return false;
@@ -854,6 +1014,19 @@ const char *cp_requirement_issue_name(CpRequirementIssue issue)
     case CP_REQ_ISSUE_MISSING_MANDATORY: return "missing_mandatory";
     case CP_REQ_ISSUE_DUPLICATE_RESOLUTION: return "duplicate_resolution";
     case CP_REQ_ISSUE_CONFLICTING_RESOLUTION: return "conflicting_resolution";
+    case CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE: return "missing_source_reference";
+    case CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT: return "missing_source_excerpt";
+    case CP_REQ_ISSUE_MISSING_UNIT: return "missing_unit";
+    case CP_REQ_ISSUE_MISSING_VALUE: return "missing_value";
+    case CP_REQ_ISSUE_MISSING_BOUND: return "missing_bound";
+    case CP_REQ_ISSUE_MISSING_OPERATING_POINT: return "missing_operating_point";
+    case CP_REQ_ISSUE_MISSING_CONDITION_NAME: return "missing_condition_name";
+    case CP_REQ_ISSUE_MISSING_CONDITION_KIND: return "missing_condition_kind";
+    case CP_REQ_ISSUE_MISSING_LOAD_MODE: return "missing_load_mode";
+    case CP_REQ_ISSUE_MISSING_VERIFICATION_NAME: return "missing_verification_name";
+    case CP_REQ_ISSUE_MISSING_VERIFICATION_KIND: return "missing_verification_kind";
+    case CP_REQ_ISSUE_MISSING_SCHEMA: return "missing_schema";
+    case CP_REQ_ISSUE_MISSING_REQUIREMENTS: return "missing_requirements";
     default: return "unknown";
     }
 }

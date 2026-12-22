@@ -123,12 +123,42 @@ typedef enum {
     CP_CONDITION_LOAD_MODE = 1
 } CpConditionKind;
 
+/* Required members that a decoded document omits. The loader sets these bits
+ * and validation reports each one as missing information. A structure without
+ * bits omits nothing, so a zeroed structure needs no change. A member that a
+ * structure can show as empty, such as a name, needs no bit there. */
+typedef enum {
+    CP_OMIT_UNIT = 1,
+    CP_OMIT_MIN = 2,
+    CP_OMIT_MAX = 4,
+    CP_OMIT_VALUE = 8,
+    CP_OMIT_MIN_VALUE = 16,
+    CP_OMIT_MIN_UNIT = 32,
+    CP_OMIT_MAX_VALUE = 64,
+    CP_OMIT_MAX_UNIT = 128,
+    CP_OMIT_VALUE_VALUE = 256,
+    CP_OMIT_VALUE_UNIT = 512,
+    CP_OMIT_ANY_BOUND = 1023, /* All bits above. */
+    CP_OMIT_KIND = 1024,
+    CP_OMIT_MODE = 2048,
+    CP_OMIT_POINT = 4096,
+    CP_OMIT_ID = 8192,
+    CP_OMIT_SOURCE_REFERENCE = 16384,
+    CP_OMIT_SOURCE_EXCERPT = 32768,
+    CP_OMIT_SUBJECT = 65536,
+    CP_OMIT_CONDITION_NAME = 131072,
+    CP_OMIT_RESOLUTION_SOURCE = 262144,
+    CP_OMIT_SCHEMA = 524288,
+    CP_OMIT_REQUIREMENTS = 1048576
+} CpOmission;
+
 typedef struct {
     char name[CP_REQ_CONDITION_CAP];
     CpConditionKind kind;
     CpQuantity min;
     CpQuantity max;
     CpLoadMode load_mode;
+    unsigned omitted;
 } CpCondition;
 
 typedef struct {
@@ -138,6 +168,7 @@ typedef struct {
 
 typedef struct {
     bool has_min;
+    unsigned omitted;
     CpQuantity min;
     bool has_max;
     CpQuantity max;
@@ -162,10 +193,12 @@ typedef struct {
     char name[CP_REQ_METHOD_CAP];
     CpVerificationKind kind;
     unsigned stages;
+    unsigned omitted;
 } CpVerificationMethod;
 
 typedef struct {
     CpOperatingPoint point;
+    unsigned omitted;
     CpCondition conditions[CP_REQ_MAX_CONDITIONS];
     size_t condition_count;
 } CpOperatingCase;
@@ -270,6 +303,7 @@ typedef struct {
     CpQuantity max;
     CpLoadMode resolved_mode;
     char resolution_source[CP_REQ_SOURCE_CAP];
+    unsigned omitted;
 } CpResolutionTrace;
 
 typedef enum {
@@ -292,6 +326,7 @@ typedef enum {
 typedef struct {
     char brief[CP_REQ_BRIEF_CAP];
     bool has_brief;
+    unsigned omitted;
     CpRequirementSet requirements;
     CpResolutionTrace resolutions[CP_REQ_MAX_RESOLUTIONS];
     size_t resolution_count;
@@ -339,12 +374,26 @@ typedef enum {
     CP_REQ_ISSUE_AMBIGUOUS_SOURCE = 37,
     CP_REQ_ISSUE_MISSING_MANDATORY = 38,
     CP_REQ_ISSUE_DUPLICATE_RESOLUTION = 39,
-    CP_REQ_ISSUE_CONFLICTING_RESOLUTION = 40
+    CP_REQ_ISSUE_CONFLICTING_RESOLUTION = 40,
+    CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE = 41,
+    CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT = 42,
+    CP_REQ_ISSUE_MISSING_UNIT = 43,
+    CP_REQ_ISSUE_MISSING_VALUE = 44,
+    CP_REQ_ISSUE_MISSING_BOUND = 45,
+    CP_REQ_ISSUE_MISSING_OPERATING_POINT = 46,
+    CP_REQ_ISSUE_MISSING_CONDITION_NAME = 47,
+    CP_REQ_ISSUE_MISSING_CONDITION_KIND = 48,
+    CP_REQ_ISSUE_MISSING_LOAD_MODE = 49,
+    CP_REQ_ISSUE_MISSING_VERIFICATION_NAME = 50,
+    CP_REQ_ISSUE_MISSING_VERIFICATION_KIND = 51,
+    CP_REQ_ISSUE_MISSING_SCHEMA = 52,
+    CP_REQ_ISSUE_MISSING_REQUIREMENTS = 53
 } CpRequirementIssue;
 
 /* requirement_index is the position in the requirements. For a stored
  * resolution trace, detail starts with "resolution." and the index is the
- * position in the resolutions. */
+ * position in the resolutions. For the document itself, detail starts with
+ * "document." and the index is 0. */
 typedef struct {
     CpRequirementIssue issue;
     size_t requirement_index;
@@ -352,9 +401,13 @@ typedef struct {
     char detail[CP_REQ_DETAIL_CAP];
 } CpRequirementDiagnostic;
 
+/* has_invalid and has_missing cover all diagnostics, also those that a
+ * truncated list does not store. has_missing excludes ambiguous load modes. */
 typedef struct {
     bool ok;
     bool truncated;
+    bool has_invalid;
+    bool has_missing;
     CpRequirementDiagnostic items[CP_REQ_MAX_DIAGNOSTICS];
     size_t count;
 } CpRequirementReport;

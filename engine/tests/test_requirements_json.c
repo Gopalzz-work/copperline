@@ -206,8 +206,8 @@ static bool build_trace_document(char *out, size_t cap, size_t *len,
     return ok;
 }
 
-/* The trace itself is malformed, so the loader stops before it compares the
- * trace with a requirement and gives no diagnostic. */
+/* The loader stops at a malformed trace and gives no diagnostic. An omitted
+ * trace member gives one diagnostic. */
 static void expect_trace_status(TestState *state, const char *fields,
                                 CpRequirementsLoadStatus expected,
                                 const char *label)
@@ -228,7 +228,9 @@ static void expect_trace_status(TestState *state, const char *fields,
     CpRequirementReport report;
     check_cond(state, cp_requirements_load_report(json, len, &document,
                                                   &report) == expected
-               && report.count == 0U ? 1 : 0, label);
+               && report.count
+                    == (expected == CP_REQ_LOAD_MISSING_INFORMATION ? 1U : 0U)
+               ? 1 : 0, label);
 }
 
 static void expect_trace_ok(TestState *state, const char *fields,
@@ -380,10 +382,6 @@ static void test_trace_quantity_rejections(TestState *state)
          "trace rejected ordered non-current voltage bounds"},
         {",\"unit\":\"V\",\"min\":1,\"max\":2",
          "trace rejected scalar non-current voltage bounds"},
-        {",\"min\":{\"value\":1,\"unit\":\"A\"}",
-         "trace rejected missing maximum bound"},
-        {",\"max\":{\"value\":2,\"unit\":\"A\"}",
-         "trace rejected missing minimum bound"},
         {",\"min\":{\"value\":9223372.036855,\"unit\":\"A\"},"
          "\"max\":{\"value\":9223372.036855,\"unit\":\"A\"}",
          "trace rejected canonical overflow bounds"}
@@ -394,10 +392,6 @@ static void test_trace_quantity_rejections(TestState *state)
 static void test_trace_unit_rejections(TestState *state)
 {
     static const TraceReject cases[] = {
-        {",\"unit\":\"A\"",
-         "trace rejected unit with no bounds"},
-        {",\"min\":1,\"max\":2",
-         "trace rejected scalar bounds without parent unit"},
         {",\"unit\":\"A\",\"min\":{\"value\":1,\"unit\":\"mA\"},"
          "\"max\":{\"value\":2,\"unit\":\"A\"}",
          "trace rejected parent unit conflicting with object unit"},
@@ -418,6 +412,24 @@ static void test_trace_unit_rejections(TestState *state)
          "trace rejected parent voltage with current bounds"}
     };
     run_trace_rejections(state, cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_trace_omissions(TestState *state)
+{
+    static const TraceReject cases[] = {
+        {",\"min\":{\"value\":1,\"unit\":\"A\"}",
+         "trace rejected missing maximum bound"},
+        {",\"max\":{\"value\":2,\"unit\":\"A\"}",
+         "trace rejected missing minimum bound"},
+        {",\"unit\":\"A\"",
+         "trace rejected unit with no bounds"},
+        {",\"min\":1,\"max\":2",
+         "trace rejected scalar bounds without parent unit"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        expect_trace_status(state, cases[i].fields,
+                            CP_REQ_LOAD_MISSING_INFORMATION, cases[i].label);
+    }
 }
 
 static const char UNIT_LIMITS_OK[] =
@@ -551,7 +563,7 @@ static void test_limit_unit_rejections(TestState *state)
 {
     static const UnitCase cases[] = {
         {"{\"unit\":\"V\"}", UNIT_CONDITION_OK,
-         CP_REQ_LOAD_INVALID_VALUE, "limit rejected unit with no bounds"},
+         CP_REQ_LOAD_MISSING_INFORMATION, "limit rejected unit with no bounds"},
         {"{\"unit\":\"V\",\"min\":{\"value\":4750,\"unit\":\"mV\"},"
          "\"max\":{\"value\":5.25,\"unit\":\"V\"}}", UNIT_CONDITION_OK,
          CP_REQ_LOAD_INVALID_VALUE,
@@ -641,7 +653,7 @@ static void test_condition_unit_rejections(TestState *state)
          CP_REQ_LOAD_INVALID_VALUE,
          "condition rejected scalar parent conflict with object max"},
         {UNIT_LIMITS_OK, "{\"name\":\"input\",\"unit\":\"V\"}",
-         CP_REQ_LOAD_INVALID_VALUE,
+         CP_REQ_LOAD_MISSING_INFORMATION,
          "condition rejected unit with no bounds"},
         {UNIT_LIMITS_OK,
          "{\"name\":\"mode\",\"kind\":\"load_mode\","
@@ -662,6 +674,7 @@ static void test_trace_quantity_rules(TestState *state)
     test_trace_scalar_and_absent_controls(state);
     test_trace_quantity_rejections(state);
     test_trace_unit_rejections(state);
+    test_trace_omissions(state);
 }
 
 static void test_unit_resolution_rules(TestState *state)
@@ -1250,9 +1263,9 @@ static void test_invalid_documents(TestState *state)
     expect_status(state, "{\"schema\":\"bad\",\"requirements\":[]}",
                   CP_REQ_LOAD_INVALID_SCHEMA, "wrong schema version");
     expect_status(state, "{\"requirements\":[]}",
-                  CP_REQ_LOAD_INVALID_SCHEMA, "missing schema");
+                  CP_REQ_LOAD_MISSING_INFORMATION, "missing schema");
     expect_status(state, "{\"schema\":\"copperline.requirements/1\"}",
-                  CP_REQ_LOAD_INVALID_SCHEMA, "missing requirements array");
+                  CP_REQ_LOAD_MISSING_INFORMATION, "missing requirements array");
     expect_status(state, "{\"schema\":\"copperline.requirements/1\","
                   "\"requirements\":{}}", CP_REQ_LOAD_INVALID_VALUE,
                   "requirements wrong type");
@@ -1352,7 +1365,7 @@ static void test_invalid_requirement_fields(TestState *state)
          "\"subject\":\"X\",\"measurement\":\"voltage\","
          "\"limits\":{\"min\":1},\"operating_points\":[],"
          "\"verification\":[]}",
-         CP_REQ_LOAD_INVALID_VALUE, "scalar limit without unit"},
+         CP_REQ_LOAD_MISSING_INFORMATION, "scalar limit without unit"},
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[{\"point\":\"peak\",\"conditions\":[]}"
@@ -1397,13 +1410,13 @@ static void test_invalid_requirement_modes(TestState *state)
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[],\"verification\":[{\"name\":\"v\","
          "\"required_at\":[\"schematic\"]}]}",
-         CP_REQ_LOAD_INVALID_VALUE, "missing verification kind"},
+         CP_REQ_LOAD_MISSING_INFORMATION, "missing verification kind"},
         {"{\"id\":\"R-1\",\"sources\":[],\"subject\":\"X\","
          "\"measurement\":\"voltage\",\"limits\":{},"
          "\"operating_points\":[{\"conditions\":[{\"name\":\"load\","
          "\"min\":2,\"max\":2,\"unit\":\"A\"}]}],"
          "\"verification\":[]}",
-         CP_REQ_LOAD_INVALID_VALUE, "missing operating point"}
+         CP_REQ_LOAD_MISSING_INFORMATION, "missing operating point"}
     };
     run_invalid_cases(state, cases, sizeof cases / sizeof cases[0]);
 }
@@ -1451,7 +1464,7 @@ static void test_invalid_requirement_validation(TestState *state)
          "\"operating_points\":[{\"point\":\"nominal\",\"conditions\":["
          "{\"name\":\"input\",\"min\":24,\"max\":24}]}],"
          "\"verification\":[]}",
-         CP_REQ_LOAD_INVALID_VALUE, "condition scalar missing unit"}
+         CP_REQ_LOAD_MISSING_INFORMATION, "condition scalar missing unit"}
     };
     run_invalid_cases(state, cases, sizeof cases / sizeof cases[0]);
 }

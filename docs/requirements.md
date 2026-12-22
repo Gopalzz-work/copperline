@@ -40,6 +40,10 @@ Each requirement is a `CpRequirement` value. The caller initializes it with `cp_
 | `has_mandatory` | `bool` | True when the document states `mandatory`. A false value gives `missing_mandatory`. |
 | `mandatory` | `bool` | True when the requirement is mandatory. There is no default. |
 
+`CpLimit`, `CpCondition`, `CpOperatingCase`, `CpVerificationMethod`, `CpResolutionTrace` and `CpRequirementsDocument` also have an `omitted` bit mask of `CpOmission` values.
+The loader sets a bit for each required member that the document omits. Validation reports each bit as missing information.
+Zero means that nothing is omitted. A caller that fills the typed structures leaves the mask at zero.
+
 A source clause has a `reference` token, such as `brief#load`, and an optional `excerpt`.
 The reference is a stable pointer to a clause in the design brief.
 The excerpt keeps the source text visible in derived reports.
@@ -151,6 +155,7 @@ A method must name at least one stage. Bits outside these two stages are invalid
 
 `CpRequirementReport` stores up to 32 diagnostics. Each diagnostic stores an issue code, the requirement index, the requirement ID and a bounded detail string.
 Each issue has a class. `cp_requirement_issue_is_missing` returns true for class Missing and false for class Invalid.
+`report.has_invalid` is true when an issue of class Invalid occurred. `report.has_missing` is true when an issue of class Missing other than `ambiguous_load_mode` occurred. Both flags also cover the issues that a truncated list does not store.
 `report.ok` is true only when the report has no diagnostics and is not truncated.
 If more than 32 issues occur, `report.truncated` becomes true and `report.ok` becomes false.
 `cp_requirement_validate_one` reports `multiple_load_mode` when an operating case has more than one load-mode condition.
@@ -163,6 +168,7 @@ It reports `ambiguous_source` when more than one source clause matches any condi
 | `CP_REQ_ISSUE_INVALID_ID` | `invalid_id` | Invalid | The ID has invalid characters or no terminator. |
 | `CP_REQ_ISSUE_DUPLICATE_ID` | `duplicate_id` | Invalid | Another requirement in the set has the same ID. |
 | `CP_REQ_ISSUE_MISSING_SOURCE` | `missing_source` | Missing | The requirement has no source clause. |
+| `CP_REQ_ISSUE_MISSING_SOURCE_REFERENCE` | `missing_source_reference` | Missing | A source clause or a stored trace has no `reference`. |
 | `CP_REQ_ISSUE_INVALID_SOURCE` | `invalid_source` | Invalid | A source reference has an invalid token, or an excerpt is not printable. |
 | `CP_REQ_ISSUE_DUPLICATE_SOURCE` | `duplicate_source` | Invalid | Two source entries cite the same clause. |
 | `CP_REQ_ISSUE_AMBIGUOUS_SOURCE` | `ambiguous_source` | Invalid | More than one source clause matches a condition name. |
@@ -171,19 +177,28 @@ It reports `ambiguous_source` when more than one source clause matches any condi
 | `CP_REQ_ISSUE_MISSING_MEASUREMENT` | `missing_measurement` | Missing | The measurement is `CP_MEASUREMENT_NONE`. |
 | `CP_REQ_ISSUE_INVALID_MEASUREMENT` | `invalid_measurement` | Invalid | The measurement value is outside the enum. |
 | `CP_REQ_ISSUE_MISSING_LIMIT` | `missing_limit` | Missing | Neither a lower nor an upper limit exists. |
-| `CP_REQ_ISSUE_UNKNOWN_UNIT` | `unknown_unit` | Invalid | The unit is `CP_UNIT_NONE` or unsupported. |
+| `CP_REQ_ISSUE_MISSING_BOUND` | `missing_bound` | Missing | A quantity condition or a stored trace lacks its minimum, its maximum or both. |
+| `CP_REQ_ISSUE_MISSING_VALUE` | `missing_value` | Missing | A quantity object has no `value`. |
+| `CP_REQ_ISSUE_MISSING_UNIT` | `missing_unit` | Missing | A quantity has no unit. The unit is `CP_UNIT_NONE`. |
+| `CP_REQ_ISSUE_UNKNOWN_UNIT` | `unknown_unit` | Invalid | The unit is not supported. |
 | `CP_REQ_ISSUE_INCOMPATIBLE_UNIT` | `incompatible_unit` | Invalid | Units use different dimensions in one limit or range. |
 | `CP_REQ_ISSUE_CONTRADICTORY_RANGE` | `contradictory_range` | Invalid | The lower bound is above the upper bound. |
 | `CP_REQ_ISSUE_VALUE_OVERFLOW` | `value_overflow` | Invalid | Canonical scaling exceeds `int64_t`. |
 | `CP_REQ_ISSUE_MISSING_CASE` | `missing_case` | Missing | The requirement has no operating case. |
+| `CP_REQ_ISSUE_MISSING_OPERATING_POINT` | `missing_operating_point` | Missing | An operating case has no `point`. |
 | `CP_REQ_ISSUE_DUPLICATE_CASE` | `duplicate_case` | Invalid | The same operating point appears more than once. |
 | `CP_REQ_ISSUE_INVALID_OPERATING_POINT` | `invalid_operating_point` | Invalid | The point value is outside the enum. |
 | `CP_REQ_ISSUE_MISSING_CONDITION` | `missing_condition` | Missing | An operating case has no conditions. |
+| `CP_REQ_ISSUE_MISSING_CONDITION_NAME` | `missing_condition_name` | Missing | A condition name is empty. |
+| `CP_REQ_ISSUE_MISSING_CONDITION_KIND` | `missing_condition_kind` | Missing | A condition has a `mode` but no `kind` and no quantity member. |
+| `CP_REQ_ISSUE_MISSING_LOAD_MODE` | `missing_load_mode` | Missing | A `load_mode` condition has no `mode`. |
 | `CP_REQ_ISSUE_DUPLICATE_CONDITION` | `duplicate_condition` | Invalid | Two conditions in one case have the same name. |
 | `CP_REQ_ISSUE_INVALID_CONDITION` | `invalid_condition` | Invalid | A condition name, kind or load mode is invalid. |
 | `CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE` | `ambiguous_load_mode` | Missing | A case is ambiguous about continuous or peak load. |
 | `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE` | `multiple_load_mode` | Invalid | A case has more than one load-mode condition. |
 | `CP_REQ_ISSUE_MISSING_VERIFICATION` | `missing_verification` | Missing | The requirement has no verification method. |
+| `CP_REQ_ISSUE_MISSING_VERIFICATION_NAME` | `missing_verification_name` | Missing | A verification name is empty. |
+| `CP_REQ_ISSUE_MISSING_VERIFICATION_KIND` | `missing_verification_kind` | Missing | A verification method has no `kind`. |
 | `CP_REQ_ISSUE_INVALID_VERIFICATION` | `invalid_verification` | Invalid | A verification name or kind is invalid. |
 | `CP_REQ_ISSUE_DUPLICATE_VERIFICATION` | `duplicate_verification` | Invalid | Two methods have the same name. |
 | `CP_REQ_ISSUE_MISSING_MANDATORY` | `missing_mandatory` | Missing | The requirement does not state `mandatory`. |
@@ -192,6 +207,7 @@ It reports `ambiguous_source` when more than one source clause matches any condi
 | `CP_REQ_ISSUE_TOO_MANY_ITEMS` | `too_many_items` | Invalid | A count field is above its fixed capacity. |
 | `CP_REQ_ISSUE_LIMIT_EXCEEDED` | `limit_exceeded` | Invalid | A set or resolution operation exceeds a capacity. |
 
+The loader also uses `CP_REQ_ISSUE_MISSING_SCHEMA` (`missing_schema`) and `CP_REQ_ISSUE_MISSING_REQUIREMENTS` (`missing_requirements`) for the document, and `CP_REQ_ISSUE_MISSING_SOURCE_EXCERPT` (`missing_source_excerpt`) for stored traces. Their class is Missing. See [Omitted members](#omitted-members).
 Stored resolution traces also use `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_DUPLICATE_RESOLUTION` (`duplicate_resolution`) and `CP_REQ_ISSUE_CONFLICTING_RESOLUTION` (`conflicting_resolution`). Their class is Invalid. See [Stored resolution traces](#stored-resolution-traces).
 Resolution operations also use `CP_REQ_ISSUE_INVALID_ARGUMENT`, `CP_REQ_ISSUE_DUPLICATE_CONDITION`, `CP_REQ_ISSUE_LIMIT_EXCEEDED`, `CP_REQ_ISSUE_MULTIPLE_LOAD_MODE`, `CP_REQ_ISSUE_AMBIGUOUS_SOURCE`, `CP_REQ_ISSUE_UNKNOWN_REQUIREMENT`, `CP_REQ_ISSUE_UNKNOWN_CASE`, `CP_REQ_ISSUE_NOT_AMBIGUOUS`, `CP_REQ_ISSUE_INVALID_LOAD_MODE` and `CP_REQ_ISSUE_MISSING_RESOLUTION_SOURCE`.
 
@@ -291,12 +307,12 @@ Their canonical values must satisfy `min <= max`.
 Equal bounds are valid.
 Compatible scaled current units, such as 1000 mA to 2 A, are valid.
 Both bounds can be absent for a case with no load current condition.
-An enclosing `unit` must agree with any endpoint object `unit` and requires at least one bound.
-A trace that fails these rules fails trace validation with `invalid_resolution`.
+An enclosing `unit` must agree with any endpoint object `unit`.
+A trace with a wrong value fails trace validation with `invalid_resolution`. An omitted member is missing information. See [Omitted members](#omitted-members).
 
 ### Stored resolution traces
 
-After the requirements pass validation, the loader compares each stored trace with them. It rejects the document with `invalid_resolution` and one diagnostic for each contradiction.
+After the requirements pass validation, the loader compares each stored trace with them. It rejects the document with `invalid_resolution` and one diagnostic for each contradiction. The loader does not compare an omitted trace member.
 In these diagnostics, `index` is the position in `resolutions` and `detail` starts with `resolution.`.
 
 | Contradiction | Issue | Detail |
@@ -313,7 +329,14 @@ In these diagnostics, `index` is the position in `resolutions` and `detail` star
 The expected fields are those that `cp_requirement_resolve_load_mode` writes. Bounds compare by canonical value, so 2 A and 2000 mA agree.
 A trace for a case that is still ambiguous is valid when its other fields agree. It does not answer the question. The case stays `NOT CHECKED` until its load mode is set.
 A resolution request for such a case must give the same mode and resolution source as the stored trace. Then the operation applies it and keeps one trace. A different mode or source gives `conflicting_resolution`.
-You can store the `resolutions` of a report in the document together with the selected load mode. The document then loads and gives the same trace.
+You can store the `resolutions` of a report in the document together with the selected load mode, after you convert `min` and `max`.
+A report writes a bound as text or `null`. The document needs a number with a unit. Convert each trace as follows:
+
+- Split the text at its one space. Replace `"3 A"` with `{"value": 3, "unit": "A"}`. The first part is a valid JSON number. Copy it without a change.
+- Remove `min` and `max` when they are `null`. A report gives `null` for both or for none.
+- Keep all other members. They have the same names and values in the report and in the document.
+
+The converted document loads and gives the same trace. The loader rejects a bound that is text or `null` with `invalid_value`.
 
 ## JSON schema
 
@@ -364,15 +387,69 @@ Each requirement entry maps to the typed model:
 Schema rules for `cp_requirements_load`:
 
 - The top-level object has a required `schema` string with value `copperline.requirements/1`, an optional `brief` string path, a required `requirements` array and an optional `resolutions` array. Each object rejects unknown fields and duplicate keys after string decoding.
-- A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and `mandatory`. `mandatory` is a required boolean. The ticket and the specification state no default, so the loader does not assume one. An omitted `mandatory` gives `missing_mandatory` with the requirement ID. A source entry accepts `reference` and optional `excerpt` (default empty). Case entries require `point` and accept `conditions`.
-- A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). An enclosing `unit` must have at least one endpoint in the same object and must equal every endpoint object's `unit`; a different unit is a contradiction, even when the dimensions agree. Limits and conditions reject a contradiction or an unused enclosing `unit` with `invalid_value`. Resolution traces reject them with `invalid_resolution`. Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
+- A requirement entry accepts `id`, `sources`, `subject`, `measurement`, `limits`, `operating_points`, `verification` and `mandatory`. `mandatory` is a required boolean. The ticket and the specification state no default, so the loader does not assume one. An omitted `mandatory` gives `missing_mandatory` with the requirement ID. A source entry accepts an optional `excerpt` (default empty). Case entries require `point` and `conditions`. A source entry requires `reference`.
+- A quantity endpoint is a scalar number or an object with `value` (number) and `unit` (string). A scalar endpoint uses the `unit` field of its enclosing object (`limits`, condition or resolution trace). An enclosing `unit` must equal every endpoint object's `unit`; a different unit is a contradiction, even when the dimensions agree. It does not replace the `unit` of an endpoint object. Limits and conditions reject a contradiction with `invalid_value`. Resolution traces reject it with `invalid_resolution`. An enclosing `unit` without an endpoint means that the bounds are omitted. Limits accept `min`, `max` and optional `unit`; either or both bounds can be present. A condition with no `kind` field or `kind` equal to `quantity` is a quantity condition. A quantity condition uses `min` and `max` with optional `unit`, or a single `value` that sets `min` equal to `max`. A condition with `kind` equal to `load_mode` requires `mode` with value `unspecified`, `continuous` or `peak` and accepts no quantity fields.
 - `verification[]` entries require `name`, `kind` and `required_at`. `kind` is `calculation`, `simulation`, `bench`, `inspection` or `review`. `required_at` is an array of stage names: `schematic` or `production`. The parser converts the array to the stage bit mask. It rejects a repeated stage with `invalid_value`.
-- A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`. When `min` and `max` are present, both use the Current dimension, use compatible units and satisfy `min <= max` after exact canonical conversion. Equal bounds and compatible scaled current units are valid. Both bounds can be absent together. A `unit` with no bounds is invalid. A trace with only one bound, another dimension, incompatible units, a reversed range, an overflowing quantity, a scalar bound without an enclosing `unit` or a conflicting enclosing `unit` fails trace validation with `invalid_resolution`.
+- A `resolutions` array stores `CpResolutionTrace` records with `requirement_id`, `source_reference`, `source_excerpt`, `subject`, `point`, `condition_name`, optional `min` and `max` (both present or both absent), optional `unit`, `resolved_mode` (`continuous` or `peak`) and `resolution_source`. It does not change the original source clauses in `requirements`. When `min` and `max` are present, both use the Current dimension, use compatible units and satisfy `min <= max` after exact canonical conversion. Equal bounds and compatible scaled current units are valid. Both bounds can be absent together. A trace with another dimension, incompatible units, a reversed range, an overflowing quantity or a conflicting enclosing `unit` fails trace validation with `invalid_resolution`. A trace with only one bound, a `unit` without bounds or a scalar bound without an enclosing `unit` lacks information.
 - JSON numbers are converted exactly to `value_micro` with integer arithmetic. The parser removes insignificant leading and trailing zeros, applies the decimal exponent, rejects values that need more than six fractional digits of the stated unit and rejects values outside `int64_t`. For example, `4.75` becomes `4750000` and `2500e-3` becomes `2500000`.
 - The loader rejects duplicate keys after decoding, invalid UTF-8, lone or reversed surrogate pairs, trailing data, unknown fields, unsupported units and invalid enum values. String fields must fit their fixed capacities and reject embedded NUL bytes.
-- After decoding, the loader runs `cp_requirement_set_validate`. It accepts up to 32 diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics. If one stored diagnostic has class Invalid, the status is `invalid_requirement`. If all have class Missing, the status is `missing_information`. If all are `ambiguous_load_mode` and there are more than 32, the status is `limit_exceeded`: the document is not invalid, but it is above a stated limit. Then the loader checks the stored traces.
+- After decoding, the loader runs `cp_requirement_set_validate`. It accepts up to 32 diagnostics of type `ambiguous_load_mode` so an ambiguous document can be questioned and resolved. It rejects all other validation diagnostics. If one diagnostic has class Invalid, the status is `invalid_requirement`. If all have class Missing, the status is `missing_information`. If all are `ambiguous_load_mode` and there are more than 32, the status is `limit_exceeded`: the requirements are not invalid, but they are above a stated limit. These rules use all diagnostics, also those after the first 32. If the requirements are accepted, the loader compares the stored traces with them. If not, it reports only the omitted members of the traces.
+- An omitted required member does not stop the parser. A wrong value anywhere in the document takes precedence over an omission.
 - `cp_requirements_load` clears the output document before parsing. On failure, it clears the document again and returns a status. It never leaves partial requirements, resolutions or brief state.
 - `cp_requirements_load_report` does the same and also gives the diagnostics of a rejected requirement or trace. The report is empty for success and for all other failures.
+
+### Omitted members
+
+An omission is missing information, not invalid input. Each omission gives one diagnostic of class `missing` with the requirement ID and the index. The ID is reported also when `id` is after the incomplete member. If all diagnostics are omissions or open load modes, the category is `missing_information`.
+A value that is present but wrong stays invalid, for example an unknown unit, an unknown point, `null` or a wrong type.
+An empty string for `id`, `reference`, `subject`, `name`, `requirement_id`, `condition_name` or `resolution_source` counts as omitted.
+
+| Omitted member | Issue | Detail |
+| --- | --- | --- |
+| `id` | `missing_id` | `id` |
+| `sources`, or an empty array | `missing_source` | `sources` |
+| `sources[].reference` | `missing_source_reference` | `source.reference` |
+| `subject` | `missing_subject` | `subject` |
+| `measurement` | `missing_measurement` | `measurement` |
+| `limits`, or both `min` and `max` | `missing_limit` | `limits` |
+| `limits.unit` for a scalar bound | `missing_unit` | `limits.unit` |
+| `value` or `unit` of a limit object | `missing_value` or `missing_unit` | `limits.min.value`, `limits.min.unit`, `limits.max.value` or `limits.max.unit` |
+| `operating_points`, or an empty array | `missing_case` | `cases` |
+| `operating_points[].point` | `missing_operating_point` | `case.point` |
+| `conditions`, or an empty array | `missing_condition` | `conditions` |
+| Condition `name` | `missing_condition_name` | `condition.name` |
+| Condition `kind`, when `mode` is present | `missing_condition_kind` | `condition.kind` |
+| Condition `mode` of a `load_mode` | `missing_load_mode` | `condition.mode` |
+| Condition `value`, `min` and `max` together | `missing_bound` | `condition.value` |
+| Condition `min` or `max` alone | `missing_bound` | `condition.min` or `condition.max` |
+| Condition `unit` for a scalar bound | `missing_unit` | `condition.unit` |
+| `value` or `unit` of a condition object | `missing_value` or `missing_unit` | `condition.`, then `min`, `max` or `value`, then `.value` or `.unit` |
+| `verification`, or an empty array | `missing_verification` | `verifications` |
+| Verification `name` | `missing_verification_name` | `verification.name` |
+| Verification `kind` | `missing_verification_kind` | `verification.kind` |
+| `required_at`, or an empty array | `missing_approval_stage` | `verification.stages` |
+| `mandatory` | `missing_mandatory` | `mandatory` |
+
+The optional members are `brief`, `resolutions`, `excerpt` of a source, one of the two limits, `kind` of a quantity condition and an enclosing `unit` that no scalar bound needs.
+
+A stored trace has the same rules. Its index is the position in `resolutions` and its detail is `resolution.` and the member name:
+
+| Omitted trace member | Issue |
+| --- | --- |
+| `requirement_id` | `missing_id` |
+| `source_reference` | `missing_source_reference` |
+| `source_excerpt` | `missing_source_excerpt` |
+| `subject` | `missing_subject` |
+| `point` | `missing_operating_point` |
+| `condition_name` | `missing_condition_name` |
+| `min` or `max` alone | `missing_bound` |
+| `min` and `max` together, when `unit` is present or the case has a load current (detail `resolution.bounds`) | `missing_bound` |
+| `unit` for a scalar bound, or `value` or `unit` of a bound object | `missing_unit` or `missing_value` |
+| `resolved_mode` | `missing_load_mode` |
+| `resolution_source` | `missing_resolution_source` |
+
+`source_reference` and `source_excerpt` must be present, but they can be empty when no source clause matches the condition.
+An omitted `schema` gives `missing_schema` with detail `document.schema`, and an omitted `requirements` gives `missing_requirements` with detail `document.requirements`. They apply to the document, so the ID is empty and the index is 0.
 
 The brief source example in the Phase 1 specification uses a singular `source` string and top-level `conditions`.
 This model supports the same facts with `sources` and `operating_points`. The canonical parser accepts only the `sources` and `operating_points` form. A future compatibility adapter can map the singular form to one source and one `nominal` case.
@@ -392,7 +469,7 @@ cmake -P engine/tests/test_requirements_fixtures.cmake
 
 `engine/tests/test_requirements_json.c` loads all three delivered fixtures through `cp_requirements_load` and checks questions, resolution, trace, units, cases, partial ambiguity, invalid input, limits and cleared output. It also checks trace quantity dimension, ordering and unit rules, orphan traces, repeated approval stages, enclosing unit conflicts for traces, limits and conditions, permutations of bounds and units, string capacity boundaries and the loader token budget. The CTest target `unit_requirements_json` runs it from the source root so the relative fixture paths resolve.
 
-`engine/tests/test_requirements_operation.c` loads the ambiguous and resolved fixtures through the check operation and builds partial-resolution documents in memory. It checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, undeclared operating cases, missing and invalid information by requirement ID and index, the diagnostic capacity, the resistance and capacitance range, contradictory traces, the resolution round trip, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. The CLI tests load the delivered partial fixture. `engine/tests/test_requirements_operation_fixtures.cmake` runs the operation test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts. The CTest target `unit_requirements_operation_fixtures` runs this oracle with a private build-directory output path:
+`engine/tests/test_requirements_operation.c` loads the ambiguous and resolved fixtures through the check operation and builds partial-resolution documents in memory. It checks the structured result, deterministic JSON, requirement-ID evidence binding, missing versus failed evidence, duplicate and unit evidence cases, evidence budgets, undeclared operating cases, missing and invalid information by requirement ID and index, each omitted required member with the ID first and last, wrong values and optional members, the diagnostic capacity with a later invalid item, the resistance and capacitance range, contradictory traces, the resolution round trip, partial resolution with remaining questions, custom mode names, UTF-8 and escaping errors, unset bounds, `brief: null` and failure paths. The CLI tests load the delivered partial fixture. `engine/tests/test_requirements_operation_fixtures.cmake` runs the operation test executable in emit mode and checks the emitted JSON with the CMake JSON parser against the raw fixture facts. The CTest target `unit_requirements_operation_fixtures` runs this oracle with a private build-directory output path:
 
 ```sh
 cmake -DOPERATION_EXE=<test-executable> -DWORK_DIR=<output-dir> -P engine/tests/test_requirements_operation_fixtures.cmake
@@ -440,7 +517,7 @@ It binds one measured quantity to one requirement ID and operating point.
 - `requirement_id`, `point`, `mode` and `resolution_source`: the resolution request. These fields are ignored when `apply_resolution` is false.
 
 `CpRequirementsCheckResult` contains the status, load status, resolution issue, `complete`, `resolution_applied`, `summary`, `error`, `counts`, the decoded document, validation report, questions, evaluation results and the applied trace.
-It is caller-owned and is about 172 KiB. Put it in static or long-lived storage when the stack budget is small.
+It is caller-owned and is about 173 KiB. Put it in static or long-lived storage when the stack budget is small.
 
 The operation runs these steps in order:
 
@@ -494,7 +571,7 @@ Each resolution object has `requirement_id`, `subject`, `point`, `condition_name
 These fields are copied from the typed `CpResolutionTrace`. `min` and `max` are formatted quantities or `null` when no bounds are stored.
 
 Each validation object has `issue`, `requirement_id`, `index`, `detail` and `class`. `issue` is the stable issue name. `class` is `missing` when the document does not give the information and `invalid` when the information is wrong or contradictory.
-`index` is the zero-based position in `requirements`, or in `resolutions` when `detail` starts with `resolution.`. Use it when `requirement_id` is empty, invalid or not unique.
+`index` is the zero-based position in `requirements`, or in `resolutions` when `detail` starts with `resolution.`. It is 0 when `detail` starts with `document.`. Use it when `requirement_id` is empty, invalid or not unique.
 
 An error report has `ok: false`, `complete: false`, `changed: false`, a failure summary, an `error` object, `brief: null` and empty `requirements`, `questions` and `resolutions` arrays.
 When the loader rejects a requirement or a stored trace, `validation` lists up to 32 diagnostics and `counts.validation_issues` is their number. `truncated` is true when there are more diagnostics than the list can hold. For all other errors, `validation` is empty and `truncated` is false. All other counts are zero.
@@ -502,17 +579,19 @@ The `error` object has `category`, `reason` and `message`. `reason` is a stable 
 
 | Category | Meaning |
 | --- | --- |
-| `missing_information` | The document is incomplete, but no reported diagnostic is invalid. `reason` is also `missing_information`. |
-| `limit_exceeded` | The document has more than 32 open load modes. `reason` is also `limit_exceeded`. |
+| `missing_information` | The document is incomplete, but no diagnostic is invalid. This includes diagnostics that the list does not store. `reason` is also `missing_information`. |
+| `limit_exceeded` | The document has more than 32 open load modes and no other diagnostic. `reason` is also `limit_exceeded`. |
 | `invalid_input` | All other rejected input, evidence or resolutions. This includes the other size limits, which have reason `limit_exceeded`. |
 
-A truncated list can hide a diagnostic after the first 32. Correct the reported items and run the check again.
+A truncated list does not store a diagnostic after the first 32, but `category` and `reason` include it. For example, a truncated `invalid_input` report can list only missing items. Correct the reported items and run the check again.
+The loader does not compare stored traces with incomplete requirements. A contradiction can thus appear after you supply the missing information.
 
 These changes to `copperline.requirements.v1` were made before the first release:
 
 - Added: the last field `class` in each validation object, and the issues `missing_mandatory`, `duplicate_resolution` and `conflicting_resolution`.
 - Error reports can have a nonempty `validation`, a nonzero `counts.validation_issues` and `truncated: true`. No field was removed, renamed or moved.
-- A document that only lacks information has category and reason `missing_information`. Before, it had `invalid_input` and `invalid_requirement`. The exit code stays `2`.
+- A document that only lacks information has category and reason `missing_information`. Before, it had `invalid_input` with `invalid_requirement`, `invalid_value`, `invalid_resolution` or `invalid_schema`. The exit code stays `2`.
+- Added: the issues for [omitted members](#omitted-members) and the detail prefix `document.`.
 - The command now rejects input that it accepted before: an omitted `mandatory`, a repeated approval stage, a stored trace that contradicts the requirements, and evidence for an undeclared operating case.
 
 `cp_requirements_check_write_json` returns true when the complete document fits the buffer and is null-terminated.
@@ -593,13 +672,13 @@ Adding `--resolve PWR-01 transient continuous engineer:review-1` to the partial 
 
 `engine/tests/test_requirements_cli.c` covers quantity parsing boundaries, strict option errors before read, help, file errors, path and option value lengths, the delivered fixture reports, `FAIL` precedence beside ambiguity, resolution, deterministic output, null arguments, the 256/257 measure option budget and fixture preservation.
 `engine/tests/case_requirements_cli.cmake` is the installed CLI case registered as `installed_requirements_cli`.
-It checks help, the delivered fixtures, resolution, measurement states, partial-resolution precedence, the exact 131072 byte read boundary, 131073 byte rejection, missing and unreadable file errors, malformed JSON, option errors before read, path and source length limits, ambiguous source refusal, evidence limits, evidence for undeclared cases, missing and invalid information by requirement ID and index, the diagnostic capacity, contradictory stored traces, the resolution round trip, deterministic output and unchanged fixture and work directories.
+It checks help, the delivered fixtures, resolution, measurement states, partial-resolution precedence, the exact 131072 byte read boundary, 131073 byte rejection, missing and unreadable file errors, malformed JSON, option errors before read, path and source length limits, ambiguous source refusal, evidence limits, evidence for undeclared cases, missing and invalid information by requirement ID and index, each omitted required member, the diagnostic capacity with a later invalid item, contradictory stored traces, the resolution round trip, deterministic output and unchanged fixture and work directories.
 
 ### Stack budget, static storage and desktop exception
 
 The adapter uses fixed static storage for the single-threaded desktop CLI:
 
-- `CpRequirementsCheckResult` (about 172 KiB).
+- `CpRequirementsCheckResult` (about 173 KiB).
 - Input text buffer (`CP_REQ_JSON_MAX_BYTES + 1`, 131073 bytes).
 - Output JSON buffer (`CP_REQ_OP_JSON_CAP`, 262144 bytes).
 - Evidence array (`CP_REQ_OP_MAX_EVIDENCE`, 256 entries).
@@ -608,8 +687,8 @@ The adapter is not reentrant. It uses no dynamic allocation, recursion, variable
 File access stays in the platform adapter. All loops have fixed bounds. Validation stays active in release builds.
 Error paths leave the static result initialized and produce an error report.
 
-The operation, loader and core modules use caller-owned storage. `CpRequirementsDocument` is about 160 KiB and `CpRequirementsCheckResult` about 172 KiB. Callers must place these objects in static or long-lived storage or add their size to the caller stack budget.
-Internal frames use bounded automatic storage. The documented per-function internal frame budget is 16384 bytes and the internal call-path budget is below 32768 bytes above caller-owned document and result storage. Measured with GCC 16.2.0 `-O2 -fstack-usage` on the Windows host, the largest single frame was `op_apply_resolution` at 9616 bytes; `op_collect_questions` used 9232 bytes, the loader entry `req_run` 5600 bytes, `cp_requirement_evaluate` 4784 bytes, `cp_requirement_resolve_load_mode` 656 bytes, `cp_requirements_check_write_json` 336 bytes, `cp_requirements_cli_run` 304 bytes and `cp_requirements_check_run` 288 bytes. WSL Clang 21.1.8 `-O2 -fstack-usage` measured `cp_requirements_check_run` at 14056 bytes after inlining, `cp_requirements_load` at 5480 bytes and `cp_requirement_evaluate` at 4760 bytes. After the diagnostics reached the error report, GCC 13.3.0 and Clang 18.1.3 on Ubuntu 24.04 measured similar maxima, `op_apply_resolution` at 9584 bytes and `cp_requirements_check_run` at 14056 bytes. `cp_requirements_load`, which holds an unused report, used 4656 bytes. Recorded stack-usage logs are part of the ticket verification evidence. Tests that place `CpRequirementsCheckResult` or `CpRequirementsDocument` on the stack need at least 256 KiB of stack above the internal frames. The CLI adapter's own frames stay near 0.3 KiB because its large objects are static.
+The operation, loader and core modules use caller-owned storage. `CpRequirementsDocument` is about 160 KiB and `CpRequirementsCheckResult` about 173 KiB. Callers must place these objects in static or long-lived storage or add their size to the caller stack budget.
+Internal frames use bounded automatic storage. The documented per-function internal frame budget is 16384 bytes and the internal call-path budget is below 32768 bytes above caller-owned document and result storage. Measured with GCC 16.2.0 `-O2 -fstack-usage` on the Windows host, the largest single frame was `op_apply_resolution` at 9616 bytes; `op_collect_questions` used 9232 bytes, the loader entry `req_run` 5600 bytes, `cp_requirement_evaluate` 4784 bytes, `cp_requirement_resolve_load_mode` 656 bytes, `cp_requirements_check_write_json` 336 bytes, `cp_requirements_cli_run` 304 bytes and `cp_requirements_check_run` 288 bytes. WSL Clang 21.1.8 `-O2 -fstack-usage` measured `cp_requirements_check_run` at 14056 bytes after inlining, `cp_requirements_load` at 5480 bytes and `cp_requirement_evaluate` at 4760 bytes. After the diagnostics reached the error report, GCC 13.3.0 and Clang 18.1.3 on Ubuntu 24.04 measured similar maxima, `op_apply_resolution` at 9616 bytes and `cp_requirements_check_run` at 14088 bytes. `cp_requirements_load`, which holds an unused report, used 4656 bytes. These two compilers were measured again after the loader reported omitted members. Recorded stack-usage logs are part of the ticket verification evidence. Tests that place `CpRequirementsCheckResult` or `CpRequirementsDocument` on the stack need at least 256 KiB of stack above the internal frames. The CLI adapter's own frames stay near 0.3 KiB because its large objects are static.
 
 Power of Ten rule 5 (assertions): this Desktop target uses explicit checked error returns instead of runtime assertions.
 Record this as a desktop exception note. Do not add an assertion library.
@@ -641,13 +720,13 @@ Header: `engine/src/requirements.h`.
 | `limit_exceeded` | A documented size, depth, token, string or item limit was exceeded, or more than 32 load modes are open. |
 | `duplicate_key` | Two keys in one object decode to the same string. |
 | `unknown_field` | A field is not part of the selected object schema. |
-| `invalid_schema` | The schema field is missing, wrong or malformed at document level. |
-| `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit, an unused or conflicting enclosing unit, or an embedded NUL. |
+| `invalid_schema` | The `schema` field has the wrong value. |
+| `invalid_value` | A value has the wrong type, an invalid enum, an invalid unit, a conflicting enclosing unit, contradictory condition members, or an embedded NUL. |
 | `number_precision` | A decimal number cannot be represented exactly in millionths. |
 | `number_overflow` | A decimal number does not fit `int64_t` in millionths. |
 | `invalid_requirement` | Typed requirement validation reported an issue of class Invalid. |
-| `missing_information` | Typed requirement validation reported only issues of class Missing, and not only ambiguous load modes. |
-| `invalid_resolution` | A resolution trace is missing required fields or fails trace validation, including quantity dimension, ordering, unit conflicts, unused unit and overflow, or it contradicts the requirements. |
+| `missing_information` | The document, its requirements or its stored traces have only issues of class Missing, and not only ambiguous load modes. |
+| `invalid_resolution` | A resolution trace fails trace validation, including quantity dimension, ordering, unit conflicts and overflow, or it contradicts the requirements. |
 
 The modules use fixed storage. They do not allocate memory, use recursion, call the operating system or depend on the network.
 Each loop has a fixed bound. Validation stays active in release builds.
@@ -694,11 +773,11 @@ The caller owns all structures and checks each result. On failure, `cp_requireme
 | CLI quantity fractional digits | 6 |
 | CLI input read limit | 131072 bytes (131073 byte buffer) |
 | CLI static JSON output buffer | 262144 bytes |
-| Internal requirement frame budget | 16384 bytes per function (measured maxima 9616 bytes GCC, 14056 bytes Clang) |
+| Internal requirement frame budget | 16384 bytes per function (measured maxima 9616 bytes GCC, 14088 bytes Clang) |
 | Internal requirement call-path budget | Below 32768 bytes above caller-owned document and result storage |
 
 `CpRequirementsDocument` is caller-owned and is about 160 KiB including its 32 requirement slots and 32 resolution traces. Place it according to the caller's documented stack budget or keep it in static or long-lived storage.
-`CpRequirementsCheckResult` embeds the document and derived results. It is about 172 KiB and uses the same ownership rule.
+`CpRequirementsCheckResult` embeds the document and derived results. It is about 173 KiB and uses the same ownership rule.
 The CLI adapter keeps this result and the other large CLI buffers in static storage because the desktop CLI is single-threaded and non-reentrant.
 
 ## Integration boundary

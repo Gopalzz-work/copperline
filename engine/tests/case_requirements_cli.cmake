@@ -353,7 +353,8 @@ cp_req_run(out err res check requirements "${missing_file}" ${budget_args})
 cp_req_expect_error("${res}" "${out}" "2" "limit_exceeded" "Too many --measure options." "measure option budget before read")
 
 # A report's single diagnostic names the requirement, its index and the issue.
-# "class" separates missing information from invalid input.
+# "class" separates missing information from invalid input. An optional last
+# argument is the expected detail.
 function(cp_req_expect_diagnostic document measure category reason issue id index class label)
   file(WRITE "${base}/reject.json" "${document}")
   cp_req_run(out err res check requirements "${base}/reject.json" ${measure})
@@ -376,6 +377,9 @@ function(cp_req_expect_diagnostic document measure category reason issue id inde
   cp_json_assert_eq("${out}" "${id}" "${label}: requirement ID" validation 0 requirement_id)
   cp_json_assert_eq("${out}" "${index}" "${label}: index" validation 0 index)
   cp_json_assert_eq("${out}" "${class}" "${label}: class" validation 0 class)
+  if(ARGC GREATER 9)
+    cp_json_assert_eq("${out}" "${ARGV9}" "${label}: detail" validation 0 detail)
+  endif()
 endfunction()
 
 # Evidence for an operating case that the requirement does not declare is
@@ -408,19 +412,96 @@ cp_json_assert_eq("${out}" "pass" "declared nominal evidence state" requirements
 file(READ "${fixture_dir}/requirements-resolved.json" resolved_raw)
 string(JSON first_requirement GET "${resolved_raw}" requirements 0)
 string(JSON second_requirement SET "${first_requirement}" id "\"SEC-02\"")
+# Omit each required member. The fixture has quantity objects in "limits" and
+# an enclosing unit in each quantity condition.
 foreach(row
-    "limits|missing_limit" "sources|missing_source"
-    "verification|missing_verification" "mandatory|missing_mandatory")
+    "id|missing_id|id"
+    "sources|missing_source|sources"
+    "sources 0 reference|missing_source_reference|source.reference"
+    "subject|missing_subject|subject"
+    "measurement|missing_measurement|measurement"
+    "limits|missing_limit|limits"
+    "limits min value|missing_value|limits.min.value"
+    "limits min unit|missing_unit|limits.min.unit"
+    "limits max value|missing_value|limits.max.value"
+    "limits max unit|missing_unit|limits.max.unit"
+    "operating_points|missing_case|cases"
+    "operating_points 0 point|missing_operating_point|case.point"
+    "operating_points 0 conditions|missing_condition|conditions"
+    "operating_points 0 conditions 0 name|missing_condition_name|condition.name"
+    "operating_points 0 conditions 0 min|missing_bound|condition.min"
+    "operating_points 0 conditions 0 max|missing_bound|condition.max"
+    "operating_points 0 conditions 0 unit|missing_unit|condition.unit"
+    "operating_points 0 conditions 3 kind|missing_condition_kind|condition.kind"
+    "operating_points 0 conditions 3 mode|missing_load_mode|condition.mode"
+    "verification|missing_verification|verifications"
+    "verification 0 name|missing_verification_name|verification.name"
+    "verification 0 kind|missing_verification_kind|verification.kind"
+    "verification 0 required_at|missing_approval_stage|verification.stages"
+    "mandatory|missing_mandatory|mandatory")
   string(REPLACE "|" ";" row "${row}")
   list(GET row 0 member)
   list(GET row 1 issue)
-  string(JSON partial REMOVE "${second_requirement}" ${member})
+  list(GET row 2 detail)
+  set(id "SEC-02")
+  if(member STREQUAL "id")
+    set(id "")
+  endif()
+  string(REPLACE " " ";" path "${member}")
+  string(JSON partial REMOVE "${second_requirement}" ${path})
   string(JSON document SET "${resolved_raw}" requirements 1 "${partial}")
-  cp_req_expect_diagnostic("${document}" "${measure_nominal}" missing_information missing_information ${issue} SEC-02 1 missing "${issue}")
+  cp_req_expect_diagnostic("${document}" "${measure_nominal}" missing_information missing_information ${issue} "${id}" 1 missing "omitted ${member}" "${detail}")
 endforeach()
-string(JSON partial REMOVE "${second_requirement}" id)
+string(JSON partial SET "${second_requirement}" limits "{\"min\":1,\"max\":2}")
 string(JSON document SET "${resolved_raw}" requirements 1 "${partial}")
-cp_req_expect_diagnostic("${document}" "" missing_information missing_information missing_id "" 1 missing "missing ID reports the index")
+cp_req_expect_diagnostic("${document}" "" missing_information missing_information missing_unit SEC-02 1 missing "scalar limits without unit" limits.unit)
+
+# Omit each required member of the document and of a stored trace.
+foreach(member schema requirements)
+  string(JSON document REMOVE "${resolved_raw}" ${member})
+  cp_req_expect_diagnostic("${document}" "" missing_information missing_information missing_${member} "" 0 missing "omitted ${member}" document.${member})
+endforeach()
+foreach(row
+    "requirement_id|missing_id" "source_reference|missing_source_reference"
+    "source_excerpt|missing_source_excerpt" "subject|missing_subject"
+    "point|missing_operating_point" "condition_name|missing_condition_name"
+    "min|missing_bound" "max|missing_bound"
+    "resolved_mode|missing_load_mode"
+    "resolution_source|missing_resolution_source")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 member)
+  list(GET row 1 issue)
+  set(id "PWR-01")
+  if(member STREQUAL "requirement_id")
+    set(id "")
+  endif()
+  string(JSON document REMOVE "${resolved_raw}" resolutions 0 ${member})
+  cp_req_expect_diagnostic("${document}" "" missing_information missing_information ${issue} "${id}" 0 missing "omitted trace ${member}" resolution.${member})
+endforeach()
+
+# A wrong value stays invalid input. Optional members can be omitted.
+foreach(row
+    "limits min unit|\"furlong\"" "operating_points 0 point|\"peak\""
+    "operating_points 0 conditions 3 mode|\"magic\""
+    "verification 0 kind|7" "sources 0 reference|null")
+  string(REPLACE "|" ";" row "${row}")
+  list(GET row 0 member)
+  list(GET row 1 value)
+  string(REPLACE " " ";" path "${member}")
+  string(JSON partial SET "${second_requirement}" ${path} "${value}")
+  string(JSON document SET "${resolved_raw}" requirements 1 "${partial}")
+  file(WRITE "${base}/reject.json" "${document}")
+  cp_req_run(out err res check requirements "${base}/reject.json")
+  cp_req_expect_error("${res}" "${out}" "2" "invalid_value" "Requirements input rejected: invalid_value." "wrong ${member}")
+endforeach()
+foreach(member "sources 0 excerpt" "limits min" "limits max")
+  string(REPLACE " " ";" path "${member}")
+  string(JSON partial REMOVE "${second_requirement}" ${path})
+  string(JSON document SET "${resolved_raw}" requirements 1 "${partial}")
+  file(WRITE "${base}/reject.json" "${document}")
+  cp_req_run(out err res check requirements "${base}/reject.json")
+  cp_req_expect_ok("${res}" "${out}" "optional ${member}")
+endforeach()
 string(JSON document SET "${resolved_raw}" requirements 1 "${first_requirement}")
 cp_req_expect_diagnostic("${document}" "${measure_nominal}" invalid_input invalid_requirement duplicate_id PWR-01 1 invalid "duplicate ID")
 string(JSON partial SET "${second_requirement}" limits "{\"min\":1,\"max\":2,\"unit\":\"A\"}")
@@ -468,6 +549,24 @@ cp_json_assert_eq("${out17}" "32" "34 ambiguous cases diagnostics" counts valida
 cp_json_assert_eq("${out17}" "AMB-16" "34 ambiguous cases last stored ID" validation 31 requirement_id)
 cp_json_assert_eq("${out17}" "15" "34 ambiguous cases last stored index" validation 31 index)
 
+# An item after the stored diagnostics still sets the category.
+string(JSON late_invalid SET "${first_requirement}" id "\"BAD 1\"")
+string(JSON late_missing REMOVE "${first_requirement}" limits)
+foreach(kind invalid missing)
+  string(JSON document SET "${ambiguous_raw}" requirements "[${items},${late_${kind}}]")
+  file(WRITE "${base}/reject.json" "${document}")
+  cp_req_run(out err res check requirements "${base}/reject.json")
+  cp_assert_eq("${res}" "2" "late ${kind} item exit")
+  cp_json_assert_on("${out}" "late ${kind} item truncated" truncated)
+  cp_json_assert_eq("${out}" "ambiguous_load_mode" "late ${kind} item is not stored" validation 31 issue)
+  if(kind STREQUAL "invalid")
+    cp_json_assert_eq("${out}" "invalid_input" "late invalid item category" error category)
+    cp_json_assert_eq("${out}" "invalid_requirement" "late invalid item reason" error reason)
+  else()
+    cp_json_assert_eq("${out}" "missing_information" "late missing item category" error category)
+  endif()
+endforeach()
+
 # A stored trace must agree with the requirement that it describes.
 foreach(row
     "requirement_id|\"NOPE\"|unknown_requirement|NOPE"
@@ -493,18 +592,34 @@ string(JSON document SET "${ambiguous_raw}" resolutions "[${trace}]")
 string(JSON document SET "${document}" resolutions 0 point "\"transient\"")
 cp_req_expect_diagnostic("${document}" "" invalid_input invalid_resolution unknown_case PWR-01 0 invalid "stored trace for an undeclared case")
 
+# Convert a reported resolution to a document trace, as docs/requirements.md
+# describes: "2 A" becomes {"value":2,"unit":"A"} and a null bound is removed.
+function(cp_req_trace_to_input out_var trace)
+  foreach(bound min max)
+    string(JSON type TYPE "${trace}" ${bound})
+    if(type STREQUAL "NULL")
+      string(JSON trace REMOVE "${trace}" ${bound})
+      continue()
+    endif()
+    string(JSON text GET "${trace}" ${bound})
+    if(NOT text MATCHES "^(-?[0-9.]+) ([A-Za-z]+)$")
+      message(FATAL_ERROR "round trip bound is not a quantity: ${text}")
+    endif()
+    string(JSON trace SET "${trace}" ${bound} "{\"value\":${CMAKE_MATCH_1},\"unit\":\"${CMAKE_MATCH_2}\"}")
+  endforeach()
+  set(${out_var} "${trace}" PARENT_SCOPE)
+endfunction()
+
 # Store a reported resolution back. The trace loads, the question stays open
 # until the case has a load mode, and --resolve cannot contradict the trace.
 cp_req_run(out err res check requirements "${fixture_dir}/requirements-ambiguous.json" ${resolve_nominal})
 cp_req_expect_ok("${res}" "${out}" "round trip source")
 string(JSON reported GET "${out}" resolutions 0)
-foreach(bound min max)
-  string(JSON text GET "${reported}" ${bound})
-  if(NOT text MATCHES "^([0-9.]+) ([A-Za-z]+)$")
-    message(FATAL_ERROR "round trip bound is not a quantity: ${text}")
-  endif()
-  string(JSON reported SET "${reported}" ${bound} "{\"value\":${CMAKE_MATCH_1},\"unit\":\"${CMAKE_MATCH_2}\"}")
-endforeach()
+string(JSON document SET "${ambiguous_raw}" resolutions "[${reported}]")
+file(WRITE "${base}/round-trip.json" "${document}")
+cp_req_run(out err res check requirements "${base}/round-trip.json")
+cp_req_expect_error("${res}" "${out}" "2" "invalid_value" "Requirements input rejected: invalid_value." "reported bounds need the documented conversion")
+cp_req_trace_to_input(reported "${reported}")
 string(JSON document SET "${ambiguous_raw}" resolutions "[${reported}]")
 file(WRITE "${base}/round-trip.json" "${document}")
 cp_req_run(out err res check requirements "${base}/round-trip.json")
@@ -525,6 +640,25 @@ cp_req_run(out err res check requirements "${base}/round-trip.json" ${measure_no
 cp_req_expect_ok("${res}" "${out}" "round trip resolved document")
 cp_json_assert_eq("${out}" "0" "round trip resolved questions" counts questions)
 cp_json_assert_eq("${out}" "pass" "round trip resolved state" requirements 0 state)
+
+# The same conversion works for a case without a load current and for a
+# fractional bound.
+foreach(conditions
+    "{\"name\":\"mode\",\"kind\":\"load_mode\",\"mode\":\"unspecified\"}"
+    "{\"name\":\"load\",\"min\":-0.5,\"max\":2.5,\"unit\":\"mA\"}")
+  string(JSON document SET "${ambiguous_raw}" requirements 0 operating_points 0 conditions "[${conditions}]")
+  file(WRITE "${base}/round-trip.json" "${document}")
+  cp_req_run(out err res check requirements "${base}/round-trip.json" ${resolve_nominal})
+  cp_req_expect_ok("${res}" "${out}" "round trip variant source")
+  string(JSON expected GET "${out}" resolutions 0)
+  cp_req_trace_to_input(reported "${expected}")
+  string(JSON document SET "${document}" resolutions "[${reported}]")
+  file(WRITE "${base}/round-trip.json" "${document}")
+  cp_req_run(out err res check requirements "${base}/round-trip.json")
+  cp_req_expect_ok("${res}" "${out}" "round trip variant")
+  string(JSON stored GET "${out}" resolutions 0)
+  cp_assert_eq("${stored}" "${expected}" "round trip variant gives the same trace")
+endforeach()
 file(REMOVE "${base}/reject.json" "${base}/round-trip.json")
 
 # No source file or working directory change was left by any command.

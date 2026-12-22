@@ -19,9 +19,12 @@ typedef struct {
     char key[REQ_KEY_CAP];
 } ReqReader;
 
+/* An endpoint object can omit its value or its unit. */
 typedef struct {
     bool present;
     bool scalar;
+    bool has_value;
+    bool has_unit;
     int64_t value_micro;
     CpUnit unit;
 } ReqEndpoint;
@@ -612,11 +615,10 @@ static bool req_parse_endpoint_object_body(ReqReader *reader,
     if (!ended) {
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
-    if ((seen & 3ULL) != 3ULL) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
-    }
     endpoint->present = true;
     endpoint->scalar = false;
+    endpoint->has_value = (bool)((seen & 1ULL) != 0ULL);
+    endpoint->has_unit = (bool)((seen & 2ULL) != 0ULL);
     endpoint->value_micro = value;
     endpoint->unit = unit;
     return true;
@@ -640,16 +642,37 @@ static bool req_parse_endpoint(ReqReader *reader, ReqEndpoint *endpoint)
     return req_parse_endpoint_object_body(reader, endpoint);
 }
 
+_Static_assert(CP_OMIT_MIN_UNIT == CP_OMIT_MIN_VALUE * 2
+                   && CP_OMIT_MAX_UNIT == CP_OMIT_MAX_VALUE * 2
+                   && CP_OMIT_VALUE_UNIT == CP_OMIT_VALUE_VALUE * 2,
+               "The unit bit of an endpoint follows its value bit.");
+
+/* The members that a present endpoint omits. A scalar needs the enclosing
+ * unit. An object needs its own value and unit. */
+static unsigned req_endpoint_omissions(const ReqEndpoint *endpoint,
+                                       bool has_parent, CpOmission value_bit)
+{
+    if (!endpoint->present) {
+        return 0U;
+    }
+    if (endpoint->scalar) {
+        return has_parent ? 0U : (unsigned)CP_OMIT_UNIT;
+    }
+    unsigned omitted = endpoint->has_value ? 0U : (unsigned)value_bit;
+    if (!endpoint->has_unit) {
+        omitted |= (unsigned)value_bit * 2U;
+    }
+    return omitted;
+}
+
+/* Copy an endpoint and refuse a unit conflict. An omitted unit stays unset. */
 static bool req_resolve_endpoint(ReqReader *reader, const ReqEndpoint *endpoint,
                                  bool has_parent, CpUnit parent_unit,
                                  CpQuantity *out,
                                  CpRequirementsLoadStatus invalid_status)
 {
-    if (endpoint->scalar) {
-        if (!has_parent) {
-            return req_fail(reader, invalid_status);
-        }
-    } else if (has_parent && endpoint->unit != parent_unit) {
+    if (!endpoint->scalar && has_parent && endpoint->has_unit
+        && endpoint->unit != parent_unit) {
         return req_fail(reader, invalid_status);
     }
     out->value_micro = endpoint->value_micro;
@@ -723,15 +746,37 @@ static bool req_build_mode_condition(ReqReader *reader,
                                      CpCondition *condition,
                                      const ReqConditionParse *state)
 {
-    if (!state->mode_present || state->min.present || state->max.present
+    if (state->min.present || state->max.present
         || state->single.present || state->has_parent) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
     }
     condition->kind = CP_CONDITION_LOAD_MODE;
     condition->load_mode = state->mode;
+    condition->omitted = (state->kind_present ? 0U : (unsigned)CP_OMIT_KIND)
+        | (state->mode_present ? 0U : (unsigned)CP_OMIT_MODE);
     condition->min.unit = CP_UNIT_NONE;
     condition->max.unit = CP_UNIT_NONE;
     return true;
+}
+
+/* The members that a required range omits. */
+static unsigned req_range_omissions(const ReqEndpoint *min_ep, // NOLINT(bugprone-easily-swappable-parameters)
+                                    const ReqEndpoint *max_ep,
+                                    bool has_parent)
+{
+    if (!min_ep->present && !max_ep->present) {
+        return (unsigned)CP_OMIT_VALUE;
+    }
+    unsigned omitted = req_endpoint_omissions(min_ep, has_parent,
+                                              CP_OMIT_MIN_VALUE)
+        | req_endpoint_omissions(max_ep, has_parent, CP_OMIT_MAX_VALUE);
+    if (!min_ep->present) {
+        omitted |= (unsigned)CP_OMIT_MIN;
+    }
+    if (!max_ep->present) {
+        omitted |= (unsigned)CP_OMIT_MAX;
+    }
+    return omitted;
 }
 
 static bool req_build_quantity_condition(ReqReader *reader,
@@ -753,11 +798,12 @@ static bool req_build_quantity_condition(ReqReader *reader,
             return false;
         }
         condition->max = condition->min;
+        condition->omitted = req_endpoint_omissions(
+            &state->single, state->has_parent, CP_OMIT_VALUE_VALUE);
         return true;
     }
-    if (!state->min.present || !state->max.present) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
-    }
+    condition->omitted = req_range_omissions(&state->min, &state->max,
+                                             state->has_parent);
     if (!req_resolve_endpoint(reader, &state->min, state->has_parent,
                               state->parent_unit, &condition->min,
                               CP_REQ_LOAD_INVALID_VALUE)) {
@@ -803,7 +849,12 @@ static bool req_parse_condition_body(ReqReader *reader,
     if (!ended) {
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
-    if (state.kind_present && state.kind_load) {
+    /* A mode without a kind is a load mode when no quantity member is
+     * present. Otherwise the members contradict each other. */
+    bool mode_only = (bool)(!state.kind_present && state.mode_present
+                            && !state.min.present && !state.max.present
+                            && !state.single.present && !state.has_parent);
+    if (state.kind_load || mode_only) {
         return req_build_mode_condition(reader, condition, &state);
     }
     return req_build_quantity_condition(reader, condition, &state);
@@ -877,7 +928,7 @@ static bool req_parse_case_body(ReqReader *reader,
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
     if ((seen & 1ULL) == 0ULL) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
+        operating_case->omitted = (unsigned)CP_OMIT_POINT;
     }
     return true;
 }
@@ -1058,7 +1109,7 @@ static bool req_parse_verification_body(ReqReader *reader,
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
     if ((seen & 2ULL) == 0ULL) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
+        method->omitted = (unsigned)CP_OMIT_KIND;
     }
     return true;
 }
@@ -1112,10 +1163,11 @@ static bool req_limits_field(ReqReader *reader, size_t index,
 static bool req_resolve_limits(ReqReader *reader, CpLimit *limit,
                                const ReqLimitParse *state)
 {
-    if (state->has_parent && !state->min.present && !state->max.present) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_VALUE);
-    }
     req_zero(limit, sizeof *limit);
+    limit->omitted = req_endpoint_omissions(&state->min, state->has_parent,
+                                            CP_OMIT_MIN_VALUE)
+        | req_endpoint_omissions(&state->max, state->has_parent,
+                                 CP_OMIT_MAX_VALUE);
     limit->min.unit = CP_UNIT_NONE;
     limit->max.unit = CP_UNIT_NONE;
     if (state->min.present) {
@@ -1380,18 +1432,10 @@ static bool req_trace_quantities(ReqReader *reader, CpResolutionTrace *trace,
                                  const ReqEndpoint *max_ep, bool has_parent,
                                  CpUnit parent_unit)
 {
-    if (min_ep->present != max_ep->present) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
-    }
-    if (!min_ep->present) {
-        if (has_parent) {
-            return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
-        }
-        trace->min.value_micro = 0;
-        trace->min.unit = CP_UNIT_NONE;
-        trace->max.value_micro = 0;
-        trace->max.unit = CP_UNIT_NONE;
-        return true;
+    /* Both bounds are optional together. One bound, or a unit for bounds,
+     * requires the others. */
+    if (min_ep->present || max_ep->present || has_parent) {
+        trace->omitted |= req_range_omissions(min_ep, max_ep, has_parent);
     }
     if (!req_resolve_endpoint(reader, min_ep, has_parent, parent_unit,
                               &trace->min, CP_REQ_LOAD_INVALID_RESOLUTION)
@@ -1403,40 +1447,49 @@ static bool req_trace_quantities(ReqReader *reader, CpResolutionTrace *trace,
     return true;
 }
 
-static bool req_trace_quantities_ok(const CpResolutionTrace *trace)
+/* An absent bound or unit is not wrong. It is reported as an omission. */
+static bool req_trace_bound_ok(const CpQuantity *bound)
 {
-    bool has_min = (bool)(trace->min.unit != CP_UNIT_NONE);
-    bool has_max = (bool)(trace->max.unit != CP_UNIT_NONE);
-    if (has_min != has_max) {
-        return false;
-    }
-    if (!has_min) {
+    if (bound->unit == CP_UNIT_NONE) {
         return true;
     }
     CpDimension dimension = CP_DIM_NONE;
-    int order = 0;
-    if (!cp_unit_dimension(trace->min.unit, &dimension)
-        || dimension != CP_DIM_CURRENT) {
+    int64_t canonical = 0;
+    return (bool)(cp_unit_dimension(bound->unit, &dimension)
+                  && dimension == CP_DIM_CURRENT
+                  && cp_quantity_canonical(bound, &canonical));
+}
+
+static bool req_trace_quantities_ok(const CpResolutionTrace *trace)
+{
+    if (!req_trace_bound_ok(&trace->min) || !req_trace_bound_ok(&trace->max)) {
         return false;
     }
+    if (trace->min.unit == CP_UNIT_NONE
+        || (trace->omitted & (unsigned)CP_OMIT_ANY_BOUND) != 0U) {
+        return true;
+    }
+    int order = 0;
     return (bool)(cp_quantity_compare(&trace->min, &trace->max, &order)
                   && order <= 0);
 }
 
 static bool req_trace_semantics(ReqReader *reader, const CpResolutionTrace *trace)
 {
-    if (!req_id_ok(trace->requirement_id)
+    bool has_id = (bool)(trace->requirement_id[0] != '\0');
+    if ((has_id && !req_id_ok(trace->requirement_id))
         || !req_text_ok(trace->source_reference,
                         CP_REQ_SOURCE_CAP, true, false)
         || !req_text_ok(trace->source_excerpt, CP_REQ_EXCERPT_CAP, true, true)
-        || !req_text_ok(trace->subject, CP_REQ_SUBJECT_CAP, false, true)
+        || !req_text_ok(trace->subject, CP_REQ_SUBJECT_CAP, true, true)
         || !req_text_ok(trace->condition_name,
-                        CP_REQ_CONDITION_CAP, false, false)
+                        CP_REQ_CONDITION_CAP, true, false)
         || !req_text_ok(trace->resolution_source,
-                        CP_REQ_SOURCE_CAP, false, false)) {
+                        CP_REQ_SOURCE_CAP, true, false)) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
-    if (trace->resolved_mode != CP_LOAD_MODE_CONTINUOUS
+    if ((trace->omitted & (unsigned)CP_OMIT_MODE) == 0U
+        && trace->resolved_mode != CP_LOAD_MODE_CONTINUOUS
         && trace->resolved_mode != CP_LOAD_MODE_PEAK) {
         return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
@@ -1444,6 +1497,34 @@ static bool req_trace_semantics(ReqReader *reader, const CpResolutionTrace *trac
         return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
     }
     return true;
+}
+
+/* Empty text gives no information, so it counts as omitted. Only the source
+ * clause can be empty, because a condition can have no clause. */
+static unsigned req_trace_omissions(const CpResolutionTrace *trace,
+                                    unsigned long long seen)
+{
+    const struct {
+        bool omitted;
+        CpOmission omission;
+    } members[] = {
+        {(bool)(trace->requirement_id[0] == '\0'), CP_OMIT_ID},
+        {(bool)((seen & (1ULL << 1U)) == 0ULL), CP_OMIT_SOURCE_REFERENCE},
+        {(bool)((seen & (1ULL << 2U)) == 0ULL), CP_OMIT_SOURCE_EXCERPT},
+        {(bool)(trace->subject[0] == '\0'), CP_OMIT_SUBJECT},
+        {(bool)((seen & (1ULL << 4U)) == 0ULL), CP_OMIT_POINT},
+        {(bool)(trace->condition_name[0] == '\0'), CP_OMIT_CONDITION_NAME},
+        {(bool)((seen & (1ULL << 8U)) == 0ULL), CP_OMIT_MODE},
+        {(bool)(trace->resolution_source[0] == '\0'),
+         CP_OMIT_RESOLUTION_SOURCE}
+    };
+    unsigned omitted = 0U;
+    for (size_t i = 0U; i < sizeof members / sizeof members[0]; ++i) {
+        if (members[i].omitted) {
+            omitted |= (unsigned)members[i].omission;
+        }
+    }
+    return omitted;
 }
 
 static bool req_parse_trace_body(ReqReader *reader, CpResolutionTrace *trace)
@@ -1487,12 +1568,7 @@ static bool req_parse_trace_body(ReqReader *reader, CpResolutionTrace *trace)
     if (!ended) {
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
-    unsigned long long required = (1ULL << 0U) | (1ULL << 1U)
-        | (1ULL << 2U) | (1ULL << 3U) | (1ULL << 4U) | (1ULL << 5U)
-        | (1ULL << 8U) | (1ULL << 9U);
-    if ((seen & required) != required) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
-    }
+    trace->omitted = req_trace_omissions(trace, seen);
     if (!req_trace_quantities(reader, trace, &min_ep, &max_ep, has_parent,
                               parent_unit)) {
         return false;
@@ -1600,29 +1676,26 @@ static bool req_parse_document_body(ReqReader *reader,
     if (!ended) {
         return req_fail(reader, CP_REQ_LOAD_LIMIT_EXCEEDED);
     }
-    if ((seen & 1ULL) == 0ULL || (seen & 4ULL) == 0ULL) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_SCHEMA);
+    if ((seen & 1ULL) == 0ULL) {
+        document->omitted |= (unsigned)CP_OMIT_SCHEMA;
+    }
+    if ((seen & 4ULL) == 0ULL) {
+        document->omitted |= (unsigned)CP_OMIT_REQUIREMENTS;
     }
     return true;
 }
 
-/* Classify a rejected report. One invalid value makes the document invalid.
- * Otherwise the document only lacks information. Ambiguous load modes alone
- * are acceptable until they exceed the diagnostic capacity. */
+/* Classify a report by all its diagnostics, also those that the list does not
+ * store. One invalid value makes the document invalid. Otherwise the document
+ * only lacks information. Ambiguous load modes alone are acceptable until they
+ * exceed the diagnostic capacity. */
 static CpRequirementsLoadStatus req_report_status(
     const CpRequirementReport *report)
 {
-    bool missing = false;
-    for (size_t i = 0U; i < report->count && i < CP_REQ_MAX_DIAGNOSTICS;
-         ++i) {
-        CpRequirementIssue issue = report->items[i].issue;
-        if (!cp_requirement_issue_is_missing(issue)) {
-            return CP_REQ_LOAD_INVALID_REQUIREMENT;
-        }
-        missing = (bool)(missing
-                         || issue != CP_REQ_ISSUE_AMBIGUOUS_LOAD_MODE);
+    if (report->has_invalid) {
+        return CP_REQ_LOAD_INVALID_REQUIREMENT;
     }
-    if (missing) {
+    if (report->has_missing) {
         return CP_REQ_LOAD_MISSING_INFORMATION;
     }
     return report->truncated ? CP_REQ_LOAD_LIMIT_EXCEEDED : CP_REQ_LOAD_OK;
@@ -1632,16 +1705,20 @@ static bool req_validate_document(ReqReader *reader,
                                   const CpRequirementsDocument *document,
                                   CpRequirementReport *report)
 {
-    if (!cp_requirement_set_validate(&document->requirements, report)) {
-        CpRequirementsLoadStatus status = req_report_status(report);
-        if (status != CP_REQ_LOAD_OK) {
-            return req_fail(reader, status);
-        }
+    (void)cp_requirement_set_validate(&document->requirements, report);
+    cp_requirements_document_omissions(document->omitted, report);
+    if (req_report_status(report) != CP_REQ_LOAD_OK) {
+        /* A trace is not compared with rejected requirements. */
+        cp_resolution_traces_omissions(document->resolutions,
+                                       document->resolution_count, report);
+        return req_fail(reader, req_report_status(report));
     }
     if (!cp_resolution_traces_validate(&document->requirements,
                                        document->resolutions,
                                        document->resolution_count, report)) {
-        return req_fail(reader, CP_REQ_LOAD_INVALID_RESOLUTION);
+        return req_fail(reader, report->has_invalid
+                                    ? CP_REQ_LOAD_INVALID_RESOLUTION
+                                    : CP_REQ_LOAD_MISSING_INFORMATION);
     }
     return true;
 }

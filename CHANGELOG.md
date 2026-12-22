@@ -18,6 +18,7 @@
 - Added typed engineering requirements validation, the shared bounded JSON scanner, the requirements JSON loader, the read-only `copperline check requirements` command with deterministic machine reports, question and resolution traceability, fixture oracles and the installed CTest case. [Issue #6](https://github.com/Gopalzz-work/copperline/issues/6).
 - Corrected output to a POSIX pipe without a reader for all commands: they return exit 1 instead of ending by SIGPIPE, and `kicad-cli` keeps the signal disposition of the caller. Requirement evaluation with invalid arguments now replaces an earlier result with `NOT CHECKED`.
 - Corrected the requirements check. Evidence for an undeclared operating case and stored resolutions that contradict the requirements are refused. Rejected documents list each issue by requirement ID and index, and missing information is separate from invalid input. The `mandatory` field is now required.
+- Corrected the requirements check for omitted members. Each omitted required member of a requirement, a stored resolution or the document is reported as missing information with its ID and index, and not as `invalid_value`, `invalid_requirement`, `invalid_resolution` or `invalid_schema`. The error category now includes issues after the first 32. The documentation gives the exact conversion for storing a reported resolution.
 
 ### Changed
 
