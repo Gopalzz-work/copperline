@@ -812,4 +812,17 @@ if(BUILD_TESTING)
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
   endif()
+
+  # The long cases start first, so that no processor waits for one of them at
+  # the end. This changes only the order.
+  foreach(_long_case IN ITEMS installed_schematic_real_numbers
+      unit_cmake_config installed_qualification installed_real_part_evidence
+      installed_schematic_real_local installed_schematic_real_check
+      installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
+      installed_schematic_real_kicad installed_part_evidence
+      installed_schematic installed_mcp installed_schematic_review)
+    if(TEST ${_long_case})
+      set_tests_properties(${_long_case} PROPERTIES COST 100)
+    endif()
+  endforeach()
 endif()

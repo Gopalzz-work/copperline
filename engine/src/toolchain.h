@@ -43,4 +43,11 @@ bool cp_recorded_profile_parse(const char *text, size_t len,
 bool cp_toolchain_resolve(CpToolchain *toolchain, const char *project_root,
                           CpError *error);
 
+/* One operation can resolve the toolchain more than one time. Between a call
+ * with true and a call with false, each installation that a machine setting
+ * excludes gets its two version calls only one time. The result shows it, but
+ * the operation does not use it. The selected installation always gets them
+ * again. */
+void cp_toolchain_reuse(bool on);
+
 #endif

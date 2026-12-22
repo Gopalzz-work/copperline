@@ -339,6 +339,7 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
             && request->expectation == NULL)) {
         return CP_STATUS_INTERNAL;
     }
+    cp_toolchain_reuse(true);
     start(c, request, context);
     const bool good = request->mode == CP_CHECK_UPGRADE
         ? check_upgrade(c, request) : check_design(c, request);
@@ -348,6 +349,7 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
             "Report this defect with the command that you used.");
     }
     (void)cp_kicad_close(&c->kicad, &c->error);
+    cp_toolchain_reuse(false);
     return cp_check_conclude(c);
 }
 
@@ -400,9 +402,11 @@ CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
         || request->project == NULL) {
         return CP_STATUS_INTERNAL;
     }
+    cp_toolchain_reuse(true);
     start(c, request, context);
     const bool good = read_baseline(c, request);
     (void)cp_kicad_close(&c->kicad, &c->error);
+    cp_toolchain_reuse(false);
     if (!good && c->error.status == CP_STATUS_OK) {
         return CP_STATUS_INTERNAL;
     }

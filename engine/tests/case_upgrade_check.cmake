@@ -35,6 +35,19 @@ foreach(i RANGE 10)
 endforeach()
 cp_json_assert_eq("${out}" "not_applicable" "same: board" checks 11 result)
 
+# An installation that the machine setting excludes is only shown. One operation
+# starts it two times, for its version and its commit.
+if(UNIX)
+  set(shown "${base}/empty/kicad-cli")
+  file(WRITE "${shown}" "#!/bin/sh\necho \"$*\" >> '${base}/calls'\necho 9.0.1\n")
+  file(CHMOD "${shown}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+  upgrade("shown only" 0 no_design_change ready_for_confirmation)
+  file(STRINGS "${base}/calls" calls)
+  cp_assert_eq("${calls}" "version --format plain;version --format commit"
+    "shown only: calls")
+  file(REMOVE "${shown}")
+endif()
+
 # A given target. Each change of the design blocks it.
 fresh_pair()
 cp_schem_edit("${base}/target/bias.kicad_sch"
