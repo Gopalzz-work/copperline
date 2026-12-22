@@ -122,7 +122,11 @@ jobs:
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c json_scan.c circuit_json.c circuit_graph.c \
-            circuit_inspect.c circuit_report.c report.c text.c; do
+            circuit_inspect.c circuit_report.c report.c text.c \
+            requirements.c requirements_units.c requirements_eval.c \
+            requirements_trace.c requirements_json.c \
+            requirements_operation.c requirements_report.c \
+            requirements_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -147,7 +151,11 @@ jobs:
             installed_subprocess_capture installed_temp_confinement \
             installed_settings installed_roundtrip_synthetic \
             installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults; do
+            unit_cmake_config unit_posix_faults \
+            installed_requirements_cli unit_json_scan unit_requirements \
+            unit_requirements_json unit_requirements_operation \
+            unit_requirements_cli unit_requirements_fixtures \
+            unit_requirements_operation_fixtures; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

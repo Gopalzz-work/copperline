@@ -290,7 +290,7 @@ The inspection test also compiles `engine/src/json_scan.c`, `engine/src/circuit_
 
 Both tests accept the fixture directory as their first argument and default to `fixtures/circuit-json`.
 
-The bounded fuzz harness `engine/tests/fuzz_parsers.c` includes `json-scan` for the shared scanner and `circuit-json` for the importer. `engine/fuzz/corpus/json-scan/` and `engine/fuzz/corpus/circuit-json/` contain redistributable valid, invalid, type-classification, unit-mapping and rejection seeds. `fuzz_replay` replays every seed and an oversized input for both modes; the hosted `engine-fuzz` job runs bounded AFL++ sessions for all eleven modes.
+The bounded fuzz harness `engine/tests/fuzz_parsers.c` includes `json-scan` for the shared scanner and `circuit-json` for the importer. `engine/fuzz/corpus/json-scan/` and `engine/fuzz/corpus/circuit-json/` contain redistributable valid, invalid, type-classification, unit-mapping and rejection seeds. `fuzz_replay` replays every seed and an oversized input for both modes; the hosted `engine-fuzz` job runs bounded AFL++ sessions for all twelve modes.
 
 The production CMake target compiles the shared scanner, circuit core, inspection and report writer once in `copperline_core`. CTest registers five mandatory cases:
 

@@ -13,11 +13,13 @@ The reviewed owned production C11 sources in the historical ticket #3 record are
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
 - Public headers under `engine/include` and internal headers under `engine/src` (11 headers at that revision).
 
-Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
+Later sources are listed separately under [Current ticket #5 scope](#current-ticket-5-scope) and [Current inventory and ticket #6 evidence](#current-inventory-and-ticket-6-evidence). Those sections record the inventory and ticket evidence only. They are not an approval.
+
+Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks. The ticket #6 additions are not part of this ticket #3 review.
 
 ### Current ticket #5 scope
 
-The ticket #5 integration adds five production C11 sources: `engine/src/json_scan.c`, `circuit_json.c`, `circuit_graph.c`, `circuit_inspect.c` and `circuit_report.c`. It adds five headers: `engine/src/json_scan.h`, `circuit.h`, `circuit_inspect.h`, `circuit_internal.h` and `circuit_report.h`. With the ticket #4 round-trip sources `roundtrip.c` and `roundtrip.h`, the current tree contains 17 production C sources including the Windows adapter and 17 owned headers. `engine/tests/owned_sources.cmake` and `.github/checks/engine-static.sh` list the 16 POSIX/common owned sources for coverage and static analysis; the Windows job compiles and tests `platform/win32.c`.
+The ticket #5 integration adds five production C11 sources: `engine/src/json_scan.c`, `circuit_json.c`, `circuit_graph.c`, `circuit_inspect.c` and `circuit_report.c`. It adds five headers: `engine/src/json_scan.h`, `circuit.h`, `circuit_inspect.h`, `circuit_internal.h` and `circuit_report.h`. With the ticket #4 round-trip sources `roundtrip.c` and `roundtrip.h`, the tree before ticket #6 contained 17 production C sources including the Windows adapter and 17 owned headers. `engine/tests/owned_sources.cmake` and `.github/checks/engine-static.sh` then listed the 16 POSIX/common owned sources for coverage and static analysis; the Windows job compiles and tests `platform/win32.c`.
 
 The historical counts, assertion inventory and analyzer exceptions below describe only the ticket #3 11-source inventory. They do not claim manual review of the five sources added by ticket #5. Those five sources are included in the current static-analysis and coverage gates and ticket #5 automated evidence, and their human manual review remains pending. Ticket #6 requirements sources are outside this ticket #5 scope.
 
@@ -29,7 +31,7 @@ The historical counts, assertion inventory and analyzer exceptions below describ
 | Fixed upper bounds | All buffers are fixed at compile time. No variable-length arrays or unbounded scans. | `-Wvla`; `engine/src/cp_limits.h`; limit tests in `installed_limits`; parser fuzz harness caps input at 1 MiB. |
 | No dynamic allocation after initialization | Production engine sources contain no `malloc`, `calloc`, `realloc` or `free`. Storage is fixed buffers and caller-owned arrays. | `cppcoreguidelines-no-malloc`; source scan; ASan+UBSan run. |
 | Short functions | Functions stay within the 60-line, 60-statement and nesting-3 limits. `collect_power_defs` in `sexpr.c` exceeded the limit and was split into `collect_power_group` plus the scan. | `readability-function-size`; `engine-static.sh`; `unit_path_join` power-symbol semantics test. |
-| Assertions (rule 5) | Literal assertion count is 0: no `assert`, `static_assert`/`_Static_assert` or `NDEBUG` conditional exists in the 11 production C files or 11 headers. Validation is instead unconditional runtime checking: 95 explicit error-reporting call sites (`cp_error_set` and `set_*error` helpers) plus Boolean and status-returning checks in the JSON, S-expression, adapter, report and platform modules. Every failure returns a defined status and preserves project and library bytes. The desktop exception, risk and tests are recorded below. | Source scan of `engine/src` and `engine/include`; `test_text.c`; `unit_path_join`; `installed_limits`; `installed_settings`; `installed_invalid_input`; `installed_temp_confinement`; POSIX and Win32 fault tests; `fuzz_replay`; ASan+UBSan and Release build jobs. |
+| Assertions (rule 5) | In the 11 reviewed production C files and 11 headers, literal assertion count is 0: no `assert`, `static_assert`/`_Static_assert` or `NDEBUG` conditional exists. Validation is instead unconditional runtime checking: 95 explicit error-reporting call sites (`cp_error_set` and `set_*error` helpers) plus Boolean and status-returning checks in the JSON, S-expression, adapter, report and platform modules. Every failure returns a defined status and preserves project and library bytes. The desktop exception, risk and tests are recorded below. | Source scan of `engine/src` and `engine/include`; `test_text.c`; `unit_path_join`; `installed_limits`; `installed_settings`; `installed_invalid_input`; `installed_temp_confinement`; POSIX and Win32 fault tests; `fuzz_replay`; ASan+UBSan and Release build jobs. |
 | Low nesting | Top-level helpers keep nesting at most three. Directory listing and power-definition helpers split complex steps. | `readability-function-size.NestingThreshold`; `engine-static.sh`; #2 regression tests remain in the production job. |
 | Restrict scope and visibility | File-local helpers are `static`. Public interfaces are limited to headers and the declared adapter operations. | Source review; `engine/include/copperline/copperline.h`; adapter headers. |
 | Check return values and parameters | Returned status, error and limit values are checked at API boundaries. Validation remains active in release builds. | `bugprone-unused-return-value`; `-Werror`; release builds in the hosted matrix; `unit_path_join` guard-byte tests. |
@@ -54,7 +56,7 @@ The historical counts, assertion inventory and analyzer exceptions below describ
 
 ## Reviewed analyzer exceptions
 
-These `NOLINT` annotations are in OS adapters or owned policy scopes and are recorded for reviewer acceptance:
+These `NOLINT` annotations are in OS adapters or owned policy scopes and are recorded for reviewer acceptance in the ticket #3 scope. The ticket #6 annotations are listed under Current inventory and ticket #6 evidence:
 
 - `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
@@ -68,8 +70,25 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 - `.github/checks/engine-tsan.sh` and `engine-tsan-test.sh` implement the separate TSan gate and its detection self-test.
 - Tool output does not prove compliance. Human review of this record and of safety rules that tools cannot prove is required before merge.
 
+## Current inventory and ticket #6 evidence
+
+This section records the current tree after ticket #6. It does not extend the ticket #3 review scope and does not claim approval.
+
+| Item | Current inventory | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 25 | 17 before ticket #6 (11 reviewed for ticket #3, `roundtrip.c` from ticket #4 and 5 from ticket #5, including the shared `json_scan.c`) plus 8 added by ticket #6: `engine/src/requirements.c`, `requirements_units.c`, `requirements_eval.c`, `requirements_trace.c`, `requirements_json.c`, `requirements_operation.c`, `requirements_report.c` and `requirements_cli.c`. |
+| Headers | 21 | 17 before ticket #6, including the shared `json_scan.h`, plus 4 added by ticket #6: `engine/src/requirements.h`, `requirements_internal.h`, `requirements_operation.h` and `requirements_cli.h`. |
+| Owned static and coverage sources | 24 | `.github/checks/engine-static.sh` and `engine/tests/owned_sources.cmake` list 24 POSIX/common sources, including the 8 ticket #6 sources. `engine/src/platform/win32.c` is compiled and tested in the Windows MSVC job. |
+
+Ticket #6 evidence and review status:
+
+- The ticket #6 rule 5 note, fixed budgets, stack measurements and null-argument and closed-descriptor tests are recorded in [requirements validation](requirements.md).
+- The 25 production C sources and 21 headers contain no `assert`, `static_assert`/`_Static_assert` or `NDEBUG` reference. The ticket #6 modules use fixed storage, checked returns and bounded loops, with no dynamic allocation, recursion or variable-length arrays.
+- Ticket #6 analyzer annotations recorded for reviewer acceptance are `bugprone-easily-swappable-parameters` in `json_scan.c`, `requirements.c`, `requirements_eval.c`, `requirements_json.c`, `requirements_report.c`, `requirements_trace.c`, `requirements_cli.c` and `requirements_cli.h`, plus static single-threaded CLI storage in `requirements_cli.c`. Human reviewer acceptance is pending.
+- Supplied local evidence includes strict C11 builds, ASan plus UBSan, clang-tidy and Cppcheck with zero findings, the 12-mode `fuzz_replay` CTest and the 12-mode `engine-fuzz-test.sh` stub property run. Exact-revision GitHub-hosted jobs, the hosted AFL++ `engine-fuzz.sh` run and human review remain pending. Tool results and local checks do not prove Power of Ten, CERT C or MISRA C compliance and grant no approval or waiver.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
-| Pending candidate | Pending human reviewer | Pending | Pending | Historical ticket #3 11-source record; the five ticket #5 added sources remain pending human review. No human review or waiver is recorded. |
+| Pending candidate | Pending human reviewer | Pending | Pending | Historical ticket #3 11-source record; the sources added by tickets #4, #5 and #6 remain pending human review. No human review or waiver is recorded. |

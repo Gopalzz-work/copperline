@@ -95,6 +95,7 @@ modes=(
   json-profile
   json-scan
   circuit-json
+  requirements-json
   sheet
   sheet-header
   adapter

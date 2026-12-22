@@ -8,6 +8,13 @@ set(CP_MANDATORY_CASES_COMMON
   circuit_json_focused
   circuit_json_inspect
   circuit_builder_contract
+  unit_json_scan
+  unit_requirements
+  unit_requirements_json
+  unit_requirements_operation
+  unit_requirements_cli
+  unit_requirements_fixtures
+  unit_requirements_operation_fixtures
   unit_profile_data
   fuzz_replay
   unit_coverage_gate
@@ -39,6 +46,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_settings
   installed_roundtrip_synthetic
   installed_roundtrip_upgrade_synthetic
+  installed_requirements_cli
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

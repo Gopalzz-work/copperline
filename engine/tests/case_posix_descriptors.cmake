@@ -22,6 +22,7 @@ function(cp_run_closed script out_var err_var res_var)
     "CP_CLI=${CLI}"
     "CP_PROJECT=${base}/project"
     "CP_CIRCUIT=${FIXTURES}/circuit-json/dual-follower.json"
+    "CP_REQUIREMENTS=${FIXTURES}/requirements/requirements-ambiguous.json"
     /bin/bash -c "${script}"
     WORKING_DIRECTORY "${base}/cwd"
     RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
@@ -71,6 +72,10 @@ set(close_stdout_circuit [=[exec 1>&-; exec "$CP_CLI" inspect --circuit-json "$C
 cp_run_closed("${close_stdout_circuit}" out6 err6 res6)
 cp_assert_eq("${res6}" "1" "closed stdout circuit exit")
 cp_assert_eq("${out6}" "" "closed stdout circuit no output")
+set(close_stdout_check [=[exec 1>&-; exec "$CP_CLI" check requirements "$CP_REQUIREMENTS"]=])
+cp_run_closed("${close_stdout_check}" out7 err7 res7)
+cp_assert_eq("${res7}" "1" "closed stdout check requirements exit")
+cp_assert_eq("${out7}" "" "closed stdout check requirements no report")
 
 execute_process(COMMAND "${CLI}" --version RESULT_VARIABLE ver_res
   OUTPUT_VARIABLE ver_out ERROR_VARIABLE ver_err TIMEOUT 10)

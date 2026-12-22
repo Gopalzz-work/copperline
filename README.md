@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements` command, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 
@@ -13,9 +13,14 @@ ctest --test-dir build/engine --no-tests=error --output-on-failure
 cmake --install build/engine --prefix install
 install/bin/copperline inspect fixtures/inspect-mini --part R1
 install/bin/copperline inspect --circuit-json fixtures/circuit-json/dual-follower.json
+install/bin/copperline check requirements fixtures/requirements/requirements-resolved.json --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V
 ```
 
-The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. The `--circuit-json <file>` form imports one prebuilt offline Circuit JSON file and reports its normalized physical pin graph without KiCad, subprocesses, network access or project writes. See the [inspection CLI reference](docs/inspect-cli.md) and [Circuit JSON reference](docs/circuit-json.md) for the machine-readable results, budgets, trusted settings and recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
+The command reports project inventory, a selected part or net, and the resolved KiCad toolchain. The `--circuit-json <file>` form imports one prebuilt offline Circuit JSON file and reports its normalized physical pin graph without KiCad, subprocesses, network access or project writes. See the [inspection CLI reference](docs/inspect-cli.md) and [Circuit JSON reference](docs/circuit-json.md) for the machine-readable results, budgets, trusted settings and recorded toolchain profile. The `copperline roundtrip <project> --copy <new-dir>` slice adds byte-preserving copies, one child `Value` edit, toolchain-only recording and explicit format-conversion copies on separate directories. See the [round-trip CLI reference](docs/roundtrip-cli.md) for modes, refusals, budgets and verification cases.
+
+The requirements command reads structured requirements, reports questions by requirement ID, accepts a load-mode resolution and evaluates evidence for named requirement IDs and operating points. See [requirements validation](docs/requirements.md) for the schema, CLI grammar, reports and budgets.
+
+Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks
 
@@ -28,7 +33,7 @@ ctest --test-dir build/checker --no-tests=error --output-on-failure
 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, then reports that hosted evidence is outstanding. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 
