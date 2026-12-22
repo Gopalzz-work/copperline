@@ -207,6 +207,90 @@ static void test_one_difference(TestState *state)
     check_text(state, read_again(), "hidden_power_pin", "hidden");
 }
 
+/* Find a point of one kind in the project that was read. */
+static CpReadPoint *point_of(CpPointKind kind)
+{
+    for (size_t i = 0U; i < harness.project.point_count; ++i) {
+        if (harness.project.points[i].kind == kind) {
+            return &harness.project.points[i];
+        }
+    }
+    return NULL;
+}
+
+static CpReadSymbol *flag_symbol(void)
+{
+    for (size_t i = 0U; i < harness.project.symbol_count; ++i) {
+        if (strcmp(harness.project.symbols[i].id, "power:PWR_FLAG") == 0) {
+            return &harness.project.symbols[i];
+        }
+    }
+    return NULL;
+}
+
+enum { DAMAGE_COUNT = 19 };
+
+/* Change one item of the project that was read, after its nets were found. */
+static bool damage(size_t number)
+{
+    CpReadProject *p = &harness.project;
+    CpReadPoint *port = point_of(CP_POINT_PORT);
+    CpReadPoint *pin = point_of(CP_POINT_SHEET_PIN);
+    CpReadPoint *label = point_of(CP_POINT_LABEL);
+    CpReadSymbol *flag = flag_symbol();
+    CpReadDefinition *used = &p->definitions[p->symbols[0].definition];
+    if (port == NULL || pin == NULL || label == NULL || flag == NULL) {
+        return false;
+    }
+    switch (number) {
+    case 0U: p->instance_count--; break;
+    case 1U: p->file_count++; break;
+    case 2U: p->instances[1].path[1] = 'x'; break;
+    case 3U: p->files[1].name[0] = 'x'; break;
+    case 4U: p->children[0].name[0] = 'x'; break;
+    case 5U: used->hash[10] = 'x'; break;
+    case 6U: used->id[0] = 'x'; break;
+    case 7U: used->use.in_bom = (bool)!used->use.in_bom; break;
+    case 8U: used->use.on_board = (bool)!used->use.on_board; break;
+    case 9U: used->use.in_pos_files = (bool)!used->use.in_pos_files; break;
+    case 10U:
+        used->use.exclude_from_sim = (bool)!used->use.exclude_from_sim;
+        break;
+    case 11U: p->pins[used->pins.start].number[0] = 'x'; break;
+    case 12U: p->pins[used->pins.start].unit = 9U; break;
+    case 13U: pin->name[0] = 'x'; break;
+    case 14U: label->name[0] = 'x'; break;
+    case 15U: port->kind = CP_POINT_GLOBAL; break;
+    case 16U: p->definitions[flag->definition].hash[10] = 'x'; break;
+    case 17U: p->use_count++; break;
+    default: p->files[0].definitions.count++; break;
+    }
+    return true;
+}
+
+/* Each check of the comparison finds a difference that no earlier check of the
+ * reader sees. */
+static void test_damage(TestState *state)
+{
+    for (size_t i = 0U; i < (size_t)DAMAGE_COUNT; ++i) {
+        char name[32];
+        (void)snprintf(name, sizeof name, "damage %u", (unsigned)i);
+        restore_files();
+        check_cond(state, harness_read() && damage(i), name);
+        check_cond(state, !harness_verify(), name);
+        check_text(state, harness.error.error.reason, "readback_mismatch",
+                   name);
+    }
+    CpSchemProof proof;
+    CpSchemError error;
+    check_cond(state, !cp_schem_verify(NULL, &harness.project, &proof, &error)
+               && !cp_schem_verify(&harness.design, NULL, &proof, &error)
+               && !cp_schem_verify(&harness.design, &harness.project, NULL,
+                                   &error)
+               && !cp_schem_verify(&harness.design, &harness.project, &proof,
+                                   NULL), "compare without an argument");
+}
+
 /* Each element of a sheet that carries a connection or an object. */
 static const char *const elements[] = {"\n\t(wire\n", "\n\t(label ",
     "\n\t(hierarchical_label ", "\n\t(junction\n", "\n\t(no_connect\n",
@@ -564,6 +648,7 @@ int main(int argc, char **argv)
                "generated files");
     test_changes(&state);
     test_one_difference(&state);
+    test_damage(&state);
     test_each_element(&state);
     test_truncated(&state);
     test_identifiers(&state);

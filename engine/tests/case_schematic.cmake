@@ -331,6 +331,21 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
     cp_assert_unchanged("${before}" "${after}" "${step}: previous revision")
   endforeach()
 
+  # A drawing that cannot be read again is not a part of the project.
+  file(GLOB drawing RELATIVE "${base}/switch-1/copperline-review"
+    "${base}/switch-1/copperline-review/*")
+  list(GET drawing 0 drawing)
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_FAIL_CLOSE=source:${drawing}:1"
+    "${FAULT_CLI}" generate schematic "${plan}" --output "${base}/unread")
+  cp_assert_eq("${result}" "0" "unreadable drawing: exit (${out})")
+  cp_json_assert_eq("${out}" "drawing_unreadable" "unreadable drawing"
+    drawings reason)
+  cp_assert_absent("${base}/unread/copperline-review" "unreadable drawing")
+
   # The sheets are compared with the installed library, not only with the text
   # in memory: the library is read when the symbol is copied, and once more
   # before the publication. Each of these reads can fail.

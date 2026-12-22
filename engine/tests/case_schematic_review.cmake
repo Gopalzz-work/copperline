@@ -214,6 +214,11 @@ cp_schem_edit("${base}/twice/plan.json" "\"parts\": ["
 generate("one name" 2 "" "${base}/twice/plan.json" --output "${base}/none")
 cp_json_assert_eq("${out}" "duplicate_local_symbol" "one name" error reason)
 
+# Two parts of the plan with the same manufacturer and part number.
+file(COPY_FILE "${base}/twice/switch.json" "${base}/twice/second.json")
+generate("one part" 2 "" "${base}/twice/plan.json" --output "${base}/none")
+cp_json_assert_eq("${out}" "duplicate_part_record" "one part" error reason)
+
 # After the decision, the next run has no change.
 generate("after keep" 0 keep "${changed}" --output "${base}/keep-2")
 same_file(keep keep-2 "${local_file}" "after keep")
