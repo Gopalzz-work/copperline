@@ -28,6 +28,9 @@ static CpPartSearch g_search;
 static CpPartNotes g_notes;
 static CpPartFootprint g_result;
 static CpPartWork g_work;
+static CpPartCheck g_check;
+static CpPartBinding g_reviewed;
+static CpPartBinding g_first;
 
 typedef struct {
     int failures;
@@ -152,6 +155,8 @@ static void test_symbols(TestState *state)
         "(symbol \"S_1_2\"" PIN("input", "99", "X") "))")) == CP_KLIB_OK,
         "symbol with a private property");
     check_cond(state, g_symbol.pin_count == 7U && g_symbol.power
+               && g_symbol.style_count == 2U && g_symbol.pins[0].style == 1U
+               && g_symbol.pins[6].style == 2U
                && g_symbol.unit_count == 1U
                && strcmp(g_symbol.footprint, "L:F") == 0
                && strcmp(g_symbol.filters, "A* B*") == 0
@@ -302,6 +307,58 @@ static void test_match_symbols(TestState *state)
                "the pins of an alternate package are named");
 }
 
+/* Each body style must agree with the record. The pin in only one style must
+ * not count for the other style. */
+static void test_body_styles(TestState *state)
+{
+#define P1 PIN("passive", "1", "K")
+#define P2 PIN("passive", "2", "A")
+#define STYLES(common, first, second) LIB("(symbol \"S\" (symbol \"S_1_0\"" \
+    common ") (symbol \"S_1_1\"" first ") (symbol \"S_1_2\"" second "))")
+    typedef struct {
+        const char *text;
+        CpMatchStatus status;
+        const char *code;
+        unsigned style;
+    } StyleCase;
+    static const StyleCase cases[] = {
+        {STYLES("", P1 P2, P1 P2), CP_MATCH_COMPATIBLE, "", 0U},
+        {STYLES(P1 P2, "", ""), CP_MATCH_COMPATIBLE, "", 0U},
+        {STYLES(P1, P2, P2), CP_MATCH_COMPATIBLE, "", 0U},
+        {STYLES("", P1, P1 P2), CP_MATCH_UNCONFIRMED, "missing_pin", 1U},
+        {STYLES("", P1 P2, P1), CP_MATCH_UNCONFIRMED, "missing_pin", 2U},
+        {STYLES("", P1, P2), CP_MATCH_INCOMPATIBLE, "missing_pin", 1U},
+        {STYLES("", P1, P1), CP_MATCH_INCOMPATIBLE, "missing_pin", 1U},
+        {STYLES("", P1 P2, PIN("passive", "1", "A") PIN("passive", "2", "K")),
+         CP_MATCH_UNCONFIRMED, "swapped_pin", 2U},
+        {STYLES("", P1 P2, P1 PIN("input", "2", "A")), CP_MATCH_UNCONFIRMED,
+         "electrical_type_mismatch", 2U},
+        {STYLES("", P1 PIN("passive", "2", "X"), P1 PIN("passive", "2", "X")),
+         CP_MATCH_UNCONFIRMED, "function_unconfirmed", 1U}};
+    check_cond(state, load_record("diode"), "diode record");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const StyleCase *c = &cases[i];
+        check_cond(state, first_symbol(c->text) == CP_KLIB_OK, c->text);
+        match(true);
+        check_cond(state, g_match.status == c->status, c->text);
+        check_cond(state, c->code[0] == '\0'
+                   ? g_match.findings.count == 0U
+                   : strcmp(g_match.findings.items[0].code, c->code) == 0
+                     && g_match.findings.items[0].style == c->style, c->text);
+        match(false);
+        check_cond(state, g_match.status == c->status, c->text);
+    }
+    check_cond(state, g_match.findings.count == 1U,
+               "the same difference in two styles is reported one time");
+    check_cond(state, first_symbol(LIB("(symbol \"S\" (symbol \"S_1_17\"))"))
+               == CP_KLIB_LIMIT, "style limit");
+    check_cond(state, first_symbol(LIB("(symbol \"S\" (symbol \"S_1_1\""
+        "(pin input line (hide yes) (name \"A\") (number \"1\"))"
+        "(pin input line (hide no) (name \"B\") (number \"2\"))))"))
+        == CP_KLIB_OK && g_symbol.pins[0].hidden && !g_symbol.pins[1].hidden,
+        "hidden pins");
+}
+
 static void test_match_polarity(TestState *state)
 {
     check_cond(state, load_record("diode") && find_symbol("Device", "D"),
@@ -429,6 +486,52 @@ static void test_footprints(TestState *state)
                "reversed two-terminal pads");
 }
 
+static void add_open_pad(int64_t x, int64_t y, int64_t size)
+{
+    CpKlibPad *pad = &g_footprint.unnumbered[g_footprint.unnumbered_count];
+    cp_zero_bytes(pad, sizeof *pad);
+    pad->x = x;
+    pad->y = y;
+    pad->width = size;
+    pad->height = size;
+    g_footprint.unnumbered_count++;
+}
+
+/* A copper pad without a number fails as an exposed pad or is counted. The
+ * exposed pad check does not pass in either case. */
+static void test_unnumbered_pads(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier")
+               && load_footprint("Copperline_Packages.pretty/SOIC8")
+               && g_footprint.unnumbered_count == 0U, "SOIC8");
+    add_open_pad(0, 0, 2500000);
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_FAIL
+               && found(&g_land.findings, "unnumbered_pad", ""),
+               "a larger pad between the terminals");
+    g_footprint.unnumbered[0].through = true;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_NOT_CHECKED
+               && g_land.findings.count == 0U && g_land.unnumbered == 1U,
+               "a plated hole is counted");
+    g_footprint.unnumbered[0].through = false;
+    g_footprint.unnumbered[0].width = 300000;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_NOT_CHECKED
+               && g_land.findings.count == 0U, "a small pad is counted");
+    g_footprint.unnumbered[0].heatsink = true;
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_FAIL
+               && found(&g_land.findings, "unnumbered_pad", ""),
+               "a small pad with the heat sink mark");
+    g_footprint.unnumbered_count = 0U;
+    add_open_pad(6000000, 0, 2500000);
+    cp_part_match_footprint(&g_record, &g_footprint, &g_land);
+    check_cond(state, g_land.exposed_pad == CP_CHECK_NOT_CHECKED
+               && g_land.findings.count == 0U,
+               "a mounting pad outside the terminals is counted");
+}
+
 #define FP(body) "(footprint \"F\" (version 20260206) (layer \"F.Cu\")" body ")"
 #define FP_PAD(number, layers) \
     "(pad \"" number "\" smd rect (at 1.5 -2 90) (size 1 2) (layers " layers "))"
@@ -442,9 +545,18 @@ static void test_footprint_parser(TestState *state)
         "(fp_line (start -9 -9) (end 9 9) (layer \"F.CrtYd\"))"
         FP_PAD("1", "\"F.Cu\" \"F.Mask\"") FP_PAD("2", "\"*.Cu\"")
         FP_PAD("3", "\"F.Paste\"") FP_PAD("", "\"F.Cu\"")
+        FP_PAD("", "\"F.Paste\"") FP_PAD("", "\"F.Mask\" \"F.Paste\"")
+        "(pad \"\" np_thru_hole circle (at 0 0) (size 1 1) (drill 1)"
+        " (layers \"*.Cu\" \"*.Mask\"))"
+        "(pad \"\" thru_hole circle (at 0 0) (size 1 1) (drill 1)"
+        " (layers \"*.Cu\" \"*.Mask\"))"
         "(model \"x.step\" (offset (xyz 0 0 0)))");
     check_cond(state, cp_klib_footprint_parse(text, strlen(text), &g_footprint)
                == CP_KLIB_OK, "footprint");
+    check_cond(state, g_footprint.unnumbered_count == 2U
+               && !g_footprint.unnumbered[0].through
+               && g_footprint.unnumbered[1].through,
+               "only copper pads without a number are kept apart");
     check_cond(state, g_footprint.pad_count == 2U
                && g_footprint.pads[0].x == 1500000
                && g_footprint.pads[0].y == -2000000
@@ -533,6 +645,161 @@ static void test_search(TestState *state)
                    == 0, "a missing table is not a complete search");
 }
 
+/* Remove each statement of the record that names a symbol or a pin name. */
+static void forget_names(void)
+{
+    (void)strcpy(g_record.orderable_id, "ZQ77-1");
+    g_record.symbol_name_count = 0U;
+    g_record.generic_count = 0U;
+    for (size_t i = 0U; i < g_record.pin_count; ++i) {
+        g_record.pins[i].alias_count = 0U;
+    }
+}
+
+/* Only a symbol with a proved difference can be left out of the result. */
+static void test_open_symbols(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    forget_names();
+    search("");
+    check_cond(state, g_search.candidate_count == 0U
+               && g_search.unlisted.count == 0U
+               && g_search.unconfirmed.count == 2U
+               && strcmp(g_search.unconfirmed.ids[0],
+                         "Copperline_Analog:CPA200") == 0,
+               "symbols with other pin names stay open");
+    check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && noted("unconfirmed_functions") && g_notes.count == 2U,
+               "an unconfirmed symbol blocks a miss");
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    (void)strcpy(g_record.orderable_id, "ZQ77-1");
+    (void)strcpy(g_record.footprint, "Copperline_Packages:MSOP8");
+    g_record.symbol_name_count = 0U;
+    search("");
+    check_cond(state, g_search.excluded.count == 2U
+               && g_search.unlisted.count == 0U
+               && cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && noted("package_filter_conflict"),
+               "a symbol with another package filter blocks a miss");
+    /* Reports stay bounded. */
+    g_search.unlisted.count = 500U;
+    g_search.excluded.count = 500U;
+    g_search.unconfirmed.count = 500U;
+    cp_zero_bytes(&g_notes, sizeof g_notes);
+    check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && g_notes.count == 12U, "bounded notes");
+    g_search.candidate_count = 0U;
+    g_search.unlisted.count = 0U;
+    g_search.excluded.count = 0U;
+    g_search.unconfirmed.count = 0U;
+    cp_zero_bytes(&g_notes, sizeof g_notes);
+    check_cond(state, cp_part_select(&g_record, &g_search, &g_notes) == -1
+               && g_notes.count == 0U, "no open symbol gives a miss");
+}
+
+/* Run the steps of one check with a synthetic toolchain result. */
+static void decide(const CpPartBinding *reviewed)
+{
+    cp_zero_bytes(&g_check, sizeof g_check);
+    g_check.record = g_record;
+    g_check.toolchain.candidate_count = 1U;
+    (void)strcpy(g_check.toolchain.candidates[0].version, "10.0.8");
+    (void)strcpy(g_check.toolchain.candidates[0].exact_build, "10.0.8+test");
+    g_check.review.substitution = -1;
+    if (reviewed != NULL) {
+        g_check.review.binding = *reviewed;
+        g_check.review.status = CP_REVIEW_NOT_COMPARED;
+    }
+    cp_part_footprint_run(&g_check.record, share, &g_work, &g_check.footprint,
+                          &g_check.blockers);
+    cp_part_search_run(&g_check.record, share,
+                       g_check.review.binding.symbol, &g_work,
+                       &g_check.search);
+    cp_part_decide(&g_check, &g_work);
+}
+
+static bool review_change(const char *item)
+{
+    const CpBindingChanges *changes = &g_check.review.changes;
+    for (size_t i = 0U; i < changes->stored; ++i) {
+        if (strcmp(changes->items[i].item, item) == 0
+            && changes->items[i].stale) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool refused(const char *item)
+{
+    return (bool)(g_check.outcome == CP_OUTCOME_UNRESOLVED
+                  && !g_check.generation_permitted && !g_check.has_binding
+                  && g_check.selected == NULL
+                  && g_check.review.status == CP_REVIEW_STALE
+                  && review_change(item));
+}
+
+/* Each hash of the reviewed binding is current. The stated result still must
+ * be the result of this search. */
+static void test_review_result(TestState *state)
+{
+    check_cond(state, load_record("dual-amplifier"), "amplifier record");
+    decide(NULL);
+    check_cond(state, g_check.outcome == CP_OUTCOME_VERIFIED_MATCH
+               && g_check.has_binding, "first review");
+    g_first = g_check.binding;
+    decide(&g_first);
+    check_cond(state, g_check.outcome == CP_OUTCOME_VERIFIED_MATCH
+               && g_check.review.status == CP_REVIEW_CURRENT
+               && g_check.review.changes.count == 0U, "current review");
+    g_reviewed = g_first;
+    (void)strcpy(g_reviewed.outcome, "confirmed_miss");
+    g_reviewed.symbol[0] = '\0';
+    g_reviewed.library_hash[0] = '\0';
+    g_reviewed.definition_hash[0] = '\0';
+    g_reviewed.pin_count = 0U;
+    decide(&g_reviewed);
+    check_cond(state, refused("outcome"),
+               "a reviewed miss does not hide a compatible symbol");
+    g_reviewed = g_first;
+    (void)strcpy(g_reviewed.symbol, "Copperline_Analog:CPA200");
+    decide(&g_reviewed);
+    (void)strcpy(g_reviewed.definition_hash,
+                 g_check.search.reviewed.definition_hash);
+    decide(&g_reviewed);
+    check_cond(state, refused("symbol_selection")
+               && g_check.review.changes.count == 1U,
+               "a reviewed symbol that the record does not select");
+    g_reviewed = g_first;
+    g_reviewed.pins[0].unit = 2U;
+    decide(&g_reviewed);
+    check_cond(state, refused("symbol_pin_unit"), "a changed pin map");
+    static const char *const versions[] = {"", "copperline.part-checker.1"};
+    for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
+        g_reviewed = g_first;
+        (void)strcpy(g_reviewed.checker, versions[i]);
+        decide(&g_reviewed);
+        check_cond(state, refused("checker")
+                   && g_check.review.changes.count == 1U,
+                   "another checker version makes the review stale");
+    }
+    /* A real miss stays current. A reviewed match does not replace it. */
+    check_cond(state, load_record("no-stock-symbol"), "record without symbol");
+    decide(NULL);
+    check_cond(state, g_check.outcome == CP_OUTCOME_CONFIRMED_MISS
+               && g_check.generation_permitted, "confirmed miss");
+    g_reviewed = g_check.binding;
+    decide(&g_reviewed);
+    check_cond(state, g_check.outcome == CP_OUTCOME_CONFIRMED_MISS
+               && g_check.generation_permitted
+               && g_check.review.status == CP_REVIEW_CURRENT, "current miss");
+    (void)strcpy(g_reviewed.outcome, "verified_match");
+    (void)strcpy(g_reviewed.symbol, "Copperline_Other:CPB500");
+    decide(&g_reviewed);
+    check_cond(state, refused("outcome"),
+               "a reviewed match with an incompatible symbol");
+}
+
 static bool footprint_blocker(const char *id, const char *code)
 {
     cp_zero_bytes(&g_result, sizeof g_result);
@@ -582,11 +849,15 @@ int main(void)
     test_table(&state);
     test_symbols(&state);
     test_match_symbols(&state);
+    test_body_styles(&state);
     test_match_polarity(&state);
     test_fit_and_names(&state);
     test_footprints(&state);
+    test_unnumbered_pads(&state);
     test_footprint_parser(&state);
     test_search(&state);
+    test_open_symbols(&state);
+    test_review_result(&state);
     test_footprint_run(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,

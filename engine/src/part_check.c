@@ -193,11 +193,14 @@ static bool pins_share_name(const CpPartPin *left, const CpPartPin *right)
     return false;
 }
 
-/* Two passive terminals without polarity can change places. For any other pair
- * a shared symbol name would hide a swap. */
-static bool interchangeable(const CpPartPin *left, const CpPartPin *right)
+/* The two passive terminals of a two-terminal part without polarity can change
+ * places. For any other pair, for example the wiper and an end of a
+ * potentiometer, a shared symbol name would hide a swap. */
+static bool interchangeable(const CpPartRecord *r, const CpPartPin *left,
+                            const CpPartPin *right)
 {
-    return (bool)(left->type == CP_PIN_PASSIVE && right->type == CP_PIN_PASSIVE
+    return (bool)(r->pin_count == 2U && left->type == CP_PIN_PASSIVE
+                  && right->type == CP_PIN_PASSIVE
                   && left->polarity == CP_POLARITY_NONE
                   && right->polarity == CP_POLARITY_NONE);
 }
@@ -222,11 +225,13 @@ static bool stated_pair(const CpPartPin *left, const CpPartPin *right)
                   && left->function[0] != '\0' && right->function[0] != '\0');
 }
 
-static bool hides_swap(const CpPartPin *pin, const CpPartPin *other)
+static bool hides_swap(const CpPartRecord *r, const CpPartPin *pin,
+                       const CpPartPin *other)
 {
     return (bool)(stated_pair(pin, other) && pin->unit == other->unit
                   && !cp_text_is(pin->function, other->function)
-                  && !interchangeable(pin, other) && !exposed_copy(pin, other)
+                  && !interchangeable(r, pin, other)
+                  && !exposed_copy(pin, other)
                   && pins_share_name(pin, other));
 }
 
@@ -236,7 +241,7 @@ static void check_names(const CpPartRecord *r, CpPartIssues *issues)
         const CpPartPin *pin = &r->pins[i];
         bool found = false;
         for (size_t k = 0U; k < i && !found; ++k) {
-            found = hides_swap(pin, &r->pins[k]);
+            found = hides_swap(r, pin, &r->pins[k]);
         }
         if (found) {
             pin_conflict(issues, pin, "ambiguous_symbol_name",
@@ -372,15 +377,20 @@ static bool greater(const CpQuantity *left, const CpQuantity *right)
     return (bool)(cp_quantity_compare(left, right, &order) && order > 0);
 }
 
-static bool same_bound(bool left_set, const CpQuantity *left, bool right_set, // NOLINT(bugprone-easily-swappable-parameters)
+/* Two entries can state one limit each. Only a limit that both state can
+ * have two values. */
+static bool two_values(bool both, const CpQuantity *left,
                        const CpQuantity *right)
 {
-    if (left_set != right_set) {
-        return false;
-    }
     int order = 0;
-    return (bool)(!left_set
-                  || (cp_quantity_compare(left, right, &order) && order == 0));
+    return (bool)(both && (!cp_quantity_compare(left, right, &order)
+                           || order != 0));
+}
+
+static bool crossed(const CpPartRating *low, const CpPartRating *high)
+{
+    return (bool)(low->has_min && high->has_max
+                  && greater(&low->min, &high->max));
 }
 
 static bool has_unit(const CpPartRating *rating)
@@ -398,16 +408,22 @@ static void check_rating_again(const CpPartRating *item,
     if (!has_unit(other) || !cp_text_is(item->parameter, other->parameter)) {
         return;
     }
-    bool same = (bool)(same_bound(item->has_min, &item->min, other->has_min,
-                                  &other->min)
-                       && same_bound(item->has_max, &item->max, other->has_max,
-                                     &other->max));
     if (!same_dimension(item, other)) {
         rating_conflict(scope, item, " has units that do not agree.");
-    } else if (!same && item->conditions[0] != '\0'
-               && cp_text_is(item->conditions, other->conditions)) {
+        return;
+    }
+    if (item->conditions[0] == '\0'
+        || !cp_text_is(item->conditions, other->conditions)) {
+        return;
+    }
+    if (two_values((bool)(item->has_min && other->has_min), &item->min,
+                   &other->min)
+        || two_values((bool)(item->has_max && other->has_max), &item->max,
+                      &other->max)) {
         rating_conflict(scope, item,
                         " has two values for the same conditions.");
+    } else if (crossed(item, other) || crossed(other, item)) {
+        rating_conflict(scope, item, " has a minimum above its maximum.");
     }
 }
 

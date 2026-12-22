@@ -16,7 +16,7 @@ The command uses the same toolchain discovery and trusted machine settings as [t
 | Outcome | Meaning | `generation_request_permitted` | Exit |
 | --- | --- | --- | ---: |
 | `verified_match` | The record is complete. One stock symbol and the footprint agree with it. | `false` | 0 |
-| `confirmed_miss` | The record is complete, the footprint agrees and the search read every installed library. No symbol is compatible. | `true` | 3 |
+| `confirmed_miss` | The record is complete, the footprint agrees and the search read every installed library. Each symbol has a proved difference. | `true` | 3 |
 | `unresolved_evidence` | Evidence is missing, in conflict, changed or ambiguous, or the search is incomplete. | `false` | 3 |
 | `unavailable_installation` | No supported KiCad installation is available, or its version check failed. | `false` | 5, 6 or 7 |
 | `null` | The input or the command line is not valid. | `false` | 2 |
@@ -64,15 +64,16 @@ Each rating has `parameter`, `conditions`, `unit`, `evidence` and at least one o
 
 ### Missing, conflicting and invalid content
 
-These three results are separate:
+These results are separate:
 
 - **Missing information.** An omitted member, an empty text, a placeholder (`TBD`, `TBC`, `TODO`, `UNKNOWN`, `?`) or the type `unspecified`. The result is `unresolved_evidence` with the reason `missing_evidence`. `missing_information` lists each item with its path and pin.
 - **Conflicting statements.** The result is `unresolved_evidence` with the reason `conflicting_evidence`. `conflicts` lists each item. The codes are `duplicate_pin`, `duplicate_pad`, `terminal_count_conflict`, `no_connect_conflict`, `polarity_conflict`, `unit_conflict`, `ambiguous_symbol_name`, `numbering_conflict`, `alternate_package_conflict` and `rating_conflict`.
+- **Shared symbol names.** Two pins of one unit with different functions cannot accept the same symbol pin name. This gives `ambiguous_symbol_name`. The two passive terminals of a part with exactly two pins and no polarity are an exception. An exposed pad can share the name of its pin.
 - **Invalid input.** The exit status is 2 and `error.reason` is `unsupported_field`, `duplicate_field`, `malformed_field`, `invalid_value`, `invalid_number`, `invalid_json`, `unsupported_schema`, `limit_exceeded`, `missing_file`, `unreadable_file` or `usage`. `error.path` gives the member. An unknown member is always an error.
 
 An omission does not cause a conflict. For an incomplete or conflicting record, the command does not search the libraries.
 
-A recommended limit outside the absolute maximum rating of the same parameter is a `rating_conflict`. Two values for the same parameter and conditions, and units of different dimensions, are also conflicts. Copperline never uses an absolute maximum rating as an operating limit.
+A recommended limit outside the absolute maximum rating of the same parameter is a `rating_conflict`. Two values of the same limit for the same parameter and conditions, a minimum above a maximum, and units of different dimensions are also conflicts. One entry can state the minimum and another entry the maximum. Copperline never uses an absolute maximum rating as an operating limit.
 
 ## Search
 
@@ -87,7 +88,17 @@ The command selects a symbol in this order:
 3. The entries of `symbols.generic`, in order.
 
 Two libraries can have the same name. Then only one full identifier in `symbols.generic` selects a symbol; without it, the result is `ambiguous_symbol`.
-The command never selects a symbol that the record does not name. If such a symbol is compatible, the result is `unlisted_compatible_symbol`, not a confirmed miss. A reviewer can then add the name to the record.
+The command never selects a symbol that the record does not name. If no named symbol is compatible, each symbol without a proved difference blocks a confirmed miss:
+
+| Blocker | Unnamed symbol | List in `search` |
+| --- | --- | --- |
+| `unlisted_compatible_symbol` | It is compatible. A reviewer can add its name to the record. | `compatible_unlisted` |
+| `package_filter_conflict` | Its pins agree, but its footprint statements exclude the reviewed footprint. | `excluded_unlisted` |
+| `unconfirmed_functions` | Its numbers, types and units agree, but the record does not confirm each pin name, or only one body style agrees. A reviewer can add the names to `symbol_names`. | `unconfirmed_unlisted` |
+
+`search` has the full count and the first 16 identifiers of each list. `blockers` shows the first four of each list.
+
+**Limit:** many stock symbols with two or three pins have the same numbers, types and units. For such a part, the result is usually `unresolved_evidence`, also if no stock symbol is correct. The record has no member that rejects a symbol.
 
 ### Symbol check
 
@@ -103,6 +114,8 @@ A name match is not sufficient. The command compares each physical pin number, f
 | `power_symbol` | The symbol is a power symbol. |
 | `function_unconfirmed`, `function_not_stated`, `polarity_not_stated` | The record does not confirm the pin name, or the symbol has no name. The status is `unconfirmed`. |
 
+The command compares each body style of a symbol separately. `body_style` in a finding gives the style of a symbol with more than one. If only some styles agree, the status is `unconfirmed`, because a sheet can show each style.
+
 An incompatible candidate that agrees with a table in `alternate_packages` has the name of that package in `alternate_package`. It is not selected.
 
 The footprint property and the footprint filters of the symbol give `package_fit`: `accepted`, `excluded` or `not_stated`. An excluded symbol is not selected.
@@ -115,20 +128,24 @@ The footprint property and the footprint filters of the symbol give `package_fit
 | `pitch` | The smallest distance between two terminals in one row or column agrees within 0.01 mm. |
 | `body` | The fabrication outline agrees within 0.15 mm on each side. |
 | `pad_order` | For `counterclockwise`, the pads go around the package in number order. For `two_terminal`, pad 1 is on the left. For `other`, the order is not checked. |
-| `exposed_pad` | A heat sink pad must be an exposed pad in the record. A stated exposed pad must be the largest pad. |
+| `exposed_pad` | A heat sink pad must be an exposed pad in the record. A stated exposed pad must be the largest pad. An exposed pad must have a number. |
 
-`not_checked` in the report always lists what the command did not check.
+A copper pad without a number is an exposed pad if it has the heat sink mark, or if it is a surface pad between the terminals and larger than each terminal. It gives `unnumbered_pad` and blocks the result. The command counts all other copper pads without a number in `unnumbered_copper_pads` and gives `exposed_pad` the state `not_checked`. Examples are mounting pads of connectors. Paste pads and unplated holes are not copper pads.
+
+The name in the footprint file must agree with the identifier. If not, the result is `footprint_name_mismatch`. Thus a file system that ignores case also needs the exact name.
+
+`not_checked` in the report always lists what the command did not check. `pad_order` finds pads that changed places. It does not find a shift of all pad numbers around the package (`pad_rotation`). A person must compare the position of pad 1 with the package drawing.
 
 ## Report
 
-The report has the schema `copperline.part-check.v1`. `selection` gives the library identifier, the `extends` base, the library revision, the hashes and the pin map. `candidates` gives each named or similar symbol with its findings. `blockers` says what is missing or wrong. `changed` is always `false`.
+The report has the schema `copperline.part-check.v1`. `selection` gives the library identifier, the `extends` base, the library revision, the hashes, the pin map and the pads of hidden symbol pins (`hidden_pins`). `candidates` gives each named or similar symbol with its findings. `blockers` says what is missing or wrong. `changed` is always `false`.
 
 All `fnv1a64:` hashes find accidental changes. They do not resist a person who makes a collision on purpose.
 Copperline does not read the manufacturer document or the model. It reports the SHA-256 values from the record.
 
 ## Reviewed selection and upgrades
 
-A verified match or a confirmed miss has a `binding` object with the schema `copperline.part-binding.v1`. It contains the hashes of the record, the library tables, all symbol libraries, the selected library, the symbol definition and the footprint, plus the KiCad build and the pin map. Save this object after the review:
+A verified match or a confirmed miss has a `binding` object with the schema `copperline.part-binding.v1`. It contains the version of the comparison rules (`checker`) and the hashes of the record, the library tables, all symbol libraries, the selected library, the symbol definition and the footprint, plus the KiCad build and the pin map. Save this object after the review:
 
 ```sh
 copperline check part record.json > report.json
@@ -138,10 +155,11 @@ copperline check part record.json --reviewed binding.json
 
 A later check with `--reviewed` compares each item. `review.status` is `current`, `stale` or `not_compared`.
 
-- A change of the record, the KiCad build, a library table, the selected library, the symbol, the footprint or a pin map entry makes the review `stale`. The result is `unresolved_evidence` with the blocker `stale_review`.
+- A change of the checker version, the record, the KiCad build, a library table, the selected library, the symbol, the footprint or a pin map entry makes the review `stale`. The result is `unresolved_evidence` with the blocker `stale_review`.
 - `review.changes` lists each reviewed and target value, also for each changed pad mapping.
 - A change in another symbol library is reported for a match and does not make it stale. It makes a confirmed miss stale.
-- A current review keeps its symbol.
+- Equal hashes are not sufficient. The reviewed outcome, symbol and pin map must also be the result of the new search. If not, the review is `stale` with the change `outcome`, `symbol_selection` or `symbol_pin_*`. A reviewed miss never hides a compatible symbol.
+- A binding without `checker` is from an earlier version and is always `stale`.
 - A missing or unreadable library, or a missing symbol, blocks the result. Copperline does not use another symbol and does not permit a new symbol.
 - If another named symbol is compatible, `review.possible_substitution` shows it with its changed mappings. `applied` is always `false`.
 
@@ -162,8 +180,9 @@ To do an upgrade check, set `KICAD_CLI` and `KICAD_SHARE` to the target installa
 | Library file | 33,554,432 bytes, 8,388,608 tokens, 4,096 symbols |
 | Library table rows | 512 |
 | Pins of one symbol, pads of one footprint | 4,096 each |
-| Alias depth | 8 |
+| Alias depth, body styles of one symbol | 8, 16 |
 | Stored candidates, blockers | 32 each |
+| Stored identifiers in each list of unnamed symbols | 16 |
 
 An input above a limit gives `limit_exceeded`. A library above a limit makes the search incomplete. More than 32 candidates also make it incomplete.
 
@@ -172,6 +191,7 @@ A check of the 223 symbol libraries of KiCad 10.0.8 took about two seconds on on
 ## What this command does not do
 
 - It does not read the manufacturer document, the model file or the network. A person must compare the record with the document.
+- It does not check the function of a copper pad without a number or the connections of a hidden symbol pin.
 - It does not check the pin 1 mark, the polarity mark or other footprint graphics.
 - It does not read project-local, user or `KICAD10_SYMBOL_DIR` libraries. It uses the tables of the selected installation only.
 - It does not create, copy or edit a symbol.
@@ -179,12 +199,12 @@ A check of the 223 symbol libraries of KiCad 10.0.8 took about two seconds on on
 
 ## Tests
 
-The records and libraries in `fixtures/part-evidence` are original synthetic data. The two records in `stock` name real KiCad symbols and exist only to test the lookup. They are not data sheets. Do not use them for a design.
+The records and libraries in `fixtures/part-evidence` are original synthetic data. The records in `stock` exist only to test the lookup in the real KiCad libraries. Three name real KiCad symbols. `no-stock-sensor.json` has a pin table that no stock symbol has. They are not data sheets. Do not use them for a design.
 
 | Behaviour | Test |
 | --- | --- |
-| Record schema, omissions, conflicts, limits and binding | `unit_part_record` |
-| Library reader, symbol and footprint checks, selection | `unit_part_library` |
+| Record schema, omissions, conflicts, limits and binding format | `unit_part_record` |
+| Library reader, symbol and footprint checks, body styles, open symbols, selection and reviewed result | `unit_part_library` |
 | Outcomes for resistor, diode, amplifier, regulator, swapped pads, wrong pitch, wrong body and incomplete search | `installed_part_evidence` |
 | Stale results, changed evidence, missing target library and substitutions | `installed_part_review` |
 | Real KiCad 10.0.8 libraries | `installed_real_part_evidence`, only in the hosted `production` job |

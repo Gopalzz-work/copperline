@@ -38,6 +38,19 @@ string(JSON text GET "${out}" binding)
 file(WRITE "${miss}" "${text}")
 cp_json_assert_eq("${out}" "" "a miss has no symbol" binding symbol)
 
+# The binding states the version of the comparison rules.
+cp_json_get(checker error "${out}" checker)
+cp_assert_match("${checker}" "^copperline\\.part-checker\\.[0-9]+$" "checker")
+cp_json_assert_eq("${out}" "${checker}" "binding checker" binding checker)
+
+# A binding from before the checker version has the same hashes. It is stale.
+cp_part_check("${kicad}" "no checker version" 3 unresolved_evidence
+  stale_review "${amplifier}" --reviewed
+  "${FIXTURES}/part-evidence/bindings/without-checker.json")
+cp_part_find("${out}" "no checker version" review changes -- item checker
+  target "${checker}" stale ON)
+cp_json_assert_eq("${out}" "1" "no checker version" review change_count)
+
 # The same content keeps the review.
 cp_part_check("${kicad}" "same content" 0 verified_match compatible_symbol
   "${amplifier}" --reviewed "${binding}")

@@ -3,7 +3,8 @@
 #include "text.h"
 
 enum {
-    LAST_LISTED_TIER = 63
+    LAST_LISTED_TIER = 63,
+    UNLISTED_NOTES = 4
 };
 
 static const uint64_t hash_start = 14695981039346656037ULL;
@@ -68,6 +69,15 @@ static bool footprint_table(const FootprintStep *f, const char *path)
     uint64_t hash = hash_start;
     cp_hash_fnv1a_update(&hash, (const unsigned char *)work->text, length);
     return cp_hash_format(f->footprint->table_hash, hash);
+}
+
+static const char *footprint_name(const char *id)
+{
+    size_t i = 0U;
+    while (id[i] != '\0' && id[i] != ':') {
+        i++;
+    }
+    return id[i] == ':' ? &id[i + 1U] : id;
 }
 
 /* Find the installed file of the reviewed footprint. */
@@ -145,6 +155,13 @@ void cp_part_footprint_run(const CpPartRecord *record, const char *share,
         || !footprint_read(&f, path)) {
         return;
     }
+    /* A file system that ignores case also finds a file of another name. */
+    if (!cp_text_is(footprint->definition.name,
+                    footprint_name(record->footprint))) {
+        (void)footprint_fail(&f, "footprint_name_mismatch",
+            "The installed footprint file defines a footprint with another name.");
+        return;
+    }
     footprint->found = true;
     cp_part_match_footprint(record, &footprint->definition, &footprint->match);
     if (footprint->match.findings.count > 0U) {
@@ -198,9 +215,22 @@ static int resolve_tier(const CpPartRecord *record, const CpPartSearch *search,
     if (exact_count == 1U) {
         return exact;
     }
+    if (any < 0) {
+        return -1;
+    }
     cp_part_note(blockers, "ambiguous_symbol", search->candidates[any].library_id,
         "More than one library has a compatible symbol with this name. State the full library identifier in symbols.generic.");
     return -1;
+}
+
+/* Many symbols can stay open, for example each passive symbol with two pins.
+ * The search report has the full count. */
+static void note_unlisted(const CpPartUnlisted *list, const char *code, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *message, CpPartNotes *blockers)
+{
+    for (size_t i = 0U; i < list->count && i < (size_t)UNLISTED_NOTES; ++i) {
+        cp_part_note(blockers, code, list->ids[i], message);
+    }
 }
 
 static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
@@ -209,7 +239,7 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
         const CpPartCandidate *c = &search->candidates[i];
         if (c->match.status == CP_MATCH_UNCONFIRMED) {
             cp_part_note(blockers, "unconfirmed_functions", c->library_id,
-                "The numbers, types and units agree, but the record does not confirm each symbol pin name.");
+                "The symbol agrees only in part. The record does not confirm each pin name, or one body style differs.");
         } else if (c->match.status == CP_MATCH_COMPATIBLE) {
             cp_part_note(blockers,
                 c->fit == CP_FIT_EXCLUDED ? "package_filter_conflict"
@@ -220,12 +250,14 @@ static void note_open(const CpPartSearch *search, CpPartNotes *blockers)
                     : "The pins agree, but the record does not name this symbol.");
         }
     }
-    size_t shown = search->unlisted_count < (size_t)CP_PART_MAX_UNLISTED
-        ? search->unlisted_count : (size_t)CP_PART_MAX_UNLISTED;
-    for (size_t i = 0U; i < shown; ++i) {
-        cp_part_note(blockers, "unlisted_compatible_symbol", search->unlisted[i],
-            "The pins agree, but the record does not name this symbol.");
-    }
+    note_unlisted(&search->unlisted, "unlisted_compatible_symbol",
+        "The pins agree, but the record does not name this symbol.", blockers);
+    note_unlisted(&search->excluded, "package_filter_conflict",
+        "The record does not name this symbol. The pins agree, but its footprint statements exclude the reviewed footprint.",
+        blockers);
+    note_unlisted(&search->unconfirmed, "unconfirmed_functions",
+        "The record does not name this symbol. The numbers, types and units agree, but the record does not confirm each pin name.",
+        blockers);
 }
 
 int cp_part_select(const CpPartRecord *record, const CpPartSearch *search,
@@ -262,6 +294,7 @@ static void build_binding(const CpPartCheck *check, const CpPartCandidate *c,
 {
     const CpCandidate *installed = installation(check);
     cp_zero_bytes(b, sizeof *b);
+    put(b->checker, sizeof b->checker, cp_part_checker_id());
     put(b->outcome, sizeof b->outcome,
         cp_part_outcome_name(c == NULL ? CP_OUTCOME_CONFIRMED_MISS
                                        : CP_OUTCOME_VERIFIED_MATCH));
@@ -289,15 +322,21 @@ static void build_binding(const CpPartCheck *check, const CpPartCandidate *c,
     }
 }
 
-static void lost(CpPartCheck *check, const char *item, const char *reviewed) // NOLINT(bugprone-easily-swappable-parameters)
+static void changed(CpPartCheck *check, const char *item, const char *reviewed, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *target)
 {
     CpBindingChange change;
     cp_zero_bytes(&change, sizeof change);
     put(change.item, sizeof change.item, item);
     put(change.reviewed, sizeof change.reviewed, reviewed);
-    put(change.target, sizeof change.target, "(not available)");
+    put(change.target, sizeof change.target, target);
     change.stale = true;
     cp_part_binding_change(&check->review.changes, &change);
+}
+
+static void lost(CpPartCheck *check, const char *item, const char *reviewed) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    changed(check, item, reviewed, "(not available)");
 }
 
 /* The reviewed symbol must exist in the target library. Nothing replaces it. */
@@ -330,6 +369,34 @@ static void compare_symbol(CpPartCheck *check, const CpPartBinding *target)
         "The target library does not have the reviewed symbol. Copperline does not replace the symbol.");
 }
 
+/* The digest is not a signature, and equal hashes do not prove the stated
+ * result. Compare the reviewed outcome and symbol with the result of this
+ * search. compare_symbol compares the pin map. */
+static void compare_result(CpPartCheck *check, CpPartWork *work)
+{
+    const CpPartSearch *search = &check->search;
+    const CpPartBinding *reviewed = &check->review.binding;
+    if (search->status != CP_SEARCH_COMPLETE) {
+        return;
+    }
+    cp_zero_bytes(&work->notes, sizeof work->notes);
+    int index = cp_part_select(&check->record, search, &work->notes);
+    CpPartOutcome outcome = index >= 0 ? CP_OUTCOME_VERIFIED_MATCH
+                                       : CP_OUTCOME_CONFIRMED_MISS;
+    if (check->blockers.count > 0U || work->notes.count > 0U) {
+        outcome = CP_OUTCOME_UNRESOLVED;
+    }
+    if (!cp_text_is(reviewed->outcome, cp_part_outcome_name(outcome))) {
+        changed(check, "outcome", reviewed->outcome,
+                cp_part_outcome_name(outcome));
+    }
+    if (index >= 0 && !cp_text_is(reviewed->symbol,
+                                  search->candidates[index].library_id)) {
+        changed(check, "symbol_selection", reviewed->symbol,
+                search->candidates[index].library_id);
+    }
+}
+
 static void compare_review(CpPartCheck *check, CpPartWork *work)
 {
     CpPartReview *review = &check->review;
@@ -349,41 +416,32 @@ static void compare_review(CpPartCheck *check, CpPartWork *work)
         lost(check, "footprint_definition", review->binding.footprint_hash);
     }
     compare_symbol(check, &work->target);
+    compare_result(check, work);
     if (review->changes.stale > 0U) {
         review->status = CP_REVIEW_STALE;
         cp_part_note(&check->blockers, "stale_review",
             review->binding.symbol[0] == '\0' ? check->record.orderable_id
                                               : review->binding.symbol,
-            "The reviewed content changed. Review the listed changes again.");
+            "The reviewed content or result changed. Review the listed changes again.");
         return;
     }
     review->status = search->status == CP_SEARCH_COMPLETE
         ? CP_REVIEW_CURRENT : CP_REVIEW_NOT_COMPARED;
 }
 
-/* A current review keeps its symbol. A stale review only shows a possible
- * substitution; the check does not select it. */
+/* A current review has the selected symbol. A stale review only shows a
+ * possible substitution; the check does not select it. */
 static void apply_selection(CpPartCheck *check, CpPartWork *work)
 {
     CpPartReview *review = &check->review;
-    const CpPartSearch *search = &check->search;
-    if (review->status == CP_REVIEW_CURRENT
-        && review->binding.symbol[0] != '\0') {
-        if (usable(&search->reviewed)) {
-            check->selected = &search->reviewed;
-            return;
-        }
-        cp_part_note(&check->blockers, "reviewed_symbol_incompatible",
-            review->binding.symbol,
-            "The reviewed symbol does not agree with the part record.");
-        return;
-    }
-    int index = cp_part_select(&check->record, search, &check->blockers);
+    int index = cp_part_select(&check->record, &check->search,
+                               &check->blockers);
     if (index < 0) {
         return;
     }
-    const CpPartCandidate *c = &search->candidates[index];
-    if (review->status == CP_REVIEW_NONE) {
+    const CpPartCandidate *c = &check->search.candidates[index];
+    if (review->status == CP_REVIEW_NONE
+        || review->status == CP_REVIEW_CURRENT) {
         check->selected = c;
         return;
     }

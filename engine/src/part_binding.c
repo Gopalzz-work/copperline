@@ -9,6 +9,7 @@ typedef struct {
     size_t cap;
     bool hash;
     bool required;
+    bool optional;
 } BindingField;
 
 typedef struct {
@@ -17,7 +18,7 @@ typedef struct {
 } BindingLoader;
 
 enum {
-    HEAD_FIELDS = 14,
+    HEAD_FIELDS = 15,
     PIN_FIELDS = 5,
     MICRO = 1000000
 };
@@ -44,6 +45,11 @@ static void digest_text(uint64_t *hash, const char *text)
     cp_hash_fnv1a_update(hash, (const unsigned char *)text, length);
 }
 
+const char *cp_part_checker_id(void)
+{
+    return "copperline.part-checker.2";
+}
+
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
 {
     if (binding == NULL || out == NULL) {
@@ -56,6 +62,9 @@ bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])
         binding->footprint, binding->footprint_hash, binding->symbol,
         binding->library_hash, binding->definition_hash};
     uint64_t hash = 14695981039346656037ULL;
+    if (binding->checker[0] != '\0') {
+        digest_text(&hash, binding->checker);
+    }
     for (size_t i = 0U; i < sizeof head / sizeof head[0]; ++i) {
         digest_text(&hash, head[i]);
     }
@@ -106,7 +115,7 @@ static bool read_field(const BindingLoader *l, int object,
     int node = cp_json_tree_member(l->tree, object, field->key);
     const CpJsonNode *found = cp_json_tree_node(l->tree, node);
     if (found == NULL) {
-        return fail(l, object, "missing_field");
+        return field->optional ? true : fail(l, object, "missing_field");
     }
     if (found->kind != CP_JSON_TOKEN_STRING) {
         return fail(l, node, "malformed_field");
@@ -162,11 +171,11 @@ static bool read_object(const BindingLoader *l, int object,
 static bool read_pin(const BindingLoader *l, int object, CpBindingPin *pin)
 {
     const BindingField fields[PIN_FIELDS] = {
-        {"pad", pin->pad, sizeof pin->pad, false, true},
-        {"number", pin->number, sizeof pin->number, false, true},
-        {"function", pin->function, sizeof pin->function, false, true},
-        {"symbol_name", pin->name, sizeof pin->name, false, false},
-        {"type", pin->type, sizeof pin->type, false, true}};
+        {"pad", pin->pad, sizeof pin->pad, false, true, false},
+        {"number", pin->number, sizeof pin->number, false, true, false},
+        {"function", pin->function, sizeof pin->function, false, true, false},
+        {"symbol_name", pin->name, sizeof pin->name, false, false, false},
+        {"type", pin->type, sizeof pin->type, false, true, false}};
     if (!read_object(l, object, fields, PIN_FIELDS, "symbol_unit")) {
         return false;
     }
@@ -227,25 +236,26 @@ static bool load_members(const BindingLoader *l, CpPartBinding *b)
 {
     char schema[64] = {0};
     const BindingField fields[HEAD_FIELDS + 1] = {
-        {"schema", schema, sizeof schema, false, true},
-        {"outcome", b->outcome, sizeof b->outcome, false, true},
-        {"orderable_id", b->orderable_id, sizeof b->orderable_id, false, true},
-        {"record_hash", b->record_hash, sizeof b->record_hash, true, true},
-        {"profile", b->profile, sizeof b->profile, false, true},
-        {"build", b->build, sizeof b->build, false, true},
+        {"schema", schema, sizeof schema, false, true, false},
+        {"checker", b->checker, sizeof b->checker, false, true, true},
+        {"outcome", b->outcome, sizeof b->outcome, false, true, false},
+        {"orderable_id", b->orderable_id, sizeof b->orderable_id, false, true, false},
+        {"record_hash", b->record_hash, sizeof b->record_hash, true, true, false},
+        {"profile", b->profile, sizeof b->profile, false, true, false},
+        {"build", b->build, sizeof b->build, false, true, false},
         {"symbol_table_hash", b->symbol_table_hash,
-         sizeof b->symbol_table_hash, true, true},
+         sizeof b->symbol_table_hash, true, true, false},
         {"footprint_table_hash", b->footprint_table_hash,
-         sizeof b->footprint_table_hash, true, true},
-        {"symbols_hash", b->symbols_hash, sizeof b->symbols_hash, true, true},
-        {"footprint", b->footprint, sizeof b->footprint, false, true},
+         sizeof b->footprint_table_hash, true, true, false},
+        {"symbols_hash", b->symbols_hash, sizeof b->symbols_hash, true, true, false},
+        {"footprint", b->footprint, sizeof b->footprint, false, true, false},
         {"footprint_hash", b->footprint_hash, sizeof b->footprint_hash, true,
-         true},
-        {"symbol", b->symbol, sizeof b->symbol, false, false},
-        {"library_hash", b->library_hash, sizeof b->library_hash, true, false},
-        {"definition_hash", b->definition_hash, sizeof b->definition_hash,
          true, false},
-        {"digest", b->digest, sizeof b->digest, true, true}};
+        {"symbol", b->symbol, sizeof b->symbol, false, false, false},
+        {"library_hash", b->library_hash, sizeof b->library_hash, true, false, false},
+        {"definition_hash", b->definition_hash, sizeof b->definition_hash,
+         true, false, false},
+        {"digest", b->digest, sizeof b->digest, true, true, false}};
     int stated = cp_json_tree_member(l->tree, 0, "schema");
     if (stated >= 0 && !cp_text_is(cp_json_tree_text(l->tree, stated),
                                    "copperline.part-binding.v1")) {
@@ -335,6 +345,7 @@ void cp_part_binding_compare(const CpPartBinding *reviewed,
     /* A match depends on its own library. A miss depends on all libraries. */
     bool miss = (bool)(reviewed->symbol[0] == '\0');
     const Pair pairs[] = {
+        {"checker", reviewed->checker, target->checker, true},
         {"orderable_id", reviewed->orderable_id, target->orderable_id, true},
         {"part_record", reviewed->record_hash, target->record_hash, true},
         {"adapter_profile", reviewed->profile, target->profile, true},

@@ -71,6 +71,28 @@ cp_json_assert_eq("${out}" "TO-92" "similar name" candidates 0
 cp_json_assert_off("${out}" "similar name generation"
   generation_request_permitted)
 
+# The same part without its names. Each symbol with the same numbers, types and
+# units stays open, so the result is not a miss.
+file(READ "${records}/stock/mcp1700-sot23.json" text)
+string(REPLACE "\r" "" text "${text}")
+string(REGEX REPLACE "\"symbol_names\": \\[[^]]*\\],[ \n]*" "" text "${text}")
+string(REPLACE "\"MCP1700x-330xxTT\"" "" text "${text}")
+string(REPLACE "MCP1700T-3302E/TT" "ZQ77-1" text "${text}")
+file(WRITE "${base}/no-names.json" "${text}")
+real_check(3 unresolved_evidence "no names" "${base}/no-names.json")
+cp_json_assert_eq("${out}" "unconfirmed_functions" "no names" reason)
+cp_json_assert_off("${out}" "no names generation" generation_request_permitted)
+cp_json_get(open_count error "${out}" search unconfirmed_unlisted_count)
+if(open_count LESS 100)
+  message(FATAL_ERROR "no names: only ${open_count} open stock symbols")
+endif()
+
+# A part with a pinout that no stock symbol has is a confirmed miss.
+real_check(3 confirmed_miss "confirmed miss"
+  "${records}/stock/no-stock-sensor.json")
+cp_json_assert_on("${out}" "confirmed miss generation"
+  generation_request_permitted)
+
 cp_snapshot("${REAL_KICAD_SHARE}/template" after)
 cp_snapshot("${REAL_KICAD_SHARE}/symbols" after_symbols)
 cp_assert_unchanged("${before}" "${after}" "library tables")

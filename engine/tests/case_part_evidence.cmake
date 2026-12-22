@@ -168,6 +168,109 @@ cp_part_record(no-stock-symbol "${record}" "\"symbols\": \"10.0.8\""
 cp_part_check("${kicad}" "library revision" 3 unresolved_evidence
   library_revision_changed "${record}")
 
+# A symbol with the same numbers, types and units stays open when the record
+# does not confirm its pin names, also when the record names no symbol.
+function(read_without_names name symbols)
+  file(READ "${part_records}/${name}.json" text)
+  string(REPLACE "\r" "" text "${text}")
+  string(REGEX REPLACE "\"symbol_names\": \\[[^]]*\\],[ \n]*" "" text "${text}")
+  string(REGEX REPLACE "\"orderable_id\": \"[^\"]*\""
+    "\"orderable_id\": \"ZQ77-1\"" text "${text}")
+  string(REPLACE "${symbols}" "" text "${text}")
+  file(WRITE "${record}" "${text}")
+endfunction()
+read_without_names(dual-amplifier "\"CPA201\"")
+cp_part_check("${kicad}" "unconfirmed symbols" 3 unresolved_evidence
+  unconfirmed_functions "${record}")
+cp_json_assert_eq("${out}" "complete" "unconfirmed symbols" search status)
+cp_json_assert_eq("${out}" "2" "unconfirmed symbols" search
+  unconfirmed_unlisted_count)
+cp_part_find("${out}" "unconfirmed symbols" blockers -- code
+  unconfirmed_functions subject Copperline_Analog:CPA200)
+cp_part_record(dual-amplifier "${record}" "\"CPA201\"" "\"CPA999\"" "CPA201DR" "ZQ77-1"
+  "Copperline_Packages:SOIC8" "Copperline_Packages:MSOP8")
+cp_part_check("${kicad}" "excluded package" 3 unresolved_evidence
+  footprint_mismatch "${record}")
+cp_json_assert_eq("${out}" "2" "excluded package" search
+  excluded_unlisted_count)
+cp_part_blocker("${out}" package_filter_conflict "excluded package")
+
+# Many open symbols give a full count and a bounded list.
+set(many "${base}/many")
+cp_part_install("${many}")
+set(symbols_text "")
+foreach(index RANGE 1 40)
+  string(APPEND symbols_text "(symbol \"P${index}\" (symbol \"P${index}_1_1\""
+    " (pin passive line (at 0 0 0) (name \"A\") (number \"1\"))"
+    " (pin passive line (at 5 0 0) (name \"B\") (number \"2\"))))\n")
+endforeach()
+cp_part_edit("${many}/share/kicad/symbols/Device.kicad_sym" "(symbol \"R\"\n"
+  "${symbols_text}(symbol \"R\"\n")
+read_without_names(resistor "\"Device:R\"")
+cp_part_check("${many}" "many open symbols" 3 unresolved_evidence
+  unconfirmed_functions "${record}")
+cp_json_assert_eq("${out}" "43" "many open symbols" search
+  unconfirmed_unlisted_count)
+cp_json_length("${out}" shown search unconfirmed_unlisted)
+cp_assert_eq("${shown}" "16" "many open symbols: list")
+cp_json_assert_eq("${out}" "4" "many open symbols: blockers" blocker_count)
+cp_part_check("${many}" "a named symbol is still selected" 0 verified_match
+  compatible_symbol "${part_records}/resistor.json")
+
+# Each body style of the symbol must agree. Hidden pins are reported.
+cp_part_install("${many}")
+set(device "${many}/share/kicad/symbols/Device.kicad_sym")
+cp_part_edit("${device}" "(symbol \"D_1_1\"\n" "(symbol \"D_1_2\"
+      (pin passive line (at 0 0 0) (name \"K\") (number \"1\")))
+    (symbol \"D_1_1\"\n")
+cp_part_check("${many}" "body style" 3 unresolved_evidence
+  unconfirmed_functions "${part_records}/diode.json")
+cp_part_find("${out}" "body style" candidates -- library_id Device:D status
+  unconfirmed)
+cp_part_find("${out}" "body style pin" candidates ${found_index} findings --
+  code missing_pin number 2 body_style 2)
+cp_part_install("${many}")
+file(READ "${device}" text)
+string(REPLACE "(name \"K\"" "(hide yes) (name \"K\"" text "${text}")
+file(WRITE "${device}" "${text}")
+cp_part_check("${many}" "hidden pin" 0 verified_match compatible_symbol
+  "${part_records}/diode.json")
+cp_json_assert_eq("${out}" "1" "hidden pin" selection hidden_pins 0)
+cp_part_find("${out}" "hidden pin limit" not_checked -- code hidden_pins)
+cp_part_find("${out}" "rotation limit" not_checked -- code pad_rotation)
+
+# A copper pad without a number. A paste pad is not a copper pad.
+set(land
+  "${many}/share/kicad/footprints/Copperline_Packages.pretty/SOIC8.kicad_mod")
+function(expect_open_pad pad status outcome reason checked count)
+  cp_part_install("${many}")
+  cp_part_edit("${land}" "\t(pad \"1\"" "${pad}\n\t(pad \"1\"")
+  cp_part_check("${many}" "${pad}" "${status}" "${outcome}" "${reason}"
+    "${part_records}/dual-amplifier.json")
+  cp_json_assert_eq("${out}" "${checked}" "${pad}" footprint checks exposed_pad)
+  cp_json_assert_eq("${out}" "${count}" "${pad}" footprint
+    unnumbered_copper_pads)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+expect_open_pad("(pad \"\" smd rect (at 0 0) (size 2.4 3.3) (property pad_prop_heatsink) (layers \"F.Cu\" \"F.Mask\"))"
+  3 unresolved_evidence footprint_mismatch fail 1)
+cp_part_find("${out}" "heat sink pad" footprint findings -- code unnumbered_pad)
+expect_open_pad("(pad \"\" smd rect (at 0 0) (size 2.4 3.3) (layers \"F.Cu\" \"F.Mask\"))"
+  3 unresolved_evidence footprint_mismatch fail 1)
+expect_open_pad("(pad \"\" smd rect (at 0 5) (size 2.4 3.3) (layers \"F.Cu\" \"F.Mask\"))"
+  0 verified_match compatible_symbol not_checked 1)
+cp_part_find("${out}" "mounting pad" not_checked -- code unnumbered_pads)
+expect_open_pad("(pad \"\" smd rect (at 0 0) (size 2.4 3.3) (layers \"F.Paste\"))"
+  0 verified_match compatible_symbol pass 0)
+expect_open_pad("(pad \"\" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers \"*.Cu\" \"*.Mask\"))"
+  0 verified_match compatible_symbol pass 0)
+
+# A file system that ignores case can find a file of another name.
+cp_part_install("${many}")
+cp_part_edit("${land}" "(footprint \"SOIC8\"" "(footprint \"Soic8\"")
+cp_part_check("${many}" "footprint name" 3 unresolved_evidence
+  footprint_name_mismatch "${part_records}/dual-amplifier.json")
+
 # An incomplete search never permits generation.
 function(expect_incomplete label code)
   cp_part_check("${broken}" "${label}" 3 unresolved_evidence
@@ -203,12 +306,25 @@ cp_part_edit("${broken}/share/kicad/symbols/Copperline_Other.kicad_sym"
   "(symbol \"CPB5xx\"" "(symbol \"CPB500\"")
 expect_incomplete("duplicate symbol" duplicate_symbol)
 
-# An unavailable installation is not a miss.
-cp_run_no_cli("${base}/empty" "${base}/cwd" out err res check part
-  "${part_records}/no-stock-symbol.json")
-if("${res}" STREQUAL "3")
-  message(FATAL_ERROR "missing installation: reported as a miss")
-endif()
+# An unavailable installation is not a miss. Discovery always reads the fixed
+# standard paths, so a test cannot hide a KiCad of the host. An explicit
+# KICAD_CLI that does not exist is unavailable on each host. The supported stub
+# on PATH stands for the KiCad of the host.
+cp_run("${base}/cwd" out err res
+  "${CMAKE_COMMAND}" -E env
+  "PATH=${kicad}/bin"
+  "ProgramFiles=${base}/empty"
+  "KICAD_CLI=${base}/missing-bin/kicad-cli${EXE_SUFFIX}"
+  "KICAD_SHARE=${kicad}/share/kicad"
+  "COPPERLINE_KICAD_TIMEOUT_MS="
+  "${CLI}" check part "${part_records}/no-stock-symbol.json")
+cp_expect_error("${res}" "${out}" 7 environment missing_cli
+  "missing installation")
+cp_json_assert_eq("${out}" "unavailable_installation" "missing installation"
+  outcome)
+cp_json_assert_eq("${out}" "not_run" "missing installation" search status)
+cp_json_assert_off("${out}" "missing installation generation"
+  generation_request_permitted)
 cp_part_install("${broken}")
 file(REMOVE "${broken}/bin/kicad-cli${EXE_SUFFIX}")
 cp_part_check("${broken}" "missing CLI" 7 unavailable_installation missing_cli

@@ -65,19 +65,16 @@ CpPinType cp_pin_type_parse(const char *text, size_t len)
 
 const char *cp_polarity_name(CpPolarity polarity)
 {
-    if (polarity <= CP_POLARITY_UNSET || (int)polarity >= (int)POLARITY_COUNT) {
-        return "unset";
-    }
-    return polarity_names[polarity];
+    size_t index = (size_t)polarity;
+    return index > 0U && index < (size_t)POLARITY_COUNT ? polarity_names[index]
+                                                        : "unset";
 }
 
 const char *cp_numbering_name(CpNumbering numbering)
 {
-    if (numbering <= CP_NUMBERING_UNSET
-        || (int)numbering >= (int)NUMBERING_COUNT) {
-        return "unset";
-    }
-    return numbering_names[numbering];
+    size_t index = (size_t)numbering;
+    return index > 0U && index < (size_t)NUMBERING_COUNT
+        ? numbering_names[index] : "unset";
 }
 
 void cp_part_issue_add(CpPartIssues *issues, const CpPartIssue *issue)

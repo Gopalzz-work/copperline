@@ -16,6 +16,7 @@ typedef struct {
     bool seen[CP_PART_MAX_PADS];
     size_t first[CP_PART_MAX_PADS];
     unsigned rec_unit[CP_PART_MAX_UNIT + 1];
+    unsigned style;
 } Matcher;
 
 typedef struct {
@@ -56,9 +57,32 @@ static void put(char *out, size_t cap, const char *text)
     cp_text_add(&writer, text);
 }
 
+/* Two body styles often have the same difference. Report it one time. */
+static bool known_finding(const CpFindings *findings, const Difference *d)
+{
+    for (size_t i = 0U; i < findings->stored; ++i) {
+        const CpFinding *item = &findings->items[i];
+        if (cp_text_is(item->code, d->code)
+            && cp_text_is(item->number, d->number)
+            && cp_text_is(item->expected, d->expected)
+            && cp_text_is(item->actual, d->actual)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void add_finding(CpFindings *findings, const Difference *d,
                         bool unconfirmed)
 {
+    if (unconfirmed) {
+        findings->open = true;
+    } else {
+        findings->mismatch = true;
+    }
+    if (findings->style > 1U && known_finding(findings, d)) {
+        return;
+    }
     findings->count++;
     if (unconfirmed) {
         findings->unconfirmed++;
@@ -70,14 +94,15 @@ static void add_finding(CpFindings *findings, const Difference *d,
     cp_zero_bytes(item, sizeof *item);
     put(item->code, sizeof item->code, d->code);
     put(item->number, sizeof item->number, d->number);
+    item->style = findings->style;
     put(item->expected, sizeof item->expected, d->expected);
     put(item->actual, sizeof item->actual, d->actual);
     findings->stored++;
 }
 
-static bool mismatched(const CpFindings *findings)
+static bool in_style(const Matcher *m, const CpKlibPin *pin)
 {
-    return (bool)(findings->count > findings->unconfirmed);
+    return (bool)(pin->style == 0U || pin->style == m->style);
 }
 
 /* A hidden passive pin at the position of a typed pin of the same name is the
@@ -90,8 +115,9 @@ static bool stacked_passive(const Matcher *m, const CpKlibPin *pin,
     }
     for (size_t i = 0U; i < m->symbol->pin_count; ++i) {
         const CpKlibPin *other = &m->symbol->pins[i];
-        if (other != pin && other->type == type && other->unit == pin->unit
-            && other->x == pin->x && other->y == pin->y
+        if (other != pin && in_style(m, other) && other->type == type
+            && other->unit == pin->unit && other->x == pin->x
+            && other->y == pin->y
             && cp_text_is(other->name, pin->name)) {
             return true;
         }
@@ -211,7 +237,7 @@ static bool common_pin(const Matcher *m, const CpKlibPin *actual)
     }
     for (size_t i = 0U; i < m->symbol->pin_count; ++i) {
         const CpKlibPin *other = &m->symbol->pins[i];
-        if (other->unit != actual->unit
+        if (other->unit != actual->unit && in_style(m, other)
             && cp_text_is(other->number, actual->number)) {
             return true;
         }
@@ -280,18 +306,20 @@ static bool alternate_accepts(const CpPartRecord *record, const char *function, 
 static bool alternate_matches(const Matcher *m, const CpPartAlternate *alternate)
 {
     const CpKlibSymbol *symbol = m->symbol;
-    if (alternate->pin_count == 0U || symbol->pin_count != alternate->pin_count) {
-        return false;
-    }
+    size_t count = 0U;
     for (size_t i = 0U; i < symbol->pin_count; ++i) {
+        if (!in_style(m, &symbol->pins[i])) {
+            continue;
+        }
         const CpPartAlternatePin *pin = alternate_pin(m->record, alternate,
                                                       symbol->pins[i].number);
         if (pin == NULL || !alternate_accepts(m->record, pin->function,
                                               symbol->pins[i].name)) {
             return false;
         }
+        count++;
     }
-    return true;
+    return (bool)(count > 0U && count == alternate->pin_count);
 }
 
 static void find_alternate(Matcher *m)
@@ -318,6 +346,60 @@ static void find_missing(Matcher *m)
     }
 }
 
+static CpMatchStatus match_style(Matcher *m, bool detail)
+{
+    const CpKlibSymbol *symbol = m->symbol;
+    CpFindings *findings = &m->match->findings;
+    findings->mismatch = false;
+    findings->open = false;
+    for (size_t i = 0U; i < m->record->pad_count; ++i) {
+        m->seen[i] = false;
+    }
+    for (size_t i = 0U; i < symbol->pin_count; ++i) {
+        if (!detail && findings->mismatch) {
+            return CP_MATCH_INCOMPATIBLE;
+        }
+        if (in_style(m, &symbol->pins[i])) {
+            compare_pin(m, i);
+        }
+    }
+    find_missing(m);
+    if (findings->mismatch) {
+        return CP_MATCH_INCOMPATIBLE;
+    }
+    return findings->open ? CP_MATCH_UNCONFIRMED : CP_MATCH_COMPATIBLE;
+}
+
+/* The styles of one symbol use the same units. A style that does not agree
+ * gives no unit numbers for the next style. */
+static void clear_units(Matcher *m)
+{
+    for (size_t i = 0U; i <= (size_t)CP_PART_MAX_UNIT; ++i) {
+        m->match->sym_unit[i] = 0U;
+        m->rec_unit[i] = 0U;
+    }
+}
+
+static CpMatchStatus match_styles(Matcher *m, bool detail)
+{
+    CpMatchStatus result = CP_MATCH_INCOMPATIBLE;
+    unsigned count = m->symbol->style_count;
+    for (unsigned style = 1U; style == 1U || style <= count; ++style) {
+        m->style = style;
+        m->match->findings.style = count > 1U ? style : 0U;
+        CpMatchStatus status = match_style(m, detail);
+        if (status == CP_MATCH_INCOMPATIBLE) {
+            clear_units(m);
+        }
+        if (style == 1U) {
+            result = status;
+        } else if (status != result) {
+            result = CP_MATCH_UNCONFIRMED;
+        }
+    }
+    return result;
+}
+
 void cp_part_match_symbol(const CpPartRecord *record,
                           const CpKlibSymbol *symbol, bool detail,
                           CpSymbolMatch *match)
@@ -327,7 +409,7 @@ void cp_part_match_symbol(const CpPartRecord *record,
     }
     cp_zero_bytes(match, sizeof *match);
     match->status = CP_MATCH_INCOMPATIBLE;
-    if (!detail && symbol->pin_count < record->pad_count) {
+    if (!detail && (symbol->power || symbol->pin_count < record->pad_count)) {
         return;
     }
     Matcher m;
@@ -335,25 +417,17 @@ void cp_part_match_symbol(const CpPartRecord *record,
     m.record = record;
     m.symbol = symbol;
     m.match = match;
+    CpMatchStatus status = match_styles(&m, detail);
     if (symbol->power) {
         const Difference d = {"power_symbol", "", "part", "power symbol"};
         add_finding(&match->findings, &d, false);
+        status = CP_MATCH_INCOMPATIBLE;
     }
-    for (size_t i = 0U; i < symbol->pin_count; ++i) {
-        if (!detail && mismatched(&match->findings)) {
-            return;
-        }
-        compare_pin(&m, i);
+    match->status = status;
+    if (detail && status == CP_MATCH_INCOMPATIBLE) {
+        m.style = 1U;
+        find_alternate(&m);
     }
-    find_missing(&m);
-    if (mismatched(&match->findings)) {
-        if (detail) {
-            find_alternate(&m);
-        }
-        return;
-    }
-    match->status = match->findings.count == 0U ? CP_MATCH_COMPATIBLE
-                                                : CP_MATCH_UNCONFIRMED;
 }
 
 static char lower(char c)
@@ -677,24 +751,35 @@ static size_t next_terminal(const Land *land, unsigned long previous)
     return best;
 }
 
-static Vector center_of(const Land *land)
+typedef struct {
+    int64_t left;
+    int64_t right;
+    int64_t top;
+    int64_t bottom;
+} Bounds;
+
+/* The centres of the terminals, without the exposed pads. */
+static Bounds terminal_bounds(const Land *land)
 {
     const CpKlibFootprint *f = land->footprint;
-    int64_t left = INT64_MAX;
-    int64_t right = INT64_MIN;
-    int64_t top = INT64_MAX;
-    int64_t bottom = INT64_MIN;
+    Bounds b = {INT64_MAX, INT64_MIN, INT64_MAX, INT64_MIN};
     for (size_t i = 0U; i < f->pad_count; ++i) {
         const CpKlibPad *pad = &f->pads[i];
         if (exposed(land, pad->number)) {
             continue;
         }
-        left = pad->x < left ? pad->x : left;
-        right = pad->x > right ? pad->x : right;
-        top = pad->y < top ? pad->y : top;
-        bottom = pad->y > bottom ? pad->y : bottom;
+        b.left = pad->x < b.left ? pad->x : b.left;
+        b.right = pad->x > b.right ? pad->x : b.right;
+        b.top = pad->y < b.top ? pad->y : b.top;
+        b.bottom = pad->y > b.bottom ? pad->y : b.bottom;
     }
-    Vector center = {left / 2 + right / 2, top / 2 + bottom / 2};
+    return b;
+}
+
+static Vector center_of(const Land *land)
+{
+    Bounds b = terminal_bounds(land);
+    Vector center = {b.left / 2 + b.right / 2, b.top / 2 + b.bottom / 2};
     return center;
 }
 
@@ -791,32 +876,71 @@ static int64_t largest_area(const Land *land, bool want_exposed)
     return largest;
 }
 
-/* Compare the exposed pad statement with the heat sink mark of the footprint
- * and with the pad sizes. */
-static void check_exposed(const Land *land)
+static bool exposed_fail(const Land *land, const Difference *d)
 {
-    bool stated = false;
-    bool failed = false;
-    for (size_t i = 0U; i < land->record->pin_count; ++i) {
-        stated = (bool)(stated || land->record->pins[i].exposed_pad);
+    add_finding(&land->match->findings, d, false);
+    return false;
+}
+
+/* A copper pad without a number has no pin. A heat sink pad, or a pad between
+ * the terminals that is larger than each terminal, is an exposed pad. Other
+ * pads, for example the mounting pads of a connector, are only counted. */
+static bool unnumbered_ok(const Land *land)
+{
+    const Bounds b = terminal_bounds(land);
+    int64_t largest = largest_area(land, false);
+    for (size_t i = 0U; i < land->footprint->unnumbered_count; ++i) {
+        const CpKlibPad *pad = &land->footprint->unnumbered[i];
+        bool between = (bool)(pad->x >= b.left && pad->x <= b.right
+                              && pad->y >= b.top && pad->y <= b.bottom);
+        if (pad->heatsink
+            || (!pad->through && between && area(pad) > largest)) {
+            const Difference d = {"unnumbered_pad", "", "a pad number",
+                pad->heatsink ? "heat sink pad" : "pad between the terminals"};
+            return exposed_fail(land, &d);
+        }
     }
-    for (size_t i = 0U; i < land->footprint->pad_count && !failed; ++i) {
+    return true;
+}
+
+static bool marks_ok(const Land *land)
+{
+    for (size_t i = 0U; i < land->footprint->pad_count; ++i) {
         const CpKlibPad *pad = &land->footprint->pads[i];
         if (pad->heatsink && !exposed(land, pad->number)) {
             const Difference d = {"exposed_pad_mismatch", pad->number,
                                   "no exposed pad", "heat sink pad"};
-            add_finding(&land->match->findings, &d, false);
-            failed = true;
+            return exposed_fail(land, &d);
         }
     }
-    if (!failed && stated
-        && largest_area(land, true) <= largest_area(land, false)) {
+    return true;
+}
+
+static bool size_ok(const Land *land)
+{
+    bool stated = false;
+    for (size_t i = 0U; i < land->record->pin_count; ++i) {
+        stated = (bool)(stated || land->record->pins[i].exposed_pad);
+    }
+    if (stated && largest_area(land, true) <= largest_area(land, false)) {
         const Difference d = {"exposed_pad_mismatch", "", "exposed pad",
                               "no larger pad"};
-        add_finding(&land->match->findings, &d, false);
-        failed = true;
+        return exposed_fail(land, &d);
     }
-    land->match->exposed_pad = failed ? CP_CHECK_FAIL : CP_CHECK_PASS;
+    return true;
+}
+
+/* Compare the exposed pad statement with the heat sink mark of the footprint
+ * and with the pad sizes. */
+static void check_exposed(const Land *land)
+{
+    land->match->unnumbered = land->footprint->unnumbered_count;
+    if (!marks_ok(land) || !size_ok(land) || !unnumbered_ok(land)) {
+        land->match->exposed_pad = CP_CHECK_FAIL;
+        return;
+    }
+    land->match->exposed_pad = land->match->unnumbered > 0U
+        ? CP_CHECK_NOT_CHECKED : CP_CHECK_PASS;
 }
 
 void cp_part_match_footprint(const CpPartRecord *record,

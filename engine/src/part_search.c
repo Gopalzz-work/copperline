@@ -233,11 +233,13 @@ static Basis classify(const Search *s, const char *name)
     return basis;
 }
 
+/* The first body style gives the pin map. */
 static const CpKlibPin *symbol_pin(const CpKlibSymbol *symbol,
                                    const char *number)
 {
     for (size_t i = 0U; i < symbol->pin_count; ++i) {
-        if (cp_text_is(symbol->pins[i].number, number)) {
+        if (symbol->pins[i].style <= 1U
+            && cp_text_is(symbol->pins[i].number, number)) {
             return &symbol->pins[i];
         }
     }
@@ -263,6 +265,7 @@ static void map_pins(const Search *s, CpPartCandidate *c)
         put(item->name, sizeof item->name, pin->name);
         put(item->type, sizeof item->type, cp_pin_type_name(pin->type));
         item->unit = pin->unit;
+        item->hidden = pin->hidden;
         c->pin_count++;
     }
 }
@@ -293,14 +296,26 @@ static bool fill(const Search *s, size_t index, const Definition *definition,
     return true;
 }
 
-static void add_unlisted(const Search *s, const CpPartEntry *entry)
+/* A symbol that the record does not name is ruled out only by a difference in
+ * the numbers, the functions, the types or the units. Each other symbol stays
+ * open and blocks a confirmed miss. */
+static void add_unlisted(const Search *s, const CpPartEntry *entry,
+                         const Definition *definition)
 {
-    CpPartSearch *search = s->search;
-    if (search->unlisted_count < (size_t)CP_PART_MAX_UNLISTED) {
-        library_id(search->unlisted[search->unlisted_count], s->row->name,
-                   entry->name);
+    CpMatchStatus status = s->work->entries[definition->base].status;
+    if (status == CP_MATCH_INCOMPATIBLE) {
+        return;
     }
-    search->unlisted_count++;
+    CpPartUnlisted *list = &s->search->unconfirmed;
+    if (status == CP_MATCH_COMPATIBLE) {
+        bool excluded = (bool)(cp_part_package_fit(s->record->footprint,
+            definition->footprint, definition->filters) == CP_FIT_EXCLUDED);
+        list = excluded ? &s->search->excluded : &s->search->unlisted;
+    }
+    if (list->count < (size_t)CP_PART_MAX_UNLISTED) {
+        library_id(list->ids[list->count], s->row->name, entry->name);
+    }
+    list->count++;
 }
 
 static bool fill_basis(const Search *s, size_t index,
@@ -358,11 +373,7 @@ static bool examine(const Search *s, size_t index)
     if (classify(s, entry->name).tier != (unsigned)TIER_UNLISTED) {
         return add_candidate(s, index, &definition);
     }
-    if (s->work->entries[definition.base].status == CP_MATCH_COMPATIBLE
-        && cp_part_package_fit(s->record->footprint, definition.footprint,
-                               definition.filters) != CP_FIT_EXCLUDED) {
-        add_unlisted(s, entry);
-    }
+    add_unlisted(s, entry, &definition);
     return true;
 }
 

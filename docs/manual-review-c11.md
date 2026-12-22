@@ -104,8 +104,9 @@ This section records the additions of ticket #8. It does not claim approval.
 - **OS calls:** the new sources call the existing bounded reader. They contain no OS call.
 - **Assertions:** the new sources use unconditional checks and no `assert`. The desktop exception for rule 5 applies.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `json_write.c`, `kicad_library.c`, `part_check.c`, `part_match.c`, `part_record.c`, `part_report.c`, `part_resolve.c` and `part_search.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static CLI buffers in `part_cli.c`.
+- **Checker version:** `cp_part_checker_id` gives the version of the comparison rules. A person must increase it with each change that can change a result. No test can prove that a person did this.
 - **Accepted risk:** FNV-1a finds accidental changes. It does not resist a person who makes a collision on purpose.
-- Local evidence includes strict C11 builds with GCC and Clang, ASan plus UBSan, clang-tidy with zero findings on the new sources, the 17-mode `fuzz_replay` and a local libFuzzer run. Cppcheck, AFL++ and the hosted jobs did not run locally. Human review is pending.
+- Local evidence includes strict C11 builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 17-mode `fuzz_replay` and a local libFuzzer run of the first candidate. AFL++ and the hosted jobs did not run locally. Human review is pending.
 
 ## Human review record
 

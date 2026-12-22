@@ -15,7 +15,8 @@ enum {
     CP_BINDING_ID_CAP = 256
 };
 
-/* One footprint pad, the reviewed manufacturer pin and the symbol pin. */
+/* One footprint pad, the reviewed manufacturer pin and the symbol pin. hidden
+ * is for the report only. The definition hash covers it. */
 typedef struct {
     char pad[CP_PART_NUMBER_CAP];
     char number[CP_PART_NUMBER_CAP];
@@ -23,9 +24,12 @@ typedef struct {
     char name[CP_PART_NAME_CAP];
     char type[CP_PART_NUMBER_CAP];
     unsigned unit;
+    bool hidden;
 } CpBindingPin;
 
+/* checker is empty for a binding that states no checker version. */
 typedef struct {
+    char checker[32];
     char outcome[24];
     char orderable_id[CP_PART_ID_CAP];
     char record_hash[32];
@@ -61,6 +65,10 @@ typedef struct {
     size_t stale;
 } CpBindingChanges;
 
+/* The version of the comparison rules. Increase the number in part_binding.c
+ * with each change that can change an outcome, a selection or a pin map. Then
+ * each earlier binding becomes stale. */
+const char *cp_part_checker_id(void);
 /* Compute the digest of all members except digest. */
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32]);
 /* Load a binding. Refuse unknown, repeated or omitted members and a digest

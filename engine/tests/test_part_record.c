@@ -262,6 +262,60 @@ static void test_conflicts(TestState *state)
         && has_issue("duplicate_pad", "pins", "2"), "duplicate pad");
 }
 
+#define ENTRY(bounds) "{\"parameter\": \"input voltage\"," \
+    "\"conditions\": \"25 degC\"," bounds "\"unit\": \"V\"," \
+    "\"evidence\": \"Table 1\"}"
+
+/* Two entries for the same conditions conflict only in a limit that both
+ * state, or when the limits cross. */
+static void test_split_ratings(TestState *state)
+{
+    typedef struct {
+        const char *first;
+        const char *second;
+        bool conflict;
+    } Split;
+    static const Split cases[] = {
+        {ENTRY("\"min\": 1,"), ENTRY("\"max\": 5,"), false},
+        {ENTRY("\"max\": 5,"), ENTRY("\"min\": 1,"), false},
+        {ENTRY("\"min\": 1,\"max\": 5,"), ENTRY("\"max\": 5,"), false},
+        {ENTRY("\"min\": 1,\"max\": 5,"), ENTRY("\"max\": 6,"), true},
+        {ENTRY("\"min\": 1,"), ENTRY("\"min\": 2,"), true},
+        {ENTRY("\"min\": 6,"), ENTRY("\"max\": 5,"), true},
+        {ENTRY("\"max\": 5,"), ENTRY("\"min\": 6,"), true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char text[512];
+        int written = snprintf(text, sizeof text,
+            "\"recommended\": [%s,%s,", cases[i].first, cases[i].second);
+        check_cond(state, written > 0 && (size_t)written < sizeof text
+                   && replace_text(g_base, "\"recommended\": [", text)
+                   && load(g_text) == CP_PART_LOAD_OK, "split rating loads");
+        check_cond(state, has_issue("rating_conflict", "ratings.recommended",
+                                    "") == cases[i].conflict
+                   && (cases[i].conflict || g_issues.count == 0U), text);
+    }
+}
+
+#define TERMINAL(number, function) "{\"number\": \"" number "\"," \
+    "\"function\": \"" function "\",\"symbol_names\": [\"\"]," \
+    "\"type\": \"passive\",\"unit\": 1,\"polarity\": \"none\"," \
+    "\"exposed_pad\": false,\"no_connect\": false,\"pads\": [\"" number "\"]}"
+
+/* Only the two terminals of a two-terminal part can share a symbol name. */
+static void test_shared_names(TestState *state)
+{
+    static char part[TEXT_CAP];
+    check_cond(state, read_file("fixtures/part-evidence/records/resistor.json",
+                                part) && load(part) == CP_PART_LOAD_OK
+               && g_issues.count == 0U, "resistor");
+    check_cond(state, replace_text(part, "\"pins\": [",
+                   "\"pins\": [" TERMINAL("3", "WIPER") ",")
+               && load(g_text) == CP_PART_LOAD_OK
+               && has_issue("ambiguous_symbol_name", "pins", "1")
+               && has_issue("ambiguous_symbol_name", "pins", "2"),
+               "the terminals of a potentiometer cannot share a name");
+}
+
 static void test_valid_records(TestState *state)
 {
     static const char *const names[] = {"resistor", "diode", "dual-amplifier",
@@ -509,6 +563,35 @@ static void test_binding(TestState *state)
                "a miss with a symbol is refused");
 }
 
+/* A binding can omit the checker version. It loads and it is stale. */
+static void test_binding_checker(TestState *state)
+{
+    char digest[32];
+    check_cond(state, load_binding(g_base) && g_binding.checker[0] == '\0',
+               "a binding without a checker version");
+    g_other = g_binding;
+    check_cond(state, cp_copy(g_other.checker, sizeof g_other.checker,
+                              cp_part_checker_id()), "checker version");
+    cp_zero_bytes(&g_changes, sizeof g_changes);
+    cp_part_binding_compare(&g_binding, &g_other, &g_changes);
+    check_cond(state, g_changes.count == 1U && g_changes.stale == 1U
+               && strcmp(g_changes.items[0].item, "checker") == 0,
+               "it is stale");
+    check_cond(state, replace_text(g_base, "\"outcome\":",
+                                   "\"checker\":\"\",\"outcome\":")
+               && !load_binding(g_text)
+               && strcmp(g_error.reason, "invalid_value") == 0,
+               "an empty checker version is not an omission");
+    check_cond(state, replace_text(g_base, "\"outcome\":",
+                   "\"checker\":\"copperline.part-checker.9\",\"outcome\":")
+               && !load_binding(g_text)
+               && strcmp(g_error.reason, "digest_mismatch") == 0
+               && strcmp(g_binding.checker, "copperline.part-checker.9") == 0
+               && cp_part_binding_digest(&g_binding, digest)
+               && strcmp(digest, g_binding.digest) != 0,
+               "the digest covers the checker version");
+}
+
 static void test_binding_compare(TestState *state)
 {
     check_cond(state, load_binding(g_base), "reviewed binding");
@@ -565,11 +648,14 @@ int main(void)
     test_valid_records(&state);
     test_invalid_members(&state);
     test_conflicts(&state);
+    test_split_ratings(&state);
+    test_shared_names(&state);
     test_missing_information(&state);
     test_limits(&state);
     test_names(&state);
     test_json_writer(&state);
     test_binding(&state);
+    test_binding_checker(&state);
     test_binding_compare(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,

@@ -19,6 +19,7 @@ enum {
     CP_KLIB_MAX_PADS = 4096,
     CP_KLIB_MAX_ALIAS_DEPTH = 8,
     CP_KLIB_MAX_STACK = 256,
+    CP_KLIB_MAX_STYLES = 16,
     CP_KLIB_FILTER_CAP = 1024
 };
 
@@ -50,12 +51,15 @@ typedef struct {
     char name[CP_PART_NAME_CAP];
     CpPinType type;
     unsigned unit;
+    unsigned style;
+    bool hidden;
     int64_t x;
     int64_t y;
 } CpKlibPin;
 
 /* pins holds one entry for each physical number. The stacked notation [1,2]
- * gives one entry for each number. unit 0 is common to all units. */
+ * gives one entry for each number. unit 0 is common to all units.
+ * style 0 is common to all body styles. */
 typedef struct {
     char name[CP_LIB_ID_CAP];
     char extends[CP_LIB_ID_CAP];
@@ -65,6 +69,7 @@ typedef struct {
     size_t start;
     size_t end;
     unsigned unit_count;
+    unsigned style_count;
     CpKlibPin pins[CP_KLIB_MAX_PINS];
     size_t pin_count;
 } CpKlibSymbol;
@@ -76,15 +81,19 @@ typedef struct {
     int64_t width;
     int64_t height;
     bool heatsink;
+    bool through;
 } CpKlibPad;
 
-/* Only copper pads with a number are kept. The outline is the bounding box of
- * the F.Fab graphics. Lengths are in nanometres. */
+/* Only copper pads are kept. unnumbered holds the copper pads without a
+ * number. A paste pad or an unplated hole is not a copper pad. The outline is
+ * the bounding box of the F.Fab graphics. Lengths are in nanometres. */
 typedef struct {
     char name[CP_FOOTPRINT_CAP];
     unsigned version;
     CpKlibPad pads[CP_KLIB_MAX_PADS];
     size_t pad_count;
+    CpKlibPad unnumbered[CP_KLIB_MAX_PADS];
+    size_t unnumbered_count;
     bool has_outline;
     int64_t left;
     int64_t top;

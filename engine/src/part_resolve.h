@@ -60,7 +60,16 @@ typedef enum {
     CP_SEARCH_COMPLETE = 2
 } CpSearchStatus;
 
-/* unlisted holds the compatible symbols that the record does not name. */
+/* Symbols that the record does not name and that the comparison does not rule
+ * out. count includes the symbols that ids does not hold. */
+typedef struct {
+    char ids[CP_PART_MAX_UNLISTED][CP_BINDING_ID_CAP];
+    size_t count;
+} CpPartUnlisted;
+
+/* unlisted holds the compatible symbols, excluded the compatible symbols whose
+ * footprint statements exclude the reviewed footprint, and unconfirmed the
+ * symbols that agree only in part. */
 typedef struct {
     CpSearchStatus status;
     size_t libraries;
@@ -72,8 +81,9 @@ typedef struct {
     CpPartNotes problems;
     CpPartCandidate candidates[CP_PART_MAX_CANDIDATES];
     size_t candidate_count;
-    char unlisted[CP_PART_MAX_UNLISTED][CP_BINDING_ID_CAP];
-    size_t unlisted_count;
+    CpPartUnlisted unlisted;
+    CpPartUnlisted excluded;
+    CpPartUnlisted unconfirmed;
     bool reviewed_library_found;
     bool reviewed_library_read;
     bool reviewed_found;
@@ -145,6 +155,7 @@ typedef struct {
     CpPartEntry entries[CP_KLIB_MAX_SYMBOLS];
     size_t entry_count;
     CpPartBinding target;
+    CpPartNotes notes;
 } CpPartWork;
 
 typedef struct {

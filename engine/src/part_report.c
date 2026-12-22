@@ -214,6 +214,18 @@ static void write_notes(CpJsonWriter *w, const char *key,
     cp_json_write_end(w);
 }
 
+static void write_unlisted(CpJsonWriter *w, const char *count_key, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *key, const CpPartUnlisted *list)
+{
+    cp_json_write_uint(w, count_key, (unsigned long long)list->count);
+    cp_json_write_array(w, key);
+    for (size_t i = 0U; i < list->count
+                        && i < (size_t)CP_PART_MAX_UNLISTED; ++i) {
+        cp_json_write_text(w, NULL, list->ids[i]);
+    }
+    cp_json_write_end(w);
+}
+
 static void write_search(CpJsonWriter *w, const CpPartSearch *search)
 {
     cp_json_write_object(w, "search");
@@ -228,14 +240,12 @@ static void write_search(CpJsonWriter *w, const CpPartSearch *search)
     cp_json_write_uint(w, "problem_count",
                        (unsigned long long)search->problems.count);
     write_notes(w, "problems", &search->problems);
-    cp_json_write_uint(w, "compatible_unlisted_count",
-                       (unsigned long long)search->unlisted_count);
-    cp_json_write_array(w, "compatible_unlisted");
-    for (size_t i = 0U; i < search->unlisted_count
-                        && i < (size_t)CP_PART_MAX_UNLISTED; ++i) {
-        cp_json_write_text(w, NULL, search->unlisted[i]);
-    }
-    cp_json_write_end(w);
+    write_unlisted(w, "compatible_unlisted_count", "compatible_unlisted",
+                   &search->unlisted);
+    write_unlisted(w, "excluded_unlisted_count", "excluded_unlisted",
+                   &search->excluded);
+    write_unlisted(w, "unconfirmed_unlisted_count", "unconfirmed_unlisted",
+                   &search->unconfirmed);
     cp_json_write_end(w);
 }
 
@@ -251,6 +261,7 @@ static void write_findings(CpJsonWriter *w, const CpFindings *findings)
         cp_json_write_optional(w, "number", item->number);
         cp_json_write_text(w, "expected", item->expected);
         cp_json_write_text(w, "actual", item->actual);
+        write_unit(w, "body_style", (bool)(item->style > 0U), item->style);
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -313,6 +324,13 @@ static void write_selection(CpJsonWriter *w, const CpPartCheck *check)
         check->toolchain.candidates[check->toolchain.selected_index].exact_build);
     cp_json_write_text(w, "footprint", check->record.footprint);
     write_pin_map(w, c->pins, c->pin_count);
+    cp_json_write_array(w, "hidden_pins");
+    for (size_t i = 0U; i < c->pin_count; ++i) {
+        if (c->pins[i].hidden) {
+            cp_json_write_text(w, NULL, c->pins[i].pad);
+        }
+    }
+    cp_json_write_end(w);
     cp_json_write_end(w);
 }
 
@@ -333,6 +351,8 @@ static void write_footprint(CpJsonWriter *w, const CpPartCheck *check)
                        cp_check_state_name(f->match.exposed_pad));
     cp_json_write_end(w);
     write_length(w, "measured_pitch_mm", f->match.has_pitch, f->match.pitch);
+    cp_json_write_uint(w, "unnumbered_copper_pads",
+                       (unsigned long long)f->match.unnumbered);
     write_findings(w, &f->match.findings);
     cp_json_write_end(w);
 }
@@ -347,6 +367,15 @@ static void write_limit(CpJsonWriter *w, bool show, const char *code, // NOLINT(
     cp_json_write_text(w, "code", code);
     cp_json_write_text(w, "message", message);
     cp_json_write_end(w);
+}
+
+static bool has_hidden_pin(const CpPartCandidate *c)
+{
+    bool hidden = false;
+    for (size_t i = 0U; c != NULL && i < c->pin_count; ++i) {
+        hidden = (bool)(hidden || c->pins[i].hidden);
+    }
+    return hidden;
 }
 
 static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
@@ -366,6 +395,13 @@ static void write_not_checked(CpJsonWriter *w, const CpPartCheck *check)
         "body", "The record states no body size.");
     write_limit(w, (bool)(found && m->pad_order == CP_CHECK_NOT_CHECKED),
         "pad_order", "The position order of the footprint pads was not checked.");
+    write_limit(w, (bool)(found && m->pad_order == CP_CHECK_PASS),
+        "pad_rotation",
+        "A shift of all pad numbers around the package is not detected. Compare the position of pad 1 with the package drawing.");
+    write_limit(w, (bool)(found && m->unnumbered > 0U), "unnumbered_pads",
+        "The footprint has copper pads without a number. Copperline counted them and did not find their function.");
+    write_limit(w, has_hidden_pin(check->selected), "hidden_pins",
+        "The symbol has hidden pins. A sheet does not show them, and the connections that they cause were not checked.");
     write_limit(w, (bool)!found, "footprint",
         "The footprint was not compared with the package data.");
     cp_json_write_end(w);
@@ -426,6 +462,7 @@ static void write_binding(CpJsonWriter *w, const CpPartCheck *check)
     }
     cp_json_write_object(w, "binding");
     cp_json_write_text(w, "schema", "copperline.part-binding.v1");
+    cp_json_write_text(w, "checker", b->checker);
     cp_json_write_text(w, "outcome", b->outcome);
     cp_json_write_text(w, "orderable_id", b->orderable_id);
     cp_json_write_text(w, "record_hash", b->record_hash);
@@ -508,6 +545,7 @@ bool cp_part_report_write(const CpPartCheck *check, FILE *out)
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.part-check.v1");
     cp_json_write_text(&w, "operation", "check_part");
+    cp_json_write_text(&w, "checker", cp_part_checker_id());
     cp_json_write_bool(&w, "ok",
                        (bool)(check->outcome == CP_OUTCOME_VERIFIED_MATCH));
     cp_json_write_bool(&w, "complete", check->complete);

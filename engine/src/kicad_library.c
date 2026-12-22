@@ -450,16 +450,29 @@ static CpKlibStatus read_pin_field(CpSexprReader *r, const char *keyword,
     if (cp_text_is(keyword, "number")) {
         return read_text(r, parts->number, sizeof parts->number);
     }
+    if (cp_text_is(keyword, "hide")) {
+        CpSexprToken token;
+        CpKlibStatus status = next(r, &token);
+        parts->pin.hidden = (bool)(status == CP_KLIB_OK
+                                   && cp_sexpr_token_is(r, &token, "yes"));
+        return status;
+    }
     return CP_KLIB_OK;
 }
 
-static CpKlibStatus read_pin(CpSexprReader *r, unsigned unit,
+typedef struct {
+    unsigned unit;
+    unsigned style;
+} UnitName;
+
+static CpKlibStatus read_pin(CpSexprReader *r, const UnitName *place,
                              CpKlibSymbol *symbol)
 {
     char keyword[KEYWORD_CAP];
     PinParts parts;
     cp_zero_bytes(&parts, sizeof parts);
-    parts.pin.unit = unit;
+    parts.pin.unit = place->unit;
+    parts.pin.style = place->style;
     CpSexprToken token;
     CpKlibStatus status = next(r, &token);
     if (status != CP_KLIB_OK) {
@@ -530,19 +543,25 @@ static CpKlibStatus read_unit(CpSexprReader *r, CpKlibSymbol *symbol)
     while (name[end] != '\0') {
         end++;
     }
-    unsigned unit = 0U;
-    unsigned style = 0U;
-    if (!read_digits(name, &end, &style) || !read_digits(name, &end, &unit)) {
+    UnitName place = {0U, 0U};
+    if (!read_digits(name, &end, &place.style)
+        || !read_digits(name, &end, &place.unit)) {
         return CP_KLIB_MALFORMED;
     }
-    symbol->unit_count = unit > symbol->unit_count ? unit : symbol->unit_count;
+    if (place.style > (unsigned)CP_KLIB_MAX_STYLES) {
+        return CP_KLIB_LIMIT;
+    }
+    symbol->unit_count = place.unit > symbol->unit_count ? place.unit
+                                                         : symbol->unit_count;
+    symbol->style_count = place.style > symbol->style_count
+        ? place.style : symbol->style_count;
     unsigned depth = r->depth + 1U;
     while (status == CP_KLIB_OK) {
         status = next_child(r, keyword);
         if (status != CP_KLIB_OK) {
             break;
         }
-        status = cp_text_is(keyword, "pin") ? read_pin(r, unit, symbol)
+        status = cp_text_is(keyword, "pin") ? read_pin(r, &place, symbol)
                                             : skip_group(r, depth);
     }
     return status == CP_KLIB_END ? CP_KLIB_OK : status;
@@ -585,6 +604,7 @@ static CpKlibStatus read_symbol(CpSexprReader *r, CpKlibSymbol *symbol)
     symbol->filters[0] = '\0';
     symbol->power = false;
     symbol->unit_count = 0U;
+    symbol->style_count = 0U;
     symbol->pin_count = 0U;
     unsigned depth = r->depth + 1U;
     CpKlibStatus status = read_text(r, symbol->name, sizeof symbol->name);
@@ -890,6 +910,20 @@ static CpKlibStatus read_pad_field(CpSexprReader *r, const char *keyword,
     return status;
 }
 
+static CpKlibStatus keep_pad(CpKlibFootprint *footprint, const CpKlibPad *pad)
+{
+    bool numbered = (bool)(pad->number[0] != '\0');
+    CpKlibPad *list = numbered ? footprint->pads : footprint->unnumbered;
+    size_t *count = numbered ? &footprint->pad_count
+                             : &footprint->unnumbered_count;
+    if (*count >= (size_t)CP_KLIB_MAX_PADS) {
+        return CP_KLIB_LIMIT;
+    }
+    list[*count] = *pad;
+    (*count)++;
+    return CP_KLIB_OK;
+}
+
 static CpKlibStatus read_pad(CpSexprReader *r, CpKlibFootprint *footprint)
 {
     char keyword[KEYWORD_CAP];
@@ -905,6 +939,7 @@ static CpKlibStatus read_pad(CpSexprReader *r, CpKlibFootprint *footprint)
         return status;
     }
     bool plated = (bool)(!cp_sexpr_token_is(r, &token, "np_thru_hole"));
+    pad->through = cp_sexpr_token_is(r, &token, "thru_hole");
     unsigned depth = r->depth + 1U;
     while (status == CP_KLIB_OK) {
         status = next_child(r, keyword);
@@ -918,15 +953,10 @@ static CpKlibStatus read_pad(CpSexprReader *r, CpKlibFootprint *footprint)
     if (status != CP_KLIB_END) {
         return status;
     }
-    if (!plated || !parts.copper || pad->number[0] == '\0') {
+    if (!plated || !parts.copper) {
         return CP_KLIB_OK;
     }
-    if (footprint->pad_count >= (size_t)CP_KLIB_MAX_PADS) {
-        return CP_KLIB_LIMIT;
-    }
-    footprint->pads[footprint->pad_count] = *pad;
-    footprint->pad_count++;
-    return CP_KLIB_OK;
+    return keep_pad(footprint, pad);
 }
 
 static bool is_shape(const char *keyword)
@@ -962,6 +992,7 @@ CpKlibStatus cp_klib_footprint_parse(const char *text, size_t len,
     }
     footprint->version = 0U;
     footprint->pad_count = 0U;
+    footprint->unnumbered_count = 0U;
     footprint->name[0] = '\0';
     Box outline;
     cp_zero_bytes(&outline, sizeof outline);
@@ -989,6 +1020,7 @@ CpKlibStatus cp_klib_footprint_parse(const char *text, size_t len,
     footprint->bottom = outline.bottom;
     if (status != CP_KLIB_OK) {
         footprint->pad_count = 0U;
+        footprint->unnumbered_count = 0U;
     }
     return status;
 }

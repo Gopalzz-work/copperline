@@ -19,16 +19,23 @@ typedef enum {
 typedef struct {
     char code[32];
     char number[CP_PART_NUMBER_CAP];
+    unsigned style;
     char expected[CP_FOOTPRINT_CAP];
     char actual[CP_FOOTPRINT_CAP];
 } CpFinding;
 
-/* count and unconfirmed include the findings that items does not hold. */
+/* style is the symbol body style of the next finding, or 0 when the symbol has
+ * one style. mismatch and open describe that style only: a proved difference and
+ * a statement that the record does not confirm. count and unconfirmed include
+ * the findings that items does not hold. */
 typedef struct {
     CpFinding items[CP_MATCH_MAX_FINDINGS];
     size_t stored;
     size_t count;
     size_t unconfirmed;
+    unsigned style;
+    bool mismatch;
+    bool open;
 } CpFindings;
 
 /* sym_unit[u] is the symbol unit for record unit u, or 0 when it is unused. */
@@ -57,12 +64,15 @@ typedef struct {
     CpCheckState body;
     CpCheckState pad_order;
     CpCheckState exposed_pad;
+    size_t unnumbered;
     bool has_pitch;
     int64_t pitch;
     CpFindings findings;
 } CpFootprintMatch;
 
 /* Compare physical numbers, functions, electrical types, polarity and units.
+ * Compare each body style alone. A symbol of which only some styles agree is
+ * unconfirmed, because a sheet can show each style.
  * With detail false, stop at the first difference that proves a mismatch. */
 void cp_part_match_symbol(const CpPartRecord *record,
                           const CpKlibSymbol *symbol, bool detail,
