@@ -8,7 +8,7 @@ The importer and inspection operation are offline. They do not execute TSX or an
 
 The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Surrogate escape sequences in strings must be valid pairs; an unpaired surrogate returns `invalid_json`. For valid input, object field order and record order do not change the normalized result.
 
-The importer fails closed on fields. An accepted record type accepts only `type`, the fields listed in its table row and the fields listed for it in [Ignored fields](#ignored-fields). A `units` entry accepts only `unit` and `pins`. A `numbers` entry accepts only `pin_number` and `number`. Each other field returns `unsupported_construct` with an empty graph, because the graph could lose a connection or an identity. This includes a misspelled name such as `source_groupid`. The position and the JSON type of the field make no difference. A field from the table row of another record type returns `malformed_field`, unless the lists permit it. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
+The importer fails closed on fields. An accepted record type accepts only `type`, the fields listed in its table row, the fields in [Part numbers and values](#part-numbers-and-values) and the fields listed for it in [Ignored fields](#ignored-fields). A `units` entry accepts only `unit` and `pins`. A `numbers` entry accepts only `pin_number` and `number`. Each other field returns `unsupported_construct` with an empty graph, because the graph could lose a connection or an identity. This includes a misspelled name such as `source_groupid`. The position and the JSON type of the field make no difference. A field from the table row of another record type returns `malformed_field`, unless the lists permit it. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
 
 ### Accepted records
 
@@ -47,6 +47,18 @@ The *nearest subcircuit* of a group is the first `subcircuit_id` on the path fro
 - The root group can have a `subcircuit_id`. It cannot have a `parent_subcircuit_id`.
 - `is_subcircuit` is ignored and is not compared with the IDs. A group with `is_subcircuit` and no `subcircuit_id` is treated as a plain group in these rules.
 
+### Part numbers and values
+
+A `source_component` can also have these fields. They do not change the components, pins, nets or identities. The graph keeps the exact text of each one, and [schematic generation](schematic-generation.md#part-numbers-and-values-of-the-circuit) compares or lists them. The inspection report does not show them.
+
+| Type | Fields |
+| --- | --- |
+| Text | `manufacturer_part_number`, `display_resistance`, `display_capacitance`, `display_inductance`, `display_frequency`, `display_value`, `display_max_resistance`, `display_load_capacitance` |
+| Number | `resistance`, `capacitance`, `inductance`, `frequency`, `voltage`, `current`, `capacity`, `voltage_rating_volts`, `current_rating_amps`, `max_voltage_rating`, `max_current_rating`, `max_resistance`, `load_capacitance`, `equivalent_series_resistance` |
+| Object of arrays of text | `supplier_part_numbers`: the key is the supplier |
+
+`null` states nothing. Another type, an empty text, control characters, more than 127 bytes or a repeated field returns `malformed_field`. More than 64 statements for one component or 4,096 for one document return `limit_exceeded`. The numbers have the units ohm, farad, henry, hertz, volt and ampere of the source format.
+
 ### Ignored fields
 
 The importer accepts these fields and ignores their values, whatever the JSON type is. It accepts a repeated ignored field, because no value of it is used; only `internally_connected_source_port_ids` must be an empty array each time. They do not change the components, pins, nets or identities in the graph. The lists come from the types of the npm package `circuit-json` version 0.0.574 (`SourceComponentBase` and all of its `ftype` variants, `SourcePort` with `SourcePinAttributes`, `SourceTrace`, `SourceNet` and `SourceGroup`). A later package version can add a field. The importer rejects that field until it is reviewed and added here, to `permitted_keys` in `engine/src/circuit_json.c` and to the test.
@@ -54,7 +66,7 @@ The importer accepts these fields and ignores their values, whatever the JSON ty
 | Record | Ignored fields |
 | --- | --- |
 | `source_group` | `is_subcircuit`, `default_schematic_length_unit`, `show_as_schematic_box`, `was_automatically_named` |
-| `source_component` | `display_name`, `ftype`, `manufacturer_part_number`, `supplier_part_numbers`, `display_value`, `are_pins_interchangeable`, `capacitance`, `capacity`, `channel_type`, `color`, `current`, `current_rating_amps`, `display_capacitance`, `display_frequency`, `display_inductance`, `display_load_capacitance`, `display_max_resistance`, `display_resistance`, `duty_cycle`, `equivalent_series_resistance`, `fall_time`, `footprint_variant`, `frequency`, `gender`, `height`, `hole_diameter`, `inductance`, `load_capacitance`, `material`, `max_current_rating`, `max_decoupling_trace_length`, `max_resistance`, `max_voltage_rating`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `resistance`, `rise_time`, `standard`, `transistor_type`, `voltage`, `voltage_rating_volts`, `wave_shape`, `wavelength`, `width` |
+| `source_component` | `display_name`, `ftype`, `are_pins_interchangeable`, `channel_type`, `color`, `duty_cycle`, `fall_time`, `footprint_variant`, `gender`, `height`, `hole_diameter`, `material`, `max_decoupling_trace_length`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `rise_time`, `standard`, `transistor_type`, `wave_shape`, `wavelength`, `width` |
 | `source_port` | `subcircuit_connectivity_map_key`, `port_hints`, `most_frequently_referenced_by_name`, `is_input`, `is_output`, `is_bidirectional`, `is_passive`, `can_use_tri_state`, `is_using_tri_state`, `can_use_open_collector`, `is_using_open_collector`, `can_use_open_emitter`, `is_using_open_emitter`, `is_gpio`, `highlight_color`, `must_be_connected`, `provides_power`, `requires_power`, `provides_ground`, `requires_ground`, `provides_voltage`, `requires_voltage`, `required_voltage_tolerance`, `do_not_connect`, `include_in_board_pinout`, `can_use_internal_pullup`, `is_using_internal_pullup`, `needs_external_pullup`, `can_use_internal_pulldown`, `is_using_internal_pulldown`, `needs_external_pulldown`, `can_use_open_drain`, `is_using_open_drain`, `can_use_push_pull`, `is_using_push_pull`, `should_have_decoupling_capacitor`, `recommended_decoupling_capacitor_capacitance`, `is_configured_for_i2c_sda`, `is_configured_for_i2c_scl`, `is_configured_for_spi_mosi`, `is_configured_for_spi_miso`, `is_configured_for_spi_sck`, `is_configured_for_spi_cs`, `is_configured_for_uart_tx`, `is_configured_for_uart_rx`, `supports_i2c_sda`, `supports_i2c_scl`, `supports_spi_mosi`, `supports_spi_miso`, `supports_spi_sck`, `supports_spi_cs`, `supports_uart_tx`, `supports_uart_rx` |
 | `source_net` | `subcircuit_connectivity_map_key`, `is_power`, `is_ground`, `is_digital_signal`, `is_analog_signal`, `is_positive_voltage_source`, `trace_width`, `min_trace_clearance` |
 | `source_trace` | `subcircuit_connectivity_map_key`, `display_name`, `max_length`, `max_via_count`, `min_trace_thickness` |
@@ -89,7 +101,7 @@ The subset rejects these constructs without emitting a graph:
 - a `source_trace` with zero or multiple entries in either connection array;
 - a `source_net` with nonempty `member_source_group_ids`;
 - any electrical record type outside the accepted table;
-- a field that is not used and not listed in [Ignored fields](#ignored-fields), in an accepted record, a `units` entry or a `numbers` entry;
+- a field that is not used and not listed in [Part numbers and values](#part-numbers-and-values) or [Ignored fields](#ignored-fields), in an accepted record, a `units` entry or a `numbers` entry;
 - an `internally_connected_source_port_ids` value other than an empty array;
 - a subcircuit ID that the group hierarchy cannot resolve (see [Subcircuit ownership](#subcircuit-ownership));
 - more than one trace for a port;
@@ -355,7 +367,7 @@ The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the 
 
 `U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
 
-The focused importer test also covers open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, subcircuit ownership in both record orders, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
+The focused importer test also covers the type, the limits and the text of each part number and value, open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, subcircuit ownership in both record orders, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
 
 ## Local verification
 

@@ -1251,7 +1251,7 @@ static bool rt_add_symbol_format(CpRoundtripResult *result, unsigned version)
 }
 
 /* Plan the conversion of one local symbol library in an older format. */
-static bool rt_plan_library(RoundtripPlan *plan, size_t index,
+static bool rt_plan_library(RoundtripPlan *plan, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
                             unsigned version, CpRoundtripResult *result,
                             CpError *error)
 {
@@ -2247,7 +2247,7 @@ static uint64_t rt_hash_bytes(const char *text, size_t length)
     return hash;
 }
 
-static bool rt_library_error(CpError *error, const char *reason,
+static bool rt_library_error(CpError *error, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
                              const char *before, const char *rel)
 {
     char message[sizeof error->message];

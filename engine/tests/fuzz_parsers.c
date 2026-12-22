@@ -29,6 +29,7 @@
 #include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
 #include "../src/kicad_library.h"
+#include "../src/library_convert.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
 #include "../src/part_binding.h"
@@ -56,6 +57,7 @@ static CpPartBinding fuzz_binding; // NOLINT(cppcoreguidelines-avoid-non-const-g
 static CpKlibTable fuzz_table; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibReader fuzz_reader; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibSymbol fuzz_symbol; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpConvertWork fuzz_convert; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpKlibFootprint fuzz_footprint; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSymbolMatch fuzz_match; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -346,6 +348,9 @@ static void fuzz_klib_symbol(size_t len, unsigned *sink)
         *sink ^= (unsigned)cp_klib_symbol_at(fuzz_input, len,
                                              fuzz_symbol.start, &fuzz_symbol);
     }
+    /* The comparison of a library before and after a conversion. */
+    *sink ^= (unsigned)cp_library_same(fuzz_input, len, fuzz_input, len,
+                                       &fuzz_convert);
 }
 
 static void fuzz_klib_footprint(size_t len, unsigned *sink)

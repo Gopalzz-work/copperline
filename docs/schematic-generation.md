@@ -31,12 +31,55 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `project` | The name of the project and of its root sheet |
 | `circuit` | The Circuit JSON file |
 | `parts` | `id`, `record` and optional `reviewed` (a reviewed binding, as for `check part --reviewed`) |
-| `components` | `component` (`source_component_id`), `part`, `fitted`, optional `reference` and `value` |
+| `components` | `component` (`source_component_id`), `part`, `fitted`, optional `reference`, `value` and [`overrides`](#part-numbers-and-values-of-the-circuit) |
 | `sheets` | Optional. `file` (the name without an extension), `instances`, and optional `title` and `labels` |
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
 
-Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. Without `value`, the value is the orderable identifier of the part.
+Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
+### Part numbers and values of the circuit
+
+Copperline reads the part numbers and the values that the circuit states for a component. A conflict stops the command. It is never only a note.
+
+| Statement of the circuit | Comparison |
+| --- | --- |
+| `manufacturer_part_number` | Must be equal to the orderable identifier of the part record. If not: `part_number_conflict`. |
+| `resistance`, `capacitance`, `inductance`, `frequency` | Must be the same number as the value of the project. If not: `value_conflict`. |
+| `display_resistance`, `display_capacitance`, `display_inductance`, `display_frequency`, `display_value` | Must be the same text or the same number as the value. If not: `value_conflict`. |
+| `supplier_part_numbers`, `voltage`, `current`, `capacity`, `voltage_rating_volts`, `current_rating_amps`, `max_voltage_rating`, `max_current_rating`, `max_resistance`, `load_capacitance`, `equivalent_series_resistance`, `display_max_resistance`, `display_load_capacitance` | **Not compared.** The plan and the part record have no field for them. The report shows each one with `not_compared`. |
+
+The value of a component comes from the first of these sources that states one. `value_source` in the report names it.
+
+1. `value` in the plan (`plan`).
+2. The one number of `resistance`, `capacitance`, `inductance` and `frequency` (`circuit`).
+3. The one text of `display_resistance`, `display_capacitance`, `display_inductance` and `display_frequency` (`circuit`).
+4. `display_value` (`circuit`).
+5. The orderable identifier of the part (`part`).
+
+Two statements in step 2 or step 3 need a value in the plan (`ambiguous_value`).
+
+The conversion of a number is exact:
+
+- Copperline moves the decimal point and keeps each digit. It does not round. `10000` becomes `10k`, `12345` becomes `12.345k`, and `4.699999999999999e-6` becomes `4.699999999999999u`.
+- The prefixes are `p`, `n`, `u`, `m`, `k`, `M` and `G`. The number before the prefix is from 1 to 999, except below 1 p and above 999 G.
+- Only a frequency gets a unit: `16MHz`. A resistance, a capacitance and an inductance get none, as is usual in KiCad.
+- A negative number, an exponent that is too large and more than 64 digits give `unsupported_value`.
+
+A comparison of two values is also exact. `4k7`, `4.7k`, `4700` and `4.7 kohm` are the same number. A text after a space or after `/` is a comment, for example in `100n/50V`. If both values have a unit, the units must be the same.
+
+To use a different value or part number on purpose, state it in the plan:
+
+```json
+"overrides": [
+  { "field": "manufacturer_part_number", "circuit": "LM2904P", "reason": "The stock of the LM2904P ended" }
+]
+```
+
+- `circuit` must be the text that the circuit has. If the circuit changes, the override is `stale_override`.
+- An override without a difference is `unused_override`.
+- `overrides` in the report lists each one with the component, the field, both values and the reason. The reason is a text of the author of the plan. Copperline does not check it.
+
+**The importer does not check the other fields of the circuit.** `do_not_connect` and `must_be_connected` on a pin have no effect: use `no_connects` in the plan. Also `requires_power`, `is_power`, `ftype`, `port_hints`, `internally_connected_source_port_ids` (only an empty list is accepted) and each other field in [Ignored fields](circuit-json.md#ignored-fields) are not compared.
 
 ### Sheets
 
@@ -51,6 +94,8 @@ Paths are relative to the directory of the plan and stay in it. An unknown or re
 - The physical pin number joins the circuit, the part record and the symbol. For a number such as `A1`, the circuit needs a [`copperline_pin_numbers`](circuit-json.md#physical-pin-numbers) record. Without the record, the number is the decimal text of `pin_number`, and a part with other numbers is refused (`unknown_pin`).
 - The order of pins puts `A2` before `A10`. In the report, `pin` is a number, or a text if the circuit has the record.
 - A pin with a no-connect statement and a net is refused. Two pins at one point of a symbol must be on the same net.
+- Pins at one point of a symbol (stacked pins) can also be open. They must then all be open with the same statement, or have the type `no_connect`. One mark is on the point. KiCad gives each pin of the type `no_connect` its own net, also at one point, so its netlist lists these pins one by one.
+- Some stock symbols write several physical numbers as one text, for example `[3,9]`. The project keeps this text as the identity of the pin, and the report and the comparison use each physical number.
 
 ## Symbols
 
@@ -66,7 +111,7 @@ If a miss rests on a reviewed rejection, `miss_basis` is `reviewed_rejection`. T
 
 A generated symbol has each pin of the record and no other pin. Pins are grouped by function on the 1.27 mm grid: supplies at the top and bottom, inputs at the left, outputs at the right. Each unit of the record is a unit of the symbol, and the supply can be its own unit. The number, name, electrical type, unit, polarity and exposed pad come from the record. The part record cannot state alternate functions, so a generated symbol has none.
 
-The same comparison with the record accepts a stock symbol and a generated symbol. `copperline-pins.json` shows both sides of it for each pin. If `kicad-cli` can draw the symbols, `copperline-review` has one SVG file for each unit. Otherwise `drawings.status` is `not_available`, with the reason. The drawings are not necessary for the result.
+The same comparison with the record accepts a stock symbol and a generated symbol. `copperline-pins.json` shows both sides of it for each pin. If `kicad-cli` can draw the symbols, `copperline-review` has one SVG file for each unit. Otherwise `drawings.status` is `not_available`, with the reason: `directory_failed`, `kicad_cli_failed`, `no_drawing` or `drawing_unreadable`. The drawings are not necessary for the result. Copperline removes the time that KiCad writes in a drawing, and `drawings.files` in the manifest has the name and the hash of each one.
 
 ## Output
 
@@ -75,6 +120,7 @@ The same comparison with the record accepts a stock symbol and a generated symbo
 | `<project>.kicad_pro`, `<project>.kicad_sch` | The project and the root sheet |
 | `<sheet>.kicad_sch` | One file for each different child sheet |
 | `Copperline_Local.kicad_sym`, `sym-lib-table` | Only with a local symbol. The table path starts with `${KIPRJMOD}`. |
+| `copperline-generated.kicad_sym` | Only with a generated symbol. The definitions as Copperline generated them, to show later edits. No table names this file, and KiCad does not use it. Do not edit it. |
 | `copperline-schematic.json` | The manifest: input hashes, installation, parts with evidence, components, sheets, checks and file hashes |
 | `copperline-pins.json` | The pin comparison |
 | `copperline-review/` | The drawings, if available |
@@ -82,7 +128,9 @@ The same comparison with the record accepts a stock symbol and a generated symbo
 
 The files have no absolute path and no time. Lines end with one line feed. The same input gives the same bytes, and the order of the input makes no difference.
 
-The output directory must not exist. Copperline writes all files to `<output>.copperline-stage`, reads the sheets and the library again, and then renames the directory. After a failure it removes the staging directory. An earlier revision stays as it was.
+The output directory must not exist, and it must not be in the installed KiCad libraries (`invalid_destination`). Copperline compares the identities of the directories, not the texts of the paths. Thus a symbolic link, a junction, a short name or other letters of a path do not hide a library. The protected directories are the share directory, its `symbols`, `footprints` and `template` directories, and the directory of each library in the installed tables. A table row that Copperline cannot resolve has no known directory and is not protected. The [round trip](roundtrip-cli.md) uses the same check.
+
+Copperline writes all files to `<output>.copperline-stage`, reads the sheets and the library again, and then renames the directory. After a failure it removes the staging directory. An earlier revision stays as it was.
 
 ### Comparison before publication
 
@@ -91,12 +139,20 @@ Copperline finds the nets again from the staged files: wires, junctions, labels,
 - Each sheet instance, component, unit, reference, value, footprint, manufacturer, part number and fitted state.
 - Each pin of each net. No net is divided and no two nets are joined.
 - Each open pin, no-connect mark and power flag.
-- Each embedded definition, and no element that the input does not have.
+- Each embedded definition, with the design and again with the installed library file.
+- The use flags of each symbol (`in_bom`, `on_board`, `exclude_from_sim`, `in_pos_files`). They come from the library.
+- No element that the input does not have: an additional symbol, no-connect mark, label or hierarchical label is a difference.
 - Unique identifiers.
 
-`readback` gives the counts. A difference is `readback_mismatch`. It stops the command and is a defect of Copperline.
+`readback` gives the counts. A difference is `readback_mismatch`. It stops the command and is a defect of Copperline. A library that changed during the run gives `symbol_changed`.
 
-This reader is not an electrical rules check. It accepts only the elements that Copperline writes: it refuses buses, groups and turned symbols, and three wire ends at one point without a junction (`unclear_contact`).
+The reader and the writer are separate code, but they share the S-expression tokenizer, the text functions and the library reader. An error in one of these can stay hidden. The tests with KiCad 10.0.8 do not have this limit.
+
+This reader is not an electrical rules check. It accepts only the elements that Copperline writes. It refuses buses, groups and turned symbols (`sheet_unsupported`), a sheet pin without a label in its sheet (`sheet_pin_without_port`), and three wire ends at one point without a junction (`unclear_contact`).
+
+### Upgrade of an older project
+
+To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries.
 
 ### Stable identifiers
 
@@ -107,6 +163,7 @@ Each identifier is a version 5 UUID with the namespace `6f1d3a52-8c47-4b0e-9a61-
 Quotation marks and backslashes are escaped. Overbars (`~{RESET}`) stay as they are. The character `/` in a net name becomes `{slash}`, because KiCad reads it as a sheet separator. The text must be UTF-8. These texts are refused:
 
 - Control characters, text variables (`${...}`, `@{...}`) and KiCad escape tokens (`unsupported_text`).
+- An escape token is for example `{slash}` or `{dollar}`.
 - Net names that KiCad reads as a bus, for example `D[0..7]` or `{A B}` (`unsupported_net_name`).
 
 File names use the letters, digits, `-` and `_` that all systems accept. Names that Windows reserves, and two names that differ only in case, are refused.
@@ -117,23 +174,37 @@ Use `--previous` with the directory of the earlier revision. Copperline reads it
 
 If nothing changed, the earlier local symbol stays as it is, also after an edit by hand. `edited_after_generation` is then `true`. The symbol must still agree with the part record.
 
-A change gives a preview with exit 3, and nothing is written. `changes.items` shows the earlier and the current value:
+A change gives a preview with exit 3, and nothing is written. Copperline finds an earlier part by its manufacturer and part number, and then by the library ID of its symbol. Thus a corrected manufacturer text does not lose an edit. `changes.items` shows the earlier and the current value:
 
 | `item` | Change |
 | --- | --- |
+| `manufacturer`, `orderable_id` | Another text for the part that uses this local symbol |
+| `part_removed` | The part of an earlier local symbol is not in the plan |
+| `unused_symbol_missing` | A symbol that was kept without a part is not in the earlier library |
 | `part_record` | The content of the part record behind a local symbol |
 | `miss_basis` | The reason for the confirmed miss |
 | `stock_symbol_available` | The installation now has a compatible stock symbol |
 | `stock_symbol_missing` | The earlier stock symbol is not compatible or not installed |
-| `stock_symbol`, `stock_definition` | Another stock symbol, or another definition of it |
+| `stock_symbol`, `stock_definition` | Another stock symbol, or another definition of it. The preview has only the hashes, because Copperline does not keep the earlier stock definition. |
 | `local_symbol` | The earlier local symbol is missing or does not agree with the record |
+
+`changes.symbols` describes each earlier local symbol that a decision can remove:
+
+| Member | Content |
+| --- | --- |
+| `edited_after_generation` | `true` if the current definition differs from the generated one |
+| `current_hash`, `generated_hash` | The definition in the project library now, and as it was generated |
+| `edit` | What the edit changed: each field, pin, unit and other statement, with `before` and `after`. It is `null` if `copperline-generated.kicad_sym` is missing or has another hash. |
+| `replacement_id`, `replacement_hash`, `replacement` | The symbol that `replace` would use, and each change from the current one. They are empty if the part left the plan. |
+
+Each list has at most 128 items. `count` is the full number, and `complete` is `false` for a longer list.
 
 Examine the preview, and then run the command again with `--review <changes.digest>` and one of these options:
 
-- `--local-symbols keep` keeps each earlier local symbol.
-- `--local-symbols replace` uses the current stock symbol or generates the symbol again.
+- `--local-symbols keep` keeps each earlier local symbol. The symbol of a removed part stays in the library, and `kept_symbols` in the manifest lists it. A later revision with this part uses it again.
+- `--local-symbols replace` uses the current stock symbol or generates the symbol again. It removes the symbol of a removed part.
 
-Both use the current stock symbol for a part that was not local. The digest shows that the decision is about these changes (`stale_review` if it is not). **It does not show who decided, and it is not an approval.**
+Both use the current stock symbol for a part that was not local. The digest covers the changes and the hashes of the current definitions. A later edit of the symbol, or another change, gives `stale_review`. A decision without a change gives `nothing_to_review`. **The digest does not show who decided, and it is not an approval.**
 
 ## Refusals
 
@@ -141,11 +212,16 @@ Both use the current stock symbol for a part that was not local. The digest show
 
 | Group | Codes |
 | --- | --- |
-| Plan | `invalid_json`, `unsupported_schema`, `missing_field`, `unsupported_field`, `duplicate_field`, `malformed_field`, `invalid_value`, `invalid_path`, `invalid_file_name`, `invalid_reference`, `unsupported_text`, `limit_exceeded`, `duplicate_part`, `duplicate_component`, `duplicate_instance`, `unknown_part` |
-| Plan and circuit | `missing_component`, `unknown_component`, `unused_part`, `unknown_port`, `unknown_net`, `unknown_label`, `unknown_instance`, `duplicate_reference`, `duplicate_sheet`, `duplicate_label`, `duplicate_no_connect`, `duplicate_power_flag`, `ambiguous_label`, `unsupported_label`, `recursive_sheet`, `sheet_name_conflict`, `sheet_name_limit`, `sheet_instances_differ`, `power_flag_conflict`, `no_connect_conflict`, `net_without_pins`, `unsupported_net_name`, `empty_design` |
+| Plan | `invalid_json`, `unsupported_schema`, `missing_field`, `unsupported_field`, `duplicate_field`, `malformed_field`, `invalid_value`, `invalid_path`, `invalid_file_name`, `invalid_reference`, `unsupported_text`, `limit_exceeded`, `duplicate_part`, `duplicate_component`, `duplicate_instance`, `unknown_part`, `unsupported_override`, `duplicate_override` |
+| Plan and circuit | `missing_component`, `unknown_component`, `unused_part`, `unknown_port`, `unknown_net`, `unknown_label`, `unknown_instance`, `duplicate_reference`, `duplicate_sheet`, `duplicate_label`, `duplicate_no_connect`, `duplicate_power_flag`, `ambiguous_label`, `unsupported_label`, `recursive_sheet`, `sheet_name_conflict`, `sheet_name_limit`, `sheet_instances_differ`, `sheet_too_large`, `power_flag_conflict`, `no_connect_conflict`, `net_without_pins`, `unsupported_net_name`, `empty_design` |
+| Values of the circuit | `part_number_conflict`, `value_conflict`, `ambiguous_value`, `unsupported_value`, `unsupported_text`, `stale_override`, `unused_override` |
 | Part and circuit | `part_not_resolved`, `generation_not_permitted`, `duplicate_part_record`, `unknown_pin`, `missing_pin`, `unit_mapping_conflict` |
-| Symbol | `symbol_not_available`, `symbol_changed`, `symbol_not_compatible`, `unsupported_symbol`, `missing_symbol_pin`, `unknown_symbol_pin`, `hidden_power_pin`, `stacked_pins_conflict`, `library_name_conflict`, `local_symbol_missing`, `local_symbol_not_usable` |
-| Files | `unreadable_input`, `invalid_previous`, `invalid_destination`, `destination_exists`, `staging_exists`, `write_failed`, `publish_failed`, `cleanup_failed`, `toolchain_changed`, `readback_mismatch` |
+| Symbol | `symbol_not_available`, `symbol_changed`, `symbol_not_compatible`, `unsupported_symbol`, `missing_symbol_pin`, `unknown_symbol_pin`, `hidden_power_pin`, `stacked_pins_conflict`, `library_name_conflict`, `local_symbol_missing`, `local_symbol_not_usable`, `duplicate_local_symbol` |
+| Earlier revision | `invalid_previous`, `nothing_to_review`, `stale_review` |
+| Files | `unreadable_input`, `invalid_destination`, `destination_exists`, `staging_exists`, `write_failed`, `publish_failed`, `cleanup_failed`, `toolchain_changed` |
+| Comparison before publication | `readback_mismatch`, `sheet_missing`, `sheet_malformed`, `sheet_unsupported`, `sheet_pin_without_port`, `unclear_contact` |
+
+The circuit file can also give each code of the [importer](circuit-json.md), the toolchain each code of [the inspection CLI](inspect-cli.md), and the command line the usage error of the other commands.
 
 A hidden power input is refused, because KiCad connects it to a global net that the circuit does not show.
 
@@ -160,6 +236,8 @@ A hidden power input is refused, because KiCad connects it to a global net that 
 | Nets of all sheets | 4,096 |
 | Embedded definitions | 8 MiB |
 | One sheet file | 16 MiB |
+| Statements of part numbers and values in the circuit | 4,096, and 64 for one component |
+| `overrides` of all components | 1,024 |
 | Earlier manifest | 262,144 bytes |
 
 The limits of the circuit are those of [Circuit JSON](circuit-json.md).
@@ -171,7 +249,8 @@ The limits of the circuit are those of [Circuit JSON](circuit-json.md).
 The report lists these items in `not_checked`:
 
 - Who wrote a reviewed statement.
-- The part numbers and values in the Circuit JSON file. The part record and the plan give the ones in the project.
+- The statements of the circuit with the result `not_compared`: supplier numbers, ratings and secondary values.
+- All other fields of the circuit that Copperline does not read, for example `do_not_connect`.
 - Alternate pin functions.
 - Edits in the sheets of an earlier revision.
 - The electrical rules. Run the check in KiCad.
@@ -181,12 +260,12 @@ The report lists these items in `not_checked`:
 
 | Test | Evidence |
 | --- | --- |
-| `unit_schematic` | Identifiers against Python, text rules, plan errors and limits, refused designs, generated symbols and derived symbols |
+| `unit_schematic` | Identifiers against Python, text rules, plan errors and limits, refused designs, generated symbols, derived symbols, the exact conversion of values and the comparison of symbol definitions |
 | `unit_schematic_read` | Each removed, moved or changed element of the sheets gives a difference. The reader finds the nets that KiCad finds. |
-| `unit_schematic_random` | Random hierarchies stay equal to the input. The order of the input makes no difference. |
+| `unit_schematic_random` | Random hierarchies, with stacked connected and open pins, stay equal to the input. The order of the input makes no difference. |
 | `installed_schematic` | The command with the synthetic libraries: output, refusals, failures of each write step |
-| `installed_schematic_review` | Kept, edited, changed and replaced local symbols (S9) |
+| `installed_schematic_review` | Kept, edited, changed, renamed, removed and replaced local symbols (S9), and an edit after the preview |
 | `installed_schematic_real_kicad` | A stock design with KiCad 10.0.8: netlist, electrical rules, re-save and drawings |
-| `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9) and upgrade of old sheets (K3) |
-| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12` with KiCad 10.0.8: netlist, electrical rules and re-save |
+| `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
+| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.8: netlist, electrical rules and re-save |
 | `fuzz_replay` | The plan, manifest and sheet readers |
