@@ -1,6 +1,6 @@
 # Copperline architecture
 
-**Design target, not a description of a running program.** One ISO C11 engine serves the CLI and MCP. Phase 1 can ship without Phase 2. See the [specification](specs/2026-12-17-copperline.md), [ADR 0001](adr/0001-c11-engine.md) and [kit reuse decisions](research/kicad-kit.md).
+**Design target, not a description of a running program.** One ISO C11 engine serves the CLI and MCP. Phase 1 can ship without Phase 2. See the [specification](specs/2026-12-17-copperline.md), [Phase 2 specification](specs/2026-12-22-phase-2-pcb.md), [ADR 0001](adr/0001-c11-engine.md) and [kit reuse decisions](research/kicad-kit.md).
 
 ```text
 Human brief ──► AI agent ──► requirements.json + proposed circuit
@@ -153,6 +153,7 @@ A changed input invalidates dependent results and downstream approvals. A rollba
 | `upgrade` | Preview a selected KiCad target on a copy. Adopt only a verified copy with explicit confirmation. Never install software. |
 | `eval` | Preview structured input or apply a matching preview. Never evaluate TSX or shell code in C. |
 | `check` | Select ERC, netlist, readability, parts, constraints, simulation, DRC, release or all applicable checks. |
+| `place` | Preview or apply a placement by purpose or exact position in Phase 2. |
 | `route` | Preview a bounded routing change in Phase 2. |
 | `export` | Generate review files or publish an approved staged package. |
 | `tx` | List, create or preview restoration of checkpoints. Require human confirmation for restoration. |
