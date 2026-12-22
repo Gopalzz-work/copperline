@@ -276,7 +276,7 @@ for (const [kind, stream, reason] of [['output', 'output', 'output_limit'],
 
 for (const kind of ['buffers', 'heap']) {
   test(`the memory limit stops a program that fills ${kind}`, async t => {
-    const run = await strain(t, kind, { dataBytes: 512 * 1024 * 1024,
+    const run = await strain(t, kind, { dataBytes: 768 * 1024 * 1024,
       heapMib: kind === 'heap' ? 4096 : 128 });
     assert.equal(run.stopped, null, 'memory must stop it, not time');
     assert.equal(run.stdout.toString(), 'started\n');
