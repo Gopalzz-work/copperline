@@ -27,7 +27,10 @@
 enum { MAX_STEPS = 24, OUTPUT_CAP = 2097152 };
 
 /* A busy step arrives only while an operation runs. end closes the input
- * with this step. advance moves the clock when the step arrives. */
+ * with this step. advance moves the clock when the step arrives. A busy step
+ * does not arrive in the first hold polls of the script. late_polls counts
+ * the polls after the last reading of the clock, and late_at_write is its value
+ * at the first output. */
 typedef struct {
     const char *text;
     bool busy;
@@ -44,6 +47,10 @@ typedef struct {
     bool clock_fails;
     size_t write_limit;
     size_t output_length;
+    size_t polls;
+    size_t hold;
+    size_t late_polls;
+    size_t late_at_write;
 } Script;
 
 static CpMcpServer server; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -68,10 +75,12 @@ static CpStreamStatus script_read(void *context, char *buffer, size_t cap,
 {
     Script *s = (Script *)context;
     const Step *step = &s->steps[s->at];
+    s->polls += wait ? 0U : 1U;
+    s->late_polls += wait ? 0U : 1U;
     if (step->text == NULL) {
         return wait ? CP_STREAM_END : CP_STREAM_EMPTY;
     }
-    if (!wait && !step->busy) {
+    if (!wait && (!step->busy || s->polls <= s->hold)) {
         return CP_STREAM_EMPTY;
     }
     if (s->offset == 0U) {
@@ -98,6 +107,9 @@ static bool script_write(void *context, const char *data, size_t len)
     if (s->output_length + len > s->write_limit) {
         return false;
     }
+    if (s->output_length == 0U) {
+        s->late_at_write = s->late_polls;
+    }
     memcpy(&output[s->output_length], data, len);
     s->output_length += len;
     output[s->output_length] = '\0';
@@ -107,6 +119,7 @@ static bool script_write(void *context, const char *data, size_t len)
 static bool script_clock(void *context, uint64_t *now)
 {
     Script *s = (Script *)context;
+    s->late_polls = 0U;
     *now = s->now;
     return (bool)!s->clock_fails;
 }
@@ -345,6 +358,29 @@ static void test_cancel_running(void)
     check(has("\"id\":5,\"result\":{}"), "cancel", "the server continues");
 }
 
+/* A cancellation has the same effect at each poll of one operation. The last
+ * poll comes after the last step of the operation. */
+static void test_cancel_at_each_poll(void)
+{
+    check(run_text(CALL("1", "check_requirements", CHECK_ONE)) == 0,
+          "each poll", "exit without a cancellation");
+    check(has("\"id\":1,\"result\""), "each poll", "answer");
+    size_t polls = script.polls;
+    check(polls >= 3U && polls < 1000U, "each poll", "number of polls");
+    /* Each poll of the operation reads the clock. The poll after it does not. */
+    check(script.late_at_write == 1U, "each poll",
+          "one poll comes after the last step of the operation");
+    for (size_t hold = 0U; hold <= polls && hold < 1000U; ++hold) {
+        begin();
+        script.steps[0].text = CALL("1", "check_requirements", CHECK_ONE);
+        script.steps[1] = (Step){CANCEL("1"), true, false, false, 0U};
+        script.hold = hold;
+        check(run() == 0, "each poll", "exit");
+        check(has("\"id\":1,") == (hold == polls), "each poll",
+              "only a cancellation after the answer has no effect");
+    }
+}
+
 static void test_cancel_queued(void)
 {
     begin();
@@ -502,6 +538,7 @@ int main(void)
     test_calls();
     test_pass_verdict();
     test_cancel_running();
+    test_cancel_at_each_poll();
     test_cancel_queued();
     test_pending_limit();
     test_time_limit();
