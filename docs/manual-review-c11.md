@@ -61,6 +61,8 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 - `platform/posix.c`: `getenv`, `readdir`, `environ` and test fault counters. `getenv`/`readdir` are C library interfaces with no portable thread-safe replacement; fault counters are compile-time test hooks. The engine creates no threads.
 - `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`: `bugprone-easily-swappable-parameters` on functions with adjacent fixed buffers or flags. Parameter order is fixed by the module API and covered by installed tests on both platforms.
 - `sexpr.c`: `bugprone-easily-swappable-parameters` on `move_tail`, which has two offsets and a count. Shorter, equal and longer edits in `installed_roundtrip_line_endings` cover their order.
+- `roundtrip.c`: `cppcoreguidelines-avoid-non-const-global-variables` on `rt_planned_sheet`, the 128 KiB copy of the edit sheet at planning time. It is static because it is too large for the stack. One run of the command uses it, and the engine has one thread. `installed_roundtrip_integrity` covers each comparison with it.
+- `roundtrip.c`: `bugprone-easily-swappable-parameters` on `rt_check_staged` and `rt_verify_staged`, which have the staging name and the staging path. The order is the same as in the other staging functions.
 - `platform/posix.c`: `<signal.h>` and one SIGPIPE handler with an empty body (MISRA C signal guidance). It makes a write to a pipe without a reader return an error. A handler is used because an ignored signal is inherited by `kicad-cli`. The handler reads and writes no data. Human reviewer acceptance is pending.
 - `platform/posix.c`/`win32.c`: platform includes and Win32/POSIX types stay behind platform adapters; core modules use ISO C11 only.
 

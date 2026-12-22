@@ -1125,6 +1125,137 @@ static bool parse_label_block(Sp *p, CpLabelKind kind, SheetParseResult *out)
     return skip_to_group_end(p);
 }
 
+static bool is_connection_item(const char *keyword)
+{
+    static const char *const items[5] = {
+        "wire", "junction", "no_connect", "bus", "bus_entry"
+    };
+    for (size_t i = 0U; i < 5U; ++i) {
+        if (cp_text_is(keyword, items[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_connection_field(const Sp *p, const SpToken *token)
+{
+    return (bool)(sp_atom_is(p, token, "pts") || sp_atom_is(p, token, "at")
+                  || sp_atom_is(p, token, "size")
+                  || sp_atom_is(p, token, "uuid"));
+}
+
+/* Read a decimal number in units of 0.0001 mm, the resolution of KiCad. Return
+ * false for other text and for a number that is out of range. */
+static bool token_position(const Sp *p, const SpToken *token, int64_t *value)
+{
+    enum { MAX_POSITION_LEN = 13, POSITION_DECIMALS = 4 };
+    const char *text = &p->text[token->start];
+    size_t i = token->len > 0U && text[0] == '-' ? 1U : 0U;
+    bool negative = (bool)(i == 1U);
+    bool point = false;
+    unsigned decimals = 0U;
+    size_t digits = 0U;
+    int64_t total = 0;
+    if (token->len > (size_t)MAX_POSITION_LEN) {
+        return false;
+    }
+    for (; i < token->len; ++i) {
+        if (text[i] == '.' && !point) {
+            point = true;
+            continue;
+        }
+        if (text[i] < '0' || text[i] > '9') {
+            return false;
+        }
+        digits++;
+        int64_t digit = (int64_t)(text[i] - '0');
+        if (decimals < (unsigned)POSITION_DECIMALS) {
+            total = total * 10 + digit;
+        } else if (decimals == (unsigned)POSITION_DECIMALS && digit >= 5) {
+            total++;
+        }
+        decimals += point ? 1U : 0U;
+    }
+    for (; decimals < (unsigned)POSITION_DECIMALS; ++decimals) {
+        total *= 10;
+    }
+    *value = negative ? -total : total;
+    return (bool)(digits > 0U);
+}
+
+static void hash_connection_token(const Sp *p, const SpToken *token,
+                                  uint64_t *hash)
+{
+    static const unsigned char separator = 0U;
+    int64_t position = 0;
+    if (token->kind == SP_LPAREN || token->kind == SP_RPAREN) {
+        cp_hash_fnv1a_text(hash, token->kind == SP_LPAREN ? "(" : ")");
+    } else if (token->kind == SP_ATOM && token_position(p, token, &position)) {
+        cp_hash_fnv1a_update(hash, (const unsigned char *)&position,
+                             sizeof position);
+    } else {
+        cp_hash_fnv1a_update(hash,
+            (const unsigned char *)&p->text[token->start], token->len);
+    }
+    cp_hash_fnv1a_update(hash, &separator, 1U);
+}
+
+typedef struct {
+    unsigned depth;
+    bool expect_head;
+    bool collect;
+    uint64_t hash;
+} ConnectionState;
+
+static void connection_step(const Sp *p, ConnectionState *st,
+                            const SpToken *token)
+{
+    if (token->kind == SP_LPAREN) {
+        st->depth++;
+        st->expect_head = true;
+    } else if (st->expect_head) {
+        st->expect_head = false;
+        if (st->depth == 2U) {
+            st->collect = is_connection_field(p, token);
+        }
+    }
+    if (st->collect) {
+        hash_connection_token(p, token, &st->hash);
+    }
+    if (token->kind == SP_RPAREN) {
+        st->depth--;
+        st->collect = (bool)(st->collect && st->depth >= 2U);
+    }
+}
+
+/* Add the position and the identity of one item. Line style and size of a dot
+ * are not a part of the connection. */
+static bool parse_connection_item(Sp *p, const char *keyword,
+                                  SheetParseResult *out)
+{
+    ConnectionState st = {1U, false, false, 14695981039346656037ULL};
+    cp_hash_fnv1a_text(&st.hash, keyword);
+    for (size_t step = 0U; step < CP_MAX_TOKENS; ++step) {
+        SpToken token;
+        if (!sp_next(p, &token)) {
+            return false;
+        }
+        if (token.kind == SP_EOF) {
+            p->error = CP_SEXPR_MALFORMED;
+            return false;
+        }
+        connection_step(p, &st, &token);
+        if (st.depth == 0U) {
+            out->connection_hash += st.hash;
+            out->connection_count++;
+            return true;
+        }
+    }
+    p->error = CP_SEXPR_TOKENS;
+    return false;
+}
+
 static bool handle_top_version(Sp *p, SheetParseResult *out)
 {
     if (!parse_uint_group(p, &out->version)) {
@@ -1170,6 +1301,9 @@ static bool handle_top_group(Sp *p, const char *prefix, SheetParseResult *out)
     }
     if (cp_text_is(keyword, "hierarchical_label")) {
         return parse_label_block(p, CP_LABEL_HIERARCHICAL, out);
+    }
+    if (is_connection_item(keyword)) {
+        return parse_connection_item(p, keyword, out);
     }
     return skip_to_group_end(p);
 }
@@ -1248,6 +1382,8 @@ CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_pr
         || result->children == NULL || result->parts == NULL || result->labels == NULL) {
         return CP_SEXPR_FIELD;
     }
+    result->connection_hash = 0U;
+    result->connection_count = 0U;
     size_t power_def_count = 0U;
     CpSexprStatus defs_status = collect_power_defs(text, len, power_defs,
                                                    &power_def_count);
@@ -1445,7 +1581,7 @@ static bool scan_edit_symbol_block(Sp *p, const char *sheet_path, EditScan *scan
 
 static bool edit_resolved_reference(const EditScan *scan, char out[CP_NAME_CAP])
 {
-    if (scan->build.bound) {
+    if (scan->build.bound && scan->build.instance_ref[0] != '\0') {
         return cp_copy(out, CP_NAME_CAP, scan->build.instance_ref);
     }
     if (!scan->has_property_ref) {

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "cp_limits.h"
 
 typedef enum {
@@ -69,6 +70,11 @@ typedef struct {
     ParsedLabel *labels;
     size_t label_count;
     size_t label_cap;
+    /* Wires, buses, bus entries, connection dots and no-connect marks. The sum
+     * of one hash for each item does not depend on their order in the file or
+     * on the form of a number. cp_sheet_parse sets both members. */
+    uint64_t connection_hash;
+    size_t connection_count;
 } SheetParseResult;
 
 typedef enum {

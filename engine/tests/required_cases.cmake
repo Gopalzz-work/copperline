@@ -48,6 +48,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_roundtrip_upgrade_synthetic
   installed_roundtrip_shared_sheets
   installed_roundtrip_line_endings
+  installed_roundtrip_integrity
   installed_requirements_cli
   unit_part_record
   unit_part_library

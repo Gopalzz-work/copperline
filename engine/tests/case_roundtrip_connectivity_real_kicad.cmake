@@ -135,7 +135,25 @@ cp_real_copperline("inspect result" out inspect "${current}")
 cp_json_assert_eq("${out}" "10" "final sheet instances" "project" "sheet_count")
 cp_json_assert_eq("${out}" "62" "final part instances" "project" "parts_count")
 
-# 4. Controls: the same check must fail when one connection dot is lost or
+# 4. KiCad converts an older format on the copy. Numbers with more zeros have
+# the same position. The wires and dots are compared by the command, and the
+# complete connections by the independent check.
+file(COPY "${base}/source/" DESTINATION "${base}/old")
+foreach(sheet IN LISTS sheets)
+  file(READ "${base}/old/${sheet}" text)
+  string(REPLACE "(version 20260306)" "(version 20250114)" text "${text}")
+  string(REGEX REPLACE "[(]xy ([-0-9]+) " "(xy \\1.000 " text "${text}")
+  string(REPLACE "(at 63.5 " "(at 63.500 " text "${text}")
+  file(WRITE "${base}/old/${sheet}" "${text}")
+endforeach()
+cp_real_copperline("conversion" out roundtrip "${base}/old"
+  --copy "${base}/converted" --convert)
+cp_json_assert_on("${out}" "conversion performed" "conversion" "performed")
+cp_json_assert_on("${out}" "conversion identity"
+  "conversion" "semantic_identity_preserved")
+cp_expect_connected("${base}/converted" "" "converted copy")
+
+# 5. Controls: the same check must fail when one connection dot is lost or
 # added. The dot of the split wires has no electrical effect, so only its own
 # record can show the loss.
 function(cp_control name sheet position expect)

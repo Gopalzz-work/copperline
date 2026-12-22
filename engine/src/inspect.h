@@ -36,6 +36,9 @@ typedef struct {
     char path[CP_INSTANCE_CAP];
     int parent_index;
     unsigned format_version;
+    /* See SheetParseResult. */
+    uint64_t connection_hash;
+    size_t connection_count;
 } CpSheetRecord;
 
 typedef struct {
