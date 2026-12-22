@@ -40,6 +40,15 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/inspect.c
   engine/src/roundtrip.c
   engine/src/report.c
+  engine/src/board_format.c
+  engine/src/board_lex.c
+  engine/src/board_number.c
+  engine/src/board_read.c
+  engine/src/board_workspace.c
+  engine/src/board_edit.c
+  engine/src/board_copy.c
+  engine/src/board_report.c
+  engine/src/board_cli.c
   engine/src/platform/list_common.c)
 
 add_library(copperline_core STATIC
@@ -81,6 +90,17 @@ copperline_load_build_profile("${COPPERLINE_KICAD_BUILDS_FILE}"
   "${COPPERLINE_GENERATED_PROFILE_HEADER}")
 target_include_directories(copperline_core PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Every profiles/kicad-*-board.json file adds one readable board format.
+include(${CMAKE_CURRENT_LIST_DIR}/engine/cmake/CopperlineBoardFormat.cmake)
+set(COPPERLINE_BOARD_FORMATS_DIR "${CMAKE_CURRENT_LIST_DIR}/profiles" CACHE PATH
+  "Directory with the kicad-*-board.json board format data")
+copperline_load_board_formats("${COPPERLINE_BOARD_FORMATS_DIR}"
+  COPPERLINE_BOARD_FORMATS COPPERLINE_BOARD_FORMAT_FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/copperline_board_formats.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${COPPERLINE_BOARD_FORMAT_FILES})
+message(STATUS "KiCad board formats: ${COPPERLINE_BOARD_FORMATS}")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
   "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
