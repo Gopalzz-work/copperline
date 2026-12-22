@@ -1,6 +1,8 @@
 // Shared test support. A missing prerequisite is a failure, never a skip.
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync }
+  from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +47,28 @@ export function build(t, source, extra = []) {
 export const board = body =>
   'export default () => (<board width="60mm" height="40mm" routingDisabled>' +
   `${body}</board>);\n`;
+
+export const resistor = (name, more = '') =>
+  `<resistor name="${name}" resistance="10k" footprint="0603" ${more} />`;
+export const block = (name, more, body = resistor('R1')) =>
+  `<subcircuit name="${name}" ${more}>${body}</subcircuit>`;
+export const wholeBoard = (more, body = resistor('R1')) =>
+  'export default () => (<board width="60mm" height="40mm" routingDisabled ' +
+  `${more}>${body}</board>);\n`;
+export const component = (head, body, parts) =>
+  `${head}\nexport default () => { ${body}\nreturn (<board width="60mm" ` +
+  `height="40mm" routingDisabled>${parts}</board>); };\n`;
+
+export function assertRefused(result, status, reason) {
+  assert.equal(result.report.ok, false);
+  assert.equal(result.report.error.reason, reason, JSON.stringify(result.report));
+  assert.equal(result.status, status);
+  assert.ok(result.report.error.recovery.length > 0);
+  if (result.out) {
+    assert.equal(existsSync(result.file('design.circuit.json')), false,
+      'A refused build must not leave a design');
+  }
+}
 
 /** The graph that the installed engine reads, not the adapter's own view. */
 export function inspect(path) {

@@ -5,7 +5,7 @@
 # Run as a normal user. Each missing prerequisite is a failure, not a skip.
 set -euo pipefail
 
-minimum_tests=270
+minimum_tests=354
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$repo_root"
 out="$repo_root/evidence/authoring"
@@ -75,8 +75,10 @@ fi
 
 tap="$out/tests.tap"
 status=0
+# Each file is independent. Three at once also on a host with fewer processors.
 (cd adapters/tscircuit && COPPERLINE_EXE="$exe" "$node" --test \
-  --test-reporter=tap test/*.test.mjs) > "$tap" 2>&1 || status=$?
+  --test-concurrency=3 --test-reporter=tap test/*.test.mjs) > "$tap" 2>&1 ||
+  status=$?
 grep -E '^(ok|not ok|# (tests|pass|fail|cancelled|skipped|todo))' "$tap" |
   tee -a "$log"
 if [[ "$status" -ne 0 ]]; then

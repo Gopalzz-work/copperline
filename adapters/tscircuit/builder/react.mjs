@@ -91,9 +91,24 @@ function impureRoot(root) {
     : 'React has a change that is not rendered';
 }
 
+/** React leaves out such a child and only prints a message. */
+function watchIgnoredChildren() {
+  const print = console.error;
+  const seen = [];
+  console.error = (...given) => {
+    const [kind] = /^(?:Functions|Symbols)(?= are not valid as a React child)/
+      .exec(String(given[0])) ?? [];
+    if (kind) seen.push(kind);
+    print(...given);
+  };
+  return seen;
+}
+
 /**
  * Record what React renders. Call this before the first import of tscircuit.
- * "made" has each component, also one that its parent did not take.
+ * "made" has each component with the parent that React gave it, also if the
+ * parent did not take it. "containers" has the top level of each tree, and
+ * "rendered" has each element that tscircuit gave to React.
  * "impure" gives the first use of React that needs a second render, also if
  * the design got it without an import.
  */
@@ -102,7 +117,10 @@ export function watchReact() {
   const make = require('react-reconciler');
   const path = require.resolve('react-reconciler');
   const roots = [];
-  const made = [];
+  const made = new Map();
+  const containers = [];
+  const rendered = new Set();
+  const ignored = watchIgnoredChildren();
   // A new module object, because an import ignores changed exports.
   const module = Object.assign(new Module(path),
     { filename: path, loaded: true });
@@ -110,14 +128,22 @@ export function watchReact() {
   module.exports = config => {
     const renderer = make({ ...config, createInstance: (...given) => {
       const instance = config.createInstance(...given);
-      made.push(instance);
+      made.set(instance, undefined);
       return instance;
+    }, appendInitialChild: (parent, child) => {
+      if (made.has(child)) made.set(child, parent);
+      return config.appendInitialChild(parent, child);
     } });
-    const { createContainer } = renderer;
-    renderer.createContainer = (...given) => {
-      const root = createContainer(...given);
+    const { createContainer, updateContainerSync } = renderer;
+    renderer.createContainer = (container, ...given) => {
+      const root = createContainer(container, ...given);
       roots.push(root);
+      containers.push(container);
       return root;
+    };
+    renderer.updateContainerSync = (element, ...given) => {
+      rendered.add(element);
+      return updateContainerSync(element, ...given);
     };
     return renderer;
   };
@@ -129,7 +155,21 @@ export function watchReact() {
       const found = impureRoot(root);
       if (found) return `${found}. ${RULE}`;
     }
-    return undefined;
+    return ignored.length === 0 ? undefined
+      : `${ignored[0]} are not valid as a child. React leaves them out.`;
   };
-  return { made, impure };
+  return { made, containers, rendered, impure };
+}
+
+const WRAPPED = [Symbol.for('react.memo'), Symbol.for('react.forward_ref')];
+
+/** Tell why a value is not a component, or give undefined. */
+export function notComponent(React, value) {
+  if (typeof value === 'function' || WRAPPED.includes(value?.$$typeof)) {
+    return undefined;
+  }
+  return React.isValidElement(value)
+    ? 'The default export is an element. Export a component, for example ' +
+      '"export default () => <board />".'
+    : 'The default export must be a component.';
 }

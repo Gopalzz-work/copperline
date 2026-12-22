@@ -1,7 +1,11 @@
 // Rules of the normalizer on small documents written by hand. No packages run.
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
-import { normalize } from '../lib/normalize.mjs';
+import { BUILDER_WARNINGS } from '../lib/dropped.mjs';
+import { diagnostics, normalize } from '../lib/normalize.mjs';
+import { adapterRoot } from './helpers.mjs';
 
 const port = (n, component, group, net) => ({ type: 'source_port',
   source_port_id: `p${component}${n}`, name: `pin${n}`, pin_number: n,
@@ -272,5 +276,36 @@ for (const [name, units, reason] of [
 ]) {
   test(`refuse a unit mapping with ${name}`, () => {
     refused(raw(), reason, units);
+  });
+}
+
+// The packages are only read as text. A new version with another warning type
+// fails here, so that a person decides about the type.
+test('each warning type of the pinned packages has a decision', () => {
+  const found = new Set();
+  for (const name of ['circuit-json', '@tscircuit/core', '@tscircuit/checks']) {
+    const directory = join(adapterRoot, 'node_modules', name, 'dist');
+    for (const file of readdirSync(directory, { recursive: true })) {
+      if (!/\.m?js$/.test(file)) continue;
+      const text = readFileSync(join(directory, file), 'utf8');
+      for (const [, type] of text.matchAll(/["'`]([a-z0-9_]+_warning)["'`]/g)) {
+        found.add(type);
+      }
+    }
+  }
+  assert.ok(found.size > 0);
+  assert.deepEqual([...found].sort(), Object.keys(BUILDER_WARNINGS).sort());
+});
+
+for (const [type, reason] of [...Object.entries(BUILDER_WARNINGS),
+  ['source_brand_new_warning', 'builder_unknown_warning'],
+  ['new_kind_warning', 'builder_unknown_warning']]) {
+  test(`${type} ${reason ? 'is raised' : 'stays in the report'}`, () => {
+    const row = { type, source_component_id: 'c1', message: 'Look',
+      error_type: type };
+    const rows = [...raw(), row];
+    assert.deepEqual(diagnostics(rows), { errors: [], warnings: [row] });
+    assert.deepEqual(normalize(rows).warnings,
+      reason ? [{ reason, message: '/A/R1: Look' }] : []);
   });
 }

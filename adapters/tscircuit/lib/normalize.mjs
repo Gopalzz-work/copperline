@@ -11,7 +11,7 @@ const PIN_NUMBER = /^(?:pin)?0*(\d+)$/i;
 const KEY = 'subcircuit_connectivity_map_key';
 const ELECTRICAL = ['source_group', 'source_component', 'source_port',
   'source_net', 'source_trace'];
-const NOT_ELECTRICAL = /^(pcb_.*|schematic_.*|cad_component|source_board|source_project_metadata|source_.*_warning)$/;
+const NOT_ELECTRICAL = /^(pcb_.*|schematic_.*|cad_component|source_board|source_project_metadata|.*_warning)$/;
 // tscircuit writes NaN as null and reports no error for a value it cannot read.
 const VALUES = { simple_resistor: 'resistance', simple_capacitor: 'capacitance',
   simple_inductor: 'inductance', simple_crystal: 'frequency' };
@@ -20,8 +20,9 @@ export function diagnostics(records) {
   const typed = Array.isArray(records)
     ? records.filter(row => typeof row?.type === 'string') : [];
   return {
-    errors: typed.filter(row => 'error_type' in row ||
-      row.type.includes('error')),
+    // tscircuit writes error_type also in source_property_ignored_warning.
+    errors: typed.filter(row => row.type.includes('error') ||
+      ('error_type' in row && !row.type.endsWith('_warning'))),
     warnings: typed.filter(row => row.type.endsWith('_warning')),
   };
 }

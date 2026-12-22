@@ -67,9 +67,9 @@ Limits of this protection:
 
 ## Supported subset
 
-The design is one TSX file of at most 256 KiB with a default export that is a component. It can import only `tscircuit` (or `@tscircuit/core`) and [the pure part of `react`](#react). An import of another name is `invalid_design`.
+The design is one TSX file of at most 256 KiB with a default export that is a component. This can be a function, or a function in `memo` or `forwardRef`. An element, for example `export default <board />`, is refused. It can import only `tscircuit` (or `@tscircuit/core`) and [the pure part of `react`](#react). An import of another name is `invalid_design`.
 
-- One `<board>` with parts, and nested `<subcircuit>` and `<group>` blocks. Each part and block needs an explicit name of letters, digits, `_`, `+` and `-`. A net name has only letters, digits and `_`, and does not start with a digit. tscircuit refuses `net.V+`, `net.V-` and `net.3V3`. Use a name such as `V_P`.
+- One top-level element, normally one `<board>` with parts, and nested `<subcircuit>` and `<group>` blocks. Each part and block needs an explicit name of letters, digits, `_`, `+` and `-`. A net name has only letters, digits and `_`, and does not start with a digit. tscircuit refuses `net.V+`, `net.V-` and `net.3V3`. Use a name such as `V_P`.
 - Each connection joins one pin to one named net: `<trace from=".R1 .pin1" to="net.V5" />` or `connections={{ pin1: 'net.V5' }}`. One pin has one connection.
 - Each part needs a footprint that tscircuit can make locally. Without one, tscircuit reports an error and the build fails. Use `routingDisabled` on the board.
 - The [engine limits](circuit-json.md#limits) apply. An identity has at most 63 characters.
@@ -82,6 +82,7 @@ The adapter refuses builder errors, unnamed blocks, pin-to-pin and net-to-net tr
 - A part with `doNotPlace`, and each other state in the table below that changes the fitted parts.
 - `circuitJson` or `_subcircuitCachingEnabled` on any component, with any value, also `false`. `build` refuses them before it renders the design. See [the reason](#blocks-that-tscircuit-renders-apart).
 - Each use of React that needs more than one render. See [React](#react).
+- A design of which tscircuit would lose a part. See [completeness](#completeness).
 - A connection property that makes no trace. See [the list](#connection-properties-without-a-trace).
 
 ### React
@@ -98,6 +99,25 @@ tscircuit renders the design once and then reads the parts. It ignores each late
 `build` refuses each other name with `invalid_design`, also if the design only reads it or catches the error. Examples are `useState`, `useReducer`, `useEffect`, `useLayoutEffect`, `use`, `lazy`, `Suspense`, `Component`, `StrictMode`, `startTransition`, `useSyncExternalStore` and the React internals. This applies to each import form, to `require` and to `import()`. `useId` is also refused: its text depends on the order of the parts, and it is not a valid name. `react/jsx-dev-runtime` and all other `react/...` paths except `react/jsx-runtime` are refused. From `tscircuit`, only `useRenderedCircuit` is refused, because it has a state and an effect. `useResistor`, `useChip` and similar functions of `tscircuit` are not React hooks and work.
 
 A second check examines each tree that React rendered, also in a footprint or a symbol. It refuses a hook outside the list, a class component, `Suspense`, `StrictMode`, a component that is async or waits for a promise, and a change that is not rendered. It finds these also if the design got React in another way. If the check sees no tree, the build fails.
+
+### Completeness
+
+tscircuit can lose a part of a design without an error. `build` proves four statements and refuses with `invalid_design` if one is false. The message names the lost parts, at most ten.
+
+1. **Each React tree has one top-level element.** tscircuit keeps only the first one. This applies to the design and to an element in `footprint`, `symbol`, `cadModel` and similar properties. `<><board>…</board><resistor name="R2" /></>` loses `R2`. A list, a nested fragment, a component that gives a fragment, and a text before the board have the same effect. A fragment inside a `<board>` is correct.
+2. **Each component that React made is in the design after the render.** A `ref` function that removes a part breaks this rule. React itself ignores a function or a symbol between the parts, so these are refused too.
+3. **Each element in a property was used.** Examples of a wrong design are a list as `footprint`, a `footprint` property on a part that also has a `<footprint>` child, and an element in a property that does not exist.
+4. **Each component in the design has a record in the output**, and the converter keeps or refuses each such record.
+
+These cases are permitted:
+
+| Case | Reason |
+| --- | --- |
+| A `<port>` for a pin that the part already has (statement 2). | tscircuit keeps the existing pin. The adapter permits it only if that pin belongs to the same part and has each name and alias of the port, and the port has only drawing properties besides them. `design.circuit.json` is then byte-identical to that of a design without the port. A new name, a pin of another part or other data is refused. |
+| A design with an error record (statements 2, 3 and 4). | tscircuit removes the content of a part with a repeated name and writes an error. The build fails with `builder_error`, which tells the cause. |
+| Components that only draw, place or route (statement 4): silkscreen, courtyard, notes, schematic drawing elements, footprints, symbols, pads, holes, cutouts, keepouts, solder paste, copper, PCB traces and vias, CAD models, fiducials, net labels, trace hints, breakout points, autorouting phases, constraints and differential pairs. | They have no electrical record. The engine has no field for them. Their other records are [removed with a count](#conversion-rules). A connection that such a component states has [its own check](#connection-properties-without-a-trace). |
+
+The checks compare what React made with the result. They cannot see a part that the design itself never gives to tscircuit, for example the children of a component that ignores its `children`.
 
 ### Designs with a variable result
 
@@ -158,7 +178,16 @@ Each physical pin must be in exactly one unit. A chip without a mapping gets one
 
 ### Builder warnings
 
-`builder.warnings` in the report has each builder warning. The adapter repeats the two types about connections in `warnings`, with the reason `builder_connectivity`, and on standard error: a pin without a trace (`source_pin_missing_trace_warning`) and separate nets with one name (`source_confusing_net_name_warning`). tscircuit gives the first type for an open pin of a chip only if `pinAttributes` states that the pin needs power, ground or a voltage. Warnings about missing power and ground attributes, part numbers, names and layout stay only in `builder.warnings`.
+`builder.warnings` in the report has each builder warning. The adapter repeats these types in `warnings` and on standard error:
+
+| Type | Reason in `warnings` |
+| --- | --- |
+| `source_pin_missing_trace_warning`: a pin without a trace. `source_confusing_net_name_warning`: separate nets with one name. | `builder_connectivity` |
+| `source_property_ignored_warning`: tscircuit does not use something that the design states. An example is the pin label `IN+`. The pin stays, but the label is not in the result. | `builder_ignored_property` |
+| `source_part_not_found_warning`, `supplier_footprint_mismatch_warning`: the part does not exist or does not agree with the footprint. | `builder_part` |
+| A type that the adapter does not know. | `builder_unknown_warning` |
+
+tscircuit gives the first type for an open pin of a chip only if `pinAttributes` states that the pin needs power, ground or a voltage. The other 25 types stay only in `builder.warnings`: missing attributes, part numbers, stock, names, and all PCB, schematic and 3D types. [`dropped.mjs`](../adapters/tscircuit/lib/dropped.mjs) has the decision for each of the 30 types. A test compares that list with the installed packages.
 
 ## Conversion rules
 
@@ -205,6 +234,7 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 | A wrong value gives no error. | `resistance="banana"` gives `"resistance": null` and no error record. The adapter refuses `null` and missing values of resistors, capacitors, inductors and crystals. It cannot find a wrong value that is a number. |
 | Some properties leave no record. | `bomDisabled`, `doNotPlace` on a group, and `tolerance` and `powerRating` on a resistor give the same output as a design without them. `laser` on an LED changes only the symbol. The adapter refuses the first two and gives a warning for the others. It **does not find** other unknown properties. |
 | Some connection properties do nothing. | `bypassFor="net.A" bypassTo="net.B"` on a capacitor leaves both pins open and gives only the warning that the pins have no trace. The adapter refuses [such properties](#connection-properties-without-a-trace). |
+| Only the first top-level element stays. | A fragment with a board and a resistor gave `ok: true` without the resistor. Two pads in a fragment as a footprint gave one pad. The adapter proves that [nothing is lost](#completeness). |
 | React changes after the first render are lost. | `useEffect` with `useState` gave `ok: true` without the new part, resistance, net or `doNotPlace`. A removed part stopped tscircuit with an error. The adapter refuses [each such use](#react). |
 | A copied block loses data without an error. | Measured with `_subcircuitCachingEnabled` on a block: a trace to a missing pin gave no error, `bomDisabled` and a part number disappeared, and the net `MID` of two nested blocks became one net with two pins. The adapter refuses [such blocks](#blocks-that-tscircuit-renders-apart). |
 | Equal net names do not connect. | `net.V5` in two subcircuits and on the board gives three separate nets and only a warning. Connect a block from the board, or expect scoped nets. |
@@ -220,6 +250,7 @@ Measured on 2026-12-22 with `@tscircuit/core` 0.0.2536, which the `tscircuit` 0.
 - Part numbers, values and pin hints. They stay in the design file, but the engine graph does not have them.
 - TypeScript type errors. The adapter checks only the syntax.
 - Each change after the first render of React. The adapter [refuses state, effects and promises of React](#react). It does not find [other late work](#designs-with-a-variable-result) of a design.
+- Routing rules: differential pairs, constraints, trace hints and autorouting phases.
 - Interchangeable pins, supplier queries, simulation and autorouting.
 
 ## Recommendation

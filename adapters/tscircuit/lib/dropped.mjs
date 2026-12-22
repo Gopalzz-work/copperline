@@ -28,9 +28,53 @@ const CHOICES = [
     ? row.symbol_name : undefined],
 ];
 
-/** Builder warnings about connections. The others stay in the report only. */
-const CONNECTIVITY = ['source_pin_missing_trace_warning',
-  'source_confusing_net_name_warning'];
+/**
+ * Each warning type of the pinned packages: the reason for a warning of the
+ * adapter, or null if it stays only in builder.warnings of the report. A type
+ * that is not here becomes a warning too.
+ */
+export const BUILDER_WARNINGS = {
+  source_confusing_net_name_warning: 'builder_connectivity',
+  source_pin_missing_trace_warning: 'builder_connectivity',
+  // The design states something, and the result does not have it.
+  source_property_ignored_warning: 'builder_ignored_property',
+  // The part and the footprint of the design do not agree or do not exist.
+  source_part_not_found_warning: 'builder_part',
+  supplier_footprint_mismatch_warning: 'builder_part',
+  // Advice about names, missing attributes, part numbers and stock.
+  source_component_availability_warning: null,
+  source_component_pins_underspecified_warning: null,
+  source_missing_manufacturer_part_number_warning: null,
+  source_no_ground_pin_defined_warning: null,
+  source_no_power_pin_defined_warning: null,
+  source_refdes_convention_warning: null,
+  source_unnamed_trace_warning: null,
+  // Layout, routing, drawing and 3D data, which the result does not have.
+  cad_explosion_collision_check_warning: null,
+  pcb_bus_routing_constraint_warning: null,
+  pcb_component_missing_courtyard_warning: null,
+  pcb_connector_not_in_accessible_orientation_warning: null,
+  pcb_copper_pour_isolated_warning: null,
+  pcb_fabricator_extra_charge_warning: null,
+  pcb_keepout_overlap_warning: null,
+  pcb_manual_edit_conflict_warning: null,
+  pcb_trace_style_warning: null,
+  pcb_trace_too_long_warning: null,
+  pcb_trace_too_many_vias_warning: null,
+  pcb_trace_warning: null,
+  schematic_component_overlap_warning: null,
+  schematic_component_styling_warning: null,
+  schematic_element_outside_sheet_warning: null,
+  schematic_manual_edit_conflict_warning: null,
+  schematic_missing_sheet_warning: null,
+  schematic_sheet_styling_warning: null,
+};
+
+function warningReason(type) {
+  if (!type.endsWith('_warning')) return null;
+  const reason = BUILDER_WARNINGS[type];
+  return reason === undefined ? 'builder_unknown_warning' : reason;
+}
 
 /** pathOf gives the part path for a raw component ID, or undefined. */
 export function droppedMeaning(records, pathOf) {
@@ -48,9 +92,10 @@ export function droppedMeaning(records, pathOf) {
         recovery);
       }
     }
-    if (CONNECTIVITY.includes(row.type)) {
-      warnings.push({ reason: 'builder_connectivity',
-        message: `${path === undefined ? '' : `${path}: `}${row.message}` });
+    const reason = warningReason(row.type);
+    if (reason !== null) {
+      warnings.push({ reason, message: (path === undefined ? '' : `${path}: `) +
+        `${row.message ?? row.type}` });
     }
     if (row.type === 'pcb_component') placed.add(path);
     if (row.type === 'schematic_text' && !row.schematic_component_id &&

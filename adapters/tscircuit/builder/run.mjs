@@ -3,8 +3,11 @@
 // The Circuit JSON goes to file descriptor 3, exactly as tscircuit returns it.
 // Exit status: 0 written, 3 design refused, 4 build failed.
 import { readFileSync, writeSync } from 'node:fs';
+import { findCut, findLost, findUnexported, findUnused, nameOf, tree }
+  from './complete.mjs';
 import { findUnconnected } from './connections.mjs';
-import { designModules, designTimers, watchReact } from './react.mjs';
+import { designModules, designTimers, notComponent, watchReact }
+  from './react.mjs';
 
 const OUTPUT = 3;
 
@@ -33,13 +36,6 @@ function compile(ts, source) {
   });
   return { code: result.outputText, messages };
 }
-
-const nameOf = component =>
-  component.props?.name ?? component.lowercaseComponentName ?? 'a block';
-
-/** The component and each component in it. */
-const tree = component =>
-  [component, ...(component.children ?? []).flatMap(tree)];
 
 /**
  * With one of these properties, on the component or on a block around it,
@@ -83,16 +79,23 @@ function reportUnrecorded(component, path = '') {
 
 class Refusal extends Error {}
 
-/** Run one step. Refuse if React needs, or needed, more than one render. */
-async function renderOnce(impure, step) {
+const refuseIf = found => {
+  if (found) throw new Refusal(found);
+};
+
+/**
+ * Run one step. Refuse if React needs, or needed, more than one render, or if
+ * tscircuit cut a tree. These can also be the cause of a failure.
+ */
+async function renderOnce(watch, step) {
   let failure;
   try {
     await step();
   } catch (error) {
     failure = error;
   }
-  const found = impure(failure);
-  if (found) throw new Refusal(found);
+  refuseIf(watch.impure(failure));
+  refuseIf(findCut(watch));
   if (failure) throw failure;
 }
 
@@ -108,7 +111,7 @@ function refuseSilent(components, ...checks) {
 }
 
 /** Give the default export of the design. */
-function evaluate(code, load) {
+function evaluate(React, code, load) {
   let run;
   try {
     run = new Function('require', 'module', 'exports',
@@ -119,9 +122,7 @@ function evaluate(code, load) {
   }
   const module = { exports: {} };
   run(load, module, module.exports, ...Object.values(designTimers));
-  if (typeof module.exports.default !== 'function') {
-    throw new Refusal('The default export must be a component.');
-  }
+  refuseIf(notComponent(React, module.exports.default));
   return module.exports.default;
 }
 
@@ -132,20 +133,29 @@ async function main() {
   if (messages.length > 0) {
     finish(3, messages.join('\n'));
   }
-  const { made, impure } = watchReact();
+  const watch = watchReact();
   const React = await import('react');
   const core = await import('@tscircuit/core');
-  const Design = evaluate(code,
+  const Design = evaluate(React, code,
     designModules(React, await import('react/jsx-runtime'), core));
   const circuit = new core.RootCircuit();
-  await renderOnce(impure, () => circuit.add(React.createElement(Design)));
+  await renderOnce(watch, () => circuit.add(React.createElement(Design)));
+  if (!circuit.children[0]) throw new Refusal('The design is empty.');
   refuseSilent(tree(circuit), renderedApart);
-  await renderOnce(impure, () => circuit.renderUntilSettled());
-  writeAll(JSON.stringify(circuit.getCircuitJson()));
+  await renderOnce(watch, () => circuit.renderUntilSettled());
+  const records = circuit.getCircuitJson();
+  writeAll(JSON.stringify(records));
   // Again, because an element in a property becomes a child only now. A chip
   // does not take a port that it already has, so "made" has more than the tree.
-  refuseSilent(new Set([...tree(circuit), ...made]), renderedApart, lostState,
-    findUnconnected);
+  refuseSilent(new Set([...tree(circuit), ...watch.made.keys()]),
+    renderedApart, lostState, findUnconnected);
+  // After an error, tscircuit removes parts. adapter.mjs refuses each record
+  // of this form and gives its message, which tells more.
+  if (!records.some(({ type }) => type.endsWith('_error'))) {
+    refuseIf(findLost(circuit, watch.made));
+    refuseIf(findUnused(circuit, watch.rendered, React.isValidElement));
+    refuseIf(findUnexported(circuit, records));
+  }
   reportUnrecorded(circuit);
 }
 
