@@ -549,3 +549,14 @@ int cp_string_compare(const char *left, const char *right)
     }
     return 0;
 }
+
+void cp_zero_bytes(void *object, size_t size)
+{
+    if (object == NULL) {
+        return;
+    }
+    unsigned char *bytes = (unsigned char *)object;
+    for (size_t i = 0U; i < size; ++i) {
+        bytes[i] = 0U;
+    }
+}

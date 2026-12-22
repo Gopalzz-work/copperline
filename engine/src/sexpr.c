@@ -33,6 +33,7 @@ typedef struct {
     size_t len;
     size_t pos;
     size_t tokens;
+    size_t max_tokens;
     unsigned depth;
     CpSexprStatus error;
     SpPowerDef *power_defs;
@@ -211,7 +212,7 @@ static bool sp_next(Sp *p, SpToken *token)
         token->len = 0U;
         return true;
     }
-    if (p->tokens >= CP_MAX_TOKENS) {
+    if (p->tokens >= p->max_tokens) {
         p->error = CP_SEXPR_TOKENS;
         return false;
     }
@@ -1197,7 +1198,8 @@ static bool collect_power_group(Sp *scan, const SpToken *token)
 static CpSexprStatus collect_power_defs(const char *text, size_t len,
                                         SpPowerDef *defs, size_t *def_count)
 {
-    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp scan = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_TOKENS, .depth = 0U,
                .error = CP_SEXPR_OK, .power_defs = defs, .power_def_count = 0U,
                .power_def_cap = SP_MAX_POWER_DEFS, .collect_defs = true};
     char keyword[64];
@@ -1247,7 +1249,8 @@ CpSexprStatus cp_sheet_parse(const char *text, size_t len, const char *symbol_pr
     size_t power_def_count = 0U;
     CpSexprStatus defs_status = collect_power_defs(text, len, power_defs,
                                                    &power_def_count);
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_TOKENS, .depth = 0U,
             .error = CP_SEXPR_OK, .power_defs = power_defs,
             .power_def_count = power_def_count, .power_def_cap = SP_MAX_POWER_DEFS,
             .collect_defs = false};
@@ -1319,7 +1322,8 @@ static bool header_group(Sp *p, HeaderState *state)
 CpSexprStatus cp_sheet_header(const char *text, size_t len, unsigned *version,
     char uuid[CP_UUID_CAP])
 {
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_TOKENS, .depth = 0U,
             .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
             .power_def_cap = 0U, .collect_defs = false};
     HeaderState state = {0U, {0}, false, false};
@@ -1599,7 +1603,8 @@ CpEditStatus cp_sheet_find_value(const char *text, size_t len,
     span->content_start = 0U;
     span->content_end = 0U;
     span->old_value[0] = '\0';
-    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U, .depth = 0U,
+    Sp p = {.text = text, .len = len, .pos = 0U, .tokens = 0U,
+        .max_tokens = CP_MAX_TOKENS, .depth = 0U,
             .error = CP_SEXPR_OK, .power_defs = NULL, .power_def_count = 0U,
             .power_def_cap = 0U, .collect_defs = false};
     CpEditStatus status = scan_edit_top(&p, sheet_path, reference, span);
@@ -1665,4 +1670,107 @@ CpEditStatus cp_sheet_replace_value(char *buffer, size_t cap, size_t len,
     buffer[total] = '\0';
     *new_len = total;
     return CP_EDIT_FOUND;
+}
+
+_Static_assert((int)CP_SEXPR_TOKEN_EOF == (int)SP_EOF
+                   && (int)CP_SEXPR_TOKEN_OPEN == (int)SP_LPAREN
+                   && (int)CP_SEXPR_TOKEN_CLOSE == (int)SP_RPAREN
+                   && (int)CP_SEXPR_TOKEN_ATOM == (int)SP_ATOM
+                   && (int)CP_SEXPR_TOKEN_STRING == (int)SP_STRING,
+               "Public token kinds match the internal token kinds.");
+
+bool cp_sexpr_reader_init(CpSexprReader *reader, const char *text, size_t len, // NOLINT(bugprone-easily-swappable-parameters)
+                          size_t max_tokens)
+{
+    if (reader == NULL || text == NULL) {
+        return false;
+    }
+    reader->text = text;
+    reader->len = len;
+    reader->pos = 0U;
+    reader->tokens = 0U;
+    reader->max_tokens = max_tokens;
+    reader->depth = 0U;
+    reader->error = CP_SEXPR_OK;
+    return true;
+}
+
+bool cp_sexpr_reader_next(CpSexprReader *reader, CpSexprToken *token)
+{
+    if (reader == NULL || token == NULL) {
+        return false;
+    }
+    Sp p = {.text = reader->text, .len = reader->len, .pos = reader->pos,
+        .tokens = reader->tokens, .max_tokens = reader->max_tokens,
+        .depth = reader->depth, .error = reader->error, .power_defs = NULL,
+        .power_def_count = 0U, .power_def_cap = 0U, .collect_defs = false};
+    SpToken raw = {SP_EOF, 0U, 0U};
+    size_t before = reader->pos;
+    bool ok = sp_next(&p, &raw);
+    reader->pos = p.pos;
+    reader->tokens = p.tokens;
+    reader->depth = p.depth;
+    reader->error = p.error;
+    token->kind = (CpSexprTokenKind)raw.kind;
+    token->start = raw.start;
+    token->len = raw.len;
+    if (raw.kind == SP_LPAREN || raw.kind == SP_RPAREN) {
+        token->start = p.pos > before ? p.pos - 1U : before;
+        token->len = 1U;
+    }
+    return ok;
+}
+
+bool cp_sexpr_token_is(const CpSexprReader *reader, const CpSexprToken *token,
+                       const char *word)
+{
+    if (reader == NULL || token == NULL || word == NULL
+        || token->kind != CP_SEXPR_TOKEN_ATOM) {
+        return false;
+    }
+    size_t i = 0U;
+    while (i < token->len && word[i] != '\0'
+           && reader->text[token->start + i] == word[i]) {
+        i++;
+    }
+    return (bool)(i == token->len && word[i] == '\0');
+}
+
+/* Decode one character. Return false for an escape that KiCad does not use. */
+static bool sp_token_char(const CpSexprReader *reader, size_t *index,
+                          size_t end, char *out)
+{
+    *out = reader->text[*index];
+    if (*out != '\\') {
+        return true;
+    }
+    (*index)++;
+    return (bool)(*index < end && sp_escape_value(reader->text[*index], out));
+}
+
+CpSexprStatus cp_sexpr_token_text(const CpSexprReader *reader,
+                                  const CpSexprToken *token, char *out,
+                                  size_t cap)
+{
+    if (reader == NULL || token == NULL || out == NULL || cap == 0U
+        || token->kind != CP_SEXPR_TOKEN_STRING) {
+        return CP_SEXPR_FIELD;
+    }
+    size_t used = 0U;
+    size_t end = token->start + token->len;
+    out[0] = '\0';
+    for (size_t i = token->start; i < end; ++i) {
+        char c = '\0';
+        if (!sp_token_char(reader, &i, end, &c)) {
+            return CP_SEXPR_FIELD;
+        }
+        if (used + 1U >= cap) {
+            out[0] = '\0';
+            return CP_SEXPR_LIMIT;
+        }
+        out[used] = c;
+        used++;
+        out[used] = '\0';
+    }
+    return CP_SEXPR_OK;
 }
