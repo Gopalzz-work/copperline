@@ -130,6 +130,25 @@ This section records the additions of ticket #24. It does not claim approval.
 - **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
 - `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
 
+## Ticket #12 inventory and evidence
+
+This section records the additions of ticket #12. It does not claim approval.
+
+| Item | Inventory after ticket #12 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 63 | 46 before ticket #12 plus 17: `engine/src/uuid.c`, `sexpr_walk.c`, `sheet_read.c`, `sheet_nets.c`, `schem_cli.c`, `schem_define.c`, `schem_files.c`, `schem_generate.c`, `schem_layout.c`, `schem_model.c`, `schem_parts.c`, `schem_plan.c`, `schem_report.c`, `schem_run.c`, `schem_text.c`, `schem_verify.c` and `schem_write.c`. |
+| Headers | 50 | 38 before ticket #12 plus 12: `schem.h`, `schem_cli.h`, `schem_layout.h`, `schem_plan.h`, `schem_run.h`, `schem_symbol.h`, `schem_text.h`, `schem_verify.h`, `schem_write.h`, `sexpr_walk.h`, `sheet_read.h` and `uuid.h`. |
+| Owned static and coverage sources | 62 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the token walk of `kicad_library.c` moved to `sexpr_walk.c`, and the library reader and the sheet reader use it. The part check, the toolchain discovery, the staged publication and the JSON writer are the existing ones.
+- **Separate proof:** `schem_verify.c` compares the design with the result of `sheet_read.c` and `sheet_nets.c`. They read only the staged files and use no position of the writer.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. Nets are sets in a fixed array. The operation object is static, because one process runs one command.
+- **Stack:** the largest frame of the new sources is 15960 bytes, in `cp_schem_publish` with Clang 18 and `-O3`, and 8288 bytes with GCC 13.3.0. The deepest path of the command has 19736 bytes (GCC, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes for one function and less than 32768 bytes for one path. MSVC was not measured.
+- **OS calls:** the new sources use the existing functions of `platform/` and contain no OS call.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects.
+- **Accepted risk:** the hashes in the manifest find accidental changes. They do not resist a person who makes a collision on purpose.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 21-mode `fuzz_replay` and a libFuzzer run of the three new modes. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

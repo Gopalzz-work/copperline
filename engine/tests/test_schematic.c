@@ -506,6 +506,93 @@ static void test_old_manifest(TestState *state)
                "manifest null");
 }
 
+/* Derived symbols. KiCad gives the values of the lowest link, an empty standard
+ * field takes the value of the base, and a new field is before the first unit. */
+static const char derived_library[] =
+    "(kicad_symbol_lib (version 20251024) (generator \"t\")\r\n"
+    "\t(symbol \"Base\" (in_bom yes)\n"
+    "\t\t(property \"Reference\" \"U\" (at 0 0 0))\n"
+    "\t\t(property \"Value\" \"Base\" (at 0 0 0))\n"
+    "\t\t(property \"Datasheet\" \"base-sheet\" (at 0 0 0))\n"
+    "\t\t(symbol \"Base_0_1\" (circle (center 0 0) (radius 5.08)))\n"
+    "\t\t(symbol \"Base_1_1\" (pin input line (at -7.62 0 0) (length 2.54)"
+    " (name \"A\") (number \"1\")))\n"
+    "\t)\n"
+    "\t(symbol \"Mid\" (extends \"Base\")\n"
+    "\t\t(property \"Value\" \"Mid\" (at 0 0 0))\n"
+    "\t\t(property \"Note\" \"say \\\"(hi)\\\"\" (at 0 0 0))\n"
+    "\t)\n"
+    "\t(symbol \"Leaf\" (extends \"Mid\")\n"
+    "\t\t(property \"Value\" \"Leaf\" (at 0 0 0))\n"
+    "\t\t(property \"Datasheet\" \"\" (at 0 0 0))\n"
+    "\t\t(property \"Note\" \"low\" (at 0 0 0))\n"
+    "\t)\n"
+    "\t(symbol \"Lost\" (extends \"Absent\"))\n"
+    ")\n";
+
+static bool embed(const char *text, const char *name)
+{
+    CpPartWork *work = &harness.work;
+    CpSchematic *design = &harness.design;
+    cp_zero_bytes(&harness.error, sizeof harness.error);
+    cp_zero_bytes(&design->parts[0], sizeof design->parts[0]);
+    design->definition_used = 0U;
+    design->symbol_pin_count = 0U;
+    design->part_count = 1U;
+    (void)cp_copy(design->parts[0].library_id,
+                  sizeof design->parts[0].library_id, "Lib:Name");
+    return (bool)(cp_copy(work->text, sizeof work->text, text)
+                  && cp_symbol_embed(design, 0U, name, strlen(text), work,
+                                     &harness.error));
+}
+
+static void test_derived(TestState *state)
+{
+    const char *out = harness.design.definitions;
+    check_cond(state, embed(derived_library, "Mid"), "derived: middle");
+    check_cond(state, strstr(out, "(symbol \"Lib:Name\"") == out
+               && strstr(out, "\"Value\" \"Mid\"") != NULL
+               && strstr(out, "\"base-sheet\"") != NULL
+               && strstr(out, "(symbol \"Mid_1_1\"") != NULL
+               && strstr(out, "extends") == NULL && strchr(out, '\r') == NULL,
+               "derived: middle has the fields of both");
+    const char *note = strstr(out, "\"Note\" \"say \\\"(hi)\\\"\"");
+    check_cond(state, note != NULL && note < strstr(out, "(symbol \"Mid_0_1\""),
+               "derived: new field before the units");
+    const CpSchemBox box = harness.design.parts[0].box;
+    check_cond(state, box.left < -7620000 && box.right > 5080000
+               && box.top < -5080000 && box.bottom > 5080000,
+               "derived: the circle and the pin are in the box");
+    check_cond(state, embed(derived_library, "Leaf"), "derived: leaf");
+    check_cond(state, strstr(out, "\"Value\" \"Leaf\"") != NULL
+               && strstr(out, "\"base-sheet\"") != NULL
+               && strstr(out, "\"Note\" \"low\"") != NULL
+               && strstr(out, "say") == NULL
+               && strstr(out, "(symbol \"Leaf_1_1\"") != NULL,
+               "derived: leaf has the lowest fields");
+    static const struct {
+        const char *name;
+        const char *from;
+        const char *to;
+    } refused[] = {
+        {"Lost", NULL, NULL},
+        {"Unknown", NULL, NULL},
+        {"Mid", "(extends \"Base\")", "(extends \"Leaf\")"},
+        {"Base", "(symbol \"Lost\"", "(symbol \"Base\""},
+        {"Base", "(at -7.62 0 0)", "(at -7.62 0 45)"},
+        {"Mid", "\"Base_1_1\"", "\"Case_1_1\""}};
+    static char text[4096];
+    for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
+        (void)cp_copy(text, sizeof text, derived_library);
+        check_cond(state, refused[i].from == NULL
+                   || harness_edit(text, sizeof text, refused[i].from,
+                                   refused[i].to), "derived: edit");
+        check_cond(state, !embed(text, refused[i].name), refused[i].name);
+        check_text(state, harness.error.error.reason, "unsupported_symbol",
+                   refused[i].name);
+    }
+}
+
 int main(void)
 {
     TestState state = {0, 0};
@@ -519,6 +606,7 @@ int main(void)
     test_generated(&state);
     test_permission(&state);
     test_old_manifest(&state);
+    test_derived(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);
         return 0;

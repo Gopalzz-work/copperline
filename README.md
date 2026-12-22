@@ -23,6 +23,8 @@ The requirements command reads structured requirements, reports questions by req
 
 The `check part` command compares a reviewed part record with the installed official KiCad symbol and footprint libraries. It works offline and changes no file. It checks pin numbers, functions, electrical types, units, footprint pads, pitch, body and polarity. It reports a verified match, a confirmed miss, unresolved evidence or an unavailable installation. With `--reviewed <binding.json>` it compares an earlier review with the installed libraries. With `--open-symbols` it lists each stock symbol that no proof rules out. See [part evidence](docs/part-evidence.md) for the record, the report and the limits.
 
+The `generate schematic` command writes a draft KiCad 10 project from a Circuit JSON file and part records: `copperline generate schematic <plan.json> --output <new-directory>`. It uses the official symbols first and generates a symbol in the project library only for a confirmed miss. It reads the files again and compares each part, pin and net with the input before it publishes them. It never changes an earlier revision or an installed library. See [schematic generation](docs/schematic-generation.md) for the plan, the output, the refusals and the limits.
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.

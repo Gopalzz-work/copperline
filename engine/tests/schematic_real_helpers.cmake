@@ -1,5 +1,6 @@
 # Shared steps of the schematic cases with the pinned KiCad 10. The case sets
 # real_case to the name of its directory.
+cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/schematic_helpers.cmake" NO_POLICY_SCOPE)
 foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE NETS_EXE)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
