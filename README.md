@@ -23,7 +23,7 @@ install/bin/copperline inspect board.kicad_pcb
 install/bin/copperline roundtrip board.kicad_pcb --copy new.kicad_pcb
 ```
 
-The [board format reference](docs/kicad-board-format.md) gives the options, limits and the steps to add a KiCad version. A new board format needs a data file and test boards, but no C change.
+The [board format reference](docs/kicad-board-format.md) gives the options, limits and the steps to add a KiCad version. A new board format needs a data file and test boards. It needs no C change, unless KiCad changes one of the [few names and rules in C](docs/kicad-board-format.md#names-and-rules-in-c).
 
 ## Run the local checks
 

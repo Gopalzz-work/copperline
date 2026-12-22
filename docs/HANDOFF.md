@@ -35,7 +35,7 @@
 
 ## Unverified
 
-- Ticket #53: the board tests ran on Linux only. Windows MSVC and macOS are not verified until the hosted jobs run. The board data is checked against KiCad 10.0.8 only.
+- Ticket #53: the board tests ran on Linux only. Windows MSVC and macOS are not verified until the hosted jobs run. The board data is checked against KiCad 10.0.8 only. On Windows, only the user who ran the command can open a board copy. See [access to a copy](kicad-board-format.md#rules-and-limits).
 - Hosted checks for the ticket #3 candidate must run on GitHub-hosted runners before review or merge. No local run establishes hosted evidence.
 - The bounded AFL++ engine fuzz job was not run locally because `afl++` is not installed on the local WSL host; the fuzz harness, replay corpus and `fuzz_replay` CTest ran locally. Hosted `engine-fuzz` remains unverified until GitHub runs it.
 - The qualification evidence in this slice uses redistributable synthetic toolchain fixtures. No real candidate KiCad build was available; real candidate qualification is #35 work. The local macOS hosted matrix is unverified locally; Windows MSVC local run is reported separately.

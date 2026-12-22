@@ -1,12 +1,13 @@
 # KiCad board format
 
-Copperline reads KiCad board files (`.kicad_pcb`) without a loss. The rules of the format are data, not C code. To support a new KiCad board format, add a data file and test boards.
+Copperline reads KiCad board files (`.kicad_pcb`) without a loss. The items of the format are data, not C code. To support a new KiCad board format, add a data file and test boards. [A few fixed names](#names-and-rules-in-c) are in C.
 
 | Question | Section |
 | --- | --- |
 | How do I read, copy or edit a board? | [Commands](#commands) |
 | How do I add a KiCad version? | [Add a KiCad version](#add-a-kicad-version) |
 | What does the data file contain? | [Format data](#format-data) |
+| When does a new version need a C change? | [Names and rules in C](#names-and-rules-in-c) |
 | What does the reader refuse? | [Rules and limits](#rules-and-limits) |
 | Where do KiCad and Copperline differ? | [Differences from KiCad](#differences-from-kicad) |
 
@@ -20,9 +21,9 @@ copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb>
 
 The commands do not need a KiCad installation. They write one JSON document. An existing directory with a name that ends in `.kicad_pcb` is a [project](inspect-cli.md), not a board.
 
-`inspect` checks the complete file and reports its format, its generator, its profile and the number of each object. The schema is `copperline.board-inspect.v1`.
+`inspect` checks the complete file and reports its format, its generator, its profile and the number of each object. An old `module` list is counted as a footprint. `skipped_items` names the lists that [KiCad skips](#skipped-items). The schema is `copperline.board-inspect.v1`.
 
-`roundtrip` writes the board to a new file. Without an edit, the copy has the same bytes as the original. The command never replaces an existing file and never changes the original. The schema is `copperline.board-copy.v1`.
+`roundtrip` writes the board to a new file. The new name must end with `.kicad_pcb`, in lowercase letters. Without an edit, the copy has the same bytes as the original. The command never replaces an existing file and never changes the original. The schema is `copperline.board-copy.v1`.
 
 The one supported edit changes the width of a track segment or arc. The UUID selects the track. Write the width in millimetres in the form that KiCad writes, for example `0.25`. The report gives the start, end and width before and after the edit in whole nanometres.
 
@@ -36,7 +37,9 @@ An edit has these steps:
 
 ## Add a KiCad version
 
-Use this procedure when a new KiCad version changes the board format number. It does not change C code. A KiCad patch that keeps the number needs only step 2 for a new generator version, or no change.
+Use this procedure when a new KiCad version changes the board format number. It needs no C change, unless the new version changes [a name or rule in C](#names-and-rules-in-c). A KiCad patch that keeps the number needs only a new version in `writers`, or no change.
+
+The new format is read-only until the last step. Copperline can read and copy its boards, but it refuses an edit. You can stop after step 7 and add the writer later.
 
 1. Read a board from the new KiCad version. The error shows its format number and generator version:
 
@@ -44,7 +47,7 @@ Use this procedure when a new KiCad version changes the board format number. It 
    copperline inspect new-board.kicad_pcb
    ```
 
-2. Copy the newest file `profiles/kicad-<version>-board.json` to a file for the new version. Change `profile_id`, `kicad`, `format` and `writers`. Keep the old file, so Copperline can read both formats.
+2. Copy the newest file `profiles/kicad-<version>-board.json` to a file for the new version. Change `profile_id`, `kicad` and `format`. Set `"writers": []`. Keep the old file, so Copperline can read both formats.
 3. Copy the boards in `fixtures/boards/<old profile>/` to `fixtures/boards/<new profile>/`. Save each copy in `current` with the new KiCad version:
 
    ```sh
@@ -53,30 +56,53 @@ Use this procedure when a new KiCad version changes the board format number. It 
 
    In the board in `legacy`, change only the format number.
 
-4. Build Copperline and inspect the saved boards. The report lists every distinct unknown item with its path, line, column and count. Add each item to the data file. The path `kicad_pcb/footprint/pad/new_item` belongs in the context that `pad` uses.
-5. Compare the board parser and writer of the two KiCad releases. Add the items that the test boards do not use. Add an object for each new item to a board in `current`. Move items that KiCad does not write any more to the legacy fields.
-6. Run the tests. `unit_board_fixtures` lists each entry without a test board. `unit_board_format_data` checks the data and the C code.
+4. Build Copperline and inspect the saved boards. An existing build finds the new file, so `cmake --build` is sufficient. Add each item in these two lists to the data file:
+
+   - `unknown_items` names every distinct item without a rule, with its path, line, column and count. The path `kicad_pcb/footprint/pad/new_item` belongs in the context that `pad` uses. The name `*none` is a list without a name.
+   - `skipped_items` names every distinct item that is accepted only because KiCad skips unknown lists in that place. A board that KiCad saved must not have such an item.
+
+5. Compare the board parser and writer of the two KiCad releases. The test boards do not show an item that they do not use.
+
+   - Add these items to the data file. Add an object for each one to a board in `current`, and save the board with KiCad again.
+   - If KiCad does not write an item any more, move it to the legacy fields. Also add it to the board in `legacy`. KiCad removes the item from the boards in `current` when it saves them.
+
+6. Run the tests. `unit_board_fixtures` lists each entry without a test board, each legacy entry in a `current` board, and each skipped item. `unit_board_format_data` checks the data and the C code.
 
    ```sh
    ctest --test-dir build/engine --output-on-failure -R 'board'
    ```
 
-7. Run `.github/checks/board-demos.sh` with the new KiCad version and its source commit, to read the KiCad demonstration boards.
+7. Read the KiCad demonstration boards with the new KiCad version. In `.github/checks/board-demos.sh`, set `commit` and `expected_boards` for the new version. The variable says that the format has no writer yet:
 
-The test `installed_board_new_format` does this procedure with a synthetic version. It adds a data file, builds the engine, and reads and copies a board with a new list and a new word. The change to a new KiCad program, its libraries and the schematic format is a separate task. See the [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions).
+   ```sh
+   COPPERLINE_BOARD_READ_ONLY=true .github/checks/board-demos.sh build/engine/copperline
+   ```
+
+8. **Last step: add the writer.** Do this only when steps 4 to 7 show no difference. Add the generator and its version to `writers`, build again, and run the comparison with the new KiCad version. It edits a track, lets KiCad save the board, and checks that only the edited track is different:
+
+   ```sh
+   cmake -D PROFILE=<new profile> -D REAL_KICAD_CLI=<new kicad-cli> \
+     -D CLI="$PWD/build/engine/copperline" -D FIXTURES="$PWD/fixtures" \
+     -D SCRIPTS="$PWD/engine/tests" -D WORK="$PWD/build/board-check" \
+     -P engine/tests/case_board_real_kicad.cmake
+   ```
+
+   If it fails, remove the writer again.
+
+The test `installed_board_new_format` does steps 2, 4 and 8 with a synthetic version. It adds a data file to an existing build, runs only the build, reads and copies a board with new items, and then adds the writer and edits the board. The change to a new KiCad program, its libraries and the schematic format is a separate task. See the [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions).
 
 ## Format data
 
-CMake reads every file `profiles/kicad-*-board.json`, checks it and writes sorted C tables. An error stops the configuration with the name of the error, the file and the field. The board number in a file selects its table. Set `COPPERLINE_BOARD_FORMATS_DIR` to use another directory.
+CMake reads every file `profiles/kicad-*-board.json`, checks it and writes sorted C tables. Each build looks for new, changed and removed files. An error stops the configuration with the name of the error, the file and the field. The board number in a file selects its table. Set `COPPERLINE_BOARD_FORMATS_DIR` to use another directory.
 
 | Field | Content |
 | --- | --- |
 | `schema`, `adapter` | `copperline.kicad-board.v1` and `kicad` |
 | `profile_id`, `kicad` | The name of the profile and the KiCad version |
 | `format` | The 8-digit board format number |
-| `writers` | Generators and generator versions whose boards can be edited |
+| `writers` | Generators and generator versions whose boards can be edited. With an empty list, every board of the format is read-only |
 | `root` | The context of the complete board |
-| `counts` | The lists that `inspect` counts, as `context/list` |
+| `counts` | The lists that `inspect` counts, as `context/list`. `context/list+other` adds other lists of the context to the same count. Each reported name and each list can occur once |
 | `contexts` | The rules for the content of each kind of list |
 
 A context has these fields. All fields except `name` are optional.
@@ -90,7 +116,26 @@ A context has these fields. All fields except `name` are optional.
 | `lengths` | How many of the first values are board lengths in millimetres, or `all` |
 | `identity` | `true` if the value is the UUID of the list around it |
 
-The list names `*word`, `*number` and `*string` accept every name of that kind. KiCad uses such lists for layer numbers and for the parameters of generated objects.
+The list names `*word`, `*number` and `*string` accept every name of that kind. KiCad uses such lists for layer numbers and for the parameters of generated objects. The list name `*none` accepts a list without a name, such as `()` or `((xy 1 2))`. KiCad 10 has one such list: an empty group in `jumper_pad_groups`.
+
+### Skipped items
+
+KiCad 10 skips each unknown list in `general`, `stackup`, its layers, `pcbplotparams`, `units` and `unit`. The data has `*word` in `legacy_lists` for these places. Copperline accepts such a list, and the report names it in `skipped_items`. The list in the report has the same form and limit as `unknown_items`.
+
+The parameters of a `generated` object also have free names, but KiCad keeps them. The report does not name them. Compare them in step 5 of the procedure.
+
+### Names and rules in C
+
+These names and rules are the same in every supported format. A KiCad version that changes one of them needs a C change.
+
+| Subject | In C | File |
+| --- | --- | --- |
+| Header | `version`, `generator`, `generator_version` and the old `host`, at the start of the board. `version` is one whole number. The name of the root list comes from the data and is the same in all formats | `board_read.c` |
+| Track edit | `segment` and `arc` in the board, with one `start`, `end` and `width` | `board_edit.c` |
+| Lengths | Millimetres in the file, whole nanometres in Copperline, and the coordinate limit of 2147483637 nm | `board_number.c` |
+| Text | Lists in parentheses, words, numbers, strings with escapes, comments, the bar token of embedded files, and UTF-8 | `board_lex.c` |
+
+A read-only format uses only the header, length and text rules.
 
 ## Rules and limits
 
@@ -100,6 +145,7 @@ The list names `*word`, `*number` and `*string` accept every name of that kind. 
 | Nested lists | 64 |
 | Distinct unknown items in a report | 32, with the total number of all items |
 | Memory | The size of the file and 128 bytes, in one allocation |
+| Skipped items in a report | 32, with the total number of all items |
 | Track width | 0.000001 mm to 2147.483637 mm |
 
 The commands use these exit codes and reasons. [The inspection reference](inspect-cli.md) gives the general error structure.
@@ -111,9 +157,11 @@ The commands use these exit codes and reasons. [The inspection reference](inspec
 | `4` | The board or edit is not supported | `board_format_older`, `board_format_newer`, `unknown_board_items`, `read_only_board`, `edit_refused` |
 | `7` | There is not enough memory | `out_of_memory` |
 
-A malformed board is an error with a line and a column. Columns count bytes. The reader refuses invalid UTF-8 and NUL bytes.
+A list without a name in a place where the format has none is an unknown item. A malformed board is an error with a line and a column. Columns count bytes. The reader refuses invalid UTF-8 and NUL bytes.
 
-**Older formats.** Copperline does not convert a board. Copy the board, run `kicad-cli pcb upgrade --force <copy>` with the supported KiCad version, and use the copy. Keep the original.
+**Older formats.** Copperline does not convert a board. Copy the board, run `kicad-cli pcb upgrade --force <copy>` with the KiCad version in the error, and use the copy. Keep the original. The error names the newest version whose boards can be edited.
+
+**Access to a copy.** Copperline makes the copy in a private directory and moves it to its new name. On Linux and macOS, other users can read the copy if the `umask` permits it. On Windows, the copy keeps the permissions of the private directory: only the user who ran the command can open it. In a shared folder, run `icacls <copy> /reset` to use the permissions of the folder. The project command has the same behaviour on Windows, and its project copy is private to the user on every system.
 
 **Read-only boards.** `writers` lists the tested generators. Copperline can inspect and copy a board from another generator or version if it has a supported format. The report has `"read_only": true` with the reason, and an edit is refused. KiCad writes only its major and minor version, for example `10.0`. The file cannot prove the exact KiCad patch or build that saved it.
 
@@ -127,9 +175,12 @@ The data lists what each list can contain. It does not describe the order, requi
 - A name refers to a layer that does not exist, or a number is outside its range.
 - One value too many occurs in a `generated` parameter, in the `net` of a pad, in `dimension` or in `paper`.
 
-Copperline refuses these items, which KiCad ignores and never writes:
+Copperline refuses these items, which KiCad accepts and never writes:
 
-- A text in the data of an embedded file, and a plain text in `jumper_pad_groups`.
+- A text in the data of an embedded file, and a plain text or a nested group in `jumper_pad_groups`.
+- A list in `net_tie_pad_groups`. KiCad reads its parenthesis as the name of a pad.
+- A list without a name, or with a number or a text as its name, in a list that KiCad skips.
+- A text in quotes as the name of a `generated` parameter.
 - An unknown list in the options of a custom pad, and an unknown word in a pad property.
 - An additional value in a row of the layer table or in a stackup layer.
 
@@ -140,6 +191,6 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 - `unit_board_fixtures`: KiCad 10.0.8 saved the boards in `fixtures/boards/kicad-10/current`. Together they use every item that is not legacy. The board in `legacy` uses every legacy item.
 - `unit_board`: lengths, tokens, limits, cut files, unknown items, UUIDs and edits.
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
-- `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items.
-- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one.
+- `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
+- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.

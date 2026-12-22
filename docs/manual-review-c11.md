@@ -74,7 +74,10 @@ Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c
 | Recursion and loops | The reader keeps open lists in an array of 64 frames. Each token uses at least one byte, so the file length bounds the main loop. The generated tables use binary search. |
 | Integer safety | Lengths use unsigned 32-bit limbs with 64-bit carries. The digit count, exponent and value range are checked first, so a value fits in 7 limbs. `unit_board` compares 200,000 lengths with the floating-point calculation that KiCad uses. |
 | Pointers and strings | Tokens are offsets into one buffer with a known length. No function needs a terminating null byte in the board. Reports replace bytes that are not printable ASCII. |
+| Format tables | A format without writers has a null pointer and the count 0, because C11 has no empty array. The writer search checks the count first. |
+| Lists without a name | The reader reads the first token of the content again with a saved copy of the lexer. The list counts for the depth limit. |
 | Files | The copy uses the existing directory-handle functions: exclusive creation, no-replace rename and identity checks. It does not use the schematic writer in `roundtrip.c` or `sexpr.c`. |
+| Access rights | On Windows, a copy keeps the access rights of its private staging directory, so only the current user can open it. The project copy has the same behaviour. A correction needs a change to the shared platform code or a direct write to the final name, which could leave a partial file. The behaviour is documented and is an open risk. |
 | Edits | A workspace that a refused edit changed is never written. The complete result is read with the same rules before a write, and the file is compared with the original after it. |
 | Test hooks | `COPPERLINE_TEST_BOARD_ALLOC_FAIL` and `COPPERLINE_TEST_BOARD_EDIT_TEXT` exist only with `COPPERLINE_TEST_FAULTS`. The installed program does not have them. |
 | Assertions | The board files have no `assert`. The desktop exception for rule 5 applies. |
