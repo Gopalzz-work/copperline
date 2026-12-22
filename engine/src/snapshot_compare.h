@@ -128,6 +128,7 @@ typedef struct {
     size_t compared[CP_PART_COUNT];
     size_t part_differences[CP_PART_COUNT];
     size_t part_blocking[CP_PART_COUNT];
+    size_t part_review[CP_PART_COUNT];
     size_t classes[CP_FINDING_CLASSES];
 } CpComparison;
 

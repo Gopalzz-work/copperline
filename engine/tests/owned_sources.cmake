@@ -68,6 +68,16 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_report.c
   engine/src/schem_cli.c
   engine/src/sexpr_walk.c
+  engine/src/check_cli.c
+  engine/src/check_report.c
+  engine/src/check_verdict.c
+  engine/src/check.c
+  engine/src/check_files.c
+  engine/src/check_side.c
+  engine/src/kicad_run.c
+  engine/src/schem_expect.c
+  engine/src/expectation.c
+  engine/src/sheet_marks.c
   engine/src/finding_compare.c
   engine/src/snapshot_compare.c
   engine/src/erc_report.c

@@ -263,6 +263,54 @@ int cp_snap_order_drawing(const void *snapshot, size_t left, size_t right) // NO
     return order != 0 ? order : by_index(left, right);
 }
 
+static CpSnapText take(CpSnapshot *s, const CpSnapshot *source,
+                       CpSnapText text)
+{
+    return cp_snap_store(s, cp_snap_text(source, text));
+}
+
+static bool take_items(CpSnapshot *s, const CpSnapshot *source,
+                       const CpSnapFinding *from)
+{
+    for (size_t k = 0U; k < from->items.count; ++k) {
+        CpSnapItem *item = cp_snap_add_item(s);
+        if (item == NULL) {
+            return false;
+        }
+        *item = source->items[from->items.start + k];
+        item->uuid = take(s, source, item->uuid);
+        item->text = take(s, source, item->text);
+    }
+    return true;
+}
+
+bool cp_snap_take_findings(CpSnapshot *s, const CpSnapshot *source)
+{
+    s->finding_count = 0U;
+    s->item_count = 0U;
+    s->ignored_count = 0U;
+    for (size_t i = 0U; i < source->finding_count; ++i) {
+        const CpSnapFinding *from = &source->findings[i];
+        CpSnapFinding *to = cp_snap_add_finding(s);
+        if (to == NULL) {
+            return false;
+        }
+        to->rule = take(s, source, from->rule);
+        to->severity = take(s, source, from->severity);
+        to->sheet = take(s, source, from->sheet);
+        to->text = take(s, source, from->text);
+        to->excluded = from->excluded;
+        if (!take_items(s, source, from)) {
+            return false;
+        }
+    }
+    for (size_t i = 0U; i < source->ignored_count; ++i) {
+        (void)cp_snap_add_ignored(s, cp_snap_text(source, source->ignored[i]));
+    }
+    s->has_findings = source->has_findings;
+    return (bool)!s->overflow;
+}
+
 /* Searches. A search gives the first of equal items. */
 
 int cp_snap_find_reference(const CpSnapshot *s, const size_t *order,

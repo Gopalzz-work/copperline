@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef COPPERLINE_PLATFORM_LINUX
+#include <sys/resource.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -446,6 +449,30 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
         out[i] = value[i];
     }
     return CP_ENV_OK;
+}
+
+bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (key == NULL || key[0] == '\0') {
+        return false;
+    }
+    return value == NULL ? unsetenv(key) == 0 // NOLINT(concurrency-mt-unsafe)
+                         : setenv(key, value, 1) == 0; // NOLINT(concurrency-mt-unsafe)
+}
+
+bool cp_platform_temp_directory(char out[CP_PATH_CAP])
+{
+    char directory[CP_PATH_CAP];
+    const char *base = "/tmp";
+    CpEnvResult env = cp_platform_env_get("TMPDIR", directory,
+                                          sizeof directory);
+    if (env == CP_ENV_OVER_LIMIT) {
+        return false;
+    }
+    if (env == CP_ENV_OK && cp_platform_is_absolute(directory)) {
+        base = directory;
+    }
+    return cp_platform_canonical(out, base);
 }
 
 bool cp_platform_clock_ms(uint64_t *now)
@@ -1945,6 +1972,33 @@ static void guard_stop(const EndGuard *guard)
     guard_release(guard);
 }
 
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define POSIX_SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define POSIX_SANITIZED 1
+#endif
+
+/* A child that ended already has no limits to set. A sanitizer reserves more
+ * address space than the limit, so its test programs keep their own. */
+static void limit_child(pid_t pid)
+{
+#ifdef COPPERLINE_PLATFORM_LINUX
+    const struct rlimit file = {(rlim_t)CP_CHILD_MAX_FILE,
+                                (rlim_t)CP_CHILD_MAX_FILE};
+    (void)prlimit(pid, RLIMIT_FSIZE, &file, NULL);
+#ifndef POSIX_SANITIZED
+    const struct rlimit memory = {(rlim_t)CP_CHILD_MAX_MEMORY,
+                                  (rlim_t)CP_CHILD_MAX_MEMORY};
+    (void)prlimit(pid, RLIMIT_AS, &memory, NULL);
+#endif
+#else
+    (void)pid;
+#endif
+}
+
 /* mask is the signal mask of the child. */
 static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
                         pid_t *pid_out)
@@ -1973,6 +2027,9 @@ static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
     bool clean = !ready || posix_spawnattr_destroy(&attributes) == 0;
     if (posix_spawn_file_actions_destroy(&actions) != 0) {
         clean = false;
+    }
+    if (spawned == 0) {
+        limit_child(pid);
     }
     if (spawned == 0 && clean) {
         *pid_out = pid;

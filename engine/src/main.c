@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "check_cli.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
@@ -40,13 +41,18 @@ static bool write_usage(FILE *out)
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
         "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
+        "       copperline check schematic <project> --expect <expectation.json>\n"
+        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
+        "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
+        "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
+        "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -213,7 +219,7 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP};
+                                  CP_RT_MODE_ROUND_TRIP, false, NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
@@ -365,6 +371,14 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "check")
         && cp_text_is(argv[2], "part")) {
         return cp_part_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3
+        && ((cp_text_is(argv[1], "check")
+             && (cp_text_is(argv[2], "schematic")
+                 || cp_text_is(argv[2], "upgrade")))
+            || (cp_text_is(argv[1], "generate")
+                && cp_text_is(argv[2], "expectation")))) {
+        return cp_check_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);

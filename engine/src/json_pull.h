@@ -8,7 +8,11 @@
 /* Read a JSON document that is too large for the document tree, in one pass
  * with the shared scanner. The first failure stays, so a caller can check it
  * one time after a list. */
-enum { CP_JSON_PULL_TEXT = 4096 };
+enum {
+    CP_JSON_PULL_TEXT = 4096,
+    CP_JSON_PULL_BYTES = 33554432,
+    CP_JSON_PULL_TOKENS = 4194304
+};
 
 typedef struct {
     CpJsonScanner scanner;

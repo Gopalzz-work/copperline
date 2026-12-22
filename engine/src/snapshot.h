@@ -153,6 +153,9 @@ bool cp_snap_add_ignored(CpSnapshot *snapshot, const char *key);
 bool cp_snap_add_drawing(CpSnapshot *snapshot, const char *name,
                          const char *hash);
 
+/* Replace the findings and the ignored rules with those of another snapshot. */
+bool cp_snap_take_findings(CpSnapshot *snapshot, const CpSnapshot *source);
+
 /* The orders of a comparison. Each one ends with the index. The context is the
  * snapshot. */
 int cp_snap_order_reference(const void *snapshot, size_t left, size_t right);

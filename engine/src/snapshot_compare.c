@@ -55,12 +55,12 @@ static const KindRule rules[CP_DIFF_KIND_COUNT] = {
     {"identifier_invalid", CP_PART_IDENTIFIERS, BLOCK, BLOCK},
     {"identifier_repeated", CP_PART_IDENTIFIERS, BLOCK, BLOCK},
     {"identifier_missing", CP_PART_IDENTIFIERS, BLOCK, BLOCK},
-    {"identifier_extra", CP_PART_IDENTIFIERS, BLOCK, BLOCK},
+    {"identifier_added", CP_PART_IDENTIFIERS, NOTE, NOTE},
     {"object_missing", CP_PART_PLACEMENT, BLOCK, BLOCK},
     {"object_extra", CP_PART_PLACEMENT, BLOCK, BLOCK},
     {"object_moved", CP_PART_PLACEMENT, BLOCK, BLOCK},
     {"object_changed", CP_PART_PLACEMENT, BLOCK, BLOCK},
-    {"lines_changed", CP_PART_PLACEMENT, BLOCK, BLOCK},
+    {"lines_changed", CP_PART_PLACEMENT, REVIEW, REVIEW},
     {"file_format_only", CP_PART_FILES, NOTE, NOTE},
     {"file_changed", CP_PART_FILES, BLOCK, BLOCK},
     {"file_missing", CP_PART_FILES, BLOCK, BLOCK},
@@ -107,6 +107,7 @@ void cp_compare_reset(CpComparison *c, CpComparePurpose purpose)
     cp_zero_bytes(c->compared, sizeof c->compared);
     cp_zero_bytes(c->part_differences, sizeof c->part_differences);
     cp_zero_bytes(c->part_blocking, sizeof c->part_blocking);
+    cp_zero_bytes(c->part_review, sizeof c->part_review);
     cp_zero_bytes(c->classes, sizeof c->classes);
 }
 
@@ -135,16 +136,23 @@ CpDifference *cp_compare_add(CpComparison *c, CpDiffKind kind,
                              const char *subject, const char *expected, // NOLINT(bugprone-easily-swappable-parameters)
                              const char *actual)
 {
+    const size_t list_end = (size_t)CP_COMPARE_STORED;
+    const size_t note_end = list_end / 2U;
     const KindRule *rule = &rules[kind];
-    const CpDiffLevel level = c->purpose == CP_COMPARE_UPGRADE
-        ? rule->upgrade : rule->design;
+    CpDiffLevel level = rule->design;
+    if (c->purpose == CP_COMPARE_UPGRADE) {
+        level = rule->upgrade;
+    }
     CpDifference *item = &c->items[c->stored];
     c->count++;
     c->blocking += level == CP_LEVEL_BLOCKING ? 1U : 0U;
     c->review += level == CP_LEVEL_REVIEW ? 1U : 0U;
     c->part_differences[rule->part]++;
     c->part_blocking[rule->part] += level == CP_LEVEL_BLOCKING ? 1U : 0U;
-    if (c->stored + 1U < (size_t)CP_COMPARE_STORED) {
+    c->part_review[rule->part] += level == CP_LEVEL_REVIEW ? 1U : 0U;
+    /* Notes cannot use all of the list, so a blocking item keeps a place. */
+    const size_t end = level == CP_LEVEL_NOTE ? note_end : list_end;
+    if (c->stored + 1U < end) {
         c->stored++;
     }
     item->kind = kind;

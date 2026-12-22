@@ -35,6 +35,7 @@ typedef struct {
     /* The local symbol libraries in an older format: their place in the tree. */
     size_t libraries[CP_CONVERT_MAX_LIBRARIES];
     size_t library_count;
+    bool keep_formats;
 } RoundtripPlan;
 
 /* The bytes of the edit sheet at planning time. All offsets of the edit refer
@@ -1759,7 +1760,9 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
         }
         return validate_recorded_compat(result, error);
     }
-    if (has_older) {
+    plan->keep_formats = (bool)(request->keep_formats
+                                && request->mode == CP_RT_MODE_ROUND_TRIP);
+    if (has_older && !plan->keep_formats) {
         return rt_set_format(error, "format_conversion_required",
             "An older schematic or symbol library format needs an explicit conversion copy.",
             "Use --convert on a separate copy to convert the complete hierarchy and the local symbol libraries with the selected toolchain.");
@@ -2022,7 +2025,8 @@ static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
     }
     unsigned expected = cp_adapter_schematic_format();
     for (size_t i = 0U; i < context->sheet_count; ++i) {
-        if (context->sheets[i].format_version != expected) {
+        if (context->sheets[i].format_version != expected
+            && !plan->keep_formats) {
             return rt_set_tool(error, "conversion_incomplete",
                 "The converted copy does not use the profile schematic format identifier.");
         }
@@ -2766,6 +2770,27 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
                             plan, state, result, error);
 }
 
+/* The hashes are those of the bytes that went into the copy. */
+static bool rt_list_copied(const CopyState *state, CpCopyList *list,
+                           CpError *error)
+{
+    if (list == NULL) {
+        return true;
+    }
+    list->count = state->tree->file_count;
+    list->board_present = state->tree->board_present;
+    for (size_t i = 0U; i < list->count; ++i) {
+        list->hashes[i] = state->hashes[i];
+        if (!state->hash_valid[i]
+            || !cp_copy(list->names[i], CP_SHEET_FILE_CAP,
+                        state->tree->files[i])) {
+            return rt_set_limit(error,
+                "The list of the copied files is not complete.");
+        }
+    }
+    return true;
+}
+
 static bool rt_create_source_dirs(CopyState *state, CpError *error)
 {
     for (size_t i = 1U; i < state->tree->dir_count; ++i) {
@@ -2798,7 +2823,8 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
 #ifdef COPPERLINE_TEST_FAULTS
     rt_test_replace_source(state.source_root);
 #endif
-    if (!rt_copy_tree(&state, error)) {
+    if (!rt_copy_tree(&state, error)
+        || !rt_list_copied(&state, request->copied, error)) {
         return false;
     }
     if (!rt_finish_mode(context, request, result, plan, tree, stage_root,

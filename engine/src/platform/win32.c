@@ -679,6 +679,23 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
     return out[0] != '\0' ? CP_ENV_OK : CP_ENV_ABSENT;
 }
 
+bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(key != NULL && key[0] != '\0'
+                  && (SetEnvironmentVariableA(key, value) != 0
+                      || (value == NULL
+                          && GetLastError() == ERROR_ENVVAR_NOT_FOUND)));
+}
+
+bool cp_platform_temp_directory(char out[CP_PATH_CAP])
+{
+    char temporary[MAX_PATH + 1] = {0};
+    DWORD length = GetTempPathA((DWORD)sizeof temporary, temporary);
+    return (bool)(length > 0U && length < (DWORD)sizeof temporary
+                  && cp_printable(temporary)
+                  && cp_platform_canonical(out, temporary));
+}
+
 bool cp_platform_clock_ms(uint64_t *now)
 {
     if (now == NULL) {
@@ -2686,7 +2703,9 @@ static bool start_process(const char *exe, char *line, HANDLE output,
         return false;
     }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_JOB_MEMORY;
+    limits.JobMemoryLimit = (SIZE_T)CP_CHILD_MAX_MEMORY;
     STARTUPINFOA startup = {0};
     startup.cb = (DWORD)sizeof startup;
     startup.dwFlags = STARTF_USESTDHANDLES;

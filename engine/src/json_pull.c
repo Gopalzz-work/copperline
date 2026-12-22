@@ -32,8 +32,8 @@ bool cp_json_pull_init(CpJsonPull *p, const char *text, size_t length)
     p->limit = false;
     p->text[0] = '\0';
     cp_json_scan_limits_default(&limits);
-    limits.max_bytes = (size_t)CP_JSON_SCAN_BYTE_CAP;
-    limits.max_tokens = (size_t)CP_JSON_SCAN_TOKEN_CAP;
+    limits.max_bytes = (size_t)CP_JSON_PULL_BYTES;
+    limits.max_tokens = (size_t)CP_JSON_PULL_TOKENS;
     const CpJsonScanStatus status = cp_json_scan_init(&p->scanner, text,
                                                       length, &limits);
     if (status != CP_JSON_SCAN_OK) {
@@ -84,7 +84,7 @@ bool cp_json_pull_value(CpJsonPull *p)
 bool cp_json_pull_skip(CpJsonPull *p)
 {
     size_t open = 0U;
-    for (size_t i = 0U; i <= (size_t)CP_JSON_SCAN_TOKEN_CAP; ++i) {
+    for (size_t i = 0U; i <= (size_t)CP_JSON_PULL_TOKENS; ++i) {
         const CpJsonTokenKind kind = p->token.kind;
         if (kind == CP_JSON_TOKEN_OBJECT_BEGIN
             || kind == CP_JSON_TOKEN_ARRAY_BEGIN) {
