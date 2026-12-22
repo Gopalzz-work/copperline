@@ -337,6 +337,7 @@
 		(jumper_pad_groups
 			("1" "2")
 			("3" "4")
+			()
 		)
 		(fp_line
 			(start 0 0)
@@ -2600,6 +2601,42 @@
 		(net "GND")
 		(locked yes)
 		(layer "F.Cu")
+		(hatch edge 0.5)
+		(attr
+			(teardrop
+				(type padvia)
+			)
+		)
+		(connect_pads
+			(clearance 0.5)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(island_removal_mode 0)
+		)
+		(polygon
+			(pts
+				(xy 0 140) (xy 10 140) (xy 10 145) (xy 0 145)
+			)
+		)
+		(filled_polygon
+			(layer "F.Cu")
+			(pts
+				(xy 0 140) (xy 10 140) (xy 10 145) (xy 0 145)
+			)
+		)
+		(filled_polygon
+			(layer "F.Cu")
+			(island yes)
+			(pts
+				(xy 0 140) (xy 1 140) (xy 1 141)
+			)
+		)
+	)
+	(zone
+		(net "GND")
+		(locked yes)
+		(layer "F.Cu")
 		(uuid "c0b0a1d0-0000-4000-8000-00000000007c")
 		(name "main")
 		(hatch edge 0.5)
@@ -2745,42 +2782,6 @@
 		(polygon
 			(pts
 				(xy 0 130) (xy 10 130) (xy 10 135) (xy 0 135)
-			)
-		)
-	)
-	(zone
-		(net "GND")
-		(locked yes)
-		(layer "F.Cu")
-		(hatch edge 0.5)
-		(attr
-			(teardrop
-				(type padvia)
-			)
-		)
-		(connect_pads
-			(clearance 0.5)
-		)
-		(min_thickness 0.25)
-		(fill yes
-			(island_removal_mode 0)
-		)
-		(polygon
-			(pts
-				(xy 0 140) (xy 10 140) (xy 10 145) (xy 0 145)
-			)
-		)
-		(filled_polygon
-			(layer "F.Cu")
-			(pts
-				(xy 0 140) (xy 10 140) (xy 10 145) (xy 0 145)
-			)
-		)
-		(filled_polygon
-			(layer "F.Cu")
-			(island yes)
-			(pts
-				(xy 0 140) (xy 1 140) (xy 1 141)
 			)
 		)
 	)

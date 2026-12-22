@@ -45,9 +45,47 @@ string(REGEX MATCHALL "\n\t\t\\(pad " found "${text}")
 list(LENGTH found count)
 cp_json_assert_eq("${out}" "${count}" "count of pads" "counts" "pad")
 
+cp_json_assert_eq("${out}" "0" "KiCad skips no item that it wrote" "skipped_items" "total")
+
 foreach(board zone-defaults legacy-items)
   cp_inspect("${base}/in/${board}.kicad_pcb")
   cp_assert_eq("${res}" "0" "inspect ${board} (${out})")
+endforeach()
+# An old "module" list is a footprint. The legacy board has one, and its pads.
+file(READ "${base}/in/legacy-items.kicad_pcb" text)
+string(REGEX MATCHALL "\\((module|footprint) " found "${text}")
+list(LENGTH found count)
+cp_assert_eq("${count}" "1" "modules in the legacy board")
+cp_json_assert_eq("${out}" "1" "a module is a footprint" "counts" "footprint")
+file(WRITE "${base}/modules.kicad_pcb" "(kicad_pcb (version 20260206) (generator \"pcbnew\")
+  (module \"a\" (pad \"1\" smd rect)) (footprint \"b\") (module \"c\" (pad \"1\" smd rect)))\n")
+cp_inspect("${base}/modules.kicad_pcb")
+cp_json_assert_eq("${out}" "3" "modules and footprints" "counts" "footprint")
+cp_json_assert_eq("${out}" "2" "pads of modules" "counts" "pad")
+
+# KiCad skips an unknown list in these places. The report names each one, so a
+# new item of a new KiCad version is visible there also.
+file(WRITE "${base}/skipped.kicad_pcb" "(kicad_pcb (version 20260206) (generator \"pcbnew\")
+\t(general (thickness 1.6) (new_a 1))
+\t(setup (stackup (new_b 1) (new_b 2)) (pcbplotparams (new_c yes)))
+\t(footprint \"f\" (units (new_d \"x\")))
+)\n")
+cp_inspect("${base}/skipped.kicad_pcb")
+cp_assert_eq("${res}" "0" "inspect a board with skipped items (${out})")
+cp_json_assert_eq("${out}" "5" "total of skipped items" "skipped_items" "total")
+cp_json_length("${out}" count "skipped_items" "items")
+cp_assert_eq("${count}" "4" "distinct skipped items")
+foreach(expected "0;kicad_pcb/general/new_a;2;28;1" "1;kicad_pcb/setup/stackup/new_b;3;19;2"
+    "2;kicad_pcb/setup/pcbplotparams/new_c;3;55;1" "3;kicad_pcb/footprint/units/new_d;4;25;1")
+  list(GET expected 0 index)
+  list(GET expected 1 path)
+  list(GET expected 2 line)
+  list(GET expected 3 column)
+  list(GET expected 4 count)
+  cp_json_assert_eq("${out}" "${path}" "skipped path ${index}" "skipped_items" "items" ${index} "path")
+  cp_json_assert_eq("${out}" "${line}" "skipped line ${index}" "skipped_items" "items" ${index} "line")
+  cp_json_assert_eq("${out}" "${column}" "skipped column ${index}" "skipped_items" "items" ${index} "column")
+  cp_json_assert_eq("${out}" "${count}" "skipped count ${index}" "skipped_items" "items" ${index} "count")
 endforeach()
 file(COPY_FILE "${base}/in/zone-defaults.kicad_pcb" "${base}/UPPER.KICAD_PCB")
 cp_inspect("${base}/UPPER.KICAD_PCB")
@@ -60,23 +98,15 @@ cp_json_assert_eq("${out}" "copperline.inspect.v1" "a directory is a project" "s
 
 # Other formats: name the format, the KiCad version and the way forward. The
 # newest format comes from the data, so a new version does not change this test.
-file(GLOB format_files "${SOURCE_DIR}/profiles/kicad-*-board.json")
-set(newest 0)
-foreach(format_file IN LISTS format_files)
-  file(READ "${format_file}" json)
-  string(JSON number GET "${json}" "format")
-  if(number GREATER newest)
-    set(newest "${number}")
-    string(JSON newest_kicad GET "${json}" "kicad")
-  endif()
-endforeach()
+# An older board is converted to the newest format that has a writer.
+cp_newest_board_format("${SOURCE_DIR}/profiles" newest newest_kicad upgrade_kicad)
 file(WRITE "${base}/old.kicad_pcb"
   "(kicad_pcb (version 20240108) (generator \"pcbnew\") (generator_version \"8.0\") (net 0 \"\"))\n")
 cp_inspect("${base}/old.kicad_pcb")
 cp_expect_error("${res}" "${out}" 4 unsupported_format board_format_older "older format")
 cp_json_assert_match("${out}" "format 20240108, saved by pcbnew 8\\.0\\. .*reads is ${newest} \\(KiCad ${newest_kicad}\\)"
   "older format message" "error" "message")
-cp_json_assert_match("${out}" "^Copy the board\\. Then run 'kicad-cli pcb upgrade --force <copy>' with KiCad ${newest_kicad} "
+cp_json_assert_match("${out}" "^Copy the board\\. Then run 'kicad-cli pcb upgrade --force <copy>' with KiCad ${upgrade_kicad} "
   "older format recovery" "error" "recovery")
 file(WRITE "${base}/new.kicad_pcb"
   "(kicad_pcb (version 29991231) (generator \"pcbnew\") (generator_version \"99.9\") (future))\n")

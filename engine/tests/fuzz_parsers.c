@@ -169,7 +169,7 @@ static int fuzz_board(size_t len, unsigned *sink)
     CpError error;
     bool ok = cp_board_read(fuzz_input, len, &query, &info, &error);
     *sink ^= (unsigned)ok;
-    *sink ^= (unsigned)info.unknown_total;
+    *sink ^= (unsigned)info.unknown.total;
     if (!ok || !cp_board_track_read(fuzz_input, &info, &track, &error)) {
         return 0;
     }

@@ -293,6 +293,9 @@ static void test_writer(void)
     check(format != NULL && cp_board_format_count() >= 1U
           && cp_board_format_at(cp_board_format_count()) == NULL
           && cp_board_format_find(1U) == NULL, "the format table");
+    check(cp_board_format_upgrade(0U)->writer_count > 0U
+          && cp_board_format_upgrade(UINT32_MAX) == cp_board_format_newest(),
+          "the format to convert an older board to");
     check(cp_board_format_writer(format, "pcbnew", "10.0"), "the tested generator");
     check(!cp_board_format_writer(format, "pcbnew", "10.99")
           && !cp_board_format_writer(format, "other", "10.0")
@@ -308,17 +311,17 @@ static void test_unknown_items(void)
 {
     check(!read_body("(footprint \"a\" (pad \"1\" smd rect (foo 1) (foo 2)) (pad \"2\" smd rect (foo (bar))))\n")
           && failed_with(CP_STATUS_SCOPE, "unknown_board_items"), "an unknown list");
-    check(info.unknown_listed == 1U && info.unknown_total == 3U && info.unknown[0].count == 3U
-          && cp_text_is(info.unknown[0].path, "kicad_pcb/footprint/pad/foo")
-          && info.unknown[0].line == 5U && info.unknown[0].column == 35U
+    check(info.unknown.listed == 1U && info.unknown.total == 3U && info.unknown.items[0].count == 3U
+          && cp_text_is(info.unknown.items[0].path, "kicad_pcb/footprint/pad/foo")
+          && info.unknown.items[0].line == 5U && info.unknown.items[0].column == 35U
           && info.line == 5U, "the place and count of an unknown list");
-    check(!read_body("(segment (locked maybe))") && info.unknown[0].kind == CP_BOARD_UNKNOWN_WORD
-          && cp_text_is(info.unknown[0].path, "kicad_pcb/segment/locked/maybe"), "an unknown word");
-    check(!read_body("(segment \"x\")") && info.unknown[0].kind == CP_BOARD_UNKNOWN_VALUE,
+    check(!read_body("(segment (locked maybe))") && info.unknown.items[0].kind == CP_BOARD_UNKNOWN_WORD
+          && cp_text_is(info.unknown.items[0].path, "kicad_pcb/segment/locked/maybe"), "an unknown word");
+    check(!read_body("(segment \"x\")") && info.unknown.items[0].kind == CP_BOARD_UNKNOWN_VALUE,
           "an unknown value");
-    check(!read_body("(segment (start 1 2 3))") && info.unknown[0].kind == CP_BOARD_UNKNOWN_VALUE,
+    check(!read_body("(segment (start 1 2 3))") && info.unknown.items[0].kind == CP_BOARD_UNKNOWN_VALUE,
           "one value too many");
-    check(!read_body("(*word 1)") && info.unknown_total == 1U, "a rule name is not a word");
+    check(!read_body("(*word 1)") && info.unknown.total == 1U, "a rule name is not a word");
     check(!read_body("(segment (width 1e999))")
           && failed_with(CP_STATUS_INPUT, "malformed_board"), "a length outside the range");
     char body[TEXT_CAP / 2];
@@ -327,9 +330,104 @@ static void test_unknown_items(void)
         int written = snprintf(body + used, sizeof body - used, "(new_%d)", i);
         used += written > 0 ? (size_t)written : 0U;
     }
-    check(!read_body(body) && info.unknown_truncated
-          && info.unknown_listed == (size_t)CP_BOARD_MAX_UNKNOWN
-          && info.unknown_total == (size_t)CP_BOARD_MAX_UNKNOWN + 8U, "a bounded list with a total");
+    check(!read_body(body) && info.unknown.truncated
+          && info.unknown.listed == (size_t)CP_BOARD_MAX_UNKNOWN
+          && info.unknown.total == (size_t)CP_BOARD_MAX_UNKNOWN + 8U, "a bounded list with a total");
+}
+
+/* KiCad writes an empty group in jumper_pad_groups. The format data allows a
+ * list without a name there, and in no other list of the KiCad 10 format. */
+static void test_nameless_lists(void)
+{
+    static const char *const valid[] = {
+        "()", "() (\"1\" \"2\")", "(\"1\" \"2\") ()", "() () ()",
+        "( )", "(\n)", "(\"1\") () (\"2\") () (\"3\")"
+    };
+    static const char *const invalid[] = {
+        "((\"1\"))", "(())", "() \"1\"", "(1)", "(|)", "() (a)"
+    };
+    char body[256];
+    for (size_t i = 0U; i < sizeof valid / sizeof valid[0]; ++i) {
+        check(snprintf(body, sizeof body, "(footprint \"f\" (jumper_pad_groups %s))", valid[i]) > 0
+              && read_body(body) && info.unknown.total == 0U && info.counts[0] == 1U, valid[i]);
+    }
+    for (size_t i = 0U; i < sizeof invalid / sizeof invalid[0]; ++i) {
+        check(snprintf(body, sizeof body, "(footprint \"f\" (jumper_pad_groups %s))", invalid[i]) > 0
+              && !read_body(body) && failed_with(CP_STATUS_SCOPE, "unknown_board_items"), invalid[i]);
+    }
+    check(!read_body("(footprint \"f\" (net_tie_pad_groups () ()))") && info.unknown.listed == 1U
+          && info.unknown.items[0].kind == CP_BOARD_UNKNOWN_LIST && info.unknown.items[0].count == 2U
+          && cp_text_is(info.unknown.items[0].path, "kicad_pcb/footprint/net_tie_pad_groups/*none"),
+          "the path of a list without a name");
+    check(!read_body("(") && failed_with(CP_STATUS_INPUT, "malformed_board"),
+          "the file ends in place of a name");
+}
+
+static bool starts_with(const char *text, size_t len, const char *start)
+{
+    size_t size = length(start);
+    return (bool)(len >= size && memcmp(text, start, size) == 0);
+}
+
+/* Add "()" as the first content of every list that KiCad wrote on more than one
+ * line. Only jumper_pad_groups can contain it. The name of each list comes from
+ * the text, not from the reader. */
+static void test_nameless_places(const CpBoardWorkspace *board, CpBoardWorkspace *work)
+{
+    size_t start = 0U;
+    size_t accepted = 0U;
+    size_t refused = 0U;
+    size_t wrong = 0U;
+    for (size_t end = 0U; end + 1U < board->len; ++end) {
+        if (board->data[end] != '\n') {
+            continue;
+        }
+        while (start < end && board->data[start] == '\t') {
+            start++;
+        }
+        const char *line = board->data + start;
+        size_t len = end - start;
+        start = end + 1U;
+        if (len < 2U || line[0] != '(' || line[len - 1U] == ')') {
+            continue;
+        }
+        bool allowed = starts_with(line, len, "(jumper_pad_groups");
+        memcpy(work->data, board->data, end);
+        memcpy(work->data + end, "()", 2U);
+        memcpy(work->data + end + 2U, board->data + end, board->len - end);
+        bool read = cp_board_read(work->data, board->len + 2U, NULL, &info, &error);
+        wrong += read == allowed && (read || error.status != CP_STATUS_OK) ? 0U : 1U;
+        accepted += read ? 1U : 0U;
+        refused += read ? 0U : 1U;
+    }
+    check(wrong == 0U && accepted == 1U && refused > 500U,
+          "an empty list is valid only as a jumper pad group");
+}
+
+/* KiCad skips a list that only a legacy rule for every name accepts. The reader
+ * accepts it and names it, so a new KiCad item there is visible. */
+static void test_skipped_items(void)
+{
+    static const char *const places[] = {
+        "(general (new_item 1) (new_item (deeper 2)))",
+        "(setup (stackup (new_item 1) (new_item (deeper 2))))",
+        "(setup (stackup (layer \"F.Cu\" (new_item 1) (new_item (deeper 2)))))",
+        "(setup (pcbplotparams (new_item 1) (new_item (deeper 2))))",
+        "(footprint \"f\" (units (new_item 1) (new_item (deeper 2))))",
+        "(footprint \"f\" (units (unit (new_item 1) (new_item (deeper 2)))))"
+    };
+    static const char *const paths[] = {
+        "kicad_pcb/general/new_item", "kicad_pcb/setup/stackup/new_item",
+        "kicad_pcb/setup/stackup/layer/new_item", "kicad_pcb/setup/pcbplotparams/new_item",
+        "kicad_pcb/footprint/units/new_item", "kicad_pcb/footprint/units/unit/new_item"
+    };
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        check(read_body(places[i]) && info.skipped.total == 2U && info.skipped.listed == 1U
+              && info.skipped.items[0].count == 2U
+              && cp_text_is(info.skipped.items[0].path, paths[i]), places[i]);
+    }
+    check(read_body("(general (thickness 1.6)) (generated (type a) (own_name 1))")
+          && info.skipped.total == 0U, "a defined item is not a skipped item");
 }
 
 static bool read_nested(size_t lists, char *text)
@@ -360,9 +458,9 @@ static void test_structure(void)
           "an open list at the end");
     check(!read_body(") (segment") && failed_with(CP_STATUS_INPUT, "malformed_board")
           && info.line == 5U, "text after the board");
-    check(!read_body("()") && failed_with(CP_STATUS_INPUT, "malformed_board"), "an empty list");
-    check(!read_body("((a))") && failed_with(CP_STATUS_INPUT, "malformed_board"),
-          "a list in the place of a name");
+    check(!read_body("()") && failed_with(CP_STATUS_SCOPE, "unknown_board_items"), "an empty list");
+    check(!read_body("((a))") && failed_with(CP_STATUS_SCOPE, "unknown_board_items")
+          && info.unknown.total == 1U, "a list in the place of a name");
     check(!read_body("(net \"a") && failed_with(CP_STATUS_INPUT, "malformed_board"),
           "an open string");
     check(!read_body("(\"a") && failed_with(CP_STATUS_INPUT, "malformed_board"),
@@ -575,6 +673,8 @@ int main(int argc, char **argv)
     test_header();
     test_writer();
     test_unknown_items();
+    test_nameless_lists();
+    test_skipped_items();
     test_structure();
     test_track_faults();
     test_workspace(argv[2]);
@@ -582,6 +682,7 @@ int main(int argc, char **argv)
         && cp_board_workspace_open(&work, path, &error)) {
         test_truncation(&board);
         test_tracks(&board);
+        test_nameless_places(&board, &work);
         test_edits(&board, &work);
         cp_board_workspace_release(&work);
         cp_board_workspace_release(&board);

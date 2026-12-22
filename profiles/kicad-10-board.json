@@ -7,7 +7,7 @@
   "writers": [ {"generator": "pcbnew", "versions": ["10.0"]} ],
   "root": "kicad_pcb",
   "counts": [
-    "kicad_pcb/footprint", "kicad_pcb/segment", "kicad_pcb/arc", "kicad_pcb/via", "kicad_pcb/zone",
+    "kicad_pcb/footprint+module", "kicad_pcb/segment", "kicad_pcb/arc", "kicad_pcb/via", "kicad_pcb/zone",
     "kicad_pcb/gr_line", "kicad_pcb/gr_rect", "kicad_pcb/gr_circle", "kicad_pcb/gr_arc", "kicad_pcb/gr_curve",
     "kicad_pcb/gr_poly", "kicad_pcb/gr_text", "kicad_pcb/gr_text_box", "kicad_pcb/table", "kicad_pcb/dimension",
     "kicad_pcb/image", "kicad_pcb/barcode", "kicad_pcb/target", "kicad_pcb/point", "kicad_pcb/group",
@@ -178,7 +178,7 @@
     {"name": "image_data",
      "values": ["string", "symbol"]},
     {"name": "jumper_pad_groups",
-     "lists": ["*string:texts"]},
+     "lists": ["*none:texts", "*string:texts"]},
     {"name": "justify",
      "words": ["left", "right", "top", "bottom", "mirror"]},
     {"name": "keepout",

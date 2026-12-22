@@ -17,14 +17,15 @@ enum {
     CP_BOARD_PATH_CAP = 256
 };
 
-/* The kind of one item that the board format does not define. */
+/* The kind of one item in an item list. */
 typedef enum {
     CP_BOARD_UNKNOWN_LIST = 0,
     CP_BOARD_UNKNOWN_WORD = 1,
     CP_BOARD_UNKNOWN_VALUE = 2
 } CpBoardUnknownKind;
 
-/* One distinct unknown item, with its first position. */
+/* One distinct item, with its first position. A list without a name has the
+ * name "*none" in the path. */
 typedef struct {
     CpBoardUnknownKind kind;
     char path[CP_BOARD_PATH_CAP];
@@ -32,6 +33,14 @@ typedef struct {
     size_t column;
     size_t count;
 } CpBoardUnknown;
+
+/* A bounded list of distinct items, with the total number of all items. */
+typedef struct {
+    CpBoardUnknown items[CP_BOARD_MAX_UNKNOWN];
+    size_t listed;
+    size_t total;
+    bool truncated;
+} CpBoardItemList;
 
 /* One object that a query found by its UUID. start and end cover the list with
  * its parentheses. depth is 2 for a child of the board. */
@@ -56,10 +65,10 @@ typedef struct {
     size_t column;
     size_t depth;
     size_t counts[CP_BOARD_MAX_COUNTS];
-    CpBoardUnknown unknown[CP_BOARD_MAX_UNKNOWN];
-    size_t unknown_listed;
-    size_t unknown_total;
-    bool unknown_truncated;
+    /* Items that the format does not define. */
+    CpBoardItemList unknown;
+    /* Lists that KiCad skips: only a legacy rule for every name accepts them. */
+    CpBoardItemList skipped;
     CpBoardObject object;
 } CpBoardInfo;
 

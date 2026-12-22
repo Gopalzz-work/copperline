@@ -21,7 +21,8 @@ enum {
     CP_BOARD_VALUE_BAR = 8
 };
 
-/* One child list or one closed-list word of a context. */
+/* One child list or one closed-list word of a context. counter is the index of
+ * the reported count of a list. More than one list can use the same count. */
 typedef struct {
     const char *name;
     uint16_t target;
@@ -43,7 +44,8 @@ typedef struct {
     bool identity;
 } CpBoardContext;
 
-/* A generator and version that the board contract covers. */
+/* A generator and version whose boards can be edited. A format without writers
+ * is read-only: writers is NULL and writer_count is 0. */
 typedef struct {
     const char *generator;
     const char *version;
@@ -69,6 +71,9 @@ size_t cp_board_format_count(void);
 const CpBoardFormat *cp_board_format_at(size_t index);
 const CpBoardFormat *cp_board_format_find(uint32_t number);
 const CpBoardFormat *cp_board_format_newest(void);
+/* The format to convert an older board to: the newest format with a writer
+ * that is newer than number, or the newest format if there is none. */
+const CpBoardFormat *cp_board_format_upgrade(uint32_t number);
 bool cp_board_format_writer(const CpBoardFormat *format, const char *generator,
                             const char *version);
 

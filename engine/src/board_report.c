@@ -81,6 +81,16 @@ static void put_hash(Writer *w, uint64_t hash)
     put_string(w, cp_hash_format(text, hash) ? text : "");
 }
 
+static const char *read_only_reason(const CpBoardInfo *info)
+{
+    if (!info->read_only) {
+        return "";
+    }
+    return info->format->writer_count == 0U
+        ? "Copperline can only read this board format."
+        : "The board format profile does not cover this generator and version.";
+}
+
 static void put_board(Writer *w, const CpBoardResult *result)
 {
     const CpBoardInfo *info = &result->info;
@@ -109,8 +119,7 @@ static void put_board(Writer *w, const CpBoardResult *result)
         field(w, "read_only");
         put(w, info->read_only ? "true" : "false");
         field(w, "read_only_reason");
-        put_string(w, info->read_only
-            ? "The board format profile does not cover this generator and version." : "");
+        put_string(w, read_only_reason(info));
     }
     put_char(w, '}');
 }
@@ -129,7 +138,7 @@ static void put_counts(Writer *w, const CpBoardInfo *info)
     put_char(w, '}');
 }
 
-static const char *unknown_name(CpBoardUnknownKind kind)
+static const char *item_kind(CpBoardUnknownKind kind)
 {
     if (kind == CP_BOARD_UNKNOWN_LIST) {
         return "list";
@@ -137,21 +146,21 @@ static const char *unknown_name(CpBoardUnknownKind kind)
     return kind == CP_BOARD_UNKNOWN_WORD ? "word" : "value";
 }
 
-static void put_unknown(Writer *w, const CpBoardInfo *info)
+static void put_items(Writer *w, const CpBoardItemList *list)
 {
     field_first(w, "total");
-    put_uint(w, info->unknown_total);
+    put_uint(w, list->total);
     field(w, "truncated");
-    put(w, info->unknown_truncated ? "true" : "false");
+    put(w, list->truncated ? "true" : "false");
     field(w, "items");
     put_char(w, '[');
-    for (size_t i = 0U; i < info->unknown_listed; ++i) {
-        const CpBoardUnknown *item = &info->unknown[i];
+    for (size_t i = 0U; i < list->listed; ++i) {
+        const CpBoardUnknown *item = &list->items[i];
         if (i > 0U) {
             put_char(w, ',');
         }
         field_first(w, "kind");
-        put_string(w, unknown_name(item->kind));
+        put_string(w, item_kind(item->kind));
         field(w, "path");
         put_string(w, item->path);
         field(w, "line");
@@ -186,9 +195,11 @@ static void put_error(Writer *w, const CpBoardResult *result)
         put_uint(w, result->info.column);
     }
     put_char(w, '}');
-    if (result->info.unknown_total > 0U) {
+    if (result->info.unknown.total > 0U) {
         field(w, "unknown_items");
-        put_unknown(w, &result->info);
+        put_items(w, &result->info.unknown);
+        field(w, "skipped_items");
+        put_items(w, &result->info.skipped);
     }
 }
 
@@ -230,6 +241,8 @@ bool cp_board_inspect_report(const CpBoardResult *result, FILE *out)
     if (put_heading(&w, &heading, result)) {
         field(&w, "counts");
         put_counts(&w, &result->info);
+        field(&w, "skipped_items");
+        put_items(&w, &result->info.skipped);
     }
     return finish(&w);
 }

@@ -34,12 +34,20 @@ static bool read_file(const char *path, const CpBoardFormat *format,
     bool valid = cp_board_read(board.data, board.len, &query, &info, &error);
     if (!valid) {
         printf("FAIL %s: %s %s\n", path, error.reason, error.message);
-        for (size_t i = 0U; i < info.unknown_listed; ++i) {
-            printf("  unknown %s line %zu count %zu\n", info.unknown[i].path,
-                   info.unknown[i].line, info.unknown[i].count);
+        for (size_t i = 0U; i < info.unknown.listed; ++i) {
+            printf("  unknown %s line %zu count %zu\n", info.unknown.items[i].path,
+                   info.unknown.items[i].line, info.unknown.items[i].count);
         }
     } else if (info.format != format) {
         printf("FAIL %s: the board has another format\n", path);
+        valid = false;
+    }
+    /* Only a legacy rule for every name accepts these lists. A current board
+     * must not have one: it can be a new item without a rule of its own. */
+    for (size_t i = 0U; bit == (unsigned char)CURRENT && i < info.skipped.listed; ++i) {
+        printf("FAIL %s: no rule has the name of %s line %zu count %zu\n", path,
+               info.skipped.items[i].path, info.skipped.items[i].line,
+               info.skipped.items[i].count);
         valid = false;
     }
     for (size_t i = 0U; valid && i < format->entry_count; ++i) {

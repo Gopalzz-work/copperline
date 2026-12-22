@@ -28,6 +28,17 @@ const CpBoardFormat *cp_board_format_newest(void)
     return &cp_board_formats[cp_board_format_count() - 1U];
 }
 
+const CpBoardFormat *cp_board_format_upgrade(uint32_t number)
+{
+    for (size_t i = cp_board_format_count(); i > 0U; --i) {
+        const CpBoardFormat *format = &cp_board_formats[i - 1U];
+        if (format->writer_count > 0U && format->number > number) {
+            return format;
+        }
+    }
+    return cp_board_format_newest();
+}
+
 bool cp_board_format_writer(const CpBoardFormat *format, const char *generator,
                             const char *version)
 {

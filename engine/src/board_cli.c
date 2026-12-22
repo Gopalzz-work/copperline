@@ -22,7 +22,9 @@ static size_t text_length(const char *text, size_t cap)
     return len;
 }
 
-static bool board_name(const char *path)
+/* Compare the end of the path with the board extension. A new file must have
+ * the exact lowercase extension that KiCad writes. */
+static bool board_name(const char *path, bool exact)
 {
     static const char suffix[] = ".kicad_pcb";
     size_t len = text_length(path, (size_t)CP_PATH_CAP);
@@ -32,7 +34,8 @@ static bool board_name(const char *path)
     }
     for (size_t i = 0U; i < suffix_len; ++i) {
         char c = path[len - suffix_len + i];
-        if ((c >= 'A' && c <= 'Z' ? (char)(c + ('a' - 'A')) : c) != suffix[i]) {
+        bool upper = (bool)(!exact && c >= 'A' && c <= 'Z');
+        if ((upper ? (char)(c + ('a' - 'A')) : c) != suffix[i]) {
             return false;
         }
     }
@@ -63,7 +66,7 @@ bool cp_board_cli_accepts(int argc, char **argv)
         if (takes_value(argv[i])) {
             i++;
         } else if (argv[i][0] != '-') {
-            return (bool)(board_name(argv[i])
+            return (bool)(board_name(argv[i], false)
                           && cp_platform_path_kind(argv[i]) != CP_FS_DIR);
         }
     }
@@ -140,9 +143,12 @@ static bool edit_track(const BoardArgs *args, CpBoardWorkspace *board,
     CpBoardQuery query = {args->track, NULL, 0U};
     int32_t width = 0;
     if (before.read_only) {
+        bool no_writer = (bool)(before.format->writer_count == 0U);
         cp_error_set(&result->error, CP_STATUS_SCOPE, "unsupported_scope", "read_only_board",
-            "Copperline does not edit this board, because its generator and version are not in the board format profile.",
-            "Inspect it or copy it without an edit. To edit it, save a copy with a supported KiCad version first.");
+            no_writer ? "Copperline can only read this board format. It does not edit a board of this KiCad version."
+                : "Copperline does not edit this board, because its generator and version are not in the board format profile.",
+            no_writer ? "Inspect it or copy it without an edit. Use KiCad to edit it."
+                : "Inspect it or copy it without an edit. To edit it, save a copy with a supported KiCad version first.");
         return false;
     }
     if (!cp_board_width_parse(args->width, &width, &result->error)
@@ -211,7 +217,11 @@ int cp_board_cli_run(int argc, char **argv, FILE *out)
     }
     result.path = args.path;
     result.uuid = args.track;
-    if (cp_board_workspace_open(&board, args.path, &result.error)) {
+    if (args.copy != NULL && !board_name(args.copy, true)) {
+        cp_error_set(&result.error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
+            "The name of the copy does not end with .kicad_pcb.",
+            "Name a new .kicad_pcb file in an existing directory.");
+    } else if (cp_board_workspace_open(&board, args.path, &result.error)) {
         run_board(&args, &board, &result);
         cp_board_workspace_release(&board);
     }

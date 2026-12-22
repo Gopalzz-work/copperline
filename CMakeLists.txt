@@ -427,6 +427,7 @@ if(BUILD_TESTING)
       "-DGRAMMAR_EXE=$<TARGET_FILE:copperline-board-grammar>"
       "-DFORMATS_DIR=${COPPERLINE_BOARD_FORMATS_DIR}"
       "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_board_fixtures.cmake")
   add_test(NAME unit_board_format_data
     COMMAND ${CMAKE_COMMAND}

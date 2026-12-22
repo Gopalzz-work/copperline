@@ -41,6 +41,17 @@ if(NOT EXISTS "${base}/out/staged.kicad_pcb.copperline-stage/keep.txt")
   message(FATAL_ERROR "The existing staging directory was changed")
 endif()
 
+# The copy must have the exact extension of a KiCad board.
+file(GLOB entries_before "${base}/out/*")
+foreach(name copy copy.txt copy.kicad_pcb.bak copykicad_pcb copy.KICAD_PCB copy.kicad_pcb_ copy.kicad_sch)
+  cp_copy("${base}/out/${name}")
+  cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "the name ${name}")
+endforeach()
+cp_copy(".kicad_pcb")
+cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "only an extension")
+file(GLOB entries_after "${base}/out/*")
+cp_assert_eq("${entries_after}" "${entries_before}" "a refused name writes nothing")
+
 # The parent directory is not usable, or the name is too long.
 cp_copy("${base}/missing/new.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "missing directory")
@@ -48,8 +59,8 @@ cp_copy("${base}/out/exists.kicad_pcb/new.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "file as a directory")
 cp_copy("${base}/out/")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "no file name")
-string(REPEAT "n" 120 long_name)
-cp_copy("${base}/out/${long_name}")
+string(REPEAT "n" 110 long_name)
+cp_copy("${base}/out/${long_name}.kicad_pcb")
 cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "long name")
 
 # A cut file is refused by every command.

@@ -10,9 +10,11 @@ enum {
 };
 
 /* One open list. A list with skip set has no rules: an unknown item or a list
- * that contains it was already recorded. */
+ * that contains it was already recorded. In a list with any set, KiCad skips
+ * the content. The name of a list without a name has the length 0. */
 typedef struct {
     bool skip;
+    bool any;
     uint16_t context;
     uint32_t values;
     CpBoardToken open;
@@ -30,6 +32,8 @@ typedef struct {
     size_t depth;
     size_t object_frame;
 } Reader;
+
+static const char unfinished[] = "The file ends before the board is complete.";
 
 void cp_board_info_init(CpBoardInfo *info)
 {
@@ -87,6 +91,10 @@ static void show_token(const Reader *reader, const CpBoardToken *token,
 {
     size_t start = token->start;
     size_t end = token->start + token->len;
+    if (token->len == 0U) {
+        cp_text_add(out, "*none");
+        return;
+    }
     if (token->kind == CP_BOARD_STRING) {
         start++;
         end--;
@@ -220,6 +228,7 @@ static bool read_header(Reader *reader)
 static bool wrong_format(Reader *reader)
 {
     const CpBoardFormat *newest = cp_board_format_newest();
+    const CpBoardFormat *target = cp_board_format_upgrade(reader->info->number);
     const CpBoardInfo *info = reader->info;
     bool newer = (bool)(info->has_number && info->number > newest->number);
     char message[CP_ERROR_CAP];
@@ -249,7 +258,7 @@ static bool wrong_format(Reader *reader)
             "KiCad cannot save a board in an older format.");
     } else {
         cp_text_add(&text, "Copy the board. Then run 'kicad-cli pcb upgrade --force <copy>' with KiCad ");
-        cp_text_add(&text, newest->kicad);
+        cp_text_add(&text, target->kicad);
         cp_text_add(&text, " and use the copy. Keep the original.");
     }
     cp_error_set(reader->error, CP_STATUS_SCOPE, "unsupported_format",
@@ -265,8 +274,8 @@ static void mark_seen(Reader *reader, size_t entry)
     }
 }
 
-static void unknown_path(const Reader *reader, const CpBoardToken *token,
-                         char out[CP_BOARD_PATH_CAP])
+static void item_path(const Reader *reader, const CpBoardToken *token,
+                      char out[CP_BOARD_PATH_CAP])
 {
     CpText text;
     cp_text_init(&text, out, CP_BOARD_PATH_CAP);
@@ -277,40 +286,41 @@ static void unknown_path(const Reader *reader, const CpBoardToken *token,
     show_token(reader, token, NAME_SHOWN, &text);
 }
 
-static void add_unknown(Reader *reader, const CpBoardToken *token,
-                        CpBoardUnknownKind kind)
+static void add_item(Reader *reader, CpBoardItemList *list,
+                     const CpBoardToken *token, CpBoardUnknownKind kind)
 {
-    CpBoardInfo *info = reader->info;
     char path[CP_BOARD_PATH_CAP];
-    unknown_path(reader, token, path);
-    info->unknown_total++;
-    for (size_t i = 0U; i < info->unknown_listed; ++i) {
-        if (info->unknown[i].kind == kind
-            && cp_text_is(info->unknown[i].path, path)) {
-            info->unknown[i].count++;
+    item_path(reader, token, path);
+    list->total++;
+    for (size_t i = 0U; i < list->listed; ++i) {
+        if (list->items[i].kind == kind && cp_text_is(list->items[i].path, path)) {
+            list->items[i].count++;
             return;
         }
     }
-    if (info->unknown_listed >= (size_t)CP_BOARD_MAX_UNKNOWN) {
-        info->unknown_truncated = true;
+    if (list->listed >= (size_t)CP_BOARD_MAX_UNKNOWN) {
+        list->truncated = true;
         return;
     }
-    CpBoardUnknown *item = &info->unknown[info->unknown_listed];
+    CpBoardUnknown *item = &list->items[list->listed];
     item->kind = kind;
     item->line = token->line;
     item->column = token->column;
     item->count = 1U;
     if (cp_copy(item->path, sizeof item->path, path)) {
-        info->unknown_listed++;
+        list->listed++;
     }
 }
 
 /* Find the rules for a child list. A list without a rule of its own can still
- * match a rule for each word, number or string name. */
+ * match a rule for each word, number or string name, or for no name. */
 static size_t find_child(const Reader *reader, const Frame *parent,
                          const CpBoardToken *name)
 {
     const CpBoardFormat *format = reader->format;
+    if (name->len == 0U) {
+        return cp_board_find_list(format, parent->context, "*none", 5U);
+    }
     if (name->kind == CP_BOARD_NUMBER) {
         return cp_board_find_list(format, parent->context, "*number", 7U);
     }
@@ -338,16 +348,41 @@ static void enter_list(Reader *reader, Frame *frame, const Frame *parent)
     }
     size_t entry = find_child(reader, parent, &frame->name);
     if (entry == format->entry_count) {
-        add_unknown(reader, &frame->name, CP_BOARD_UNKNOWN_LIST);
+        add_item(reader, &reader->info->unknown, &frame->name, CP_BOARD_UNKNOWN_LIST);
         frame->skip = true;
         return;
     }
     const CpBoardEntry *rule = &format->entries[entry];
     mark_seen(reader, entry);
     frame->context = rule->target;
+    frame->any = (bool)(parent->any || (rule->legacy && rule->name[0] == '*'));
+    if (frame->any && !parent->any) {
+        add_item(reader, &reader->info->skipped, &frame->name, CP_BOARD_UNKNOWN_LIST);
+    }
     if (rule->counter != (uint16_t)CP_BOARD_NOT_COUNTED) {
         reader->info->counts[rule->counter]++;
     }
+}
+
+/* Read the name after an opening parenthesis. A list without a name, such as
+ * "()" or "((a))", starts with its content. That token is read again later. */
+static bool list_name(Reader *reader, Frame *frame)
+{
+    CpBoardLexer before = reader->lexer;
+    cp_board_lex_next(&reader->lexer, &frame->name);
+    if (frame->name.kind == CP_BOARD_BAD) {
+        return malformed(reader, &frame->name, reader->lexer.problem);
+    }
+    if (frame->name.kind == CP_BOARD_END) {
+        return malformed(reader, &frame->name, unfinished);
+    }
+    if (frame->name.kind != CP_BOARD_SYMBOL && frame->name.kind != CP_BOARD_NUMBER
+        && frame->name.kind != CP_BOARD_STRING) {
+        reader->lexer = before;
+        frame->name = frame->open;
+        frame->name.len = 0U;
+    }
+    return true;
 }
 
 static bool open_list(Reader *reader, const CpBoardToken *open)
@@ -361,17 +396,13 @@ static bool open_list(Reader *reader, const CpBoardToken *open)
     }
     Frame *frame = &reader->frames[reader->depth];
     frame->skip = (bool)(parent != NULL && parent->skip);
+    frame->any = false;
     frame->context = 0U;
     frame->values = 0U;
     frame->open = *open;
     if (!frame->skip) {
-        cp_board_lex_next(&reader->lexer, &frame->name);
-        if (frame->name.kind == CP_BOARD_BAD) {
-            return malformed(reader, &frame->name, reader->lexer.problem);
-        }
-        if (frame->name.kind != CP_BOARD_SYMBOL && frame->name.kind != CP_BOARD_NUMBER
-            && frame->name.kind != CP_BOARD_STRING) {
-            return malformed(reader, &frame->name, "A list has no name.");
+        if (!list_name(reader, frame)) {
+            return false;
         }
         enter_list(reader, frame, parent);
     }
@@ -450,8 +481,9 @@ static bool check_value(Reader *reader, const CpBoardToken *token)
     }
     if ((rules->values & value_bit(token->kind)) == 0U
         || frame->values >= rules->max_values) {
-        add_unknown(reader, token, token->kind == CP_BOARD_SYMBOL
-            ? CP_BOARD_UNKNOWN_WORD : CP_BOARD_UNKNOWN_VALUE);
+        add_item(reader, &reader->info->unknown, token,
+            token->kind == CP_BOARD_SYMBOL ? CP_BOARD_UNKNOWN_WORD
+                                           : CP_BOARD_UNKNOWN_VALUE);
         return true;
     }
     int32_t nm = 0;
@@ -512,28 +544,29 @@ static bool read_lists(Reader *reader)
         }
     }
     return reader->depth == 0U ? true
-        : malformed(reader, &token, "The file ends before the board is complete.");
+        : malformed(reader, &token, unfinished);
 }
 
 static bool unknown_items(Reader *reader)
 {
     const CpBoardInfo *info = reader->info;
+    const CpBoardUnknown *first = &info->unknown.items[0];
     char message[CP_ERROR_CAP];
     CpText text;
     cp_text_init(&text, message, sizeof message);
     cp_text_add(&text, "Unknown items in the board: ");
-    cp_text_uint(&text, info->unknown_total);
+    cp_text_uint(&text, info->unknown.total);
     cp_text_add(&text, ". The KiCad ");
     cp_text_add(&text, info->format->kicad);
     cp_text_add(&text, " board format ");
     cp_text_uint(&text, info->format->number);
     cp_text_add(&text, " does not define them. The first is ");
-    cp_text_add(&text, info->unknown[0].path);
+    cp_text_add(&text, first->path);
     cp_text_add(&text, " in line ");
-    cp_text_uint(&text, info->unknown[0].line);
+    cp_text_uint(&text, first->line);
     cp_text_add(&text, ".");
-    reader->info->line = info->unknown[0].line;
-    reader->info->column = info->unknown[0].column;
+    reader->info->line = first->line;
+    reader->info->column = first->column;
     cp_error_set(reader->error, CP_STATUS_SCOPE, "unsupported_format",
         "unknown_board_items", message,
         "Use a board that the supported KiCad version saved. If KiCad opens this board, report the listed items.");
@@ -570,5 +603,5 @@ bool cp_board_read(const char *text, size_t len, const CpBoardQuery *query,
     if (!read_lists(&reader)) {
         return false;
     }
-    return info->unknown_total == 0U ? true : unknown_items(&reader);
+    return info->unknown.total == 0U ? true : unknown_items(&reader);
 }

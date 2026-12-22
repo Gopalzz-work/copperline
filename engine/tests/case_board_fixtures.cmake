@@ -2,7 +2,7 @@
 # boards in fixtures/boards/<profile_id>/current must use every entry that is
 # not legacy. The boards in .../legacy must use every legacy entry.
 cmake_policy(SET CMP0054 NEW)
-foreach(required GRAMMAR_EXE FORMATS_DIR FIXTURES)
+foreach(required GRAMMAR_EXE FORMATS_DIR FIXTURES WORK)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")
   endif()
@@ -34,6 +34,17 @@ foreach(format_file IN LISTS formats)
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   if(NOT "${result}" STREQUAL "1" OR NOT "${output}" MATCHES "FAIL no legacy fixture has the")
     message(FATAL_ERROR "An entry without a fixture was not reported (${result})")
+  endif()
+
+  # It must also name a list that KiCad skips and that has no rule of its own.
+  file(READ "${one_board}" text)
+  string(REGEX REPLACE "(\n\t\\(general)\n" "\\1\n\t\t(new_item 1)\n" changed "${text}")
+  file(WRITE "${WORK}/board-new-item.kicad_pcb" "${changed}")
+  execute_process(COMMAND "${GRAMMAR_EXE}" "${number}" "${WORK}/board-new-item.kicad_pcb"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+  if(NOT "${result}" STREQUAL "1"
+     OR NOT "${output}" MATCHES "no rule has the name of kicad_pcb/general/new_item line")
+    message(FATAL_ERROR "A list without a rule of its own was not named (${result}): ${output}")
   endif()
 endforeach()
 if("${profiles}" STREQUAL "")
