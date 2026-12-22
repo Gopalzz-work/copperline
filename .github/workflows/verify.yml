@@ -442,6 +442,7 @@ jobs:
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
       - name: Read the KiCad demonstration boards
+        timeout-minutes: 10
         run: bash .github/checks/board-demos.sh build/verify/copperline
       - name: Confirm production evidence names the candidate revision
         run: |
