@@ -68,6 +68,13 @@ cp_schem_edit("${base}/target/bias.kicad_sch" "${label}" "${moved}")
 upgrade("moved object" 3 design_changed blocked --target "${base}/target")
 has_difference("moved object" differences object_moved)
 
+# The state of the KiCad window is not a part of the design.
+fresh_pair()
+file(WRITE "${base}/project/dual-follower.kicad_prl" "{}\n")
+file(WRITE "${base}/target/dual-follower.kicad_prl" "{ }\n")
+upgrade("local state" 0 no_design_change ready_for_confirmation
+  --target "${base}/target")
+
 fresh_pair()
 file(WRITE "${base}/target/notes.txt" "new\n")
 file(WRITE "${base}/project/rules.txt" "old\n")

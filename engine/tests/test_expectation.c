@@ -352,8 +352,54 @@ static void test_environment(void)
           "environment", "temporary directory");
 }
 
+/* One finished check without a difference. */
+static CpStatus conclude(CpCheckMode mode, size_t absent, size_t parts,
+                         size_t pins)
+{
+    static CpCheck state;
+    cp_compare_reset(&state.comparison, mode == CP_CHECK_UPGRADE
+        ? CP_COMPARE_UPGRADE : CP_COMPARE_DESIGN);
+    cp_compare_reset(&state.resave, CP_COMPARE_DESIGN);
+    cp_error_clear(&state.error);
+    state.mode = mode;
+    state.basis = CP_SOURCE_RECORDED;
+    for (size_t i = 0U; i < (size_t)CP_PART_COUNT; ++i) {
+        state.done[i] = (bool)(i != absent);
+    }
+    state.comparison.compared[CP_PART_COMPONENTS] = parts;
+    state.comparison.compared[CP_PART_CONNECTIVITY] = pins;
+    const CpStatus status = cp_check_conclude(&state);
+    check(state.complete == (status == CP_STATUS_OK), "completion", "status");
+    check(state.complete == (state.verdict == CP_VERDICT_PASS), "completion",
+          "verdict");
+    return status;
+}
+
+/* A check without the result of one part, or without a common part and pin, is
+ * never complete. Only the design check has no result for the files. */
+static void test_completion(void)
+{
+    const size_t all = (size_t)CP_PART_COUNT;
+    for (size_t i = 0U; i < all; ++i) {
+        const char *part = cp_compare_part_name((CpComparePart)i);
+        check(conclude(CP_CHECK_UPGRADE, i, 1U, 1U) == CP_STATUS_GATE,
+              "completion", part);
+        check((conclude(CP_CHECK_DESIGN, i, 1U, 1U) == CP_STATUS_OK)
+              == (i == (size_t)CP_PART_FILES), "completion", part);
+    }
+    for (int mode = 0; mode < 2; ++mode) {
+        const CpCheckMode kind = mode == 0 ? CP_CHECK_DESIGN : CP_CHECK_UPGRADE;
+        check(conclude(kind, all, 1U, 1U) == CP_STATUS_OK, "completion", "all");
+        check(conclude(kind, all, 0U, 1U) == CP_STATUS_GATE, "completion",
+              "no part");
+        check(conclude(kind, all, 1U, 0U) == CP_STATUS_GATE, "completion",
+              "no pin");
+    }
+}
+
 int main(void)
 {
+    test_completion();
     test_round_trip();
     test_refused();
     test_take_findings();
