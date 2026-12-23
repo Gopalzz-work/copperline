@@ -148,11 +148,14 @@ typedef enum {
  * layers has the copper layers that a back drill goes through: they have no
  * copper, but a hole with the diameter size. machined is true for a counterbore
  * or a countersink. Its depth is not in the index, so its layers and its larger
- * hole are not known, and the object is in unmeasured_copper. */
+ * hole are not known, and the object is in unmeasured_copper. Of two back drills
+ * size is the larger one. tertiary is true when this is the tertiary_drill of the
+ * file: KiCad does not use its size to find the copper that has a connection. */
 typedef struct {
     CpBoardLayerSet layers;
     int32_t size;
     bool machined;
+    bool tertiary;
 } CpBoardDrills;
 
 /* position is the position of the pad and its hole on the board. angle is the
