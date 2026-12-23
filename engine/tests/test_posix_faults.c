@@ -4500,6 +4500,49 @@ static int check_modes(const CpDirRef *left, const char *root)
     return failures;
 }
 
+/* Another process gets the lock only after this one closed it. */
+static CpDirResult lock_in_child(const CpDirRef *dir)
+{
+    int status = 0;
+    const pid_t child = fork();
+    if (child == 0) {
+        CpPlatformFile lock = {-1, NULL, false, {0}};
+        _exit((int)cp_platform_lock_at(dir, "lock", &lock));
+    }
+    return child > 0 && waitpid(child, &status, 0) == child
+        && WIFEXITED(status) ? (CpDirResult)WEXITSTATUS(status)
+                             : CP_DIR_UNCERTAIN;
+}
+
+/* Each list of one handle has all names, also after a change of the directory.
+ * A file has one owner at a time, and a link is no lock. */
+static int check_list_and_lock(const CpDirRef *dir)
+{
+    const char *label = "list and lock";
+    static char names[2][8][CP_NAME_CAP];
+    size_t counts[2] = {0U, 0U};
+    CpPlatformFile lock = {-1, NULL, false, {0}};
+    int failures = 0;
+    failures += check_bool((bool)(cp_platform_list_names_at(dir, names[0], 8U,
+            &counts[0]) == CP_SCAN_OK
+        && lock_in_child(dir) == CP_DIR_OK
+        && cp_platform_lock_at(dir, "lock", &lock) == CP_DIR_OK
+        && cp_platform_list_names_at(dir, names[1], 8U, &counts[1])
+           == CP_SCAN_OK
+        && counts[0] == 4U && counts[1] == 5U), label, "second list");
+    failures += check_bool((bool)(lock_in_child(dir) == CP_DIR_EXISTS), label,
+                           "locked by this process");
+    failures += check_bool((bool)(cp_platform_file_close(&lock)
+        && lock_in_child(dir) == CP_DIR_OK), label, "free again");
+    failures += check_bool((bool)(
+        cp_platform_lock_at(dir, "link", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(dir, "dir", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(dir, "../lock", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(NULL, "lock", &lock) == CP_DIR_ERROR
+        && cp_platform_unlink_at(dir, "lock")), label, "bad name");
+    return failures;
+}
+
 static int run_transaction_files_test(void)
 {
     const char *label = "transaction files";
@@ -4527,6 +4570,7 @@ static int run_transaction_files_test(void)
         && cp_platform_dir_open(&left, paths[6])
         && cp_platform_dir_open(&right, paths[7])), label, "setup");
     if (failures == 0) {
+        failures += check_list_and_lock(&left);
         failures += check_moves(&left, &right, root);
         failures += check_modes(&left, root);
     }

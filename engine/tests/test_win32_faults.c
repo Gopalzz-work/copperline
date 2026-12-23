@@ -1688,6 +1688,35 @@ static int check_transaction_files(const CpDirRef *left, const CpDirRef *right,
     return failures;
 }
 
+/* Each list of one handle has all names, also after a change of the directory.
+ * A file has one owner at a time. */
+static int check_list_and_lock(const CpDirRef *dir)
+{
+    const char *label = "windows list and lock";
+    static char names[2][4][CP_NAME_CAP];
+    size_t counts[2] = {0U, 0U};
+    CpPlatformFile first = {-1, NULL, false, {0}};
+    CpPlatformFile second = {-1, NULL, false, {0}};
+    int failures = 0;
+    if (cp_platform_list_names_at(dir, names[0], 4U, &counts[0]) != CP_SCAN_OK
+        || cp_platform_lock_at(dir, "lock", &first) != CP_DIR_OK
+        || cp_platform_list_names_at(dir, names[1], 4U, &counts[1])
+            != CP_SCAN_OK
+        || counts[0] == 0U || counts[1] != counts[0] + 1U) {
+        failures += fail_text(label, "second list");
+    }
+    if (cp_platform_lock_at(dir, "lock", &second) != CP_DIR_EXISTS
+        || !cp_platform_file_close(&first)
+        || cp_platform_lock_at(dir, "lock", &second) != CP_DIR_OK
+        || !cp_platform_file_close(&second)
+        || cp_platform_lock_at(dir, "dir", &second) != CP_DIR_ERROR
+        || cp_platform_lock_at(dir, "../lock", &second) != CP_DIR_ERROR
+        || !cp_platform_unlink_at(dir, "lock")) {
+        failures += fail_text(label, "lock");
+    }
+    return failures;
+}
+
 static int run_transaction_files_test(void)
 {
     const char *label = "windows transaction files";
@@ -1713,7 +1742,8 @@ static int run_transaction_files_test(void)
         || !cp_platform_dir_open(&right, right_path)) {
         failures = fail_text(label, "fixture setup failed");
     } else {
-        failures = check_transaction_files(&left, &right, root, path);
+        failures = check_list_and_lock(&left);
+        failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {
         failures += fail_text(label, "close failed");
