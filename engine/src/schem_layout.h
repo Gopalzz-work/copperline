@@ -14,7 +14,7 @@ enum {
     CP_LAYOUT_MAX_WIRES = 24576,
     CP_LAYOUT_MAX_LABELS = 12288,
     CP_LAYOUT_MAX_SHEET_PINS = 4096,
-    CP_LAYOUT_MAX_TEXTS = 1024,
+    CP_LAYOUT_MAX_TEXTS = 8192,
     CP_LAYOUT_TEXT_CAP = 512
 };
 
@@ -117,6 +117,16 @@ typedef struct {
     CpSchemBox title_block;
 } CpLayoutFrame;
 
+/* What needs space on each paper before a style places the circuit. design is
+ * NULL for a layout without an index and notes. fits is the result for the
+ * paper of the layout. */
+typedef struct {
+    const CpSchematic *design;
+    size_t sheet;
+    bool index;
+    bool fits;
+} CpLayoutSides;
+
 typedef struct {
     const char *paper;
     int64_t paper_width;
@@ -136,6 +146,8 @@ typedef struct {
     size_t sheet_pin_count;
     CpLayoutText texts[CP_LAYOUT_MAX_TEXTS];
     size_t text_count;
+    CpLayoutSides sides;
+    CpPinIndex pin_index;
 } CpLayout;
 
 /* Place one sheet in the style that the plan selects for it. */

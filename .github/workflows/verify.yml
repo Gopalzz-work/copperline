@@ -170,9 +170,11 @@ jobs:
             decision_record.c decision_log.c \
             review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
             authority_ssh.c \
+            drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
+            drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
             uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
             schem_model.c symbol_children.c schem_define.c schem_source.c \
-            schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
+            schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_sides.c schem_layout_index.c schem_layout_notes.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c \
             sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
             sheet_merge.c sheet_merge_class.c sheet_merge_hash.c \
             sheet_merge_item.c sheet_merge_read.c sheet_merge_write.c \
@@ -225,7 +227,7 @@ jobs:
             installed_part_import \
             unit_schematic unit_schematic_read unit_schematic_random \
             unit_schematic_layout \
-            unit_schematic_path unit_schematic_overview \
+            unit_schematic_path unit_schematic_overview unit_schematic_index \
             installed_schematic installed_schematic_review \
             unit_relayout installed_relayout \
             unit_rail installed_rail_check \
@@ -249,7 +251,8 @@ jobs:
             unit_decision unit_decision_faults \
             unit_review installed_review \
             unit_authority unit_authority_faults \
-            installed_native installed_session; do
+            installed_native installed_session \
+            unit_drawings installed_drawings; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -378,8 +381,7 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz needs 30 seconds for each of 45 modes.
-    timeout-minutes: ${{ matrix.check == 'engine-fuzz' && 45 || 35 }}
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

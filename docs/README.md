@@ -29,6 +29,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I check derating, tolerances and the effects of faults? | [Stress check](stress-check.md) |
 | How do I find the pins of a net, or see the result of one edit, without a start of KiCad? | [Fast lookups and previews](native-previews.md) |
 | How fast are they, and how is this measured? | [Benchmark](benchmark.md) |
+| How do I make drawings for a review, and what does Copperline find in them? | [Review drawings](review-drawings.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | What do the checks prove, and how does a person approve a design? | [Review a design and record decisions](review.md) |
 | How do I recover an interrupted change, or undo a finished one? | [Transactions](transactions.md) |

@@ -1083,7 +1083,14 @@ static void test_many_devices(TestState *state, unsigned count,
     ADD(text, "]");
     ADD(plan, "]}");
     check_text(state, harness_run(), reason, "many devices on one sheet");
-    check_cond(state, (bool)(harness.layout.text_count == (size_t)count + 3U),
+    /* The other texts are those of the pin index. */
+    size_t sections = 0U;
+    for (size_t i = 0U; i < harness.layout.text_count; ++i) {
+        const CpLayoutText *own = &harness.layout.texts[i];
+        sections += own->role == CP_TEXT_HEADING
+            && own->size > CP_LAYOUT_TEXT_SIZE ? 1U : 0U;
+    }
+    check_cond(state, (bool)(sections == (size_t)count + 1U),
                "one section for each device");
 }
 
@@ -1114,9 +1121,25 @@ static void test_detail(TestState *state)
                       "layout_page_full");
 }
 
+/* The last text that a sheet can have, and one more. */
+static void test_text_limit(TestState *state)
+{
+    static const CpLayoutText text = {.role = CP_TEXT_INDEX, .text = "1"};
+    CpLayout *layout = &harness.layout;
+    layout->text_count = 0U;
+    size_t added = 0U;
+    while (added <= (size_t)CP_LAYOUT_MAX_TEXTS
+           && cp_layout_add_text(layout, &text)) {
+        added++;
+    }
+    check_cond(state, (bool)(added == 8192U && layout->text_count == 8192U),
+               "limit of the texts");
+}
+
 int main(void)
 {
     TestState state = {0, 0};
+    test_text_limit(&state);
     test_plan(&state);
     test_default(&state);
     test_rules(&state);
