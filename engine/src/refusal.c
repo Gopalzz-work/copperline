@@ -2,7 +2,9 @@
 #include "board.h"
 #include "text.h"
 
-enum { MAX_TABLES = 4 };
+/* SHOWN_MAX is the most weight of a text of the caller in an error, and
+ * SHOWN_CAP has space for it and its size. */
+enum { MAX_TABLES = 4, SHOWN_MAX = 300, SHOWN_CAP = SHOWN_MAX + 40 };
 
 #define NONE_FOUND "0 found"
 #define MANY_FOUND "2 or more found"
@@ -80,7 +82,7 @@ static const CpRefusalRule board_rules[] = {
     {"usage", "--list accepts", "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "parts, nets, layers or zones"},
     {"usage", NULL, "arguments", CP_REFUSAL_ARGUMENT, NULL,
-     "the options of the usage line, each one time with a value"}
+     "the options of the usage line, each one time with a value of 1 to 1023 bytes"}
 };
 
 const CpRefusalTable cp_board_refusals = {
@@ -154,6 +156,57 @@ static void put_text(CpBoardJson *json, const char *name, const char *value) // 
     cp_board_json_string(json, value == NULL || value[0] == '\0' ? "none" : value);
 }
 
+/* The size of a byte in the report. */
+static size_t weight_of(char letter)
+{
+    unsigned char code = (unsigned char)letter;
+    if (code < 32U || code == 127U) {
+        return 6U;
+    }
+    return code > 127U || letter == '"' || letter == '\\' ? 2U : 1U;
+}
+
+/* Write a text of the caller. A long one ends with "..." and its size, so that
+ * the reply stays short and the caller can compare the size with the limit. */
+static void put_given(CpBoardJson *json, const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char shown[SHOWN_CAP];
+    CpText text;
+    size_t size = 0U;
+    size_t kept = 0U;
+    for (size_t weight = 0U; value[size] != '\0'; ++size) {
+        weight += weight_of(value[size]);
+        kept += weight <= (size_t)SHOWN_MAX ? 1U : 0U;
+    }
+    if (kept == size) {
+        put_text(json, name, size == 0U ? "an empty text" : value);
+        return;
+    }
+    /* Do not cut a letter that has several bytes. */
+    while (kept > 0U && ((unsigned char)value[kept] & 0xC0U) == 0x80U) {
+        kept--;
+    }
+    cp_text_init(&text, shown, sizeof shown);
+    for (size_t i = 0U; i < kept; ++i) {
+        cp_text_char(&text, value[i]);
+    }
+    cp_text_add(&text, "... (");
+    cp_text_uint(&text, size);
+    cp_text_add(&text, " bytes)");
+    put_text(json, name, shown);
+}
+
+/* A path of a file stays complete. */
+static void put_object(CpBoardJson *json, CpRefusalObject object, const CpRefusalFacts *facts)
+{
+    const char *name = object_name(object, facts);
+    if (name != NULL && (object == CP_REFUSAL_QUERY || object == CP_REFUSAL_ARGUMENT)) {
+        put_given(json, "object", name);
+    } else {
+        put_text(json, "object", name);
+    }
+}
+
 void cp_refusal_write(CpBoardJson *json, const CpRefusalTable *table,
                       const CpError *error, const CpRefusalFacts *facts)
 {
@@ -171,8 +224,12 @@ void cp_refusal_write(CpBoardJson *json, const CpRefusalTable *table,
     cp_board_json_field(json, "reason");
     cp_board_json_string(json, error->reason);
     put_text(json, "check", rule->check);
-    put_text(json, "object", object_name(rule->object, facts));
-    put_text(json, "measured", facts->measured == NULL ? rule->measured : facts->measured);
+    put_object(json, rule->object, facts);
+    if (facts->measured != NULL) {
+        put_given(json, "measured", facts->measured);
+    } else {
+        put_text(json, "measured", rule->measured);
+    }
     put_text(json, "limit", rule->limit);
     put_text(json, "message", error->message);
     put_text(json, "recovery", error->recovery);

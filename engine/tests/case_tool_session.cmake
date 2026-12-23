@@ -163,6 +163,9 @@ same(${short} list_requests [[{"board":"board.kicad_pcb"}]] review "${b}")
 same(${short} request_decision [[{"board":"board.kicad_pcb","action":"approve","reason":"All \"checks\" passed; go."}]]
   review "${b}" --request approve --reason "All \"checks\" passed\; go.")
 same(${long} read_guide "{}" guide)
+string(REPEAT "x" 7000 value)
+same(${short} request_decision "{\"board\":\"board.kicad_pcb\",\"action\":\"approve\",\"reason\":\"${value}\"}"
+  review "${b}" --request approve --reason ${value})
 file(REMOVE_RECURSE "${root}/board.requests")
 
 # Each tool gives a short reply that agrees with its schema, also for a board with

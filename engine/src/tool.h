@@ -40,7 +40,7 @@ typedef struct {
     bool required;
     const char *choices;
     uint32_t low;
-    uint32_t high;
+    uint32_t high; /* For a text, its most bytes, or 0 for the usual 1023. */
     const char *description;
 } CpToolParameter;
 

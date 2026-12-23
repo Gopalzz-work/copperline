@@ -83,7 +83,7 @@ static const CpToolParameter view_parameters[] = {
      "Show X,Y,WIDTH,HEIGHT in millimetres, for example 10,20,15,15."},
     {"objects", "--object", CP_TOOL_LIST, false, NULL, 0U, 0U,
      "Show these objects. Give their UUIDs, for example those of a finding."},
-    {"note", "--note", CP_TOOL_TEXT, false, NULL, 0U, 0U,
+    {"note", "--note", CP_TOOL_TEXT, false, NULL, 0U, 127U,
      "Name of the finding, for the text of the objects."},
     {"layers", "--layers", CP_TOOL_TEXT, false, NULL, 0U, 0U,
      "Copper layers with commas, for example F.Cu,In1.Cu. Without it, all."},

@@ -140,7 +140,8 @@ static void write_parameter(CpJsonWriter *w, const CpToolParameter *p)
     default:
         cp_json_write_text(w, "type", "string");
         cp_json_write_uint(w, "minLength", 1ULL);
-        cp_json_write_uint(w, "maxLength", (unsigned long long)CP_PATH_CAP - 1ULL);
+        cp_json_write_uint(w, "maxLength", p->high > 0U ? (unsigned long long)p->high
+            : (unsigned long long)CP_PATH_CAP - 1ULL);
         break;
     }
     cp_json_write_end(w);

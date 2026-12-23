@@ -18,6 +18,8 @@ static const CpRefusalRule view_rules[] = {
      "400 to 1280 pixels"},
     {"invalid_destination", NULL, "destination", CP_REFUSAL_OUTPUT, "a name that cannot be used",
      "a new .png file in an existing directory"},
+    {"usage", "An option value is", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "each option one time with a value of 1 to 1023 bytes, and at most 127 for --note"},
     {"usage", "The size must", "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "a whole number from 400 to 1280"},
     {"usage", "The line must", "arguments", CP_REFUSAL_ARGUMENT, NULL, "a whole number from 1"},

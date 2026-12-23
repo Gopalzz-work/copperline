@@ -22,6 +22,8 @@ static const CpRefusalRule rules[] = {
      "1 new request file"},
     {"missing_profile", NULL, "profile_exists", CP_REFUSAL_FILE, "no layout profile",
      "a layout profile beside the board"},
+    {"usage", "A path or an option value", "arguments", CP_REFUSAL_ARGUMENT, NULL,
+     "each option one time with a value of 1 to 1023 bytes, and at most 511 for --reason"},
     {"usage", "A page needs", "arguments", CP_REFUSAL_ARGUMENT, NULL,
      "a whole number, and from 1 for --limit"},
     {"usage", "A request is", "arguments", CP_REFUSAL_ARGUMENT, NULL,
@@ -369,7 +371,7 @@ static const CpToolParameter ask_parameters[] = {
      "approve the board, adopt its layout profile, or waive, accept or remove one obligation."},
     {"target", "--target", CP_TOOL_TEXT, false, NULL, 0U, 0U,
      "The obligation, for example OB-014. Only for waive, accept and remove."},
-    {"reason", "--reason", CP_TOOL_TEXT, true, NULL, 0U, 0U,
+    {"reason", "--reason", CP_TOOL_TEXT, true, NULL, 0U, 511U,
      "Why you ask, for the engineer. At most 511 bytes."}
 };
 
