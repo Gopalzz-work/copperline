@@ -107,7 +107,6 @@ static bool save_files(CpCheck *c, const CpCheckSide *side)
 static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
 {
     const char *const projects[2] = {request->project, request->second};
-    char temporary[CP_PATH_CAP];
     for (size_t i = 0U; i < 2U; ++i) {
         if (projects[i] == NULL) {
             continue;
@@ -116,12 +115,7 @@ static bool open_kicad(CpCheck *c, const CpCheckRequest *request)
         if (!cp_project_locate(c->context, projects[i], &c->error)) {
             return false;
         }
-        if (cp_platform_temp_directory(temporary)
-            && cp_guard_is_inside(c->context->root_dir, temporary)) {
-            cp_error_set(&c->error, CP_STATUS_INPUT, "invalid_input",
-                "temporary_in_project",
-                "The directory for temporary files is in the project directory.",
-                "Set TMPDIR, or TEMP and TMP on Windows, to a directory outside the project.");
+        if (!cp_kicad_outside(c->context->root_dir, &c->error)) {
             return false;
         }
     }

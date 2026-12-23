@@ -51,6 +51,8 @@ typedef struct {
     char output[CP_PATH_CAP];
 } CpKicadRun;
 
+/* The directory of a run must not be in a project. Ask this before the run. */
+bool cp_kicad_outside(const char *root_dir, CpError *error);
 /* Create the directory. Each later run of KiCad, also one that only looks for
  * its version, has its temporary files in it. The caller must call cp_kicad_close after success. */
 bool cp_kicad_open(CpKicadRun *run, CpError *error);

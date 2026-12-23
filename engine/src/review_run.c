@@ -590,6 +590,7 @@ CpStatus cp_review_run(CpContext *context, const CpReviewRequest *request,
     cp_toolchain_reuse(true);
     start(review, request, context);
     if (read_source(review, request)
+        && cp_kicad_outside(review->root_dir, &review->error)
         && cp_kicad_open(&review->check.kicad, &review->error)) {
         (void)make_review(review);
     }

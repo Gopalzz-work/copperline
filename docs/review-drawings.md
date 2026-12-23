@@ -124,6 +124,7 @@ An unknown member is an error. All values are text. A component with a reference
 - The areas of texts are estimates of the KiCad font. For a shape or a text box, only the frame, the title block, the colour and the page link are checked. The content of tables, rule areas and pictures is not checked.
 - A symbol can have another unit in each use of a sheet. The review examines the pins and the body of all these units at once.
 - KiCad writes one drawing file for two sheets if their names differ only in the case of a letter, in a slash and a hyphen, or in a backslash and an underscore. The review shows none of the two drawings and is `incomplete` with `drawing_name_shared`. Change one of the names.
+- `TMPDIR`, or `TEMP` and `TMP` on Windows, must not name a directory in the project. The review is refused with `temporary_in_project`.
 - The file name of a child sheet that is absolute, or has a backslash, an empty part, `.` or `..`, is refused with `path_escape`.
 - If a sheet file has several uses and a pin index names a part that is not on that sheet or below it, the names are compared with the first use.
 - For a wire without a pin, the netlist does not say which net it is. If such a wire has two names of different nets, or its name is on two nets, the check of a pin index can be wrong for that name.

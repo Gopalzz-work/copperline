@@ -1,5 +1,6 @@
 #include "kicad_run.h"
 #include <string.h>
+#include "library_guard.h"
 #include "text.h"
 
 enum { STAGE_TRIES = 32 };
@@ -118,6 +119,20 @@ static void close_at_end(void *context)
     CpError error;
     cp_error_clear(&error);
     (void)cp_kicad_close((CpKicadRun *)context, &error);
+}
+
+bool cp_kicad_outside(const char *root_dir, CpError *error)
+{
+    char temporary[CP_PATH_CAP];
+    if (!cp_platform_temp_directory(temporary)
+        || !cp_guard_is_inside(root_dir, temporary)) {
+        return true;
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+        "temporary_in_project",
+        "The directory for temporary files is in the project directory.",
+        "Set TMPDIR, or TEMP and TMP on Windows, to a directory outside the project.");
+    return false;
 }
 
 bool cp_kicad_open(CpKicadRun *run, CpError *error)
