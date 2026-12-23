@@ -20,6 +20,7 @@ The caller supplies all memory. A job, a session and the result use whole nanome
 - Each pad at its place on the board, with its shape on each layer.
 - Locked tracks and vias with the type `protect`. Freerouting does not return copper with the type `fix`, so that type would hide a change.
 - Nets that the router must not change, in a class without routing. All their copper must be locked. Copperline refuses a job where it is not.
+- The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again.
 - The board outline, holes in the board, keepouts and copper zones.
 - Coordinates in steps of 0.1 micrometres. The check permits a difference of 0.2 micrometres, also for an overlap of two nets.
 - An origin near the board. Each point must be at most 600 mm from it in each direction. In our tests Freerouting lost the 0.1 micrometre step at about 700 mm.
@@ -44,13 +45,19 @@ The board is unchanged after each refusal. The error names a reason, and the ses
 | `session_design`, `session_area`, `session_syntax` | Is for a different file, has a copper area, or is incomplete or not known |
 | `session_limit` | Is larger than the memory of the caller |
 
-Freerouting can join two locked tracks in line, split one, or add a short track from the end of a locked track to the centre of its pad. The check accepts this, because the copper is the same. Freerouting does not return a locked track that has no length on the grid. The check accepts that too: the track stays on the board, and copper of a different net on it is still refused.
+Freerouting can join two locked tracks in line, split one, or add a short track from the end of a locked track to the centre of its pad. The check accepts this, because the locked copper stays the same. It examines only the centre line of such a short track, not its width. The short track is not part of the result. Freerouting does not return a locked track that has no length on the grid. The check accepts that too: the track stays on the board, and copper of a different net on it is still refused.
 
 An unlocked track or via that stays at its place is accepted, also on a layer without routing or outside an area limit. The router did not make it.
 
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
+Two pieces of copper are connected when an end of a track or the centre of a via is in the other copper. Copper that only overlaps at its edge is not a connection.
+
+Only the nets for the router are examined. `nets` is their number, and `skipped_nets` is the number of the other nets with two or more pads. A job without a net for the router is an error (`no_nets`), not a complete board.
+
 The outline of a zone counts as connected copper. A slot in the board, or a zone of a different net, can cut the real zone. The result field `by_zones` is the number of connections that only a zone makes. Do not call a board complete until KiCad confirms them.
+
+After success, the tracks and vias with `added = true` replace **all** unlocked tracks and vias of the board. Remove those first. The check looked at the board without them, so old unlocked copper together with the new tracks can cause a short circuit. An unlocked track that the router kept also has `added = true`.
 
 This check does not measure clearances. KiCad must check the board after the zones are filled again.
 
@@ -62,8 +69,8 @@ The router itself uses the temporary directory of the computer. It puts a copy o
 
 | Outcome | Meaning |
 | --- | --- |
-| `CP_ROUTER_NOTHING` | No connection is missing, except possibly those in `by_zones`. The router did not run |
-| `CP_ROUTER_COMPLETE` | The session is accepted and has all connections, except possibly those in `by_zones` |
+| `CP_ROUTER_NOTHING` | No connection of the examined nets is missing, except possibly those in `by_zones`. The router did not run |
+| `CP_ROUTER_COMPLETE` | The session is accepted and has all connections of the examined nets, except possibly those in `by_zones` |
 | `CP_ROUTER_PARTIAL` | The session is accepted. Some connections are missing |
 | `CP_ROUTER_FAILED` | No safe result. The error has the reason |
 
@@ -117,9 +124,10 @@ On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. The na
 | The same board, 1,949 locked tracks and 798 locked vias | 60 s | Partial, 73 of 593 connections | 50 s | 271 ms |
 | 1,152 pads | 8 s | `router_timeout` | 8 s | 8 ms |
 
-We also routed 36 variants of the test board, for example with locked arcs, T-junctions, old narrow tracks, blind vias and an origin 950 mm away. All sessions were accepted.
+We also routed 54 variants of the test board, for example with locked arcs, T-junctions, two locked tracks to one pad, old narrow tracks, blind vias, layers without routing and an origin 950 mm away. Two of these jobs have an error and were refused before the start, as intended. All 52 sessions were accepted.
+We also routed 24 boards with random tracks. 22 sessions were accepted: 21 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. Two runs reached the time limit of 30 s.
 
-The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3.6 s for 20,000 (GCC, `-O2`). The time limit of the router does not include this.
+The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3.4 s for 20,000 (GCC, `-O2`). A net with 5,000 pads, where each pad has a short track to its centre, needs 5.3 s. The time limit of the router does not include this.
 
 The times of Copperline in the table are from a build with sanitizers. The boards have random nets, which are harder than a real board. Do not use these numbers as a benchmark.
 

@@ -273,16 +273,32 @@ static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *ou
     }
 }
 
+/* Freerouting makes a power layer without a zone a signal layer again. So each
+ * class has the list of the layers for its tracks. */
+static void write_routed_layers(const CpDsnJob *job, CpText *out)
+{
+    cp_text_add(out, " (use_layer");
+    for (uint32_t i = 0U; i < job->layer_count; ++i) {
+        if (cp_dsn_layer_has(&job->routed_layers, i)) {
+            add_id(out, " l", i);
+        }
+    }
+    cp_text_char(out, ')');
+}
+
 static void write_classes(const CpDsnJob *job, CpText *out)
 {
     for (uint32_t i = 0U; i < job->class_count; ++i) {
         const CpDsnClass *item = &job->classes[i];
         add_id(out, "    (class k", i);
         write_class_nets(job, i, out);
+        cp_text_add(out, " (circuit");
+        write_routed_layers(job, out);
         if (item->via != CP_BOARD_NONE) {
-            add_id(out, " (circuit (use_via v", item->via);
-            cp_text_add(out, "))");
+            add_id(out, " (use_via v", item->via);
+            cp_text_char(out, ')');
         }
+        cp_text_char(out, ')');
         cp_text_add(out, " (rule (width");
         add_length(out, item->width);
         cp_text_add(out, ") (clearance");

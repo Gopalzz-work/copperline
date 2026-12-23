@@ -103,7 +103,8 @@ static bool inputs_ok(const char *design, const char *data)
     static const char *const needed[] = {
         "\"version\":\"2.6.0\"", "\"allow_telemetry\":false", "\"disable_analytics\":true",
         "\"proxy_url\":\"http://127.0.0.1:9\"", "\"no_proxy\":\"localhost\"",
-        "\"ignore_net_classes\":[\"k1\"]", "\"copper_to_edge_clearance_um\":500.000",
+        "\"ignore_net_classes\":[\"k1\"]", "\"hole_clearance_um\":250.000",
+        "\"hole_to_hole_um\":250.000", "\"copper_to_edge_clearance_um\":500.000",
         "\"automatic_neckdown\":false", "\"api_server\":{\"enabled\":false}",
         "\"mcp_server\":{\"enabled\":false}", "/copperline-route.stage"
     };
@@ -165,6 +166,9 @@ static int answer(const char *mode, const char *root, const char *data,
     const char *state = strcmp(mode, "stopped") == 0 ? "TIMED_OUT" : "COMPLETED";
     const char *written = "true";
     char path[CP_PATH_CAP];
+    if (strcmp(mode, "other-state") == 0) {
+        state = "CANCELLED";
+    }
     if (strcmp(mode, "unwritten") == 0) {
         written = "false";
     }
@@ -198,7 +202,8 @@ int main(int argc, char **argv)
         return live(argv[2]);
     }
     if (argc != 8 || strcmp(argv[1], "-de") != 0 || strcmp(argv[3], "-do") != 0
-        || strncmp(argv[5], data_option, strlen(data_option)) != 0) {
+        || strncmp(argv[5], data_option, strlen(data_option)) != 0
+        || strcmp(argv[6], "--usage_and_diagnostic_data.disable_analytics=true") != 0) {
         return 9;
     }
     const char *data = argv[5] + strlen(data_option);

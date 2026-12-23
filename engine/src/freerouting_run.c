@@ -412,6 +412,11 @@ static bool route_job(const Route *route)
         || !cp_ses_count(route->job, &route->storage->work, &report->copper, route->error)) {
         return false;
     }
+    if (report->copper.nets == 0U) {
+        return fail(route, CP_STATUS_INPUT, "no_nets",
+            "The job has no net with two pads that the router can route.",
+            "Select a net for the router, or route the board in a different way.");
+    }
     if (report->copper.connections == 0U) {
         report->outcome = CP_ROUTER_NOTHING;
         return true;
@@ -429,12 +434,14 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U}, 0U, 0U, 0, false};
+    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U, 0U, 0U}, 0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;
     *report = empty;
     storage->session.wire_count = 0U;
     storage->session.via_count = 0U;
+    storage->session.line = 0U;
+    storage->session.net = CP_BOARD_NONE;
     if (!cp_platform_clock_ms(&start)) {
         return fail_io(&route, "clock_failed", "The clock of the computer cannot be read.");
     }

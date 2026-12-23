@@ -135,11 +135,6 @@ static CpBoardPoint point_at(const Track *track, const Direction *along, double 
     return point;
 }
 
-typedef struct {
-    double covered;
-    double resume;
-} Reach;
-
 static bool apart(int32_t a, int32_t b, int32_t c, int32_t d) // NOLINT(bugprone-easily-swappable-parameters)
 {
     int32_t low = a < b ? a : b;
@@ -148,11 +143,17 @@ static bool apart(int32_t a, int32_t b, int32_t c, int32_t d) // NOLINT(bugprone
     return (bool)((c < low - gap && d < low - gap) || (c > high + gap && d > high + gap));
 }
 
-/* Do both tracks have the same net, layer and width, and can they touch? */
-static bool alike(const Track *left, const Track *right)
+/* Do both tracks have the same net, layer and width? */
+static bool same_kind(const Track *left, const Track *right)
 {
     return (bool)(left->net == right->net && left->layer == right->layer
-                  && near_width(left->width, right->width)
+                  && near_width(left->width, right->width));
+}
+
+/* Are both tracks of the same kind, and can they touch? */
+static bool alike(const Track *left, const Track *right)
+{
+    return (bool)(same_kind(left, right)
                   && !apart(left->ends[0].x, left->ends[1].x, right->ends[0].x,
                             right->ends[1].x)
                   && !apart(left->ends[0].y, left->ends[1].y, right->ends[0].y,
@@ -174,35 +175,33 @@ static bool on_one(const Check *check, const Track *track, TrackSource source,
     return false;
 }
 
-/* Extend the reach with one track of the other side that is on this track. */
-static void extend(Reach *reach, const Track *track, const Track *other, double at)
+/* The part of the track from its start to the position "covered" is done. Move
+ * this position with one more track, if that track is there. */
+static void extend(double *covered, const Track *track, const Track *other)
 {
     Direction along = direction_of(track);
-    bool starts_here = on_track(point_at(track, &along, at), other);
+    if (!on_track(point_at(track, &along, *covered), other)) {
+        return;
+    }
     for (uint32_t k = 0U; k < 2U; ++k) {
         double end = position_of(track, &along, other->ends[k]);
-        if (end <= at || !on_track(point_at(track, &along, end), other)) {
-            continue;
+        if (end > *covered && on_track(point_at(track, &along, end), other)) {
+            *covered = end;
         }
-        reach->covered = starts_here && end > reach->covered ? end : reach->covered;
-        reach->resume = end < reach->resume ? end : reach->resume;
     }
 }
 
-/* From the position at, find how far the locked tracks of the other side cover
- * this track, and the next position where one of them starts. */
-static Reach reach_from(const Check *check, const Track *track, TrackSource source, // NOLINT(bugprone-easily-swappable-parameters)
-                        double at)
+/* Move the position with the tracks of the source. */
+static void add_tracks(const Check *check, const Track *track, TrackSource source,
+                       double *covered)
 {
-    Reach reach = {at, 1.0};
     uint32_t count = track_count(check, source);
     for (uint32_t i = 0U; i < count; ++i) {
         Track other;
         if (track_at(check, source, i, &other) && alike(track, &other)) {
-            extend(&reach, track, &other, at);
+            extend(covered, track, &other);
         }
     }
-    return reach;
 }
 
 static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
@@ -212,13 +211,14 @@ static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
-/* Is the line from a pad centre in the copper of that pad or via? The line is
- * examined at a number of points. */
+/* Is the line in the copper of a pad or via? The line is examined at a number of
+ * points. A line can be one point. */
 static bool line_in(const CpSesShape *shape, const CpBoardPoint ends[2])
 {
     Track line = {ends, 0U, 0, 0U};
     Direction along = direction_of(&line);
-    for (uint32_t i = 0U; i <= (uint32_t)LINE_SAMPLES; ++i) {
+    uint32_t steps = along.square > 0.0 ? (uint32_t)LINE_SAMPLES : 0U;
+    for (uint32_t i = 0U; i <= steps; ++i) {
         CpBoardPoint point = point_at(&line, &along, (double)i / (double)LINE_SAMPLES);
         CpSesShape disc = {&point, 1U, 0.0, false, false};
         if (!cp_ses_closer(&disc, shape, (double)CP_DSN_TOLERANCE_NM)) {
@@ -226,11 +226,6 @@ static bool line_in(const CpSesShape *shape, const CpBoardPoint ends[2])
         }
     }
     return true;
-}
-
-static bool from_centre(CpBoardPoint centre, const CpBoardPoint ends[2])
-{
-    return (bool)(near_points(centre, ends[0]) || near_points(centre, ends[1]));
 }
 
 static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
@@ -246,31 +241,77 @@ static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
     return false;
 }
 
-/* Freerouting connects a locked track that ends beside the centre of a pad or
- * via: it adds a short locked track to the centre. That track is in the pad, so
- * it changes nothing. */
-static bool in_pad(const Check *check, const Track *track, const CpBoardPoint ends[2])
+/* The centre of a pad or via of the job. The vias are after the pads. */
+static CpBoardPoint centre_of(const CpDsnJob *job, uint32_t index, uint32_t *net)
+{
+    if (index < job->pad_count) {
+        *net = job->pads[index].net;
+        return job->pads[index].position;
+    }
+    *net = job->vias[index - job->pad_count].net;
+    return job->vias[index - job->pad_count].position;
+}
+
+/* Is the line in the copper of this pad or via? */
+static bool centre_has(const CpDsnJob *job, uint32_t index, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
+                       const CpBoardPoint ends[2])
+{
+    if (index < job->pad_count) {
+        return pad_has(job, &job->pads[index], layer, ends);
+    }
+    const CpDsnVia *via = &job->vias[index - job->pad_count];
+    const CpDsnViaType *type = &job->via_types[via->type];
+    CpSesShape shape = {&via->position, 1U, (double)type->size / 2.0, false, false};
+    return (bool)(cp_dsn_layer_has(&type->layers, layer) && line_in(&shape, ends));
+}
+
+/* Look at the lines from one pad centre to the ends of the locked tracks. */
+static bool stubs_from(const Check *check, const Track *track, uint32_t index,
+                       double *covered)
 {
     const CpDsnJob *job = check->job;
-    const CpBoardPoint first[2] = {ends[0], ends[0]};
-    const CpBoardPoint second[2] = {ends[1], ends[1]};
+    uint32_t net = CP_BOARD_NONE;
+    CpBoardPoint ends[2] = {centre_of(job, index, &net), {0, 0}};
     bool found = false;
-    for (uint32_t i = 0U; i < job->pad_count && !found; ++i) {
-        found = (bool)(job->pads[i].net == track->net
-                       && from_centre(job->pads[i].position, ends)
-                       && pad_has(job, &job->pads[i], track->layer, ends));
+    for (uint32_t k = 0U; k < 2U * job->wire_count; ++k) {
+        Track other;
+        if (!track_at(check, FROM_BOARD, k / 2U, &other) || !same_kind(track, &other)) {
+            continue;
+        }
+        ends[1] = other.ends[k % 2U];
+        Track stub = {ends, track->net, track->width, track->layer};
+        double end = *covered;
+        extend(&end, track, &stub);
+        bool complete = (bool)(on_track(track->ends[0], &stub)
+                               && on_track(track->ends[1], &stub));
+        if ((end > *covered || complete) && centre_has(job, index, track->layer, ends)) {
+            *covered = end;
+            found = (bool)(found || complete);
+        }
     }
-    for (uint32_t i = 0U; i < job->via_count && !found; ++i) {
-        const CpDsnViaType *type = &job->via_types[job->vias[i].type];
-        CpSesShape shape = {&job->vias[i].position, 1U, (double)type->size / 2.0,
-                            false, false};
-        found = (bool)(job->vias[i].net == track->net
-                       && from_centre(job->vias[i].position, ends)
-                       && cp_dsn_layer_has(&type->layers, track->layer)
-                       && line_in(&shape, ends));
+    return found;
+}
+
+/* Freerouting connects a locked track that ends beside the centre of a pad or
+ * via: it adds a short locked track from that end to the centre. It can split
+ * that track where a different track joins it. The track is in the pad, so it
+ * changes nothing. Move the position with such tracks. Return true when one of
+ * them covers the complete track. */
+static bool add_stubs(const Check *check, const Track *track, double *covered)
+{
+    const CpDsnJob *job = check->job;
+    bool found = false;
+    for (uint32_t i = 0U; i < job->pad_count + job->via_count; ++i) {
+        uint32_t net = CP_BOARD_NONE;
+        (void)centre_of(job, i, &net);
+        Direction along = direction_of(track);
+        CpBoardPoint start = point_at(track, &along, *covered);
+        const CpBoardPoint here[2] = {start, start};
+        if (net == track->net && centre_has(job, i, track->layer, here)) {
+            found = (bool)(stubs_from(check, track, i, covered) || found);
+        }
     }
-    return (bool)(found && (on_one(check, track, FROM_BOARD, first)
-                            || on_one(check, track, FROM_BOARD, second)));
+    return found;
 }
 
 /* A track without a length in the design file. */
@@ -281,33 +322,31 @@ static bool is_dot(const Track *track)
 }
 
 /* Is every part of this track on a track of the source? The router can join
- * tracks that are in line, and split a track at a connection. A part between a
+ * tracks that are in line, and split a track at a connection. The part between a
  * locked track and the centre of its pad is accepted only for a track of the
  * session. A dot is accepted only for a track of the board: the router does not
  * return it. */
 static bool is_covered(const Check *check, const Track *track, TrackSource source)
 {
+    double covered = 0.0;
     if (near_points(track->ends[0], track->ends[1])) {
         return (bool)(on_one(check, track, source, track->ends)
                       || (source == FROM_SESSION && is_dot(track))
-                      || (source == FROM_BOARD && in_pad(check, track, track->ends)));
+                      || (source == FROM_BOARD && add_stubs(check, track, &covered)));
     }
     Direction along = direction_of(track);
-    double at = 0.0;
     uint32_t steps = 2U * track_count(check, source) + 2U;
-    for (uint32_t i = 0U; i < steps && at < 1.0; ++i) {
-        Reach reach = reach_from(check, track, source, at);
-        CpBoardPoint gap[2] = {point_at(track, &along, at),
-                               point_at(track, &along, reach.resume)};
-        if (reach.covered > at) {
-            at = reach.covered;
-        } else if (source == FROM_BOARD && in_pad(check, track, gap)) {
-            at = reach.resume;
-        } else {
-            return near_points(gap[0], track->ends[1]);
+    for (uint32_t i = 0U; i < steps && covered < 1.0; ++i) {
+        double before = covered;
+        add_tracks(check, track, source, &covered);
+        if (covered <= before && source == FROM_BOARD) {
+            (void)add_stubs(check, track, &covered);
+        }
+        if (covered <= before) {
+            return near_points(point_at(track, &along, covered), track->ends[1]);
         }
     }
-    return (bool)(at >= 1.0);
+    return (bool)(covered >= 1.0);
 }
 
 static bool via_returned(const Check *check, const CpDsnVia *via)
@@ -693,6 +732,32 @@ static bool can_touch(const Check *check, const CpSesItem *left, const CpSesItem
                   && cp_dsn_layers_overlap(&left->layers, &right->layers));
 }
 
+/* Is an end of a track, or the centre of a via, in the other copper? */
+static bool end_in(const CpSesItem *item, const CpSesItem *other)
+{
+    if (item->kind != CP_SES_LOCKED && item->kind != CP_SES_ADDED) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < item->shape.count; ++i) {
+        CpSesShape end = {&item->shape.points[i], 1U, 0.0, false, false};
+        if (cp_ses_closer(&end, &other->shape, 0.0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Copper that only touches at its edge is not a connection, as in KiCad: an end
+ * of one track must be in the other copper. */
+static bool joins(const CpSesItem *left, const CpSesItem *right)
+{
+    if ((left->kind == CP_SES_PAD && right->kind == CP_SES_PAD)
+        || left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE) {
+        return cp_ses_closer(&left->shape, &right->shape, 0.0);
+    }
+    return (bool)(end_in(left, right) || end_in(right, left));
+}
+
 /* Look at two pieces of copper that can touch. */
 static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bugprone-easily-swappable-parameters)
                           uint32_t right_index)
@@ -703,7 +768,7 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
     if (left->net == right->net && left->net != CP_BOARD_NONE) {
         uint32_t left_root = root_of(check->work->items, left_index);
         uint32_t right_root = root_of(check->work->items, right_index);
-        if (left_root != right_root && cp_ses_closer(&left->shape, &right->shape, 0.0)) {
+        if (left_root != right_root && joins(left, right)) {
             check->work->items[right_root].parent = left_root;
         }
         return true;
@@ -779,6 +844,26 @@ static uint32_t count_open(const Check *check)
     return total;
 }
 
+/* Count the nets with two or more pads, for the router and not for it. */
+static void count_nets(const Check *check)
+{
+    const CpDsnJob *job = check->job;
+    uint32_t *pads = check->work->open;
+    for (uint32_t i = 0U; i < job->net_count; ++i) {
+        pads[i] = 0U;
+    }
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (job->pads[i].net != CP_BOARD_NONE) {
+            pads[job->pads[i].net]++;
+        }
+    }
+    for (uint32_t i = 0U; i < job->net_count; ++i) {
+        bool routed = job->classes[job->nets[i].net_class].routed;
+        check->result->nets += routed && pads[i] >= 2U ? 1U : 0U;
+        check->result->skipped_nets += !routed && pads[i] >= 2U ? 1U : 0U;
+    }
+}
+
 /* Join all copper that touches, and count the missing connections. */
 static bool connect(Check *check, uint32_t *missing)
 {
@@ -810,9 +895,10 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U, 0U};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U, 0U, 0U};
     *check->result = empty;
     if (fits(check)) {
+        count_nets(check);
         return true;
     }
     if (check->session != NULL) {

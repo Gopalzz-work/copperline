@@ -16,11 +16,12 @@
 typedef enum {
     /* The router ran, and the session has no safe result. See the error. */
     CP_ROUTER_FAILED = 0,
-    /* No pad of the nets for the router misses a connection. It did not run.
+    /* The nets for the router have all connections. The router did not run.
      * copper.by_zones of the connections are true only if the zones connect. */
     CP_ROUTER_NOTHING = 1,
-    /* Copperline accepted the session. It has all connections, and
-     * copper.by_zones of them are true only if the zones connect. */
+    /* Copperline accepted the session. The nets for the router have all
+     * connections. copper.by_zones of them are true only if the zones
+     * connect. */
     CP_ROUTER_COMPLETE = 2,
     /* Copperline accepted the session. Some connections are still missing. */
     CP_ROUTER_PARTIAL = 3
@@ -61,13 +62,18 @@ typedef struct {
 } CpRouterReport;
 
 /* Route a job with Freerouting: write the design file, run the router in its
- * own process without network access, and check its session. Copperline changes
- * nothing outside request->directory, and it removes its temporary directory.
- * A router that is stopped can leave a copy of the design file, with generated
- * names only, in the temporary directory of the computer. Return
- * true for every outcome except CP_ROUTER_FAILED. The new tracks and vias are
- * then in storage->session with added = true, and storage->work.open has the
- * missing connections of each net. */
+ * own process, and check its session. The settings send each network request of
+ * the router to a closed port of this computer. docs/freerouting.md has the
+ * limits of that. Copperline changes nothing outside request->directory, and it
+ * removes its temporary directory. A router that is stopped can leave a copy of
+ * the design file, with generated names only, in the temporary directory of the
+ * computer.
+ *
+ * Return true for every outcome except CP_ROUTER_FAILED. Then the tracks and
+ * vias in storage->session with added = true replace all unlocked tracks and
+ * vias of the board, except after CP_ROUTER_NOTHING. storage->work.open has the
+ * missing connections of each net. report->copper.skipped_nets were not
+ * examined. A job without a net for the router is an error. */
 bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpRouterStorage *storage, CpRouterReport *report,
                           CpError *error);

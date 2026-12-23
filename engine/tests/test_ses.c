@@ -23,6 +23,7 @@ static int failures = 0;
 static char original[TEXT_CAP];
 static char changed[TEXT_CAP];
 static char design[TEXT_CAP];
+static char draft[TEXT_CAP];
 static CpSesWire wires[SES_CAP];
 static CpSesVia vias[SES_CAP];
 static unsigned char components[SES_CAP];
@@ -128,7 +129,33 @@ static void test_design(void)
                      && cp_text_is(error.reason, "limit_exceeded")), "short buffer");
     }
     space.capacity = 19U;
-    check(!cp_dsn_write(&job, &space, &out, &error), "short links");
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(!cp_dsn_write(&job, &space, &out, &error)
+                 && cp_text_is(error.reason, "limit_exceeded")), "short links");
+    /* Two kinds of areas, a class without a via, and an unlocked via. */
+    CpDsnKeepout area = job_keepouts[0];
+    CpDsnVia via = job_vias[0];
+    CpDsnClass classes[2];
+    memcpy(classes, job_classes, sizeof classes);
+    classes[1].via = CP_BOARD_NONE;
+    via.net = 1U;
+    via.locked = false;
+    job.classes = classes;
+    job.vias = &via;
+    job.keepouts = &area;
+    space.capacity = 20U;
+    area.vias = false;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "    (wire_keepout (polygon l0") != NULL
+                 && strstr(changed, "(class k1 n3 (circuit (use_layer l0 l2)) (rule") != NULL
+                 && strstr(changed, "(via v1 13000.1 -13000.1 (net n1))") != NULL),
+          "an area without tracks, and an unlocked via");
+    area.vias = true;
+    area.tracks = false;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "    (via_keepout (polygon l0") != NULL), "an area without vias");
     check((bool)(cp_dsn_grid(50) == 1 && cp_dsn_grid(-50) == -1 && cp_dsn_grid(49) == 0
                  && cp_dsn_grid(-149) == -1), "the grid rounds in the same way for both signs");
 }
@@ -139,6 +166,7 @@ static void test_accepted(void)
     check(accepted(&job, original), "the session of Freerouting is accepted");
     check((bool)(result.connections == 3U && result.unrouted == 0U), "all nets are complete");
     check((bool)(result.wires == 9U && result.vias == 4U), "number of new tracks and vias");
+    check((bool)(result.nets == 3U && result.skipped_nets == 1U), "the examined nets");
     /* Only the ground zone connects the two pads of n1. */
     check(result.by_zones == 1U, "number of connections by zones");
     uint32_t fixed = 0U;
@@ -303,8 +331,162 @@ static void test_unlocked(void)
     expect_job(&job, changed, NULL, "an old track on a layer without routing");
     change(original, "(net n2", "(net n2", moved);
     expect_job(&job, changed, "session_layer", "a moved track on a layer without routing");
+    /* The old via stays in an area without vias. */
+    static const CpDsnKeepout area = {{{7U, 0U}}, {COUNT_OF(job_points), 1U, MM(2), false},
+                                      true, true};
+    memcpy(more_points, job_points, sizeof job_points);
+    more_points[COUNT_OF(job_points)] = more_vias[1].position;
+    CpDsnJob closed = job;
+    closed.points = more_points;
+    closed.point_count++;
+    closed.keepouts = &area;
+    change(original, "(net n2", "(net n2", via);
+    expect_job(&closed, changed, NULL, "an old via in an area without vias");
+    change(original, "(net n2", "(net n2", "(net n2 (via v1 90000 -152000)");
+    expect_job(&closed, changed, "session_keepout", "a moved via in an area without vias");
     change(original, "(net n1", "(net n1", "(net n1 (via v1 90000 -100000)");
     expect_job(&job, changed, "session_via", "an old via of a different net");
+}
+
+/* A track from the end of a locked track to the centre of a pad or via. */
+static void test_stubs(void)
+{
+    static const char via[] = "(net n1 (via v1 72000 -102000 (type protect))"
+        " (wire (path l0 2500 70000 -101000 72000 -102000) (type protect))";
+    static const char far[] = "(net n1 (via v1 80000 -106000 (type protect))"
+        " (wire (path l0 2500 70000 -101000 80000 -106000) (type protect))";
+    static CpDsnViaType types[3];
+    CpDsnJob job = test_job();
+    memcpy(types, job_via_types, sizeof job_via_types);
+    types[2] = job_via_types[0];
+    more_vias[0] = job_vias[0];
+    more_vias[1] = job_vias[0];
+    more_vias[1].net = 1U;
+    more_vias[1].position.x = MM(7.2);
+    more_vias[1].position.y = MM(10.2);
+    job.via_types = types;
+    job.vias = more_vias;
+    job.via_count = 2U;
+    change(original, "(net n1", "(net n1", via);
+    expect_job(&job, changed, NULL, "a track to the centre of a via");
+    check((bool)(result.wires == 9U && result.vias == 4U), "that track is not new");
+    types[1].layers.bits[0] = 6U;
+    expect_job(&job, changed, "session_locked", "a via that is not on the layer");
+    types[1].layers.bits[0] = 7U;
+    more_vias[1].position.x = MM(8);
+    more_vias[1].position.y = MM(10.6);
+    change(original, "(net n1", "(net n1", far);
+    expect_job(&job, changed, "session_locked", "a track outside the copper of a via");
+    /* The same place, but a via of a different net. */
+    more_vias[1].position.x = MM(7.2);
+    more_vias[1].position.y = MM(10.2);
+    more_vias[1].net = 0U;
+    change(original, "(net n0", "(net n0", "(net n0 (via v1 72000 -102000 (type protect))");
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(net n1", "(net n1",
+           "(net n1 (wire (path l0 2500 70000 -101000 72000 -102000) (type protect))");
+    expect_job(&job, changed, "session_locked", "a via of a different net");
+    /* The pad has a different net, or no copper on the layer. */
+    static CpDsnPad pads[JOB_PADS];
+    static CpDsnCopper copper[COUNT_OF(job_copper)];
+    memcpy(pads, job_pads, sizeof pads);
+    memcpy(copper, job_copper, sizeof copper);
+    job = test_job();
+    pads[1].net = 0U;
+    job.pads = pads;
+    expect_job(&job, original, "session_locked", "a track to a pad of a different net");
+    copper[1].layers.bits[0] = 4U;
+    job = test_job();
+    job.copper = copper;
+    expect_job(&job, original, "session_locked", "a track to a pad on a different layer");
+}
+
+/* Two locked tracks end on the line to the same pad centre. Freerouting 2.6.0
+ * returned these tracks for the pads of n2. */
+static void test_two_stubs(void)
+{
+    static const struct {
+        CpDsnWire first;
+        CpDsnWire second;
+        const char *tracks;
+    } cases[] = {
+        {{{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true},
+         {{{MM(5.2), MM(15)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true},
+         "(net n2 (wire (path l0 2500 54000 -150000 80000 -150000) (type protect))"
+         " (wire (path l0 2500 54000 -150000 50000 -150000) (type protect))"
+         " (wire (path l0 2500 52000 -150000 52000 -175000) (type protect))"
+         " (wire (path l0 2500 52000 -150000 50000 -150000) (type protect))"},
+        {{{{MM(3), MM(15)}, {MM(4.6), MM(15)}}, 2U, MM(0.25), 0U, true},
+         {{{MM(4.8), MM(15)}, {MM(4.8), MM(17)}}, 2U, MM(0.25), 0U, true},
+         "(net n2 (wire (path l0 2500 30000 -150000 46000 -150000) (type protect))"
+         " (wire (path l0 2500 50000 -150000 46000 -150000) (type protect))"
+         " (wire (path l0 2500 48000 -150000 48000 -170000) (type protect))"},
+        {{{{MM(5.4), MM(15.4)}, {MM(7), MM(17)}}, 2U, MM(0.25), 0U, true},
+         {{{MM(5.2), MM(15.2)}, {MM(5.2), MM(17.5)}}, 2U, MM(0.25), 0U, true},
+         "(net n2 (wire (path l0 2500 70000 -170000 50000 -150000) (type protect))"
+         " (wire (path l0 2500 52000 -152000 52000 -175000) (type protect))"}
+    };
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpDsnJob job = job_with_wire(cases[i].first);
+        more_wires[4] = cases[i].second;
+        change(original, "(net n2", "(net n2", cases[i].tracks);
+        expect_job(&job, changed, NULL, "two tracks to one pad centre");
+        check(result.wires == 9U, "those tracks are not new");
+        /* The line goes past the centre. */
+        more_wires[4].locked = false;
+        change(original, "(net n2", "(net n2",
+               "(net n2 (wire (path l0 2500 54000 -150000 47000 -150000) (type protect))");
+        expect_job(&job, changed, "session_locked", "a track past the pad centre");
+    }
+}
+
+/* A different track joins the short track to a pad centre: the router splits it. */
+static void test_split_stub(void)
+{
+    static const char split[] = "(net n2"
+        " (wire (path l0 2500 80000 -150000 54000 -150000) (type protect))"
+        " (wire (path l0 2500 54000 -150000 52500 -150000) (type protect))"
+        " (wire (path l0 2500 50000 -150000 52500 -150000) (type protect))"
+        " (wire (path l0 2500 52500 -150000 52500 -152000))";
+    const CpDsnWire wire = {{{MM(5.4), MM(15)}, {MM(8), MM(15)}}, 2U, MM(0.25), 0U, true};
+    CpDsnJob job = job_with_wire(wire);
+    change(original, "(net n2", "(net n2", split);
+    expect_job(&job, changed, NULL, "a split track to a pad centre");
+    check(result.wires == 10U, "only the joining track is new");
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(net n2", "50000 -150000 52500 -150000", "50000 -150300 52500 -150300");
+    expect_job(&job, changed, "session_locked", "a part beside the line");
+    change(draft, "(net n2", "50000 -150000 52500 -150000", "49000 -150000 52500 -150000");
+    expect_job(&job, changed, "session_locked", "a part past the centre");
+}
+
+/* Copper must reach into other copper with an end to be a connection. */
+static void test_touch(void)
+{
+    static const char end[] = "50000 -50000\n            58267";
+    CpDsnJob job = test_job();
+    change(original, "(net n0", end, "56200 -50000\n            58267");
+    expect_job(&job, changed, NULL, "a track beside its pad");
+    check((bool)(result.unrouted == 1U && open_nets[0] == 1U), "only the edges touch");
+    change(original, "(net n0", end, "54000 -50000\n            58267");
+    expect_job(&job, changed, NULL, "a track that ends in its pad");
+    check(result.unrouted == 0U, "the end is in the pad");
+}
+
+static void test_no_net(void)
+{
+    static CpDsnPad pads[JOB_PADS];
+    CpDsnJob job = test_job();
+    memcpy(pads, job_pads, sizeof pads);
+    pads[3].net = CP_BOARD_NONE;
+    pads[7].net = CP_BOARD_NONE;
+    job.pads = pads;
+    check((bool)(cp_dsn_job_check(&job, &error)
+                 && cp_ses_count(&job, &work, &result, &error) && result.connections == 3U
+                 && result.nets == 3U && result.skipped_nets == 0U), "pads without a net");
+    pads[6].net = CP_BOARD_NONE;
+    check((bool)(cp_ses_count(&job, &work, &result, &error) && result.connections == 2U
+                 && result.nets == 2U), "a net with one pad has no connection");
 }
 
 /* A zone that starts to the right of vias of other nets, on their layer. */
@@ -317,6 +499,10 @@ static void test_zone_edge(void)
     job.points = more_points;
     expect_job(&job, original, NULL, "a zone on vias of other nets");
     check(result.by_zones == 1U, "a connection by the smaller zone");
+    more_points[job_planes[0].first_point].x = 7100000;
+    more_points[job_planes[0].first_point + 3U].x = 7100000;
+    expect_job(&job, original, NULL, "a zone edge in a via");
+    check((bool)(result.by_zones == 1U && result.unrouted == 0U), "a via over the zone edge");
 }
 
 /* One track from the pad centre over the start of a locked track to its end. */
@@ -330,8 +516,8 @@ static void test_joined_centre(void)
     job.wire_count = JOB_WIRES;
     change(original, "(net n1", "(wire\n          (path l0 2500\n            52000 -101000\n"
            "            50000 -100000\n          )\n          (type protect)\n        )", joined);
-    memmove(design, changed, strlen(changed) + 1U);
-    change(design, "(net n1", "(wire\n          (path l0 2500\n            52000 -101000\n"
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(net n1", "(wire\n          (path l0 2500\n            52000 -101000\n"
            "            70000 -101000\n          )\n          (type protect)\n        )", "");
     expect_job(&job, changed, NULL, "a locked track that starts at the pad centre");
     check(result.wires == 9U, "that track is not new");
@@ -396,8 +582,8 @@ static void test_same_locked(void)
     expect_refused("session_locked", "a gap in a locked track");
     /* Join the first two tracks. */
     change(original, "(net n3", one, "");
-    memmove(design, changed, strlen(changed) + 1U);
-    change(design, "(net n3", "70005 -120000\n            100000 -120000",
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(net n3", "70005 -120000\n            100000 -120000",
            "70005 -120000\n            120000 -120000");
     check(accepted(&job, changed), "two locked tracks in one");
     check(result.wires == 9U, "a joined track is not new");
@@ -445,6 +631,11 @@ static void test_outline(void)
     change(original, "(net n0", "(net n0",
            "(net n0 (wire (path l2 2500 1250 -50000 1250 -60000))");
     check(accepted(&job, changed), "a track beside the edge");
+    change(original, "(net n0", "(net n0",
+           "(net n0 (wire (path l2 2500 1249 -50000 1249 -60000))");
+    check(accepted(&job, changed), "a track over the edge by the tolerance");
+    expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 1246 -50000"
+                  " 1246 -60000))", "session_outline");
     /* The hole in the board. */
     expect_change("(net n0", "(net n0", "(net n0 (wire (path l2 2500 100000 -172000"
                   " 100000 -174000))", "session_outline");
@@ -551,10 +742,10 @@ static void test_values(void)
     expect_change("(network_out", "(network_out", "(network_out ) (network_out",
                   "session_syntax");
     change(original, "(placement", "(place c0", "(place c7");
-    memmove(design, changed, strlen(changed) + 1U);
-    change(design, "(placement", "(place c1", "(place c0");
-    memmove(design, changed, strlen(changed) + 1U);
-    change(design, "(placement", "(place c7", "(place c1");
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(placement", "(place c1", "(place c0");
+    memcpy(draft, changed, strlen(changed) + 1U);
+    change(draft, "(placement", "(place c7", "(place c1");
     expect_refused("session_placement", "two footprints at the place of each other");
 }
 
@@ -616,6 +807,8 @@ static void test_syntax(void)
     expect_change("(net n1", "path l0 2500", "path l0 -2500", "session_syntax");
     expect_change("(host_version", "\"1\"", "\"1", "session_syntax");
     expect_change("(net n3", "(type protect)", "(type route)", "session_syntax");
+    expect_change("(placement", "(component i1\n      (place c1", "(component i0\n      (place c0",
+                  "session_placement");
     int written = snprintf(changed, sizeof changed, "%s)", original);
     check((bool)(written > 0 && !accepted(&job, changed)
                  && cp_text_is(error.reason, "session_syntax")), "text after the session");
@@ -645,10 +838,17 @@ static void test_limits(void)
                      && !cp_ses_check(&job, &session, &small, &result, &error)
                      && cp_text_is(error.reason, "session_limit")), "too much copper");
     }
+    CpSesWork small = work;
+    small.open_capacity = (uint32_t)JOB_NETS - 1U;
+    check((bool)(!cp_ses_count(&job, &small, &result, &error)
+                 && error.status == CP_STATUS_INPUT
+                 && cp_text_is(error.reason, "limit_exceeded")), "too many nets");
 }
 
 typedef void (*JobChange)(CpDsnJob *job);
 static CpDsnWire bad_wires[JOB_WIRES];
+static CpDsnVia bad_vias[1];
+static CpDsnCopper bad_copper[COUNT_OF(job_copper)];
 static CpDsnPad bad_pads[JOB_PADS];
 static CpDsnContour bad_contours[2];
 static CpBoardPoint bad_points[COUNT_OF(job_points)];
@@ -692,6 +892,25 @@ static void no_use(CpDsnJob *job)
 static void odd_origin(CpDsnJob *job) { job->origin.x = 50; }
 static void far_origin(CpDsnJob *job) { job->origin.y = CP_DSN_REACH_NM + CP_DSN_GRID_NM; }
 
+static void far_end(CpDsnJob *job) { bad_wires[1].ends[1].x = CP_DSN_REACH_NM + 1; job->wires = bad_wires; }
+static void far_low(CpDsnJob *job) { bad_wires[1].ends[0].y = -CP_DSN_REACH_NM - 1; job->wires = bad_wires; }
+static void far_via(CpDsnJob *job) { bad_vias[0].position.y = CP_DSN_REACH_NM + 1; job->vias = bad_vias; }
+static void far_pad(CpDsnJob *job) { bad_pads[7].position.x = CP_DSN_REACH_NM + 1; job->pads = bad_pads; }
+static void high_layer(CpDsnJob *job) { bad_copper[0].layers.bits[1] = 1U; job->copper = bad_copper; }
+static void two_points(CpDsnJob *job) { bad_copper[0].shape.point_count = 2U; job->copper = bad_copper; }
+static void thick_area(CpDsnJob *job) { bad_copper[0].shape.width = 1000; job->copper = bad_copper; }
+static void many_nets(CpDsnJob *job) { job->net_count = CP_DSN_MAX_RECORDS + 1; }
+static void many_points(CpDsnJob *job)
+{
+    static CpBoardPoint points[CP_DSN_MAX_SHAPE_POINTS + 1];
+    memcpy(points, job_points, sizeof job_points);
+    job->points = points;
+    job->point_count = COUNT_OF(points);
+    bad_copper[0].shape.first_point = 0U;
+    bad_copper[0].shape.point_count = CP_DSN_MAX_SHAPE_POINTS + 1;
+    job->copper = bad_copper;
+}
+
 static void test_jobs(void)
 {
     static const JobChange changes[] = {
@@ -699,11 +918,14 @@ static void test_jobs(void)
         negative_edge, missing_pads, missing_class, missing_via, missing_point,
         missing_net, unlocked_sensitive, no_width, double_copper, two_outlines, far_point,
         no_via, thin_class, thin_track, thin_via, track_layer, plane_layer, plane_net,
-        no_use, odd_origin, far_origin
+        no_use, odd_origin, far_origin, far_end, far_low, far_via, far_pad, high_layer,
+        two_points, thick_area, many_nets, many_points
     };
     for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
         CpDsnJob job = test_job();
         memcpy(bad_wires, job_wires, sizeof bad_wires);
+        memcpy(bad_vias, job_vias, sizeof bad_vias);
+        memcpy(bad_copper, job_copper, sizeof bad_copper);
         memcpy(bad_pads, job_pads, sizeof bad_pads);
         memcpy(bad_contours, job_contours, sizeof bad_contours);
         memcpy(bad_points, job_points, sizeof bad_points);
@@ -761,6 +983,11 @@ int main(int argc, char **argv)
     test_missing_locked();
     test_unlocked();
     test_count();
+    test_stubs();
+    test_two_stubs();
+    test_split_stub();
+    test_touch();
+    test_no_net();
     test_zone_edge();
     test_origin();
     test_same_locked();

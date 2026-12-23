@@ -80,6 +80,8 @@ static bool route(const CpDsnJob *job)
         {wires, SES_CAP, 0U, vias, SES_CAP, 0U, components, SES_CAP, 0U, 0U}
     };
     storage = fresh;
+    storage.session.line = 777U;
+    storage.session.net = 3U;
     log_text[0] = '\0';
     cp_error_clear(&error);
     return cp_freerouting_route(job, &request, &storage, &report, &error);
@@ -101,7 +103,11 @@ static void expect_failure(const char *mode, CpStatus status, const char *reason
     bool routed = route(&job);
     check((bool)(!routed && error.status == status && cp_text_is(error.reason, reason)), mode);
     check((bool)(report.outcome == CP_ROUTER_FAILED && storage.session.wire_count == 0U
-                 && storage.session.via_count == 0U), "no tracks after a failure");
+                 && storage.session.via_count == 0U && report.copper.nets == 0U
+                 && report.copper.connections == 0U), "no tracks after a failure");
+    check((bool)(status != CP_STATUS_TOOL || strncmp(reason, "router_", 7U) != 0
+                 || (storage.session.line == 0U && storage.session.net == CP_BOARD_NONE)),
+          "no position without a session");
     check(only(2U), "no file stays after a failure");
 }
 
@@ -152,6 +158,7 @@ static void test_failures(void)
     expect_failure("broken", CP_STATUS_TOOL, "router_result");
     expect_failure("long", CP_STATUS_TOOL, "router_result_unreadable");
     expect_failure("unwritten", CP_STATUS_TOOL, "router_result");
+    expect_failure("other-state", CP_STATUS_TOOL, "router_result");
     expect_failure("cancelled", CP_STATUS_TOOL, "router_result");
     if (moved != NULL) {
         moved[3] = '9';
@@ -241,16 +248,33 @@ static void test_requests(void)
     request = good;
     job.layer_count = 0U;
     check((bool)(!route(&job) && error.status == CP_STATUS_INPUT), "a bad job");
-    /* Nothing to route is not a complete route, and it needs no router. */
+    request.timeout_ms = 99U;
+    check((bool)(!route(&job) && error.status == CP_STATUS_INPUT), "a bad job and a short time");
     job = test_job();
+    check((bool)(!route(&job) && cp_text_is(error.reason, "invalid_timeout")), "short time");
+    request = good;
+    /* No net is for the router: nothing was examined, so that is not a success. */
     for (size_t i = 0U; i < (size_t)JOB_NETS; ++i) {
         closed_nets[i].net_class = 1U;
     }
     job.nets = closed_nets;
     job.wire_count--;
     request.program = "freerouting";
+    check((bool)(!route(&job) && cp_text_is(error.reason, "no_nets")
+                 && report.outcome == CP_ROUTER_FAILED), "no net for the router");
+    /* The only net for the router is complete. It needs no router. */
+    CpDsnWire tracks[JOB_WIRES];
+    memcpy(tracks, job_wires, sizeof tracks);
+    tracks[4].net = 0U;
+    tracks[4].ends[0] = job_pads[0].position;
+    tracks[4].ends[1] = job_pads[6].position;
+    tracks[4].locked = true;
+    closed_nets[0].net_class = 0U;
+    job.wires = tracks;
+    job.wire_count++;
     check((bool)(route(&job) && report.outcome == CP_ROUTER_NOTHING
-                 && report.copper.connections == 0U), "nothing to route");
+                 && report.copper.connections == 0U && report.copper.nets == 1U
+                 && report.copper.skipped_nets == 3U), "nothing to route");
     request = good;
     check(only(2U), "no file stays after a refused request");
 }
@@ -283,6 +307,16 @@ static void test_result_file(void)
     }
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check((bool)!result_ok(bad[i]), bad[i]);
+    }
+    /* The reader permits 60 levels. The first level is the object. */
+    for (size_t levels = 59U; levels <= 60U; ++levels) {
+        char deep[256] = "{\"a\":";
+        size_t at = strlen(deep);
+        memset(&deep[at], '[', levels);
+        memset(&deep[at + levels], ']', levels);
+        (void)snprintf(&deep[at + 2U * levels], sizeof deep - at - 2U * levels, ",%s",
+                       &good[1]);
+        check((bool)(result_ok(deep) == (levels == 59U)), "a deep result file");
     }
 }
 
