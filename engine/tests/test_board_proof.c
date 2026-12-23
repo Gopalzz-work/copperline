@@ -897,6 +897,35 @@ static void test_unused_ends(void)
     check(problem(CP_PROOF_RULE_ORDER, "via_dangling") != NULL, "a via on another layer");
 }
 
+/* KiCad calculates "||" before "&&". */
+static void test_mixed_operators(void)
+{
+    static const struct {
+        const char *expression;
+        bool plain;
+    } cases[] = {
+        {"A.x == '1' && A.c == '2' || A.z == '3'", false},
+        {"A.x == '1' || A.c == '2' && A.z == '3'", false},
+        {"(A.x == '1' && A.c == '2') || A.z == '3'", true},
+        {"A.x == '1' && (A.c == '2' || A.z == '3') && !A.e('x')", true},
+        {"(A.x == '1' && (A.c == '2') || A.z == '3')", false},
+        {"A.x == '1 || 2' && A.c == '('", true}, {"A.x == '1' || A.c == '&&'", true},
+        {"A.x == '1')", false}, {"(((((((((((((((((((((((((((((((((A.x", false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t k = 0U; k < 2U; ++k) {
+            (void)snprintf(scratch, sizeof scratch, k == 0U
+                ? V "(rule a (condition \"%s\") (constraint clearance (min 1mm)))\n"
+                : V "(rule a (constraint assertion \"%s\"))\n", cases[i].expression);
+            reset();
+            set_rules(scratch);
+            judge_needs();
+            check((problem(CP_PROOF_RULE_ORDER, k == 0U ? "clearance" : "assertion") == NULL)
+                  == cases[i].plain
+                  && (result.verdict == CP_PROOF_PASS) == cases[i].plain, cases[i].expression);
+        }
+    }
+}
+
 static void test_unused_rules(void)
 {
     static const struct {
@@ -908,6 +937,8 @@ static void test_unused_rules(void)
          "items_not_allowed"},
         {"(condition \"L == 'F.Cu'\") (constraint disallow via)", "disallow",
          "items_not_allowed"},
+        {"(condition \"L == 'B.Cu'\") (constraint assertion \"A.Width > 1mm\")",
+         "assertion", "assertion_failure"},
         {"(condition \"B.Type == 'Pad'\") (constraint assertion \"A.Width > 1mm\")",
          "assertion", "assertion_failure"}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -990,6 +1021,41 @@ static void add_own_finding(Sample *s, const char *rule)
         "\"uuid\":\"11111111-0000-4000-8000-000000000001\"}]}", rule);
     finish(s, "", true);
     check(read(s), rule);
+}
+
+/* KiCad does not stop at an error in an assertion, so a copy of it is a condition
+ * too. */
+static void test_assertion(void)
+{
+    static const char *const words[] = {"(rule a", "# end",
+        "(condition \"A.Width > 1\")\n\t(constraint assertion \"A.Type == A.Type\")",
+        "(condition \"A.Drill < 2mm\")", "(rule \"" CP_DRC_CANARY_NAME "\""};
+    static const char text[] = V "(rule a (constraint assertion\n# one\n\"A.Width > 1\"\n)"
+        " (constraint assertion \"A.Drill < 2mm\"))\n# end\n";
+    static const struct {
+        const char *assertion;
+        const char *type;
+    } cases[] = {{"\"L == 'F.Cu'\"", "assertion"}, {"\"A.Width == B.Width\"", "assertion"},
+                 {"\"A.Name == '\\B'\"", "assertion"}, {"\"A.Width > 1mm\"", NULL}};
+    static const char *const unknown[] = {"", "A.Width", "\"1 == 1\" \"1 == 1\"", "(min 1mm)"};
+    check(in_order(write_file(text, CP_RULES_AS_SAVED), words, 5U), "the copies of assertions");
+    check(strstr(write_file(text, CP_RULES_STRICTEST), "A.Type == A.Type") == NULL,
+          "one file is sufficient");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint assertion %s))\n",
+                       cases[i].assertion);
+        reset();
+        set_rules(scratch);
+        judge_needs();
+        check((problem(CP_PROOF_RULE_ORDER, "assertion") != NULL) == (cases[i].type != NULL),
+              cases[i].assertion);
+    }
+    for (size_t i = 0U; i < sizeof unknown / sizeof unknown[0]; ++i) {
+        (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint assertion %s))\n",
+                       unknown[i]);
+        set_rules(scratch);
+        check(!rules.understood, unknown[i]);
+    }
 }
 
 static void test_class_order(void)
@@ -1461,7 +1527,7 @@ static void test_copies(void)
         "(zone (net \"B\") (attr (teardrop (type padvia))) (filled_polygon"
         " (layer \"F.Cu\") (pts (xy 5 5))))\n");
     static const char *const canary[] = {"(xy 5 5)", ("(footprint \"" CP_DRC_CANARY_NAME),
-        CP_DRC_CANARY_UUID, "fca7a1a", "fca7a1d", ")\n)\n"};
+        CP_DRC_CANARY_UUID, "fca7a1a", "fca7a1b", ")\n)\n"};
     static const char *const fills[] = {
         "(footprint \"f\"  (pad \"1\"  (size 1 1))", "(gr_poly (pts (xy 1 1) (xy 2 2))",
         "(layer \"F.Cu\") (net \"A\") (uuid \"22222222-0000-4000-8000-000000000001\"))",
@@ -1799,6 +1865,8 @@ int main(void)
     test_rule_scope();
     test_unused_rules();
     test_unused_ends();
+    test_mixed_operators();
+    test_assertion();
     test_variables();
     test_class_order();
     test_microvia();

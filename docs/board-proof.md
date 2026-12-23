@@ -60,11 +60,13 @@ One wrong word in the custom rules file disables the rules, and KiCad gives no m
 
 Copperline gives KiCad a copy of the board with one more footprint and a copy of the rules with one more rule. The footprint has no pad and no shape. The rule is an assertion that is false for this footprint only, and it is the **last** rule. If KiCad reports it, KiCad compiled all rules before it.
 
+KiCad does not stop at an error in an assertion, for example a number without a unit. The assertion is then true for each object. So Copperline also writes each assertion as the condition of a rule without an effect, before the canary. KiCad stops at an error in a condition, and the canary does not fire.
+
 The footprint is not in the schematic, so KiCad must also report it as an extra footprint. Without this finding, KiCad did not compare the board with the schematic. KiCad writes an empty list and no error when it cannot read the schematic.
 
 The findings of the canary are not in the result. A board or a rules file that already uses the name `copperline_canary` or its UUID is refused with `canary_name_used`.
 
-The canary does not show that a rule matches the objects that its author had in mind. A condition with a wrong net class name is correct for KiCad and matches nothing.
+The canary does not show that a rule matches the objects that its author had in mind. A condition with a wrong net class name is correct for KiCad and matches nothing. The same is true for a wrong value or a condition such as `!A.Type == 'Via'`.
 
 ## Strictest limit
 
@@ -111,7 +113,11 @@ KiCad also gives some rules less than their condition needs. The comparison is t
 | The condition uses | Constraints |
 | --- | --- |
 | The second object, `B` or `AB` | `track_width`, `track_segment_length`, `hole_size`, `annular_width`, `via_diameter`, `via_dangling`, `text_height`, `text_thickness`, `length`, `skew`, `via_count`, `diff_pair_gap`, `diff_pair_uncoupled`, `bridged_mask`, `disallow`, `assertion` |
-| The layer, `L` | `edge_clearance`, `hole_size`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `annular_width`, `via_diameter`, `via_dangling`, `via_count`, `disallow` |
+| The layer, `L` | `edge_clearance`, `hole_size`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `annular_width`, `via_diameter`, `via_dangling`, `via_count`, `disallow`, `assertion` |
+
+An assertion must not use `B`, `AB` or `L` in its own expression, for the same reason.
+
+KiCad calculates `||` before `&&`. So `X && Y || Z` is `X && (Y || Z)` for KiCad, and a rule for two cases can match nothing. Copperline reports `rule_order` for a condition or an assertion that has the two operators without brackets between them. Write `(X && Y) || Z`.
 
 The list `(layer ...)` of a rule has no effect for some layers, and KiCad gives no message. Copperline reports `rule_order` for each list that is not permitted:
 
@@ -188,7 +194,8 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 ## Known limits
 
 - The proof does not replace a check of the manufacturer's limits or a measurement of the filled copper.
-- Copperline does not change a rule condition, so a rule with a wrong name, which matches nothing, stays invisible.
+- Copperline does not change a rule condition, so a rule with a wrong name or value, which matches nothing, stays invisible.
+- The minimum clearance of the silkscreen in the board settings is only for two silkscreen objects in KiCad. A clearance to copper or to the solder mask needs a custom rule.
 - The copied areas have no UUID of their own for a teardrop, so `objects` has `null` for it.
 - A board with two rules for `length`, `skew`, `via_count` or `diff_pair_uncoupled` cannot get `pass` yet, also if the rules are for different nets. Copperline cannot prove that no object matches both conditions.
 - The two nets of a differential pair must have the same net classes. If they do not, KiCad can use the limit of a `diff_pair_gap` rule for the other net. Copperline does not find this.

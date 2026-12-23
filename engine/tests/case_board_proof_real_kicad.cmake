@@ -254,6 +254,46 @@ elseif(PART STREQUAL "broken-rules")
   expect(broken fail "rules_not_loaded|proof.kicad_dru|||")
   string(JSON passed LENGTH "${json}" checks passed)
   cp_assert_eq("${passed}" "0" "no check passed with a broken rules file")
+  # An assertion needs a unit too. KiCad does not stop at this error, and the
+  # assertion is then true for each track.
+  foreach(value 1mm 1)
+    make_project(assertion-${value} RULES
+      "${rule_start}(rule \"width\" (condition \"A.Type == 'Track'\") (constraint assertion \"A.Width >= ${value}\"))\n")
+    run_kicad("${base}/assertion-${value}")
+    file(READ "${base}/assertion-${value}/report.json" report)
+    prove(assertion-${value})
+    if(value STREQUAL "1mm")
+      expect(assertion-1mm fail "violations|assertion_failure|3||")
+    elseif(report MATCHES "\"type\": \"assertion_failure\"")
+      message(FATAL_ERROR "KiCad now finds the assertion: ${report}")
+    else()
+      expect(assertion-1 fail "rules_not_loaded|proof.kicad_dru|||")
+    endif()
+  endforeach()
+  # KiCad calculates "||" before "&&", so the first rule matches no track.
+  foreach(name mixed brackets)
+    set(first "A.Type == 'Via' && A.Layer == 'F.Cu'")
+    if(name STREQUAL "brackets")
+      set(first "(${first})")
+    endif()
+    make_project(${name} RULES
+      "${rule_start}(rule \"width\" (condition \"${first} || A.Layer == 'F.Cu'\") (constraint track_width (min 5mm)))\n")
+    prove(${name})
+    if(name STREQUAL "mixed")
+      expect(mixed not_checked "rule_order|track_width|||")
+    else()
+      expect(brackets fail "violations|track_width|2||")
+    endif()
+  endforeach()
+  # The test footprint gives no finding of its own.
+  make_project(no-text RULES "${rule_start}(rule \"text\" (layer outer) (constraint disallow text))\n")
+  prove(no-text)
+  expect(no-text pass)
+  # KiCad gives an assertion only the first layer of a via.
+  make_project(via-layer RULES
+    "${rule_start}(rule \"via\" (condition \"L == 'B.Cu'\") (constraint assertion \"A.Type != 'Via'\"))\n")
+  prove(via-layer)
+  expect(via-layer not_checked "rule_order|assertion|||")
 elseif(PART STREQUAL "ignored")
   # B6: a mandatory check is ignored, and then a violation is excluded.
   track(narrow 1 A 18 10 22 0.05)

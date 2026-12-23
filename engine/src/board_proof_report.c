@@ -132,7 +132,7 @@ static const struct {
     {"rules_not_understood",
      "Copperline cannot compare the limits, because the rules file has an unknown form at this line."},
     {"rule_order",
-     "Copperline cannot prove the strictest limit of this constraint. Use values with a unit and one severity, one rule for a length, skew or via count, and the conditions that docs/board-proof.md permits."},
+     "Copperline cannot prove the strictest limit of this constraint. Use values with a unit and one severity, one rule for a length, skew or via count, brackets between && and ||, and the conditions that docs/board-proof.md permits."},
     {"stricter_not_run", "The check with the strictest limits did not run."},
     {"stricter_not_loaded",
      "KiCad did not apply the rules of the check with the strictest limits."},

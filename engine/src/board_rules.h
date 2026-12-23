@@ -51,6 +51,10 @@ typedef struct {
     CpRuleValue max;
     /* The skew option for the two tracks of a differential pair. */
     bool within_pairs;
+    /* The expression of an assertion with its quotes. */
+    CpRuleSpan test;
+    /* KiCad can calculate this expression in another way than it looks. */
+    bool unsafe_test;
 } CpRuleConstraint;
 
 typedef enum {
@@ -87,6 +91,8 @@ typedef struct {
     /* The condition uses the second object, or the layer. */
     bool second;
     bool by_layer;
+    /* The condition has "&&" and "||" without brackets. See docs/board-proof.md. */
+    bool mixed;
     /* The list of layers is "outer" or "F.Cu". */
     bool front;
     size_t line;
@@ -220,7 +226,9 @@ void cp_rules_write_classes(const CpRulesClasses *classes, CpSink *sink);
 
 /* The three rules files of the checks. */
 typedef enum {
-    /* The file of the user without a change, and then the canary. */
+    /* The file of the user without a change, then a copy of each assertion as a
+     * condition, and then the canary. KiCad stops at an error in a condition, but
+     * not at an error in an assertion. */
     CP_RULES_AS_SAVED = 0,
     /* Without the limits of the custom rules, so the limits of the net classes
      * and the board are active. It has the rules for the classes too. */

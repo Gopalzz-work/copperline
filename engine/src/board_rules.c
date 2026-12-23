@@ -32,7 +32,7 @@ enum {
 };
 
 static const RuleType types[] = {
-    {"assertion", CP_RULE_OTHER, UNIT_NONE, ONE, CP_RULE_SCOPE_ANY},
+    {"assertion", CP_RULE_OTHER, UNIT_NONE, ONE | LAYER, CP_RULE_SCOPE_ANY},
     {"clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
     {"creepage", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_NETS},
     {"hole_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
@@ -378,39 +378,6 @@ static bool read_limit(Reader *r, CpRuleConstraint *c)
     return unknown(r);
 }
 
-/* start is the opening bracket of the list. */
-static bool read_constraint(Reader *r, size_t start)
-{
-    CpRules *rules = r->rules;
-    static const CpRuleConstraint none = {0};
-    CpRuleConstraint *c = NULL;
-    if (rules->constraint_count == (size_t)CP_RULES_MAX_CONSTRAINTS) {
-        return limit(r);
-    }
-    c = &rules->constraints[rules->constraint_count];
-    *c = none;
-    if (!expect(r, CP_BOARD_SYMBOL)
-        || !find_type(r->lexer.text, token_span(r), &c->type)) {
-        return unknown(r);
-    }
-    c->kind = types[c->type].kind;
-    c->rule = rules->rule_count;
-    if (c->kind == CP_RULE_LIMIT) {
-        if (!read_limit(r, c)) {
-            return false;
-        }
-    } else {
-        (void)advance(r);
-        if (!skip_rest(r)) {
-            return false;
-        }
-    }
-    c->body.start = start;
-    c->body.len = r->token.start + 1U - start;
-    rules->constraint_count++;
-    return true;
-}
-
 /* Rules */
 
 static bool read_severity(Reader *r, CpRule *rule)
@@ -550,6 +517,52 @@ static bool uses_variable(const char *text, CpRuleSpan condition, // NOLINT(bugp
     return found;
 }
 
+/* The operator "&&" or "||" in each level of brackets, or 0. */
+enum { MAX_BRACKETS = 32 };
+
+typedef struct {
+    char operators[MAX_BRACKETS];
+    size_t depth;
+    /* A level has the two operators, or the brackets have an unknown form. */
+    bool mixed;
+} Brackets;
+
+static void add_character(Brackets *b, char c)
+{
+    if (c == '(') {
+        if (b->depth + 1U == (size_t)MAX_BRACKETS) {
+            b->mixed = true;
+            return;
+        }
+        b->depth++;
+        b->operators[b->depth] = '\0';
+    } else if (c == ')') {
+        b->mixed = (bool)(b->mixed || b->depth == 0U);
+        b->depth -= b->depth > 0U ? 1U : 0U;
+    } else if (c == '&' || c == '|') {
+        const char first = b->operators[b->depth];
+        b->mixed = (bool)(b->mixed || (first != '\0' && first != c));
+        b->operators[b->depth] = c;
+    }
+}
+
+/* KiCad calculates "||" before "&&", but most languages do the opposite. So the
+ * two in one pair of brackets give another rule than the author reads. */
+static bool is_mixed(const char *text, CpRuleSpan condition)
+{
+    Brackets brackets = {{0}, 0U, false};
+    bool quoted = false;
+    for (size_t i = 0U; i < condition.len; ++i) {
+        const char c = text[condition.start + i];
+        if (c == '\'') {
+            quoted = (bool)!quoted;
+        } else if (!quoted) {
+            add_character(&brackets, c);
+        }
+    }
+    return brackets.mixed;
+}
+
 /* The two nets of a pair have different names, but normally the same class. */
 static CpRuleScope find_scope(const char *text, CpRuleSpan condition)
 {
@@ -578,21 +591,79 @@ static void read_expression(const char *text, CpRuleSpan expression, CpRule *rul
     rule->second = (bool)(!plain || uses_variable(text, inner, "b")
                           || uses_variable(text, inner, "ab"));
     rule->by_layer = (bool)(!plain || uses_variable(text, inner, "l"));
+    rule->mixed = (bool)(!plain || is_mixed(text, inner));
 }
 
-/* The list has one string. Comments can be around it. */
-static bool read_condition(Reader *r, size_t start, CpRule *rule)
+/* The expression of a condition or an assertion. Comments can be around it. */
+static bool read_string(Reader *r, CpRuleSpan *expression)
 {
-    CpRuleSpan expression = {0U, 0U};
-    if (rule->condition.len != 0U || advance(r) == CP_BOARD_CLOSE) {
+    if (advance(r) == CP_BOARD_CLOSE) {
         return unknown(r);
     }
     if (r->token.kind == CP_BOARD_STRING) {
-        expression = token_span(r);
+        *expression = token_span(r);
         (void)advance(r);
     }
-    if (r->token.kind != CP_BOARD_CLOSE) {
+    return (bool)(r->token.kind == CP_BOARD_CLOSE || unknown(r));
+}
+
+/* KiCad gives an assertion one object and the first layer of this object. */
+static bool read_assertion(Reader *r, CpRuleConstraint *c)
+{
+    CpRule rule = {0};
+    if (!read_string(r, &c->test)) {
+        return false;
+    }
+    read_expression(r->lexer.text, c->test, &rule);
+    c->unsafe_test = (bool)(rule.second || rule.by_layer || rule.mixed);
+    return true;
+}
+
+/* start is the opening bracket of the list. */
+static bool read_constraint(Reader *r, size_t start)
+{
+    CpRules *rules = r->rules;
+    static const CpRuleConstraint none = {0};
+    CpRuleConstraint *c = NULL;
+    if (rules->constraint_count == (size_t)CP_RULES_MAX_CONSTRAINTS) {
+        return limit(r);
+    }
+    c = &rules->constraints[rules->constraint_count];
+    *c = none;
+    if (!expect(r, CP_BOARD_SYMBOL)
+        || !find_type(r->lexer.text, token_span(r), &c->type)) {
         return unknown(r);
+    }
+    c->kind = types[c->type].kind;
+    c->rule = rules->rule_count;
+    if (c->kind == CP_RULE_LIMIT) {
+        if (!read_limit(r, c)) {
+            return false;
+        }
+    } else if (cp_text_is(types[c->type].name, "assertion")) {
+        if (!read_assertion(r, c)) {
+            return false;
+        }
+    } else {
+        (void)advance(r);
+        if (!skip_rest(r)) {
+            return false;
+        }
+    }
+    c->body.start = start;
+    c->body.len = r->token.start + 1U - start;
+    rules->constraint_count++;
+    return true;
+}
+
+static bool read_condition(Reader *r, size_t start, CpRule *rule)
+{
+    CpRuleSpan expression = {0U, 0U};
+    if (rule->condition.len != 0U) {
+        return unknown(r);
+    }
+    if (!read_string(r, &expression)) {
+        return false;
     }
     rule->condition.start = start;
     rule->condition.len = r->token.start + 1U - start;

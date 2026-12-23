@@ -88,6 +88,7 @@ static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
     return (bool)(rule->scope < cp_rules_type_scope(c->type)
                   || (rule->second && cp_rules_type_is(c->type, CP_RULE_ONE_OBJECT))
                   || cp_rules_type_is(c->type, CP_RULE_NEVER)
+                  || rule->mixed || c->unsafe_test
                   || wrong_layer(rule, c->type) || wrong_end(c));
 }
 
@@ -255,6 +256,19 @@ static void put_sorted(const Writer *w, CpRulesWork *work, bool minimum)
     }
 }
 
+/* Each assertion as a condition that has no effect. */
+static void put_tests(const Writer *w)
+{
+    for (size_t i = 0U; i < w->rules->constraint_count; ++i) {
+        const CpRuleSpan test = w->rules->constraints[i].test;
+        if (test.len > 0U) {
+            cp_sink_text(w->sink, "\n(rule \"" CP_DRC_CANARY_NAME "_syntax\"\n\t(condition ");
+            cp_sink_bytes(w->sink, w->text + test.start, test.len);
+            cp_sink_text(w->sink, ")\n\t(constraint assertion \"A.Type == A.Type\")\n)\n");
+        }
+    }
+}
+
 static void put_canary(CpSink *sink)
 {
     cp_sink_text(sink,
@@ -275,6 +289,7 @@ void cp_rules_write(const char *text, size_t len, const CpRules *rules,
     }
     if (file == CP_RULES_AS_SAVED) {
         cp_sink_bytes(sink, text, len);
+        put_tests(&w);
         put_canary(sink);
         return;
     }

@@ -258,15 +258,15 @@ static void put_property(CpSink *sink, const char *name, const char *value,
         "\") (effects (font (size 1 1) (thickness 0.15))))\n");
 }
 
-/* The footprint has no pad and no shape, so it changes no other check. */
+/* The footprint has no pad and no shape. KiCad names the objects of a finding
+ * for these two texts only, so the footprint has no others. A finding with a name
+ * of the canary is not in the result. */
 static void put_canary(CpSink *sink)
 {
     cp_sink_text(sink, "\n\t(footprint \"" CP_DRC_CANARY_NAME
         "\" (layer \"F.Cu\") (uuid \"" CP_DRC_CANARY_UUID "\") (at 0 0)\n");
     put_property(sink, "Reference", CP_DRC_CANARY_NAME, "a");
     put_property(sink, "Value", "", "b");
-    put_property(sink, "Datasheet", "", "c");
-    put_property(sink, "Description", "", "d");
     cp_sink_text(sink, "\t)\n");
 }
 
