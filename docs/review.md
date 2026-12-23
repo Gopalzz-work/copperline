@@ -46,11 +46,11 @@ All paths are relative to the directory of the review file and stay in it. Links
 - `kind` is `part`, `profile`, `model`, `library`, `file` or `evidence`.
 - Three inputs always exist. `requirements` is the requirements file. `design` is each project file except `copperline-toolchain.json` and `copperline-upgrade.json`. `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
-- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again.
+- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. An `outcome` stays after a changed limit, but the row gets another digest, so its approvals and waivers are obsolete.
 - The hashes in `inputs` of a result are those at the time of the evidence.
 - `after` names earlier items only.
 - `project` is a directory next to the review file, not a link, with a KiCad project file. `copperline tx --recover` finds the review there.
-- The names `requirements`, `design`, `toolchain` and `schematic` are reserved. The name of an input or item has letters, digits, `.`, `_` and `-` only.
+- The names `requirements`, `design`, `toolchain`, `schematic` and `all` are reserved. The name of an input or item has letters, digits, `.`, `_` and `-` only.
 - A number is a text, for example `"5.01"`, with 6 digits or less after the point. A measured result needs `tool`.
 - Each result and each item needs 1 to 16 inputs. Without an input, a change cannot make it obsolete.
 - `title` and `risk` cannot be empty. A result that no requirement, case and method has is an error (`unknown_result`).
@@ -87,6 +87,7 @@ SHA-256 with one line for each value (`cp_sha256_line`).
 
 - **Row:** `row`, key, requirement digest, original state, reason, `reason` of the outcome, measured value, current evidence hash, and the name and current hash of each input of the result.
 - **Requirement digest:** subject, measurement, minimum, maximum, and for each condition of the case its name, minimum, maximum and load mode. Thus a waiver for old limits or conditions does not accept a result for new ones.
+- **`requirement_sha256`:** the same lines without the minimum and the maximum of the requirement.
 - **Item:** `item`, name, title, risk, `inputs`, each input with its current hash, `rows`, the digest of each row that depends on one of these inputs, `after`, and the digest of each item in `after`.
 - **Manifest:** `copperline.review.v1`, the hash of the review file, `inputs`, each input with its hash, `evidence`, each evidence path with its current hash, `rows`, and each row digest.
 - **`design`:** the hash and the name of each file, sorted by name. **`toolchain`:** `toolchain`, version, commit, and the fingerprints of the symbols and footprints. Without a record it is one line, `toolchain absent`.
@@ -122,11 +123,38 @@ The item `schematic` is after each other item.
 - `blocking` has each item and each row that prevents the approval. `later` has the checks for the production stage.
 - An item has its `decision`. `person` and `key` are there only with a proof. `claimed_reviewer` is the name in the record.
 - `changed_inputs` of a `superseded` item has each input with another hash than a result recorded. A record has no hashes of inputs, so this is `null` when no result shows the change.
-- A `waiver` that does not apply has `"valid": false` and a `problem`: `result_changed`, `waiver_expired` or `not_necessary`.
+- A `waiver` that does not apply has `"valid": false` and a `problem`: `result_changed`, `date_not_permitted`, `waiver_expired` or `not_necessary`.
 - `refused` has each approval and waiver without a proof.
 - `next` is a command that helps now, or `null`.
 
-The commands that record a decision are not available. Until the method in [Authority](#authority) is there, no record has a proof, and each revision is a draft.
+### Commands for a decision
+
+| Command, after `copperline review <file>` | Necessary | Optional |
+| --- | --- | --- |
+| `--approve all\|<item>...` | `--manifest`, `--person` | `--reason` |
+| `--waive <row>` | `--manifest`, `--person`, `--reason`, `--risk`, `--expires <date>\|revision` | |
+| `--reject <item>...` | `--person`, `--reason` | `--manifest` |
+| `--reopen <item-or-row>...` | `--person`, `--reason` | `--manifest` |
+| `--sign <number>` | `--key` | |
+
+The first four read the review again, check the rules and add exactly one record. They never write to the project or to the review file. The report (`copperline.review-record.v1`) has the number, the file and the targets with their digests, and `next`.
+
+- `--manifest` is the digest in the report that the person saw. If a file changed after that, the command stops with exit 4 (`stale_manifest`).
+- `all` is each item. It never includes a waiver.
+- An approval and a waiver have no effect until the person signs them: `has_effect` is false and `signature` is `missing`.
+- `--sign` checks the record again with the same rules. It writes the text for the person to standard error: the manifest, each target with its risk, each result that is not a calculated pass, and what changed after the last signed decision. Control characters and characters that change the direction of a text are visible as `\u` escapes.
+- `--sign` stops with `signing_not_available` until the method in [Authority](#authority) is there. Until then no record has a proof, and each revision is a draft.
+- The MCP server has no tool that adds a decision.
+
+| Exit | `reason` |
+| --- | --- |
+| 1 | `write_failed`: the history is as it was. `not_confirmed`: the record is in the history, but the storage did not confirm it. |
+| 2 | `usage`, `unknown_target`, `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded` |
+| 3 | `approval_blocked`: a result blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`, `signature_refused` |
+| 4 | `stale_manifest`, `target_changed`, `history_changed`, `record_changed`: the record changed while the person read it |
+| 7 | `signing_not_available`, `display_failed` |
+
+With an exit of 2, 3 or 4, no record was added. `signature_refused` and `record_changed` come after the signature.
 
 ## History
 
@@ -144,15 +172,16 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 
 | Action | Targets | Needs a person |
 | --- | --- | --- |
-| `approve` | One or more items. Not possible while a row blocks `schematic`. | yes |
+| `approve` | One or more items. `schematic` is not possible while a row blocks it. | yes |
 | `waive` | Exactly one row that is `fail` or `not_checked`. Needs `reason`, `risk` and `expires`: a date, or `revision` for this manifest only. | yes |
 | `reject` | One or more items, with `reason` | no, because it removes authority only |
 | `reopen` | One or more items or waivers, with `reason` | no |
 
 - A waiver is for a row only. Therefore a damaged history, a refused path, an open transaction or a missing proof of a person cannot be waived.
 - An approval without a valid proof stays in the history, and the report lists it in `refused`. It never changes the state of an item.
-- A waiver of a row with `missing_result` or `stale_requirement` has `expires` = `revision`. A row without evidence has no input that a change can make stale, so a date is not permitted (`date_not_permitted`).
+- A waiver of a row with `missing_result` or `stale_requirement` has `expires` = `revision`. A row without evidence has no input that a change can make stale, so a date is not permitted (`date_not_permitted`). The same applies to each other row without a result. The rule applies when the command makes the record and when the review uses it.
 - A reopening does not change project files.
+- An approval is for exact bytes. If a file changes and then gets its old bytes back, the old approval is valid again. After a reopening it is not, and the item needs a new approval.
 - An interrupted command can leave `0003.new-0`. The history ignores it, and the next record removes it.
 - Git can change the line ends of a record on Windows, and the history is then damaged. Put `*.decisions/** -text` in `.gitattributes`.
 - `copperline tx --recover` first adds a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
@@ -164,7 +193,7 @@ An SSH signature proves an approval or a waiver. The private key has a password 
 
 1. The person makes one key: `ssh-keygen -t ed25519 -f <key>`, with a password.
 2. An administrator puts the public key in the list of approvers. This is necessary one time for each computer that checks approvals.
-3. An agent or the person prepares a record: `copperline review <file> --approve all --person <name>`. It has no effect yet.
+3. An agent or the person prepares a record: `copperline review <file> --approve all --manifest <digest> --person <name>`. It has no effect yet.
 4. The person runs `copperline review <file> --sign <number> --key <key>` in a terminal. It shows the manifest, the items, the waiver and the risks, and then `ssh-keygen` asks for the password. The signature is in `<number>.json.sig`.
 
 | Rule | Reason |
@@ -182,6 +211,7 @@ An SSH signature proves an approval or a waiver. The private key has a password 
 
 | Test | Evidence |
 | --- | --- |
-| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, and a bounded random dependency graph with its own oracle |
-| `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. Each command leaves all files as they were |
+| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, each refusal of a decision, the signature with a source and a signer of the test, and a bounded random dependency graph with its own oracle |
+| `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. A command without a decision leaves all files as they were, and a decision adds one record only |
+| `unit_mcp` | No tool and no parameter of the MCP server can add a decision |
 | `fuzz_replay` | The reader of the review file (`review-json`) |
