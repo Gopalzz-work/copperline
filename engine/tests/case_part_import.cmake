@@ -535,6 +535,30 @@ foreach(arguments IN ITEMS "" "${source}/regulator-request.json"
 endforeach()
 cp_run_no_cli("${base}/empty" "${base}/cwd" out err result import)
 cp_expect_error("${result}" "${out}" 2 invalid_input usage "no import kind")
+
+# An agent that reads only the error must find each command of the help text.
+# Only roundtrip is not in the list, because it has its own usage error.
+cp_run_no_cli("${base}/empty" "${base}/cwd" help err result --help)
+cp_assert_eq("${result}" "0" "main help")
+string(REGEX MATCHALL "copperline (inspect|mcp|check [a-z]+|import [a-z]+) "
+  commands "${help}")
+list(REMOVE_DUPLICATES commands)
+list(LENGTH commands count)
+list(FIND commands "copperline import part " position)
+if(count LESS 7 OR position EQUAL -1)
+  message(FATAL_ERROR "the help text names only these commands: ${commands}")
+endif()
+foreach(arguments IN ITEMS "bogus" "--bogus" "imports;part" "inspect;--bogus")
+  cp_run_no_cli("${base}/empty" "${base}/cwd" out err result ${arguments})
+  string(JSON recovery GET "${out}" error recovery)
+  foreach(command IN LISTS commands)
+    string(FIND "${recovery}" "${command}" position)
+    if(position EQUAL -1)
+      message(FATAL_ERROR
+        "'${arguments}': the error does not name '${command}': ${recovery}")
+    endif()
+  endforeach()
+endforeach()
 import_refuse("no request" missing_file request "${base}/no-such-file.json"
   --as-of "${day}")
 foreach(item IN ITEMS

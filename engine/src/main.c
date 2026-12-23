@@ -72,6 +72,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check part <record.json> | "
         "copperline check stock <request.json> | "
         "copperline check reference <file.json> | "
+        "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;

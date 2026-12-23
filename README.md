@@ -1,6 +1,6 @@
 # Copperline
 
-Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part`, `check stock` and `check reference` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
+Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable schematics. Phase 2 adds board design. **This slice contains the read-only production inspection CLI for KiCad 10 and offline prebuilt Circuit JSON, the `check requirements`, `check part`, `check stock`, `check reference` and `import part` commands, a read-only MCP server, redistributable fixtures, specifications and verification tools.**
 
 ## Build and inspect locally
 

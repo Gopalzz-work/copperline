@@ -12,7 +12,7 @@
 | Compare with the manufacturer document, complete the record | A person | No |
 | Check against the installed libraries | `copperline check part` | No |
 
-Copperline has no network code for this service, no option for a credential and no setting that contains one.
+Copperline has no network code for this service, no option for a credential and no setting that contains one. There is no MCP tool for this command.
 
 ## Setup
 
