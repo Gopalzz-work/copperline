@@ -539,4 +539,14 @@ foreach(kind IN ITEMS labels power_lane straight_wire)
     message(FATAL_ERROR "overview: no path is a ${kind}: ${kinds}")
   endif()
 endforeach()
+# The notes give zones of the page, so a layout change refuses both sheets.
+foreach(sheet IN ITEMS dual-switch channel)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    relayout "${base}/overview-1" --sheet "${sheet}.kicad_sch" --output
+    "${base}/overview-moved")
+  cp_assert_eq("${result}" "2" "relayout ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "relayout ${sheet}" error
+    reason)
+  cp_assert_absent("${base}/overview-moved" "relayout ${sheet}: output")
+endforeach()
 message(STATUS "PASS installed_schematic")

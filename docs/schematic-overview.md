@@ -91,7 +91,7 @@ A net with labels can also have a wire between some of its ends.
 | `overview_not_selected` | The plan states a block of a sheet that does not have the overview style, or a controller while the root sheet does not have it |
 | `sheet_too_large` | The blocks, the parts and the indexes do not fit on the permitted paper |
 | `limit_exceeded` | A limit of the table above |
-| `layout_off_page`, `layout_overlap`, `layout_contact`, `layout_crossing` | The finished drawing does not obey the drawing rules. This is a defect of Copperline. |
+| `layout_off_page`, `layout_overlap`, `layout_contact`, `layout_wire`, `layout_name`, `layout_crossing` | The finished drawing does not obey the drawing rules. This is a defect of Copperline. |
 
 A refusal writes no project. Copperline does not change the circuit to make a drawing possible.
 
@@ -99,7 +99,7 @@ A refusal writes no project. Copperline does not change the circuit to make a dr
 
 A command writes a new directory and does not change an earlier revision. The same input in another order gives the same bytes. A change in one block changes only the files that show it. The identifiers of blocks, pins, wires and labels do not contain a position, so a new paper keeps them.
 
-The notes and the indexes contain zones of the paper. Do not use `copperline relayout` on an overview: it moves the blocks but not the zones in the texts. Generate the project again with another paper or order.
+The notes and the indexes contain zones of the paper. `copperline relayout` thus refuses an overview with `generated_overview`. Generate the project again with another paper or order.
 
 Copperline does not yet read the positions of an earlier revision. If a person moves or locks an object in KiCad, the earlier directory keeps it, and the new directory has the generated position. Ticket #17 adds edits of an existing sheet.
 
@@ -109,5 +109,5 @@ Copperline does not yet read the positions of an earlier revision. If a person m
 | --- | --- |
 | `unit_schematic_overview` | Plan errors, order, lanes, notes and both indexes of the example against values written by hand, parts on the overview, reused overviews, long words, one changed block, limits, and random connections that stay equal after a read of the files |
 | `unit_schematic_random` | Overviews with parts and with reused files in random hierarchies |
-| `installed_schematic` | The report of the command for two overviews in one design: each path has a kind, and each path with labels has a reason |
+| `installed_schematic` | The report of the command for two overviews in one design: each path has a kind, and each path with labels has a reason. `copperline relayout` refuses both sheets. |
 | `installed_schematic_real_overview` | The example with KiCad 10.0.9: netlist, electrical rules, re-save and the pin index against the netlist |
