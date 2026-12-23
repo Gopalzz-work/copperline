@@ -61,7 +61,7 @@ An unlocked track or via that stays at its place is accepted, also on a layer wi
 
 Copperline counts the missing connections from the copper. It does not use the count of the router. Freerouting also counts nets that it was told to ignore.
 
-Two pieces of copper are connected when an end of a track or the centre of a via is in the other copper. Copper that only overlaps at its edge is not a connection.
+Two pieces of copper of one net are connected when they overlap, as in KiCad 10.0.9. The end of a track does not need to be in the other copper.
 
 Only the nets for the router are examined. `nets` is their number, and `skipped_nets` is the number of the other nets with two or more pads. A job without a net for the router is an error (`no_nets`), not a complete board.
 

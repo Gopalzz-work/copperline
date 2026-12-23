@@ -1,0 +1,147 @@
+#ifndef COPPERLINE_DSN_BUILD_H
+#define COPPERLINE_DSN_BUILD_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "board_index.h"
+#include "dsn_board.h"
+#include "dsn_job.h"
+#include "dsn_rules.h"
+#include "status.h"
+
+/* Internal: the records of a job while dsn_board.c makes it. The same code runs
+ * two times. The first pass counts the records, and the second pass writes them
+ * into memory of exactly that size. */
+
+typedef enum {
+    CP_DSN_LIST_POINTS = 0,
+    CP_DSN_LIST_COPPER = 1,
+    CP_DSN_LIST_PADS = 2,
+    CP_DSN_LIST_COMPONENTS = 3,
+    CP_DSN_LIST_WIRES = 4,
+    CP_DSN_LIST_VIAS = 5,
+    CP_DSN_LIST_KEEPOUTS = 6,
+    CP_DSN_LIST_CONTOURS = 7,
+    CP_DSN_LIST_PLANES = 8,
+    CP_DSN_LIST_COUNT = 9
+} CpDsnListKind;
+
+/* bytes is NULL in the first pass. */
+typedef struct {
+    unsigned char *bytes;
+    uint32_t capacity;
+    uint32_t count;
+} CpDsnList;
+
+/* The points of one line on the board: straight parts, and arcs as short straight
+ * parts. A point that is equal to the point before it is not in the list. */
+typedef struct {
+    uint32_t first;
+    uint32_t count;
+    CpBoardPoint start;
+    CpBoardPoint last;
+} CpDsnPath;
+
+/* A shape becomes copper of the open pad, or an area without tracks and vias. */
+typedef enum {
+    CP_DSN_TARGET_PAD = 0,
+    CP_DSN_TARGET_KEEPOUT = 1
+} CpDsnTarget;
+
+/* The arrays with a fixed size have their values in both passes. rules, uses and
+ * nets have one value for each net of the index, and one more for the copper
+ * without a net. classes and via_types have space for all possible values. */
+typedef struct {
+    const CpBoardIndex *index;
+    CpError *error;
+    CpDsnList lists[CP_DSN_LIST_COUNT];
+    CpDsnPath path;
+    CpDsnTarget target;
+    CpBoardLayerSet layers;
+    bool has_arcs;
+    bool keep_tracks;
+    CpDsnMinimums minimums;
+    CpDsnNetRule default_rule;
+    int32_t least_clearance;
+    CpBoardLayerSet routed_layers;
+    CpDsnNetRule *rules;
+    CpDsnNetUse *uses;
+    CpDsnNet *nets;
+    CpDsnClass *classes;
+    uint32_t class_count;
+    CpDsnViaType *via_types;
+    int32_t *drills;
+    uint32_t via_type_count;
+    unsigned char *used_shapes;
+    uint32_t left_out_zones;
+} CpDsnBuild;
+
+enum {
+    /* The largest distance between an arc and its short straight parts. */
+    CP_DSN_ARC_ERROR_NM = 500,
+    CP_DSN_ARC_PARTS = 1024
+};
+
+/* Set the error and return false. */
+bool cp_dsn_refuse(const CpDsnBuild *build, const char *reason, const char *message);
+
+/* All copper layers of the board, and the part of a set with copper layers. */
+CpBoardLayerSet cp_dsn_all_layers(const CpDsnBuild *build);
+CpBoardLayerSet cp_dsn_copper_layers(const CpDsnBuild *build, CpBoardLayerSet layers);
+
+/* The points in the second pass, or NULL. */
+const CpBoardPoint *cp_dsn_points(const CpDsnBuild *build);
+
+/* Round to a coordinate. A value outside the range stops at its limit. */
+int32_t cp_dsn_whole(double value);
+
+size_t cp_dsn_record_size(CpDsnListKind kind);
+/* Copy one record to the end of its list. */
+void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record);
+
+void cp_dsn_path_start(CpDsnBuild *build, CpBoardPoint point);
+void cp_dsn_path_line(CpDsnBuild *build, CpBoardPoint point);
+/* Add an arc from arc[0], over arc[1], to arc[2]. */
+void cp_dsn_path_arc(CpDsnBuild *build, const CpBoardPoint arc[3]);
+/* Add a curve with these four control points. */
+void cp_dsn_path_curve(CpDsnBuild *build, const CpBoardPoint points[4]);
+/* Replace the last point by the first one. */
+void cp_dsn_path_end(CpDsnBuild *build);
+/* Add the points of a closed line with arcs, as the index has them. */
+void cp_dsn_path_closed(CpDsnBuild *build, const CpBoardPoint *points, uint32_t count,
+                        const uint32_t *arcs, uint32_t arc_count);
+/* The number of points of the path as a closed line, without its first point at
+ * the end. */
+uint32_t cp_dsn_path_corners(const CpDsnBuild *build);
+
+/* Add one shape at the points from first. */
+void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t width);
+/* Add the area in the path, or a line of this width along the path. */
+void cp_dsn_path_area(CpDsnBuild *build);
+void cp_dsn_path_lines(CpDsnBuild *build, int32_t width);
+
+/* Add the copper outline of a pad, with the angle of the pad on the board. */
+void cp_dsn_outline(CpDsnBuild *build, const CpBoardCopper *copper, double angle);
+/* Make the path of a graphic shape. Return false when the shape has no line, such
+ * as a filled circle. That circle is then a shape already. */
+bool cp_dsn_graphic_path(CpDsnBuild *build, const CpBoardShape *shape);
+/* Add a graphic shape. */
+void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *shape);
+
+/* Add the outline of the board and its holes from the layer "Edge.Cuts". Return
+ * false when the lines do not make one closed outline. */
+bool cp_dsn_edges(CpDsnBuild *build);
+
+/* Add the footprints with their pads, and the holes in layers without copper. A
+ * pad can close its net for the router. */
+bool cp_dsn_pads(CpDsnBuild *build);
+/* Add the tracks and vias. The classes of the nets must be complete. */
+bool cp_dsn_tracks(CpDsnBuild *build);
+/* Add the rule areas, zones, graphic copper and copper texts. */
+bool cp_dsn_areas(CpDsnBuild *build);
+
+/* Find or add a via type. */
+uint32_t cp_dsn_via_type(CpDsnBuild *build, CpDsnViaType type, int32_t drill);
+
+#endif

@@ -722,20 +722,52 @@ static void test_edge_pads(void)
                  && cp_text_is(error.reason, "invalid_route_pad")), "a wide track over the edge");
 }
 
-/* Copper must reach into other copper with an end to be a connection. */
+/* As in KiCad 10.0.9, copper that overlaps other copper of its net is a connection,
+ * also without the end of a track in it. The pad ends at 5.5 mm, and the track has
+ * a round end of 0.125 mm. */
 static void test_touch(void)
 {
     static const char end[] = "50000 -50000\n            58267";
+    static const struct {
+        const char *start;
+        uint32_t missing;
+    } cases[] = {
+        {"54000 -50000\n            58267", 0U},
+        {"55001 -50000\n            58267", 0U},
+        {"56240 -50000\n            58267", 0U},
+        {"56250 -50000\n            58267", 1U},
+        {"57000 -50000\n            58267", 1U}
+    };
     CpDsnJob job = test_job();
-    change(original, "(net n0", end, "56200 -50000\n            58267");
-    expect_job(&job, changed, NULL, "a track beside its pad");
-    check((bool)(result.unrouted == 1U && open_nets[0] == 1U), "only the edges touch");
-    change(original, "(net n0", end, "54000 -50000\n            58267");
-    expect_job(&job, changed, NULL, "a track that ends in its pad");
-    check(result.unrouted == 0U, "the end is in the pad");
-    change(original, "(net n0", end, "55001 -50000\n            58267");
-    expect_job(&job, changed, NULL, "a track that ends just outside its pad");
-    check(result.unrouted == 1U, "the end is not in the pad");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        change(original, "(net n0", end, cases[i].start);
+        expect_job(&job, changed, NULL, "a track that starts at the edge of its pad");
+        check((bool)(result.unrouted == cases[i].missing
+                     && open_nets[0] == cases[i].missing), "a track end at the edge of a pad");
+    }
+}
+
+/* A pad that is only partly in a zone is connected to it. */
+static void test_pad_over_zone(void)
+{
+    static const CpBoardPoint zone[] = {
+        {MM(4.9), MM(1)}, {MM(29), MM(1)}, {MM(29), MM(19)}, {MM(4.9), MM(19)}
+    };
+    CpDsnPlane plane = {1U, 0U, COUNT_OF(job_points), 4U};
+    CpDsnJob job = test_job();
+    memcpy(more_points, job_points, sizeof job_points);
+    memcpy(more_points + COUNT_OF(job_points), zone, sizeof zone);
+    job.points = more_points;
+    job.point_count = COUNT_OF(job_points) + 4U;
+    job.planes = &plane;
+    /* Without the locked track from pad 1. */
+    job.wire_count = 3U;
+    check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 0U
+                 && result.by_zones == 1U), "a pad at the edge of a zone");
+    more_points[COUNT_OF(job_points)].x = MM(5.6);
+    more_points[COUNT_OF(job_points) + 3U].x = MM(5.6);
+    check((bool)(cp_ses_count(&job, &work, &result, &error) && open_nets[1] == 1U
+                 && result.by_zones == 0U), "a pad beside a zone");
 }
 
 static void test_no_net(void)
@@ -1296,6 +1328,7 @@ int main(int argc, char **argv)
     test_tolerance();
     test_edge_pads();
     test_touch();
+    test_pad_over_zone();
     test_no_net();
     test_zone_edge();
     test_origin();

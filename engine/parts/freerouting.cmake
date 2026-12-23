@@ -3,6 +3,12 @@ copperline_part(freerouting
   SOURCES
     engine/src/dsn_job.c
     engine/src/dsn_match.c
+    engine/src/dsn_build.c
+    engine/src/dsn_shape.c
+    engine/src/dsn_edge.c
+    engine/src/dsn_pad.c
+    engine/src/dsn_area.c
+    engine/src/dsn_board.c
     engine/src/dsn_rules.c
     engine/src/dsn_write.c
     engine/src/ses_geom.c

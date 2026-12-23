@@ -434,22 +434,6 @@ static bool mark_added(const Check *check)
     return true;
 }
 
-static bool in_board(const Check *check, const CpSesShape *shape)
-{
-    const CpDsnJob *job = check->job;
-    for (uint32_t i = 0U; i < job->contour_count; ++i) {
-        const CpDsnContour *contour = &job->contours[i];
-        const CpBoardPoint *points = &job->points[contour->first_point];
-        CpSesShape edge = {points, contour->point_count, 0.0, true, false};
-        if (cp_ses_inside(points, contour->point_count, shape->points[0])
-            == contour->hole
-            || cp_ses_closer(&edge, shape, -(double)CP_DSN_TOLERANCE_NM)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool outside(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     return refuse_at(check, line, net, "session_outline",
@@ -536,7 +520,7 @@ static bool check_wire(const Check *check, const CpSesWire *wire)
     if (in_keepout(check, &shape, &layers, FOR_TRACKS)) {
         return kept_out(check, wire->line, wire->net);
     }
-    return in_board(check, &shape) ? true : outside(check, wire->line, wire->net);
+    return cp_ses_on_board(check->job, &shape) ? true : outside(check, wire->line, wire->net);
 }
 
 static bool check_via(const Check *check, const CpSesVia *via)
@@ -559,7 +543,7 @@ static bool check_via(const Check *check, const CpSesVia *via)
     if (in_keepout(check, &shape, &type->layers, FOR_VIAS)) {
         return kept_out(check, via->line, via->net);
     }
-    return in_board(check, &shape) ? true : outside(check, via->line, via->net);
+    return cp_ses_on_board(check->job, &shape) ? true : outside(check, via->line, via->net);
 }
 
 static bool check_added(const Check *check)
@@ -746,32 +730,6 @@ static bool can_touch(const Check *check, const CpSesItem *left, const CpSesItem
                   && cp_dsn_layers_overlap(&left->layers, &right->layers));
 }
 
-/* Is an end of a track, or the centre of a via, in the other copper? */
-static bool end_in(const CpSesItem *item, const CpSesItem *other)
-{
-    if (item->kind != CP_SES_LOCKED && item->kind != CP_SES_ADDED) {
-        return false;
-    }
-    for (uint32_t i = 0U; i < item->shape.count; ++i) {
-        CpSesShape end = {&item->shape.points[i], 1U, 0.0, false, false};
-        if (cp_ses_closer(&end, &other->shape, 0.0)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Copper that only touches at its edge is not a connection, as in KiCad: an end
- * of one track must be in the other copper. */
-static bool joins(const CpSesItem *left, const CpSesItem *right)
-{
-    if ((left->kind == CP_SES_PAD && right->kind == CP_SES_PAD)
-        || left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE) {
-        return cp_ses_closer(&left->shape, &right->shape, 0.0);
-    }
-    return (bool)(end_in(left, right) || end_in(right, left));
-}
-
 /* Look at two pieces of copper that can touch. */
 static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bugprone-easily-swappable-parameters)
                           uint32_t right_index)
@@ -782,7 +740,8 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
     if (left->net == right->net && left->net != CP_BOARD_NONE) {
         uint32_t left_root = root_of(check->work->items, left_index);
         uint32_t right_root = root_of(check->work->items, right_index);
-        if (left_root != right_root && joins(left, right)) {
+        /* As in KiCad, copper that touches is connected. */
+        if (left_root != right_root && cp_ses_closer(&left->shape, &right->shape, 0.0)) {
             check->work->items[right_root].parent = left_root;
         }
         return true;
@@ -938,7 +897,7 @@ static bool pads_in_board(const Check *check)
             continue;
         }
         CpSesShape end = {&pad->position, 1U, (double)rule->width / 2.0, false, false};
-        if (!in_board(check, &end)) {
+        if (!cp_ses_on_board(check->job, &end)) {
             cp_error_set(check->error, CP_STATUS_INPUT, "invalid_input", "invalid_route_pad",
                 "A track to the position of a pad leaves the board or enters a hole.",
                 "Use a position in the pad that is farther from the edge, or exclude the net.");
