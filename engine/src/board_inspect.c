@@ -17,7 +17,8 @@ static bool out_found(CpBoardReply *reply, bool found)
     cp_board_json_field(&reply->json, "selection");
     cp_board_json_first(&reply->json, "kind");
     cp_board_json_string(&reply->json, kinds[reply->question->ask]);
-    cp_board_out_string(reply, "query", reply->question->text);
+    cp_board_json_field(&reply->json, "query");
+    cp_board_json_string(&reply->json, reply->question->text);
     cp_board_out_bool(reply, "found", found);
     return found;
 }
@@ -120,11 +121,12 @@ static uint32_t count_pads(const CpBoardIndex *index, const char *text,
 {
     uint32_t count = 0U;
     for (size_t i = 0U; text[i] != '\0' && count == 0U; ++i) {
-        if (text[i] == '.' && start_search(search, text, i)) {
-            *dot = i;
-            while (next_pad(index, search)) {
-                count++;
-            }
+        if (text[i] != '.' || !start_search(search, text, i)) {
+            continue;
+        }
+        *dot = i;
+        while (next_pad(index, search)) {
+            count++;
         }
     }
     return count;
@@ -187,12 +189,13 @@ static void out_layer_row(CpBoardReply *reply, CpBoardLayer layer)
     }
     cp_board_out_bool(reply, "copper", (bool)(layer < reply->index->copper_count));
     if (layer < reply->index->copper_count) {
-        cp_board_out_string(reply, "type", types[row->type]);
+        cp_board_json_field(&reply->json, "type");
+        cp_board_json_string(&reply->json, types[row->type]);
     }
 }
 
 /* Count the records of a kind on a layer. */
-static uint32_t count_on(const CpBoardIndex *index, CpBoardKind kind, CpBoardLayer layer)
+static uint32_t count_on(CpBoardKind kind, const CpBoardIndex *index, CpBoardLayer layer)
 {
     uint32_t total = cp_board_kind_count(index, kind);
     uint32_t count = 0U;
@@ -225,7 +228,7 @@ static void answer_layer(CpBoardReply *reply)
     cp_board_out_layer(reply, "layer", layer);
     out_layer_row(reply, layer);
     for (size_t i = 0U; i < sizeof kinds / sizeof kinds[0]; ++i) {
-        cp_board_out_uint(reply, names[i], count_on(reply->index, kinds[i], layer));
+        cp_board_out_uint(reply, names[i], count_on(kinds[i], reply->index, layer));
     }
 }
 
@@ -269,15 +272,17 @@ static void out_list_part(CpBoardReply *reply, uint32_t record)
     cp_board_json_raw(&reply->json, "{\"kind\":\"part\"");
     cp_board_out_text(reply, "part", footprint->reference);
     cp_board_out_text(reply, "value", footprint->value);
-    cp_board_out_string(reply, "side", footprint->bottom ? "bottom" : "top");
+    cp_board_json_field(&reply->json, "side");
+    cp_board_json_string(&reply->json, footprint->bottom ? "bottom" : "top");
     cp_board_out_position(reply, footprint->position);
     cp_board_out_angle(reply, footprint->angle);
     cp_board_out_uint(reply, "pads", footprint->pad_count);
     cp_board_json_raw(&reply->json, "}");
 }
 
-static void out_entry(CpBoardReply *reply, List list, uint32_t record)
+static void out_entry(CpBoardReply *reply, List list, const CpBoardPage *page)
 {
+    uint32_t record = page->position;
     CpBoardRef ref = {CP_BOARD_KIND_ZONE, record};
     switch (list) {
     case LIST_PARTS:
@@ -317,7 +322,7 @@ static void answer_list(CpBoardReply *reply)
     }
     cp_board_page_start(reply, &page, "items", totals[list]);
     while (cp_board_page_open(reply, &page)) {
-        out_entry(reply, list, page.position);
+        out_entry(reply, list, &page);
     }
     cp_board_page_end(reply, &page);
 }

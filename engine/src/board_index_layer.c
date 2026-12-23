@@ -84,6 +84,23 @@ void cp_board_field_layer(CpBoardBuilder *builder, CpBoardLayer *layer)
     }
 }
 
+/* Add the rows whose names have this end after their first character. */
+static void add_two_sides(const CpBoardIndex *index, CpBoardText end,
+                          CpBoardLayerSet *layers)
+{
+    for (uint32_t i = index->copper_count; i < index->layer_count; ++i) {
+        CpBoardText row = index->layers[i].name;
+        if (row.len != end.len + 1U) {
+            continue;
+        }
+        row.start++;
+        row.len--;
+        if (same_bytes(index->text, row, end)) {
+            cp_board_layer_add(layers, (CpBoardLayer)i);
+        }
+    }
+}
+
 /* Add the rows of a pattern: "*.Cu", "*In.Cu", "F&B.Cu", or "*.Mask" and the
  * same form for the other layers with two sides. */
 static bool add_pattern(CpBoardBuilder *builder, CpBoardLayerSet *layers)
@@ -115,34 +132,19 @@ static bool add_pattern(CpBoardBuilder *builder, CpBoardLayerSet *layers)
         return false;
     }
     CpBoardText end = {name.start + 1U, name.len - 1U};
-    for (uint32_t i = copper; i < index->layer_count; ++i) {
-        CpBoardText row = index->layers[i].name;
-        if (row.len == end.len + 1U) {
-            row.start++;
-            row.len--;
-            if (same_bytes(index->text, row, end)) {
-                cp_board_layer_add(layers, (CpBoardLayer)i);
-            }
-        }
-    }
+    add_two_sides(index, end, layers);
     return true;
 }
 
 void cp_board_field_layers(CpBoardBuilder *builder, CpBoardLayerSet *layers)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else {
-            CpBoardLayer layer = find_row(builder);
-            if (layer != (CpBoardLayer)CP_BOARD_NO_LAYER) {
-                cp_board_layer_add(layers, layer);
-            } else if (!add_pattern(builder, layers)) {
-                builder->counts.missing_layers++;
-            }
+    while (cp_board_next_value(builder)) {
+        CpBoardLayer layer = find_row(builder);
+        if (layer != (CpBoardLayer)CP_BOARD_NO_LAYER) {
+            cp_board_layer_add(layers, layer);
+        } else if (!add_pattern(builder, layers)) {
+            builder->counts.missing_layers++;
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -166,21 +168,15 @@ static void read_row(CpBoardBuilder *builder, CpBoardLayerRow *row)
             row->number = row->number * 10U + (uint32_t)(unsigned char)(text[i] - '0');
         }
     }
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else {
-            values++;
-            if (values == 1U) {
-                row->name = cp_board_token_text(builder);
-            } else if (values == 2U) {
-                row->type = layer_type(builder);
-            } else if (builder->token.kind == CP_BOARD_STRING) {
-                row->user_name = cp_board_token_text(builder);
-            }
+    while (cp_board_next_value(builder)) {
+        values++;
+        if (values == 1U) {
+            row->name = cp_board_token_text(builder);
+        } else if (values == 2U) {
+            row->type = layer_type(builder);
+        } else if (builder->token.kind == CP_BOARD_STRING) {
+            row->user_name = cp_board_token_text(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -191,22 +187,18 @@ void cp_board_read_layer_table(CpBoardBuilder *builder)
     CpBoardIndex *index = builder->index;
     index->layer_count = 0U;
     index->copper_count = 0U;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            CpBoardLayerRow row = empty;
-            read_row(builder, &row);
-            if (index->layer_count >= (uint32_t)CP_BOARD_MAX_LAYERS) {
-                builder->broken = true;
-                return;
-            }
-            if (row.type != CP_BOARD_LAYER_OTHER
-                && index->copper_count == index->layer_count) {
-                index->copper_count++;
-            }
-            index->layers[index->layer_count] = row;
-            index->layer_count++;
+    while (cp_board_next_list(builder)) {
+        CpBoardLayerRow row = empty;
+        read_row(builder, &row);
+        if (index->layer_count >= (uint32_t)CP_BOARD_MAX_LAYERS) {
+            builder->broken = true;
+            return;
         }
-        field = cp_board_field_next(builder);
+        if (row.type != CP_BOARD_LAYER_OTHER
+            && index->copper_count == index->layer_count) {
+            index->copper_count++;
+        }
+        index->layers[index->layer_count] = row;
+        index->layer_count++;
     }
 }

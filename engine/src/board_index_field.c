@@ -72,6 +72,25 @@ bool cp_board_token_is(const CpBoardBuilder *builder, const char *name)
     return (bool)(i == len && name[i] == '\0');
 }
 
+bool cp_board_next_list(CpBoardBuilder *builder)
+{
+    CpBoardField field = cp_board_field_next(builder);
+    while (field == CP_BOARD_FIELD_VALUE) {
+        field = cp_board_field_next(builder);
+    }
+    return (bool)(field == CP_BOARD_FIELD_LIST);
+}
+
+bool cp_board_next_value(CpBoardBuilder *builder)
+{
+    CpBoardField field = cp_board_field_next(builder);
+    while (field == CP_BOARD_FIELD_LIST) {
+        cp_board_field_skip(builder);
+        field = cp_board_field_next(builder);
+    }
+    return (bool)(field == CP_BOARD_FIELD_VALUE);
+}
+
 size_t cp_board_field_pick(const CpBoardBuilder *builder, const char *const *names,
                            size_t count)
 {
@@ -173,19 +192,16 @@ void cp_board_field_position(CpBoardBuilder *builder, CpBoardPoint *point,
                              double *angle)
 {
     size_t values = 0U;
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else if (builder->token.kind == CP_BOARD_NUMBER) {
-            values++;
-            if (values <= 2U) {
-                cp_board_token_length(builder, values == 1U ? &point->x : &point->y);
-            } else if (values == 3U && angle != NULL) {
-                *angle = read_angle(builder);
-            }
+    while (cp_board_next_value(builder)) {
+        values += builder->token.kind == CP_BOARD_NUMBER ? 1U : 0U;
+        if (builder->token.kind != CP_BOARD_NUMBER || values > 3U) {
+            continue;
         }
-        field = cp_board_field_next(builder);
+        if (values <= 2U) {
+            cp_board_token_length(builder, values == 1U ? &point->x : &point->y);
+        } else if (angle != NULL) {
+            *angle = read_angle(builder);
+        }
     }
 }
 
@@ -194,20 +210,9 @@ void cp_board_field_point(CpBoardBuilder *builder, CpBoardPoint *point)
     cp_board_field_position(builder, point, NULL);
 }
 
-/* Move to the first value of the current list. Return false at its end. */
-static bool first_value(CpBoardBuilder *builder)
-{
-    CpBoardField field = cp_board_field_next(builder);
-    while (field == CP_BOARD_FIELD_LIST) {
-        cp_board_field_skip(builder);
-        field = cp_board_field_next(builder);
-    }
-    return (bool)(field == CP_BOARD_FIELD_VALUE);
-}
-
 void cp_board_field_length(CpBoardBuilder *builder, int32_t *length)
 {
-    if (first_value(builder)) {
+    if (cp_board_next_value(builder)) {
         cp_board_token_length(builder, length);
         cp_board_field_skip(builder);
     }
@@ -215,7 +220,7 @@ void cp_board_field_length(CpBoardBuilder *builder, int32_t *length)
 
 void cp_board_field_number(CpBoardBuilder *builder, double *number)
 {
-    if (first_value(builder)) {
+    if (cp_board_next_value(builder)) {
         if (builder->token.kind == CP_BOARD_NUMBER) {
             *number = read_number(builder);
         }
@@ -234,7 +239,7 @@ void cp_board_field_count(CpBoardBuilder *builder, uint32_t *number)
 
 void cp_board_field_text(CpBoardBuilder *builder, CpBoardText *text)
 {
-    if (first_value(builder)) {
+    if (cp_board_next_value(builder)) {
         *text = cp_board_token_text(builder);
         cp_board_field_skip(builder);
     }
@@ -243,7 +248,7 @@ void cp_board_field_text(CpBoardBuilder *builder, CpBoardText *text)
 void cp_board_field_flag(CpBoardBuilder *builder, bool *flag)
 {
     *flag = true;
-    if (first_value(builder)) {
+    if (cp_board_next_value(builder)) {
         *flag = (bool)!(cp_board_token_is(builder, "no")
                         || cp_board_token_is(builder, "false"));
         cp_board_field_skip(builder);
@@ -292,7 +297,7 @@ void cp_board_field_net(CpBoardBuilder *builder, CpBoardText *name)
 {
     static const CpBoardText empty = {0U, 0U};
     *name = empty;
-    if (!first_value(builder)) {
+    if (!cp_board_next_value(builder)) {
         return;
     }
     CpBoardToken number = builder->token;
@@ -301,7 +306,7 @@ void cp_board_field_net(CpBoardBuilder *builder, CpBoardText *name)
         cp_board_field_skip(builder);
         return;
     }
-    if (first_value(builder)) {
+    if (cp_board_next_value(builder)) {
         *name = cp_board_token_text(builder);
         cp_board_field_skip(builder);
     } else if (builder->counting) {

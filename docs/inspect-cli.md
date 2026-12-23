@@ -14,7 +14,7 @@ copperline --help
 
 `<project-dir-or-file>` is a directory with one `.kicad_pro` file, a `.kicad_pro` path or a `.kicad_sch` path. A `.kicad_sch` path uses the sibling `<name>.kicad_pro` and expects a hierarchical root named `<name>.kicad_sch` inside the same canonical directory.
 
-A `.kicad_pcb` file is a board. The command then writes [the board report](kicad-board-format.md#commands) and accepts no options.
+A `.kicad_pcb` file is a board. The command then writes [the board report](kicad-board-format.md#commands) and accepts other options: see [the questions about a board](kicad-board-format.md#questions-about-a-board).
 
 `--part` and `--net` are optional and mutually exclusive. `--part REF` selects a placed component by reference. `--net NAME` selects a net label name. A query that matches nothing is a successful inspection with `"found": false`.
 

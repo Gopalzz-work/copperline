@@ -134,6 +134,17 @@ static bool link_kind(CpBoardIndex *index, CpBoardKind kind)
     return true;
 }
 
+/* Add a record to the list of its net. */
+static void list_item(CpBoardIndex *index, CpBoardRef ref)
+{
+    uint32_t net = *link_of(index, ref).net;
+    if (net != CP_BOARD_NONE) {
+        CpBoardNet *owner = &index->nets[net];
+        index->net_items[owner->first_item + owner->item_count] = ref;
+        owner->item_count++;
+    }
+}
+
 /* List the records of each net, in the order of the kinds. item_count is the
  * next free position during this step. */
 static void list_items(CpBoardIndex *index)
@@ -150,12 +161,7 @@ static void list_items(CpBoardIndex *index)
         uint32_t count = cp_board_kind_count(index, linked_kinds[i]);
         for (uint32_t j = 0U; j < count; ++j) {
             CpBoardRef ref = {linked_kinds[i], j};
-            uint32_t net = *link_of(index, ref).net;
-            if (net != CP_BOARD_NONE) {
-                CpBoardNet *owner = &index->nets[net];
-                index->net_items[owner->first_item + owner->item_count] = ref;
-                owner->item_count++;
-            }
+            list_item(index, ref);
         }
     }
 }

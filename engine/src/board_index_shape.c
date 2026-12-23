@@ -22,15 +22,13 @@ static void read_point_arc(CpBoardBuilder *builder, CpBoardRun *run)
 {
     static const char *const names[] = {"start", "mid", "end"};
     CpBoardPoint points[3] = {{0, 0}, {0, 0}, {0, 0}};
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
+    while (cp_board_next_list(builder)) {
         size_t name = cp_board_field_pick(builder, names, 3U);
-        if (field == CP_BOARD_FIELD_LIST && name < 3U) {
+        if (name < 3U) {
             cp_board_field_point(builder, &points[name]);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
     cp_board_put_arc(builder, run->points);
     for (size_t i = 0U; i < 3U; ++i) {
@@ -42,19 +40,17 @@ static void read_point_arc(CpBoardBuilder *builder, CpBoardRun *run)
 
 void cp_board_read_points(CpBoardBuilder *builder, CpBoardRun *run)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "xy")) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "xy")) {
             CpBoardPoint point = {0, 0};
             cp_board_field_point(builder, &point);
             cp_board_put_point(builder, point);
             run->points++;
-        } else if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "arc")) {
+        } else if (cp_board_token_is(builder, "arc")) {
             read_point_arc(builder, run);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -67,28 +63,20 @@ static void read_fill(CpBoardBuilder *builder, CpBoardFill *fill)
         CP_BOARD_FILL_SOLID, CP_BOARD_FILL_SOLID, CP_BOARD_FILL_HATCH,
         CP_BOARD_FILL_HATCH, CP_BOARD_FILL_HATCH, CP_BOARD_FILL_NONE
     };
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else {
-            *fill = fills[cp_board_field_pick(builder, names,
-                                              sizeof names / sizeof names[0])];
-        }
-        field = cp_board_field_next(builder);
+    while (cp_board_next_value(builder)) {
+        *fill = fills[cp_board_field_pick(builder, names,
+                                          sizeof names / sizeof names[0])];
     }
 }
 
 static void read_stroke(CpBoardBuilder *builder, int32_t *width)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "width")) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "width")) {
             cp_board_field_length(builder, width);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
@@ -97,12 +85,13 @@ void cp_board_field_mask(CpBoardBuilder *builder, CpBoardLayer *layer, bool *mas
     CpBoardLayerSet layers = {{0U, 0U}};
     cp_board_field_layers(builder, &layers);
     for (uint32_t i = 0U; i < builder->index->layer_count; ++i) {
-        if (cp_board_layer_has(layers, (CpBoardLayer)i)) {
-            if (*layer == (CpBoardLayer)CP_BOARD_NO_LAYER) {
-                *layer = (CpBoardLayer)i;
-            } else {
-                *mask = true;
-            }
+        if (!cp_board_layer_has(layers, (CpBoardLayer)i)) {
+            continue;
+        }
+        if (*layer == (CpBoardLayer)CP_BOARD_NO_LAYER) {
+            *layer = (CpBoardLayer)i;
+        } else {
+            *mask = true;
         }
     }
 }
@@ -309,39 +298,30 @@ bool cp_board_read_shape(CpBoardBuilder *builder, CpBoardRef parent,
 
 static void read_font(CpBoardBuilder *builder, CpBoardLabel *label)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "size")) {
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "size")) {
             /* The file has the height before the width. */
             CpBoardPoint size = {label->size.y, label->size.x};
             cp_board_field_point(builder, &size);
             label->size.x = size.y;
             label->size.y = size.x;
-        } else if (field == CP_BOARD_FIELD_LIST
-                   && cp_board_token_is(builder, "thickness")) {
+        } else if (cp_board_token_is(builder, "thickness")) {
             cp_board_field_length(builder, &label->thickness);
-        } else if (field == CP_BOARD_FIELD_LIST) {
+        } else {
             cp_board_field_skip(builder);
         }
-        field = cp_board_field_next(builder);
     }
 }
 
 static void read_justify(CpBoardBuilder *builder, CpBoardLabel *label)
 {
-    CpBoardField field = cp_board_field_next(builder);
-    while (field != CP_BOARD_FIELD_END) {
-        if (field == CP_BOARD_FIELD_LIST) {
-            cp_board_field_skip(builder);
-        } else {
-            label->left = (bool)(label->left || cp_board_token_is(builder, "left"));
-            label->right = (bool)(label->right || cp_board_token_is(builder, "right"));
-            label->top = (bool)(label->top || cp_board_token_is(builder, "top"));
-            label->bottom = (bool)(label->bottom || cp_board_token_is(builder, "bottom"));
-            label->mirrored = (bool)(label->mirrored
-                                     || cp_board_token_is(builder, "mirror"));
-        }
-        field = cp_board_field_next(builder);
+    while (cp_board_next_value(builder)) {
+        label->left = (bool)(label->left || cp_board_token_is(builder, "left"));
+        label->right = (bool)(label->right || cp_board_token_is(builder, "right"));
+        label->top = (bool)(label->top || cp_board_token_is(builder, "top"));
+        label->bottom = (bool)(label->bottom || cp_board_token_is(builder, "bottom"));
+        label->mirrored = (bool)(label->mirrored
+                                 || cp_board_token_is(builder, "mirror"));
     }
 }
 

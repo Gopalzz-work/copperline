@@ -100,17 +100,26 @@ static const CpBoardSource *source_of(const CpBoardIndex *index, CpBoardRef ref)
     }
 }
 
+/* Move ref to the next record of its kind with this UUID. The search starts at
+ * ref. Return false if there is none. */
+static bool next_uuid(const CpBoardIndex *index, const char *uuid, CpBoardRef *ref)
+{
+    uint32_t count = cp_board_kind_count(index, ref->kind);
+    while (ref->index < count && !same_uuid(index, source_of(index, *ref)->uuid, uuid)) {
+        ref->index++;
+    }
+    return (bool)(ref->index < count);
+}
+
 size_t cp_board_uuid_find(const CpBoardIndex *index, const char *uuid, CpBoardRef *ref)
 {
     size_t matches = 0U;
     for (int kind = (int)CP_BOARD_KIND_FOOTPRINT; kind <= (int)CP_BOARD_KIND_OTHER; ++kind) {
         CpBoardRef next = {(CpBoardKind)kind, 0U};
-        uint32_t count = cp_board_kind_count(index, next.kind);
-        for (; next.index < count; ++next.index) {
-            if (same_uuid(index, source_of(index, next)->uuid, uuid)) {
-                *ref = matches == 0U ? next : *ref;
-                matches++;
-            }
+        while (next_uuid(index, uuid, &next)) {
+            *ref = matches == 0U ? next : *ref;
+            matches++;
+            next.index++;
         }
     }
     return matches;
@@ -319,11 +328,12 @@ bool cp_board_search_next(const CpBoardIndex *index, const CpBoardSearch *search
     for (int kind = (int)next.kind; kind <= (int)CP_BOARD_KIND_SHAPE; ++kind) {
         next.kind = (CpBoardKind)kind;
         uint32_t count = cp_board_kind_count(index, next.kind);
-        for (; next.index < count; ++next.index) {
-            if (matches(index, search, next)) {
-                *ref = next;
-                return true;
-            }
+        while (next.index < count && !matches(index, search, next)) {
+            next.index++;
+        }
+        if (next.index < count) {
+            *ref = next;
+            return true;
         }
         next.index = 0U;
     }
