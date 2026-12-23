@@ -127,7 +127,8 @@ typedef enum {
  *   each other opening. The clearance hole or the thermal relief of one via or
  *   pin is no edge and no gap, and the via or pin in it is above the plane.
  *   Those that overlap are a slot. Exception: the overlapping holes of the two
- *   vias, or of two adjacent pins, of one pair are no slot for this pair.
+ *   vias, or of two adjacent pins, of one pair are no slot and no edge for this
+ *   pair.
  * - A plane layer has filled copper of all nets together on at least a quarter
  *   of the board. The copper of each net on it is a plane. The reference plane
  *   at a point of a trace is the copper there on the nearest plane layer other
@@ -399,11 +400,12 @@ typedef enum {
      * bound. The note gives it. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
     /* A/mm2, max: Highest current density in the path of the current, in all
-     * its parallel branches and in the plating of its vias. The resistance of
-     * each branch gives its part of the current. If the check cannot calculate
-     * this, it is incomplete, also if the plating thickness of the vias is not
-     * known. Use the current as the source of the limit gives it, RMS or
-     * peak. */
+     * its parallel branches and in the plating of its vias. It is the mean over
+     * a full cross-section of a branch, from edge to edge, so the peak at a
+     * sharp corner does not count. The resistance of each branch gives its part
+     * of the current. If the check cannot calculate this, it is incomplete,
+     * also if the plating thickness of the vias is not known. Use the current
+     * as the source of the limit gives it, RMS or peak. */
     CP_OBL_CURRENT_DENSITY,
     /* degC, max: Highest calculated temperature of the copper in the path of
      * the current, from the inputs of this obligation only.
@@ -422,7 +424,7 @@ typedef enum {
      * smaller side of the thermal pad does not count. The clearance hole of one
      * via or pin makes no neck, and a spoke at a plated hole of this pad is
      * also no neck. The note gives the number of vias that connect only through
-     * spokes. CP_OBL_HEAT_TEMPERATURE measures their effect. */
+     * spokes: then also use CP_OBL_HEAT_TEMPERATURE. */
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
@@ -482,9 +484,10 @@ typedef enum {
      * the other side. On its own layer, copper of a net that the part does not
      * have counts, and copper of one side counts in the half of the other side.
      * Copper of the net of a pin without a side counts in the full area, but
-     * not the pads of the part and not one trace from each such pad straight
-     * out of the area. If the obligation names the part and not its pins, the
-     * check is incomplete. */
+     * not the pads of the part and not one trace on its own layer from each
+     * such pad to the nearest edge of the area. If pins of the same net are on
+     * both sides, give these pins no role. If the obligation names the part and
+     * not its pins, the check is incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
