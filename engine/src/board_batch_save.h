@@ -77,8 +77,8 @@ bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
 bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,
                           CpError *error);
 
-/* applied is the result of cp_board_save_difference: the project has the changes
- * of the preview. The rest is work storage. The structure is large: give it
+/* applied is the result of cp_board_save_difference: the newest checkpoint of the
+ * preview is an apply. The rest is work storage. The structure is large: give it
  * static storage. */
 typedef struct {
     bool applied;
@@ -93,13 +93,12 @@ typedef struct {
     char report[CP_BOARD_REPORT_BYTES + 1];
 } CpBoardSaveCheck;
 
-/* Compare the board of the project with the board that a preview started from.
- * If the project has the changes of the preview, compare it with the board of the
- * preview. So the difference does not have the changes of the batch. The
- * checkpoints tell if the preview was applied, and each one is read. If somebody
- * deleted that checkpoint, the changes of the batch are in the difference. project
- * and preview are as for cp_board_save_preview. Use it when an apply is refused
- * with stale_preview. */
+/* Compare the board of the project with the board that a preview started from, or
+ * with the board of the preview if the newest checkpoint of the preview is an
+ * apply. So the difference does not have the changes of the batch. It has them if
+ * somebody deleted that checkpoint, or if they came back in another way after an
+ * undo. Each checkpoint is read. project and preview are as for
+ * cp_board_save_preview. Use it when an apply is refused with stale_preview. */
 bool cp_board_save_difference(const char *project, const char *preview,
                               CpContext *context, CpBoardSaveCheck *check,
                               CpBoardDifference *difference, CpError *error);
