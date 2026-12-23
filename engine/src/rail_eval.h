@@ -46,15 +46,21 @@ void cp_rail_block(CpRailTrace *trace, CpRailCode code, const char *subject);
 /* Block with the identifier of an input. */
 void cp_rail_block_input(const CpRailEval *e, CpRailTrace *trace,
                          CpRailCode code, CpRailInputKind kind, size_t index);
+/* Block with the component and the number of a pin. */
+void cp_rail_block_pin(const CpRailFacts *facts, CpRailTrace *trace,
+                       CpRailCode code, int pin);
 void cp_rail_merge(CpRailTrace *trace, const CpRailTrace *other);
 /* Depend on a declaration. A declaration without a current review or without
- * evidence blocks the result. */
+ * evidence, or with a number that nothing uses, blocks the result. */
 const CpRailDeclaration *cp_rail_read(const CpRailEval *e, CpRailTrace *trace,
                                       int index);
 const CpRailNet *cp_rail_read_net(const CpRailEval *e, CpRailTrace *trace,
                                   int net);
 /* True when the declaration states the number for the case. */
 bool cp_rail_states(const CpRailEval *e, int index, CpRailSlot slot, int point);
+/* True when the declaration states the number for a case. A number for one case
+ * is then necessary for each case. */
+bool cp_rail_states_any(const CpRailEval *e, int index, CpRailSlot slot);
 /* Read one number for one case. A missing or doubtful number blocks the
  * result and gives false. */
 bool cp_rail_number(const CpRailEval *e, CpRailTrace *trace, int index,
@@ -73,6 +79,11 @@ void cp_rail_compare(CpRailResult *result, const int64_t pair[2], bool minimum,
                      CpDimension dimension, CpRailCode reason);
 void cp_rail_place_pin(const CpRailFacts *facts, int pin, CpRailPlace *place);
 void cp_rail_place_net(const char *net, CpRailPlace *place);
+
+/* One bit for each case that a number or a requirement in scope has. */
+unsigned cp_rail_stated_cases(const CpRailFacts *facts);
+/* True for a pin that has a logic level, so that it needs a port. */
+bool cp_rail_signal_type(CpPinType type);
 
 /* Use the previous figure if none of its inputs changed. */
 bool cp_rail_reuse_figure(const CpRailEval *e, const CpRailFigure *old,

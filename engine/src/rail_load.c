@@ -182,7 +182,9 @@ CpStatus cp_rail_check_run(const char *path, const char *root, CpRailRun *run)
         || cp_project_read_bounded(root != NULL ? root : base, full,
                run->work.text, (size_t)CP_JSON_TREE_MAX_BYTES, &length)
             != CP_READ_OK) {
-        (void)cp_rail_refuse(&run->error, "unreadable_input", path,
+        /* The path of the caller is not a part of the report: the command and
+         * the server can have two spellings of one file. */
+        (void)cp_rail_refuse(&run->error, "unreadable_input", "",
             "The rail model cannot be read, or it is too large.");
         return CP_STATUS_INPUT;
     }
@@ -193,8 +195,14 @@ CpStatus cp_rail_check_run(const char *path, const char *root, CpRailRun *run)
     }
     cp_rail_evaluate(&run->facts, NULL, &run->check);
     if (run->check.overflow) {
-        (void)cp_rail_refuse(&run->error, "limit_exceeded", path,
+        (void)cp_rail_refuse(&run->error, "limit_exceeded", "",
             "The check has more results than the documented limit.");
+        return CP_STATUS_INPUT;
+    }
+    if (run->check.repeated[0] != '\0') {
+        (void)cp_rail_refuse(&run->error, "duplicate_result",
+            run->check.repeated,
+            "Two results have the same identifier. Give each source and each load of a component its own id.");
         return CP_STATUS_INPUT;
     }
     return run->check.ok ? CP_STATUS_OK : CP_STATUS_GATE;

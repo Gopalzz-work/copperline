@@ -29,6 +29,7 @@ void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_miss_group_kills(unsigned count);
+void cp_test_fail_limits(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -4169,6 +4170,15 @@ typedef struct {
 
 #define FORK_LOOP "i=0; while [ $i -lt 40 ]; do sleep 30 & i=$((i+1)); done; wait"
 
+/* One byte for each call. The test counts them. */
+static void mark_cleanup(void *context)
+{
+    const int *fd = (const int *)context;
+    if (write(*fd, "c", 1U) != 1) {
+        _exit(4);
+    }
+}
+
 static void signal_runner(const SignalCase *item, unsigned timeout_ms,
                           const char *root)
 {
@@ -4176,7 +4186,9 @@ static void signal_runner(const SignalCase *item, unsigned timeout_ms,
     char text[16] = {0};
     size_t length = 0U;
     int code = 0;
+    int mark = SIGNAL_MARK;
     cp_test_miss_group_kills(item->missed);
+    cp_platform_set_cleanup(mark_cleanup, &mark);
     CpSpawnResult result = cp_platform_spawn_capture(argv, timeout_ms, root,
         root, text, sizeof text, &length, &code);
     _exit(result == CP_SPAWN_OK ? 0 : result == CP_SPAWN_TIMEOUT ? 3 : 1);
@@ -4200,8 +4212,9 @@ static bool read_group(int fd, long *group)
 
 /* Read to the end without poll, so that a defect of poll cannot look like a
  * process that is left. */
-static bool pipe_ends(int fd)
+static bool pipe_ends(int fd, unsigned *cleanups)
 {
+    *cleanups = 0U;
     char part[64];
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
@@ -4211,6 +4224,9 @@ static bool pipe_ends(int fd)
         ssize_t got = read(fd, part, sizeof part);
         if (got == 0) {
             return true;
+        }
+        for (ssize_t k = 0; k < got; ++k) {
+            *cleanups += part[k] == 'c' ? 1U : 0U;
         }
         if (got < 0) {
             cp_platform_sleep_ms(2U);
@@ -4286,10 +4302,13 @@ static int signal_case(const SignalCase *item, int number, bool ignored, // NOLI
         ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == expected)
         : (bool)(WIFSIGNALED(status) && WTERMSIG(status) == number), label,
         "status of the process");
-    if (!pipe_ends(ends[0])) {
+    unsigned cleanups = 0U;
+    if (!pipe_ends(ends[0], &cleanups)) {
         failures += fail_text(label, "no process is left");
         show_survivors(ends[0], group);
     }
+    failures += check_bool(cleanups == (number == 0 || ignored ? 0U : 1U),
+                           label, "one cleanup before the end by a signal");
     return failures + check_bool(close(ends[0]) == 0, label, "close");
 }
 
@@ -4327,6 +4346,67 @@ static int run_settlement_test(void)
     static const SignalCase late = {"timeout", "sleep 30 & echo $$ >&9; wait",
         0U, 3U};
     return signal_case(&left, 0, false, 0) + signal_case(&late, 0, false, 3);
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The limits apply to a child that runs already, so it waits first. */
+static CpSpawnResult read_limits(char *text, size_t cap)
+{
+    const char *const argv[] = {"/bin/sh", "-c",
+        "sleep 0.3; grep 'Max file size' /proc/self/limits", NULL};
+    size_t length = 0U;
+    int code = 0;
+    return cp_platform_spawn_capture(argv, 10000U, "/usr", "/usr", text, cap,
+                                     &length, &code);
+}
+
+static int run_limit_test(void)
+{
+    const char *label = "limits of a child";
+    char text[256] = {0};
+    int failures = check_bool(read_limits(text, sizeof text) == CP_SPAWN_OK
+        && strstr(text, " 268435456 ") != NULL, label, "the documented limit");
+    cp_test_fail_limits(1U);
+    failures += check_bool(read_limits(text, sizeof text) == CP_SPAWN_FAILED,
+                           label, "no child runs without its limit");
+    cp_test_fail_limits(0U);
+    errno = 0;
+    failures += check_bool(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD,
+                           label, "the child is reaped");
+    pid_t runner = fork();
+    if (runner == 0) {
+        const struct rlimit lower = {1000000U, 2000000U};
+        const bool good = (bool)(setrlimit(RLIMIT_FSIZE, &lower) == 0
+            && read_limits(text, sizeof text) == CP_SPAWN_OK
+            && strstr(text, " 1000000 ") != NULL
+            && strstr(text, " 2000000 ") != NULL);
+        _exit(good ? 0 : 1);
+    }
+    int status = -1;
+    return failures + check_bool(runner > 0
+        && waitpid(runner, &status, 0) == runner && WIFEXITED(status)
+        && WEXITSTATUS(status) == 0, label, "a lower limit stays");
+}
+#endif
+
+static void count_cleanup(void *context)
+{
+    unsigned *calls = (unsigned *)context;
+    (*calls)++;
+}
+
+static int run_cleanup_test(void)
+{
+    const char *label = "cleanup before the end";
+    unsigned calls = 0U;
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_run_cleanup();
+    cp_platform_run_cleanup();
+    int failures = check_bool(calls == 1U, label, "one call");
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_set_cleanup(NULL, NULL);
+    cp_platform_run_cleanup();
+    return failures + check_bool(calls == 1U, label, "removed");
 }
 
 static int run_signal_test(void)
@@ -4422,6 +4502,10 @@ int main(int argc, char **argv)
     int failures = 0;
     failures += run_interrupt_test();
     failures += run_signal_test();
+    failures += run_cleanup_test();
+#ifdef COPPERLINE_PLATFORM_LINUX
+    failures += run_limit_test();
+#endif
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();

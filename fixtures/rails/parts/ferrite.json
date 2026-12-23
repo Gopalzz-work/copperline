@@ -16,7 +16,7 @@
     "numbering": "two_terminal",
     "evidence": "Page 4"
   },
-  "libraries": {"symbols": "10.0.8", "footprints": "10.0.8"},
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
   "symbols": {"names": [], "generic": []},
   "footprint": "Copperline_Test:ferrite",
   "model": {"applicable": false, "reason": "Test record"},

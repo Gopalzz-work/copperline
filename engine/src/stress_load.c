@@ -138,7 +138,9 @@ CpStatus cp_stress_check_run(const char *path, const char *root,
         || cp_project_read_bounded(root != NULL ? root : base, full,
                run->rails.work.text, (size_t)CP_JSON_TREE_MAX_BYTES, &length)
             != CP_READ_OK) {
-        (void)cp_rail_refuse(&run->error, "unreadable_input", path,
+        /* The report does not repeat the path of the caller, like the rail
+         * check. */
+        (void)cp_rail_refuse(&run->error, "unreadable_input", "",
             "The stress model cannot be read, or it is too large.");
         return CP_STATUS_INPUT;
     }
@@ -148,7 +150,7 @@ CpStatus cp_stress_check_run(const char *path, const char *root,
     }
     cp_stress_evaluate(run);
     if (run->check.overflow) {
-        (void)cp_rail_refuse(&run->error, "limit_exceeded", path,
+        (void)cp_rail_refuse(&run->error, "limit_exceeded", "",
             "The check has more results than the documented limit.");
         return CP_STATUS_INPUT;
     }

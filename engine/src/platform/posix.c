@@ -8,6 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef COPPERLINE_PLATFORM_LINUX
+#include <sys/resource.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -39,6 +42,7 @@ static bool cp_test_rename_unavailable; // NOLINT(cppcoreguidelines-avoid-non-co
 static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_faults(void);
@@ -52,7 +56,13 @@ bool cp_test_close_fault(const CpPlatformFile *file);
 void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
+void cp_test_fail_limits(unsigned count);
 void cp_test_miss_group_kills(unsigned count);
+
+void cp_test_fail_limits(unsigned count)
+{
+    cp_test_failed_limits = count;
+}
 
 void cp_test_miss_group_kills(unsigned count)
 {
@@ -183,6 +193,7 @@ void cp_test_reset_faults(void)
     cp_test_file_read_failures = 0U;
     cp_test_file_close_failures = 0U;
     cp_test_missed_group_kills = 0U;
+    cp_test_failed_limits = 0U;
 }
 
 void cp_test_fail_next_file_read(void)
@@ -446,6 +457,30 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
         out[i] = value[i];
     }
     return CP_ENV_OK;
+}
+
+bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (key == NULL || key[0] == '\0') {
+        return false;
+    }
+    return value == NULL ? unsetenv(key) == 0 // NOLINT(concurrency-mt-unsafe)
+                         : setenv(key, value, 1) == 0; // NOLINT(concurrency-mt-unsafe)
+}
+
+bool cp_platform_temp_directory(char out[CP_PATH_CAP])
+{
+    char directory[CP_PATH_CAP];
+    const char *base = "/tmp";
+    CpEnvResult env = cp_platform_env_get("TMPDIR", directory,
+                                          sizeof directory);
+    if (env == CP_ENV_OVER_LIMIT) {
+        return false;
+    }
+    if (env == CP_ENV_OK && cp_platform_is_absolute(directory)) {
+        base = directory;
+    }
+    return cp_platform_canonical(out, base);
 }
 
 bool cp_platform_clock_ms(uint64_t *now)
@@ -1822,8 +1857,8 @@ static int create_capture_fd(const char *project_root, const char *library_root)
     /* The compiler can merge this function into its caller. Then a buffer on
      * the stack stays there while the child runs. One child runs at a time. */
     static char directory[CP_ENV_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    char canonical[CP_PATH_CAP];
-    char pattern[CP_PATH_CAP];
+    static char canonical[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    static char pattern[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const char *base = "/tmp";
     CpEnvResult env = cp_platform_env_get("TMPDIR", directory, sizeof directory);
     if (env == CP_ENV_OVER_LIMIT) {
@@ -1940,9 +1975,81 @@ static void guard_stop(const EndGuard *guard)
     int number = (int)end_signal;
     end_signal = 0;
     if (number != 0) {
+        cp_platform_run_cleanup();
         (void)raise(number);
     }
     guard_release(guard);
+}
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define POSIX_SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define POSIX_SANITIZED 1
+#endif
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The C library of GNU has its own type for the name of a limit. */
+#ifdef __GLIBC__
+typedef __rlimit_resource_t LimitName;
+#else
+typedef int LimitName;
+#endif
+
+/* A limit that is lower already stays, because only root can raise it. A child
+ * that ended already has no limits to set. */
+static bool lower_limit(pid_t pid, LimitName resource, rlim_t bytes) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    struct rlimit limit = {0, 0};
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_test_failed_limits > 0U) {
+        cp_test_failed_limits--;
+        return false;
+    }
+#endif
+    if (prlimit(pid, resource, NULL, &limit) != 0) {
+        return errno == ESRCH;
+    }
+    limit.rlim_max = limit.rlim_max < bytes ? limit.rlim_max : bytes;
+    limit.rlim_cur = limit.rlim_cur < limit.rlim_max ? limit.rlim_cur
+                                                     : limit.rlim_max;
+    return (bool)(prlimit(pid, resource, &limit, NULL) == 0
+                  || errno == ESRCH);
+}
+#endif
+
+/* A sanitizer reserves more address space than the limit, so its test programs
+ * keep their own. */
+static bool limit_child(pid_t pid)
+{
+#ifdef COPPERLINE_PLATFORM_LINUX
+    if (!lower_limit(pid, RLIMIT_FSIZE, (rlim_t)CP_CHILD_MAX_FILE)) {
+        return false;
+    }
+#ifndef POSIX_SANITIZED
+    return lower_limit(pid, RLIMIT_AS,
+        (rlim_t)CP_CHILD_MAX_MEMORY_MIB * (rlim_t)1048576);
+#else
+    return true;
+#endif
+#else
+    (void)pid;
+    return true;
+#endif
+}
+
+/* Stop a child that must not run, and reap it. */
+static void drop_child(pid_t pid)
+{
+    (void)kill(-pid, SIGKILL);
+    (void)kill(pid, SIGKILL);
+    for (unsigned i = 0U; i < POSIX_READ_EINTR_MAX; ++i) {
+        if (waitpid(pid, NULL, 0) == pid || errno != EINTR) {
+            return;
+        }
+    }
 }
 
 /* mask is the signal mask of the child. */
@@ -1974,11 +2081,15 @@ static bool spawn_child(char *const *args, int output_fd, const sigset_t *mask,
     if (posix_spawn_file_actions_destroy(&actions) != 0) {
         clean = false;
     }
-    if (spawned == 0 && clean) {
-        *pid_out = pid;
-        return true;
+    if (spawned != 0) {
+        return false;
     }
-    return false;
+    if (!limit_child(pid) || !clean) {
+        drop_child(pid);
+        return false;
+    }
+    *pid_out = pid;
+    return true;
 }
 
 /* Call this only while the leader is not reaped: its zombie keeps the number of
@@ -2440,7 +2551,8 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     out_len[0] = 0U;
     out[0] = '\0';
     exit_code[0] = 0;
-    char storage[POSIX_MAX_ARGS][CP_PATH_CAP];
+    /* Too large for the stack. One child runs at a time. */
+    static char storage[POSIX_MAX_ARGS][CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     char *args[POSIX_MAX_ARGS + 1];
     if (!copy_args(storage, args, argv)) {
         return CP_SPAWN_FAILED;

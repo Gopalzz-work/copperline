@@ -190,6 +190,8 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out8 err8 res8
 cp_expect_error("${res8}" "${out8}" "2" "invalid_input" "limit_exceeded"
   "instance nesting limit")
 
+# These budgets are for discovery, so a KiCad of the host stays a candidate.
+cp_show_host_kicad()
 # More than 8 candidate installations stop at the candidate budget.
 cp_prepare_recorded_project("${base}/many-installs")
 set(many_path "")
@@ -394,6 +396,8 @@ cp_run("${base}/cwd" out_p65 err_p65 res_p65
   "${CLI}" inspect "${base}/path-budget-project" --part R1)
 cp_expect_error("${res_p65}" "${out_p65}" "2" "invalid_input" "limit_exceeded"
   "65 PATH entries")
+
+cp_hide_host_kicad()
 
 # Windows standard-root discovery honors the 128-entry directory budget.
 if(WIN32)

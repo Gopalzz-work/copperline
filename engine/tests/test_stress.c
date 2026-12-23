@@ -819,6 +819,24 @@ static const Rule g_gap_rules[] = {
      {{CIRCUIT, "\"p_u1_4\"]", "n_fb", "n_host_tx"},
       {RAILS, "\"id\": \"host-tx\"", "\"id\": \"host-tx\"", "\"id\": \"enable\", \"components\": [\"c_u1\"], \"pins\": [\"4\"], \"role\": \"input\", \"evidence\": \"x\"}, {\"id\": \"host-tx\""}},
      {{"back_power:polarity-open/c_u1.4/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"an excluded net that a supply feeds through a resistor",
+     {{RAILS, "\"id\": \"controller-irq\"", NULL, NULL},
+      {RAILS, "\"id\": \"sensor-int\"", NULL, NULL},
+      {RAILS, "\"id\": \"irq-pull-up\"", NULL, NULL},
+      {RAILS, "\"net\": \"IRQ\"", NULL, NULL},
+      {RAILS, "\"net\": \"FB\"", "\"net\": \"FB\"", "\"net\": \"IRQ\", \"reason\": \"x\"}, {\"net\": \"FB\""}},
+     {{"back_power:controller-supply-open/c_u2.4/worst_case", OPEN, "missing_supply_pin", NULL, NULL},
+      {"back_power:filter-open/c_u3.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL},
+      {"back_power:logic-rail-short/c_u2.4/worst_case", OPEN, NULL, NULL, NULL},
+      {"back_power:pull-up-open/c_u2.4/worst_case", OPEN, NULL, NULL, NULL}}},
+    {"an excluded net that a connector feeds",
+     {{RAILS, "\"id\": \"host-tx\"", NULL, NULL},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL},
+      {RAILS, "\"net\": \"HOST_TX\"", NULL, NULL},
+      {RAILS, "\"net\": \"FB\"", "\"net\": \"FB\"", "\"net\": \"HOST_TX\", \"reason\": \"x\"}, {\"net\": \"FB\""}},
+     {{"back_power:logic-rail-short/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"a feedback pin on an excluded net", {{RAILS, NULL, NULL, NULL}},
+     {{"back_power:polarity-open/c_u1.4/worst_case", OPEN, NULL, NULL, NULL}}},
     {"a voltage behind a lost supply",
      {{CIRCUIT, "\"p_r4_1\"]", "n_v5", "n_vin"},
       {CIRCUIT, "\"p_r4_2\"]", "n_gnd", "n_v3v3a"}},
@@ -904,6 +922,18 @@ static const Rule g_scope_rules[] = {
      {{MODEL, "\"id\": \"input-surge\", \"kind\"", "[\"1\"]", "[\"3\"]"}},
      {{"scope:surge/c_j1.1", OPEN, "undeclared_fault", NULL, NULL}}}};
 
+/* An identifier names one result. */
+static void expect_unique(TestState *state, const char *label)
+{
+    const CpStressCheck *check = &g_run.check;
+    for (size_t i = 0U; i < check->result_count; ++i) {
+        const char *id = check->results[i].id;
+        if (find_result(id) != &check->results[i]) {
+            check_cond(state, false, label, id);
+        }
+    }
+}
+
 static void test_rules(TestState *state, const Rule *rules, size_t count)
 {
     for (size_t i = 0U; i < count; ++i) {
@@ -913,6 +943,7 @@ static void test_rules(TestState *state, const Rule *rules, size_t count)
             continue;
         }
         accept_reviews();
+        expect_unique(state, rules[i].label);
         for (size_t k = 0U; k < (size_t)MAX_EXPECTED
                             && rules[i].expected[k].id != NULL; ++k) {
             expect_result(state, rules[i].label, &rules[i].expected[k]);
@@ -1213,6 +1244,9 @@ static void test_arguments(TestState *state)
     cp_stress_evaluate(NULL);
     check_cond(state, (bool)(run_fixture("absent.json") == CP_STATUS_INPUT),
                "arguments", "absent file");
+    /* The command and another caller can have two spellings of one path. */
+    check_cond(state, (bool)(g_run.error.path[0] == '\0'),
+               "arguments", "the error repeats the path of the caller");
 }
 
 static bool prepare(TestState *state, const char *scratch)

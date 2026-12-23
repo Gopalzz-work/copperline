@@ -239,21 +239,21 @@
         "cases": ["nominal", "worst_case"],
         "max": 1.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
       },
       "startup": {
         "cases": ["nominal", "worst_case"],
         "max": 1.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
       },
       "peak": {
         "cases": ["nominal", "worst_case"],
         "max": 1.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 2.4 kohm = 1.4025 mA, rounded up"
       },
-      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:1161015be17144f3"}
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:6b7a7c4b467c0f67"}
     },
     {
       "id": "irq-pull-up",
@@ -270,21 +270,21 @@
         "cases": ["nominal", "worst_case"],
         "max": 0.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
       },
       "startup": {
         "cases": ["nominal", "worst_case"],
         "max": 0.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
       },
       "peak": {
         "cases": ["nominal", "worst_case"],
         "max": 0.5,
         "unit": "mA",
-        "evidence": "Supply divided by the resistance, rounded up"
+        "evidence": "3.366 V / 10 kohm = 0.3366 mA, rounded up"
       },
-      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:d324ce26bfe1c3bd"}
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:e13340dcd92b268f"}
     },
     {
       "id": "decoupling",
@@ -493,10 +493,10 @@
         "cases": ["nominal", "worst_case"],
         "max": 100,
         "unit": "mV",
-        "evidence": "Leakage of three pins in 2.2 kohm"
+        "evidence": "Leakage of three pins in 2.4 kohm"
       },
       "evidence": "Bus calculation, revision A",
-      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:6b697cabaec528fe"}
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:d56ac0e2b663efb4"}
     },
     {
       "id": "irq-high",
@@ -562,6 +562,13 @@
       },
       "evidence": "Sensor page 9",
       "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:bf7490afc24e79bc"}
+    }
+  ],
+  "out_of_scope": [
+    {
+      "requirement": "THM-01",
+      "reason": "The thermal analysis of the case covers this requirement",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-07-31", "digest": "fnv1a64:743fac47807fed94"}
     }
   ]
 }

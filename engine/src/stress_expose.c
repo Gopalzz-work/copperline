@@ -180,14 +180,83 @@ static bool load_lost(const CpStressFault *f, int component)
     return false;
 }
 
+/* A connector contact can have a voltage from outside the board. */
+static bool is_connector(const CpRailFacts *r, int component)
+{
+    for (size_t i = 0U; i < r->model.count; ++i) {
+        const CpRailDeclaration *d = &r->model.items[i];
+        if (d->kind == CP_RAIL_DECL_CONNECTOR
+            && cp_rail_component(r, d->id) == component) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True when the part can give the net a voltage: from another net that keeps
+ * its supply, while a part with its own supply keeps that supply. */
+static bool part_feeds(const CpStressFault *f, int part, int net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpRailFacts *r = f->eval->rails.facts;
+    if (is_connector(r, part)) {
+        return true;
+    }
+    for (size_t i = 0U; i < r->graph.pin_count; ++i) {
+        const CpCircuitPin *pin = &r->graph.pins[i];
+        int other = pin->net_index;
+        if ((int)pin->component_index == part && other >= 0 && other != net
+            && !f->nets[other].lost && !f->nets[other].shorted
+            && !cp_stress_is_return(f->eval, other)
+            && !cp_stress_opened(f, part, pin->number)) {
+            return !load_lost(f, part);
+        }
+    }
+    return false;
+}
+
+static bool net_fed(const Exposure *x)
+{
+    const CpStressFault *f = x->fault;
+    const CpCircuitGraph *g = &f->eval->rails.facts->graph;
+    for (size_t i = 0U; i < g->pin_count; ++i) {
+        const CpCircuitPin *pin = &g->pins[i];
+        int part = (int)pin->component_index;
+        if (pin->net_index == x->net && part != x->component
+            && cp_stress_fitted(f->eval, part)
+            && !cp_stress_opened(f, part, pin->number)
+            && part_feeds(f, part, x->net)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The rail model can exclude a net, for example the tap of a divider. Its pins
+ * then have no port, so no number says what they take without a supply. */
+static void check_no_port(const Exposure *x)
+{
+    const CpStressFault *f = x->fault;
+    const CpRailPin *pin = &f->eval->rails.facts->pins[x->pin];
+    if (!cp_rail_signal_type(pin->type) || f->nets[x->net].lost
+        || f->nets[x->net].shorted || cp_stress_is_return(f->eval, x->net)
+        || !load_lost(f, x->component) || !net_fed(x)) {
+        return;
+    }
+    CpStressResult *r = begin(x, "back_power");
+    if (r != NULL) {
+        cp_stress_block(&r->trace, CP_STRESS_CODE_SUPPLY_PIN, r->id);
+        cp_stress_finish(r, CP_STRESS_CODE_NONE);
+    }
+}
+
 /* A powered driver must not feed a part that has lost its supply. */
 static void check_back_power(const Exposure *x)
 {
     const CpStressFault *f = x->fault;
     const CpRailFacts *rails = f->eval->rails.facts;
     int port = rails->pins[x->pin].port;
-    const CpRailDeclaration *d = port < 0 ? NULL : &rails->model.items[port];
-    if (d == NULL || d->choice == (unsigned)CP_RAIL_PULL_UP
+    const CpRailDeclaration *d = &rails->model.items[port];
+    if (d->choice == (unsigned)CP_RAIL_PULL_UP
         || f->nets[x->net].shorted) {
         return;
     }
@@ -274,7 +343,11 @@ static void check_pin(const Exposure *x)
         }
         return;
     }
-    check_back_power(x);
+    if (rails->pins[x->pin].port < 0) {
+        check_no_port(x);
+    } else {
+        check_back_power(x);
+    }
     if (!examined(x)) {
         return;
     }

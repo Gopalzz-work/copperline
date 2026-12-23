@@ -22,6 +22,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_qualification_gate
   unit_workflow_policy
   unit_script_policy
+  unit_test_parts
   unit_cmake_config
   installed_qualification
   installed_inspect_synthetic
@@ -59,13 +60,31 @@ set(CP_MANDATORY_CASES_COMMON
   unit_mcp_server
   installed_mcp
   installed_mcp_session
+  unit_stock
+  installed_stock
+  unit_reference
+  installed_reference
+  installed_reference_parts
+  installed_reference_review
+  unit_part_import
+  installed_part_import
   unit_schematic
   unit_schematic_read
   unit_schematic_random
+  unit_schematic_layout
+  unit_schematic_overview
+  unit_schematic_path
   installed_schematic
   installed_schematic_review
+  unit_relayout
+  installed_relayout
   unit_rail
   installed_rail_check
+  installed_upgrade_check
+  installed_schematic_check
+  unit_snapshot_compare
+  unit_expectation
+  unit_kicad_readers
   unit_stress
   installed_stress_check
 )
@@ -79,6 +98,10 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_kicad
   installed_schematic_real_local
   installed_schematic_real_numbers
+  installed_schematic_real_detail
+  installed_schematic_real_overview
+  installed_relayout_real_kicad
+  installed_schematic_real_check
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -93,11 +116,11 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check)

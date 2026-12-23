@@ -103,6 +103,20 @@ static Supply find_supply(const CpRailEval *e, CpRailTrace *trace, int rail)
     return supply;
 }
 
+/* True when the type in the record is that of the role and of no other one. */
+static bool type_agrees(CpRailRole role, CpPinType type)
+{
+    static const CpPinType types[] = {CP_PIN_TYPE_NONE,
+        [CP_RAIL_INPUT] = CP_PIN_INPUT, [CP_RAIL_OUTPUT] = CP_PIN_OUTPUT,
+        [CP_RAIL_OPEN_DRAIN] = CP_PIN_OPEN_COLLECTOR,
+        [CP_RAIL_TRI_STATE] = CP_PIN_TRI_STATE,
+        [CP_RAIL_BIDIRECTIONAL] = CP_PIN_BIDIRECTIONAL,
+        [CP_RAIL_PULL_UP] = CP_PIN_PASSIVE,
+        [CP_RAIL_OPEN_DRAIN_IO] = CP_PIN_OPEN_COLLECTOR};
+    return (bool)((size_t)role < sizeof types / sizeof types[0]
+                  && types[role] == type);
+}
+
 static void add_contact(Signal *s, int pin)
 {
     const CpRailFacts *f = s->eval->facts;
@@ -128,32 +142,32 @@ static void add_contact(Signal *s, int pin)
         cp_rail_block_input(s->eval, &s->base, CP_RAIL_CODE_MISSING_SUPPLY_PIN,
                             CP_RAIL_INPUT_DECLARATION, (size_t)port);
     }
+    if (!type_agrees(c->role, f->pins[pin].type)) {
+        s->base.assumptions |= (unsigned)CP_RAIL_ASSUME_PIN_ROLE;
+    }
     c->supply = find_supply(s->eval, &s->base, rail);
     s->count++;
 }
 
-/* True for a pin that has a logic level, so that it needs a port. */
-static bool signal_type(CpPinType type)
+/* A pin of a signal without a port. A passive part can load the net as much as
+ * another one, so only a reviewed reason for no load replaces the port. It does
+ * not replace the port of a contact that has a signal of the mating part. */
+static void add_other_pin(Signal *s, int pin)
 {
-    return (bool)(type == CP_PIN_INPUT || type == CP_PIN_OUTPUT
-                  || type == CP_PIN_BIDIRECTIONAL || type == CP_PIN_TRI_STATE
-                  || type == CP_PIN_OPEN_COLLECTOR
-                  || type == CP_PIN_OPEN_EMITTER
-                  || type == CP_PIN_UNSPECIFIED);
-}
-
-static void block_pin(CpRailTrace *trace, const CpRailFacts *f, int pin, // NOLINT(bugprone-easily-swappable-parameters)
-                      CpRailCode code)
-{
-    char subject[CP_RAIL_ID_CAP] = {0};
-    CpText text;
-    cp_text_init(&text, subject, sizeof subject);
-    cp_text_add(&text, "component:");
-    cp_text_add(&text, f->graph.components[f->graph.pins[pin].component_index]
-                           .source_component_id);
-    cp_text_char(&text, '/');
-    cp_text_add(&text, f->graph.pins[pin].number);
-    cp_rail_block(trace, code, subject);
+    const CpRailFacts *f = s->eval->facts;
+    const CpRailPin *role = &f->pins[pin];
+    if (role->type == CP_PIN_FREE) {
+        return;
+    }
+    if (role->use == CP_RAIL_USE_LOAD && !cp_rail_signal_type(role->type)
+        && f->model.items[role->supply_owner].reason[0] != '\0') {
+        (void)cp_rail_read(s->eval, &s->base, role->supply_owner);
+        s->base.assumptions |= (unsigned)CP_RAIL_ASSUME_NO_LOAD_ON_SIGNAL;
+        if (!role->signal_contact) {
+            return;
+        }
+    }
+    cp_rail_block_pin(f, &s->base, CP_RAIL_CODE_UNDECLARED_PORT, pin);
 }
 
 static void collect(Signal *s)
@@ -179,8 +193,8 @@ static void collect(Signal *s)
         }
         if (f->pins[pin].port >= 0) {
             add_contact(s, pin);
-        } else if (s->tie.rail < 0 && s->ret < 0 && signal_type(f->pins[pin].type)) {
-            block_pin(&s->base, f, pin, CP_RAIL_CODE_UNDECLARED_PORT);
+        } else if (s->tie.rail < 0 && s->ret < 0) {
+            add_other_pin(s, pin);
         }
     }
 }
@@ -267,17 +281,44 @@ static void check_drive(const Signal *s)
     cp_rail_finish(r, reason);
 }
 
+/* True for a fitted pin that gives a level to a rail or to a return. The
+ * output of a source belongs on a rail, but not on a return. An output without
+ * a port counts too. */
+static bool drives_tied(const CpRailFacts *f, int pin)
+{
+    const CpRailPin *p = &f->pins[pin];
+    const CpCircuitPin *c = &f->graph.pins[pin];
+    if (!f->components[c->component_index].fitted) {
+        return false;
+    }
+    if (p->use == CP_RAIL_USE_OUTPUT) {
+        return (bool)(f->nets[c->net_index].ret >= 0);
+    }
+    return (bool)(p->port >= 0
+        ? f->model.items[p->port].choice != (unsigned)CP_RAIL_INPUT
+        : p->type == CP_PIN_OUTPUT);
+}
+
 /* A driver on a net that a rail or a return holds. */
 static void check_tied(const Signal *s)
 {
-    const Roles n = count_roles(s);
+    const CpRailFacts *f = s->eval->facts;
     CpRailResult *r = begin(s, "drive", CP_RAIL_NONE);
-    if (r != NULL) {
-        place_drivers(s, r);
-        cp_rail_finish(r, n.outputs + n.shared + n.drains > 0U
-                              ? CP_RAIL_CODE_OUTPUT_ON_RAIL
-                              : CP_RAIL_CODE_NONE);
+    size_t found = 0U;
+    if (r == NULL) {
+        return;
     }
+    for (size_t i = 0U; i < (size_t)f->graph.nets[s->net].pin_count
+                        && found < 2U; ++i) {
+        int pin = cp_circuit_net_pin(&f->graph, s->net, i);
+        if (pin >= 0 && drives_tied(f, pin)) {
+            cp_rail_place_pin(f, pin,
+                              found == 0U ? &r->limiting : &r->counterpart);
+            found++;
+        }
+    }
+    cp_rail_finish(r, found > 0U ? CP_RAIL_CODE_OUTPUT_ON_RAIL
+                                 : CP_RAIL_CODE_NONE);
 }
 
 /* Levels */
@@ -388,6 +429,7 @@ typedef struct {
     Worst worst;
     bool minimum;
     CpRailCode reason;
+    bool found; /* A driver and a receiver, also of one supply domain. */
 } Search;
 
 static void consider(const Signal *s, Search *search, const Pair *p,
@@ -427,11 +469,12 @@ static void conclude(const Signal *s, Search *search, CpRailCode empty)
     if (search->worst.any) {
         cp_rail_compare(r, search->worst.pair, search->minimum, CP_DIM_VOLTAGE,
                         search->reason);
-    } else if (empty == CP_RAIL_CODE_SAME_DOMAIN) {
+    } else if (empty == CP_RAIL_CODE_SAME_DOMAIN && search->found) {
         cp_rail_not_applicable(r, empty);
     } else {
-        cp_rail_block_input(s->eval, &r->trace, empty, CP_RAIL_INPUT_NET,
-                            s->net);
+        cp_rail_block_input(s->eval, &r->trace,
+            empty == CP_RAIL_CODE_SAME_DOMAIN ? CP_RAIL_CODE_NO_DRIVER : empty,
+            CP_RAIL_INPUT_NET, s->net);
         cp_rail_finish(r, CP_RAIL_CODE_NONE);
     }
 }
@@ -517,7 +560,7 @@ static void check_logic(const Signal *s, bool high)
     }
     Search search = {r, {false, {0, 0}, 0}, high,
         high ? CP_RAIL_CODE_HIGH_BELOW_THRESHOLD
-             : CP_RAIL_CODE_LOW_ABOVE_THRESHOLD};
+             : CP_RAIL_CODE_LOW_ABOVE_THRESHOLD, false};
     bool tied = (bool)(s->tie.rail >= 0 || s->ret >= 0);
     for (size_t i = 0U; i < s->count; ++i) {
         const Contact *receiver = &s->contacts[i];
@@ -609,14 +652,18 @@ static void compare_limits(const Signal *s, Search *search, size_t index,
                            bool unpowered)
 {
     const Contact *receiver = &s->contacts[index];
+    search->found = (bool)(search->found || s->tie.rail >= 0);
     if (s->tie.rail >= 0
         && (!unpowered || !powered_together(s, NULL, receiver))) {
         compare_limit(s, search, NULL, receiver, unpowered);
     }
     for (size_t i = 0U; i < s->count; ++i) {
         const Contact *driver = &s->contacts[i];
-        if (i != index && gives_level(driver, true, false)
-            && (!unpowered || !powered_together(s, driver, receiver))) {
+        if (i == index || !gives_level(driver, true, false)) {
+            continue;
+        }
+        search->found = true;
+        if (!unpowered || !powered_together(s, driver, receiver)) {
             compare_limit(s, search, driver, receiver, unpowered);
         }
     }
@@ -630,7 +677,8 @@ static void check_limit(const Signal *s, bool unpowered)
         return;
     }
     Search search = {r, {false, {0, 0}, 0}, false,
-        unpowered ? CP_RAIL_CODE_BACK_POWER : CP_RAIL_CODE_INPUT_ABOVE_LIMIT};
+        unpowered ? CP_RAIL_CODE_BACK_POWER : CP_RAIL_CODE_INPUT_ABOVE_LIMIT,
+        false};
     for (size_t i = 0U; i < s->count; ++i) {
         if (s->contacts[i].role != CP_RAIL_PULL_UP) {
             compare_limits(s, &search, i, unpowered);
@@ -662,36 +710,50 @@ static void check_cases(Signal *s)
     }
 }
 
-static bool has_port(const CpRailFacts *f, size_t net)
+/* True when a fitted pin of the net has a port. With drivers, true when a pin
+ * gives a level to a rail or a return. */
+static bool has_pin(const CpRailFacts *f, size_t net, bool drivers) // NOLINT(bugprone-easily-swappable-parameters)
 {
     for (size_t i = 0U; i < (size_t)f->graph.nets[net].pin_count; ++i) {
         int pin = cp_circuit_net_pin(&f->graph, net, i);
-        if (pin >= 0 && f->pins[pin].port >= 0
-            && f->components[f->graph.pins[pin].component_index].fitted) {
+        if (pin >= 0
+            && (drivers ? drives_tied(f, pin)
+                        : f->pins[pin].port >= 0
+                            && f->components[f->graph.pins[pin].component_index]
+                                   .fitted)) {
             return true;
         }
     }
     return false;
 }
 
-void cp_rail_check_signals(const CpRailEval *e)
+static void check_net(const CpRailEval *e, size_t index)
 {
     const CpRailFacts *f = e->facts;
-    for (size_t i = 0U; i < f->graph.net_count; ++i) {
-        const CpRailNet *net = &f->nets[i];
-        Signal signal;
-        if (!has_port(f, i) && net->interface < 0) {
-            continue;
-        }
-        cp_zero_bytes(&signal, sizeof signal);
-        signal.eval = e;
-        signal.net = i;
-        collect(&signal);
-        if (net->rail >= 0 || net->ret >= 0) {
-            check_tied(&signal);
-        } else {
-            check_drive(&signal);
-        }
+    const CpRailNet *net = &f->nets[index];
+    bool tied = (bool)(net->rail >= 0 || net->ret >= 0);
+    bool ported = (bool)(net->interface >= 0 || has_pin(f, index, false));
+    Signal signal;
+    if (!ported && !(tied && has_pin(f, index, true))) {
+        return;
+    }
+    cp_zero_bytes(&signal, sizeof signal);
+    signal.eval = e;
+    signal.net = index;
+    collect(&signal);
+    if (tied) {
+        check_tied(&signal);
+    } else {
+        check_drive(&signal);
+    }
+    if (ported) {
         check_cases(&signal);
+    }
+}
+
+void cp_rail_check_signals(const CpRailEval *e)
+{
+    for (size_t i = 0U; i < e->facts->graph.net_count; ++i) {
+        check_net(e, i);
     }
 }

@@ -1,5 +1,6 @@
 #include "mcp_tools.h"
 #include "copperline/copperline.h"
+#include "expectation.h"
 #include "part_record.h"
 #include "requirements.h"
 #include "text.h"
@@ -49,7 +50,13 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
     {"check_rails", "Check rails and interfaces", CP_MCP_OP_CHECK_RAILS,
      "Check the current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences that a rail model states. A missing, unreviewed or stale statement is not checked and does not pass. The tool does not review a statement and does not verify a design.",
      {{"model", CP_MCP_ARG_PATH, true,
-       "Relative path of the rail model, with the schema " COPPERLINE_RAIL_MODEL_SCHEMA "."}}, 1U}
+       "Relative path of the rail model, with the schema " COPPERLINE_RAIL_MODEL_SCHEMA "."}}, 1U},
+    {"check_schematic", "Check a schematic", CP_MCP_OP_CHECK_SCHEMATIC,
+     "Read a private copy of a KiCad 10 project with KiCad and compare its sheets, parts, fields, fitted states, connected pins and electrical rules findings with a reviewed expectation. The tool does not change the project and does not write an expectation. A pass does not prove that the circuit works.",
+     {PROJECT_PARAMETER,
+      {"expectation", CP_MCP_ARG_OTHER_PATH, true,
+       "Relative path of the expectation file, with the schema " CP_EXPECTATION_SCHEMA "."}},
+     2U}
 };
 
 const CpMcpTool *cp_mcp_tool_at(size_t index)
@@ -71,7 +78,8 @@ const char *cp_mcp_tool_kind(const CpMcpTool *tool)
 {
     return tool->operation == CP_MCP_OP_CHECK_REQUIREMENTS
         || tool->operation == CP_MCP_OP_CHECK_PART
-        || tool->operation == CP_MCP_OP_CHECK_RAILS ? "check" : "inspection";
+        || tool->operation == CP_MCP_OP_CHECK_RAILS
+        || tool->operation == CP_MCP_OP_CHECK_SCHEMATIC ? "check" : "inspection";
 }
 
 bool cp_mcp_tool_unsupported(const char *name)

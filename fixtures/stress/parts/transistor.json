@@ -16,7 +16,7 @@
     "numbering": "other",
     "evidence": "Page 9"
   },
-  "libraries": {"symbols": "10.0.8", "footprints": "10.0.8"},
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
   "symbols": {"names": [], "generic": []},
   "footprint": "Copperline_Test:transistor",
   "model": {"applicable": false, "reason": "Test record"},

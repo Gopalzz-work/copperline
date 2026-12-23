@@ -1,0 +1,91 @@
+(kicad_sch
+	(version 20260306)
+	(generator "copperline")
+	(generator_version "10.0")
+	(uuid "95c81389-9060-59c4-95b9-aea3ab040ced")
+	(paper "A4")
+	(lib_symbols
+	)
+	(sheet
+		(at 50.8 50.8)
+		(size 25.4 10.16)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "e6d203dd-f6bc-5b88-ba31-7b81a98a1479")
+		(property "Sheetname" "LEFT"
+			(at 50.8 50.165 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "inner.kicad_sch"
+			(at 50.8 61.595 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "units"
+				(path "/79d363b4-c17b-5efc-8d8b-beaf05a5084c/774bc763-d85d-58ea-97a8-81f41caae698"
+					(page "3")
+				)
+			)
+		)
+	)
+	(sheet
+		(at 101.6 50.8)
+		(size 25.4 10.16)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "9c3bf71a-1c1d-528f-8db3-b733a0db9764")
+		(property "Sheetname" "RIGHT"
+			(at 101.6 50.165 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "inner.kicad_sch"
+			(at 101.6 61.595 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "units"
+				(path "/79d363b4-c17b-5efc-8d8b-beaf05a5084c/774bc763-d85d-58ea-97a8-81f41caae698"
+					(page "4")
+				)
+			)
+		)
+	)
+)

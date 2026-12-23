@@ -337,7 +337,7 @@ static bool resolve_part(Step *s)
 static bool finish_unused(const CpSchemRequest *request, CpSchemRun *run,
                           const CpSchemOldPart *old)
 {
-    if (old->unused && cp_schem_keep_unused(run, old)) {
+    if (old->unused && cp_schem_keep_unused(run, old, NULL)) {
         return true;
     }
     if (run->error.error.status != CP_STATUS_OK) {
@@ -349,8 +349,10 @@ static bool finish_unused(const CpSchemRequest *request, CpSchemRun *run,
         || !cp_schem_describe(run, old, CP_SCHEM_NONE)) {
         return false;
     }
+    const CpSchemChanges *list = &run->changes;
     return (bool)(request->local != CP_LOCAL_KEEP
-                  || cp_schem_keep_unused(run, old)
+                  || cp_schem_keep_unused(run, old,
+                         &list->symbols[list->symbol_count - 1U])
                   || cp_schem_refuse(&run->error, "local_symbol_not_usable",
                          old->id,
                          "The previous local symbol cannot be kept. Correct it, or use replace."));

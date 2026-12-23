@@ -279,20 +279,6 @@ static void add_item(const Job *job, CpRailFigure *figure, int pin,
     total->items++;
 }
 
-static void undeclared(const Job *job, CpRailTrace *trace, int pin)
-{
-    const CpRailFacts *f = job->eval->facts;
-    char subject[CP_RAIL_ID_CAP] = {0};
-    CpText text;
-    cp_text_init(&text, subject, sizeof subject);
-    cp_text_add(&text, "component:");
-    cp_text_add(&text, f->graph.components[f->graph.pins[pin].component_index]
-                           .source_component_id);
-    cp_text_char(&text, '/');
-    cp_text_add(&text, f->graph.pins[pin].number);
-    cp_rail_block(trace, CP_RAIL_CODE_UNDECLARED_LOAD, subject);
-}
-
 /* Add the load of one pin. Return false when it is not known yet. */
 static bool add_pin(const Job *job, CpRailFigure *figure, int pin,
                     Total *total)
@@ -304,7 +290,7 @@ static bool add_pin(const Job *job, CpRailFigure *figure, int pin,
         return true;
     }
     if (role->supply_owner < 0) {
-        undeclared(job, &figure->trace, pin);
+        cp_rail_block_pin(f, &figure->trace, CP_RAIL_CODE_UNDECLARED_LOAD, pin);
         return true;
     }
     const CpRailDeclaration *d =
@@ -327,7 +313,8 @@ static void apply_rule(const Job *job, CpRailFigure *figure, const Total *total)
         cp_rail_read(job->eval, &figure->trace, job->declaration);
     figure->high = total->sum;
     if (job->mode == (int)CP_RAIL_STARTUP) {
-        figure->trace.assumptions |= (unsigned)CP_RAIL_ASSUME_STARTUP_COINCIDES;
+        figure->trace.assumptions |= (unsigned)CP_RAIL_ASSUME_STARTUP_COINCIDES
+            | (unsigned)CP_RAIL_ASSUME_INRUSH;
     } else if (job->mode == (int)CP_RAIL_PEAK
                && rail->choice == (unsigned)CP_RAIL_PEAKS_ONE) {
         figure->trace.assumptions |= (unsigned)CP_RAIL_ASSUME_ONE_PEAK;

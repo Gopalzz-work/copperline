@@ -83,6 +83,28 @@ sources=(
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
@@ -126,6 +148,23 @@ sources=(
   engine/src/schem_source.c
   engine/src/schem_generate.c
   engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_arrange.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
+  engine/src/schem_layout_flow.c
+  engine/src/schem_layout_route.c
+  engine/src/schem_layout_side.c
+  engine/src/schem_layout_path.c
+  engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -137,7 +176,33 @@ sources=(
   engine/src/schem_files.c
   engine/src/schem_report.c
   engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
+  engine/src/check_cli.c
+  engine/src/check_report.c
+  engine/src/check_verdict.c
+  engine/src/check.c
+  engine/src/check_files.c
+  engine/src/check_side.c
+  engine/src/kicad_run.c
+  engine/src/schem_expect.c
+  engine/src/expectation.c
+  engine/src/sheet_marks.c
+  engine/src/finding_compare.c
+  engine/src/snapshot_compare.c
+  engine/src/erc_report.c
+  engine/src/json_pull.c
+  engine/src/netlist_read.c
+  engine/src/xml_read.c
+  engine/src/snapshot.c
+  engine/src/index_sort.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

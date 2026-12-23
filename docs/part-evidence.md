@@ -37,7 +37,7 @@ The record is JSON with the schema `copperline.part.v1`. One record describes on
 | `manufacturer`, `orderable_id` | The manufacturer and the full orderable identifier |
 | `source` | `title`, `locator`, `revision` and `sha256` of the manufacturer document |
 | `package` | `name`, `terminal_count`, `pitch_mm`, `body_mm` (`[length, width]`), `numbering` and `evidence` |
-| `libraries` | `symbols` and `footprints`: the KiCad version of the reviewed libraries, for example `10.0.8` |
+| `libraries` | `symbols` and `footprints`: the KiCad version of the reviewed libraries, for example `10.0.9` |
 | `symbols` | `names`: stock symbol names for this part. `generic`: full identifiers such as `Device:R` |
 | `footprint` | The full footprint identifier, for example `Resistor_SMD:R_0603_1608Metric` |
 | `model` | `{"applicable": true, "name", "revision", "sha256"}` or `{"applicable": false, "reason"}` |
@@ -215,7 +215,7 @@ The footprint property and the footprint filters of the symbol give `package_fit
 | --- | --- |
 | `pads` | The pad numbers of the footprint and the record are the same. |
 | `pitch` | The smallest distance between two terminals in one row or column agrees within 0.01 mm. Two pads at one position give the distance 0, for example `A1` and `B12` of some USB connectors. For such a footprint, state `body_mm` and set `pitch_mm` to `null`. |
-| `body` | The fabrication outline agrees within 0.15 mm on each side. |
+| `body` | The fabrication outline agrees within 0.15 mm on each side. Some KiCad outlines, for example SOT-223, are the maximum body and not the nominal body. If the package drawing gives limits, `body_mm` can be the maximum. Say so in `evidence`. Then a [comparison with an import](datasheets-md.md) does not confirm the body, because the import reads only the nominal body. |
 | `pad_order` | For `counterclockwise`, the pads go around the package in number order. For `two_terminal`, pad 1 is on the left. For `other`, the order is not checked. |
 | `exposed_pad` | A heat sink pad must be an exposed pad in the record. A stated exposed pad must be the largest pad. An exposed pad must have a number. If the record states no exposed pad and a numbered pad between the terminals is larger than each terminal at the edge, the state is `not_checked`. |
 
@@ -300,5 +300,5 @@ The records and libraries in `fixtures/part-evidence` are original synthetic dat
 | Outcomes for resistor, diode, amplifier, regulator, swapped pads, wrong pitch, wrong body, incomplete search, open symbols and reviewed rejections | `installed_part_evidence` |
 | Stale results, changed evidence, missing target library and substitutions | `installed_part_review` |
 | Each symbol against a record with the pads of its own footprint | `unit_part_library` for the libraries in `share` and `sweep`, `installed_real_part_evidence` for the real libraries |
-| Real KiCad 10.0.8 libraries | `installed_real_part_evidence`, only in the hosted `production` job |
+| Real KiCad 10.0.9 libraries | `installed_real_part_evidence`, only in the hosted `production` job |
 | Parsers with hostile input | `fuzz_replay` and `engine-fuzz`, modes `part-record`, `part-binding`, `klib-table`, `klib-symbol` and `klib-footprint` |

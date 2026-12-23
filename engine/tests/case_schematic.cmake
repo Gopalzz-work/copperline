@@ -239,6 +239,22 @@ if(NOT CMAKE_HOST_WIN32)
   file(REMOVE "${share}/footprints/Resistor_SMD.pretty")
   file(RENAME "${base}/vendor/Resistor_SMD.pretty"
     "${share}/footprints/Resistor_SMD.pretty")
+  # A library that is there but that nobody can follow can be anywhere. A row
+  # without a library is nowhere.
+  set(packages "${share}/template/fp-lib-table")
+  file(COPY_FILE "${packages}" "${base}/packages")
+  cp_schem_edit("${packages}" "(version 7)"
+    "(version 7)\n\t(lib (name \"Linked\") (type \"KiCad\") (uri \"\${KICAD10_FOOTPRINT_DIR}/Linked.pretty\") (options \"\") (descr \"\"))")
+  generate("a row without a library" 0 "${plan}" --output "${base}/no-library")
+  file(CREATE_LINK "${base}/vendor/none" "${share}/footprints/Linked.pretty"
+    SYMBOLIC)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    generate schematic "${plan}" --output "${base}/dangling")
+  cp_json_assert_eq("${out}" "invalid_destination"
+    "a library link without a target (${out})" error reason)
+  cp_assert_absent("${base}/dangling" "a library link without a target")
+  file(REMOVE "${share}/footprints/Linked.pretty")
+  file(COPY_FILE "${base}/packages" "${packages}")
   generate("a link outside the libraries" 0 "${plan}" --output
     "${base}/vendor/new")
 endif()
@@ -252,6 +268,20 @@ endif()
 file(COPY "${base}/switch" DESTINATION "${base}/cwd")
 generate("relative" 0 switch/plan.json --output out)
 cp_schem_same_files("${base}/switch-1" "${base}/cwd/out" "relative output")
+
+# The staging directory has the name of the output and a suffix of 17 bytes, and
+# a name has at most 127 bytes. The path limit of Windows can stop a shorter one.
+if(NOT CMAKE_HOST_WIN32)
+  string(REPEAT "n" 110 name)
+  generate("name of 110 bytes" 0 "${plan}" --output "${base}/${name}")
+  cp_schem_same_files("${base}/switch-1" "${base}/${name}" "name of 110 bytes")
+  foreach(bytes IN ITEMS 111 127)
+    string(REPEAT "n" ${bytes} name)
+    refuse("name of ${bytes} bytes" 2 limit_exceeded "${base}/${name}"
+      "${plan}")
+    cp_assert_absent("${base}/${name}" "name of ${bytes} bytes")
+  endforeach()
+endif()
 
 # Inputs that cannot be joined.
 macro(changed_input name)
@@ -331,6 +361,46 @@ if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
     cp_assert_unchanged("${before}" "${after}" "${step}: previous revision")
   endforeach()
 
+  # Each table is read for the toolchain and later for the check of the
+  # destination. A table that cannot be read then protects each directory.
+  foreach(name IN ITEMS sym-lib-table fp-lib-table)
+    set(reasons "")
+    foreach(number RANGE 1 12)
+      cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+        "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+        "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+        "COPPERLINE_KICAD_TIMEOUT_MS="
+        "COPPERLINE_TEST_FAIL_CLOSE=source:${name}:${number}"
+        "${FAULT_CLI}" generate schematic "${plan}"
+        --output "${base}/${name}-${number}")
+      string(JSON reason ERROR_VARIABLE none GET "${out}" error reason)
+      list(APPEND reasons "${reason}")
+    endforeach()
+    message(STATUS "${name}: ${reasons}")
+    if(NOT "invalid_destination" IN_LIST reasons)
+      cp_fail("${name}: the check of the destination ignores a read failure: ${reasons}")
+    endif()
+  endforeach()
+
+  # Another directory at the path of the checked parent gets nothing.
+  file(MAKE_DIRECTORY "${base}/parent")
+  cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+    "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+    "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+    "COPPERLINE_KICAD_TIMEOUT_MS="
+    "COPPERLINE_TEST_PARENT_SWAP=${base}/parent-aside"
+    "${FAULT_CLI}" generate schematic "${plan}" --output "${base}/parent/new")
+  cp_assert_eq("${result}" "1" "parent swap: exit (${out})")
+  cp_json_assert_eq("${out}" "write_failed" "parent swap" error reason)
+  cp_assert_match("${out}" "changed after the check" "parent swap")
+  foreach(directory IN ITEMS parent parent-aside)
+    if(NOT IS_DIRECTORY "${base}/${directory}")
+      cp_fail("parent swap: ${directory} is missing")
+    endif()
+    file(GLOB names "${base}/${directory}/*")
+    cp_assert_eq("${names}" "" "parent swap: ${directory}")
+  endforeach()
+
   # A drawing that cannot be read again is not a part of the project.
   file(GLOB drawing RELATIVE "${base}/switch-1/copperline-review"
     "${base}/switch-1/copperline-review/*")
@@ -380,4 +450,162 @@ cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
   generate schematic --help)
 cp_assert_eq("${result}" "0" "help")
 cp_assert_match("${out}" "Usage: copperline generate schematic" "help")
+
+# The largest number of components and pins, with 128 groups. The manifest is
+# larger than one JSON tree, and the next revision reads it.
+set(large "${base}/largest-input")
+file(MAKE_DIRECTORY "${large}")
+file(COPY_FILE "${FIXTURES}/part-evidence/records/resistor.json"
+  "${large}/resistor.json")
+file(COPY_FILE "${FIXTURES}/part-evidence/records/dual-amplifier.json"
+  "${large}/amplifier.json")
+set(records "{\"type\":\"source_group\",\"source_group_id\":\"group_root\",\"name\":\"board\"}")
+foreach(group RANGE 126)
+  string(APPEND records ",\n{\"type\":\"source_group\",\"source_group_id\":\"group_${group}\",\"name\":\"S${group}\",\"parent_source_group_id\":\"group_root\",\"is_subcircuit\":true}")
+endforeach()
+foreach(net RANGE 507)
+  string(APPEND records ",\n{\"type\":\"source_net\",\"source_net_id\":\"net_${net}\",\"name\":\"NET_${net}\",\"member_source_group_ids\":[]}")
+endforeach()
+set(components "")
+set(open "")
+foreach(item RANGE 1 512)
+  math(EXPR group "${item} % 127")
+  set(id "source_component_${item}")
+  set(common "\"type\":\"source_component\",\"source_component_id\":\"${id}\",\"source_group_id\":\"group_${group}\",\"supplier_part_numbers\":{\"supplier\":[\"C${item}\"]}")
+  if(item LESS_EQUAL 170)
+    set(part amplifier)
+    set(pins 8)
+    string(APPEND records ",\n{${common},\"name\":\"U${item}\",\"ftype\":\"simple_chip\",\"unit_count\":3,\"manufacturer_part_number\":\"CPA201DR\"}"
+      ",\n{\"type\":\"copperline_unit_mapping\",\"source_component_id\":\"${id}\",\"units\":[{\"unit\":1,\"pins\":[1,2,3]},{\"unit\":2,\"pins\":[5,6,7]},{\"unit\":3,\"pins\":[4,8]}]}")
+  else()
+    set(part resistor)
+    set(pins 2)
+    string(APPEND records ",\n{${common},\"name\":\"R${item}\",\"ftype\":\"simple_resistor\",\"resistance\":10000,\"display_resistance\":\"10k 1%\",\"manufacturer_part_number\":\"CPT-R0603-10K\"}")
+  endif()
+  string(APPEND components ",\n{\"component\":\"${id}\",\"part\":\"${part}\",\"fitted\":true}")
+  foreach(pin RANGE 1 ${pins})
+    set(port "source_port_${item}_${pin}")
+    string(APPEND records ",\n{\"type\":\"source_port\",\"source_port_id\":\"${port}\",\"source_component_id\":\"${id}\",\"name\":\"pin${pin}\",\"pin_number\":${pin}}")
+    if(part STREQUAL "amplifier")
+      string(APPEND open ",\"${port}\"")
+    else()
+      math(EXPR net "((${item} - 171) * 2 + ${pin} - 1) % 508")
+      string(APPEND records ",\n{\"type\":\"source_trace\",\"source_trace_id\":\"trace_${item}_${pin}\",\"connected_source_port_ids\":[\"${port}\"],\"connected_source_net_ids\":[\"net_${net}\"]}")
+    endif()
+  endforeach()
+endforeach()
+file(WRITE "${large}/largest.json" "[${records}]\n")
+string(SUBSTRING "${components}" 1 -1 components)
+string(SUBSTRING "${open}" 1 -1 open)
+file(WRITE "${large}/plan.json" "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"largest\",\"circuit\":\"largest.json\",\"parts\":[{\"id\":\"resistor\",\"record\":\"resistor.json\"},{\"id\":\"amplifier\",\"record\":\"amplifier.json\"}],\"components\":[${components}],\"sheets\":[],\"no_connects\":[${open}]}\n")
+generate("largest" 0 "${large}/plan.json" --output "${base}/largest-1")
+cp_assert_match("${out}" "\"readback\":{\"status\":\"equal\",\"instances\":128,\"components\":512,\"units\":852,\"pins\":2044," "largest: comparison")
+file(SIZE "${base}/largest-1/copperline-schematic.json" size)
+if(size LESS_EQUAL 262144)
+  message(FATAL_ERROR "largest: the manifest has only ${size} bytes")
+endif()
+generate("largest later" 0 "${large}/plan.json" --previous
+  "${base}/largest-1" --output "${base}/largest-2")
+cp_schem_same_files("${base}/largest-1" "${base}/largest-2" "largest later")
+# Ticket #16: the plan states the intent before a sheet exists. The findings of
+# an accepted project can go with it.
+file(COPY "${FIXTURES}/schematic-check/answers" DESTINATION "${kicad}/bin")
+file(TOUCH "${kicad}/bin/stub-answers")
+function(expectation label status)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    generate expectation ${ARGN})
+  cp_assert_empty_stderr("${err}" "${label}")
+  cp_assert_eq("${result}" "${status}" "${label}: exit status (${out})")
+  cp_json_assert_eq("${out}" "copperline.expectation-report.v1" "${label}" schema)
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+expectation("intent" 0 "${base}/follower/plan.json" --output "${base}/intent.json")
+expectation("intent again" 0 "${base}/other/follower/plan.json" --output
+  "${base}/intent-2.json")
+cp_assert_file_equal("${base}/intent.json" "${base}/intent-2.json" "intent")
+file(READ "${base}/intent.json" text)
+foreach(pair IN ITEMS "sheets=3" "components=5" "nets=6")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 list)
+  list(GET pair 1 number)
+  string(JSON count LENGTH "${text}" content ${list})
+  cp_assert_eq("${count}" "${number}" "intent: ${list}")
+endforeach()
+cp_json_assert_eq("${text}" "design" "intent" content origin kind)
+cp_json_assert_type("${text}" "NULL" "intent: findings" content findings)
+cp_json_assert_eq("${text}" "U1" "intent" content components 0 reference)
+string(JSON count LENGTH "${text}" content components 0 units)
+cp_assert_eq("${count}" "3" "intent: units")
+expectation("intent with findings" 0 "${base}/follower/plan.json"
+  --findings-from "${FIXTURES}/schematic-check/project" --output
+  "${base}/intent-3.json")
+cp_json_assert_eq("${out}" "2" "intent with findings" findings)
+# A plan that gives no project also gives no expectation.
+foreach(pair IN ITEMS "missing=missing_component" "link=missing_file"
+    "unresolved=part_not_resolved")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 name)
+  list(GET pair 1 reason)
+  expectation("refused plan ${name}" 2 "${base}/${name}/plan.json" --output
+    "${base}/intent-4.json")
+  cp_json_assert_eq("${out}" "${reason}" "refused plan ${name}" error reason)
+endforeach()
+expectation("no plan" 2 "${base}/absent.json" --output "${base}/intent-4.json")
+expectation("no directory" 2 "${base}/follower/plan.json" --output
+  "${base}/absent/intent.json")
+cp_json_assert_eq("${out}" "destination_exists" "no directory" error reason)
+expectation("bad findings" 2 "${base}/follower/plan.json" --findings-from
+  "${base}/absent" --output "${base}/intent-4.json")
+expectation("findings without a plan" 2 --project "${base}/absent"
+  --findings-from "${base}/absent" --output "${base}/intent-4.json")
+cp_json_assert_eq("${out}" "usage" "findings without a plan" error reason)
+cp_assert_absent("${base}/intent-4.json" "a refused expectation")
+foreach(command IN ITEMS "check;schematic" "check;upgrade" "generate;expectation")
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    ${command} --help)
+  cp_assert_eq("${result}" "0" "help of ${command}")
+  cp_assert_match("${out}" "^Usage: copperline" "help of ${command}")
+endforeach()
+# Ticket #13: the report has each overview with the kind of each path, and a
+# reason for each path with labels. The real KiCad case proves the drawing.
+file(COPY "${base}/switch/" DESTINATION "${base}/overview")
+cp_schem_edit("${base}/overview/plan.json" "\"no_connects\""
+  "\"layouts\": [{\"sheet\": \"dual-switch\", \"style\": \"overview\"}, {\"sheet\": \"channel\", \"style\": \"overview\"}],\n  \"no_connects\"")
+generate("overview" 0 "${base}/overview/plan.json" --output
+  "${base}/overview-1")
+cp_json_assert_eq("${out}" "equal" "overview" readback status)
+cp_json_length("${out}" count overviews)
+cp_assert_eq("${count}" "2" "two overviews")
+set(kinds "")
+foreach(overview RANGE 1)
+  cp_json_assert_eq("${out}" "complete" "overview order" overviews ${overview}
+    order_search)
+  cp_json_length("${out}" count overviews ${overview} paths)
+  math(EXPR last "${count} - 1")
+  foreach(index RANGE ${last})
+    string(JSON path GET "${out}" overviews ${overview} paths ${index} path)
+    string(JSON type TYPE "${out}" overviews ${overview} paths ${index} reason)
+    if(path STREQUAL "labels")
+      cp_assert_eq("${type}" "STRING" "overview: a reason for the labels")
+    else()
+      cp_assert_eq("${type}" "NULL" "overview: a wire without a reason")
+    endif()
+    list(APPEND kinds "${path}")
+  endforeach()
+endforeach()
+foreach(kind IN ITEMS labels power_lane straight_wire)
+  if(NOT kind IN_LIST kinds)
+    message(FATAL_ERROR "overview: no path is a ${kind}: ${kinds}")
+  endif()
+endforeach()
+# The notes give zones of the page, so a layout change refuses both sheets.
+foreach(sheet IN ITEMS dual-switch channel)
+  cp_run_stub("${kicad}" "${base}/empty" "${base}/cwd" out err result
+    relayout "${base}/overview-1" --sheet "${sheet}.kicad_sch" --output
+    "${base}/overview-moved")
+  cp_assert_eq("${result}" "2" "relayout ${sheet}: exit status (${out})")
+  cp_json_assert_eq("${out}" "generated_overview" "relayout ${sheet}" error
+    reason)
+  cp_assert_absent("${base}/overview-moved" "relayout ${sheet}: output")
+endforeach()
 message(STATUS "PASS installed_schematic")

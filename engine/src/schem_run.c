@@ -76,7 +76,7 @@ static bool load_previous(const CpSchemRequest *request, CpSchemRun *run)
     if (!cp_platform_canonical(run->previous, request->previous)
         || !cp_path_join(path, run->previous, name)
         || cp_project_read_bounded(run->previous, path, run->work.text,
-                                   (size_t)CP_JSON_TREE_MAX_BYTES, &length)
+                                   (size_t)CP_SCHEM_MANIFEST_BYTES, &length)
             != CP_READ_OK
         || !cp_schem_old_load(run->work.text, length, &run->work.tree,
                               &run->old)) {
@@ -127,6 +127,21 @@ static void start(CpSchemRun *run)
     run->published = false;
 }
 
+CpStatus cp_schem_design(const CpSchemRequest *request, CpSchemRun *run)
+{
+    if (request == NULL || request->plan == NULL || run == NULL) {
+        return CP_STATUS_INTERNAL;
+    }
+    start(run);
+    if (load_plan(request, run) && load_circuit(run)
+        && cp_schem_resolve_parts(request, run)
+        && cp_schem_model_build(&run->design, &run->plan, &run->error)) {
+        return CP_STATUS_OK;
+    }
+    return run->error.error.status == CP_STATUS_OK
+        ? CP_STATUS_INTERNAL : run->error.error.status;
+}
+
 CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run)
 {
     if (request == NULL || request->plan == NULL || request->output == NULL
@@ -139,7 +154,9 @@ CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run)
         || !cp_schem_destination_check(request, run)
         || !cp_schem_resolve_parts(request, run)
         || (!run->preview
-            && !cp_schem_model_build(&run->design, &run->plan, &run->error))) {
+            && (!cp_schem_model_build(&run->design, &run->plan, &run->error)
+                || !cp_schem_manifest_fits(run,
+                       (size_t)CP_SCHEM_MANIFEST_BYTES)))) {
         return run->error.error.status == CP_STATUS_OK
             ? CP_STATUS_INTERNAL : run->error.error.status;
     }

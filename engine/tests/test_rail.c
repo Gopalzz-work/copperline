@@ -12,7 +12,7 @@
 #include "../src/rail_math.h"
 #include "../src/text.h"
 
-enum { FILE_CAP = 65536, REPORT_CAP = 2097152, FILE_COUNT = 11, MAX_EDITS = 6 };
+enum { FILE_CAP = 65536, REPORT_CAP = 2097152, FILE_COUNT = 11, MAX_EDITS = 8 };
 
 typedef enum {
     MODEL = 0,
@@ -51,6 +51,7 @@ static CpRailRun g_run;
 static CpRailCheck g_full;
 static CpRailCheck g_old;
 static CpRailCheck g_partial;
+static CpRailFacts g_facts;
 static char g_report[REPORT_CAP];
 static char g_other[REPORT_CAP];
 
@@ -297,7 +298,7 @@ static const Expected g_nominal[] = {
     {"requirement_load:PWR-01/load/worst_case", PASS, "", "0.3 A", "0.1 A", "c_u1", "c_u2"},
     {"requirement:PWR-02/worst_case", PASS, "", "0.151 A", "0.099 A", "", "c_u1"},
     {"requirement:SEQ-01/worst_case", PASS, "", "2 ms", "8 ms", "", NULL},
-    {"requirement:THM-01", SKIP, "measurement_not_compared", NULL, NULL, NULL, NULL},
+    {"requirement:THM-01", SKIP, "out_of_scope", NULL, NULL, NULL, NULL},
     {"drive:HOST_TX", PASS, "", NULL, NULL, "c_j1", NULL},
     {"logic_high:HOST_TX/worst_case", PASS, "", "2.4 V", "0.0438 V", "c_u2", "c_j1"},
     {"logic_low:HOST_TX/worst_case", PASS, "", "0.4 V", "0.5702 V", "c_u2", "c_j1"},
@@ -340,6 +341,22 @@ typedef struct {
     Expected expected;
 } Rule;
 
+/* The exclusion of the fixture, and a place for one more. */
+#define NO_EXCLUSION {MODEL, "\"requirement\": \"THM-01\"", "", NULL}
+#define EXCLUDE(item) {MODEL, "\"out_of_scope\"", "[", "[{" item ", \"reason\": \"x\"}, "}
+#define BOTH "\"cases\": [\"nominal\", \"worst_case\"]"
+#define CONVERTER {MODEL, "\"id\": \"ldo\"", "\"linear\",", "\"switching\", \"efficiency\": {" BOTH ", \"min\": 0.9, \"evidence\": \"x\"},"}
+#define FIT_R9 {PLAN, "\"c_r9\"", "false", "true"}
+#define PARTS_R9(member) {MODEL, "\"loads\": [", "[", "[{\"id\": \"r9\", \"components\": [\"c_r9\"], \"pins\": [\"1\"], " member "}, "}
+/* A pin type for a pin without an internal connection. */
+#define GND_TYPE(type) {CONTROLLER, "\"GND\"", "power_in", type}, \
+    {CONTROLLER, "\"GND\"", "\"no_connect\": false", "\"no_connect\": true"}
+/* An input with each number. pin and supply are pins of one component. */
+#define PORT_OF(components, pin, supply) "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"role\": \"input\", \"supply_pin\": \"" supply "\", " \
+    "\"vih\": {" BOTH ", \"of_supply\": 0.7, \"min\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"vil\": {" BOTH ", \"of_supply\": 0.3, \"max\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"input_max\": {" BOTH ", \"of_supply\": 1, \"max\": 0.3, \"unit\": \"V\", \"evidence\": \"x\"}, " \
+    "\"unpowered_max\": {" BOTH ", \"max\": 3.6, \"unit\": \"V\", \"evidence\": \"x\"}, \"evidence\": \"x\"}, "
 #define NEW_LOAD "{\"id\": \"cable\", \"components\": [\"c_j1\"], \"pins\": [\"3\"], \"no_load\": \"test\"}, "
 
 static const Rule g_rules[] = {
@@ -415,8 +432,12 @@ static const Rule g_rules[] = {
     {"driver reaches its supply", {{MODEL, "\"controller-sda\"", "\"open_drain_io\",", "\"bidirectional\", \"voh\": {\"cases\": [\"nominal\", \"worst_case\"], \"min\": 2.9, \"unit\": \"V\", \"evidence\": \"x\"},"},
                                    {MODEL, "\"net\": \"SDA\"", ",", ", \"exclusive\": \"One master\","}},
      {"logic_high:SDA/worst_case", PASS, "", "2.9 V", "0.5438 V", "c_u3", "c_u2"}},
+    {"input that states no load", {{MODEL, "\"controller-rx\"", "", NULL}, {MODEL, "\"loads\": [", "[", "[{\"id\": \"rx\", \"components\": [\"c_u2\"], \"pins\": [\"4\"], \"no_load\": \"x\"}, "}},
+     {"drive:HOST_TX", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
     {"no driver", {{MODEL, "\"host-tx\"", "\"output\"", "\"input\""}},
      {"drive:HOST_TX", OPEN, "no_driver", NULL, NULL, NULL, NULL}},
+    {"back-power without a driver", {{MODEL, "\"host-tx\"", "\"output\"", "\"input\""}},
+     {"back_power:HOST_TX/worst_case", OPEN, "no_driver", NULL, NULL, NULL, NULL}},
     {"no receiver", {{PLAN, "\"c_u2\"", "true", "false"}},
      {"drive:HOST_TX", OPEN, "no_receiver", NULL, NULL, NULL, NULL}},
     {"shared drive", {{MODEL, "\"sensor-sda\"", "open_drain_io", "bidirectional"}},
@@ -579,7 +600,7 @@ static const Rule g_rules[] = {
      {"requirement:PWR-01/worst_case", OPEN, "case_not_stated", NULL, NULL, NULL, NULL}},
     {"unused requirement", {{MODEL, "\"requirements\": [\"PWR-02\"],", "\"requirements\": [\"PWR-02\"],", ""}},
      {"requirement:PWR-02", OPEN, "no_rail_for_requirement", NULL, NULL, NULL, NULL}},
-    {"other measurement", {{MODEL, "\"net\": \"SDA\"", ",", ", \"requirements\": [\"THM-01\"],"}},
+    {"other measurement", {NO_EXCLUSION, {MODEL, "\"net\": \"SDA\"", ",", ", \"requirements\": [\"THM-01\"],"}},
      {"requirement:THM-01/nominal", OPEN, "measurement_not_compared", NULL, NULL, NULL, NULL}},
     {"power pin on a signal", {{CIRCUIT, "\"t_u4_1\"", "n_v3v3a", "n_sda"}},
      {"scope:net/SDA", OPEN, "undeclared_rail", NULL, NULL, NULL, NULL}},
@@ -590,37 +611,107 @@ static const Rule g_rules[] = {
     {"undeclared signal", {{MODEL, "\"net\": \"HOST_TX\"", "", NULL}, {MODEL, "\"id\": \"host-tx\"", "", NULL}, {MODEL, "\"id\": \"controller-rx\"", "", NULL}},
      {"scope:net/HOST_TX", OPEN, "undeclared_interface", NULL, NULL, NULL, NULL}},
     {"excluded signal", {{MODEL, "\"net\": \"HOST_TX\"", "", NULL}, {MODEL, "\"id\": \"host-tx\"", "", NULL}, {MODEL, "\"id\": \"controller-rx\"", "", NULL},
-                         {MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"net\": \"HOST_TX\", \"reason\": \"x\"}], \"rails\""}},
+                         EXCLUDE("\"net\": \"HOST_TX\"")},
      {"scope:net/HOST_TX", SKIP, "out_of_scope", NULL, NULL, NULL, NULL}},
-    {"excluded requirement", {{MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"requirement\": \"THM-01\", \"reason\": \"x\"}], \"rails\""}},
-     {"requirement:THM-01", SKIP, "out_of_scope", NULL, NULL, NULL, NULL}},
+    {"requirement of another measurement", {NO_EXCLUSION},
+     {"requirement:THM-01", OPEN, "measurement_not_compared", NULL, NULL, NULL, NULL}},
+    {"time requirement without a sequence", {{MODEL, "\"requirements\": [\"SEQ-01\"],", "\"requirements\": [\"SEQ-01\"],", ""}},
+     {"requirement:SEQ-01", OPEN, "no_rail_for_requirement", NULL, NULL, NULL, NULL}},
     {"no sequence", {{MODEL, "\"input-first\"", "", NULL}, {MODEL, "\"logic-before-sensors\"", "", NULL}},
      {"scope:sequence", OPEN, "sequence_not_stated", NULL, NULL, NULL, NULL}},
     {"excluded sequence", {{MODEL, "\"input-first\"", "", NULL}, {MODEL, "\"logic-before-sensors\"", "", NULL},
-                           {MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"check\": \"sequence\", \"reason\": \"x\"}], \"rails\""}},
-     {"scope:sequence", SKIP, "out_of_scope", NULL, NULL, NULL, NULL}}};
-
-static void test_rules(TestState *state)
-{
-    for (size_t i = 0U; i < sizeof g_rules / sizeof g_rules[0]; ++i) {
-        const Rule *rule = &g_rules[i];
-        bool loaded = load_edited(state, rule->label, rule->edits);
-        check_cond(state, loaded, rule->label, g_run.error.error.reason);
-        if (!loaded) {
-            continue;
-        }
-        accept_reviews();
-        cp_rail_evaluate(&g_run.facts, NULL, &g_run.check);
-        expect_result(state, rule->label, &g_run.check, &rule->expected);
-        check_cond(state, (bool)(rule->expected.state == PASS
-                                 || rule->expected.state == SKIP
-                                 || !g_run.check.ok),
-                   rule->label, "the check passes");
-        check_cond(state, (bool)(rule->expected.state != OPEN
-                                 || !g_run.check.complete),
-                   rule->label, "the check is complete");
-    }
-}
+                           EXCLUDE("\"check\": \"sequence\"")},
+     {"scope:sequence", SKIP, "out_of_scope", NULL, NULL, NULL, NULL}},
+    {"one sequence for three rails", {{MODEL, "\"logic-before-sensors\"", "", NULL}},
+     {"scope:sequence", OPEN, "sequence_not_stated", NULL, NULL, NULL, NULL}},
+    {"one sequence and an exclusion", {{MODEL, "\"logic-before-sensors\"", "", NULL}, EXCLUDE("\"check\": \"sequence\"")},
+     {"scope:sequence", SKIP, "out_of_scope", NULL, NULL, NULL, NULL}},
+    /* Passive parts on a signal, and pins without a declaration */
+    {"passive pin on a signal", {FIT_R9, {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_sda"}},
+     {"drive:SDA", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"stated part on a signal", {FIT_R9, {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_sda"}, PARTS_R9("\"no_load\": \"x\"")},
+     {"drive:SDA", PASS, "", NULL, NULL, NULL, NULL}},
+    {"load on a signal of a passive part", {FIT_R9, {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_sda"},
+        PARTS_R9("\"continuous\": {" BOTH ", \"max\": 1, \"unit\": \"mA\", \"evidence\": \"x\"}")},
+     {"drive:SDA", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"net with passive pins only", {{MODEL, "\"net\": \"HOST_TX\"", "", NULL}, {MODEL, "\"id\": \"host-tx\"", "", NULL},
+        {MODEL, "\"id\": \"controller-rx\"", "", NULL}, {CIRCUIT, "\"t_u2_4\"", "n_host_tx", "n_sda"}},
+     {"scope:net/HOST_TX", OPEN, "undeclared_interface", NULL, NULL, NULL, NULL}},
+    {"source output on a signal", {{CIRCUIT, "\"t_fb1_2\"", "n_v3v3a", "n_sda"}},
+     {"drive:SDA", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"open pin of a port", {{CIRCUIT, "\"t_u2_4\"", "", NULL}},
+     {"scope:declaration/port:controller-rx", OPEN, "open_pin", NULL, NULL, NULL, NULL}},
+    {"declaration without a result", {{MODEL, "\"loads\": [", "{", "{\"id\": \"cable\", \"components\": [\"c_j1\"], \"pins\": [\"4\"], \"no_load\": \"test\"}, {"}},
+     {"scope:declaration/load:cable", OPEN, "unused_declaration", NULL, NULL, NULL, NULL}},
+    /* Outputs on a rail or on a return */
+    {"open collector on a return", {{CIRCUIT, "\"t_u3_4\"", "n_irq", "n_gnd"}, {MODEL, "\"sensor-int\"", "[\"c_u3\", \"c_u4\"]", "[\"c_u4\"]"}},
+     {"scope:net/GND", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"output on a return", {{CIRCUIT, "\"t_u3_4\"", "n_irq", "n_gnd"}, {MODEL, "\"sensor-int\"", "[\"c_u3\", \"c_u4\"]", "[\"c_u4\"]"},
+        {SENSOR, "INT", "open_collector", "output"}},
+     {"drive:GND", FAIL, "output_on_rail", NULL, NULL, "c_u3", ""}},
+    {"output on a rail", {{CIRCUIT, "\"t_u3_4\"", "n_irq", "n_v5"}, {MODEL, "\"sensor-int\"", "[\"c_u3\", \"c_u4\"]", "[\"c_u4\"]"},
+        {SENSOR, "INT", "open_collector", "output"}},
+     {"drive:V5", FAIL, "output_on_rail", NULL, NULL, "c_u3", ""}},
+    {"power output on a return", {{CIRCUIT, "\"t_u1_3\"", "n_v3v3", "n_gnd"}},
+     {"drive:GND", FAIL, "output_on_rail", NULL, NULL, "c_u1", ""}},
+    {"undeclared power output on a return", {{CONTROLLER, "\"GND\"", "power_in", "power_out"}},
+     {"scope:net/GND", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a return", {GND_TYPE("no_connect")},
+     {"scope:net/GND", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a rail", {{CIRCUIT, "\"t_u2_3\"", "n_gnd", "n_v3v3"}, GND_TYPE("no_connect")},
+     {"rail:V3V3/nominal/continuous", OPEN, "undeclared_load", NULL, NULL, NULL, NULL}},
+    {"unconnected pin on a signal", {{CIRCUIT, "\"t_u2_3\"", "n_gnd", "n_sda"}, GND_TYPE("no_connect")},
+     {"drive:SDA", OPEN, "undeclared_port", NULL, NULL, NULL, NULL}},
+    {"unconnected pin with a port on a return", {GND_TYPE("no_connect"),
+        {MODEL, "\"ports\": [", "[", PORT_OF("\"c_u2\"", "3", "1")}},
+     {"logic_low:GND/nominal", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"free pin on a return", {GND_TYPE("free")},
+     {"return:GND/worst_case/continuous", PASS, "", "0.151 A", "1.849 A", "", "c_j1"}},
+    {"pull-up to a return", {{CIRCUIT, "\"t_r2_2\"", "n_irq", "n_gnd"}},
+     {"drive:GND", FAIL, "output_on_rail", NULL, NULL, "c_r2", ""}},
+    /* The type of a pin against its role */
+    {"driver as a pull-up", {{RESISTOR, "\"number\": \"2\"", "passive", "output"}},
+     {"drive:IRQ", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"driver as an input", {{CONTROLLER, "\"RX\"", "\"input\"", "\"tri_state\""}},
+     {"drive:HOST_TX", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"push-pull driver as an open drain", {{SENSOR, "INT", "open_collector", "tri_state"}},
+     {"drive:IRQ", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"permanent driver as a tri-state driver", {{SENSOR, "INT", "open_collector", "output"}, {MODEL, "\"sensor-int\"", "open_drain", "tri_state"}},
+     {"drive:IRQ", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    {"driver as a load", {{CIRCUIT, "\"t_u2_5\"", "n_sda", "n_v3v3"}, {MODEL, "\"id\": \"controller-sda\"", "", NULL},
+        {MODEL, "\"id\": \"controller\"", "[\"1\", \"2\"]", "[\"1\", \"2\", \"5\"]"}},
+     {"rail:V3V3/nominal/continuous", OPEN, "pin_role_conflict", NULL, NULL, NULL, NULL}},
+    /* Numbers that a declaration states */
+    {"supply range of a series part", {{MODEL, "\"id\": \"filter\"", "\"pass\",", "\"pass\", \"supply\": {" BOTH ", \"min\": 0, \"max\": 3.3, \"unit\": \"V\", \"evidence\": \"x\"},"}},
+     {"supply:filter/c_fb1/worst_case", FAIL, "supply_above_maximum", "3.366 V", "-0.066 V", "c_fb1", NULL}},
+    {"number that a series part does not use", {{MODEL, "\"id\": \"filter\"", "\"pass\",", "\"pass\", \"quiescent\": {" BOTH ", \"max\": 90, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
+     {"rail:V3V3/nominal/continuous", OPEN, "unused_number", NULL, NULL, NULL, NULL}},
+    {"number that a pull-up does not use", {{MODEL, "\"id\": \"irq-high\"", "\"pull_up\",", "\"pull_up\", \"voh\": {" BOTH ", \"min\": 1, \"unit\": \"V\", \"evidence\": \"x\"},"}},
+     {"logic_high:IRQ/nominal", OPEN, "unused_number", NULL, NULL, NULL, NULL}},
+    {"time of a rail without an event", {{MODEL, "\"net\": \"V3V3A\"", "\"ready_after\": \"V3V3\",", ""}},
+     {"rail:V3V3A/nominal/continuous", OPEN, "unused_number", NULL, NULL, NULL, NULL}},
+    {"supply range of a part without current for one case", {{MODEL, "\"id\": \"decoupling\"", "\"no_load\"", "\"supply\": {\"cases\": [\"nominal\"], \"max\": 10, \"min\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, \"no_load\""}},
+     {"supply:decoupling/c_c1/worst_case", OPEN, "missing_number", NULL, NULL, NULL, NULL}},
+    {"supply range of a part without current", {{MODEL, "\"id\": \"decoupling\"", "\"no_load\"", "\"supply\": {" BOTH ", \"max\": 3.3, \"min\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, \"no_load\""}},
+     {"supply:decoupling/c_c1/worst_case", FAIL, "supply_above_maximum", "3.366 V", "-0.066 V", "c_c1", NULL}},
+    {"dropout of a converter for one case", {CONVERTER, {MODEL, "\"dropout\"", "[\"nominal\", \"worst_case\"]", "[\"nominal\"]"}},
+     {"dropout:ldo/worst_case", OPEN, "missing_number", NULL, NULL, NULL, NULL}},
+    {"numbers for a case that is not checked", {{MODEL, "\"cases\"", "[\"nominal\", \"worst_case\"]", "[\"nominal\"]"}},
+     {"scope:case/worst_case", OPEN, "case_not_stated", NULL, NULL, NULL, NULL}},
+    {"case without numbers", {{MODEL, "\"cases\"", "\"worst_case\"]", "\"worst_case\", \"transient\"]"}},
+     {"rail:V5/transient/continuous", OPEN, "missing_number", NULL, NULL, NULL, NULL}},
+    {"limit above the absolute maximum", {{MODEL, "\"id\": \"controller\"", "\"rating\": {\"parameter\": \"supply voltage\", \"conditions\": \"-40 to 85 degC\"}", "\"min\": 3, \"max\": 4.5, \"unit\": \"V\", \"evidence\": \"x\""}},
+     {"supply:controller/c_u2/nominal", OPEN, "absolute_maximum_only", NULL, NULL, NULL, NULL}},
+    {"limit below the absolute maximum", {{MODEL, "\"id\": \"controller\"", "\"rating\": {\"parameter\": \"supply voltage\", \"conditions\": \"-40 to 85 degC\"}", "\"min\": 3, \"max\": 3.5, \"unit\": \"V\", \"evidence\": \"x\""}},
+     {"supply:controller/c_u2/worst_case", PASS, "", "3.366 V", "0.134 V", "c_u2", NULL}},
+    {"limit between an absolute maximum and a recommended rating", {{REGULATOR, "\"absolute_maximum\"", "[", "[{\"parameter\": \"input current\", \"conditions\": \"any\", \"max\": 200, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
+     {"rail:V3V3/nominal/continuous", PASS, "", "0.098 A", "0.202 A", "c_u1", NULL}},
+    {"capacity of the absolute maximum", {{REGULATOR, "\"absolute_maximum\"", "[", "[{\"parameter\": \"output current\", \"conditions\": \"any\", \"max\": 350, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
+     {"rail:V3V3/nominal/peak", OPEN, "absolute_maximum_only", NULL, NULL, NULL, NULL}},
+    {"capacity above the absolute maximum", {{REGULATOR, "\"absolute_maximum\"", "[", "[{\"parameter\": \"output current\", \"conditions\": \"any\", \"max\": 340, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
+     {"rail:V3V3/nominal/startup", OPEN, "absolute_maximum_only", NULL, NULL, NULL, NULL}},
+    {"capacity of the recommended rating", {{REGULATOR, "\"absolute_maximum\"", "[", "[{\"parameter\": \"output current\", \"conditions\": \"any\", \"max\": 300, \"unit\": \"mA\", \"evidence\": \"x\"},"}},
+     {"rail:V3V3/nominal/continuous", PASS, "", "0.098 A", "0.202 A", "c_u1", NULL}}};
 
 /* Refusals */
 
@@ -661,9 +752,9 @@ static const Refusal g_refusals[] = {
     {{{MODEL, "\"mating_part\"", "\"net\": \"V5\", ", ""}}, "conflicting_fields"},
     {{{MODEL, "\"mating_part\"", "\"mate_role\": \"power_out\"", "\"mate\": \"power_out\""}}, "unsupported_field"},
     {{{MODEL, "\"mating_part\"", ", \"mate_role\": \"power_out\"", ""}}, "missing_field"},
-    {{{MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"reason\": \"x\"}], \"rails\""}}, "conflicting_fields"},
-    {{{MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"check\": \"thermal\", \"reason\": \"x\"}], \"rails\""}}, "conflicting_fields"},
-    {{{MODEL, "\"cases\"", "\"rails\"", "\"out_of_scope\": [{\"net\": \"V5\", \"reason\": \"x\"}], \"rails\""}}, "duplicate_net"},
+    {{{MODEL, "\"out_of_scope\"", "[", "[{\"reason\": \"x\"}, "}}, "conflicting_fields"},
+    {{{MODEL, "\"out_of_scope\"", "[", "[{\"check\": \"thermal\", \"reason\": \"x\"}, "}}, "conflicting_fields"},
+    {{{MODEL, "\"out_of_scope\"", "[", "[{\"net\": \"V5\", \"reason\": \"x\"}, "}}, "duplicate_net"},
     /* Numbers */
     {{{MODEL, VALUE, "\"value\": 5", "\"value\": \"5\""}}, "malformed_field"},
     {{{MODEL, VALUE, "\"value\": 5", "\"value\": 5.0000001"}}, "invalid_number"},
@@ -940,13 +1031,538 @@ static void test_dependencies(TestState *state)
                "changed level", "the reports differ");
 }
 
-/* Each rule is a change of the originals, so all of them must give the same
- * report from a partial evaluation. */
-static void test_partial_rules(TestState *state)
+/* Each rule is a change of the originals, so a partial evaluation must give the
+ * results of a full one in both directions: a fact that comes back can be new
+ * to the check. One full evaluation of each rule serves the expected result
+ * and both comparisons. */
+static void test_rules(TestState *state)
 {
     evaluate_originals(state);
+    (void)memcpy(&g_facts, &g_run.facts, sizeof g_facts);
     for (size_t i = 0U; i < sizeof g_rules / sizeof g_rules[0]; ++i) {
-        (void)evaluate_change(state, g_rules[i].label, g_rules[i].edits);
+        const Rule *rule = &g_rules[i];
+        bool loaded = evaluate_change(state, rule->label, rule->edits);
+        check_cond(state, loaded, rule->label, g_run.error.error.reason);
+        if (!loaded) {
+            continue;
+        }
+        expect_result(state, rule->label, &g_full, &rule->expected);
+        check_cond(state, (bool)(rule->expected.state == PASS
+                                 || rule->expected.state == SKIP
+                                 || !g_full.ok),
+                   rule->label, "the check passes");
+        check_cond(state, (bool)(rule->expected.state != OPEN
+                                 || !g_full.complete),
+                   rule->label, "the check is complete");
+        cp_rail_evaluate(&g_facts, &g_full, &g_partial);
+        check_cond(state, same_check(&g_old, &g_partial), rule->label,
+                   "the partial evaluation of the originals differs");
+    }
+}
+
+/* Pins and contacts that have a load and no port */
+
+static bool blocks_pin(const char *id, const char *pin)
+{
+    const CpRailResult *r = find_result(&g_full, id);
+    for (size_t i = 0U; r != NULL && i < r->trace.blocker_count
+                        && i < (size_t)CP_RAIL_MAX_BLOCKERS; ++i) {
+        if (strcmp(cp_rail_code_name(r->trace.blockers[i].code),
+                   "undeclared_port") == 0
+            && strcmp(r->trace.blockers[i].subject, pin) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+typedef struct {
+    const char *label;
+    FileId part;
+    const char *number;
+    Edit load[2]; /* The load that has the pin. */
+    const char *port;
+    const char *id;
+    const char *component;
+    const char *pin;
+} TiedPin;
+
+/* The result of a pin without a port. A record with an unspecified type is not
+ * complete, so its component is named in place of its pins. */
+static bool names_pin(const char *id, const char *component, const char *pin,
+                      bool unspecified)
+{
+    const CpRailResult *r = find_result(&g_full, component);
+    return unspecified
+        ? (bool)(r != NULL && has_blocker(r, "incomplete_part_record"))
+        : blocks_pin(id, pin);
+}
+
+/* The type of the pin is the only difference between a check that passes and
+ * one that is not complete. */
+static void check_tied_pin(TestState *state, const TiedPin *item,
+                           const char *type, bool port)
+{
+    Edit edits[MAX_EDITS] = {{MODEL, NULL, NULL, NULL}};
+    size_t count = 0U;
+    for (size_t i = 0U; i < 2U && item->load[i].anchor != NULL; ++i) {
+        edits[count] = item->load[i];
+        count++;
+    }
+    if (type != NULL) {
+        edits[count] = (Edit){item->part, item->number, "\"power_in\"", type};
+        count++;
+    }
+    if (port) {
+        edits[count] = (Edit){MODEL, "\"ports\": [", "[", item->port};
+    }
+    bool loaded = evaluate_change(state, item->label, edits);
+    check_cond(state, loaded, item->label, g_run.error.error.reason);
+    if (type == NULL) {
+        check_cond(state, g_full.ok, item->label, "the control does not pass");
+    }
+    if (port) {
+        check_cond(state, (bool)(find_result(&g_full, item->id) == NULL),
+                   item->label, "a pin with a port is not declared");
+    }
+    bool unspecified = (bool)(type != NULL
+                              && strstr(type, "unspecified") != NULL);
+    if (type != NULL && port && !unspecified) {
+        check_cond(state, (bool)(g_full.ok && g_full.complete), item->label,
+                   "a complete port does not pass");
+    } else if (type != NULL) {
+        check_cond(state, (bool)(!g_full.ok && !g_full.complete), item->label,
+                   "the check is complete");
+        check_cond(state, names_pin(item->id, item->component, item->pin,
+                                    unspecified),
+                   item->label, "the pin is not named");
+    }
+}
+
+#define LOAD_OF(components, pin) {MODEL, "\"loads\": [", "[", "[{\"id\": \"tied\", \"components\": [" components "], \"pins\": [\"" pin "\"], \"no_load\": \"x\"}, "}
+#define ONE_SUPPLY_PIN {MODEL, "\"id\": \"controller\"", "[\"1\", \"2\"]", "[\"1\"]"}
+
+static void test_tied_pins(TestState *state)
+{
+    static const char *const types[] = {"\"input\"", "\"unspecified\"",
+                                        "\"no_connect\""};
+    static const TiedPin pins[] = {
+        {"input in the load of a part", CONTROLLER, "\"number\": \"2\"",
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u2\"", "2", "1"),
+         "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
+        {"input with no load on a rail", CONTROLLER, "\"number\": \"2\"",
+         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\"", "2")},
+         PORT_OF("\"c_u2\"", "2", "1"),
+         "scope:net/V3V3", "scope:component/c_u2", "component:c_u2/2"},
+        /* The pins 2 of the sensors are on the return. */
+        {"input in a load on a rail and on a return", SENSOR,
+         "\"number\": \"2\"",
+         {ONE_SUPPLY_PIN, LOAD_OF("\"c_u2\", \"c_u3\", \"c_u4\"", "2")},
+         PORT_OF("\"c_u3\", \"c_u4\"", "2", "1"), "scope:net/GND",
+         "scope:component/c_u4", "component:c_u4/2"},
+        {"input of a source", REGULATOR, "\"number\": \"1\"",
+         {{MODEL, NULL, NULL, NULL}}, PORT_OF("\"c_u1\"", "1", "1"),
+         "scope:net/V5", "scope:component/c_u1", "component:c_u1/1"}};
+    static const Edit marked = {CONTROLLER, "\"number\": \"3\"",
+        "\"no_connect\": false", "\"no_connect\": true"};
+    static const Edit alone[] = {LOAD_OF("\"c_u2\"", "3"),
+        {CONTROLLER, "\"number\": \"3\"", "\"power_in\"", "\"input\""},
+        {MODEL, NULL, NULL, NULL}};
+    static const Edit unconnected[] = {
+        {SENSOR, "\"number\": \"2\"", "\"power_in\"", "\"no_connect\""},
+        {SENSOR, "\"number\": \"2\"", "\"no_connect\": false",
+         "\"no_connect\": true"},
+        {MODEL, NULL, NULL, NULL}};
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof pins / sizeof pins[0]; ++i) {
+        check_tied_pin(state, &pins[i], NULL, false);
+        for (size_t k = 0U; k < 2U; ++k) {
+            check_tied_pin(state, &pins[i], types[k], false);
+            check_tied_pin(state, &pins[i], types[k], true);
+        }
+    }
+    check_cond(state, evaluate_change(state, "unconnected pins", unconnected),
+               "unconnected pins", g_run.error.error.reason);
+    check_cond(state, (bool)(!g_full.ok && !g_full.complete
+                             && blocks_pin("scope:net/GND", "component:c_u3/2")
+                             && blocks_pin("scope:net/GND", "component:c_u4/2")),
+               "unconnected pins", "a pin is not named");
+    /* A load that is only on a return has no result of its own. */
+    for (size_t k = 0U; k < sizeof types / sizeof types[0]; ++k) {
+        Edit edits[4] = {alone[0], alone[1], alone[2], alone[2]};
+        edits[1].with = types[k];
+        edits[2] = k == 2U ? marked : alone[2];
+        check_cond(state, evaluate_change(state, "input on a return", edits),
+                   "input on a return", g_run.error.error.reason);
+        check_cond(state, (bool)(!g_full.complete
+            && names_pin("scope:net/GND", "scope:component/c_u2",
+                         "component:c_u2/3", (bool)(k == 1U))),
+                   "input on a return", "the pin is not named");
+    }
+}
+
+/* Numbers without a comparison */
+
+typedef struct {
+    const char *label;
+    Edit setup[6];
+    size_t count;
+    Edit silent;   /* It changes a number that no rule compares. */
+    Edit compared; /* The control: a number of the same declaration or net. */
+} SilentNumber;
+
+/* The document lists each number that a complete check does not compare. */
+static void test_silent_numbers(TestState *state)
+{
+#define TIED_INPUT(part, components, pin, supply) \
+    {part, "\"number\": \"" pin "\"", "\"power_in\"", "\"input\""}, \
+    {MODEL, "\"ports\": [", "[", PORT_OF(components, pin, supply)}
+#define LINE "\n        "
+#define SENSOR_INPUTS {MODEL, "\"sensor-sda\"", "\"open_drain_io\"", "\"input\""}, \
+    {MODEL, "\"sensor-sda\"", "\"vol\": {" BOTH ", \"max\": 0.4, \"unit\": \"V\", \"evidence\": \"Sensor page 8\"},", ""}
+#define ONE_DRIVER SENSOR_INPUTS, {PLAN, "\"c_r1\"", "true", "false"}, \
+    {MODEL, "\"controller-sda\"", "\"open_drain_io\",", "\"bidirectional\", \"voh\": {" BOTH ", \"min\": 2.9, \"unit\": \"V\", \"evidence\": \"x\"},"}
+#define IN_PORT(id, slot, find, with) {MODEL, "\"id\": \"" id "\"", "\"" slot "\": {" BOTH ", " find, "\"" slot "\": {" BOTH ", " with}
+#define OF_FILE(id, slot, find, with) {MODEL, "\"id\": \"" id "\"", "\"" slot "\": {" LINE BOTH "," LINE find, "\"" slot "\": {" BOTH ", " with}
+#define FILE_HIGH "\"of_supply\": 0.7," LINE "\"min\": 0"
+#define FILE_LOW "\"of_supply\": 0.3," LINE "\"max\": 0"
+#define FILE_TOP "\"of_supply\": 1," LINE "\"max\": 0.3"
+#define HIGH "\"of_supply\": 0.7, \"min\": 0"
+#define LOW "\"of_supply\": 0.3, \"max\": 0"
+#define TOP "\"of_supply\": 1, \"max\": 0.3"
+#define VOLTS(slot, bound) "\"" slot "\": {" BOTH ", " bound ", \"unit\": \"V\", \"evidence\": \"x\"}, "
+#define R9_ON_HOST FIT_R9, {CIRCUIT, "\"t_r9_2\"", "n_gnd", "n_host_tx"}
+#define R9_PULL_UP R9_ON_HOST, PARTS_R9("\"supply\": {" BOTH ", \"min\": 0, \"max\": 50, \"unit\": \"V\", \"evidence\": \"x\"}, " R9_CURRENT("continuous") ", " R9_CURRENT("startup") ", " R9_CURRENT("peak")), \
+    {MODEL, "\"ports\": [", "[", "[{\"id\": \"tied\", \"components\": [\"c_r9\"], \"pins\": [\"2\"], \"role\": \"pull_up\", \"supply_pin\": \"1\"," \
+     " \"drop\": {" BOTH ", \"max\": 0.1, \"unit\": \"V\", \"evidence\": \"x\"}, \"evidence\": \"x\"}, "}
+#define R9_CURRENT(mode) "\"" mode "\": {" BOTH ", \"max\": 1, \"unit\": \"mA\", \"evidence\": \"x\"}"
+    static const SilentNumber numbers[] = {
+        {"vil of an input on a rail", {TIED_INPUT(CONTROLLER, "\"c_u2\"", "2", "1")}, 2U,
+         IN_PORT("tied", "vil", LOW, "\"max\": -9"),
+         IN_PORT("tied", "vih", HIGH, "\"min\": 9")},
+        {"vih of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "vih", HIGH, "\"min\": 9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"input_max of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "input_max", TOP, "\"max\": -9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"unpowered_max of an input on a return", {TIED_INPUT(SENSOR, "\"c_u3\", \"c_u4\"", "2", "1")}, 2U,
+         IN_PORT("tied", "unpowered_max", "\"max\": 3.6", "\"max\": -9"),
+         IN_PORT("tied", "vil", LOW, "\"max\": -9")},
+        {"vih of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "vih", FILE_HIGH, "\"min\": 9"),
+         OF_FILE("sensor-sda", "vih", FILE_HIGH, "\"min\": 9")},
+        {"vil of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "vil", FILE_LOW, "\"max\": -9"),
+         OF_FILE("sensor-sda", "vil", FILE_LOW, "\"max\": -9")},
+        {"input_max of the only driver", {ONE_DRIVER}, 4U,
+         OF_FILE("controller-sda", "input_max", FILE_TOP, "\"max\": -9"),
+         OF_FILE("sensor-sda", "input_max", FILE_TOP, "\"max\": -9")},
+        {"vil of the only low driver", {SENSOR_INPUTS}, 2U,
+         OF_FILE("controller-sda", "vil", FILE_LOW, "\"max\": -9"),
+         OF_FILE("controller-sda", "vih", FILE_HIGH, "\"min\": 9")},
+        {"drop of a pull-up beside an output", {R9_PULL_UP,
+          {MODEL, "\"host-tx\"", "\"voh\"", VOLTS("input_max", "\"max\": 5") VOLTS("unpowered_max", "\"max\": 5") "\"voh\""}}, 5U,
+         IN_PORT("tied", "drop", "\"max\": 0.1", "\"max\": 3"),
+         OF_FILE("sda-high", "drop", "\"max\": 100", "\"max\": 3000")},
+        {"unpowered_max with the supply of the driver",
+         {R9_ON_HOST, {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_v5"}, PARTS_R9("\"no_load\": \"x\""),
+          {MODEL, "\"host-tx\"", "\"voh\"", "\"supply_pin\": \"1\", \"voh\""},
+          {MODEL, "\"ports\": [", "[", "[{\"id\": \"tied\", \"components\": [\"c_r9\"], \"pins\": [\"2\"], \"role\": \"input\", \"supply_pin\": \"1\", "
+           VOLTS("vih", "\"min\": 2") VOLTS("vil", "\"max\": 1") VOLTS("input_max", "\"max\": 5") VOLTS("unpowered_max", "\"max\": 3.6") "\"evidence\": \"x\"}, "}}, 6U,
+         IN_PORT("tied", "unpowered_max", "\"max\": 3.6", "\"max\": 0"),
+         OF_FILE("controller-rx", "unpowered_max", "\"max\": 3.6", "\"max\": 0")}};
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        const SilentNumber *n = &numbers[i];
+        Edit edits[MAX_EDITS] = {{MODEL, NULL, NULL, NULL}};
+        for (size_t k = 0U; k < n->count; ++k) {
+            edits[k] = n->setup[k];
+        }
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.ok), n->label, "the setup does not pass");
+        edits[n->count] = n->silent;
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.ok), n->label, "the number is compared");
+        edits[n->count] = n->compared;
+        check_cond(state, (bool)(evaluate_change(state, n->label, edits)
+                                 && g_full.counts.fail > 0U), n->label,
+                   "the control is not compared");
+    }
+}
+
+/* A contact that something outside the board drives or receives. The pin of
+ * the header is passive, and it has a reason for no load. */
+static void test_signal_contacts(TestState *state)
+{
+    static const char *const roles[][2] = {
+        {"\"signal_in\"", "\"signal_out\""},
+        {"\"signal_out\"", "\"signal_in\""},
+        {"\"bidirectional\"", "\"bidirectional\""}};
+    static const char id[] = "connector:c_j1/3";
+    static const char label[] = "contact without a port";
+#define PIN_OF_SDA {CIRCUIT, "\"t_j1_3\"", "n_host_tx", "n_sda"}, \
+        {CIRCUIT, "\"t_u2_4\"", "n_host_tx", "n_sda"}
+#define NO_HOST {MODEL, "\"net\": \"HOST_TX\"", "", NULL}, \
+        {MODEL, "\"id\": \"host-tx\"", "", NULL}
+#define OLD_CONTACT "\"net\": \"HOST_TX\",\n          \"role\": \"signal_in\""
+    evaluate_originals(state);
+    for (size_t i = 0U; i < sizeof roles / sizeof roles[0]; ++i) {
+        const Expected pass = {id, PASS, "", NULL, NULL, "c_j1", NULL};
+        char contact[64] = {0};
+        (void)snprintf(contact, sizeof contact, "\"net\": \"SDA\", \"role\": %s",
+                       roles[i][0]);
+        /* All pins of HOST_TX go to SDA, so nothing else is open. */
+        Edit edits[MAX_EDITS] = {PIN_OF_SDA, NO_HOST,
+            {MODEL, "\"mating_part\"", "\"signal_out\"", roles[i][1]},
+            {MODEL, "\"mating_part\"", OLD_CONTACT, contact},
+            {MODEL, "\"loads\": [", "{", NEW_LOAD "{"}};
+        check_cond(state, evaluate_change(state, label, edits), label,
+                   g_run.error.error.reason);
+        check_cond(state, (bool)(!g_full.ok && !g_full.complete
+                                 && g_full.counts.not_checked > 0U), label,
+                   roles[i][0]);
+        check_cond(state, blocks_pin(id, "component:c_j1/3"), label,
+                   "the contact is not named");
+        check_cond(state, blocks_pin("drive:SDA", "component:c_j1/3"), label,
+                   "the levels do not name the contact");
+        /* The controls are a port, and a net that is out of the scope. */
+        edits[6] = (Edit){MODEL, "\"ports\": [", "[",
+            "[{\"id\": \"cable\", \"components\": [\"c_j1\"], \"pins\": [\"3\"],"
+            " \"role\": \"bidirectional\", \"evidence\": \"x\"}, "};
+        check_cond(state, evaluate_change(state, label, edits), label,
+                   g_run.error.error.reason);
+        expect_result(state, "contact with a port", &g_full, &pass);
+        (void)snprintf(contact, sizeof contact,
+                       "\"net\": \"HOST_TX\", \"role\": %s", roles[i][0]);
+        const Edit excluded[MAX_EDITS] = {NO_HOST,
+            {MODEL, "\"id\": \"controller-rx\"", "", NULL},
+            {MODEL, "\"mating_part\"", "\"signal_out\"", roles[i][1]},
+            {MODEL, "\"mating_part\"", OLD_CONTACT, contact},
+            EXCLUDE("\"net\": \"HOST_TX\"")};
+        check_cond(state, evaluate_change(state, label, excluded), label,
+                   g_run.error.error.reason);
+        expect_result(state, "contact out of scope", &g_full, &pass);
+        check_cond(state, g_full.ok, "contact out of scope",
+                   "it does not pass");
+    }
+}
+
+/* From one set of sequences to another one. No remaining declaration changes,
+ * so only the set can tell the difference. */
+static void test_partial_sets(TestState *state)
+{
+#define NO_FIRST {MODEL, "\"input-first\"", "", NULL}
+#define NO_SECOND {MODEL, "\"logic-before-sensors\"", "", NULL}
+    static const Edit sets[][3] = {
+        {NO_FIRST, NO_SECOND, {MODEL, NULL, NULL, NULL}},
+        {NO_FIRST, {MODEL, NULL, NULL, NULL}},
+        {NO_SECOND, {MODEL, NULL, NULL, NULL}},
+        {NO_FIRST, NO_SECOND, EXCLUDE("\"check\": \"sequence\"")},
+        {NO_FIRST, EXCLUDE("\"check\": \"sequence\""), {MODEL, NULL, NULL, NULL}},
+        /* The same names of the sequences, but another pair. */
+        {{MODEL, "\"input-first\"", "\"then\": \"V3V3\"", "\"then\": \"V3V3A\""}, NO_SECOND,
+         {MODEL, NULL, NULL, NULL}}};
+    size_t count = sizeof sets / sizeof sets[0];
+    for (size_t i = 0U; i < count * count; ++i) {
+        Edit edits[MAX_EDITS] = {{MODEL, NULL, NULL, NULL}};
+        (void)memcpy(edits, sets[i / count], sizeof sets[0]);
+        check_cond(state, load_edited(state, "sets", edits), "sets",
+                   g_run.error.error.reason);
+        accept_reviews();
+        cp_rail_evaluate(&g_run.facts, NULL, &g_old);
+        (void)memcpy(edits, sets[i % count], sizeof sets[0]);
+        check_cond(state, evaluate_change(state, "sets", edits), "sets",
+                   "the second set");
+    }
+}
+
+/* A source and a load of one component can have one identifier. Then two
+ * results would have one identifier too, and a later check could copy the
+ * wrong one. */
+static void test_repeated_results(TestState *state)
+{
+    static const Edit repeated[2] = {{MODEL, "\"loads\": [", "[",
+        "[{\"id\": \"ldo\", \"components\": [\"c_u1\"], \"pins\": [\"2\"], \"supply\": {"
+        BOTH ", \"min\": 0, \"max\": 1, \"unit\": \"V\", \"evidence\": \"x\"},"
+        " \"no_load\": \"x\"}, "}};
+    char path[CP_PATH_CAP] = {0};
+    evaluate_originals(state);
+    check_cond(state, evaluate_change(state, "repeated result", repeated),
+               "repeated result", g_run.error.error.reason);
+    check_cond(state, (bool)(!g_full.complete && !g_full.ok
+                             && !g_partial.complete && !g_partial.ok),
+               "repeated result", "it is complete");
+    /* Nothing else keeps a check with two equal identifiers incomplete. */
+    evaluate_originals(state);
+    CpRailModel *m = &g_run.facts.model;
+    for (size_t i = 0U; i < m->count; ++i) {
+        if (m->items[i].kind == CP_RAIL_DECL_SEQUENCE) {
+            (void)snprintf(m->items[i].id, sizeof m->items[i].id, "same");
+        }
+    }
+    cp_rail_evaluate(&g_run.facts, NULL, &g_full);
+    check_cond(state, (bool)(g_full.counts.not_checked == 0U
+                             && g_full.repeated[0] != '\0'
+                             && !g_full.complete && !g_full.ok),
+               "repeated sequence", "it is complete");
+    /* The next check does not copy from it. */
+    (void)memcpy(&g_old, &g_full, sizeof g_old);
+    check_cond(state, evaluate_change(state, "after a repeated result", NULL),
+               "after a repeated result", g_run.error.error.reason);
+    check_cond(state, g_partial.ok, "after a repeated result", "it fails");
+    check_cond(state, load_edited(state, "repeated result", repeated),
+               "repeated result", "load");
+    bool good = (bool)(write_file("repeated.rails.json", g_text[MODEL])
+                       && cp_path_join(path, g_root, "repeated.rails.json"));
+    CpStatus status = cp_rail_check_run(path, NULL, &g_run);
+    check_cond(state, (bool)(good && status == CP_STATUS_INPUT
+                             && strcmp(g_run.error.error.reason,
+                                       "duplicate_result") == 0),
+               "repeated result", "the command accepts it");
+    check_cond(state, (bool)(remove(path) == 0), "repeated result", "cleanup");
+}
+
+/* Replace each find in the text. */
+static void replace_all(char *text, const char *find, const char *with)
+{
+    size_t skip = 0U;
+    for (char *at = strstr(text, find); at != NULL;
+         at = strstr(text + skip, find)) {
+        size_t start = (size_t)(at - text);
+        (void)cp_copy(g_copy, sizeof g_copy, at + strlen(find));
+        (void)snprintf(at, (size_t)FILE_CAP - start, "%s%s", with, g_copy);
+        skip = start + strlen(with);
+    }
+}
+
+/* The case transient has the rules of the other cases. */
+static void test_transient(TestState *state)
+{
+    size_t compared = 0U;
+    evaluate_originals(state);
+    (void)memcpy(g_text[MODEL], g_base[MODEL], sizeof g_text[MODEL]);
+    (void)memcpy(g_text[REQUIREMENTS], g_base[REQUIREMENTS],
+                 sizeof g_text[REQUIREMENTS]);
+    replace_all(g_text[MODEL], "worst_case", "transient");
+    replace_all(g_text[REQUIREMENTS], "worst_case", "transient");
+    bool good = write_file(g_names[REQUIREMENTS], g_text[REQUIREMENTS]);
+    good = (bool)(load_text() && good);
+    good = (bool)(write_file(g_names[REQUIREMENTS], g_base[REQUIREMENTS])
+                  && good);
+    check_cond(state, good, "transient", g_run.error.error.reason);
+    accept_reviews();
+    cp_rail_evaluate(&g_run.facts, NULL, &g_full);
+    check_cond(state, (bool)(g_full.ok && g_full.complete
+                             && g_full.result_count == g_old.result_count),
+               "transient", "it does not pass");
+    for (size_t i = 0U; i < g_full.result_count
+                        && i < g_old.result_count; ++i) {
+        char id[CP_RAIL_ID_CAP + 16U] = {0};
+        (void)cp_copy(id, sizeof id, g_old.results[i].id);
+        char *at = strstr(id, "worst_case");
+        if (at != NULL) {
+            (void)cp_copy(g_copy, sizeof g_copy, at + strlen("worst_case"));
+            (void)snprintf(at, sizeof id - (size_t)(at - id), "transient%s",
+                           g_copy);
+            compared++;
+        }
+        check_cond(state, (bool)(strcmp(id, g_full.results[i].id) == 0
+                                 && g_full.results[i].value
+                                     == g_old.results[i].value
+                                 && g_full.results[i].margin
+                                     == g_old.results[i].margin),
+                   "transient", g_full.results[i].id);
+    }
+    check_cond(state, (bool)(compared > 30U), "transient", "too few results");
+}
+
+static bool has_assumption(const CpRailResult *result, const char *name)
+{
+    for (unsigned i = 0U; i < (unsigned)CP_RAIL_ASSUME_COUNT; ++i) {
+        if ((result->trace.assumptions & (1U << i)) != 0U
+            && strcmp(cp_rail_assumption_name(i), name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A case of a requirement keeps the check open until the model lists it, or a
+ * reviewed statement takes the requirement out of the scope. */
+static void test_requirement_cases(TestState *state)
+{
+    static const Edit cases[2] = {
+        {REQUIREMENTS, "\"THM-01\"", "\"worst_case\"", "\"transient\""}};
+    static const Edit open[3] = {
+        {REQUIREMENTS, "\"THM-01\"", "\"worst_case\"", "\"transient\""},
+        NO_EXCLUSION};
+    static const Edit spare[2] = {PARTS_R9("\"no_load\": \"x\"")};
+    evaluate_originals(state);
+    /* A declaration of a part that is not fitted has nothing to compare. */
+    check_cond(state, (bool)(evaluate_change(state, "spare part", spare)
+                             && g_full.ok), "spare part", "it does not pass");
+    uint64_t digest = g_old.inputs[g_old.input_start[CP_RAIL_INPUT_MODEL]
+                                   + (size_t)CP_RAIL_MODEL_CASES].digest;
+    check_cond(state, evaluate_change(state, "case out of scope", cases),
+               "case out of scope", g_run.error.error.reason);
+    check_cond(state, (bool)(g_full.ok
+        && find_result(&g_full, "scope:case/transient") == NULL),
+        "case out of scope", "it does not pass");
+    check_cond(state, evaluate_change(state, "case in scope", open),
+               "case in scope", g_run.error.error.reason);
+    check_cond(state, (bool)(!g_full.complete
+        && find_result(&g_full, "scope:case/transient") != NULL),
+        "case in scope", "it is complete");
+    check_cond(state, (bool)(digest
+        != g_full.inputs[g_full.input_start[CP_RAIL_INPUT_MODEL]
+                         + (size_t)CP_RAIL_MODEL_CASES].digest),
+        "case in scope", "the digest of the cases is the same");
+}
+
+/* What a result leaves out is in that result. */
+static void test_assumptions(TestState *state)
+{
+    static const Edit part[4] = {FIT_R9,
+        {CIRCUIT, "\"t_r9_1\"", "n_v3v3", "n_sda"},
+        PARTS_R9("\"no_load\": \"x\"")};
+    static const char *const signals[] = {"drive:SDA", "logic_low:SDA/nominal",
+        "input_limit:SDA/worst_case"};
+    static const char *const ambient[] = {"requirement:PWR-01/worst_case",
+        "requirement:PWR-02/worst_case",
+        "requirement_load:PWR-01/load/worst_case"};
+    size_t startups = 0U;
+    evaluate_originals(state);
+    for (size_t i = 0U; i < g_old.result_count; ++i) {
+        const CpRailResult *r = &g_old.results[i];
+        bool startup = (bool)(strstr(r->id, "/startup") != NULL);
+        startups += startup ? 1U : 0U;
+        check_cond(state, (bool)(has_assumption(r, "inrush_not_compared")
+                                 == startup), "inrush", r->id);
+    }
+    check_cond(state, (bool)(startups == 8U), "inrush", "count");
+    /* No result compares the ambient temperature of these requirements. */
+    for (size_t i = 0U; i < sizeof ambient / sizeof ambient[0]; ++i) {
+        const CpRailResult *r = find_result(&g_old, ambient[i]);
+        check_cond(state, (bool)(r != NULL
+            && has_assumption(r, "conditions_not_compared")), "conditions",
+            ambient[i]);
+    }
+    /* The type bidirectional or passive does not verify the role. */
+    check_cond(state, (bool)(has_assumption(find_result(&g_old, "drive:SDA"),
+                                            "pin_role_stated")
+        && !has_assumption(find_result(&g_old, "rail:V5/nominal/continuous"),
+                           "pin_role_stated")), "pin role", "assumption");
+    check_cond(state, evaluate_change(state, "part on a signal", part),
+               "part on a signal", g_run.error.error.reason);
+    check_cond(state, g_full.ok, "part on a signal", "it does not pass");
+    for (size_t i = 0U; i < sizeof signals / sizeof signals[0]; ++i) {
+        const CpRailResult *now = find_result(&g_full, signals[i]);
+        const CpRailResult *before = find_result(&g_old, signals[i]);
+        check_cond(state, (bool)(now != NULL && before != NULL
+            && has_assumption(now, "no_load_on_signal")
+            && !has_assumption(before, "no_load_on_signal")),
+            "part on a signal", signals[i]);
     }
 }
 
@@ -1248,8 +1864,15 @@ int main(int argc, char **argv)
         test_refusals(&state);
         test_reviews(&state);
         test_dependencies(&state);
-        test_partial_rules(&state);
+        test_tied_pins(&state);
+        test_silent_numbers(&state);
+    test_signal_contacts(&state);
+        test_partial_sets(&state);
         test_partial_random(&state);
+        test_repeated_results(&state);
+        test_requirement_cases(&state);
+        test_transient(&state);
+        test_assumptions(&state);
         test_empty(&state);
         test_limits(&state);
         test_result_limit(&state);

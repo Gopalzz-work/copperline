@@ -39,6 +39,30 @@ void cp_rail_block_input(const CpRailEval *e, CpRailTrace *trace,
                   e->check->inputs[e->check->input_start[kind] + index].id);
 }
 
+void cp_rail_block_pin(const CpRailFacts *facts, CpRailTrace *trace,
+                       CpRailCode code, int pin) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpCircuitPin *p = &facts->graph.pins[pin];
+    char subject[CP_RAIL_ID_CAP] = {0};
+    CpText text;
+    cp_text_init(&text, subject, sizeof subject);
+    cp_text_add(&text, "component:");
+    cp_text_add(&text, facts->graph.components[p->component_index]
+                           .source_component_id);
+    cp_text_char(&text, '/');
+    cp_text_add(&text, p->number);
+    cp_rail_block(trace, code, subject);
+}
+
+bool cp_rail_signal_type(CpPinType type)
+{
+    return (bool)(type == CP_PIN_INPUT || type == CP_PIN_OUTPUT
+                  || type == CP_PIN_BIDIRECTIONAL || type == CP_PIN_TRI_STATE
+                  || type == CP_PIN_OPEN_COLLECTOR
+                  || type == CP_PIN_OPEN_EMITTER
+                  || type == CP_PIN_UNSPECIFIED);
+}
+
 void cp_rail_merge(CpRailTrace *trace, const CpRailTrace *other)
 {
     for (size_t i = 0U; i < (size_t)CP_RAIL_INPUT_WORDS; ++i) {
@@ -60,6 +84,65 @@ static bool needs_evidence(CpRailDeclKind kind)
 {
     return (bool)(kind != CP_RAIL_DECL_RETURN && kind != CP_RAIL_DECL_LOAD
                   && kind != CP_RAIL_DECL_EXCLUSION);
+}
+
+#define SLOT(slot) (1U << (unsigned)(slot))
+#define CAPACITY (SLOT(CP_RAIL_CONTINUOUS) | SLOT(CP_RAIL_STARTUP) \
+                  | SLOT(CP_RAIL_PEAK))
+#define LIMITS (SLOT(CP_RAIL_INPUT_MAX) | SLOT(CP_RAIL_UNPOWERED_MAX))
+#define THRESHOLDS (SLOT(CP_RAIL_VIH) | SLOT(CP_RAIL_VIL))
+#define LEVELS (SLOT(CP_RAIL_VOH) | SLOT(CP_RAIL_VOL))
+
+/* The numbers that the rules use for the kind of a source or the role of a
+ * port. The reader accepts only numbers that a rule uses for the other
+ * declarations. */
+static unsigned used_slots(const CpRailDeclaration *d)
+{
+    static const unsigned sources[] = {0U,
+        [CP_RAIL_EXTERNAL] = CAPACITY | SLOT(CP_RAIL_VOLTAGE),
+        [CP_RAIL_LINEAR] = CAPACITY | SLOT(CP_RAIL_VOLTAGE)
+            | SLOT(CP_RAIL_SUPPLY) | SLOT(CP_RAIL_DROPOUT)
+            | SLOT(CP_RAIL_QUIESCENT),
+        [CP_RAIL_SWITCHING] = CAPACITY | SLOT(CP_RAIL_VOLTAGE)
+            | SLOT(CP_RAIL_SUPPLY) | SLOT(CP_RAIL_DROPOUT)
+            | SLOT(CP_RAIL_QUIESCENT) | SLOT(CP_RAIL_EFFICIENCY),
+        [CP_RAIL_SWITCH] = CAPACITY | SLOT(CP_RAIL_DROP)
+            | SLOT(CP_RAIL_SUPPLY) | SLOT(CP_RAIL_QUIESCENT),
+        [CP_RAIL_PASS] = CAPACITY | SLOT(CP_RAIL_DROP) | SLOT(CP_RAIL_SUPPLY)};
+    static const unsigned ports[] = {0U,
+        [CP_RAIL_INPUT] = LIMITS | THRESHOLDS,
+        [CP_RAIL_OUTPUT] = LIMITS | LEVELS,
+        [CP_RAIL_OPEN_DRAIN] = LIMITS | SLOT(CP_RAIL_VOL),
+        [CP_RAIL_TRI_STATE] = LIMITS | LEVELS,
+        [CP_RAIL_BIDIRECTIONAL] = LIMITS | LEVELS | THRESHOLDS,
+        [CP_RAIL_PULL_UP] = SLOT(CP_RAIL_DROP),
+        [CP_RAIL_OPEN_DRAIN_IO] = LIMITS | THRESHOLDS | SLOT(CP_RAIL_VOL)};
+    if (d->kind == CP_RAIL_DECL_SOURCE
+        && d->choice < sizeof sources / sizeof sources[0]) {
+        return sources[d->choice];
+    }
+    /* The time of a rail starts at an event. */
+    if (d->kind == CP_RAIL_DECL_RAIL && d->after[0] == '\0') {
+        return 0U;
+    }
+    return d->kind == CP_RAIL_DECL_PORT
+            && d->choice < sizeof ports / sizeof ports[0]
+        ? ports[d->choice] : SLOT(CP_RAIL_SLOT_COUNT) - 1U;
+}
+
+/* A number that no rule compares must not stay silent. */
+static void block_unused(const CpRailEval *e, CpRailTrace *trace,
+                         const CpRailDeclaration *d)
+{
+    unsigned used = used_slots(d);
+    for (size_t i = 0U; i < d->statements.count; ++i) {
+        size_t at = d->statements.start + i;
+        if ((used & SLOT(e->facts->model.statements[at].slot)) == 0U) {
+            cp_rail_mark(e, trace, CP_RAIL_INPUT_STATEMENT, at);
+            cp_rail_block_input(e, trace, CP_RAIL_CODE_UNUSED_NUMBER,
+                                CP_RAIL_INPUT_STATEMENT, at);
+        }
+    }
 }
 
 const CpRailDeclaration *cp_rail_read(const CpRailEval *e, CpRailTrace *trace,
@@ -89,6 +172,7 @@ const CpRailDeclaration *cp_rail_read(const CpRailEval *e, CpRailTrace *trace,
                                 CP_RAIL_INPUT_DECLARATION, (size_t)index);
         }
     }
+    block_unused(e, trace, d);
     return d;
 }
 
@@ -108,6 +192,16 @@ bool cp_rail_states(const CpRailEval *e, int index, CpRailSlot slot, int point) 
     for (size_t i = 0U; i < span->count; ++i) {
         const CpRailStatement *s = &m->statements[span->start + i];
         if (s->slot == slot && (s->cases & (1U << (unsigned)point)) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_rail_states_any(const CpRailEval *e, int index, CpRailSlot slot) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (int point = 0; point < (int)CP_OPERATING_COUNT; ++point) {
+        if (cp_rail_states(e, index, slot, point)) {
             return true;
         }
     }
@@ -310,6 +404,17 @@ static bool reuse_result(const CpRailEval *e, const char *id,
     return false;
 }
 
+/* Keep the first identifier that an earlier result has too. */
+static void find_repeated(CpRailCheck *check, const char *id)
+{
+    for (size_t i = 0U; check->repeated[0] == '\0' && i < check->result_count;
+         ++i) {
+        if (cp_text_is(check->results[i].id, id)) {
+            (void)cp_copy(check->repeated, sizeof check->repeated, id);
+        }
+    }
+}
+
 CpRailResult *cp_rail_begin(const CpRailEval *e, const CpRailKey *key)
 {
     CpRailCheck *check = e->check;
@@ -320,6 +425,7 @@ CpRailResult *cp_rail_begin(const CpRailEval *e, const CpRailKey *key)
     char id[CP_RAIL_ID_CAP] = {0};
     CpRailResult *result = &check->results[check->result_count];
     write_id(key, id);
+    find_repeated(check, id);
     check->result_count++;
     if (reuse_result(e, id, result)) {
         return NULL;
@@ -416,7 +522,7 @@ static void count_results(CpRailCheck *check)
         default: check->counts.not_checked++; break;
         }
     }
-    check->complete = (bool)(!check->overflow
+    check->complete = (bool)(!check->overflow && check->repeated[0] == '\0'
         && check->counts.not_checked == 0U
         && check->counts.pass + check->counts.fail > 0U);
     check->ok = (bool)(check->complete && check->counts.fail == 0U);
@@ -434,16 +540,14 @@ static void reset(CpRailCheck *check)
     check->evaluated = 0U;
     check->evaluated_figures = 0U;
     check->overflow = false;
+    check->repeated[0] = '\0';
     check->complete = false;
     check->ok = false;
 }
 
-void cp_rail_evaluate(const CpRailFacts *facts, const CpRailCheck *previous,
-                      CpRailCheck *check)
+static void evaluate(const CpRailFacts *facts, const CpRailCheck *previous,
+                     CpRailCheck *check)
 {
-    if (facts == NULL || check == NULL || previous == check) {
-        return;
-    }
     const CpRailEval eval = {facts, previous, check};
     reset(check);
     cp_rail_inputs_build(facts, check);
@@ -455,4 +559,19 @@ void cp_rail_evaluate(const CpRailFacts *facts, const CpRailCheck *previous,
     cp_rail_check_order(&eval);
     cp_rail_check_scope(&eval);
     count_results(check);
+}
+
+void cp_rail_evaluate(const CpRailFacts *facts, const CpRailCheck *previous,
+                      CpRailCheck *check)
+{
+    if (facts == NULL || check == NULL || previous == check) {
+        return;
+    }
+    /* The identifier selects the result to copy, so it must be unique in both
+     * checks. */
+    bool copies = (bool)(previous != NULL && previous->repeated[0] == '\0');
+    evaluate(facts, copies ? previous : NULL, check);
+    if (copies && check->repeated[0] != '\0') {
+        evaluate(facts, NULL, check);
+    }
 }

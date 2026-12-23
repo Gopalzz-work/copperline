@@ -14,7 +14,7 @@ copperline check stress fixtures/stress/nominal.stress.json
 | ---: | --- |
 | 0 | Each item in scope has a result, there is at least one item, and no item failed. The [rail check](rail-check.md) of the same circuit also passes. |
 | 1 | Internal or output error. |
-| 2 | The model or a source file is not valid. `error` gives the file, the path in it and the reason. |
+| 2 | The model or a source file is not valid. `error` gives the reason and, if it is known, the path in the file. It does not repeat the path of the model. |
 | 3 | An item failed, or the check is not complete. |
 
 `ok` is `true` only for exit 0. A report can have failures and also be incomplete.
@@ -85,7 +85,7 @@ A number is as in the rail model: `cases`, then `value` or `min` and `max`, `uni
 - `source` is for a part with one source. If the part has another source of the rail model, the result is `other_source`: state the current and the loss for all its sources with `applied`.
 - `source` takes the demand of the rail behind the source. The loss of a linear regulator is (highest input - lowest output) x current. The loss of a switching regulator is the output power x (1 - efficiency) / efficiency. The loss of a switch or a series part is its drop x current. The current of the regulator itself is added.
 - `from: voltage` is V x V / R with the lowest resistance. `from: current` is I x I x R with the highest one.
-- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. `4k7` and `4700` are the same value. A value that the plan overrides is not compared.
+- `resistance` has `value`, `unit`, `tolerance`, `aging`, `drift_per_k`, `reference_temperature` and `evidence`. The three changes multiply. If the circuit states another value in `resistance`, `display_resistance` or `display_value`, or if the plan has another `value`, the result is `resistance_conflict`. `4k7` and `4700` are the same value. A value that the plan overrides is not compared. Only the resistance is compared: a tolerance or a rating in the same text, for example `10k 5%`, is not, so the reviewer must compare it with `tolerance`.
 
 A curve has a limit for each ambient temperature. The points are in rising order, and the check uses straight lines between them.
 
@@ -107,7 +107,9 @@ The highest temperature of a part is the ambient temperature plus the loss multi
 
 `top` and `bottom` are components with a `resistance` in `parts`. Copperline compares their connections with the circuit. Thus the voltage of a rail and the parts that set it cannot be different without a failure.
 
-Each other part on the tap can change the output. The regulator of a `feedback` network and a signal input of the rail model are permitted. Another part is `network_load`, unless the optional `no_current` names it. Use this list only for a part without a steady current, such as a feed-forward capacitor.
+Each other part on the tap can change the output. The regulator of a `feedback` network and a pin with the role `input` in the rail model are permitted. Another part is `network_load`, unless the optional `no_current` names it. Use this list only for a part without a steady current, such as a feed-forward capacitor.
+
+The rail model has no role for a divider, so its `out_of_scope` must exclude the net of the tap, also for a `feedback` network. A pin on an excluded net has no port. Thus name the part of a signal input on the tap in `no_current`, if its leakage current is small enough for the tolerance of `output`.
 
 ### Withstand
 
@@ -152,7 +154,7 @@ The check follows the fault from net to net:
 7. A driver or a pull-up takes a raised or a negative supply to its signal.
 8. A net without a supply removes the supply of all rails behind it.
 
-**Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model.
+**Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model. The rail model has no port for a pin on a net that its `out_of_scope` excludes. If another part can give that net a voltage while the part of the pin has no supply, the result `back_power` is `missing_supply_pin`, and no statement closes it.
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 

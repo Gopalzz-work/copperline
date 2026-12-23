@@ -174,6 +174,7 @@ static uint64_t net_digest(const CpRailFacts *f, size_t index)
         add_number(&hash, role->first ? 1 : 0);
         add_owner(&hash, f, role->supply_owner);
         add_owner(&hash, f, role->port);
+        add_number(&hash, role->signal_contact ? 1 : 0);
     }
     return hash;
 }
@@ -222,6 +223,50 @@ static uint64_t component_digest(const CpRailFacts *f, size_t index)
     add_number(&hash, c->fitted ? 1 : 0);
     add_number(&hash, c->record_incomplete ? 1 : 0);
     add_number(&hash, c->number_conflict ? 1 : 0);
+    return hash;
+}
+
+/* Sets of the model */
+
+unsigned cp_rail_stated_cases(const CpRailFacts *facts)
+{
+    const CpRequirementSet *set = &facts->requirements.requirements;
+    unsigned cases = 0U;
+    for (size_t i = 0U; i < facts->model.statement_count; ++i) {
+        cases |= facts->model.statements[i].cases;
+    }
+    for (size_t i = 0U; i < set->requirement_count; ++i) {
+        const CpRequirement *r = &set->requirements[i];
+        for (size_t k = 0U; facts->requirement_exclusion[i] < 0
+                            && k < r->case_count; ++k) {
+            cases |= 1U << (unsigned)r->cases[k].point;
+        }
+    }
+    return cases;
+}
+
+static uint64_t cases_digest(const CpRailFacts *f)
+{
+    uint64_t hash = start_hash;
+    add_number(&hash, (int64_t)f->model.cases);
+    add_number(&hash, (int64_t)cp_rail_stated_cases(f));
+    return hash;
+}
+
+/* The rails, the pairs of the sequences and the exclusions of a check. */
+static uint64_t sequences_digest(const CpRailFacts *f)
+{
+    uint64_t hash = start_hash;
+    for (size_t i = 0U; i < f->model.count; ++i) {
+        const CpRailDeclaration *d = &f->model.items[i];
+        if (d->kind == CP_RAIL_DECL_RAIL || d->kind == CP_RAIL_DECL_SEQUENCE
+            || (d->kind == CP_RAIL_DECL_EXCLUSION && d->after[0] != '\0')) {
+            add_owner(&hash, f, (int)i);
+            cp_part_digest_text(&hash, d->net);
+            cp_part_digest_text(&hash,
+                d->kind == CP_RAIL_DECL_SEQUENCE ? d->other : "");
+        }
+    }
     return hash;
 }
 
@@ -296,4 +341,8 @@ void cp_rail_inputs_build(const CpRailFacts *facts, CpRailCheck *check)
                   facts->graph.components[i].source_component_id,
                   component_digest(facts, i));
     }
+    /* The order is that of CpRailModelInput. */
+    check->input_start[CP_RAIL_INPUT_MODEL] = check->input_count;
+    add_input(check, "model", "cases", cases_digest(facts));
+    add_input(check, "model", "sequences", sequences_digest(facts));
 }

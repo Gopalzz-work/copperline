@@ -334,6 +334,14 @@ static bool same_amount(const CpAmount *found, const CpAmount *stated)
                   && cp_amount_same(found, stated));
 }
 
+/* Read the amount at the start of a text. The text after it, for example a
+ * tolerance or a rating, is not compared. The document says so. */
+static bool read_amount(const char *text, CpAmount *found)
+{
+    size_t rest = 0U;
+    return cp_amount_from_text(text, found, &rest);
+}
+
 /* True when a statement of the circuit is another resistance. A display value
  * without a number says nothing. */
 static bool statement_differs(const CpCircuitStatement *s,
@@ -345,11 +353,11 @@ static bool statement_differs(const CpCircuitStatement *s,
                       || !same_amount(&found, stated));
     }
     if (s->field == CP_FIELD_DISPLAY_RESISTANCE) {
-        return (bool)(!cp_amount_from_text(s->text, &found)
+        return (bool)(!read_amount(s->text, &found)
                       || !same_amount(&found, stated));
     }
     return (bool)(s->field == CP_FIELD_DISPLAY_VALUE
-                  && cp_amount_from_text(s->text, &found)
+                  && read_amount(s->text, &found)
                   && !same_amount(&found, stated));
 }
 
@@ -365,11 +373,11 @@ static bool resistance_differs(const CpRailFacts *f, size_t component, // NOLINT
     CpAmount stated;
     CpAmount found;
     if (!cp_stress_format(value, CP_DIM_RESISTANCE, text)
-        || !cp_amount_from_text(text, &stated)) {
+        || !read_amount(text, &stated)) {
         return true;
     }
     if (planned != NULL && planned->value[0] != '\0'
-        && (!cp_amount_from_text(planned->value, &found)
+        && (!read_amount(planned->value, &found)
             || !same_amount(&found, &stated))) {
         return true;
     }

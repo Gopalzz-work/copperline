@@ -19,7 +19,12 @@ enum {
     CP_SCHEM_MAX_OLD = 2 * CP_PLAN_MAX_PARTS,
     CP_SCHEM_MAX_FILES = CP_SCHEM_MAX_SHEETS + 8,
     CP_SCHEM_MAX_DRAWINGS = 4096,
-    CP_SCHEM_MANIFEST_BYTES = CP_JSON_TREE_MAX_BYTES
+    /* The manifest of the largest design has less than 2 MiB. A later revision
+     * must read it, so the budget is the one of the scanner. */
+    CP_SCHEM_MANIFEST_BYTES = CP_JSON_SCAN_BYTE_CAP,
+    /* The names and the hashes of the files, which are known at the end. */
+    CP_SCHEM_MANIFEST_RESERVE = (CP_SCHEM_MAX_DRAWINGS + CP_SCHEM_MAX_FILES)
+        * (2 * CP_NAME_CAP + 64)
 };
 
 /* The decision of the caller about changed local symbols. */
@@ -70,9 +75,9 @@ typedef struct {
 
 /* An earlier local symbol with a change. current is the definition in the
  * project library of the previous revision, and replacement is the definition
- * that the option replace gives. A hash is empty if there is no such
- * definition. edit has the changes of a person after the generation, and
- * edit_known is false if the generated definition is not available. */
+ * that the option replace gives. The hash of a missing definition is empty.
+ * edit has the changes of a person after the generation. edit_known and
+ * replacement_known are false if a definition of that comparison is missing. */
 typedef struct {
     char part[CP_PART_NAME_CAP];
     char library_id[CP_SCHEM_ID_CAP];
@@ -82,6 +87,7 @@ typedef struct {
     bool edit_known;
     char replacement_id[CP_SCHEM_ID_CAP];
     char replacement_hash[32];
+    bool replacement_known;
     CpSymbolDifferences edit;
     CpSymbolDifferences difference;
 } CpSchemSymbolReview;
@@ -144,6 +150,10 @@ typedef struct {
  * refusal, a failed comparison or a preview. */
 CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run);
 
+/* Only join the plan, the circuit and the parts to run->design. Nothing is
+ * written, and request->output and request->previous have no effect. */
+CpStatus cp_schem_design(const CpSchemRequest *request, CpSchemRun *run);
+
 /* The previous revision. */
 bool cp_schem_old_load(const char *text, size_t length, CpJsonTree *tree,
                        CpSchemOld *old);
@@ -159,8 +169,10 @@ CpSchemSpan cp_schem_old_generated(CpSchemRun *run, const CpSchemOldPart *old);
  * index is a part of the plan, or CP_SCHEM_NONE for a part that is not in the
  * plan any more. The design keeps its state. */
 bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index);
-/* Keep an earlier local symbol that no part uses. */
-bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old);
+/* Keep an earlier local symbol that no part uses. reviewed is NULL, or the
+ * description that the decision is about: the symbol must still have its hash. */
+bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old,
+                          const CpSchemSymbolReview *reviewed);
 
 /* Steps. */
 /* Check the destination before the long steps. cp_schem_publish checks it
@@ -168,6 +180,9 @@ bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old);
 bool cp_schem_destination_check(const CpSchemRequest *request, CpSchemRun *run);
 /* Resolve each part against the installed and the previous symbols. */
 bool cp_schem_resolve_parts(const CpSchemRequest *request, CpSchemRun *run);
+/* Refuse a design whose manifest cannot have so many bytes. The check is before
+ * the first file. */
+bool cp_schem_manifest_fits(CpSchemRun *run, size_t bytes);
 /* Write, compare, draw and publish the files. */
 bool cp_schem_publish(const CpSchemRequest *request, CpSchemRun *run);
 

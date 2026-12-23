@@ -321,6 +321,13 @@
       "pins": ["1"],
       "no_load": "These parts take no steady current",
       "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:d26dc6abffe2f645"}
+    },
+    {
+      "id": "host-clamp",
+      "components": ["c_d2"],
+      "pins": ["1"],
+      "no_load": "The leakage current of the clamp is less than 1 uA, clamp page 1",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:6404dcffff4c6b89"}
     }
   ],
   "interfaces": [
@@ -482,6 +489,11 @@
     }
   ],
   "out_of_scope": [
+    {
+      "net": "FB",
+      "reason": "The stress check calculates the feedback network",
+      "review": {"reviewer": "Fixture reviewer", "date": "2026-08-14", "digest": "fnv1a64:b31b0be59fcea4a0"}
+    },
     {
       "check": "sequence",
       "reason": "No part of this board needs a sequence",
