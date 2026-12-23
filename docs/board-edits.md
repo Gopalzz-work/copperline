@@ -105,11 +105,12 @@ A deleted object leaves its groups at the end of the batch. A group without memb
 
 The edit gets the text of a `.kicad_mod` file and its library name.
 
-- These items stay from the board: position, angle, side, UUID, lock, schematic links, fields with their text and place, own clearances, variants, and the marks for "do not populate", the parts list, the position files and "not in schematic".
-- These items come from the library: pads, graphics, models, description and keywords.
+- These items stay from the board: position, angle, side, UUID, lock, schematic links, component classes, units of the symbol, variants, fields with their text and place, own clearances, and the marks for "do not populate", the parts list, the position files and "not in schematic".
+- These items come from the library: pads, graphics, models, description and keywords. A clearance or zone connection of the library is used only if the footprint on the board has none of its own.
+- Schematic links, component classes, units and variants of the library are never used. A library that KiCad exported from another board can have them.
 - A new pad gets the net, the pin name and the pin type of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number.
 - A layer list of a library zone gets the layers of the board, for example for `*.Cu`. It loses the layers that the board does not have, with their copper. A pad stack loses such layers too. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
-- A pad without copper loses its number, as in KiCad.
+- A pad that names no copper layer loses its number, as in KiCad. The layers of a pad get the form that KiCad writes, for example `*.Cu` for each plated hole.
 - Copperline writes older lists in the form that KiCad 10 saves, for example `solder_paste_ratio`.
 
 A library file can come from any source, so Copperline checks it first. It must be exactly one footprint in the file format of the board, in the form that KiCad 10 or its libraries use:
@@ -117,7 +118,7 @@ A library file can come from any source, so Copperline checks it first. It must 
 - Each list must be one that KiCad writes at this place, with the correct number and type of values. The lists must have the order of KiCad, because KiCad stops with an error at some other orders.
 - All lists that KiCad always writes must be there, and none more often than KiCad permits.
 - Texts must have quotes, and layers must be names that KiCad knows.
-- Shapes must be possible. For example, the middle point of an arc must be near its real middle, a hole must fit its type, and a table must have all its cells.
+- Shapes must be possible. For example, the middle point of an arc must be near its real middle, a hole must fit its type, a table must have all its cells, and a dimension must not be on copper.
 - Of an image, Copperline checks only the start and the characters of the data. KiCad cannot open a board with a damaged image, and this check does not find each one.
 - A footprint can have at most 512 fields. Each field needs a name. If two fields have the same name, only the last one is used, as in KiCad.
 
@@ -141,6 +142,7 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Equal graphics.** KiCad removes a graphic that is an exact copy of another one when it saves.
 - **Nets.** When KiCad saves, it can give a track, a via or a graphic on copper the net of the copper that it touches.
 - **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint.
+- **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.
 - **First corner.** A flipped rectangle or polygon can start at another corner. KiCad also exchanges the corners of a rectangle that is wider or higher than 2147 mm when it saves. The shape is the same.
 
 ## Open points

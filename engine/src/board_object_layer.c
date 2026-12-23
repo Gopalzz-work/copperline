@@ -130,6 +130,32 @@ bool cp_object_layer_named(const CpObjectLayers *layers, const char *name)
     return (bool)(name[0] != '"' && cp_object_layer_known(layers, text));
 }
 
+bool cp_object_layer_standard(size_t number, char out[CP_OBJECT_LAYER_CAP])
+{
+    static const char *const names[] = {
+        "F.Cu", "F.Mask", "B.Cu", "B.Mask", "", "F.SilkS", "", "B.SilkS", "", "F.Adhes", "",
+        "B.Adhes", "", "F.Paste", "", "B.Paste", "", "Dwgs.User", "", "Cmts.User", "",
+        "Eco1.User", "", "Eco2.User", "", "Edge.Cuts", "", "Margin", "", "B.CrtYd", "",
+        "F.CrtYd", "", "B.Fab", "", "F.Fab"
+    };
+    const size_t named = sizeof names / sizeof names[0];
+    CpText text;
+    cp_text_init(&text, out, CP_OBJECT_LAYER_CAP);
+    if (number >= 4U && number % 2U == 0U) {
+        cp_text_add(&text, "In");
+        cp_text_uint(&text, number / 2U - 1U);
+        cp_text_add(&text, ".Cu");
+        return number <= (size_t)CP_OBJECT_LAST_INNER;
+    }
+    if (number < named) {
+        cp_text_add(&text, names[number]);
+        return true;
+    }
+    cp_text_add(&text, "User.");
+    cp_text_uint(&text, (number - named - 1U) / 2U);
+    return number > named + 1U && number % 2U == 1U;
+}
+
 bool cp_object_layer_number(const CpObjectLayers *layers, CpObjectText name,
                             size_t *number)
 {
@@ -142,6 +168,14 @@ bool cp_object_layer_number(const CpObjectLayers *layers, CpObjectText name,
     if (other < layers->other_count) {
         *number = layers->other_number[other];
         return true;
+    }
+    /* A pad can name a layer that the board does not have. */
+    for (size_t i = 0U; i < (size_t)CP_OBJECT_LAYER_NUMBERS; ++i) {
+        char standard[CP_OBJECT_LAYER_CAP];
+        if (cp_object_layer_standard(i, standard) && equal_name(plain_text(name), standard)) {
+            *number = i;
+            return true;
+        }
     }
     return false;
 }

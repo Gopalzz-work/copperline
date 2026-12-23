@@ -356,17 +356,27 @@ static bool end_child(Builder *builder, CpObjectText child, size_t copied, bool 
     return true;
 }
 
-/* Lists of the footprint that belong to the board and its schematic. */
-static bool board_owns(CpObjectName name)
+/* Lists that tell which part of the schematic the footprint is. A library that KiCad
+ * exported from another board can have them. */
+static bool is_schematic(CpObjectName name)
 {
     switch (name) {
-    case CP_NAME_PROPERTY:
     case CP_NAME_PATH:
     case CP_NAME_SHEETNAME:
     case CP_NAME_SHEETFILE:
     case CP_NAME_COMPONENT_CLASSES:
     case CP_NAME_VARIANT:
     case CP_NAME_UNITS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Lists of the footprint that the board can set itself. */
+static bool board_owns(CpObjectName name)
+{
+    switch (name) {
     case CP_NAME_CLEARANCE:
     case CP_NAME_SOLDER_MASK_MARGIN:
     case CP_NAME_SOLDER_PASTE_MARGIN:
@@ -424,7 +434,8 @@ static bool keeps_old(const Builder *builder, CpObjectText child)
     if (name == CP_NAME_PROPERTY) {
         return old_property(builder, child);
     }
-    return (bool)(board_owns(name) && cp_object_child(builder->old, name, 0U, &span));
+    return (bool)(is_schematic(name)
+                  || (board_owns(name) && cp_object_child(builder->old, name, 0U, &span)));
 }
 
 /* Write a sorted table with the new UUIDs of the objects that a group can have. */
@@ -578,7 +589,7 @@ static bool has_word(CpObjectText object, const char *word)
 static void add_attributes(Builder *builder)
 {
     static const char *const words[ATTRIBUTES] = {
-        "through_hole", "smd", "board_only", "exclude_from_pos_files", "exclude_from_bom",
+        "smd", "through_hole", "board_only", "exclude_from_pos_files", "exclude_from_bom",
         "allow_missing_courtyard", "dnp", "allow_soldermask_bridges"
     };
     static const bool from_board[ATTRIBUTES] = {false, false, true, true,
@@ -717,7 +728,8 @@ static bool join(const Builder *builder, CpObjectText moved)
     }
     cp_object_add(builder->out, moved.data, 0U, at.end);
     for (size_t i = 0U; i < (size_t)HEADER_LISTS; ++i) {
-        if (board_owns(header_lists[i])) {
+        CpObjectName name = header_lists[i];
+        if (name == CP_NAME_PROPERTY || is_schematic(name) || board_owns(name)) {
             add_named(builder, builder->old, header_lists[i], (bool)(i == (size_t)FILTER_FIELD));
         }
         add_named(builder, moved, header_lists[i], (bool)(i == (size_t)FILTER_FIELD));

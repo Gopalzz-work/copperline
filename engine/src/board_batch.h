@@ -104,8 +104,10 @@ typedef struct {
     /* Positions of the bytes in the memory of the batch. */
     size_t old_text;
     size_t new_text;
-    /* The number of the first edit of the object. */
+    /* The number of the first edit of the object, and of the last one. A group
+     * that lost members has the number of the last deletion. */
     size_t edit;
+    size_t last;
 } CpBatchPatch;
 
 /* A text that the plan searches in the board: a UUID or a net name in quotes.
@@ -211,8 +213,8 @@ enum {
     CP_DIGEST_MAX_LISTED = 32
 };
 
-/* identity is the UUID. An object without a UUID, for example the setup, gets
- * a number from its name and its place among objects with this name. */
+/* identity is the UUID. The objects without a UUID, for example the setup
+ * and teardrops, have one identity for each name. */
 typedef struct {
     uint64_t identity[2];
     uint64_t content;

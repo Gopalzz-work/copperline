@@ -402,6 +402,34 @@ cp_batch("${base}/parts-source.kicad_pcb" forms 6
   "rotate ${uuid}108 90" "flip ${uuid}116"
   "replace ${uuid}116 ${base}/forms.pretty/sides.kicad_mod test:sides")
 
+# Pads whose layers KiCad writes in another way on a board, on both sides. The pad 2
+# is only on a layer that the board does not have. The text box has no line.
+set(pads)
+set(number 0)
+foreach(pad "thru_hole|F.Cu\" \"B.Cu\" \"In1.Cu\" \"In2.Cu" "thru_hole|In5.Cu\" \"F.Mask" "smd|In5.Cu"
+    "smd|User.9\" \"F.Paste\" \"F.Cu" "np_thru_hole|F.Cu\" \"In14.Cu\" \"F.CrtYd" "smd|B.Cu\" \"In3.Cu\" \"F.Cu\" \"F.Mask"
+    "connect|In14.Cu\" \"F.CrtYd" "thru_hole|*.Mask")
+  string(REGEX MATCH "^[a-z_]+" kind "${pad}")
+  string(REGEX REPLACE "^[a-z_]+\\|" "" layers "${pad}")
+  math(EXPR number "${number} + 1")
+  set(drill "")
+  if(kind MATCHES "hole")
+    set(drill "(drill 0.5)")
+  endif()
+  set(unused "")
+  if(kind STREQUAL "thru_hole")
+    set(unused "(remove_unused_layers no)")
+  endif()
+  string(APPEND pads "(pad \"${number}\" ${kind} circle (at 0 ${number}) (size 1 1) ${drill} (layers \"${layers}\") ${unused})\n")
+endforeach()
+file(WRITE "${base}/forms.pretty/layers.kicad_mod" "${library}
+(fp_text_box \"box\" (start 0 0) (end 5 3) (margins 1 1 1 1) (layer \"F.SilkS\") ${letters}
+(border yes) (stroke (width -0.000001) (type solid)) (knockout no))
+${pads}(embedded_fonts no))\n")
+cp_batch("${base}/parts-source.kicad_pcb" layers 5
+  "replace ${uuid}100 ${base}/forms.pretty/layers.kicad_mod test:layers" "flip ${uuid}116" "rotate ${uuid}116 90"
+  "replace ${uuid}116 ${base}/forms.pretty/layers.kicad_mod test:layers" "flip ${uuid}100")
+
 # KiCad gives a via the net of the track that it touches. This is the only
 # difference to the board of Copperline.
 cp_apply("${base}/inner-source.kicad_pcb" via-net 2 "segment ${new}60 F.Cu GND 0.25 20 100 40 100"

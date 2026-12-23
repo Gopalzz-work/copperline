@@ -49,12 +49,13 @@ static void write_uuid(const CpDigestItem *item, char out[CP_OBJECT_UUID_CAP])
     }
 }
 
-/* Compare the identity first, and the content of objects with one identity. */
+/* Compare the identity first, and the content of objects with one identity. The
+ * objects with a UUID are first, because a caller can find them on the board. */
 static int compare_items(const CpDigestItem *left, const CpDigestItem *right)
 {
-    const uint64_t a[4] = {left->has_uuid ? 1U : 0U, left->identity[0], left->identity[1],
+    const uint64_t a[4] = {left->has_uuid ? 0U : 1U, left->identity[0], left->identity[1],
                            left->content};
-    const uint64_t b[4] = {right->has_uuid ? 1U : 0U, right->identity[0], right->identity[1],
+    const uint64_t b[4] = {right->has_uuid ? 0U : 1U, right->identity[0], right->identity[1],
                            right->content};
     for (size_t i = 0U; i < 4U; ++i) {
         if (a[i] != b[i]) {
@@ -119,9 +120,9 @@ static void keep_item(CpBoardDigest *digest, const CpDigestItem *item)
     }
 }
 
-/* An object without a UUID is known by its name and by its number among the
- * objects with this name. Until number_items, place is used as the number. */
-static void add_item(CpBoardDigest *digest, CpObjectText object, size_t place)
+/* The objects without a UUID have one identity for each name. KiCad can write them
+ * in another order when it saves, so only their content tells what changed. */
+static void add_item(CpBoardDigest *digest, CpObjectText object)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
@@ -136,23 +137,8 @@ static void add_item(CpBoardDigest *digest, CpObjectText object, size_t place)
         item.identity[0] = cp_board_hash_start();
         cp_hash_fnv1a_update(&item.identity[0],
             (const unsigned char *)object.data + walk.name.start, walk.name.len);
-        item.identity[1] = (uint64_t)place;
     }
     keep_item(digest, &item);
-}
-
-/* The items are sorted, so the objects with one name are together and in the
- * order of the board. */
-static void number_items(CpBoardDigest *digest)
-{
-    uint64_t name = 0U;
-    uint64_t number = 0U;
-    for (size_t i = 0U; i < digest->count && !digest->items[i].has_uuid; ++i) {
-        CpDigestItem *item = &digest->items[i];
-        number = i > 0U && item->identity[0] == name ? number + 1U : 0U;
-        name = item->identity[0];
-        item->identity[1] = number;
-    }
 }
 
 void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board)
@@ -173,11 +159,10 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board)
             start = walk.token.start;
         } else if (event == CP_WALK_CLOSE && walk.depth == 2U) {
             CpObjectSpan span = {start, walk.token.start + 1U};
-            add_item(digest, cp_object_part(text, span), start);
+            add_item(digest, cp_object_part(text, span));
         }
     }
     sort_items(digest->items, digest->count);
-    number_items(digest);
 }
 
 static void list_change(CpBoardDifference *difference, const CpDigestItem *item,
@@ -228,7 +213,7 @@ static Run next_run(Run all, size_t start)
     return run;
 }
 
-/* Objects of a damaged board can share a UUID. Objects with equal content are
+/* Objects without a UUID and objects of a damaged board share an identity. Objects with equal content are
  * the same. The others changed, and what is left was created or deleted. The
  * items of a run are in the order of their content. */
 static void compare_runs(CpBoardDifference *difference, Run old, Run new)

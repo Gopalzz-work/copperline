@@ -281,7 +281,10 @@ bool cp_object_motion_point(const CpObjectMotion *motion, CpBoardPoint point,
  * copper layers from top to bottom. */
 enum {
     CP_OBJECT_LAYER_CAP = 40,
-    CP_OBJECT_MAX_COPPER = 32
+    CP_OBJECT_MAX_COPPER = 32,
+    /* The numbers of KiCad: F.Cu is 0, B.Cu 2, In1.Cu 4, In30.Cu 62 and User.45 127. */
+    CP_OBJECT_LAST_INNER = 62,
+    CP_OBJECT_LAYER_NUMBERS = 128
 };
 
 typedef struct {
@@ -303,7 +306,10 @@ size_t cp_object_layer_copper(const CpObjectLayers *layers, CpObjectText name);
 bool cp_object_layer_known(const CpObjectLayers *layers, CpObjectText name);
 /* The same for a name without quotes that an edit gives. */
 bool cp_object_layer_named(const CpObjectLayers *layers, const char *name);
-/* The number of a layer of the board. False for a name such as "*.Cu". */
+/* The name that KiCad gives to the layer with this number. */
+bool cp_object_layer_standard(size_t number, char out[CP_OBJECT_LAYER_CAP]);
+/* The number of a layer, also of one that the board does not have. False for a
+ * name such as "*.Cu". */
 bool cp_object_layer_number(const CpObjectLayers *layers, CpObjectText name,
                             size_t *number);
 /* The layer on the other side. False when Copperline cannot know it. */

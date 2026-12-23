@@ -99,6 +99,12 @@ static const Row rows[] = {
     {"flip via with one side only", MOVE,
      "(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (tenting (front yes)) (net \"A\") " U1 ")",
      NULL, "edit_unsupported", FLIP},
+    {"flip pad with a layer that the board does not have", MOVE,
+     "(footprint \"L:P\" (layer \"F.Cu\") " U1 " (at 10 0) (pad \"1\" smd circle (at 1 2)"
+     " (size 1 1) (layers \"*.Mask\" \"In14.Cu\" \"F.CrtYd\")))",
+     "(footprint \"L:P\" (layer \"B.Cu\") " U1 " (at -10 0 180) (pad \"1\" smd circle (at 1 -2 180)"
+     " (size 1 1) (layers \"*.Mask\" \"B.CrtYd\" \"In14.Cu\")))",
+     NULL, FLIP},
     {"flip via with pad stack", MOVE,
      "(via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (padstack (mode front_inner_back)) " U1 ")",
      NULL, "edit_unsupported", FLIP},
@@ -773,6 +779,9 @@ static const Row rows[] = {
      WHOLE("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill oval) (layers \"*.Cu\" "
          "\"*.Mask\") (remove_unused_layers no))"),
      NULL, "invalid_footprint", NO_MOTION},
+    {"library surface pad with a hole", CHECK,
+     WHOLE("(pad \"1\" smd circle (at 1 2) (size 1 1) (drill 0.5) (layers \"F.Cu\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
     {"library surface pad with an oval offset", CHECK,
      WHOLE("(pad \"1\" smd circle (at 1 2) (size 1 1) (drill oval (offset 0.1 0)) (layers \"F.Cu\"))"),
      "", NULL, NO_MOTION},
@@ -1103,6 +1112,37 @@ static const Row rows[] = {
      WHOLE("(fp_text user \"A\" (at 0 0 0) (layer \"F.Fab\") (effects (font (size 1 1)))) (f"
          "p_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer \"F.Fab\")"
          ")"),
+     "", NULL, NO_MOTION},
+    {"library pads with other layers", LIBRARY,
+     KEEP("(pad \"2\" thru_hole circle (at 0 2) (size 1 1) (drill 0.5) (layers \"In1.Cu\" \"*.M"
+         "ask\")) (pad \"3\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers \"F.Cu\""
+         " \"B.Cu\" \"In1.Cu\" \"In5.Cu\" \"F.Fab\")) (pad \"4\" thru_hole circle (at 2 2) (si"
+         "ze 1 1) (drill 0.5) (layers \"F.Mask\")) (pad \"5\" np_thru_hole circle (at 3 2) (si"
+         "ze 1 1) (drill 0.5) (layers \"F.Cu\" \"In5.Cu\")) (pad \"6\" smd circle (at 4 2) (si"
+         "ze 1 1) (layers \"In5.Cu\")) (pad \"7\" smd circle (at 5 2) (size 1 1) (layers \"Use"
+         "r.9\" \"F.Paste\" \"F.Mask\" \"F.Cu\")) (pad \"8\" smd circle (at 6 2) (size 1 1) (l"
+         "ayers \"F.Mask\" \"B.Cu\" \"B.Mask\" \"F.Cu\" \"In5.Cu\")) (pad \"9\" connect circle"
+         " (at 7 2) (size 1 1) (layers \"B.Cu\" \"In1.Cu\" \"F.Cu\"))"),
+     KEEP("(pad \"2\" thru_hole circle (at 0 2) (size 1 1) (drill 0.5) (layers \"*.Cu\" \"*.Mas"
+         "k\")) (pad \"3\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers \"*.Cu\" "
+         "\"F.Fab\")) (pad \"\" thru_hole circle (at 2 2) (size 1 1) (drill 0.5) (layers \"*.C"
+         "u\" \"F.Mask\")) (pad \"\" np_thru_hole circle (at 3 2) (size 1 1) (drill 0.5) (laye"
+         "rs \"F.Cu\" \"In5.Cu\")) (pad \"6\" smd circle (at 4 2) (size 1 1) (layers \"In5.Cu"
+         "\")) (pad \"7\" smd circle (at 5 2) (size 1 1) (layers \"F.Cu\" \"F.Mask\" \"F.Paste"
+         "\" \"User.9\")) (pad \"8\" smd circle (at 6 2) (size 1 1) (layers \"*.Cu\" \"*.Mask"
+         "\")) (pad \"9\" connect circle (at 7 2) (size 1 1) (layers \"*.Cu\"))"),
+     NULL, NO_MOTION},
+    {"library text box without a line", CHECK,
+     WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 1 1 1 1) (layer \"F.SilkS\") (effe"
+         "cts (font (size 1 1) (thickness 0.15))) (border yes) (stroke (width -0.000001) (type"
+         " solid)) (knockout no))"),
+     "", NULL, NO_MOTION},
+    {"library line with a width below 0", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 5 0) (stroke (width -0.1) (type solid)) (layer \"F.Fab\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library jumper group without a pad", CHECK,
+     KEEP(" (duplicate_pad_numbers_are_jumpers no)"
+          " (jumper_pad_groups (\"1\" \"2\") ()) (embedded_fonts no)"),
      "", NULL, NO_MOTION},
     {"library with a second footprint", CHECK, WHOLE("") " (footprint \"B\")", NULL,
      "invalid_footprint", NO_MOTION},

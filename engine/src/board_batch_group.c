@@ -180,7 +180,7 @@ static bool is_gone(CpBatchPlanner *planner, CpObjectText member, size_t *edit)
     if (patch == NULL || patch->new_len > 0U) {
         return false;
     }
-    *edit = patch->edit;
+    *edit = patch->last;
     return true;
 }
 

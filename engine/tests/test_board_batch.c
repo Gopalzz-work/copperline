@@ -853,7 +853,14 @@ static void test_difference(void)
         {LINE("1", "01") LINE("2", "01"), LINE("5", "01") LINE("2", "01"),
          0U, 1U, 0U, CP_NAME_GR_LINE},
         {LINE("1", "01") LINE("2", "02"), LINE("2", "02") LINE("1", "01"), 0U, 0U, 0U,
-         CP_NAME_OTHER}
+         CP_NAME_OTHER},
+        /* KiCad sorts these when it saves. */
+        {"\t(property \"b\" \"1\")\n\t(property \"c\" \"1\")\n",
+         "\t(property \"a\" \"1\")\n\t(property \"b\" \"1\")\n\t(property \"c\" \"1\")\n",
+         1U, 0U, 0U, CP_NAME_PROPERTY},
+        {"\t(zone (layer \"F.Cu\") (priority 1))\n\t(zone (layer \"F.Cu\") (priority 2))\n",
+         "\t(zone (layer \"F.Cu\") (priority 2))\n\t(zone (layer \"F.Cu\") (priority 1))\n",
+         0U, 0U, 0U, CP_NAME_OTHER}
     };
     static CpBoardDifference difference;
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
@@ -885,6 +892,37 @@ static void test_difference(void)
     }
 }
 
+/* Teardrops have no UUID, and KiCad writes them in another order. An object with a
+ * UUID is in the list of the difference also when many of them change. */
+static void test_teardrops(void)
+{
+    enum { DROPS = 40 };
+    static CpBoardDifference difference;
+    static char body[8192];
+    for (size_t i = 0U; i < 3U; ++i) {
+        size_t len = (size_t)snprintf(body, sizeof body, "%s",
+                                      i == 0U ? LINE("1", "01") : LINE("2", "01"));
+        for (size_t j = 0U; j < (size_t)DROPS; ++j) {
+            size_t number = i == 0U ? j : (size_t)DROPS - j;
+            len += (size_t)snprintf(body + len, sizeof body - len,
+                "\t(zone (layer \"F.Cu\") (priority %lu))\n",
+                (unsigned long)(i == 2U ? number + 100U : number));
+        }
+        if (!open_body("", body)) {
+            return;
+        }
+        cp_board_digest(i == 0U ? &old_digest : &new_digest, &board);
+        if (i == 0U) {
+            continue;
+        }
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        size_t changed = i == 1U ? 2U : (size_t)DROPS + 1U;
+        check(difference.changed == changed && difference.created + difference.deleted == 0U
+                  && strcmp(difference.items[0].uuid, NEW "01") == 0,
+              "the changed line is the first one in the difference");
+    }
+}
+
 /* Compare a board with one more object to a board with more objects than a digest
  * can hold. The objects that a digest does not know are not in the difference. */
 static void test_large_difference(void)
@@ -901,7 +939,8 @@ static void test_large_difference(void)
         }
         for (size_t j = 0U; j < (size_t)MANY; ++j) {
             len += (size_t)snprintf(board_text + len, sizeof board_text - len,
-                "(net (uuid \"77777777-0000-4000-8000-%012lu\"))", (unsigned long)j);
+                "(net (uuid \"77777777-0000-4000-8000-%012lu\"))",
+                (unsigned long)(j * 1237U % (size_t)MANY));
         }
         len += (size_t)snprintf(board_text + len, sizeof board_text - len, ")");
         board.data = board_text;
@@ -1181,10 +1220,14 @@ static void test_group_edit(void)
         "\t(group \"b\" (uuid \"" NEW "40\") (members \"" NEW "31\"))\n"
         "\t(group \"c\" (uuid \"" NEW "42\") (members \"" NEW "30\"))\n",
         (int)(groups - small_board), small_board);
-    CpBoardOp edits[3] = {move_by(NEW "20", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30"),
-                          move_by(NEW "20", MM, 0)};
+    CpBoardOp edits[4] = {move_by(NEW "20", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30"),
+                          move_by(NEW "20", MM, 0), move_by(NEW "20", MM, 0)};
     if (open_body("", body)) {
         (void)refused(edits, 3U, "object_ambiguous", 1U);
+        /* An earlier edit of the same object. */
+        edits[2] = edits[1];
+        edits[1] = move_by(NEW "30", MM, 0);
+        (void)refused(edits, 4U, "object_ambiguous", 2U);
     }
 }
 
@@ -1325,6 +1368,55 @@ static void test_replace(void)
     (void)refused(&edit, 1U, "invalid_footprint", 0U);
     edit = replace_with(small_board);
     (void)refused(&edit, 1U, "footprint_format", 0U);
+}
+
+/* KiCad can export a library from a board with a schematic. The footprint does not
+ * get the links of the other board. */
+static void test_library_links(void)
+{
+    static const char links[] =
+        "\t(component_classes (class \"Other\"))\n\t(path \"/other\")\n\t(sheetname \"/other/\")\n"
+        "\t(sheetfile \"other.kicad_sch\")\n\t(units (unit (name \"A\") (pins \"1\")))\n"
+        "\t(solder_paste_margin 0.12)\n\t(clearance 0.13)\n\t(zone_connect 0)\n"
+        "\t(attr smd through_hole)\n";
+    static const char pads[] = "(layers \"In1.Cu\" \"*.Mask\") (remove_unused_layers no)";
+    static char text[8192];
+    static char body[8192];
+    const char *attr = strstr(library, "\t(attr");
+    const char *rest = strstr(library, "\t(duplicate_pad");
+    const char *pad = strstr(library, "\t(pad \"2\"");
+    const char *zone = strstr(library, "\t(zone");
+    (void)snprintf(text, sizeof text, "%.*s%s%.*s"
+        "\t(pad \"2\" thru_hole circle (at 0.8 0) (size 1 1) (drill 0.5) %s)\n"
+        "\t(variant (name \"Lite\") (dnp yes))\n%s", (int)(attr - library), library, links,
+        (int)(pad - rest), rest, pads, strstr(zone, "\t(embedded_fonts"));
+    CpBoardOp edit = replace_with(text);
+    if (!open_body("", small_board)) {
+        return;
+    }
+    if (apply(&edit, 1U, "replace with the links of another board")) {
+        check(!has("other") && !has("Other") && !has("(units") && !has("(variant")
+                  && has("(path \"/abc\")"),
+              "the footprint has only the links of its own board");
+        check(has("(solder_paste_margin 0.12)") && has("(clearance 0.31)") && !has("0.13")
+                  && has("(zone_connect 0)"),
+              "a clearance of the library is used if the board has none");
+        check(has("(attr smd through_hole dnp)"), "the attributes in the order of KiCad");
+        check(has("(layers \"*.Cu\" \"*.Mask\")\n\t\t\t(remove_unused_layers no)")
+                  || has("(layers \"*.Cu\" \"*.Mask\") (remove_unused_layers no)"),
+              "a plated hole is on all copper layers");
+        check(has("(net \"VCC\")"), "a plated hole on a missing layer has its net");
+        undo();
+    }
+    /* A board footprint without a link does not get one. */
+    const char *path = strstr(small_board, "\t\t(path \"/abc\")\n");
+    (void)snprintf(body, sizeof body, "%.*s%s", (int)(path - small_board), small_board,
+                   strstr(path, "\t\t(clearance"));
+    if (open_body("", body) && apply(&edit, 1U, "replace a footprint without links")) {
+        check(!has("(path") && !has("(sheetname") && !has("(sheetfile")
+                  && !has("(component_classes"), "no link of the library");
+        undo();
+    }
 }
 
 /* The library footprint with one more list before its fonts. */
@@ -2085,6 +2177,31 @@ static void test_many_locks(void)
     check(times[1] < 4 * times[0] + CLOCKS_PER_SEC, "the time for the locks of another group");
 }
 
+/* KiCad cuts a text or barcode with a knockout out of a filled zone. */
+static void test_refill_knockout(void)
+{
+#define WORDS(layer, words) "\t(gr_text \"" words "\" (at 1 1) (layer \"F.SilkS\"" layer ")" \
+    " (uuid \"" NEW "70\") " LETTERS ")\n"
+#define CODE(hidden) "\t(barcode (at 1 1 0) (layer \"F.SilkS\") (size 5 5) (text \"a\")" \
+    " (text_height 1) (type qr) (ecc_level L) (hide no) (knockout " hidden ") (uuid \"" NEW "70\"))\n"
+    static const char *const objects_with[] = {WORDS(" knockout", "a"), CODE("yes"),
+                                               WORDS("", "knockout"), CODE("no")};
+    static char body[8192];
+    for (size_t i = 0U; i < 4U; ++i) {
+        if (!open_filled(false)) {
+            return;
+        }
+        const char *begin = strstr(board.data, "\t(footprint");
+        (void)snprintf(body, sizeof body, "%s%.*s", objects_with[i],
+                       (int)(strstr(begin, "\t(embedded_fonts") - begin), begin);
+        CpBoardOp edit = move_by(NEW "70", MM, 0);
+        check(open_body("", body) && plan(&edit, 1U) && batch.refill_needed == (i < 2U),
+              "only a knockout changes the fill");
+    }
+#undef WORDS
+#undef CODE
+}
+
 /* Many edits of the members of nested groups. The time for the groups does not
  * grow with the number of edits. */
 static void test_many_members(void)
@@ -2119,7 +2236,10 @@ static void test_many_members(void)
     if (!open_body("", body)) {
         return;
     }
-    if (apply(edits, (size_t)MEMBERS, "edit each member of many groups")) {
+    clock_t start = clock();
+    bool ok = apply(edits, (size_t)MEMBERS, "edit each member of many groups");
+    check((clock() - start) / CLOCKS_PER_SEC < 20, "the time for the members of many groups");
+    if (ok) {
         check(batch.count == (size_t)MEMBERS + (size_t)MEMBERS / (size_t)EACH,
               "each object and each small group changes one time");
         check(!has(uuids[0]) && has(uuids[1]) && has("(members \"77777777-0000-4000-8000-000000000001\")"),
@@ -2267,10 +2387,12 @@ int main(int argc, char **argv)
     test_refusals();
     test_changed_board();
     test_difference();
+    test_teardrops();
     test_large_difference();
     test_refill();
     test_refill_mask();
     test_refill_outline();
+    test_refill_knockout();
     test_no_change();
     test_locks();
     test_locked_parts();
@@ -2283,6 +2405,7 @@ int main(int argc, char **argv)
     test_deep_part();
     test_equal_groups();
     test_replace();
+    test_library_links();
     test_pin_names();
     test_new_arc();
     test_library_text();

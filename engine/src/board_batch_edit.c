@@ -154,6 +154,7 @@ bool cp_batch_store(CpBatchPlanner *planner, const CpBatchTarget *target, size_t
     } else {
         start = reuse(batch, patch, start);
     }
+    patch->last = planner->edit;
     patch->new_text = start;
     patch->new_len = now.len;
     if (now.len == 0U) {
@@ -400,15 +401,37 @@ static bool ends_with(CpObjectText value, const char *end, size_t len)
     return true;
 }
 
+/* KiCad cuts a text or barcode with a knockout out of a zone on the same layer. */
+static bool has_knockout(CpObjectText part)
+{
+    CpObjectWalk walk;
+    cp_walk_init(&walk, part);
+    for (size_t step = 0U; step <= part.len; ++step) {
+        CpWalkEvent event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        CpObjectSpan value = {walk.token.start, walk.token.start + walk.token.len};
+        CpObjectSpan name = {walk.name.start, walk.name.start + walk.name.len};
+        if (event == CP_WALK_VALUE && part.data[value.start] != '"'
+            && (cp_object_is(part, value, "knockout")
+                || (cp_object_is(part, value, "yes") && cp_object_is(part, name, "knockout")))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Copper, the board outline and its margin change the fill of the zones, and so
- * does each zone and rule area. */
+ * does each zone, rule area and knockout. */
 static void note_copper(CpBatchPlanner *planner, CpObjectText part)
 {
     CpObjectText layer;
     bool plain = (bool)(child_name(part, CP_NAME_LAYER, &layer)
         && cp_object_type(part) != CP_NAME_FOOTPRINT
         && cp_object_type(part) != CP_NAME_ZONE && !ends_with(layer, ".Cu", 3U)
-        && !ends_with(layer, "Edge.Cuts", 9U) && !ends_with(layer, "Margin", 6U));
+        && !ends_with(layer, "Edge.Cuts", 9U) && !ends_with(layer, "Margin", 6U)
+        && !has_knockout(part));
     planner->batch->refill_needed = (bool)(planner->batch->refill_needed
                                            || (planner->survey.filled && !plain));
 }

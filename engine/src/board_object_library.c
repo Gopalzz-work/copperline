@@ -232,6 +232,107 @@ static bool write_angle(Reader *reader)
     return true;
 }
 
+static bool is_copper(size_t number)
+{
+    return number == 0U || number == 2U || (number % 2U == 0U && number <= (size_t)CP_OBJECT_LAST_INNER);
+}
+
+/* Mark the layers of the list. The index is the number of the layer. */
+static void read_layers(CpObjectText list, bool found[CP_OBJECT_LAYER_NUMBERS])
+{
+    char name[CP_OBJECT_LAYER_CAP];
+    for (size_t i = 0U; i < (size_t)CP_OBJECT_LAYER_NUMBERS; ++i) {
+        found[i] = (bool)(cp_object_layer_standard(i, name) && in_list(list, name));
+    }
+}
+
+static bool names_copper(CpObjectText list)
+{
+    bool found[CP_OBJECT_LAYER_NUMBERS];
+    bool copper = false;
+    read_layers(list, found);
+    for (size_t i = 0U; i <= (size_t)CP_OBJECT_LAST_INNER; ++i) {
+        copper = (bool)(copper || (found[i] && is_copper(i)));
+    }
+    return copper;
+}
+
+/* The list has each copper layer of the board. */
+static bool on_all_copper(const CpObjectLayers *layers,
+                          const bool found[CP_OBJECT_LAYER_NUMBERS])
+{
+    bool all = true;
+    for (size_t i = 0U; i < layers->copper_count; ++i) {
+        all = (bool)(all && found[layers->copper_number[i] % (size_t)CP_OBJECT_LAYER_NUMBERS]);
+    }
+    return all;
+}
+
+/* The two outer layers are the only copper layers of the board in the list. */
+static bool on_outer_copper(const CpObjectLayers *layers,
+                            const bool found[CP_OBJECT_LAYER_NUMBERS])
+{
+    bool outer = (bool)(found[0] && found[2]);
+    for (size_t i = 0U; i < layers->copper_count; ++i) {
+        size_t number = layers->copper_number[i] % (size_t)CP_OBJECT_LAYER_NUMBERS;
+        outer = (bool)(outer && (number == 0U || number == 2U || !found[number]));
+    }
+    return outer;
+}
+
+static void add_layer(Reader *reader, const char *name)
+{
+    cp_text_char(reader->out, ' ');
+    cp_object_quoted_add(reader->out, name);
+}
+
+/* KiCad writes "*.Cu" for all copper layers and for each plated hole, then the pairs
+ * of layers of the two sides, and then the other layers in the order of their
+ * numbers. Without "*.Cu", it keeps layers that the board does not have. */
+static bool write_pad_layers(Reader *reader)
+{
+    static const struct {
+        const char *name;
+        size_t front;
+        size_t back;
+    } pairs[] = {
+        {"*.Adhes", 9U, 11U}, {"*.Paste", 13U, 15U}, {"*.SilkS", 5U, 7U},
+        {"*.Mask", 1U, 3U}, {"*.CrtYd", 31U, 29U}, {"*.Fab", 35U, 33U}
+    };
+    bool found[CP_OBJECT_LAYER_NUMBERS];
+    char name[CP_OBJECT_LAYER_CAP];
+    CpObjectSpan span;
+    CpObjectSpan kind;
+    if (!ahead_part(reader, &span) || !cp_walk_skip(&reader->walk)
+        || !cp_object_value(reader->in, 1U, &kind)) {
+        return incomplete(reader->error);
+    }
+    read_layers(cp_object_part(reader->in, span), found);
+    copy_to(reader, span.start);
+    cp_text_add(reader->out, "(layers");
+    bool all = (bool)(cp_object_is(reader->in, kind, "thru_hole")
+                      || on_all_copper(reader->layers, found)
+                      || on_outer_copper(reader->layers, found));
+    if (all) {
+        add_layer(reader, "*.Cu");
+    }
+    for (size_t i = 0U; i < sizeof pairs / sizeof pairs[0]; ++i) {
+        if (found[pairs[i].front] && found[pairs[i].back]) {
+            add_layer(reader, pairs[i].name);
+            found[pairs[i].front] = false;
+            found[pairs[i].back] = false;
+        }
+    }
+    for (size_t i = 0U; i < (size_t)CP_OBJECT_LAYER_NUMBERS; ++i) {
+        if (found[i] && !(all && is_copper(i)) && cp_object_layer_standard(i, name)) {
+            add_layer(reader, name);
+        }
+    }
+    cp_text_char(reader->out, ')');
+    reader->copied = span.end;
+    return true;
+}
+
 /* A pad without copper has no number, because it connects nothing. */
 static bool write_number(Reader *reader)
 {
@@ -248,11 +349,7 @@ static bool write_number(Reader *reader)
             && !cp_object_child(pad, CP_NAME_LAYER, 0U, &layers))) {
         return incomplete(reader->error);
     }
-    CpObjectText list = cp_object_part(pad, layers);
-    bool copper = false;
-    for (size_t i = 0U; i < reader->layers->copper_count && !copper; ++i) {
-        copper = in_list(list, reader->layers->copper[i]);
-    }
+    bool copper = names_copper(cp_object_part(pad, layers));
     if (!copper || cp_object_is(pad, kind, "np_thru_hole")) {
         copy_to(reader, span.start + number.start);
         cp_text_add(reader->out, "\"\"");
@@ -366,6 +463,8 @@ static bool read_list(Reader *reader)
         return read_zone_list(reader, name);
     }
     switch (name) {
+    case CP_NAME_LAYERS:
+        return parent != CP_NAME_PAD || depth != 2U || write_pad_layers(reader);
     case CP_NAME_ANGLE:
         return parent != CP_NAME_FP_TEXT_BOX || drop_zero(reader);
     case CP_NAME_KEEP_END_LAYERS:

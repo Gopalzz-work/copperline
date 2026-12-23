@@ -38,6 +38,7 @@ typedef enum {
     IN_POLY,
     IN_CURVE,
     IN_STROKE,
+    IN_ANY_STROKE,
     IN_OUTLINE,
     IN_FOUR,
     IN_TWO,
@@ -262,6 +263,11 @@ static const Rule rules[] = {
     {IN_STROKE, NEED, IN_NOTHING, "width", ">"},
     {IN_STROKE, NEED, IN_NOTHING, "type", "dash|dot|dash_dot|dash_dot_dot|solid|default"},
     {IN_STROKE, MAY, IN_NOTHING, "color", "= = = #"},
+
+    /* A width below 0 is a text box or table without a line. */
+    {IN_ANY_STROKE, NEED, IN_NOTHING, "width", "%"},
+    {IN_ANY_STROKE, NEED, IN_NOTHING, "type", "dash|dot|dash_dot|dash_dot_dot|solid|default"},
+    {IN_ANY_STROKE, MAY, IN_NOTHING, "color", "= = = #"},
     {IN_OUTLINE, MANY, IN_NOTHING, "xy", "% %"},
     {IN_OUTLINE, MANY, IN_PTS_ARC, "arc", ""},
     {IN_FOUR, MANY, IN_NOTHING, "xy", "% %"},
@@ -297,7 +303,7 @@ static const Rule rules[] = {
     {IN_BOX, MAY, IN_NOTHING, "uuid", "@"},
     {IN_BOX, NEED, IN_EFFECTS, "effects", ""},
     {IN_BOX, NEED, IN_NOTHING, "border", "yes|no"},
-    {IN_BOX, NEED, IN_STROKE, "stroke", ""},
+    {IN_BOX, NEED, IN_ANY_STROKE, "stroke", ""},
     {IN_BOX, NEED, IN_NOTHING, "knockout", "yes|no"},
     {IN_BOX, MAY, IN_CACHE, "render_cache", "$ #"},
     {IN_BARCODE, MAY, IN_NOTHING, "locked", "yes"},
@@ -329,10 +335,10 @@ static const Rule rules[] = {
     {IN_TABLE, NEED, IN_CELLS, "cells", ""},
     {IN_TABLE_BORDER, NEED, IN_NOTHING, "external", "yes|no"},
     {IN_TABLE_BORDER, NEED, IN_NOTHING, "header", "yes|no"},
-    {IN_TABLE_BORDER, MAY, IN_STROKE, "stroke", ""},
+    {IN_TABLE_BORDER, MAY, IN_ANY_STROKE, "stroke", ""},
     {IN_SEPARATORS, NEED, IN_NOTHING, "rows", "yes|no"},
     {IN_SEPARATORS, NEED, IN_NOTHING, "cols", "yes|no"},
-    {IN_SEPARATORS, MAY, IN_STROKE, "stroke", ""},
+    {IN_SEPARATORS, MAY, IN_ANY_STROKE, "stroke", ""},
     {IN_CELLS, MANY, IN_CELL, "table_cell", "$"},
     {IN_CELL, ONE, IN_NOTHING, "start", "% %"},
     {IN_CELL, MAY, IN_NOTHING, "end", "% %"},
@@ -872,9 +878,12 @@ static bool check_drill(CpObjectText pad, bool hole)
     CpObjectSpan value;
     bool one = cp_object_child_value(pad, CP_NAME_DRILL, 0U, &value);
     bool two = cp_object_child_value(pad, CP_NAME_DRILL, 1U, &value);
+    bool oval = child_is(pad, CP_NAME_DRILL, "oval");
+    if (!hole) {
+        return oval ? !two : !one;
+    }
     /* An oval hole with equal sides has one size. */
-    return child_is(pad, CP_NAME_DRILL, "oval") ? (bool)(two || !hole)
-                                                : (bool)(!two && (one || !hole));
+    return oval ? two : (bool)(one && !two);
 }
 
 /* The kind and the shape of a pad need some of its lists. */
@@ -1289,7 +1298,9 @@ static bool open_list(Checker *checker)
     Frame *frame = &checker->frames[checker->depth - 1U];
     size_t start = checker->token.start;
     cp_board_lex_next(&checker->lexer, &checker->token);
-    bool unnamed = (bool)(checker->token.kind == CP_BOARD_STRING);
+    /* A list without a name has texts, or is empty. */
+    bool empty = (bool)(checker->token.kind == CP_BOARD_CLOSE);
+    bool unnamed = (bool)(empty || checker->token.kind == CP_BOARD_STRING);
     CpObjectText name = {checker->text.data + checker->token.start,
                          unnamed ? 0U : checker->token.len};
     CpObjectSpan all = {0U, name.len};
@@ -1321,6 +1332,9 @@ static bool open_list(Checker *checker)
     Frame inner = {rules[i].inner, rules[i].values, start, false, false, false, 0U, 0U, 0U};
     checker->frames[checker->depth] = inner;
     checker->depth++;
+    if (empty) {
+        return close_list(checker);
+    }
     return unnamed ? read_value(checker) : true;
 }
 
