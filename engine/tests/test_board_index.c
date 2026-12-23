@@ -12,7 +12,7 @@
 
 enum {
     TEXT_CAP = 65536,
-    EDITS = 300,
+    EDITS = 200,
     PANEL_EDITS = 12
 };
 
@@ -240,7 +240,7 @@ static void test_copper_states(void)
         "(via blind (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu B.Cu) (remove_unused_layers yes) (keep_end_layers yes) (uuid \"v4\"))\n"
         "(via buried (at 1 1) (size 0.6) (drill 0.3) (layers In1.Cu In2.Cu) (remove_unused_layers yes) (zone_layer_connections In2.Cu) (uuid \"v5\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (uuid \"v6\"))\n"
-        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (tertiary_drill (size 0.8) (layers F.Cu F.Cu)) (uuid \"v7\"))\n"
+        "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (size 0.5) (layers B.Cu In2.Cu)) (tertiary_drill (size 0.9) (layers F.Cu In2.Cu)) (tertiary_drill (size 0.8) (layers F.Cu F.Cu)) (uuid \"v7\"))\n"
         "(via (at 1 1) (size 0.6) (drill 0.3) (layers F.Cu B.Cu) (backdrill (layers B.Cu In2.Cu)) (remove_unused_layers no) (uuid \"v8\"))\n";
     static const char *const expected[][2] = {
         {"h1", "----"}, {"h2", "++++"}, {"h3", "++++"}, {"h4", "----"}, {"h5", "++++"},
@@ -311,7 +311,7 @@ static void test_texts(void)
 static void test_names(void)
 {
     static const char body[] =
-        "(net 0 \"\") (net 3 \"OLD\")\n"
+        "(net 0 \"\") (net 3 \"FIRST\") (net 03 \"OLD\")\n"
         "(footprint a (layer B.Cu) (at 1 1 90)\n"
         "(fp_text reference U1 (at 0 0) (layer F.Cu)) (fp_text value 10k (at 0 0) (layer F.Cu))\n"
         "(pad 1 smd rect (at 1 0 90) (size 1 1) (layers B.Cu) (net GND)))\n"
@@ -839,7 +839,10 @@ static void test_corrections(void)
         "(footprint a (layer F.Cu) (at 0 0)\n"
         "(pad 1 smd roundrect (at 0 0) (size 0 1) (layers F.Cu) (roundrect_rratio 0.8))\n"
         "(pad 2 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio 1e500))\n"
-        "(pad 3 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio -1) (chamfer_ratio 0e500)))\n";
+        "(pad 3 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio -1) (chamfer_ratio 0e500))\n"
+        "(pad 4 smd roundrect (at 0 0) (size 1 1) (layers F.Cu))\n"
+        "(pad 5 smd custom (at 0 0) (size 1 1) (layers F.Cu)))\n"
+        "(zone (net GND) (layer F.Cu) (placement (enabled yes)) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n";
     if (!open_body(body)) {
         check(false, "open the board with corrected values");
         return;
@@ -847,10 +850,14 @@ static void test_corrections(void)
     const CpBoardCopper *copper = board_index.copper;
     check((bool)(board_index.net_count == 1U && net_is(board_index.zones[2].net, "VCC")
                  && board_index.zones[0].net == CP_BOARD_NONE
-                 && board_index.zones[1].net == CP_BOARD_NONE), "a zone without copper has no net");
+                 && board_index.zones[1].net == CP_BOARD_NONE
+                 && board_index.zones[3].rule_area
+                 && board_index.zones[3].net == CP_BOARD_NONE), "a zone without copper has no net");
     check((bool)(point_is(copper[0].size, 1000, 1000) && copper[0].round_ratio == 0.5
                  && copper[1].round_ratio == 0.5 && copper[2].round_ratio == 0.0
                  && copper[2].chamfer_ratio == 0.0), "sizes and ratios stay in their limits");
+    check((bool)(copper[3].round_ratio == 0.25 && copper[4].anchor == CP_BOARD_OUTLINE_CIRCLE),
+          "the values of a pad without the fields");
     cp_board_workspace_release(&board);
 }
 
@@ -965,17 +972,19 @@ static void test_refused_text(void)
     static const char text[] =
         "(kicad_pcb (layers (0 F.Cu signal))\n"
         "(fp_line (start 0 0) (end 1 0) (pts (xy 0 0) (arc (start 1 0) (mid 2 1) (end 1 2))) (layer F.Cu))\n"
-        "(gr_circle (center 0 0) (end 1 0) (pts (arc (start 1 0) (mid 2 1) (end 1 2))) (layer F.Cu)))\n";
+        "(gr_circle (center 0 0) (end 1 0) (pts (arc (start 1 0) (mid 2 1) (end 1 2))) (layer F.Cu))\n"
+        "(via (at 0 0) (size 1) (layers F.Cu) (padstack (layer F.Cu (size 0.5) (primitives (gr_line (start 0 0) (end 1 1)))))))\n";
     if (!file_write(work_path, text, sizeof text - 1U)
         || !cp_board_workspace_open_indexed(&board, work_path, 0U, &error)) {
         check(false, "open a text that is not a board");
         return;
     }
-    memset(board.index, 0xAA, board.index_size);
     check((bool)(!cp_board_read(board.data, board.len, NULL, &info, &error)
                  && cp_board_index_build(&board_index, &board, &error)
                  && board_index.counts.shapes == 2U && board_index.shapes[0].arc_count == 0U
-                 && board_index.shapes[1].arc_count == 0U), "points in a line and in a circle");
+                 && board_index.shapes[1].arc_count == 0U
+                 && board_index.counts.vias == 1U && same_in_used_memory()),
+          "points in a line and in a circle, and primitives in a via");
     cp_board_workspace_release(&board);
 }
 

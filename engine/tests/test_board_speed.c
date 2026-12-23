@@ -4,7 +4,8 @@
  *        copperline-board-speed ask <board> <reply>  ask about each object
  *        copperline-board-speed check <directory>    do all three with limits
  * The times are in microseconds. The check uses the processor time, so that the
- * other work of a test machine does not change the result. The limits are those of the Phase 2
+ * other work of a test machine does not change the result. The C library of
+ * Windows gives the elapsed time instead. The limits are those of the Phase 2
  * specification: 1 s to open the panel, and 10 ms for an answer. */
 #include <stdio.h>
 #include <stdlib.h>

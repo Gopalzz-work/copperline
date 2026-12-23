@@ -4,7 +4,10 @@
 #include "text.h"
 
 enum {
-    UUIDS_SHOWN = 8
+    /* The largest number of UUIDs in a reply, and the size of the reply after
+     * which no other one follows. */
+    UUIDS_SHOWN = 8,
+    UUIDS_END = 1000
 };
 
 /* Start the answer: the question, and if there is something to show. */
@@ -56,12 +59,10 @@ static void answer_part(CpBoardReply *reply)
         uint32_t record = first;
         cp_board_json_field(&reply->json, "uuids");
         cp_board_json_raw(&reply->json, "[");
-        for (uint32_t i = 0U; i < matches && i < (uint32_t)UUIDS_SHOWN; ++i) {
-            char uuid[CP_UUID_CAP];
-            bool complete = cp_board_text_copy(index, index->footprints[record].source.uuid,
-                                               uuid, sizeof uuid);
+        for (uint32_t i = 0U; i < matches && i < (uint32_t)UUIDS_SHOWN
+             && (i == 0U || reply->json.bytes < (size_t)UUIDS_END); ++i) {
             cp_board_json_raw(&reply->json, i > 0U ? "," : "");
-            cp_board_json_string(&reply->json, complete ? uuid : "");
+            cp_board_out_value(reply, index->footprints[record].source.uuid);
             record = cp_board_footprint_find(index, text, record + 1U);
         }
         cp_board_json_raw(&reply->json, "]");

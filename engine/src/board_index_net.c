@@ -241,22 +241,18 @@ static bool open_number(const CpBoardBuilder *builder, uint32_t other, CpBoardBu
                   && reader->token.kind == CP_BOARD_NUMBER);
 }
 
-static uint32_t hash_number(const char *text, const CpBoardToken *number)
+/* The value of a whole number without a sign. A net has no other number. */
+static uint32_t net_number(const char *text, const CpBoardToken *token)
 {
-    uint32_t hash = hash_start;
-    for (size_t i = 0U; i < number->len; ++i) {
-        hash = hash_byte(hash, (int)(unsigned char)text[number->start + i]);
+    uint32_t value = 0U;
+    for (size_t i = 0U; i < token->len && value < 100000000U; ++i) {
+        char c = text[token->start + i];
+        if (c < '0' || c > '9') {
+            return value;
+        }
+        value = value * 10U + (uint32_t)(unsigned char)(c - '0');
     }
-    return hash;
-}
-
-static bool same_number(const char *text, const CpBoardToken *left, const CpBoardToken *right)
-{
-    bool same = (bool)(left->len == right->len);
-    for (size_t i = 0U; same && i < left->len; ++i) {
-        same = (bool)(text[left->start + i] == text[right->start + i]);
-    }
-    return same;
+    return value;
 }
 
 /* Find the entry of a number, or its free entry. Return the table size if there
@@ -266,12 +262,16 @@ static uint32_t find_number(const CpBoardBuilder *builder, const CpBoardToken *n
 {
     const CpBoardIndex *index = builder->index;
     uint32_t mask = index->net_table_size - 1U;
-    uint32_t hash = hash_number(index->text, number);
+    uint32_t value = net_number(index->text, number);
+    uint32_t hash = hash_start;
+    for (uint32_t rest = value; rest > 0U; rest >>= 8U) {
+        hash = hash_byte(hash, (int)(rest & 0xFFU));
+    }
     for (uint32_t step = 0U; step <= mask; ++step) {
         uint32_t slot = (hash + step) & mask;
         uint32_t entry = index->net_table[slot];
         if (entry == 0U || (open_number(builder, entry - 1U, reader)
-                            && same_number(index->text, number, &reader->token))) {
+                            && net_number(index->text, &reader->token) == value)) {
             return slot;
         }
     }
@@ -286,8 +286,8 @@ void cp_board_declare_net(CpBoardBuilder *builder)
         return;
     }
     uint32_t slot = find_number(builder, &net.token, &reader);
-    /* The first declaration of a number is the valid one. */
-    if (slot < builder->index->net_table_size && builder->index->net_table[slot] == 0U) {
+    /* The last declaration of a number is the valid one, as in KiCad. */
+    if (slot < builder->index->net_table_size) {
         builder->index->net_table[slot] = builder->counts.others;
     }
 }

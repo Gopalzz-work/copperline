@@ -74,10 +74,8 @@ static void copy_text(const CpBoardReply *reply, CpBoardText value, char out[TEX
 
 void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value)
 {
-    char text[TEXT_CAP];
-    copy_text(reply, value, text);
     cp_board_json_field(&reply->json, name);
-    cp_board_json_string(&reply->json, text);
+    cp_board_out_value(reply, value);
 }
 
 void cp_board_out_query(CpBoardReply *reply)
@@ -149,11 +147,16 @@ void cp_board_out_box(CpBoardReply *reply, CpBoardBox box)
     cp_board_json_raw(&reply->json, "}");
 }
 
-static void layer_name(CpBoardReply *reply, CpBoardLayer layer)
+void cp_board_out_value(CpBoardReply *reply, CpBoardText value)
 {
     char text[TEXT_CAP];
-    copy_text(reply, reply->index->layers[layer].name, text);
+    copy_text(reply, value, text);
     cp_board_json_string(&reply->json, text);
+}
+
+static void layer_name(CpBoardReply *reply, CpBoardLayer layer)
+{
+    cp_board_out_value(reply, reply->index->layers[layer].name);
 }
 
 static void out_layer_count(CpBoardReply *reply, const char *name, CpBoardLayerSet layers)

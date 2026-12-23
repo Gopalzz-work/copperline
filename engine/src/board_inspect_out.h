@@ -21,6 +21,8 @@ typedef struct {
 /* Write a text of the board. A text of more than 128 bytes in JSON is cut and
  * ends with "...". */
 void cp_board_out_text(CpBoardReply *reply, const char *name, CpBoardText value);
+/* Write the text alone, in the same way. */
+void cp_board_out_value(CpBoardReply *reply, CpBoardText value);
 /* Write the text of the question in the same way, as "query". */
 void cp_board_out_query(CpBoardReply *reply);
 void cp_board_out_uint(CpBoardReply *reply, const char *name, uint32_t value);

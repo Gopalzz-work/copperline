@@ -42,6 +42,27 @@ static CpBoardChange select_change(const CpBoardIndex *index, uint32_t *seed)
     return change;
 }
 
+/* The result must not depend on the old content of the memory. */
+static bool stable_build(CpBoardIndex *index, CpBoardIndex *fresh,
+                         const CpBoardWorkspace *board)
+{
+    CpError error;
+    CpBoardWorkspace other = *board;
+    other.index = second_memory;
+    if (!cp_board_index_build(index, board, &error)) {
+        return false;
+    }
+    size_t used = index->memory_used;
+    memset(first_memory, 0xAA, used);
+    memset(second_memory, 0x55, used);
+    if (!cp_board_index_build(index, board, &error)
+        || !cp_board_index_build(fresh, &other, &error)
+        || index_difference(index, fresh) != NULL) {
+        abort();
+    }
+    return true;
+}
+
 /* Build the index of a board, remove, copy or replace one item, and compare the
  * updated index with a new one. A difference stops the process, so that the
  * fuzzer finds it. */
@@ -56,7 +77,7 @@ int cp_fuzz_board_index(const CpFuzzInput *input, unsigned *sink)
     CpBoardWorkspace board = {input->data, input->capacity, input->len, 0U,
                               first_memory, sizeof first_memory};
     /* The index must be safe with a text that the reader refuses. */
-    if (!cp_board_index_build(&index, &board, &error)
+    if (!stable_build(&index, &fresh, &board)
         || !cp_board_read(board.data, board.len, NULL, &info, &error)) {
         return 0;
     }

@@ -21,7 +21,7 @@ static void put_char(CpBoardJson *json, char value)
         && fputc((int)(unsigned char)value, json->out) == EOF) {
         json->failed = true;
     }
-    json->bytes++;
+    json->bytes += (unsigned char)value > 127U ? 2U : 1U;
 }
 
 void cp_board_json_raw(CpBoardJson *json, const char *text)

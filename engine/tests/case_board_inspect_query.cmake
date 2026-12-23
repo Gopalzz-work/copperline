@@ -65,13 +65,30 @@ string(APPEND text ")\n(gr_text_box x (start 0 0) (end 9 9) (layer In1.Cu)) (gr_
 (zone (layer B.Cu) (uuid area) (keepout (tracks not_allowed) (vias allowed) (pads not_allowed)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
 (arc (start 0 0) (mid 1 1) (end 2 0) (width 0.2) (layer B.Cu) (locked yes) (uuid arc))
 (via (at 3 3) (size 1) (drill 0.5) (layers F.Cu B.Cu) (back_post_machining counterbore (size 0.8) (depth 0.1)) (uuid sunk)))\n")
+string(REPEAT "é" 100 accents)
+string(REPEAT "\\x01\\\"" 40 mixed)
+string(REGEX REPLACE "\\)\n$" "" text "${text}")
+string(APPEND text "(footprint a (layer F.Cu) (at 0 0) (property Reference \"a${accents}\" (at 0 0) (layer F.Cu) (hide yes)))\n")
+foreach(index RANGE 1 9)
+  string(APPEND text "(footprint \"${control}\" (layer F.Cu) (at 0 0) (uuid \"\\xff${index}${mixed}\") (property Reference TWICE (at 0 0) (layer F.Cu) (hide yes))
+(property Value \"${control}\" (at 0 0) (layer F.Cu) (hide yes)) (pad \"${control}\" smd rect (at 0 0) (size 1 1) (layers F.Cu) (net \"${control}\")))\n")
+endforeach()
+string(APPEND text ")\n")
 file(WRITE "${base}/in/odd.kicad_pcb" "${text}")
 set(odd "${base}/in/odd.kicad_pcb")
 cp_snapshot("${base}/in" before)
 
+string(ASCII 1 first_control)
+string(ASCII 31 last_control)
+
+# CMake reads JSON with raw control characters, but other programs do not.
 macro(cp_ask path)
   cp_run_no_cli("${base}/empty" "${base}/cwd" out err res inspect "${path}" ${ARGN})
   cp_assert_empty_stderr("${err}" "inspect ${path} ${ARGN}")
+  string(REGEX REPLACE "\n$" "" line "${out}")
+  if(line MATCHES "[${first_control}-${last_control}]")
+    cp_fail("The reply for ${ARGN} has a raw control character")
+  endif()
 endmacro()
 
 # Ask a question that has an answer. The default reply has at most 3,000 bytes.
@@ -276,6 +293,19 @@ cp_answer("${odd}" --part "${long}")
 cp_json_get(value error "${out}" "selection" "value")
 if(NOT value MATCHES "^[?]+[.][.][.]$")
   cp_fail("A name that is not UTF-8 is not replaced: ${value}")
+endif()
+
+# A name is cut between two characters.
+cp_answer("${odd}" --list parts --from 6 --limit 1)
+string(REPEAT "é" 63 accents)
+cp_json_assert_eq("${out}" "a${accents}..." "a cut name" "selection" "items" "items" 0 "part")
+
+# A reference that occurs nine times, with UUIDs that KiCad does not write.
+cp_answer("${odd}" --part TWICE)
+cp_json_assert_eq("${out}" "9" "equal references" "selection" "matches")
+cp_json_get(value error "${out}" "selection" "uuids" 0)
+if(NOT value MATCHES "^[?]1.*[.][.][.]$")
+  cp_fail("A UUID that is not UTF-8 is not replaced: ${value}")
 endif()
 
 # Usage errors.

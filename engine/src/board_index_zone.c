@@ -154,7 +154,7 @@ static bool read_zone_value(CpBoardBuilder *builder, CpBoardZone *zone)
 static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
 {
     static const char *const names[] = {
-        "filled_polygon", "polygon", "keepout", "connect_pads", "attr"
+        "filled_polygon", "polygon", "keepout", "connect_pads", "attr", "placement"
     };
     if (read_zone_value(builder, zone)) {
         return;
@@ -174,6 +174,10 @@ static void read_zone_field(CpBoardBuilder *builder, CpBoardZone *zone)
         break;
     case 4U:
         read_attributes(builder, zone);
+        break;
+    case 5U:
+        zone->rule_area = true;
+        cp_board_field_skip(builder);
         break;
     default:
         cp_board_field_skip(builder);

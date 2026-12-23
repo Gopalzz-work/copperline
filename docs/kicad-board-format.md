@@ -49,13 +49,13 @@ A question reads the board, builds an index in memory and writes one JSON docume
 | `--part U3` | Position, side, box and attributes of the part, and its pads with their nets |
 | `--pad U3.12` | Position, size, drill, layers and net of each pad with this number. A reference or a number can have a dot too: `U3.1.2` finds the pad `1.2` of `U3` and the pad `2` of `U3.1` |
 | `--net GND` | Number of pads, tracks, vias, zones and shapes, and each of these objects |
-| `--layer F.Cu` | Type of the layer and the number of objects on it. `others` counts text boxes, tables, dimensions, barcodes and images. The name of the user is accepted too |
+| `--layer F.Cu` | Type of the layer and the number of objects on it. `others` counts all other objects, such as text boxes, tables, dimensions, images and tuning patterns. The name of the user is accepted too |
 | `--object <UUID>` | The object with this UUID |
 | `--list parts` | All parts. The other lists are `nets`, `layers` and `zones` |
 
 If the object is not on the board, the command succeeds with `"found": false`. If a UUID or a reference occurs more than one time, `matches` gives the number, and the answer describes the first object.
 
-A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is less than 1,500 tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes. Only a very long path of the board file can make a reply longer.
+A long answer comes in pages. `total` is the number of entries and `next` is the value of `--from` for the next page, or `null` after the last one. A reply has at most 3,000 bytes, which is at most about 1,500 tokens. A byte of a character outside ASCII counts as two bytes, because such a character needs more tokens. `--limit` sets the largest number of entries instead, and such a reply has at most 16,000 bytes. Only a very long path of the board file can make a reply longer.
 
 A page always has at least one entry. If the first entry is too long, for example a pad with an outline for each of 32 layers, it has a short form with `"shortened": true`. The short form gives the number of outlines and layers (`outlines_count`, `copper_on_count`) and not their content. The same applies to `--object`. Repeat the question with `--limit 1` to get the complete entry. A name that needs more than 128 bytes in JSON is cut and ends with `...`.
 
@@ -244,7 +244,7 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
 - `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
 - `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
-- `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 300 random changes with an update and a new index.
+- `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 200 random changes with an update and a new index.
 - `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
 - `unit_board_speed`: the speed limits for the panel.
 - Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for all 19 demonstration boards, apart from the differences below. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
