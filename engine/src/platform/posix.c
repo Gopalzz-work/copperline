@@ -2202,6 +2202,12 @@ typedef struct {
     size_t left;
 } ChildFeed;
 
+/* A terminal and its state before the child. */
+typedef struct {
+    int fd;
+    struct termios before;
+} TerminalState;
+
 /* input_fd is -1 for an empty input. feed is NULL if the input is complete
  * before the child starts. With terminal, the child stays in the
  * process group of this process, because only the group in the foreground can
@@ -2209,7 +2215,7 @@ typedef struct {
 typedef struct {
     int input_fd;
     int output_fd;
-    bool terminal;
+    const TerminalState *terminal;
     ChildFeed *feed;
 } ChildFiles;
 
@@ -2225,7 +2231,7 @@ static bool child_files(posix_spawn_file_actions_t *actions,
         && posix_spawn_file_actions_adddup2(actions, files->output_fd,
                                             STDOUT_FILENO) == 0
         && posix_spawn_file_actions_addopen(actions, STDERR_FILENO,
-            files->terminal ? "/dev/tty" : "/dev/null", O_WRONLY, 0) == 0);
+            files->terminal != NULL ? "/dev/tty" : "/dev/null", O_WRONLY, 0) == 0);
 }
 
 /* Stop a child that must not run, and reap it. */
@@ -2250,7 +2256,7 @@ static bool spawn_child(char *const *args, const ChildFiles *files,
         return false;
     }
     bool ready = posix_spawnattr_init(&attributes) == 0;
-    const short flags = files->terminal
+    const short flags = files->terminal != NULL
         ? (short)POSIX_SPAWN_SETSIGMASK
         : (short)(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK);
     bool ok = (bool)(ready
@@ -2810,11 +2816,17 @@ static CpSpawnResult run_child(const SpawnRequest *r, const ChildFiles *files)
     }
     guard_start(&guard);
     WaitState wait = {pid, r->timeout_ms, 0U, 0, files->output_fd, r->out_cap,
-                      files->terminal, files->feed};
+                      files->terminal != NULL, files->feed};
     if (!cp_platform_clock_ms(&wait.start)) {
         wait.start = UINT64_MAX;
     }
     CpSpawnResult result = wait_child(pid, &wait);
+    /* A child that was stopped can leave the echo of the terminal off. This
+     * must be before guard_stop, which can end this process by a signal. */
+    if (files->terminal != NULL
+        && tcsetattr(files->terminal->fd, TCSANOW, &files->terminal->before) != 0) {
+        result = CP_SPAWN_FAILED;
+    }
     guard_stop(&guard);
     if (result == CP_SPAWN_OK || result == CP_SPAWN_EXIT) {
         CpSpawnResult read_res = read_capture(files->output_fd, r->out,
@@ -2840,7 +2852,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
     if (fd < 0) {
         return CP_SPAWN_FAILED;
     }
-    const ChildFiles files = {-1, fd, false, NULL};
+    const ChildFiles files = {-1, fd, NULL, NULL};
     CpSpawnResult result = run_child(&request, &files);
     close_quiet(fd);
     return result;
@@ -2951,7 +2963,7 @@ static int create_input(const char *input, size_t length, ChildFeed *feed)
 }
 
 static CpSpawnResult run_with_input(const SpawnRequest *r, const char *input,
-                                    size_t length, bool terminal)
+                                    size_t length, const TerminalState *terminal)
 {
     if (input == NULL) {
         return CP_SPAWN_FAILED;
@@ -2979,7 +2991,7 @@ CpSpawnResult cp_platform_spawn_input(const char *const *argv, unsigned timeout_
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
     return request_ok(&request, CP_MAX_TIMEOUT_MS)
-        ? run_with_input(&request, input, input_len, false) : CP_SPAWN_FAILED;
+        ? run_with_input(&request, input, input_len, NULL) : CP_SPAWN_FAILED;
 }
 
 static int open_terminal(void)
@@ -3029,20 +3041,18 @@ CpSpawnResult cp_platform_spawn_terminal(const char *const *argv, unsigned timeo
 {
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
-    struct termios before;
+    TerminalState terminal;
     if (!request_ok(&request, CP_TERMINAL_TIMEOUT_MS)
         || !cp_platform_has_terminal()) {
         return CP_SPAWN_FAILED;
     }
-    const int fd = open_terminal();
-    const bool known = (bool)(fd >= 0 && tcgetattr(fd, &before) == 0);
-    CpSpawnResult result = known
-        ? run_with_input(&request, input, input_len, true) : CP_SPAWN_FAILED;
-    /* A child that was stopped can leave the echo of the terminal off. */
-    if (known && tcsetattr(fd, TCSANOW, &before) != 0) {
-        result = CP_SPAWN_FAILED;
-    }
-    close_quiet(fd);
+    terminal.fd = open_terminal();
+    const bool known = (bool)(terminal.fd >= 0
+                              && tcgetattr(terminal.fd, &terminal.before) == 0);
+    const CpSpawnResult result = known
+        ? run_with_input(&request, input, input_len, &terminal)
+        : CP_SPAWN_FAILED;
+    close_quiet(terminal.fd);
     return result;
 }
 

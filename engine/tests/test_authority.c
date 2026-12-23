@@ -75,6 +75,20 @@ static bool print(const char *line)
     return (bool)(fputs(line, stdout) >= 0 && fflush(stdout) == 0);
 }
 
+static bool echo_off(void)
+{
+#ifndef _WIN32
+    struct termios mode = {0};
+    if (tcgetattr(STDERR_FILENO, &mode) != 0) {
+        return false;
+    }
+    mode.c_lflag &= ~(tcflag_t)ECHO;
+    return tcsetattr(STDERR_FILENO, TCSANOW, &mode) == 0;
+#else
+    return true;
+#endif
+}
+
 /* It signs without an error, but the signature is not good. It also leaves the
  * echo of the terminal off. */
 static int forge(int argc, char **argv)
@@ -82,17 +96,27 @@ static int forge(int argc, char **argv)
     if (argc <= 2 || !cp_text_is(argv[2], "sign")) {
         return 255;
     }
-#ifndef _WIN32
-    struct termios mode = {0};
-    if (tcgetattr(STDERR_FILENO, &mode) != 0) {
-        return 3;
+    return echo_off() && print("no signature\n") ? 0 : 3;
+}
+
+/* It asks for the password without an echo, and then only a kill can stop it.
+ * ssh-keygen on a busy computer is the same: it has no time to end. */
+static int stay(int argc, char **argv)
+{
+    if (argc <= 2 || !cp_text_is(argv[2], "sign")) {
+        return 255;
     }
-    mode.c_lflag &= ~(tcflag_t)ECHO;
-    if (tcsetattr(STDERR_FILENO, TCSANOW, &mode) != 0) {
+#ifndef _WIN32
+    if (signal(SIGINT, SIG_IGN) == SIG_ERR
+        || signal(SIGTERM, SIG_IGN) == SIG_ERR) {
         return 3;
     }
 #endif
-    return print("no signature\n") ? 0 : 3;
+    if (!echo_off() || fputs("Passphrase: ", stderr) < 0) {
+        return 3;
+    }
+    cp_platform_sleep_ms(20000U);
+    return 0;
 }
 
 /* Wait at most 20 seconds for a file of the other program. */
@@ -167,6 +191,9 @@ static int run_fake(const char *mode, int argc, char **argv)
     }
     if (cp_text_is(mode, "forge")) {
         return forge(argc, argv);
+    }
+    if (cp_text_is(mode, "stay")) {
+        return stay(argc, argv);
     }
     for (size_t i = 0U; i < sizeof fakes / sizeof fakes[0]; ++i) {
         if (cp_text_is(mode, fakes[i].mode)) {
@@ -1689,6 +1716,9 @@ static void test_terminal(void)
     check(cp_platform_env_set(FAKE, "forge"), "fake", "forge");
     in_session(TERMINAL_FRONT, "first", NULL, "signature_invalid",
                "signature that is not good");
+    check(cp_platform_env_set(FAKE, "stay"), "fake", "stay");
+    in_session(TERMINAL_FRONT, "first", "\003", "",
+               "interrupt of a program that stays");
     check(cp_platform_env_set(FAKE, NULL), "fake", "none");
     tools.verifier = keygen;
 }
