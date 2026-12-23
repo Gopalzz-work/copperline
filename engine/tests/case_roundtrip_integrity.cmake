@@ -53,6 +53,16 @@ function(cp_run_replaced stub when file replacement out_var res_var)
   set(${res_var} "${res}" PARENT_SCOPE)
 endfunction()
 
+# The uuid of a symbol is before its fields in the file.
+function(cp_symbol_uuid text reference out_var)
+  string(FIND "${text}" "\"Reference\" \"${reference}\"" at)
+  string(SUBSTRING "${text}" 0 ${at} head)
+  string(REGEX MATCHALL "\\(uuid \"[0-9a-f-]+\"\\)" uuids "${head}")
+  list(GET uuids -1 last)
+  string(REGEX REPLACE "^\\(uuid \"|\"\\)$" "" last "${last}")
+  set(${out_var} "${last}" PARENT_SCOPE)
+endfunction()
+
 # Collect all failures, so that one run shows each case that is not protected.
 set(failures "")
 macro(cp_note_failure text)
@@ -165,14 +175,17 @@ cp_change_file("${good}" 1 "\"Value\" \"3k3\"" "\"Value\" \"1k\""
   "${changed}/not-edited")
 cp_change_file("${good}" 1 "(xy 63.5 50.8) (xy 63.5 63.5)"
   "(xy 63.5 50.8) (xy 63.5 63.0)" "${changed}/wire")
+# More text after the correct value, where the project reader ignores it.
+cp_change_file("${good}" 1 "\"Value\" \"3k3\"" "\"Value\" \"3k3\" \"more\""
+  "${changed}/more-text")
 file(READ "${good}" text)
 string(LENGTH "${text}" cut)
 math(EXPR cut "${cut}-2")
 string(SUBSTRING "${text}" 0 ${cut} text)
 file(WRITE "${changed}/truncated" "${text}")
 file(WRITE "${changed}/empty" "")
-foreach(name prefix suffix wrong-value short-value not-edited wire truncated
-    empty)
+foreach(name prefix suffix wrong-value short-value not-edited more-text wire
+    truncated empty)
   set(copy "${base}/copy-staged-${name}")
   cp_run_replaced(stub CHECK channel.kicad_sch "${changed}/${name}" out res
     roundtrip "${plain}" --copy "${copy}" ${edit_child})
@@ -304,6 +317,78 @@ cp_change_file("${project}/channel.kicad_sch" 1 "(reference \"TP202\")"
   "(reference \"R302\")" "${project}/channel.kicad_sch")
 cp_refuse_edit("reference in another instance of the file" "${project}"
   reference_not_unique channel.kicad_sch R102)
+# The second R302 can be in the instance in which the edited symbol is R302.
+# An edit through R302 finds the two symbols in one instance.
+set(project "${base}/same-instance")
+cp_connectivity_project("${project}")
+cp_change_file("${project}/channel.kicad_sch" 1 "(reference \"TP302\")"
+  "(reference \"R302\")" "${project}/channel.kicad_sch")
+foreach(reference R102 R202)
+  cp_refuse_edit("same instance, edit ${reference}" "${project}"
+    reference_not_unique channel.kicad_sch ${reference}
+    "another instance of the edit sheet")
+endforeach()
+cp_refuse_edit("same instance, edit R302" "${project}" invalid_target
+  channel.kicad_sch R302 "more than one symbol")
+
+# --- Symbols without annotation -------------------------------------------
+# "R?" names no part. It does not stop an edit of a part with a reference.
+# The other R? is in the same instance, another instance or another file.
+function(cp_unannotated_project project)
+  cp_connectivity_project("${project}")
+  foreach(name ${ARGN})
+    set(file channel.kicad_sch)
+    if(name STREQUAL "TP2")
+      set(file connectivity-mini.kicad_sch)
+    endif()
+    cp_change_file("${project}/${file}" 1 "(reference \"${name}\")"
+      "(reference \"R?\")" "${project}/${file}")
+  endforeach()
+endfunction()
+set(case 0)
+foreach(names "R302,TP302" "R302,TP202" "R302,TP2" "TP302,TP301"
+    "R202,R302,TP202,TP302")
+  math(EXPR case "${case}+1")
+  set(project "${base}/unannotated-${case}")
+  string(REPLACE "," ";" names "${names}")
+  cp_unannotated_project("${project}" ${names})
+  cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+    roundtrip "${project}" --copy "${project}-copy" ${edit_child})
+  if(NOT res STREQUAL "0")
+    cp_note_failure("unannotated ${names}: exit ${res} ${out}")
+    continue()
+  endif()
+  cp_json_assert_eq("${out}" "3" "unannotated ${names} instances"
+    "edit" "instance_count")
+  cp_change_file("${project}/channel.kicad_sch" 1 "\"Value\" \"1k\""
+    "\"Value\" \"3k3\"" "${base}/wanted")
+  cp_assert_file_equal("${base}/wanted" "${project}-copy/channel.kicad_sch"
+    "unannotated ${names} bytes")
+endforeach()
+# "--edit-ref R?" selects a symbol only if no other symbol is R?.
+set(project "${base}/unannotated-target")
+cp_unannotated_project("${project}" R302)
+cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+  roundtrip "${project}" --copy "${project}-copy" --edit-sheet channel.kicad_sch
+  --edit-ref "R?" --edit-value 3k3)
+cp_assert_eq("${res}" "0" "the only R? (${out})")
+file(REMOVE_RECURSE "${project}-copy")
+cp_unannotated_project("${project}" R302 TP302)
+cp_refuse_edit("two R? in one instance" "${project}" invalid_target
+  channel.kicad_sch "R?" "more than one symbol")
+cp_unannotated_project("${project}" R302 TP2)
+cp_refuse_edit("R? in two files" "${project}" reference_not_unique
+  channel.kicad_sch "R?" "another sheet file")
+# Two symbols with one reference and one identity cannot be told apart.
+set(project "${base}/unannotated-same-identity")
+cp_unannotated_project("${project}" R302 TP302)
+file(READ "${project}/channel.kicad_sch" text)
+cp_symbol_uuid("${text}" "R102" first)
+cp_symbol_uuid("${text}" "TP102" second)
+cp_change_file("${project}/channel.kicad_sch" 1 "(uuid \"${second}\")"
+  "(uuid \"${first}\")" "${project}/channel.kicad_sch")
+cp_refuse_edit("one identity for two symbols" "${project}" reference_not_unique
+  channel.kicad_sch R102)
 
 # --- Power symbols ---------------------------------------------------------
 set(project "${base}/power")
@@ -392,6 +477,72 @@ cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
   roundtrip "${project}" --copy "${project}-copy"
   --edit-sheet power.kicad_sch --edit-ref R2 --edit-value 47k)
 cp_assert_eq("${res}" "0" "empty instance reference (${out})")
+
+# --- The length of the staging path ----------------------------------------
+# The longest file that the command reads again from the staged copy is
+# connectivity-mini.kicad_sch. Its path has 1023 bytes for a destination of 978
+# bytes, because the staging directory has the suffix .copperline-stage.
+if(UNIX)
+  file(REAL_PATH "${base}" parent)
+  set(parent "${parent}/P")
+  string(LENGTH "${parent}" length)
+  while(length LESS 860)
+    string(APPEND parent "/dddddddddddddddddddddddddddddddddddddddd")
+    string(LENGTH "${parent}" length)
+  endwhile()
+  file(MAKE_DIRECTORY "${parent}")
+  foreach(item "978|0" "979|2" "995|2")
+    string(REPLACE "|" ";" fields "${item}")
+    list(GET fields 0 total)
+    list(GET fields 1 code)
+    math(EXPR rest "${total}-${length}-1")
+    string(REPEAT "e" ${rest} name)
+    set(copy "${parent}/${name}")
+    foreach(mode noop edit toolchain)
+      set(arguments "")
+      if(mode STREQUAL "edit")
+        set(arguments ${edit_child})
+      elseif(mode STREQUAL "toolchain")
+        set(arguments --toolchain-only)
+      endif()
+      cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${plain}" --copy "${copy}" ${arguments})
+      if(code EQUAL 0)
+        cp_assert_eq("${res}" "0" "destination ${total} ${mode} (${out})")
+        file(REMOVE_RECURSE "${copy}")
+      else()
+        cp_expect_refused("destination ${total} ${mode}" "${out}" "${res}" 2
+          limit_exceeded "${copy}")
+      endif()
+    endforeach()
+    # A conversion also stops before it starts the tool.
+    if(NOT code EQUAL 0)
+      cp_run_stub("${base}/upgrade" "${base}/empty" "${base}/cwd" out err res
+        roundtrip "${base}/old" --copy "${copy}" --convert)
+      cp_expect_refused("destination ${total} convert" "${out}" "${res}" 2
+        limit_exceeded "${copy}")
+    endif()
+  endforeach()
+  # In a project with shorter sheet names the limit is 988 bytes, because its
+  # longest name is endings.kicad_sch.
+  foreach(item "988|0" "989|2")
+    string(REPLACE "|" ";" fields "${item}")
+    list(GET fields 0 total)
+    list(GET fields 1 code)
+    math(EXPR rest "${total}-${length}-1")
+    string(REPEAT "e" ${rest} name)
+    set(copy "${parent}/${name}")
+    cp_run_stub("${base}/stub" "${base}/empty" "${base}/cwd" out err res
+      roundtrip "${FIXTURES}/line-endings/lf" --copy "${copy}")
+    if(code EQUAL 0)
+      cp_assert_eq("${res}" "0" "short names ${total} (${out})")
+      file(REMOVE_RECURSE "${copy}")
+    else()
+      cp_expect_refused("short names ${total}" "${out}" "${res}" 2
+        limit_exceeded "${copy}")
+    endif()
+  endforeach()
+endif()
 
 # --- Edits in direct succession --------------------------------------------
 # Each edit starts from the copy of the edit before it. The last one restores

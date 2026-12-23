@@ -139,6 +139,23 @@ if(NOT IS_DIRECTORY "${base}/none.copperline-stage")
 endif()
 file(REMOVE_RECURSE "${base}/none.copperline-stage")
 
+# Another directory at the path of the checked parent gets nothing.
+file(MAKE_DIRECTORY "${base}/parent")
+cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/empty" "COPPERLINE_TEST_PARENT_SWAP=${base}/parent-aside"
+  "${FAULT_CLI}" relayout "${base}/source" --sheet channel.kicad_sch
+  --output "${base}/parent/new")
+cp_assert_eq("${result}" "1" "parent swap: exit (${out})")
+cp_json_assert_eq("${out}" "write_failed" "parent swap" error reason)
+cp_assert_match("${out}" "changed after the check" "parent swap")
+foreach(directory IN ITEMS parent parent-aside)
+  if(NOT IS_DIRECTORY "${base}/${directory}")
+    cp_fail("parent swap: ${directory} is missing")
+  endif()
+  file(GLOB found "${base}/${directory}/*")
+  cp_assert_eq("${found}" "" "parent swap: ${directory}")
+endforeach()
+
 # Edits of a copy: an element that cannot move, another paper, a rotation and
 # all blocks locked.
 function(edited label reason from to)
