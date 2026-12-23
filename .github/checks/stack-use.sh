@@ -29,8 +29,8 @@ expect() {
     cat "$work/$name.log" >&2
     exit 1
   fi
-  if [[ -z "$known" ]] && grep -qF 'stack-use: note:' "$work/$name.log"; then
-    echo "stack-use self-test: $name has a note without a list" >&2
+  if [[ "$text" != *"below the limit now" ]] && grep -qF 'stack-use: note:' "$work/$name.log"; then
+    echo "stack-use self-test: $name has a wrong note" >&2
     exit 1
   fi
 }

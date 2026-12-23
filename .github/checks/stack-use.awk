@@ -95,8 +95,8 @@ END {
     own = depth(name)
     if (own > deepest) { deepest = own; longest = name }
     if (own < path) continue
+    used[short(name)] = 1
     if (short(name) in permitted && own <= permitted[short(name)]) {
-      used[short(name)] = 1
       print "stack-use: known path from " short(name) ", " own " bytes"
     } else {
       finding("a path has " own " bytes, it must be less than " path ": " route(name))
