@@ -1228,6 +1228,9 @@ int main(int argc, char **argv)
     test_port_of_connector();
     test_high_bodies();
     test_ring();
+    /* These two had a wire without a length. */
+    test_random(6084U, 1U);
+    test_random(8065U, 1U);
     test_random(first, rounds);
     (void)printf("schematic path: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
