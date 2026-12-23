@@ -50,8 +50,8 @@ The drawings always say "DRAFT, NOT APPROVED", because a drawing cannot know the
 
 - Each necessary role has a file.
 - No mandatory requirement with a check for the schematic stage is open or failed, except with a valid waiver.
-- The check of the schematic passed, and also each other report with the kind `check` or `constraints`. No requirement must name them, and nobody can waive them.
-- The check of the schematic, the parts list, the drawings and the test points are from this exact design and this KiCad version (`made_from` in [the review file](review.md#review-file)).
+- The check of the schematic passed, and also each other report with the kind `check` or `constraints`. No requirement must name them, and nobody can waive them. Give the report of each simulation the kind `check` too: a simulation can have a value and no result, for example if the limit is inside the uncertainty of the value. A simulation with a failed result is complete: its row blocks, and a waiver for the row is possible.
+- The check of the schematic, the parts list, the drawings and the test points are from this exact design and this KiCad version (`made_from` in [the review file](review.md#review-file)). Copperline compares only the sources that the review file states, so state each file that a report was made from, also its model and its limits.
 - The history of the decisions has no damage.
 
 `generate handoff` also writes an incomplete package, so a person can see what is missing. It then exits with 3 (`incomplete_handoff`), the reports have `complete: false`, and `missing` and `blocking` have the reasons. With `--require approved`, it writes nothing without a valid approval of this exact manifest.

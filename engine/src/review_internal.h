@@ -15,7 +15,8 @@
 #define CP_REVIEW_KIND_CONSTRAINTS "constraints"
 #define CP_REVIEW_KIND_TEST_POINTS "test_points"
 #define CP_REVIEW_KIND_BENCH "bench_procedure"
-/* The report of 'copperline check schematic', and of each other check. */
+/* The report of 'copperline check schematic', and of each other check or
+ * simulation. */
 #define CP_REVIEW_KIND_SCHEMATIC "schematic_check"
 #define CP_REVIEW_KIND_CHECK "check"
 

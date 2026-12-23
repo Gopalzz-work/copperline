@@ -605,12 +605,21 @@ static void test_names(void)
     check((bool)(cp_handoff_name_clashes(&files, "ev/a.json")
                  && cp_handoff_name_clashes(&files, "Ev/A.json")
                  && cp_handoff_name_clashes(&files, "ev")
+                 && cp_handoff_name_clashes(&files, "ev/b.json")
+                 && cp_handoff_name_clashes(&files, "EV/b/c")
                  && cp_handoff_name_clashes(&files, "Ev/a.JSON/b")
                  && !cp_handoff_name_clashes(&files, "Ev/a.json")
                  && !cp_handoff_name_clashes(&files, "Ev/b.json")
                  && !cp_handoff_name_clashes(&files, "Ev/a.jsonx")
                  && !cp_handoff_name_clashes(&files, "Eva")), "names",
           "clash");
+    check(cp_handoff_add(&handoff, &files, "x/Dir/a", "x", "", HASH),
+          "names", "add");
+    check((bool)(cp_handoff_name_clashes(&files, "x/dir/b")
+                 && !cp_handoff_name_clashes(&files, "x/Dir/b")
+                 && !cp_handoff_name_clashes(&files, "y/dir/b")
+                 && !cp_handoff_name_clashes(&files, "x/di")), "names",
+          "clash of a directory");
     /* Windows cannot have this file, so the review finds no file there. */
     write_design();
 #ifndef _WIN32

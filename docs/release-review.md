@@ -2,7 +2,7 @@
 
 Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27). A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps and must not fill the records at the end.
 
-**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. A hosted run of the checks has both: the artifact `windows-engine-Release` has the program, and `engine-handoff` has the package. Every other step of the workflow is automatic.
+**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. A hosted run of the checks has both as downloads at the end of its page. The artifact `windows-engine-Release` has the program. The artifact `engine-handoff` has the package in the directory `evidence\handoff\package`: copy this directory and give the copy the name `handoff`. Every other step of the workflow is automatic.
 
 The example is synthetic. Your signature says that you examined this schematic package. It gives no permission to make a board, to order parts or to publish something.
 

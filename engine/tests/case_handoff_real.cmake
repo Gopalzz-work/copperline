@@ -101,6 +101,17 @@ function(expect_complete label)
   set(manifest "${manifest}" PARENT_SCOPE)
 endfunction()
 
+# The copy of the example gets another soft start of the regulator, in ms.
+function(set_soft_start value)
+  file(READ "${base}/panel/panel.scenario.json" text)
+  string(REPLACE "\"name\": \"tSoft\", \"value\": 1.5"
+    "\"name\": \"tSoft\", \"value\": ${value}" changed "${text}")
+  if(changed STREQUAL text)
+    cp_fail("the scenario has no soft start to change")
+  endif()
+  file(WRITE "${base}/panel/panel.scenario.json" "${changed}")
+endfunction()
+
 if(PART STREQUAL "complete")
   make_package("complete" ON "${panel}")
   expect_complete("complete")
@@ -136,6 +147,25 @@ if(PART STREQUAL "complete")
   endforeach()
   cp_snapshot("${base}/moved" after)
   cp_assert_unchanged("${before}" "${after}" "offline replay")
+
+  # A report is old after a change of each file that it was made from.
+  foreach(change IN ITEMS "panel.constraints.json|constraints"
+      "process.profile.json|constraints" "panel.rails.json|rail-check"
+      "panel.stress.json|stress-check" "panel.circuit.json|expectation"
+      "evidence/expectation.json|schematic-check"
+      "panel.review-facts.json|drawings" "requirements.json|rail-check"
+      "panel.scenario.json|system-result" "panel.bench.json|circuit-result")
+    string(REPLACE "|" ";" change "${change}")
+    list(GET change 0 name)
+    list(GET change 1 id)
+    file(READ "${base}/moved/${name}" text)
+    file(APPEND "${base}/moved/${name}" "\n")
+    file(REMOVE_RECURSE "${base}/old")
+    run(alone "changed ${name}" 3 generate handoff
+      "${base}/moved/panel.review.json" --output "${base}/old")
+    expect_list("changed ${name}" "blocking;inputs" "${id}")
+    file(WRITE "${base}/moved/${name}" "${text}")
+  endforeach()
 
   # The MCP server gives the reports of the command line for the package.
   function(mcp_environment out install)
@@ -241,19 +271,16 @@ if(PART STREQUAL "complete")
 elseif(PART STREQUAL "blocked")
   # Three days after the stock response, and with a slow regulator.
   file(COPY "${panel}/" DESTINATION "${base}/panel")
-  file(READ "${base}/panel/panel.scenario.json" text)
-  string(REPLACE "\"name\": \"tSoft\", \"value\": 1.5"
-    "\"name\": \"tSoft\", \"value\": 9" changed "${text}")
-  if(changed STREQUAL text)
-    cp_fail("the scenario has no soft start to change")
-  endif()
-  file(WRITE "${base}/panel/panel.scenario.json" "${changed}")
+  set_soft_start(9)
   make_package("blocked" OFF "${base}/panel" -DAS_OF=2026-12-26T12:00:00Z)
   cp_json_assert_off("${out}" "blocked" ok)
   cp_json_assert_off("${out}" "blocked" complete)
   cp_json_assert_eq("${out}" "incomplete_handoff" "blocked" error reason)
   string(JSON count LENGTH "${out}" blocking rows)
   cp_assert_eq("${count}" "2" "blocked: rows ${out}")
+  # The simulation gave a result, so its row blocks and not its report.
+  string(JSON count LENGTH "${out}" blocking inputs)
+  cp_assert_eq("${count}" "0" "blocked: inputs ${out}")
   expect_list("blocked" "blocking;rows" "SUP-01/nominal/copperline:check-stock")
   expect_list("blocked" "blocking;rows" "SEQ-01/nominal/openmodelica:start")
   file(READ "${source}/evidence/stock.json" text)
@@ -286,7 +313,8 @@ elseif(PART STREQUAL "blocked")
   cp_assert_absent("${base}/none" "missing model")
 elseif(PART STREQUAL "edited")
   # A person changed one value and one net class. No requirement names them, and
-  # the package is still not complete.
+  # the package is still not complete. Also, the end of the soft start can be
+  # before or after its limit. The engine then gives a value and no result.
   run(real "project" 0 generate schematic "${panel}/panel.plan.json" --output
     "${base}/person")
   run(real "rules" 0 generate constraints "${panel}/panel.constraints.json"
@@ -299,18 +327,61 @@ elseif(PART STREQUAL "edited")
     cp_fail("the sheet has no resistor of 1k")
   endif()
   file(WRITE "${base}/person/control.kicad_sch" "${changed}")
-  file(READ "${base}/person/panel.kicad_pro" text)
-  string(JSON text SET "${text}" net_settings classes 1 clearance "0.05")
-  file(WRITE "${base}/person/panel.kicad_pro" "${text}")
-  make_package("edited" OFF "${panel}" "-DPROJECT=${base}/person")
+
+  # Each calculated rule, and what KiCad can add when it writes the file.
+  include("${panel}/same-rules.cmake")
+  file(READ "${base}/rules/panel.kicad_pro" rules)
+  file(MAKE_DIRECTORY "${base}/other")
+  function(rules_are label expected)
+    file(COPY "${base}/rules/panel.kicad_dru" DESTINATION "${base}/other")
+    string(JSON text SET "${rules}" ${ARGN})
+    file(WRITE "${base}/other/panel.kicad_pro" "${text}")
+    same_rules("${base}/rules" "${base}/other")
+    cp_assert_eq("${rules_differ}" "${expected}" "rules: ${label}")
+    set(changed "${text}" PARENT_SCOPE)
+  endfunction()
+  rules_are("more members" "" net_settings classes 1 tuning_profile "\"x\"")
+  rules_are("more limits" "" board design_settings rules min_text_height "0.8")
+  rules_are("empty assignments" "" net_settings netclass_assignments "{}")
+  rules_are("board limit" "board limit min_clearance" board design_settings
+    rules min_clearance "0")
+  rules_are("no limits" "board limit min_clearance" board design_settings
+    rules "{}")
+  rules_are("assignment" netclass_assignments net_settings
+    netclass_assignments "{\"/V5\": [\"Default\"]}")
+  rules_are("patterns" netclass_patterns net_settings netclass_patterns "[]")
+  rules_are("no classes" classes net_settings classes "[]")
+  rules_are("other class" "net class POWER: bus_width" net_settings classes 1
+    name "\"P\"")
+  rules_are("net class" "net class POWER: clearance" net_settings classes 1
+    clearance "0.05")
+  file(WRITE "${base}/person/panel.kicad_pro" "${changed}")
+  file(APPEND "${base}/other/panel.kicad_dru" "\n")
+  same_rules("${base}/rules" "${base}/other")
+  cp_assert_eq("${rules_differ}" "panel.kicad_dru" "custom rules")
+  file(REMOVE "${base}/other/panel.kicad_dru")
+  same_rules("${base}/rules" "${base}/other")
+  cp_assert_eq("${rules_differ}" "panel.kicad_dru" "no custom rules")
+
+  file(COPY "${panel}/" DESTINATION "${base}/panel")
+  set_soft_start(5.70)
+  make_package("edited" OFF "${base}/panel" "-DPROJECT=${base}/person")
   cp_json_assert_eq("${out}" "incomplete_handoff" "edited" error reason)
   cp_json_assert_off("${out}" "edited" complete)
   expect_list("edited" "blocking;inputs" schematic-check)
   expect_list("edited" "blocking;inputs" constraints)
+  expect_list("edited" "blocking;inputs" system-result)
   string(JSON count LENGTH "${out}" blocking inputs)
-  cp_assert_eq("${count}" "2" "edited: inputs ${out}")
+  cp_assert_eq("${count}" "3" "edited: inputs ${out}")
+  expect_list("edited" "blocking;rows" "SEQ-01/nominal/openmodelica:start")
   string(JSON count LENGTH "${out}" blocking rows)
-  cp_assert_eq("${count}" "0" "edited: rows ${out}")
+  cp_assert_eq("${count}" "1" "edited: rows ${out}")
+  file(READ "${source}/evidence/system/report.json" text)
+  cp_json_assert_eq("${text}" "incomplete" "uncertain result" verdict)
+  cp_json_assert_eq("${text}" "insufficient_resolution" "uncertain result"
+    tests 0 runs 1 reason)
+  cp_json_assert_eq("${text}" "5" "uncertain result" tests 0 runs 1 measured
+    value)
   file(READ "${package}/HANDOFF.html" text)
   cp_assert_match("${text}"
     "evidence/schematic-check.json: this check did not pass" "edited: page")

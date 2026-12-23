@@ -1262,6 +1262,7 @@ static void test_check_reports(void)
         bool good;
     } cases[] = {{"check", "check_rails", true},
         {"check", "check_schematic", true},
+        {"check", "simulate_circuit", true},
         {"check", "generate_constraints", false},
         {"schematic_check", "check_schematic", true},
         {"schematic_check", "check_rails", false},

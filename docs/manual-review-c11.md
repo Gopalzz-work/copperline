@@ -533,7 +533,7 @@ This section records the additions of ticket #27. It does not claim approval.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one variable that stops the copy after a number of files. The installed program does not have it.
 - **Fuzzing:** the mode `handoff-json` reads the list. `fuzz_replay` has 48 modes.
 - **Accepted risk:** a person can change a file of the package after the check. Do the check again before you use the package. `check handoff` proves that the files are those of the review. It does not prove that the design is good.
-- **Analyzer annotations for reviewer acceptance:** 23 of `bugprone-easily-swappable-parameters` and 3 of `cppcoreguidelines-avoid-non-const-global-variables` for static objects.
+- **Analyzer annotations for reviewer acceptance:** 22 of `bugprone-easily-swappable-parameters` and 3 of `cppcoreguidelines-avoid-non-const-global-variables` for static objects.
 - **Not run locally:** Windows and macOS. The review of a person is pending. See [review of the first release](release-review.md).
 
 ## Human review record

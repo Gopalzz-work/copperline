@@ -73,7 +73,8 @@ static bool operation_fits(const char *kind, const char *operation) // NOLINT(bu
     }
     return cp_text_is(kind, CP_REVIEW_KIND_CONSTRAINTS)
         ? cp_text_is(operation, "generate_constraints")
-        : starts_with(operation, "check_");
+        : (bool)(starts_with(operation, "check_")
+                 || starts_with(operation, "simulate_"));
 }
 
 bool cp_review_check_passed(const char *kind, const char *text, size_t length)

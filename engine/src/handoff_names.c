@@ -95,19 +95,27 @@ bool cp_handoff_name_ok(const char *path)
     return false;
 }
 
-/* True if both paths are different here and equal without capital letters, up to
- * the end of one of them at a complete name. */
-static bool clash(const char *left, const char *right) // NOLINT(bugprone-easily-swappable-parameters)
+static bool is_end(char c)
 {
-    size_t i = 0U;
+    return (bool)(c == '\0' || c == '/');
+}
+
+/* True if a name in both paths, at the same place, differs only in capital
+ * letters. The names before it are the same without capital letters. */
+static bool clash(const char *left, const char *right)
+{
     bool same = true;
-    while (left[i] != '\0' && lower(left[i]) == lower(right[i])) {
+    for (size_t i = 0U; i < (size_t)CP_SHEET_FILE_CAP; ++i) {
+        const bool ends = (bool)(is_end(left[i]) && is_end(right[i]));
+        if (ends && !same) {
+            return true;
+        }
+        if (left[i] == '\0' || lower(left[i]) != lower(right[i])) {
+            return false;
+        }
         same = (bool)(same && left[i] == right[i]);
-        i++;
     }
-    const bool ends = (bool)((left[i] == '\0' || left[i] == '/')
-                             && (right[i] == '\0' || right[i] == '/'));
-    return (bool)(ends && !same);
+    return false;
 }
 
 bool cp_handoff_name_clashes(const CpHandoffFiles *files, const char *path)
