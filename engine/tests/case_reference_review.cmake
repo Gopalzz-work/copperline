@@ -62,6 +62,14 @@ cp_part_find("${out}" "cause of an affected test" review needs_review --
 cp_json_assert_eq("${out}" "part:R2" "cause of an affected test" review
   needs_review ${found_index} causes 0)
 
+# Another value of the output capacitor
+set(expected "REG1|part:C2|changed")
+cp_ref_affected(expected REG1 verification insp_diode sim_load_step)
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"part\": \"C2\"" "\"value\": 1"
+  "\"value\": 1000")
+cp_ref_changed("changed output capacitor" ${expected})
+
 # Another revision of the reference with a higher reference voltage: the same
 # items of both instances. A review of the new revision does not close them.
 set(expected "")
@@ -94,6 +102,83 @@ string(REGEX REPLACE "^{\"old\": {[^}]*}," "{" text "${text}")
 file(WRITE "${base}/case/circuit.json" "${text}")
 cp_ref_review("${base}/case" circuit.json)
 cp_ref_changed("reviewed revision" ${expected})
+
+# Another connection opens each condition, calculation, requirement and test of
+# the instance: INSTANCE, then the changed parts. A value that depends only on
+# one part, such as c1_min, stays closed if the part did not change.
+function(cp_ref_topology out_var instance requirement)
+  set(rows ${${out_var}})
+  cp_ref_affected(rows ${instance} parameter vin iload ambient)
+  cp_ref_affected(rows ${instance} calculation ratio v_set v_adj v_r2 vout
+    headroom i_divider iout p_pass p_adj p_total t_rise t_junction p_r1 i_r2
+    p_r2)
+  cp_ref_affected(rows ${instance} limit vout_range headroom_range iout_range
+    tj_range ${ARGV3})
+  if(NOT "${ARGV4}" STREQUAL "")
+    cp_ref_affected(rows ${instance} placement ${ARGV4})
+  endif()
+  cp_ref_affected(rows ${instance} requirement ${requirement})
+  cp_ref_affected(rows ${instance} verification insp_diode insp_power
+    sim_load_step bench_vout bench_heat)
+  set(${out_var} "${rows}" PARENT_SCOPE)
+endfunction()
+
+# A local edit of REG1
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"id\": \"REG1\"" "\"connections\""
+  "\"edits\": [{\"part\": \"D1\", \"pin\": \"1\", \"net\": \"ADJ\", \"reason\": \"Test\"}], \"connections\"")
+set(expected "REG1|connections:pins|changed" "REG1|part:D1|changed")
+cp_ref_topology(expected REG1 RAIL-5V)
+cp_ref_changed("local edit" ${expected})
+
+# An optional part that is not fitted any more
+cp_ref_copy()
+cp_ref_edit("${base}/case/example.json" "\"part\": \"D1\""
+  "\"record\": \"parts/diode.json\""
+  "\"fitted\": false, \"reason\": \"Test\"")
+cp_ref_changed("part that is not fitted" ${expected})
+
+# Another net of a pin in the reference, with a new review of the circuit
+function(cp_ref_new_review)
+  file(READ "${base}/case/circuit.json" text)
+  string(REGEX REPLACE "^{\"review\": {[^}]*}," "{" text "${text}")
+  file(WRITE "${base}/case/circuit.json" "${text}")
+  cp_ref_review("${base}/case" circuit.json)
+endfunction()
+cp_ref_copy()
+cp_ref_edit("${base}/case/circuit.json" "\"id\": \"C1\"" "\"net\": \"GND\""
+  "\"net\": \"ADJ\"")
+cp_ref_new_review()
+set(expected "")
+foreach(_name IN ITEMS "REG1;RAIL-5V" "REG2;RAIL-3V3")
+  list(GET _name 0 instance)
+  list(GET _name 1 requirement)
+  list(APPEND expected "${instance}|connections:pins|changed"
+    "${instance}|part:C1|changed")
+  cp_ref_topology(expected ${instance} ${requirement} c1_min place_c1)
+endforeach()
+cp_ref_changed("another net of a pin" ${expected})
+
+# A new mandatory part in a new revision
+cp_ref_copy()
+cp_ref_edit("${base}/case/circuit.json" "\"revision\"" "\"1\"" "\"2\"")
+cp_ref_edit("${base}/case/circuit.json" "\"parts\": [" "\"parts\": ["
+  "\"parts\": [{\"id\": \"R3\", \"meaning\": \"Load\", \"mandatory\": true, \"unit\": \"ohm\", \"symbols\": [\"Device:R\"], \"pins\": [{\"number\": \"1\", \"function\": \"1\", \"net\": \"OUT\"}, {\"number\": \"2\", \"function\": \"2\", \"net\": \"GND\"}], \"source\": \"ds\", \"place\": \"Test\"},")
+cp_ref_new_review()
+foreach(_id IN ITEMS REG1 REG2)
+  cp_ref_edit("${base}/case/example.json" "\"id\": \"${_id}\"" "\"parts\": ["
+    "\"parts\": [{\"part\": \"R3\", \"record\": \"parts/resistor-240r.json\", \"value\": 240, \"unit\": \"ohm\", \"tolerance_percent\": 1},")
+endforeach()
+set(expected "")
+foreach(_name IN ITEMS "REG1;RAIL-5V" "REG2;RAIL-3V3")
+  list(GET _name 0 instance)
+  list(GET _name 1 requirement)
+  list(APPEND expected
+    "${instance}|circuit:adjustable-linear-regulator|changed"
+    "${instance}|connections:pins|changed" "${instance}|part:R3|added")
+  cp_ref_topology(expected ${instance} ${requirement})
+endforeach()
+cp_ref_changed("new mandatory part" ${expected})
 
 # A changed requirement opens the conditions that cite it and their results.
 set(expected "REG2|parameter:vin|changed" "REG2|parameter:iload|changed"

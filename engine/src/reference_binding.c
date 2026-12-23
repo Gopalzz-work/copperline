@@ -12,13 +12,14 @@ const char *cp_ref_checker_id(void)
     return "copperline.reference-checker.1";
 }
 
-/* Items are in this order: the circuit, its elements without the verification
+/* Items are in this order: the circuit, its connections, its elements without the verification
  * cases, the requirements, the verification cases. Each item thus depends only
  * on earlier items. */
 static size_t item_index(const CpRefSubject *s, size_t element)
 {
     bool check = (bool)(s->pattern->elements[element].kind == CP_REF_CHECK);
-    return element + 1U + (check ? s->instance->link_count : 0U);
+    return element + (size_t)CP_REF_FIXED_ITEMS
+           + (check ? s->instance->link_count : 0U);
 }
 
 static size_t first_check(const CpRefPattern *pattern)
@@ -42,6 +43,11 @@ static CpRefItem *add_item(CpRefBoundInstance *bound, const char *kind,
     cp_text_add(&text, id);
     bound->item_count++;
     return item;
+}
+
+static const char *node_name(const CpRefPattern *pattern, int node)
+{
+    return node < 0 ? "" : pattern->elements[node].id;
 }
 
 /* The statements of the instance about one part: its use, its record and its
@@ -79,12 +85,48 @@ static uint64_t instance_digest(const CpRefSubject *s, int element)
     return 0U;
 }
 
+/* The connection set: each pin with its net, which parts are fitted, and the
+ * local edits. A value or a record of a part is not in it. */
+static void add_connections(const CpRefSubject *s, CpRefBoundInstance *bound)
+{
+    const CpRefPattern *p = s->pattern;
+    CpRefItem *item = add_item(bound, "connections", "pins");
+    for (size_t i = 0U; i < p->element_count; ++i) {
+        const CpRefElement *part = &p->elements[i];
+        if (part->kind != CP_REF_PART) {
+            continue;
+        }
+        const CpRefPartUse *use = cp_ref_use_of(s->instance, (int)i);
+        cp_part_digest_text(&item->reference, part->id);
+        cp_ref_digest_add(&item->instance,
+                          use != NULL && use->fitted ? 1U : 2U);
+        for (size_t k = part->first; k < part->first + part->count; ++k) {
+            cp_part_digest_text(&item->reference, p->pins[k].number);
+            cp_part_digest_text(&item->reference, p->pins[k].function);
+            cp_part_digest_text(&item->reference,
+                                node_name(p, p->pins[k].node));
+            cp_part_digest_text(&item->instance,
+                                node_name(p, s->result->pins[k].node));
+        }
+    }
+}
+
+/* Another connection can change each value, condition and test result. */
+static bool needs_connections(CpRefKind kind)
+{
+    return (bool)(kind == CP_REF_PARAMETER || kind == CP_REF_CALCULATION
+                  || kind == CP_REF_CHECK);
+}
+
 /* A net of a port brings its supply or load, so each operating condition
  * depends on each port. A verification case also depends on each requirement
  * that it proves. */
 static void add_needs(const CpRefSubject *s, size_t element, CpRefItem *item)
 {
     const CpRefPattern *p = s->pattern;
+    if (needs_connections(p->elements[element].kind)) {
+        cp_ref_set_add(&item->needs, 1U);
+    }
     for (size_t i = 0U; i < element; ++i) {
         if (cp_ref_set_has(&p->elements[element].needs, i)) {
             cp_ref_set_add(&item->needs, item_index(s, i));
@@ -101,7 +143,7 @@ static void add_needs(const CpRefSubject *s, size_t element, CpRefItem *item)
     }
     for (size_t i = 0U; i < s->instance->link_count; ++i) {
         if (cp_ref_set_has(&s->instance->links[i].checks, element)) {
-            cp_ref_set_add(&item->needs, first_check(p) + 1U + i);
+            cp_ref_set_add(&item->needs, first_check(p) + (size_t)CP_REF_FIXED_ITEMS + i);
         }
     }
 }
@@ -159,6 +201,7 @@ static void add_proof(const CpRefSubject *s, const CpRefLink *link,
     for (size_t i = p->element_count; i > first_check(p); --i) {
         if (cp_ref_set_has(&proof, i - 1U)) {
             cp_ref_digest_add(&item->reference, p->elements[i - 1U].digest);
+            cp_ref_set_add(&item->needs, 1U);
             add_test(s, i - 1U, &proof, item);
         }
     }
@@ -192,6 +235,7 @@ void cp_ref_binding_add(const CpRefSubject *subject, CpRefBinding *binding)
         return;
     }
     add_item(bound, "circuit", p->id)->reference = p->head_digest;
+    add_connections(subject, bound);
     add_elements(subject, bound, 0U, checks);
     for (size_t i = 0U; i < subject->instance->link_count; ++i) {
         add_link(subject, &subject->instance->links[i], bound);

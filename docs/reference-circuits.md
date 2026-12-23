@@ -45,9 +45,10 @@ See [the example](../reference-circuits/adjustable-linear-regulator/README.md): 
 | `verification` | A test: `id`, `meaning`, `method` (`calculation`, `simulation`, `bench`, `inspection` or `review`), `required_at` (`schematic` or `production`) and `covers` |
 | `review` | Optional. See [Review of a circuit](#review-of-a-circuit). |
 
+- An element cites each document of `sources`.
 - `nets`, `constants` and `calculations` can be empty or omitted. Each other array has at least one entry.
 - Each part, parameter, constant, calculation, limit and placement obligation cites its evidence with `source` and `place`. `place` is the page, table, figure or equation.
-- Each part states which parts its evidence covers. `orderable_ids` with `manufacturer` names exact parts. `symbols` names generic KiCad symbols, for example `Device:R`, and accepts each part record that has one of them in `symbols.generic`. A part can have both.
+- Each part states which parts its evidence covers. `orderable_ids` with `manufacturer` names exact parts. `symbols` names generic KiCad symbols, for example `Device:R`, and accepts each part record that has one of them in `symbols.generic`. If a part has both, the record must obey both.
 - `part` of a parameter, a constant or a limit names the part whose evidence gives the number. A change of this part then opens the item for a review.
 - Each entry of `pins` has `number`, `function` and `net`. `net` is a port, an internal net, or `null` for a pin that must stay open.
 - All entries share one set of identifiers. An entry can use only the entries before it. Thus a calculation cannot depend on itself.
@@ -183,11 +184,13 @@ For an error, `error.reason` names the problem, `error.file` the file and `error
 A check without blockers has a `binding` with the schema `copperline.reference-binding.v1`. It has one digest for the circuit side and one for the instance side of each item. Save this object in a file. After a change, give it to `--reviewed`:
 
 - `review.status` is `current` or `stale`.
-- `review.needs_review` lists each item that needs a new review: `parameter`, `constant`, `part`, `port`, `net`, `calculation`, `limit`, `placement`, `requirement` and `verification`.
+- `review.needs_review` lists each item that needs a new review: `circuit`, `connections`, `parameter`, `constant`, `part`, `port`, `net`, `calculation`, `limit`, `placement`, `requirement` and `verification`.
 - `change` is `changed`, `added` or `removed` for an item with a new content, and `affected` for an item that depends on one. `causes` names the changed items. `origin` is `reference` for a change of the circuit file and `instance` for a change of the design, a requirement or a part record.
 - `added_instances` and `removed_instances` list the instances that only one side has.
 
 For example, another value of `R2` in one instance affects the calculated output voltage, its limits, its requirement and its bench test. It does not affect the output current, the input capacitor or the other instance.
+
+`connections:pins` is the set of all pins with their nets, the fitted parts and the local edits. A change of this set can change each result. Thus it opens all parameters, calculations and tests of the instance, and the limits and requirements that depend on them. `circuit` is the text at the head of the circuit file, for example its revision. A change of this text alone opens no other item.
 
 Another net of a port can bring another supply or load. Thus it opens all parameters of the instance and the items that depend on them. A requirement also depends on its tests: a changed test, or a changed item that the test covers, opens it.
 

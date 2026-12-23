@@ -11,8 +11,10 @@
  * compares it and names each item that needs a review. It is not an approval. */
 
 enum {
-    CP_REF_ITEM_CAP = 48,
-    CP_REF_MAX_ITEMS = CP_REF_MAX_ELEMENTS + CP_REF_MAX_LINKS + 1
+    CP_REF_ITEM_CAP = 64,
+    CP_REF_FIXED_ITEMS = 2,
+    CP_REF_MAX_ITEMS = CP_REF_MAX_ELEMENTS + CP_REF_MAX_LINKS
+                       + CP_REF_FIXED_ITEMS
 };
 
 /* name is a kind and an identifier, for example calculation:vout. reference is

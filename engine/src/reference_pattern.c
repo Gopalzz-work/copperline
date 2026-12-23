@@ -638,6 +638,23 @@ static bool check_nets(const Loader *l)
     return true;
 }
 
+/* Each document is the evidence of an element. */
+static bool check_sources(const Loader *l)
+{
+    const CpRefPattern *p = l->pattern;
+    for (size_t i = 0U; i < p->source_count; ++i) {
+        bool cited = false;
+        for (size_t k = 0U; k < p->element_count; ++k) {
+            cited = (bool)(cited || p->elements[k].source == (int)i);
+        }
+        if (!cited) {
+            return cp_ref_fail(l->reader, member(l, 0, "sources"),
+                               "unused_source");
+        }
+    }
+    return true;
+}
+
 static uint64_t head_digest(const CpRefPattern *p)
 {
     uint64_t hash = 14695981039346656037ULL;
@@ -676,6 +693,7 @@ bool cp_ref_pattern_read(const CpRefReader *reader, CpRefPattern *pattern)
     if (!cp_ref_keys(reader, 0, keys, sizeof keys / sizeof keys[0])
         || !cp_ref_id(reader, 0, &id) || !cp_ref_texts(reader, 0, fields, 3U)
         || !read_sources(&l) || !read_kinds(&l) || !check_nets(&l)
+        || !check_sources(&l)
         || !read_review(&l)) {
         return false;
     }

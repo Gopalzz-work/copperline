@@ -488,6 +488,9 @@ static void test_circuit_errors(TestState *t)
          "duplicate_field", "ports[2].id"},
         {"{", "\"nets\": [", "\"nets\": [{\"id\": \"X\", \"meaning\": \"x\"},",
          "unused_net", "nets"},
+        {"{", "\"sources\": [", "\"sources\": [{\"id\": \"x\", "
+         "\"title\": \"x\", \"revision\": \"1\", \"locator\": \"x\", "
+         "\"sha256\": null},", "unused_source", "sources"},
         {"{", "\"schema\"", "schema", "invalid_json", "document"}};
     expect_errors(t, g_circuit, edits, sizeof edits / sizeof edits[0], true);
 }

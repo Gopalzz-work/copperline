@@ -518,6 +518,8 @@
       "method": "simulation",
       "required_at": "schematic",
       "covers": [
+        "C1",
+        "C2",
         "vout",
         "headroom_range"
       ]
