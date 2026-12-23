@@ -40,7 +40,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and all differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |
-| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package was not fuzzed. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
+| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package ran with 12,700 packages with random damage and the same sanitizers. A second search made one small change at a time in the four fixture packages, 27,000 in all, and an agent looked at the changes that gave the same report. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
 | Files | The check only reads. `export placement` creates a new file through the existing directory-handle functions and never replaces one. |
 | Untrusted input | A package can come from another person. Each fixed limit gives a failure or NOT CHECKED, never a pass. |
 

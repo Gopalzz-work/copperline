@@ -126,6 +126,7 @@ static void test_macros(void)
         "%AMM1*1,1,((2),0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*1,1,1/0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*4,1,900,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*4,1,3,0,0,2,0,2,2,0,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*20,1,1,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*1,1,2,0,0*00 text*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*1,1,2,0,0*1.5,1,9,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",

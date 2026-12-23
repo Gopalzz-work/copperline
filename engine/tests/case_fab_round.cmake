@@ -42,6 +42,48 @@ cp_fab_other_board("(xy 17.5 16.5)" "(xy 17.5 16)" "other triangle")
 cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "other triangle")
 cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other triangle")
 
+# Another line at the round corners of the cutout, inside of its box: a line that
+# goes back, a corner without its arc, and an arc with another middle.
+foreach(change
+    "X8000000Y12500000D01*\nG75*|X9800000Y12500000D01*\nG75*|line"
+    "X8500000Y13000000I500000J0D01*|X8000000Y13000000I500000J0D01*|end"
+    "X11000000Y12500000I0J-500000D01*|X11000000Y12500000I0J-400000D01*|middle")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 old)
+  list(GET change 1 new)
+  list(GET change 2 name)
+  cp_fab_round()
+  cp_fab_change("${p}/fab-round-Edge_Cuts.gm1" "${old}" "${new}")
+  cp_fab_check(3 "other ${name}" "${p}" --board "${board}")
+  cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "other ${name}")
+  cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "other ${name}")
+endforeach()
+
+# The top of the triangle as a curve. Its two inner points are first on the
+# straight line, and then not.
+set(corner "(xy 16 14) (xy 19 14) (xy 17.5 16.5)")
+set(open "(stroke\n\t\t\t(width 0.05)\n\t\t\t(type default)\n\t\t)\n\t\t(fill no)\n\t\t(layer \"Edge.Cuts\")")
+foreach(inner "(xy 17 14) (xy 18 14)" "(xy 17 14) (xy 18 14.1)")
+  file(COPY_FILE "${board}" "${base}/changed.kicad_pcb")
+  cp_fab_change("${base}/changed.kicad_pcb" "(gr_poly\n\t\t(pts\n\t\t\t${corner}\n\t\t)" "(gr_curve\n\t\t(pts\n\t\t\t(xy 16 14) ${inner} (xy 19 14)\n\t\t)
+\t\t${open}
+\t\t(uuid \"71000000-0000-4000-8001-000000000037\")
+\t)
+\t(gr_line\n\t\t(start 19 14)\n\t\t(end 17.5 16.5)
+\t\t${open}
+\t\t(uuid \"71000000-0000-4000-8001-000000000038\")
+\t)
+\t(gr_line\n\t\t(start 17.5 16.5)\n\t\t(end 16 14)")
+  cp_fab_round()
+  cp_fab_check(3 "curve ${inner}" "${p}" --board "${base}/changed.kicad_pcb")
+  if(inner MATCHES "14[.]1")
+    cp_fab_expect_failure("${report}" "outline" "outline_missing" "" "" "curve ${inner}")
+    cp_fab_expect_failure("${report}" "outline" "outline_extra" "" "" "curve ${inner}")
+  else()
+    cp_fab_expect_state("${report}" "outline" "pass" "curve ${inner}")
+  endif()
+endforeach()
+
 # Positions in the report are positions of the board, not of the file.
 cp_fab_other_board("(at 22.5 20)" "(at 22.5 20.4)" "moved via")
 cp_fab_expect_failure("${report}" "drill" "hole_extra" "" "board" "moved via")

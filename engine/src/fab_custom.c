@@ -8,32 +8,18 @@
 enum {
     /* The straight lines of KiCad for the round parts. */
     EDGE_STEP_NM = 6000,
-    /* The straight lines for an arc and for a curve in this file. */
-    ROUND_PARTS = 64,
     /* The distance of a point outside of the pad from its edge. */
     OUTSIDE_NM = 20000,
     /* The measured points of a line. A shape with many lines needs one of them. */
     LINE_POINTS = 4,
     MANY_LINES = 64,
-    /* The lines that one look at a shape keeps. */
-    LINES_PART = 128,
     /* The time of one line here, in steps of the other searches. */
     LINE_STEPS = 8,
     CIRCLE_POINTS = 16
 };
 
-typedef struct {
-    double x;
-    double y;
-} Point;
-
-/* Some lines of a shape, from the line with the number first. */
-typedef struct {
-    uint32_t first;
-    uint32_t count;
-    Point from[LINES_PART];
-    Point to[LINES_PART];
-} Lines;
+typedef CpFabLocal Point;
+typedef CpFabLines Lines;
 
 /* The lines of a shape, seen from one point: the distance to the nearest one,
  * and if the lines are around the point. low and high are the box of the lines. keep
@@ -75,7 +61,7 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
     view->high.x = fmax(view->high.x, fmax(a.x, b.x));
     view->high.y = fmax(view->high.y, fmax(a.y, b.y));
     Lines *keep = view->keep;
-    if (keep != NULL && view->lines >= keep->first && keep->count < (uint32_t)LINES_PART) {
+    if (keep != NULL && view->lines >= keep->first && keep->count < (uint32_t)CP_FAB_LINES_PART) {
         keep->from[keep->count] = a;
         keep->to[keep->count] = b;
         keep->count++;
@@ -109,10 +95,10 @@ static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bug
     sweep += turn > 0.0 && sweep < 0.0 ? full : 0.0;
     sweep -= turn < 0.0 && sweep > 0.0 ? full : 0.0;
     Point last = start;
-    for (int i = 1; i <= (int)ROUND_PARTS; ++i) {
-        double angle = from + sweep * (double)i / (double)ROUND_PARTS;
+    for (int i = 1; i <= (int)CP_FAB_ROUND_PARTS; ++i) {
+        double angle = from + sweep * (double)i / (double)CP_FAB_ROUND_PARTS;
         Point next = {center.x + radius * cos(angle), center.y + radius * sin(angle)};
-        next = i == (int)ROUND_PARTS ? end : next;
+        next = i == (int)CP_FAB_ROUND_PARTS ? end : next;
         see_line(view, last, next);
         last = next;
     }
@@ -121,8 +107,8 @@ static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bug
 static void see_curve(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
 {
     Point last = point_of(board, shape, 0U);
-    for (int i = 1; i <= (int)ROUND_PARTS; ++i) {
-        double t = (double)i / (double)ROUND_PARTS;
+    for (int i = 1; i <= (int)CP_FAB_ROUND_PARTS; ++i) {
+        double t = (double)i / (double)CP_FAB_ROUND_PARTS;
         Point ab = point_at(point_of(board, shape, 0U), point_of(board, shape, 1U), t);
         Point bc = point_at(point_of(board, shape, 1U), point_of(board, shape, 2U), t);
         Point cd = point_at(point_of(board, shape, 2U), point_of(board, shape, 3U), t);
@@ -220,6 +206,18 @@ static double shape_gap(const CpBoardIndex *board, const CpBoardShape *shape, Po
     return (fill && view.inside ? -view.nearest : view.nearest) - (double)shape->width / 2.0;
 }
 
+double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at,
+                          CpFabLines *lines)
+{
+    View view = view_from(at);
+    view.keep = lines;
+    if (lines != NULL) {
+        lines->count = 0U;
+    }
+    see_shape(&view, board, shape);
+    return view.nearest;
+}
+
 /* The index has a box that can be larger than a curve or a turned rectangle
  * with round corners. The box of their lines is never larger than the copper. */
 CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle)
@@ -243,10 +241,10 @@ CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *cop
         } else {
             see_shape(&view, board, shape);
         }
-        box.min.x = (int32_t)fmin((double)box.min.x, view.low.x - half);
-        box.min.y = (int32_t)fmin((double)box.min.y, view.low.y - half);
-        box.max.x = (int32_t)fmax((double)box.max.x, view.high.x + half);
-        box.max.y = (int32_t)fmax((double)box.max.y, view.high.y + half);
+        box.min.x = cp_fab_nm(fmin((double)box.min.x, view.low.x - half));
+        box.min.y = cp_fab_nm(fmin((double)box.min.y, view.low.y - half));
+        box.max.x = cp_fab_nm(fmax((double)box.max.x, view.high.x + half));
+        box.max.y = cp_fab_nm(fmax((double)box.max.y, view.high.y + half));
     }
     return box;
 }
@@ -255,8 +253,8 @@ CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *cop
 static double copper_gap(const CpBoardIndex *board, const CpBoardCopper *copper, double angle, Point at)
 {
     CpBoardCopper anchor = *copper;
-    CpBoardPoint moved = {(int32_t)lround(at.x) - copper->center.x,
-                          (int32_t)lround(at.y) - copper->center.y};
+    CpBoardPoint moved = {cp_fab_nm(at.x - (double)copper->center.x),
+                          cp_fab_nm(at.y - (double)copper->center.y)};
     CpBoardPoint turned = cp_board_rotate(moved, angle > 0.0 ? 360.0 - angle : -angle);
     CpFabLocal local = {(double)turned.x, (double)turned.y};
     anchor.outline = copper->anchor;
@@ -271,7 +269,7 @@ static double copper_gap(const CpBoardIndex *board, const CpBoardCopper *copper,
 static uint64_t shape_steps(const CpBoardShape *shape)
 {
     uint64_t lines = (uint64_t)shape->point_count
-        + ((uint64_t)shape->arc_count + 1U) * (uint64_t)ROUND_PARTS;
+        + ((uint64_t)shape->arc_count + 1U) * (uint64_t)CP_FAB_ROUND_PARTS;
     return (uint64_t)LINE_STEPS * lines;
 }
 
@@ -329,7 +327,7 @@ static bool free_at(const Free *pad, Point at)
         < (double)(OUTSIDE_NM - EDGE_STEP_NM)) {
         return true;
     }
-    CpBoardPoint point = {(int32_t)lround(at.x), (int32_t)lround(at.y)};
+    CpBoardPoint point = {cp_fab_nm(at.x), cp_fab_nm(at.y)};
     CpGerberPoint to = cp_fab_to_gerber(work->origin, point);
     CpGerberProbe probe = {to, to, 0};
     return (bool)(cp_gerber_probe_gap(&work->grid, &probe, pad->object) > 0.0);

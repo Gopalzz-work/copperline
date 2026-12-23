@@ -313,12 +313,16 @@ static CpGerberStatus outline(const Macro *macro, Fields *fields)
     }
     size_t count = (size_t)steps;
     size_t start = fields->pos;
-    double angle = 0.0;
-    for (size_t i = 0U; i < 2U * (count + 1U) + 1U; ++i) {
-        angle = next_field(macro, fields);
+    Pair first = next_pair(macro, fields);
+    Pair last = first;
+    for (size_t i = 0U; i < count; ++i) {
+        last = next_pair(macro, fields);
     }
+    double angle = next_field(macro, fields);
     size_t end = fields->pos;
-    bool ok = (bool)(!fields->failed && cp_gerber_add_shape(macro->store, true, 0));
+    /* The last point repeats the first one. */
+    bool closed = (bool)(fabs(last.x - first.x) <= 1.0 && fabs(last.y - first.y) <= 1.0);
+    bool ok = (bool)(!fields->failed && closed && cp_gerber_add_shape(macro->store, true, 0));
     fields->pos = start;
     for (size_t i = 0U; i < count && ok; ++i) {
         ok = add_turned(macro, next_pair(macro, fields), angle);

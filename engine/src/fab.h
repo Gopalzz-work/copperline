@@ -159,9 +159,8 @@ typedef struct {
     /* The shapes of the board on the outline layer. */
     uint32_t outline_shapes[CP_FAB_MAX_OUTLINE];
     size_t outline_shape_count;
+    /* The looks at a shape, a line or a side in the comparison of the outline. */
     uint64_t outline_work;
-    /* The points of all shapes and lines on both sides of the comparison. */
-    uint64_t outline_sides;
     bool outline_closed;
     CpFabLayer masks[2];
     CpFabLayer silks[2];
@@ -294,6 +293,8 @@ typedef struct {
 } CpFabLocal;
 /* The gap between the edge of a pad and a point. It is negative inside. */
 double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
+/* The whole number of a length, not outside of the largest coordinate. */
+int32_t cp_fab_nm(double value);
 /* The box of a pad on the board. */
 CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
 /* The steps of one look at all shapes of a custom pad. */
@@ -304,6 +305,25 @@ CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *cop
  * flash has no copper outside of them, also not in a hole. */
 bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
                              uint32_t object);
+enum {
+    /* The straight lines for an arc and for a curve. */
+    CP_FAB_ROUND_PARTS = 64,
+    /* The lines that one look at a shape keeps. */
+    CP_FAB_LINES_PART = 128
+};
+/* Some straight lines of a shape of the board, from the line with the number
+ * first. */
+typedef struct {
+    uint32_t first;
+    uint32_t count;
+    CpFabLocal from[CP_FAB_LINES_PART];
+    CpFabLocal to[CP_FAB_LINES_PART];
+} CpFabLines;
+/* The distance of a point from the middle of the nearest line of a shape. If
+ * lines is not NULL, it gets the lines of the shape from its member first. The
+ * shape has one point or more, and is not a circle. */
+double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at,
+                          CpFabLines *lines);
 /* The change of the size on each side of an opening of the mask or the paste. */
 typedef struct {
     int32_t x;

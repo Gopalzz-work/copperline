@@ -319,7 +319,9 @@ The check does not find these faults:
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
 - **Text, filled shapes and target marks on the outline layer:** they give failures, also in a good package. A dashed line does too.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
-- **Curves and round corners of the outline:** the check compares some points and the box of the shape, not each point.
+- **Curves and round corners of the outline:** a difference of less than 0.006 mm plus 1/1600 of the size of the curve is not found. A circle or an arc of the board is compared at some of its points.
+- **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.
+- **Free pad shapes with a negative margin:** the opening can be smaller by up to three times the margin, because a corner with a small angle goes back more than the margin.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.
 
 Copperline refuses these Gerber files, because KiCad does not write them: polygon apertures (`P`), step and repeat, aperture blocks, image rotation and mirroring. A copper, mask, paste, legend or outline file with a clear image (`%LPC*%`), or with the wrong polarity in its attributes, is read, but its image stays NOT CHECKED with the code `clear_image`.

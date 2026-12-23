@@ -183,6 +183,30 @@ foreach(change
   cp_fab_margin_board("${old}" "${new}" "${new}")
   cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "fab-margins-F_Cu.gtl" "${pad} with ${new}")
 endforeach()
+# Another shape with the same box. Its edge touches the edge of the pad, but it
+# has no copper at the corners of the pad.
+foreach(change "D10*\n%TO.P,U1,1*%|D16*\n%TO.P,U1,1*%|U1 pin 1" "D11*\n%TO.P,U1,4*%|D12*\n%TO.P,U1,4*%|U1 pin 4"
+    "D11*\n%TO.P,U1,4*%|D13*\n%TO.P,U1,4*%|U1 pin 5" "D12*\n%TO.P,U1,6*%|D13*\n%TO.P,U1,6*%|U1 pin 6")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 old)
+  list(GET change 1 new)
+  list(GET change 2 pad)
+  cp_fab_margin_file("-F_Cu.gtl" "${old}" "${new}" "other shape of ${pad}")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "" "other shape of ${pad}")
+endforeach()
+
+# A much smaller opening of the paste at a pad with negative margins: a rectangle,
+# an oval and a pad with a cut corner.
+foreach(change "D11*\nX14600000|D18*\nX14600000|U1 pin 4" "D14*\nX21200000|D12*\nX21200000|U1 pin 7"
+    "D15*\nX23400000|D12*\nX23400000|U1 pin 8")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 old)
+  list(GET change 1 new)
+  list(GET change 2 pad)
+  cp_fab_margin_file("-F_Paste.gtp" "${old}" "${new}" "smaller paste of ${pad}")
+  cp_fab_expect_reason("${report}" "openings" "opening_size" "${pad}" "smaller paste of ${pad}")
+endforeach()
+
 # The pads 4 and 5 of U3 have a ring with a hole. Fill the hole in the file. All
 # other edges stay the same. The hole of pad 5 is only between circles.
 foreach(change
@@ -239,7 +263,7 @@ foreach(change
   cp_fab_margin_file("-${name}" "${old}" "${new}" "${new} in ${name}")
   cp_fab_expect_state("${report}" "${check}" "not_checked" "${new} in ${name}")
   if(check STREQUAL "outline")
-    foreach(limit board_length board_width edge_clearance)
+    foreach(limit outline board_length board_width edge_clearance)
       cp_fab_expect_reason("${report}" "${limit}" "clear_image" "fab-margins-${name}" "${new} in ${name}")
     endforeach()
   endif()
@@ -255,4 +279,8 @@ cp_fab_expect_failure("${report}" "bom" "part_value" "U2" "" "other value")
 cp_fab_margin_board("\t\t(tenting\n\t\t\t(front yes)\n\t\t\t(back yes)" "\t\t(tenting\n\t\t\t(back yes)"
   "no setting for vias")
 cp_fab_expect_state("${report}" "openings" "pass" "no setting for vias")
+
+# A shape of a pad that is larger than each possible board.
+cp_fab_margin_board("(end 1 0.4)" "(end 1 4294967296)" "very large shape")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "" "" "very large shape")
 message(STATUS "PASS installed_fab_margins")

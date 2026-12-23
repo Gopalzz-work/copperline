@@ -5,10 +5,16 @@
 enum {
     /* KiCad calculates the points of an arc again. */
     OUTLINE_STEP_NM = 1500,
+    /* Straight lines replace a curve here and in the file. The first step is
+     * for the file. The other one is a part of the size of the curve. */
+    BEND_STEP_NM = 6000,
+    BEND_PART = 1600,
     /* The distance between two points of the comparison, and the most of them
      * on one straight line. */
     SAMPLE_NM = 100000,
-    MAX_SAMPLES = 5000
+    MAX_SAMPLES = 5000,
+    /* The time of one line of a curve, in comparisons with a side. */
+    BEND_WORK = 8
 };
 
 /* The most comparisons of a point with a side of a shape. It is a few seconds. */
@@ -20,9 +26,11 @@ typedef enum {
     ON_BOARD
 } Side;
 
+/* A line, and how far from it a point can be. */
 typedef struct {
     CpGerberPoint a;
     CpGerberPoint b;
+    int32_t step;
 } Line;
 
 static CpGerberPoint shape_point(const CpFabWork *work, const CpBoardShape *shape, uint32_t index)
@@ -36,22 +44,28 @@ static double distance(CpGerberPoint left, CpGerberPoint right)
     return hypot((double)right.x - (double)left.x, (double)right.y - (double)left.y);
 }
 
-static bool in_box(const CpGerberBox *box, CpGerberPoint at)
+static bool in_box(const CpGerberBox *box, CpGerberPoint at, int32_t step_nm)
 {
-    int64_t step = OUTLINE_STEP_NM;
+    int64_t step = step_nm;
     return (bool)((int64_t)at.x >= box->left - step && (int64_t)at.x <= box->right + step
                   && (int64_t)at.y >= box->bottom - step && (int64_t)at.y <= box->top + step);
 }
 
 /* The middle of a line of the file goes through this point. */
-static bool in_file(CpFabWork *work, CpGerberPoint at)
+static bool in_file(CpFabWork *work, CpGerberPoint at, int32_t step)
 {
     CpGerberProbe probe = {at, at, 0};
-    for (size_t i = work->outline.first; i < work->outline.end; ++i) {
+    for (size_t i = work->outline.first;
+         i < work->outline.end && work->outline_work <= MAX_WORK; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        if (object->shapes > 0U && in_box(&work->store.shapes[object->shape].box, at)
-            && cp_gerber_probe_gap(&work->grid, &probe, (uint32_t)i)
-                <= (double)OUTLINE_STEP_NM - ((double)object->width / 2.0)) {
+        const CpGerberShape *shape = &work->store.shapes[object->shape];
+        work->outline_work++;
+        if (object->shapes == 0U || !in_box(&shape->box, at, step)) {
+            continue;
+        }
+        work->outline_work += shape->count;
+        if (cp_gerber_probe_gap(&work->grid, &probe, (uint32_t)i)
+            <= (double)step - ((double)object->width / 2.0)) {
             return true;
         }
     }
@@ -62,7 +76,7 @@ static bool on_line(CpGerberPoint at, const Line *line)
 {
     CpGerberProbe point = {at, at, 0};
     CpGerberProbe other = {line->a, line->b, 0};
-    return (bool)(cp_gerber_probe_distance(&point, &other) <= (double)OUTLINE_STEP_NM);
+    return (bool)(cp_gerber_probe_distance(&point, &other) <= (double)line->step);
 }
 
 /* The product shows on which side of the line a point is. */
@@ -78,7 +92,7 @@ static bool on_arc(const CpFabWork *work, const CpBoardShape *shape, CpGerberPoi
     CpGerberPoint start = shape_point(work, shape, 0U);
     CpGerberPoint mid = shape_point(work, shape, 1U);
     CpGerberPoint end = shape_point(work, shape, 2U);
-    Line chord = {start, end};
+    Line chord = {start, end, OUTLINE_STEP_NM};
     double bx = (double)mid.x - (double)start.x;
     double by = (double)mid.y - (double)start.y;
     double cx = (double)end.x - (double)start.x;
@@ -115,6 +129,21 @@ static uint32_t straight_sides(const CpBoardShape *shape)
     return closed ? shape->point_count : 0U;
 }
 
+/* How far a point of a curve can be from the straight lines for it. */
+static int32_t bend_step(const CpBoardShape *shape)
+{
+    double width = (double)shape->box.max.x - (double)shape->box.min.x;
+    double height = (double)shape->box.max.y - (double)shape->box.min.y;
+    return cp_fab_nm((double)BEND_STEP_NM + fmax(width, height) / (double)BEND_PART);
+}
+
+static bool on_bend(const CpFabWork *work, const CpBoardShape *shape, CpGerberPoint at)
+{
+    CpFabLocal point = {(double)at.x + (double)work->origin.x, (double)work->origin.y - (double)at.y};
+    return (bool)(shape->point_count > 0U
+        && cp_fab_shape_lines(&work->board, shape, point, NULL) <= (double)bend_step(shape));
+}
+
 static bool on_shape(const CpFabWork *work, const CpBoardShape *shape, CpGerberPoint at)
 {
     uint32_t sides = straight_sides(shape);
@@ -126,26 +155,46 @@ static bool on_shape(const CpFabWork *work, const CpBoardShape *shape, CpGerberP
     if (shape->kind == CP_BOARD_SHAPE_ARC && shape->point_count > 2U) {
         return on_arc(work, shape, at);
     }
-    /* For a curve and for round corners, the box is the only comparison. */
-    bool found = (bool)(sides == 0U && shape->point_count > 0U);
+    if (sides == 0U) {
+        return on_bend(work, shape, at);
+    }
+    bool found = false;
     for (uint32_t i = 0U; i < sides && !found; ++i) {
-        Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U)};
+        Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U),
+                     OUTLINE_STEP_NM};
         found = on_line(at, &line);
     }
     return found;
 }
 
-static bool on_board(const CpFabWork *work, CpGerberPoint at)
+/* The time of one look at a shape. */
+static uint64_t shape_sides(const CpBoardShape *shape)
+{
+    uint64_t sides = shape->point_count;
+    if (straight_sides(shape) == 0U) {
+        sides += ((uint64_t)shape->arc_count + 1U) * (uint64_t)CP_FAB_ROUND_PARTS;
+        sides *= (uint64_t)BEND_WORK;
+    }
+    return sides;
+}
+
+static bool on_board(CpFabWork *work, CpGerberPoint at)
 {
     CpBoardPoint origin = work->origin;
-    for (size_t i = 0U; i < work->outline_shape_count; ++i) {
+    for (size_t i = 0U; i < work->outline_shape_count && work->outline_work <= MAX_WORK; ++i) {
         const CpBoardShape *shape = &work->board.shapes[work->outline_shapes[i]];
         CpBoardPoint low = {shape->box.min.x, shape->box.max.y};
         CpBoardPoint high = {shape->box.max.x, shape->box.min.y};
         CpGerberPoint corner = cp_fab_to_gerber(origin, low);
         CpGerberPoint other = cp_fab_to_gerber(origin, high);
         CpGerberBox box = {corner.x, corner.y, other.x, other.y};
-        if (in_box(&box, at) && on_shape(work, shape, at)) {
+        int32_t step = straight_sides(shape) == 0U ? bend_step(shape) : (int32_t)OUTLINE_STEP_NM;
+        work->outline_work++;
+        if (!in_box(&box, at, step)) {
+            continue;
+        }
+        work->outline_work += shape_sides(shape);
+        if (on_shape(work, shape, at)) {
             return true;
         }
     }
@@ -162,12 +211,10 @@ static bool follow(CpFabWork *work, const Line *line, Side side)
         double x = (double)line->a.x + part * ((double)line->b.x - (double)line->a.x);
         double y = (double)line->a.y + part * ((double)line->b.y - (double)line->a.y);
         CpGerberPoint at = {(int32_t)lround(x), (int32_t)lround(y)};
-        work->outline_work += work->outline_sides;
+        bool found = side == IN_FILE ? in_file(work, at, line->step) : on_board(work, at);
         if (work->outline_work > MAX_WORK) {
-            cp_fab_block(&work->results, CP_FAB_OUTLINE, CP_FAB_LIMIT_REACHED, "outline");
             return false;
         }
-        bool found = side == IN_FILE ? in_file(work, at) : on_board(work, at);
         if (!found) {
             CpFabFinding finding;
             cp_fab_finding_init(&finding, CP_FAB_OUTLINE,
@@ -186,7 +233,7 @@ static bool follow(CpFabWork *work, const Line *line, Side side)
 
 static bool follow_point(CpFabWork *work, CpGerberPoint at, Side side)
 {
-    Line line = {at, at};
+    Line line = {at, at, OUTLINE_STEP_NM};
     return follow(work, &line, side);
 }
 
@@ -204,6 +251,28 @@ static void follow_circle(CpFabWork *work, const CpBoardShape *shape)
     }
 }
 
+/* Follow the lines of a curve or of a shape with round parts. */
+static void follow_bend(CpFabWork *work, const CpBoardShape *shape)
+{
+    CpFabLocal zero = {0.0, 0.0};
+    CpFabLines lines;
+    lines.first = 0U;
+    bool ok = shape->point_count > 0U;
+    while (ok && work->outline_work <= MAX_WORK) {
+        work->outline_work += shape_sides(shape);
+        (void)cp_fab_shape_lines(&work->board, shape, zero, &lines);
+        for (uint32_t i = 0U; i < lines.count && ok; ++i) {
+            CpBoardPoint from = {cp_fab_nm(lines.from[i].x), cp_fab_nm(lines.from[i].y)};
+            CpBoardPoint to = {cp_fab_nm(lines.to[i].x), cp_fab_nm(lines.to[i].y)};
+            Line line = {cp_fab_to_gerber(work->origin, from), cp_fab_to_gerber(work->origin, to),
+                         bend_step(shape)};
+            ok = follow(work, &line, IN_FILE);
+        }
+        lines.first += lines.count;
+        ok = (bool)(ok && lines.count > 0U);
+    }
+}
+
 static void compare_shape(CpFabWork *work, const CpBoardShape *shape)
 {
     uint32_t sides = straight_sides(shape);
@@ -212,22 +281,17 @@ static void compare_shape(CpFabWork *work, const CpBoardShape *shape)
         follow_circle(work, shape);
         return;
     }
+    if (sides == 0U && shape->kind != CP_BOARD_SHAPE_ARC) {
+        follow_bend(work, shape);
+        return;
+    }
     for (uint32_t i = 0U; i < sides && ok; ++i) {
-        Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U)};
+        Line line = {shape_point(work, shape, i), shape_point(work, shape, i + 1U),
+                     OUTLINE_STEP_NM};
         ok = follow(work, &line, IN_FILE);
     }
     for (uint32_t i = 0U; i < shape->point_count && sides == 0U && ok; ++i) {
-        CpGerberPoint at = shape_point(work, shape, i);
-        CpGerberPoint next = shape_point(work, shape, i + 1U);
-        if (shape->kind == CP_BOARD_SHAPE_RECT) {
-            /* The middle of a side is also on a rectangle with round corners. */
-            at.x = (int32_t)(((int64_t)at.x + next.x) / 2);
-            at.y = (int32_t)(((int64_t)at.y + next.y) / 2);
-        }
-        /* The other points of a curve are not on the curve. */
-        if (shape->kind != CP_BOARD_SHAPE_CURVE || i == 0U || i + 1U == shape->point_count) {
-            ok = follow_point(work, at, IN_FILE);
-        }
+        ok = follow_point(work, shape_point(work, shape, i), IN_FILE);
     }
 }
 
@@ -243,7 +307,7 @@ static void compare_object(CpFabWork *work, const CpGerberObject *object)
         return;
     }
     for (uint32_t i = 0U; ok && i + 1U < shape->count; ++i) {
-        Line line = {points[i], points[i + 1U]};
+        Line line = {points[i], points[i + 1U], OUTLINE_STEP_NM};
         ok = follow(work, &line, ON_BOARD);
     }
 }
@@ -253,7 +317,6 @@ static bool find_shapes(CpFabWork *work, CpBoardLayer edge)
 {
     work->outline_shape_count = 0U;
     work->outline_work = 0U;
-    work->outline_sides = 0U;
     for (uint32_t i = 0U; i < work->board.counts.shapes; ++i) {
         if (work->board.shapes[i].layer != edge) {
             continue;
@@ -263,11 +326,6 @@ static bool find_shapes(CpFabWork *work, CpBoardLayer edge)
         }
         work->outline_shapes[work->outline_shape_count] = i;
         work->outline_shape_count++;
-        work->outline_sides += (uint64_t)work->board.shapes[i].point_count + 1U;
-    }
-    for (size_t i = work->outline.first; i < work->outline.end; ++i) {
-        const CpGerberObject *object = &work->store.objects[i];
-        work->outline_sides += object->shapes == 0U ? 1U : work->store.shapes[object->shape].count;
     }
     return true;
 }
@@ -275,7 +333,11 @@ static bool find_shapes(CpFabWork *work, CpBoardLayer edge)
 void cp_fab_check_board_outline(CpFabWork *work)
 {
     CpBoardLayer edge = cp_board_layer_find(&work->board, "Edge.Cuts");
-    if (!work->outline.complete || edge == CP_BOARD_NO_LAYER) {
+    if (!work->outline.complete) {
+        cp_fab_block_layer(work, CP_FAB_OUTLINE, &work->outline, "outline");
+        return;
+    }
+    if (edge == CP_BOARD_NO_LAYER) {
         cp_fab_block(&work->results, CP_FAB_OUTLINE, CP_FAB_BLOCKED_BY_FILE, "outline");
         return;
     }
@@ -290,5 +352,8 @@ void cp_fab_check_board_outline(CpFabWork *work)
     }
     for (size_t i = work->outline.first; i < work->outline.end; ++i) {
         compare_object(work, &work->store.objects[i]);
+    }
+    if (work->outline_work > MAX_WORK) {
+        cp_fab_block(&work->results, CP_FAB_OUTLINE, CP_FAB_LIMIT_REACHED, "outline");
     }
 }

@@ -11,6 +11,12 @@ enum {
     FREE_STEP_NM = 6000
 };
 
+/* The corner of a free shape has any angle. The other corners have a known one. */
+#define CUSTOM_PART 3.0
+#define CHAMFER_PART 0.5
+/* The sine of an angle that turns a pad. */
+#define TURNED 1.0e-6
+
 typedef struct {
     CpFabWork *work;
     const CpFabLayer *layer;
@@ -137,6 +143,26 @@ static Change radius_change(const CpBoardCopper *copper, CpFabMargin margin)
     return change;
 }
 
+/* A corner goes back more than the margin when the opening is smaller than the
+ * pad. This is the most of it as a part of the margin. The corner of a trapezoid
+ * goes back by the cotangent of half its angle. */
+static double acute_part(const CpBoardCopper *copper, bool turned)
+{
+    double width = (double)copper->size.x;
+    double height = (double)copper->size.y;
+    double x = fabs((double)copper->delta.x);
+    double y = fabs((double)copper->delta.y);
+    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
+        return CUSTOM_PART;
+    }
+    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID && width > 0.0 && height > 0.0) {
+        double part = fmax((hypot(width, x) + x) / width, (hypot(height, y) + y) / height);
+        return turned ? part : part - 1.0;
+    }
+    /* Two cut corners at the ends of one side can make a corner of 90 degrees. */
+    return copper->chamfer != 0U ? CHAMFER_PART : 0.0;
+}
+
 /* The box of the opening of a pad: the box of the pad with its margin. A round
  * corner makes the box of a turned pad smaller. */
 static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper *copper,
@@ -170,7 +196,8 @@ static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper
         double cut = copper->chamfer_ratio * fmin((double)copper->size.x, (double)copper->size.y);
         double most = fmax(cut, copper->round_ratio * fmin((double)copper->size.x, (double)copper->size.y));
         less += copper->chamfer != 0U ? most * fmin(across, along) : 0.0;
-        less += 3.0 * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
+        less += acute_part(copper, fmin(across, along) > TURNED)
+            * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
     }
     for (size_t i = 0U; i < (size_t)SIDES; ++i) {
         opening->least[i] = inner[i] - less - step;

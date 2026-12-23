@@ -85,6 +85,7 @@ static void measure_board(CpFabWork *work)
 
 static void block_outline(CpFabWork *work, CpFabCode reason, const char *object)
 {
+    work->outline.reason = reason;
     cp_fab_block(&work->results, CP_FAB_BOARD_LENGTH, reason, object);
     cp_fab_block(&work->results, CP_FAB_BOARD_WIDTH, reason, object);
     cp_fab_block(&work->results, CP_FAB_EDGE_CLEARANCE, reason, object);
@@ -98,6 +99,7 @@ void cp_fab_read_outline(CpFabWork *work)
     outline->first = work->store.object_count;
     outline->end = outline->first;
     outline->complete = false;
+    outline->reason = CP_FAB_BLOCKED_BY_FILE;
     work->outline_closed = false;
     if (outline->file == (size_t)CP_FAB_MAX_FILES
         || !cp_fab_load_gerber(work, outline->file, &facts)) {
