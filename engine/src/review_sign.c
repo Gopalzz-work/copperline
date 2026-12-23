@@ -12,7 +12,7 @@ const CpAuthoritySource *cp_review_authority(void)
 
 bool cp_review_person_ok(const char *name)
 {
-    return cp_authority_ssh_name_ok(name);
+    return (bool)(name != NULL && cp_authority_ssh_name_ok(name));
 }
 
 bool cp_review_sign(const char *record, const char *key, const char *hash,
