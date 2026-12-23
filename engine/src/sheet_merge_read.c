@@ -244,6 +244,11 @@ static CpKlibStatus open_container(Parser *p, const CpSexprToken *word,
         return CP_KLIB_LIMIT;
     }
     CpMergeNode *node = &p->side->nodes[index];
+    /* An object has one list of instances. */
+    if (node->ordinal > 0U
+        && cp_merge_span_is(p->side, node->word, "instances")) {
+        return CP_KLIB_MALFORMED;
+    }
     node->name = token_span(&name);
     node->span.start = (uint32_t)start;
     node->words_end = words_end.end;

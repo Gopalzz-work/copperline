@@ -461,6 +461,8 @@ static const Refusal refusals[] = {
     {"two UUIDs in one object", {"\t\t(unit 1)\n",
      "\t\t(uuid \"20000000-0000-4000-8000-000000000077\")\n"},
      "malformed_sheet"},
+    {"two lists of instances", {"\t\t(unit 1)\n", "\t\t(instances)\n"},
+     "malformed_sheet"},
     {"one UUID for two objects", {R2_ID, R1_ID}, "ambiguous_identity"},
     {"one UUID for two kinds", {WIRE_ID, R1_ID}, "ambiguous_identity"},
     {"one name for two definitions", {DEF_R, DEF_R DEF_R},
