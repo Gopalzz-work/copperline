@@ -8,7 +8,8 @@
  * Windows gives the elapsed time instead. The limits are those of the Phase 2
  * specification: 1 s to open the panel, and 10 ms for an answer. A sanitizer
  * makes each access to memory slower, so a build with one has limits that are
- * ten times larger. It asks fewer questions. The check prints its limits. */
+ * five times larger, opens the panel fewer times and asks fewer questions. The
+ * check and the command panel print the limits of the build. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,7 +36,7 @@ enum {
 #ifdef SANITIZER
     MAX_EACH = 500,
     OPENS = 10,
-    LIMIT_FACTOR = 10,
+    LIMIT_FACTOR = 5,
 #else
     MAX_EACH = 4000,
     OPENS = 20,
@@ -44,6 +45,12 @@ enum {
     OPEN_LIMIT_US = 1000000 * LIMIT_FACTOR,
     ANSWER_LIMIT_US = 10000 * LIMIT_FACTOR
 };
+
+#ifdef SANITIZER
+static const char build_name[] = "sanitizer";
+#else
+static const char build_name[] = "normal";
+#endif
 
 /* The answers of one kind of question. */
 typedef struct {
@@ -157,7 +164,7 @@ static bool name_object(CpBoardAsk ask, uint32_t i, char *text, size_t cap)
     return cp_board_text_copy(&board_index, pad->number, text + len + 1U, cap - len - 1U);
 }
 
-/* Ask about each object, or about MAX_EACH objects of a large board. */
+/* Ask about each object, or about at most MAX_EACH objects of a large board. */
 static bool ask_all(CpBoardAsk ask, uint32_t limit, FILE *out)
 {
     static const char *const names[] = {"", "part", "pad", "net"};
@@ -166,7 +173,7 @@ static bool ask_all(CpBoardAsk ask, uint32_t limit, FILE *out)
     Samples samples = {limit == 0U ? names[ask] : long_names[ask], 0U, 0L};
     uint32_t count = ask == CP_BOARD_ASK_NET ? board_index.net_count
         : (ask == CP_BOARD_ASK_PAD ? board_index.counts.pads : board_index.counts.footprints);
-    uint32_t step = count / (uint32_t)MAX_EACH + 1U;
+    uint32_t step = (count + (uint32_t)MAX_EACH - 1U) / (uint32_t)MAX_EACH;
     for (uint32_t i = 0U; i < count; i += step) {
         CpBoardQuestion question = {ask, text, 0U, limit};
         if (!name_object(ask, i, text, sizeof text) || !answer(&samples, &question, out)) {
@@ -199,6 +206,8 @@ static int ask_board(const char *path, const char *reply)
 static int write_panel(const char *path)
 {
     size_t len = panel_write(panel, sizeof panel);
+    printf("{\"what\": \"limits\", \"build\": \"%s\", \"open_us\": %d, \"answer_us\": %d}\n",
+           build_name, OPEN_LIMIT_US, ANSWER_LIMIT_US);
     return len > 0U && file_write(path, panel, len) ? 0 : 1;
 }
 
@@ -208,8 +217,6 @@ static int check_all(const char *directory)
     char reply[CP_PATH_CAP];
     Samples samples = {"open the panel", 0U, 0L};
     processor_time = true;
-    printf("{\"what\": \"limits\", \"build\": \"%s\", \"open_us\": %d, \"answer_us\": %d}\n",
-           LIMIT_FACTOR == 1 ? "normal" : "sanitizer", OPEN_LIMIT_US, ANSWER_LIMIT_US);
     if (snprintf(path, sizeof path, "%s/board-speed.kicad_pcb", directory) <= 0
         || snprintf(reply, sizeof reply, "%s/board-speed.json", directory) <= 0
         || write_panel(path) != 0) {

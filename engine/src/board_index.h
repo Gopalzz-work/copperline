@@ -146,10 +146,10 @@ typedef enum {
 
 /* The drills that remove copper from a pad or via after the board has its holes.
  * layers has the copper layers that a back drill goes through: they have no
- * copper, but a hole with the diameter size. If a via has two back drills, size is
- * the larger one for all these layers. machined is true for a counterbore
- * or a countersink. Its depth is not in the index, so its layers and its larger
- * hole are not known, and the object is in unmeasured_copper. */
+ * copper, but a hole with the diameter size. If there are two back drills, size
+ * is the larger one for all these layers. machined is true for a counterbore or a
+ * countersink. Its depth is not in the index, so its layers and its larger hole
+ * are not known, and the object is in unmeasured_copper. */
 typedef struct {
     CpBoardLayerSet layers;
     int32_t size;
