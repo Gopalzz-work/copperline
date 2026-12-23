@@ -24,7 +24,7 @@ if(NOT NINJA_EXE)
   message(FATAL_ERROR "installed_qualification requires ninja")
 endif()
 
-set(official "e432beac2668303194ba2040274f9e5efe773fc0")
+set(official "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
 set(ubuntu "0000000000000000000000000000000000000000")
 
 # Pick a reviewed candidate commit that the current default profile does not
@@ -76,11 +76,20 @@ file(WRITE "${candidate_profile}" "{
   \"schema\": \"copperline.kicad-builds.v1\",
   \"adapter\": \"kicad\",
   \"profile_id\": \"kicad-10\",
-  \"version\": \"10.0.8\",
+  \"version\": \"10.0.9\",
   \"builds\": [
     \"${official}\",
     \"${ubuntu}\",
     \"${candidate}\"
+  ],
+  \"earlier\": [
+    {
+      \"version\": \"10.0.8\",
+      \"builds\": [
+        \"e432beac2668303194ba2040274f9e5efe773fc0\",
+        \"${ubuntu}\"
+      ]
+    }
   ]
 }
 ")
@@ -122,9 +131,9 @@ cp_assert_unchanged("${profiles_before}" "${profiles_after}" "K2 default profile
 set(cur_stub "${base}/current-stub")
 set(cand_stub "${base}/candidate-stub")
 set(prerelease_stub "${base}/prerelease-stub")
-cp_install_stub("${cur_stub}" "10.0.8" "${official}")
-cp_install_stub("${cand_stub}" "10.0.8" "${candidate}")
-cp_install_stub("${prerelease_stub}" "10.0.9" "${candidate}")
+cp_install_stub("${cur_stub}" "10.0.9" "${official}")
+cp_install_stub("${cand_stub}" "10.0.9" "${candidate}")
+cp_install_stub("${prerelease_stub}" "10.0.10" "${candidate}")
 set(cur_cli "${cur_stub}/bin/kicad-cli${EXE_SUFFIX}")
 set(cand_cli "${cand_stub}/bin/kicad-cli${EXE_SUFFIX}")
 set(pre_cli "${prerelease_stub}/bin/kicad-cli${EXE_SUFFIX}")
@@ -134,7 +143,7 @@ set(pre_share "${prerelease_stub}/share/kicad")
 
 # Wrong library fingerprint candidate (valid format, different bytes).
 set(wrong_stub "${base}/wrong-fingerprint-stub")
-cp_install_stub("${wrong_stub}" "10.0.8" "${candidate}")
+cp_install_stub("${wrong_stub}" "10.0.9" "${candidate}")
 file(APPEND "${wrong_stub}/share/kicad/template/sym-lib-table" "\n")
 set(wrong_share "${wrong_stub}/share/kicad")
 set(wrong_cli "${wrong_stub}/bin/kicad-cli${EXE_SUFFIX}")
@@ -242,8 +251,8 @@ file(READ "${q1_report}" q1_json)
 cp_json_assert_eq("${q1_json}" "copperline.qualification.v1" "qualification schema" "schema")
 cp_json_assert_eq("${q1_json}" "inspect-mini" "qualification fixture" "fixture" "id")
 cp_json_assert_eq("${q1_json}" "${manifest_sha}" "qualification manifest hash" "fixture" "manifest_sha256")
-cp_json_assert_eq("${q1_json}" "10.0.8+${official}" "current exact build" "current" "build" "exact_build")
-cp_json_assert_eq("${q1_json}" "10.0.8+${candidate}" "candidate exact build" "candidate" "build" "exact_build")
+cp_json_assert_eq("${q1_json}" "10.0.9+${official}" "current exact build" "current" "build" "exact_build")
+cp_json_assert_eq("${q1_json}" "10.0.9+${candidate}" "candidate exact build" "candidate" "build" "exact_build")
 cp_json_assert_eq("${q1_json}" "fnv1a64:017782bc0b8fe57c" "current symbols fingerprint"
   "current" "library_fingerprints" "symbols")
 cp_json_assert_eq("${q1_json}" "fnv1a64:ac4e8c6b11d70a54" "current footprints fingerprint"
@@ -332,7 +341,7 @@ file(READ "${q3_report}" q3_json)
 cp_json_assert_eq("${q3_json}" "rejected" "failing prerelease qualification"
   "comparison" "qualification")
 cp_json_assert_off("${q3_json}" "failing prerelease compatible" "comparison" "compatible")
-cp_json_assert_eq("${q3_json}" "10.0.9+${candidate}" "failing prerelease exact build"
+cp_json_assert_eq("${q3_json}" "10.0.10+${candidate}" "failing prerelease exact build"
   "candidate" "build" "exact_build")
 cp_json_assert_eq("${q3_json}" "none" "failing prerelease promotion" "comparison" "promotion")
 cp_run_gate("failing-prerelease" "${q3_report}" "${base}/q3-gate.json" FALSE)

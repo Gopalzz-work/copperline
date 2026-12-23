@@ -240,13 +240,13 @@ Copperline does not check electrical or geometric rules in this step. KiCad rema
 
 ## Evidence
 
-- `unit_board_fixtures`: KiCad 10.0.8 saved the boards in `fixtures/boards/kicad-10/current`. Together they use every item that is not legacy. The board in `legacy` uses every legacy item.
+- `unit_board_fixtures`: KiCad saved the boards in `fixtures/boards/kicad-10/current`. Together they use every item that is not legacy. The board in `legacy` uses every legacy item.
 - `unit_board`: lengths, tokens, limits, cut files, unknown items, UUIDs and edits.
 - `installed_board_inspect`, `installed_board_copy`, `installed_board_edit`, `installed_board_faults`: the installed commands.
-- `installed_board_real_kicad`: KiCad keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
-- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.8, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
+- `installed_board_real_kicad`: KiCad 10.0.9 keeps an edited track when it saves the board again. Copperline and KiCad accept and refuse the same test items, for the expected reason.
+- `.github/checks/board-demos.sh`: the hosted production job gets 19 KiCad demonstration boards at a pinned commit, saves copies with KiCad 10.0.9, and reads and copies each one. The counts in each report are equal to a separate count of the lines in the file.
 - `unit_board_index`: positions, sizes and layers that KiCad 10.0.9 reports for the test board, names, nets, unused and drilled copper, repeated lists, memory limits, and 200 random changes with an update and a new index.
 - `installed_board_inspect_query`: each question, its pages and its errors with the installed command.
-- `unit_board_speed`: the speed limits for the panel.
+- `unit_board_speed`: the speed limits for the panel. In a build with a sanitizer, the limits are five times larger (5 s to open the panel and 50 ms for an answer), and the test opens the panel fewer times and asks fewer questions. The test prints the limits that it used.
 - Comparison by hand on 2026-12-23: the Python module of KiCad 10.0.9 and the index agree for all 19 demonstration boards, apart from the differences below. The comparison covers the pads, vias, tracks, zone fills, shapes, texts and parts. KiCad makes the box of an arc track larger than its copper by half the track width, and the index does not. The boxes of some arcs and polygons differ by less than 1 µm. This comparison is not an automatic test.
 - `fuzz_replay` and `engine-fuzz`: the reader and the edit in the `board` mode.

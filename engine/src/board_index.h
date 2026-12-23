@@ -146,11 +146,12 @@ typedef enum {
 
 /* The drills that remove copper from a pad or via after the board has its holes.
  * layers has the copper layers that a back drill goes through: they have no
- * copper, but a hole with the diameter size. machined is true for a counterbore
- * or a countersink. Its depth is not in the index, so its layers and its larger
- * hole are not known, and the object is in unmeasured_copper. Of two back drills
- * size is the larger one. tertiary is true when this is the tertiary_drill of the
- * file: KiCad does not use its size to find the copper that has a connection. */
+ * copper, but a hole with the diameter size. If there are two back drills, size
+ * is the larger one for all these layers. tertiary is true when that is the
+ * tertiary_drill of the file: KiCad does not use its size to find the copper that
+ * has a connection. machined is true for a counterbore or a countersink. Its
+ * depth is not in the index, so its layers and its larger hole are not known, and
+ * the object is in unmeasured_copper. */
 typedef struct {
     CpBoardLayerSet layers;
     int32_t size;
@@ -163,8 +164,8 @@ typedef struct {
  * the same number, and a pad can have no number. layers contains all layers,
  * also mask and paste. A pad with a plated hole has all copper layers, as in
  * KiCad, also when the file has only some of them. Another pad can have no
- * copper layer, for example an opening for paste. drill is 0 for a pad without a hole. zone_layers has the layers
- * where a zone connects to the pad. */
+ * copper layer, for example an opening for paste. drill is 0 for a pad without a
+ * hole. zone_layers has the layers where a zone connects to the pad. */
 typedef struct {
     CpBoardSource source;
     CpBoardText number;

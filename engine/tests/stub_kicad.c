@@ -6,6 +6,8 @@
 #else
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 #include "../src/cp_limits.h"
@@ -372,8 +374,22 @@ static bool replace_text(char *line, size_t cap, const char *from, const char *t
                            bounded_len(from, 2048U), to);
 }
 
-static bool upgrade_line(char *line, size_t cap, bool corrupt)
+/* The new format of a symbol library, with one change that a test asks for. */
+static bool upgrade_library_line(char *line, size_t cap, bool corrupt)
 {
+    if (!replace_text(line, cap, "(version 20231120)", "(version 20251024)")
+        || !replace_text(line, cap, "(version 20241209)", "(version 20251024)")) {
+        return false;
+    }
+    return (bool)(!corrupt
+                  || replace_text(line, cap, "(number \"1\"", "(number \"9\""));
+}
+
+static bool upgrade_line(char *line, size_t cap, bool library, bool corrupt) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (library) {
+        return upgrade_library_line(line, cap, corrupt);
+    }
     if (!replace_text(line, cap, "(version 20231120)", "(version 20260306)")) {
         return false;
     }
@@ -381,7 +397,7 @@ static bool upgrade_line(char *line, size_t cap, bool corrupt)
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool copy_upgrade_lines(FILE *in, FILE *out, bool corrupt)
+static bool copy_upgrade_lines(FILE *in, FILE *out, bool library, bool corrupt)
 {
     char line[2048];
     for (unsigned i = 0U; i < 4096U; ++i) {
@@ -391,7 +407,7 @@ static bool copy_upgrade_lines(FILE *in, FILE *out, bool corrupt)
         if (find_text(line, "\n") == NULL && feof(in) == 0) {
             return false;
         }
-        if (!upgrade_line(line, sizeof line, corrupt) || fputs(line, out) == EOF) {
+        if (!upgrade_line(line, sizeof line, library, corrupt) || fputs(line, out) == EOF) {
             return false;
         }
     }
@@ -426,12 +442,12 @@ static int open_upgrade(UpgradeFiles *files, const char *path)
     return 2;
 }
 
-static int rewrite_upgrade_file(const char *path, bool corrupt)
+static int rewrite_upgrade_file(const char *path, bool library, bool corrupt) // NOLINT(bugprone-easily-swappable-parameters)
 {
     UpgradeFiles files = {NULL, NULL, {0}};
     int status = open_upgrade(&files, path);
     if (status == 0) {
-        bool copied = copy_upgrade_lines(files.in, files.out, corrupt);
+        bool copied = copy_upgrade_lines(files.in, files.out, library, corrupt);
         bool in_ok = fclose(files.in) == 0;
         bool out_ok = fclose(files.out) == 0;
         if (!copied || !in_ok || !out_ok) {
@@ -886,7 +902,9 @@ static int apply_upgrade_stage_modes(const char *directory,
 
 static int run_upgrade_stub(const char *directory, int argc, char **argv)
 {
-    if (argc != 4 || !cp_text_is(argv[1], "sch") || !cp_text_is(argv[2], "upgrade")) {
+    bool library = (bool)(argc == 4 && cp_text_is(argv[1], "sym"));
+    if (argc != 4 || (!library && !cp_text_is(argv[1], "sch"))
+        || !cp_text_is(argv[2], "upgrade")) {
         return 2;
     }
     if (marker_present(directory, "stub-create-destination")
@@ -933,8 +951,9 @@ static int run_upgrade_stub(const char *directory, int argc, char **argv)
     if (marker_present(directory, "stub-upgrade-noop")) {
         return print_line("Schematic file was not updated");
     }
-    bool corrupt = marker_present(directory, "stub-upgrade-corrupt");
-    if (rewrite_upgrade_file(argv[3], corrupt) != 0) {
+    bool corrupt = marker_present(directory, library
+        ? "stub-upgrade-corrupt-library" : "stub-upgrade-corrupt");
+    if (rewrite_upgrade_file(argv[3], library, corrupt) != 0) {
         return 2;
     }
     return print_line("Successfully saved schematic file using the latest format");
@@ -962,9 +981,89 @@ static int run_version_probe(const char *directory, int argc, char **argv)
     return 2;
 }
 
+#ifndef COPPERLINE_TEST_WINDOWS
+/* Record the SIGPIPE disposition that the engine passed to this child. */
+static bool record_sigpipe(void)
+{
+    char path[CP_PATH_CAP] = {0};
+    if (cp_platform_env_get("COPPERLINE_TEST_SIGPIPE_LOG", path,
+                            sizeof path) != CP_ENV_OK) {
+        return true;
+    }
+    struct sigaction action;
+    if (sigaction(SIGPIPE, NULL, &action) != 0) {
+        return false;
+    }
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fputs(action.sa_handler == SIG_IGN ? "ignored\n" : "default\n",
+                    file) != EOF;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+static void exec_readerless(int writer, bool ignore, char **command)
+{
+    struct sigaction action = {0};
+    sigset_t pipe_set;
+    action.sa_handler = ignore ? SIG_IGN : SIG_DFL;
+    if (sigaction(SIGPIPE, &action, NULL) == 0 && sigemptyset(&pipe_set) == 0
+        && sigaddset(&pipe_set, SIGPIPE) == 0
+        && sigprocmask(SIG_UNBLOCK, &pipe_set, NULL) == 0 // NOLINT(concurrency-mt-unsafe)
+        && dup2(writer, STDOUT_FILENO) == STDOUT_FILENO
+        && close(writer) == 0 && execv(command[0], command) != 0) {
+        _exit(126);
+    }
+    _exit(125);
+}
+
+/* Run a command whose stdout is a pipe that has no reader. Set the inherited
+ * SIGPIPE disposition so that the result does not depend on the CI host.
+ * Close the read end before the fork. Then the command cannot write while the
+ * parent still holds a reader. Report how the command ended as "exit N" or
+ * "signal N". */
+static int run_readerless(const char *disposition, char **command)
+{
+    bool ignore = cp_text_is(disposition, "ignore");
+    int ends[2] = {-1, -1};
+    if ((!ignore && !cp_text_is(disposition, "default")) || pipe(ends) != 0) {
+        return 2;
+    }
+    if (close(ends[0]) != 0) {
+        (void)close(ends[1]);
+        return 2;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        exec_readerless(ends[1], ignore, command);
+    }
+    bool closed = (bool)(close(ends[1]) == 0);
+    int status = 0;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || !closed) {
+        return 2;
+    }
+    char line[32] = {0};
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, WIFEXITED(status) ? "exit " : "signal ");
+    cp_text_uint(&text, (unsigned long long)(unsigned int)(WIFEXITED(status)
+        ? WEXITSTATUS(status) : WTERMSIG(status)));
+    return (bool)(!text.failed && print_line(line) == 0) ? 0 : 2;
+}
+#endif
+
 static int run_stub(const char *directory, int argc, char **argv)
 {
     int status = 0;
+#ifndef COPPERLINE_TEST_WINDOWS
+    if (!record_sigpipe()) {
+        return 2;
+    }
+#endif
     if (run_control_modes(directory, argv[0], argc, argv, &status)) {
         return status;
     }
@@ -972,7 +1071,8 @@ static int run_stub(const char *directory, int argc, char **argv)
         return status;
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2
-        && cp_text_is(argv[1], "sch")) {
+        && (cp_text_is(argv[1], "sch") || (cp_text_is(argv[1], "sym")
+            && argc >= 3 && cp_text_is(argv[2], "upgrade")))) {
         int upgrade_status = run_upgrade_stub(directory, argc, argv);
 #ifndef COPPERLINE_TEST_WINDOWS
         if (upgrade_status == 0 && argc == 4
@@ -983,6 +1083,40 @@ static int run_stub(const char *directory, int argc, char **argv)
         return upgrade_status;
     }
     return run_version_probe(directory, argc, argv);
+}
+
+/* kicad-cli sym export svg --output=DIRECTORY --symbol=NAME LIBRARY. Without a
+ * marker file the command is not available. */
+static int export_svg(const char *directory, char **argv)
+{
+    static const char output[] = "--output=";
+    static const char symbol[] = "--symbol=";
+    char name[CP_NAME_CAP];
+    char path[CP_PATH_CAP];
+    if (marker_present(directory, "stub-svg-empty")) {
+        return 0;
+    }
+    if (!marker_present(directory, "stub-svg")
+        || find_text(argv[4], output) != argv[4]
+        || find_text(argv[5], symbol) != argv[5]
+        || cp_platform_path_kind(argv[6]) != CP_FS_FILE) {
+        return 2;
+    }
+    CpText text;
+    cp_text_init(&text, name, sizeof name);
+    cp_text_add(&text, argv[5] + sizeof symbol - 1U);
+    cp_text_add(&text, "_unit1.svg");
+    if (text.failed
+        || !cp_path_join(path, argv[4] + sizeof output - 1U, name)) {
+        return 2;
+    }
+    /* KiCad writes the time here. The path is different in each run too. */
+    char drawing[CP_PATH_CAP + 64];
+    cp_text_init(&text, drawing, sizeof drawing);
+    cp_text_add(&text, "<svg>\n<title>SVG Image date ");
+    cp_text_add(&text, path);
+    cp_text_add(&text, " </title>\n</svg>\n");
+    return text.failed ? 2 : write_stub_text(path, drawing);
 }
 
 int main(int argc, char **argv)
@@ -997,12 +1131,21 @@ int main(int argc, char **argv)
         cp_platform_sleep_ms(30000U);
         return 0;
     }
+#ifndef COPPERLINE_TEST_WINDOWS
+    if (argc >= 4 && cp_text_is(argv[1], "--readerless-pipe")) {
+        return run_readerless(argv[2], argv + 3);
+    }
+#endif
     char directory[CP_PATH_CAP];
     if (!cp_path_dirname(directory, argv[0])) {
         if (fputs("Stub cannot resolve its directory.\n", stderr) == EOF) {
             return 1;
         }
         return 2;
+    }
+    if (argc == 7 && cp_text_is(argv[1], "sym")
+        && cp_text_is(argv[3], "svg")) {
+        return export_svg(directory, argv);
     }
     return run_stub(directory, argc, argv);
 }
