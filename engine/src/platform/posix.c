@@ -1993,7 +1993,7 @@ static void guard_stop(const EndGuard *guard)
 #ifdef COPPERLINE_PLATFORM_LINUX
 /* A limit that is lower already stays, because only root can raise it. A child
  * that ended already has no limits to set. */
-static bool lower_limit(pid_t pid, int resource, rlim_t bytes)
+static bool lower_limit(pid_t pid, int resource, rlim_t bytes) // NOLINT(bugprone-easily-swappable-parameters)
 {
     struct rlimit limit = {0, 0};
 #ifdef COPPERLINE_TEST_FAULTS

@@ -164,7 +164,7 @@ endif()
 cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli;copperline-discovery-probe;copperline-test-engine-wrapper")
 # An old CTest does not look for these programs, so this looks for each one.
 execute_process(COMMAND "${CTEST_COMMAND}" --test-dir "${sbin_build}"
-  -R "^installed_tested_builds$" --show-only=json-v1
+  -R "^installed_tested_builds$" -FA ".*" --show-only=json-v1
   OUTPUT_VARIABLE shown RESULT_VARIABLE shown_result)
 if(NOT shown_result EQUAL 0)
   message(FATAL_ERROR "CTest does not show the short case: ${shown_result}")
