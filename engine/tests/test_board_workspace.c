@@ -61,7 +61,7 @@ static void test_sizes(const char *path, size_t len)
         check(board.len == len && board.capacity == len + cases[i].expected, "free bytes");
         check(offset >= board.capacity && offset < board.capacity + 16U
               && offset % 16U == 0U, "index position");
-        check(board.index_size == len + len / 2U + (size_t)CP_BOARD_INDEX_BASE, "index size");
+        check(board.index_size == len * 4U + (size_t)CP_BOARD_INDEX_BASE, "index size");
         check(board.hash == plain.hash, "hash");
         memset(board.data + board.len, 0x55, board.capacity - board.len);
         memset(board.index, 0xAA, board.index_size);
