@@ -100,7 +100,7 @@ static const Text codes[CP_STRESS_CODE_COUNT] = {
     [CP_STRESS_CODE_CLAMP_LEVEL] = {"clamp_below_supply",
         "The clamp voltage is inside the normal voltage range of the net, so the clamp also conducts without a fault."},
     [CP_STRESS_CODE_SUPPLY_PIN] = {"missing_supply_pin",
-        "The rail model does not say which supply this signal pin has, and the fault changes a supply of its part."},
+        "The rail model does not say which supply this pin has, or what the pin takes without it, and the fault changes a supply of its part."},
     [CP_STRESS_CODE_NEGATIVE_LIMIT] = {"negative_limit",
         "The highest permitted value is negative. State the limit as a range with the sign of the applied value."},
     [CP_STRESS_CODE_OTHER_SOURCE] = {"other_source",

@@ -156,7 +156,9 @@ The check follows the fault from net to net:
 
 **Each pin on each reached net gets a result, not only the regulator.** The part on which a surge, a discharge, a reverse input or an open pin starts also gets one. Only a shorted part does not, because it has failed. A pin without a statement is `no_withstand` and does not pass. A signal that a powered driver feeds into a part without a supply is examined with `unpowered_max` of the rail model. If the pin is on a rail that keeps its supply, the voltage of the rail is the level.
 
-A passive pin needs no port in the rail model. If its part has more than two pins, and the fault takes or raises a supply of the part, the pin can take current from a signal or give the raised voltage to it. The result `back_power` is then `missing_supply_pin`. To close it, give the pin a port in the rail model. If it has no logic levels, for example a pin of a protection array, `exclusions` can have the `component` and the `pin` with the reason.
+A passive pin needs no port in the rail model. If its part has more than two pins, and the fault takes or raises a supply of the part, the pin can take current from a signal or from another rail, or give the raised voltage to a signal. The current of a load in the rail model is that of normal operation, so it does not answer this. The result `back_power` is then `missing_supply_pin`. To close it, give the pin a port in the rail model. If it has no logic levels, for example a pin of a protection array, `exclusions` can have the `component` and the `pin` with the reason.
+
+These pins count as a supply of a part: an input of a source, a `power_in` pin with a load, each load on a rail, and each load with a stated current. A load on a signal with only `no_load` does not count. Thus a part that takes its supply from a signal needs a stated current or the pin type `power_in`. If a part has several supplies and loses one, the check does not examine what its other `power_in` pins feed into it.
 
 In a short of a signal, each output on the net gives a current and needs a `current_limit`. A short between two rails that do not feed each other is `no_effect_model`.
 
@@ -290,7 +292,7 @@ Each result has a stable `id`. The same input gives the same bytes. If two resul
 | `barrier_without_input` | This barrier blocks one direction, and the rail model does not say which pin is its input. |
 | `no_ambient_requirement` | No requirement states the ambient temperature of this operating case, so the range of the model has no comparison. |
 | `excluded_net` | The rail model excludes this net, so Copperline does not know what its pins can give or take during a fault. The model must exclude the net with a reason. |
-| `missing_supply_pin` | The rail model does not say which supply this signal pin has, and the fault changes a supply of its part. |
+| `missing_supply_pin` | The rail model does not say which supply this pin has, or what the pin takes without it, and the fault changes a supply of its part. |
 
 ### Results that do not apply
 
