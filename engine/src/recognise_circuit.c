@@ -60,16 +60,6 @@ bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net)
     return (bool)(net < c->board->net_count && c->board->nets[net].pad_count > 1U);
 }
 
-uint32_t cp_rc_net_pads(const CpRcCircuit *c, uint32_t net)
-{
-    return net < c->board->net_count ? c->board->nets[net].pad_count : 0U;
-}
-
-uint32_t cp_rc_net_pad(const CpRcCircuit *c, uint32_t net, uint32_t at)
-{
-    return c->board->net_items[c->board->nets[net].first_item + at].index;
-}
-
 uint32_t cp_rc_pad_bits(const CpRcCircuit *c, uint32_t pad)
 {
     return c->r->pins[pad];
@@ -206,6 +196,18 @@ bool cp_rc_same_sheet(const CpRcCircuit *c, uint32_t left, uint32_t right)
     a.len = sheet_length(c, a);
     b.len = sheet_length(c, b);
     return (bool)(a.len > 0U && cp_board_text_equal(c->board, a, b));
+}
+
+uint64_t cp_rc_pad_area(const CpRcCircuit *c, uint32_t pad)
+{
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    if (item->copper_count == 0U) {
+        return 0U;
+    }
+    const CpBoardCopper *copper = &c->board->copper[item->first_copper];
+    uint64_t x = copper->size.x > 0 ? (uint64_t)copper->size.x : 0U;
+    uint64_t y = copper->size.y > 0 ? (uint64_t)copper->size.y : 0U;
+    return x * y;
 }
 
 uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right)
@@ -510,6 +512,8 @@ void cp_rc_match_fact(CpRcCircuit *c, const char *text, CpRcItem a, CpRcItem b, 
     if (match->fact_count < (size_t)CP_RECOG_FACTS) {
         (void)cp_copy(match->facts[match->fact_count], (size_t)CP_RECOG_FACT_CAP, c->last_fact);
         match->fact_count++;
+    } else {
+        cp_rc_match_missing(c, "There is more evidence than the result can record.", cp_rc_item_none());
     }
 }
 

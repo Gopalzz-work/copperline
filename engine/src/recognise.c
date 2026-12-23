@@ -95,6 +95,7 @@ bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *se
     if (!fits(board, error)) {
         return false;
     }
+    cp_rc_circuit_order(&c);
     cp_rc_circuit_identify(&c);
     result->design_hash = hash_design(&c);
     cp_rc_circuit_read_pins(&c);

@@ -6,6 +6,7 @@ copperline_part(recognise
     engine/src/recognise_guard.c
     engine/src/recognise_identity.c
     engine/src/recognise_name.c
+    engine/src/recognise_order.c
     engine/src/recognise_pair.c
     engine/src/recognise_part.c
     engine/src/recognise_pin.c

@@ -11,6 +11,7 @@ enum {
     LANE_BITS = 8,
     LANE_EXTRA = 3, /* Two strobe nets and one mask net. */
     LINE_PARTS = 2,
+    LOADS = 4,             /* On one net of a crystal. */
     OTHER_NETS = 8,        /* Of one oscillator. */
     OTHER_CONNECTORS = 32, /* Of the 64 objects of an obligation. */
     MARK_USED = 1,
@@ -73,11 +74,14 @@ typedef struct {
     bool two_outputs;  /* An oscillator module with a differential output. */
 } Crystal;
 
-/* The load capacitor on a net, or CP_BOARD_NONE. */
-static uint32_t load_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t *ground)
+/* The next load capacitor on a net from the pad at the place at, or
+ * CP_BOARD_NONE. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t load_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t *at, uint32_t *ground)
 {
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
+    for (uint32_t i = *at; i < pads; ++i) {
+        *at = i + 1U;
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
         uint32_t other = cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR
             ? cp_rc_part_across(c, part, net) : CP_BOARD_NONE;
@@ -190,16 +194,30 @@ static void add_other_nets(CpRcCircuit *c, const Crystal *x)
     }
 }
 
+/* Name all load capacitors of one net. */
+static void add_loads(CpRcCircuit *c, uint32_t net)
+{
+    uint32_t ground = CP_BOARD_NONE;
+    uint32_t at = 0U;
+    uint32_t part = load_capacitor(c, net, &at, &ground);
+    for (size_t i = 0U; i < (size_t)LOADS && part != CP_BOARD_NONE; ++i) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(part));
+        part = load_capacitor(c, net, &at, &ground);
+    }
+    if (part != CP_BOARD_NONE) {
+        cp_rc_match_missing(c, "$1 has more load capacitors than the obligations name.",
+                            cp_rc_item_net(net));
+    }
+}
+
 /* The parts and nets with the oscillator copper. The output of a module is
  * another trace, with the obligations of a clock or of a pair. */
 static void add_oscillator(CpRcCircuit *c, const Crystal *x)
 {
     cp_rc_draft_begin(c);
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->part));
-    for (size_t i = 0U; i < 2U; ++i) {
-        if (x->loads[i] != CP_BOARD_NONE) {
-            cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x->loads[i]));
-        }
+    for (size_t i = 0U; i < 2U && !x->module; ++i) {
+        add_loads(c, x->nets[i]);
     }
     for (size_t i = 0U; i < 2U && !x->module; ++i) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(x->nets[i]));
@@ -211,29 +229,18 @@ static void add_oscillator(CpRcCircuit *c, const Crystal *x)
  * of their references. */
 static void add_other_connectors(CpRcCircuit *c)
 {
-    uint32_t list[OTHER_CONNECTORS];
     size_t count = 0U;
     bool more = false;
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         if (cp_rc_class_of(c, part) != CP_RC_PART_CONNECTOR || cp_rc_connector_by_name(c, part)) {
             continue;
         }
-        size_t at = count;
-        while (at > 0U && cp_rc_part_before(c, part, list[at - 1U])) {
-            at--;
+        if (count < (size_t)OTHER_CONNECTORS) {
+            cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(part));
         }
-        more = (bool)(more || count == (size_t)OTHER_CONNECTORS);
-        size_t last = count < (size_t)OTHER_CONNECTORS ? count : (size_t)OTHER_CONNECTORS - 1U;
-        for (size_t i = last; i > at; --i) {
-            list[i] = list[i - 1U];
-        }
-        if (at < (size_t)OTHER_CONNECTORS) {
-            list[at] = part;
-        }
-        count += count < (size_t)OTHER_CONNECTORS ? 1U : 0U;
-    }
-    for (size_t i = 0U; i < count; ++i) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(list[i]));
+        more = (bool)(more || count >= (size_t)OTHER_CONNECTORS);
+        count++;
     }
     if (more) {
         cp_rc_match_missing(c, "More connectors with an unusual reference are on the board than the obligation can name.",
@@ -347,7 +354,8 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
         x.net_count = 1U;
     }
     for (size_t i = 0U; usable && !module && i < 2U; ++i) {
-        x.loads[i] = load_capacitor(c, x.nets[i], &x.ground);
+        uint32_t at = 0U;
+        x.loads[i] = load_capacitor(c, x.nets[i], &at, &x.ground);
     }
     bool reached = (bool)(usable && reaches_chip(c, &x));
     bool loads = (bool)(x.loads[0] != CP_BOARD_NONE && x.loads[1] != CP_BOARD_NONE);
@@ -369,7 +377,8 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
 
 void cp_rc_find_crystals(CpRcCircuit *c)
 {
-    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints && !c->failed; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         if (cp_rc_class_of(c, part) == CP_RC_PART_CRYSTAL) {
             check_crystal(c, part);
         }
@@ -636,7 +645,8 @@ static size_t sort_parts(const CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS])
 {
     size_t count = 0U;
     size_t gap = 1U;
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         if (cp_rc_class_of(c, part) == CP_RC_PART_IC
             && cp_rc_part_of(c, part)->pad_count >= (uint32_t)LANE_PADS) {
             list[count] = part;
@@ -764,7 +774,8 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
 static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
 {
     bool reset = (bool)(kind == CP_RECOG_RESET);
-    for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
+    for (uint32_t n = 0U; n < c->board->net_count && !c->failed; ++n) {
+        uint32_t net = cp_rc_net_at(c, n);
         Line line = {kind, bit, CP_BOARD_NONE, false, false, CP_BOARD_NONE, CP_BOARD_NONE, 0U};
         if (!is_signal(c, net) || marked(c, net)) {
             continue;

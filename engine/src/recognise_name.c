@@ -381,11 +381,26 @@ static bool about_power(const char *net)
                             " FAULT* FLT* MON* ADC* CTRL* CTL* DIV* STAT* ALERT* INT~ VREF* REF* ");
 }
 
+/* True if a word ends with "GND", such as "HVGND". */
+static bool ends_with_gnd(const char *net)
+{
+    char word[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    size_t len = length(net);
+    for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
+        size_t end = length(word);
+        if (end > 3U && cp_rc_name_starts(&word[end - 3U], "GND")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool cp_rc_name_ground(const char *net)
 {
     return (bool)(!about_power(net)
-                  && cp_rc_name_has(net, " GND* AGND* DGND* PGND* SGND* CGND* EGND* VSS* AVSS* DVSS*"
-                                      " 0V GROUND EARTH CHASSIS* SHIELD* "));
+                  && (ends_with_gnd(net) || cp_rc_name_has(net, " GND* AGND* DGND* PGND* SGND* CGND* EGND* VSS* AVSS* DVSS*"
+                                      " 0V GROUND EARTH CHASSIS* SHIELD* ")));
 }
 
 /* A voltage such as "3V3", "+12V", "1.8V" or "-5V". */

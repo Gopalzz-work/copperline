@@ -154,10 +154,13 @@ static bool other_name(const CpRcCircuit *c, uint32_t net)
                   && !cp_rc_name_polarity(cp_rc_name_member(name), &polarity));
 }
 
-/* True if the pins or nets say that the first net is the negative one. */
+/* True if the names of the nets say that the first net is the negative one. If
+ * they do not show a polarity, the names of the pins decide. An IC can swap the
+ * two lines, so its pins can have the other polarity. */
 static bool reversed(const CpRcCircuit *c, uint32_t first, uint32_t second)
 {
-    return (bool)(partner_by_pins(c, second) == first || partner_by_name(c, second) == first);
+    return (bool)(partner_by_name(c, second) == first
+                  || (partner_by_name(c, first) != second && partner_by_pins(c, second) == first));
 }
 
 /* Add the next step. crossed is true if its first net goes on from the second
@@ -478,7 +481,8 @@ static bool write_pair(CpRcCircuit *c, const Chain *chain)
 
 void cp_rc_find_pairs(CpRcCircuit *c)
 {
-    for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
+    for (uint32_t n = 0U; n < c->board->net_count && !c->failed; ++n) {
+        uint32_t net = cp_rc_net_at(c, n);
         Chain chain = {0};
         bool by_pins = false;
         if (!free_signal(c, net)) {
@@ -489,7 +493,8 @@ void cp_rc_find_pairs(CpRcCircuit *c)
             other = partner_by_pins(c, net);
             by_pins = true;
         }
-        if (other == CP_BOARD_NONE || (by_pins && (other_name(c, net) || other_name(c, other)))) {
+        if (other == CP_BOARD_NONE || (by_pins && partner_by_name(c, other) == net)
+            || (by_pins && (other_name(c, net) || other_name(c, other)))) {
             continue;
         }
         chain.nets[0][0] = net;

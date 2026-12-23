@@ -326,6 +326,12 @@ static const RecogniseCase *find_case(const char *name)
             return &recognise_circuits[i];
         }
     }
+    for (unsigned i = 0U; i < recognise_decoy_count; ++i) {
+        if (strcmp(recognise_decoys[i].name, name) == 0) {
+            return &recognise_decoys[i];
+        }
+    }
+    check(false, name, "no circuit has this name");
     return &recognise_circuits[0];
 }
 
@@ -611,6 +617,88 @@ static void test_incomplete(void)
     check(run(source, &set) && result.match_count > 0U
               && strstr(result.matches[0].missing, "source") != NULL,
           "incomplete", "the source of another transistor is used");
+}
+
+static bool a_match_says(const char *text)
+{
+    for (size_t i = 0U; i < result.match_count; ++i) {
+        if (strstr(result.matches[i].missing, text) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Run a circuit with more parts than an obligation can name. The result must say
+ * so. Without the additional parts it must not. */
+static void check_crowded(const char *circuit, const char *text)
+{
+    const char *source = find_case(circuit)->board;
+    check(run(source, &set) && !a_match_says(text), circuit, text);
+    ADD_LARGE("%s", source);
+    check(run(large, &set) && a_match_says(text), circuit, text);
+    large_used = 0U;
+}
+
+static bool a_match_shows(const char *fact)
+{
+    for (size_t i = 0U; i < result.match_count; ++i) {
+        for (size_t k = 0U; k < result.matches[i].fact_count; ++k) {
+            if (strcmp(result.matches[i].facts[k], fact) == 0) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* The facts name each part of a loop, also those of a second loop. */
+static void test_facts(void)
+{
+    static const char *const items[][3] = {
+        {"charger with four transistors", "Q2 switches SW1.", "Q4 switches SW2."},
+        {"converter with four transistors in parallel", "Q1 switches SW.", "Q5 switches SW."},
+        {"step-up converter with two outputs", "D2 switches SW.",
+         "C3 connects VAUX to ground beside the switch."},
+        {"two monitors at one shunt", "U1.3 measures at VBATT_IN.", "U2.4 measures at +24V."},
+        {"gate driver with one output for each direction",
+         "It connects to the gate Q1.1 through R1.", "It connects to the gate Q1.1 through R2."}
+    };
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        check(run(find_case(items[i][0])->board, NULL) && a_match_shows(items[i][1])
+                  && a_match_shows(items[i][2]), items[i][0], "a fact is missing");
+    }
+    /* An IC with one ground connects the two sides. An unknown one only can. */
+    check(run(find_case("a driver between the two sides makes an isolator only possible")->board, NULL)
+              && a_match_says("Other parts connect the two sides of U1."),
+          "driver between the two sides", "the text is wrong");
+}
+
+/* No limit removes an object without a text. */
+static void test_crowded(void)
+{
+    large_used = 0U;
+    for (unsigned i = 100U; i < 133U; ++i) {
+        ADD_LARGE("Q%u|Package_SO:PowerPAK|N\n.1|S|passive|SW\n.4|G|input|TG\n.5|D|passive|+48V\n", i);
+    }
+    check_crowded("converter with four transistors in parallel", "More than 32 transistors");
+    for (unsigned i = 100U; i < 103U; ++i) {
+        ADD_LARGE("U%u|Package_TO_SOT_SMD:SOT-23-5|INA0024\n.2|GND|power_in|GND\n", i);
+        ADD_LARGE(".3|IN+|input|VBATT_IN\n.4|IN-|input|+24V\n.5|VS|power_in|+3V3\n");
+    }
+    check_crowded("two monitors at one shunt", "More than four ICs measure at R1");
+    ADD_LARGE("J9|Connector:Conn_01x40|X\n");
+    for (unsigned i = 1U; i <= 40U; ++i) {
+        ADD_LARGE(".%u|P|passive|+24V\n", i);
+    }
+    check_crowded("protection of a supply with twelve connector pins", "more connector pins");
+    for (unsigned i = 100U; i < 103U; ++i) {
+        ADD_LARGE("C%u|Capacitor_SMD:C_0402|2p\n.1||passive|X2\n.2||passive|GND\n", i);
+    }
+    check_crowded("crystal with two load capacitors at one pin", "X2 has more load capacitors");
+    ADD_LARGE("D9|Diode_SMD:D_SOD-123|SCHOTTKY\n.1|K|passive|+24V\n.2|A|passive|SW\n");
+    ADD_LARGE("C9|Capacitor_SMD:C_0805|10u\n.1||passive|+24V\n.2||passive|GND\n");
+    check_crowded("step-up converter with two outputs", "more than two supplies");
 }
 
 /* A capacitor that is not fitted is no evidence and gets no obligation. */
@@ -925,6 +1013,8 @@ static void test_nets(void)
     for (size_t i = 0U; i < sizeof signals / sizeof signals[0]; ++i) {
         check(!cp_rc_name_supply(signals[i]) && !cp_rc_name_ground(signals[i]), "signal", signals[i]);
     }
+    check(cp_rc_name_ground("HVGND") && cp_rc_name_ground("/HVGND") && !cp_rc_name_ground("HVGNDX"),
+          "ground", "HVGND");
     check(cp_rc_name_ground("GND") && cp_rc_name_ground("AGND") && !cp_rc_name_ground("GND_DET"),
           "ground", "GND");
 }
@@ -1268,6 +1358,8 @@ int main(int argc, char **argv)
     test_shared();
     test_other_value();
     test_incomplete();
+    test_facts();
+    test_crowded();
     test_not_fitted();
     test_identity();
     test_copper_identity(argv[1]);

@@ -4,7 +4,7 @@
 /* Protection parts, common-mode chokes and isolation. */
 
 enum {
-    CONNECTOR_PINS = 8,
+    CONNECTOR_PINS = 48, /* Of the 64 objects of an obligation. */
     CHOKE_NETS = 4, /* Two windings. */
     SIDE_PADS_MIN = 4,
     SIDE_PADS_MAX = 64,
@@ -32,16 +32,20 @@ static size_t add_connectors(CpRcCircuit *c, uint32_t net, bool add)
 {
     size_t count = 0U;
     uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads && count < (size_t)CONNECTOR_PINS; ++i) {
+    for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
         if (cp_rc_class_of(c, item->footprint) != CP_RC_PART_CONNECTOR || item->number.len == 0U) {
             continue;
         }
-        if (add) {
+        if (add && count < (size_t)CONNECTOR_PINS) {
             cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pad));
         }
         count++;
+    }
+    if (add && count > (size_t)CONNECTOR_PINS) {
+        cp_rc_match_missing(c, "$1 has more connector pins than the obligations name.",
+                            cp_rc_item_net(net));
     }
     return count;
 }
@@ -264,7 +268,8 @@ static void check_choke(CpRcCircuit *c, uint32_t part)
 
 void cp_rc_find_protection(CpRcCircuit *c)
 {
-    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints && !c->failed; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         CpRcPartClass type = cp_rc_class_of(c, part);
         if (type == CP_RC_PART_CHOKE) {
             check_choke(c, part);
@@ -296,6 +301,7 @@ typedef struct {
     uint32_t net[2];  /* The ground, or else the net with the most pads. */
     size_t pads[2];
     bool named;       /* The name or class of an isolation part. */
+    bool unnamed;     /* Only its ground pins show that it can isolate. */
 } Barrier;
 
 /* The names of the common series of optocouplers, digital isolators and
@@ -303,12 +309,12 @@ typedef struct {
 static bool isolator_name(const CpRcCircuit *c, uint32_t part)
 {
     return cp_rc_part_has(c, part,
-        " OPTO* ISOLAT* ISO* PHOTOCOUPLER* 4N2* 4N3* 6N13* ACPL* ADN465* ADUM* AMC110* AMC120* AMC13*"
+        " OPTO* ISOLAT* ISO* PHOTOCOUPLER* 1EDB* 1EDC* 1EDI* 2EDB* 2EDF* 2EDR* 2EDS* 4N2* 4N3* 6N13* ACNT* ACNW* ACPL* ADN465* ADUM* AMC110* AMC120* AMC13*"
         " AMC33* AQH* AQV* AQY* ASSR* CNY17* CPC1* CPC2* EL302* EL306* EL81* EL82* EL84* FOD* FODM*"
         " H11A* H11L* HCNR* HCNW* HCPL* IL300* ILD1* ILD2* ILD5* ILD6* ILD7* ILQ* LAA1* LBB1* LCA1* LCC1*"
-        " LOC11* LTV* MID400* MOC3* MOC8* MOCD* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* PS2501*"
+        " LOC11* LTV* MID400* MOC3* MOC8* MOCD* NCD57000* NCD57001* NCD5708* NCD5709* NCD572* NCD573* NCD575* NCP515* NCV515* NSI66* NSI68* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* PS2501*"
         " PS2505* PS2561* PS2701* PS2801* PS2805* PS2811* PS88* S102S* S112S* S116S* S202S* S212S*"
-        " S216S* SFH6* SI82* SI84* SI86* SI87* TCET* TCLT* TCMT* TIL11* TLP* VO06* VO26* VO46* VO61*"
+        " S216S* SFH6* SI82* SI84* SI86* SI87* STGAP* TCET* TCLT* TCMT* TIL11* TLP* UCC2022* UCC2052* UCC215* UCC217* UCC2122* UCC2152* UCC2154* UCC2175* UCC2331* UCC2351* UCC53* UCC58* VO06* VO26* VO46* VO61*"
         " VOA3* VOS6* VTL5* ");
 }
 
@@ -629,6 +635,30 @@ static bool grounds_apart(const CpRcCircuit *c, const Barrier *b)
                   || (b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE));
 }
 
+/* True if the ground pins of an IC are on different nets, on the two sides. An
+ * isolated gate driver has such pins, and the ground of its output can be a
+ * switch net. */
+static bool ground_pins_apart(const CpRcCircuit *c, const Barrier *b)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    char name[CP_NAME_CAP];
+    bool side[2] = {false, false};
+    bool ground = false;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        cp_rc_pad_function(c, pad, name);
+        bool pin = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) != 0U
+                          || cp_rc_name_has(name, " VEE~ "));
+        if (!pin || !has_side(c, b, pad) || cp_rc_net_class(c, net) == CP_RC_NET_SUPPLY) {
+            continue;
+        }
+        side[side_of(c, b, pad)] = true;
+        ground = (bool)(ground || cp_rc_net_class(c, net) == CP_RC_NET_GROUND);
+    }
+    return (bool)(side[0] && side[1] && ground
+                  && cp_rc_class_of(c, b->part) == CP_RC_PART_IC);
+}
+
 /* An IC or module without any pin name, but with two rows of pads that share no
  * net, can be an isolation part that no rule knows. So it does not show that the
  * two sides are connected. */
@@ -637,7 +667,7 @@ static bool can_isolate(const CpRcCircuit *c, uint32_t part)
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     CpRcPartClass type = cp_rc_class_of(c, part);
     Barrier b = {part, SIDES_ROWS, 0U, 0U, {CP_BOARD_NONE, CP_BOARD_NONE},
-                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false};
+                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false, false};
     if (type == CP_RC_PART_RELAY || many_grounds(c, part)) {
         return true;
     }
@@ -645,12 +675,11 @@ static bool can_isolate(const CpRcCircuit *c, uint32_t part)
         || fp->pad_count < (uint32_t)SIDE_PADS_MIN || fp->pad_count > (uint32_t)SIDE_PADS_MAX) {
         return false;
     }
+    bool names = false;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        if (cp_rc_pad_of(c, pad)->function.len > 0U) {
-            return false;
-        }
+        names = (bool)(names || cp_rc_pad_of(c, pad)->function.len > 0U);
     }
-    return (bool)(find_rows(c, &b) && look_at_sides(c, &b));
+    return (bool)(find_rows(c, &b) && look_at_sides(c, &b) && (!names || ground_pins_apart(c, &b)));
 }
 
 /* The two rows of an optocoupler, a transformer or another isolation part. */
@@ -667,7 +696,8 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
                           && side_of(c, b, anode) == side_of(c, b, cathode));
     b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part));
     bool grounds = (bool)(b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE);
-    return (bool)(b->named || (grounds && type == CP_RC_PART_IC));
+    b->unnamed = (bool)(!b->named && !grounds && ground_pins_apart(c, b));
+    return (bool)(b->named || b->unnamed || (grounds && type == CP_RC_PART_IC));
 }
 
 static bool find_barrier(const CpRcCircuit *c, uint32_t part, Barrier *b)
@@ -750,7 +780,7 @@ static void join_part(CpRcCircuit *c, uint32_t part)
     if (split && barrier.rule == SIDES_GROUNDS) {
         return;
     }
-    split = (bool)(split && barrier.rule != SIDES_UNCLEAR);
+    split = (bool)(split && barrier.rule != SIDES_UNCLEAR && !barrier.unnamed);
     bool sure = (bool)(split || !can_isolate(c, part));
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
@@ -806,19 +836,13 @@ static uint32_t side_net(const CpRcCircuit *c, uint32_t *parent, uint32_t net)
     return best;
 }
 
-/* Keep the parts in the order of their references. */
-static void add_crossing(const CpRcCircuit *c, Crossing *x, uint32_t part)
+static void add_crossing(Crossing *x, uint32_t part)
 {
     if (x->count >= (size_t)CROSSING_PARTS) {
         x->too_many = true;
         return;
     }
-    size_t at = x->count;
-    while (at > 0U && cp_rc_part_before(c, part, x->parts[at - 1U])) {
-        x->parts[at] = x->parts[at - 1U];
-        at--;
-    }
-    x->parts[at] = part;
+    x->parts[x->count] = part;
     x->count++;
 }
 
@@ -835,7 +859,8 @@ static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const Barrier 
     x->net[1] = swap ? first : second;
     first = group_of(c, parent, first);
     second = group_of(c, parent, second);
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         const CpBoardFootprint *fp = cp_rc_part_of(c, part);
         bool on[2] = {false, false};
         for (uint32_t i = 0U; i < fp->pad_count; ++i) {
@@ -845,7 +870,7 @@ static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const Barrier 
             on[1] = (bool)(on[1] || group == second);
         }
         if (on[0] && on[1]) {
-            add_crossing(c, x, part);
+            add_crossing(x, part);
         }
     }
 }
@@ -869,6 +894,13 @@ static void propose_isolation(CpRcCircuit *c, const Barrier *b)
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CLEARANCE, "The two sides are far apart through air.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_CREEPAGE, "The two sides are far apart along the surface.");
     cp_rc_draft_propose(c, CP_OBL_ISOLATION_BRIDGES, "No copper is between the two sides on any layer.");
+    for (size_t side = 0U; side < 2U; ++side) {
+        uint32_t own = b->ground[side];
+        if (own != CP_BOARD_NONE && own != x.net[0] && own != x.net[1]) {
+            cp_rc_match_missing(c, "A connector or another part joins $1 to another ground, so no obligation names the barrier between them.",
+                                cp_rc_item_net(own));
+        }
+    }
 }
 
 static const char *side_fact(SideRule rule)
@@ -894,10 +926,10 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     if (!find_barrier(c, part, &b)) {
         return;
     }
-    bool clear = (bool)(b.rule != SIDES_UNCLEAR);
+    bool clear = (bool)(b.rule != SIDES_UNCLEAR && !b.unnamed);
     bool apart = (bool)(clear && separated(c, c->r->more, &b));
     bool unsure = (bool)(!apart && separated(c, c->r->work, &b));
-    if ((!apart && !unsure && !b.named) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
+    if ((!apart && !unsure && !b.named && !b.unnamed) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
         return;
     }
     if (b.named) {
@@ -909,7 +941,9 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
             ? "The names do not show if other parts connect the two sides of $1."
             : "Other parts connect the two sides of $1.";
         cp_rc_match_possible(c);
-        cp_rc_match_missing(c, clear ? reason : "Nothing shows which pins of $1 are its coil.", item);
+        reason = b.rule == SIDES_UNCLEAR ? "Nothing shows which pins of $1 are its coil." : reason;
+        reason = b.unnamed ? "The name of $1 does not say that it isolates its two grounds." : reason;
+        cp_rc_match_missing(c, reason, item);
         return;
     }
     cp_rc_match_fact(c, "No other part connects the two sides.", item, item, item);
@@ -936,7 +970,8 @@ static void join_connectors(CpRcCircuit *c)
     for (uint32_t net = 0U; net < c->board->net_count; ++net) {
         c->r->wide[net] = c->r->more[net];
     }
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         if (cp_rc_class_of(c, part) == CP_RC_PART_CONNECTOR) {
             join_all(c, part);
         }
@@ -949,11 +984,13 @@ void cp_rc_find_isolation(CpRcCircuit *c)
         c->r->work[net] = net;
         c->r->more[net] = net;
     }
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         join_part(c, part);
     }
     join_connectors(c);
-    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints && !c->failed; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         check_isolation(c, part);
     }
 }

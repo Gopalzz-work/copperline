@@ -38,6 +38,9 @@ static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
         return '\0';
     }
     char last = word[len - 1U];
+    if (last == 'N' && word[len - 2U] == 'I') {
+        return '\0'; /* "VIN" is one word. */
+    }
     if (last >= '0' && last <= '9') {
         /* "3V3" is a voltage. */
         bool voltage = (bool)(len > 2U && word[len - 2U] == 'V' && word[len - 3U] >= '0'
@@ -80,7 +83,8 @@ bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQu
     return (bool)(own != '\0' && query->channel != '\0' && own != query->channel);
 }
 
-/* A pin of the same channel comes first, then a pin of all channels. A power
+/* A pin of the same channel comes first, then a pin of all channels. If the query
+ * has no channel, a pin without one comes first. A power
  * pin, such as "PGND", comes before a quiet pin, such as "AGND". */
 unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)
 {
@@ -91,8 +95,10 @@ unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery 
     }
     char own = cp_rc_pin_channel(c, pad, query->bits);
     cp_rc_pad_function(c, pad, name);
-    if (query->channel == '\0' || own == query->channel) {
+    if (own == query->channel) {
         score += 16U;
+    } else if (query->channel == '\0') {
+        score += 14U; /* "VIN" comes before "VINA". */
     } else if (own == '\0') {
         score += 8U;
     }
@@ -146,7 +152,6 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
 
 /* ---- Lines through one series resistor --------------------------------- */
 
-/* A resistor of at most 1 kohm. */
 /* The signal at the other end of a small resistor, or CP_BOARD_NONE. */
 uint32_t cp_rc_across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
@@ -155,26 +160,21 @@ uint32_t cp_rc_across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net
         ? other : CP_BOARD_NONE;
 }
 
-/* An IC pin with one of the bits on the net itself. Of several ICs, the one with
- * the first reference counts, so the order in the file has no effect. */
+/* The first IC pin with one of the bits on the net itself. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t chip_pin_on(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid)
 {
     uint32_t wanted = bits == 0U ? CP_RC_CHIP : bits;
     uint32_t pads = (c->r->chips[net] & wanted) != 0U ? cp_rc_net_pads(c, net) : 0U;
-    uint32_t best = CP_BOARD_NONE;
-    uint32_t chip = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        if (part != avoid && part != chip && cp_rc_class_of(c, part) == CP_RC_PART_IC
-            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)
-            && (chip == CP_BOARD_NONE || cp_rc_part_before(c, part, chip))) {
-            best = pad;
-            chip = part;
+        if (part != avoid && cp_rc_class_of(c, part) == CP_RC_PART_IC
+            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)) {
+            return pad;
         }
     }
-    return best;
+    return CP_BOARD_NONE;
 }
 
 /* The same, also through one series resistor. series receives the resistor. */
@@ -203,6 +203,7 @@ uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint3
 
 /* The part to measure, and the net at its far end. */
 typedef struct {
+    const CpRcMeasureQuery *query;
     uint32_t part;
     uint32_t far;
     uint32_t bits;
@@ -338,6 +339,17 @@ static uint32_t far_pin(const CpRcCircuit *c, uint32_t near, const Measured *m)
     return best;
 }
 
+/* True for an IC that was found before. */
+static bool is_known(const CpRcMeasureQuery *query, uint32_t part)
+{
+    for (size_t i = 0U; i < query->monitor_count; ++i) {
+        if (query->monitors[i] == part) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Look at the IC pins on one net. near receives the first pin with one of the
  * bits, and then the pin of the IC that also measures at the far end. Return
  * the pin at the far end. */
@@ -347,7 +359,7 @@ static uint32_t look_near(const CpRcCircuit *c, uint32_t net, Measured *m, uint3
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        if (part == m->part || cp_rc_class_of(c, part) != CP_RC_PART_IC
+        if (part == m->part || is_known(m->query, part) || cp_rc_class_of(c, part) != CP_RC_PART_IC
             || (cp_rc_pad_bits(c, pad) & m->bits) == 0U) {
             continue;
         }
@@ -363,16 +375,15 @@ static uint32_t look_near(const CpRcCircuit *c, uint32_t net, Measured *m, uint3
     return CP_BOARD_NONE;
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
-                    uint32_t pins[2])
+CpRcMeasure cp_rc_measured(const CpRcCircuit *c, const CpRcMeasureQuery *query, uint32_t pins[2])
 {
-    const uint32_t *ends = c->r->parts[part].ends;
+    const uint32_t *ends = query->ends;
+    uint32_t part = query->part;
     bool ground = (bool)(cp_rc_net_class(c, ends[1]) == CP_RC_NET_GROUND);
     /* Start at the end with fewer pads. A ground net has the most. */
     size_t first = ground || (cp_rc_net_class(c, ends[0]) != CP_RC_NET_GROUND
                               && cp_rc_net_pads(c, ends[0]) <= cp_rc_net_pads(c, ends[1])) ? 0U : 1U;
-    Measured m = {part, ends[1U - first], bits, far_bits, false};
+    Measured m = {query, part, ends[1U - first], query->bits, query->far_bits, false};
     uint32_t near = CP_BOARD_NONE;
     uint32_t far = look_near(c, ends[first], &m, &near);
     uint32_t pads = far == CP_BOARD_NONE ? cp_rc_net_pads(c, ends[first]) : 0U;

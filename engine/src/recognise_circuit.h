@@ -41,6 +41,13 @@ CpRcItem cp_rc_item_net(uint32_t net);
 CpRcItem cp_rc_item_part(uint32_t part);
 CpRcItem cp_rc_item_pad(uint32_t pad);
 
+/* Fill the tables with the fixed order. The other functions need them. */
+void cp_rc_circuit_order(CpRcCircuit *c);
+/* The part or net at a place in this order. Each search uses it, so the order of
+ * the parts in the file has no effect. */
+uint32_t cp_rc_part_at(const CpRcCircuit *c, uint32_t at);
+uint32_t cp_rc_net_at(const CpRcCircuit *c, uint32_t at);
+
 /* Fill the part and net tables. */
 void cp_rc_circuit_classify(CpRcCircuit *c);
 
@@ -61,7 +68,7 @@ CpRcPartClass cp_rc_class_of(const CpRcCircuit *c, uint32_t part);
 CpRcNetClass cp_rc_net_class(const CpRcCircuit *c, uint32_t net);
 /* True for a net that connects two pads or more. */
 bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net);
-/* The pad records of a net: from 0 to pad_count - 1. */
+/* The pads of a net, from 0, in the order of their parts. */
 uint32_t cp_rc_net_pads(const CpRcCircuit *c, uint32_t net);
 uint32_t cp_rc_net_pad(const CpRcCircuit *c, uint32_t net, uint32_t at);
 /* Read the function of each pin, for cp_rc_pad_bits. */
@@ -87,6 +94,8 @@ bool cp_rc_net_has_class(const CpRcCircuit *c, uint32_t net, CpRcPartClass type)
 bool cp_rc_same_sheet(const CpRcCircuit *c, uint32_t left, uint32_t right);
 /* The square of the distance between two pads. */
 uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right);
+/* The width times the height of the copper of a pad. */
+uint64_t cp_rc_pad_area(const CpRcCircuit *c, uint32_t pad);
 /* The capacitor from the net to a ground net that is nearest to the pad. The
  * capacitors on the sheet of the pad come first. CP_BOARD_NONE if there is
  * none. */
@@ -148,13 +157,25 @@ typedef enum {
     CP_RC_MEASURE_FOUND = 3
 } CpRcMeasure;
 
+enum { CP_RC_MONITORS = 4 }; /* ICs that measure at one part. */
+
+/* What to measure. The ICs in the list monitors were found before and do not
+ * count. */
+typedef struct {
+    uint32_t part;
+    uint32_t ends[2];
+    uint32_t bits;
+    uint32_t far_bits;
+    uint32_t monitors[CP_RC_MONITORS];
+    size_t monitor_count;
+} CpRcMeasureQuery;
+
 /* Find an IC with a pin at each end of the part, directly or behind one series
  * resistor. The pin at the end with fewer pads has one of the bits, and the pin
  * at the other end one of far_bits. pins has the order of the ends. If one end is
  * ground, a pin at the other end is sufficient and pins has CP_BOARD_NONE for
  * the ground. */
-CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t far_bits,
-                    uint32_t pins[2]);
+CpRcMeasure cp_rc_measured(const CpRcCircuit *c, const CpRcMeasureQuery *query, uint32_t pins[2]);
 /* The words of a pin name in capitals, without a pad number at its end. */
 void cp_rc_pad_function(const CpRcCircuit *c, uint32_t pad, char out[CP_NAME_CAP]);
 /* True if the name or value of the part has one of the words. */

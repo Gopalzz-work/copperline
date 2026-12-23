@@ -26,7 +26,7 @@ enum {
     CP_RECOG_MAX_NUMBERS = 65536,
     CP_RECOG_SEEN = 32768, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
     CP_RECOG_PART_TABLE = 32768, /* Twice CP_RECOG_MAX_PARTS. */
-    CP_RECOG_FACTS = 6,
+    CP_RECOG_FACTS = 12,
     CP_RECOG_FACT_CAP = 224
 };
 
@@ -129,7 +129,7 @@ typedef struct {
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 14 MB, so keep it in static storage. The part
+/* All results of one board: about 25 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];
@@ -145,6 +145,11 @@ typedef struct {
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
     uint32_t capacitors[CP_RECOG_MAX_NETS]; /* Pads of capacitors to ground. */
     uint32_t chips[CP_RECOG_MAX_NETS]; /* The CP_RC_PIN_ bits of the IC pins. */
+    uint32_t part_order[CP_RECOG_MAX_PARTS]; /* In the order of the references. */
+    uint32_t net_order[CP_RECOG_MAX_NETS];   /* In the order of the names. */
+    uint32_t net_first[CP_RECOG_MAX_NETS];   /* In net_pads. */
+    uint32_t net_count[CP_RECOG_MAX_NETS];
+    uint32_t net_pads[CP_RECOG_MAX_PADS];    /* In the order of the parts. */
     uint32_t work[CP_RECOG_MAX_NETS];
     uint32_t more[CP_RECOG_MAX_NETS];
     uint32_t wide[CP_RECOG_MAX_NETS];

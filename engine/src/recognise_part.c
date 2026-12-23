@@ -318,7 +318,8 @@ static bool is_series_resistor(const CpRcCircuit *c, uint32_t part)
 
 void cp_rc_circuit_classify(CpRcCircuit *c)
 {
-    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+    for (uint32_t n = 0U; n < c->board->counts.footprints; ++n) {
+        uint32_t part = cp_rc_part_at(c, n);
         CpRecogPart *item = &c->r->parts[part];
         item->type = classify_part(c, part);
         bool fitted = (bool)((cp_rc_part_of(c, part)->attributes
