@@ -5,6 +5,7 @@
 - Added batches of board edits to the engine: move, rotate, flip, lock, delete, replace a footprint, change texts, layers, nets, widths and points, create tracks, vias, zones and graphics, and set board limits. A batch has a preview, changes all objects or none, and can be undone to the exact bytes. It has no command yet. [Issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
 - Added the save of a batch to the project: a preview that `copperline eval --apply` applies in one transaction, with a report, a digest, an undo, and the difference to a board that somebody else changed after the preview.
 - Added the fuzz mode `batch`.
+- Added the steps of a test with the window of the KiCad board editor, and its result on Linux.
 
 ## Documents
 

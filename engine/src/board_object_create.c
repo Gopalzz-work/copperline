@@ -222,6 +222,11 @@ static bool create_via(const CpObjectSpec *spec, const CpObjectLayers *layers,
             return false;
         }
         layer_range(spec, layers, &top, &bottom);
+    } else if (spec->layer != NULL) {
+        size_t only = cp_object_layer_copper(layers, text_of(spec->layer));
+        bool outer = (bool)(cp_object_layer_named(layers, spec->layer)
+                            && (only == 0U || only == bottom));
+        top = outer ? top : bottom;
     }
     if (top == bottom || spec->drill <= 0 || spec->size <= spec->drill) {
         return invalid(error, "invalid_via",
