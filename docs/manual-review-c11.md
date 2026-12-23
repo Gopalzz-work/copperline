@@ -201,6 +201,18 @@ This section records the additions of ticket #17. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
 - `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
 
+## Shared command storage
+
+This section records a change of the static storage after ticket #17. It does not claim approval.
+
+- **Reason:** Windows cannot start a program image of 2 GiB or more, and a usual Linux link fails near the same size. Each ticket added static objects. With all open tickets together, the estimate was about 1,850 MiB.
+- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. The program needs 516 MiB instead of 1,041 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file.
+- **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
+- **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
+- **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `part_cli.c` and `schem_cli.c` are the only files that name it.
+- **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

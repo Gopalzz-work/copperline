@@ -38,6 +38,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_k1_ambiguous
   installed_invalid_input
   installed_limits
+  installed_image_size
   installed_unsupported_format
   installed_timeout
   installed_external_tool_failure

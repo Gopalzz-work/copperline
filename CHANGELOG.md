@@ -43,6 +43,7 @@
 - Added `copperline upgrade`. It makes a preview of a project with a newer installed KiCad, and a second command makes the upgraded copy. The original stays as it is, and `--back` opens it with its own KiCad. See `docs/upgrade.md`. [Issue #17](https://github.com/Gopalzz-work/copperline/issues/17).
 - Added `copperline generate expectation`, `copperline check schematic` and `copperline check upgrade`, and the MCP tool `check_schematic`. They run the verified KiCad on private copies and compare sheets, parts, fields, fitted states, sets of connected pins, findings, drawings and the result of a re-save with a reviewed file, or a project with its upgrade. An incomplete result never passes. [Issue #16](https://github.com/Gopalzz-work/copperline/issues/16).
 - The round trip and the start of KiCad use less stack. The deepest path has less than 32,768 bytes.
+- The commands share one storage, because one process runs one command. The system reserves about half as much memory for the program as before, and a test keeps the size of the program far below the 2 GiB limit of Windows.
 
 ### Changed
 
