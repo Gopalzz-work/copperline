@@ -40,6 +40,10 @@
 - Added physical pin numbers such as `A1` for BGA parts and connectors. The new Circuit JSON record `copperline_pin_numbers` states them, and `generate schematic` uses them in the symbols, the labels and the report. `A2` is before `A10`.
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
+- `generate schematic` compares each value of the circuit with its complete text. `100nF 16V` and `100n/50V` are a `value_conflict`, and a tolerance or rating that only one side states gives the new result `amount_only`. Before, the text after a space or `/` was ignored and the report said `equal`. A display text such as `10k 1%` stays complete in the project. A number such as `9.999999999999999e-06` is `10u`.
+- `generate schematic` accepts an earlier project library with the line ends of Windows. The review of symbols compares complete texts, shows the part that differs and says `complete: false` if a text was cut.
+- Raised the limit of the manifest to 8 MiB, so that a circuit with 512 components and 2,048 pins has a project and a later revision.
+- `generate schematic` and `roundtrip` refuse a destination if a directory, library or table of an installation cannot be read, and if another program replaces the parent directory after the check.
 
 ### Changed
 

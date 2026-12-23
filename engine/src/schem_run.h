@@ -165,8 +165,10 @@ CpSchemSpan cp_schem_old_generated(CpSchemRun *run, const CpSchemOldPart *old);
  * index is a part of the plan, or CP_SCHEM_NONE for a part that is not in the
  * plan any more. The design keeps its state. */
 bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index);
-/* Keep an earlier local symbol that no part uses. */
-bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old);
+/* Keep an earlier local symbol that no part uses. reviewed is NULL, or the
+ * description that the decision is about: the symbol must still have its hash. */
+bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old,
+                          const CpSchemSymbolReview *reviewed);
 
 /* Steps. */
 /* Check the destination before the long steps. cp_schem_publish checks it

@@ -235,6 +235,38 @@ cp_part_find("${out}" "used again" parts -- id switch origin kept
 cp_json_length("${out}" count kept_symbols)
 cp_assert_eq("${count}" "0" "used again")
 same_file(edited left-3 "${local_file}" "used again")
+
+# The symbol changes after its description and before it is kept. The decision is
+# not about the new symbol.
+if(DEFINED FAULT_CLI AND EXISTS "${FAULT_CLI}")
+  file(COPY "${base}/edited/" DESTINATION "${base}/swapped")
+  cp_schem_edit("${base}/swapped/${local_file}" "A person reviewed this symbol"
+    "Another person changed this symbol")
+  cp_stub_cli(fault_kicad "${kicad}")
+  cp_stub_share(fault_share "${kicad}")
+  foreach(change IN ITEMS changed=part_record left=part_removed)
+    string(REGEX REPLACE "=.*" "" name "${change}")
+    string(REGEX REPLACE ".*=" "" item "${change}")
+    preview("swap ${name}" edited "${${name}}" "${item}")
+    foreach(target IN ITEMS edited swapped)
+      cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
+        "PATH=${base}/empty" "ProgramFiles=${base}/empty"
+        "KICAD_CLI=${fault_kicad}" "KICAD_SHARE=${fault_share}"
+        "COPPERLINE_KICAD_TIMEOUT_MS="
+        "COPPERLINE_TEST_OTHER_PREVIOUS=${base}/${target}"
+        "${FAULT_CLI}" generate schematic "${${name}}" --previous
+        "${base}/edited" --local-symbols keep --review "${digest}"
+        --output "${base}/swap-${name}-${target}")
+      if(target STREQUAL "edited")
+        cp_assert_eq("${result}" "0" "swap ${name} of equal text (${out})")
+      else()
+        cp_json_assert_eq("${out}" "stale_review" "swap ${name} (${out})" error
+          reason)
+        cp_assert_absent("${base}/swap-${name}-swapped" "swap ${name}")
+      endif()
+    endforeach()
+  endforeach()
+endif()
 file(REMOVE "${base}/left-2/${local_file}")
 preview("unused missing" left-2 "${left}" unused_symbol_missing)
 generate("unused missing keep" 2 left-2 "${left}" --output "${base}/none"

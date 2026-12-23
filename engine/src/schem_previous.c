@@ -375,6 +375,18 @@ static void describe_replacement(CpSchemRun *run, CpSchemSymbolReview *review,
     d->symbol_pin_count = pins;
 }
 
+#ifdef COPPERLINE_TEST_FAULTS
+/* The later steps read another directory, as after a change of the files. */
+static void use_other_previous(CpSchemRun *run)
+{
+    char other[CP_PATH_CAP] = {0};
+    if (cp_platform_env_get("COPPERLINE_TEST_OTHER_PREVIOUS", other,
+                            sizeof other) == CP_ENV_OK) {
+        put(run->previous, sizeof run->previous, other);
+    }
+}
+#endif
+
 bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index)
 {
     if (run == NULL || old == NULL) {
@@ -409,12 +421,16 @@ bool cp_schem_describe(CpSchemRun *run, const CpSchemOldPart *old, int index)
         describe_replacement(run, review, &current, (size_t)index);
     }
     run->design.definition_used = used;
+#ifdef COPPERLINE_TEST_FAULTS
+    use_other_previous(run);
+#endif
     return true;
 }
 
 /* Symbols without a part */
 
-bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old)
+bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old,
+                          const CpSchemSymbolReview *reviewed)
 {
     if (run == NULL || old == NULL) {
         return false;
@@ -428,6 +444,11 @@ bool cp_schem_keep_unused(CpSchemRun *run, const CpSchemOldPart *old)
     k->local = copy_symbol(run, cp_symbol_local_file(), old->library_id);
     if (!span_hash(d, &k->local, k->definition_hash)) {
         return false;
+    }
+    if (reviewed != NULL
+        && !cp_text_is(k->definition_hash, reviewed->current_hash)) {
+        return cp_schem_refuse(&run->error, "stale_review", old->id,
+            "The local symbol changed during the operation.");
     }
     k->generated = cp_schem_old_generated(run, old);
     k->hand_edited = (bool)!cp_text_is(k->definition_hash,
