@@ -17,11 +17,13 @@
  * Keep docs/layout-obligations.md in step. */
 
 /* The hash of a board and of all else that its checks read. Each board_hash in
- * this header is this value, and never CpBoardWorkspace.hash alone. board is
- * CpBoardWorkspace.hash. settings is one hash of the project settings of KiCad
- * (.kicad_pro), its custom rules (.kicad_dru) and the KiCad build. One option
- * there changes how KiCad measures a length. Thus a change of these files also
- * ends old values, verdicts and waivers. The result is never 0. */
+ * this header is this value. board is a hash of the current bytes of the board
+ * in memory, after the last edit. CpBoardWorkspace.hash is that of the file, so
+ * it is correct only before the first edit. settings is one hash of the project
+ * settings of KiCad (.kicad_pro), its custom rules (.kicad_dru), the KiCad
+ * build and each other file that a checker reads. One option there changes how
+ * KiCad measures a length. Thus a change of these also ends old values,
+ * verdicts and waivers. The result is never 0. */
 uint64_t cp_obl_board_hash(uint64_t board, uint64_t settings);
 
 enum {
@@ -109,7 +111,26 @@ typedef enum {
 
 /* What a checker measures: the unit, the bound and the definition. It is also
  * in the table of cp_obl_rule. A rule that permits nothing counts the
- * violations, and its limit is 0. */
+ * violations, and its limit is 0.
+ *
+ * Words in the definitions:
+ * - A straight distance, or a distance without "along", is the smallest one
+ *   from copper to copper in the plane of the board, also between two sides.
+ *   The two distances of the isolation rules are through the air and along
+ *   the surface, also around the board edge.
+ * - The edge of a plane is its outer edge and the edge of a split or a slot.
+ *   The clearance hole of one via or pin is no edge and no gap, and the via or
+ *   pin in it is above the plane. Clearance holes that overlap are a slot.
+ * - A supply net has a pad with the KiCad pin type power_in or power_out. A
+ *   signal is each net that is not a supply net and not a net of the rule.
+ * - A ground via is a via or a plated hole that connects to the ground plane.
+ *   If a ground pad has such a hole itself, or is on the layer of the ground
+ *   plane and connects to it there, its distance to the via is 0.
+ * - The fan-out of a part does not count for a distance between two nets that
+ *   both connect to the part: its pads, and a trace from such a pad as long as
+ *   its distance to the other net grows.
+ * - "If there is none, set none_found" is for a board on which nothing can
+ *   violate the rule. See CpOblMeasurement. */
 typedef enum {
     /* mm, max: Straight distance from the copper of the capacitor pad to the
      * copper of the supply pin that it serves. */
@@ -121,8 +142,8 @@ typedef enum {
      * to a ground via that no other part uses. Without such a via, set
      * absent. */
     CP_OBL_DECOUPLING_OWN_GROUND_VIA,
-    /* count, max: Capacitor pads with a trace narrower than the pad between
-     * the pad and its via. */
+    /* count, max: Capacitor pads with a trace between the pad and its via that
+     * is narrower than the smaller side of the pad. */
     CP_OBL_DECOUPLING_THIN_CONNECTION,
     /* ratio, max: Largest divided by smallest capacitance of the capacitors in
      * parallel at one supply pin. */
@@ -140,7 +161,7 @@ typedef enum {
     /* mm2, max: Copper area of the switch node on all layers. */
     CP_OBL_SWITCHING_NODE_AREA,
     /* mm, min: Smallest distance from the feedback trace to the switch node
-     * and the inductor. */
+     * and the inductor, without the fan-out of the converter. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
     /* mm, max: Longest straight distance from the copper of an oscillator pad
      * to the copper of its pin on the chip. */
@@ -154,7 +175,8 @@ typedef enum {
      * ground plane. It is 0 if a part of that copper is not above the plane.
      * Without a plane, set absent. */
     CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
-    /* mm, min: Smallest distance from the oscillator copper to a connector. */
+    /* mm, min: Smallest distance from the oscillator copper to a connector.
+     * If there is none, set none_found. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
     /* count, max: Gaps in the connected ground copper beneath the oscillator.
      * No copper at all is one gap. */
@@ -165,8 +187,9 @@ typedef enum {
     CP_OBL_OSCILLATOR_SIGNALS_BENEATH,
     /* mm, min: Smallest distance from the oscillator copper to another signal
      * on the same layers as for CP_OBL_OSCILLATOR_SIGNALS_BENEATH. The nets of
-     * the oscillator are not other signals. The distance is that in the plane
-     * of the board, thus 0 for a signal directly beneath. */
+     * the oscillator are not other signals. It is 0 for a signal directly
+     * beneath. The fan-out of the chip does not count. If there is none, set
+     * none_found. */
     CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
     /* mm, max: Longest minus shortest routed length in the group. Each routed
      * length here and below is as KiCad measures it for its rule "length". */
@@ -180,18 +203,21 @@ typedef enum {
     /* mm, range: Smallest and largest trace width of the pair. */
     CP_OBL_PAIR_WIDTH,
     /* mm, range: Smallest and largest gap where the traces of the pair run
-     * parallel beside each other on one layer. */
+     * parallel beside each other on one layer. A parallel part from two pads
+     * or two vias to its first bend has their pitch. It does not count, unless
+     * it is the only one. Always use it with CP_OBL_PAIR_UNCOUPLED_LENGTH. */
     CP_OBL_PAIR_GAP,
     /* mm, max: Length of the pair without a parallel trace of the other net
-     * beside it on the same layer, at any gap. KiCad also counts a part with a
-     * gap outside its gap limit, so it is stricter. */
+     * beside it on the same layer, at any gap, and of the parallel parts that
+     * CP_OBL_PAIR_GAP does not count. KiCad also counts a part with a gap
+     * outside its gap limit, so it is stricter. */
     CP_OBL_PAIR_UNCOUPLED_LENGTH,
     /* count, max: Largest difference, for each two layers, between the number
      * of vias of the two nets that connect them. The rule does not measure how
      * far apart the vias are. */
     CP_OBL_PAIR_UNPAIRED_VIAS,
     /* mm, min: Smallest distance from the pair to another signal on the same
-     * layer. The pads of a part that the pair connects to do not count. */
+     * layer, without the fan-outs. If there is none, set none_found. */
     CP_OBL_PAIR_SPACING,
     /* ohm, range: Smallest and largest impedance of the trace to its reference
      * plane. */
@@ -213,7 +239,8 @@ typedef enum {
     CP_OBL_RETURN_MISSING_GROUND_VIA,
     /* mm, max: Longest distance from a layer change of the trace to another
      * reference plane to the nearest ground via that connects the two planes.
-     * Without such a via, set absent. */
+     * Without such a via, set absent. Without such a layer change, set
+     * none_found. */
     CP_OBL_RETURN_GROUND_VIA_DISTANCE,
     /* count, max: Copper areas that connect to nothing. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
@@ -234,7 +261,7 @@ typedef enum {
     /* count, max: Copper layers that the trace uses. */
     CP_OBL_CRITICAL_LAYERS,
     /* mm, min: Smallest distance from the trace to another signal on the same
-     * layer. The pads of a part that the trace connects to do not count. */
+     * layer, without the fan-outs. If there is none, set none_found. */
     CP_OBL_CRITICAL_SPACING,
     /* count, max: Gaps in the guard ring of a high-impedance input. No ring,
      * or a ring at another voltage, is one gap. */
@@ -242,7 +269,7 @@ typedef enum {
     /* mm, min: Narrowest copper in the path of the current. */
     CP_OBL_CURRENT_COPPER_WIDTH,
     /* count, min: Vias in parallel at the layer change of the current with the
-     * fewest vias. */
+     * fewest vias. Without a layer change, set none_found. */
     CP_OBL_CURRENT_VIA_COUNT,
     /* V, max: Voltage drop along the path of the current. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
@@ -258,7 +285,7 @@ typedef enum {
     /* mm2, min: Copper area that connects to the hot part on its own layer. */
     CP_OBL_HEAT_COPPER_AREA,
     /* mm, min: Smallest distance from the hot part to an electrolytic
-     * capacitor or a precision part. */
+     * capacitor or a precision part. If there is none, set none_found. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
     /* degC, max: Highest calculated temperature of the part. */
     CP_OBL_HEAT_TEMPERATURE,
@@ -271,8 +298,8 @@ typedef enum {
     /* mm, max: Length of the branch from the signal path to the pad of the
      * protection part. */
     CP_OBL_PROTECTION_SIDE_BRANCH,
-    /* mm, min: Narrowest trace from the connector through the protection part
-     * to ground. */
+    /* mm, min: Narrowest copper in the path from the connector through the
+     * protection part to ground. */
     CP_OBL_PROTECTION_TRACE_WIDTH,
     /* mm, max: Distance along the copper from the ground pad of the protection
      * part to its ground via. Without such a via, set absent. */
@@ -297,7 +324,7 @@ typedef enum {
     /* mm, max: Distance from the given position of a locked part or hole to
      * its position on the board. */
     CP_OBL_MECHANICS_LOCK_OFFSET,
-    /* mm, max: Height of the highest part in the area. */
+    /* mm, max: Height of the highest part in the area, or 0 without a part. */
     CP_OBL_MECHANICS_HEIGHT,
     /* count, max: Pairs of parts with courtyards that overlap. */
     CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
@@ -347,7 +374,8 @@ typedef enum {
 
 /* mandatory: only an engineer can remove or relax the obligation. kicad: an
  * approval also needs a KiCad proof. board_wide: no object is necessary.
- * inputs has one bit (1 << CpOblInputKind) for each necessary input. */
+ * none_passes: none_found gives PASS. inputs has one bit (1 << CpOblInputKind)
+ * for each necessary input. */
 typedef struct {
     CpOblRuleId id;
     CpOblFamily family;
@@ -358,6 +386,7 @@ typedef struct {
     bool mandatory;
     bool kicad;
     bool board_wide;
+    bool none_passes;
     unsigned inputs;
     const char *measures;
 } CpOblRule;
@@ -405,16 +434,17 @@ typedef enum {
  * needs it, and it is 0 for all other objects.
  *
  * identity is a hash of what the object is in the current design, so that
- * another part in the same place ends the decisions about the old one. For a
- * part, a symbol or a pin, it covers the value, the library identifier, the
- * footprint and the part number. For a net, it covers the pins with the
- * identities of their parts, but only the name if the role is
- * CP_OBL_ROLE_REFERENCE. For a zone, a track or a via, it covers its net name.
- * One function of the engine must give it for all callers, because two methods
- * give two hashes. 0 is "not known" or "not in the design": the result then
- * stays advisory, also after an engineer accepts the obligation. cp_obl_add
- * copies both texts into the set, and the pointers of a stored object end
- * there. Do not copy a set by value. */
+ * another part in the same place ends the decisions about the old one. The
+ * data of a part are its value, library identifier, footprint, part number and
+ * if it is fitted. For a part or a symbol, identity covers these data and the
+ * net name of each pin. For a pin, it covers the data of its part and the net
+ * name of this pin. For a net, it covers the name, and each pin with the data
+ * of its part, but only the name if the role is CP_OBL_ROLE_REFERENCE. For a
+ * zone, a track or a via, it covers the net name. One function of the engine
+ * must give it for all callers, because two methods give two hashes. 0 is "not
+ * known" or "not in the design": the result then stays advisory, also after an
+ * engineer accepts the obligation. cp_obl_add copies both texts into the set,
+ * and the pointers of a stored object end there. Do not copy a set by value. */
 typedef struct {
     CpOblObjectKind kind;
     CpOblRole role;
@@ -531,7 +561,8 @@ typedef struct {
  * or empty; the authority refuses a date that is over. With has_accepted, it
  * covers a failure with all values from accepted_low to accepted_high. Without
  * it, it covers a missing check only. It never covers a violation that KiCad
- * reports or something that is absent. board_hash is 0 for the other kinds. */
+ * reports or something that is absent. The values must be in this range also
+ * with their stated error. board_hash is 0 for the other kinds. */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
@@ -561,7 +592,8 @@ typedef struct {
  *
  * proves: an engineer signed this act for this project. The context knows the
  * project, because a profile has the same bytes in each project. It refuses a
- * record of another project, for other content or after its date.
+ * record of another project, for other content, after its date or that a later
+ * record replaced.
  *
  * has_all: the set has each signed decision to accept an obligation or to
  * adopt a profile that is still in force. Thus a release finds a decision that
@@ -895,7 +927,8 @@ typedef struct {
     bool ran;
     uint64_t board_hash;
     uint64_t basis;
-    size_t examined;       /* The number of items that were compared. */
+    size_t examined;       /* The number of items that were searched, such as
+                            * the traces of the net. No PASS if it is 0. */
     size_t skipped;        /* Items that were not compared. No PASS if > 0. */
     bool object_missing;   /* An object of the obligation is not there. */
     bool absent;           /* What the rule needs is not on the board, such as
@@ -905,7 +938,14 @@ typedef struct {
                             * net of the rule is not completely routed. */
     bool estimate;         /* An estimate never gives PASS. */
     bool outside_model;    /* The method is not valid for this geometry. */
-    bool not_applicable;   /* The rule has no meaning here; give a note. */
+    bool none_found;       /* The check searched all, and this board has nothing
+                            * that can violate the rule, such as no connector.
+                            * It gives PASS without a value for a rule with
+                            * none_passes and a known limit; give a note. */
+    bool not_applicable;   /* The rule is wrong for this circuit, with each
+                            * layout; give a note. An engineer then removes the
+                            * obligation. If only this board has nothing to
+                            * measure, use none_found. */
     bool has_value;
     int64_t low;
     int64_t high;
@@ -928,6 +968,7 @@ typedef struct {
     uint32_t number;
     uint32_t change; /* CpOblSet.change at the time of the result. */
     uint64_t board_hash;
+    uint64_t profile_hash; /* CpLayoutProfile.hash, or 0 without a profile. */
     CpOblState state;
     CpOblState original;
     CpOblReason reason;
@@ -988,6 +1029,7 @@ typedef struct {
     uint32_t last;    /* The number of the last result. */
     uint32_t change;  /* CpOblSet.change at the start. */
     uint64_t board_hash;
+    uint64_t profile_hash;
     bool derived;     /* The set has the obligations of this design. */
     size_t passed;
     size_t failed;
@@ -1003,10 +1045,10 @@ typedef struct {
 
 /* Collect the results of all obligations. First call cp_obl_release_begin,
  * which proves all decisions again. Then judge each active obligation and call
- * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end.
- * A result that is repeated, out of order, for another board or older than a
- * change of the set does not count, and a missing result blocks. design_hash
- * is that of cp_obl_derived for the current design. */
+ * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end. A
+ * result that is repeated, out of order, for another board or profile, or
+ * older than a change of the set, does not count, and a missing result blocks.
+ * design_hash is that of cp_obl_derived for the current design. */
 void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
                           const struct CpLayoutProfile *profile,
                           const CpOblAuthority *authority,
