@@ -28,8 +28,9 @@ Reviewed files: `upgrade_newer.c`, and the changes in `upgrade.c`, `upgrade.h`, 
 | Input from files | The reader compares names and copies values with their size. A longer value is cut, and a cut value is equal to no name or UUID. The version text goes to the report only if it is printable. File names go through the JSON writer. |
 | No write | The new steps only read. The way back uses the private copy of the earlier way back. The test compares the bytes of both directories after each command. |
 | Failure | A file that cannot be read has no header, and the later steps refuse it. The project directory is back in the report after each result of the way back. |
-| Old behaviour | The steps of a preview have the same order as before. Only a preview that stopped because of a file format or a missing KiCad looks for newer files, and the board of the project is examined before the answer `up_to_date`. Each other result and its report stay. |
-| Board index | The index reads the format number from the same first lists as the reader of the board. Both use the last `version`. A format without `"index": false` has the same result as before. |
+| Old behaviour | The steps of a preview have the same order as before. Only a preview that stopped because of a file format or a missing KiCad looks for newer files, and the board of the project is examined before the answer `up_to_date`. Each other result and its report stay, also when a file of an older format stops the upgrade before a newer one. |
+| Correction | The summary of `--back` said that a supported KiCad is not tested, because a way back has no target. It does not name such a KiCad now. |
+| Board index | The index reads the format number from the same first lists as the reader of the board. Both use the last `version` before the first list that is not part of the header. A format without `"index": false` has the same result as before. |
 | Assertions | The files have no `assert`. The desktop exception for rule 5 applies. |
 
 ### Exceptions

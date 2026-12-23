@@ -7,8 +7,10 @@ set -euo pipefail
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 engine="$(realpath -- "${1:?Usage: kicad-candidate-test.sh <copperline-executable>}")"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
-result="$repo_root/evidence/kicad-candidate/result.json"
+evidence="$repo_root/evidence/kicad-candidate"
+# The results of the stub must not stay, also when a case fails.
+trap 'rm -rf -- "$work" "$evidence"' EXIT
+result="$evidence/result.json"
 tested="$(jq -er '.version' "$repo_root/profiles/kicad-10-builds.json")"
 next="$(( ${tested%%.*} + 1 ))"
 
@@ -45,5 +47,4 @@ try 'a stable version' 1 stable 'is stable' "echo 'Version: ${next}.0.0, release
 try 'the supported version' 1 failed 'expected KiCad' "echo 'Version: ${tested}-rc1'" "$write"
 try 'no version' 1 failed 'expected KiCad' 'true' "$write"
 try 'a program that cannot start' 1 failed 'is not known' 'exit 9' "$write"
-rm -rf -- "$repo_root/evidence/kicad-candidate"
 echo 'PASS kicad-candidate-test'

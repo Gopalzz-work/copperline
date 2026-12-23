@@ -13,6 +13,8 @@ endforeach()
 
 # <file>|<each name>*<number>,...|<reason>
 set(known
+  "authority_ssh.c|8.2*1|the version of another program"
+  "calc_return.c|10.6*2|a chapter of a book"
   "check_cli.c|KiCad 10*1|help text"
   "erc_report.c|KiCad 10*1|error text"
   "freerouting_run.c|127.0.0*1|a network address"
@@ -34,16 +36,19 @@ set(known
   "schem_cli.c|KiCad 10*1|help text"
   "schem_generate.c|10.0*1|the generator version in a new symbol library"
   "schem_write.c|10.0*1|the generator version in a new sheet"
+  "ses_read.c|10*1|the resolution in a file of the router"
   "session.c|KiCad 10*1|error text"
   "sheet_read.c|KiCad 10*1|error text"
   "toolchain.c|kicad-10*1|error text"
   "upgrade_report.c|KiCad 10*2|summary of an older project"
   "upgrade_tools.c|10.0.9*2|an example in an error text")
 
-# A KiCad version with its name, and a file format, anywhere in the code.
-set(name_pattern "[Kk][Ii][Cc][Aa][Dd]([ _-]?[Vv]ersion)?[ _-]*[Vv]?[0-9]+([.][0-9]+)*|(^|[^0-9A-Za-z.])20[0-9][0-9][01][0-9][0-3][0-9]")
-# A version alone, only in a text. In C, 10.0 is also a normal number.
-set(version_pattern "[0-9]+[.][0-9]+[.][0-9]+|(^|[^0-9.])([89]|[1-9][0-9])[.]0([.][0-9]+)?")
+# A KiCad version with its name, and a file format, anywhere in the code. One word
+# can be before the version, and more versions can follow: "KiCad 10 or 11".
+set(name_pattern "[Kk][Ii][Cc][Aa][Dd]([ _-]*[Vv]?[0-9]+|[ _-]?[A-Za-z]+[ _-]+[Vv]?([89]|[1-9][0-9]))([.][0-9]+)*([ ,/&-]+(or |and |to )?[Vv]?[0-9]+([.][0-9]+)*)*|(^|[^0-9A-Za-z.])20[0-9][0-9][01][0-9][0-3][0-9]")
+# A version alone, only in a text: 10.0.9, 10.99, and "11" or "11." as the full
+# text. In C, 10.0 is also a normal number.
+set(version_pattern "[0-9]+[.][0-9]+[.][0-9]+|(^|[^0-9.])([89]|[1-9][0-9])[.][0-9]+([.][0-9]+)?|\"([89]|1[0-9])[.]?\"")
 
 # List the names in C text without its comments, as "<name>*<number>,...".
 function(list_names text out)
@@ -63,6 +68,9 @@ function(list_names text out)
   list(APPEND names ${versions})
   # A pattern can start with the character before the number.
   list(TRANSFORM names REPLACE "^[^0-9Kk]+" "")
+  list(TRANSFORM names REPLACE "\"$" "")
+  # A comma divides the names of a row.
+  list(TRANSFORM names REPLACE "," "+")
   list(SORT names)
   set(unique "${names}")
   list(REMOVE_DUPLICATES unique)
@@ -121,6 +129,11 @@ expect_names("\"\${KICAD11_SYMBOL_DIR}/\"" "KICAD11*1")
 expect_names("enum { CP_KICAD_11 = 1 };" "KICAD_11*1")
 expect_names("\"KiCad version 11, KiCad v12\"" "KiCad v12*1,KiCad version 11*1")
 expect_names("\"KiCad 10.0.9\"" "KiCad 10.0.9*1")
+expect_names("\"KiCad 10 or 11\"" "KiCad 10 or 11*1")
+expect_names("\"KiCad 10, 11 and 12\"" "KiCad 10+ 11 and 12*1")
+expect_names("\"KiCad release 11\"" "KiCad release 11*1")
+expect_names("\"10.99\" \"at 11.1\"" "10.99*1,11.1*1")
+expect_names("\"11.\" \"11\"" "11*1,11.*1")
 expect_names("\"10.0\" \"10.0.8\"" "10.0*1,10.0.8*1")
 expect_names("\"11.0.0-rc1\" \"kicad/10.0\"" "10.0*1,11.0.0*1")
 expect_names("\"a \\\"10.0\\\" b\"" "10.0*1")
@@ -129,7 +142,8 @@ expect_names("'\"' /* \" */ + \"KiCad 12\"" "KiCad 12*1")
 expect_names("// a\n\"KiCad 12\"" "KiCad 12*1")
 expect_names("/* a **/ \"KiCad_12\"" "KiCad_12*1")
 foreach(sample "/* KiCad 10 */ x" "// KiCad 10\nx" "/* \"10.0\" *\n * 20260206 **/"
-    "x * 10.0 + 8.0" "120260206" "\"KiCad\" 10" "\"SHA-256\"" "\"0.10 and 5.0\"")
+    "x * 10.0 + 8.0" "120260206" "\"KiCad\" 10" "\"SHA-256\"" "\"0.10 and 5.0\"" "\"90\""
+    "\"11 parts\"")
   expect_names("${sample}" "")
 endforeach()
 

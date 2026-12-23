@@ -96,7 +96,9 @@ static size_t rewritten_files(const CpUpgrade *u)
 
 static void add_untested(const CpUpgrade *u, CpText *out)
 {
+    /* The way back chooses no target. */
     if (u->untested_index >= u->tools.candidate_count
+        || u->target_tool.version[0] == '\0'
         || cp_adapter_version_compare(
                u->tools.candidates[u->untested_index].version,
                u->target_tool.version) <= 0) {

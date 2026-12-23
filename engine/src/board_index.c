@@ -124,12 +124,17 @@ static const CpBoardFormat *unknown_positions(CpBoardIndex *index)
     CpBoardBuilder builder;
     uint32_t number = 0U;
     start_board(&builder, index, true);
+    /* The reader of the board also uses the last number, and it also stops at
+     * the first list that is not part of the header. */
     for (int i = 0; i < (int)CP_BOARD_HEADER_LISTS && cp_board_next_list(&builder); ++i) {
         if (cp_board_token_is(&builder, "version")) {
-            /* The reader of the board also uses the last number. */
             cp_board_field_count(&builder, &number);
-        } else {
+        } else if (cp_board_token_is(&builder, "generator")
+                   || cp_board_token_is(&builder, "generator_version")
+                   || cp_board_token_is(&builder, "host")) {
             cp_board_field_skip(&builder);
+        } else {
+            break;
         }
     }
     const CpBoardFormat *format = cp_board_format_find(number);

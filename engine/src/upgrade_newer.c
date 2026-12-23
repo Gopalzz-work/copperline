@@ -202,6 +202,7 @@ static void add_file(CpUpgradeNewer *newer, const char *name, // NOLINT(bugprone
     newer->sheets += cp_text_is(kind->kind, "schematic") ? 1U : 0U;
     newer->boards += cp_text_is(kind->kind, "board") ? 1U : 0U;
     newer->total++;
+    newer->libraries = newer->total - newer->sheets - newer->boards;
 }
 
 /* List each file of the project in u->directory with a newer format. */
@@ -223,13 +224,15 @@ static void scan(CpUpgrade *u, const CpProjectFiles *files)
             add_file(newer, files->names[i], kind, &header);
             newer->own_board = (bool)(newer->own_board
                 || (named && cp_text_is(files->names[i], board)));
+        } else if (cp_text_is(kind->kind, "footprint")
+                   && header.format != kind->supported()) {
+            newer->old_footprint = true;
         }
     }
 }
 
 /* True when a sheet of the design or the board of the project is newer. Each
- * other newer file can be one that the project does not use, so it does not
- * stop a command here. path is the project in u->directory. */
+ * other newer file can be one that the project does not use. path is the project in u->directory. */
 static bool is_newer(CpUpgrade *u, const char *path, const CpProjectFiles *files)
 {
     /* Too large for the stack. The engine has one thread. */
@@ -300,15 +303,44 @@ bool cp_upgrade_check_board(CpUpgrade *u)
     return true;
 }
 
+/* The upgrade names the first board that it cannot take. */
+static bool refused_newer_board(const CpUpgrade *u)
+{
+    for (size_t i = 0U; i < u->files.count; ++i) {
+        const FileKind *kind = find_kind(u->files.names[i]);
+        if (kind == NULL || !cp_text_is(kind->kind, "board")) {
+            continue;
+        }
+        const unsigned format = cp_upgrade_format(u->directory, u->files.names[i]);
+        if (u->conversion || format != kind->supported()) {
+            return (bool)(format > kind->supported());
+        }
+    }
+    return false;
+}
+
+/* An upgrade copies the project with all its boards and libraries, so a newer
+ * one stops it, also when the design does not use it. If a file of another
+ * format stops the upgrade first, its report stays. */
+static bool stopped_by_other(const CpUpgrade *u, bool board, bool format)
+{
+    return (bool)((board && refused_newer_board(u))
+                  || (format && u->newer.libraries > 0U
+                      && !u->newer.old_footprint));
+}
+
 bool cp_upgrade_explain_newer(CpUpgrade *u)
 {
     static CpError ignored; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
     const bool board = cp_text_is(u->error.reason, "board_incompatible");
+    const bool format = cp_text_is(u->error.reason, "unsupported_format");
     cp_error_clear(&ignored);
     if ((u->error.status != CP_STATUS_SCOPE && u->error.status != CP_STATUS_ENV)
-        || !cp_project_files_read(u->directory, &u->files, &ignored)
-        || !(is_newer(u, u->request->project, &u->files)
-             || (board && u->newer.boards > 0U))) {
+        || !cp_project_files_read(u->directory, &u->files, &ignored)) {
+        return false;
+    }
+    const bool design = is_newer(u, u->request->project, &u->files);
+    if (!design && !stopped_by_other(u, board, format)) {
         cp_zero_bytes(&u->newer, sizeof u->newer);
         return false;
     }
@@ -318,8 +350,9 @@ bool cp_upgrade_explain_newer(CpUpgrade *u)
     u->newer.copy = has_record(u);
     u->newer.original = (bool)(u->newer.copy && cp_upgrade_original_ready(u));
     (void)cp_copy(u->state, sizeof u->state, "newer_project");
-    return refuse_newer(u, "saved_by_newer_kicad",
-        "Nothing was changed. Keep the new files and wait for a Copperline release that supports this KiCad, or go back to the last good revision with --back --from. 'choices' in the report has both.");
+    return refuse_newer(u, "saved_by_newer_kicad", !design
+        ? "Nothing was changed. The sheets of the design are not newer. If the design does not use the newer files, remove them from a copy of the project and upgrade that copy. 'choices' in the report has the other ways."
+        : "Nothing was changed. Keep the new files and wait for a Copperline release that supports this KiCad, or go back to the last good revision with --back --from. 'choices' in the report has both.");
 }
 
 /* The way back to a revision that the person gives */
@@ -353,14 +386,20 @@ static bool open_revision(CpUpgrade *u, const char *project, const char *name) /
         || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
         return false;
     }
-    if (is_newer(u, u->request->from, &u->files)) {
-        return refuse_newer(u, "newer_revision",
-            "The directory of --from also has files of the newer KiCad. Give an earlier revision.");
-    }
+    const bool design = is_newer(u, u->request->from, &u->files);
     (void)cp_copy(u->record.source_digest, sizeof u->record.source_digest,
                   u->files.digest);
-    return (bool)(cp_copy(u->output, sizeof u->output, u->directory)
-                  && cp_upgrade_open_kept(u));
+    if (!design && cp_copy(u->output, sizeof u->output, u->directory)
+        && cp_upgrade_open_kept(u)) {
+        return true;
+    }
+    if (!design && !(u->newer.libraries > 0U
+                     && cp_text_is(u->error.reason, "unsupported_format"))) {
+        return false;
+    }
+    cp_error_clear(&u->error);
+    return refuse_newer(u, "newer_revision",
+        "The directory of --from also has files of the newer KiCad. Give an earlier revision.");
 }
 
 bool cp_upgrade_return(CpUpgrade *u)
@@ -370,7 +409,9 @@ bool cp_upgrade_return(CpUpgrade *u)
     if (!cp_project_files_read(u->directory, &u->staged, &u->error)) {
         return false;
     }
-    if (!is_newer(u, u->request->project, &u->staged)) {
+    /* The way back changes nothing, so each newer file permits it. */
+    scan(u, &u->staged);
+    if (u->newer.total == 0U) {
         return cp_upgrade_refuse(u, CP_STATUS_INPUT, "not_newer",
             "No newer KiCad saved this project, so --from has no use here.",
             "Use --back without --from for a copy of 'copperline upgrade --adopt', and 'copperline tx' to undo a change of Copperline.");

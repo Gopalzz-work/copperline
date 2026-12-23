@@ -51,12 +51,22 @@ foreach(profile IN LISTS profiles)
   cp_assert_absent("${base}/${name}-view" "${name}: view")
 endforeach()
 
-# The last format number of a board counts for the reader and for the index.
-file(WRITE "${base}/two.kicad_pcb"
-  "(kicad_pcb (version 20260206) (version ${format}) (generator \"pcbnew\") (generator_version \"0.0\"))\n")
-cp_run("${base}/cwd" out err result "${CLI}" inspect "${base}/two.kicad_pcb" --list parts)
-cp_assert_eq("${result}" "4" "two format numbers (${out})")
-cp_json_assert_eq("${out}" "board_format_not_indexed" "two format numbers" error reason)
+# The last format number of the header counts for the reader and for the index. A
+# number after the first other list does not count.
+function(two label status between first second)
+  file(WRITE "${base}/two.kicad_pcb"
+    "(kicad_pcb (version ${first}) (generator \"pcbnew\") (generator_version \"0.0\")${between} (version ${second}))\n")
+  ask("${label}: format" 0 inspect "${base}/two.kicad_pcb")
+  cp_json_assert_eq("${out}" "${ARGN}" "${label}: format" board format)
+  ask("${label}: question" ${status} inspect "${base}/two.kicad_pcb" --list parts)
+  if(status EQUAL 4)
+    cp_json_assert_eq("${out}" "board_format_not_indexed" "${label}" error reason)
+  endif()
+endfunction()
+two("two numbers" 4 "" 20260206 ${format} ${format})
+two("two numbers, the other order" 0 "" ${format} 20260206 20260206)
+two("a number after the header" 4 " (general)" ${format} 20260206 ${format})
+two("a number after the header, the other order" 0 " (general)" 20260206 ${format} 20260206)
 if(checked EQUAL 0)
   message(FATAL_ERROR "No board format without an index was found. Remove this case when each format has one.")
 endif()
