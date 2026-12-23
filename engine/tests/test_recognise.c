@@ -948,8 +948,46 @@ static bool copper_has_net_identity(CpOblObjectKind kind, CpBoardText uuid, uint
     return identity != 0U && identity == cp_recog_identity(&result, &saved, &reference);
 }
 
+static uint64_t zone_identity(const CpBoardZone *zone)
+{
+    CpOblObject object;
+    memset(&object, 0, sizeof object);
+    object.kind = CP_OBL_OBJECT_ZONE;
+    object.name = "area";
+    return cp_board_text_copy(&saved, zone->source.uuid, object.uuid, sizeof object.uuid)
+        ? cp_recog_identity(&result, &saved, &object) : 0U;
+}
+
+/* The identity of a rule area changes with its name, layers, keepout settings
+ * and outline, because a smaller area is a weaker rule. */
+static bool check_area(CpBoardZone *zone)
+{
+    const CpBoardZone before = *zone;
+    CpBoardPolygon *line = &saved.polygons[zone->first_polygon];
+    CpBoardPoint *point = &saved.points[line->first_point];
+    uint64_t start = zone_identity(zone);
+    check(start != 0U && start == zone_identity(zone), "area", "no identity");
+    zone->keepout ^= (uint32_t)CP_BOARD_KEEPOUT_VIAS;
+    check(zone_identity(zone) != start, "area", "keepout");
+    *zone = before;
+    zone->name.len = zone->name.len > 0U ? zone->name.len - 1U : 1U;
+    check(zone_identity(zone) != start, "area", "name");
+    *zone = before;
+    memset(&zone->layers, 0, sizeof zone->layers);
+    check(zone_identity(zone) != start, "area", "layers");
+    *zone = before;
+    point->y += 1;
+    check(zone_identity(zone) != start, "area", "outline");
+    point->y -= 1;
+    zone->priority++;
+    check(zone_identity(zone) == start, "area", "another field");
+    *zone = before;
+    return true;
+}
+
 static void test_copper_identity(const char *directory)
 {
+    size_t areas = 0U;
     char path[1024];
     size_t zones = 0U;
     size_t tracks = 0U;
@@ -960,6 +998,7 @@ static void test_copper_identity(const char *directory)
         return;
     }
     for (uint32_t i = 0U; i < saved.counts.zones; ++i) {
+        areas += saved.zones[i].rule_area && check_area(&saved.zones[i]) ? 1U : 0U;
         zones += copper_has_net_identity(CP_OBL_OBJECT_ZONE, saved.zones[i].source.uuid,
                                          saved.zones[i].net) ? 1U : 0U;
     }
@@ -971,7 +1010,7 @@ static void test_copper_identity(const char *directory)
         vias += copper_has_net_identity(CP_OBL_OBJECT_VIA, saved.vias[i].source.uuid,
                                         saved.vias[i].net) ? 1U : 0U;
     }
-    check(zones > 0U && tracks > 0U && vias > 0U, "copper", "one kind has no identity");
+    check(areas > 0U && zones > 0U && tracks > 0U && vias > 0U, "copper", "one kind has no identity");
     cp_board_workspace_release(&workspace);
 }
 

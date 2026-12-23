@@ -7,6 +7,7 @@ enum {
     CONNECTOR_PINS = 8,
     SIDE_PADS_MIN = 4,
     SIDE_PADS_MAX = 64,
+    CROSSING_PARTS = 62, /* With two nets, the 64 objects of an obligation. */
     /* The two sides of an isolation part are at least 2.5 mm apart. */
     SIDE_GAP = 2500000
 };
@@ -232,7 +233,7 @@ static bool on_both_sides(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
 }
 
 /* The net that names a side: ground, or else a supply, or else the net with the
- * most pads. */
+ * most pads, or else the first name. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool names_side_better(const CpRcCircuit *c, uint32_t net, uint32_t best)
 {
@@ -242,8 +243,12 @@ static bool names_side_better(const CpRcCircuit *c, uint32_t net, uint32_t best)
     }
     unsigned own = rank[(size_t)cp_rc_net_class(c, net)];
     unsigned other = rank[(size_t)cp_rc_net_class(c, best)];
-    return (bool)(own > other
-                  || (own == other && cp_rc_net_pads(c, net) > cp_rc_net_pads(c, best)));
+    uint32_t pads = cp_rc_net_pads(c, net);
+    uint32_t most = cp_rc_net_pads(c, best);
+    if (own != other || pads != most) {
+        return (bool)(own > other || (own == other && pads > most));
+    }
+    return cp_rc_net_before(c, net, best);
 }
 
 static bool look_at_sides(const CpRcCircuit *c, Barrier *b)
@@ -444,6 +449,93 @@ static bool separated(const CpRcCircuit *c, uint32_t *parent, const Barrier *b)
     return true;
 }
 
+/* A barrier between two sides, with all parts that go across it. */
+typedef struct {
+    uint32_t net[2]; /* One net for each side, in the order of their names. */
+    uint32_t parts[CROSSING_PARTS];
+    size_t count;
+    bool too_many;
+} Crossing;
+
+/* The net that names the side with this net. */
+static uint32_t side_net(const CpRcCircuit *c, uint32_t *parent, uint32_t net)
+{
+    uint32_t group = group_of(c, parent, net);
+    uint32_t best = net;
+    for (uint32_t i = 0U; i < c->board->net_count; ++i) {
+        if (cp_rc_net_real(c, i) && group_of(c, parent, i) == group
+            && names_side_better(c, i, best)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* Keep the parts in the order of their references. */
+static void add_crossing(const CpRcCircuit *c, Crossing *x, uint32_t part)
+{
+    if (x->count >= (size_t)CROSSING_PARTS) {
+        x->too_many = true;
+        return;
+    }
+    size_t at = x->count;
+    while (at > 0U && cp_rc_part_before(c, part, x->parts[at - 1U])) {
+        x->parts[at] = x->parts[at - 1U];
+        at--;
+    }
+    x->parts[at] = part;
+    x->count++;
+}
+
+/* Two optocouplers and a capacitor between the same two sides are one barrier.
+ * The distance between the sides is only correct if all of them have it. */
+static void find_crossing(const CpRcCircuit *c, uint32_t *parent, const Barrier *b, Crossing *x)
+{
+    static const Crossing empty = {0};
+    *x = empty;
+    uint32_t first = side_net(c, parent, b->net[0]);
+    uint32_t second = side_net(c, parent, b->net[1]);
+    bool swap = cp_rc_net_before(c, second, first);
+    x->net[0] = swap ? second : first;
+    x->net[1] = swap ? first : second;
+    first = group_of(c, parent, first);
+    second = group_of(c, parent, second);
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+        bool on[2] = {false, false};
+        for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+            uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+            uint32_t group = net == CP_BOARD_NONE ? net : group_of(c, parent, net);
+            on[0] = (bool)(on[0] || group == first);
+            on[1] = (bool)(on[1] || group == second);
+        }
+        if (on[0] && on[1]) {
+            add_crossing(c, x, part);
+        }
+    }
+}
+
+static void propose_isolation(CpRcCircuit *c, const Barrier *b)
+{
+    Crossing x;
+    /* A connector joins its nets, unless it has pins on both sides. */
+    find_crossing(c, separated(c, c->r->wide, b) ? c->r->wide : c->r->more, b, &x);
+    if (x.too_many) {
+        cp_rc_match_missing(c, "More parts go across the barrier at $1 than one obligation can name.",
+                            cp_rc_item_part(b->part));
+        return;
+    }
+    cp_rc_draft_begin(c);
+    for (size_t i = 0U; i < x.count; ++i) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_part(x.parts[i]));
+    }
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x.net[0]));
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(x.net[1]));
+    cp_rc_draft_propose(c, CP_OBL_ISOLATION_CLEARANCE, "The two sides are far apart through air.");
+    cp_rc_draft_propose(c, CP_OBL_ISOLATION_CREEPAGE, "The two sides are far apart along the surface.");
+    cp_rc_draft_propose(c, CP_OBL_ISOLATION_BRIDGES, "No copper is between the two sides on any layer.");
+}
+
 static void check_isolation(CpRcCircuit *c, uint32_t part)
 {
     Barrier b;
@@ -469,13 +561,27 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
         return;
     }
     cp_rc_match_fact(c, "No other part connects the two sides.", item, item, item);
-    cp_rc_draft_begin(c);
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, item);
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(b.net[0]));
-    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, cp_rc_item_net(b.net[1]));
-    cp_rc_draft_propose(c, CP_OBL_ISOLATION_CLEARANCE, "The two sides are far apart through air.");
-    cp_rc_draft_propose(c, CP_OBL_ISOLATION_CREEPAGE, "The two sides are far apart along the surface.");
-    cp_rc_draft_propose(c, CP_OBL_ISOLATION_BRIDGES, "No copper is between the two sides on any layer.");
+    propose_isolation(c, &b);
+}
+
+/* The table wide is the table more, with the nets of each connector joined. */
+static void join_connectors(CpRcCircuit *c)
+{
+    for (uint32_t net = 0U; net < c->board->net_count; ++net) {
+        c->r->wide[net] = c->r->more[net];
+    }
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+        uint32_t first = CP_BOARD_NONE;
+        for (uint32_t i = 0U; i < fp->pad_count
+                              && cp_rc_class_of(c, part) == CP_RC_PART_CONNECTOR; ++i) {
+            uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+            if (cp_rc_net_real(c, net)) {
+                first = first == CP_BOARD_NONE ? net : first;
+                join(c, c->r->wide, first, net);
+            }
+        }
+    }
 }
 
 void cp_rc_find_isolation(CpRcCircuit *c)
@@ -487,6 +593,7 @@ void cp_rc_find_isolation(CpRcCircuit *c)
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
         join_part(c, part);
     }
+    join_connectors(c);
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
         check_isolation(c, part);
     }

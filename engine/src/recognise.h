@@ -144,6 +144,7 @@ typedef struct {
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
     uint32_t work[CP_RECOG_MAX_NETS];
     uint32_t more[CP_RECOG_MAX_NETS];
+    uint32_t wide[CP_RECOG_MAX_NETS];
     uint32_t part_table[CP_RECOG_PART_TABLE]; /* By UUID: the part + 1, or 0. */
     uint64_t part_data[CP_RECOG_MAX_PARTS]; /* A hash, or 0 if it is not known. */
     uint64_t net_identity[CP_RECOG_MAX_NETS];

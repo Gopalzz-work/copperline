@@ -429,7 +429,20 @@ const RecogniseCase recognise_circuits[] = {
      "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|N1\n.2|2|passive|N2\n.3|3|passive|N3\n"
      "USB1|Connector_USB:USB_C_Receptacle|USB_C|s1|20000|0|0\n" ".1|1|passive|N4\n.2|2|passive|N5\n.3|3|passive|N6\n"
      "X1|Connector:Conn_01x04|CONN|s1|30000|0|0\n" ".1|1|passive|N7\n.2|2|passive|N8\n.3|3|passive|N9\n",
-     "crystal Y1;"}
+     "crystal Y1;"},
+    {"two optocouplers and a capacitor across one barrier",
+     "U2|Package_DIP:DIP-4|PC817|s1|0|9000|0\n" ".1|A|passive|IN2\n.4|C|passive|OUT2\n.2|K|passive|EARTH\n.3|E|passive|GND\n"
+     "U1|Package_DIP:DIP-4|PC817|s1|0|0|0\n" ".1|A|passive|IN1\n.4|C|passive|OUT1\n.2|K|passive|EARTH\n.3|E|passive|GND\n"
+     "U3|Package_QFP:LQFP-32|MCU|s1|20000|0|0\n" ".1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n.3|PA1|input|OUT1\n.4|PA2|input|OUT2\n"
+     "C1|Capacitor_SMD:C_1812|1n/250VAC|s1|5000|9000|0\n" ".1||passive|EARTH\n.2||passive|GND\n"
+     "U4|Package_QFP:LQFP-32|PLC|s1|-20000|0|0\n" ".1|VDD|power_in|+24V\n.2|VSS|power_in|EARTH\n.3|Q1|output|IN1\n.4|Q2|output|IN2\n",
+     "isolation U2;isolation U1;?decoupling U3;?decoupling U4;"},
+    {"two optocouplers with their inputs on one connector",
+     "U1|Package_DIP:DIP-4|PC817|s1|0|0|0\n" ".1|A|passive|IN1\n.4|C|passive|OUT1\n.2|K|passive|RET\n.3|E|passive|GND\n"
+     "U2|Package_DIP:DIP-4|PC817|s1|0|9000|0\n" ".1|A|passive|IN2\n.4|C|passive|OUT2\n.2|K|passive|RET2\n.3|E|passive|GND\n"
+     "U3|Package_QFP:LQFP-32|MCU|s1|20000|0|0\n" ".1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n.3|PA1|input|OUT1\n.4|PA2|input|OUT2\n"
+     "J1|Connector:Conn_01x04|CONN|s1|-20000|0|0\n" ".1|1|passive|IN1\n.2|2|passive|RET\n.3|3|passive|IN2\n.4|4|passive|RET2\n",
+     "isolation U1;isolation U2;?decoupling U3;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -648,7 +661,7 @@ const RecogniseObjects recognise_objects[] = {
     {"clock and reset", CP_OBL_CRITICAL_RESET_EDGE_DISTANCE,
      "S:NRST"},
     {"optocoupler", CP_OBL_ISOLATION_CLEARANCE,
-     "S:U1 R:IN_A R:GND"},
+     "S:U1 R:24V_IN R:GND"},
     {"digital isolator with two grounds", CP_OBL_ISOLATION_CREEPAGE,
      "S:U1 R:GND R:GNDISO"},
     {"converter with three channels", CP_OBL_SWITCHING_LOOP_LENGTH,
@@ -672,9 +685,7 @@ const RecogniseObjects recognise_objects[] = {
     {"low-side shunt and another IC with a grounded select pin", CP_OBL_SENSE_UNPAIRED_LENGTH,
      "S:R1.1 S:R1.2 V:U2.1"},
     {"isolator with an isolated supply module", CP_OBL_ISOLATION_CLEARANCE,
-     "S:PS1 R:GND R:GND_ISO"},
-    {"isolator with an isolated supply module", CP_OBL_ISOLATION_CLEARANCE,
-     "S:U1 R:GND R:GND_ISO"},
+     "S:PS1 S:U1 R:GND R:GND_ISO"},
     {"dual transistor with a gate driver", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:U1.7 S:Q1.4 S:Q1.3 S:U1.6"},
     {"dual transistor with a gate driver", CP_OBL_SWITCHING_LOOP_LENGTH,
@@ -816,9 +827,17 @@ const RecogniseObjects recognise_objects[] = {
     {"memory with a mask pin that has a second name", CP_OBL_RETURN_GROUND_VIA_DISTANCE,
      "S:/D0 S:/D1 S:/D2 S:/D3 S:/D4 S:/D5 S:/D6 S:/D7 S:/DM S:/DQS_P S:/DQS_N R:GND"},
     {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
-     "S:Y1 S:XI S:XO A:USB1 A:X1"},
+     "S:Y1 S:XI S:XO A:X1"},
     {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_GROUND_GAPS,
-     "S:Y1 S:XI S:XO R:GND"}
+     "S:Y1 S:XI S:XO R:GND"},
+    {"two optocouplers and a capacitor across one barrier", CP_OBL_ISOLATION_CLEARANCE,
+     "S:C1 S:U1 S:U2 R:EARTH R:GND"},
+    {"two optocouplers and a capacitor across one barrier", CP_OBL_ISOLATION_CREEPAGE,
+     "S:C1 S:U1 S:U2 R:EARTH R:GND"},
+    {"two optocouplers and a capacitor across one barrier", CP_OBL_ISOLATION_BRIDGES,
+     "S:C1 S:U1 S:U2 R:EARTH R:GND"},
+    {"two optocouplers with their inputs on one connector", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U1 S:U2 R:GND R:IN1"}
 };
 
 const unsigned recognise_objects_count =

@@ -199,13 +199,44 @@ uint64_t cp_rc_net_identity(const CpRcCircuit *c, uint32_t net, CpOblRole role)
     return role == CP_OBL_ROLE_REFERENCE ? name_identity(c, net) : c->r->net_identity[net];
 }
 
-/* A zone, track or via: its net. */
+/* A rule area: its name, layers, keepout settings and outline with its holes. */
+static uint64_t area_identity(const CpRcCircuit *c, const CpBoardZone *zone)
+{
+    uint64_t hash = cp_board_hash_start();
+    cp_rc_hash_text(c, &hash, zone->name);
+    cp_rc_hash_word(&hash, zone->keepout);
+    for (uint32_t row = 0U; row < c->board->layer_count; ++row) {
+        if (cp_board_layer_has(zone->layers, (CpBoardLayer)row)) {
+            cp_rc_hash_text(c, &hash, c->board->layers[row].name);
+        }
+    }
+    for (uint32_t i = 0U; i < zone->outline_count; ++i) {
+        const CpBoardPolygon *line = &c->board->polygons[zone->first_polygon + i];
+        cp_rc_hash_word(&hash, line->point_count);
+        for (uint32_t k = 0U; k < line->point_count; ++k) {
+            CpBoardPoint point = c->board->points[line->first_point + k];
+            cp_rc_hash_word(&hash, (uint32_t)point.x);
+            cp_rc_hash_word(&hash, (uint32_t)point.y);
+        }
+        for (uint32_t k = 0U; k < line->arc_count; ++k) {
+            cp_rc_hash_word(&hash, c->board->arcs[line->first_arc + k]);
+        }
+    }
+    return hash == 0U ? 1U : hash;
+}
+
+/* A zone, track or via: its net, or its area if it is a rule area. */
 static uint64_t copper_identity(const CpRcCircuit *c, const char *uuid)
 {
     CpBoardRef ref = {CP_BOARD_KIND_NONE, 0U};
     CpBoardFacts facts;
-    if (cp_board_uuid_find(c->board, uuid, &ref) != 1U
-        || !cp_board_facts(c->board, ref, &facts) || facts.net >= c->board->net_count) {
+    if (cp_board_uuid_find(c->board, uuid, &ref) != 1U) {
+        return 0U;
+    }
+    if (ref.kind == CP_BOARD_KIND_ZONE && c->board->zones[ref.index].rule_area) {
+        return area_identity(c, &c->board->zones[ref.index]);
+    }
+    if (!cp_board_facts(c->board, ref, &facts) || facts.net >= c->board->net_count) {
         return 0U;
     }
     return name_identity(c, facts.net);

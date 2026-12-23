@@ -254,12 +254,9 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
     return best;
 }
 
-/* Compare two net names by their bytes. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
+/* True if the left text comes first, in the order of its bytes. */
+static bool text_before(const CpRcCircuit *c, CpBoardText a, CpBoardText b)
 {
-    CpBoardText a = c->board->nets[left].name;
-    CpBoardText b = c->board->nets[right].name;
     for (uint32_t i = 0U; i < a.len && i < b.len; ++i) {
         unsigned char x = (unsigned char)c->board->text[a.start + i];
         unsigned char y = (unsigned char)c->board->text[b.start + i];
@@ -268,6 +265,24 @@ bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
         }
     }
     return (bool)(a.len < b.len);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    return text_before(c, c->board->nets[left].name, c->board->nets[right].name);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_rc_part_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    const CpBoardFootprint *a = cp_rc_part_of(c, left);
+    const CpBoardFootprint *b = cp_rc_part_of(c, right);
+    if (text_before(c, a->reference, b->reference)) {
+        return true;
+    }
+    return (bool)(!text_before(c, b->reference, a->reference)
+                  && text_before(c, a->source.uuid, b->source.uuid));
 }
 
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)

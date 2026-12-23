@@ -43,7 +43,8 @@ A decision about C12 must end if C12 is another part, is not fitted or moves to 
 | Pin | The data of its part, and the net of this pin |
 | Net | Its name, and its pins with the data of their parts |
 | Net as a reference, such as ground | Only its name |
-| Zone, track or via | The name of its net |
+| Zone with copper, track or via | The name of its net |
+| Rule area | Its name, layers, keepout settings and outline |
 
 The position, the angle and the side of a part are not in it. An object that is not on the board, a schematic symbol, or one of two parts with the same UUID has the identity 0, which means "not known". A net with such a part also has 0.
 
@@ -63,9 +64,9 @@ A check that measures an obligation gets its objects by role:
 | Memory lane | Subjects: data nets, then the mask net. For matching, plane crossings and ground vias also the strobe nets. |
 | Decoupling | Subject: the capacitor pads. Serves: the supply pin. Reference: the ground net. |
 | Crystal, distance to the chip | Subject and serves alternate: a pad of the crystal, and the pin that it goes to. |
-| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, "away from" names each connector with a reference other than J, P, CN or CON, such as USB1 or X1. A check finds the others by the reference. |
+| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, "away from" names each connector with a reference other than J, P, CN, CON, CONN, USB or JST, such as X1. A check finds the others by the reference. |
 | Sense resistor | Subjects: the two pads of the resistor. Serves: the two pins that measure. |
-| Isolation | Subject: the part. References: the ground of each side, or else a supply, or else the net with the most pads. |
+| Isolation | Subjects: all parts across the same barrier, such as two optocouplers and a capacitor, in the order of their references. References: one net for each side, the ground, or else a supply, or else the net with the most pads. |
 
 ## Known limits
 
@@ -80,6 +81,8 @@ A check that measures an obligation gets its objects by role:
 - **Isolated modules** without a name such as "converter" or "isolated" are not known to isolate. If only such a module connects two grounds, an isolator between them is a possible match.
 - **Gate drivers:** the loop has no return pin if a shunt separates the source from the ground of the driver.
 - **Decoupling:** the obligations for the value and the order of several capacitors are not proposed, because the board does not say which values the IC needs.
+- **Supplies in distances to other signals:** a check takes a supply with a feed-forward capacitor for a signal. The obligation does not name such supplies, so the check can show a failure that is not one. It does not hide a failure.
+- **Barriers with a middle net:** two capacitors in series across a barrier, with their middle on another net, are not subjects of its obligation.
 - **Limits of size:** 65,536 nets, 262,144 pads, 16,384 parts, 6,144 matches and 16,384 obligations. A board that needs more gives an error and must not be saved. The KiCad demonstration board with the most obligations has 1,508 parts and 2,668 obligations.
 
 ## False matches
@@ -88,7 +91,7 @@ A check that measures an obligation gets its objects by role:
 
 | Test data | Matches | False | Missed |
 | --- | --- | --- | --- |
-| 54 circuits and 31 look-alikes in the unit test | All expected | 0 | 0 |
+| 56 circuits and 31 look-alikes in the unit test | All expected | 0 | 0 |
 | `fixtures/recognition/common-circuits.kicad_pcb` | 24 | 0 | 0 |
 | `fixtures/recognition/look-alikes.kicad_pcb` | 3, and 10 possible | 0 | 0 |
 

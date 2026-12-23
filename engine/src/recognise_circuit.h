@@ -91,8 +91,8 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 
 /* The first pad of the part on a ground net, or CP_BOARD_NONE. */
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
-/* True if the reference is that of a connector for each check: J1, P1, CN1 or
- * CON1. X1 can also be a crystal. */
+/* True if the reference is that of a connector for each check: J1, P1, CN1,
+ * CON1, CONN1, USB1 or JST1. X1 can also be a crystal. */
 bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part);
 /* The return net of a signal: the ground net with the most pads of an IC on the
  * net, or else of a connector, or else of the board. CP_BOARD_NONE if the board
@@ -100,6 +100,8 @@ bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part);
 uint32_t cp_rc_return_net(const CpRcCircuit *c, uint32_t net);
 /* True if the name of the left net comes first, in the order of its bytes. */
 bool cp_rc_net_before(const CpRcCircuit *c, uint32_t left, uint32_t right);
+/* The same for the references of two parts, and then for their UUIDs. */
+bool cp_rc_part_before(const CpRcCircuit *c, uint32_t left, uint32_t right);
 /* The position of a pad in its footprint, before the rotation. */
 CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad);
 /* The channel of a pin: the digit or letter at the end of its name with one of
