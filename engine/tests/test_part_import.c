@@ -1,0 +1,457 @@
+/* Import of a saved datasheets.md response: dates, credential test, member
+ * filter, anchors, conversion and comparison. The working directory is the
+ * repository root. The fixtures describe parts that do not exist. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/part_import.h"
+#include "../src/part_import_report.h"
+
+enum { TEXT_CAP = 65536 };
+
+static CpImportWork g_work;
+static CpPartImport g_import;
+static CpImportStatement g_statement;
+static char g_response[TEXT_CAP];
+static char g_markdown[TEXT_CAP];
+static char g_text[TEXT_CAP];
+
+typedef struct {
+    int failures;
+    int checks;
+} TestState;
+
+static void check_cond(TestState *state, bool condition, const char *label)
+{
+    state->checks++;
+    if (!condition) {
+        state->failures++;
+        (void)fprintf(stderr, "FAIL %s\n", label);
+    }
+}
+
+static bool read_file(const char *path, char *out)
+{
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    size_t len = fread(out, 1U, TEXT_CAP - 1U, file);
+    bool ok = (bool)(ferror(file) == 0);
+    out[len] = '\0';
+    return (bool)(fclose(file) == 0 && ok && len > 0U);
+}
+
+/* Copy base to g_text with the first occurrence of find replaced. */
+static bool replace_text(const char *base, const char *find, const char *with)
+{
+    const char *at = strstr(base, find);
+    if (at == NULL) {
+        (void)fprintf(stderr, "no text: %s\n", find);
+        return false;
+    }
+    int written = snprintf(g_text, sizeof g_text, "%.*s%s%s",
+                           (int)(at - base), base, with, at + strlen(find));
+    return (bool)(written > 0 && (size_t)written < sizeof g_text);
+}
+
+/* Convert one response text. Return the reason of a refusal, or NULL. */
+static const char *convert(const char *response)
+{
+    memset(&g_import, 0, sizeof g_import);
+    const char *reason = cp_import_filter(response, strlen(response),
+        g_work.kept, sizeof g_work.kept, &g_work.kept_length);
+    if (reason != NULL) {
+        return reason;
+    }
+    if (cp_json_tree_parse(&g_work.tree, g_work.kept, g_work.kept_length)
+            != CP_JSON_TREE_OK
+        || !cp_import_index(g_markdown, strlen(g_markdown), &g_work.index)) {
+        return "test_failed";
+    }
+    const CpImportSource source = {&g_work.tree, g_markdown,
+        strlen(g_markdown), &g_work.index, &g_work.other_pins};
+    return cp_import_convert(&source, &g_statement, &g_import.part,
+                             &g_import.findings);
+}
+
+static size_t count_code(const char *code, const char *subject)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < g_import.findings.stored; ++i) {
+        const CpImportFinding *finding = &g_import.findings.items[i];
+        if (strcmp(finding->code, code) == 0
+            && (subject == NULL || strcmp(finding->subject, subject) == 0)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static bool load_fixture(const char *name, const char *part)
+{
+    char path[128];
+    bool ok = (bool)(snprintf(path, sizeof path,
+        "fixtures/datasheets-md/%s-response.json", name) > 0
+        && read_file(path, g_response));
+    ok = (bool)(ok && snprintf(path, sizeof path,
+        "fixtures/datasheets-md/%s-datasheet.md", name) > 0
+        && read_file(path, g_markdown));
+    memset(&g_statement, 0, sizeof g_statement);
+    (void)snprintf(g_statement.manufacturer, sizeof g_statement.manufacturer,
+                   "%s", "Copperline Test Parts");
+    (void)snprintf(g_statement.part_number, sizeof g_statement.part_number,
+                   "%s", part);
+    return ok;
+}
+
+static void test_dates(TestState *state)
+{
+    static const char *const bad[] = {"", "2026-1-01", "2026-13-01",
+        "2026-02-29", "2026-04-31", "2026-00-10", "2026-01-00", "1969-12-31",
+        "2026-01-01 ", "2026/01/01", "26-01-01", "2100-02-29", "2026-01-0x"};
+    int64_t first = 0;
+    int64_t second = 0;
+    check_cond(state, cp_import_date("1970-01-01", &first) && first == 0,
+               "first day");
+    check_cond(state, cp_import_date("2000-02-29", &first)
+               && cp_import_date("2000-03-01", &second)
+               && second - first == 1, "leap day");
+    check_cond(state, cp_import_date("2025-12-31", &first)
+               && cp_import_date("2026-12-31", &second)
+               && second - first == 365, "one year");
+    check_cond(state, cp_import_date("2026-12-23", &first) && first == 20810,
+               "known day number");
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check_cond(state, !cp_import_date(bad[i], &first), bad[i]);
+    }
+    check_cond(state, !cp_import_date(NULL, &first), "no date");
+}
+
+static void test_credentials(TestState *state)
+{
+    /* These texts are not credentials. They only have the same shape. */
+    static const char *const secrets[] = {
+        "x dsh_EXAMPLE0000", "Authorization: Bearer EXAMPLE-EXAMPLE-0000",
+        "authorization: basic ZXhhbXBsZQ==", "?access_token=EXAMPLE0000",
+        "{\"refresh_token\" : \"EXAMPLE\"}", "{\"API_KEY\":\"EXAMPLE\"}",
+        "https://example.invalid/a?X-Amz-Signature=00", "Set-Cookie: a=b",
+        "\"eyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0.EXAMPLE\""};
+    static const char *const plain[] = {
+        "", "the bearer of this part", "dsh_", "\"api_key\": null",
+        "\"password\": \"\"", "\"authorization\" is required",
+        "AAAAeyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0", "eyJ", "\"password\""};
+    for (size_t i = 0U; i < sizeof secrets / sizeof secrets[0]; ++i) {
+        check_cond(state, cp_import_has_credential(secrets[i],
+                   strlen(secrets[i])), secrets[i]);
+    }
+    for (size_t i = 0U; i < sizeof plain / sizeof plain[0]; ++i) {
+        check_cond(state, !cp_import_has_credential(plain[i],
+                   strlen(plain[i])), plain[i]);
+    }
+}
+
+static void test_filter(TestState *state)
+{
+    static const char *const bad[] = {"", "{", "{\"uuid\":}", "{} {}",
+        "{\"param_data\":{\"pin_table\":[}", "{\"param_data\":{}",
+        "{\"uuid\":\"a\",}"};
+    const char *text = "{\"x\":[1,{\"uuid\":2}],\"uuid\":\"a\",\"param_data\":"
+        "{\"y\":{},\"pin_table\":[1, 2]},\"cad_config\":{\"pinout\":[],"
+        "\"z\":0},\"revision\":3}";
+    const char *kept = "{\"uuid\":\"a\",\"param_data\":{\"pin_table\":[1, 2]},"
+        "\"cad_config\":{\"pinout\":[]},\"revision\":3}";
+    char out[256];
+    size_t length = 0U;
+    check_cond(state, cp_import_filter(text, strlen(text), out, sizeof out,
+               &length) == NULL && strcmp(out, kept) == 0
+               && length == strlen(kept), "kept members");
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        const char *reason = cp_import_filter(bad[i], strlen(bad[i]), out,
+                                              sizeof out, &length);
+        check_cond(state, reason != NULL && strcmp(reason, "invalid_json") == 0,
+                   bad[i]);
+    }
+    const char *reason = cp_import_filter("[]", 2U, out, sizeof out, &length);
+    check_cond(state, reason != NULL
+               && strcmp(reason, "unsupported_response") == 0, "array");
+    reason = cp_import_filter(text, strlen(text), out, 16U, &length);
+    check_cond(state, reason != NULL && strcmp(reason, "limit_exceeded") == 0,
+               "kept members do not fit");
+}
+
+static void test_anchors(TestState *state)
+{
+    const char *text = "{{row:early}}\n## Page 2\n{{row:a1 table=t1 idx=0}}"
+        " {{figure:f1}} {{note:n1}}\n## Page 2b\n{{para:p1}}\n## Page 3\r\n"
+        "{{row:a1 table=t9}} {{row:b1 table=}} {{table:}} {{table:t2";
+    size_t len = strlen(text);
+    CpImportPlace place;
+    bool indexed = cp_import_index(text, len, &g_work.index);
+    check_cond(state, indexed, "index");
+    check_cond(state, cp_import_locate(text, len, &g_work.index, "f1", &place)
+               && place.page == 2UL && strcmp(place.kind, "figure") == 0,
+               "figure");
+    check_cond(state, cp_import_locate(text, len, &g_work.index, "p1", &place)
+               && place.page == 2UL, "a wrong heading is not a page");
+    check_cond(state, cp_import_locate(text, len, &g_work.index, "b1", &place)
+               && place.page == 3UL && place.table[0] == '\0', "no table");
+    check_cond(state, !cp_import_locate(text, len, &g_work.index, "a1", &place),
+               "an identifier on two pages is ambiguous");
+    check_cond(state, !cp_import_locate(text, len, &g_work.index, "early",
+               &place), "no page heading");
+    check_cond(state, !cp_import_locate(text, len, &g_work.index, "n1", &place)
+               && !cp_import_locate(text, len, &g_work.index, "zz", &place)
+               && !cp_import_locate(text, len, &g_work.index, "", &place),
+               "unknown identifiers");
+}
+
+static void test_regulator(TestState *state)
+{
+    const CpImportPart *part = &g_import.part;
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    check_cond(state, convert(g_response) == NULL, "regulator converts");
+    check_cond(state, part->pins.count == 9U && part->recommended.count == 2U
+               && part->absolute_maximum.count == 1U, "regulator counts");
+    check_cond(state, strcmp(part->pin_evidence, "Page 2, table b10001") == 0,
+               "one table for all pins");
+    check_cond(state, strcmp(part->absolute_maximum.items[0].evidence,
+               "Page 3, table b10003, row c20001") == 0, "rating evidence");
+    check_cond(state, part->absolute_maximum.items[0].min == -300000
+               && part->absolute_maximum.items[0].max == 6000000
+               && part->absolute_maximum.items[0].unit == CP_UNIT_V,
+               "rating limits");
+    check_cond(state, !part->package.has_terminals
+               && count_code("lead_count_differs", NULL) == 1U,
+               "the exposed pad is a gap");
+    check_cond(state, g_import.findings.count == 1U, "no other finding");
+}
+
+typedef struct {
+    const char *find;
+    const char *with;
+    const char *code;
+    const char *subject;
+    CpImportFindingKind kind;
+} Edit;
+
+static const Edit regulator_edits[] = {
+    {"\"part_number\": \"CPR330QN\"", "\"part_number\": \"CPR330\"",
+     "identity_conflict", "part_number", CP_IMPORT_FINDING_CONFLICT},
+    {"\"manufacturer\": \"Copperline Test Parts\"", "\"manufacturer\": null",
+     "identity_conflict", "manufacturer", CP_IMPORT_FINDING_CONFLICT},
+    {"\"name\": \"FB\"", "\"name\": \"PG\"", "pin_table_conflict", "5",
+     CP_IMPORT_FINDING_CONFLICT},
+    {"\"etype\": \"input\"", "\"etype\": \"output\"", "pin_table_conflict",
+     "1", CP_IMPORT_FINDING_CONFLICT},
+    {"\"number\": \"9\"", "\"number\": \"10\"", "pin_table_conflict", "9",
+     CP_IMPORT_FINDING_CONFLICT},
+    {"\"number\": \"9\"", "\"number\": \"10\"", "pin_table_conflict", "10",
+     CP_IMPORT_FINDING_CONFLICT},
+    {"\"Pin Number\": 1,", "\"Pin Number\": \"1, 2\",", "pin_number_unusable",
+     "pin_table[0]", CP_IMPORT_FINDING_CONFLICT},
+    {"\"Pin Name\": \"EN\"", "\"Pin Name\": \"E\\u200bN\"",
+     "pin_name_unusable", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"Pin Name\": \"EN\"", "\"Pin Name\": \"E\\u0007N\"",
+     "pin_name_unusable", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"Pin Name\": \"EN\"", "\"Pin Name\": \"EN\\udb40\\udc41\"",
+     "pin_name_unusable", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"Pin Name\": \"EN\"", "\"Pin Name\": {\"a\": 1}",
+     "pin_name_unusable", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"analog\"",
+     "pin_type_unknown", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"unspecified\"",
+     "pin_type_unknown", "pin_table[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"row_uuid\": \"a10001\"", "\"row_uuid\": \"zz\"", NULL, NULL,
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"table_uuid\": \"table:b10001\"", "\"table_uuid\": \"table:zz\"", NULL,
+     NULL, CP_IMPORT_FINDING_NOTICE},
+    {"\"f10001\"", "\"f19999\"", "evidence_unresolved", "package_information",
+     CP_IMPORT_FINDING_MISSING},
+    {"\"name\": \"Package / Case\"", "\"name\": \"Case\"",
+     "package_name_missing", "package_information", CP_IMPORT_FINDING_MISSING},
+    {"\"nom\": 0.5", "\"nom\": -0.5", "dimension_unusable", "package:pitch",
+     CP_IMPORT_FINDING_MISSING},
+    {"\"nom\": 0.5,\n      \"unit\": \"mm\"",
+     "\"nom\": 0.5,\n      \"unit\": \"in\"", "dimension_unusable",
+     "package:pitch", CP_IMPORT_FINDING_MISSING},
+    {"\"value\": 8", "\"value\": 6", "lead_count_conflict",
+     "package:leadCount", CP_IMPORT_FINDING_CONFLICT},
+    {"\"uuid\": \"00000000", "\"uuid\": \"$(x)", "component_id_missing",
+     "uuid", CP_IMPORT_FINDING_MISSING},
+    {"\"max\": \"6\"", "\"max\": \"6 V\"", "number_not_plain",
+     "absolute_maximum_ratings[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"max\": \"6\"", "\"max\": \"99999999999999999999\"",
+     "number_not_plain", "absolute_maximum_ratings[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"name\": \"Output Current\"", "\"name\": \"\"", "parameter_unusable",
+     "recommended_operating_conditions[1]", CP_IMPORT_FINDING_MISSING},
+    {"\"condition\": \"25 degC ambient\"", "\"condition\": \"a\\u202eb\"",
+     "condition_unusable", "recommended_operating_conditions[0]",
+     CP_IMPORT_FINDING_MISSING},
+    {"\"absolute_maximum_ratings\"", "\"absolute_maximum\"",
+     "ratings_missing", "absolute_maximum_ratings", CP_IMPORT_FINDING_MISSING}};
+
+/* Each damaged member gives one finding and never a guessed value. */
+static void test_findings(TestState *state)
+{
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    size_t total = sizeof regulator_edits / sizeof regulator_edits[0];
+    for (size_t i = 0U; i < total; ++i) {
+        const Edit *e = &regulator_edits[i];
+        bool ok = (bool)(replace_text(g_response, e->find, e->with)
+                         && convert(g_text) == NULL);
+        check_cond(state, ok, e->with);
+        if (e->code == NULL) {
+            /* The other identifier of the source still gives the page. */
+            check_cond(state, g_import.findings.count == 1U
+                       && g_import.part.pin_evidence[0] != '\0', e->with);
+            continue;
+        }
+        check_cond(state, count_code(e->code, e->subject) == 1U, e->with);
+        check_cond(state, (e->kind == CP_IMPORT_FINDING_CONFLICT)
+                   == (g_import.findings.conflicts > 0U), e->with);
+    }
+    bool edited = replace_text(g_response, "\"max\": \"6\"", "\"max\": \"6 V\"");
+    check_cond(state, edited && convert(g_text) == NULL
+               && !g_import.part.absolute_maximum.items[0].has_min,
+               "one unusable limit removes both limits");
+}
+
+static void test_refusals(TestState *state)
+{
+    static const char *const bad[] = {"{}", "{\"metadata\":{}}",
+        "{\"metadata\":[],\"param_data\":{}}",
+        "{\"metadata\":[{},{}],\"param_data\":{}}",
+        "{\"metadata\":[1],\"param_data\":{}}",
+        "{\"metadata\":{},\"param_data\":[]}"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        const char *reason = convert(bad[i]);
+        check_cond(state, reason != NULL
+                   && strcmp(reason, "unsupported_response") == 0, bad[i]);
+    }
+    size_t at = (size_t)snprintf(g_text, sizeof g_text, "%s",
+        "{\"metadata\":{},\"param_data\":{\"pin_table\":[{}");
+    for (size_t i = 0U; i < (size_t)CP_PART_MAX_PINS
+                        && at + 8U < sizeof g_text; ++i) {
+        at += (size_t)snprintf(&g_text[at], sizeof g_text - at, ",{}");
+    }
+    (void)snprintf(&g_text[at], sizeof g_text - at, "]}}");
+    const char *reason = convert(g_text);
+    check_cond(state, reason != NULL && strcmp(reason, "limit_exceeded") == 0,
+               "too many pins");
+}
+
+static void test_amplifier(TestState *state)
+{
+    const CpImportRatings *maximum = &g_import.part.absolute_maximum;
+    check_cond(state, load_fixture("amplifier", "CPA201DR"), "read fixture");
+    check_cond(state, convert(g_response) == NULL, "amplifier converts");
+    check_cond(state, g_import.part.pins.count == 8U
+               && strcmp(g_import.part.pin_evidence, "Page 2, figure f20000")
+                   == 0, "the pinout replaces an absent pin table");
+    check_cond(state, g_import.part.recommended.items[1].unit == CP_UNIT_DEGC,
+               "C of a temperature is a degree");
+    check_cond(state, maximum->count == 4U && maximum->empty_rows == 1U,
+               "an empty row is counted and not kept");
+    check_cond(state, !maximum->items[1].has_max && !maximum->items[1].has_min,
+               "a typical value is not a limit");
+    check_cond(state, count_code("typical_only", NULL) == 1U
+               && count_code("number_not_plain", NULL) == 1U
+               && count_code("unit_unsupported", NULL) == 1U
+               && count_code("distributor_mismatch", NULL) == 1U,
+               "amplifier findings");
+    check_cond(state, count_code("supplier_warning", "low_confidence_table")
+               == 1U && count_code("supplier_warning", "other") == 1U,
+               "only a plain warning code is shown");
+    check_cond(state, g_import.part.package.has_terminals
+               && g_import.part.package.terminals == 8U, "terminal count");
+    bool edited = replace_text(g_response, "\"Ambient Temperature\"",
+                               "\"Gate Charge\"");
+    check_cond(state, edited && convert(g_text) == NULL
+               && count_code("unit_unsupported",
+                             "recommended_operating_conditions[1]") == 1U,
+               "C of a charge is not a degree");
+}
+
+typedef struct {
+    const char *text;
+    CpUnit unit;
+} UnitCase;
+
+/* The spellings of the service become units of a part record. */
+static void test_spellings(TestState *state)
+{
+    static const UnitCase cases[] = {
+        {"\"unit\": \"\\u00b0C\"", CP_UNIT_DEGC},
+        {"\"unit\": \"\\u2103\"", CP_UNIT_DEGC},
+        {"\"unit\": \"\\u00b5A\"", CP_UNIT_UA},
+        {"\"unit\": \"\\u03bcA\"", CP_UNIT_UA},
+        {"\"unit\": \"k\\u03a9\"", CP_UNIT_KOHM},
+        {"\"unit\": \"\\u2126\"", CP_UNIT_OHM},
+        {"\"unit\": \" Ohm \"", CP_UNIT_OHM},
+        {"\"unit\": \"C\"", CP_UNIT_NONE}};
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        bool ok = (bool)(replace_text(g_response, "\"unit\": \"V\"",
+                                      cases[i].text)
+                         && convert(g_text) == NULL);
+        check_cond(state, ok && g_import.part.recommended.items[0].unit
+                   == cases[i].unit, cases[i].text);
+        check_cond(state, g_import.part.recommended.items[0].has_max
+                   == (cases[i].unit != CP_UNIT_NONE), cases[i].text);
+    }
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{}}") == NULL
+               && count_code("pin_table_missing", NULL) == 1U
+               && count_code("ratings_missing", NULL) == 2U
+               && g_import.part.pins.count == 0U, "a response without data");
+    /* One source for the whole table replaces an absent source of a row. */
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{\"pin_table\":"
+        "[{\"Pin Number\":1}],\"_pin_table_sources\":[{\"element_id\":"
+        "\"b10001\"}]}}") == NULL
+        && strcmp(g_import.part.pin_evidence, "Page 2, table b10001") == 0,
+        "the source of the whole table");
+}
+
+static void test_run_guards(TestState *state)
+{
+    CpImportRequest request;
+    CpSink sink;
+    memset(&request, 0, sizeof request);
+    cp_sink_buffer(&sink, g_text, sizeof g_text);
+    check_cond(state, cp_part_import_run(NULL, &g_work, &g_import)
+               == CP_STATUS_INTERNAL
+               && cp_part_import_run(&request, &g_work, &g_import)
+               == CP_STATUS_INTERNAL, "no request");
+    check_cond(state, !cp_part_import_report_write(NULL, "", &sink)
+               && !cp_part_import_draft_write(NULL, &sink), "no import");
+    request.request_path = "fixtures/datasheets-md/regulator-request.json";
+    request.as_of = "2026-02-30";
+    request.max_age_days = 180U;
+    check_cond(state, cp_part_import_run(&request, &g_work, &g_import)
+               == CP_STATUS_INPUT
+               && strcmp(g_import.error.reason, "invalid_value") == 0,
+               "an invalid import date");
+}
+
+int main(void)
+{
+    TestState state = {0, 0};
+    test_dates(&state);
+    test_credentials(&state);
+    test_filter(&state);
+    test_anchors(&state);
+    test_regulator(&state);
+    test_findings(&state);
+    test_refusals(&state);
+    test_amplifier(&state);
+    test_spellings(&state);
+    test_run_guards(&state);
+    if (state.failures != 0) {
+        (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
+                      state.checks);
+        return 1;
+    }
+    (void)printf("part import: %d checks passed\n", state.checks);
+    return 0;
+}
