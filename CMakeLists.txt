@@ -289,7 +289,8 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
   endif()
 endif()
 
-# The real simulator test needs the tested KiCad and ngspice.
+# The real simulator test needs the tested KiCad and ngspice 42: the levels of
+# the models and the texts of the log are those of this version.
 set(COPPERLINE_REAL_NGSPICE_TESTS "AUTO" CACHE STRING
   "Run real ngspice tests: AUTO, ON or OFF")
 set_property(CACHE COPPERLINE_REAL_NGSPICE_TESTS PROPERTY STRINGS AUTO ON OFF)
@@ -299,6 +300,7 @@ if(NOT COPPERLINE_REAL_NGSPICE_TESTS MATCHES "^(AUTO|ON|OFF)$")
   message(FATAL_ERROR "COPPERLINE_REAL_NGSPICE_TESTS must be AUTO, ON or OFF.")
 endif()
 set(_cp_real_ngspice OFF)
+set(_cp_ngspice_tested 42)
 if(NOT COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "OFF")
   set(_cp_ngspice "${COPPERLINE_NGSPICE_PROGRAM}")
   if(NOT _cp_ngspice)
@@ -314,14 +316,20 @@ if(NOT COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "OFF")
       RESULT_VARIABLE _ngspice_probe
       OUTPUT_VARIABLE _cp_ngspice_text ERROR_QUIET TIMEOUT 10)
   endif()
-  if("${_cp_ngspice_text}" MATCHES "ngspice-([0-9]+)"
-     AND "${_ngspice_probe}" STREQUAL "0" AND _cp_real_kicad)
+  set(_ngspice_found "no ngspice")
+  if("${_cp_ngspice_text}" MATCHES "ngspice-([0-9][+.0-9]*)"
+     AND "${_ngspice_probe}" STREQUAL "0")
+    set(_ngspice_found "ngspice ${CMAKE_MATCH_1}")
+  endif()
+  if(_ngspice_found STREQUAL "ngspice ${_cp_ngspice_tested}" AND _cp_real_kicad)
     set(_cp_real_ngspice ON)
-    message(STATUS "Using ngspice ${CMAKE_MATCH_1} for real tests: ${_cp_ngspice}")
-  elseif(COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "ON")
-    message(FATAL_ERROR "The real ngspice tests need ngspice and the tested KiCad. Install both, or set -DCOPPERLINE_NGSPICE_PROGRAM=... (or -DCOPPERLINE_REAL_NGSPICE_TESTS=OFF).")
+    message(STATUS "Using ${_ngspice_found} for real tests: ${_cp_ngspice}")
   else()
-    message(STATUS "The real ngspice tests are disabled: they need ngspice and the tested KiCad.")
+    set(_ngspice_need "They need ngspice ${_cp_ngspice_tested} and the tested KiCad. Found: ${_ngspice_found}.")
+    if(COPPERLINE_REAL_NGSPICE_TESTS STREQUAL "ON")
+      message(FATAL_ERROR "The real ngspice tests cannot run. ${_ngspice_need} Install both, or set -DCOPPERLINE_NGSPICE_PROGRAM=... (or -DCOPPERLINE_REAL_NGSPICE_TESTS=OFF).")
+    endif()
+    message(STATUS "The real ngspice tests are disabled. ${_ngspice_need}")
   endif()
 endif()
 
