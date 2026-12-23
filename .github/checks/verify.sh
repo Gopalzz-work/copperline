@@ -155,6 +155,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
   spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
   vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
@@ -317,6 +320,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
   spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
   vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
@@ -371,6 +377,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
+  unit_sim_result unit_system_sim unit_system_omc unit_system_report \
+  installed_system_simulation \
   unit_snapshot_compare \
   unit_expectation \
   unit_kicad_readers \
@@ -431,6 +439,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
   pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+  sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
   spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
   vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \

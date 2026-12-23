@@ -113,11 +113,8 @@ static int run_circuit(int argc, char **argv, CpContext *context, FILE *out)
 
 int cp_simulate_cli_run(int argc, char **argv, CpContext *context, FILE *out)
 {
-    if (argc < 2 || argv == NULL || context == NULL || out == NULL) {
+    if (argc < 3 || argv == NULL || context == NULL || out == NULL) {
         return (int)CP_STATUS_INTERNAL;
     }
-    if (argc >= 3 && cp_text_is(argv[2], "circuit")) {
-        return run_circuit(argc, argv, context, out);
-    }
-    return usage_error("Use 'copperline simulate circuit'.", out);
+    return run_circuit(argc, argv, context, out);
 }

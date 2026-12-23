@@ -506,6 +506,15 @@ foreach(arguments IN ITEMS "simulate" "simulate;system" "simulate;circuit"
   copperline("usage ${arguments}" 2 ${arguments})
   cp_json_assert_eq("${out}" "usage" "${arguments}" error reason)
 endforeach()
+# Without a known name, the answer names each simulate command.
+foreach(arguments IN ITEMS "simulate" "simulate;--help" "simulate;circus")
+  copperline("names ${arguments}" 2 ${arguments})
+  string(JSON message GET "${out}" error message)
+  foreach(name IN ITEMS circuit system variation)
+    cp_assert_match("${message}" "'copperline simulate ${name}'"
+      "${arguments} ${name}")
+  endforeach()
+endforeach()
 copperline("help" 0 simulate circuit --help)
 cp_assert_match("${out}" "COPPERLINE_NGSPICE" "help")
 

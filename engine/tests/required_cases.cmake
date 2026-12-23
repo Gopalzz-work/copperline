@@ -88,6 +88,10 @@ set(CP_MANDATORY_CASES_COMMON
   unit_pcb
   installed_constraints
   unit_sim_result
+  unit_system_sim
+  unit_system_omc
+  unit_system_report
+  installed_system_simulation
   unit_spice_data
   unit_spice_bench
   installed_simulate_circuit

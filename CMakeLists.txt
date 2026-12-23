@@ -196,6 +196,20 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sim_result.c
   engine/src/sim_report.c
   engine/src/sim_tool.c
+  engine/src/sim_decimal.c
+  engine/src/system_read.c
+  engine/src/system_scenario.c
+  engine/src/system_scenario_tests.c
+  engine/src/system_bind.c
+  engine/src/system_source.c
+  engine/src/system_variables.c
+  engine/src/system_series.c
+  engine/src/system_measure.c
+  engine/src/system_omc.c
+  engine/src/system_report.c
+  engine/src/system_inputs.c
+  engine/src/system_operation.c
+  engine/src/system_cli.c
   engine/src/spice_model.c
   engine/src/spice_syntax.c
   engine/src/spice_expression.c
@@ -400,6 +414,37 @@ if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "OFF")
   endif()
 endif()
 
+set(COPPERLINE_REAL_OMC_TESTS "AUTO" CACHE STRING
+  "Run the tests with the installed OpenModelica: AUTO, ON or OFF")
+set_property(CACHE COPPERLINE_REAL_OMC_TESTS PROPERTY STRINGS AUTO ON OFF)
+if(NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "AUTO"
+   AND NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "ON"
+   AND NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "OFF")
+  message(FATAL_ERROR "COPPERLINE_REAL_OMC_TESTS must be AUTO, ON or OFF.")
+endif()
+set(COPPERLINE_OMC_CLI "" CACHE FILEPATH "Trusted omc executable for real tests")
+set(_cp_real_omc OFF)
+if(NOT COPPERLINE_REAL_OMC_TESTS STREQUAL "OFF")
+  set(_cp_omc_problem "No OpenModelica found.")
+  if(COPPERLINE_OMC_CLI)
+    set(_cp_omc_problem "OpenModelica executable does not exist: ${COPPERLINE_OMC_CLI}.")
+  else()
+    find_program(_cp_omc_program omc
+      PATHS /usr/bin /usr/local/bin /opt/openmodelica/bin NO_DEFAULT_PATH)
+    if(_cp_omc_program)
+      set(COPPERLINE_OMC_CLI "${_cp_omc_program}")
+    endif()
+  endif()
+  if(COPPERLINE_OMC_CLI AND EXISTS "${COPPERLINE_OMC_CLI}")
+    set(_cp_real_omc ON)
+    message(STATUS "Using OpenModelica for real tests: ${COPPERLINE_OMC_CLI}")
+  elseif(COPPERLINE_REAL_OMC_TESTS STREQUAL "ON")
+    message(FATAL_ERROR "${_cp_omc_problem} Install omc or set -DCOPPERLINE_OMC_CLI=... (or -DCOPPERLINE_REAL_OMC_TESTS=OFF).")
+  else()
+    message(STATUS "OpenModelica real tests disabled (${_cp_omc_problem})")
+  endif()
+endif()
+
 # The real simulator test needs the tested KiCad and ngspice 42: the levels of
 # the models and the texts of the log are those of this version.
 set(COPPERLINE_REAL_NGSPICE_TESTS "AUTO" CACHE STRING
@@ -447,7 +492,7 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
   # Only the sources with a fault hook are compiled again. All other objects come
-  # from the core library. The bundled verifier reads at most 256 compile entries.
+  # from the core library. The bundled verifier reads at most 512 compile entries.
   set(_cp_fault_sources engine/src/main.c)
   foreach(_cp_source IN LISTS COPPERLINE_CORE_SOURCES COPPERLINE_PLATFORM_SOURCE)
     file(STRINGS "${_cp_source}" _cp_fault_hook
@@ -483,6 +528,18 @@ if(BUILD_TESTING)
   set_target_properties(copperline-kicad-stub PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-omc-stub engine/tests/stub_omc.c)
+  target_link_libraries(copperline-omc-stub PRIVATE copperline_core)
+  if(WIN32)
+    target_compile_definitions(copperline-omc-stub PRIVATE COPPERLINE_TEST_WINDOWS=1)
+  elseif(APPLE)
+    target_compile_definitions(copperline-omc-stub PRIVATE _DARWIN_C_SOURCE)
+  else()
+    target_compile_definitions(copperline-omc-stub PRIVATE _XOPEN_SOURCE=700)
+  endif()
+  set_target_properties(copperline-omc-stub PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   add_executable(copperline-ngspice-stub engine/tests/stub_ngspice.c)
   target_link_libraries(copperline-ngspice-stub PRIVATE copperline_core)
   set_target_properties(copperline-ngspice-stub PROPERTIES
@@ -515,6 +572,7 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
+    engine/tests/fuzz_system.c
     engine/tests/fuzz_stock.c
     engine/tests/fuzz_reference.c
     engine/tests/fuzz_simulate.c
@@ -694,6 +752,54 @@ if(BUILD_TESTING)
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
+
+  add_executable(copperline-system-sim-tests
+    engine/tests/test_system_sim.c engine/tests/test_system_scenario.c
+    engine/tests/test_system_series.c)
+  target_link_libraries(copperline-system-sim-tests PRIVATE copperline_core)
+  set_target_properties(copperline-system-sim-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_system_sim
+    COMMAND $<TARGET_FILE:copperline-system-sim-tests>)
+  set_tests_properties(unit_system_sim PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_executable(copperline-system-omc-tests
+    engine/tests/test_system_omc.c engine/tests/system_omc_cases.c)
+  target_link_libraries(copperline-system-omc-tests PRIVATE copperline_core)
+  set_target_properties(copperline-system-omc-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_system_omc
+    COMMAND $<TARGET_FILE:copperline-system-omc-tests>
+      $<TARGET_FILE:copperline-omc-stub>
+      "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/system-simulation")
+  set_tests_properties(unit_system_omc PROPERTIES
+    TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  if(_cp_real_omc)
+    add_executable(copperline-system-omc-real-tests
+      engine/tests/test_system_omc_real.c engine/tests/system_omc_cases.c)
+    target_link_libraries(copperline-system-omc-real-tests PRIVATE copperline_core)
+    set_target_properties(copperline-system-omc-real-tests PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME real_openmodelica
+      COMMAND $<TARGET_FILE:copperline-system-omc-real-tests>
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/system-simulation")
+    set_tests_properties(real_openmodelica PROPERTIES
+      TIMEOUT 600 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      ENVIRONMENT "COPPERLINE_OMC=${COPPERLINE_OMC_CLI}"
+      LABELS "openmodelica")
+  endif()
+  add_executable(copperline-system-report-tests
+    engine/tests/test_system_report.c)
+  target_link_libraries(copperline-system-report-tests PRIVATE copperline_core)
+  set_target_properties(copperline-system-report-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_system_report
+    COMMAND $<TARGET_FILE:copperline-system-report-tests>)
+  set_tests_properties(unit_system_report PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
@@ -885,7 +991,7 @@ if(BUILD_TESTING)
       "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_cmake_config.cmake")
   set_tests_properties(unit_cmake_config PROPERTIES
-    FIXTURES_REQUIRED installed_cli TIMEOUT 180
+    FIXTURES_REQUIRED installed_cli TIMEOUT 360
     LABELS "production;installed;mandatory")
 
   # A stub with a sanitizer needs more address space than the engine gives to a
@@ -911,6 +1017,8 @@ if(BUILD_TESTING)
         "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
         "-DDISCOVERY_PROBE=${_cp_discovery_probe}"
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
+        "-DOMC_STUB_EXE=$<TARGET_FILE:copperline-omc-stub>"
+        "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
         "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
         "-DSANITIZER_FLAGS=${_cp_sanitizer_flags}"
@@ -1037,6 +1145,23 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_rail_check case_rail_check.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   set_tests_properties(installed_schematic_check PROPERTIES TIMEOUT 300)
+  copperline_add_installed_case(installed_system_simulation case_system_simulation.cmake)
+  # The case starts many programs, and a sanitizer makes each of them slower.
+  set_tests_properties(installed_system_simulation PROPERTIES TIMEOUT 360)
+  if(_cp_real_omc)
+    copperline_add_installed_case(real_system_simulation case_system_simulation_real.cmake)
+    set_tests_properties(real_system_simulation PROPERTIES
+      TIMEOUT 900 LABELS "openmodelica")
+    add_test(NAME real_openmodelica_record
+      COMMAND ${CMAKE_COMMAND}
+        "-DREAL_TESTS=$<TARGET_FILE:copperline-system-omc-real-tests>"
+        "-DREAL_OMC=${COPPERLINE_OMC_CLI}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_system_record.cmake")
+    set_tests_properties(real_openmodelica_record PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 400 LABELS "openmodelica")
+  endif()
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_constraints case_constraints.cmake)
   copperline_add_installed_case(installed_simulate_circuit case_simulate_circuit.cmake)
@@ -1207,7 +1332,8 @@ if(BUILD_TESTING)
       installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
       installed_schematic_real_kicad installed_part_evidence
       installed_schematic installed_mcp installed_schematic_review
-      installed_simulate_variation)
+      installed_simulate_variation
+      installed_system_simulation)
     if(TEST ${_long_case})
       set_tests_properties(${_long_case} PROPERTIES COST 100)
     endif()

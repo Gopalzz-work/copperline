@@ -183,6 +183,20 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/sim_result.c
   engine/src/sim_report.c
   engine/src/sim_tool.c
+  engine/src/sim_decimal.c
+  engine/src/system_read.c
+  engine/src/system_scenario.c
+  engine/src/system_scenario_tests.c
+  engine/src/system_bind.c
+  engine/src/system_source.c
+  engine/src/system_variables.c
+  engine/src/system_series.c
+  engine/src/system_measure.c
+  engine/src/system_omc.c
+  engine/src/system_report.c
+  engine/src/system_inputs.c
+  engine/src/system_operation.c
+  engine/src/system_cli.c
   engine/src/spice_model.c
   engine/src/spice_syntax.c
   engine/src/spice_expression.c

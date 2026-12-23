@@ -9,6 +9,7 @@
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
  *   netlist-xml rules-json expectation sheet-marks constraint-model
  *   circuit-bench spice-model spice-raw stress-model
+ *   system-scenario system-model system-variables system-series
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -76,6 +77,7 @@
 #include "fuzz_stock.h"
 #include "fuzz_stress.h"
 #include "../src/text.h"
+#include "fuzz_system.h"
 #include "fuzz_simulate.h"
 #include "fuzz_vary.h"
 
@@ -552,6 +554,26 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(unsigned char)error.error.reason[0];
 }
 
+static void fuzz_scenario_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_scenario(fuzz_input, len, sink);
+}
+
+static void fuzz_model_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_model(fuzz_input, len, sink);
+}
+
+static void fuzz_variables_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_variables(fuzz_input, len, sink);
+}
+
+static void fuzz_series_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_series(fuzz_input, len, sink);
+}
+
 static bool keep_changed(void *context, const char *data, size_t length)
 {
     size_t *used = context;
@@ -873,7 +895,11 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
         {"constraint-model", fuzz_constraint_model},
-        {"stress-model", fuzz_stress_model}};
+        {"stress-model", fuzz_stress_model},
+        {"system-scenario", fuzz_scenario_mode},
+        {"system-model", fuzz_model_mode},
+        {"system-variables", fuzz_variables_mode},
+        {"system-series", fuzz_series_mode}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

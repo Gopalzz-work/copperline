@@ -17,6 +17,29 @@ function(cp_expect_share cli expected label)
   endif()
 endfunction()
 
+# On Windows, the temporary directory can have a short name, such as RUNNER~1,
+# and CMake can store the long name. Upper and lower case are the same there.
+function(cp_path_text out_var text)
+  string(REPLACE "\\" "/" text "${text}")
+  if(WIN32)
+    string(TOLOWER "${text}" text)
+  endif()
+  set(${out_var} "${text}" PARENT_SCOPE)
+endfunction()
+
+# The two forms of the path of a build: that of this case and that of CMake.
+function(cp_build_forms build out_var)
+  file(STRINGS "${build}/CMakeCache.txt" stored
+    REGEX "^CMAKE_CACHEFILE_DIR:INTERNAL=")
+  string(REGEX REPLACE "^[^=]*=" "" stored "${stored}")
+  if(stored STREQUAL "")
+    message(FATAL_ERROR "The cache does not have its directory: ${build}")
+  endif()
+  cp_path_text(given "${build}")
+  cp_path_text(stored "${stored}")
+  set(${out_var} "${given}" "${stored}" PARENT_SCOPE)
+endfunction()
+
 function(cp_populate_share share)
   file(MAKE_DIRECTORY "${share}/template" "${share}/symbols"
     "${share}/footprints/Resistor_SMD.pretty")
@@ -171,6 +194,7 @@ endif()
 # the host.
 set(targets copperline copperline-kicad-stub copperline-ngspice-stub
   copperline-divider-stub
+  copperline-omc-stub
   copperline-fault-cli
   copperline-discovery-probe copperline-test-engine-wrapper)
 if(shown MATCHES "copperline-hide-host-kicad")
@@ -180,20 +204,29 @@ cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;${targets}")
 # An old CTest does not look for these programs, so this looks for each one.
 string(JSON arguments LENGTH "${shown}" tests 0 command)
 set(programs 0)
+cp_build_forms("${sbin_build}" sbin_forms)
 math(EXPR last "${arguments} - 1")
 foreach(index RANGE ${last})
   string(JSON argument GET "${shown}" tests 0 command ${index})
   string(REGEX REPLACE "^-D[A-Z_]+=" "" argument "${argument}")
-  string(FIND "${argument}" "${sbin_build}/copperline-" at)
-  string(FIND "${argument}" "${sbin_build}/libcopperline-" library)
-  if(at EQUAL 0 OR library EQUAL 0)
+  cp_path_text(argument_text "${argument}")
+  set(at -1)
+  foreach(form IN LISTS sbin_forms)
+    foreach(prefix IN ITEMS copperline- libcopperline-)
+      string(FIND "${argument_text}" "${form}/${prefix}" place)
+      if(place EQUAL 0)
+        set(at 0)
+      endif()
+    endforeach()
+  endforeach()
+  if(at EQUAL 0)
     math(EXPR programs "${programs} + 1")
     if(NOT EXISTS "${argument}")
       message(FATAL_ERROR "The short case needs a program that is not built: ${argument}")
     endif()
   endif()
 endforeach()
-if(programs LESS 4)
+if(programs LESS 7)
   message(FATAL_ERROR "The short case names only ${programs} programs")
 endif()
 cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^production_install$;--output-on-failure")
@@ -537,6 +570,34 @@ if(UNIX AND NOT WIN32)
     message(FATAL_ERROR "Cleanup fixture left an accepted sticky-parent root")
   endif()
 endif()
+# A wrong path of omc is named, and it never hides behind the search.
+foreach(real IN ITEMS AUTO ON)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIR}"
+    -B "${work}/omc-${real}" -G Ninja -DCMAKE_BUILD_TYPE=Release
+    -DCOPPERLINE_REAL_KICAD_TESTS=OFF "-DCOPPERLINE_REAL_OMC_TESTS=${real}"
+    "-DCOPPERLINE_OMC_CLI=${work}/no-omc"
+    RESULT_VARIABLE omc_result OUTPUT_VARIABLE omc_out ERROR_VARIABLE omc_out)
+  string(REGEX REPLACE "[ \n]+" " " omc_out "${omc_out}")
+  cp_path_text(omc_text "${omc_out}")
+  cp_build_forms("${work}/omc-${real}" build_forms)
+  set(omc_named FALSE)
+  foreach(form IN LISTS build_forms)
+    string(REGEX REPLACE "/[^/]+$" "" form "${form}")
+    string(FIND "${omc_text}" "does not exist: ${form}/no-omc." omc_place)
+    if(NOT omc_place EQUAL -1)
+      set(omc_named TRUE)
+    endif()
+  endforeach()
+  if(NOT omc_named)
+    message(FATAL_ERROR "omc ${real}: the wrong path is not named: ${omc_out}")
+  endif()
+  if((real STREQUAL "ON" AND omc_result EQUAL 0)
+     OR (real STREQUAL "AUTO" AND NOT omc_result EQUAL 0))
+    message(FATAL_ERROR "omc ${real}: configure gave ${omc_result}")
+  endif()
+endforeach()
+cp_read_root("${work}/omc-AUTO" omc_root)
+cp_remove_root("${omc_root}")
 
 # The real simulator tests need ngspice 42. Another version stops ON, and AUTO
 # leaves the tests out with a message.

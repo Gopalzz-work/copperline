@@ -20,6 +20,7 @@
 #include "status.h"
 #include "stock_cli.h"
 #include "stress.h"
+#include "system_cli.h"
 #include "text.h"
 #include "vary_cli.h"
 
@@ -62,6 +63,7 @@ static bool write_usage(FILE *out)
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline generate constraints <model.json> --project <directory> --output <new-directory>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
+        "       copperline simulate system <scenario.json> --output <new-directory>\n"
         "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
         "       copperline simulate variation <project> --study <study.json> --bench <bench.json> --requirements <requirements.json> --output <new-directory> [--replay <earlier-directory>]\n"
         "       copperline mcp --root <directory>\n"
@@ -80,12 +82,14 @@ static bool write_usage(FILE *out)
         "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+        "Compare a reviewed Modelica model with the requirements in OpenModelica with simulate system.\n"
         "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
         "Sensitivity and random samples of a reviewed variation study with simulate variation.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
-        "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
+        "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS,\n"
+        "       COPPERLINE_NGSPICE, COPPERLINE_OMC, COPPERLINE_SIM_TIMEOUT_MS.\n"
         "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
@@ -112,6 +116,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline generate expectation | "
         "copperline generate constraints | "
         "copperline relayout | "
+        "copperline simulate system | "
         "copperline simulate circuit | "
         "copperline simulate variation | "
         "copperline mcp --root <dir>. "
@@ -438,11 +443,20 @@ static bool generate_cli(int argc, char **argv, int *status)
     return false;
 }
 
+/* Each simulate command. Without a known name, the answer names all of them. */
 static int simulate_cli(int argc, char **argv, CpContext *context)
 {
-    return argc >= 3 && cp_text_is(argv[2], "variation")
-        ? cp_vary_cli_run(argc, argv, context, stdout)
-        : cp_simulate_cli_run(argc, argv, context, stdout);
+    if (argc >= 3 && cp_text_is(argv[2], "circuit")) {
+        return cp_simulate_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "system")) {
+        return cp_system_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "variation")) {
+        return cp_vary_cli_run(argc, argv, context, stdout);
+    }
+    return usage_error(context, "usage",
+        "Use 'copperline simulate circuit', 'copperline simulate system' or 'copperline simulate variation'.");
 }
 
 int copperline_main(int argc, char **argv)
