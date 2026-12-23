@@ -415,6 +415,30 @@ static uint32_t search(const char *layer, CpBoardBox area)
     return count;
 }
 
+static void test_line_widths(void)
+{
+    static const char body[] =
+        "(gr_line (start 0 0) (end 5 0) (stroke (width 0) (type solid)) (layer F.Cu))\n"
+        "(gr_line (start 0 0) (end 5 0) (width -1) (layer Edge.Cuts))\n"
+        "(gr_arc (start 0 0) (mid 2 1) (end 5 0) (layer F.Cu))\n"
+        "(gr_circle (center 0 0) (end 5 0) (width 0) (fill none) (layer F.Cu))\n"
+        "(gr_poly (pts (xy 0 0) (xy 5 0) (xy 5 5)) (width 0) (layer Edge.Cuts))\n"
+        "(gr_poly (pts (xy 0 0) (xy 5 0) (xy 5 5)) (width 0) (layer F.Cu))\n"
+        "(footprint a (layer F.Cu) (at 0 0) (fp_line (start 0 0) (end 5 0) (layer F.Cu))\n"
+        "(pad 1 smd custom (at 0 0) (size 1 1) (layers F.Cu) (primitives (gr_line (start 0 0) (end 5 0) (width 0)))))\n";
+    static const int32_t widths[] = {100000, 100000, 100000, 100000, 100000, 0, 100000, 100000};
+    if (!open_body(body)) {
+        check(false, "open the board for the widths");
+        return;
+    }
+    bool same = (bool)(board_index.counts.shapes == sizeof widths / sizeof widths[0]);
+    for (size_t i = 0U; same && i < sizeof widths / sizeof widths[0]; ++i) {
+        same = (bool)(board_index.shapes[i].width == widths[i]);
+    }
+    check(same, "KiCad gives a line without a width 0.1 mm");
+    cp_board_workspace_release(&board);
+}
+
 static void test_search(void)
 {
     static const char body[] =
@@ -1026,6 +1050,7 @@ int main(int argc, char **argv)
     test_texts();
     test_names();
     test_nets();
+    test_line_widths();
     test_search();
     test_updates();
     test_rotation();
