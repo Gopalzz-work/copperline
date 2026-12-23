@@ -8,7 +8,7 @@
     "engine/src/calc_copper_join.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.65},
     "engine/src/calc_copper_mesh.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 99.32, "measured_branch_percent": 94.20},
     "engine/src/calc_copper_net.c": {"line_percent": 96.0, "branch_percent": 92.0, "measured_line_percent": 97.33, "measured_branch_percent": 93.75},
-    "engine/src/calc_copper_peak.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 99.33, "measured_branch_percent": 94.27},
+    "engine/src/calc_copper_peak.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 99.35, "measured_branch_percent": 94.23},
     "engine/src/calc_copper_shape.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 99.58, "measured_branch_percent": 94.68},
     "engine/src/calc_copper_sheet.c": {"line_percent": 96.0, "branch_percent": 86.0, "measured_line_percent": 97.09, "measured_branch_percent": 87.45},
     "engine/src/calc_copper_tree.c": {"line_percent": 98.0, "branch_percent": 92.0, "measured_line_percent": 100.00, "measured_branch_percent": 94.44},
