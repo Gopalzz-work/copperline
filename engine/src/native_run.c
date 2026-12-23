@@ -1,13 +1,10 @@
+#include "command_storage.h"
 #include "native.h"
 #include "text.h"
 
-/* One process runs one operation at a time. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpNative process_native;
-
 CpNative *cp_native(void)
 {
-    return &process_native;
+    return &cp_command_storage.mcp.native.native;
 }
 
 static void reset(CpNative *n, const CpNativeRequest *request)

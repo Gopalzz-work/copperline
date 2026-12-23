@@ -82,7 +82,7 @@ typedef struct {
     size_t length;
 } CpSessionEdit;
 
-/* The session of this process. It is too large for the stack. */
+/* The session of this process, in command_storage.h. */
 CpSession *cp_session(void);
 void cp_session_forget(CpSession *session);
 /* Select the toolchain and make the current model equal to the files. */

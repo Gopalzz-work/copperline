@@ -1,9 +1,9 @@
+#include "command_storage.h"
 #include "relayout.h"
 #include "text.h"
 
 /* The state is too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpRelayout cli_run;
+static CpRelayout *const cli_run = &cp_command_storage.relayout; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     CpRelayoutRequest request;
@@ -39,10 +39,10 @@ static int write_help(FILE *out)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_error_set(&cli_run.error.error, CP_STATUS_INPUT, "invalid_input",
+    cp_error_set(&cli_run->error.error, CP_STATUS_INPUT, "invalid_input",
         "usage", message,
         "Usage: copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory> [--block <REF>] [--lock <uuid>]...");
-    return cp_relayout_report_write(&cli_run, out) ? (int)CP_STATUS_INPUT
+    return cp_relayout_report_write(cli_run, out) ? (int)CP_STATUS_INPUT
                                                    : (int)CP_STATUS_INTERNAL;
 }
 
@@ -103,7 +103,7 @@ int cp_relayout_cli_run(CpContext *context, int argc, char **argv, FILE *out)
     if (a.problem != NULL) {
         return usage_error(out, a.problem);
     }
-    const CpStatus status = cp_relayout_run(context, &a.request, &cli_run);
-    return cp_relayout_report_write(&cli_run, out) ? (int)status
+    const CpStatus status = cp_relayout_run(context, &a.request, cli_run);
+    return cp_relayout_report_write(cli_run, out) ? (int)status
                                                    : (int)CP_STATUS_INTERNAL;
 }

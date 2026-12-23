@@ -291,7 +291,7 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
   installed_k1_recorded_missing installed_k1_ambiguous installed_invalid_input \
-  installed_limits installed_unsupported_format installed_timeout \
+  installed_limits installed_image_size installed_unsupported_format installed_timeout \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \

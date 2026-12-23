@@ -220,6 +220,18 @@ This section records the additions of ticket #17. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck, a stop at each step of an apply and of a recovery, 400 random projects with random edits, and a real upgrade from KiCad 10.0.8 to 10.0.9 with a profile for tests. The two builds write the same file formats, so no real change of a format was tested.
 - `platform/win32.c` was compiled with MinGW-w64 and warnings as errors. No test ran on Windows locally. Human review is pending.
 
+## Shared command storage
+
+This section records a change of the static storage after ticket #17. It does not claim approval.
+
+- **Reason:** Windows cannot start a program image of 2 GiB or more, and a usual Linux link fails near the same size. Each ticket added static objects. With all open tickets together, the estimate was about 1,850 MiB.
+- **Change:** one process runs one command, so the large objects of `generate schematic`, `check schematic`, `check upgrade`, `generate expectation`, `upgrade`, `eval`, `check part` and `mcp` are members of one union, `CpCommandStorage` in `command_storage.h`. The program needs 516 MiB instead of 1,041 MiB (GCC 13.3.0, x86-64, Release). There is no dynamic allocation, no cast and no new `.c` file.
+- **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
+- **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
+- **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `part_cli.c` and `schem_cli.c` are the only files that name it.
+- **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
+
 ## Ticket #26 inventory and evidence
 
 This section records the additions of ticket #26. It does not claim approval.
@@ -233,8 +245,9 @@ This section records the additions of ticket #26. It does not claim approval.
 - **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
 - **Late results:** the session compares all files again after the result. If one differs, the report has no result.
 - **Separate proof:** `native_compare.c` compares the edited project with the project before the edit. The tests compare each warm report with the report of an empty session, and all nets of the benchmark project with the netlist of KiCad.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The program has about 1,650 MB of zero storage. The session keeps two project models and the bytes of the files. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process, and a program file cannot have more than 2 GB of it. Compare the size after each merge of another ticket.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The session keeps two project models and the bytes of the files (306 MiB), and the KiCad files (64 MiB). The session is in `command_storage.h`, beside the union of the MCP operations, because another operation can run between two calls. With #14 and #26, the program needs 798 MiB. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process.
 - **OS calls:** the new sources contain no OS call.
+- **Shared storage of `relayout`:** its object of 85 MiB is now also a member of `CpCommandStorage`.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one function that the session calls before the last comparison. The installed program does not have it.
 - **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static session and report objects.

@@ -1,12 +1,9 @@
 #include <string.h>
+#include "command_storage.h"
 #include "platform/platform.h"
 #include "session.h"
 #include "text.h"
 #include "toolchain_cache.h"
-
-/* One process runs one operation at a time. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpSession process_session;
 
 #ifdef COPPERLINE_TEST_FAULTS
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -58,7 +55,7 @@ static bool equal_bytes(const char *left, const char *right, size_t length)
 
 CpSession *cp_session(void)
 {
-    return &process_session;
+    return &cp_command_storage.mcp.native.session;
 }
 
 const CpSessionModel *cp_session_model(const CpSession *session)

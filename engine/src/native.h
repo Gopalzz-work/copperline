@@ -81,7 +81,7 @@ typedef struct {
 size_t cp_native_open_count(CpNativeKind kind);
 const CpNativeNote *cp_native_open_at(CpNativeKind kind, size_t index);
 
-/* The storage of this process. */
+/* The storage of this process, in command_storage.h. */
 CpNative *cp_native(void);
 /* Run one operation. The result is only in the storage, and it stays there for
  * the report. */

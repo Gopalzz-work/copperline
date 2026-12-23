@@ -1,10 +1,10 @@
 #include "eval_cli.h"
-#include "check_cli.h"
+#include "command_storage.h"
 #include "eval.h"
 #include "text.h"
 
 /* Too large for the stack. One process runs one command. */
-static CpEval cli_eval; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEval *const cli_eval = &cp_command_storage.preview.eval; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEvalRequest cli_request; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static const char usage[] =
@@ -234,7 +234,7 @@ static int write_report(FILE *out, CpStatus status)
 {
     CpSink sink;
     cp_sink_file(&sink, out);
-    return cp_eval_report(&cli_eval, false, &sink) && cp_sink_flush(&sink)
+    return cp_eval_report(cli_eval, false, &sink) && cp_sink_flush(&sink)
         && fflush(out) == 0 ? (int)status : (int)CP_STATUS_INTERNAL;
 }
 
@@ -254,12 +254,13 @@ int cp_eval_cli_run(int argc, char **argv, CpContext *context, FILE *out)
     }
     a.problem = a.problem == NULL ? check_arguments(&a) : a.problem;
     if (a.problem != NULL) {
-        cli_eval.request = &cli_request;
-        cli_eval.mode = cli_request.mode;
-        (void)cp_eval_refuse(&cli_eval, CP_STATUS_INPUT, "usage", a.problem,
+        cli_eval->request = &cli_request;
+        cli_eval->mode = cli_request.mode;
+        (void)cp_eval_refuse(cli_eval, CP_STATUS_INPUT, "usage", a.problem,
                              "Run 'copperline eval --help' to see the options.");
-        return write_report(out, cp_eval_summarize(&cli_eval));
+        return write_report(out, cp_eval_summarize(cli_eval));
     }
     return write_report(out, cp_eval_run(&cli_request, context,
-                                         cp_check_cli_work(), &cli_eval));
+                                         &cp_command_storage.preview.check,
+                                         cli_eval));
 }
