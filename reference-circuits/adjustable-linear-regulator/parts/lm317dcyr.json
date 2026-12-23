@@ -13,11 +13,11 @@
     "terminal_count": 3,
     "pitch_mm": 2.3,
     "body_mm": [
-      6.5,
-      3.5
+      6.7,
+      3.7
     ],
     "numbering": "other",
-    "evidence": "Page 5, Pin Functions, and package outline DCY0004A. Terminal 2 and the tab are one pin."
+    "evidence": "Page 5, Pin Functions, and package outline DCY0004A. The body is the maximum of the outline (6.3 to 6.7 mm by 3.3 to 3.7 mm). Terminal 2 and the tab are one pin."
   },
   "libraries": {
     "symbols": "10.0.9",

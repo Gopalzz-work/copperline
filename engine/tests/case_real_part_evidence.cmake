@@ -4,7 +4,7 @@ cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 
 foreach(required CLI REAL_KICAD_CLI REAL_KICAD_SHARE REAL_KICAD_COMMIT
-    SWEEP_EXE)
+    SWEEP_EXE SOURCE_DIR)
   if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
     message(FATAL_ERROR "${required} is required")
   endif()
@@ -58,6 +58,30 @@ cp_json_assert_eq("${out}" "current" "amplifier review" review status)
 real_check(0 verified_match "regulator" "${records}/stock/mcp1700-sot23.json")
 cp_json_assert_eq("${out}" "Regulator_Linear:MCP1700x-330xxTT" "regulator"
   selection library_id)
+
+# Each part record of the shipped reference circuits agrees with the installed
+# symbols and footprints. A new record is in this check without a change here.
+file(GLOB shipped "${SOURCE_DIR}/reference-circuits/*/parts/*.json")
+list(LENGTH shipped shipped_count)
+if(shipped_count LESS 6)
+  message(FATAL_ERROR "only ${shipped_count} shipped part records")
+endif()
+foreach(record IN LISTS shipped)
+  get_filename_component(name "${record}" NAME_WE)
+  real_check(0 verified_match "shipped ${name}" "${record}")
+  cp_json_assert_eq("${out}" "pass" "shipped ${name}" footprint checks body)
+endforeach()
+
+# Control: the nominal body of the regulator is not the outline that KiCad has.
+file(READ "${SOURCE_DIR}/reference-circuits/adjustable-linear-regulator/parts/lm317dcyr.json"
+  text)
+string(REPLACE "\r" "" text "${text}")
+string(REGEX REPLACE "\"body_mm\": \\[[^]]*\\]" "\"body_mm\": [6.5, 3.5]" text
+  "${text}")
+file(WRITE "${base}/nominal-body.json" "${text}")
+real_check(3 unresolved_evidence "nominal body" "${base}/nominal-body.json")
+cp_json_assert_eq("${out}" "body_mismatch" "nominal body" footprint findings 0
+  code)
 
 # S7: the similar name of another package has the wrong pinout.
 file(READ "${records}/stock/mcp1700-sot23.json" text)
