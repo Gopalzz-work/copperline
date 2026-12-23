@@ -2,7 +2,9 @@
 #include "text.h"
 
 enum {
-    CORNERS = 4
+    CORNERS = 4,
+    /* The width that KiCad gives a line of width 0. */
+    LINE_NM = 100000
 };
 
 /* The way of KiCad around a rectangle: top left, top right, bottom right and
@@ -130,6 +132,26 @@ static void add_outline(CpObjectText object, const Rectangle *rectangle, CpText 
     cp_text_char(out, ')');
 }
 
+/* KiCad gives a line of width 0 the width 0.1 mm when it saves. The result gives
+ * the end of the copied bytes. */
+static size_t add_width(CpObjectText object, size_t copied, CpText *out)
+{
+    CpObjectSpan stroke;
+    CpObjectSpan value;
+    int32_t width = 0;
+    if (!cp_object_child(object, CP_NAME_STROKE, 0U, &stroke) || stroke.start < copied) {
+        return copied;
+    }
+    CpObjectText list = cp_object_part(object, stroke);
+    if (!cp_object_child_value(list, CP_NAME_WIDTH, 0U, &value)
+        || !cp_object_length_parse(cp_object_part(list, value), &width) || width != 0) {
+        return copied;
+    }
+    cp_object_add(out, object.data, copied, stroke.start + value.start);
+    cp_object_length_add(out, LINE_NM);
+    return stroke.start + value.end;
+}
+
 /* A rectangle without a width or height is a line. KiCad would delete a polygon
  * without an area. */
 static void add_line(CpObjectText object, size_t name_end, const Rectangle *rectangle,
@@ -143,6 +165,7 @@ static void add_line(CpObjectText object, size_t name_end, const Rectangle *rect
     if (cp_object_child(object, CP_NAME_END, 0U, &end)) {
         cp_object_add(out, object.data, name_end, end.end);
     }
+    copied = add_width(object, copied, out);
     if (cp_object_child(object, CP_NAME_FILL, 0U, &fill) && fill.start > copied) {
         fill = cp_object_with_space(object.data, fill);
         cp_object_add(out, object.data, copied, fill.start);

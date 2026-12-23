@@ -395,6 +395,15 @@ static const Row rows[] = {
      "(gr_rect (start 0 1) (end 4 1) (radius 1) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\") " U1 ")",
      "(gr_line (start 0 1) (end 4 1) (stroke (width 0.1) (type solid)) (layer \"F.SilkS\") " U1 ")",
      NULL, NO_MOTION},
+    /* KiCad keeps the width 0 of a filled rectangle, but not of a line. */
+    {"corners of a filled rectangle of width 0", CORNERS,
+     "(gr_rect (start 0 1) (end 4 1) (stroke (width 0) (type solid)) (fill yes) (layer \"F.SilkS\") " U1 ")",
+     "(gr_line (start 0 1) (end 4 1) (stroke (width 0.1) (type solid)) (layer \"F.SilkS\") " U1 ")",
+     NULL, NO_MOTION},
+    {"corners of a filled footprint line of width 0", CORNERS,
+     PART("F.Cu", "0 0", "(fp_rect (start 0 1) (end 4 1) (stroke (width 0) (type solid)) (fill yes) (layer \"F.SilkS\") " U1 ")"),
+     PART("F.Cu", "0 0", "(fp_line (start 0 1) (end 4 1) (stroke (width 0.1) (type solid)) (layer \"F.SilkS\") " U1 ")"),
+     NULL, NO_MOTION},
     /* Text boxes of a footprint */
     {"turn a text box to 90 degrees", MOVE,
      PART("F.Cu", "0 0", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
