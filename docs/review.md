@@ -31,7 +31,7 @@ All paths are relative to the directory of the review file and stay in it. Links
   "results": [
     {"requirement": "REQ-1", "case": "nominal", "method": "ngspice:dc-load",
      "measured": {"value": "5.01", "unit": "V"},
-     "tool": "ngspice 42",
+     "tool": "ngspice 42", "requirement_sha256": "<64 digits>",
      "evidence": {"path": "evidence/dc-load.json", "sha256": "<64 digits>"},
      "inputs": [{"id": "design", "sha256": "<64 digits>"},
                 {"id": "model-u1", "sha256": "<64 digits>"}]}
@@ -46,6 +46,7 @@ All paths are relative to the directory of the review file and stay in it. Links
 - `kind` is `part`, `profile`, `model`, `library`, `file` or `evidence`.
 - Three inputs always exist. `requirements` is the requirements file. `design` is each project file except `copperline-toolchain.json` and `copperline-upgrade.json`. `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
+- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again.
 - The hashes in `inputs` of a result are those at the time of the evidence.
 - `after` names earlier items only.
 - `project` is a directory next to the review file, not a link, with a KiCad project file. `copperline tx --recover` finds the review there.
@@ -62,7 +63,7 @@ There is one row for each requirement, case and method.
 | State | Condition |
 | --- | --- |
 | `pass`, `fail` | A current result, calculated or claimed |
-| `not_checked` | `missing_result`, `stale_input` (with the names of the inputs), `evidence_missing`, `evidence_changed`, `duplicate_result`, or a reason of the requirements check |
+| `not_checked` | `missing_result`, `stale_requirement`, `stale_input` (with the names of the inputs), `evidence_missing`, `evidence_changed`, `duplicate_result`, or a reason of the requirements check |
 | `not_applicable` | A claim with a reason |
 | `waived` | A valid waiver. The original state, values and reason stay in the row. |
 
@@ -72,7 +73,8 @@ The first reason that applies is in the report:
 2. `duplicate_result`: two results for one row prove nothing. `missing_result`: there is none.
 3. `evidence_missing`: the result has no `evidence`, or the file does not exist. Only `not_applicable` can be without evidence. `evidence_changed`: the file has another hash.
 4. `toolchain_not_recorded`: the result used `toolchain`, but the project has no `copperline-toolchain.json`.
-5. `stale_input`.
+5. `stale_requirement`: the evidence is for other conditions.
+6. `stale_input`.
 
 A failure is `not_checked` when its evidence is not current. The measured value stays in the report.
 Requirements that are not valid give an error and no rows. Without a mandatory requirement for the schematic stage, nothing is checked, and the revision is a draft.
