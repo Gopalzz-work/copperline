@@ -44,6 +44,7 @@ copperline_part(geom
 - Keep a case below 10 seconds without KiCad. Every case gets the labels `board` and `part-<prefix>`.
 - A part cannot register `engine/src/platform/*.c`. If a ticket needs a platform change, ask the owner of the branch.
 - A header needs no registration. It has only declarations, types and macros. Put each function in a `.c` file, also a `static inline` function, because a header cannot have a coverage threshold.
+- A static object of more than 16 MiB must be a member of the union in `engine/src/command_storage.h`, so that all commands share the space. A ticket can add its member there. The build without parts compiles that header too, so include only headers. `installed_image_size` fails if the program needs 1,280 MiB.
 - A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
 - The tests of the first release are in `CMakeLists.txt`. A test file there can have a name from a variable. It then counts as registered if its case is in `engine/tests/required_cases.cmake`: `installed_x` or `unit_x` for `case_x.cmake`, and `unit_x` for `test_x.c`. This is not possible for a case that `CMakeLists.txt` registers with its complete name, or for a second file of one case. The check of the results fails if such a case does not run. Do not add a board case to that file.
 
