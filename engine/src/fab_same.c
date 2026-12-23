@@ -125,7 +125,7 @@ static bool scan(CpFabWork *work, const char *directory, CpError *error)
     }
     if (!ok) {
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "unreadable_input",
-            "A package is not a directory with at most 128 normal files of at most 64 MiB.",
+            "A package is not a directory with at most 128 files, or a file is empty, larger than 64 MiB or not of its type.",
             "Compare two complete packages.");
     }
     return ok;
@@ -136,7 +136,20 @@ static void add(CpFabSame *same, const char *name, CpFabCode code)
     if (same->count < sizeof same->differences / sizeof same->differences[0]
         && cp_copy(same->differences[same->count].name, (size_t)CP_NAME_CAP, name)) {
         same->differences[same->count].code = code;
+        same->differences[same->count].picture = false;
         same->count++;
+    }
+}
+
+/* Each picture of KiCad 10 has other pixels, also of the same board. So another
+ * content of a picture says nothing about the board. */
+static void add_content(CpFabSame *same, const CpFabFile *file)
+{
+    add(same, file->name, CP_FAB_CONTENT_DIFFERS);
+    if (file->role == CP_FAB_ROLE_PICTURE && same->count > 0U) {
+        same->differences[same->count - 1U].picture = true;
+        same->pictures++;
+        same->compared--;
     }
 }
 
@@ -145,6 +158,7 @@ bool cp_fab_same_package(CpFabWork *work, const char *left, const char *right,
 {
     same->count = 0U;
     same->compared = 0U;
+    same->pictures = 0U;
     if (!scan(work, left, error)) {
         return false;
     }
@@ -163,7 +177,7 @@ bool cp_fab_same_package(CpFabWork *work, const char *left, const char *right,
         if (other == (size_t)CP_FAB_MAX_FILES) {
             add(same, file->name, CP_FAB_MISSING_FILE);
         } else if (!cp_text_is(file->sha256, work->files.files[other].sha256)) {
-            add(same, file->name, CP_FAB_CONTENT_DIFFERS);
+            add_content(same, file);
         }
     }
     for (size_t i = 0U; i < work->files.count; ++i) {

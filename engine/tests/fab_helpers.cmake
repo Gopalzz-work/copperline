@@ -127,6 +127,13 @@ function(cp_fab_expect_reason json check reason object label)
   message(FATAL_ERROR "${label}: ${check} is not in the list of checks without a result: ${json}")
 endfunction()
 
+function(cp_fab_expect_text json expected label)
+  string(FIND "${json}" "${expected}" found)
+  if(found EQUAL -1)
+    message(FATAL_ERROR "${label}: ${expected} is not in ${json}")
+  endif()
+endfunction()
+
 function(cp_fab_expect_error expected_reason label)
   cp_fab_run(2 "${label}" ${ARGN})
   cp_json_assert_off("${report}" "${label}: ok" "ok")

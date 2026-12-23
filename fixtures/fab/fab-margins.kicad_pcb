@@ -113,7 +113,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "1b885ef8-50cb-4eac-ba40-6f869fed77d0")
+			(uuid "1f0a39f3-db88-42c5-b228-74ce4a794515")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -124,7 +124,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "73c39ac1-0c21-4b8b-b7a5-d6a0c89c5226")
+			(uuid "b7996d69-4d94-4d42-b33b-6c1a305b9e18")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -268,7 +268,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "adfe5b1d-f45c-4206-9ede-43b6285dc24d")
+			(uuid "408d1178-1867-4d80-8739-674acb21bddf")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -279,7 +279,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "8c439794-4765-4e03-a652-1c4ba823de8a")
+			(uuid "95893dc2-f0d3-43cc-b77a-768eedd29c21")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -318,13 +318,13 @@
 	)
 	(footprint "fab:Free"
 		(layer "F.Cu")
-		(uuid "72000000-0000-4000-8000-000000000024")
+		(uuid "72000000-0000-4000-8000-000000000025")
 		(at 15 20 20)
 		(property "Reference" "U3"
 			(at 0 -3 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "72000000-0000-4000-8000-000000000025")
+			(uuid "72000000-0000-4000-8000-000000000026")
 			(effects
 				(font
 					(size 1 1)
@@ -335,7 +335,7 @@
 		(property "Value" "FREE"
 			(at 0 3 0)
 			(layer "F.Fab")
-			(uuid "72000000-0000-4000-8000-000000000026")
+			(uuid "72000000-0000-4000-8000-000000000027")
 			(effects
 				(font
 					(size 1 1)
@@ -347,7 +347,7 @@
 			(at 0 0 20)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "9dd731e0-f96e-4918-b6f2-2a65ead29276")
+			(uuid "90ec2aaf-d62f-4b68-82fd-d833a570d5dd")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -358,7 +358,7 @@
 			(at 0 0 20)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "1f7d83fd-b8d9-43df-9b81-4f213e5f0c2f")
+			(uuid "bc746611-05c7-4b91-9351-ca893e4ebef1")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -462,17 +462,36 @@
 			)
 			(uuid "72000000-0000-4000-8000-000000000023")
 		)
+		(pad "5" smd custom
+			(at -4 0.000002)
+			(size 0.5 0.5)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(net "F5")
+			(options
+				(clearance outline)
+				(anchor circle)
+			)
+			(primitives
+				(gr_circle
+					(center 0.75 0)
+					(end 1.25 0)
+					(width 0.2)
+					(fill no)
+				)
+			)
+			(uuid "72000000-0000-4000-8000-000000000024")
+		)
 		(embedded_fonts no)
 	)
 	(footprint "fab:Holes"
 		(layer "F.Cu")
-		(uuid "72000000-0000-4000-8000-000000000032")
+		(uuid "72000000-0000-4000-8000-000000000033")
 		(at 45 34)
 		(property "Reference" "H1"
 			(at 0 -3 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "72000000-0000-4000-8000-000000000033")
+			(uuid "72000000-0000-4000-8000-000000000034")
 			(effects
 				(font
 					(size 1 1)
@@ -483,7 +502,7 @@
 		(property "Value" "HOLES"
 			(at 0 3 0)
 			(layer "F.Fab")
-			(uuid "72000000-0000-4000-8000-000000000034")
+			(uuid "72000000-0000-4000-8000-000000000035")
 			(effects
 				(font
 					(size 1 1)
@@ -495,7 +514,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "77d6b116-f246-4071-a458-94166c7bbf44")
+			(uuid "f60e42ed-d07f-4bb2-ad49-44c408d6d876")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -506,7 +525,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "7e7ecfc3-bfd7-409a-a088-cac2c33ef3b2")
+			(uuid "4c1f5f4c-142c-456b-a4be-fa43954b6605")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -520,47 +539,47 @@
 			(size 1 2)
 			(drill oval 1.2 2.2)
 			(layers "*.Cu" "*.Mask")
-			(uuid "72000000-0000-4000-8000-000000000031")
+			(uuid "72000000-0000-4000-8000-000000000032")
 		)
 		(pad "" np_thru_hole circle
 			(at 0 0)
 			(size 1 1)
 			(drill 1)
 			(layers "*.Mask")
-			(uuid "72000000-0000-4000-8000-000000000027")
+			(uuid "72000000-0000-4000-8000-000000000028")
 		)
 		(pad "" np_thru_hole oval
 			(at 3 0)
 			(size 1 2)
 			(drill oval 1 2)
 			(layers "*.Cu" "*.Mask")
-			(uuid "72000000-0000-4000-8000-000000000028")
+			(uuid "72000000-0000-4000-8000-000000000029")
 		)
 		(pad "" np_thru_hole circle
 			(at 6 0)
 			(size 1.6 1.6)
 			(drill 1)
 			(layers "*.Cu" "*.Mask")
-			(uuid "72000000-0000-4000-8000-000000000029")
+			(uuid "72000000-0000-4000-8000-000000000030")
 		)
 		(pad "" np_thru_hole oval
 			(at 9 0)
 			(size 1 1)
 			(drill 1.2)
 			(layers "*.Cu" "*.Mask")
-			(uuid "72000000-0000-4000-8000-000000000030")
+			(uuid "72000000-0000-4000-8000-000000000031")
 		)
 		(embedded_fonts no)
 	)
 	(footprint "fab:Pin3"
 		(layer "F.Cu")
-		(uuid "72000000-0000-4000-8000-000000000038")
+		(uuid "72000000-0000-4000-8000-000000000039")
 		(at 8 34)
 		(property "Reference" "J1"
 			(at 0 -3 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "72000000-0000-4000-8000-000000000039")
+			(uuid "72000000-0000-4000-8000-000000000040")
 			(effects
 				(font
 					(size 1 1)
@@ -571,7 +590,7 @@
 		(property "Value" "IN"
 			(at 0 3 0)
 			(layer "F.Fab")
-			(uuid "72000000-0000-4000-8000-000000000040")
+			(uuid "72000000-0000-4000-8000-000000000041")
 			(effects
 				(font
 					(size 1 1)
@@ -583,7 +602,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "093deed2-c98c-4bd0-b499-cd3db0794b53")
+			(uuid "3d42d5ff-2ade-45f9-9b20-14b463d304e5")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -594,7 +613,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "29db884f-811c-445d-aa5e-69330ccaa0f0")
+			(uuid "aa15e306-5deb-40b9-894e-7fc31f9ba4d2")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -612,7 +631,7 @@
 			(keep_end_layers yes)
 			(zone_layer_connections)
 			(net "A")
-			(uuid "72000000-0000-4000-8000-000000000035")
+			(uuid "72000000-0000-4000-8000-000000000036")
 		)
 		(pad "2" thru_hole circle
 			(at 4 0)
@@ -621,7 +640,7 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "GND")
-			(uuid "72000000-0000-4000-8000-000000000036")
+			(uuid "72000000-0000-4000-8000-000000000037")
 		)
 		(pad "3" thru_hole circle
 			(at 8 0)
@@ -630,19 +649,19 @@
 			(layers "*.Cu" "*.Mask")
 			(remove_unused_layers no)
 			(net "AGND")
-			(uuid "72000000-0000-4000-8000-000000000037")
+			(uuid "72000000-0000-4000-8000-000000000038")
 		)
 		(embedded_fonts no)
 	)
 	(footprint "fab:Tie"
 		(layer "F.Cu")
-		(uuid "72000000-0000-4000-8000-000000000043")
+		(uuid "72000000-0000-4000-8000-000000000044")
 		(at 26 34)
 		(property "Reference" "NT1"
 			(at 0 -3 0)
 			(layer "F.SilkS")
 			(hide yes)
-			(uuid "72000000-0000-4000-8000-000000000044")
+			(uuid "72000000-0000-4000-8000-000000000045")
 			(effects
 				(font
 					(size 1 1)
@@ -653,7 +672,7 @@
 		(property "Value" "TIE"
 			(at 0 3 0)
 			(layer "F.Fab")
-			(uuid "72000000-0000-4000-8000-000000000045")
+			(uuid "72000000-0000-4000-8000-000000000046")
 			(effects
 				(font
 					(size 1 1)
@@ -665,7 +684,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "63e1d63b-3539-40d7-b29d-4d0a38013b14")
+			(uuid "97fc76d8-9ce5-4929-9467-5b34a1b6142b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -676,7 +695,7 @@
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
-			(uuid "60ac3cac-00dc-4ec2-9861-7bc3e61f544e")
+			(uuid "26e16684-5173-44a6-9c5d-0ce40a09202e")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -691,14 +710,14 @@
 			(size 1 0.5)
 			(layers "F.Cu")
 			(net "GND")
-			(uuid "72000000-0000-4000-8000-000000000041")
+			(uuid "72000000-0000-4000-8000-000000000042")
 		)
 		(pad "2" smd rect
 			(at 0.3 0)
 			(size 1 0.5)
 			(layers "F.Cu")
 			(net "AGND")
-			(uuid "72000000-0000-4000-8000-000000000042")
+			(uuid "72000000-0000-4000-8000-000000000043")
 		)
 		(embedded_fonts no)
 	)
@@ -711,7 +730,7 @@
 		)
 		(fill no)
 		(layer "Edge.Cuts")
-		(uuid "72000000-0000-4000-8000-000000000062")
+		(uuid "72000000-0000-4000-8000-000000000063")
 	)
 	(segment
 		(start 8 14)
@@ -719,7 +738,7 @@
 		(width 0.25)
 		(layer "F.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000056")
+		(uuid "72000000-0000-4000-8000-000000000057")
 	)
 	(via blind
 		(at 8 14)
@@ -727,7 +746,7 @@
 		(drill 0.4)
 		(layers "F.Cu" "In1.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000046")
+		(uuid "72000000-0000-4000-8000-000000000047")
 	)
 	(via
 		(at 36 20)
@@ -738,7 +757,7 @@
 		(keep_end_layers no)
 		(zone_layer_connections)
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000049")
+		(uuid "72000000-0000-4000-8000-000000000050")
 	)
 	(via
 		(at 32 14)
@@ -749,7 +768,7 @@
 		(keep_end_layers no)
 		(zone_layer_connections)
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000050")
+		(uuid "72000000-0000-4000-8000-000000000051")
 	)
 	(via
 		(at 40 14)
@@ -761,7 +780,7 @@
 			(back no)
 		)
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000051")
+		(uuid "72000000-0000-4000-8000-000000000052")
 	)
 	(segment
 		(start 24 14)
@@ -769,7 +788,7 @@
 		(width 0.25)
 		(layer "B.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000054")
+		(uuid "72000000-0000-4000-8000-000000000055")
 	)
 	(segment
 		(start 8 14)
@@ -777,7 +796,7 @@
 		(width 0.25)
 		(layer "In1.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000052")
+		(uuid "72000000-0000-4000-8000-000000000053")
 	)
 	(via buried
 		(at 16 14)
@@ -785,7 +804,7 @@
 		(drill 0.4)
 		(layers "In1.Cu" "In4.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000047")
+		(uuid "72000000-0000-4000-8000-000000000048")
 	)
 	(segment
 		(start 32 14)
@@ -793,7 +812,7 @@
 		(width 0.25)
 		(layer "In2.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000055")
+		(uuid "72000000-0000-4000-8000-000000000056")
 	)
 	(segment
 		(start 16 14)
@@ -801,7 +820,7 @@
 		(width 0.25)
 		(layer "In4.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000053")
+		(uuid "72000000-0000-4000-8000-000000000054")
 	)
 	(via blind
 		(at 24 14)
@@ -809,7 +828,7 @@
 		(drill 0.4)
 		(layers "In4.Cu" "B.Cu")
 		(net "A")
-		(uuid "72000000-0000-4000-8000-000000000048")
+		(uuid "72000000-0000-4000-8000-000000000049")
 	)
 	(segment
 		(start 12 34)
@@ -817,7 +836,7 @@
 		(width 0.25)
 		(layer "F.Cu")
 		(net "GND")
-		(uuid "72000000-0000-4000-8000-000000000057")
+		(uuid "72000000-0000-4000-8000-000000000058")
 	)
 	(segment
 		(start 12 37)
@@ -825,7 +844,7 @@
 		(width 0.25)
 		(layer "F.Cu")
 		(net "GND")
-		(uuid "72000000-0000-4000-8000-000000000058")
+		(uuid "72000000-0000-4000-8000-000000000059")
 	)
 	(segment
 		(start 25 37)
@@ -833,7 +852,7 @@
 		(width 0.25)
 		(layer "F.Cu")
 		(net "GND")
-		(uuid "72000000-0000-4000-8000-000000000059")
+		(uuid "72000000-0000-4000-8000-000000000060")
 	)
 	(segment
 		(start 16 34)
@@ -841,12 +860,12 @@
 		(width 0.25)
 		(layer "F.Cu")
 		(net "AGND")
-		(uuid "72000000-0000-4000-8000-000000000060")
+		(uuid "72000000-0000-4000-8000-000000000061")
 	)
 	(zone
 		(net "AGND")
 		(layer "F.Cu")
-		(uuid "72000000-0000-4000-8000-000000000061")
+		(uuid "72000000-0000-4000-8000-000000000062")
 		(hatch edge 0.5)
 		(connect_pads
 			(clearance 0.3)

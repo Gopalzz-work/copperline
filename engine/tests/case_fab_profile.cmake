@@ -48,6 +48,53 @@ foreach(check IN LISTS limits ITEMS npth_hole_tolerance)
   cp_fab_expect_state("${report}" "${check}" "pass" "no tolerance")
 endforeach()
 
+# A legend near an opening is only counted, because the profile gives this limit
+# as advice.
+cp_fab_draw("${p}/fab-mini-F_Silkscreen.gto"
+  "%ADD90C,0.15*%\nD90*\nX4900000Y-8800000D02*\nG01*\nX5100000Y-8800000D01*\n")
+cp_fab_check(3 "legend on a pad" "${p}")
+cp_fab_expect_state("${report}" "silk_clearance" "pass" "legend on a pad")
+cp_fab_expect_text("${report}" "\"below_recommended\":1" "legend on a pad")
+cp_fab_package("${p}")
+
+# The largest board of JLCPCB depends on the number of layers and on the
+# thickness. The package mini has 4 layers and margins has 6.
+function(cp_fab_board_size package x y edits expected)
+  set(path "${base}/size")
+  cp_make_empty("${path}")
+  file(COPY "${fab_fixture}/${package}/" DESTINATION "${path}")
+  file(REMOVE "${path}/copperline-package.json")
+  string(CONCAT text "X0Y0D02*\nX${x}Y0D01*\nX${x}Y-${y}D01*\nX0Y-${y}D01*\nX0Y0D01*\nM02*")
+  file(READ "${path}/fab-${package}-Edge_Cuts.gm1" outline)
+  string(REGEX REPLACE "D10\\*.*" "D10*\n${text}\n" outline "${outline}")
+  file(WRITE "${path}/fab-${package}-Edge_Cuts.gm1" "${outline}")
+  foreach(edit IN LISTS edits)
+    string(REPLACE "|" ";" edit "${edit}")
+    list(GET edit 0 old)
+    list(GET edit 1 new)
+    cp_fab_change("${path}/fab-${package}-job.gbrjob" "${old}" "${new}")
+  endforeach()
+  cp_fab_check(3 "${package} ${x} ${y} ${edits}" "${path}")
+  foreach(check board_length board_width)
+    cp_fab_expect_state("${report}" "${check}" "${expected}" "${package} ${x} ${y} ${edits}")
+  endforeach()
+endfunction()
+cp_fab_board_size(round 669000000 599000000 "" pass)
+cp_fab_board_size(round 671000000 601000000 "" fail)
+cp_fab_board_size(mini 662000000 592000000 "" pass)
+cp_fab_board_size(mini 664000000 594000000 "" fail)
+cp_fab_board_size(margins 655000000 585000000 "" pass)
+cp_fab_board_size(margins 657000000 587000000 "" fail)
+set(thickness "\"BoardThickness\": 1.6|\"BoardThickness\":")
+cp_fab_board_size(mini 598000000 496000000 "${thickness} 0.6" pass)
+cp_fab_board_size(mini 600000000 498000000 "${thickness} 0.6" fail)
+cp_fab_board_size(mini 600000000 498000000 "${thickness} 0.7998" pass)
+cp_fab_board_size(mini 600000000 498000000 "\"BoardThickness\"|\"Other\"" not_checked)
+# The page has no values for 1, 3 or 5 copper layers of this process.
+foreach(layers 1 3 5)
+  cp_fab_board_size(mini 30000000 18000000 "\"LayerNumber\": 4|\"LayerNumber\": ${layers}" not_checked)
+endforeach()
+
 # A profile for other boards does not judge this one.
 file(READ "${fab_fixture}/profile-strict.json" text)
 string(REPLACE "\"layers_min\": 1" "\"layers_min\": 6" text "${text}")
@@ -78,6 +125,10 @@ foreach(change
     "\"id\": \"clearance\"|\"id\": \"clearence\""
     "\"plus\": 0.6|\"min\": 0.6"
     "\"max\": 25|\"max\": 2"
+    "\"id\": \"clearance\",\n      \"min\": 0.3|\"id\": \"clearance\",\n      \"max\": 5"
+    "\"id\": \"clearance\",\n      \"min\": 0.3|\"id\": \"clearance\",\n      \"values\": [1.6]"
+    "\"id\": \"clearance\",\n      \"min\": 0.3|\"id\": \"clearance\",\n      \"min\": 0.3, \"max\": 5"
+    "\"min\": 0.3|\"min\": 0.3, \"thinner_than\": 0"
     "\"layers_min\": 1|\"layers_min\": 9"
     "\"schema\": \"copperline.fab-profile.v1\"|\"schema\": \"copperline.fab-profile.v2\""
     "\"process\": \"Strict fixture process\"|\"process\": \"\"")

@@ -9,7 +9,13 @@ enum {
     /* The straight lines of KiCad for the round parts. */
     EDGE_STEP_NM = 6000,
     /* The straight lines for an arc and for a curve in this file. */
-    ROUND_PARTS = 64
+    ROUND_PARTS = 64,
+    /* The distance of a point outside of the pad from its edge. */
+    OUTSIDE_NM = 20000,
+    /* The measured points of a line. A shape with many lines needs one of them. */
+    LINE_POINTS = 4,
+    MANY_LINES = 64,
+    CIRCLE_POINTS = 16
 };
 
 typedef struct {
@@ -18,13 +24,18 @@ typedef struct {
 } Point;
 
 /* The lines of a shape, seen from one point: the distance to the nearest one,
- * and if the lines are around the point. low and high are the box of the lines. */
+ * and if the lines are around the point. low and high are the box of the lines. from
+ * and to are the ends of the line with the number wanted. */
 typedef struct {
     Point at;
     double nearest;
     bool inside;
     Point low;
     Point high;
+    uint32_t lines;
+    uint32_t wanted;
+    Point from;
+    Point to;
 } View;
 
 static Point point_of(const CpBoardIndex *board, const CpBoardShape *shape, uint32_t index)
@@ -53,6 +64,11 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
     view->low.y = fmin(view->low.y, fmin(a.y, b.y));
     view->high.x = fmax(view->high.x, fmax(a.x, b.x));
     view->high.y = fmax(view->high.y, fmax(a.y, b.y));
+    if (view->lines == view->wanted) {
+        view->from = a;
+        view->to = b;
+    }
+    view->lines++;
     if ((a.y > view->at.y) != (b.y > view->at.y)
         && view->at.x < a.x + (view->at.y - a.y) / y * x) {
         view->inside = (bool)!view->inside;
@@ -152,7 +168,7 @@ static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShap
 static View view_from(Point at)
 {
     double far = (double)CP_GERBER_MAX_NM * 4.0;
-    View view = {at, far, false, {far, far}, {-far, -far}};
+    View view = {at, far, false, {far, far}, {-far, -far}, 0U, UINT32_MAX, {0.0, 0.0}, {0.0, 0.0}};
     return view;
 }
 
@@ -267,6 +283,92 @@ static bool double_line(const CpGerberStore *store, const CpGerberShape *shape, 
     return false;
 }
 
+/* A custom pad and its flash. steps is the time of one measured point. */
+typedef struct {
+    CpFabWork *work;
+    const CpBoardCopper *copper;
+    double angle;
+    uint32_t object;
+    uint64_t steps;
+} Free;
+
+/* A point that is outside of all copper of the pad has no copper of the flash. */
+static bool free_at(const Free *pad, Point at)
+{
+    CpFabWork *work = pad->work;
+    if (!cp_gerber_step(&work->grid, pad->steps)) {
+        return false;
+    }
+    if (copper_gap(&work->board, pad->copper, pad->angle, at)
+        < (double)(OUTSIDE_NM - EDGE_STEP_NM)) {
+        return true;
+    }
+    CpBoardPoint point = {(int32_t)lround(at.x), (int32_t)lround(at.y)};
+    CpGerberPoint to = cp_fab_to_gerber(work->origin, point);
+    CpGerberProbe probe = {to, to, 0};
+    return (bool)(cp_gerber_probe_gap(&work->store, &probe, pad->object) > 0.0);
+}
+
+/* Look on both sides of a line of a shape. One of them can be a hole. */
+static bool free_line(const Free *pad, const View *line, double away)
+{
+    int points = line->lines > (uint32_t)MANY_LINES ? 1 : (int)LINE_POINTS;
+    double x = line->to.x - line->from.x;
+    double y = line->to.y - line->from.y;
+    double length = hypot(x, y);
+    bool same = true;
+    for (int i = 0; i < points && same && length > 0.0; ++i) {
+        Point at = point_at(line->from, line->to, ((double)i + 0.5) / (double)points);
+        Point left = {at.x - y / length * away, at.y + x / length * away};
+        Point right = {at.x + y / length * away, at.y - x / length * away};
+        same = (bool)(free_at(pad, left) && free_at(pad, right));
+    }
+    return same;
+}
+
+static bool free_circle(const Free *pad, const CpBoardShape *shape, double away)
+{
+    const CpBoardIndex *board = &pad->work->board;
+    Point middle = point_of(board, shape, 0U);
+    Point edge = point_of(board, shape, 1U);
+    double radius = hypot(edge.x - middle.x, edge.y - middle.y);
+    bool same = true;
+    for (int i = 0; i < (int)CIRCLE_POINTS && same; ++i) {
+        double turn = 2.0 * 3.14159265358979323846 * (double)i / (double)CIRCLE_POINTS;
+        double inner = fmax(radius - away, 0.0);
+        Point in = {middle.x + inner * cos(turn), middle.y + inner * sin(turn)};
+        Point out = {middle.x + (radius + away) * cos(turn), middle.y + (radius + away) * sin(turn)};
+        same = (bool)(free_at(pad, in) && free_at(pad, out));
+    }
+    return same;
+}
+
+/* The edge of the flash can be correct while it has no edge around a hole. So
+ * look along all lines of the shapes for copper that the pad does not have. */
+static bool free_shape(const Free *pad, const CpBoardShape *shape)
+{
+    const CpBoardIndex *board = &pad->work->board;
+    double away = (double)shape->width / 2.0 + (double)OUTSIDE_NM;
+    Point zero = {0.0, 0.0};
+    if (shape->point_count == 0U) {
+        return true;
+    }
+    if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
+        return free_circle(pad, shape, away);
+    }
+    View view = view_from(zero);
+    see_shape(&view, board, shape);
+    uint32_t lines = view.lines;
+    bool same = true;
+    for (uint32_t i = 0U; i < lines && same; ++i) {
+        view = view_from(zero);
+        view.wanted = i;
+        see_shape(&view, board, shape);
+        same = free_line(pad, &view, away);
+    }
+    return same;
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
                              uint32_t object)
@@ -289,6 +391,10 @@ bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, doubl
         same = (bool)(fabs(gap) <= (double)EDGE_STEP_NM
             && middle <= (double)EDGE_STEP_NM
             && (middle >= -(double)EDGE_STEP_NM || double_line(store, shape, i)));
+    }
+    const Free pad = {work, copper, angle, object, steps};
+    for (uint32_t i = 0U; same && i < copper->primitive_count; ++i) {
+        same = free_shape(&pad, &work->board.shapes[copper->first_primitive + i]);
     }
     return same;
 }

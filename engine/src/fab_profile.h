@@ -45,6 +45,8 @@ typedef struct {
     CpFabNumber recommended;
     CpFabNumber plus;
     CpFabNumber minus;
+    /* The limit is only for thinner boards. It replaces the limit without it. */
+    CpFabNumber thinner_than;
     int32_t values[CP_FAB_MAX_VALUES];
     size_t value_count;
     size_t source;
@@ -64,6 +66,8 @@ typedef struct {
     size_t field_count;
     /* The kind of board of cp_fab_profile_select, or CP_FAB_MAX_BOARDS. */
     size_t selected;
+    /* The thickness of the board in nm, or 0 when it is not known. */
+    int32_t thickness;
 } CpFabProfile;
 
 /* The copper of a board: the number of layers and the thickness in nm. inner
@@ -81,7 +85,7 @@ bool cp_fab_profile_read(const char *text, size_t len, CpJsonTree *tree,
                          CpFabProfile *profile, CpError *error);
 /* Select the kind of board. Return false when the profile does not have it:
  * then no limit applies. */
-bool cp_fab_profile_select(CpFabProfile *profile, const CpFabStack *stack);
+bool cp_fab_profile_select(CpFabProfile *profile, const CpFabStack *stack, int32_t thickness);
 /* The limit for the selected board, or NULL when the profile does not state
  * it. id is CP_FAB_HOLE_POSITION or a check minus CP_FAB_BOARD_LENGTH. */
 const CpFabLimit *cp_fab_profile_limit(const CpFabProfile *profile, size_t id);

@@ -4,7 +4,9 @@
 
 enum {
     /* A stack-up of KiCad has the sum of its layers, for example 1.6003 mm. */
-    THICKNESS_STEP_NM = 10000
+    THICKNESS_STEP_NM = 10000,
+    /* The time of one complete comparison of two holes, in steps of a search. */
+    PAIR_STEPS = 64
 };
 
 void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count)
@@ -224,14 +226,19 @@ static void hole_pair(CpFabWork *work, const CpDrillHole *left, const CpDrillHol
 static void hole_pairs(CpFabWork *work, size_t index, int64_t window)
 {
     const CpDrillHole *hole = &work->drills.holes[work->hole_order[index]];
-    int64_t x = cp_fab_hole_middle(hole).x;
+    CpGerberPoint at = cp_fab_hole_middle(hole);
     for (size_t i = index + 1U; i < work->drills.count; ++i) {
         const CpDrillHole *other = &work->drills.holes[work->hole_order[i]];
-        if ((int64_t)cp_fab_hole_middle(other).x - x > window
-            || !cp_gerber_step(&work->grid, 1U)) {
+        CpGerberPoint to = cp_fab_hole_middle(other);
+        int64_t y = (int64_t)to.y - at.y;
+        bool near = (bool)(y <= window && y >= -window);
+        if ((int64_t)to.x - at.x > window
+            || !cp_gerber_step(&work->grid, near ? (uint64_t)PAIR_STEPS : 1U)) {
             return;
         }
-        hole_pair(work, hole, other);
+        if (near) {
+            hole_pair(work, hole, other);
+        }
     }
 }
 

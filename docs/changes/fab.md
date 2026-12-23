@@ -36,7 +36,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 | Subject | Review result |
 | --- | --- |
-| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
+| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. The text of the macros has a limit of 512 MiB, because each aperture reads its macro again. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and all differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |
@@ -53,4 +53,4 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 ### Shared sources
 
-`json_scan.c`, `json_tree.c`, `json_write.c`, `sink.c` and `sha256.c` with their headers are byte copies of the Phase 1 files. `status.h`, `text.c` and `text.h` have the Phase 1 additions `CP_STATUS_GATE` and `cp_zero_bytes`. When Phase 1 is merged into this branch, keep the Phase 1 files and remove the five sources from `engine/parts/fab.cmake` and `engine/coverage/fab.json`.
+`json_scan.c`, `json_tree.c`, `json_write.c`, `sink.c` and `sha256.c` with their headers are byte copies of the Phase 1 files: `json_scan` from commit 986ae52, `json_tree` from 7063e2f, `json_write` and `sink` from c20b9b2, and `sha256` from aad4e4b. `status.h`, `text.c` and `text.h` have the Phase 1 additions `CP_STATUS_GATE` and `cp_zero_bytes`. When Phase 1 is merged into this branch, keep the Phase 1 files and remove the five sources from `engine/parts/fab.cmake` and `engine/coverage/fab.json`.

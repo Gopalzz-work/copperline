@@ -12,26 +12,40 @@
   "boards": [
     {
       "id": "2-layer-1oz",
-      "layers_min": 1,
+      "layers_min": 2,
       "layers_max": 2,
       "outer_copper_oz": 1
     },
     {
       "id": "2-layer-2oz",
-      "layers_min": 1,
+      "layers_min": 2,
       "layers_max": 2,
       "outer_copper_oz": 2
     },
     {
-      "id": "multilayer-1oz",
-      "layers_min": 3,
+      "id": "4-layer-1oz",
+      "layers_min": 4,
+      "layers_max": 4,
+      "outer_copper_oz": 1,
+      "inner_copper_oz": [0.5, 1]
+    },
+    {
+      "id": "4-layer-2oz",
+      "layers_min": 4,
+      "layers_max": 4,
+      "outer_copper_oz": 2,
+      "inner_copper_oz": [0.5, 1, 2]
+    },
+    {
+      "id": "6-layer-and-more-1oz",
+      "layers_min": 6,
       "layers_max": 32,
       "outer_copper_oz": 1,
       "inner_copper_oz": [0.5, 1]
     },
     {
-      "id": "multilayer-2oz",
-      "layers_min": 3,
+      "id": "6-layer-and-more-2oz",
+      "layers_min": 6,
       "layers_max": 32,
       "outer_copper_oz": 2,
       "inner_copper_oz": [0.5, 1, 2]
@@ -45,16 +59,34 @@
       "max": 670,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Maximum dimensions of a 2-layer board: 670 x 600 mm. The page also has 1020 x 600 mm for some orders. Minimum 3 x 3 mm."
+      "evidence": "Maximum dimensions, FR4 (2-layer): 670 x 600 mm, for a thickness of 0.8 mm and more. The page also has 1020 x 600 mm as the largest size. Minimum 3 x 3 mm."
     },
     {
       "id": "board_length",
-      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "boards": ["4-layer-1oz", "4-layer-2oz"],
       "min": 3,
       "max": 663,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Maximum dimensions of a multilayer board: 663 x 593 mm. The page also has 1016 x 596 mm for some orders. Minimum 3 x 3 mm."
+      "evidence": "Maximum dimensions, FR4 (4-layer): 663 x 593 mm, for a thickness of 0.8 mm and more. The page also has 1016 x 596 mm as the largest size. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_length",
+      "boards": ["6-layer-and-more-1oz", "6-layer-and-more-2oz"],
+      "min": 3,
+      "max": 656,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions, FR4 (6-layer and above): 656 x 586 mm, for a thickness of 0.8 mm and more. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_length",
+      "thinner_than": 0.8,
+      "min": 3,
+      "max": 599,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of FR4 thinner than 0.8 mm: 599 x 497 mm. Minimum 3 x 3 mm; the page asks for a manual review of a small board thinner than 0.6 mm."
     },
     {
       "id": "board_width",
@@ -63,16 +95,34 @@
       "max": 600,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Maximum dimensions of a 2-layer board: 670 x 600 mm. Minimum 3 x 3 mm."
+      "evidence": "Maximum dimensions, FR4 (2-layer): 670 x 600 mm, for a thickness of 0.8 mm and more. The page also has 1020 x 600 mm as the largest size. Minimum 3 x 3 mm."
     },
     {
       "id": "board_width",
-      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "boards": ["4-layer-1oz", "4-layer-2oz"],
       "min": 3,
       "max": 593,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Maximum dimensions of a multilayer board: 663 x 593 mm. Minimum 3 x 3 mm."
+      "evidence": "Maximum dimensions, FR4 (4-layer): 663 x 593 mm, for a thickness of 0.8 mm and more. The page also has 1016 x 596 mm as the largest size. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_width",
+      "boards": ["6-layer-and-more-1oz", "6-layer-and-more-2oz"],
+      "min": 3,
+      "max": 586,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions, FR4 (6-layer and above): 656 x 586 mm, for a thickness of 0.8 mm and more. Minimum 3 x 3 mm."
+    },
+    {
+      "id": "board_width",
+      "thinner_than": 0.8,
+      "min": 3,
+      "max": 497,
+      "unit": "mm",
+      "source": "capabilities",
+      "evidence": "Maximum dimensions of FR4 thinner than 0.8 mm: 599 x 497 mm. Minimum 3 x 3 mm; the page asks for a manual review of a small board thinner than 0.6 mm."
     },
     {
       "id": "board_thickness",
@@ -87,7 +137,7 @@
       "min": 0.1,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Minimum track width and spacing, 1 oz, 1 or 2 layers"
+      "evidence": "Minimum track width and spacing, 1 oz, 2 layers"
     },
     {
       "id": "track_width",
@@ -99,7 +149,7 @@
     },
     {
       "id": "track_width",
-      "boards": ["multilayer-1oz"],
+      "boards": ["4-layer-1oz", "6-layer-and-more-1oz"],
       "min": 0.09,
       "unit": "mm",
       "source": "capabilities",
@@ -107,7 +157,7 @@
     },
     {
       "id": "track_width",
-      "boards": ["multilayer-2oz"],
+      "boards": ["4-layer-2oz", "6-layer-and-more-2oz"],
       "min": 0.15,
       "unit": "mm",
       "source": "capabilities",
@@ -119,7 +169,7 @@
       "min": 0.1,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Minimum track width and spacing, 1 oz, 1 or 2 layers"
+      "evidence": "Minimum track width and spacing, 1 oz, 2 layers"
     },
     {
       "id": "clearance",
@@ -131,7 +181,7 @@
     },
     {
       "id": "clearance",
-      "boards": ["multilayer-1oz"],
+      "boards": ["4-layer-1oz", "6-layer-and-more-1oz"],
       "min": 0.09,
       "recommended": 0.1,
       "unit": "mm",
@@ -140,7 +190,7 @@
     },
     {
       "id": "clearance",
-      "boards": ["multilayer-2oz"],
+      "boards": ["4-layer-2oz", "6-layer-and-more-2oz"],
       "min": 0.15,
       "unit": "mm",
       "source": "capabilities",
@@ -149,19 +199,17 @@
     {
       "id": "hole_size",
       "min": 0.15,
-      "max": 6.3,
       "recommended": 0.2,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Drill diameter 0.15 to 6.3 mm. 0.2 mm is preferred for a via. 0.1 mm has restrictions, so it is not here."
+      "evidence": "Drill diameter 0.15 to 6.3 mm, and a larger hole is routed. 0.2 mm is preferred for a via. 0.1 mm has restrictions, so it is not here."
     },
     {
       "id": "npth_hole_size",
       "min": 0.5,
-      "max": 6.3,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Minimum hole without plating 0.50 mm. Drill diameter up to 6.3 mm."
+      "evidence": "Minimum hole without plating 0.50 mm. A hole of 6.3 mm and more is routed."
     },
     {
       "id": "slot_width",
@@ -195,7 +243,7 @@
     },
     {
       "id": "annular_width",
-      "boards": ["multilayer-1oz"],
+      "boards": ["4-layer-1oz", "6-layer-and-more-1oz"],
       "min": 0.15,
       "recommended": 0.2,
       "unit": "mm",
@@ -204,7 +252,7 @@
     },
     {
       "id": "annular_width",
-      "boards": ["2-layer-2oz", "multilayer-2oz"],
+      "boards": ["2-layer-2oz", "4-layer-2oz", "6-layer-and-more-2oz"],
       "min": 0.254,
       "unit": "mm",
       "source": "capabilities",
@@ -223,14 +271,14 @@
       "min": 0.45,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Hole to hole clearance of pads with different nets"
+      "evidence": "Pad hole-to-hole spacing 0.45 mm. The page does not separate pads of one net, so this check does not either."
     },
     {
       "id": "via_hole_to_hole",
       "min": 0.2,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Hole to hole clearance of vias"
+      "evidence": "Via hole-to-hole spacing 0.2 mm"
     },
     {
       "id": "hole_clearance",
@@ -256,7 +304,7 @@
     },
     {
       "id": "inner_hole_clearance",
-      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "boards": ["4-layer-1oz", "6-layer-and-more-1oz", "4-layer-2oz", "6-layer-and-more-2oz"],
       "min": 0.3,
       "unit": "mm",
       "source": "capabilities",
@@ -264,7 +312,7 @@
     },
     {
       "id": "inner_via_hole_clearance",
-      "boards": ["multilayer-1oz", "multilayer-2oz"],
+      "boards": ["4-layer-1oz", "6-layer-and-more-1oz", "4-layer-2oz", "6-layer-and-more-2oz"],
       "min": 0.2,
       "unit": "mm",
       "source": "capabilities",
@@ -282,14 +330,14 @@
       "recommended": 0.15,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Minimum line width of the legend. It is advice here: a thin line can be hard to read, but it does not change the circuit."
+      "evidence": "Minimum line width of the legend, 0.15 mm. It is only advice in this profile: a thin line can be hard to read, but it does not change the circuit."
     },
     {
       "id": "silk_clearance",
       "recommended": 0.15,
       "unit": "mm",
       "source": "capabilities",
-      "evidence": "Pad to silkscreen. It is advice here, for the same reason."
+      "evidence": "Minimum distance between pad and silkscreen, 0.15 mm. It is only advice in this profile, for the same reason."
     },
     {
       "id": "plated_hole_tolerance",

@@ -43,7 +43,7 @@ bool cp_fab_load_profile(CpFabWork *work, const char *path, CpError *error)
 /* Without a kind of board, no limit applies. */
 static void select_board(CpFabWork *work)
 {
-    if (cp_fab_profile_select(&work->profile, &work->stack)) {
+    if (cp_fab_profile_select(&work->profile, &work->stack, work->thickness)) {
         return;
     }
     char stack[CP_FAB_OBJECT_CAP];

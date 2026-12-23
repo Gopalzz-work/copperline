@@ -5,7 +5,9 @@ enum {
     /* 1 oz of copper is 35 um. KiCad and the profiles both use this value. */
     OUNCE_NM = 35000,
     MICRO = 1000000,
-    MAX_LAYERS = 64
+    MAX_LAYERS = 64,
+    /* A stack-up of KiCad has the sum of its layers, for example 0.7998 mm. */
+    THICKNESS_STEP_NM = 10000
 };
 
 static const char position_name[] = "hole_position_tolerance";
@@ -14,6 +16,15 @@ static bool is_tolerance(size_t id)
 {
     return (bool)(id + (size_t)CP_FAB_BOARD_LENGTH == (size_t)CP_FAB_PLATED_HOLE_TOLERANCE
                   || id + (size_t)CP_FAB_BOARD_LENGTH == (size_t)CP_FAB_NPTH_HOLE_TOLERANCE);
+}
+
+/* The check looks only at objects that are near each other. */
+static bool is_distance(size_t id)
+{
+    CpFabCheckId check = (CpFabCheckId)(id + (size_t)CP_FAB_BOARD_LENGTH);
+    return (bool)(check == CP_FAB_CLEARANCE || check == CP_FAB_SILK_CLEARANCE
+                  || check == CP_FAB_ANNULAR_WIDTH || check == CP_FAB_VIA_ANNULAR_WIDTH
+                  || (check >= CP_FAB_HOLE_TO_HOLE && check <= CP_FAB_EDGE_CLEARANCE));
 }
 
 static size_t limit_id(const char *name)
@@ -216,6 +227,12 @@ static bool check_numbers(const CpFabJson *json, int item, const CpFabLimit *lim
     if (limit->id == (size_t)CP_FAB_HOLE_POSITION && !limit->max.given) {
         return cp_fab_json_fail(json, item, "The position tolerance needs max.");
     }
+    if (is_distance(limit->id) && (limit->max.given || limit->value_count > 0U)) {
+        return cp_fab_json_fail(json, item, "A distance can only have min and recommended.");
+    }
+    if (limit->thinner_than.given && limit->thinner_than.value <= 0) {
+        return cp_fab_json_fail(json, item, "thinner_than must be more than 0.");
+    }
     if ((limit->min.given && limit->max.given && limit->min.value > limit->max.value)
         || (limit->min.given && limit->recommended.given
             && limit->min.value > limit->recommended.value)) {
@@ -239,6 +256,7 @@ static bool limit_values(const CpFabJson *json, int item, CpFabLimit *limit)
         && cp_fab_json_number(json, item, "recommended", &limit->recommended)
         && cp_fab_json_number(json, item, "plus", &limit->plus)
         && cp_fab_json_number(json, item, "minus", &limit->minus)
+        && cp_fab_json_number(json, item, "thinner_than", &limit->thinner_than)
         && check_numbers(json, item, limit));
 }
 
@@ -270,7 +288,7 @@ static bool read_limit(const CpFabJson *json, int item, CpFabProfile *profile)
     char name[CP_FAB_ID_CAP];
     CpFabLimit *limit = &profile->rows[profile->row_count];
     if (!cp_fab_json_known(json, item,
-            "id boards min max recommended values plus minus unit source evidence")
+            "id boards thinner_than min max recommended values plus minus unit source evidence")
         || !cp_fab_json_text(json, item, "id", name, sizeof name)) {
         return false;
     }
@@ -283,7 +301,9 @@ static bool read_limit(const CpFabJson *json, int item, CpFabProfile *profile)
         return false;
     }
     for (size_t i = 0U; i < profile->row_count; ++i) {
-        if (profile->rows[i].id == limit->id && (profile->rows[i].boards & limit->boards) != 0U) {
+        const CpFabLimit *other = &profile->rows[i];
+        if (other->id == limit->id && (other->boards & limit->boards) != 0U
+            && other->thinner_than.given == limit->thinner_than.given) {
             return cp_fab_json_fail(json, item, "The profile states this limit two times for one kind of board.");
         }
     }
@@ -332,6 +352,7 @@ bool cp_fab_profile_read(const char *text, size_t len, CpJsonTree *tree,
     CpFabJson json = {tree, "Fabrication profile", error};
     cp_zero_bytes(profile, sizeof *profile);
     profile->selected = (size_t)CP_FAB_MAX_BOARDS;
+    profile->thickness = INT32_MAX;
     return (bool)(cp_fab_json_open(&json, tree, text, len, "copperline.fab-profile.v1")
         && cp_fab_json_known(&json, 0, "schema process revision sources boards limits bom_fields")
         && cp_fab_json_text(&json, 0, "process", profile->process, sizeof profile->process)
@@ -350,8 +371,9 @@ static bool same_copper(int32_t ounces, int32_t thickness)
     return (bool)(size * 100 <= nominal * 15);
 }
 
-bool cp_fab_profile_select(CpFabProfile *profile, const CpFabStack *stack)
+bool cp_fab_profile_select(CpFabProfile *profile, const CpFabStack *stack, int32_t thickness)
 {
+    profile->thickness = thickness;
     profile->selected = (size_t)CP_FAB_MAX_BOARDS;
     for (size_t i = 0U; i < profile->board_count; ++i) {
         const CpFabBoardClass *board = &profile->boards[i];
@@ -373,13 +395,23 @@ const CpFabLimit *cp_fab_profile_limit(const CpFabProfile *profile, size_t id)
     if (profile->selected >= profile->board_count) {
         return NULL;
     }
+    const CpFabLimit *thick = NULL;
+    const CpFabLimit *thin = NULL;
     for (size_t i = 0U; i < profile->row_count; ++i) {
-        if (profile->rows[i].id == id
-            && ((profile->rows[i].boards >> (uint32_t)profile->selected) & 1U) != 0U) {
-            return &profile->rows[i];
+        const CpFabLimit *row = &profile->rows[i];
+        if (row->id == id && ((row->boards >> (uint32_t)profile->selected) & 1U) != 0U) {
+            thin = row->thinner_than.given ? row : thin;
+            thick = row->thinner_than.given ? thick : row;
         }
     }
-    return NULL;
+    if (thin == NULL) {
+        return thick;
+    }
+    /* Without the thickness, no one knows which of the two limits applies. */
+    if (profile->thickness <= 0) {
+        return NULL;
+    }
+    return (int64_t)profile->thickness + THICKNESS_STEP_NM < thin->thinner_than.value ? thin : thick;
 }
 
 const CpFabLimit *cp_fab_check_limit(const CpFabProfile *profile, CpFabCheckId check)

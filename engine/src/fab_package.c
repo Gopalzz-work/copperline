@@ -26,6 +26,14 @@ static bool single(CpFabRole role)
                   && role != CP_FAB_ROLE_DRILL);
 }
 
+/* A board can have a drawing and a picture for each side. Their content does not
+ * say if one of them is old. Only the record lists the files of this export. */
+static bool unclear(const CpFabWork *work, CpFabRole role)
+{
+    return (bool)((role == CP_FAB_ROLE_ASSEMBLY || role == CP_FAB_ROLE_PICTURE)
+        && cp_fab_file_find(&work->files, CP_FAB_ROLE_RECORD, 0U) == (size_t)CP_FAB_MAX_FILES);
+}
+
 static void duplicates(CpFabWork *work, size_t file)
 {
     const CpFabFile *left = &work->files.files[file];
@@ -37,6 +45,9 @@ static void duplicates(CpFabWork *work, size_t file)
         if (left->role == right->role && (same_layer || same_drill)) {
             cp_fab_file_fail(&work->results, CP_FAB_FILES, CP_FAB_DUPLICATE_FILE,
                              left->name, right->name);
+        }
+        if (left->role == right->role && unclear(work, left->role)) {
+            cp_fab_block(&work->results, CP_FAB_FILES, CP_FAB_DUPLICATE_FILE, right->name);
         }
     }
 }

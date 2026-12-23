@@ -209,11 +209,15 @@ bool cp_fab_check(CpFabWork *work, const CpFabInputs *inputs, CpError *error);
 typedef struct {
     char name[CP_NAME_CAP];
     CpFabCode code;
+    /* The content of a picture cannot be compared. */
+    bool picture;
 } CpFabDifference;
 typedef struct {
     CpFabDifference differences[CP_FAB_MAX_FILES * 2];
     size_t count;
     size_t compared;
+    /* The entries that are pictures. They are not a difference of the board. */
+    size_t pictures;
 } CpFabSame;
 bool cp_fab_same_package(CpFabWork *work, const char *left, const char *right,
                          CpFabSame *same, CpError *error);
@@ -253,6 +257,9 @@ void cp_fab_find_ties(CpFabWork *work);
 /* Compare the parts of the board with the BOM. */
 void cp_fab_check_board_bom(CpFabWork *work);
 void cp_fab_board_name(const CpFabWork *work, CpBoardText text, char out[CP_FAB_OBJECT_CAP]);
+/* The complete text, up to the longest cell of a table. Return false when it is
+ * longer. */
+bool cp_fab_board_text(const CpFabWork *work, CpBoardText text, char out[CP_FAB_CELL_CAP]);
 /* Write the name of a pad of the board, such as "U1 pin 3". */
 void cp_fab_pad_name(const CpFabWork *work, uint32_t pad, char out[CP_FAB_OBJECT_CAP]);
 /* The name of the reference in the store. A new name is not in a file. */
@@ -281,7 +288,8 @@ double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
 CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
 /* The box of a custom pad, or a smaller one. */
 CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle);
-/* The edge of the flash is on the edge of the shapes of a custom pad. */
+/* The edge of the flash is on the edge of the shapes of a custom pad, and the
+ * flash has no copper outside of them, also not in a hole. */
 bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, double angle,
                              uint32_t object);
 /* The change of the size on each side of an opening of the mask or the paste. */

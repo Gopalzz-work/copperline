@@ -183,7 +183,7 @@ static bool read_span(const Line *line, CpFabPoint *point)
 static bool read_record(Reader *r, const Line *line)
 {
     CpFabNetlist *netlist = r->netlist;
-    CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0, 0U, 0U, 0U, false, false};
+    CpFabPoint point = {{0, 0}, 0U, 0U, 0U, 0U, 0, 0U, 0U, 0U, false, false};
     int32_t side = 0;
     /* 307 is the hole of a blind or buried via, and 027 is its other end. */
     bool end = starts(line, "027");
@@ -202,7 +202,8 @@ static bool read_record(Reader *r, const Line *line)
     uint32_t none = cp_gerber_name(r->store, "N/C", 3U);
     uint32_t via = cp_gerber_name(r->store, "VIA", 3U);
     point.side = (uint16_t)side;
-    point.net = net == none ? 0U : real_net(netlist, net);
+    point.net = net == none ? 0U : net;
+    point.net_name = net == none ? 0U : real_net(netlist, net);
     point.part = field_name(r, line, PART_START, PART_END);
     point.pin = field_name(r, line, PIN_START, PIN_END);
     point.via = (bool)(point.part == via && point.pin == 0U

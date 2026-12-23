@@ -450,6 +450,9 @@ static bool add_aperture(Reader *r, const char *text, size_t len)
     }
     a->shapes = (uint32_t)r->store->shape_count - a->shape;
     t->aperture_count++;
+    if (status == CP_GERBER_LIMIT) {
+        return stored(r, false);
+    }
     return status == CP_GERBER_OK ? true
         : fail(r, status, "An aperture has a shape that is not supported or not valid.");
 }

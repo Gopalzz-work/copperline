@@ -114,6 +114,19 @@ foreach(change
   cp_fab_expect_reason("${report}" "openings" "opening_size" "${object}" "${new}")
 endforeach()
 
+# The same for a via that the mask does not cover.
+foreach(change
+    "F_Mask.gts|%ADD30C,0.840000*%|%ADD30C,5.000000*%"
+    "F_Mask.gts|%ADD30C,0.840000*%|%ADD30C,0.100000*%"
+    "B_Mask.gbs|D16*\n|")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 name)
+  list(GET change 1 old)
+  list(GET change 2 new)
+  cp_fab_margin_file("-${name}" "${old}" "${new}" "via opening ${new}")
+  cp_fab_expect_reason("${report}" "openings" "opening_size" "A" "via opening ${new} in ${name}")
+endforeach()
+
 # Openings that are not at a pad: an area, a line and an opening at a via that
 # the mask covers.
 set(area "G36*\nX50000000Y-20000000D02*\nG01*\nX52000000Y-20000000D01*\nX52000000Y-22000000D01*\nX50000000Y-20000000D01*\nG37*\n")
@@ -170,6 +183,32 @@ foreach(change
   cp_fab_margin_board("${old}" "${new}" "${new}")
   cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "fab-margins-F_Cu.gtl" "${pad} with ${new}")
 endforeach()
+# The pads 4 and 5 of U3 have a ring with a hole. Fill the hole in the file. All
+# other edges stay the same. The hole of pad 5 is only between circles.
+foreach(change
+    "U3 pin 4|0.052661,-1.200000,0.052661,|0.052661,-1.394867,0.078316,|4,1,60,0.837039|4,1,44,0.837039"
+    "U3 pin 5|0.350000,0.052661,0.350000,-0.052661|-0.243586,0.052661,-0.207867|4,1,64,0.979610|4,1,39,0.979610")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 pad)
+  list(GET change 1 first)
+  list(GET change 2 last)
+  list(GET change 3 old)
+  list(GET change 4 new)
+  cp_fab_margins()
+  file(READ "${p}/fab-margins-F_Cu.gtl" text)
+  string(FIND "${text}" "${first}" start)
+  string(FIND "${text}" "${last}" end)
+  if(start EQUAL -1 OR end LESS start)
+    message(FATAL_ERROR "The file has no pad with a hole")
+  endif()
+  string(SUBSTRING "${text}" 0 ${start} head)
+  string(SUBSTRING "${text}" ${end} -1 tail)
+  string(REPLACE "${old}" "${new}" head "${head}")
+  file(WRITE "${p}/fab-margins-F_Cu.gtl" "${head}${tail}")
+  cp_fab_check(3 "filled hole of ${pad}" "${p}" --board "${board}")
+  cp_fab_expect_state("${report}" "connections" "pass" "filled hole of ${pad}")
+  cp_fab_expect_failure("${report}" "copper" "pad_differs" "${pad}" "" "filled hole of ${pad}")
+endforeach()
 # The same arc from its other end.
 cp_fab_margins()
 file(COPY_FILE "${board}" "${changed}")
@@ -180,6 +219,30 @@ cp_fab_expect_state("${report}" "copper" "pass" "other end of an arc")
 foreach(shape 1 2 3 4)
   cp_fab_margin_file("-F_Cu.gtl" "FreePoly${shape},0.000000*%" "FreePoly${shape},180.000000*%" "turned shape ${shape}")
   cp_fab_expect_failure("${report}" "copper" "pad_differs" "U3 pin ${shape}" "" "turned shape ${shape}")
+endforeach()
+
+# An object that erases a part of the image, and an image with the wrong
+# polarity. The check cannot compare such a file.
+foreach(change
+    "outline|Edge_Cuts.gm1|M02*|%LPC*%\nX30000000Y0D02*\nX40000000Y0D01*\nM02*"
+    "outline|Edge_Cuts.gm1|%TF.SameCoordinates|%TF.FilePolarity,Negative*%\n%TF.SameCoordinates"
+    "copper|In2_Cu.g2|FilePolarity,Positive|FilePolarity,Negative"
+    "copper|In2_Cu.g2|M02*|%LPC*%\nD10*\nX30000000Y0D03*\nM02*"
+    "openings|F_Mask.gts|FilePolarity,Negative|FilePolarity,Positive"
+    "openings|F_Paste.gtp|FilePolarity,Positive|FilePolarity,Negative"
+    "silk_clearance|F_Silkscreen.gto|FilePolarity,Positive|FilePolarity,Negative")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 check)
+  list(GET change 1 name)
+  list(GET change 2 old)
+  list(GET change 3 new)
+  cp_fab_margin_file("-${name}" "${old}" "${new}" "${new} in ${name}")
+  cp_fab_expect_state("${report}" "${check}" "not_checked" "${new} in ${name}")
+  if(check STREQUAL "outline")
+    foreach(limit board_length board_width edge_clearance)
+      cp_fab_expect_reason("${report}" "${limit}" "clear_image" "fab-margins-${name}" "${new} in ${name}")
+    endforeach()
+  endif()
 endforeach()
 
 # KiCad writes a slash in a value as {slash}.

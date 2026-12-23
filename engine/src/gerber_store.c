@@ -18,6 +18,7 @@ void cp_gerber_store_init(CpGerberStore *store)
     }
     store->names[0] = '\0';
     store->name_bytes = 1U;
+    store->macro_bytes = 0U;
 }
 
 static bool same_name(const char *stored, const char *text, size_t len)

@@ -58,7 +58,8 @@ static bool find_hole(CpFabWork *work, const CpDrillHole *wanted)
     while (i < work->drills.count) {
         uint32_t index = work->hole_order[i];
         const CpDrillHole *hole = &work->drills.holes[index];
-        if (cp_fab_hole_middle(hole).x > x + (int64_t)HOLE_STEP_NM) {
+        if (cp_fab_hole_middle(hole).x > x + (int64_t)HOLE_STEP_NM
+            || !cp_gerber_step(&work->grid, 1U)) {
             return false;
         }
         if (!work->hole_found[index] && same_hole(hole, wanted)) {
@@ -74,6 +75,9 @@ static void hole_differs(CpFabWork *work, CpFabCode code, const CpDrillHole *hol
                          const char *object)
 {
     CpFabFinding finding;
+    if (work->grid.incomplete) {
+        return;
+    }
     cp_fab_finding_init(&finding, CP_FAB_DRILL, code);
     cp_fab_text(finding.object, object);
     cp_fab_text(finding.other, "board");

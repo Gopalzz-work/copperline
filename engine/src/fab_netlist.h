@@ -7,17 +7,22 @@ enum {
     CP_FAB_MAX_POINTS = 131072,
     CP_FAB_MAX_ALIASES = 16384,
     /* The file has steps of 0.0001 inch. */
-    CP_FAB_NETLIST_STEP_NM = 2540
+    CP_FAB_NETLIST_STEP_NM = 2540,
+    /* KiCad writes only the last characters of a longer name. */
+    CP_FAB_NETLIST_NAME = 58
 };
 
 /* One pad, via or hole of an IPC-D-356 netlist. The names are positions in the
- * store. net is 0 for a pad without a net. The file has the first 6 characters
+ * store. net is the name in the field of the file, or 0 for a pad without a net.
+ * net_name is its longer name, if the file has one. Two nets can have the same
+ * net_name, because KiCad cuts it. The file has the first 6 characters
  * of a reference and the first 4 of a pin. side is 0 for both sides, 1 for the
  * top and the number of the last copper layer for the bottom. drill is 0 for
  * a surface pad. */
 typedef struct {
     CpGerberPoint at;
     uint32_t net;
+    uint32_t net_name;
     uint32_t part;
     uint32_t pin;
     int32_t drill;

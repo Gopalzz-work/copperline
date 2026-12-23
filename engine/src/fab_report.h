@@ -9,6 +9,8 @@
 bool cp_fab_report(const CpFabWork *work, CpSink *sink);
 /* Write what a profile covers as copperline.fab-profile-check.v1. */
 bool cp_fab_profile_report(CpFabWork *work, CpSink *sink);
+/* Each compared file is equal. */
+bool cp_fab_same_ok(const CpFabSame *same);
 /* Write the comparison of two exports as copperline.fab-same.v1. */
 bool cp_fab_same_report(const CpFabSame *same, CpSink *sink);
 /* Write the review state of each rotation record as

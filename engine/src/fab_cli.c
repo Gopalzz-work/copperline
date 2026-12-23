@@ -135,7 +135,7 @@ static bool check_same(const Arguments *args, CpSink *sink, CpError *error, CpSt
     if (!cp_fab_same_package(&fab_work, args->paths[0], args->paths[1], &same, error)) {
         return false;
     }
-    *status = same.count == 0U && same.compared > 0U ? CP_STATUS_OK : CP_STATUS_GATE;
+    *status = cp_fab_same_ok(&same) ? CP_STATUS_OK : CP_STATUS_GATE;
     return cp_fab_same_report(&same, sink);
 }
 

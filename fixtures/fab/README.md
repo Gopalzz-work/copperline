@@ -7,7 +7,7 @@ These files are test data. The boards, the fabricator, the assembler and the rev
 | `fab-mini.kicad_pcb`, `mini/` | A board with four copper layers, and its complete package |
 | `fab-round.kicad_pcb`, `round/` | A round board with cutouts and a net tie. Its files use the drill origin of the board. There is no drawing, 3D model or picture. |
 | `fab-pads.kicad_pcb`, `pads/` | A board with all shapes of pads, a teardrop and the part R2 that is not fitted. There is no drawing, 3D model or picture. |
-| `fab-margins.kicad_pcb`, `margins/` | A board with six copper layers, blind and buried vias, margins of the mask and the paste, holes without copper, and a net tie with pads that overlap. There is no drawing, 3D model or picture. |
+| `fab-margins.kicad_pcb`, `margins/` | A board with six copper layers, blind and buried vias, margins of the mask and the paste, holes without copper, free pad shapes with arcs, curves and rings, and a net tie with pads that overlap. There is no drawing, 3D model or picture. |
 | `profile-strict.json` | A profile with each limit a little above the board `fab-mini` |
 | `profile-no-tolerance.json` | The same without the tolerance of plated holes, and with limits that the board meets |
 | `rotations.json`, `access.json` | Rotation records and a test plan for `fab-mini` |

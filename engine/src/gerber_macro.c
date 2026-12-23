@@ -557,6 +557,11 @@ CpGerberStatus cp_gerber_macro_shapes(CpGerberStore *store, const char *body,
     Macro macro;
     size_t first = store->shape_count;
     size_t start = 0U;
+    if (len > (size_t)CP_GERBER_MACRO_BYTES - store->macro_bytes) {
+        store->full = true;
+        return CP_GERBER_LIMIT;
+    }
+    store->macro_bytes += len;
     macro.store = store;
     macro.inches = inches;
     for (size_t i = 0U; i <= (size_t)VARIABLE_CAP; ++i) {

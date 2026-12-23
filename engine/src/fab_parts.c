@@ -40,12 +40,22 @@ static bool cell_number(const CpFabWork *work, size_t column, int32_t *value)
     return true;
 }
 
+/* The cell is the word in small or large letters, or its first letter. */
+static bool cell_word(const char *cell, const char *word)
+{
+    size_t i = 0U;
+    while (word[i] != '\0' && (cell[i] == word[i] || cell[i] == word[i] - ('a' - 'A'))) {
+        i++;
+    }
+    return (bool)(cell[i] == '\0' && (word[i] == '\0' || i == 1U));
+}
+
 /* KiCad writes "top" and "bottom". Assemblers use "Top" and "T" too. */
 static bool cell_side(const CpFabWork *work, size_t column, bool *bottom)
 {
-    char first = work->row.cells[column][0];
-    *bottom = (bool)(first == 'b' || first == 'B');
-    return (bool)(*bottom || first == 't' || first == 'T');
+    const char *cell = work->row.cells[column];
+    *bottom = cell_word(cell, "bottom");
+    return (bool)(*bottom || cell_word(cell, "top"));
 }
 
 static bool has_columns(const PlacementColumns *columns)

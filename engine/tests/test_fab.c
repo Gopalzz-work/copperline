@@ -302,7 +302,7 @@ static void test_netlist(void)
         "327GND              D1    -1          A01X+007874Y-003543X0394Y0472R000 S2      \n"
         "367N/C              H1         MD0866UA00X+001378Y-001378X0866Y0000R000 S0      \n";
     check(netlist_lines(good) && netlist.count == 3U, "netlist");
-    check(strcmp(&store.names[netlist.points[0].net], "Net-(U1-EXT_RST#)") == 0, "long net name");
+    check(strcmp(&store.names[netlist.points[0].net_name], "Net-(U1-EXT_RST#)") == 0, "long net name");
     check(netlist.points[0].drill == 394 * 2540 && netlist.points[0].plated
           && netlist.points[0].at.x == 1969 * 2540 && netlist.points[0].at.y == -4437 * 2540
           && netlist.points[1].drill == 0 && netlist.points[1].side == 1U
@@ -568,6 +568,23 @@ static void test_many_hits(void)
     check(hits.count == (size_t)CP_GERBER_MAX_HITS && grid.incomplete, "too many hits");
 }
 
+/* A macro is calculated for each aperture, so the text of all of them counts. */
+static void test_macro_budget(void)
+{
+    static const char body[] = "%AMM1*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n";
+    check(gerber_body(body) && store.macro_bytes == sizeof "1,1,2,1,0*" - 1U, "bytes of a macro");
+    int written = snprintf(input, sizeof input,
+        "%%TF.FileFunction,Copper,L1,Top*%%\n%%FSLAX46Y46*%%\n%%MOMM*%%\n%%LPD*%%\nG01*\n%sM02*\n", body);
+    size_t len = written > 0 ? (size_t)written : 0U;
+    cp_gerber_store_init(&store);
+    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 10U;
+    check(cp_gerber_read(input, len, 7U, &tables, &store, &file, &error), "last bytes of the macros");
+    cp_gerber_store_init(&store);
+    store.macro_bytes = (size_t)CP_GERBER_MACRO_BYTES - 9U;
+    check(!cp_gerber_read(input, len, 7U, &tables, &store, &file, &error)
+          && error.status == CP_GERBER_LIMIT, "too many bytes of macros");
+}
+
 /* Too many steps end each search, and the grid says so. */
 static void test_steps(void)
 {
@@ -612,6 +629,7 @@ int main(int argc, char **argv)
     test_ring();
     test_many_hits();
     test_steps();
+    test_macro_budget();
     if (failures > 0) {
         printf("%d checks failed\n", failures);
         return 1;

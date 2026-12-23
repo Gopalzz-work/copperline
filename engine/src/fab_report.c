@@ -107,6 +107,9 @@ static void write_limit(CpJsonWriter *w, const CpFabProfile *profile, const CpFa
         write_mm(w, "plus", limit->plus.value);
         write_mm(w, "minus", limit->minus.value);
     }
+    if (limit->thinner_than.given) {
+        write_mm(w, "thinner_than", limit->thinner_than.value);
+    }
     cp_json_write_text(w, "source", source->document);
     cp_json_write_text(w, "read", source->read);
     cp_json_write_text(w, "evidence", limit->evidence);
@@ -232,23 +235,38 @@ bool cp_fab_profile_report(CpFabWork *work, CpSink *sink)
     return cp_json_write_finish(&w);
 }
 
+bool cp_fab_same_ok(const CpFabSame *same)
+{
+    return (bool)(same->count == same->pictures && same->compared > 0U);
+}
+
+/* The files with a difference, or the pictures that are not compared. */
+static void write_different(CpJsonWriter *w, const CpFabSame *same, const char *key, bool pictures)
+{
+    cp_json_write_array(w, key);
+    for (size_t i = 0U; i < same->count; ++i) {
+        const CpFabDifference *difference = &same->differences[i];
+        if (difference->picture != pictures) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "file", difference->name);
+        cp_json_write_text(w, "code", cp_fab_code_name(difference->code));
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 bool cp_fab_same_report(const CpFabSame *same, CpSink *sink)
 {
     CpJsonWriter w;
     cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.fab-same.v1");
-    cp_json_write_bool(&w, "ok", (bool)(same->count == 0U && same->compared > 0U));
+    cp_json_write_bool(&w, "ok", cp_fab_same_ok(same));
     cp_json_write_uint(&w, "compared", same->compared);
-    cp_json_write_array(&w, "differences");
-    for (size_t i = 0U; i < same->count; ++i) {
-        CpFabCode code = same->differences[i].code;
-        cp_json_write_object(&w, NULL);
-        cp_json_write_text(&w, "file", same->differences[i].name);
-        cp_json_write_text(&w, "code", cp_fab_code_name(code));
-        cp_json_write_end(&w);
-    }
-    cp_json_write_end(&w);
+    write_different(&w, same, "differences", false);
+    write_different(&w, same, "not_compared", true);
     cp_json_write_end(&w);
     return cp_json_write_finish(&w);
 }

@@ -39,7 +39,7 @@ Each command writes one JSON document. All lengths in a report are millimetres.
 
 Give `--board` always when you have the board. Without it, Copperline compares the files only with each other.
 
-`check same-package` compares two exports of the same board. It ignores only the lines with a date and the record of the package. All other bytes must be equal.
+`check same-package` compares two exports of the same board. It ignores only the lines with a date and the record of the package. All other bytes must be equal. A picture is an exception, because KiCad draws each picture a little differently: `not_compared` lists the pictures with other bytes, and the exit code stays `0`. Look at these pictures yourself.
 
 ## Export the files
 
@@ -73,7 +73,7 @@ Copperline finds the function of a file from its type and its content. The first
 | 3D model, assembly drawing and picture | `.step`, `.stp`, `.pdf`, `.png`, `.jpg`, `.jpeg` or `.svg` |
 | Record of the package | `copperline-package.json` |
 
-A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. KiCad can also write drawings that a fabricator does not make, for example `AssemblyDrawing` and `Drillmap`. The package can have them. A Gerber file with any other function, or without one, is an unknown file. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
+A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. Only an assembly drawing and a picture can be there two times, for example for the top and the bottom. Without a record that lists the second one, it is NOT CHECKED with the code `duplicate_file`, because it can be an old file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. KiCad can also write drawings that a fabricator does not make, for example `AssemblyDrawing` and `Drillmap`. The package can have them. A Gerber file with any other function, or without one, is an unknown file. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
 
 ## Checks
 
@@ -111,15 +111,22 @@ A profile has the limits of one process of one fabricator. `profiles/fab-jlcpcb.
 
 Copperline uses only the profile that you give. A limit without a value is NOT CHECKED for that field, and the other fields stay checked. A profile without an entry for the layers and copper of the board judges no limit.
 
+The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper.
+
+The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile.
+
 A limit can have these members:
 
 | Member | Meaning |
 | --- | --- |
 | `min`, `max` | The board fails outside of these values. |
-| `recommended` | A lower value is counted as `advised` and is not a failure. |
+| `recommended` | A lower value is counted in `below_recommended` of the report and is not a failure. |
 | `values` | The only values that the fabricator offers. |
 | `plus`, `minus` | The tolerance of a hole diameter. |
 | `boards` | The kinds of boards for this limit. Without it, the limit is for all of them. |
+| `thinner_than` | The limit is only for boards that are thinner than this value. It then replaces the limit without this member. When the thickness of the board is not known, both are NOT CHECKED. |
+
+A distance between two objects and the ring of a hole can only have `min` and `recommended`. A profile with `max` or `values` for them is refused.
 
 ### Limits
 
@@ -267,13 +274,14 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 
 ## Limits of the check
 
-The check has these fixed limits. A package that is larger gives `limit_reached` and never a pass.
+The check has these fixed limits. A package that is larger gives `limit_reached` or `unreadable_file` and never a pass.
 
 | Item | Largest number |
 | --- | --- |
 | Files, and size of one file | 128 files, 64 MiB |
 | Copper layers | 64 |
 | Gerber objects, and points of them, in all layers | 524,288 and 4,194,304 |
+| Text of all aperture macros that the apertures use | 512 MiB |
 | Holes, and points of the netlist | 65,536 and 131,072 |
 | Lines of the outline | 8,192 |
 | Placed parts, and rotation records | 16,384 and 1,024 |
@@ -281,7 +289,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Objects near one place in one search | 65,536 |
 | Steps of all searches of one check | 1,000,000,000 |
 
-Many objects at one place need very many steps. The limit of the steps ends such a check after about 10 seconds. The largest demo board of KiCad needs 14 percent of them.
+Many objects at one place need very many steps. The limit of the steps ends such a check, and the complete command then takes about 10 seconds. The largest demo board of KiCad needs 14 percent of them.
 
 The check does not find these faults:
 
@@ -292,11 +300,13 @@ The check does not find these faults:
 - **Order numbers:** the number of the part at the supplier is only checked for an empty field.
 - **Custom pads with separate parts:** KiCad writes a pad whose shapes do not touch as two pads, and its DRC refuses such a pad. The check gives `pad_differs`.
 - **Unused layers:** when the board removes the copper of a via or pad from layers without a connection, the check does not know which layers have one. Missing copper on such a layer is found only when the connection is open.
-- **Without the board:** a wrong slot length, and a pad that is missing on only one layer, are found only with `--board`. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`.
+- **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`.
 - **Small turns:** a record and pin 1 agree when the directions differ by less than 20 degrees.
+- **Long net names:** KiCad 10.0.9 writes only the last 58 characters of a net name to the netlist. For a longer name, the check compares only these characters of the netlist. The Gerber files have the complete name.
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
 - **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
+- **Values of the JLCPCB page without a check:** the distance between two surface pads, the least size of a pad, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
 - **Back drills:** the check does not support them. KiCad 10.0.9 writes the same back drills in two files, so a board with back drills gives failures such as `duplicate_file` and `copper_extra`. A counterbore or a countersink gives `copper_graphics`.
@@ -307,6 +317,6 @@ The check does not find these faults:
 - **Curves and round corners of the outline:** the check compares some points and the box of the shape, not each point.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.
 
-Copperline refuses these Gerber files, because KiCad does not write them: polygon apertures (`P`), step and repeat, aperture blocks, image rotation and mirroring. A file with a clear image (`%LPC*%`) on copper is read, but its copper stays NOT CHECKED.
+Copperline refuses these Gerber files, because KiCad does not write them: polygon apertures (`P`), step and repeat, aperture blocks, image rotation and mirroring. A copper, mask, paste, legend or outline file with a clear image (`%LPC*%`), or with the wrong polarity in its attributes, is read, but its image stays NOT CHECKED with the code `clear_image`.
 
 The check does not replace a look at the files in the viewer of the fabricator before you pay.

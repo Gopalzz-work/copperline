@@ -192,7 +192,7 @@ static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t o
     const char *net = &work->store.names[pad->net];
     bool none = (bool)(pad->net == 0U || cp_text_is(net, "N/C"));
     if (pad->kind != CP_GERBER_FLASH || pad->pin == 0U
-        || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net], net))) {
+        || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net_name], net))) {
         return;
     }
     CpFabFinding finding;
@@ -209,7 +209,7 @@ static bool other_side(const CpFabWork *work, const CpFabPoint *point, uint32_t 
     const CpGerberObject *pad = &work->store.objects[object];
     return (bool)(cp_fab_tie_drawing(work, object)
         || (work->tied[object] && point->net != 0U
-            && !cp_fab_short_net(&work->store.names[point->net], &work->store.names[pad->net])));
+            && !cp_fab_short_net(&work->store.names[point->net_name], &work->store.names[pad->net])));
 }
 
 /* Find the copper of each pad. Only a hole connects the layers of a pad, so
@@ -303,8 +303,8 @@ static void check_short(CpFabWork *work, uint32_t index)
     if (conflict(first, point)) {
         CpFabFinding finding;
         cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_SHORT);
-        name_of(work, first->net, finding.object);
-        name_of(work, point->net, finding.other);
+        name_of(work, first->net_name, finding.object);
+        name_of(work, point->net_name, finding.other);
         cp_fab_place(&finding, point->at);
         cp_fab_fail(&work->results, &finding);
     }
@@ -358,7 +358,7 @@ static void open_net(CpFabWork *work, const Piece *piece)
     const CpFabPoint *point = &work->netlist.points[piece->pad];
     CpFabFinding finding;
     cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_OPEN_NET);
-    name_of(work, point->net, finding.object);
+    name_of(work, point->net_name, finding.object);
     cp_fab_point_name(work, point, finding.other);
     cp_fab_place(&finding, point->at);
     cp_fab_fail(&work->results, &finding);
@@ -423,7 +423,7 @@ static void missing_copper(CpFabWork *work)
         CpFabFinding finding;
         cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_WITHOUT_COPPER);
         cp_fab_point_name(work, point, finding.object);
-        name_of(work, point->net, finding.other);
+        name_of(work, point->net_name, finding.other);
         cp_fab_place(&finding, point->at);
         cp_fab_fail(&work->results, &finding);
     }

@@ -54,15 +54,23 @@ void cp_fab_board_name(const CpFabWork *work, CpBoardText text, char out[CP_FAB_
     }
 }
 
+bool cp_fab_board_text(const CpFabWork *work, CpBoardText text, char out[CP_FAB_CELL_CAP])
+{
+    out[0] = '\0';
+    return cp_board_text_copy(&work->board, text, out, (size_t)CP_FAB_CELL_CAP);
+}
+
 uint32_t cp_fab_reference(CpFabWork *work, const CpBoardFootprint *part,
                           char name[CP_FAB_OBJECT_CAP])
 {
+    char full[CP_FAB_CELL_CAP];
     size_t len = 0U;
     cp_fab_board_name(work, part->reference, name);
-    while (name[len] != '\0') {
+    (void)cp_fab_board_text(work, part->reference, full);
+    while (len < sizeof full && full[len] != '\0') {
         len++;
     }
-    return cp_gerber_name(&work->store, name, len);
+    return cp_gerber_name(&work->store, full, len);
 }
 
 void cp_fab_pad_name(const CpFabWork *work, uint32_t pad, char out[CP_FAB_OBJECT_CAP])
@@ -138,12 +146,43 @@ bool cp_fab_board_thickness(const CpFabWork *work)
     return same;
 }
 
+static bool next_part(char letter)
+{
+    return (bool)(((unsigned)letter & 0xC0U) == 0x80U);
+}
+
+/* The number of characters. A character of UTF-8 can have more than one byte. */
+static size_t character_count(const char *text)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        count += next_part(text[i]) ? 0U : 1U;
+    }
+    return count;
+}
+
+/* The start of the last characters of the name that the netlist has. */
+static size_t kept_part(const char *netlist, const char *board)
+{
+    size_t count = character_count(board);
+    size_t skip = 0U;
+    size_t at = 0U;
+    if (character_count(netlist) == (size_t)CP_FAB_NETLIST_NAME && count > (size_t)CP_FAB_NETLIST_NAME) {
+        skip = count - (size_t)CP_FAB_NETLIST_NAME;
+    }
+    while (skip > 0U) {
+        at++;
+        skip -= next_part(board[at]) ? 0U : 1U;
+    }
+    return at;
+}
+
 /* KiCad writes a short net name of the netlist in upper case, and '?' for each
  * letter that is not a visible ASCII letter. */
 bool cp_fab_short_net(const char *netlist, const char *board)
 {
     size_t i = 0U;
-    size_t j = 0U;
+    size_t j = kept_part(netlist, board);
     while (netlist[i] != '\0' && board[j] != '\0') {
         char c = board[j];
         bool lower = (bool)(c >= 'a' && c <= 'z');
@@ -156,7 +195,7 @@ bool cp_fab_short_net(const char *netlist, const char *board)
         bool one_mark = (bool)(netlist[i] != c && !visible);
         i++;
         j++;
-        while (one_mark && ((unsigned)board[j] & 0xC0U) == 0x80U) {
+        while (one_mark && next_part(board[j])) {
             j++;
         }
     }

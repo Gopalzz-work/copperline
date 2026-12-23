@@ -221,10 +221,14 @@ static void compare_via(const Side *side, uint32_t index)
     set_box(work, &opening, copper, 0.0, margin);
     cp_fab_count(work, CP_FAB_OPENINGS, 1U);
     Found found = find_opening(side, &opening);
+    cp_fab_board_name(work, via->net_name, net);
+    const char *name = net[0] == '\0' ? "via" : net;
     if (found == OPENING_NONE && mask == CP_FAB_VIA_OPEN
         && (int64_t)copper->size.x + 2 * (int64_t)value > 0) {
-        cp_fab_board_name(work, via->net_name, net);
-        opening_finding(side, CP_FAB_OPENING_MISSING, via->position, net[0] == '\0' ? "via" : net);
+        opening_finding(side, CP_FAB_OPENING_MISSING, via->position, name);
+    }
+    if (found == OPENING_OTHER_SIZE) {
+        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_OPENING_SIZE, name);
     }
 }
 

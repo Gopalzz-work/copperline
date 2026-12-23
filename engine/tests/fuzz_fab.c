@@ -103,7 +103,7 @@ int cp_fuzz_fab_netlist(const CpFuzzInput *input, unsigned *sink)
     bool read = cp_fab_netlist_read(data, len, &store, &netlist, &error);
     require((bool)(read == (error.status == CP_GERBER_OK)));
     for (size_t i = 0U; i < netlist.count && read; ++i) {
-        require((bool)(netlist.points[i].net < store.name_bytes && netlist.points[i].drill >= 0));
+        require((bool)(netlist.points[i].net_name < store.name_bytes && netlist.points[i].drill >= 0));
     }
     *sink ^= (unsigned)netlist.count;
     return 0;

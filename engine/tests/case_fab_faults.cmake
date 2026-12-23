@@ -197,6 +197,14 @@ if(state STREQUAL "pass")
   message(FATAL_ERROR "An outline with another polygon passes: ${report}")
 endif()
 
+# Many equal holes: each pair of them is too near.
+cp_fab_package("${p}")
+string(REPEAT "X20.0Y-11.0\n" 30000 text)
+cp_fab_change("${p}/fab-mini-PTH.drl" "X20.0Y-11.0\n" "${text}")
+cp_fab_limits("equal holes" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "via_hole_to_hole" "below_limit" "via" "via" "equal holes")
+cp_fab_expect_reason("${report}" "drill" "limit_reached" "" "equal holes")
+
 # Many rotation records for many parts.
 set(records "")
 foreach(i RANGE 0 899)

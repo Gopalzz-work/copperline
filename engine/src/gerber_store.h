@@ -16,6 +16,9 @@ enum {
     /* Names with the same slot are searched one after the other. */
     CP_GERBER_NAME_STEPS = 4096,
     CP_GERBER_MAX_NM = 1000000000,
+    /* The text of the macros of all apertures. A macro is calculated again for
+     * each aperture. */
+    CP_GERBER_MACRO_BYTES = 536870912,
     /* A circle becomes a polygon that differs by at most this distance. */
     CP_GERBER_ARC_ERROR_NM = 250,
     CP_GERBER_ARC_POINTS = 1024
@@ -95,6 +98,7 @@ typedef struct {
     size_t shape_count;
     size_t object_count;
     size_t name_bytes;
+    size_t macro_bytes;
     /* A new shape belongs to the last object. */
     bool open;
     /* A budget is exhausted, or a point is outside the largest coordinate. The

@@ -81,13 +81,13 @@ static bool same_text(const char *board, const char *file)
 static bool same_values(CpFabWork *work, const CpBoardFootprint *part, uint32_t value,
                         uint32_t footprint)
 {
-    char board[CP_FAB_OBJECT_CAP];
-    cp_fab_board_name(work, part->value, board);
+    char board[CP_FAB_CELL_CAP];
+    bool complete = cp_fab_board_text(work, part->value, board);
     const char *file = &work->store.names[value];
-    bool same = (bool)(cp_text_is(board, file) || same_text(board, file));
-    cp_fab_board_name(work, part->library_id, board);
+    bool same = (bool)(complete && (cp_text_is(board, file) || same_text(board, file)));
+    complete = cp_fab_board_text(work, part->library_id, board);
     const char *name = &work->store.names[footprint];
-    return (bool)(same && (cp_text_is(board, name) || cp_fab_same_footprint(board, name)));
+    return (bool)(same && complete && (cp_text_is(board, name) || cp_fab_same_footprint(board, name)));
 }
 
 static bool same_length(int64_t left, int64_t right)
