@@ -78,7 +78,8 @@ static CpVerdict find_verdict(const CpCheck *c)
     if (c->comparison.blocking + save_blocking(c) > 0U) {
         return CP_VERDICT_FAIL;
     }
-    return c->comparison.review + save_review(c) > 0U ? CP_VERDICT_REVIEW : CP_VERDICT_PASS;
+    return c->comparison.review + save_review(c) > 0U ? CP_VERDICT_REVIEW
+                                                      : CP_VERDICT_PASS;
 }
 
 bool cp_check_has_board(const CpCheck *c)
@@ -139,7 +140,8 @@ static void add_counts(const CpCheck *c, CpText *out)
     put_count(out, c->comparison.blocking + save_blocking(c),
               " blocking difference. ", " blocking differences. ");
     if (c->comparison.review + save_review(c) > 0U) {
-        put_count(out, c->comparison.review + save_review(c), " difference to review. ",
+        put_count(out, c->comparison.review + save_review(c),
+                  " difference to review. ",
                   " differences to review. ");
     }
     cp_text_add(out, "KiCad rules: ");

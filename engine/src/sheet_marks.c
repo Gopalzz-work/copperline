@@ -668,9 +668,9 @@ static void add_difference(const MarkCompare *m, CpDiffKind kind,
 }
 
 /* subject is "symbol in a.kicad_sch" and the name of the field, if any. */
-static CpDifference *add_detail(const MarkCompare *m, CpDiffKind kind,
-                                const CpMark *left, const char *field, // NOLINT(bugprone-easily-swappable-parameters)
-                                const char *before, const char *after)
+static void add_detail(const MarkCompare *m, CpDiffKind kind,
+                       const CpMark *left, const char *field, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *before, const char *after)
 {
     char subject[CP_COMPARE_TEXT_CAP];
     CpText text;
@@ -682,7 +682,6 @@ static CpDifference *add_detail(const MarkCompare *m, CpDiffKind kind,
     cp_text_add(&text, field);
     CpDifference *item = cp_compare_add(m->c, kind, subject, before, after);
     (void)cp_copy(item->path, sizeof item->path, &m->left->text[left->uuid]);
-    return item;
 }
 
 static const char *field_value(const CpMarks *m, const CpMark *mark,
@@ -708,16 +707,15 @@ static void compare_content(const MarkCompare *m, const CpMark *left,
         const char *before = &m->left->text[field->value];
         const char *after = field_value(m->right, right, name);
         if (after == NULL || !cp_text_is(before, after)) {
-            (void)add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, before,
-                             after);
+            add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, before, after);
         }
     }
     for (size_t i = 0U; i < right->field_count; ++i) {
         const CpMarkField *field = &m->right->fields[right->field_start + i];
         const char *name = &m->right->text[field->name];
         if (field_value(m->left, left, name) == NULL) {
-            (void)add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, NULL,
-                             &m->right->text[field->value]);
+            add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, NULL,
+                       &m->right->text[field->value]);
         }
     }
     if (left->state != right->state) {
@@ -725,7 +723,7 @@ static void compare_content(const MarkCompare *m, const CpMark *left,
         char after[CP_COMPARE_TEXT_CAP];
         cp_marks_state(left->state, before, sizeof before);
         cp_marks_state(right->state, after, sizeof after);
-        (void)add_detail(m, CP_DIFF_OBJECT_STATE, left, "", before, after);
+        add_detail(m, CP_DIFF_OBJECT_STATE, left, "", before, after);
     }
 }
 
