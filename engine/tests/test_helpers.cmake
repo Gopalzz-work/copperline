@@ -4,6 +4,16 @@ else()
   set(CP_PATH_SEP ":")
 endif()
 
+# KiCad programs with one temporary directory share a lock file in it. A program
+# that starts while another one makes that file writes a warning on stderr. So
+# each test gets its own temporary directory, and tests can run in parallel.
+# KiCad for Windows does not use a lock file.
+if(NOT WIN32 AND DEFINED WORK AND NOT "${WORK}" STREQUAL "")
+  get_filename_component(cp_test_name "${CMAKE_SCRIPT_MODE_FILE}" NAME_WE)
+  file(MAKE_DIRECTORY "${WORK}/tmp-${cp_test_name}")
+  set(ENV{TMPDIR} "${WORK}/tmp-${cp_test_name}")
+endif()
+
 function(cp_fail message)
   message(FATAL_ERROR "${message}")
 endfunction()

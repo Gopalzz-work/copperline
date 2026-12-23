@@ -96,6 +96,46 @@ if(NOT probe_res EQUAL 0 OR NOT probe_out MATCHES "PASS quoted literals")
     "CMP0054 NEW probe failed: exit=${probe_res} out=${probe_out} err=${probe_err}")
 endif()
 
+# Regression property for parallel KiCad programs. KiCad keeps a lock file in the
+# temporary directory and writes a warning when that file is not complete. Two
+# tests must not share that directory, also when the caller's directory has a
+# lock file without content.
+if(NOT WIN32)
+  set(lock "org.kicad.kicad/instances/kicad-cli-10.0")
+  file(WRITE "${base}/shared/${lock}" "")
+  set(tmp_dirs "")
+  foreach(name IN ITEMS first second)
+    file(WRITE "${base}/case_${name}.cmake" "cmake_policy(SET CMP0054 NEW)
+include(\"${SOURCE_DIR}/engine/tests/test_helpers.cmake\")
+execute_process(COMMAND \"\${CMAKE_COMMAND}\" -E environment
+  OUTPUT_VARIABLE values)
+if(NOT values MATCHES \"(^|\n)TMPDIR=([^\n]*)\")
+  message(FATAL_ERROR \"no TMPDIR in a child\")
+endif()
+file(WRITE \"${base}/${name}.txt\" \"\${CMAKE_MATCH_2}\")
+")
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E env "TMPDIR=${base}/shared"
+        "${CMAKE_COMMAND}" "-DWORK=${base}/work" -P "${base}/case_${name}.cmake"
+      RESULT_VARIABLE tmp_res
+      ERROR_VARIABLE tmp_err
+      TIMEOUT 30)
+    if(NOT tmp_res EQUAL 0)
+      message(FATAL_ERROR "temporary directory probe ${name}: ${tmp_err}")
+    endif()
+    file(READ "${base}/${name}.txt" tmp_dir)
+    if(NOT IS_DIRECTORY "${tmp_dir}" OR EXISTS "${tmp_dir}/${lock}")
+      message(FATAL_ERROR "test ${name} has no private temporary directory: ${tmp_dir}")
+    endif()
+    list(APPEND tmp_dirs "${tmp_dir}")
+  endforeach()
+  list(REMOVE_DUPLICATES tmp_dirs)
+  list(LENGTH tmp_dirs tmp_count)
+  if(NOT tmp_count EQUAL 2)
+    message(FATAL_ERROR "two tests share a temporary directory: ${tmp_dirs}")
+  endif()
+endif()
+
 file(WRITE "${base}/proofs.json"
   "{\"ok\":true,\"files\":${checked},\"missing_policy\":0,\"late_policy\":0}\n")
 message(STATUS "PASS unit_script_policy (${checked} script-mode CMake files): ${base}/proofs.json")
