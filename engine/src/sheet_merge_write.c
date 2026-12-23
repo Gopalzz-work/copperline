@@ -17,7 +17,7 @@ static size_t before_white(const CpMergeSide *s, size_t at)
     return start;
 }
 
-static void add_splice(CpMergeWork *work, CpMergeSpan target,
+static void add_splice(CpMergeWork *work, CpMergeSpan target, // NOLINT(bugprone-easily-swappable-parameters)
                        CpMergeSpan source)
 {
     if (work->splice_count >= (size_t)CP_MERGE_MAX_SPLICES) {
@@ -241,7 +241,7 @@ static void put_proposed(const CpMergeWork *work, Output *out,
 }
 
 /* An insertion comes before a change that starts at the same place. */
-static int order_splice(const void *context, size_t left, size_t right)
+static int order_splice(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpMergeWork *work = context;
     const CpMergeSplice *l = &work->splices[left];

@@ -151,6 +151,12 @@ typedef enum {
     NAME_UUID = 3
 } NameKind;
 
+static bool in_instances(const Parser *p)
+{
+    const CpMergeNode *node = &p->side->nodes[p->levels[1].node];
+    return cp_merge_span_is(p->side, node->word, "instances");
+}
+
 static bool is_container(const Parser *p, const CpSexprToken *word,
                          NameKind *name)
 {
@@ -165,17 +171,10 @@ static bool is_container(const Parser *p, const CpSexprToken *word,
     for (size_t i = 0U; i < sizeof known / sizeof known[0]; ++i) {
         if (p->used == known[i].level
             && cp_sexpr_token_is(r, word, known[i].word)) {
-            *name = known[i].name;
-            if (known[i].level > 1U
-                && !cp_merge_span_is(p->side,
-                       p->side->nodes[p->levels[1].node].word, "instances")) {
-                return false;
-            }
-            if (i == 1U && cp_merge_span_is(p->side, p->object->word,
-                                            "sheet")) {
-                *name = NAME_UUID;
-            }
-            return true;
+            const bool sheet_pin = (bool)(i == 1U
+                && cp_merge_span_is(p->side, p->object->word, "sheet"));
+            *name = sheet_pin ? NAME_UUID : known[i].name;
+            return (bool)(known[i].level == 1U || in_instances(p));
         }
     }
     return false;
@@ -222,8 +221,8 @@ static CpKlibStatus read_name(Parser *p, NameKind kind, CpSexprToken *token)
     return status;
 }
 
-static CpKlibStatus open_container(Parser *p, const CpSexprToken *word, // NOLINT(bugprone-easily-swappable-parameters)
-                                   NameKind kind, size_t start)
+static CpKlibStatus open_container(Parser *p, const CpSexprToken *word,
+                                   NameKind kind, size_t start) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSexprReader *r = &p->side->reader;
     CpSexprToken name = {CP_SEXPR_TOKEN_EOF, 0U, 0U};
@@ -309,7 +308,7 @@ static CpKlibStatus read_uuid(Parser *p)
 static CpKlibStatus open_group(Parser *p, size_t start)
 {
     CpSexprReader *r = &p->side->reader;
-    CpSexprToken word;
+    CpSexprToken word = {CP_SEXPR_TOKEN_EOF, 0U, 0U};
     NameKind name = NAME_NONE;
     CpKlibStatus status = end_words(p);
     if (status == CP_KLIB_OK) {
@@ -355,25 +354,28 @@ static CpMergeObject *add_object(CpMergeSide *s, const CpSexprToken *word,
     return object;
 }
 
+static CpKlibStatus read_part(Parser *p)
+{
+    CpSexprToken token;
+    const CpKlibStatus status = cp_walk_next(&p->side->reader, &token);
+    if (status != CP_KLIB_OK) {
+        return status;
+    }
+    if (token.kind == CP_SEXPR_TOKEN_OPEN) {
+        return open_group(p, token.start);
+    }
+    return token.kind == CP_SEXPR_TOKEN_CLOSE ? close_group(p)
+                                              : add_word(p, &token);
+}
+
 static CpKlibStatus read_nodes(Parser *p)
 {
-    CpSexprReader *r = &p->side->reader;
+    const size_t max_tokens = p->side->reader.max_tokens;
     CpKlibStatus status = CP_KLIB_OK;
-    for (size_t i = 0U; i <= r->max_tokens && status == CP_KLIB_OK; ++i) {
-        CpSexprToken token;
-        status = cp_walk_next(r, &token);
-        if (status != CP_KLIB_OK) {
-            break;
-        }
-        if (token.kind == CP_SEXPR_TOKEN_OPEN) {
-            status = open_group(p, token.start);
-        } else if (token.kind == CP_SEXPR_TOKEN_CLOSE) {
-            status = close_group(p);
-            if (p->used == 0U) {
-                return status;
-            }
-        } else {
-            status = add_word(p, &token);
+    for (size_t i = 0U; i <= max_tokens && status == CP_KLIB_OK; ++i) {
+        status = read_part(p);
+        if (p->used == 0U) {
+            return status;
         }
     }
     return status == CP_KLIB_OK ? CP_KLIB_LIMIT : status;

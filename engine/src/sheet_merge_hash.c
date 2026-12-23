@@ -180,7 +180,8 @@ static CpKlibStatus read_frames(CpSexprReader *r, uint64_t word,
             top->words = cp_merge_mix(top->words,
                                       cp_merge_hash_word(r->text, &token));
             top->count++;
-            top->empty = (bool)(token.len == 0U);
+            top->empty = (bool)(token.len == 0U
+                || (token.len == 1U && r->text[token.start] == '~'));
         } else if (used == 1U) {
             *root = *top;
             return CP_KLIB_OK;
@@ -226,7 +227,7 @@ static const uint64_t *known_defaults(void)
 }
 
 CpKlibStatus cp_merge_hash_group(CpSexprReader *reader, uint64_t word,
-                                 uint64_t *hash, uint64_t *raw)
+                                 uint64_t *hash, uint64_t *raw) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const uint64_t *known = known_defaults();
     Frame frame;
