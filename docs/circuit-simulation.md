@@ -59,22 +59,36 @@ A bench is one JSON file with the schema `copperline.circuit-bench.v1`. It says 
 ```
 
 - A connection is `ground` or a pin: a reference and a physical pin number. Each reference must be in `parts`, because its `path` proves that it is still the same symbol after a new annotation.
-- A value is a number with a unit, or `{"condition": "<name>"}` for a condition of the requirement. Each condition with a quantity must be used in the test.
+- A value is a number with a unit, or `{"condition": "<name>"}` for a condition of the requirement. A stimulus or the temperature must apply each condition with a quantity. A level of the measurement does not apply it.
+- Copperline cannot apply a `load_mode` condition: the bench must model that load. The report says so with the note `load_mode_not_simulated`.
 - `operating_points` is optional. Without it, the test covers each operating point of the requirement.
 
 ### Parts
 
 | `kind` | Model | `terminals` |
 | --- | --- | --- |
-| `resistor`, `capacitor`, `inductor` | The value of the symbol in the schematic. `tolerance_percent` is optional, from 0 to 50. | Not permitted. The part has two pins. |
+| `resistor`, `capacitor`, `inductor` | [The value](#values) of the symbol in the schematic. `tolerance_percent` is optional, from 0 to 50. | Not permitted. The part has two pins. |
 | `diode` | A `.model` with the type D | `A` and `K` |
 | `bjt` | A `.model` with the type NPN or PNP | `C`, `B` and `E` |
 | `subcircuit` | A `.subckt` | Each terminal of the model by its name |
 | `omitted` | None. `reason` is necessary. | Not permitted |
 
-`terminals` has each physical pin of the part one time. `function` is the pin name that KiCad gives, and it is necessary if KiCad gives one. `terminal` is `null` for a pin that the model does not have. More than one pin can have the same terminal if all of them are on one net. Copperline puts the nets in the order of the model file, so the order in the bench has no effect.
+`terminals` has each physical pin of the part one time. `function` is the pin name that KiCad gives, and it is necessary if KiCad gives one. A pin whose function is the name of another terminal of the model is refused with `wrong_terminal`, for example the function `K` with the terminal `A` of a diode. `terminal` is `null` for a pin that the model does not have. More than one pin can have the same terminal if all of them are on one net. Copperline puts the nets in the order of the model file, so the order in the bench has no effect.
 
-A fitted part that shares a net with a simulated part, and that is not in `parts`, has no model. Then no run has a result, and the reason is `missing_model`. The ground net does not count for this rule. A part that is not fitted is left out.
+**Copperline finds two exchanged pins only if KiCad gives them different functions.** The two amplifiers of one package, for example, have the same functions. The note `ambiguous_pins` names such a part. Compare its pins with the datasheet.
+
+A fitted part that shares a net with a simulated part, and that is not in `parts`, has no model. Then no run has a result, and the reason is `missing_model`. This includes the net of a pin with the terminal `null`. The ground net does not count for this rule. The note `open_pins` names each pin with the terminal `null` that has another fitted part on its net. A part that is not fitted is left out. If it is also not in `parts`, the note `not_fitted` names it.
+
+### Values
+
+The value of a resistor, capacitor or inductor is a number with an optional prefix and unit: `10k`, `4k7`, `4.7 uF`, `100nF`. The text after a space or `/` is a comment, as in `100nF 50V` or `10k/0402`. Each port in the report has the value that Copperline read. Compare it with the schematic.
+
+These values are `unsupported`, because their size is not certain:
+
+- A digit directly after the first number and a space: `1 000` or `10 1%`.
+- A capacitor or an inductor without a prefix and without a unit: `100`. Write `100nF`.
+- A capacitor of 1 F or more, or an inductor of 1 H or more, without the unit.
+- A text that is not a value of this kind of part: `10k±1%` or `NTC`.
 
 ### Stimuli and loads
 
@@ -83,6 +97,8 @@ A fitted part that shares a net with a simulated part, and that is not in `parts
 | `voltage_source` | V | `plus` is positive to `minus`. |
 | `current_load` | A | A current from `plus` through the load to `minus`. |
 | `resistor`, `capacitor` | ohm, F | A load |
+
+Each end of a stimulus and of a measured voltage must be the ground, or a net with a terminal of a simulated part. Another net has no effect on the result, so it is refused with `unconnected_stimulus` or `unconnected_measurement`.
 
 A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …}` for a transient. It starts at `from`, goes to `value` after `delay`, and goes back after `width` if there is one. `ac` is its amplitude for an AC analysis.
 
@@ -104,7 +120,7 @@ A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …
 | `amplitude_at` | `at` | The amplitude at this frequency |
 | `crossing_frequency` | `level`, `edge` | The first frequency at which the amplitude crosses `level` |
 
-An analysis can have at most 100,000 points.
+An analysis can have at most 100,000 points. An AC analysis has at least one step between `start` and `stop`, because ngspice never ends without one.
 
 The settings of an analysis, the times of a measurement and the values of a `step` are fixed values. The value of a stimulus, `ac`, a level and the temperature can come from a condition. `step` is only for a transient, and `ac` only for an AC analysis, which needs one source with `ac`. A crossing between two points is on a straight line, and in an AC analysis on scales with logarithms. `time_to` finds no event if the signal is past the level at `start`.
 
@@ -117,11 +133,24 @@ A model file is in the directory of the bench or below it. `hash` is its reviewe
 - Permitted: `.subckt`, `.ends`, `.model`, `.param` and `.func`. An element is permitted only in a subcircuit. The elements A, N, O, P, U and Y are refused.
 - Refused: `.include`, `.lib`, `.control`, `.end`, `.global`, `.if`, `.params` and each other statement. Also a subcircuit in a subcircuit, the functions `POLY`, `TABLE`, `LAPLACE` and `VSWITCH`, each random function and the word `limit`, which gives a random value in ngspice, and a name that ends in `file`.
 - The characters `"`, `\`, `$`, `#`, `@`, `[`, `]` and the backtick are refused outside a comment.
-- All model files of a bench have one name space. The case of a name has no effect.
+- All model files of a bench have one name space. The case of a name has no effect. A second `.param` or `.func` with the same name is refused with `repeated_model`, also in another file, because ngspice silently uses the last one for all lines. The same is true for two models, parameters or functions with one name in a subcircuit. A name in a subcircuit can hide a global one.
+- A resistor, capacitor or inductor without a value is refused. ngspice ignores it.
+- ngspice silently uses 1 mohm for a resistor of 0 ohm in a model.
+- `level` is only one of the plain numbers of this table. Another number, an expression or a form such as `1.0` is `unsupported_model`.
+
+| Type | `level` |
+| --- | --- |
+| `nmos`, `pmos` | 1, 2, 3, 6, 9 |
+| `npn`, `pnp` | 1, 4, 9 |
+| `njf`, `pjf` | 1, 2 |
+| `d` | 1, 3 |
+| Each other type | 1 |
+
+The models BSIM3, BSIM4 and BSIMSOI are not in the table: ngspice 42 writes files such as `b3v33check.log` in the working directory for them, or it can write them. With the levels of the table, each type was run with ngspice 42 and wrote no file there, also with an unknown `version`. Copperline does not change the working directory of ngspice, so these files could overwrite a file of the project.
 
 ## Runs and evidence
 
-The operating point `nominal` uses the nominal values of the parts. Each other point uses each combination of the ends of the conditions and of the tolerances in `vary`. For each combination, Copperline starts ngspice one time with a new input file, in batch mode and without the start files of the user (`-n`, a private `SPICE_SCRIPTS`, no `SPICE_LIB_DIR`). KiCad works on a private copy of the project.
+The operating point `nominal` uses the nominal values of the parts. So `vary` in a test with only this point is refused with `unused_tolerance`. Each other point uses each combination of the ends of the conditions and of the tolerances in `vary`. For each combination, Copperline starts ngspice one time with a new input file, in batch mode and without the start files of the user (`-n`, a private `SPICE_SCRIPTS`, no `SPICE_LIB_DIR`). KiCad works on a private copy of the project.
 
 The output directory is new and outside the project. It gets its name only when it is complete, also if a run fails. After an error of the command, it does not exist.
 
@@ -133,7 +162,20 @@ The output directory is new and outside the project. It gets its name only when 
 
 The report has the hash of each input and each file, the nets and the pins of each terminal, the settings of each corner, the value and its margin. A value is rounded to a millionth of its unit. `netlist.xml` and the logs can have paths of the computer. The report has only the path of the output and of ngspice.
 
-`not_checked` lists the limits of the evidence, for example `tolerance_not_varied` or `solver_version_not_tested`.
+The margin of a violation is always negative, also if the value rounds to the limit.
+
+`not_checked` lists the limits of the evidence:
+
+| `code` | Meaning |
+| --- | --- |
+| `tolerance_not_varied` | A test keeps a part with a tolerance at its nominal value. |
+| `tolerance_not_stated` | A resistor, capacitor or inductor has no tolerance in the bench, and a test has an operating point other than nominal. |
+| `load_mode_not_simulated` | A requirement has a load mode. The bench must model it. |
+| `ambiguous_pins` | KiCad gives the same function, or none, to pins with different terminals. |
+| `open_pins` | A pin has no terminal of the model, and another fitted part is on its net. |
+| `not_fitted` | A part on a simulated net is not fitted, and the bench does not state it. |
+| `zero_resistance` | A resistor of 0 ohm has 1 mohm. |
+| `solver_version_not_tested` | The version of ngspice is not 42. |
 
 ## A run without a pass
 
@@ -142,16 +184,20 @@ The report has the hash of each input and each file, the nets and the pins of ea
 | `below_min`, `above_max` | `fail` | The value is outside the limit |
 | `event_missing` | `fail` or `not_checked` | The event did not occur. It is a violation only if the simulated time is longer than the highest limit. |
 | `missing_model` | `not_checked` | A part or a model has no definition |
-| `unsupported` | `not_checked` | The value of a part cannot be read |
+| `unsupported` | `not_checked` | The value of a part cannot be read, or ngspice did not use the model as it is written |
 | `not_converged` | `not_checked` | The solver failed, the result has no point, or it ends before the end of the analysis |
 | `invalid_value` | `not_checked` | A value is not a finite number |
 | `timeout`, `output_limit` | `not_checked` | ngspice exceeded the time or the size |
-| `tool_failure` | `not_checked` | Another error, or a damaged or absent result |
+| `tool_failure` | `not_checked` | Another error, a damaged or absent result, or an absent log |
 | `missing_coverage` | `not_checked` | A method or an operating point of the requirements has no test |
 
 The result file decides first, and the log can only refuse a result. ngspice 42 can end with 0 and write a plausible value after each method of its solver failed. A log with `source stepping failed`, `timestep too small` or a similar text always gives `not_converged`. A failed gmin stepping alone does not, because a later method can find the result.
 
-Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `invalid_simulator` and `missing_simulator`.
+ngspice 42 also ends with 0 after it dropped or replaced a part of a model. A log with a text such as `- ignored`, `set to`, `limited to`, `reset to` or `not supported` always gives `unsupported`, and `detail` has the line. The usual fix is to remove a parameter that ngspice does not have from the model. A voltage source without a value is an ammeter, and its line does not refuse the result.
+
+Copperline must read the complete log. A run without a log, or with a log of more than 256 KiB, has no result.
+
+Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `wrong_terminal`, `unconnected_stimulus`, `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `invalid_simulator` and `missing_simulator`.
 
 ## ngspice
 
@@ -167,7 +213,8 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | The bench file | 256 KiB |
 | One model file, all models | 256 KiB and 1 MiB |
 | Points of one analysis | 100,000 |
-| Time for all runs | 10 minutes |
+| Parameters and functions of all models | 4,096 |
+| Time for all runs | 10 minutes. The last run gets only the rest of this time. |
 | Result file, log | 32 MiB and 256 KiB |
 | A resistor in `vary` | About 9.2 Mohm |
 | `tolerance_percent` | 0 to 50, with 4 decimals at most |
@@ -187,7 +234,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | `unit_spice_data` | The filter of the models, the result file and the measurements |
 | `unit_spice_bench` | The bench, the binding of the pins and the input of ngspice |
 | `installed_simulate_circuit` | The command with recorded answers: each value, a violation, each failure of the program, each refused input |
-| `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, and commands in model and start files that do not run |
+| `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
 | `fuzz_replay` | The modes `circuit-bench`, `spice-model` and `spice-raw` |
 
-`COPPERLINE_REAL_NGSPICE_TESTS` is `AUTO`, `ON` or `OFF`. With `ON`, a missing ngspice or KiCad stops the configuration. The production job uses `ON`. The hand calculation is in [the fixture](../fixtures/simulation/README.md).
+`COPPERLINE_REAL_NGSPICE_TESTS` is `AUTO`, `ON` or `OFF`. The test needs ngspice 42 and the tested KiCad. With `ON`, a missing program or another version stops the configuration. With `AUTO`, the configuration states it and leaves the test out. The production job uses `ON`. The hand calculation is in [the fixture](../fixtures/simulation/README.md).
