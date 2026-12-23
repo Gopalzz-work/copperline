@@ -108,15 +108,21 @@ static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
 ")
 target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
 
-set(_cp_part_targets copperline_core)
-if(BUILD_TESTING)
-  list(APPEND _cp_part_targets copperline-fault-cli)
-endif()
 list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
   OUTPUT_VARIABLE _cp_absolute)
-foreach(_cp_target IN LISTS _cp_part_targets)
-  target_sources(${_cp_target} PRIVATE ${_cp_absolute})
-endforeach()
+target_sources(copperline_core PRIVATE ${_cp_absolute})
+# As in CMakeLists.txt, the fault program compiles only the sources with a fault
+# hook again. The bundled verifier reads at most 256 compile entries.
+if(BUILD_TESTING)
+  foreach(_cp_source IN LISTS _cp_absolute)
+    file(STRINGS "${_cp_source}" _cp_fault_hook
+      LIMIT_COUNT 1 REGEX "COPPERLINE_TEST_FAULTS")
+    if(_cp_fault_hook)
+      target_sources(copperline-fault-cli PRIVATE "${_cp_source}")
+    endif()
+  endforeach()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_cp_absolute})
+endif()
 
 # Engine sources can call functions of the math library. Some test programs
 # compile engine sources and do not use copperline_core.
