@@ -69,7 +69,7 @@ bool cp_side_copy(CpCheck *c, CpCheckSide *side, const char *project,
                   CpRoundtripMode mode, bool older)
 {
     CpRoundtripRequest request = {project, side->directory, NULL, NULL, NULL,
-                                  false, mode, older, &side->files};
+                                  false, mode, older, false, &side->files};
     if (!cp_kicad_path(&c->kicad, side->name, side->directory, &c->error)) {
         return false;
     }

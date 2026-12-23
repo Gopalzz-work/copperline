@@ -219,7 +219,8 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP, false, NULL};
+                                  CP_RT_MODE_ROUND_TRIP, false, false,
+                                  NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;

@@ -1184,7 +1184,9 @@ static bool rt_compute_patch(const CpRoundtripResult *result)
     return rt_recorded_libraries_match(result);
 }
 
-static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *error)
+static bool validate_recorded_compat(const CpRoundtripRequest *request,
+                                     const CpRoundtripResult *result,
+                                     CpError *error)
 {
     const CpRoundtripToolchain *tc = &result->toolchain;
     if (!tc->selected_present || !tc->symbols_ok || !tc->footprints_ok) {
@@ -1199,6 +1201,9 @@ static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *e
         return rt_set_env(error, "unsupported_version",
             "Recorded toolchain profile is not supported by this Copperline adapter.",
             "Use a toolchain profile compatible with the kicad-10 adapter.");
+    }
+    if (request->other_release) {
+        return true;
     }
     if (!cp_text_is(tc->recorded_build_version, tc->selected_version)) {
         return rt_set_scope(error, "not_toolchain_patch",
@@ -1760,7 +1765,7 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
                 "Phase 1 cannot convert a schematic independently of an existing board file.",
                 "Keep the project unchanged and convert it in a supported KiCad workflow with its board.");
         }
-        return validate_recorded_compat(result, error);
+        return validate_recorded_compat(request, result, error);
     }
     plan->keep_formats = (bool)(request->keep_formats
                                 && request->mode == CP_RT_MODE_ROUND_TRIP);
@@ -1770,7 +1775,7 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
             "Use --convert on a separate copy to convert the complete hierarchy and the local symbol libraries with the selected toolchain.");
     }
     if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
-        if (!validate_recorded_compat(result, error)) {
+        if (!validate_recorded_compat(request, result, error)) {
             return false;
         }
         return true;
