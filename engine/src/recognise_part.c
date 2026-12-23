@@ -1,0 +1,268 @@
+#include "recognise_circuit.h"
+#include "recognise_name.h"
+#include "text.h"
+
+/* Decide what each part and net is. The reference letters are the first
+ * evidence, because they are a standard of the trade. The words of the
+ * footprint and the value are the second. */
+
+enum {
+    CHOKE_PADS = 4,
+    CRYSTAL_PADS = 8
+};
+
+typedef struct {
+    const char *letters;
+    CpRcPartClass type;
+} PrefixRule;
+
+static const PrefixRule prefix_rules[] = {
+    {" U IC MODULE MOD M ", CP_RC_PART_IC},
+    {" R ", CP_RC_PART_RESISTOR},
+    {" C ", CP_RC_PART_CAPACITOR},
+    {" L ", CP_RC_PART_INDUCTOR},
+    {" FB ", CP_RC_PART_BEAD},
+    {" D CR ZD TVS ESD VD ", CP_RC_PART_DIODE},
+    {" LED ", CP_RC_PART_LED},
+    {" Q ", CP_RC_PART_TRANSISTOR},
+    {" Y XTAL ", CP_RC_PART_CRYSTAL},
+    {" J P CN CON CONN USB JST X_CONN ", CP_RC_PART_CONNECTOR},
+    {" K RL RLY ", CP_RC_PART_RELAY},
+    {" F ", CP_RC_PART_FUSE},
+    {" S SW BTN ", CP_RC_PART_SWITCH}
+};
+
+/* The first word of the footprint name, for a part with other letters. */
+static const PrefixRule package_rules[] = {
+    {" R RES ", CP_RC_PART_RESISTOR},
+    {" C CP CAP ", CP_RC_PART_CAPACITOR},
+    {" L IND ", CP_RC_PART_INDUCTOR},
+    {" D SOD ", CP_RC_PART_DIODE},
+    {" LED ", CP_RC_PART_LED},
+    {" CRYSTAL XTAL ", CP_RC_PART_CRYSTAL},
+    {" USB PINHEADER PINSOCKET JST CONN HDR MOLEX RJ45 ", CP_RC_PART_CONNECTOR},
+    {" QFN DFN VQFN WQFN TQFN SOIC SO SOP SSOP TSSOP MSOP VSSOP HTSSOP LQFP TQFP QFP BGA LGA DIP ", CP_RC_PART_IC}
+};
+
+static void reference_letters(const CpRcCircuit *c, uint32_t part, char out[CP_NAME_CAP])
+{
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->reference, out);
+    size_t len = 0U;
+    while (out[len] >= 'A' && out[len] <= 'Z') {
+        len++;
+    }
+    out[len] = '\0';
+}
+
+static CpRcPartClass by_rule(const PrefixRule *rules, size_t count, const char *word)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (cp_rc_name_has(word, rules[i].letters)) {
+            return rules[i].type;
+        }
+    }
+    return CP_RC_PART_OTHER;
+}
+
+static bool either_has(const char *package, const char *value, const char *words)
+{
+    return (bool)(cp_rc_name_has(package, words) || cp_rc_name_has(value, words));
+}
+
+/* Words that say more than the reference letters. */
+static CpRcPartClass by_words(const CpRcCircuit *c, uint32_t part, CpRcPartClass type,
+                              const char *package, const char *value)
+{
+    uint32_t pads = cp_rc_part_of(c, part)->pad_count;
+    bool choke = (bool)(either_has(package, value, " COMMONMODE CMC CHOKE* ")
+                        || cp_rc_name_contains(package, "COMMON_MODE")
+                        || cp_rc_name_contains(value, "COMMON MODE"));
+    if (choke && pads >= (uint32_t)CHOKE_PADS && type != CP_RC_PART_CONNECTOR) {
+        return CP_RC_PART_CHOKE;
+    }
+    if (type == CP_RC_PART_CONNECTOR || type == CP_RC_PART_SWITCH) {
+        return type;
+    }
+    bool oscillates = either_has(package, value,
+                                 " CRYSTAL* XTAL* RESONATOR* OSCILLATOR* OSC HC49* HC18 ");
+    if (oscillates && pads <= (uint32_t)CRYSTAL_PADS && type != CP_RC_PART_CAPACITOR
+        && type != CP_RC_PART_RESISTOR) {
+        return CP_RC_PART_CRYSTAL;
+    }
+    if (type == CP_RC_PART_DIODE && either_has(package, value, " LED* ")) {
+        return CP_RC_PART_LED;
+    }
+    if ((type == CP_RC_PART_INDUCTOR || type == CP_RC_PART_OTHER)
+        && either_has(package, value, " FERRITE* BEAD* ")) {
+        return CP_RC_PART_BEAD;
+    }
+    if (type == CP_RC_PART_OTHER || type == CP_RC_PART_INDUCTOR) {
+        if (either_has(package, value, " VARISTOR* MOV ")) {
+            return CP_RC_PART_VARISTOR;
+        }
+        if (either_has(package, value, " TRANSFORMER* TRAFO* ")) {
+            return CP_RC_PART_TRANSFORMER;
+        }
+    }
+    return type;
+}
+
+static CpRcPartClass classify_part(const CpRcCircuit *c, uint32_t part)
+{
+    char letters[CP_NAME_CAP];
+    char package[CP_NAME_CAP];
+    char value[CP_NAME_CAP];
+    char word[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    reference_letters(c, part, letters);
+    cp_rc_part_package(c, part, package);
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
+    CpRcPartClass type = by_rule(prefix_rules, sizeof prefix_rules / sizeof prefix_rules[0],
+                                 letters);
+    bool known = (bool)(type != CP_RC_PART_OTHER
+                        || cp_rc_name_has(letters, " RV RN RP TP JP H MH FID G LOGO BT BAT NT "));
+    if (!known && cp_rc_name_word(package, &at, word)) {
+        type = by_rule(package_rules, sizeof package_rules / sizeof package_rules[0], word);
+    }
+    if (cp_rc_name_has(letters, " X ") && type == CP_RC_PART_OTHER
+        && cp_rc_name_contains(value, "HZ")) {
+        type = CP_RC_PART_CRYSTAL;
+    }
+    return by_words(c, part, type, package, value);
+}
+
+/* Find the two nets of a part that connects exactly two nets. Return true if it
+ * connects at least two. */
+static bool find_ends(const CpRcCircuit *c, uint32_t part, uint32_t ends[2])
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    size_t count = 0U;
+    ends[0] = CP_BOARD_NONE;
+    ends[1] = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < fp->pad_count && count <= 2U; ++i) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (!cp_rc_net_real(c, net) || net == ends[0] || net == ends[1]) {
+            continue;
+        }
+        if (count < 2U) {
+            ends[count] = net;
+        }
+        count++;
+    }
+    if (count != 2U) {
+        ends[0] = CP_BOARD_NONE;
+        ends[1] = CP_BOARD_NONE;
+    }
+    return (bool)(count >= 2U);
+}
+
+static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *start)
+{
+    char name[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, text, name);
+    return cp_rc_name_starts(name, start);
+}
+
+/* A net is a supply if an IC has a power pin on it and a capacitor connects it
+ * to ground. A switch node also has a power pin, but no such capacitor. */
+static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        const CpBoardPad *item = cp_rc_pad_of(c, pad);
+        if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_IC
+            && starts_with(c, item->pin_type, "POWER_")
+            && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) == 0U) {
+            return (bool)(cp_rc_net_capacitors(c, net) > 0U);
+        }
+    }
+    return false;
+}
+
+static bool ground_by_pins(const CpRcCircuit *c, uint32_t net)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        const CpBoardPad *item = cp_rc_pad_of(c, pad);
+        if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_IC
+            && starts_with(c, item->pin_type, "POWER_IN")
+            && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void net_name(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
+{
+    char full[CP_OBL_NET_CAP];
+    out[0] = '\0';
+    if (cp_board_text_copy(c->board, c->board->nets[net].name, full, sizeof full)
+        && !cp_rc_name_net(out, (size_t)CP_NAME_CAP, full)) {
+        out[0] = '\0';
+    }
+}
+
+static void classify_nets(CpRcCircuit *c)
+{
+    char name[CP_NAME_CAP];
+    for (uint32_t net = 0U; net < c->board->net_count; ++net) {
+        c->r->nets[net] = (unsigned char)CP_RC_NET_SIGNAL;
+        net_name(c, net, name);
+        if (cp_rc_name_ground(name) || (name[0] == '\0' && ground_by_pins(c, net))) {
+            c->r->nets[net] = (unsigned char)CP_RC_NET_GROUND;
+        }
+    }
+    /* The supplies need the grounds. */
+    for (uint32_t net = 0U; net < c->board->net_count; ++net) {
+        if (cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL) {
+            continue;
+        }
+        net_name(c, net, name);
+        if (cp_rc_name_supply(name) || supply_by_pins(c, net)) {
+            c->r->nets[net] = (unsigned char)CP_RC_NET_SUPPLY;
+        }
+    }
+}
+
+static void count_pads(CpRcCircuit *c)
+{
+    CpRecogExamined *examined = &c->r->examined;
+    for (uint32_t i = 0U; i < c->board->counts.pads; ++i) {
+        const CpBoardPad *pad = cp_rc_pad_of(c, i);
+        if (pad->net != CP_BOARD_NONE && pad->footprint != CP_BOARD_NONE
+            && cp_rc_class_of(c, pad->footprint) == CP_RC_PART_IC && pad->function.len == 0U) {
+            examined->pads_no_function++;
+        }
+    }
+    examined->parts = c->board->counts.footprints;
+    examined->pads = c->board->counts.pads;
+    examined->nets = c->board->net_count;
+}
+
+void cp_rc_circuit_classify(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        CpRecogPart *item = &c->r->parts[part];
+        item->type = classify_part(c, part);
+        bool joins = find_ends(c, part, item->ends);
+        if (joins && item->type == CP_RC_PART_OTHER) {
+            c->r->examined.parts_unknown++;
+        }
+    }
+    classify_nets(c);
+    count_pads(c);
+}
+
+const char *cp_rc_part_class_name(CpRcPartClass type)
+{
+    static const char *const names[] = {
+        "other", "ic", "resistor", "capacitor", "inductor", "ferrite_bead", "diode", "led",
+        "transistor", "crystal", "connector", "choke", "transformer", "relay", "varistor",
+        "fuse", "switch"
+    };
+    size_t at = (size_t)type;
+    return at < sizeof names / sizeof names[0] ? names[at] : "other";
+}

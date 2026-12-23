@@ -1,0 +1,733 @@
+#include "recognise_circuit.h"
+#include "recognise_name.h"
+
+/* Converters, gate drivers, sense resistors, thermal pads and decoupling. */
+
+enum {
+    SWITCH_PARTS = 8,
+    MIN_PADS_BESIDE = 2,
+    AREA_FACTOR = 4,
+    MAX_PADS_SORT = 4096
+};
+
+/* 1 ohm */
+#define SENSE_MAX_MICRO UINT64_C(1000000)
+
+/* ---- Converters -------------------------------------------------------- */
+
+/* The parts on one side of an inductor. */
+typedef struct {
+    uint32_t inductor;
+    uint32_t sw;     /* The switch net. */
+    uint32_t out;    /* The net at the other end of the inductor. */
+    uint32_t chip;   /* An IC on the switch net. */
+    uint32_t pin;    /* Its pin with the name of a switch node. */
+    uint32_t loose;  /* A pin of an IC without any name. */
+    uint32_t parts[SWITCH_PARTS]; /* Transistors and diodes. */
+    size_t part_count;
+    size_t transistors;
+    size_t diodes;
+    bool to_ground;  /* A transistor or diode goes to ground. */
+    uint32_t rail;   /* The other net that a transistor or diode goes to. */
+    uint32_t hot;    /* The supply side of the loop with the switched current. */
+} SwitchNode;
+
+static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (size_t i = 0U; i < node->part_count; ++i) {
+        if (node->parts[i] == part) {
+            return;
+        }
+    }
+    if (node->part_count >= (size_t)SWITCH_PARTS) {
+        return;
+    }
+    node->parts[node->part_count] = part;
+    node->part_count++;
+    if (cp_rc_class_of(c, part) == CP_RC_PART_DIODE) {
+        node->diodes++;
+    } else {
+        node->transistors++;
+    }
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (net == node->sw || !cp_rc_net_real(c, net)) {
+            continue;
+        }
+        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
+            node->to_ground = true;
+        } else if (cp_rc_net_capacitors(c, net) > 0U) {
+            node->rail = net;
+        }
+    }
+}
+
+/* Look at all pads of the switch net. Return false if the net cannot be a
+ * switch node: ground, a net with a capacitor to ground, or a connector. */
+static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
+{
+    uint32_t pads = cp_rc_net_pads(c, node->sw);
+    if (cp_rc_net_class(c, node->sw) == CP_RC_NET_GROUND
+        || cp_rc_net_capacitors(c, node->sw) > 0U) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, node->sw, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        if (type == CP_RC_PART_CONNECTOR) {
+            return false;
+        }
+        if (type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE) {
+            add_switch_part(c, node, part);
+        } else if (type == CP_RC_PART_IC) {
+            bool named = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SWITCH) != 0U);
+            if (named && node->pin == CP_BOARD_NONE) {
+                node->pin = pad;
+                node->chip = part;
+            } else if (cp_rc_pad_of(c, pad)->function.len == 0U) {
+                node->loose = pad;
+            }
+        }
+    }
+    return true;
+}
+
+static uint32_t rail_of(const CpRcCircuit *c, uint32_t chip, uint32_t bits, uint32_t avoid)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    uint32_t pad = cp_rc_part_pin(c, chip, bits, 0U);
+    for (uint32_t i = 0U; i < fp->pad_count && pad != CP_BOARD_NONE; ++i) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if (net != avoid && cp_rc_net_class(c, net) != CP_RC_NET_GROUND
+            && cp_rc_net_capacitors(c, net) > 0U) {
+            return net;
+        }
+        pad = cp_rc_part_pin(c, chip, bits, pad + 1U);
+    }
+    return CP_BOARD_NONE;
+}
+
+/* The loop with the switched current is at the input of a step-down converter
+ * and at the output of a step-up converter. */
+static void find_hot_net(const CpRcCircuit *c, SwitchNode *node)
+{
+    node->hot = node->rail;
+    if (node->hot != CP_BOARD_NONE || node->chip == CP_BOARD_NONE) {
+        return;
+    }
+    uint32_t in = rail_of(c, node->chip, (uint32_t)CP_RC_PIN_POWER_IN, CP_BOARD_NONE);
+    if (in == CP_BOARD_NONE) {
+        in = rail_of(c, node->chip, (uint32_t)CP_RC_PIN_SUPPLY, node->out);
+    }
+    if (in != CP_BOARD_NONE && in == node->out) {
+        in = rail_of(c, node->chip, (uint32_t)CP_RC_PIN_POWER_OUT, node->out);
+    }
+    node->hot = in;
+}
+
+/* The output of a converter has a capacitor to ground. The inductor of an
+ * inverting converter goes to ground. */
+static bool output_side(const CpRcCircuit *c, uint32_t net)
+{
+    return (bool)(cp_rc_net_class(c, net) == CP_RC_NET_GROUND
+                  || cp_rc_net_capacitors(c, net) > 0U);
+}
+
+/* Return 2 for a converter, 1 for a possible one and 0 for another circuit. */
+static unsigned judge_node(const CpRcCircuit *c, const SwitchNode *node)
+{
+    bool output = output_side(c, node->out);
+    bool both = false;
+    if (!output && node->chip != CP_BOARD_NONE) {
+        uint32_t far = cp_rc_part_pad_on(c, node->chip, node->out);
+        both = (bool)(far != CP_BOARD_NONE
+                      && (cp_rc_pad_bits(c, far) & (uint32_t)CP_RC_PIN_SWITCH) != 0U);
+    }
+    if (node->pin != CP_BOARD_NONE && (output || both)) {
+        return 2U;
+    }
+    bool rails = (bool)(node->to_ground && node->rail != CP_BOARD_NONE);
+    if (output && node->transistors > 0U && (rails || node->diodes > 0U)) {
+        return 2U;
+    }
+    if (output && node->loose != CP_BOARD_NONE && node->diodes > 0U) {
+        return 2U;
+    }
+    return output && node->loose != CP_BOARD_NONE ? 1U : 0U;
+}
+
+static void converter_facts(CpRcCircuit *c, const SwitchNode *node)
+{
+    CpRcItem sw = cp_rc_item_net(node->sw);
+    CpRcItem out = cp_rc_item_net(node->out);
+    cp_rc_match_fact(c, "$1 connects $2 and $3.", cp_rc_item_part(node->inductor), sw, out);
+    if (node->pin != CP_BOARD_NONE) {
+        cp_rc_match_fact(c, "$1 has the pin name of a switch node.", cp_rc_item_pad(node->pin),
+                         cp_rc_item_none(), cp_rc_item_none());
+    }
+    for (size_t i = 0U; i < node->part_count && i < 2U; ++i) {
+        cp_rc_match_fact(c, "$1 switches $2.", cp_rc_item_part(node->parts[i]), sw,
+                         cp_rc_item_none());
+    }
+    if (cp_rc_net_class(c, node->out) == CP_RC_NET_GROUND) {
+        cp_rc_match_fact(c, "$1 is ground, as in an inverting converter.", out,
+                         cp_rc_item_none(), cp_rc_item_none());
+    } else if (cp_rc_net_capacitors(c, node->out) > 0U) {
+        cp_rc_match_fact(c, "$1 has a capacitor to ground.", out, cp_rc_item_none(),
+                         cp_rc_item_none());
+    } else {
+        cp_rc_match_fact(c, "$1 is a second switch node of the same IC.", out, cp_rc_item_none(),
+                         cp_rc_item_none());
+    }
+}
+
+static uint32_t pad_or_none(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    return part == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_part_pad_on(c, part, net);
+}
+
+/* The first part of the converter with a pad on the net, or on ground if the
+ * net is CP_BOARD_NONE. */
+static uint32_t element_pad(const CpRcCircuit *c, const SwitchNode *node, uint32_t net)
+{
+    for (size_t i = 0U; i < node->part_count; ++i) {
+        uint32_t pad = net == CP_BOARD_NONE ? cp_rc_ground_pad(c, node->parts[i])
+            : cp_rc_part_pad_on(c, node->parts[i], net);
+        if (pad != CP_BOARD_NONE) {
+            return pad;
+        }
+    }
+    if (node->chip == CP_BOARD_NONE) {
+        return CP_BOARD_NONE;
+    }
+    return net == CP_BOARD_NONE ? cp_rc_ground_pad(c, node->chip)
+        : cp_rc_part_pad_on(c, node->chip, net);
+}
+
+/* The loop is: capacitor, high element, switch node, low element, capacitor. */
+static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
+{
+    static const char length_text[] = "The loop with the switched current is short.";
+    static const char layer_text[] = "The loop with the switched current uses few layers.";
+    CpRcItem sw = cp_rc_item_net(node->sw);
+    const CpObligation *length = cp_rc_known(c, CP_OBL_SWITCHING_LOOP_LENGTH, sw);
+    const CpObligation *layers = cp_rc_known(c, CP_OBL_SWITCHING_LOOP_LAYERS, sw);
+    if (length != NULL && layers != NULL) {
+        cp_rc_draft_reuse(c, length);
+        cp_rc_draft_reuse(c, layers);
+        return;
+    }
+    uint32_t high = node->hot == CP_BOARD_NONE ? CP_BOARD_NONE : element_pad(c, node, node->hot);
+    uint32_t low = element_pad(c, node, CP_BOARD_NONE);
+    uint32_t cap = high == CP_BOARD_NONE ? CP_BOARD_NONE
+        : cp_rc_nearest_capacitor(c, node->hot, high);
+    if (cap == CP_BOARD_NONE || low == CP_BOARD_NONE) {
+        cp_rc_match_missing(c, "The capacitor of the switched loop was not found, so $1 has no obligation for this loop.",
+                            sw);
+        return;
+    }
+    uint32_t high_part = cp_rc_pad_of(c, high)->footprint;
+    uint32_t low_part = cp_rc_pad_of(c, low)->footprint;
+    cp_rc_match_fact(c, "$1 connects $2 to ground beside the switch.", cp_rc_item_part(cap),
+                     cp_rc_item_net(node->hot), cp_rc_item_none());
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, cap, node->hot)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(high));
+    if (high_part != low_part) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, high_part, node->sw)));
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, low_part, node->sw)));
+    }
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(low));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_ground_pad(c, cap)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, sw);
+    cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LENGTH, length_text);
+    cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LAYERS, layer_text);
+}
+
+static void propose_current(CpRcCircuit *c, const uint32_t *nets, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (nets[i] == CP_BOARD_NONE || cp_rc_net_class(c, nets[i]) == CP_RC_NET_GROUND) {
+            continue;
+        }
+        cp_rc_draft_begin(c);
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(nets[i]));
+        cp_rc_draft_propose(c, CP_OBL_CURRENT_COPPER_WIDTH,
+                            "The copper of the power path is wide enough for its current.");
+        cp_rc_draft_propose(c, CP_OBL_CURRENT_VIA_COUNT,
+                            "Each layer change of the power path has enough vias.");
+    }
+}
+
+static void propose_converter(CpRcCircuit *c, const SwitchNode *node)
+{
+    const uint32_t power[3] = {node->hot, node->sw, node->out};
+    propose_loop(c, node);
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(node->sw));
+    cp_rc_draft_propose(c, CP_OBL_SWITCHING_NODE_AREA,
+                        "The switch node has a small copper area.");
+    uint32_t feedback = node->chip == CP_BOARD_NONE ? CP_BOARD_NONE
+        : cp_rc_part_pin(c, node->chip, (uint32_t)CP_RC_PIN_FEEDBACK, 0U);
+    uint32_t net = feedback == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, feedback)->net;
+    if (cp_rc_net_real(c, net) && net != node->sw
+        && cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
+        cp_rc_draft_begin(c);
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(net));
+        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_net(node->sw));
+        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(node->inductor));
+        cp_rc_draft_propose(c, CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+                            "The feedback net stays away from the switch node and the inductor.");
+    }
+    propose_current(c, power, 3U);
+}
+
+static void check_inductor(CpRcCircuit *c, uint32_t part)
+{
+    const uint32_t *ends = c->r->parts[part].ends;
+    SwitchNode best = {0};
+    unsigned best_score = 0U;
+    for (size_t side = 0U; side < 2U; ++side) {
+        SwitchNode node = {0};
+        node.inductor = part;
+        node.sw = ends[side];
+        node.out = ends[1U - side];
+        node.chip = CP_BOARD_NONE;
+        node.pin = CP_BOARD_NONE;
+        node.loose = CP_BOARD_NONE;
+        node.rail = CP_BOARD_NONE;
+        node.hot = CP_BOARD_NONE;
+        unsigned score = look_at_node(c, &node) ? judge_node(c, &node) : 0U;
+        if (score > best_score) {
+            best = node;
+            best_score = score;
+        }
+    }
+    if (best_score == 0U) {
+        return;
+    }
+    find_hot_net(c, &best);
+    uint32_t owner = best.chip != CP_BOARD_NONE ? best.chip : best.inductor;
+    if (!cp_rc_match_begin(c, CP_RECOG_CONVERTER, owner, best.sw)) {
+        return;
+    }
+    converter_facts(c, &best);
+    if (best_score == 1U) {
+        cp_rc_match_possible(c);
+        cp_rc_match_missing(c, "$1 has no pin name, and no diode or transistor is on the net.",
+                            cp_rc_item_pad(best.loose));
+        return;
+    }
+    propose_converter(c, &best);
+}
+
+void cp_rc_find_converters(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+        if (cp_rc_class_of(c, part) == CP_RC_PART_INDUCTOR
+            && c->r->parts[part].ends[0] != CP_BOARD_NONE) {
+            check_inductor(c, part);
+        }
+    }
+}
+
+/* ---- Gate drivers ------------------------------------------------------ */
+
+typedef struct {
+    uint32_t gate;   /* The gate pad of the transistor. */
+    uint32_t output; /* The pin of the driver. */
+    uint32_t series; /* The gate resistor, or CP_BOARD_NONE. */
+} GateDrive;
+
+/* An IC with an output name such as "OUT" is a gate driver only if it has a
+ * logic input and no amplifier input. */
+static bool is_driver(const CpRcCircuit *c, uint32_t pin)
+{
+    uint32_t chip = cp_rc_pad_of(c, pin)->footprint;
+    if ((cp_rc_pad_bits(c, pin) & (uint32_t)CP_RC_PIN_DRIVE) != 0U) {
+        return true;
+    }
+    return (bool)(cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_DRIVE_IN, 0U) != CP_BOARD_NONE
+                  && cp_rc_part_pin(c, chip, (uint32_t)CP_RC_PIN_SENSE_WEAK
+                                    | (uint32_t)CP_RC_PIN_FEEDBACK, 0U) == CP_BOARD_NONE);
+}
+
+static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
+{
+    uint32_t fet = cp_rc_pad_of(c, drive->gate)->footprint;
+    uint32_t chip = cp_rc_pad_of(c, drive->output)->footprint;
+    uint32_t source = cp_rc_part_pin(c, fet, (uint32_t)CP_RC_PIN_SOURCE, 0U);
+    uint32_t back = source == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, source)->net;
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(drive->output));
+    if (drive->series != CP_BOARD_NONE) {
+        uint32_t near = cp_rc_part_pad_on(c, drive->series, cp_rc_pad_of(c, drive->output)->net);
+        uint32_t far = cp_rc_part_pad_on(c, drive->series, cp_rc_pad_of(c, drive->gate)->net);
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(near));
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(far));
+    }
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(drive->gate));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(source));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, chip, back)));
+    cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LENGTH,
+                        "The loop of the gate current is short.");
+    cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LAYERS,
+                        "The loop of the gate current uses few layers.");
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_net(cp_rc_pad_of(c, drive->gate)->net));
+    cp_rc_draft_propose(c, CP_OBL_CURRENT_COPPER_WIDTH,
+                        "The gate trace is wide enough for the gate current.");
+}
+
+static void check_gate(CpRcCircuit *c, uint32_t gate)
+{
+    static const uint32_t outputs = (uint32_t)CP_RC_PIN_DRIVE | (uint32_t)CP_RC_PIN_DRIVE_WEAK;
+    GateDrive drive = {gate, CP_BOARD_NONE, CP_BOARD_NONE};
+    uint32_t net = cp_rc_pad_of(c, gate)->net;
+    if (cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL) {
+        return;
+    }
+    drive.output = cp_rc_chip_pin(c, net, outputs, CP_BOARD_NONE, &drive.series);
+    if (drive.output == CP_BOARD_NONE || !is_driver(c, drive.output)
+        || !cp_rc_match_begin(c, CP_RECOG_GATE_DRIVER, cp_rc_pad_of(c, drive.output)->footprint,
+                              net)) {
+        return;
+    }
+    cp_rc_match_fact(c, "$1 has the pin name of a gate drive output.",
+                     cp_rc_item_pad(drive.output), cp_rc_item_none(), cp_rc_item_none());
+    if (drive.series == CP_BOARD_NONE) {
+        cp_rc_match_fact(c, "It connects to the gate $1.", cp_rc_item_pad(gate),
+                         cp_rc_item_none(), cp_rc_item_none());
+    } else {
+        cp_rc_match_fact(c, "It connects to the gate $1 through $2.", cp_rc_item_pad(gate),
+                         cp_rc_item_part(drive.series), cp_rc_item_none());
+    }
+    propose_gate(c, &drive);
+}
+
+void cp_rc_find_gate_drivers(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+        if (cp_rc_class_of(c, part) != CP_RC_PART_TRANSISTOR) {
+            continue;
+        }
+        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+        uint32_t last = CP_BOARD_NONE;
+        uint32_t gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U);
+        /* A dual transistor has two gates. */
+        for (uint32_t i = 0U; i < fp->pad_count && gate != CP_BOARD_NONE; ++i) {
+            uint32_t net = cp_rc_pad_of(c, gate)->net;
+            if (net != last) {
+                check_gate(c, gate);
+            }
+            last = net;
+            gate = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, gate + 1U);
+        }
+    }
+}
+
+/* ---- Sense resistors --------------------------------------------------- */
+
+/* At each end there must be a sense input of the same IC, or ground. */
+static bool sense_pins(const CpRcCircuit *c, uint32_t part, uint32_t pins[2], bool weak)
+{
+    const uint32_t *ends = c->r->parts[part].ends;
+    uint32_t bits = (uint32_t)CP_RC_PIN_SENSE | (weak ? (uint32_t)CP_RC_PIN_SENSE_WEAK : 0U);
+    size_t found = 0U;
+    size_t ground = 0U;
+    for (size_t i = 0U; i < 2U; ++i) {
+        uint32_t series = CP_BOARD_NONE;
+        pins[i] = cp_rc_chip_pin(c, ends[i], bits, part, &series);
+        if (pins[i] != CP_BOARD_NONE) {
+            found++;
+        } else if (cp_rc_net_class(c, ends[i]) == CP_RC_NET_GROUND) {
+            ground++;
+        }
+    }
+    if (found == 2U) {
+        return (bool)(cp_rc_pad_of(c, pins[0])->footprint == cp_rc_pad_of(c, pins[1])->footprint);
+    }
+    return (bool)(found == 1U && ground == 1U);
+}
+
+static void propose_sense(CpRcCircuit *c, uint32_t part, const uint32_t pins[2])
+{
+    const uint32_t *ends = c->r->parts[part].ends;
+    cp_rc_draft_begin(c);
+    for (size_t i = 0U; i < 2U; ++i) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, part, ends[i])));
+    }
+    cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pins[0]));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, cp_rc_item_pad(pins[1]));
+    cp_rc_draft_propose(c, CP_OBL_SENSE_OFF_PAD_STARTS,
+                        "Each sense line starts on the pad of the sense resistor.");
+    cp_rc_draft_propose(c, CP_OBL_SENSE_UNPAIRED_LENGTH, "The sense lines run side by side.");
+    cp_rc_draft_propose(c, CP_OBL_SENSE_PARTS_BETWEEN, "Nothing is between the sense lines.");
+    propose_current(c, ends, 2U);
+}
+
+static void check_sense(CpRcCircuit *c, uint32_t part)
+{
+    char value[CP_NAME_CAP];
+    uint64_t micro = 0U;
+    uint32_t pins[2] = {CP_BOARD_NONE, CP_BOARD_NONE};
+    bool shunt = cp_rc_part_has(c, part, " SHUNT* ");
+    bool low = (bool)(cp_rc_part_value(c, part, value)
+                      && cp_rc_value_ohms(value, &micro) && micro > 0U && micro <= SENSE_MAX_MICRO);
+    bool sensed = sense_pins(c, part, pins, (bool)(low || shunt));
+    if ((!low && !shunt)
+        || !cp_rc_match_begin(c, CP_RECOG_SENSE_RESISTOR, part, CP_BOARD_NONE)) {
+        return;
+    }
+    const uint32_t *ends = c->r->parts[part].ends;
+    cp_rc_match_fact(c, low ? "$1 has a value of at most 1 ohm." : "$1 has the name of a shunt.",
+                     cp_rc_item_part(part), cp_rc_item_none(), cp_rc_item_none());
+    cp_rc_match_fact(c, "It connects $1 and $2.", cp_rc_item_net(ends[0]),
+                     cp_rc_item_net(ends[1]), cp_rc_item_none());
+    if (!sensed) {
+        cp_rc_match_possible(c);
+        cp_rc_match_missing(c, "No IC with sense or amplifier inputs is at the two ends of $1.",
+                            cp_rc_item_part(part));
+        return;
+    }
+    for (size_t i = 0U; i < 2U; ++i) {
+        if (pins[i] != CP_BOARD_NONE) {
+            cp_rc_match_fact(c, "$1 measures at $2.", cp_rc_item_pad(pins[i]),
+                             cp_rc_item_net(ends[i]), cp_rc_item_none());
+        }
+    }
+    propose_sense(c, part, pins);
+}
+
+void cp_rc_find_sense(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+        if (cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+            && c->r->parts[part].ends[0] != CP_BOARD_NONE) {
+            check_sense(c, part);
+        }
+    }
+}
+
+/* ---- Thermal pads ------------------------------------------------------ */
+
+static uint64_t pad_area(const CpRcCircuit *c, uint32_t pad)
+{
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    if (item->copper_count == 0U) {
+        return 0U;
+    }
+    const CpBoardCopper *copper = &c->board->copper[item->first_copper];
+    uint64_t x = copper->size.x > 0 ? (uint64_t)copper->size.x : 0U;
+    uint64_t y = copper->size.y > 0 ? (uint64_t)copper->size.y : 0U;
+    return x * y;
+}
+
+static bool numbered_smd(const CpRcCircuit *c, uint32_t pad)
+{
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    return (bool)(item->type == CP_BOARD_PAD_SMD && item->number.len > 0U
+                  && pad_area(c, pad) > 0U);
+}
+
+/* The largest pad, if it has four times the area of each other pad but those
+ * with the same net. beside receives the number of these other pads. */
+static uint32_t largest_pad(const CpRcCircuit *c, uint32_t part, size_t *beside)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t end = fp->first_pad + fp->pad_count;
+    uint32_t best = CP_BOARD_NONE;
+    *beside = 0U;
+    for (uint32_t pad = fp->first_pad; pad < end; ++pad) {
+        if (numbered_smd(c, pad)
+            && (best == CP_BOARD_NONE || pad_area(c, pad) > pad_area(c, best))) {
+            best = pad;
+        }
+    }
+    for (uint32_t pad = fp->first_pad; pad < end && best != CP_BOARD_NONE; ++pad) {
+        if (!numbered_smd(c, pad)
+            || cp_board_text_equal(c->board, cp_rc_pad_of(c, pad)->number,
+                                   cp_rc_pad_of(c, best)->number)) {
+            continue;
+        }
+        if (pad_area(c, best) / (uint64_t)AREA_FACTOR < pad_area(c, pad)) {
+            return CP_BOARD_NONE;
+        }
+        (*beside)++;
+    }
+    return best;
+}
+
+/* True if other pads are on two opposite sides of the pad. */
+static bool between_pads(const CpRcCircuit *c, uint32_t part, uint32_t pad)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    CpBoardPoint center = cp_rc_pad_own(c, pad);
+    bool left = false;
+    bool right = false;
+    bool above = false;
+    bool below = false;
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        if (fp->first_pad + i == pad || !numbered_smd(c, fp->first_pad + i)) {
+            continue;
+        }
+        CpBoardPoint at = cp_rc_pad_own(c, fp->first_pad + i);
+        left = (bool)(left || at.x < center.x - 100000);
+        right = (bool)(right || at.x > center.x + 100000);
+        above = (bool)(above || at.y < center.y - 100000);
+        below = (bool)(below || at.y > center.y + 100000);
+    }
+    return (bool)((left && right) || (above && below));
+}
+
+static void check_thermal(CpRcCircuit *c, uint32_t part)
+{
+    char package[CP_NAME_CAP];
+    size_t beside = 0U;
+    uint32_t pad = largest_pad(c, part, &beside);
+    if (pad == CP_BOARD_NONE || beside < (size_t)MIN_PADS_BESIDE) {
+        return;
+    }
+    cp_rc_part_package(c, part, package);
+    bool named = (bool)(cp_rc_name_has(package, " 1EP* 2EP* EP* TO DPAK* D2PAK* DDPAK* POWERPAD* TABPIN* ")
+                        || cp_rc_name_contains(package, "EP"));
+    bool middle = between_pads(c, part, pad);
+    if ((!named && !middle) || !cp_rc_match_begin(c, CP_RECOG_THERMAL_PAD, part,
+                                                  cp_rc_pad_of(c, pad)->net)) {
+        return;
+    }
+    CpRcItem item = cp_rc_item_pad(pad);
+    cp_rc_match_fact(c, "$1 has at least four times the area of each other pad.", item,
+                     cp_rc_item_none(), cp_rc_item_none());
+    if (middle) {
+        cp_rc_match_fact(c, "It is between the other pads.", item, item, item);
+    }
+    if (named) {
+        cp_rc_match_fact(c, "The footprint name says that it has a thermal pad or a tab.", item,
+                         item, item);
+    }
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, item);
+    if (middle) {
+        cp_rc_draft_propose(c, CP_OBL_HEAT_PAD_VIAS, "The thermal pad has vias to a plane inside it.");
+    }
+    cp_rc_draft_propose(c, CP_OBL_HEAT_PLANE_CONTACT, "The thermal pad connects to a large plane area.");
+    cp_rc_draft_propose(c, CP_OBL_HEAT_COPPER_AREA, "The thermal pad has enough copper on its own layer.");
+}
+
+void cp_rc_find_thermal(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        if (type == CP_RC_PART_IC || type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE) {
+            check_thermal(c, part);
+        }
+    }
+}
+
+/* ---- Decoupling -------------------------------------------------------- */
+
+/* A supply pin that a capacitor should serve. */
+static bool supply_pin(const CpRcCircuit *c, uint32_t pad)
+{
+    char type[CP_NAME_CAP];
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    if (item->number.len == 0U || cp_rc_net_class(c, item->net) != CP_RC_NET_SUPPLY) {
+        return false;
+    }
+    uint32_t bits = cp_rc_pad_bits(c, pad);
+    if ((bits & (uint32_t)CP_RC_PIN_GROUND) != 0U) {
+        return false;
+    }
+    cp_rc_circuit_upper(c, item->pin_type, type);
+    return (bool)(cp_rc_name_starts(type, "POWER_IN")
+                  || (bits & ((uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN)) != 0U);
+}
+
+static uint32_t next_supply_pin(const CpRcCircuit *c, uint32_t part, uint32_t net, uint32_t first)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t end = fp->first_pad + fp->pad_count;
+    for (uint32_t pad = first; pad < end; ++pad) {
+        if ((net == CP_BOARD_NONE || cp_rc_pad_of(c, pad)->net == net) && supply_pin(c, pad)) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+static void propose_decoupling(CpRcCircuit *c, uint32_t pin)
+{
+    uint32_t net = cp_rc_pad_of(c, pin)->net;
+    CpRcItem serves = cp_rc_item_pad(pin);
+    const CpObligation *known = cp_rc_known(c, CP_OBL_DECOUPLING_PIN_DISTANCE, serves);
+    uint32_t cap = known == NULL ? CP_BOARD_NONE : cp_rc_known_part(c, known);
+    if (cap == CP_BOARD_NONE || cp_rc_part_pad_on(c, cap, net) == CP_BOARD_NONE
+        || cp_rc_ground_pad(c, cap) == CP_BOARD_NONE) {
+        cap = cp_rc_nearest_capacitor(c, net, pin);
+    }
+    if (cap == CP_BOARD_NONE) {
+        return;
+    }
+    uint32_t supply = cp_rc_part_pad_on(c, cap, net);
+    uint32_t ground = cp_rc_ground_pad(c, cap);
+    CpRcItem plane = cp_rc_item_net(cp_rc_pad_of(c, ground)->net);
+    cp_rc_match_fact(c, "$1 serves $2 and connects to $3.", cp_rc_item_part(cap), serves, plane);
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(supply));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, serves);
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, plane);
+    cp_rc_draft_propose(c, CP_OBL_DECOUPLING_PIN_DISTANCE, "The capacitor is close to the supply pin.");
+    cp_rc_draft_propose(c, CP_OBL_DECOUPLING_LOOP_INDUCTANCE,
+                        "The loop through the capacitor has a low inductance.");
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(ground));
+    cp_rc_draft_add(c, CP_OBL_ROLE_REFERENCE, plane);
+    cp_rc_draft_propose(c, CP_OBL_DECOUPLING_OWN_GROUND_VIA,
+                        "The ground pad of the capacitor has its own via close to it.");
+    cp_rc_draft_begin(c);
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(supply));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(ground));
+    cp_rc_draft_propose(c, CP_OBL_DECOUPLING_THIN_CONNECTION,
+                        "No thin trace is between a pad of the capacitor and its via.");
+}
+
+static void check_supply(CpRcCircuit *c, uint32_t part, uint32_t first)
+{
+    uint32_t net = cp_rc_pad_of(c, first)->net;
+    if (!cp_rc_match_begin(c, CP_RECOG_DECOUPLING, part, net)) {
+        return;
+    }
+    cp_rc_match_fact(c, "$1 takes power from $2.", cp_rc_item_pad(first), cp_rc_item_net(net),
+                     cp_rc_item_none());
+    if (cp_rc_net_capacitors(c, net) == 0U) {
+        cp_rc_match_possible(c);
+        cp_rc_match_missing(c, "No capacitor connects $1 to ground.", cp_rc_item_net(net));
+        return;
+    }
+    uint32_t pads = cp_rc_part_of(c, part)->pad_count;
+    uint32_t pin = first;
+    for (uint32_t i = 0U; i < pads && pin != CP_BOARD_NONE && !c->failed; ++i) {
+        propose_decoupling(c, pin);
+        pin = next_supply_pin(c, part, net, pin + 1U);
+    }
+}
+
+void cp_rc_find_decoupling(CpRcCircuit *c)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
+        const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+        uint32_t pin = cp_rc_class_of(c, part) == CP_RC_PART_IC
+            ? next_supply_pin(c, part, CP_BOARD_NONE, fp->first_pad) : CP_BOARD_NONE;
+        for (uint32_t i = 0U; i < fp->pad_count && pin != CP_BOARD_NONE; ++i) {
+            uint32_t net = cp_rc_pad_of(c, pin)->net;
+            /* Each net one time: at its first supply pin. */
+            if (next_supply_pin(c, part, net, fp->first_pad) == pin) {
+                check_supply(c, part, pin);
+            }
+            pin = next_supply_pin(c, part, CP_BOARD_NONE, pin + 1U);
+        }
+    }
+}

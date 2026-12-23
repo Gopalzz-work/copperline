@@ -1,0 +1,41 @@
+#ifndef COPPERLINE_TEST_RECOGNISE_BOARD_H
+#define COPPERLINE_TEST_RECOGNISE_BOARD_H
+
+/* A board for the recognition tests, made from a short text. It fills the
+ * CpBoardIndex arrays without a board file.
+ *
+ *     U1|Package_SO:SOIC-8|LM5160|sheet|x|y|angle
+ *     .1|VIN|power_in|+12V|x|y|w|h
+ *
+ * A line with a '.' is a pad of the part above it. Lengths are in micrometres.
+ * The position of a pad is in its footprint, before the rotation. Each field
+ * after the net is optional: the pads are then in two rows. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "../src/board_index.h"
+
+enum {
+    TB_TEXT = 1048576,
+    TB_PARTS = 2048,
+    TB_PADS = 16384,
+    TB_NETS = 8192
+};
+
+typedef struct {
+    CpBoardIndex index;
+    char text[TB_TEXT];
+    size_t used;
+    CpBoardFootprint footprints[TB_PARTS];
+    CpBoardPad pads[TB_PADS];
+    CpBoardCopper copper[TB_PADS];
+    CpBoardNet nets[TB_NETS];
+    CpBoardRef net_items[TB_PADS];
+} TestBoard;
+
+/* Return false if the text is wrong or too large. */
+bool test_board_make(TestBoard *board, const char *source);
+/* Move a part and its pads. */
+void test_board_move(TestBoard *board, const char *reference, long x, long y);
+
+#endif

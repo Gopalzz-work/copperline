@@ -1,0 +1,663 @@
+#include "recognise_circuit.h"
+#include "recognise_name.h"
+#include "text.h"
+
+/* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
+#define SERIES_MAX_MICRO UINT64_C(1000000000)
+
+enum {
+    LABEL_CAP = 48
+};
+
+CpRcItem cp_rc_item_none(void)
+{
+    CpRcItem item = {CP_BOARD_KIND_NONE, CP_BOARD_NONE};
+    return item;
+}
+
+CpRcItem cp_rc_item_net(uint32_t net)
+{
+    CpRcItem item = {CP_BOARD_KIND_NONE, net};
+    return item;
+}
+
+CpRcItem cp_rc_item_part(uint32_t part)
+{
+    CpRcItem item = {CP_BOARD_KIND_FOOTPRINT, part};
+    return item;
+}
+
+CpRcItem cp_rc_item_pad(uint32_t pad)
+{
+    CpRcItem item = {CP_BOARD_KIND_PAD, pad};
+    return item;
+}
+
+/* ---- Reading ----------------------------------------------------------- */
+
+const CpBoardPad *cp_rc_pad_of(const CpRcCircuit *c, uint32_t pad)
+{
+    return &c->board->pads[pad];
+}
+
+const CpBoardFootprint *cp_rc_part_of(const CpRcCircuit *c, uint32_t part)
+{
+    return &c->board->footprints[part];
+}
+
+CpRcPartClass cp_rc_class_of(const CpRcCircuit *c, uint32_t part)
+{
+    return part < c->board->counts.footprints ? c->r->parts[part].type : CP_RC_PART_OTHER;
+}
+
+CpRcNetClass cp_rc_net_class(const CpRcCircuit *c, uint32_t net)
+{
+    return net < c->board->net_count ? (CpRcNetClass)c->r->nets[net] : CP_RC_NET_SIGNAL;
+}
+
+bool cp_rc_net_real(const CpRcCircuit *c, uint32_t net)
+{
+    return (bool)(net < c->board->net_count && c->board->nets[net].pad_count > 1U);
+}
+
+uint32_t cp_rc_net_pads(const CpRcCircuit *c, uint32_t net)
+{
+    return net < c->board->net_count ? c->board->nets[net].pad_count : 0U;
+}
+
+uint32_t cp_rc_net_pad(const CpRcCircuit *c, uint32_t net, uint32_t at)
+{
+    return c->board->net_items[c->board->nets[net].first_item + at].index;
+}
+
+uint32_t cp_rc_pad_bits(const CpRcCircuit *c, uint32_t pad)
+{
+    char function[CP_NAME_CAP];
+    char number[CP_RC_WORD_CAP];
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    if (item->function.len == 0U
+        || !cp_board_text_copy(c->board, item->function, function, sizeof function)
+        || !cp_board_text_copy(c->board, item->number, number, sizeof number)) {
+        return 0U;
+    }
+    return cp_rc_name_pin(function, number);
+}
+
+void cp_rc_circuit_upper(const CpRcCircuit *c, CpBoardText text, char out[CP_NAME_CAP])
+{
+    char raw[CP_NAME_CAP];
+    out[0] = '\0';
+    if (text.len > 0U && cp_board_text_copy(c->board, text, raw, sizeof raw)
+        && !cp_rc_name_upper(out, (size_t)CP_NAME_CAP, raw)) {
+        out[0] = '\0';
+    }
+}
+
+void cp_rc_part_package(const CpRcCircuit *c, uint32_t part, char out[CP_NAME_CAP])
+{
+    size_t start = 0U;
+    size_t i = 0U;
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->library_id, out);
+    for (; out[i] != '\0'; ++i) {
+        if (out[i] == ':') {
+            start = i + 1U;
+        }
+    }
+    for (i = 0U; start > 0U && out[start + i] != '\0'; ++i) {
+        out[i] = out[start + i];
+    }
+    if (start > 0U) {
+        out[i] = '\0';
+    }
+}
+
+void cp_rc_pad_function(const CpRcCircuit *c, uint32_t pad, char out[CP_NAME_CAP])
+{
+    char number[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->function, out);
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->number, number);
+    cp_rc_name_remove_number(out, number);
+}
+
+bool cp_rc_part_value(const CpRcCircuit *c, uint32_t part, char out[CP_NAME_CAP])
+{
+    return cp_board_text_copy(c->board, cp_rc_part_of(c, part)->value, out, (size_t)CP_NAME_CAP);
+}
+
+bool cp_rc_part_has(const CpRcCircuit *c, uint32_t part, const char *words)
+{
+    char name[CP_NAME_CAP];
+    cp_rc_part_package(c, part, name);
+    if (cp_rc_name_has(name, words)) {
+        return true;
+    }
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, name);
+    return cp_rc_name_has(name, words);
+}
+
+uint32_t cp_rc_part_pin(const CpRcCircuit *c, uint32_t part, uint32_t bits, uint32_t first)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t end = fp->first_pad + fp->pad_count;
+    for (uint32_t pad = first > fp->first_pad ? first : fp->first_pad; pad < end; ++pad) {
+        if (cp_rc_pad_of(c, pad)->net != CP_BOARD_NONE
+            && (cp_rc_pad_bits(c, pad) & bits) != 0U) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+uint32_t cp_rc_part_pad_on(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t i = 0U; i < fp->pad_count && net != CP_BOARD_NONE; ++i) {
+        if (cp_rc_pad_of(c, fp->first_pad + i)->net == net) {
+            return fp->first_pad + i;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+uint32_t cp_rc_part_across(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const uint32_t *ends = c->r->parts[part].ends;
+    if (net == CP_BOARD_NONE || (ends[0] != net && ends[1] != net)) {
+        return CP_BOARD_NONE;
+    }
+    return ends[0] == net ? ends[1] : ends[0];
+}
+
+/* The ground net of a capacitor on this net, or CP_BOARD_NONE. */
+static uint32_t capacitor_ground(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    if (cp_rc_class_of(c, part) != CP_RC_PART_CAPACITOR) {
+        return CP_BOARD_NONE;
+    }
+    uint32_t other = cp_rc_part_across(c, part, net);
+    return cp_rc_net_class(c, other) == CP_RC_NET_GROUND ? other : CP_BOARD_NONE;
+}
+
+size_t cp_rc_net_capacitors(const CpRcCircuit *c, uint32_t net)
+{
+    size_t count = 0U;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        if (part != CP_BOARD_NONE && capacitor_ground(c, part, net) != CP_BOARD_NONE) {
+            count++;
+        }
+    }
+    return count;
+}
+
+bool cp_rc_net_has_class(const CpRcCircuit *c, uint32_t net, CpRcPartClass type)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        if (cp_rc_class_of(c, cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint) == type) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The length of a symbol path without its last part. */
+static uint32_t sheet_length(const CpRcCircuit *c, CpBoardText path)
+{
+    uint32_t len = path.len;
+    while (len > 0U && c->board->text[path.start + len - 1U] != '/') {
+        len--;
+    }
+    return len;
+}
+
+bool cp_rc_same_sheet(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    CpBoardText a = cp_rc_part_of(c, left)->path;
+    CpBoardText b = cp_rc_part_of(c, right)->path;
+    a.len = sheet_length(c, a);
+    b.len = sheet_length(c, b);
+    return (bool)(a.len > 0U && cp_board_text_equal(c->board, a, b));
+}
+
+uint64_t cp_rc_pad_distance(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    CpBoardPoint a = cp_rc_pad_of(c, left)->position;
+    CpBoardPoint b = cp_rc_pad_of(c, right)->position;
+    int64_t dx = (int64_t)a.x - (int64_t)b.x;
+    int64_t dy = (int64_t)a.y - (int64_t)b.y;
+    /* Each difference is below 2^32, so half of each square is below 2^63. */
+    uint64_t x = dx < 0 ? (uint64_t)(-dx) : (uint64_t)dx;
+    uint64_t y = dy < 0 ? (uint64_t)(-dy) : (uint64_t)dy;
+    return x * x / 2U + y * y / 2U;
+}
+
+uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad)
+{
+    uint32_t best = CP_BOARD_NONE;
+    uint64_t best_distance = 0U;
+    bool best_sheet = false;
+    uint32_t home = cp_rc_pad_of(c, pad)->footprint;
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t other = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, other)->footprint;
+        if (part == CP_BOARD_NONE || capacitor_ground(c, part, net) == CP_BOARD_NONE) {
+            continue;
+        }
+        bool sheet = cp_rc_same_sheet(c, home, part);
+        uint64_t distance = cp_rc_pad_distance(c, pad, other);
+        if (best == CP_BOARD_NONE || (sheet && !best_sheet)
+            || (sheet == best_sheet && distance < best_distance)) {
+            best = part;
+            best_distance = distance;
+            best_sheet = sheet;
+        }
+    }
+    return best;
+}
+
+uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
+        if (cp_rc_net_class(c, cp_rc_pad_of(c, fp->first_pad + i)->net) == CP_RC_NET_GROUND) {
+            return fp->first_pad + i;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+/* The position of a pad in the footprint, before its rotation. */
+CpBoardPoint cp_rc_pad_own(const CpRcCircuit *c, uint32_t pad)
+{
+    const CpBoardPad *item = cp_rc_pad_of(c, pad);
+    const CpBoardFootprint *fp = cp_rc_part_of(c, item->footprint);
+    CpBoardPoint at = {item->position.x - fp->position.x, item->position.y - fp->position.y};
+    return cp_board_rotate(at, -fp->angle);
+}
+
+/* ---- Lines through one series resistor --------------------------------- */
+
+/* A resistor of at most 1 kohm that connects the net to another signal. */
+static uint32_t across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    char value[CP_NAME_CAP];
+    uint64_t micro = 0U;
+    if (cp_rc_class_of(c, part) != CP_RC_PART_RESISTOR
+        || !cp_rc_part_value(c, part, value)
+        || !cp_rc_value_ohms(value, &micro) || micro > SERIES_MAX_MICRO) {
+        return CP_BOARD_NONE;
+    }
+    uint32_t other = cp_rc_part_across(c, part, net);
+    return cp_rc_net_class(c, other) == CP_RC_NET_SIGNAL ? other : CP_BOARD_NONE;
+}
+
+/* An IC pin with one of the bits on the net itself. */
+static uint32_t chip_pin_on(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        if (part != avoid && cp_rc_class_of(c, part) == CP_RC_PART_IC
+            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+/* The same, also through one series resistor. series receives the resistor. */
+uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid,
+                        uint32_t *series)
+{
+    uint32_t found = chip_pin_on(c, net, bits, avoid);
+    uint32_t pads = found == CP_BOARD_NONE ? cp_rc_net_pads(c, net) : 0U;
+    *series = CP_BOARD_NONE;
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        uint32_t next = part == avoid ? CP_BOARD_NONE : across_resistor(c, part, net);
+        uint32_t pin = next == CP_BOARD_NONE ? CP_BOARD_NONE
+            : chip_pin_on(c, next, bits, avoid);
+        if (pin != CP_BOARD_NONE) {
+            *series = part;
+            return pin;
+        }
+    }
+    return found;
+}
+
+/* ---- Matches ----------------------------------------------------------- */
+
+/* Copy a text of the board for a person: no control characters, and "..." for
+ * a text that is too long. */
+static void clean_label(const CpRcCircuit *c, CpBoardText text, char *out, size_t cap)
+{
+    bool complete = cp_board_text_copy(c->board, text, out, cap);
+    size_t len = 0U;
+    while (out[len] != '\0') {
+        unsigned char byte = (unsigned char)out[len];
+        if (byte < 32U || byte == 127U) {
+            out[len] = '?';
+        }
+        len++;
+    }
+    if (!complete && len > 3U) {
+        len -= 3U;
+        /* Do not cut a character of more than one byte. */
+        while (len > 0U && ((unsigned char)out[len] & 0xC0U) == 0x80U) {
+            len--;
+        }
+        for (size_t i = 0U; i < 3U; ++i) {
+            out[len + i] = '.';
+        }
+        out[len + 3U] = '\0';
+    }
+}
+
+void cp_rc_net_label(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
+{
+    clean_label(c, c->board->nets[net].name, out, (size_t)LABEL_CAP);
+}
+
+static void item_label(const CpRcCircuit *c, CpRcItem item, char out[CP_NAME_CAP])
+{
+    char part[LABEL_CAP];
+    char number[LABEL_CAP];
+    CpText text;
+    out[0] = '\0';
+    if (item.index == CP_BOARD_NONE) {
+        return;
+    }
+    if (item.kind == CP_BOARD_KIND_NONE) {
+        cp_rc_net_label(c, item.index, out);
+        return;
+    }
+    uint32_t owner = item.kind == CP_BOARD_KIND_PAD
+        ? cp_rc_pad_of(c, item.index)->footprint : item.index;
+    clean_label(c, cp_rc_part_of(c, owner)->reference, part, sizeof part);
+    cp_text_init(&text, out, (size_t)CP_NAME_CAP);
+    cp_text_add(&text, part[0] == '\0' ? "?" : part);
+    if (item.kind == CP_BOARD_KIND_PAD) {
+        clean_label(c, cp_rc_pad_of(c, item.index)->number, number, sizeof number);
+        cp_text_char(&text, '.');
+        cp_text_add(&text, number[0] == '\0' ? "?" : number);
+    }
+}
+
+static void limit_error(CpRcCircuit *c, const char *message)
+{
+    if (!c->failed) {
+        cp_error_set(c->error, CP_STATUS_SCOPE, "unsupported_scope", "limit_exceeded", message,
+            "Do not save the obligations. Report the size of the board.");
+    }
+    c->failed = true;
+}
+
+bool cp_rc_match_begin(CpRcCircuit *c, CpRecogKind kind, uint32_t part, uint32_t net)
+{
+    CpRecognition *r = c->r;
+    if (!c->failed && r->match_count >= (size_t)CP_RECOG_MAX_MATCHES) {
+        limit_error(c, "The board has more circuits than Copperline can record.");
+    }
+    if (c->failed) {
+        return false;
+    }
+    CpRecogMatch *match = &r->matches[r->match_count];
+    r->match_count++;
+    match->kind = kind;
+    match->possible = false;
+    match->part = part;
+    match->net = net;
+    match->first_number = r->number_count;
+    match->number_count = 0U;
+    match->fact_count = 0U;
+    match->missing[0] = '\0';
+    c->match = match;
+    item_label(c, part != CP_BOARD_NONE ? cp_rc_item_part(part) : cp_rc_item_net(net),
+               match->name);
+    return true;
+}
+
+/* Replace "$1", "$2" and "$3" in the text by the names of the items. */
+static void write_text(const CpRcCircuit *c, const char *text, const CpRcItem items[3],
+                       char *out, size_t cap)
+{
+    char label[CP_NAME_CAP];
+    CpText line;
+    cp_text_init(&line, out, cap);
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] == '$' && text[i + 1U] >= '1' && text[i + 1U] <= '3') {
+            i++;
+            item_label(c, items[text[i] - '1'], label);
+            cp_text_add(&line, label);
+        } else {
+            cp_text_char(&line, text[i]);
+        }
+    }
+}
+
+void cp_rc_match_fact(CpRcCircuit *c, const char *text, CpRcItem a, CpRcItem b, CpRcItem d)
+{
+    CpRecogMatch *match = c->match;
+    if (match->fact_count < (size_t)CP_RECOG_FACTS) {
+        const CpRcItem items[3] = {a, b, d};
+        write_text(c, text, items, match->facts[match->fact_count], (size_t)CP_RECOG_FACT_CAP);
+        match->fact_count++;
+    }
+}
+
+void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a)
+{
+    const CpRcItem items[3] = {a, cp_rc_item_none(), cp_rc_item_none()};
+    write_text(c, text, items, c->match->missing, (size_t)CP_RECOG_FACT_CAP);
+}
+
+void cp_rc_match_possible(CpRcCircuit *c)
+{
+    c->match->possible = true;
+}
+
+/* ---- Obligations ------------------------------------------------------- */
+
+void cp_rc_draft_begin(CpRcCircuit *c)
+{
+    c->r->draft.count = 0U;
+    c->r->draft.unusable = false;
+}
+
+static bool copy_whole(const CpRcCircuit *c, CpBoardText text, char *out, size_t cap)
+{
+    return (bool)(text.len > 0U && cp_board_text_copy(c->board, text, out, cap));
+}
+
+void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
+{
+    static const CpOblObject empty = {0};
+    CpRecogDraft *draft = &c->r->draft;
+    if (item.index == CP_BOARD_NONE) {
+        return;
+    }
+    if (draft->count >= (size_t)CP_OBL_OBJECTS_EACH) {
+        draft->unusable = true;
+        return;
+    }
+    CpOblObject *object = &draft->objects[draft->count];
+    char *name = draft->names[draft->count];
+    *object = empty;
+    object->role = role;
+    object->name = name;
+    draft->count++;
+    if (item.kind == CP_BOARD_KIND_NONE) {
+        object->kind = CP_OBL_OBJECT_NET;
+        if (!copy_whole(c, c->board->nets[item.index].name, name, (size_t)CP_OBL_NET_CAP)) {
+            draft->unusable = true;
+        }
+        return;
+    }
+    bool pin = (bool)(item.kind == CP_BOARD_KIND_PAD);
+    uint32_t part = pin ? cp_rc_pad_of(c, item.index)->footprint : item.index;
+    object->kind = pin ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_PART;
+    item_label(c, item, name);
+    if (!copy_whole(c, cp_rc_part_of(c, part)->source.uuid, object->uuid, sizeof object->uuid)
+        || (pin && !copy_whole(c, cp_rc_pad_of(c, item.index)->number, object->pin,
+                               sizeof object->pin))) {
+        draft->unusable = true;
+    }
+}
+
+static void record_number(CpRcCircuit *c, uint32_t number)
+{
+    CpRecognition *r = c->r;
+    for (size_t i = 0U; i < c->match->number_count; ++i) {
+        if (r->numbers[c->match->first_number + i] == number) {
+            return;
+        }
+    }
+    if (r->number_count >= (size_t)CP_RECOG_MAX_NUMBERS) {
+        limit_error(c, "The board has more obligations than Copperline can record.");
+        return;
+    }
+    r->numbers[r->number_count] = number;
+    r->number_count++;
+    c->match->number_count++;
+}
+
+/* Join the facts of the match, as many as fit completely. */
+static void join_facts(const CpRecogMatch *match, char *out, size_t cap)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    for (size_t i = 0U; i < match->fact_count; ++i) {
+        size_t len = 0U;
+        while (match->facts[i][len] != '\0') {
+            len++;
+        }
+        if (text.len + len + 2U > cap) {
+            return;
+        }
+        if (text.len > 0U) {
+            cp_text_char(&text, ' ');
+        }
+        cp_text_add(&text, match->facts[i]);
+    }
+}
+
+void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
+{
+    const CpRecogDraft *draft = &c->r->draft;
+    char statement[CP_OBL_TEXT_CAP];
+    char match[CP_OBL_TEXT_CAP];
+    CpText line;
+    uint32_t number = 0U;
+    if (c->failed || c->set == NULL || c->match->possible) {
+        return;
+    }
+    if (draft->unusable || draft->count == 0U) {
+        c->r->examined.unnamed++;
+        return;
+    }
+    cp_text_init(&line, statement, sizeof statement);
+    cp_text_add(&line, c->match->name);
+    cp_text_add(&line, ": ");
+    cp_text_add(&line, text);
+    join_facts(c->match, match, sizeof match);
+    CpOblDraft item = {0};
+    item.rule = rule;
+    item.origin = CP_OBL_ORIGIN_ENGINE;
+    item.unconfirmed = true;
+    item.statement = statement;
+    item.match = match;
+    item.objects = draft->objects;
+    item.object_count = draft->count;
+    size_t before = c->set->count;
+    if (!cp_obl_add(c->set, &item, &number, c->error)) {
+        c->failed = true;
+        return;
+    }
+    c->r->added += c->set->count - before;
+    record_number(c, number);
+}
+
+static uint32_t part_by_uuid(const CpRcCircuit *c, const char *uuid)
+{
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        if (cp_board_text_is(c->board, cp_rc_part_of(c, part)->source.uuid, uuid)) {
+            return part;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
+static bool names_item(const CpRcCircuit *c, const CpOblObject *object, CpRcItem item)
+{
+    if (item.kind == CP_BOARD_KIND_NONE) {
+        return (bool)(object->kind == CP_OBL_OBJECT_NET
+                      && cp_board_text_is(c->board, c->board->nets[item.index].name, object->name));
+    }
+    const CpBoardPad *pad = cp_rc_pad_of(c, item.index);
+    return (bool)(object->kind == CP_OBL_OBJECT_PIN
+                  && cp_board_text_is(c->board, pad->number, object->pin)
+                  && cp_board_text_is(c->board, cp_rc_part_of(c, pad->footprint)->source.uuid,
+                                      object->uuid));
+}
+
+/* True if the item is the only served object. */
+static bool serves_only(const CpRcCircuit *c, const CpObligation *item, CpRcItem serves)
+{
+    size_t served = 0U;
+    for (size_t i = 0U; i < item->object_count; ++i) {
+        const CpOblObject *object = cp_obl_object(c->set, item, i);
+        if (object->role == CP_OBL_ROLE_SERVES) {
+            if (!names_item(c, object, serves)) {
+                return false;
+            }
+            served++;
+        }
+    }
+    return (bool)(served == 1U);
+}
+
+static bool parts_exist(const CpRcCircuit *c, const CpObligation *item)
+{
+    for (size_t i = 0U; i < item->object_count; ++i) {
+        const CpOblObject *object = cp_obl_object(c->set, item, i);
+        if (object->kind != CP_OBL_OBJECT_NET && part_by_uuid(c, object->uuid) == CP_BOARD_NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const CpObligation *cp_rc_known(const CpRcCircuit *c, CpOblRuleId rule, CpRcItem serves)
+{
+    size_t count = c->set == NULL ? 0U : c->set->count;
+    for (size_t i = 0U; i < count; ++i) {
+        const CpObligation *item = &c->set->items[i];
+        if (item->rule == rule && item->origin == CP_OBL_ORIGIN_ENGINE
+            && serves_only(c, item, serves) && parts_exist(c, item)) {
+            return item;
+        }
+    }
+    return NULL;
+}
+
+void cp_rc_draft_reuse(CpRcCircuit *c, const CpObligation *item)
+{
+    if (!c->failed && !c->match->possible) {
+        record_number(c, item->number);
+    }
+}
+
+uint32_t cp_rc_known_part(const CpRcCircuit *c, const CpObligation *item)
+{
+    for (size_t i = 0U; i < item->object_count; ++i) {
+        const CpOblObject *object = cp_obl_object(c->set, item, i);
+        if (object->role == CP_OBL_ROLE_SUBJECT) {
+            return part_by_uuid(c, object->uuid);
+        }
+    }
+    return CP_BOARD_NONE;
+}

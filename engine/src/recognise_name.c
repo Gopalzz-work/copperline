@@ -1,0 +1,561 @@
+#include "recognise_name.h"
+#include "text.h"
+
+enum {
+    PIN_RULES = 20,
+    MICRO = 1000000,
+    LANE_BITS = 8,
+    CHANNEL_BITS = 64
+};
+
+typedef struct {
+    uint32_t bit;
+    const char *words;
+} PinRule;
+
+/* The words of each pin function. '*' accepts more text and '~' accepts more
+ * digits. Text after "_" is part of the word: "OSC_IN" is OSCIN. */
+static const PinRule pin_rules[PIN_RULES] = {
+    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH "},
+    {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
+                    " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
+    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB "},
+    {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
+    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX~ LXA LXB L1 L2 HS~ "},
+    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ "},
+    {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
+                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~ "},
+    {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTH OUTL VO VOUT~ "},
+    {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN "},
+    {CP_RC_PIN_GATE, " G~ GATE~ "},
+    {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ ISEN* SENP SENN SEN+ SEN-"
+                   " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN "},
+    {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN + - CS~ "},
+    {CP_RC_PIN_OSCILLATOR, " XTAL* XT~ XTI XTO OSC* XI~ XO~ XIN* XOUT* X1 X2 EXTAL* HSE* LSE* HFXT* LFXT*"
+                        " XTA XTB XC1 XC2 XL1 XL2 RTCX* "},
+    {CP_RC_PIN_RESET, " RST* NRST* RESET* NRESET* MCLR* PERST* XRST* SRST* "},
+    {CP_RC_PIN_STROBE, " DQS* LDQS* UDQS* RDQS* WDQS* "},
+    {CP_RC_PIN_MASK, " DM~ LDM~ UDM~ DML~ DMU~ DQM* LDQM* UDQM* DMI* DBI* "},
+    {CP_RC_PIN_ANODE, " A~ ANODE~ "},
+    {CP_RC_PIN_CATHODE, " K~ KATHODE~ CATHODE~ "},
+    {CP_RC_PIN_SOURCE, " S~ SOURCE~ "},
+    {CP_RC_PIN_DRAIN, " D~ DRAIN~ "}
+};
+
+static bool is_digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+static bool is_letter(char c)
+{
+    return (bool)(c >= 'A' && c <= 'Z');
+}
+
+static bool is_word(char c)
+{
+    return (bool)(is_digit(c) || is_letter(c));
+}
+
+static size_t length(const char *text)
+{
+    size_t len = 0U;
+    while (len < (size_t)CP_PATH_CAP && text[len] != '\0') {
+        len++;
+    }
+    return len;
+}
+
+bool cp_rc_name_starts(const char *name, const char *start)
+{
+    size_t i = 0U;
+    while (start[i] != '\0' && name[i] == start[i]) {
+        i++;
+    }
+    return (bool)(start[i] == '\0');
+}
+
+bool cp_rc_name_contains(const char *name, const char *part)
+{
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (cp_rc_name_starts(name + i, part)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_rc_name_upper(char *out, size_t cap, const char *name)
+{
+    size_t used = 0U;
+    size_t len = length(name);
+    out[0] = '\0';
+    for (size_t i = 0U; i < len; ++i) {
+        char c = name[i];
+        if (c == '{' && (cp_rc_name_starts(name + i, "{slash}")
+                         || cp_rc_name_starts(name + i, "{SLASH}"))) {
+            c = '/';
+            i += 6U;
+        }
+        if (c == '~' || c == '{' || c == '}') {
+            continue;
+        }
+        if (used + 1U >= cap) {
+            out[0] = '\0';
+            return false;
+        }
+        out[used] = c >= 'a' && c <= 'z' ? (char)(c - ('a' - 'A')) : c;
+        used++;
+        out[used] = '\0';
+    }
+    return true;
+}
+
+bool cp_rc_name_net(char *out, size_t cap, const char *name)
+{
+    size_t start = 0U;
+    size_t len = length(name);
+    for (size_t i = 0U; i < len; ++i) {
+        if (name[i] == '/') {
+            start = i + 1U;
+        }
+    }
+    out[0] = '\0';
+    if (cp_rc_name_starts(name, "Net-(") || cp_rc_name_starts(name, "unconnected-(")
+        || cp_rc_name_starts(name + start, "Net-(")) {
+        return true;
+    }
+    return cp_rc_name_upper(out, cap, name + start);
+}
+
+/* A '+' or '-' is part of a word before a digit at the start of the name, or
+ * at the end of a word. */
+static bool sign_joins(const char *name, size_t at, size_t used)
+{
+    char c = name[at];
+    if (c != '+' && c != '-') {
+        return false;
+    }
+    if (used == 0U) {
+        return (bool)(at == 0U && is_digit(name[at + 1U]));
+    }
+    return (bool)(c == '+' || !is_word(name[at + 1U]));
+}
+
+bool cp_rc_name_word(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
+{
+    size_t used = 0U;
+    size_t i = *at;
+    bool ended = false;
+    while (name[i] != '\0' && !ended) {
+        bool joins = sign_joins(name, i, used);
+        if (is_word(name[i]) || joins) {
+            if (used + 1U < (size_t)CP_RC_WORD_CAP) {
+                word[used] = name[i];
+                used++;
+            }
+            ended = (bool)(joins && used > 1U);
+        } else {
+            ended = (bool)(used > 0U);
+        }
+        i++;
+    }
+    word[used] = '\0';
+    *at = i;
+    return (bool)(used > 0U);
+}
+
+/* Compare a word with one entry of a list. The entry ends with a space. */
+static bool entry_matches(const char *word, const char *entry)
+{
+    size_t i = 0U;
+    while (entry[i] != ' ' && entry[i] != '*' && entry[i] != '~' && word[i] == entry[i]) {
+        i++;
+    }
+    if (entry[i] == '*') {
+        return true;
+    }
+    if (entry[i] == '~') {
+        while (is_digit(word[i])) {
+            i++;
+        }
+        return (bool)(word[i] == '\0');
+    }
+    return (bool)(entry[i] == ' ' && word[i] == '\0');
+}
+
+static bool word_in(const char *word, const char *list)
+{
+    for (size_t i = 0U; list[i] != '\0'; ++i) {
+        if (list[i] == ' ' && list[i + 1U] != '\0' && entry_matches(word, list + i + 1U)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_rc_name_has(const char *name, const char *list)
+{
+    char word[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    size_t len = length(name);
+    for (size_t step = 0U; step <= len && cp_rc_name_word(name, &at, word); ++step) {
+        if (word_in(word, list)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Get the next name of a pin with more than one name, such as "PF0-OSC_IN" or
+ * "PA11/USB_DM", without its "_" marks. */
+static bool next_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
+{
+    size_t used = 0U;
+    size_t i = *at;
+    bool ended = false;
+    while (name[i] != '\0' && !ended) {
+        char c = name[i];
+        bool sign = (bool)((c == '+' || c == '-') && !is_word(name[i + 1U]));
+        if (is_word(c) || sign || (c == '+' && used > 0U)) {
+            if (used + 1U < (size_t)CP_RC_WORD_CAP) {
+                word[used] = c;
+                used++;
+            }
+        } else {
+            ended = (bool)(used > 0U && c != '_' && c != '.' && c != ' ');
+        }
+        i++;
+    }
+    word[used] = '\0';
+    *at = i;
+    return (bool)(used > 0U);
+}
+
+/* KiCad can add "_" and the pad number to the name of a pin. */
+void cp_rc_name_remove_number(char *name, const char *number)
+{
+    size_t len = length(name);
+    size_t digits = length(number);
+    if (digits > 0U && len > digits + 1U && name[len - digits - 1U] == '_'
+        && cp_text_is(name + (len - digits), number)) {
+        name[len - digits - 1U] = '\0';
+    }
+}
+
+/* Slow signals about a clock, and the clock of a debug probe. */
+bool cp_rc_name_clock(const char *name)
+{
+    static const char *const others[] = {"CLKREQ", "CLK_REQ", "CLKEN", "CLK_EN", "CLKSEL",
+                                         "CLK_SEL", "CLKDET", "SWCLK", "SWDCLK", "ENCLK"};
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        if (cp_rc_name_contains(name, others[i])) {
+            return false;
+        }
+    }
+    return (bool)((cp_rc_name_contains(name, "CLK") || cp_rc_name_has(name, " SCK~ CK~ "))
+                  && !cp_rc_name_has(name, " EN* REQ* SEL* CKE* "));
+}
+
+static uint32_t function_bits(const char *word)
+{
+    static const uint32_t power = (uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN
+        | (uint32_t)CP_RC_PIN_POWER_OUT;
+    uint32_t bits = 0U;
+    for (size_t i = 0U; i < (size_t)PIN_RULES; ++i) {
+        if (word_in(word, pin_rules[i].words)) {
+            bits |= pin_rules[i].bit;
+        }
+    }
+    if (cp_rc_name_clock(word)) {
+        bits |= (uint32_t)CP_RC_PIN_CLOCK;
+    }
+    if (cp_rc_name_contains(word, "SENSE") || cp_rc_name_contains(word, "SNS")
+        || cp_rc_name_contains(word, "DET") || cp_rc_name_contains(word, "GOOD")) {
+        bits &= ~power;
+    }
+    return bits;
+}
+
+uint32_t cp_rc_name_pin(const char *function, const char *number)
+{
+    char name[CP_NAME_CAP];
+    char upper[CP_RC_WORD_CAP];
+    char word[CP_RC_WORD_CAP];
+    uint32_t bits = 0U;
+    size_t at = 0U;
+    bool quad = false;
+    if (!cp_rc_name_upper(name, sizeof name, function)
+        || !cp_rc_name_upper(upper, sizeof upper, number)) {
+        return 0U;
+    }
+    cp_rc_name_remove_number(name, upper);
+    for (size_t step = 0U; step < sizeof name && next_function(name, &at, word); ++step) {
+        bits |= function_bits(word);
+        quad = (bool)(quad || word_in(word, " HOLD~ NHOLD IO3 SIO3 DQ3 "));
+    }
+    /* The reset pin of a serial flash is also a data line. */
+    return quad ? bits & ~(uint32_t)CP_RC_PIN_RESET : bits;
+}
+
+/* Names such as "3V3_EN" or "VBUS_DET" are signals about a supply. */
+static bool about_power(const char *net)
+{
+    return cp_rc_name_has(net, " EN* PG~ PGOOD* GOOD OK SENSE* SNS* FB~ DET* DETECT* SEL* ON OFF"
+                            " FAULT* FLT* MON* ADC* CTRL* CTL* DIV* STAT* ALERT* INT~ VREF* REF* ");
+}
+
+bool cp_rc_name_ground(const char *net)
+{
+    return (bool)(!about_power(net)
+                  && cp_rc_name_has(net, " GND* AGND* DGND* PGND* SGND* CGND* EGND* VSS* AVSS* DVSS*"
+                                      " 0V GROUND EARTH CHASSIS* SHIELD* "));
+}
+
+/* A voltage such as "3V3", "+12V", "1.8V" or "-5V". */
+static bool is_voltage(const char *net)
+{
+    char word[CP_RC_WORD_CAP];
+    size_t at = 0U;
+    size_t len = length(net);
+    for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
+        size_t i = word[0] == '+' || word[0] == '-' ? 1U : 0U;
+        size_t first = i;
+        while (is_digit(word[i])) {
+            i++;
+        }
+        bool volts = (bool)(i > first && i <= first + 3U && word[i] == 'V');
+        i++;
+        while (volts && is_digit(word[i])) {
+            i++;
+        }
+        if (volts && (word[i] == '\0' || word[i + 1U] == '\0')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_rc_name_supply(const char *net)
+{
+    if (about_power(net) || cp_rc_name_ground(net)) {
+        return false;
+    }
+    return (bool)(is_voltage(net)
+                  || cp_rc_name_has(net, " VCC* VDD* VBUS* VBAT* VIN~ VOUT~ VSYS* AVDD* AVCC* DVDD* DVCC* PVDD*"
+                                      " PVCC* PVIN* VPP VEE* VMOT* VM VSUP* VIO VDDIO* VCORE* BATT* V+ VPWR* "));
+}
+
+static const char *polarity_others(const char *name, size_t at, size_t start, bool alone)
+{
+    char c = name[at];
+    if (c == '+') {
+        return "-";
+    }
+    if (c == '-') {
+        return "+";
+    }
+    if (c == 'P') {
+        return "NM";
+    }
+    if (c == 'N' || c == 'M') {
+        return "P";
+    }
+    if (alone && (c == 'T' || c == 'C')) {
+        return c == 'T' ? "C" : "T";
+    }
+    if ((c == 'H' || c == 'L') && at >= start + 3U && cp_rc_name_starts(name + at - 3U, "CAN")) {
+        return c == 'H' ? "L" : "H";
+    }
+    return "";
+}
+
+/* Look for the polarity in the word from start to before end. */
+static bool word_polarity(const char *name, size_t start, size_t end, CpRcPolarity *polarity)
+{
+    size_t last = end;
+    while (last > start + 1U && is_digit(name[last - 1U])) {
+        last--;
+    }
+    if (last == start) {
+        return false;
+    }
+    const char *others = polarity_others(name, last - 1U, start, (bool)(last == start + 1U));
+    char c = name[last - 1U];
+    if (others[0] == '\0') {
+        return false;
+    }
+    polarity->at = last - 1U;
+    polarity->positive = (bool)(c == '+' || c == 'P' || c == 'H' || c == 'T');
+    polarity->others[0] = others[0];
+    polarity->others[1] = others[1];
+    polarity->others[2] = '\0';
+    return true;
+}
+
+bool cp_rc_name_polarity(const char *name, CpRcPolarity *polarity)
+{
+    size_t end = length(name);
+    /* The polarity is in one of the last three words: "USB_D+", "TX_P_0" or
+     * "DQS0_T_A". */
+    for (size_t step = 0U; step < 3U && end > 0U; ++step) {
+        while (end > 0U && !is_word(name[end - 1U]) && name[end - 1U] != '+'
+               && name[end - 1U] != '-') {
+            end--;
+        }
+        size_t start = end;
+        if (start > 0U && !is_word(name[start - 1U])) {
+            start--;
+        }
+        while (start > 0U && is_word(name[start - 1U])) {
+            start--;
+        }
+        if (end > start && word_polarity(name, start, end, polarity)) {
+            return true;
+        }
+        end = start;
+    }
+    return false;
+}
+
+bool cp_rc_name_pair(const char *positive, const char *negative)
+{
+    CpRcPolarity polarity;
+    size_t i = 0U;
+    if (!cp_rc_name_polarity(positive, &polarity) || !polarity.positive) {
+        return false;
+    }
+    while (positive[i] != '\0' && (positive[i] == negative[i] || i == polarity.at)) {
+        i++;
+    }
+    char other = negative[0] == '\0' ? '\0' : negative[polarity.at];
+    return (bool)(positive[i] == '\0' && negative[i] == '\0' && other != '\0'
+                  && (other == polarity.others[0] || other == polarity.others[1]));
+}
+
+static int read_number(const char *text, size_t *at)
+{
+    int value = -1;
+    for (size_t step = 0U; step < 3U && is_digit(text[*at]); ++step) {
+        value = (value < 0 ? 0 : value * 10) + (text[*at] - '0');
+        (*at)++;
+    }
+    return value;
+}
+
+/* A second channel of the same memory: "DQ3_B". */
+static bool second_channel(const char *name)
+{
+    size_t len = length(name);
+    return (bool)(len > 2U && name[len - 1U] == 'B' && name[len - 2U] == '_');
+}
+
+int cp_rc_name_data(const char *name)
+{
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        bool start = (bool)(i == 0U || !is_letter(name[i - 1U]));
+        if (!start || !cp_rc_name_starts(name + i, "DQ")) {
+            continue;
+        }
+        size_t at = i + 2U;
+        bool upper = (bool)(name[at] == 'U');
+        if (upper || name[at] == 'L') {
+            at++;
+        }
+        int number = read_number(name, &at);
+        if (number >= 0 && number < CHANNEL_BITS && !is_word(name[at])) {
+            return number + (upper ? LANE_BITS : 0) + (second_channel(name) ? CHANNEL_BITS : 0);
+        }
+    }
+    return -1;
+}
+
+int cp_rc_name_lane(const char *name)
+{
+    static const char *const starts[] = {"DQS", "DQM", "DMI", "DBI", "DM"};
+    int channel = second_channel(name) ? CHANNEL_BITS / LANE_BITS : 0;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        for (size_t k = 0U; k < sizeof starts / sizeof starts[0]; ++k) {
+            if (!cp_rc_name_starts(name + i, starts[k])) {
+                continue;
+            }
+            size_t at = i + (k == 4U ? 2U : 3U);
+            char before = i > 0U ? name[i - 1U] : '_';
+            if (before == 'U' || before == 'L') {
+                return channel + (before == 'U' ? 1 : 0);
+            }
+            if (is_letter(before)) {
+                return -1;
+            }
+            if (name[at] == 'U' || name[at] == 'L') {
+                return channel + (name[at] == 'U' ? 1 : 0);
+            }
+            int number = read_number(name, &at);
+            return channel + (number < 0 ? 0 : number);
+        }
+    }
+    return -1;
+}
+
+/* The factor of a unit letter in micro ohm, or 0. */
+static uint64_t unit_factor(char c)
+{
+    switch (c) {
+    case 'R':
+    case 'r':
+        return (uint64_t)MICRO;
+    case 'm':
+        return 1000U;
+    case 'u':
+        return 1U;
+    case 'k':
+    case 'K':
+        return (uint64_t)MICRO * 1000U;
+    case 'M':
+        return (uint64_t)MICRO * (uint64_t)MICRO;
+    default:
+        return 0U;
+    }
+}
+
+bool cp_rc_value_ohms(const char *value, uint64_t *micro)
+{
+    uint64_t number = 0U;
+    uint64_t scale = 1U;
+    uint64_t factor = 0U;
+    size_t digits = 0U;
+    bool point = false;
+    size_t i = 0U;
+    for (; digits < 9U; ++i) {
+        char c = value[i];
+        uint64_t unit = unit_factor(c);
+        if (is_digit(c)) {
+            number = number * 10U + (uint64_t)(c - '0');
+            scale *= point ? 10U : 1U;
+            digits++;
+        } else if ((c == '.' || c == ',') && !point && factor == 0U) {
+            point = true;
+        } else if (unit > 0U && factor == 0U) {
+            factor = unit;
+            point = true;
+        } else {
+            break;
+        }
+    }
+    char end = value[i];
+    if (value[0] == 'R' && (end == '_' || end == '-' || (i > 4U && value[1] != '0'))) {
+        return false; /* A package name, such as "R1206_10K". */
+    }
+    if (digits == 0U || is_digit(end) || (end >= 'A' && end <= 'Z' && end != 'O' && end != 'R')
+        || (end >= 'a' && end <= 'z' && end != 'o' && end != 'r')) {
+        return false;
+    }
+    if (factor == 0U) {
+        factor = (uint64_t)MICRO;
+    }
+    if (number > UINT64_MAX / factor) {
+        return false;
+    }
+    *micro = number * factor / scale;
+    return true;
+}

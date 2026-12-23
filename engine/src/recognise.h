@@ -1,0 +1,148 @@
+#ifndef COPPERLINE_RECOGNISE_H
+#define COPPERLINE_RECOGNISE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "board_index.h"
+#include "layout_obligation.h"
+#include "status.h"
+
+/* Recognise common circuits on a board and propose their obligations.
+ *
+ * The input is only the board: parts, pads, pin names and nets. No schematic
+ * is necessary. Each match gives the facts that support it. A circuit with
+ * incomplete evidence is a possible match: it says what is missing and adds no
+ * obligation. This module gives no limit. A limit comes from the layout profile
+ * or stays open. All obligations are marked as unconfirmed.
+ * Keep docs/circuit-recognition.md in step. */
+
+enum {
+    CP_RECOG_MAX_NETS = 65536,
+    CP_RECOG_MAX_PARTS = 16384,
+    CP_RECOG_MAX_MATCHES = 4096,
+    CP_RECOG_MAX_NUMBERS = 32768,
+    CP_RECOG_FACTS = 6,
+    CP_RECOG_FACT_CAP = 224
+};
+
+/* The order is also the order of the matches in the result. */
+typedef enum {
+    CP_RECOG_CONVERTER = 0,
+    CP_RECOG_GATE_DRIVER = 1,
+    CP_RECOG_SENSE_RESISTOR = 2,
+    CP_RECOG_THERMAL_PAD = 3,
+    CP_RECOG_CRYSTAL = 4,
+    CP_RECOG_MEMORY_LANE = 5,
+    CP_RECOG_PAIR = 6,
+    CP_RECOG_CLOCK = 7,
+    CP_RECOG_RESET = 8,
+    CP_RECOG_PROTECTION = 9,
+    CP_RECOG_ISOLATION = 10,
+    CP_RECOG_DECOUPLING = 11,
+    CP_RECOG_KIND_COUNT = 12
+} CpRecogKind;
+
+/* What a part is, from its reference, footprint name, value and pins. */
+typedef enum {
+    CP_RC_PART_OTHER = 0,
+    CP_RC_PART_IC = 1,
+    CP_RC_PART_RESISTOR = 2,
+    CP_RC_PART_CAPACITOR = 3,
+    CP_RC_PART_INDUCTOR = 4,
+    CP_RC_PART_BEAD = 5,
+    CP_RC_PART_DIODE = 6,
+    CP_RC_PART_LED = 7,
+    CP_RC_PART_TRANSISTOR = 8,
+    CP_RC_PART_CRYSTAL = 9,
+    CP_RC_PART_CONNECTOR = 10,
+    CP_RC_PART_CHOKE = 11,
+    CP_RC_PART_TRANSFORMER = 12,
+    CP_RC_PART_RELAY = 13,
+    CP_RC_PART_VARISTOR = 14,
+    CP_RC_PART_FUSE = 15,
+    CP_RC_PART_SWITCH = 16
+} CpRcPartClass;
+
+typedef enum {
+    CP_RC_NET_SIGNAL = 0,
+    CP_RC_NET_GROUND = 1,
+    CP_RC_NET_SUPPLY = 2
+} CpRcNetClass;
+
+/* One circuit. name is the main part, or the nets of a pair. part is
+ * CP_BOARD_NONE for a match without a main part. missing says which evidence is
+ * not there. It is empty for a complete match. The obligations are the numbers
+ * from first_number. A match without numbers has possible set, or its objects
+ * have no UUID or name that an obligation can use. The names in the texts come
+ * from the board: they are data. */
+typedef struct {
+    CpRecogKind kind;
+    bool possible;
+    uint32_t part;
+    uint32_t net;
+    size_t first_number;
+    size_t number_count;
+    size_t fact_count;
+    char name[CP_NAME_CAP];
+    char facts[CP_RECOG_FACTS][CP_RECOG_FACT_CAP];
+    char missing[CP_RECOG_FACT_CAP];
+} CpRecogMatch;
+
+/* One part. ends are the two nets of a part with exactly two nets, or
+ * CP_BOARD_NONE. */
+typedef struct {
+    CpRcPartClass type;
+    uint32_t ends[2];
+} CpRecogPart;
+
+/* What was examined. A board without parts or nets gives no match, and these
+ * numbers show why. */
+typedef struct {
+    size_t parts;
+    size_t parts_unknown;    /* CP_RC_PART_OTHER, with two nets or more. */
+    size_t pads;
+    size_t pads_no_function; /* Connected IC pads without a pin name. */
+    size_t nets;
+    size_t unnamed;          /* Obligations without a usable UUID or name. */
+} CpRecogExamined;
+
+/* Work space for the objects of one obligation. */
+typedef struct {
+    CpOblObject objects[CP_OBL_OBJECTS_EACH];
+    char names[CP_OBL_OBJECTS_EACH][CP_OBL_NET_CAP];
+    size_t count;
+    bool unusable;
+} CpRecogDraft;
+
+/* All results of one board: about 7 MB, so keep it in static storage. The part
+ * and net tables use the record numbers of the index. */
+typedef struct {
+    CpRecogMatch matches[CP_RECOG_MAX_MATCHES];
+    size_t match_count;
+    uint32_t numbers[CP_RECOG_MAX_NUMBERS];
+    size_t number_count;
+    size_t added; /* Obligations that were not in the set before. */
+    CpRecogExamined examined;
+    CpRecogPart parts[CP_RECOG_MAX_PARTS];
+    unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */
+    uint32_t work[CP_RECOG_MAX_NETS];
+    CpRecogDraft draft;
+} CpRecognition;
+
+/* Find the circuits of a board and add their obligations to the set. set can
+ * be NULL: then the matches have no obligations. The same board gives the same
+ * result. A second run with the same set adds nothing, also after a part was
+ * moved. On an error the set can have some of the obligations: do not save it.
+ * The caller calls cp_obl_derived. */
+bool cp_recognise(CpRecognition *result, const CpBoardIndex *board, CpOblSet *set,
+                  CpError *error);
+
+const char *cp_recog_kind_name(CpRecogKind kind);
+const char *cp_rc_part_class_name(CpRcPartClass type);
+
+/* Write the matches as one JSON object. Return false on a write failure. */
+bool cp_recog_report(const CpRecognition *result, FILE *out);
+
+#endif
