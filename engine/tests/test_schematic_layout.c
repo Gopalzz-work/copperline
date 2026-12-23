@@ -526,7 +526,7 @@ static void test_largest_paper(TestState *state)
 /* The unit of a component of the last sheet, with its place. */
 static const CpLayoutItem *unit_of(const char *reference)
 {
-    static const CpLayoutItem none;
+    static const CpLayoutItem none = {0};
     const CpLayout *l = &harness.layout;
     for (size_t i = 0U; i < l->item_count; ++i) {
         if (l->items[i].kind == CP_ITEM_UNIT
@@ -540,7 +540,7 @@ static const CpLayoutItem *unit_of(const char *reference)
 
 static const CpLayoutText *text_of(const char *text)
 {
-    static const CpLayoutText none;
+    static const CpLayoutText none = {0};
     const CpLayout *l = &harness.layout;
     for (size_t i = 0U; i < l->text_count; ++i) {
         if (strcmp(l->texts[i].text, text) == 0) {
