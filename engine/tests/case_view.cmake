@@ -228,12 +228,16 @@ string(REPEAT "1" 40 digits)
 cp_refused(usage "an area with a long text" --area "1.${digits},1.${digits},1.${digits},1.${digits}")
 cp_view("${board}" --output "${base}/missing/new.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a missing directory")
-# A path that is not possible is not an existing file.
-# Windows gives the letter as one byte, which is not valid UTF-8.
+# A path that is not possible is not an existing file. On Windows, each command
+# refuses other letters before it reads the options.
+set(reason invalid_destination)
+if(CMAKE_HOST_WIN32)
+  set(reason usage)
+endif()
 foreach(bytes "195;169" "233")
   string(ASCII ${bytes} letter)
   cp_view("${board}" --output "${base}/out/${letter}.png")
-  cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a path with other letters")
+  cp_expect_error("${res}" "${out}" 2 invalid_input "${reason}" "a path with other letters")
 endforeach()
 cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
@@ -259,8 +263,11 @@ file(WRITE "${base}/work/work.kicad_pcb"
   "(footprint \"T:B\" (layer \"F.Cu\") (at 0 0)\n"
   "(property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))))\n"
   "${pads}))\n")
+# The amount of work is always the same, but a sanitizer makes each step slower.
+set(CP_RUN_TIMEOUT 300)
 cp_view("${base}/work/work.kicad_pcb" --part U1 --output "${base}/out/work.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input limit_exceeded "too much work for the text")
+unset(CP_RUN_TIMEOUT)
 if(EXISTS "${base}/out/work.png")
   cp_fail("a picture remains after too much work")
 endif()

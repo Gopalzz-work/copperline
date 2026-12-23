@@ -553,6 +553,7 @@ bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     facts->total = 0U;
     facts->len = 0U;
     facts->weight = 0U;
+    facts->work = 0U;
     if (facts->room == 0U) {
         facts->room = (size_t)CP_VIEW_PAGE_BYTES;
     }
@@ -582,5 +583,6 @@ bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     w.subject = false;
     write_pass(&w);
     write_texts(&w);
+    facts->work = w.work;
     return cp_view_work_fits(w.work, error);
 }

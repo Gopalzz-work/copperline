@@ -3,7 +3,6 @@
  * Usage: copperline-view-board-tests <work-directory> */
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 #include "../src/board.h"
 #include "../src/board_index.h"
 #include "../src/board_workspace.h"
@@ -1596,13 +1595,9 @@ static void test_omitted(void)
 
 /* ---- Work ---------------------------------------------------------------- */
 
-static double seconds(clock_t start)
-{
-    return (double)(clock() - start) / (double)CLOCKS_PER_SEC;
-}
-
 /* Many vias of one net without copper on the inner layers. Each via must not
- * be compared with each other via. */
+ * be compared with each other via: that is more than 12,000 million steps. The
+ * test counts the work, because the time depends on the computer. */
 static void test_many_vias(void)
 {
     char path[CP_PATH_CAP];
@@ -1619,14 +1614,12 @@ static void test_many_vias(void)
     }
     CpViewRequest inner = request(CP_VIEW_BOARD, NULL);
     inner.layers = "In1.Cu";
-    clock_t start = clock();
-    check(cp_view_render(&view, &index_storage, &inner, &error) && seconds(start) < 5.0,
+    check(cp_view_render(&view, &index_storage, &inner, &error) && view.canvas.work < 200000000U,
           "many vias on an inner layer");
     CpViewRequest all = request(CP_VIEW_BOARD, NULL);
-    start = clock();
     check(cp_view_render(&view, &index_storage, &all, &error), "many vias on all layers");
     check(cp_view_facts_write(&facts, &view, &index_storage, 1U, &error)
-          && facts.total > (size_t)MANY && facts.next > 0U && seconds(start) < 10.0,
+          && facts.total > (size_t)MANY && facts.next > 0U && facts.work < 50000000U,
           "text for many vias");
 }
 
@@ -1667,10 +1660,10 @@ static void test_text_work(void)
         return;
     }
     CpViewRequest part = request(CP_VIEW_PART, "U1");
-    clock_t start = clock();
     check(cp_view_render(&view, &index_storage, &part, &error), "picture of a part with many pads");
     check(!cp_view_facts_write(&facts, &view, &index_storage, 1U, &error)
-          && strcmp(error.reason, "limit_exceeded") == 0 && seconds(start) < 60.0,
+          && strcmp(error.reason, "limit_exceeded") == 0
+          && facts.work < CP_CANVAS_MAX_WORK + (CP_CANVAS_MAX_WORK / 100U),
           "limit for the work of the text");
     part.layers = "F.Cu,B.Cu";
     check(draw(&part), "the same part with fewer layers");
@@ -1689,9 +1682,8 @@ static void test_wide_arcs(void)
         return;
     }
     CpViewRequest area = area_request(49000, 10000, 2000, 2000);
-    clock_t start = clock();
     bool drawn = cp_view_render(&view, &index_storage, &area, &error);
-    check(!drawn && cp_text_is(error.reason, "limit_exceeded") && seconds(start) < 60.0,
+    check(!drawn && cp_text_is(error.reason, "limit_exceeded"),
           "too many wide arcs are refused");
 }
 
