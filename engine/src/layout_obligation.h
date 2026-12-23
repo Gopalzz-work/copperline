@@ -209,7 +209,9 @@ typedef enum {
     CP_OBL_DECOUPLING_OWN_GROUND_VIA,
     /* count, max: Capacitor pads with a trace or a spoke of a zone between the
      * pad and its nearest via that is narrower than the smaller side of the
-     * pad. For spokes, use the sum of their widths. */
+     * pad. For spokes, use the sum of their widths. A pad without a via does
+     * not count: CP_OBL_DECOUPLING_OWN_GROUND_VIA finds a missing ground
+     * via. */
     CP_OBL_DECOUPLING_THIN_CONNECTION,
     /* ratio, max: Largest divided by smallest capacitance of the capacitors in
      * parallel at one supply pin. */
@@ -227,13 +229,12 @@ typedef enum {
     CP_OBL_SWITCHING_LOOP_LAYERS,
     /* mm2, max: Copper area of the switch node on all layers. */
     CP_OBL_SWITCHING_NODE_AREA,
-    /* mm, min: Smallest distance from the feedback trace to the switch node
-     * and the inductor, without the fan-out of the converter. Copper with a
-     * ground plane between it and the trace does not count, and also not an
-     * inductor pad on the net of the trace. It is 0 for a trace in the area of
-     * the inductor without a ground plane between them. If no copper counts,
-     * set none_found. The feedback trace is all copper of the subject net,
-     * which is never the output net of the converter. For a converter that
+    /* mm, min: Smallest distance from the feedback trace to the switch node and
+     * the inductor, without the fan-out of the converter. Copper with a ground
+     * plane between it and the trace does not count. It is 0 for a trace in the
+     * area of the inductor without a ground plane between them. If no copper
+     * counts, set none_found. The feedback trace is all copper of the subject
+     * net, which is never the output net of the converter. For a converter that
      * senses on its output net, use CP_OBL_GENERAL_PERSON_CHECK. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
     /* mm, max: Longest straight distance from the copper of an oscillator pad
@@ -252,8 +253,8 @@ typedef enum {
      * ground plane. It is 0 if a part of that copper is not above the plane.
      * Without a plane, set absent. */
     CP_OBL_OSCILLATOR_PLANE_EDGE_DISTANCE,
-    /* mm, min: Smallest distance from the oscillator copper to a connector.
-     * If there is none, set none_found. */
+    /* mm, min: Smallest distance from the oscillator copper to the area of a
+     * connector. If there is none, set none_found. */
     CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
     /* count, max: Gaps in the ground plane of the oscillator beneath it. No
      * plane at all is one gap. Oscillator copper past the outer edge of the
@@ -270,9 +271,10 @@ typedef enum {
      * none_found. */
     CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
     /* mm, max: Longest minus shortest routed length in the group. Each routed
-     * length here and below is as KiCad measures it for its rule "length".
-     * Each net of the obligation is one member of the group, so a length
-     * through a part in series is not added. */
+     * length here and below is as KiCad measures it for its rule "length". Each
+     * net of the obligation, but not a net with CP_OBL_ROLE_REFERENCE, is one
+     * member of the group, so a length through a part in series is not
+     * added. */
     CP_OBL_MATCHING_GROUP_SPREAD,
     /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
@@ -370,35 +372,44 @@ typedef enum {
      * CP_OBL_CURRENT_DENSITY for the same current. */
     CP_OBL_CURRENT_COPPER_WIDTH,
     /* count, min: Vias in parallel at the layer change of the current with the
-     * fewest vias. Without a layer change, set none_found. */
+     * fewest vias. Without a layer change, set none_found. The vias do not
+     * always share the current equally, so always use it with
+     * CP_OBL_CURRENT_DENSITY for the same current. */
     CP_OBL_CURRENT_VIA_COUNT,
     /* V, max: Voltage drop along the path of the current, with the resistance
-     * of the copper at its highest temperature. Calculate this temperature
-     * from CP_OBL_INPUT_CURRENT and CP_OBL_INPUT_AMBIENT of this obligation.
-     * The note gives it. */
+     * of the copper at its highest temperature. Calculate this temperature from
+     * CP_OBL_INPUT_CURRENT and CP_OBL_INPUT_AMBIENT of this obligation. Give
+     * the peak current for this rule, which makes the temperature an upper
+     * bound. The note gives it. */
     CP_OBL_CURRENT_VOLTAGE_DROP,
     /* A/mm2, max: Highest current density in the path of the current, in all
-     * its parallel branches. The resistance of each branch gives its part of
-     * the current. If the check cannot calculate this, it is incomplete. */
+     * its parallel branches and in the plating of its vias. The resistance of
+     * each branch gives its part of the current. If the check cannot calculate
+     * this, it is incomplete. */
     CP_OBL_CURRENT_DENSITY,
     /* degC, max: Highest calculated temperature of the copper in the path of
      * the current, from the inputs of this obligation only.
      * CP_OBL_INPUT_AMBIENT includes the heat of parts and of other traces. */
     CP_OBL_CURRENT_TEMPERATURE,
-    /* count, min: Vias that connect to a plane and have their center inside the
-     * thermal pad. */
+    /* count, min: Vias that connect to a plane on another layer than the
+     * thermal pad and have their center inside the thermal pad. */
     CP_OBL_HEAT_PAD_VIAS,
-    /* mm2, min: Largest connected area of one plane that a via in the thermal
-     * pad reaches. It is 0 without such a via. */
+    /* mm2, min: Largest connected area of one plane, on another layer than the
+     * thermal pad, that a via in the thermal pad reaches. It is 0 without such
+     * a via. Copper behind a neck that is narrower than the smaller side of the
+     * thermal pad does not count. */
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area on the layer of the subject pin that connects to
      * this pin on that layer. If the subject is a part, it is the area at its
      * thermal pad, or at its largest pad without one. The copper that only its
      * other pins connect to does not count. If more than one pad is the
-     * largest, give the smallest area. For a plated pin, use the layer with
-     * the largest area. */
+     * largest, give the smallest area. Count the pad, and the filled copper
+     * that touches it directly or through its spokes. A trace, and copper
+     * behind a trace or behind a neck that is narrower than the smaller side of
+     * the pad, do not count, because they do not cool the part. For a plated
+     * pin, use the layer with the largest area. */
     CP_OBL_HEAT_COPPER_AREA,
-    /* mm, min: Smallest distance from the pads of the hot part to the
+    /* mm, min: Smallest distance from the area of the hot part to the
      * courtyard, or to the pads without a courtyard, of the parts with
      * CP_OBL_ROLE_AWAY_FROM: electrolytic capacitors and precision parts. The
      * obligation lists them, because a board does not show what they are. */
@@ -441,7 +452,8 @@ typedef enum {
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
-     * they overlap. */
+     * they overlap. Always use it, and CP_OBL_ISOLATION_CREEPAGE, with
+     * CP_OBL_ISOLATION_BRIDGES. */
     CP_OBL_ISOLATION_CLEARANCE,
     /* mm, min: Smallest distance along the surface between the two sides. */
     CP_OBL_ISOLATION_CREEPAGE,
@@ -451,11 +463,11 @@ typedef enum {
     CP_OBL_ISOLATION_BRIDGES,
     /* count, max: Sense lines that do not start on the pad of the sense
      * resistor. A sense line, here and below, is the copper from a pin with
-     * CP_OBL_ROLE_SERVES back to the pad with CP_OBL_ROLE_SUBJECT, also
-     * through resistors in series. It starts on the pad only if it touches no
-     * other copper of the net of this pad before it, such as the copper of the
-     * load current. Copper without load current, such as a second sense line,
-     * does not count. */
+     * CP_OBL_ROLE_SERVES back to the pad with CP_OBL_ROLE_SUBJECT, also through
+     * resistors in series. It starts on the pad only if it touches no other
+     * copper of the net of this pad before it, such as the copper of the load
+     * current. Copper that connects only to pins with CP_OBL_ROLE_SERVES, also
+     * through resistors in series, does not count. */
     CP_OBL_SENSE_OFF_PAD_STARTS,
     /* mm, max: Length of a sense line that does not run side by side with the
      * other one: the larger length of the two lines. "Side by side" is as for
@@ -522,7 +534,8 @@ typedef enum {
                                   * a net only, use it for each path from pad to
                                   * pad, also to a load without much current.
                                   * The evidence says if it is the RMS or the
-                                  * peak value. Heat needs the RMS value. */
+                                  * peak value. Heat needs the RMS value, and
+                                  * the voltage drop the peak value. */
     CP_OBL_INPUT_POWER = 1,      /* W, of the subject. */
     CP_OBL_INPUT_AMBIENT = 2,    /* degC, at the subject: the air, and an upper
                                   * bound for the heat of all other parts and
@@ -743,8 +756,9 @@ typedef struct {
  * be in this range also with their stated error. A waiver of a failure needs a
  * complete measurement: it has no effect with skipped, object_missing,
  * incomplete, estimate or outside_model, or if examined is 0, because a worse
- * value is then possible. Complete the check first. Both hashes are 0 for the
- * other kinds. */
+ * value is then possible. Complete the check first. If this is not possible,
+ * an engineer can only remove the obligation. Both hashes are 0 for the other
+ * kinds. */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
@@ -785,9 +799,12 @@ typedef struct {
  * record replaced. For a waiver, it also compares the cryptographic hash of the
  * board in its record with that of the current board.
  *
- * has_all: the set has each signed decision to accept an obligation or to
- * adopt a profile that is still in force. Thus a release finds a decision that
- * somebody deleted from the file together with its obligation or limit. */
+ * has_all: the set has the last signed decision to accept each obligation, and
+ * the last one to adopt a profile, until a later record replaces it. This
+ * includes a decision for an earlier design. Its proof has ended, but it must
+ * stay in the set until an engineer decides again. Thus a release finds a
+ * decision that somebody deleted from the file together with its obligation or
+ * limit. */
 typedef struct CpOblSet CpOblSet;
 typedef struct {
     void *context;
@@ -868,9 +885,11 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
  *   all decisions about it. It stays, as one of the origin that is left or of
  *   an agent, until somebody who may do so removes it.
  * - Each identity that this round did not give is then 0.
- * - The proof of each decision about an obligation ends when the round begins.
- *   Call cp_obl_verify after the round: the authority proves the decisions
- *   again only for the same design_hash.
+ *
+ * The set is not derived from the begin of a round to its end, and the proof of
+ * each decision about an obligation ends at the begin. Call cp_obl_verify after
+ * the round: the authority proves the decisions again only for the same
+ * design_hash.
  *
  * design_hash is never 0. It is a hash of all that the two read: the parts,
  * values, pins and nets, the positions of locked parts, and the complete
@@ -1130,7 +1149,9 @@ typedef struct {
     uint64_t board_hash;
     uint64_t basis;
     size_t examined;       /* The number of items that were searched, such as
-                            * the traces of the net. No PASS if it is 0. */
+                            * the traces of the net. No PASS if it is 0. If
+                            * absent is set, the objects that need the absent
+                            * thing also count, so it is at least 1. */
     size_t skipped;        /* Items that were not compared. No PASS if > 0. */
     bool object_missing;   /* An object of the obligation is not there. */
     bool absent;           /* What the rule needs is not on the board, such as
