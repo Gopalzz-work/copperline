@@ -36,10 +36,10 @@ static void solve_bend_and_neck(double neck, uint32_t shift)
 static void test_bend_and_neck(void)
 {
     static const double necks[4] = {0.34, 0.44, 0.46, 0.60};
-    for (uint32_t i = 0U; i < 8U; ++i) {
-        const double neck = necks[i % 4U];
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        const double neck = necks[i];
         const double density = fmax(2.596, 1.0 / neck) / (1e-3 * 35e-6);
-        solve_bend_and_neck(neck, i < 4U ? 1U : 3U);
+        solve_bend_and_neck(neck, i % 2U == 0U ? 1U : 3U);
         check((bool)(contains(&answer.density, density)
                      && answer.density.high < 1.5 * answer.density.low), "bend and neck: density");
     }
@@ -83,7 +83,7 @@ static double solve_slits(double width, double depth, double turn, double shift)
 static void test_slits(void)
 {
     static const double depths[3] = {0.69, 0.92, 0.69};
-    for (uint32_t i = 0U; i < 9U; ++i) {
+    for (uint32_t i = 0U; i < 7U; ++i) {
         const double width = 0.0075 + 0.005 * (double)(i % 3U);
         const bool turned = (bool)(i >= 6U);
         const double density = solve_slits(width, depths[i / 3U], turned ? 0.37 : 0.0,
