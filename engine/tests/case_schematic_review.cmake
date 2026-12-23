@@ -84,6 +84,44 @@ cp_part_find("${out}" "edited twice" parts -- id switch
   edited_after_generation ON)
 same_file(edited edited-3 "${local_file}" "edited twice")
 
+# Git or an editor on Windows changes the line ends of the files. That is not an
+# edit: no hash and no byte of the new project changes. A single carriage return
+# between two words does not join them, and one in a string is refused.
+string(ASCII 13 return)
+file(COPY "${base}/edited/" DESTINATION "${base}/lines")
+cp_schem_edit("${base}/lines/${local_file}" "(in_bom yes)" "(in_bom${return}yes)")
+foreach(source IN ITEMS first edited lines)
+  generate("${source}: line feeds" 0 "${source}" "${plan}" --output
+    "${base}/${source}-lf")
+  string(JSON wanted GET "${out}" parts)
+  file(COPY "${base}/${source}/" DESTINATION "${base}/${source}-crlf")
+  foreach(name IN ITEMS ${local_file} copperline-generated.kicad_sym
+      copperline-schematic.json sym-lib-table)
+    cp_schem_read("${base}/${source}/${name}" text style)
+    cp_assert_eq("${style}" "LF" "${source}: ${name}")
+    if(name MATCHES "json$")
+      string(APPEND text "\n")
+    endif()
+    cp_schem_write("${base}/${source}-crlf/${name}" "${text}" CRLF)
+  endforeach()
+  generate("${source}: CRLF" 0 "${source}-crlf" "${plan}" --output
+    "${base}/${source}-from-crlf")
+  string(JSON parts GET "${out}" parts)
+  cp_assert_eq("${parts}" "${wanted}" "${source}: parts after CRLF")
+  cp_schem_same_files("${base}/${source}-lf" "${base}/${source}-from-crlf"
+    "${source}: files after CRLF")
+endforeach()
+same_file(first first-from-crlf "${local_file}" "CRLF")
+same_file(edited edited-from-crlf "${local_file}" "CRLF of an edit")
+cp_schem_edit("${base}/edited-from-crlf/${local_file}" "(in_bom yes)"
+  "(in_bom\nyes)")
+same_file(edited-from-crlf lines-lf "${local_file}" "a carriage return")
+cp_schem_edit("${base}/lines/${local_file}" "A person reviewed this symbol"
+  "A person${return}reviewed this symbol")
+preview("a line end in a string" lines "${plan}" local_symbol)
+cp_part_find("${out}" "a line end in a string" changes items -- item
+  local_symbol current unsupported_symbol)
+
 # No change needs no decision.
 generate("nothing to review" 2 first "${plan}" --output "${base}/none"
   --local-symbols replace --review fnv1a64:0000000000000000)

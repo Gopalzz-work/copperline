@@ -81,7 +81,7 @@ static bool destination_ok(const Stage *s)
     if (cp_guard_is_inside(run->previous, s->parent_path)
         || cp_guard_in_libraries(&run->check.toolchain, s->parent_path)) {
         return cp_schem_refuse(&run->error, "invalid_destination", s->base,
-            "The output must be outside the previous revision and outside the KiCad libraries.");
+            "The output must be outside the previous revision and outside the KiCad libraries. A library directory or table that cannot be read gives the same result.");
     }
     return true;
 }
@@ -104,9 +104,17 @@ static bool open_stage(Stage *s, const char *output)
     if (!names_ok(s, output) || !destination_ok(s)) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(s->parent_path, "COPPERLINE_TEST_PARENT_SWAP");
+#endif
     if (!cp_platform_dir_open(&s->parent, s->parent_path)) {
         return io_error(s->run, "write_failed", s->base,
                         "The parent directory cannot be opened.");
+    }
+    if (!cp_guard_opened(&s->parent)) {
+        (void)cp_platform_dir_close(&s->parent);
+        return io_error(s->run, "write_failed", s->base,
+                        "The parent directory changed after the check of the destination.");
     }
     if (cp_platform_stage_create(&s->parent, s->stage_name, s->stage_path,
                                  &s->stage, &s->owned) != CP_DIR_OK) {
@@ -523,11 +531,27 @@ static void draw_parts(Stage *s)
 
 /* Manifest */
 
+static const char *const manifest_name = "copperline-schematic.json";
+
+bool cp_schem_manifest_fits(CpSchemRun *run, size_t bytes)
+{
+    const size_t reserve = (size_t)CP_SCHEM_MANIFEST_RESERVE;
+    CpSink sink;
+    if (run == NULL) {
+        return false;
+    }
+    cp_sink_buffer(&sink, run->manifest, sizeof run->manifest);
+    return (bool)((cp_schem_manifest_write(run, &sink)
+                   && !cp_sink_overflowed(&sink) && bytes >= reserve
+                   && sink.len <= bytes - reserve)
+                  || cp_schem_limit(&run->error, manifest_name));
+}
+
 static bool write_manifest(Stage *s)
 {
     CpSchemRun *run = s->run;
     CpSink sink;
-    static const char name[] = "copperline-schematic.json";
+    const char *name = manifest_name;
     cp_sink_buffer(&sink, run->manifest, sizeof run->manifest);
     size_t length = 0U;
     if (!cp_schem_manifest_write(run, &sink) || cp_sink_overflowed(&sink)) {

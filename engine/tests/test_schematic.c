@@ -5,6 +5,7 @@
 #include <string.h>
 #include "schem_harness.h"
 #include "../src/library_convert.h"
+#include "../src/library_guard.h"
 #include "../src/schem_values.h"
 #include "../src/schem_run.h"
 #include "../src/text.h"
@@ -608,6 +609,82 @@ static void test_old_manifest(TestState *state)
                "manifest null");
 }
 
+/* A manifest that is larger than one tree, with text of many nodes, is read.
+ * Each list has its own limit, and the lists can have any order. */
+static void test_large_manifest(TestState *state)
+{
+    static char text[1048576];
+    static const char *const sections[] = {"kept_symbols", "parts"};
+    static const struct {
+        unsigned kept;
+        unsigned parts;
+        const char *end;
+        bool good;
+    } cases[] = {
+        {64U, 64U, "}", true}, {65U, 1U, "}", false}, {1U, 65U, "}", false},
+        {0U, 0U, "}", true}, {1U, 1U, ",\"parts\":[]}", false},
+        {1U, 1U, ",\"kept_symbols\":[]}", false},
+        {1U, 1U, ",\"schema\":\"copperline.schematic-manifest.v1\"}", false},
+        {1U, 1U, ",\"later\":{\"parts\":[1],\"schema\":2}}", true},
+        {1U, 1U, ",\"later\":\"a\\u0000\"}", false}, {1U, 1U, "", false},
+        {1U, 1U, "} 1", false}};
+    CpJsonTree *tree = &harness.work.tree;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const unsigned counts[] = {cases[i].kept, cases[i].parts};
+        CpText out;
+        cp_text_init(&out, text, sizeof text);
+        cp_text_add(&out, "{\"components\":[0");
+        for (unsigned k = 0U; k < 30000U; ++k) {
+            cp_text_add(&out, ",{\"a\":\"b\"}");
+        }
+        cp_text_add(&out, "]");
+        for (size_t s = 0U; s < 2U; ++s) {
+            cp_text_add(&out, ",\"");
+            cp_text_add(&out, sections[s]);
+            cp_text_add(&out, "\":[");
+            for (unsigned k = 0U; k < counts[s]; ++k) {
+                cp_text_add(&out, k > 0U ? "," : "");
+                cp_text_add(&out, "{\"id\":\"p");
+                cp_text_uint(&out, k);
+                cp_text_add(&out, "\",\"manufacturer\":\"m\","
+                    "\"orderable_id\":\"o\",\"origin\":\"kept\","
+                    "\"library_id\":\"L:o\",\"content_hash\":\"a\","
+                    "\"definition_hash\":\"b\",\"generated_hash\":null,"
+                    "\"miss_basis\":null,\"evidence\":{\"x\":[{}]}}");
+            }
+            cp_text_add(&out, "]");
+        }
+        cp_text_add(&out, ",\"schema\":\"copperline.schematic-manifest.v1\"");
+        cp_text_add(&out, cases[i].end);
+        bool read = (bool)(!out.failed
+            && cp_schem_old_load(text, out.len, tree, &old_manifest));
+        check_cond(state, read == cases[i].good
+                   && (!read || (old_manifest.count
+                                 == (size_t)counts[0] + counts[1]
+                       && (counts[0] == 0U || old_manifest.parts[0].unused)
+                       && (counts[1] == 0U
+                           || !old_manifest.parts[counts[0]].unused))),
+                   cases[i].end);
+    }
+}
+
+/* The check of the size is before the first file. */
+static void test_manifest_budget(TestState *state)
+{
+    static CpSchemRun run;
+    CpSink sink;
+    static char text[65536];
+    cp_sink_buffer(&sink, text, sizeof text);
+    check_cond(state, cp_schem_manifest_write(&run, &sink), "budget: write");
+    size_t need = sink.len + (size_t)CP_SCHEM_MANIFEST_RESERVE;
+    check_cond(state, cp_schem_manifest_fits(&run, need), "budget: fits");
+    check_cond(state, !cp_schem_manifest_fits(&run, need - 1U)
+               && strcmp(run.error.error.reason, "limit_exceeded") == 0
+               && strcmp(run.error.subject, "copperline-schematic.json") == 0,
+               "budget: one byte too many");
+    check_cond(state, !cp_schem_manifest_fits(&run, 0U), "budget: reserve");
+}
+
 /* Derived symbols. KiCad gives the values of the lowest link, an empty standard
  * field takes the value of the base, and a new field is before the first unit. */
 static const char derived_library[] =
@@ -794,48 +871,157 @@ static void test_differences(TestState *state)
                "difference: broken");
 }
 
-/* A long value ends at a complete character, and the count goes on after the
- * last stored item. */
+/* One line of the list, or NULL. */
+static const CpSymbolDifference *find_difference(const char *item)
+{
+    for (size_t i = 0U; i < found_differences.stored; ++i) {
+        if (strcmp(found_differences.items[i].item, item) == 0) {
+            return &found_differences.items[i];
+        }
+    }
+    return NULL;
+}
+
+static bool compare_symbols(const char *left, const char *right)
+{
+    static CpDiffWork work;
+    const CpSymbolText before = {left, strlen(left)};
+    const CpSymbolText after = {right, strlen(right)};
+    return cp_symbol_differences(&before, &after, &work, &found_differences);
+}
+
+static void put_long(char *out, size_t cap, bool field, const char *value)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, field ? "(symbol \"P\" (property \"Note\" \""
+                             : "(symbol \"P\" (note \"");
+    cp_text_add(&text, value);
+    cp_text_add(&text, field ? "\" (at 0 0 0)))" : "\"))");
+}
+
+/* A difference at each place of a long value is in the list with the text
+ * around it. A list with a value that was cut is not complete. */
+static void test_long_differences(TestState *state)
+{
+    static char left[8192];
+    static char right[8192];
+    static char value[2001];
+    static const size_t places[] = {0U, 1U, 39U, 100U, 160U, 253U, 254U, 255U,
+        256U, 257U, 900U, 1990U, 1998U};
+    for (size_t form = 0U; form < 2U; ++form) {
+        const char *item = form == 0U ? "field value Note" : "statement note";
+        for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+            for (size_t k = 0U; k < 2000U; k += 2U) {
+                (void)memcpy(&value[k], "\xC3\x96", 2U);
+            }
+            size_t at = places[i] - places[i] % 2U;
+            (void)memcpy(&value[at], "AB", 2U);
+            put_long(left, sizeof left, form == 0U, value);
+            (void)memcpy(&value[at], "YZ", 2U);
+            put_long(right, sizeof right, form == 0U, value);
+            const CpSymbolDifference *d = compare_symbols(left, right)
+                ? find_difference(item) : NULL;
+            check_cond(state, d != NULL && d->excerpt
+                       && found_differences.count == 1U
+                       && !found_differences.complete
+                       && strstr(d->before, "AB") != NULL
+                       && strstr(d->after, "YZ") != NULL
+                       && strstr(d->after, "...") != NULL
+                       && cp_utf8_valid(d->before, strlen(d->before))
+                       && cp_utf8_valid(d->after, strlen(d->after)), item);
+        }
+    }
+    /* The longest value that stays complete, and one more byte. */
+    for (size_t length = 255U; length < 257U; ++length) {
+        (void)memset(value, 'x', length);
+        value[length] = '\0';
+        put_long(left, sizeof left, true, "");
+        put_long(right, sizeof right, true, value);
+        const CpSymbolDifference *d = compare_symbols(left, right)
+            ? find_difference("field value Note") : NULL;
+        bool whole = (bool)(length == 255U);
+        check_cond(state, d != NULL && d->excerpt != whole
+                   && found_differences.complete == whole
+                   && (strcmp(d->after, value) == 0) == whole,
+                   "difference: longest value");
+    }
+    /* White space before the difference does not hide the difference. */
+    (void)snprintf(value, sizeof value, "%1500s", "");
+    (void)snprintf(left, sizeof left, "(symbol \"P\" (note 1 %s2))", value);
+    (void)snprintf(right, sizeof right, "(symbol \"P\" (note 1 3))");
+    const CpSymbolDifference *d = compare_symbols(left, right)
+        ? find_difference("statement note") : NULL;
+    check_cond(state, d != NULL && strstr(d->before, "2))") == NULL
+               && strstr(d->before, "2)") != NULL
+               && strcmp(d->after, "(note 1 3)") == 0,
+               "difference: after white space");
+}
+
+/* A repeated statement or field is compared with the one at its place. */
+static void test_repeated_differences(TestState *state)
+{
+    static const char base[] = "(symbol \"P\" (note 1) (note 2)"
+        " (property \"F\" \"a\") (property \"F\" \"b\"))";
+    static const struct {
+        const char *after;
+        const char *item; /* NULL for no difference. */
+        const char *left;
+        const char *right;
+    } cases[] = {
+        {"(symbol \"P\" (note  1) (note 2) (property \"F\" \"a\") (property \"F\" \"b\"))",
+         NULL, "", ""},
+        {"(symbol \"P\" (note 1) (note 3) (property \"F\" \"a\") (property \"F\" \"b\"))",
+         "statement note", "(note 2)", "(note 3)"},
+        {"(symbol \"P\" (note 1) (property \"F\" \"a\") (property \"F\" \"b\"))",
+         "statement note", "(note 2)", ""},
+        {"(symbol \"P\" (note 1) (note 2) (note 2) (property \"F\" \"a\") (property \"F\" \"b\"))",
+         "statement note", "", "(note 2)"},
+        {"(symbol \"P\" (note 1) (note 2) (property \"F\" \"a\") (property \"F\" \"c\"))",
+         "field value F", "b", "c"},
+        {"(symbol \"P\" (note 1) (note 2) (property \"F\" \"a\"))",
+         "field value F", "b", ""}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        bool read = compare_symbols(base, cases[i].after);
+        const CpSymbolDifference *d = cases[i].item == NULL ? NULL
+            : find_difference(cases[i].item);
+        check_cond(state, read && found_differences.complete
+                   && (cases[i].item == NULL
+                       ? found_differences.count == 0U
+                       : d != NULL && strcmp(d->before, cases[i].left) == 0
+                           && strcmp(d->after, cases[i].right) == 0),
+                   cases[i].after);
+    }
+}
+
+/* The count goes on after the last stored item. */
 static void test_difference_limits(TestState *state)
 {
     static char left[65536];
     static char right[65536];
-    static CpDiffWork work;
     CpText a;
     CpText b;
-    cp_text_init(&a, left, sizeof left);
-    cp_text_init(&b, right, sizeof right);
-    cp_text_add(&a, "(symbol \"P\"");
-    cp_text_add(&b, "(symbol \"P\"");
-    for (unsigned i = 0U; i < 130U; ++i) {
-        cp_text_add(&a, "(property \"F");
-        cp_text_uint(&a, i);
-        cp_text_add(&a, "\" \"");
-        cp_text_add(&b, "(property \"F");
-        cp_text_uint(&b, i);
-        cp_text_add(&b, "\" \"b");
-        for (unsigned k = 0U; k < 100U; ++k) {
-            cp_text_add(&a, "\xC3\x96");
-            cp_text_add(&b, "\xC3\x96");
+    for (unsigned fields = 128U; fields < 131U; ++fields) {
+        cp_text_init(&a, left, sizeof left);
+        cp_text_init(&b, right, sizeof right);
+        cp_text_add(&a, "(symbol \"P\"");
+        cp_text_add(&b, "(symbol \"P\"");
+        for (unsigned i = 0U; i < fields; ++i) {
+            cp_text_add(&a, "(property \"F");
+            cp_text_uint(&a, i);
+            cp_text_add(&a, "\" \"a\")");
+            cp_text_add(&b, "(property \"F");
+            cp_text_uint(&b, i);
+            cp_text_add(&b, "\" \"b\")");
         }
-        cp_text_add(&a, "\")");
-        cp_text_add(&b, "\")");
+        cp_text_add(&a, ")");
+        cp_text_add(&b, ")");
+        check_cond(state, !a.failed && !b.failed && compare_symbols(left, right)
+                   && found_differences.count == fields
+                   && found_differences.stored == (size_t)CP_DIFF_LIST_CAP
+                   && found_differences.complete == (fields == 128U),
+                   "difference: list limit");
     }
-    cp_text_add(&a, ")");
-    cp_text_add(&b, ")");
-    const CpSymbolText before = {left, a.len};
-    const CpSymbolText after = {right, b.len};
-    CpSymbolDifferences *found = &found_differences;
-    check_cond(state, !a.failed && !b.failed
-               && cp_symbol_differences(&before, &after, &work, found)
-               && found->count == 130U
-               && found->stored == (size_t)CP_DIFF_LIST_CAP,
-               "difference: list limit");
-    const char *value = found->items[0].before;
-    size_t length = strlen(value);
-    check_cond(state, length > 3U && cp_utf8_valid(value, length)
-               && strcmp(&value[length - 3U], "...") == 0,
-               "difference: long value");
 }
 
 /* The definition of the sheets is compared with the text of the library. Each
@@ -1009,7 +1195,18 @@ static void test_amounts(TestState *state)
         {"12345", CP_AMOUNT_OHM, "12.345k"},
         {"1e-7", CP_AMOUNT_FARAD, "100n"},
         {"0.0000047", CP_AMOUNT_FARAD, "4.7u"},
-        {"4.699999999999999e-6", CP_AMOUNT_FARAD, "4.699999999999999u"},
+        /* One unit in the last place of a double is noise, and two are not. */
+        {"9.999999999999999e-06", CP_AMOUNT_FARAD, "10u"},
+        {"0.000009999999999999999", CP_AMOUNT_FARAD, "10u"},
+        {"1.0000000000000001e-07", CP_AMOUNT_FARAD, "100n"},
+        {"0.30000000000000004", CP_AMOUNT_OHM, "300m"},
+        {"4.699999999999999e-6", CP_AMOUNT_FARAD, "4.7u"},
+        {"0.1000000000000000055511151231257827", CP_AMOUNT_OHM, "100m"},
+        {"4.699999999999998e-6", CP_AMOUNT_FARAD, "4.699999999999998u"},
+        {"0.30000000000000010", CP_AMOUNT_OHM, "300.0000000000001m"},
+        {"1.234567890123457", CP_AMOUNT_OHM, "1.234567890123457"},
+        {"0.3000000000000001", CP_AMOUNT_OHM, "300.0000000000001m"},
+        {"0.300000000000001", CP_AMOUNT_OHM, "300.000000000001m"},
         {"5e-13", CP_AMOUNT_FARAD, "0.5p"},
         {"2.5e-14", CP_AMOUNT_FARAD, "0.025p"},
         {"1e12", CP_AMOUNT_OHM, "1000G"},
@@ -1021,12 +1218,13 @@ static void test_amounts(TestState *state)
     CpAmount amount;
     CpAmount other;
     char text[CP_NAME_CAP];
+    size_t rest = 0U;
     for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
         check_cond(state, cp_amount_from_number(good[i].number, good[i].unit,
                                                 &amount)
                    && cp_amount_write(&amount, text), good[i].number);
         check_text(state, text, good[i].text, good[i].number);
-        check_cond(state, cp_amount_from_text(text, &other)
+        check_cond(state, cp_amount_from_text(text, &other, &rest)
                    && cp_amount_same(&amount, &other), good[i].text);
     }
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
@@ -1035,36 +1233,88 @@ static void test_amounts(TestState *state)
     }
 }
 
-/* Two texts of the same value, and texts that are not equal. */
+/* Two texts of a value. EQUAL needs the same amount and the same rest. A rest
+ * that only one text has is not compared, and it is never EQUAL. */
 static void test_amount_texts(TestState *state)
 {
     static const struct {
         const char *left;
         const char *right;
-        bool same;
+        CpStatementResult result;
     } pairs[] = {
-        {"4k7", "4.7k", true}, {"4R7", "4.7", true}, {"0R1", "100m", true},
-        {"10k 1%", "10 k\xCE\xA9", true}, {"10K", "10000 ohm", true},
-        {"100nF", "0.1 uF/50V", true}, {"1\xC2\xB5" "F", "1\xCE\xBC", true},
-        {"10kOhm", "10k\xE2\x84\xA6", true}, {"10 1%", "10", true},
-        {"10kohms", "10k", true}, {"1000p", "1n", true}, {"1mH", "1m", true},
-        {"10k", "10", false}, {"10m", "10M", false}, {"10nF", "10nH", false},
-        {"4k7", "4k75", false}, {"1.5k", "1.5M", false},
-        {"16MHz", "16M\xCE\xA9", false}, {"0", "1", false}};
+        {"4k7", "4.7k", CP_STATEMENT_EQUAL}, {"4R7", "4.7", CP_STATEMENT_EQUAL},
+        {"0R1", "100m", CP_STATEMENT_EQUAL}, {"10K", "10000 ohm", CP_STATEMENT_EQUAL},
+        {"10kOhm", "10k\xE2\x84\xA6", CP_STATEMENT_EQUAL},
+        {"10k ohm", "10 k\xCE\xA9", CP_STATEMENT_EQUAL},
+        {"1\xC2\xB5" "F", "1\xCE\xBC", CP_STATEMENT_EQUAL},
+        {"10kohms", "10k", CP_STATEMENT_EQUAL}, {"1000p", "1n", CP_STATEMENT_EQUAL},
+        {"1mH", "1m", CP_STATEMENT_EQUAL}, {"10k ", "10k/", CP_STATEMENT_EQUAL},
+        {"10k", "10", CP_STATEMENT_NOT_COMPARED}, {"10m", "10M", CP_STATEMENT_NOT_COMPARED},
+        {"10nF", "10nH", CP_STATEMENT_NOT_COMPARED}, {"4k7", "4k75", CP_STATEMENT_NOT_COMPARED},
+        {"1.5k", "1.5M", CP_STATEMENT_NOT_COMPARED}, {"0", "1", CP_STATEMENT_NOT_COMPARED},
+        {"16MHz", "16M\xCE\xA9", CP_STATEMENT_NOT_COMPARED},
+        /* Tolerance, voltage, power and current, in each notation. */
+        {"100nF 16V", "100n/50V", CP_STATEMENT_NOT_COMPARED},
+        {"100nF 50V", "0.1 uF/50 V", CP_STATEMENT_EQUAL},
+        {"1u 6V3", "1uF, 6.3V", CP_STATEMENT_EQUAL}, {"1u 1kV", "1u 1000V", CP_STATEMENT_EQUAL},
+        {"1u 6V3", "1u 6V4", CP_STATEMENT_NOT_COMPARED},
+        {"10k 1%", "10k 5%", CP_STATEMENT_NOT_COMPARED},
+        {"10k 1%", "10k\xC2\xB1" "1.0 %", CP_STATEMENT_EQUAL},
+        {"10k +/-1%", "10k +-1%", CP_STATEMENT_EQUAL},
+        {"10k 1% 1/4W", "10k 250mW 1%", CP_STATEMENT_EQUAL},
+        {"10k 1/4W", "10k/1/2W", CP_STATEMENT_NOT_COMPARED},
+        {"10k 1/4 W", "10k 0.25W", CP_STATEMENT_EQUAL},
+        {"10k 1/16W", "10k 62.5mW", CP_STATEMENT_EQUAL},
+        {"1m 2A", "1m 2000mA", CP_STATEMENT_EQUAL}, {"1m 2A", "1m 2V", CP_STATEMENT_NOT_COMPARED},
+        {"10/50V", "10 50V", CP_STATEMENT_EQUAL}, {"1/50V", "1 50V", CP_STATEMENT_EQUAL},
+        {"1/5%", "1 5%", CP_STATEMENT_EQUAL}, {"1/50V", "1/16V", CP_STATEMENT_NOT_COMPARED},
+        {"10k 16V 25V", "10k 25V 16V", CP_STATEMENT_NOT_COMPARED},
+        /* Other words count by their bytes and in their order. */
+        {"100n X7R 0603", "100nF/X7R/0603", CP_STATEMENT_EQUAL},
+        {"100n X7R 50V", "100n 50V X7R", CP_STATEMENT_EQUAL},
+        {"100n X7R", "100n X5R", CP_STATEMENT_NOT_COMPARED},
+        {"100n X7R", "100n X7R 50V", CP_STATEMENT_NOT_COMPARED},
+        {"100n A B", "100n B A", CP_STATEMENT_NOT_COMPARED},
+        {"100n 0603", "100n 603", CP_STATEMENT_NOT_COMPARED},
+        {"10p \xC2\xB1" "0.5pF", "10p 0.5pF", CP_STATEMENT_NOT_COMPARED},
+        {"10k 16VDC", "10k 16V", CP_STATEMENT_NOT_COMPARED},
+        {"10k 1", "10k 1%", CP_STATEMENT_NOT_COMPARED},
+        {"1k a b c d e f g h i j k l m n o p q", "1k a b c d e f g h i j k l m n o p r", CP_STATEMENT_NOT_COMPARED},
+        {"1k a b c d e f g h i j k l m n o p q", "1k a b c d e f g h i j k l m n o p q", CP_STATEMENT_EQUAL},
+        /* Only one text has more than the amount. */
+        {"10k 1%", "10 k\xCE\xA9", CP_STATEMENT_AMOUNT_ONLY}, {"10 1%", "10", CP_STATEMENT_AMOUNT_ONLY},
+        {"100nF", "0.1 uF/50V", CP_STATEMENT_AMOUNT_ONLY}, {"100n X7R", "100n", CP_STATEMENT_AMOUNT_ONLY},
+        {"10k 1%", "11k", CP_STATEMENT_NOT_COMPARED},
+        /* A fraction is one number, and a rating needs its unit. */
+        {"1/4W", "1/2W", CP_STATEMENT_NOT_COMPARED}, {"1/4W", "0.25W", CP_STATEMENT_EQUAL},
+        {"1/8W", "125mW", CP_STATEMENT_EQUAL}, {"1/4", "0.25", CP_STATEMENT_EQUAL},
+        {"1/4W", "1/4", CP_STATEMENT_NOT_COMPARED}, {"5V", "5", CP_STATEMENT_NOT_COMPARED},
+        {"5V", "5000mV", CP_STATEMENT_EQUAL}, {"5V", "5A", CP_STATEMENT_NOT_COMPARED}};
     static const char *const bad[] = {"", "k", "10 MEG", "10kk", "4.k7",
-        "4.7k7", "1.", "CPT-R0603-10K", "10-1", "10 volts", "10RF"};
+        "4.7k7", "1.", "CPT-R0603-10K", "10-1", "10 volts", "10RF", "1m%",
+        "10/1W", "10/25", "1/3W", "1/0W", "1/2A", "1/4-1", "1/123456W",
+        "1/4WW", "4,7k", "5V1k"};
     CpAmount left;
     CpAmount right;
+    size_t a = 0U;
+    size_t b = 0U;
     for (size_t i = 0U; i < sizeof pairs / sizeof pairs[0]; ++i) {
-        check_cond(state, cp_amount_from_text(pairs[i].left, &left)
-                   && cp_amount_from_text(pairs[i].right, &right)
-                   && cp_amount_same(&left, &right) == pairs[i].same
-                   && cp_amount_same(&right, &left) == pairs[i].same,
-                   pairs[i].left);
+        const char *x = pairs[i].left;
+        const char *y = pairs[i].right;
+        check_cond(state, cp_amount_from_text(x, &left, &a)
+                   && cp_amount_from_text(y, &right, &b)
+                   && cp_value_match(&left, &x[a], &right, &y[b])
+                       == pairs[i].result
+                   && cp_value_match(&right, &y[b], &left, &x[a])
+                       == pairs[i].result, x);
     }
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
-        check_cond(state, !cp_amount_from_text(bad[i], &left), bad[i]);
+        check_cond(state, !cp_amount_from_text(bad[i], &left, &a), bad[i]);
     }
+    check_cond(state, !cp_amount_from_text(NULL, &left, &a)
+               && !cp_amount_from_text("1", &left, NULL)
+               && cp_value_match(&left, NULL, &left, "")
+                   == CP_STATEMENT_NOT_COMPARED, "amount: no text");
 }
 
 /* Part numbers and values of the circuit. The edits apply to U1 of the
@@ -1074,45 +1324,82 @@ static const struct {
     const char *circuit;  /* The statements of the circuit. */
     const char *reason;
     const char *value;
+    const char *result; /* A result in the report, or NULL. */
 } value_cases[] = {
-    {"", "\"manufacturer_part_number\": \"CPA201DR\"", "", "CPA201DR"},
-    {"", "\"manufacturer_part_number\": null", "", "CPA201DR"},
-    {"", "\"manufacturer_part_number\": \"LM2904P\"", "part_number_conflict", ""},
-    {"", "\"manufacturer_part_number\": \"cpa201dr\"", "part_number_conflict", ""},
+    {"", "\"manufacturer_part_number\": \"CPA201DR\"", "", "CPA201DR", NULL},
+    {"", "\"manufacturer_part_number\": null", "", "CPA201DR", NULL},
+    {"", "\"manufacturer_part_number\": \"LM2904P\"", "part_number_conflict", "", NULL},
+    {"", "\"manufacturer_part_number\": \"cpa201dr\"", "part_number_conflict", "", NULL},
     {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"LM2904P\", \"reason\": \"r\"}], ",
-     "\"manufacturer_part_number\": \"LM2904P\"", "", "CPA201DR"},
+     "\"manufacturer_part_number\": \"LM2904P\"", "", "CPA201DR", NULL},
     {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"LM2904P\", \"reason\": \"r\"}], ",
-     "\"manufacturer_part_number\": \"LM2904\"", "stale_override", ""},
+     "\"manufacturer_part_number\": \"LM2904\"", "stale_override", "", NULL},
     {"\"overrides\": [{\"field\": \"manufacturer_part_number\", \"circuit\": \"CPA201DR\", \"reason\": \"r\"}], ",
-     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", ""},
+     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", "", NULL},
     {"\"overrides\": [{\"field\": \"resistance\", \"circuit\": \"1\", \"reason\": \"r\"}], ",
-     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", ""},
-    {"", "\"resistance\": 10000", "", "10k"},
-    {"", "\"resistance\": 10000, \"display_resistance\": \"10k\xCE\xA9\", \"display_value\": \"10 k\"", "", "10k"},
-    {"", "\"resistance\": 10000, \"display_resistance\": \"11k\"", "value_conflict", ""},
-    {"", "\"resistance\": 10000, \"display_value\": \"10kF\"", "value_conflict", ""},
-    {"", "\"display_resistance\": \"10k\xCE\xA9\"", "", "10k\xCE\xA9"},
-    {"", "\"display_value\": \"any words\"", "", "any words"},
-    {"", "\"display_value\": \"a${b}\"", "unsupported_text", ""},
-    {"", "\"display_value\": \"10k\", \"display_frequency\": \"1MHz\"", "value_conflict", ""},
-    {"", "\"capacitance\": 1e-7", "", "100n"},
-    {"", "\"inductance\": 0.001", "", "1m"},
-    {"", "\"frequency\": 16000000, \"load_capacitance\": 1.8e-11", "", "16MHz"},
-    {"", "\"resistance\": -1", "unsupported_value", ""},
-    {"", "\"resistance\": 1, \"capacitance\": 1", "ambiguous_value", ""},
-    {"", "\"display_resistance\": \"1\", \"display_capacitance\": \"1\"", "ambiguous_value", ""},
-    {"\"value\": \"4k7 1%\", ", "\"resistance\": 4700", "", "4k7 1%"},
-    {"\"value\": \"4k7\", ", "\"resistance\": 4700, \"display_value\": \"4k7F\"", "value_conflict", ""},
+     "\"manufacturer_part_number\": \"CPA201DR\"", "unused_override", "", NULL},
+    {"", "\"resistance\": 10000", "", "10k", NULL},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"10k\xCE\xA9\", \"display_value\": \"10 k\"", "", "10k", NULL},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"11k\"", "value_conflict", "", NULL},
+    {"", "\"resistance\": 10000, \"display_value\": \"10kF\"", "value_conflict", "", NULL},
+    {"", "\"display_resistance\": \"10k\xCE\xA9\"", "", "10k\xCE\xA9", NULL},
+    {"", "\"display_value\": \"any words\"", "", "any words", NULL},
+    {"", "\"display_value\": \"a${b}\"", "unsupported_text", "", NULL},
+    {"", "\"display_value\": \"10k\", \"display_frequency\": \"1MHz\"", "value_conflict", "", NULL},
+    {"", "\"capacitance\": 1e-7", "", "100n", NULL},
+    {"", "\"inductance\": 0.001", "", "1m", NULL},
+    {"", "\"frequency\": 16000000, \"load_capacitance\": 1.8e-11", "", "16MHz", NULL},
+    {"", "\"resistance\": -1", "unsupported_value", "", NULL},
+    {"", "\"resistance\": 1, \"capacitance\": 1", "ambiguous_value", "", NULL},
+    {"", "\"display_resistance\": \"1\", \"display_capacitance\": \"1\"", "ambiguous_value", "", NULL},
+    {"\"value\": \"4k7 1%\", ", "\"resistance\": 4700", "", "4k7 1%",
+     "\"circuit\":\"4700\",\"project\":\"4k7 1%\",\"only_in\":\"project\",\"text\":\"1%\""},
+    {"\"value\": \"4k7\", ", "\"display_value\": \"4.7k / 1%\"", "", "4k7",
+     "\"circuit\":\"4.7k / 1%\",\"project\":\"4k7\",\"only_in\":\"circuit\",\"text\":\"1%\""},
+    {"\"value\": \"10k 5%\", ", "\"display_value\": \"10k 1%\"", "value_conflict", "", NULL},
+    {"\"value\": \"100n/50V\", ", "\"display_value\": \"100nF 16V\"", "value_conflict", "", NULL},
+    {"\"value\": \"100n/50V\", ", "\"capacitance\": 1e-7, \"display_value\": \"100nF 50 V\"", "", "100n/50V",
+     "\"value\":\"100nF 50 V\",\"result\":\"equal\""},
+    {"\"value\": \"1/2W\", ", "\"display_value\": \"1/4W\"", "value_conflict", "", NULL},
+    {"\"value\": \"10uF\", ", "\"capacitance\": 9.999999999999999e-06", "", "10uF",
+     "\"value\":\"9.999999999999999e-06\",\"result\":\"equal\""},
+    /* Without a value in the plan, the text of the circuit stays complete. */
+    {"", "\"resistance\": 10000, \"display_resistance\": \"10k 1%\"", "", "10k 1%",
+     "\"field\":\"resistance\",\"value\":\"10000\",\"result\":\"amount_only\""},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"10k\", \"display_value\": \"10k 1%\"", "", "10k 1%",
+     "\"value\":\"10k 1%\",\"result\":\"used\""},
+    {"", "\"display_resistance\": \"10k\", \"display_value\": \"10k 1%\"", "", "10k 1%", NULL},
+    {"", "\"resistance\": 10000, \"display_resistance\": \"10k 1%\", \"display_value\": \"10k 5%\"", "value_conflict", "", NULL},
+    {"", "\"resistance\": 11000, \"display_resistance\": \"10k 1%\"", "value_conflict", "", NULL},
+    {"", "\"resistance\": 10000, \"display_value\": \"10k ${x}\"", "unsupported_text", "", NULL},
+    {"\"overrides\": [{\"field\": \"display_value\", \"circuit\": \"10k 1%\", \"reason\": \"r\"}], ",
+     "\"resistance\": 10000, \"display_value\": \"10k 1%\"", "", "10k",
+     "\"value\":\"10k 1%\",\"result\":\"overridden\""},
+    {"\"value\": \"4k7\", ", "\"resistance\": 4700, \"display_value\": \"4k7F\"", "value_conflict", "", NULL},
     {"\"value\": \"4k7\", \"overrides\": [{\"field\": \"display_value\", \"circuit\": \"a${b}\", \"reason\": \"r\"}], ",
-     "\"display_value\": \"a${b}\"", "", "4k7"},
-    {"\"value\": \"4k7\", ", "\"resistance\": 4700.5", "value_conflict", ""},
-    {"\"value\": \"4k7\", ", "\"resistance\": 10000", "value_conflict", ""},
-    {"\"value\": \"4k7\", ", "\"display_value\": \"10k\"", "value_conflict", ""},
-    {"\"value\": \"4k7\", ", "\"capacitance\": 4700, \"resistance\": 4700", "", "4k7"},
-    {"\"value\": \"4k7F\", ", "\"capacitance\": 4700, \"resistance\": 4700", "value_conflict", ""},
+     "\"display_value\": \"a${b}\"", "", "4k7", NULL},
+    {"\"value\": \"4k7\", ", "\"resistance\": 4700.5", "value_conflict", "", NULL},
+    {"\"value\": \"4k7\", ", "\"resistance\": 10000", "value_conflict", "", NULL},
+    {"\"value\": \"4k7\", ", "\"display_value\": \"10k\"", "value_conflict", "", NULL},
+    {"\"value\": \"4k7\", ", "\"capacitance\": 4700, \"resistance\": 4700", "", "4k7", NULL},
+    {"\"value\": \"4k7F\", ", "\"capacitance\": 4700, \"resistance\": 4700", "value_conflict", "", NULL},
     {"\"value\": \"4k7\", \"overrides\": [{\"field\": \"resistance\", \"circuit\": \"10000\", \"reason\": \"r\"}], ",
-     "\"resistance\": 10000", "", "4k7"},
-    {"", "\"supplier_part_numbers\": {\"a\": [\"C1\"]}, \"voltage_rating_volts\": 50", "", "CPA201DR"}};
+     "\"resistance\": 10000", "", "4k7", NULL},
+    {"", "\"supplier_part_numbers\": {\"a\": [\"C1\"]}, \"voltage_rating_volts\": 50", "", "CPA201DR",
+     "\"value\":\"50\",\"result\":\"not_compared\""}};
+
+/* The part of the manifest with the components and the lists after them. */
+static bool in_manifest(const char *text)
+{
+    static CpSchemRun run;
+    static char manifest[262144];
+    CpSink sink;
+    run.design = harness.design;
+    cp_sink_buffer(&sink, manifest, sizeof manifest);
+    return (bool)(cp_schem_manifest_write(&run, &sink)
+                  && !cp_sink_overflowed(&sink)
+                  && strstr(manifest, text) != NULL);
+}
 
 static void test_values(TestState *state)
 {
@@ -1135,8 +1422,35 @@ static void test_values(TestState *state)
         if (reason[0] == '\0' && at >= 0) {
             check_text(state, harness.design.components[at].value,
                        value_cases[i].value, value_cases[i].circuit);
+            check_cond(state, value_cases[i].result == NULL
+                       || in_manifest(value_cases[i].result),
+                       value_cases[i].circuit);
         }
     }
+}
+
+/* A directory without an identity is protected only if there is an entry. */
+static void test_guard(TestState *state)
+{
+    char here[CP_PATH_CAP];
+    CpDirRef other;
+    cp_platform_dir_init(&other);
+    check_cond(state, cp_platform_canonical(here, "engine/src")
+               && cp_guard_is_inside("engine", here)
+               && !cp_guard_is_inside("fixtures", here)
+               && !cp_guard_is_inside("engine/none", here),
+               "guard: known answers");
+    check_cond(state, cp_guard_is_inside("engine\x01", here),
+               "guard: root without an answer");
+    check_cond(state, cp_guard_is_inside("fixtures", "engine/none"),
+               "guard: directory without an identity");
+    check_cond(state, !cp_guard_is_inside("fixtures", here)
+               && cp_platform_dir_open(&other, "engine/src")
+               && cp_guard_opened(&other) && cp_platform_dir_close(&other),
+               "guard: the same directory");
+    check_cond(state, cp_platform_dir_open(&other, "engine/tests")
+               && !cp_guard_opened(&other) && cp_platform_dir_close(&other)
+               && !cp_guard_opened(&other), "guard: another directory");
 }
 
 /* The report never states that a reviewer is a known person. */
@@ -1178,15 +1492,20 @@ int main(void)
     test_generated(&state);
     test_permission(&state);
     test_old_manifest(&state);
+    test_large_manifest(&state);
+    test_manifest_budget(&state);
     test_derived(&state);
     test_library_match(&state);
     test_library_convert(&state);
     test_old_find(&state);
     test_differences(&state);
+    test_long_differences(&state);
+    test_repeated_differences(&state);
     test_difference_limits(&state);
     test_amounts(&state);
     test_amount_texts(&state);
     test_values(&state);
+    test_guard(&state);
     test_reviewer(&state);
     if (state.failures == 0) {
         (void)printf("PASS %d checks\n", state.checks);

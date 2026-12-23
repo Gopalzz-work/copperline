@@ -190,26 +190,21 @@ static bool open_children(const Define *d, size_t link, CpSymbolChildren *c)
 
 /* Output */
 
-/* Copy with one more level of indentation for a sheet. A carriage return outside a string
- * is dropped, so that the file has one kind of line end. */
+/* Copy with one more level of indentation for a sheet. Each line end becomes one
+ * line feed, so that the file has one kind of line end. The reader refuses a
+ * line end in a string. */
 static void copy_text(Define *d, size_t start, size_t end) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    bool string = false;
+    const char *text = d->work->text;
     for (size_t i = start; i < end; ++i) {
-        char c = d->work->text[i];
-        if (string && c == '\\' && i + 1U < end) {
-            cp_text_char(&d->out, c);
-            i++;
-            cp_text_char(&d->out, d->work->text[i]);
+        if (text[i] == '\r' && i + 1U < end && text[i + 1U] == '\n') {
             continue;
         }
-        string = (bool)(c == '"' ? !string : string);
-        if (string || c != '\r') {
-            cp_text_char(&d->out, c);
+        if (text[i] != '\r' && text[i] != '\n') {
+            cp_text_char(&d->out, text[i]);
+            continue;
         }
-        if (d->indent && !string && c == '\n') {
-            cp_text_char(&d->out, '\t');
-        }
+        cp_text_add(&d->out, d->indent ? "\n\t" : "\n");
     }
 }
 

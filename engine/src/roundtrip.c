@@ -591,16 +591,24 @@ static bool prepare_destination(const CpContext *context,
     }
     if (cp_guard_in_libraries(&context->toolchain, parent_path)) {
         return rt_set_input(error, "invalid_destination",
-            "The copy destination must be outside the installed KiCad libraries.");
+            "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         return rt_set_input(error, "staging_exists",
             "The copy staging directory already exists. Remove it after checking ownership.");
     }
     cp_platform_dir_init(parent_dir);
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(parent_path, "COPPERLINE_TEST_PARENT_SWAP");
+#endif
     if (!cp_platform_dir_open(parent_dir, parent_path)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination parent directory does not exist.");
+    }
+    if (!cp_guard_opened(parent_dir)) {
+        (void)cp_platform_dir_close(parent_dir);
+        return rt_set_io(error, "write_failed",
+            "The parent directory of the copy changed after the check of the destination.");
     }
     return true;
 }
