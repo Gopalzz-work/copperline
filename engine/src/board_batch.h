@@ -8,6 +8,7 @@
 #include "board_copy.h"
 #include "board_object.h"
 #include "board_workspace.h"
+#include "sha256.h"
 #include "status.h"
 
 /* A batch of exact edits of one open board.
@@ -168,6 +169,8 @@ typedef struct {
     /* The new project text in memory, or a length of 0 without a change. */
     size_t project_start;
     size_t project_len;
+    /* The hash of the project text that the plan got, or an empty text. */
+    char project_base[CP_SHA256_CAP];
     /* Zones on the board have copper that no longer fits the other objects.
      * Fill all zones before a check or an export. */
     bool refill_needed;
@@ -215,7 +218,8 @@ enum {
 };
 
 /* identity is the UUID. The objects without a UUID, for example the setup
- * and teardrops, have one identity for each name. */
+ * and teardrops, have one identity for each name. content is the hash of the
+ * object with LF line endings. */
 typedef struct {
     uint64_t identity[2];
     uint64_t content;
@@ -249,7 +253,8 @@ typedef struct {
     /* False when a board has more objects than the digest can hold. The changes
      * are correct then, but there can be more. */
     bool complete;
-    /* The boards differ only in the order of objects or the space between them. */
+    /* The boards differ only in the order of objects, the space between them or the
+     * line endings. */
     bool only_layout;
 } CpBoardDifference;
 
@@ -258,5 +263,21 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board);
 /* Compare the digest of a preview with the digest of the board now. */
 void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *now,
                              CpBoardDifference *difference);
+
+/* One object that a batch changed. item has the content after the batch, or
+ * the old content of a deleted object. before is the object before the batch, and
+ * a created object has none. at is work storage. */
+typedef struct {
+    CpBatchAction action;
+    CpDigestItem item;
+    CpDigestItem before;
+    size_t at;
+} CpDigestUndo;
+
+/* Make the digest of the board before a batch from the digest after it. base is
+ * the revision before the batch. Return false when the digest does not have an
+ * object of the list. The digest is then not valid. */
+bool cp_board_digest_undo(CpBoardDigest *digest, CpDigestUndo *changes, size_t count,
+                          uint64_t base);
 
 #endif

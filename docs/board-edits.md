@@ -2,16 +2,18 @@
 
 Copperline changes a KiCad 10 board with a batch of edits. A batch changes all its objects or none. This page is for people who write tools on the engine and for reviewers. The interface is in [`board_batch.h`](../engine/src/board_batch.h).
 
-The batch works on a board in memory. It writes no file and has no command yet. The confirmation by a person and the save to disk come with the [project transactions](#open-points).
+The batch works on a board in memory. [Save to the project](#save-to-the-project) writes the result to the files, after a confirmation and with an undo. The edits have no command yet.
 
 | Question | Section |
 | --- | --- |
 | What happens between a request and the changed board? | [Steps](#steps) |
+| How does the result get into the board file? | [Save to the project](#save-to-the-project) |
 | Which objects can I change, and how? | [Edits](#edits) |
 | Which changes does Copperline refuse? | [Refusals](#refusals) |
 | How are locked objects protected? | [Locks and groups](#locks-and-groups) |
 | What happens to nets and fields when a footprint is replaced? | [Replace a footprint](#replace-a-footprint) |
 | Where do the results differ from KiCad? | [Differences from KiCad](#differences-from-kicad) |
+| How do I test it with the window of KiCad? | [Test with the window of KiCad](#test-with-the-window-of-kicad) |
 | What is not possible yet? | [Open points](#open-points) |
 
 ## Steps
@@ -22,11 +24,41 @@ The batch works on a board in memory. It writes no file and has no command yet. 
 
 Later edits of a batch see the results of earlier edits. All bytes outside the listed objects stay the same, with their line endings. New text uses the line endings of the file.
 
-If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes.
+If the board changed after the preview, the batch is refused with `board_changed`. Keep a `CpBoardDigest` with the preview. `cp_board_digest_compare` then names the objects that were created, changed or deleted by someone else. It lists up to 32 objects and counts all. A digest knows at most 65,536 objects. On a larger board `complete` is false: each named change is correct, but there can be more changes. Other line endings are not a change of an object, because KiCad can save a board with other line endings than those that it opened.
 
 The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
 
 `refill_needed` is true when filled zones are on the board and a change can affect them. Fill the zones in KiCad before a check or an export.
+
+## Save to the project
+
+The interface is in [`board_batch_save.h`](../engine/src/board_batch_save.h).
+
+1. **Preview.** `cp_board_save_preview` writes the complete project with the changed board to `<project>.copperline-preview`, next to the project. The project does not change. KiCad can open the preview. `report.json` lists each changed object with its type before and after, and the number of its first and last edit. The report also has a hash of the checkpoints, so the same edit has another digest while the checkpoint of its earlier apply is there. `digest` confirms exactly this preview.
+2. **Apply.** `copperline eval <project> --apply <digest>` or `cp_eval_run` applies the preview. The board file and the project file change together in one [transaction](transactions.md). An interruption leaves the old files, or files that `copperline tx` puts back.
+3. **Undo.** `copperline tx <project>` lists the checkpoint and puts the old bytes back after a confirmation.
+
+The state is `needs_review` if `refill_needed` is true, and else `ready_for_confirmation`.
+
+The preview is refused if a file on the disk is not the file that the batch was made for:
+
+| Reason | Cause |
+| --- | --- |
+| `board_changed`, `project_changed` | The board file or the project file has other bytes than those that the batch got. |
+| `source_changed` | A file changed while Copperline copied the project. |
+| `board_not_found` | The project has no board with the name of the project. Copperline saves only this board. |
+| `board_too_large` | The board has more than 16 MiB (16,777,216 bytes), before or after the edits. The project transactions permit no larger file. |
+| `limit_exceeded` | The project has more than 64 MiB, or another limit of the project files. |
+| `batch_not_applied`, `no_change` | The board in memory is not the result of the batch, or the batch changes nothing. |
+| `transaction_pending` | An earlier change of the project was interrupted. |
+| `temporary_in_project`, `invalid_preview` | The directory for temporary files is in the project, or the preview would be in the project or in the KiCad libraries. |
+| `preview_in_use`, `preview_exists` | The earlier preview was changed or is open in KiCad, or the named directory exists. |
+
+Copperline writes the new preview only after the checks of the files. A refusal before that keeps the earlier preview. A failure after it (`source_changed`, `limit_exceeded` or `write_failed`) leaves no preview.
+
+The apply has the refusals of [`eval`](edits.md#what-can-be-refused-at-the-apply). If a file changed after the preview, the reason is `stale_preview` and no byte changes. `cp_board_save_difference` then names the objects that somebody else created, changed or deleted, but not the changes of the preview. It compares the board file with the board that the preview started from, or, after an apply, with the board of the preview. The newest [checkpoint](transactions.md) of the preview tells which one: an apply or its undo. If you deleted that checkpoint, or if the changes came back in another way after the undo, it also names the changes of the preview. If a checkpoint is damaged and no newer one is that of the preview, the reason is `damaged_transaction`. After an undo that left some files, it is `undo_incomplete`.
+
+Copperline and KiCad can save the same board in turns. Close the board in KiCad before an apply, because KiCad keeps the old board in its window. An apply is refused with `project_open` while KiCad has its lock file.
 
 ## Edits
 
@@ -52,7 +84,7 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 
 A zone with a new layer, net or outline loses its copper, because the old copper is wrong. A moved or flipped zone keeps its copper with the zone.
 
-A rectangle or text box that turns by an angle between two axes gets corner points, as in KiCad. A rectangle becomes a polygon, or a line if it has no width or no height. If the line width was 0 or less, it is then 0.1 mm, because KiCad gives each such line this width when it saves.
+A rectangle or text box that turns by an angle between two axes gets corner points, as in KiCad. A rectangle becomes a polygon, or a line if it has no width or no height. The line is 0.1 mm wide if the width was 0 or less, because KiCad gives each such line this width when it saves.
 
 The time of a batch grows with the size of the board and the number of edits. An edit of a part of a footprint also reads the complete footprint, so many such edits of one very large footprint take more time.
 
@@ -146,16 +178,41 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.
 - **First corner.** A flipped rectangle or polygon can start at another corner. KiCad also exchanges the corners of a rectangle that is wider or higher than 2147 mm when it saves. The shape is the same.
 
+## Test with the window of KiCad
+
+The automatic test uses `kicad-cli`. This test uses the window of the board editor, as a person does. It is not part of the automatic tests.
+
+**Result on Linux:** passed on 2026-12-23 with KiCad 10.0.9 and the board `all-objects.kicad_pcb`, in three turns with a virtual screen. No edit of Copperline or KiCad was lost. Before each correct edit KiCad was closed. The test found one defect: after a save with other line endings, the difference named all objects. It is corrected.
+
+**Windows and macOS:** not tested. Do these steps:
+
+1. Build Copperline with its tests. Make a project directory `amp` with `amp.kicad_pro`, `amp.kicad_sch` and a copy of [`all-objects.kicad_pcb`](../fixtures/boards/kicad-10/current/all-objects.kicad_pcb) as `amp.kicad_pcb`. Open the board in KiCad, move one object, save, and close KiCad. This save also removes the text variable `PROJECT_TEXT` of the board, because the project does not have it.
+2. Write these lines in `edits.txt`:
+
+   ```text
+   label dddddddd-0000-4000-8000-000000000001 F.SilkS - 0.15 1 0 150 150 first note
+   segment dddddddd-0000-4000-8000-000000000002 F.Cu GND 0.25 150 160 155 160
+   segment dddddddd-0000-4000-8000-000000000003 F.Cu GND 0.25 150 170 155 170
+   ```
+
+3. Run `copperline-board-batch save amp amp edits.txt kicad`. It prints the digest. Run `copperline eval amp --apply <digest>`.
+4. Open the board in KiCad. Make sure that the note and the two tracks are there. Move the note, lock the track at y = 160 mm, and save. Do not close KiCad.
+5. Run `copperline-board-batch difference amp`. It must name the note and the track, and no object that you did not change.
+6. Write `move dddddddd-0000-4000-8000-000000000003 0 1` in `edits.txt` and do step 3 again. The apply must be refused, because KiCad has the board open.
+7. Close KiCad and do step 3 again. The apply must succeed. The same line with the UUID of the locked track must be refused with `object_locked`.
+8. Open the board in KiCad again. Your changes and the moved track must be there. Delete that track, draw a new horizontal track without a bend, save and close. Do step 5 again. It must name only these two tracks. A track with a bend has two or more segments.
+
+Report the system, the KiCad version and the output of each step in [issue #62](https://github.com/Gopalzz-work/copperline/issues/62).
+
 ## Open points
 
 These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62) wait for other tickets:
 
 | Part | Waits for |
 | --- | --- |
-| Save to disk with a confirmation, one writer and declared files (criterion L9) | Project transactions of #17 |
-| A check that the project file did not change after the preview. A batch compares only the revision of the board. | Project transactions of #17 |
-| Alternating saves by Copperline and a person in KiCad on Windows, macOS and Linux (criteria C8 and L9) | Save to disk, and possibly a person |
-| Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the save to disk |
+| Saves in turns with the window of the KiCad board editor on Windows and macOS (criteria C8 and L9). Linux is [tested](#test-with-the-window-of-kicad). | A person with these systems |
+| Boards of more than 16 MiB | A higher limit in the project files |
+| Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the command ticket (#60) |
 | Measurements in each reply | Copper geometry (#58) |
 | A conflict of space, for example a part that would overlap a locked part | Placement (#65) |
 | Commands and MCP tools | Command ticket (#60) |

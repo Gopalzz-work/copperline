@@ -18,6 +18,7 @@ Reviewed files: `png_write.c`, `view_board.c`, `view_canvas.c`, `view_cli.c`, `v
 
 | Subject | Finding |
 | --- | --- |
+| Stack | `inspect view` uses less than 12,000 bytes on its deepest path (GCC 13.3.0, `-O3`, `stack-use.sh`). Its result and board information are static. |
 | Memory | No allocation. One static picture of 16,542,376 bytes on Linux x64, below the 16 MiB limit for a separate object. A new part of `CpView` must fit in the 234,840 bytes that remain, or go to the shared command storage. A picture is at most 1,280 × 1,280 pixels, and a PNG file at most 3 MiB. |
 | Integer safety | Positions are 64-bit differences of 32-bit nanometres. The frame changes them to 1/64 pixel and limits them before the conversion to 32 bits. |
 | Floating point | Only the points of arcs, curves and rotated pads, and lengths, use binary64. Each statement has one multiplication or division, so a compiler in ISO C mode cannot join it with an addition. GCC in GNU mode can: keep `C_EXTENSIONS OFF`. The square root for lengths in the drawing is Copperline code. `view_touch.c` uses `sqrt` and `fabs` of the C library, which IEEE 754 defines exactly. The view files use no other function of the C mathematics library, because its results can differ between systems. They get the points of turned pads from `cp_board_rotate`, which uses `sin` and `cos`: a difference of 1 nm is possible there. |
