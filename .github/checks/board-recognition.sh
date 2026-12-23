@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Recognise the circuits on each KiCad demonstration board.
-# Usage: board-recognition.sh <copperline-recognise-tests>
+# Usage: board-recognition.sh <copperline-executable>
+# The test program copperline-recognise-tests must be in the same directory.
 #
 # The boards come from the KiCad source repository at the commit that
 # board-demos.sh uses. They are not part of this repository. The tested KiCad
@@ -17,7 +18,8 @@ expected_boards=19
 source_url="${COPPERLINE_KICAD_SOURCE:-https://gitlab.com/kicad/code/kicad.git}"
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-tests="$(realpath -- "${1:?Usage: board-recognition.sh <copperline-recognise-tests>}")"
+engine="$(realpath -- "${1:?Usage: board-recognition.sh <copperline-executable>}")"
+tests="$(dirname -- "$engine")/copperline-recognise-tests"
 out="$repo_root/evidence/board-recognition"
 rm -rf -- "$out"
 mkdir -p "$out"
