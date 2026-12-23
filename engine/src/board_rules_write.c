@@ -127,7 +127,8 @@ void cp_rules_facts(const CpRules *rules, CpRulesFacts *facts)
         facts->unordered[c->type] =
             (bool)(facts->unordered[c->type] || wrong_condition(rules, c));
         if (rules->rules[c->rule].of_zones
-            && strcmp(cp_rules_type_name(c->type), "clearance") == 0) {
+            && (strcmp(cp_rules_type_name(c->type), "clearance") == 0
+                || strcmp(cp_rules_type_name(c->type), "physical_clearance") == 0)) {
             facts->of_zones = true;
         }
     }

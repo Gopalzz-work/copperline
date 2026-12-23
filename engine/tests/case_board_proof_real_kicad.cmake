@@ -384,6 +384,20 @@ elseif(PART STREQUAL "hidden-limits")
     RULES "${rule_start}(rule \"all\" (constraint clearance (min 0.1mm)))\n")
   prove(weak-zones)
   expect(weak-zones fail "hidden|clearance|1||")
+  # A weaker rule for physical_clearance. The copy of a filled area is not a
+  # zone, so only the condition with the nets can show the violation.
+  foreach(name nets types)
+    set(condition "A.NetName == 'IN' && B.NetName == 'OUT'")
+    set(expected fail "hidden|clearance|1||")
+    if(name STREQUAL "types")
+      set(condition "A.Type == 'Zone' && B.Type == 'Zone'")
+      set(expected not_checked "zone_rules|proof.kicad_dru|||")
+    endif()
+    make_project(physical-${name} BOARD "${left}${right}" RULES
+      "${rule_start}(rule \"strict\" (condition \"${condition}\") (constraint physical_clearance (min 2mm)))\n(rule \"later\" (condition \"A.NetName != B.NetName\") (constraint physical_clearance (min 0.3mm)))\n")
+    prove(physical-${name})
+    expect(physical-${name} ${expected})
+  endforeach()
 elseif(PART STREQUAL "hidden-shorts")
   # L1: two tracks of different nets cross, and a clearance rule hides it.
   # KiCad reports no violation of the saved board.

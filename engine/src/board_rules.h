@@ -175,7 +175,8 @@ typedef struct {
     size_t suppressing;
     /* The types whose limits have no known order. */
     bool unordered[CP_RULES_TYPES];
-    /* A clearance rule has a condition of this kind. See CpRule. */
+    /* A rule for clearance or physical_clearance has a condition of this kind.
+     * See CpRule. */
     bool of_zones;
 } CpRulesFacts;
 

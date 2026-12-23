@@ -139,7 +139,7 @@ static const struct {
     {"fills_not_copied",
      "A zone of a footprint is filled. Copperline cannot compare its copper with that of other zones."},
     {"zone_rules",
-     "The file has a weaker clearance rule, and the condition of a clearance rule can be different for a filled area and its copy. Copperline cannot compare the filled areas with this rule."},
+     "The file has a weaker rule, and the condition of a rule for clearance or physical_clearance can be different for a filled area and its copy. Copperline cannot compare the filled areas with this rule."},
     {"zero_clearance",
      "The project permits a clearance of 0, and KiCad then does not look for shorts. Set the minimum clearance of the board above 0."},
     {"tuning_profile",

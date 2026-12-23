@@ -1593,7 +1593,6 @@ static void test_microvia(void)
 
 static void test_zone_rules(void)
 {
-    static const char weaker[] = RULE("z", "(constraint clearance (min 0.1mm))");
     static const char *const zones[] = {"A.Type == 'ZONE'", "A.Name == 'x'",
         "A.Priority > 1", "A.Type != 'Graphic' && B.Type != 'Graphic'",
         "A.Type == 'T*'", "A.Type == 'Track", "A.Type == B.Type", "A.Type",
@@ -1603,12 +1602,16 @@ static void test_zone_rules(void)
     static const char *const others[] = {"A.NetName == 'x'", "A.Type == 'Pad'",
         "a.type=='track' || B.hasNetclass('A.B')", "L == 'F.Cu' && 0.5 > .2",
         "A.NetClass != B.NetClass && !A.intersectsArea('z.one')"};
+    static const char *const types[] = {"clearance", "physical_clearance"};
     const size_t zone_count = sizeof zones / sizeof zones[0];
-    for (size_t i = 0U; i < zone_count + sizeof others / sizeof others[0]; ++i) {
-        const bool zone = i < zone_count;
-        const char *condition = zone ? zones[i] : others[i - zone_count];
+    const size_t count = zone_count + sizeof others / sizeof others[0];
+    for (size_t i = 0U; i < 2U * count; ++i) {
+        const size_t at = i % count;
+        const bool zone = at < zone_count;
+        const char *condition = zone ? zones[at] : others[at - zone_count];
         (void)snprintf(scratch, sizeof scratch, V "(rule a (condition \"%s\")"
-            " (constraint clearance (min 1mm)))\n%s", condition, weaker);
+            " (constraint %s (min 1mm)))\n(rule z (constraint %s (min 0.1mm)))\n",
+            condition, types[i / count], types[i / count]);
         reset();
         set_rules(scratch);
         check(rules.understood && facts.weaker && facts.of_zones == zone, condition);
