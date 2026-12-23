@@ -15,12 +15,13 @@
  * in another form: numbers by value, and a missing statement is equal to the
  * default that KiCad writes for it. */
 enum {
-    CP_MERGE_MAX_ITEMS = 1024,
+    CP_MERGE_MAX_ITEMS = 4096,
     CP_MERGE_TEXT_CAP = 512,
     CP_MERGE_ID_CAP = 17,
     CP_MERGE_MAX_CHOICES = 256,
     CP_MERGE_MAX_OBJECTS = 65536,
-    CP_MERGE_MAX_ATTRIBUTES = 262144
+    CP_MERGE_MAX_ATTRIBUTES = 262144,
+    CP_MERGE_OBJECT_ATTRIBUTES = 8192
 };
 
 /* Which revision changed the attribute. */
@@ -38,7 +39,7 @@ typedef enum {
     CP_MERGE_GEOMETRY = 0,
     /* A note, a graphic or a title block. */
     CP_MERGE_NOTE = 1,
-    /* The reference of an instance. */
+    /* The reference of an instance, or the name of a sheet. */
     CP_MERGE_REFERENCE = 2,
     /* A field that is not electrical, for example a data sheet. */
     CP_MERGE_FIELD = 3,
@@ -55,12 +56,13 @@ typedef enum {
     /* Wires, junctions, labels, sheet pins and no-connect marks. The files do
      * not show if a connection changed. The netlist does. */
     CP_MERGE_WIRING = 11,
-    /* A sheet: its name, its file or its pages. */
+    /* A sheet and its file. */
     CP_MERGE_SHEET = 12,
     CP_MERGE_OTHER = 13,
     CP_MERGE_CLASS_COUNT = 14
 } CpMergeClass;
 
+/* What the revision of source did. For a conflict, it is what the person did. */
 typedef enum {
     CP_MERGE_CHANGED = 0,
     CP_MERGE_ADDED = 1,
@@ -74,7 +76,9 @@ typedef enum {
     CP_MERGE_TAKE = 2
 } CpMergeDecision;
 
-/* One changed attribute, or one object that is only in some revisions. The
+/* One changed attribute, or one object that is only in some revisions. All
+ * changed positions and text styles of one object with one source are one item,
+ * and its attribute and texts are those of the first one. The
  * texts are the statements of the three revisions. A long text ends with
  * "...". id is a hash of the file, the object, the attribute and the complete
  * texts, so that a decision is valid only for exactly this difference. */
@@ -84,11 +88,17 @@ typedef struct {
     CpMergeClass class_of;
     CpMergeAction action;
     CpMergeDecision decision;
+    /* True when the proposal also changed this position. The position of the
+     * person stays, and this is no conflict. source is then CURRENT. */
+    bool position_kept;
     char file[CP_SHEET_FILE_CAP];
     char object[CP_WALK_WORD_CAP];
     char uuid[CP_UUID_CAP];
     char reference[CP_NAME_CAP];
+    /* Empty for a complete object. */
     char attribute[CP_NAME_CAP];
+    /* The path of the sheet for an attribute of one instance. */
+    char instance[CP_INSTANCE_CAP];
     char baseline[CP_MERGE_TEXT_CAP];
     char current[CP_MERGE_TEXT_CAP];
     char proposed[CP_MERGE_TEXT_CAP];
@@ -129,9 +139,20 @@ bool cp_merge_is_electrical(CpMergeClass class_of);
  * the person. Wiring is decided from the netlist. */
 bool cp_merge_needs_decision(const CpMergeItem *item);
 
-/* Merge one file. An empty decision of an item that needs one keeps the
- * current statement in the result, and the item stays undecided. The result
- * has the line ends of the current file. */
+/* Merge one file and append its items to list. An empty decision of an item
+ * that needs one keeps the current statement in the result, and the item stays
+ * undecided. KEEP and TAKE are valid for each item: KEEP gives the statement of
+ * the current file, and TAKE that of the proposal. The caller resets the used
+ * member of the choices before the first file, and refuses a choice that no
+ * file used.
+ *
+ * An empty baseline means that both sides added the file. Then each difference
+ * is a conflict. An absent current or proposed file is a matter of the caller.
+ *
+ * The result has the line ends of the current file. The function reads the
+ * result again and compares it with the plan (merge_failed). Other reasons are
+ * malformed_sheet, ambiguous_identity, other_sheet, other_format and
+ * limit_exceeded. */
 bool cp_sheet_merge(const char *file, const CpMergeText *baseline,
                     const CpMergeText *current, const CpMergeText *proposed,
                     CpMergeChoices *choices, CpMergeWork *work,
