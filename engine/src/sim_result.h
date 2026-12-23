@@ -113,13 +113,16 @@ typedef struct {
     size_t file_count;
 } CpSimRun;
 
-/* id is empty for a method without a test. */
+/* id is empty for a method without a test. measured_as says in words what the
+ * test measured. The caller can write it after cp_sim_add_test, or leave it
+ * empty: the report then has null. */
 typedef struct {
     char id[CP_SIM_ID_CAP];
     char requirement[CP_REQ_ID_CAP];
     char method[CP_REQ_METHOD_CAP];
     char subject[CP_REQ_SUBJECT_CAP];
     CpMeasurement measurement;
+    char measured_as[CP_SIM_DETAIL_CAP];
     CpLimit limits;
     CpEvidenceState state;
     size_t first_run;
