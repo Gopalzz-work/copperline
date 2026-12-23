@@ -24,15 +24,35 @@ static bool out_found(CpBoardReply *reply, bool found)
     return found;
 }
 
+/* True for a pad that has no copper, for example an opening for paste or a hole
+ * as large as its pad. If a layer of the board is not known, nobody can say it. */
+static bool without_copper(const CpBoardIndex *index, uint32_t pad)
+{
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, pad};
+    if (index->missing_layers > 0U || index->copper_count == 0U) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < index->copper_count; ++i) {
+        if (cp_board_copper_state(index, ref, (CpBoardLayer)i) != CP_BOARD_COPPER_NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void out_part_pads(CpBoardReply *reply, const CpBoardFootprint *footprint)
 {
     CpBoardPage page;
     cp_board_page_start(reply, &page, "pads", footprint->pad_count);
     while (cp_board_page_open(reply, &page)) {
-        const CpBoardPad *pad = &reply->index->pads[footprint->first_pad + page.position];
+        uint32_t record = footprint->first_pad + page.position;
+        const CpBoardPad *pad = &reply->index->pads[record];
         cp_board_json_raw(&reply->json, "{\"kind\":\"pad\"");
         cp_board_out_text(reply, "number", pad->number);
         cp_board_out_net(reply, pad->net);
+        if (without_copper(reply->index, record)) {
+            cp_board_out_bool(reply, "copper", false);
+        }
         cp_board_out_position(reply, pad->position);
         cp_board_json_raw(&reply->json, "}");
     }
