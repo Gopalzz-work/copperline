@@ -1,4 +1,5 @@
 #include "sheet_merge_internal.h"
+#include "text.h"
 
 /* The class of each statement. It says who can decide a change. */
 
@@ -102,6 +103,51 @@ static bool is_connected(const CpMergeSide *s, const CpMergeNode *node)
     return false;
 }
 
+/* True for a statement of a variant that says nothing electrical: its name,
+ * or a field without an electrical meaning. */
+static bool is_harmless(const CpMergeSide *s, const CpSexprReader *r,
+                        const char *word)
+{
+    CpSexprToken token;
+    CpMergeSpan name;
+    if (!cp_text_is(word, "field")) {
+        return cp_text_is(word, "name");
+    }
+    if (cp_merge_child(r, "name", &token) != CP_KLIB_OK) {
+        return false;
+    }
+    name.start = (uint32_t)(r->text - s->text) + (uint32_t)token.start;
+    name.end = name.start + (uint32_t)token.len;
+    return (bool)!cp_merge_is_electrical(find_class(s, name, fields));
+}
+
+/* A variant can have another fitted state, use or value of the part. An
+ * unknown statement of it can be electrical too. */
+static CpMergeClass variant_class(const CpMergeSide *s,
+                                  const CpMergeNode *node)
+{
+    CpSexprReader r;
+    CpSexprToken token;
+    char word[CP_WALK_WORD_CAP];
+    const size_t length = node->span.end - node->span.start;
+    if (!cp_sexpr_reader_init(&r, &s->text[node->span.start], length, length)
+        || cp_walk_next(&r, &token) != CP_KLIB_OK
+        || cp_walk_next(&r, &token) != CP_KLIB_OK) {
+        return CP_MERGE_USE;
+    }
+    for (size_t i = 0U; i < length; ++i) {
+        const CpKlibStatus status = cp_walk_child(&r, word);
+        if (status == CP_KLIB_END) {
+            return CP_MERGE_FIELD;
+        }
+        if (status != CP_KLIB_OK || !is_harmless(s, &r, word)
+            || cp_walk_skip(&r, 2U) != CP_KLIB_OK) {
+            break;
+        }
+    }
+    return CP_MERGE_USE;
+}
+
 static CpMergeClass node_class(const CpMergeSide *s,
                                const CpMergeObject *object, CpMergeNode *node)
 {
@@ -117,6 +163,9 @@ static CpMergeClass node_class(const CpMergeSide *s,
     }
     if (node->kind == (uint8_t)CP_NODE_WORDS) {
         return whole == CP_MERGE_SHEET ? CP_MERGE_WIRING : whole;
+    }
+    if (parent != NULL && cp_merge_span_is(s, node->word, "variant")) {
+        return variant_class(s, node);
     }
     if (find_class(s, node->word, places) == CP_MERGE_GEOMETRY) {
         node->place = (bool)(whole == CP_MERGE_WIRING

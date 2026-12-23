@@ -44,6 +44,15 @@ function(cp_json_type out_var err_var json)
   set(${err_var} "${error}" PARENT_SCOPE)
 endfunction()
 
+# A path as a part of a command. The name of the directory for temporary files
+# can have a "~" on Windows, and then the command quotes the path.
+function(cp_command_path out_var path)
+  if("${path}" MATCHES "[^A-Za-z0-9._/:+,@=-]")
+    set(path "\"${path}\"")
+  endif()
+  set(${out_var} "${path}" PARENT_SCOPE)
+endfunction()
+
 # The history that KiCad and Git keep in a project. It has more directories than
 # a project can have.
 function(cp_write_history project text)
@@ -53,6 +62,16 @@ function(cp_write_history project text)
       file(WRITE "${project}/${name}/objects/${number}/x.kicad_sch" "${text}\n")
     endforeach()
   endforeach()
+endfunction()
+
+# Write a text file with the line ends of KiCad. On Windows, file(WRITE) makes
+# two characters of each line end.
+function(cp_write_text path text)
+  if(WIN32)
+    file(CONFIGURE OUTPUT "${path}" CONTENT "${text}" @ONLY NEWLINE_STYLE UNIX)
+  else()
+    file(WRITE "${path}" "${text}")
+  endif()
 endfunction()
 
 # Change a file and give it its bytes again. On Windows, file(WRITE) changes the

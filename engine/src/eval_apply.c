@@ -2,8 +2,10 @@
 #include "preview_files.h"
 #include "text.h"
 
-/* Apply the files of a confirmed preview. Each member of the binding is
- * computed again. The stored text is not trusted. */
+/* Apply the files of a confirmed preview. The project, the staged project, the
+ * report and the tool are read again and compared with the binding. The
+ * baseline, the proposal, the request and the state are only covered by the
+ * digest: their result is in the staged project. */
 
 static bool find_preview(CpEval *e)
 {
