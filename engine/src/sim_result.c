@@ -511,10 +511,14 @@ static void show_margin(CpQuantity *margin, CpSimReason reason)
     }
 }
 
-static CpUnit report_unit(const CpLimit *limits, CpSimReason reason)
+/* The smaller unit of the limits, so that the rounding loses the least. */
+static CpUnit report_unit(const CpLimit *limits)
 {
-    return limits->has_max && reason != CP_SIM_REASON_BELOW_MIN
-        ? limits->max.unit : limits->min.unit;
+    if (!limits->has_min || !limits->has_max) {
+        return limits->has_max ? limits->max.unit : limits->min.unit;
+    }
+    return micro_in_si(limits->min.unit) > micro_in_si(limits->max.unit)
+        ? limits->min.unit : limits->max.unit;
 }
 
 static CpSimRun *open_run(CpSimReport *report, size_t run)
@@ -561,7 +565,7 @@ void cp_sim_judge_range(CpSimReport *report, size_t run, double low, // NOLINT(b
     }
     const Position first = locate(limits, &bounds, low);
     const Position last = locate(limits, &bounds, high);
-    const CpUnit unit = report_unit(limits, first.reason);
+    const CpUnit unit = report_unit(limits);
     if (!cp_sim_from_si(low, unit, &item->measured)
         || !cp_sim_from_si(high, unit, &item->measured_high)
         || !cp_sim_from_si(fmin(first.room, last.room), unit, &item->margin)) {
