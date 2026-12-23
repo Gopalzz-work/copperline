@@ -139,6 +139,7 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
     case CP_NAME_GR_TEXT_BOX:
     case CP_NAME_FP_TEXT_BOX:
     case CP_NAME_BARCODE:
+    case CP_NAME_PROPERTY:
         return first_child(object, place);
     case CP_NAME_IMAGE:
         return cp_object_child(object, CP_NAME_DATA, 0U, place);

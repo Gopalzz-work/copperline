@@ -415,6 +415,48 @@ static bool has_layer(const Reader *reader)
         || cp_object_layer_known(reader->layers, cp_object_part(list, layer));
 }
 
+/* A layer of the pad stack that the board has moves its hole. */
+static bool has_offset(const Reader *reader)
+{
+    CpObjectSpan span;
+    CpObjectSpan layer;
+    CpObjectSpan value;
+    if (!cp_object_child(reader->in, CP_NAME_PADSTACK, 0U, &span)) {
+        return false;
+    }
+    CpObjectText stack = cp_object_part(reader->in, span);
+    for (size_t i = 0U; i < (size_t)CP_BOARD_MAX_LAYERS
+             && cp_object_child(stack, CP_NAME_LAYER, i, &span); ++i) {
+        CpObjectText list = cp_object_part(stack, span);
+        if (cp_object_child(list, CP_NAME_OFFSET, 0U, &value) && cp_object_value(list, 0U, &layer)
+            && (cp_object_is(list, layer, "Inner")
+                || cp_object_layer_known(reader->layers, cp_object_part(list, layer)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* KiCad writes an offset of 0 for a hole only if a layer of the pad stack has
+ * another offset. */
+static bool read_offset(Reader *reader)
+{
+    CpObjectSpan span;
+    CpBoardPoint offset;
+    CpObjectSpan x;
+    CpObjectSpan y;
+    if (!ahead_part(reader, &span)) {
+        return incomplete(reader->error);
+    }
+    CpObjectText list = cp_object_part(reader->in, span);
+    if (!cp_object_value(list, 0U, &x) || !cp_object_value(list, 1U, &y)
+        || !cp_object_length_parse(cp_object_part(list, x), &offset.x)
+        || !cp_object_length_parse(cp_object_part(list, y), &offset.y)) {
+        return refuse(reader->error, "An offset of the library footprint is not a number.");
+    }
+    return offset.x != 0 || offset.y != 0 || has_offset(reader) || drop_list(reader);
+}
+
 static bool read_zone_list(Reader *reader, CpObjectName name)
 {
     CpObjectSpan span;
@@ -458,7 +500,7 @@ static bool read_list(Reader *reader)
     if (depth == 1U) {
         return name != CP_NAME_PAD || write_number(reader);
     }
-    /* KiCad reads no lock and no net from a library. */
+    /* KiCad writes no lock and no net in a library. */
     if (name == CP_NAME_LOCKED || (depth == 2U && name == CP_NAME_NET)) {
         return drop_list(reader);
     }
@@ -470,6 +512,8 @@ static bool read_list(Reader *reader)
         return parent != CP_NAME_PAD || depth != 2U || write_pad_layers(reader);
     case CP_NAME_ANGLE:
         return parent != CP_NAME_FP_TEXT_BOX || drop_zero(reader);
+    case CP_NAME_OFFSET:
+        return parent != CP_NAME_DRILL || read_offset(reader);
     case CP_NAME_KEEP_END_LAYERS:
         return parent != CP_NAME_PAD || depth != 2U || add_connections(reader);
     case CP_NAME_AT:

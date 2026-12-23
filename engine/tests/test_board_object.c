@@ -221,6 +221,12 @@ static const Row rows[] = {
      "(group \"g\" " U1 " (locked yes) (lib_id \"a:b\") (members))", NULL, STEP(0, 0)},
     {"lock a text of a footprint", LOCK, "(fp_text user \"A\" (at 0 0) (layer \"F.SilkS\") " U1 ")",
      "(fp_text user \"A\" (locked yes) (at 0 0) (layer \"F.SilkS\") " U1 ")", NULL, STEP(0, 0)},
+    {"lock a field of a footprint", LOCK,
+     "(property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") " U1 ")",
+     "(property \"Reference\" \"U1\" (locked yes) (at 0 0 0) (layer \"F.SilkS\") " U1 ")", NULL, STEP(0, 0)},
+    {"unlock a field of a footprint", UNLOCK,
+     "(property \"Reference\" \"U1\" (locked yes) (at 0 0 0) (layer \"F.SilkS\") " U1 ")",
+     "(property \"Reference\" \"U1\" (at 0 0 0) (layer \"F.SilkS\") " U1 ")", NULL, STEP(0, 0)},
     {"lock a pad", LOCK, "(pad \"1\" smd rect (at 0 0))", NULL, "edit_unsupported", STEP(0, 0)},
     {"text loses its cache", TEXT,
      "(gr_text \"A\" (at 0 0) (layer \"F.SilkS\") " U1 " (render_cache \"A\" 0 (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))",
@@ -1217,6 +1223,33 @@ static const Row rows[] = {
      KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"F.Cu\")) (fp_text user \"a\" (at 0 0 0) ("
          "layer \"F.Fab\")) (pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\")) (zone ("
          "layer \"F.Cu\")) (group \"g\" (members))"), NULL, NO_MOTION},
+    {"library field with a lock", CHECK,
+     WHOLE("(property \"A\" \"B\" (locked yes) (at 0 0 0) (layer \"F.Fab\") (effects (font (size"
+         " 1 1) (thickness 0.1))))"),
+     "", NULL, NO_MOTION},
+    {"flip a text box with outlines on a layer without a side", MOVE,
+     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 1 1 1 1) (layer \"Dwgs.User\")"
+         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 1 1 1 1) (layer \"Dwgs.User\"))", NULL, FLIP},
+    {"flip a text with outlines on a layer without a side", MOVE,
+     "(gr_text \"A\" (at 1 0 0) (layer \"Dwgs.User\")"
+         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text \"A\" (at -1 0 0) (layer \"Dwgs.User\"))", NULL, FLIP},
+    {"library hole with an offset on a missing layer", LIBRARY,
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"In5.Cu\" (shape rect) (size 1 1) (offset 0.1 0)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"),
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"), NULL, NO_MOTION},
+    {"library hole with an offset on a layer", LIBRARY,
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape rect) (size 1 1) (offset 0.1 0))" "))"),
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"In1.Cu\" (shape rect) (size 1 1)) (layer \"B.Cu\" (shape rect) (size 1 1) (offset 0.1 0))" "))"), NULL, NO_MOTION},
+    {"library hole with an offset on the inner layers", LIBRARY,
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"Inner\" (shape rect) (size 1 1) (offset 0.1 0)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"),
+     KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
+          " (remove_unused_layers no) (padstack (mode custom)" " (layer \"Inner\" (shape rect) (size 1 1) (offset 0.1 0)) (layer \"B.Cu\" (shape rect) (size 1 1))" "))"), NULL, NO_MOTION},
     {"library with a second footprint", CHECK, WHOLE("") " (footprint \"B\")", NULL,
      "invalid_footprint", NO_MOTION},
     {"library without an end", CHECK, "(footprint \"P\" (version 20260206)", NULL,

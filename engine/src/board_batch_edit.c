@@ -276,7 +276,9 @@ static bool find_target(CpBatchPlanner *planner, const char *uuid, CpBatchTarget
         return not_found(planner);
     }
     if (has_identity(target->top, uuid)) {
-        return true;
+        /* A dimension and its text have one UUID, but a footprint and its part do not. */
+        return cp_object_type(target->top) != CP_NAME_FOOTPRINT
+            || find_part(target->top, uuid, &target->part) == 0U || ambiguous(planner);
     }
     target->nested = true;
     if (cp_object_type(target->top) != CP_NAME_FOOTPRINT
@@ -422,6 +424,23 @@ static bool has_knockout(CpObjectText part)
     return false;
 }
 
+/* A library footprint can have a zone with copper. */
+static bool has_fill(CpObjectText part)
+{
+    CpObjectWalk walk;
+    cp_object_init(&walk, part);
+    for (size_t step = 0U; step <= part.len; ++step) {
+        CpWalkEvent event = cp_object_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
+            break;
+        }
+        if (event == CP_WALK_OPEN && walk.names[walk.depth] == CP_NAME_FILLED_POLYGON) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Copper, the board outline and its margin change the fill of the zones, and so
  * does each zone, rule area and knockout. */
 static void note_copper(CpBatchPlanner *planner, CpObjectText part)
@@ -432,8 +451,11 @@ static void note_copper(CpBatchPlanner *planner, CpObjectText part)
         && cp_object_type(part) != CP_NAME_ZONE && !ends_with(layer, ".Cu", 3U)
         && !ends_with(layer, "Edge.Cuts", 9U) && !ends_with(layer, "Margin", 6U)
         && !has_knockout(part));
+    CpBatchSurvey *survey = &planner->survey;
+    survey->filled = (bool)(survey->filled
+                            || (cp_object_type(part) == CP_NAME_FOOTPRINT && has_fill(part)));
     planner->batch->refill_needed = (bool)(planner->batch->refill_needed
-                                           || (planner->survey.filled && !plain));
+                                           || (survey->filled && !plain));
 }
 
 /* The first point of an object: its position, start, center or first corner. */

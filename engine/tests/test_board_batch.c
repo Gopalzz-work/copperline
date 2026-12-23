@@ -1330,6 +1330,32 @@ static void test_large_letters(void)
           "a UUID with large letters");
 }
 
+/* A part of a footprint with the UUID of the footprint. */
+static void test_part_like_footprint(void)
+{
+    static const char *const parts[] = {
+        "\t\t(fp_text user \"A\" (at 0 0 0) (layer \"F.SilkS\") (uuid \"" NEW "20\") " LETTERS ")\n",
+        "\t\t(fp_line (start 0 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" NEW "20\"))\n",
+        "\t\t(group \"a\" (uuid \"" NEW "20\") (members \"" NEW "21\"))\n", ""};
+    static const CpBoardEditKind kinds[] = {CP_EDIT_DELETE, CP_EDIT_MOVE, CP_EDIT_LOCK,
+                                            CP_EDIT_FLIP};
+    static char body[1024];
+    for (size_t i = 0U; i < 16U; ++i) {
+        (void)snprintf(body, sizeof body, "\t(footprint \"L:T\"\n\t\t(layer \"F.Cu\")\n"
+            "\t\t(uuid \"" NEW "20\")\n\t\t(at 5 5)\n%s\t)\n", parts[i / 4U]);
+        CpBoardOp edit = edit_of(kinds[i % 4U], NEW "20");
+        edit.point.x = MM;
+        if (!open_body("", body)) {
+            return;
+        }
+        if (i < 12U) {
+            (void)refused(&edit, 1U, "object_ambiguous", 0U);
+        } else {
+            check(plan(&edit, 1U), "a footprint with its own UUID changes");
+        }
+    }
+}
+
 /* The lock of the text of a dimension is the lock of the dimension. */
 static void test_locked_dimension(void)
 {
@@ -2012,6 +2038,26 @@ static void test_refill(void)
     project_text = NULL;
 }
 
+/* A library zone with copper needs a new fill on a board that had none. */
+static void test_refill_library(void)
+{
+    static const char fill[] = "\n\t\t(filled_polygon (layer \"F.Cu\") (pts (xy 0 0) (xy 1 0) (xy 1 1)))";
+    static const char end[] = "\n\t)\n\t(embedded_fonts";
+    static char text[8192];
+    const char *place = strstr(library, end);
+    const char *rules = strstr(library, "\n\t\t(keepout");
+    const char *rest = strstr(library, "\n\t\t(fill");
+    for (size_t i = 0U; i < 2U; ++i) {
+        (void)snprintf(text, sizeof text, "%.*s%.*s%s%s", (int)(rules - library), library,
+                       (int)(place - rest), rest, i == 0U ? fill : "", place);
+        CpBoardOp edits[2] = {replace_with(text), move_by(NEW "30", MM, 0)};
+        check(open_body("", small_board) && plan(edits, 1U) && batch.refill_needed == (i == 0U)
+                  && plan(edits, 2U) && batch.refill_needed == (i == 0U)
+                  && plan(&edits[1], 1U) && !batch.refill_needed,
+              "a library zone with copper needs a new fill");
+    }
+}
+
 /* Edits that return to the old text are no change. */
 static void test_no_change(void)
 {
@@ -2496,6 +2542,7 @@ int main(int argc, char **argv)
     test_refill_mask();
     test_refill_outline();
     test_refill_knockout();
+    test_refill_library();
     test_no_change();
     test_locks();
     test_locked_parts();
@@ -2508,6 +2555,7 @@ int main(int argc, char **argv)
     test_deep_part();
     test_equal_groups();
     test_group_like_footprint();
+    test_part_like_footprint();
     test_pattern_lock(boards);
     test_large_letters();
     test_replace();

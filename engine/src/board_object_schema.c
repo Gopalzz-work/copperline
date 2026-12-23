@@ -183,6 +183,7 @@ static const Rule rules[] = {
     {IN_FOOTPRINT, NEED, IN_NOTHING, "embedded_fonts", "yes|no"},
     {IN_FOOTPRINT, MAY, IN_FILES, "embedded_files", ""},
     {IN_FOOTPRINT, MANY, IN_MODEL, "model", "$"},
+    {IN_PROPERTY, MAY, IN_NOTHING, "locked", "yes"},
     {IN_PROPERTY, NEED, IN_NOTHING, "at", "% % #"},
     {IN_PROPERTY, MAY, IN_NOTHING, "unlocked", "yes"},
     {IN_PROPERTY, NEED, IN_NOTHING, "layer", "& knockout?"},

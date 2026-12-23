@@ -33,9 +33,10 @@ typedef struct {
     bool centered;
     /* The letters of a text box. KiCad calculates their place from the box. */
     bool box;
-    /* A text box whose opposite margins are different. A flip in KiCad does not
-     * exchange them, so the letters are not at the mirrored place. */
-    bool uneven;
+    /* The new letters are not the mirrored old ones. KiCad does not mirror the
+     * letters on a layer without a side, and does not exchange the margins of a
+     * text box, which can be different. */
+    bool redrawn;
     /* The angle of a text box that had none. */
     int64_t missing_angle;
 } TextState;
@@ -570,6 +571,22 @@ static int64_t box_angle(const Mover *mover, CpObjectName type, int64_t angle)
     return after >= CP_OBJECT_TURN ? after - CP_OBJECT_TURN : after;
 }
 
+/* A text on a layer of one side is written mirrored on the back. */
+static bool text_changes_side(const Mover *mover, size_t text_start)
+{
+    CpObjectSpan rest = {text_start, mover->in.len};
+    CpObjectSpan value;
+    char other[CP_OBJECT_LAYER_CAP];
+    CpObjectText part = cp_object_part(mover->in, rest);
+    if (!cp_object_child_value(part, CP_NAME_LAYER, 0U, &value)) {
+        return false;
+    }
+    CpObjectText name = cp_object_part(part, value);
+    return (bool)(cp_object_layer_mirror(mover->layers, name, other)
+        && (cp_object_layer_copper(mover->layers, name) < mover->layers->copper_count
+            || !cp_object_is(part, value, other)));
+}
+
 /* The left and right margins, or the top and bottom margins, are different. */
 static bool is_uneven(CpObjectText box)
 {
@@ -610,7 +627,8 @@ static bool enter_text(Mover *mover)
     CpObjectText part = cp_object_part(mover->in, span);
     state->missing_angle = 0;
     state->box = (bool)(name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX);
-    state->uneven = (bool)(state->box && is_uneven(part));
+    state->redrawn = (bool)(mover->motion->mirror
+        && ((state->box && is_uneven(part)) || !text_changes_side(mover, span.start)));
     if (state->box) {
         bool angled = cp_object_child_value(part, CP_NAME_ANGLE, 0U, &value);
         if (angled && !cp_object_angle_parse(part.data + value.start,
@@ -649,8 +667,7 @@ static bool enter_text(Mover *mover)
 
 /* Turn the cached outlines of the letters. A cache for another angle is out of
  * date. Only KiCad knows the width of a text that goes to the other side of its
- * anchor, and the place of the letters in a box at an angle between two axes or
- * after a flip of a box with different margins.
+ * anchor, and the place of the letters in a box at an angle between two axes.
  * Such a cache is removed: KiCad then draws the text again. */
 static bool enter_cache(Mover *mover)
 {
@@ -668,7 +685,7 @@ static bool enter_cache(Mover *mover)
     CpObjectText part = cp_object_part(mover->in, list);
     bool known = (bool)((!mover->text.exchange || mover->text.centered)
         && (!mover->text.box || mover->motion->angle % (CP_OBJECT_TURN / 4) == 0)
-        && (!mover->text.uneven || !mover->motion->mirror));
+        && !mover->text.redrawn);
     bool valid = (bool)(known && mover->text.depth > 0U && cp_object_value(part, 1U, &span)
         && cp_object_angle_parse(part.data + span.start, span.end - span.start, &angle)
         && cp_object_angle_turn(angle - mover->text.old_draw) == 0);
@@ -771,22 +788,6 @@ static bool enter_arc(Mover *mover, bool rectangle)
     mover->arc_start = start.point;
     mover->arc_end = end.point;
     return true;
-}
-
-/* A text on a layer of one side is written mirrored on the back. */
-static bool text_changes_side(const Mover *mover, size_t text_start)
-{
-    CpObjectSpan rest = {text_start, mover->in.len};
-    CpObjectSpan value;
-    char other[CP_OBJECT_LAYER_CAP];
-    CpObjectText part = cp_object_part(mover->in, rest);
-    if (!cp_object_child_value(part, CP_NAME_LAYER, 0U, &value)) {
-        return false;
-    }
-    CpObjectText name = cp_object_part(part, value);
-    return (bool)(cp_object_layer_mirror(mover->layers, name, other)
-        && (cp_object_layer_copper(mover->layers, name) < mover->layers->copper_count
-            || !cp_object_is(part, value, other)));
 }
 
 /* The items that change only when the object goes to the other side. */

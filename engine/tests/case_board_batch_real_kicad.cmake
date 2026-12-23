@@ -150,14 +150,14 @@ cp_batch("${source}" set 76 ${unlock}
 # Each part of a footprint that KiCad can lock. The group ..46 has some of them.
 set(locks "unlock ${prefix}08" "unlock ${prefix}46")
 set(parts)
-foreach(part 07 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1c 1f 20 29 2b 2d 2e 30
+foreach(part 07 09 0a 0d 0e 0f 10 11 12 13 14 15 16 17 18 19 1a 1c 1f 20 29 2b 2d 2e 30
     3f 40 41 42 43 44 45)
   list(APPEND parts "unlock ${prefix}${part}")
 endforeach()
-cp_batch("${source}" part-unlock 32 ${locks} ${parts})
+cp_batch("${source}" part-unlock 34 ${locks} ${parts})
 set(part_locks ${parts})
 list(TRANSFORM part_locks REPLACE "^unlock" "lock")
-cp_batch("${source}" part-lock 62 ${locks} ${parts} ${part_locks})
+cp_batch("${source}" part-lock 66 ${locks} ${parts} ${part_locks})
 
 # The footprint 08 has a part of each type. It can turn without its image, table
 # and dimensions.
@@ -165,8 +165,8 @@ set(rest ${locks} ${parts})
 foreach(part 1f 1c 29 2b 2d 2e 30)
   list(APPEND rest "delete ${prefix}${part}")
 endforeach()
-cp_batch("${source}" whole-turn 40 ${rest} "rotate ${prefix}08 90 10 20")
-cp_batch("${source}" whole-half 40 ${rest} "rotate ${prefix}08 180 10 20")
+cp_batch("${source}" whole-turn 42 ${rest} "rotate ${prefix}08 90 10 20")
+cp_batch("${source}" whole-half 42 ${rest} "rotate ${prefix}08 180 10 20")
 
 # KiCad writes the layers and the copper of a zone in the order of the layer
 # numbers. That is not the order from the top to the bottom on 4 copper layers.

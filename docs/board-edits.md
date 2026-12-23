@@ -66,7 +66,7 @@ The error names the reason, and `failed_edit` the number of the edit.
 | --- | --- |
 | `board_changed` | The board is not the board of the preview. |
 | `board_read_only` | Copperline can only read this board format or generator version. |
-| `object_not_found`, `object_ambiguous` | No object, or more than one object, has the UUID. This is also for the UUID of a group that names the object. |
+| `object_not_found`, `object_ambiguous` | No object, or more than one object, has the UUID. This is also for the UUID of a group that names the object, and for a footprint that has a part with its own UUID. |
 | `object_missing` | The edit has no UUID of an object. |
 | `center_missing` | The object has no position to turn around. Give a center. |
 | `object_locked`, `object_in_pattern` | See [Locks and groups](#locks-and-groups). `conflict` names the object that prevents the edit. |
@@ -93,7 +93,7 @@ These objects have more limits:
 
 A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If a group has the UUID of another group or of a footprint, an edit of its members is refused.
 
-Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each graphic, track and inner group of a locked group when it saves. After such a save, unlock these members too.
+Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each graphic, text, track and inner group of a locked group when it saves. After such a save, unlock these members too.
 
 A footprint with a locked text, graphic, zone or group cannot be replaced or deleted, because this would remove the locked part. A locked field prevents only the deletion, because it stays in a replaced footprint.
 
@@ -107,7 +107,7 @@ The edit gets the text of a `.kicad_mod` file and its library name.
 
 - These items stay from the board: position, angle, side, UUID, lock, schematic links, component classes, units of the symbol, variants, fields with their text and place, own clearances, and the marks for "do not populate", the parts list, the position files and "not in schematic".
 - These items come from the library: pads, graphics, models, description and keywords. A clearance or zone connection of the library is used only if the footprint on the board has none of its own.
-- Schematic links, component classes, units and variants of the library are never used. A library that KiCad exported from another board can have them. As in KiCad, the nets and locks of library parts are not used.
+- Schematic links, component classes, units and variants of the library are never used. A library that KiCad exported from another board can have them. The nets and locks of library parts are not used, because KiCad writes none in a library.
 - A new pad gets the net, the pin name and the pin type of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number. A pad without a number gets no net, so an old pad with a net but no number also gives `pad_missing`.
 - A layer list of a library zone gets the layers of the board, for example for `*.Cu`. It loses the layers that the board does not have, with their copper. A pad stack loses such layers too. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
 - A pad that names no copper layer loses its number, as in KiCad. The layers of a pad get the form that KiCad writes, for example `*.Cu` for each plated hole.
@@ -135,11 +135,11 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm. This is also true when only a part of such a footprint moves. A text box is a larger exception: if its letters are parallel to an axis of the board, but its footprint is not, KiCad changes the size of the box at each save. KiCad does the same with its own boards.
 - **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
 - **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
-- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, when a text box turns by an angle between two axes, and when a text box with different margins on opposite sides flips. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
+- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, when a text box turns by an angle between two axes, when a text box with different margins on opposite sides flips, and when a text flips on a layer without a side, for example `Dwgs.User`. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
 - **Middle of an arc.** KiCad moves a graphic arc to the wrong side when its middle point is near an end. Copperline writes the real middle of such an arc. The arc is the same. A track arc keeps its point.
 - **Zone connections of a via.** A flip exchanges the layers in `zone_layer_connections`. KiCad keeps the old names until the next fill.
 - **Flat arcs.** An arc with a radius of 2000 mm or more is refused. KiCad would change it to a line.
-- **Equal graphics.** KiCad removes a graphic or text of the board when it saves, if another one has the same points or text, layer, line width and line type. The net, the mask opening, the color and the lock can be different. Do not put two such graphics at one place.
+- **Equal graphics.** KiCad removes a graphic or text of the board when it saves, if an equal one is at the same place. The net, the mask opening, the color, the lock and the knockout can be different. Do not put two such graphics at one place.
 - **Nets.** When KiCad saves, it can give a track, a via or a graphic on copper the net of the copper that it touches.
 - **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint.
 - **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.
