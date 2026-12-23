@@ -17,7 +17,7 @@ copperline_part(board
     HEADER engine/src/board_cli.h
     HANDLER cp_board_cli_run
     ACCEPTS cp_board_cli_accepts
-    USAGE "inspect <board.kicad_pcb>"
+    USAGE "inspect <board.kicad_pcb> [--part REF | --pad REF.PAD | --net NAME | --layer NAME | --object UUID | --list parts|nets|layers|zones] [--from N] [--limit N]"
   COMMAND roundtrip
     HEADER engine/src/board_cli.h
     HANDLER cp_board_cli_run
