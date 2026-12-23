@@ -1056,7 +1056,12 @@ static void test_output(void)
     write_file("source/AMP.decisions/x", "x");
     m.bom_path = "AMP.decisions/x";
     write_review(&m);
-    refused(make("out"), CP_STATUS_INPUT, "reserved_name", "decisions");
+    /* On Windows and macOS, this is the directory of the decisions. */
+    if (exists("source/amp.decisions")) {
+        refused(make("out"), CP_STATUS_GATE, "history_damaged", "decisions");
+    } else {
+        refused(make("out"), CP_STATUS_INPUT, "reserved_name", "decisions");
+    }
     remove_tree("source/AMP.decisions");
     check((bool)(!exists("out") && !exists("out.copperline-stage")), "output",
           "nothing written");
