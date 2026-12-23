@@ -241,9 +241,11 @@ static int usage_error(const BoardArgs *args, CpBoardResult *result, CpSink *out
 static bool edit_track(const BoardArgs *args, CpBoardWorkspace *board,
                        CpBoardResult *result, CpBoardChange *change)
 {
-    CpBoardInfo before = result->info;
+    /* Too large for the stack. */
+    static CpBoardInfo before;
     CpBoardQuery query = {args->track, NULL, 0U};
     int32_t width = 0;
+    before = result->info;
     if (before.read_only) {
         bool no_writer = (bool)(before.format->writer_count == 0U);
         cp_error_set(&result->error, CP_STATUS_SCOPE, "unsupported_scope", "read_only_board",
@@ -314,8 +316,9 @@ static void run_board(const BoardArgs *args, CpBoardWorkspace *board,
  * workspace, so write the answer before the release. */
 static int run_question(const BoardArgs *args, CpBoardResult *result, CpSink *out)
 {
+    /* Too large for the stack. */
+    static CpBoardIndex index;
     CpBoardWorkspace board;
-    CpBoardIndex index;
     if (!cp_board_workspace_open_indexed(&board, args->path, 0U, &result->error)) {
         return finish(args, result, NULL, out);
     }
@@ -334,9 +337,11 @@ int cp_board_cli_write(int argc, char **argv, CpSink *out)
 {
     static const CpBoardResult empty = {0};
     static const BoardArgs none = {0};
+    /* Too large for the stack. */
+    static CpBoardResult result;
     BoardArgs args = none;
-    CpBoardResult result = empty;
     CpBoardWorkspace board;
+    result = empty;
     cp_board_info_init(&result.info);
     parse_args(argc, argv, &args);
     if (args.problem != NULL) {
