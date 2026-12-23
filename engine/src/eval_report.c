@@ -64,13 +64,14 @@ static const char *result_name(const CpMergeItem *item)
     if (item->source == CP_MERGE_AGREED) {
         return "same_in_both";
     }
-    if (item->decision == CP_MERGE_UNDECIDED) {
-        if (cp_merge_needs_decision(item)) {
-            return "needs_decision";
-        }
-        return item->source == CP_MERGE_PROPOSED ? "proposed" : "current";
+    if (item->decision == CP_MERGE_UNDECIDED
+        && cp_merge_needs_decision(item)) {
+        return "needs_decision";
     }
-    return item->decision == CP_MERGE_TAKE ? "proposed" : "current";
+    const bool wanted = (bool)(item->decision == CP_MERGE_TAKE
+        || (item->decision == CP_MERGE_UNDECIDED
+            && item->source == CP_MERGE_PROPOSED));
+    return wanted != item->overruled ? "proposed" : "current";
 }
 
 static void write_item(CpJsonWriter *w, const CpMergeItem *item)
@@ -93,6 +94,7 @@ static void write_item(CpJsonWriter *w, const CpMergeItem *item)
     cp_json_write_optional(w, "current", item->current);
     cp_json_write_optional(w, "proposed", item->proposed);
     cp_json_write_bool(w, "position_kept", item->position_kept);
+    cp_json_write_bool(w, "overruled", item->overruled);
     cp_json_write_bool(w, "needs_decision", decided);
     cp_json_write_optional(w, "decision", decision_name(item->decision));
     if (item->source != CP_MERGE_PROPOSED && decided) {

@@ -108,6 +108,7 @@ A change of the proposal outside `--scope` gives `outside_scope` with exit 4, an
 | `baseline`, `current`, `proposed` | The text of the statement in each revision, or `null` |
 | `class` | For example `geometry`, `note`, `field`, `reference`, `value`, `fitted`, `wiring` |
 | `position_kept` | The proposal also moved the object. The position of the person stays. |
+| `overruled` | `true` for a symbol definition that a symbol of the result needs. `result` is then not what `source` or your decision says. |
 | `plan_member` | The member of the plan that can have the change of the person: `components.value`, `components.fitted`, `components.part`, `circuit` or `no_connects`. `null` means that the plan cannot state it. |
 | `both_sources_preserved` | `true` if the plan cannot state the change. The person's text stays in the project, and the plan keeps its own. Each regeneration of this sheet needs the decision again. |
 
