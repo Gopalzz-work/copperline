@@ -790,6 +790,10 @@ bool cp_write_sheet(const CpSchematic *design, size_t sheet,
     string(w, layout->paper);
     add(w, ")\n\t(title_block\n\t\t(title ");
     string(w, w->sheet->title);
+    if (design->revision[0] != '\0') {
+        add(w, ")\n\t\t(rev ");
+        string(w, design->revision);
+    }
     add(w, ")\n\t)");
     put_definitions(w);
     bool complete = (bool)(put_texts(w) && put_junctions(w) && put_no_connects(w)

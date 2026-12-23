@@ -46,7 +46,7 @@ A question reads the board, builds an index in memory and writes one JSON docume
 
 | Option | Answer |
 | --- | --- |
-| `--part U3` | Position, side, box and attributes of the part, and its pads with their nets |
+| `--part U3` | Position, side, box and attributes of the part, and its pads with their nets. A pad with `"copper": false` has no copper: it is on no copper layer, such as an opening for paste or mask, or it is an unplated hole as large as its pad. The member is absent if a layer of the board is unknown |
 | `--pad U3.12` | Position, size, drill, layers and net of each pad with this number. A reference or a number can have a dot too: `U3.1.2` finds the pad `1.2` of `U3` and the pad `2` of `U3.1` |
 | `--net GND` | Number of pads, tracks, vias, zones and shapes, and each of these objects |
 | `--layer F.Cu` | Type of the layer and the number of objects on it. `others` counts all other objects, such as text boxes, tables, dimensions, images and tuning patterns. The name of the user is accepted too |
@@ -195,7 +195,7 @@ A read-only format uses only the header, index, length and text rules.
 | Skipped items in a report | 32, with the total number of all items |
 | Track width | 0.000001 mm to 2147.483637 mm |
 
-The commands use these exit codes and reasons. [The inspection reference](inspect-cli.md) gives the general error structure.
+The commands use these exit codes and reasons. [The inspection reference](inspect-cli.md) gives the general error structure. An error of a board command also has the members `check` (what was tested), `object` (the file, object or argument), `measured` (the value) and `limit` (what is permitted). `recovery` is the next step. None of these members is empty.
 
 | Exit | Meaning | Reasons |
 | --- | --- | --- |

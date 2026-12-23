@@ -54,9 +54,22 @@ set(modes
   rules-json
   expectation
   sheet-marks
+  constraint-model
+  system-scenario
+  system-model
+  system-variables
+  system-series
+  circuit-bench
+  spice-model
+  spice-raw
+  variation-study
+  variation-samples
+  stress-model
   sheet-merge
   review-json
   decision-json
+  drawings-sheet
+  drawings-facts
 )
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")
 # The build sets this value. Only the build of the local verifier has 0.
@@ -126,8 +139,15 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
     part-import
     schematic-plan schematic-manifest schematic-sheet
     relayout-sheet rail-model netlist-xml
-    rules-json expectation sheet-marks sheet-merge
-    review-json decision-json)
+    rules-json expectation sheet-marks
+    constraint-model
+    circuit-bench spice-model spice-raw
+    variation-study variation-samples
+    stress-model
+    system-scenario system-model system-variables system-series
+    sheet-merge
+    review-json decision-json
+    drawings-sheet drawings-facts)
   set(work_dir "${base}/work-${oversized_mode}")
   file(MAKE_DIRECTORY "${work_dir}")
   execute_process(
@@ -149,7 +169,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
   math(EXPR case_count "${case_count}+1")
 endforeach()
 
-if(NOT mode_count EQUAL 34 OR case_count LESS 20)
+if(NOT mode_count EQUAL 47 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()

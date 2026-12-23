@@ -34,11 +34,14 @@ typedef struct {
     size_t line;
     size_t line_start;
     bool blank_line;
+    /* The number of tokens up to now. */
+    unsigned tokens;
     const char *problem;
 } CpBoardLexer;
 
 void cp_board_lex_init(CpBoardLexer *lexer, const char *text, size_t len);
-/* Read the next token. A CP_BOARD_BAD token sets lexer->problem. */
+/* Read the next token. A CP_BOARD_BAD token sets lexer->problem. All reads of a
+ * board use this function, so it also looks if the caller stops the operation. */
 void cp_board_lex_next(CpBoardLexer *lexer, CpBoardToken *token);
 
 #endif

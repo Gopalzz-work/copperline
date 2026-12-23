@@ -6,8 +6,11 @@
 #include "board.h"
 #include "board_drc.h"
 #include "board_proof_copy.h"
+#include "board_proof_env.h"
 #include "board_rules.h"
+#include "cp_limits.h"
 #include "json_pull.h"
+#include "sha256.h"
 #include "sink.h"
 #include "status.h"
 
@@ -16,8 +19,25 @@
  * See docs/board-proof.md. */
 enum {
     CP_PROOF_MAX_FINDINGS = 3 * CP_DRC_MAX_FINDINGS,
-    CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS
+    CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS,
+    /* The board, the project, the rules, the library table, the drawing sheet and
+     * the sheets. */
+    CP_PROOF_MAX_FILES = CP_MAX_SHEETS + 5
 };
+
+/* One file of the project. hash is "" for a file that does not exist: a rules
+ * file that appears during the proof changes the project too. */
+typedef struct {
+    char name[CP_SHEET_FILE_CAP];
+    char hash[CP_SHA256_CAP];
+} CpProofFile;
+
+typedef struct {
+    /* The canonical directory of the project. */
+    char root[CP_PATH_CAP];
+    CpProofFile items[CP_PROOF_MAX_FILES];
+    size_t count;
+} CpProofFiles;
 
 typedef enum {
     CP_PROOF_PASS = 0,
@@ -47,6 +67,10 @@ typedef struct {
     int64_t silk;
     /* The minimum clearance of copper to an opening of the solder mask. */
     int64_t mask;
+    /* A variable of the project can use the place of the board file. */
+    bool place_text;
+    /* A footprint that is not equal to that of its library is an error. */
+    bool library_error;
     CpRulesClasses classes;
 } CpProofProject;
 
@@ -98,11 +122,15 @@ typedef struct {
     const CpRulesFacts *facts;
     /* The facts of the board that KiCad saved after it filled the zones. */
     const CpProofCopyFacts *copy;
+    /* The variables of the environment that texts use, or NULL. */
+    const CpProofVariables *variables;
     CpProofObjects objects;
     CpProofProject project;
     /* An earlier state of the board, or saved is NULL. It has an effect on the
      * comparison only, not on the verdict. */
     CpProofReports baseline;
+    /* The files that KiCad examined, or NULL. */
+    const CpProofFiles *files;
 } CpProofInput;
 
 typedef enum {
@@ -166,11 +194,16 @@ typedef enum {
     CP_PROOF_PAIR_CLEARANCE,
     CP_PROOF_NEGATIVE_CLEARANCE,
     CP_PROOF_NOT_EXAMINED,
+    CP_PROOF_PLACE_TEXT,
+    CP_PROOF_FONT_TEXT,
+    CP_PROOF_VARIANT_TEXT,
+    CP_PROOF_ENVIRONMENT_VARIABLE,
+    CP_PROOF_LIBRARY_MISSING,
     CP_PROOF_UNKNOWN_CHECK
 } CpProofCode;
 
 /* One reason against a pass. subject is a check key, a constraint type, a file
- * name or "". count and limit are 0 if they have no meaning. */
+ * name, the name of a variable or "". count and limit are 0 if they have no meaning. */
 typedef struct {
     CpProofCode code;
     CpProofVerdict verdict;
@@ -211,6 +244,18 @@ CpProofObjects cp_proof_objects(const CpBoardInfo *info,
 /* Read the project file (.kicad_pro). */
 bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                            CpProofProject *project, CpError *error);
+/* The drawing sheet file (.kicad_wks) of the board, relative to the project, or
+ * "" if the project has none of its own. KiCad looks for text variables without
+ * a value in it. False for a file in another directory. */
+bool cp_proof_project_drawing_sheet(const char *text, size_t len,
+                                    CpJsonPull *pull,
+                                    char file[CP_SHEET_FILE_CAP],
+                                    CpError *error);
+/* KiCad can have more top-level sheets than the root sheet. Copperline does not
+ * read them, so a comparison with the schematic would not have their parts. True
+ * if the project has only this one. */
+bool cp_proof_project_root_only(const char *text, size_t len, CpJsonPull *pull,
+                                const char *file, CpError *error);
 void cp_proof_judge(const CpProofInput *input, CpProofResult *result);
 /* The name of a code in the JSON result, for example "list_cut". */
 const char *cp_proof_code_name(CpProofCode code);
@@ -257,5 +302,9 @@ bool cp_proof_complete(const CpProofReports *reports, const char *key);
 /* Write the result as copperline.board-proof.v1. */
 bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
                     CpSink *sink);
+/* Write the same document for a proof that did not end. Its verdict is
+ * "not_checked", and it has the error in place of the results. */
+bool cp_proof_write_error(const char *board_name, const CpError *error,
+                          CpSink *sink);
 
 #endif
