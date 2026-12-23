@@ -35,6 +35,7 @@ enum {
     CP_RC_PIN_CATHODE = 262144,
     CP_RC_PIN_SOURCE = 524288,
     CP_RC_PIN_DRAIN = 1048576,
+    CP_RC_PIN_SWITCH_SUPPLY = 4194304, /* The input of the switches only: "PMID". */
     CP_RC_PIN_SWITCH_WEAK = 2097152 /* The transistor of a converter, if a diode is there. */
 };
 
@@ -65,6 +66,8 @@ uint32_t cp_rc_name_pin(const char *function, const char *number);
 
 /* Remove the pad number that KiCad adds. The names are in capitals. */
 void cp_rc_name_remove_number(char *name, const char *number);
+/* The clock of an I2C, SMBus or PMBus bus, which is slow. */
+bool cp_rc_name_slow_clock(const char *name);
 
 /* True for the name of a clock, but not for its enable or request signal and
  * not for the clock of a debug probe. */
@@ -89,11 +92,12 @@ bool cp_rc_name_polarity(const char *name, CpRcPolarity *polarity);
 bool cp_rc_name_pair(const char *positive, const char *negative);
 
 /* A data line of a memory, such as "DQ5" or "DQU3". Return its number, with
- * eight added for each lane letter U, or -1. */
-int cp_rc_name_data(const char *name);
+ * eight added for each lane letter U, or -1. start receives the place of the
+ * word: the text before it names the memory, as in "DDR1_DQ5". */
+int cp_rc_name_data(const char *name, size_t *start);
 /* The lane of a strobe or a mask, such as "DQS1_N", "LDM" or "DQSU". Return -1
  * if the name does not say it. */
-int cp_rc_name_lane(const char *name);
+int cp_rc_name_lane(const char *name, size_t *start);
 /* True if that word is a strobe. The pin "DM/TDQS" is a mask. */
 bool cp_rc_name_strobe(const char *name);
 

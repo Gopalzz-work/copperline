@@ -1,5 +1,6 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
+#include "text.h"
 
 /* Converters, gate drivers, sense resistors, thermal pads and decoupling. */
 
@@ -8,7 +9,8 @@ enum {
     MIN_PADS_BESIDE = 2,
     AREA_FACTOR = 4,
     TAB_FACTOR = 2,
-    MAX_PADS_SORT = 4096
+    MAX_PADS_SORT = 4096,
+    GATES_COMPARED = 16 /* On one gate net, for a pair of switches. */
 };
 
 /* 1 ohm */
@@ -20,7 +22,9 @@ enum {
 typedef struct {
     uint32_t inductor;
     uint32_t sw;     /* The switch net. */
-    uint32_t out;    /* The net at the other end of the inductor. */
+    uint32_t far;    /* The net at the other end of the inductor. */
+    uint32_t out;    /* The output: far, or the net behind a sense resistor. */
+    uint32_t series; /* This sense resistor. */
     uint32_t chip;   /* An IC on the switch net. */
     uint32_t pin;    /* Its pin with the name of a switch node. */
     uint32_t loose;  /* A pin of an IC without any name. */
@@ -36,14 +40,23 @@ typedef struct {
     uint32_t hot;    /* The supply side of the loop with the switched current. */
     uint32_t shunt;  /* A sense resistor between a transistor and ground. */
     uint32_t foot;   /* The net between them. */
+    uint32_t top;    /* A sense resistor between a transistor and the supply. */
+    uint32_t head;   /* The net between them. */
+    bool open;       /* A transistor goes to a net that no rule knows. */
+    bool unclear;    /* A step-up or a step-down converter: the names do not say. */
     char channel;    /* The channel of the switch pin, or 0. */
 } SwitchNode;
 
 static const SwitchNode empty_node = {
-    CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
-    CP_BOARD_NONE, CP_BOARD_NONE, {0U}, 0U, 0U, 0U, false, false, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
-    '\0'
+    .inductor = CP_BOARD_NONE, .sw = CP_BOARD_NONE, .out = CP_BOARD_NONE, .far = CP_BOARD_NONE,
+    .series = CP_BOARD_NONE, .chip = CP_BOARD_NONE, .pin = CP_BOARD_NONE, .loose = CP_BOARD_NONE,
+    .output = CP_BOARD_NONE, .other = CP_BOARD_NONE, .rail = CP_BOARD_NONE, .hot = CP_BOARD_NONE,
+    .shunt = CP_BOARD_NONE, .foot = CP_BOARD_NONE, .top = CP_BOARD_NONE, .head = CP_BOARD_NONE
 };
+
+/* The transistor of a converter, in an IC or not: a source, drain, emitter or collector. */
+static const uint32_t weak_switch = (uint32_t)CP_RC_PIN_SOURCE | (uint32_t)CP_RC_PIN_DRAIN
+    | (uint32_t)CP_RC_PIN_SWITCH_WEAK;
 
 /* The value of a resistor is above zero and at most 1 ohm. */
 static bool is_low_value(const CpRcCircuit *c, uint32_t part)
@@ -68,10 +81,28 @@ static uint32_t ground_shunt(const CpRcCircuit *c, uint32_t net)
     return CP_BOARD_NONE;
 }
 
+/* Find a sense resistor from the net to a net with a capacitor to ground. */
+static uint32_t supply_shunt(const CpRcCircuit *c, uint32_t net, uint32_t *supply)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        uint32_t other = cp_rc_part_across(c, part, net);
+        if (other != CP_BOARD_NONE && cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+            && cp_rc_net_capacitors(c, other) > 0U && is_low_value(c, part)) {
+            *supply = other;
+            return part;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
 /* Another net of a transistor or diode on the switch net. Return true if it
  * goes to ground, also through a shunt. */
-static bool add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t net)
+static bool add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t pad)
 {
+    uint32_t net = cp_rc_pad_of(c, pad)->net;
+    uint32_t supply = CP_BOARD_NONE;
     if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
         return true;
     }
@@ -79,11 +110,21 @@ static bool add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t net)
         node->rail = net;
         return false;
     }
+    uint32_t top = supply_shunt(c, net, &supply);
+    if (top != CP_BOARD_NONE) {
+        node->top = top;
+        node->head = net;
+        node->rail = supply;
+        return false;
+    }
     if (node->shunt == CP_BOARD_NONE) {
         node->shunt = ground_shunt(c, net);
         node->foot = net;
     }
-    return (bool)(node->shunt != CP_BOARD_NONE && node->foot == net);
+    bool foot = (bool)(node->shunt != CP_BOARD_NONE && node->foot == net);
+    node->open = (bool)(node->open
+                        || (!foot && (cp_rc_pad_bits(c, pad) & weak_switch) != 0U));
+    return foot;
 }
 
 /* The digits in the name of a pin, as bits. */
@@ -152,17 +193,13 @@ static void add_switch_part(const CpRcCircuit *c, SwitchNode *node, uint32_t par
         uint32_t digits = pin_digits(c, pad);
         bool other = (bool)(channel != 0U && digits != 0U && (channel & digits) == 0U);
         if (net != node->sw && !is_gate(c, pad) && !other && cp_rc_net_real(c, net)) {
-            ground = (bool)(add_far_net(c, node, net) || ground);
+            ground = (bool)(add_far_net(c, node, pad) || ground);
         }
     }
     node->to_ground = (bool)(node->to_ground || ground);
     node->low_side = (bool)(node->low_side
                             || (ground && cp_rc_class_of(c, part) == CP_RC_PART_TRANSISTOR));
 }
-
-/* The transistor in a converter IC: a source, drain, emitter or collector. */
-static const uint32_t weak_switch = (uint32_t)CP_RC_PIN_SOURCE | (uint32_t)CP_RC_PIN_DRAIN
-    | (uint32_t)CP_RC_PIN_SWITCH_WEAK;
 
 static void add_chip_pin(const CpRcCircuit *c, SwitchNode *node, uint32_t pad)
 {
@@ -242,10 +279,14 @@ static uint32_t rail_of(const CpRcCircuit *c, const SwitchNode *node, uint32_t b
     unsigned best_score = 0U;
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
+        if (net == avoid || cp_rc_net_capacitors(c, net) == 0U
+            || cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
+            continue;
+        }
         unsigned score = cp_rc_pin_score(c, fp->first_pad + i, &query);
-        bool other = (bool)(!both && cp_rc_pin_other_channel(c, fp->first_pad + i, &query));
-        if (score > best_score && !other && net != avoid && cp_rc_net_class(c, net) != CP_RC_NET_GROUND
-            && cp_rc_net_capacitors(c, net) > 0U) {
+        bool other = (bool)(score > best_score && !both
+                            && cp_rc_pin_other_channel(c, fp->first_pad + i, &query));
+        if (score > best_score && !other) {
             best = net;
             best_score = score;
         }
@@ -265,38 +306,6 @@ static bool has_input(const CpRcCircuit *c, const SwitchNode *node)
         }
     }
     return false;
-}
-
-/* The loop with the switched current is at the input of a step-down converter
- * and at the output of a step-up converter. */
-static void find_hot_net(const CpRcCircuit *c, SwitchNode *node)
-{
-    node->hot = node->rail;
-    if (node->hot != CP_BOARD_NONE || node->chip == CP_BOARD_NONE) {
-        return;
-    }
-    /* The other end of a transistor in the IC, such as "D" for "S". */
-    bool weak = (bool)(node->pin == node->output && node->to_ground
-                       && (cp_rc_pad_bits(c, node->pin) & weak_switch) != 0U);
-    uint32_t in = weak ? rail_of(c, node, weak_switch, CP_BOARD_NONE) : CP_BOARD_NONE;
-    if (in == CP_BOARD_NONE) {
-        in = rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_IN, CP_BOARD_NONE);
-    }
-    if (in == CP_BOARD_NONE && !has_input(c, node)) {
-        in = rail_of(c, node, (uint32_t)CP_RC_PIN_SUPPLY, node->out);
-    }
-    /* A step-up converter has its input at the inductor. */
-    if (in == node->out || (in == CP_BOARD_NONE && !has_input(c, node))) {
-        in = rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_OUT, node->out);
-    }
-    node->hot = in;
-}
-
-/* The second switch node of a buck-boost converter switches its output. */
-static void find_hot_output(const CpRcCircuit *c, SwitchNode *node)
-{
-    node->hot = node->rail != CP_BOARD_NONE ? node->rail
-        : rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_OUT, CP_BOARD_NONE);
 }
 
 /* The output of a converter has a capacitor to ground. The inductor of an
@@ -331,7 +340,12 @@ static void converter_facts(CpRcCircuit *c, const SwitchNode *node)
 {
     CpRcItem sw = cp_rc_item_net(node->sw);
     CpRcItem out = cp_rc_item_net(node->out);
-    cp_rc_match_fact(c, "$1 connects $2 and $3.", cp_rc_item_part(node->inductor), sw, out);
+    cp_rc_match_fact(c, "$1 connects $2 and $3.", cp_rc_item_part(node->inductor), sw,
+                     cp_rc_item_net(node->far));
+    if (node->series != CP_BOARD_NONE) {
+        cp_rc_match_fact(c, "$1 connects $2 and $3.", cp_rc_item_part(node->series),
+                         cp_rc_item_net(node->far), out);
+    }
     if (node->pin != CP_BOARD_NONE) {
         cp_rc_match_fact(c, node->pin == node->output
                              ? "$1 is the output or transistor of an IC, and a diode is on its net."
@@ -398,7 +412,13 @@ static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
                             sw);
         return;
     }
-    uint32_t high = node->hot == CP_BOARD_NONE ? CP_BOARD_NONE : element_pad(c, node, node->hot);
+    if (node->unclear) {
+        cp_rc_match_missing(c, "The names do not show if the converter at $1 steps up or down, so it has no obligation for this loop.",
+                            sw);
+        return;
+    }
+    uint32_t high = node->hot == CP_BOARD_NONE ? CP_BOARD_NONE
+        : element_pad(c, node, node->top == CP_BOARD_NONE ? node->hot : node->head);
     uint32_t low = element_pad(c, node, CP_BOARD_NONE);
     bool shunt = (bool)(low == CP_BOARD_NONE && node->shunt != CP_BOARD_NONE);
     low = shunt ? element_pad(c, node, node->foot) : low;
@@ -415,6 +435,8 @@ static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
                      cp_rc_item_net(node->hot), cp_rc_item_none());
     cp_rc_draft_begin(c);
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, cap, node->hot)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, node->top, node->hot)));
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, node->top, node->head)));
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(high));
     if (high_part != low_part) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, high_part, node->sw)));
@@ -450,7 +472,7 @@ static void propose_current(CpRcCircuit *c, const uint32_t *nets, size_t count)
 /* True if the net is a power net of the converter. */
 static bool is_power_net(const SwitchNode *nodes, size_t count, uint32_t net)
 {
-    bool power = (bool)(net == nodes[0].out);
+    bool power = (bool)(net == nodes[0].out || net == nodes[0].far);
     for (size_t i = 0U; i < count; ++i) {
         power = (bool)(power || net == nodes[i].sw || net == nodes[i].hot);
     }
@@ -474,7 +496,8 @@ static uint32_t feedback_net(const CpRcCircuit *c, const SwitchNode *nodes, size
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         uint32_t net = cp_rc_pad_of(c, pad)->net;
         unsigned score = cp_rc_pin_score(c, pad, &query);
-        bool other = (bool)(count == 1U && cp_rc_pin_other_channel(c, pad, &query));
+        bool other = (bool)(score > best_score && count == 1U
+                            && cp_rc_pin_other_channel(c, pad, &query));
         if (score > best_score && !other && cp_rc_net_real(c, net) && !is_power_net(nodes, count, net)
             && cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
             best = net;
@@ -482,6 +505,131 @@ static uint32_t feedback_net(const CpRcCircuit *c, const SwitchNode *nodes, size
         }
     }
     return best;
+}
+
+/* True if the IC gives this supply itself: "VCC" can be an output for the logic. */
+static bool gives_supply(const CpRcCircuit *c, uint32_t pad)
+{
+    char type[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
+    return (bool)(cp_text_is(type, "POWER_OUT") || cp_text_is(type, "OUTPUT"));
+}
+
+/* The only supply net of the IC, for an IC without an input with a known name.
+ * If there are several, no name says which one the switches use. */
+static uint32_t only_supply(const CpRcCircuit *c, const SwitchNode *node, bool *several)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, node->chip);
+    uint32_t found = CP_BOARD_NONE;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if (net == found || net == node->out || cp_rc_net_capacitors(c, net) == 0U
+            || (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SUPPLY) == 0U || gives_supply(c, pad)) {
+            continue;
+        }
+        *several = (bool)(*several || found != CP_BOARD_NONE);
+        found = net;
+    }
+    return *several ? CP_BOARD_NONE : found;
+}
+
+/* True if a part with two nets of this class, such as a resistor, connects them. */
+static bool linked(const CpRcCircuit *c, uint32_t left, uint32_t right, bool any)
+{
+    uint32_t pads = left == CP_BOARD_NONE || right == CP_BOARD_NONE ? 0U : cp_rc_net_pads(c, left);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, left, i))->footprint;
+        CpRcPartClass type = cp_rc_class_of(c, part);
+        bool resistor = (bool)(type == CP_RC_PART_RESISTOR && (any || c->r->parts[part].series));
+        if ((resistor || type == CP_RC_PART_BEAD) && cp_rc_part_across(c, part, left) == right) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Choose between the input pin and the output pin of the IC. If one of them is
+ * at the inductor, the other one has the switched current. If none is, the
+ * feedback divider or the filter of the input pin shows it. */
+static uint32_t choose_rail(const CpRcCircuit *c, SwitchNode *node, uint32_t in, uint32_t output)
+{
+    if (output == CP_BOARD_NONE || output == in) {
+        return in == node->out ? CP_BOARD_NONE : in;
+    }
+    if (in == node->out) {
+        return output;
+    }
+    uint32_t feedback = feedback_net(c, node, 1U);
+    if (linked(c, feedback, output, true) || linked(c, in, node->out, false)) {
+        return output;
+    }
+    uint32_t own = rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_OUT, CP_BOARD_NONE);
+    if (in != CP_BOARD_NONE
+        && (own == node->out || linked(c, feedback, node->out, true) || feedback == CP_BOARD_NONE)) {
+        node->unclear = (bool)(own != node->out && feedback == CP_BOARD_NONE);
+        return node->unclear ? CP_BOARD_NONE : in;
+    }
+    return in;
+}
+
+/* The other end of a transistor in the IC, such as "D" for "S". A sense resistor
+ * can be between it and the supply. */
+static bool find_weak_rail(const CpRcCircuit *c, SwitchNode *node)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, node->chip);
+    if (node->pin != node->output || !node->to_ground
+        || (cp_rc_pad_bits(c, node->pin) & weak_switch) == 0U) {
+        return false;
+    }
+    node->hot = rail_of(c, node, weak_switch, CP_BOARD_NONE);
+    for (uint32_t pad = fp->first_pad;
+         pad < fp->first_pad + fp->pad_count && node->hot == CP_BOARD_NONE; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        if ((cp_rc_pad_bits(c, pad) & weak_switch) != 0U && net != node->sw
+            && cp_rc_net_real(c, net)) {
+            node->top = supply_shunt(c, net, &node->hot);
+            node->head = net;
+        }
+    }
+    return (bool)(node->hot != CP_BOARD_NONE);
+}
+
+/* The loop with the switched current is at the input of a step-down converter
+ * and at the output of a step-up converter. The first switch node of a buck-boost
+ * converter switches its input. */
+static void find_hot_net(const CpRcCircuit *c, SwitchNode *node, bool buck_boost)
+{
+    bool several = false;
+    node->hot = node->rail;
+    if (node->hot != CP_BOARD_NONE || node->chip == CP_BOARD_NONE || node->open
+        || find_weak_rail(c, node)) {
+        return;
+    }
+    uint32_t in = rail_of(c, node, (uint32_t)CP_RC_PIN_SWITCH_SUPPLY, CP_BOARD_NONE);
+    if (in == CP_BOARD_NONE) {
+        in = rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_IN, CP_BOARD_NONE);
+    }
+    bool named = (bool)(in != CP_BOARD_NONE || has_input(c, node));
+    if (!named) {
+        in = only_supply(c, node, &several);
+    }
+    uint32_t output = rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_OUT, node->out);
+    if (in == CP_BOARD_NONE && (named || several)
+        && !linked(c, feedback_net(c, node, 1U), output, true)) {
+        return;
+    }
+    if (in != CP_BOARD_NONE && !buck_boost) {
+        node->hot = choose_rail(c, node, in, output);
+    } else {
+        node->hot = in == CP_BOARD_NONE ? output : in;
+    }
+}
+
+/* The second switch node of a buck-boost converter switches its output. */
+static void find_hot_output(const CpRcCircuit *c, SwitchNode *node)
+{
+    node->hot = node->rail != CP_BOARD_NONE ? node->rail
+        : rail_of(c, node, (uint32_t)CP_RC_PIN_POWER_OUT, CP_BOARD_NONE);
 }
 
 static void propose_feedback(CpRcCircuit *c, const SwitchNode *nodes, size_t count)
@@ -509,8 +657,8 @@ static void propose_feedback(CpRcCircuit *c, const SwitchNode *nodes, size_t cou
 /* A converter has one switch node, or two at the ends of one inductor. */
 static void propose_converter(CpRcCircuit *c, const SwitchNode *nodes, size_t count)
 {
-    const uint32_t power[4] = {nodes[0].hot, nodes[0].sw, nodes[0].out,
-                               count > 1U ? nodes[1].hot : CP_BOARD_NONE};
+    const uint32_t power[6] = {nodes[0].hot, nodes[0].head, nodes[0].sw, nodes[0].out,
+                               nodes[0].far, count > 1U ? nodes[1].hot : CP_BOARD_NONE};
     for (size_t i = 0U; i < count; ++i) {
         propose_loop(c, &nodes[i]);
         cp_rc_draft_begin(c);
@@ -519,12 +667,23 @@ static void propose_converter(CpRcCircuit *c, const SwitchNode *nodes, size_t co
                             "The switch node has a small copper area.");
     }
     propose_feedback(c, nodes, count);
-    propose_current(c, power, 4U);
+    propose_current(c, power, 6U);
 }
 
 /* Look at the inductor from its two ends. nodes[0] receives the switch node. If
  * the two ends are switch nodes of one IC, nodes[1] receives the second one:
  * the node of the output, which has the higher number. Return the count. */
+/* A current-mode controller can measure at a resistor behind the inductor. */
+static void find_output_shunt(const CpRcCircuit *c, SwitchNode *node)
+{
+    uint32_t supply = CP_BOARD_NONE;
+    uint32_t part = output_side(c, node->far) ? CP_BOARD_NONE : supply_shunt(c, node->far, &supply);
+    if (part != CP_BOARD_NONE && supply != node->sw) {
+        node->series = part;
+        node->out = supply;
+    }
+}
+
 static size_t read_nodes(const CpRcCircuit *c, uint32_t part, SwitchNode nodes[2], unsigned *judged)
 {
     const uint32_t *ends = c->r->parts[part].ends;
@@ -534,6 +693,8 @@ static size_t read_nodes(const CpRcCircuit *c, uint32_t part, SwitchNode nodes[2
         nodes[side].inductor = part;
         nodes[side].sw = ends[side];
         nodes[side].out = ends[1U - side];
+        nodes[side].far = ends[1U - side];
+        find_output_shunt(c, &nodes[side]);
         scores[side] = look_at_node(c, &nodes[side]) ? judge_node(c, &nodes[side]) : 0U;
     }
     bool both = (bool)(scores[0] == 2U && scores[1] == 2U && nodes[0].chip == nodes[1].chip
@@ -558,7 +719,7 @@ static void check_inductor(CpRcCircuit *c, uint32_t part)
     if (score == 0U) {
         return;
     }
-    find_hot_net(c, &nodes[0]);
+    find_hot_net(c, &nodes[0], (bool)(count > 1U));
     if (count > 1U) {
         find_hot_output(c, &nodes[1]);
     }
@@ -715,6 +876,35 @@ static bool shunt_to_supply(const CpRcCircuit *c, uint32_t net)
     return false;
 }
 
+/* True if another transistor with the same gate net has the same source, but
+ * another drain, and only the two transistors are on the source net. Such a pair
+ * is a switch that blocks both directions. */
+static bool back_to_back(const CpRcCircuit *c, const GateDrive *drive, const uint32_t pads[2])
+{
+    uint32_t gates = cp_rc_pad_of(c, drive->gate)->net;
+    uint32_t count = cp_rc_net_pads(c, gates);
+    if (pads[0] == CP_BOARD_NONE || pads[1] == CP_BOARD_NONE) {
+        return false;
+    }
+    const uint32_t own[2] = {cp_rc_pad_of(c, pads[0])->net, cp_rc_pad_of(c, pads[1])->net};
+    for (uint32_t i = 0U; i < count && i < (uint32_t)GATES_COMPARED; ++i) {
+        uint32_t gate = cp_rc_net_pad(c, gates, i);
+        if (gate == drive->gate || !is_gate(c, gate)) {
+            continue;
+        }
+        uint32_t source = gate_partner(c, gate, (uint32_t)CP_RC_PIN_SOURCE);
+        uint32_t drain = gate_partner(c, gate, (uint32_t)CP_RC_PIN_DRAIN);
+        bool sources = (bool)(source != CP_BOARD_NONE && cp_rc_pad_of(c, source)->net == own[0]);
+        bool drains = (bool)(drain != CP_BOARD_NONE && cp_rc_pad_of(c, drain)->net == own[1]);
+        uint32_t common = sources ? own[0] : own[1];
+        if (sources != drains && cp_rc_net_class(c, common) == CP_RC_NET_SIGNAL
+            && cp_rc_net_capacitors(c, common) == 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A transistor between two supplies is a load switch. Its gate is slow. One end
  * can have a shunt. The output of a hot-swap controller with a "GATE" pin has a
  * capacitor, and its net can have any name. */
@@ -725,6 +915,9 @@ static bool is_load_switch(const CpRcCircuit *c, const GateDrive *drive)
                               gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_DRAIN)};
     size_t supplies = 0U;
     size_t loads = 0U;
+    if (back_to_back(c, drive, pads)) {
+        return true;
+    }
     for (size_t i = 0U; i < 2U; ++i) {
         uint32_t net = pads[i] == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_pad_of(c, pads[i])->net;
         CpRcNetClass type = cp_rc_net_class(c, net);
@@ -977,6 +1170,18 @@ static bool between_pads(const CpRcCircuit *c, uint32_t part, uint32_t pad)
     return (bool)((left && right) || (above && below));
 }
 
+/* True for the switch net of a converter: a plane there radiates. */
+static bool on_switch_node(const CpRcCircuit *c, uint32_t net)
+{
+    for (size_t i = 0U; i < c->r->match_count && cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL; ++i) {
+        const CpRecogMatch *match = &c->r->matches[i];
+        if (match->kind == CP_RECOG_CONVERTER && !match->possible && match->net == net) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void check_thermal(CpRcCircuit *c, uint32_t part)
 {
     char package[CP_NAME_CAP];
@@ -1007,10 +1212,15 @@ static void check_thermal(CpRcCircuit *c, uint32_t part)
     }
     cp_rc_draft_begin(c);
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, item);
-    if (middle) {
-        cp_rc_draft_propose(c, CP_OBL_HEAT_PAD_VIAS, "The thermal pad has vias to a plane inside it.");
+    if (on_switch_node(c, cp_rc_pad_of(c, pad)->net)) {
+        cp_rc_match_missing(c, "$1 is on a switch net, which must be small, so it has no obligation for a plane.",
+                            item);
+    } else {
+        if (middle) {
+            cp_rc_draft_propose(c, CP_OBL_HEAT_PAD_VIAS, "The thermal pad has vias to a plane inside it.");
+        }
+        cp_rc_draft_propose(c, CP_OBL_HEAT_PLANE_CONTACT, "The thermal pad connects to a large plane area.");
     }
-    cp_rc_draft_propose(c, CP_OBL_HEAT_PLANE_CONTACT, "The thermal pad connects to a large plane area.");
     cp_rc_draft_propose(c, CP_OBL_HEAT_COPPER_AREA, "The thermal pad has enough copper on its own layer.");
 }
 
@@ -1018,7 +1228,8 @@ void cp_rc_find_thermal(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
         CpRcPartClass type = cp_rc_class_of(c, part);
-        if (type == CP_RC_PART_IC || type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE) {
+        if (type == CP_RC_PART_IC || type == CP_RC_PART_TRANSISTOR || type == CP_RC_PART_DIODE
+            || type == CP_RC_PART_LED) {
             check_thermal(c, part);
         }
     }

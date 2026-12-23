@@ -63,6 +63,7 @@ static void add_part(TestBoard *b, char fields[FIELDS][FIELD])
     fp->position.x = micro(fields[4], (long)(at % 20U) * 20000L);
     fp->position.y = micro(fields[5], (long)(at / 20U) * 20000L);
     fp->angle = strtod(fields[6], NULL);
+    fp->attributes = strcmp(fields[7], "dnp") == 0 ? (uint32_t)CP_BOARD_FOOTPRINT_DNP : 0U;
     fp->first_pad = b->index.counts.pads;
 }
 

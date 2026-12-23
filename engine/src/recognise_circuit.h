@@ -13,6 +13,9 @@ enum {
     CP_RC_NAMED = 32
 };
 
+/* A net with an IC pin has this bit in the table of the pin bits. */
+#define CP_RC_CHIP UINT32_C(0x80000000)
+
 typedef struct {
     CpRecognition *r;
     const CpBoardIndex *board;

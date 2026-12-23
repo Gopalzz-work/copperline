@@ -5,9 +5,6 @@
 /* The pins of the parts: what each pin does, and which pin of a part is the
  * correct one if several pins have the same function. */
 
-/* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
-#define SERIES_MAX_MICRO UINT64_C(1000000000)
-
 static uint32_t read_bits(const CpRcCircuit *c, uint32_t pad)
 {
     char function[CP_NAME_CAP];
@@ -85,11 +82,11 @@ bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQu
 unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)
 {
     char name[CP_NAME_CAP];
-    char own = cp_rc_pin_channel(c, pad, query->bits);
     unsigned score = 2U;
     if (cp_rc_pad_of(c, pad)->net == CP_BOARD_NONE || (cp_rc_pad_bits(c, pad) & query->bits) == 0U) {
         return 0U;
     }
+    char own = cp_rc_pin_channel(c, pad, query->bits);
     cp_rc_pad_function(c, pad, name);
     if (query->channel == '\0' || own == query->channel) {
         score += 16U;
@@ -147,37 +144,34 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
 /* ---- Lines through one series resistor --------------------------------- */
 
 /* A resistor of at most 1 kohm. */
-static bool small_resistor(const CpRcCircuit *c, uint32_t part)
-{
-    char value[CP_NAME_CAP];
-    uint64_t micro = 0U;
-    return (bool)(cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
-                  && cp_rc_part_value(c, part, value) && cp_rc_value_ohms(value, &micro)
-                  && micro <= SERIES_MAX_MICRO);
-}
-
 /* The signal at the other end of a small resistor, or CP_BOARD_NONE. */
 uint32_t cp_rc_across_resistor(const CpRcCircuit *c, uint32_t part, uint32_t net)
 {
     uint32_t other = cp_rc_part_across(c, part, net);
-    return cp_rc_net_class(c, other) == CP_RC_NET_SIGNAL && small_resistor(c, part)
+    return cp_rc_net_class(c, other) == CP_RC_NET_SIGNAL && c->r->parts[part].series
         ? other : CP_BOARD_NONE;
 }
 
-/* An IC pin with one of the bits on the net itself. */
+/* An IC pin with one of the bits on the net itself. Of several ICs, the one with
+ * the first reference counts, so the order in the file has no effect. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static uint32_t chip_pin_on(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint32_t avoid)
 {
-    uint32_t pads = cp_rc_net_pads(c, net);
+    uint32_t wanted = bits == 0U ? CP_RC_CHIP : bits;
+    uint32_t pads = (c->r->chips[net] & wanted) != 0U ? cp_rc_net_pads(c, net) : 0U;
+    uint32_t best = CP_BOARD_NONE;
+    uint32_t chip = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        if (part != avoid && cp_rc_class_of(c, part) == CP_RC_PART_IC
-            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)) {
-            return pad;
+        if (part != avoid && part != chip && cp_rc_class_of(c, part) == CP_RC_PART_IC
+            && (bits == 0U || (cp_rc_pad_bits(c, pad) & bits) != 0U)
+            && (chip == CP_BOARD_NONE || cp_rc_part_before(c, part, chip))) {
+            best = pad;
+            chip = part;
         }
     }
-    return CP_BOARD_NONE;
+    return best;
 }
 
 /* The same, also through one series resistor. series receives the resistor. */
@@ -186,12 +180,14 @@ uint32_t cp_rc_chip_pin(const CpRcCircuit *c, uint32_t net, uint32_t bits, uint3
 {
     uint32_t found = chip_pin_on(c, net, bits, avoid);
     uint32_t pads = found == CP_BOARD_NONE ? cp_rc_net_pads(c, net) : 0U;
+    uint32_t last = CP_BOARD_NONE; /* Parallel resistors: look only once. */
     *series = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
         uint32_t next = part == avoid ? CP_BOARD_NONE : cp_rc_across_resistor(c, part, net);
-        uint32_t pin = next == CP_BOARD_NONE ? CP_BOARD_NONE
+        uint32_t pin = next == CP_BOARD_NONE || next == last ? CP_BOARD_NONE
             : chip_pin_on(c, next, bits, avoid);
+        last = next == CP_BOARD_NONE ? last : next;
         if (pin != CP_BOARD_NONE) {
             *series = part;
             return pin;
@@ -217,7 +213,7 @@ static bool leads_to(const CpRcCircuit *c, uint32_t net, const Measured *m)
     uint32_t pads = cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL ? cp_rc_net_pads(c, net) : 0U;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        if (part != m->part && small_resistor(c, part)
+        if (part != m->part && c->r->parts[part].series
             && cp_rc_part_across(c, part, net) == m->far) {
             return true;
         }
@@ -379,10 +375,12 @@ CpRcMeasure cp_rc_measured(const CpRcCircuit *c, uint32_t part, uint32_t bits, u
     uint32_t near = CP_BOARD_NONE;
     uint32_t far = look_near(c, ends[first], &m, &near);
     uint32_t pads = far == CP_BOARD_NONE ? cp_rc_net_pads(c, ends[first]) : 0U;
+    uint32_t last = CP_BOARD_NONE; /* Parallel resistors: look only once. */
     for (uint32_t i = 0U; i < pads && far == CP_BOARD_NONE; ++i) {
         uint32_t series = cp_rc_pad_of(c, cp_rc_net_pad(c, ends[first], i))->footprint;
         uint32_t next = series == part ? CP_BOARD_NONE : cp_rc_across_resistor(c, series, ends[first]);
-        far = next == CP_BOARD_NONE ? CP_BOARD_NONE : look_near(c, next, &m, &near);
+        far = next == CP_BOARD_NONE || next == last ? CP_BOARD_NONE : look_near(c, next, &m, &near);
+        last = next == CP_BOARD_NONE ? last : next;
     }
     pins[first] = near;
     pins[1U - first] = far;

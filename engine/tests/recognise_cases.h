@@ -29,7 +29,8 @@ extern const unsigned recognise_circuit_count;
 extern const RecogniseCase recognise_decoys[];
 extern const unsigned recognise_decoy_count;
 
-/* A list for the circuits above. Each circuit has at least one. */
+/* The most important obligations of the circuits above. The complete lists are in
+ * fixtures/recognition/circuit-obligations.txt. */
 extern const RecogniseObjects recognise_objects[];
 extern const unsigned recognise_objects_count;
 

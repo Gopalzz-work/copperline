@@ -175,15 +175,7 @@ static uint32_t capacitor_ground(const CpRcCircuit *c, uint32_t part, uint32_t n
 
 size_t cp_rc_net_capacitors(const CpRcCircuit *c, uint32_t net)
 {
-    size_t count = 0U;
-    uint32_t pads = cp_rc_net_pads(c, net);
-    for (uint32_t i = 0U; i < pads; ++i) {
-        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        if (part != CP_BOARD_NONE && capacitor_ground(c, part, net) != CP_BOARD_NONE) {
-            count++;
-        }
-    }
-    return count;
+    return net < c->board->net_count ? (size_t)c->r->capacitors[net] : 0U;
 }
 
 bool cp_rc_net_has_class(const CpRcCircuit *c, uint32_t net, CpRcPartClass type)

@@ -2,7 +2,7 @@
 #include "text.h"
 
 enum {
-    PIN_RULES = 21,
+    PIN_RULES = 22,
     MICRO = 1000000,
     LANE_BITS = 8,
     CHANNEL_BITS = 64
@@ -19,7 +19,7 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH ALS BLS VREGPGND "},
     {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
-    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN VDDSMPS "},
+    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN VDDSMPS PMID~ PMIDI PMIDU BVIN VINSW SWVIN "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
     {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX* LXA LXB"
                       " L L1 L2 HS~ AHS BHS SWOUT SWP VREGLX DCDCLX "},
@@ -33,7 +33,7 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN INPUT "},
     {CP_RC_PIN_GATE, " G~ GN GP GATE~ "},
     {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ ISEN* SENP SENN SEN+ SEN-"
-                   " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN AISEN BISEN "},
+                   " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN AISEN BISEN SPA SNA SPB SNB SPC SNC ACP ACN "},
     {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN + - CS~ "},
     {CP_RC_PIN_OSCILLATOR, " XTAL* XT~ XTI XTO OSC* XI~ XO~ XIN* XOUT* X1 X2 EXTAL* HSE* LSE* HFXT* LFXT*"
                         " XTA XTB XC1 XC2 XL1 XL2 RTCX* "},
@@ -44,7 +44,8 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_CATHODE, " K~ KATHODE~ CATHODE~ "},
     {CP_RC_PIN_SOURCE, " S~ SN SP SOURCE~ "},
     {CP_RC_PIN_DRAIN, " D~ DN DP DRAIN~ "},
-    {CP_RC_PIN_SWITCH_WEAK, " SWE SWC E E1 C C1 EMITOUT COLOUT "}
+    {CP_RC_PIN_SWITCH_WEAK, " SWE SWC E E1 C C1 EMITOUT COLOUT "},
+    {CP_RC_PIN_SWITCH_SUPPLY, " PMID~ PMIDI PMIDU BVIN VINSW SWVIN "}
 };
 
 static bool is_digit(char c)
@@ -263,10 +264,25 @@ void cp_rc_name_remove_number(char *name, const char *number)
 }
 
 /* Slow signals about a clock, and the clock of a debug probe. */
+bool cp_rc_name_slow_clock(const char *name)
+{
+    static const char *const words[] = {"SMBCLK", "SMB_CLK", "SMCLK", "SM_CLK", "SMBUS",
+                                        "PMBCLK", "PMB_CLK", "PMBUS", "I2C", "TWI"};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        if (cp_rc_name_contains(name, words[i])) {
+            return true;
+        }
+    }
+    return cp_rc_name_has(name, " SCL~ ");
+}
+
 bool cp_rc_name_clock(const char *name)
 {
     static const char *const others[] = {"CLKREQ", "CLK_REQ", "CLKEN", "CLK_EN", "CLKSEL",
                                          "CLK_SEL", "CLKDET", "SWCLK", "SWDCLK", "ENCLK", "SUSCLK"};
+    if (cp_rc_name_slow_clock(name)) {
+        return false;
+    }
     for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
         if (cp_rc_name_contains(name, others[i])) {
             return false;
@@ -516,11 +532,11 @@ static bool second_channel(const char *name)
     return (bool)(len > 2U && name[len - 1U] == 'B' && name[len - 2U] == '_');
 }
 
-int cp_rc_name_data(const char *name)
+int cp_rc_name_data(const char *name, size_t *start)
 {
     for (size_t i = 0U; name[i] != '\0'; ++i) {
-        bool start = (bool)(i == 0U || !is_letter(name[i - 1U]));
-        if (!start || !cp_rc_name_starts(name + i, "DQ")) {
+        bool first = (bool)(i == 0U || !is_letter(name[i - 1U]));
+        if (!first || !cp_rc_name_starts(name + i, "DQ")) {
             continue;
         }
         size_t at = i + 2U;
@@ -530,6 +546,7 @@ int cp_rc_name_data(const char *name)
         }
         int number = read_number(name, &at);
         if (number >= 0 && number < CHANNEL_BITS && !is_word(name[at])) {
+            *start = i;
             return number + (upper ? LANE_BITS : 0) + (second_channel(name) ? CHANNEL_BITS : 0);
         }
     }
@@ -575,13 +592,15 @@ static size_t lane_word(const char *name)
     return 0U;
 }
 
-int cp_rc_name_lane(const char *name)
+int cp_rc_name_lane(const char *name, size_t *start)
 {
     int channel = second_channel(name) ? CHANNEL_BITS / LANE_BITS : 0;
     for (size_t i = 0U; name[i] != '\0'; ++i) {
         size_t len = lane_word(name + i);
         if (len > 0U) {
             int lane = lane_at(name, i, i + len);
+            bool letter = (bool)(i > 0U && (name[i - 1U] == 'U' || name[i - 1U] == 'L'));
+            *start = letter ? i - 1U : i;
             return lane < 0 ? -1 : channel + lane;
         }
     }

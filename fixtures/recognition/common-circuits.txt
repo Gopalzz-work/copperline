@@ -13,7 +13,7 @@ decoupling U7
 gate_driver U6
 gate_driver U6
 isolation U7
-memory_lane U5
+memory_lane U4
 pair /ddr/DQS0_P
 pair /usb/MCU_D+
 protection U1

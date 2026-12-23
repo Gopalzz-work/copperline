@@ -4,7 +4,7 @@
 /* A board for the recognition tests, made from a short text. It fills the
  * CpBoardIndex arrays without a board file.
  *
- *     U1|Package_SO:SOIC-8|LM5160|sheet|x|y|angle
+ *     U1|Package_SO:SOIC-8|LM5160|sheet|x|y|angle|dnp
  *     .1|VIN|power_in|+12V|x|y|w|h
  *
  *     =MPN|GRM155R71C104KA88|
@@ -12,7 +12,8 @@
  * A line with '=' is a field of the part above it. A line with a '.' is a pad of
  * the part above it. Lengths are in micrometres.
  * The position of a pad is in its footprint, before the rotation. Each field
- * after the net is optional: the pads are then in two rows. */
+ * after the net is optional: the pads are then in two rows. "dnp" is also
+ * optional: the part is not fitted. */
 
 #include <stdbool.h>
 #include <stddef.h>

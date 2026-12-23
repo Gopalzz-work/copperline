@@ -100,6 +100,7 @@ typedef struct {
 typedef struct {
     CpRcPartClass type;
     uint32_t ends[2];
+    bool series; /* A resistor of at most 1 kohm. */
 } CpRecogPart;
 
 /* What was examined. A board without parts or nets gives no match, and these
@@ -142,6 +143,8 @@ typedef struct {
     uint32_t main_ground; /* The ground net with the most pads, or CP_BOARD_NONE. */
     unsigned char nets[CP_RECOG_MAX_NETS]; /* CpRcNetClass */
     uint32_t pins[CP_RECOG_MAX_PADS]; /* CP_RC_PIN_ bits */
+    uint32_t capacitors[CP_RECOG_MAX_NETS]; /* Pads of capacitors to ground. */
+    uint32_t chips[CP_RECOG_MAX_NETS]; /* The CP_RC_PIN_ bits of the IC pins. */
     uint32_t work[CP_RECOG_MAX_NETS];
     uint32_t more[CP_RECOG_MAX_NETS];
     uint32_t wide[CP_RECOG_MAX_NETS];

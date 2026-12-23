@@ -5,7 +5,9 @@
 /* Crystals, memory lanes, clocks and resets. */
 
 enum {
-    LANES = 16,
+    LANES = 64, /* Of one IC. A larger number has no match for the rest. */
+    LANE_PADS = 9, /* Eight data lines and a strobe. */
+    SORT_GAP = 3,
     LANE_BITS = 8,
     LANE_EXTRA = 3, /* Two strobe nets and one mask net. */
     LINE_PARTS = 2,
@@ -63,8 +65,10 @@ typedef struct {
     uint32_t pins[2];  /* The pins of the chip. */
     uint32_t loads[2]; /* The load capacitors. */
     uint32_t ground;   /* A ground net at the load capacitors or the case. */
+    uint32_t supply;   /* The supply net of an oscillator module. */
     size_t net_count;
     bool named;
+    bool two_outputs;  /* An oscillator module with a differential output. */
 } Crystal;
 
 /* The load capacitor on a net, or CP_BOARD_NONE. */
@@ -83,9 +87,20 @@ static uint32_t load_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t *gro
     return CP_BOARD_NONE;
 }
 
-/* Collect the signal nets of the part. A supply net shows an oscillator
+/* A pin for the supply. The supply of an oscillator often has a filter, so the
+ * net can have a name that no rule knows. */
+static bool is_supply_pin(const CpRcCircuit *c, uint32_t pad)
+{
+    static const uint32_t supply = (uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_POWER_IN;
+    char type[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_pad_of(c, pad)->pin_type, type);
+    return (bool)(cp_rc_net_class(c, cp_rc_pad_of(c, pad)->net) == CP_RC_NET_SIGNAL
+                  && (cp_text_is(type, "POWER_IN") || (cp_rc_pad_bits(c, pad) & supply) != 0U));
+}
+
+/* Find the ground and the supply of the part. A supply shows an oscillator
  * module. */
-static bool collect_nets(const CpRcCircuit *c, Crystal *x)
+static bool find_supply_nets(const CpRcCircuit *c, Crystal *x)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, x->part);
     bool supply = false;
@@ -94,10 +109,23 @@ static bool collect_nets(const CpRcCircuit *c, Crystal *x)
         if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
             x->ground = net;
         }
+        if (is_supply_pin(c, pad)) {
+            x->supply = net;
+        }
         supply = (bool)(supply || cp_rc_net_class(c, net) == CP_RC_NET_SUPPLY);
+    }
+    return (bool)(supply || x->supply != CP_BOARD_NONE);
+}
+
+/* Collect the signal nets of the part. */
+static void collect_nets(const CpRcCircuit *c, Crystal *x)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, x->part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
         char name[CP_NAME_CAP];
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
         cp_rc_pad_function(c, pad, name);
-        if (!is_signal(c, net) || (x->net_count > 0U && net == x->nets[0])
+        if (!is_signal(c, net) || net == x->supply || (x->net_count > 0U && net == x->nets[0])
             || cp_rc_name_has(name, " EN* OE* E INH* ST* VC* TRI* ")) {
             continue;
         }
@@ -107,7 +135,6 @@ static bool collect_nets(const CpRcCircuit *c, Crystal *x)
         }
         x->net_count++;
     }
-    return supply;
 }
 
 static void crystal_facts(CpRcCircuit *c, const Crystal *x, bool oscillator_pins)
@@ -147,21 +174,37 @@ static void add_oscillator(CpRcCircuit *c, const Crystal *x)
     }
 }
 
-/* Name the connectors that a check cannot find by their reference. */
+/* Name the connectors that a check cannot find by their reference, in the order
+ * of their references. */
 static void add_other_connectors(CpRcCircuit *c)
 {
+    uint32_t list[OTHER_CONNECTORS];
     size_t count = 0U;
+    bool more = false;
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
         if (cp_rc_class_of(c, part) != CP_RC_PART_CONNECTOR || cp_rc_connector_by_name(c, part)) {
             continue;
         }
-        if (count == (size_t)OTHER_CONNECTORS) {
-            cp_rc_match_missing(c, "More connectors with an unusual reference are on the board than the obligation can name.",
-                                cp_rc_item_none());
-            return;
+        size_t at = count;
+        while (at > 0U && cp_rc_part_before(c, part, list[at - 1U])) {
+            at--;
         }
-        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(part));
-        count++;
+        more = (bool)(more || count == (size_t)OTHER_CONNECTORS);
+        size_t last = count < (size_t)OTHER_CONNECTORS ? count : (size_t)OTHER_CONNECTORS - 1U;
+        for (size_t i = last; i > at; --i) {
+            list[i] = list[i - 1U];
+        }
+        if (at < (size_t)OTHER_CONNECTORS) {
+            list[at] = part;
+        }
+        count += count < (size_t)OTHER_CONNECTORS ? 1U : 0U;
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        cp_rc_draft_add(c, CP_OBL_ROLE_AWAY_FROM, cp_rc_item_part(list[i]));
+    }
+    if (more) {
+        cp_rc_match_missing(c, "More connectors with an unusual reference are on the board than the obligation can name.",
+                            cp_rc_item_none());
     }
 }
 
@@ -191,54 +234,88 @@ static void propose_crystal(CpRcCircuit *c, const Crystal *x)
     cp_rc_draft_propose(c, CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE, "It is away from the connectors.");
 }
 
-/* An oscillator module has a supply, a ground and one output. */
+/* An oscillator module has a supply, a ground and one output, or two outputs
+ * for a differential clock. */
 static bool pick_output(const CpRcCircuit *c, Crystal *x)
 {
     static const uint32_t output = (uint32_t)CP_RC_PIN_POWER_OUT | (uint32_t)CP_RC_PIN_CLOCK;
-    size_t found = x->net_count == 1U ? 0U : 2U;
-    for (size_t i = 0U; i < x->net_count && i < 2U && x->net_count > 1U; ++i) {
-        if ((cp_rc_pad_bits(c, x->pads[i]) & output) != 0U) {
-            found = i;
+    size_t outputs = 0U;
+    size_t found = 0U;
+    for (size_t i = x->net_count; i > 0U && x->net_count <= 2U; --i) {
+        if (x->net_count == 1U || (cp_rc_pad_bits(c, x->pads[i - 1U]) & output) != 0U) {
+            found = i - 1U;
+            outputs++;
         }
     }
-    if (found > 1U) {
-        return false;
+    x->two_outputs = (bool)(outputs == 2U);
+    if (outputs == 1U) {
+        x->nets[0] = x->nets[found];
+        x->pads[0] = x->pads[found];
+        x->net_count = 1U;
     }
-    x->nets[0] = x->nets[found];
-    x->pads[0] = x->pads[found];
-    x->net_count = 1U;
-    return true;
+    return (bool)(outputs > 0U);
+}
+
+/* Find the pins of the chip. Return true if all of them have the names of an
+ * oscillator. */
+static bool find_chip_pins(const CpRcCircuit *c, Crystal *x)
+{
+    bool named = true;
+    for (size_t i = 0U; i < x->net_count && i < 2U; ++i) {
+        uint32_t series = CP_BOARD_NONE;
+        x->pins[i] = cp_rc_chip_pin(c, x->nets[i], (uint32_t)CP_RC_PIN_OSCILLATOR, x->part, &series);
+        if (x->pins[i] == CP_BOARD_NONE) {
+            named = false;
+            x->pins[i] = cp_rc_chip_pin(c, x->nets[i], 0U, x->part, &series);
+        }
+    }
+    return named;
+}
+
+/* True if each signal net goes to the same IC. */
+static bool reaches_chip(const CpRcCircuit *c, const Crystal *x)
+{
+    return (bool)(x->pins[0] != CP_BOARD_NONE
+                  && (x->net_count == 1U
+                      || (x->pins[1] != CP_BOARD_NONE
+                          && cp_rc_pad_of(c, x->pins[0])->footprint
+                              == cp_rc_pad_of(c, x->pins[1])->footprint)));
+}
+
+/* The nets of a match belong to it. The two outputs of a module are a pair, and
+ * the pair finder needs them. */
+static void finish_crystal(CpRcCircuit *c, const Crystal *x, bool module)
+{
+    if (!module) {
+        mark(c, x->nets[0]);
+        mark(c, x->nets[1]);
+    } else if (x->net_count == 1U) {
+        /* The clock finder uses the nets behind a series resistor. */
+        c->r->work[x->nets[0]] = (uint32_t)MARK_MODULE;
+        propose_line(c, x->nets[0], CP_RECOG_CLOCK);
+    }
 }
 
 static void check_crystal(CpRcCircuit *c, uint32_t part)
 {
     Crystal x = {part, {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE},
                  {CP_BOARD_NONE, CP_BOARD_NONE}, {CP_BOARD_NONE, CP_BOARD_NONE}, CP_BOARD_NONE,
-                 0U, false};
+                 CP_BOARD_NONE, 0U, false, false};
     char value[CP_NAME_CAP];
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
     x.named = (bool)(cp_rc_name_contains(value, "HZ")
                      || cp_rc_part_has(c, part, " CRYSTAL* XTAL* RESONATOR* OSCILLATOR* OSC HC49* HC18 "));
-    bool module = collect_nets(c, &x);
+    bool module = find_supply_nets(c, &x);
+    collect_nets(c, &x);
     bool usable = module ? pick_output(c, &x) : (bool)(x.net_count == 2U);
-    bool pins_named = true;
-    for (size_t i = 0U; usable && i < x.net_count; ++i) {
-        uint32_t series = CP_BOARD_NONE;
-        x.pins[i] = cp_rc_chip_pin(c, x.nets[i], (uint32_t)CP_RC_PIN_OSCILLATOR, part, &series);
-        if (x.pins[i] == CP_BOARD_NONE) {
-            pins_named = false;
-            x.pins[i] = cp_rc_chip_pin(c, x.nets[i], 0U, part, &series);
-        }
-        x.loads[i] = module ? CP_BOARD_NONE : load_capacitor(c, x.nets[i], &x.ground);
-        if (!module) {
-            mark(c, x.nets[i]);
-        }
+    bool pins_named = (bool)(usable && find_chip_pins(c, &x));
+    if (x.two_outputs && !reaches_chip(c, &x)) {
+        x.net_count = 1U;
     }
-    bool reached = (bool)(usable && x.pins[0] != CP_BOARD_NONE
-                          && (x.net_count == 1U
-                              || (x.pins[1] != CP_BOARD_NONE
-                                  && cp_rc_pad_of(c, x.pins[0])->footprint
-                                      == cp_rc_pad_of(c, x.pins[1])->footprint)));
+    for (size_t i = 0U; usable && !module && i < 2U; ++i) {
+        x.loads[i] = load_capacitor(c, x.nets[i], &x.ground);
+    }
+    bool reached = (bool)(usable && reaches_chip(c, &x));
     bool loads = (bool)(x.loads[0] != CP_BOARD_NONE && x.loads[1] != CP_BOARD_NONE);
     unsigned evidence = (x.named ? 1U : 0U) + (pins_named ? 1U : 0U) + (loads || module ? 1U : 0U);
     if (!cp_rc_match_begin(c, CP_RECOG_CRYSTAL, part, CP_BOARD_NONE)) {
@@ -253,11 +330,7 @@ static void check_crystal(CpRcCircuit *c, uint32_t part)
         return;
     }
     propose_crystal(c, &x);
-    if (module) {
-        /* The clock finder uses the nets behind a series resistor. */
-        c->r->work[x.nets[0]] = (uint32_t)MARK_MODULE;
-        propose_line(c, x.nets[0], CP_RECOG_CLOCK);
-    }
+    finish_crystal(c, &x, module);
 }
 
 void cp_rc_find_crystals(CpRcCircuit *c)
@@ -272,43 +345,132 @@ void cp_rc_find_crystals(CpRcCircuit *c)
 /* ---- Memory lanes ------------------------------------------------------ */
 
 typedef struct {
+    uint64_t memory; /* A hash of the text before "DQ", such as "DDR1_". */
+    int number;
     uint32_t data[LANE_BITS];
     uint32_t extra[LANE_EXTRA]; /* Nets: strobes and mask. */
+    size_t bits;
     size_t strobes;
+    bool crowded; /* Two nets for one line, so the names do not say which. */
 } Lane;
 
+typedef struct {
+    Lane lanes[LANES];
+    size_t count;
+} LaneTable;
+
+/* The lane with this number of this memory, or NULL if the table is full. */
+static Lane *lane_of(LaneTable *table, uint64_t memory, int number)
+{
+    static const Lane empty = {
+        0U, 0,
+        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
+         CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE},
+        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U, 0U, false
+    };
+    for (size_t i = 0U; i < table->count; ++i) {
+        if (table->lanes[i].memory == memory && table->lanes[i].number == number) {
+            return &table->lanes[i];
+        }
+    }
+    if (table->count == (size_t)LANES) {
+        return NULL;
+    }
+    Lane *item = &table->lanes[table->count];
+    *item = empty;
+    item->memory = memory;
+    item->number = number;
+    table->count++;
+    return item;
+}
+
+/* Two different nets for one line of a lane are not clear. */
+static void set_line(Lane *lane, uint32_t *place, uint32_t net)
+{
+    lane->crowded = (bool)(lane->crowded || (*place != CP_BOARD_NONE && *place != net));
+    *place = net;
+}
+
+static void set_strobe(Lane *lane, uint32_t net)
+{
+    if ((lane->strobes > 0U && lane->extra[0] == net) || (lane->strobes > 1U && lane->extra[1] == net)) {
+        return;
+    }
+    if (lane->strobes == 2U) {
+        lane->crowded = true;
+        return;
+    }
+    lane->extra[lane->strobes] = net;
+    lane->strobes++;
+}
+
 /* Put one pad of the memory interface in its lane. The pin name comes before
- * the net name. */
-static void sort_pad(const CpRcCircuit *c, uint32_t pad, Lane lanes[LANES])
+ * the net name, but the pins of an FPGA, such as "IO_L3P_T0_DQS_34", do not say
+ * what the board uses them for. */
+static void sort_pad(const CpRcCircuit *c, uint32_t pad, LaneTable *table)
 {
     char name[CP_NAME_CAP];
+    size_t start = 0U;
     uint32_t net = cp_rc_pad_of(c, pad)->net;
     if (!is_signal(c, net)) {
         return;
     }
     cp_rc_pad_function(c, pad, name);
-    if (cp_rc_name_data(name) < 0 && cp_rc_name_lane(name) < 0) {
+    if (cp_rc_name_starts(name, "IO_")
+        || (cp_rc_name_data(name, &start) < 0 && cp_rc_name_lane(name, &start) < 0)) {
         cp_rc_circuit_upper(c, c->board->nets[net].name, name);
     }
-    int data = cp_rc_name_data(name);
-    int lane = cp_rc_name_lane(name);
-    if (data >= 0 && data < (int)LANES * (int)LANE_BITS) {
-        lanes[data / (int)LANE_BITS].data[data % (int)LANE_BITS] = net;
+    int lane = cp_rc_name_lane(name, &start);
+    int data = cp_rc_name_data(name, &start);
+    int number = data >= 0 ? data / (int)LANE_BITS : lane;
+    if (number < 0) {
         return;
     }
-    if (lane < 0 || lane >= (int)LANES) {
+    uint64_t memory = cp_board_hash_start();
+    for (size_t i = 0U; i < start; ++i) {
+        cp_rc_hash_word(&memory, (uint32_t)(unsigned char)name[i]);
+    }
+    Lane *item = lane_of(table, memory, number);
+    if (item == NULL) {
         return;
     }
-    Lane *item = &lanes[lane];
-    if (cp_rc_name_strobe(name)) {
-        bool known = (bool)(item->strobes > 0U && item->extra[0] == net);
-        if (!known && item->strobes < 2U) {
-            item->extra[item->strobes] = net;
-            item->strobes++;
-        }
+    if (data >= 0) {
+        uint32_t *place = &item->data[data % (int)LANE_BITS];
+        item->bits += *place == CP_BOARD_NONE ? 1U : 0U;
+        set_line(item, place, net);
+    } else if (cp_rc_name_strobe(name)) {
+        set_strobe(item, net);
     } else {
-        item->extra[2] = net;
+        set_line(item, &item->extra[2], net);
     }
+}
+
+/* The strobe can have another text before its name than the data. Use it only if
+ * no other strobe and no other data have the same number. */
+static void join_strobe(LaneTable *table, Lane *lane)
+{
+    Lane *found = NULL;
+    size_t strobes = 0U;
+    size_t others = 0U;
+    for (size_t i = 0U; i < table->count; ++i) {
+        Lane *item = &table->lanes[i];
+        if (item == lane || item->number != lane->number) {
+            continue;
+        }
+        others += item->bits > 0U ? 1U : 0U;
+        if (item->strobes > 0U) {
+            strobes++;
+            found = item;
+        }
+    }
+    if (strobes != 1U || others != 0U || found == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < (size_t)LANE_EXTRA; ++i) {
+        lane->extra[i] = found->extra[i] == CP_BOARD_NONE ? lane->extra[i] : found->extra[i];
+    }
+    lane->strobes = found->strobes;
+    lane->crowded = (bool)(lane->crowded || found->crowded);
 }
 
 /* Another IC or connector with a pad on each data net of the lane. */
@@ -350,7 +512,18 @@ static void propose_lane(CpRcCircuit *c, const Lane *lane)
                         "Each ground via is close to the layer change of the lane.");
 }
 
-static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane)
+static const char *lane_missing(const Lane *lane, uint32_t partner)
+{
+    if (partner == CP_BOARD_NONE) {
+        return "The data lines of $1 do not go directly to one other part.";
+    }
+    return lane->crowded ? "Two nets of $1 have the name of one line of the memory."
+        : "No strobe was found for the data lines of $1.";
+}
+
+/* Write the match of a lane. A lane without all evidence waits, because the
+ * names on the other IC can be better. */
+static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane, bool last)
 {
     for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
         if (lane->data[bit] == CP_BOARD_NONE || marked(c, lane->data[bit])) {
@@ -358,12 +531,13 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane)
         }
     }
     uint32_t partner = lane_partner(c, part, lane);
-    if (!cp_rc_match_begin(c, CP_RECOG_MEMORY_LANE, part, lane->data[0])) {
+    bool complete = (bool)(partner != CP_BOARD_NONE && lane->strobes > 0U && !lane->crowded);
+    if ((!complete && !last) || !cp_rc_match_begin(c, CP_RECOG_MEMORY_LANE, part, lane->data[0])) {
         return;
     }
     cp_rc_match_fact(c, "$1 has eight data lines, from $2 to $3.", cp_rc_item_part(part),
                      cp_rc_item_net(lane->data[0]), cp_rc_item_net(lane->data[LANE_BITS - 1]));
-    if (lane->strobes > 0U) {
+    if (lane->strobes > 0U && !lane->crowded) {
         cp_rc_match_fact(c, "$1 is the strobe of the lane.", cp_rc_item_net(lane->extra[0]),
                          cp_rc_item_none(), cp_rc_item_none());
     }
@@ -371,46 +545,77 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane)
         cp_rc_match_fact(c, "All data lines go to $1.", cp_rc_item_part(partner),
                          cp_rc_item_none(), cp_rc_item_none());
     }
-    if (partner == CP_BOARD_NONE || lane->strobes == 0U) {
-        cp_rc_match_possible(c);
-        cp_rc_match_missing(c, partner == CP_BOARD_NONE
-                                ? "The data lines of $1 do not go directly to one other part."
-                                : "No strobe was found for the data lines of $1.",
-                            cp_rc_item_part(part));
-    } else {
+    if (complete) {
         propose_lane(c, lane);
+    } else {
+        cp_rc_match_possible(c);
+        cp_rc_match_missing(c, lane_missing(lane, partner), cp_rc_item_part(part));
     }
     for (size_t bit = 0U; bit < (size_t)LANE_BITS; ++bit) {
         mark(c, lane->data[bit]);
     }
 }
 
-static void find_lanes(CpRcCircuit *c, uint32_t part)
+static void find_lanes(CpRcCircuit *c, uint32_t part, bool last)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    static const Lane empty = {
-        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE,
-         CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE},
-        {CP_BOARD_NONE, CP_BOARD_NONE, CP_BOARD_NONE}, 0U
-    };
-    Lane lanes[LANES];
-    for (size_t i = 0U; i < (size_t)LANES; ++i) {
-        lanes[i] = empty;
-    }
+    LaneTable table;
+    table.count = 0U;
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        sort_pad(c, fp->first_pad + i, lanes);
+        sort_pad(c, fp->first_pad + i, &table);
     }
-    for (size_t i = 0U; i < (size_t)LANES; ++i) {
-        check_lane(c, part, &lanes[i]);
+    for (size_t i = 0U; i < table.count; ++i) {
+        if (table.lanes[i].bits == (size_t)LANE_BITS && table.lanes[i].strobes == 0U) {
+            join_strobe(&table, &table.lanes[i]);
+        }
+        check_lane(c, part, &table.lanes[i], last);
     }
+}
+
+/* The IC with more pads comes first: its names have the text for the memory. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool larger_part(const CpRcCircuit *c, uint32_t left, uint32_t right)
+{
+    uint32_t a = cp_rc_part_of(c, left)->pad_count;
+    uint32_t b = cp_rc_part_of(c, right)->pad_count;
+    return (bool)(a > b || (a == b && cp_rc_part_before(c, left, right)));
+}
+
+/* Collect the ICs that can have a lane, in an order that does not depend on the
+ * file. */
+static size_t sort_parts(CpRcCircuit *c, uint32_t list[CP_RECOG_MAX_NETS])
+{
+    size_t count = 0U;
+    size_t gap = 1U;
+    for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC
+            && cp_rc_part_of(c, part)->pad_count >= (uint32_t)LANE_PADS) {
+            list[count] = part;
+            count++;
+        }
+    }
+    while (gap < count / (size_t)SORT_GAP) {
+        gap = (gap * (size_t)SORT_GAP) + 1U;
+    }
+    for (; gap > 0U; gap /= (size_t)SORT_GAP) {
+        for (size_t i = gap; i < count; ++i) {
+            uint32_t part = list[i];
+            size_t at = i;
+            while (at >= gap && larger_part(c, part, list[at - gap])) {
+                list[at] = list[at - gap];
+                at -= gap;
+            }
+            list[at] = part;
+        }
+    }
+    return count;
 }
 
 void cp_rc_find_memory(CpRcCircuit *c)
 {
-    for (uint32_t part = 0U; part < c->board->counts.footprints && !c->failed; ++part) {
-        if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
-            find_lanes(c, part);
-        }
+    size_t count = sort_parts(c, c->r->more);
+    for (size_t i = 0U; i < count * 2U && !c->failed; ++i) {
+        find_lanes(c, c->r->more[i % count], (bool)(i >= count));
     }
 }
 
@@ -442,6 +647,14 @@ static bool has_functions(const CpRcCircuit *c, uint32_t pad)
     char name[CP_NAME_CAP];
     cp_rc_pad_function(c, pad, name);
     return (bool)(cp_rc_name_contains(name, "/") || cp_rc_name_contains(name, "{SLASH}"));
+}
+
+/* A pin only for the clock of an I2C, SMBus or PMBus bus. */
+static bool is_slow_pin(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    cp_rc_pad_function(c, pad, name);
+    return (bool)(cp_rc_name_slow_clock(name) && !has_functions(c, pad));
 }
 
 static bool is_end(const CpRcCircuit *c, uint32_t part)
@@ -483,7 +696,7 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
         && cp_rc_name_net(name, sizeof name, full)) {
         const char *member = cp_rc_name_member(name);
         line->net_name = line_name(member, line->kind);
-        line->slow = cp_rc_name_has(member, " SCL~ ");
+        line->slow = cp_rc_name_slow_clock(member);
     }
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
@@ -492,6 +705,9 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
         uint32_t next = cp_rc_across_resistor(c, part, net);
         if (next != CP_BOARD_NONE && c->r->work[next] == (uint32_t)MARK_MODULE) {
             line->series = part;
+        }
+        if (line->kind == CP_RECOG_CLOCK && is_slow_pin(c, pad)) {
+            line->slow = true;
         }
         if (cp_rc_class_of(c, part) == CP_RC_PART_IC && line->pin == CP_BOARD_NONE
             && (cp_rc_pad_bits(c, pad) & line->bit) != 0U

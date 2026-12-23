@@ -11,6 +11,9 @@ enum {
     CRYSTAL_PADS = 8
 };
 
+/* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
+#define SERIES_MAX_MICRO UINT64_C(1000000000)
+
 typedef struct {
     const char *letters;
     CpRcPartClass type;
@@ -79,6 +82,7 @@ static CpRcPartClass by_words(const CpRcCircuit *c, uint32_t part, CpRcPartClass
     uint32_t pads = cp_rc_part_of(c, part)->pad_count;
     bool choke = (bool)(either_has(package, value, " COMMONMODE CMC CHOKE* ")
                         || cp_rc_name_contains(package, "COMMON_MODE")
+                        || cp_rc_name_contains(package, "COMMONMODE")
                         || cp_rc_name_contains(value, "COMMON MODE"));
     if (choke && pads >= (uint32_t)CHOKE_PADS && type != CP_RC_PART_CONNECTOR) {
         return CP_RC_PART_CHOKE;
@@ -215,6 +219,29 @@ static void net_name(const CpRcCircuit *c, uint32_t net, char out[CP_NAME_CAP])
     }
 }
 
+/* Count the capacitors to ground and join the bits of the IC pins on each net.
+ * The finders ask for them often, and a net can have many pads. */
+static void look_at_nets(CpRcCircuit *c)
+{
+    for (uint32_t net = 0U; net < c->board->net_count; ++net) {
+        c->r->capacitors[net] = 0U;
+        c->r->chips[net] = 0U;
+    }
+    for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+        if (net == CP_BOARD_NONE || part == CP_BOARD_NONE) {
+            continue;
+        }
+        if (cp_rc_class_of(c, part) == CP_RC_PART_IC) {
+            c->r->chips[net] |= cp_rc_pad_bits(c, pad) | CP_RC_CHIP;
+        } else if (cp_rc_net_class(c, cp_rc_part_across(c, part, net)) == CP_RC_NET_GROUND
+                   && cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR) {
+            c->r->capacitors[net]++;
+        }
+    }
+}
+
 static void classify_nets(CpRcCircuit *c)
 {
     char name[CP_NAME_CAP];
@@ -225,6 +252,7 @@ static void classify_nets(CpRcCircuit *c)
             c->r->nets[net] = (unsigned char)CP_RC_NET_GROUND;
         }
     }
+    look_at_nets(c);
     /* The supplies need the grounds. */
     for (uint32_t net = 0U; net < c->board->net_count; ++net) {
         if (cp_rc_net_class(c, net) != CP_RC_NET_SIGNAL) {
@@ -279,6 +307,15 @@ static bool is_passive(CpRcPartClass type)
                   || type == CP_RC_PART_DIODE);
 }
 
+static bool is_series_resistor(const CpRcCircuit *c, uint32_t part)
+{
+    char value[CP_NAME_CAP];
+    uint64_t micro = 0U;
+    return (bool)(cp_rc_class_of(c, part) == CP_RC_PART_RESISTOR
+                  && cp_rc_part_value(c, part, value) && cp_rc_value_ohms(value, &micro)
+                  && micro <= SERIES_MAX_MICRO);
+}
+
 void cp_rc_circuit_classify(CpRcCircuit *c)
 {
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
@@ -290,6 +327,7 @@ void cp_rc_circuit_classify(CpRcCircuit *c)
             item->type = CP_RC_PART_NOT_FITTED;
         }
         bool joins = find_ends(c, part, item->ends);
+        item->series = is_series_resistor(c, part);
         if (joins && item->type == CP_RC_PART_OTHER) {
             c->r->examined.parts_unknown++;
         }

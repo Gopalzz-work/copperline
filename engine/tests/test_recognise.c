@@ -1,13 +1,18 @@
 /* Unit tests for the recognition of circuits.
  * Usage: copperline-recognise-tests <fixtures/recognition> <layout profile>
  *        copperline-recognise-tests --counts <board>
+ *        copperline-recognise-tests --lists
  * The second form prints the number of matches and possible matches of each
- * kind. .github/checks/board-recognition.sh uses it. */
+ * kind. .github/checks/board-recognition.sh uses it. The last form prints the
+ * complete list of the obligations of each small board, in the format of
+ * circuit-obligations.txt. Read each changed line before you copy it to that
+ * file. */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "recognise_board.h"
 #include "recognise_cases.h"
+#include "recognise_list.h"
 #include "../src/board_workspace.h"
 #include "../src/layout_obligation_file.h"
 #include "../src/recognise.h"
@@ -88,22 +93,6 @@ static void check_evidence(const char *label)
 
 /* ---- Objects of the obligations ---------------------------------------- */
 
-/* Write the objects of an obligation, such as "S:C1.1 S:U1.3 V:/SW". The roles
- * are S for a subject, V for serves, R for a reference and A for away from. */
-static void list_objects(const CpObligation *item, char out[LIST_CAP])
-{
-    size_t used = 0U;
-    out[0] = '\0';
-    for (size_t i = 0U; i < item->object_count && used + 128U < (size_t)LIST_CAP; ++i) {
-        const CpOblObject *object = cp_obl_object(&set, item, i);
-        char role = object->role == CP_OBL_ROLE_SUBJECT ? 'S'
-            : (object->role == CP_OBL_ROLE_SERVES ? 'V'
-                   : (object->role == CP_OBL_ROLE_REFERENCE ? 'R' : 'A'));
-        used += (size_t)snprintf(out + used, (size_t)LIST_CAP - used, "%s%c:%s", i == 0U ? "" : " ",
-                                 role, object->name);
-    }
-}
-
 /* Find an obligation with this rule and these objects. */
 static void check_objects(const char *label, CpOblRuleId rule, const char *objects)
 {
@@ -111,7 +100,7 @@ static void check_objects(const char *label, CpOblRuleId rule, const char *objec
     char last[LIST_CAP] = "no obligation with this rule";
     for (size_t i = 0U; i < set.count; ++i) {
         if (set.items[i].rule == rule) {
-            list_objects(&set.items[i], found);
+            (void)test_list_objects(&set, &set.items[i], found, sizeof found);
             if (objects != NULL && strcmp(found, objects) == 0) {
                 return;
             }
@@ -148,7 +137,76 @@ static void check_repeat(const char *label, const CpBoardIndex *index)
           label, "a run without a set is different");
 }
 
-static void check_case(const RecogniseCase *item, bool circuit)
+/* ---- All obligations of a circuit -------------------------------------- */
+
+static char golden[LINES_CAP * 2];
+static bool print_lists = false;
+
+/* Read the complete lists of the obligations. */
+static bool read_golden(const char *directory)
+{
+    char path[1024];
+    (void)snprintf(path, sizeof path, "%s/circuit-obligations.txt", directory);
+    FILE *file = fopen(path, "rb");
+    size_t len = file == NULL ? 0U : fread(golden, 1U, sizeof golden - 1U, file);
+    golden[len] = '\0';
+    if (file != NULL) {
+        (void)fclose(file);
+    }
+    return (bool)(len > 0U && len + 1U < sizeof golden);
+}
+
+/* The obligations must be those of the list: none is missing, none is new. */
+static void check_golden(const char *name)
+{
+    static char found[LINES_CAP];
+    static char expected[LINES_CAP];
+    char title[LIST_CAP];
+    check(test_list_obligations(&set, true, found), name, "the list is too long");
+    (void)snprintf(title, sizeof title, "## %s\n", name);
+    if (print_lists) {
+        printf("%s%s", title, found);
+        return;
+    }
+    const char *start = strstr(golden, title);
+    expected[0] = '\0';
+    if (start != NULL) {
+        start += strlen(title);
+        const char *end = strstr(start, "## ");
+        size_t len = end == NULL ? strlen(start) : (size_t)(end - start);
+        if (len < sizeof expected) {
+            memcpy(expected, start, len);
+            expected[len] = '\0';
+        }
+    }
+    if (start == NULL || strcmp(found, expected) != 0) {
+        printf("%s: the complete list is now\n%s", name, found);
+        check(false, name, start == NULL ? "no list of all obligations" : "the obligations changed");
+    }
+}
+
+/* The order of the parts in the file must have no effect. */
+static void check_orders(const RecogniseCase *item)
+{
+    static char source[LINES_CAP];
+    static char found[LINES_CAP];
+    static char expected[LINES_CAP];
+    check(test_list_obligations(&set, false, expected), item->name, "the list is too long");
+    for (unsigned order = 0U; order < (unsigned)ORDERS; ++order) {
+        cp_obl_init(&second_set);
+        bool made = test_reorder(item->board, order, source) && test_board_make(&board, source)
+            && cp_recognise(&again, &board.index, &second_set, &error)
+            && test_list_obligations(&second_set, false, found);
+        check(made, item->name, "the board in another order failed");
+        if (made && !test_same_lines(expected, found)) {
+            printf("order %u, expected\n%sfound\n%s", order, expected, found);
+            check(false, item->name, "another order of the parts gives other obligations");
+        }
+        check(again.match_count == result.match_count, item->name, "another order gives other matches");
+    }
+}
+
+static void check_case(const RecogniseCase *item)
 {
     char found[LIST_CAP];
     cp_obl_init(&set);
@@ -160,15 +218,14 @@ static void check_case(const RecogniseCase *item, bool circuit)
     check(strcmp(found, item->expected) == 0, item->name, found);
     check(result.examined.unnamed == 0U, item->name, "an obligation has no usable objects");
     check_evidence(item->name);
-    bool listed = !circuit;
     for (unsigned i = 0U; i < recognise_objects_count; ++i) {
         if (strcmp(recognise_objects[i].name, item->name) == 0) {
             check_objects(item->name, recognise_objects[i].rule, recognise_objects[i].objects);
-            listed = true;
         }
     }
-    check(listed, item->name, "no list of objects");
+    check_golden(item->name);
     check_repeat(item->name, &board.index);
+    check_orders(item);
 }
 
 /* Remove one part, with its pads, from a board. Return false after the last. */
@@ -343,6 +400,7 @@ static void test_flipped(void)
 {
     static const char *const names[] = {"digital isolator with two grounds", "optocoupler",
                                         "isolator with an isolated supply module", "thermal pad",
+                                        "isolator with its rows above each other",
                                         "converter with three channels"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         for (size_t turned = 0U; turned < 2U; ++turned) {
@@ -361,6 +419,11 @@ static void test_flipped(void)
             check(cp_recognise(&again, &board.index, &set, &error) && set.count == count
                       && again.added == 0U && changed_texts() == 0U
                       && again.design_hash == result.design_hash, "flipped", names[i]);
+            for (size_t k = 0U; k < again.match_count; ++k) {
+                check(strcmp(again.matches[k].name, result.matches[k].name) == 0
+                          && strcmp(again.matches[k].facts[1], result.matches[k].facts[1]) == 0,
+                      "flipped", "a fact changed");
+            }
         }
     }
 }
@@ -402,6 +465,43 @@ static void test_large(void)
     double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
     printf("large board: %.2f s\n", seconds);
     check(seconds < 5.0, "large", "too slow");
+}
+
+static void check_time(const char *label, size_t matches)
+{
+    check(test_board_make(&board, large), label, "the board is wrong");
+    clock_t start = clock();
+    check(cp_recognise(&again, &board.index, NULL, &error) && again.match_count == matches, label,
+          "the matches are wrong");
+    double seconds = (double)(clock() - start) / (double)CLOCKS_PER_SEC;
+    printf("%s: %.2f s\n", label, seconds);
+    check(seconds < 5.0, label, "too slow");
+}
+
+/* Parallel resistors in front of many gates, and an IC with many pads on one
+ * net. The work must not grow with the third power of their number. */
+static void test_large_nets(void)
+{
+    large_used = 0U;
+    ADD_LARGE("U1|Package_SO:SO-8|DRV|s1|0|0|0\n.1|IO|output|B\n.2|GND|power_in|GND\n");
+    for (unsigned i = 1U; i <= 3000U; ++i) {
+        ADD_LARGE("R%u|Resistor_SMD:R_0402|10R|s1|0|0|0\n.1||passive|A\n.2||passive|B\n", i);
+        ADD_LARGE("Q%u|Package_TO:SOT-23|NMOS|s1|0|0|0\n.1|G|input|A\n.2|S|passive|S%u\n", i, i);
+    }
+    check_time("parallel resistors", 0U);
+    large_used = 0U;
+    ADD_LARGE("U1|Package_BGA:BGA|PMIC|s1|0|0|0\n.1|GND|power_in|GND\n");
+    for (unsigned i = 1U; i <= 20000U; ++i) {
+        ADD_LARGE(".A%u|VIN|power_in|VRAW\n", i);
+    }
+    for (unsigned i = 1U; i <= 300U; ++i) {
+        ADD_LARGE(".L%u|SW%u|output|LX%u\n", i, i, i);
+    }
+    for (unsigned i = 1U; i <= 300U; ++i) {
+        ADD_LARGE("L%u|Inductor_SMD:L|1u|s1|0|0|0\n.1||passive|LX%u\n.2||passive|O%u\n", i, i, i);
+        ADD_LARGE("C%u|Capacitor_SMD:C|1u|s1|0|0|0\n.1||passive|O%u\n.2||passive|GND\n", i, i);
+    }
+    check_time("many pads on one net", 300U);
 }
 
 /* Too many matches or obligations give an error, never a partial success. */
@@ -831,8 +931,9 @@ static void test_lanes(void)
         {"DM3", -1, 3}, {"DM/TDQS", -1, 0}, {"TDQS", -1, -1}, {"UDM", -1, 1}, {"DQ64", -1, -1}, {"USB_DM", -1, 0}, {"A5", -1, -1}, {"", -1, -1}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
-        check(cp_rc_name_data(items[i].name) == items[i].data
-                  && cp_rc_name_lane(items[i].name) == items[i].lane, "lane name", items[i].name);
+        size_t start = 0U;
+        check(cp_rc_name_data(items[i].name, &start) == items[i].data
+                  && cp_rc_name_lane(items[i].name, &start) == items[i].lane, "lane name", items[i].name);
     }
 }
 
@@ -1112,21 +1213,29 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--counts") == 0) {
         return print_counts(argv[2]);
     }
-    if (argc != 3) {
+    if (argc == 2 && strcmp(argv[1], "--lists") == 0) {
+        print_lists = true;
+    } else if (argc != 3) {
         printf("Usage: copperline-recognise-tests <fixtures/recognition> <layout profile>\n");
         return 2;
+    } else {
+        check(read_golden(argv[1]), "circuits", "no lists of the obligations");
     }
     for (unsigned i = 0U; i < recognise_circuit_count; ++i) {
-        check_case(&recognise_circuits[i], true);
+        check_case(&recognise_circuits[i]);
     }
     for (unsigned i = 0U; i < recognise_decoy_count; ++i) {
-        check_case(&recognise_decoys[i], false);
+        check_case(&recognise_decoys[i]);
+    }
+    if (print_lists) {
+        return failures == 0 ? 0 : 1;
     }
     test_removed();
     test_memory();
     test_moved();
     test_flipped();
     test_large();
+    test_large_nets();
     test_full();
     test_shared();
     test_other_value();
