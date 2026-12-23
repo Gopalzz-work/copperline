@@ -26,7 +26,7 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 | `sheet` | The file of the sheet without the extension |
 | `style` | `simple`, `detail` or `overview`. For `overview`, see [schematic overview](schematic-overview.md). |
 | `paper` | Optional. The only paper that the layout can use: `A4`, `A3`, `A2`, `A1` or `A0`. Without it, Copperline uses the smallest paper that fits. The style `simple` ignores it. |
-| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The styles `simple` and `overview` ignore the groups. |
+| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The styles `simple` and `overview` do not draw the groups. |
 
 The plan has at most 64 layouts and 256 groups. The page is the limit for the number of components on a sheet.
 

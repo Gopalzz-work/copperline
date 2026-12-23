@@ -194,7 +194,7 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
 - **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
-- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets reaches this limit.
+- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.8 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
 ## Human review record

@@ -192,20 +192,13 @@ static void add_ends(const CpDrawing *g, const EndQuery *query, CpText *text)
     add_part_ends(g, query, text);
 }
 
-/* A supply without a driver gets no direction, because a passive part on it is
- * not a source of power. */
-static bool stated(const CpOverviewNet *net)
-{
-    return (bool)(net->known && (net->rank == CP_RANK_DRIVER || !net->power));
-}
-
 void cp_draw_lane_ends(const CpDrawing *g, size_t net,
                        char out[CP_DRAW_NOTE_CAP])
 {
     CpText text;
     CpText second;
     char to[CP_DRAW_NOTE_CAP];
-    bool known = stated(&g->model.nets[net]);
+    bool known = g->model.nets[net].known;
     EndQuery query = {net, CP_SCHEM_NONE, NULL, known ? ENDS_FROM : ENDS_ALL};
     cp_text_init(&text, out, CP_DRAW_NOTE_CAP);
     add_ends(g, &query, &text);
@@ -317,7 +310,7 @@ static bool fill_path(const CpDrawing *g, size_t index, CpText text[COLUMNS],
         return false;
     }
     *key = g->design->nets[g->sheet->net_start + net].name;
-    bool known = stated(&g->model.nets[net]);
+    bool known = g->model.nets[net].known;
     EndQuery query = {net, CP_SCHEM_NONE, NULL, ENDS_FROM};
     cp_text_add(&text[0], *key);
     cp_text_add(&text[1], path_kind(g->routes[net]));

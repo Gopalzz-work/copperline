@@ -338,6 +338,25 @@ static CpOverviewRank part_rank(const Collect *c, size_t graph)
     return rank;
 }
 
+/* Power in one instance of a reused overview is power in its drawing. */
+static bool power_net(const Collect *c, size_t local)
+{
+    const CpSchematic *d = c->design;
+    bool power = false;
+    for (size_t i = 0U; i < d->instance_count && !power; ++i) {
+        int net = d->instances[i].net_of[d->nets[local].net];
+        power = (bool)(d->instances[i].sheet == c->o->sheet && net >= 0
+                       && cp_overview_power_net(d, (size_t)net));
+    }
+    return power;
+}
+
+/* A passive part on a supply is not a source of power. */
+static bool has_sources(CpOverviewRank rank, bool power)
+{
+    return (bool)(rank == CP_RANK_DRIVER || (rank > CP_RANK_INPUT && !power));
+}
+
 /* A port leaves the overview if its source is inside and not outside. The rule
  * for a source is that of resolve_net. */
 static bool leaves(const Collect *c, size_t net)
@@ -351,7 +370,8 @@ static bool leaves(const Collect *c, size_t net)
             rank = higher(rank, read_net(c, graph, i, true));
         }
     }
-    return (bool)(rank > read_outside(c, net));
+    return (bool)(rank > read_outside(c, net)
+                  && has_sources(rank, power_net(c, net)));
 }
 
 /* The ports of the overview at one side. There is no block without a port. */
@@ -384,7 +404,7 @@ static bool take_ports(const Collect *c, CpOverviewBlockKind kind)
 bool cp_overview_part_source(const CpSchematic *design,
                              const CpOverviewNet *net, size_t pin)
 {
-    return (bool)(net->rank > CP_RANK_INPUT
+    return (bool)(has_sources(net->rank, net->power)
                   && type_rank(cp_overview_pin_type(design, pin))
                          == net->rank);
 }
@@ -417,26 +437,13 @@ static void resolve_net(const Collect *c, CpOverviewNet *net, size_t graph)
     at = net->first;
     for (size_t i = 0U; i < net->pin_count; ++i) {
         CpOverviewPin *pin = &o->pins[at];
-        pin->source = (bool)(net->rank > CP_RANK_INPUT
+        pin->source = (bool)(has_sources(net->rank, net->power)
                              && pin->rank == net->rank);
         sources += pin->source ? 1U : 0U;
         at = pin->next;
     }
     net->known = (bool)(sources > 0U
                         && sources < net->pin_count + net->part_pins);
-}
-
-/* Power in one instance of a reused overview is power in its drawing. */
-static bool power_net(const Collect *c, size_t local)
-{
-    const CpSchematic *d = c->design;
-    bool power = false;
-    for (size_t i = 0U; i < d->instance_count && !power; ++i) {
-        int net = d->instances[i].net_of[d->nets[local].net];
-        power = (bool)(d->instances[i].sheet == c->o->sheet && net >= 0
-                       && cp_overview_power_net(d, (size_t)net));
-    }
-    return power;
 }
 
 static void resolve_nets(const Collect *c)

@@ -42,7 +42,7 @@ If a sheet file is used more than one time, one drawing shows all its instances.
 
 ### Directions and power
 
-Directions come only from the pin types of the part records. An output, a power output, a three-state, an open-collector and an open-emitter pin drive a net. If no pin drives it, the ends without an input are the sources. If there is no such end, the ends with an input and another pin are the sources. If all ends are equal, the direction is not known and the index has `not stated`. The parts of the overview itself are ends too. A port is at the right end if the sources of its net are inside the sheet and not outside. Otherwise it is at the left end. A net is power if it has a power pin or a power flag. A supply net without a pin that drives it has no stated source.
+Directions come only from the pin types of the part records. An output, a power output, a three-state, an open-collector and an open-emitter pin drive a net. If no pin drives it, the ends without an input are the sources. If there is no such end, the ends with an input and another pin are the sources. If all ends are equal, the direction is not known and the index has `not stated`. The parts of the overview itself are ends too. A port is at the right end if the sources of its net are inside the sheet and not outside. Otherwise it is at the left end. A net is power if it has a power pin or a power flag. A supply net without a pin that drives it has no source, because a passive part on it does not make power.
 
 A path is feedback if one of its destinations is not to the right of all its sources. With more than one row, the order of all rows counts. In a reused sheet, the pins outside of all its instances are one end.
 
@@ -96,6 +96,8 @@ A refusal writes no project. Copperline does not change the circuit to make a dr
 ## Changes
 
 A command writes a new directory and does not change an earlier revision. The same input in another order gives the same bytes. A change in one block changes only the files that show it. The identifiers of blocks, pins, wires and labels do not contain a position, so a new paper keeps them.
+
+The notes and the indexes contain zones of the paper. Do not use `copperline relayout` on an overview: it moves the blocks but not the zones in the texts. Generate the project again with another paper or order.
 
 Copperline does not yet read the positions of an earlier revision. If a person moves or locks an object in KiCad, the earlier directory keeps it, and the new directory has the generated position. Ticket #17 adds edits of an existing sheet.
 

@@ -583,6 +583,28 @@ static void test_motor(TestState *state)
         && !cp_overview_order_complete((size_t)-1)), "unknown path");
 }
 
+/* Only the first block has its supply pins at the right side. A capacitor in a
+ * block is not a source of power. */
+static void test_supply_sides(TestState *state)
+{
+    const CpLayoutItem *first = block("POWER");
+    size_t count = 0U;
+    for (size_t i = 0U; i < harness.layout.sheet_pin_count; ++i) {
+        const CpLayoutSheetPin *pin = &harness.layout.sheet_pins[i];
+        const CpLayoutItem *item = &harness.layout.items[pin->item];
+        size_t port = 0U;
+        int net = cp_layout_sheet_pin(&harness.design, item->index, pin->pin,
+                                      &port);
+        if (net < 0 || cp_overview_route((size_t)net) != CP_ROUTE_POWER) {
+            continue;
+        }
+        count++;
+        check_cond(state, (bool)((pin->angle == 0U) == (item == first)),
+                   harness.design.nets[net].name);
+    }
+    check_cond(state, (bool)(count == 12U), "supply pins of the blocks");
+}
+
 /* Power is above the blocks. The other lanes are below them, and feedback is
  * below the forward paths. */
 static void test_lanes(TestState *state)
@@ -1073,7 +1095,7 @@ static void test_long_words(TestState *state)
     }
 }
 
-/* A row of parts stops at the largest length that the reader accepts. */
+/* A row of parts stops at the right end of the page. */
 static void test_wide_parts(TestState *state)
 {
     clear_board(2, 1);
@@ -1457,6 +1479,70 @@ static void test_long_references(TestState *state)
     check_cond(state, (bool)(changed == 4U), "parts of the second instance");
 }
 
+/* The supply of M at the pins of the overview: it has a source only if a block
+ * drives it. driver is the number of this block, or CP_SCHEM_NONE. */
+static void check_supply(TestState *state, int driver, const char *label)
+{
+    const CpSchematic *d = &harness.design;
+    check_text(state, run_board(), "", label);
+    check_cond(state, cp_overview_build(d, d->instances[1].sheet, &model,
+                                        &harness.error), label);
+    size_t ports = 0U;
+    for (size_t i = 0U; i < model.pin_count; ++i) {
+        const CpOverviewPin *pin = &model.pins[i];
+        const CpOverviewBlock *block = &model.blocks[pin->block];
+        bool source = false;
+        if (!d->nets[pin->net].port) {
+            continue;
+        }
+        if (block->kind == CP_BLOCK_SHEET) {
+            const char *path = d->instances[block->instance].path;
+            source = (bool)(path[strlen(path) - 1U] - '0' == driver);
+        } else {
+            ports++;
+            check_cond(state, (bool)(block->kind == (driver < 0
+                ? CP_BLOCK_PORTS_IN : CP_BLOCK_PORTS_OUT)), label);
+        }
+        check_cond(state, (bool)(pin->source == source), label);
+        check_cond(state, (bool)(model.nets[pin->net
+            - d->sheets[model.sheet].net_start].known == (driver >= 0)), label);
+    }
+    check_cond(state, (bool)(ports == 1U), label);
+}
+
+/* A supply without a pin that drives it has no source, and its port is at the
+ * left end. */
+static void test_supply_port(TestState *state)
+{
+    clear_board(2, 2);
+    board.nested = true;
+    board.passive = true;
+    board.top_resistors = true;
+    board.top = 1;
+    board.nets[0][0][0] = 1;
+    board.nets[1][0][3] = 1;
+    board.top_nets[0][3] = 1;
+    board.nets[0][1][2] = 11;
+    board.nets[1][1][2] = 12;
+    check_supply(state, CP_SCHEM_NONE, "supply");
+    board.top = 2;
+    board.top_nets[1][0] = 1;
+    check_supply(state, CP_SCHEM_NONE, "supply with a part of the overview");
+    board.nets[1][1][4] = 1;
+    check_supply(state, 1, "supply with a driver");
+    /* The supply pin is outside of the second instance only. */
+    clear_board(4, 2);
+    board.nested = true;
+    board.twin = true;
+    board.passive = true;
+    board.top = 1;
+    connect_inside(0, HAS_PASSIVE, 0);
+    connect_inside(1, HAS_PASSIVE, 0);
+    board.top_nets[0][0] = 1;
+    board.top_nets[0][3] = 2;
+    check_supply(state, CP_SCHEM_NONE, "supply of the second instance");
+}
+
 /* More labels with notes than the texts of one sheet. */
 static void test_limits(TestState *state)
 {
@@ -1623,6 +1709,7 @@ int main(void)
     test_plan(&state);
     test_reused_parent(&state);
     test_motor(&state);
+    test_supply_sides(&state);
     test_lanes(&state);
     test_motor_texts(&state);
     test_stated_order(&state);
@@ -1639,6 +1726,7 @@ int main(void)
     test_long_references(&state);
     test_outputs(&state);
     test_twin_ports(&state);
+    test_supply_port(&state);
     test_word_names(&state);
     test_long_path(&state);
     test_reused_names(&state);
