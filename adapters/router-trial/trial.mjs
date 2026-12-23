@@ -1,0 +1,149 @@
+// Compare the tscircuit autorouter with Freerouting (#69).
+//
+//   node trial.mjs --tool <copperline-router-trial> --freerouting <freerouting-cli>
+//     --kicad <kicad-cli> --out <new directory> --seconds <limit> <board>...
+//
+// Each router gets the same design file and the same time. Copperline checks both
+// sessions with one check, and KiCad checks both boards with the same rules.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { cpus } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { readDesign } from "./lib/dsn.mjs";
+import { generatedBoard, generatedProject, readSession } from "./lib/board.mjs";
+import { drcOf, newErrors } from "./lib/drc.mjs";
+import { prepareBoard, withRoutes } from "./lib/kicad.mjs";
+import { judge, summary } from "./lib/judge.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const { values: options, positionals: boards } = parseArgs({ allowPositionals: true, options: {
+  tool: { type: "string" }, freerouting: { type: "string" }, kicad: { type: "string" },
+  out: { type: "string" }, seconds: { type: "string", default: "60" } } });
+for (const name of ["tool", "freerouting", "kicad", "out"]) {
+  if (!options[name]) throw new Error(`--${name} is missing`);
+}
+if (boards.length === 0) throw new Error("no board");
+const seconds = Number(options.seconds);
+const out = resolve(options.out);
+mkdirSync(out);
+
+function lastLine(text) {
+  try {
+    return JSON.parse(text.trim().split("\n").at(-1));
+  } catch {
+    return null;
+  }
+}
+
+function tool(...args) {
+  const run = spawnSync(options.tool, args, { encoding: "utf8" });
+  return lastLine(run.stdout) ?? { ok: false, reason: "tool_failed" };
+}
+
+// Java gets no options of the computer: they can change the memory or the proxy.
+function cleanEnvironment() {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (/^(FREEROUTING__|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$)/.test(name)) delete env[name];
+  }
+  return env;
+}
+
+function timed(program, args, cwd) {
+  const start = performance.now();
+  // The routers stop themselves. This is only for one that does not.
+  const run = spawnSync(program, args, { cwd, env: cleanEnvironment(), encoding: "utf8",
+    timeout: seconds * 1500, killSignal: "SIGKILL", maxBuffer: 1 << 28 });
+  return { run, ms: Math.round(performance.now() - start) };
+}
+
+function freerouting(directory) {
+  const { run, ms } = timed(options.freerouting, ["-de", join(directory, "copperline.dsn"),
+    "-do", join(directory, "copperline.ses"), `--user_data_path=${directory}`,
+    "--usage_and_diagnostic_data.disable_analytics=true", "--logging.console.level=ERROR"], directory);
+  const file = join(directory, "result.json");
+  const result = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  return { router: "freerouting", version: result.app_version ?? null, ms, exit: run.status,
+    state: result.final_state ?? (run.error ? "killed" : "failed") };
+}
+
+function tscircuit(directory, widths) {
+  const { run, ms } = timed(process.execPath,
+    [join(here, "route.mjs"), directory, String(seconds), widths], directory);
+  return { ...(lastLine(run.stdout ?? "") ?? { state: run.error ? "killed" : "failed" }),
+    router: `tscircuit-${widths}`, ms, exit: run.status };
+}
+
+const locked = (design) => ({ wires: design.wires.filter((item) => item.locked),
+  vias: design.vias.filter((item) => item.locked) });
+
+// Put the tracks of a session on the board, or only the locked copper without one.
+function kicadCheck(directory, board, design, session) {
+  const file = join(directory, "board.kicad_pcb");
+  if (board.endsWith(".kicad_pcb")) {
+    const text = readFileSync(board, "utf8");
+    const names = JSON.parse(readFileSync(join(directory, "names.json"), "utf8"));
+    for (const end of [".kicad_pro", ".kicad_dru"]) {
+      const source = board.replace(/\.kicad_pcb$/, end);
+      if (existsSync(source)) copyFileSync(source, file.replace(/\.kicad_pcb$/, end));
+    }
+    writeFileSync(file, session === null ? text : withRoutes(text, session, names));
+  } else {
+    writeFileSync(file, generatedBoard(design, session === null ? locked(design) : readSession(session)));
+    writeFileSync(join(directory, "board.kicad_pro"), generatedProject(design));
+  }
+  return drcOf(options.kicad, file);
+}
+
+// The names of the nets for the routers, as KiCad writes them.
+function routedNets(directory, board, design) {
+  const nets = [...design.nets.values()].filter((net) => net.class.routed && net.pins.length > 1)
+    .map((net) => net.name);
+  if (!board.endsWith(".kicad_pcb")) return new Set(nets);
+  const names = JSON.parse(readFileSync(join(directory, "names.json"), "utf8"));
+  return new Set(nets.map((net) => names.nets[Number(net.slice(1))]));
+}
+
+function runRouter(board, base, name, route) {
+  const directory = join(base, name);
+  mkdirSync(directory);
+  tool("job", board, directory, String(seconds * 1000));
+  const run = route(directory);
+  const check = existsSync(join(directory, "copperline.ses"))
+    ? tool("check", board, directory) : { ok: false, reason: "router_no_result" };
+  return { ...run, check, directory };
+}
+
+const results = [];
+for (const name of boards) {
+  const base = join(out, name.replace(/\.kicad_pcb$/, "").split("/").at(-1).replace(/[^A-Za-z0-9]+/g, "-"));
+  mkdirSync(base);
+  const isFile = name.endsWith(".kicad_pcb");
+  const board = isFile ? join(base, "prepared.kicad_pcb") : name;
+  const prepared = isFile ? prepareBoard(options.kicad, name, board) : null;
+  const job = tool("job", board, base, String(seconds * 1000));
+  if (!job.ok) {
+    results.push({ board: name, prepared, job });
+    process.stderr.write(`${name}: no job: ${job.reason} ${job.message}\n`);
+    continue;
+  }
+  const design = readDesign(readFileSync(join(base, "copperline.dsn"), "utf8"),
+    JSON.parse(readFileSync(join(base, "freerouting.json"), "utf8")));
+  const nets = routedNets(base, board, design);
+  const before = kicadCheck(base, board, design, null);
+  const runs = [
+    runRouter(board, base, "freerouting", freerouting),
+    runRouter(board, base, "tscircuit-normal", (dir) => tscircuit(dir, "normal")),
+    runRouter(board, base, "tscircuit-wide", (dir) => tscircuit(dir, "wide")),
+  ].map(({ directory, ...run }) => {
+    if (run.check.reason === "router_no_result") return judge(run, null, nets);
+    const session = readFileSync(join(directory, "copperline.ses"), "utf8");
+    return judge(run, newErrors(before, kicadCheck(directory, board, design, session)), nets);
+  });
+  results.push({ board: name, prepared, job, before: before.counts, runs });
+  process.stderr.write(`${summary(results.at(-1))}\n`);
+}
+const report = { seconds, cpus: `${cpus().length} x ${cpus()[0].model}`, node: process.version, results };
+writeFileSync(join(out, "report.json"), `${JSON.stringify(report, null, 1)}\n`);
