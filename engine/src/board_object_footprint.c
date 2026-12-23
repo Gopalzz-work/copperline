@@ -209,6 +209,7 @@ static bool add_nets(Builder *builder, CpObjectText pad)
 {
     CpObjectText old = builder->old;
     const CpObjectPad *source = NULL;
+    const CpObjectPad *spare = NULL;
     CpObjectSpan number;
     if (!cp_object_value(pad, 0U, &number)) {
         return refuse(builder->error, "invalid_footprint", "A pad of the library footprint has no number.");
@@ -220,6 +221,7 @@ static bool add_nets(Builder *builder, CpObjectText pad)
         }
         item->used = true;
         if (!connected(old, item)) {
+            spare = spare == NULL ? item : spare;
             continue;
         }
         if (source != NULL && !cp_object_same(cp_object_part(old, source->net),
@@ -231,6 +233,10 @@ static bool add_nets(Builder *builder, CpObjectText pad)
     }
     if (source != NULL) {
         add_list(builder, source->net);
+    }
+    /* A pad without a net can have the name and type of its pin. */
+    source = source == NULL ? spare : source;
+    if (source != NULL) {
         add_list(builder, source->function);
         add_list(builder, source->type);
     }
@@ -401,6 +407,7 @@ static bool old_property(const Builder *builder, CpObjectText property)
     cp_walk_init(&walk, builder->old);
     for (size_t i = 0U; i <= builder->old.len && next_child(&walk, builder->old, &span); ++i) {
         CpObjectText old = cp_object_part(builder->old, span);
+        /* cp_object_library_check and check_fields accept only names in one form. */
         if (cp_object_type(old) == CP_NAME_PROPERTY && cp_object_value(old, 0U, &other)
             && cp_object_same(cp_object_part(old, other), cp_object_part(property, name))) {
             return true;
@@ -718,6 +725,26 @@ static bool join(const Builder *builder, CpObjectText moved)
     return add_content(builder, moved, at.end);
 }
 
+/* A field name on the board in another form than KiCad writes could be equal to a
+ * name of the library with other bytes. */
+static bool check_fields(CpObjectText footprint, CpError *error)
+{
+    CpObjectWalk walk;
+    CpObjectSpan span;
+    CpObjectSpan name;
+    cp_walk_init(&walk, footprint);
+    for (size_t i = 0U; i <= footprint.len && next_child(&walk, footprint, &span); ++i) {
+        CpObjectText field = cp_object_part(footprint, span);
+        if (cp_object_type(field) == CP_NAME_PROPERTY
+            && (!cp_object_value(field, 0U, &name)
+                || (!cp_object_is_quoted(cp_object_part(field, name)) && !is_filter(field)))) {
+            return refuse(error, "object_incomplete",
+                "KiCad did not write the name of a field of the footprint. Save the board with KiCad.");
+        }
+    }
+    return true;
+}
+
 static bool check_library(const CpObjectReplacement *request, CpError *error)
 {
     CpText text;
@@ -764,7 +791,8 @@ bool cp_object_replace_footprint(CpObjectText footprint,
     CpObjectSpan layer;
     CpObjectSpan uuid;
     size_t start = out->len;
-    if (!check_library(replacement, error)
+    if (!check_library(replacement, error) || !check_fields(footprint, error)
+        || !cp_object_library_check(replacement->library, layers, error)
         || !cp_object_library_read(replacement->library, layers, out, error)) {
         return false;
     }

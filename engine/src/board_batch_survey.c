@@ -163,6 +163,9 @@ void cp_batch_sort_keys(CpBoardBatch *batch)
         for (size_t j = kept; j > 0U && keys[j - 1U].hash == keys[i].hash && !repeated; --j) {
             repeated = (bool)(keys[j - 1U].net == keys[i].net
                               && same_value(keys[i].value, &keys[j - 1U]));
+            /* Two groups can have one UUID in a damaged board. */
+            keys[j - 1U].matches += repeated && keys[j - 1U].start != keys[i].start
+                ? keys[i].matches : 0U;
         }
         if (!repeated) {
             keys[kept] = keys[i];

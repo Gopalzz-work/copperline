@@ -70,11 +70,17 @@ void cp_batch_sort_keys(CpBoardBatch *batch);
 
 /* Find the groups of all keys. */
 bool cp_batch_survey_groups(CpBatchPlanner *planner);
-/* Refuse an object of the board in a locked group or a tuning pattern. */
-bool cp_batch_check_groups(CpBatchPlanner *planner, CpObjectText object);
+/* Refuse an object of the board in a locked group, or in a tuning pattern unless
+ * patterns is true. */
+bool cp_batch_check_groups(CpBatchPlanner *planner, CpObjectText object, bool patterns);
 /* After all edits: remove the deleted objects from their groups. A group without
  * members is deleted too, and leaves its own groups. */
 bool cp_batch_leave_groups(CpBatchPlanner *planner);
+/* The same two steps for a part of a footprint and the groups in the footprint.
+ * footprint is its position on the board. */
+bool cp_batch_check_inner(CpBatchPlanner *planner, const CpBatchTarget *target);
+bool cp_batch_leave_inner(CpBatchPlanner *planner, const char *deleted, size_t footprint);
+bool cp_batch_copy_uuid(CpObjectText object, char out[CP_OBJECT_UUID_CAP]);
 
 /* The change of the object at this position of the board, or NULL. */
 CpBatchPatch *cp_batch_patch_at(CpBoardBatch *batch, size_t start);

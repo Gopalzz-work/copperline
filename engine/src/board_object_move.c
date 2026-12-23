@@ -31,6 +31,8 @@ typedef struct {
      * angle is 180 degrees or more, and exchanges the sides of its anchor. */
     bool exchange;
     bool centered;
+    /* The letters of a text box. KiCad calculates their place from the box. */
+    bool box;
     /* The angle of a text box that had none. */
     int64_t missing_angle;
 } TextState;
@@ -586,7 +588,8 @@ static bool enter_text(Mover *mover)
     span.end = ahead.token.start + 1U;
     CpObjectText part = cp_object_part(mover->in, span);
     state->missing_angle = 0;
-    if (name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX) {
+    state->box = (bool)(name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX);
+    if (state->box) {
         bool angled = cp_object_child_value(part, CP_NAME_ANGLE, 0U, &value);
         if (angled && !cp_object_angle_parse(part.data + value.start,
                                              value.end - value.start, &at.angle)) {
@@ -623,8 +626,9 @@ static bool enter_text(Mover *mover)
 }
 
 /* Turn the cached outlines of the letters. A cache for another angle is out of
- * date, and only KiCad knows the width of a text that goes to the other side of
- * its anchor. Such a cache is removed: KiCad then draws the text again. */
+ * date. Only KiCad knows the width of a text that goes to the other side of its
+ * anchor, and the place of the letters in a box at an angle between two axes.
+ * Such a cache is removed: KiCad then draws the text again. */
 static bool enter_cache(Mover *mover)
 {
     CpObjectSpan list = {mover->walk.token.start, 0U};
@@ -639,7 +643,8 @@ static bool enter_cache(Mover *mover)
     }
     list.end = ahead.token.start + 1U;
     CpObjectText part = cp_object_part(mover->in, list);
-    bool known = (bool)(!mover->text.exchange || mover->text.centered);
+    bool known = (bool)((!mover->text.exchange || mover->text.centered)
+        && (!mover->text.box || mover->motion->angle % (CP_OBJECT_TURN / 4) == 0));
     bool valid = (bool)(known && mover->text.depth > 0U && cp_object_value(part, 1U, &span)
         && cp_object_angle_parse(part.data + span.start, span.end - span.start, &angle)
         && cp_object_angle_turn(angle - mover->text.old_draw) == 0);
@@ -1117,7 +1122,7 @@ static bool use_box_ends(const CpObjectMotion *motion, size_t start, int64_t ang
 static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion *motion,
                         const CpObjectLayers *layers, CpText *out)
 {
-    static const TextState no_text = {0U, {0, 0}, 0, 0, false, false, false, 0};
+    static const TextState no_text = {0U, {0, 0}, 0, 0, false, false, false, false, 0};
     static const CpBoardPoint zero = {0, 0};
     mover->in = object;
     mover->out = out;

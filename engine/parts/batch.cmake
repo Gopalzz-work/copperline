@@ -6,6 +6,7 @@ copperline_part(batch
     engine/src/board_batch_digest.c
     engine/src/board_batch_edit.c
     engine/src/board_batch_group.c
+    engine/src/board_batch_inner.c
     engine/src/board_batch_survey.c
     engine/src/board_object_box.c
     engine/src/board_object_corner.c
@@ -17,6 +18,7 @@ copperline_part(batch
     engine/src/board_object_limit.c
     engine/src/board_object_move.c
     engine/src/board_object_order.c
+    engine/src/board_object_schema.c
     engine/src/board_object_set.c
     engine/src/board_object_walk.c
 

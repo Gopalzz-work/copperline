@@ -344,10 +344,12 @@ static void add_shape(const CpObjectSpec *spec, CpText *out)
         break;
     case CP_NAME_GR_ARC: {
         /* KiCad writes the points of a graphic arc in one direction. */
-        bool swap = (bool)(cp_object_direction(first, spec->points[1], last) < 0);
+        CpBoardPoint middle = spec->points[1];
+        bool swap = (bool)(cp_object_direction(first, middle, last) < 0);
+        (void)cp_object_arc_middle(spec->points, &middle);
         cp_text_add(out, "(gr_arc");
         add_pair(out, "start", swap ? last : first);
-        add_pair(out, "mid", spec->points[1]);
+        add_pair(out, "mid", middle);
         add_pair(out, "end", swap ? first : last);
         break;
     }
@@ -378,6 +380,10 @@ static bool create_shape(const CpObjectSpec *spec, const CpObjectLayers *layers,
     if (spec->width < 0 || (spec->width == 0 && !spec->filled)) {
         return invalid(error, "invalid_width",
             "A graphic needs a line width of more than 0, or a filled area.");
+    }
+    CpBoardPoint middle;
+    if (spec->type == CP_NAME_GR_ARC && !cp_object_arc_middle(spec->points, &middle)) {
+        return invalid(error, "invalid_points", "The middle of the arc is outside the board.");
     }
     add_shape(spec, out);
     line(out, 2U, "(stroke");

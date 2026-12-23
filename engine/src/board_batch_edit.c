@@ -4,7 +4,6 @@
 enum {
     /* A line end and a tab before each new text. */
     PREFIX = 3,
-    MAX_GROUP_DEPTH = 32,
     UUID_LENGTH = 36
 };
 
@@ -104,7 +103,7 @@ static size_t reuse(CpBoardBatch *batch, const CpBatchPatch *patch, size_t start
     return patch->new_text;
 }
 
-static bool copy_uuid(CpObjectText object, char out[CP_OBJECT_UUID_CAP])
+bool cp_batch_copy_uuid(CpObjectText object, char out[CP_OBJECT_UUID_CAP])
 {
     CpObjectSpan span;
     CpText text;
@@ -146,7 +145,7 @@ bool cp_batch_store(CpBatchPlanner *planner, const CpBatchTarget *target, size_t
         patch->edit = planner->edit;
         patch->type = cp_object_type(target->old_len == 0U ? now : target->top);
         patch->new_text = start;
-        if (!copy_uuid(target->old_len == 0U ? now : target->top, patch->uuid)) {
+        if (!cp_batch_copy_uuid(target->old_len == 0U ? now : target->top, patch->uuid)) {
             return refuse(planner, "object_incomplete", "The UUID of the object is not valid.");
         }
         if (target->old_len > 0U) {
@@ -276,7 +275,7 @@ bool cp_batch_conflict(CpBatchPlanner *planner, CpObjectText object, const char 
     CpObjectWalk walk;
     cp_text_init(&text, planner->batch->conflict, sizeof planner->batch->conflict);
     cp_walk_init(&walk, object);
-    if (cp_walk_next(&walk) == CP_WALK_OPEN && copy_uuid(object, uuid)) {
+    if (cp_walk_next(&walk) == CP_WALK_OPEN && cp_batch_copy_uuid(object, uuid)) {
         cp_object_add(&text, object.data, walk.name.start, walk.name.start + walk.name.len);
         cp_text_char(&text, ' ');
         cp_text_add(&text, uuid);
@@ -284,61 +283,51 @@ bool cp_batch_conflict(CpBatchPlanner *planner, CpObjectText object, const char 
     return refuse(planner, reason, message);
 }
 
-/* Find the group in the text of a footprint that has the UUID as a member. */
-static bool inner_group(CpObjectText footprint, const char *uuid, CpObjectSpan *group)
+static bool refuse_locked(CpBatchPlanner *planner, CpObjectText object)
 {
-    for (size_t nth = 0U; uuid[0] != '\0' && nth <= footprint.len
-             && cp_object_child(footprint, CP_NAME_GROUP, nth, group); ++nth) {
-        if (cp_object_has_member(cp_object_part(footprint, *group), uuid)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool too_deep(CpBatchPlanner *planner)
-{
-    return refuse(planner, "limit_exceeded", "The groups of the object are nested too deeply.");
-}
-
-/* A part of a footprint can be in a locked group of the footprint. */
-static bool check_part(CpBatchPlanner *planner, const CpBatchTarget *target)
-{
-    char uuid[CP_OBJECT_UUID_CAP];
-    CpObjectSpan group;
-    CpObjectText part = cp_object_part(target->top, target->part);
-    if (cp_object_is_locked(part)) {
-        return cp_batch_conflict(planner, part, "object_locked",
-            "The object is locked. Unlock it first if this change is intended.");
-    }
-    for (size_t level = 0U; level < (size_t)MAX_GROUP_DEPTH; ++level) {
-        if (!copy_uuid(part, uuid) || !inner_group(target->top, uuid, &group)) {
-            return true;
-        }
-        part = cp_object_part(target->top, group);
-        if (cp_object_is_locked(part)) {
-            return cp_batch_conflict(planner, part, "object_locked",
-                "The object is in a locked group. Unlock the group first if this change is intended.");
-        }
-    }
-    return too_deep(planner);
+    return cp_batch_conflict(planner, object, "object_locked",
+        "The object is locked. Unlock it first if this change is intended.");
 }
 
 /* A locked object, or an object in a locked group, does not change. */
 static bool check_free(CpBatchPlanner *planner, const CpBatchTarget *target)
 {
+    CpObjectText part = cp_object_part(target->top, target->part);
     if (cp_object_is_locked(target->top)) {
-        return cp_batch_conflict(planner, target->top, "object_locked",
-            "The object is locked. Unlock it first if this change is intended.");
+        return refuse_locked(planner, target->top);
     }
-    if (target->nested && !check_part(planner, target)) {
+    if (target->nested && cp_object_is_locked(part)) {
+        return refuse_locked(planner, part);
+    }
+    if (target->nested && !cp_batch_check_inner(planner, target)) {
         return false;
     }
-    return target->old_len == 0U || cp_batch_check_groups(planner, target->top);
+    return target->old_len == 0U || cp_batch_check_groups(planner, target->top, false);
 }
 
-/* A new footprint would remove the locked parts of the old one. Its fields stay. */
-static bool check_parts(CpBatchPlanner *planner, CpObjectText footprint)
+/* KiCad locks each member of a locked group again when it saves the board, so an
+ * unlock of the member alone would have no effect. */
+static bool check_unlock(CpBatchPlanner *planner, const CpBatchTarget *target)
+{
+    if (target->nested) {
+        return cp_batch_check_inner(planner, target);
+    }
+    return target->old_len == 0U || cp_batch_check_groups(planner, target->top, true);
+}
+
+static bool may_change(CpBatchPlanner *planner, CpBoardEditKind kind,
+                       const CpBatchTarget *target)
+{
+    if (kind == CP_EDIT_LOCK) {
+        return true;
+    }
+    return kind == CP_EDIT_UNLOCK ? check_unlock(planner, target)
+                                  : check_free(planner, target);
+}
+
+/* A locked part prevents that its footprint is deleted or replaced. A new
+ * footprint keeps the fields of the old one. */
+static bool check_parts(CpBatchPlanner *planner, CpObjectText footprint, bool fields)
 {
     CpObjectWalk walk;
     CpWalkEvent event = CP_WALK_BAD;
@@ -354,9 +343,9 @@ static bool check_parts(CpBatchPlanner *planner, CpObjectText footprint)
         }
         span.end = walk.token.start + 1U;
         CpObjectText part = cp_object_part(footprint, span);
-        if (cp_object_type(part) != CP_NAME_PROPERTY && cp_object_is_locked(part)) {
+        if ((fields || cp_object_type(part) != CP_NAME_PROPERTY) && cp_object_is_locked(part)) {
             return cp_batch_conflict(planner, part, "object_locked",
-                "The footprint has a locked part. Unlock it first if the new footprint can remove it.");
+                "The footprint has a locked part. Unlock it first if this edit can remove it.");
         }
     }
     return true;
@@ -562,7 +551,7 @@ static bool replace_footprint(CpBatchPlanner *planner, const CpBoardOp *edit,
         return refuse(planner, "invalid_footprint",
                       "The edit does not have the text and a valid name of the new footprint.");
     }
-    if (cp_object_type(part) == CP_NAME_FOOTPRINT && !check_parts(planner, part)) {
+    if (cp_object_type(part) == CP_NAME_FOOTPRINT && !check_parts(planner, part, false)) {
         return false;
     }
     return cp_object_replace_footprint(part, &replacement, &batch->layers, &batch->pads,
@@ -608,45 +597,6 @@ static bool change_part(CpBatchPlanner *planner, const CpBoardOp *edit, const Cp
     }
 }
 
-/* Remove the UUID of a deleted part from its group in the footprint. A group
- * without members is deleted too, and leaves its own group. */
-static bool leave_inner_groups(CpBatchPlanner *planner, const char *deleted, size_t footprint)
-{
-    CpText *out = &planner->batch->memory;
-    char uuid[CP_OBJECT_UUID_CAP];
-    bool valid = cp_copy(uuid, sizeof uuid, deleted);
-    for (size_t level = 0U; valid && level < (size_t)MAX_GROUP_DEPTH; ++level) {
-        CpBatchTarget rest;
-        CpObjectSpan group;
-        bool empty = false;
-        if (!cp_batch_current(planner, footprint, &rest)) {
-            return false;
-        }
-        if (!inner_group(rest.top, uuid, &group)) {
-            return true;
-        }
-        size_t start = cp_batch_begin(planner->batch);
-        cp_object_add(out, rest.top.data, 0U, group.start);
-        if (!cp_object_remove_member(cp_object_part(rest.top, group), uuid, &empty, out,
-                                     planner->error)) {
-            return false;
-        }
-        if (empty) {
-            valid = copy_uuid(cp_object_part(rest.top, group), uuid);
-            out->len = out->failed ? out->len
-                : start + cp_object_with_space(rest.top.data, group).start;
-        }
-        cp_object_add(out, rest.top.data, group.end, rest.top.len);
-        if (!cp_batch_store(planner, &rest, start)) {
-            return false;
-        }
-        if (!empty) {
-            return true;
-        }
-    }
-    return true;
-}
-
 static bool delete_part(CpBatchPlanner *planner, const char *uuid, const CpBatchTarget *target)
 {
     CpText *out = &planner->batch->memory;
@@ -659,6 +609,9 @@ static bool delete_part(CpBatchPlanner *planner, const char *uuid, const CpBatch
         return refuse(planner, "edit_unsupported",
             "A pad or a field stays with its footprint. Hide the field or replace the footprint.");
     }
+    if (type == CP_NAME_FOOTPRINT && !check_parts(planner, target->top, true)) {
+        return false;
+    }
     size_t start = cp_batch_begin(planner->batch);
     if (target->nested) {
         CpObjectSpan span = cp_object_with_space(target->top.data, target->part);
@@ -668,7 +621,7 @@ static bool delete_part(CpBatchPlanner *planner, const char *uuid, const CpBatch
         return false;
     }
     if (target->nested) {
-        return leave_inner_groups(planner, uuid, target->old_start);
+        return cp_batch_leave_inner(planner, uuid, target->old_start);
     }
     planner->deleted = true;
     return true;
@@ -680,7 +633,7 @@ static bool change_object(CpBatchPlanner *planner, const CpBoardOp *edit)
     CpBatchTarget target;
     bool lock = (bool)(edit->kind == CP_EDIT_LOCK || edit->kind == CP_EDIT_UNLOCK);
     if (!find_target(planner, edit->uuid, &target)
-        || (!lock && !check_free(planner, &target))) {
+        || !may_change(planner, edit->kind, &target)) {
         return false;
     }
     if (!lock) {

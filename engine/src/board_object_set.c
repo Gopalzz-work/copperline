@@ -481,6 +481,26 @@ bool cp_object_set_layer(CpObjectText object, const char *layer, CpText *out,
     return true;
 }
 
+/* One of the layers is a copper layer. A name in the file is in quotes. */
+static bool has_copper(CpObjectText object)
+{
+    CpObjectSpan span;
+    CpObjectSpan value;
+    bool copper = false;
+    if (!cp_object_child(object, CP_NAME_LAYERS, 0U, &span)
+        && !cp_object_child(object, CP_NAME_LAYER, 0U, &span)) {
+        return false;
+    }
+    CpObjectText list = cp_object_part(object, span);
+    for (size_t i = 0U; i < (size_t)CP_BOARD_MAX_LAYERS && cp_object_value(list, i, &value);
+         ++i) {
+        size_t end = value.end - (list.data[value.end - 1U] == '"' ? 1U : 0U);
+        CpObjectSpan kind = {end - 3U, end};
+        copper = (bool)(copper || (end > value.start + 3U && cp_object_is(list, kind, ".Cu")));
+    }
+    return copper;
+}
+
 bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
                        CpError *error)
 {
@@ -494,6 +514,11 @@ bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
     }
     if (cp_object_child(object, CP_NAME_KEEPOUT, 0U, &span)) {
         return no_property(error, "A rule area has no net.");
+    }
+    if (type == CP_NAME_ZONE && net[0] != '\0' && !has_copper(object)) {
+        return cp_object_refuse(error, "layer_not_copper",
+            "A zone without a copper layer has no net.",
+            "Nothing was changed. Move the zone to a copper layer first.");
     }
     cp_text_init(&list, text, sizeof text);
     cp_text_add(&list, "(net ");
@@ -525,6 +550,21 @@ bool cp_object_set_net(CpObjectText object, const char *net, CpText *out,
     return true;
 }
 
+/* The width of the line moves the letters in a text box. KiCad draws them again. */
+static void set_stroke(CpObjectText object, CpObjectSpan width, const char *text, CpText *out)
+{
+    CpObjectSpan cache = {object.len, object.len};
+    if (cp_object_child(object, CP_NAME_RENDER_CACHE, 0U, &cache)) {
+        cache = cp_object_with_space(object.data, cache);
+    }
+    bool before = (bool)(cache.start < width.start);
+    cp_object_add(out, object.data, 0U, before ? cache.start : width.start);
+    cp_object_add(out, object.data, before ? cache.end : width.start, width.start);
+    cp_text_add(out, text);
+    cp_object_add(out, object.data, width.end, before ? object.len : cache.start);
+    cp_object_add(out, object.data, before ? object.len : cache.end, object.len);
+}
+
 bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,
                          CpError *error)
 {
@@ -554,7 +594,7 @@ bool cp_object_set_width(CpObjectText object, int32_t nm, CpText *out,
                                         &span)) {
         span.start += stroke.start;
         span.end += stroke.start;
-        cp_object_splice(object, span, text, out);
+        set_stroke(object, span, text, out);
         return true;
     }
     return no_property(error, "The object has no line with this width.");
@@ -618,7 +658,7 @@ static bool set_pair(CpObjectText object, CpObjectName name, CpBoardPoint point,
 }
 
 /* Put the points in the order of KiCad: a rectangle of the board starts at its
- * top left corner, and a graphic arc has one direction. */
+ * top left corner, and a graphic arc has one direction and its real middle. */
 static bool order_points(CpObjectName type, CpBoardPoint points[3], size_t count)
 {
     CpBoardPoint first = points[0];
@@ -632,9 +672,13 @@ static bool order_points(CpObjectName type, CpBoardPoint points[3], size_t count
         points[0].y = first.y < last.y ? first.y : last.y;
         points[1].x = first.x < last.x ? last.x : first.x;
         points[1].y = first.y < last.y ? last.y : first.y;
-    } else if (direction < 0 && type != CP_NAME_ARC) {
-        points[0] = last;
-        points[2] = first;
+    } else if (count == 3U && type != CP_NAME_ARC) {
+        CpBoardPoint given[3] = {first, points[1], last};
+        if (!cp_object_arc_middle(given, &points[1])) {
+            return false;
+        }
+        points[0] = direction < 0 ? last : first;
+        points[2] = direction < 0 ? first : last;
     }
     return (bool)(direction != 0);
 }

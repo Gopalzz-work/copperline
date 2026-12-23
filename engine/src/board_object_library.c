@@ -1,13 +1,8 @@
 #include "board_object.h"
 #include "text.h"
 
-/* A library footprint is a text that no reader has checked. This file refuses
- * a text that KiCad could not open on the board, and writes the older lists of
- * the KiCad libraries as KiCad saves them. */
-
-enum {
-    NEEDS = 4
-};
+/* The older lists of the KiCad libraries, and the lists that KiCad writes in
+ * another form on a board. The text has passed cp_object_library_check. */
 
 typedef struct {
     CpObjectText in;
@@ -33,68 +28,6 @@ static bool incomplete(CpError *error)
     return refuse(error, "The library footprint is not a complete KiCad footprint.");
 }
 
-/* The lists that KiCad needs to open an object of this type. */
-typedef struct {
-    CpObjectName type;
-    CpObjectName needs[NEEDS];
-} Needs;
-
-static const Needs all_needs[] = {
-    {CP_NAME_ARC, {CP_NAME_START, CP_NAME_MID, CP_NAME_END, CP_NAME_OTHER}},
-    {CP_NAME_FP_ARC, {CP_NAME_START, CP_NAME_MID, CP_NAME_END, CP_NAME_LAYER}},
-    {CP_NAME_FP_CIRCLE, {CP_NAME_CENTER, CP_NAME_END, CP_NAME_LAYER, CP_NAME_OTHER}},
-    {CP_NAME_FP_CURVE, {CP_NAME_PTS, CP_NAME_LAYER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_FP_LINE, {CP_NAME_START, CP_NAME_END, CP_NAME_LAYER, CP_NAME_OTHER}},
-    {CP_NAME_FP_POLY, {CP_NAME_PTS, CP_NAME_LAYER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_FP_RECT, {CP_NAME_START, CP_NAME_END, CP_NAME_LAYER, CP_NAME_OTHER}},
-    {CP_NAME_FP_TEXT, {CP_NAME_AT, CP_NAME_LAYER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_FP_TEXT_BOX, {CP_NAME_LAYER, CP_NAME_OTHER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_ARC, {CP_NAME_START, CP_NAME_MID, CP_NAME_END, CP_NAME_OTHER}},
-    {CP_NAME_GR_BBOX, {CP_NAME_START, CP_NAME_END, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_CIRCLE, {CP_NAME_CENTER, CP_NAME_END, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_CURVE, {CP_NAME_PTS, CP_NAME_OTHER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_LINE, {CP_NAME_START, CP_NAME_END, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_POLY, {CP_NAME_PTS, CP_NAME_OTHER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GR_RECT, {CP_NAME_START, CP_NAME_END, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_GROUP, {CP_NAME_MEMBERS, CP_NAME_OTHER, CP_NAME_OTHER, CP_NAME_OTHER}},
-    {CP_NAME_PAD, {CP_NAME_AT, CP_NAME_SIZE, CP_NAME_LAYER, CP_NAME_OTHER}},
-    {CP_NAME_POINT, {CP_NAME_AT, CP_NAME_SIZE, CP_NAME_LAYER, CP_NAME_OTHER}},
-    {CP_NAME_ZONE, {CP_NAME_LAYER, CP_NAME_POLYGON, CP_NAME_OTHER, CP_NAME_OTHER}}
-};
-
-static bool is_one_of(CpObjectText object, size_t index, const char *const words[],
-                      size_t count)
-{
-    CpObjectSpan value;
-    bool found = false;
-    if (!cp_object_value(object, index, &value)) {
-        return false;
-    }
-    for (size_t i = 0U; i < count; ++i) {
-        found = (bool)(found || cp_object_is(object, value, words[i]));
-    }
-    return found;
-}
-
-static bool check_words(CpObjectText object, CpObjectName type)
-{
-    static const char *const kinds[] = {"thru_hole", "smd", "connect", "np_thru_hole"};
-    static const char *const shapes[] = {"circle", "rect", "roundrect", "oval", "trapezoid",
-                                         "custom"};
-    static const char *const texts[] = {"user", "reference", "value"};
-    CpObjectSpan value;
-    if (type == CP_NAME_PAD) {
-        return is_one_of(object, 1U, kinds, sizeof kinds / sizeof kinds[0])
-            && is_one_of(object, 2U, shapes, sizeof shapes / sizeof shapes[0]);
-    }
-    if (type == CP_NAME_FP_TEXT) {
-        return is_one_of(object, 0U, texts, sizeof texts / sizeof texts[0])
-            && cp_object_value(object, 1U, &value);
-    }
-    return type != CP_NAME_FP_TEXT_BOX || cp_object_child(object, CP_NAME_START, 0U, &value)
-        || cp_object_child(object, CP_NAME_PTS, 0U, &value);
-}
-
 /* The object that starts at the walk. */
 static bool ahead_part(const Reader *reader, CpObjectSpan *span)
 {
@@ -107,122 +40,11 @@ static bool ahead_part(const Reader *reader, CpObjectSpan *span)
     return true;
 }
 
-static bool check_object(const Reader *reader, CpObjectName type)
-{
-    CpObjectSpan span;
-    size_t i = 0U;
-    while (i < sizeof all_needs / sizeof all_needs[0] && all_needs[i].type != type) {
-        i++;
-    }
-    if (i == sizeof all_needs / sizeof all_needs[0]) {
-        return true;
-    }
-    if (!ahead_part(reader, &span)) {
-        return incomplete(reader->error);
-    }
-    CpObjectText object = cp_object_part(reader->in, span);
-    bool valid = check_words(object, type);
-    for (size_t need = 0U; need < (size_t)NEEDS && valid; ++need) {
-        CpObjectName name = all_needs[i].needs[need];
-        valid = (bool)(name == CP_NAME_OTHER || cp_object_child(object, name, 0U, &span)
-            || (name == CP_NAME_LAYER && cp_object_child(object, CP_NAME_LAYERS, 0U, &span)));
-    }
-    return valid ? true : incomplete(reader->error);
-}
-
-/* A point has two numbers. */
-static bool check_point(const Reader *reader)
-{
-    CpObjectSpan span;
-    CpObjectSpan value;
-    int32_t nm = 0;
-    if (!ahead_part(reader, &span)) {
-        return incomplete(reader->error);
-    }
-    CpObjectText list = cp_object_part(reader->in, span);
-    for (size_t i = 0U; i < 2U; ++i) {
-        if (!cp_object_value(list, i, &value)
-            || !cp_object_length_parse(cp_object_part(list, value), &nm)) {
-            return refuse(reader->error, "A point of the library footprint has no two numbers.");
-        }
-    }
-    return true;
-}
-
 static CpObjectText unquoted(CpObjectText text)
 {
     size_t quote = text.len >= 2U && text.data[0] == '"' ? 1U : 0U;
     CpObjectText value = {text.data + quote, text.len - 2U * quote};
     return value;
-}
-
-static bool same_text(CpObjectText text, const char *value, size_t len)
-{
-    CpObjectText other = {value, len};
-    return cp_object_same(text, other);
-}
-
-/* A layer name that KiCad always knows, for example "User.12" or "*.Mask". */
-static bool is_kicad_layer(CpObjectText token)
-{
-    static const char *const kinds[] = {"Cu", "Adhes", "Paste", "SilkS", "Mask", "CrtYd", "Fab"};
-    static const char *const others[] = {"Dwgs.User", "Cmts.User", "Eco1.User", "Eco2.User",
-                                         "Edge.Cuts", "Margin"};
-    CpObjectText name = unquoted(token);
-    size_t dot = 0U;
-    while (dot < name.len && name.data[dot] != '.') {
-        dot++;
-    }
-    CpObjectText side = {name.data, dot};
-    CpObjectSpan all = {0U, name.len};
-    bool sided = (bool)(same_text(side, "F", 1U) || same_text(side, "B", 1U)
-                        || same_text(side, "*", 1U) || same_text(side, "F&B", 3U));
-    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
-        if (cp_object_is(name, all, others[i])) {
-            return true;
-        }
-    }
-    if (dot + 1U >= name.len) {
-        return false;
-    }
-    CpObjectSpan rest = {dot + 1U, name.len};
-    for (size_t i = 0U; sided && i < sizeof kinds / sizeof kinds[0]; ++i) {
-        if (cp_object_is(name, rest, kinds[i])) {
-            return true;
-        }
-    }
-    bool digits = true;
-    size_t number = 0U;
-    bool user = same_text(side, "User", 4U);
-    size_t first = user ? dot + 1U : 2U;
-    size_t last = user ? name.len : dot;
-    for (size_t i = first; i < last; ++i) {
-        digits = (bool)(digits && name.data[i] >= '0' && name.data[i] <= '9' && last - first < 3U);
-        number = digits ? number * 10U + (size_t)(name.data[i] - '0') : number;
-    }
-    bool inner = (bool)(dot > 2U && name.data[0] == 'I' && name.data[1] == 'n'
-                        && cp_object_is(name, rest, "Cu"));
-    return (bool)(digits && (user || inner) && number > 0U && number <= (user ? 45U : 30U));
-}
-
-/* All names of a layer list. The words of a list that are no names stay. */
-static bool check_layers(const Reader *reader)
-{
-    CpObjectSpan span;
-    CpObjectSpan value;
-    if (!ahead_part(reader, &span)) {
-        return incomplete(reader->error);
-    }
-    CpObjectText list = cp_object_part(reader->in, span);
-    size_t i = 0U;
-    for (; i <= (size_t)CP_BOARD_MAX_LAYERS && cp_object_value(list, i, &value); ++i) {
-        CpObjectText name = cp_object_part(list, value);
-        if (!cp_object_layer_known(reader->layers, name) && !is_kicad_layer(name)
-            && !(i > 0U && same_text(name, "knockout", 8U))) {
-            return refuse(reader->error, "The library footprint uses a layer that KiCad does not know.");
-        }
-    }
-    return i > 0U && i <= (size_t)CP_BOARD_MAX_LAYERS ? true : incomplete(reader->error);
 }
 
 static void copy_to(Reader *reader, size_t position)
@@ -392,8 +214,8 @@ static bool write_angle(Reader *reader)
     CpObjectSpan span;
     CpObjectSpan value;
     int64_t angle = 0;
-    if (!check_point(reader) || !ahead_part(reader, &span)) {
-        return false;
+    if (!ahead_part(reader, &span)) {
+        return incomplete(reader->error);
     }
     CpObjectText list = cp_object_part(reader->in, span);
     if (!cp_object_value(list, 2U, &value)) {
@@ -494,7 +316,7 @@ static bool read_zone_list(Reader *reader, CpObjectName name)
             || !cp_object_is(cp_object_part(reader->in, span), value, "") || drop_list(reader);
     case CP_NAME_LAYER:
     case CP_NAME_LAYERS:
-        return check_layers(reader) && write_zone_layers(reader);
+        return write_zone_layers(reader);
     case CP_NAME_FILL:
         if (!ahead_part(reader, &span)) {
             return incomplete(reader->error);
@@ -512,9 +334,6 @@ static bool read_list(Reader *reader)
     size_t depth = reader->walk.depth;
     CpObjectName name = reader->walk.names[depth];
     CpObjectName parent = reader->walk.names[depth - 1U];
-    if (!check_object(reader, name)) {
-        return false;
-    }
     if (parent == CP_NAME_PRIMITIVES
         && (name == CP_NAME_GR_CIRCLE || name == CP_NAME_GR_RECT || name == CP_NAME_GR_POLY)) {
         return add_fill(reader, name);
@@ -530,19 +349,9 @@ static bool read_list(Reader *reader)
         return parent != CP_NAME_FP_TEXT_BOX || drop_zero(reader);
     case CP_NAME_KEEP_END_LAYERS:
         return parent != CP_NAME_PAD || depth != 2U || add_connections(reader);
-    case CP_NAME_LAYER:
-    case CP_NAME_LAYERS:
-        return check_layers(reader);
     case CP_NAME_AT:
-        return depth == 2U && (parent == CP_NAME_FP_TEXT || parent == CP_NAME_PROPERTY
-                               || parent == CP_NAME_PAD)
-            ? write_angle(reader) : check_point(reader);
-    case CP_NAME_START:
-    case CP_NAME_MID:
-    case CP_NAME_END:
-    case CP_NAME_CENTER:
-    case CP_NAME_XY:
-        return check_point(reader);
+        return depth != 2U || (parent != CP_NAME_FP_TEXT && parent != CP_NAME_PROPERTY
+                               && parent != CP_NAME_PAD) || write_angle(reader);
     default:
         return true;
     }
@@ -589,58 +398,98 @@ static bool is_file_list(CpObjectName name)
                   || name == CP_NAME_GENERATOR_VERSION || name == CP_NAME_LAYER);
 }
 
-/* The text has one footprint and nothing after it. */
-static bool is_complete(CpObjectText library)
+/* The names of the fields in the order of the file. */
+typedef struct {
+    CpObjectSpan names[CP_OBJECT_MAX_FIELDS];
+    size_t count;
+} Fields;
+
+static bool add_field(CpObjectText library, CpObjectSpan field, Fields *fields)
+{
+    CpObjectSpan name;
+    if (fields->count == (size_t)CP_OBJECT_MAX_FIELDS
+        || !cp_object_value(cp_object_part(library, field), 0U, &name)) {
+        return false;
+    }
+    name.start += field.start;
+    name.end += field.start;
+    fields->names[fields->count] = name;
+    fields->count++;
+    return true;
+}
+
+/* KiCad keeps only the last field with the same name. */
+static bool is_replaced(CpObjectText library, const Fields *fields, size_t field)
+{
+    bool replaced = false;
+    for (size_t i = field + 1U; i < fields->count && !replaced; ++i) {
+        replaced = cp_object_same(cp_object_part(library, fields->names[field]),
+                                  cp_object_part(library, fields->names[i]));
+    }
+    return replaced;
+}
+
+/* Read the next list of the footprint that is not about the file. */
+static bool next_list(CpObjectWalk *walk, CpObjectText library, CpObjectSpan *span)
+{
+    CpWalkEvent event = cp_walk_next(walk);
+    for (size_t step = 0U; step <= library.len && event != CP_WALK_END && event != CP_WALK_BAD
+             && (event != CP_WALK_OPEN || walk->depth != 2U || is_file_list(walk->names[2]));
+         ++step) {
+        event = cp_walk_next(walk);
+    }
+    span->start = walk->token.start;
+    if (event != CP_WALK_OPEN || !cp_walk_skip(walk)) {
+        return false;
+    }
+    span->end = walk->token.start + 1U;
+    return true;
+}
+
+static bool read_fields(CpObjectText library, Fields *fields)
 {
     CpObjectWalk walk;
+    CpObjectSpan span;
+    bool valid = true;
+    fields->count = 0U;
     cp_walk_init(&walk, library);
-    return (bool)(cp_walk_next(&walk) == CP_WALK_OPEN && cp_walk_skip(&walk)
-                  && cp_walk_next(&walk) == CP_WALK_END);
+    for (size_t i = 0U; valid && i <= library.len && next_list(&walk, library, &span); ++i) {
+        valid = (bool)(cp_object_type(cp_object_part(library, span)) != CP_NAME_PROPERTY
+                       || add_field(library, span, fields));
+    }
+    return valid;
 }
 
 bool cp_object_library_read(CpObjectText library, const CpObjectLayers *layers, CpText *out,
                             CpError *error)
 {
+    Fields fields;
     CpObjectWalk walk;
+    CpObjectSpan span;
     size_t copied = 0U;
-    size_t fields = 0U;
-    if (!is_complete(library)) {
-        return refuse(error, "The library text is not exactly one footprint.");
+    size_t field = 0U;
+    if (!read_fields(library, &fields)) {
+        return refuse(error, "The library footprint has too many fields.");
     }
     cp_walk_init(&walk, library);
-    for (size_t step = 0U; step <= library.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
-        CpObjectSpan span = {walk.token.start, 0U};
-        if (event == CP_WALK_END) {
-            cp_object_add(out, library.data, copied, library.len);
-            return true;
-        }
-        if (event == CP_WALK_BAD) {
-            break;
-        }
-        if (event != CP_WALK_OPEN || walk.depth != 2U || is_file_list(walk.names[2])) {
-            continue;
-        }
-        if (!cp_walk_skip(&walk)) {
-            break;
-        }
-        span.end = walk.token.start + 1U;
+    for (size_t i = 0U; i <= library.len && next_list(&walk, library, &span); ++i) {
         Reader reader = {cp_object_part(library, span), 0U, walk, layers, out, error, NULL,
                          0U, {0U, 0U}};
         cp_walk_init(&reader.walk, reader.in);
         bool empty = is_empty(&reader, reader.in);
+        if (cp_object_type(reader.in) == CP_NAME_PROPERTY) {
+            empty = is_replaced(library, &fields, field);
+            field++;
+        }
         cp_object_add(out, library.data, copied,
                       empty ? cp_object_with_space(library.data, span).start : span.start);
         copied = span.end;
-        fields += walk.names[2] == CP_NAME_PROPERTY ? 1U : 0U;
-        if (fields > (size_t)CP_OBJECT_MAX_FIELDS) {
-            return refuse(error, "The library footprint has too many fields.");
-        }
         if (!empty && !read_child(&reader)) {
             return false;
         }
     }
-    return incomplete(error);
+    cp_object_add(out, library.data, copied, library.len);
+    return true;
 }
 
 /* The records are equal in length, so the order of their bytes is the order of

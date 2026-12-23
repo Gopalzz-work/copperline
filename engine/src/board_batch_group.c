@@ -114,13 +114,29 @@ bool cp_batch_survey_groups(CpBatchPlanner *planner)
     return true;
 }
 
-static bool check_group(CpBatchPlanner *planner, const CpBatchKey *key)
+static bool ambiguous(CpBatchPlanner *planner)
+{
+    return cp_batch_refuse(planner->error, "object_ambiguous",
+                           "Two groups on the board have the same UUID.");
+}
+
+/* free_at saves the search for a lock in a group that an earlier edit read. */
+static bool check_group(CpBatchPlanner *planner, CpBatchKey *key, bool patterns)
 {
     CpBatchTarget group;
+    if (key->matches > 1U) {
+        return ambiguous(planner);
+    }
+    CpObjectSpan rest = {key->start, planner->board.len};
+    bool pattern = (bool)(!patterns && cp_object_type(cp_object_part(planner->board, rest))
+                                           == CP_NAME_GENERATED);
+    if (key->free_at == planner->locks && !pattern) {
+        return true;
+    }
     if (!cp_batch_current(planner, key->start, &group)) {
         return false;
     }
-    if (cp_object_type(group.top) == CP_NAME_GENERATED) {
+    if (pattern) {
         return cp_batch_conflict(planner, group.top, "object_in_pattern",
             "The object belongs to a tuning pattern. Change the pattern in KiCad.");
     }
@@ -128,33 +144,24 @@ static bool check_group(CpBatchPlanner *planner, const CpBatchKey *key)
         return cp_batch_conflict(planner, group.top, "object_locked",
             "The object is in a locked group. Unlock the group first if this change is intended.");
     }
+    key->free_at = planner->locks;
     return true;
 }
 
-bool cp_batch_check_groups(CpBatchPlanner *planner, CpObjectText object)
+bool cp_batch_check_groups(CpBatchPlanner *planner, CpObjectText object, bool patterns)
 {
     CpBatchKey *keys = planner->batch->keys;
     const CpBatchKey *key = key_of(planner, object);
     size_t number = key == NULL ? 0U : key->group;
-    size_t first = number;
     size_t level = 0U;
-    while (level < (size_t)MAX_GROUP_DEPTH && number > 0U
-           && keys[number - 1U].free_at != planner->locks) {
-        if (!check_group(planner, &keys[number - 1U])) {
+    while (level < (size_t)MAX_GROUP_DEPTH && number > 0U) {
+        if (!check_group(planner, &keys[number - 1U], patterns)) {
             return false;
         }
         number = keys[number - 1U].group;
         level++;
     }
-    if (level == (size_t)MAX_GROUP_DEPTH) {
-        return too_deep(planner);
-    }
-    /* No later edit reads these groups again until a lock changes. */
-    for (size_t i = 0U; i < level; ++i) {
-        keys[first - 1U].free_at = planner->locks;
-        first = keys[first - 1U].group;
-    }
-    return true;
+    return level < (size_t)MAX_GROUP_DEPTH ? true : too_deep(planner);
 }
 
 /* The change that deleted the member, or NULL. An empty group has the number of
@@ -215,6 +222,9 @@ static bool rewrite(CpBatchPlanner *planner, const CpBatchKey *key)
     CpObjectText member;
     size_t copied = 0U;
     planner->edit = key->edit;
+    if (key->matches > 1U) {
+        return ambiguous(planner);
+    }
     if (!cp_batch_current(planner, key->start, &group)) {
         return false;
     }

@@ -307,16 +307,24 @@ static void list_objects(void)
     }
 }
 
-/* Unlock every object and group, so that the other edits are possible. */
+static bool is_group(CpObjectName type)
+{
+    return type == CP_NAME_GROUP || type == CP_NAME_GENERATED;
+}
+
+/* Unlock every object and group, so that the other edits are possible. A member
+ * can be unlocked only after its group. */
 static void unlock_all(void)
 {
     static CpBoardOp edits[MAX_OBJECTS];
     size_t count = 0U;
     list_objects();
-    for (size_t i = 0U; i < object_count; ++i) {
-        CpObjectName type = objects[i].type;
-        if (type != CP_NAME_TARGET && type != CP_NAME_POINT) {
-            edits[count] = edit_of(CP_EDIT_UNLOCK, objects[i].uuid);
+    for (size_t i = 0U; i < 2U * object_count; ++i) {
+        const Listed *object = &objects[i % object_count];
+        CpObjectName type = object->type;
+        if (type != CP_NAME_TARGET && type != CP_NAME_POINT
+            && is_group(type) == (i < object_count)) {
+            edits[count] = edit_of(CP_EDIT_UNLOCK, object->uuid);
             count++;
         }
     }
@@ -357,6 +365,8 @@ static const char *refusal_of(const Listed *object, CpBoardEditKind kind)
         /* An image, a dimension and a table are in this footprint. */
         {CP_NAME_FOOTPRINT, CP_EDIT_ROTATE, FIX "08", "edit_unsupported"},
         {CP_NAME_FOOTPRINT, CP_EDIT_FLIP, FIX "08", "edit_unsupported"},
+        /* It also has locked parts. */
+        {CP_NAME_FOOTPRINT, CP_EDIT_DELETE, FIX "08", "object_locked"},
         /* A back drill, and two pad stacks. */
         {CP_NAME_VIA, CP_EDIT_FLIP, FIX "74", "edit_unsupported"},
         {CP_NAME_VIA, CP_EDIT_FLIP, FIX "78", "edit_unsupported"},
@@ -913,6 +923,9 @@ static void test_locks(void)
     }
 }
 
+#define LETTERS "(effects (font (size 1 1) (thickness 0.15)))"
+#define STROKE "(stroke (width 0.1) (type solid))"
+
 static const char library[] =
     "(footprint \"R_0603\"\n\t(version 20260206)\n\t(generator \"pcbnew\")\n"
     "\t(generator_version \"10.0\")\n\t(layer \"F.Cu\")\n\t(descr \"a chip\")\n\t(tags \"\")\n"
@@ -920,7 +933,7 @@ static const char library[] =
     "\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t)\n\t)\n"
     "\t(property \"Datasheet\" \"\"\n\t\t(at 0 0 0)\n\t\t(layer \"F.Fab\")\n\t\t(hide yes)\n"
     "\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t)\n\t)\n"
-    "\t(attr smd exclude_from_bom)\n"
+    "\t(attr smd exclude_from_bom)\n\t(duplicate_pad_numbers_are_jumpers no)\n"
     "\t(fp_text user \"L\"\n\t\t(at 1 0 0)\n\t\t(layer \"F.SilkS\")\n\t\t(effects\n\t\t\t(font\n"
     "\t\t\t\t(size 1 1)\n\t\t\t\t(thickness 0.15)\n\t\t\t)\n\t\t\t(justify left)\n\t\t)\n\t)\n"
     "\t(pad \"1\" smd roundrect\n\t\t(at -0.8 0)\n\t\t(size 0.9 0.95)\n"
@@ -930,7 +943,8 @@ static const char library[] =
     "\t(zone\n\t\t(layers \"F.Cu\" \"In1.Cu\")\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n"
     "\t\t\t(clearance 0)\n\t\t)\n\t\t(min_thickness 0.25)\n\t\t(keepout\n\t\t\t(tracks not_allowed)\n"
     "\t\t\t(vias not_allowed)\n\t\t\t(pads allowed)\n\t\t\t(copperpour allowed)\n"
-    "\t\t\t(footprints allowed)\n\t\t)\n\t\t(fill\n\t\t\t(thermal_gap 0.5)\n"
+    "\t\t\t(footprints allowed)\n\t\t)\n\t\t(placement\n\t\t\t(enabled no)\n\t\t\t(sheetname \"\")\n\t\t)\n"
+    "\t\t(fill\n\t\t\t(thermal_gap 0.5)\n"
     "\t\t\t(thermal_bridge_width 0.5)\n\t\t)\n\t\t(polygon\n\t\t\t(pts\n\t\t\t\t(xy 0 0) (xy 1 0) (xy 1 1)\n"
     "\t\t\t)\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n";
 
@@ -956,6 +970,10 @@ static void test_locked_parts(void)
         check(refused(&edit, 1U, "object_locked", 0U)
                   && strcmp(batch.conflict, "fp_line " NEW "23") == 0,
               "the locked part of the old footprint is named");
+        CpBoardOp gone = edit_of(CP_EDIT_DELETE, NEW "20");
+        check(refused(&gone, 1U, "object_locked", 0U)
+                  && strcmp(batch.conflict, "fp_line " NEW "23") == 0,
+              "the locked part of the deleted footprint is named");
         CpBoardOp both[2] = {edit_of(CP_EDIT_UNLOCK, NEW "23"), edit};
         check(plan(both, 2U), "replace a footprint after its line is unlocked");
     }
@@ -963,6 +981,17 @@ static void test_locked_parts(void)
     (void)snprintf(body, sizeof body, "%.*s(locked yes)\n\t\t\t%s", (int)(place - small_board),
                    small_board, place);
     check(open_body("", body) && plan(&edit, 1U), "a locked field stays, so it prevents nothing");
+    CpBoardOp whole = edit_of(CP_EDIT_DELETE, NEW "20");
+    check(refused(&whole, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "property " NEW "22") == 0,
+          "a locked field prevents the deletion of its footprint");
+    /* KiCad always writes the name of a field with quotes. */
+    static const char name[] = "\"Value\"";
+    place = strstr(small_board, name);
+    (void)snprintf(body, sizeof body, "%.*sValue%s", (int)(place - small_board), small_board,
+                   place + strlen(name));
+    check(open_body("", body) && refused(&edit, 1U, "object_incomplete", 0U),
+          "a field without the form of KiCad is not copied");
 }
 
 /* Two groups name track 30, and the second one is locked. A third group has the
@@ -1006,6 +1035,50 @@ static void test_two_groups(void)
     }
 }
 
+/* KiCad locks each member of a locked group when it saves. An unlock of a member
+ * would then have no effect, so it is refused until the group is free. */
+static void test_unlock_member(void)
+{
+    if (!open_body("", small_board)) {
+        return;
+    }
+    CpBoardOp edits[4] = {edit_of(CP_EDIT_LOCK, NEW "30"), edit_of(CP_EDIT_LOCK, NEW "41"),
+                          edit_of(CP_EDIT_UNLOCK, NEW "30"), edit_of(CP_EDIT_UNLOCK, NEW "30")};
+    check(refused(edits, 3U, "object_locked", 2U)
+              && strcmp(batch.conflict, "group " NEW "41") == 0,
+          "the locked group of the unlocked object is named");
+    edits[2].uuid = NEW "40";
+    check(refused(edits, 3U, "object_locked", 2U)
+              && strcmp(batch.conflict, "group " NEW "41") == 0,
+          "the locked group of the unlocked group is named");
+    edits[2].uuid = NEW "41";
+    check(plan(edits, 4U), "the group and then its member can be unlocked");
+}
+
+/* Two groups with one UUID. Each edit that needs the group is refused. */
+static void test_equal_groups(void)
+{
+    static char body[8192];
+    const char *groups = strstr(small_board, "\t(group");
+    for (size_t i = 0U; i < 2U; ++i) {
+        const char *lock = "(locked yes)\n\t\t";
+        (void)snprintf(body, sizeof body, "%.*s"
+            "\t(group \"a\"\n\t\t(uuid \"" NEW "40\")\n\t\t%s(members \"" NEW "30\")\n\t)\n"
+            "\t(group \"b\"\n\t\t(uuid \"" NEW "40\")\n\t\t%s(members \"" NEW "31\")\n\t)\n",
+            (int)(groups - small_board), small_board, i == 0U ? lock : "", i == 0U ? "" : lock);
+        if (!open_body("", body)) {
+            return;
+        }
+        CpBoardOp edits[2] = {move_by(NEW "30", MM, 0), edit_of(CP_EDIT_DELETE, NEW "31")};
+        (void)refused(edits, 1U, "object_ambiguous", 0U);
+        (void)refused(&edits[1], 1U, "object_ambiguous", 0U);
+        edits[0] = edit_of(CP_EDIT_UNLOCK, NEW "40");
+        (void)refused(edits, 1U, "object_ambiguous", 0U);
+        edits[0] = move_by(NEW "20", MM, 0);
+        check(plan(edits, 1U), "an object outside the two groups can move");
+    }
+}
+
 /* The lock of the text of a dimension is the lock of the dimension. */
 static void test_locked_dimension(void)
 {
@@ -1016,6 +1089,41 @@ static void test_locked_dimension(void)
               && refused(&edit, 1U, "object_locked", 0U)
               && strcmp(batch.conflict, "dimension " NEW "50") == 0,
           "the dimension with a locked text is named");
+}
+
+/* A pad without a net keeps the name and type of its pin. */
+static void test_pin_names(void)
+{
+    static const char net[] = "(net \"GND\")\n\t\t\t(pintype";
+    static char body[8192];
+    const char *place = strstr(small_board, net);
+    CpBoardOp edit = replace_with(library);
+    if (place == NULL) {
+        check(false, "the board has a pad with a pin type");
+        return;
+    }
+    (void)snprintf(body, sizeof body, "%.*s(pinfunction \"A\")%s", (int)(place - small_board),
+                   small_board, place + strlen("(net \"GND\")"));
+    if (open_body("", body) && apply(&edit, 1U, "replace a footprint with a free pin")) {
+        check(has("(roundrect_rratio 0.25)\n\t\t\t(pinfunction \"A\")\n"
+                  "\t\t\t(pintype \"passive\")\n\t\t\t(solder_mask_margin 0.05)"),
+              "a pad without a net keeps the name of its pin");
+        undo();
+    }
+}
+
+/* KiCad moves an arc to the other side when its middle point is near an end. */
+static void test_new_arc(void)
+{
+    static const CpBoardPoint points[3] = {{0, 0}, {MM * 4 / 5, -MM * 12 / 5}, {8 * MM, 0}};
+    CpObjectSpec spec = spec_of(CP_NAME_GR_ARC, NULL, points, 3U, "F.SilkS");
+    CpBoardOp edit = edit_of(CP_EDIT_CREATE, NULL);
+    edit.create = &spec;
+    if (open_body("", "") && apply(&edit, 1U, "create an arc with a middle near its start")) {
+        check(has("(start 0 0)\n\t\t(mid 4 -4)\n\t\t(end 8 0)"),
+              "a graphic arc has its real middle");
+        undo();
+    }
 }
 
 static void test_replace(void)
@@ -1080,15 +1188,15 @@ static CpBoardOp replace_plus(char *text, size_t size, const char *list)
 static void test_library_text(void)
 {
 #define PART "77777777-0000-4000-8000-00000000000"
-    static char text[65536];
+    static char text[131072];
     static char body[8192];
     if (!open_body("", small_board)) {
         return;
     }
     /* Two lines with one UUID get two UUIDs. */
     CpBoardOp edit = replace_plus(text, sizeof text,
-        "\t(fp_line (start 0 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
-        "\t(fp_line (start 0 1) (end 1 1) (layer \"F.SilkS\") (uuid \"" PART "2\"))");
+        "\t(fp_line (start 0 0) (end 1 0) " STROKE " (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
+        "\t(fp_line (start 0 1) (end 1 1) " STROKE " (layer \"F.SilkS\") (uuid \"" PART "2\"))");
     if (apply(&edit, 1U, "replace with two equal UUIDs")) {
         const char *first = strstr(board.data, "(fp_line (start 0 0)");
         const char *second = strstr(board.data, "(fp_line (start 0 1)");
@@ -1111,10 +1219,10 @@ static void test_library_text(void)
         (void)refused(&edit, 1U, "invalid_footprint", 0U);
     }
     size_t used = 0U;
-    static char fields[60000];
+    static char fields[100000];
     for (size_t i = 0U; i < 520U; ++i) {
         used += (size_t)snprintf(fields + used, sizeof fields - used,
-            "\t(property \"F%lu\" \"\" (at 0 0) (layer \"F.Fab\"))\n", (unsigned long)i);
+            "\t(property \"F%lu\" \"\" (at 0 0 0) (layer \"F.Fab\") " LETTERS ")\n", (unsigned long)i);
     }
     edit = replace_plus(text, sizeof text, fields);
     (void)refused(&edit, 1U, "invalid_footprint", 0U);
@@ -1135,13 +1243,17 @@ static void test_library_text(void)
 static void test_library_groups(void)
 {
 #define PART "77777777-0000-4000-8000-00000000000"
-    static const char start[] = "(footprint \"R\"\n\t(version 20260206)\n\t(layer \"F.Cu\")\n"
-        "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (uuid \"" PART "1\"))\n"
-        "\t(attr smd)\n\t(fp_line (start 0 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
+    static const char start[] = "(footprint \"R\"\n\t(version 20260206)\n"
+        "\t(generator \"pcbnew\")\n\t(layer \"F.Cu\")\n"
+        "\t(property \"Reference\" \"REF**\" (at 0 0 0) (layer \"F.SilkS\") (uuid \"" PART "1\") " LETTERS ")\n"
+        "\t(attr smd)\n\t(duplicate_pad_numbers_are_jumpers no)\n"
+        "\t(fp_line (start 0 0) (end 1 0) " STROKE " (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
         "\t(pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\") (uuid \"" PART "3\"))\n"
         "\t(pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\") (uuid \"" PART "4\"))\n"
-        "\t(zone (layers \"In1.Cu\") (uuid \"" PART "5\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
-        "\t(group \"parts\" (uuid \"" PART "6\") (members ";
+        "\t(zone (layers \"In1.Cu\") (uuid \"" PART "5\") (hatch edge 0.5)\n"
+        "\t\t(connect_pads (clearance 0)) (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))\n"
+        "\t\t(polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
+        "\t(embedded_fonts no)\n\t(group \"parts\" (uuid \"" PART "6\") (members ";
     static char text[4096];
     if (!open_body("", small_board)) {
         return;
@@ -1447,6 +1559,52 @@ static void test_inner_groups(void)
     both[1].points = points;
     both[1].point_count = 3U;
     (void)refused(both, 2U, "edit_unsupported", 1U);
+}
+
+static const char two_inner[] =
+    "\t(footprint \"L:G\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"" NEW "20\")\n\t\t(at 50 40)\n"
+    "\t\t(fp_line\n\t\t\t(start -1 0)\n\t\t\t(end 1 0)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "21\")\n\t\t)\n"
+    "\t\t(fp_line\n\t\t\t(start -1 1)\n\t\t\t(end 1 1)\n\t\t\t(layer \"F.SilkS\")\n"
+    "\t\t\t(uuid \"" NEW "22\")\n\t\t)\n"
+    "\t\t(group \"a\"\n\t\t\t(uuid \"" NEW "24\")\n\t\t\t%s(members \"" NEW "21\" \"" NEW "22\")\n\t\t)\n"
+    "\t\t(group \"b\"\n\t\t\t(uuid \"%s\")\n\t\t\t%s(members \"" NEW "21\")\n\t\t)\n"
+    "\t\t(group \"c\"\n\t\t\t(uuid \"" NEW "26\")\n\t\t\t(members \"" NEW "25\")\n\t\t)\n"
+    "\t)\n";
+
+/* Two groups of a footprint name a line. Vary the locked group and the UUID of the
+ * second group. */
+static void test_two_inner_groups(void)
+{
+    static char body[4096];
+    static const char lock[] = "(locked yes)\n\t\t\t";
+    CpBoardOp edit = move_by(NEW "21", MM, 0);
+    (void)snprintf(body, sizeof body, two_inner, "", NEW "25", lock);
+    if (open_body("", body)) {
+        check(refused(&edit, 1U, "object_locked", 0U)
+                  && strcmp(batch.conflict, "group " NEW "25") == 0,
+              "the last group in the footprint has the line");
+        edit.kind = CP_EDIT_UNLOCK;
+        check(refused(&edit, 1U, "object_locked", 0U)
+                  && strcmp(batch.conflict, "group " NEW "25") == 0,
+              "a line in a locked group of a footprint cannot be unlocked");
+    }
+    (void)snprintf(body, sizeof body, two_inner, lock, NEW "25", "");
+    if (open_body("", body)) {
+        edit.kind = CP_EDIT_DELETE;
+        if (apply(&edit, 1U, "delete a line that two groups of a footprint name")) {
+            check(!has(NEW "21") && !has(NEW "25") && !has(NEW "26")
+                      && has("(members \"" NEW "22\")"),
+                  "both groups of the footprint lose the line");
+            undo();
+        }
+    }
+    (void)snprintf(body, sizeof body, two_inner, "", NEW "24", "");
+    if (open_body("", body)) {
+        (void)refused(&edit, 1U, "object_ambiguous", 0U);
+        edit = edit_of(CP_EDIT_DELETE, NEW "22");
+        (void)refused(&edit, 1U, "object_ambiguous", 0U);
+    }
 }
 
 /* A field on copper and one on the silkscreen, and a zone of a footprint or of
@@ -1755,6 +1913,31 @@ static void test_many_members(void)
     (void)refused(lock, 2U, "object_locked", 1U);
 }
 
+/* One edit in a footprint with many groups reads the footprint a few times, not
+ * one time for each group. */
+static void test_many_inner_groups(void)
+{
+    enum { GROUPS = 16000 };
+    static char body[BOARD_CAP];
+    size_t len = (size_t)snprintf(body, sizeof body,
+        "\t(footprint \"L:G\"\n\t\t(layer \"F.Cu\")\n\t\t(uuid \"" NEW "20\")\n\t\t(at 50 40)\n"
+        "\t\t(fp_line (start -1 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" NEW "21\"))\n"
+        "\t\t(fp_line (start -1 1) (end 1 1) (layer \"F.SilkS\") (uuid \"" NEW "22\"))\n");
+    for (size_t i = 0U; i <= (size_t)GROUPS; ++i) {
+        len += (size_t)snprintf(body + len, sizeof body - len,
+            "\t\t(group \"\" (uuid \"88888888-0000-4000-8000-%012lu\") (members \"%s\"))\n",
+            (unsigned long)i, i == (size_t)GROUPS ? NEW "21" : NEW "22");
+    }
+    (void)snprintf(body + len, sizeof body - len, "\t)\n");
+    CpBoardOp edits[2] = {move_by(NEW "21", MM, 0), edit_of(CP_EDIT_DELETE, NEW "21")};
+    if (open_body("", body) && apply(edits, 2U, "edit a footprint with many groups")) {
+        check(!has(NEW "21") && has(NEW "22") && !has("88888888-0000-4000-8000-000000016000")
+                  && has("88888888-0000-4000-8000-000000015999"),
+              "only the group of the deleted line is gone");
+        undo();
+    }
+}
+
 /* Many edits in one batch, in a mixed order. */
 static void test_many(void)
 {
@@ -1874,7 +2057,11 @@ int main(int argc, char **argv)
     test_locked_parts();
     test_locked_dimension();
     test_two_groups();
+    test_unlock_member();
+    test_equal_groups();
     test_replace();
+    test_pin_names();
+    test_new_arc();
     test_library_text();
     test_library_groups();
     test_zone_layers(boards);
@@ -1883,11 +2070,13 @@ int main(int argc, char **argv)
     test_crlf(boards);
     test_capacity();
     test_inner_groups();
+    test_two_inner_groups();
     test_absolute();
     test_wrong_new();
     test_exchange();
     test_many();
     test_many_members();
+    test_many_inner_groups();
     test_copy(argv[2]);
     printf("%d failures\n", failures);
     return failures == 0 ? 0 : 1;

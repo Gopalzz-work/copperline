@@ -72,6 +72,7 @@ typedef enum {
     CP_NAME_HATCH,
     CP_NAME_HIDE,
     CP_NAME_IMAGE,
+    CP_NAME_ISLAND_AREA_MIN,
     CP_NAME_ISLAND_REMOVAL_MODE,
     CP_NAME_JUSTIFY,
     CP_NAME_KEEP_END_LAYERS,
@@ -96,6 +97,7 @@ typedef enum {
     CP_NAME_PINFUNCTION,
     CP_NAME_PINTYPE,
     CP_NAME_PLACED,
+    CP_NAME_PLACEMENT,
     CP_NAME_PLUGGING,
     CP_NAME_POINT,
     CP_NAME_POLYGON,
@@ -236,6 +238,10 @@ bool cp_object_outline_valid(const CpBoardPoint *points, size_t count, bool clos
  * with a radius that KiCad cannot keep. KiCad writes a graphic arc in the
  * direction 1. */
 int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c);
+/* KiCad draws a graphic arc on the wrong side if its middle point is far from the
+ * real middle. Get the given point if it is near the real middle of the arc, or
+ * else the real middle. False for a flat arc, or outside the board. */
+bool cp_object_arc_middle(const CpBoardPoint points[3], CpBoardPoint *middle);
 /* Add with the limits of a board coordinate. False if the result is outside. */
 bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum);
 
@@ -471,8 +477,13 @@ typedef struct {
     uint64_t seed;
 } CpObjectReplacement;
 
-/* Check the text of a .kicad_mod file, and write it as KiCad saves it on a
- * board with these layers. */
+/* Check the text of a .kicad_mod file. True only for lists and values that KiCad
+ * can open on a board. */
+bool cp_object_library_check(CpObjectText library, const CpObjectLayers *layers, CpError *error);
+/* A text in quotes with only the escapes that KiCad writes. Two such names are equal
+ * if their bytes are equal. */
+bool cp_object_is_quoted(CpObjectText token);
+/* Write the checked text as KiCad saves it on a board with these layers. */
 bool cp_object_library_read(CpObjectText library, const CpObjectLayers *layers, CpText *out,
                             CpError *error);
 /* Sort records of CP_OBJECT_UUID_RECORD bytes, and count the records that are equal

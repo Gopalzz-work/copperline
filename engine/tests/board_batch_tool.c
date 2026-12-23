@@ -7,8 +7,8 @@
  *
  * compare prints each object that only one of the boards has. The order of the
  * objects on the board and in a footprint has no meaning, because KiCad sorts
- * them. A new text has no outlines of its letters until KiCad draws them, so
- * the outlines are not compared. */
+ * them. KiCad draws the outlines of the letters again, and they can differ by a
+ * few nanometres. A text without outlines gets them from KiCad, and is equal. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +23,8 @@ enum {
     FILE_CAP = 1048576,
     MEMORY_CAP = 16777216,
     MAX_OBJECTS = 65536,
-    EDIT_BYTES = 8388608
+    EDIT_BYTES = 8388608,
+    OUTLINE_NM = 5
 };
 
 typedef struct {
@@ -373,6 +374,114 @@ static uint64_t hash_object(CpObjectText object)
     }
 }
 
+/* The smallest rectangle around the outlines, and the number of their points. */
+typedef struct {
+    CpBoardPoint least;
+    CpBoardPoint most;
+    size_t count;
+} Outline;
+
+static Outline read_outline(CpObjectText text)
+{
+    Outline outline = {{INT32_MAX, INT32_MAX}, {INT32_MIN, INT32_MIN}, 0U};
+    CpBoardPoint point = {0, 0};
+    CpObjectWalk walk;
+    cp_walk_init(&walk, text);
+    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_walk_next(&walk)) {
+        CpObjectText token = {text.data + walk.token.start, walk.token.len};
+        if (event != CP_WALK_VALUE || walk.names[walk.depth] != CP_NAME_XY) {
+            continue;
+        }
+        (void)cp_object_length_parse(token, walk.index == 0U ? &point.x : &point.y);
+        if (walk.index == 1U) {
+            outline.least.x = point.x < outline.least.x ? point.x : outline.least.x;
+            outline.least.y = point.y < outline.least.y ? point.y : outline.least.y;
+            outline.most.x = point.x > outline.most.x ? point.x : outline.most.x;
+            outline.most.y = point.y > outline.most.y ? point.y : outline.most.y;
+            outline.count++;
+        }
+    }
+    return outline;
+}
+
+static bool is_near(CpBoardPoint a, CpBoardPoint b)
+{
+    return llabs((long long)a.x - (long long)b.x) <= OUTLINE_NM
+        && llabs((long long)a.y - (long long)b.y) <= OUTLINE_NM;
+}
+
+/* KiCad can start an outline at another point, and cut a letter with a hole at
+ * another place. The size, the place and the number of points stay. */
+static bool same_outlines(CpObjectText left, CpObjectText right)
+{
+    Outline a = read_outline(left);
+    Outline b = read_outline(right);
+    return a.count == b.count && is_near(a.least, b.least) && is_near(a.most, b.most);
+}
+
+/* Find the outlines of the text with this UUID: the two are in one list. */
+static bool find_outlines(CpObjectText board, const char *uuid, CpObjectText *outlines)
+{
+    size_t starts[CP_BOARD_MAX_DEPTH + 1] = {0U};
+    size_t text = 0U;
+    size_t found = 0U;
+    CpObjectWalk walk;
+    cp_walk_init(&walk, board);
+    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_walk_next(&walk)) {
+        CpObjectText token = {board.data + walk.token.start, walk.token.len};
+        CpObjectName name = walk.names[walk.depth];
+        if (event == CP_WALK_OPEN) {
+            starts[walk.depth] = walk.token.start;
+        }
+        if (event == CP_WALK_VALUE && name == CP_NAME_UUID && cp_object_uuid_is(token, uuid)) {
+            text = starts[walk.depth - 1U];
+        } else if (event == CP_WALK_OPEN && name == CP_NAME_RENDER_CACHE) {
+            found = starts[walk.depth - 1U];
+            (void)cp_walk_skip(&walk);
+            outlines->data = token.data;
+            outlines->len = walk.token.start + 1U - (size_t)(token.data - board.data);
+        }
+        if (text > 0U && text == found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Compare the outlines that the first board has with those of the second one. The
+ * UUID of a text is before its outlines. */
+static size_t compare_outlines(CpObjectText first, CpObjectText second)
+{
+    char uuid[CP_OBJECT_UUID_CAP] = "";
+    size_t different = 0U;
+    size_t compared = 0U;
+    CpObjectWalk walk;
+    cp_walk_init(&walk, first);
+    for (CpWalkEvent event = cp_walk_next(&walk); event != CP_WALK_END && event != CP_WALK_BAD;
+         event = cp_walk_next(&walk)) {
+        CpObjectName name = walk.names[walk.depth];
+        CpObjectText left = {first.data + walk.token.start, walk.token.len};
+        CpObjectText right;
+        if (event == CP_WALK_VALUE && name == CP_NAME_UUID && left.len == sizeof uuid + 1U) {
+            (void)memcpy(uuid, left.data + 1, sizeof uuid - 1U);
+        }
+        if (event != CP_WALK_OPEN || name != CP_NAME_RENDER_CACHE) {
+            continue;
+        }
+        (void)cp_walk_skip(&walk);
+        left.len = walk.token.start + 1U - (size_t)(left.data - first.data);
+        compared++;
+        if (!find_outlines(second, uuid, &right) || !same_outlines(left, right)) {
+            printf("outlines of %s\n", uuid);
+            different++;
+        }
+    }
+    printf("outlines %lu\n", (unsigned long)compared);
+    return different;
+}
+
 static int compare_hashes(const void *left, const void *right)
 {
     uint64_t a = ((const Hashed *)left)->hash;
@@ -437,6 +546,9 @@ static int compare(const char *left_path, const char *right_path)
             different++;
         }
     }
+    CpObjectText first = {work[0].data, work[0].len};
+    CpObjectText second = {work[1].data, work[1].len};
+    different += compare_outlines(first, second);
     printf("objects %lu different %lu\n", (unsigned long)boards[0].count,
            (unsigned long)different);
     cp_board_workspace_release(&work[0]);

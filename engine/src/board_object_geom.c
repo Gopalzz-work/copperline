@@ -3,6 +3,8 @@
 #include "board_object.h"
 #include "text.h"
 
+#include <math.h>
+
 enum {
     ANGLE_DECIMALS = 10,
     ANGLE_DIGITS = 10,
@@ -263,7 +265,6 @@ bool cp_object_points_valid(const CpBoardPoint *points, size_t count)
     return valid;
 }
 
-/* Twice the area on the right of the way from a to c through b, as a sign. */
 bool cp_object_outline_valid(const CpBoardPoint *points, size_t count, bool closed)
 {
     bool valid = (bool)(count > 1U);
@@ -283,6 +284,7 @@ static double square(CpBoardPoint a, CpBoardPoint b)
     return x * x + y * y;
 }
 
+/* Twice the area on the right of the way from a to c through b, as a sign. */
 int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
 {
     double left = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
@@ -297,6 +299,33 @@ int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
         return 0;
     }
     return left > right ? 1 : -1;
+}
+
+bool cp_object_arc_middle(const CpBoardPoint points[3], CpBoardPoint *middle)
+{
+    double bx = (double)points[1].x - (double)points[0].x;
+    double by = (double)points[1].y - (double)points[0].y;
+    double cx = (double)points[2].x - (double)points[0].x;
+    double cy = (double)points[2].y - (double)points[0].y;
+    double cross = bx * cy - by * cx;
+    double chord = sqrt(cx * cx + cy * cy);
+    if (cp_object_direction(points[0], points[1], points[2]) == 0) {
+        return false;
+    }
+    /* The center, from the start. The real middle is on a line through the center
+     * at a right angle to the chord, on the side of the given point. */
+    double x = (cy * (bx * bx + by * by) - by * chord * chord) / (2.0 * cross);
+    double y = (bx * chord * chord - cx * (bx * bx + by * by)) / (2.0 * cross);
+    double radius = sqrt(x * x + y * y) * (cross > 0.0 ? 1.0 : -1.0);
+    x += radius * cy / chord;
+    y -= radius * cx / chord;
+    double distance = (bx - x) * (bx - x) + (by - y) * (by - y);
+    *middle = points[1];
+    if (distance <= radius * radius / 4.0) {
+        return true;
+    }
+    return cp_object_add_nm(points[0].x, (int64_t)llround(x), &middle->x)
+        && cp_object_add_nm(points[0].y, (int64_t)llround(y), &middle->y);
 }
 
 bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum)

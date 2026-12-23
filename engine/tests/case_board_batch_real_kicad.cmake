@@ -23,9 +23,9 @@ function(cp_kicad_save path)
   cp_assert_eq("${result}" "0" "KiCad saves ${path} (${output}${error})")
 endfunction()
 
-# Apply the edits and let KiCad save the result. count is the least number of
-# edits, so that an empty list cannot pass.
-function(cp_batch board name count)
+# Apply the edits. count is the least number of edits, so that an empty list
+# cannot pass.
+function(cp_apply board name count)
   list(LENGTH ARGN found)
   if(found LESS count)
     message(FATAL_ERROR "The test ${name} has only ${found} edits")
@@ -36,15 +36,24 @@ function(cp_batch board name count)
       "${base}/${name}.kicad_pcb"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   cp_assert_eq("${result}" "0" "apply ${name} (${output}${error})")
+endfunction()
+
+# Let KiCad save the result and compare it with the expected board.
+function(cp_compare name expected)
   file(COPY_FILE "${base}/${name}.kicad_pcb" "${base}/${name}-kicad.kicad_pcb")
   cp_kicad_save("${base}/${name}-kicad.kicad_pcb")
-  execute_process(COMMAND "${BATCH_EXE}" compare "${base}/${name}.kicad_pcb"
+  execute_process(COMMAND "${BATCH_EXE}" compare "${base}/${expected}.kicad_pcb"
       "${base}/${name}-kicad.kicad_pcb"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
   cp_assert_eq("${result}" "0" "KiCad keeps every object of ${name} (${output}${error})")
   if(NOT output MATCHES "objects ([0-9]+) different 0" OR CMAKE_MATCH_1 LESS 5)
     message(FATAL_ERROR "The test ${name} compared no objects: ${output}")
   endif()
+endfunction()
+
+function(cp_batch board name count)
+  cp_apply("${board}" "${name}" "${count}" ${ARGN})
+  cp_compare("${name}" "${name}")
 endfunction()
 
 # The type and the UUID of each object of the board.
@@ -55,7 +64,9 @@ string(REPLACE "]" "<close>" text "${text}")
 string(REPLACE "\\" "<backslash>" text "${text}")
 string(REPLACE "\n\t(" ";(" objects "${text}")
 set(prefix "c0b0a1d0-0000-4000-8000-0000000000")
+# A member can be unlocked only after its group.
 set(unlock)
+set(members)
 foreach(edit moves turns flips)
   set(${edit})
 endforeach()
@@ -68,7 +79,9 @@ foreach(object IN LISTS objects)
     continue()
   endif()
   set(uuid "${CMAKE_MATCH_1}")
-  if(NOT type MATCHES "^(target|point)$")
+  if(NOT type MATCHES "^(target|point|group|generated)$")
+    list(APPEND members "unlock ${uuid}")
+  elseif(NOT type MATCHES "^(target|point)$")
     list(APPEND unlock "unlock ${uuid}")
   endif()
   # The track 04 belongs to a tuning pattern.
@@ -86,6 +99,8 @@ foreach(object IN LISTS objects)
     list(APPEND flips "flip ${uuid} 10 20")
   endif()
 endforeach()
+
+list(APPEND unlock ${members})
 
 # The board is what KiCad saves, so a comparison finds only our changes.
 set(segment "11111111-aaaa-4aaa-8aaa-000000000001")
@@ -119,8 +134,8 @@ cp_batch("${source}" new 15
   "limit pad_to_paste_clearance -0.05")
 
 cp_batch("${source}" set 76 ${unlock}
-  "unlock ${prefix}09" "unlock ${prefix}0a" "unlock ${prefix}07"
   "unlock ${prefix}46"
+  "unlock ${prefix}09" "unlock ${prefix}0a" "unlock ${prefix}07"
   "text ${prefix}09 U77 \"q\"" "hide ${prefix}09" "show ${prefix}0b"
   "layer ${prefix}0a F.SilkS" "text ${prefix}07 hallo \\ x"
   "unlock ${prefix}0d" "layer ${prefix}0d In1.Cu" "width ${prefix}0d 0.7"
@@ -190,6 +205,8 @@ string(APPEND board "(gr_line (start 0 50) (end 5 50) ${stroke} (layer \"F.Cu\")
 (gr_text \"a\" (at 0 80) (layer \"Dwgs.User\") (uuid \"${new}23\") (effects (font (size 1 1) (thickness 0.1))))
 (gr_rect (start 20 55) (end 29 60) ${stroke} (fill yes) (layer \"F.SilkS\") (uuid \"${new}24\"))
 (arc (start 0 90) (mid 5 85) (end 10 90) (width 0.2) (layer \"F.Cu\") (net \"GND\") (uuid \"${new}25\"))
+(group \"inner\" (uuid \"${new}40\") (members \"${new}20\"))
+(group \"outer\" (uuid \"${new}41\") (members \"${new}01\" \"${new}21\" \"${new}40\"))
 (embedded_fonts no))\n")
 file(WRITE "${base}/inner-source.kicad_pcb" "${board}")
 cp_kicad_save("${base}/inner-source.kicad_pcb")
@@ -203,6 +220,27 @@ cp_batch("${base}/inner-source.kicad_pcb" inner-set 13
   "layer ${new}10 In1.Cu" "net ${new}11 -" "limit pad_to_mask_clearance 0"
   "limit solder_mask_min_width 0" "limit pad_to_paste_clearance 0"
   "rotate ${new}21 30 0 0" "lock ${new}03")
+
+# Arcs with a middle point near one end, below and above half a turn. KiCad would
+# draw some of them on the other side. KiCad removes equal graphics, so each arc
+# has its own width.
+set(arcs)
+set(width 10)
+foreach(points "10 0 6 8 0 -10" "10 0 8.660254 5 0 -10" "10 0 9.396926 3.420201 -9.848078 1.736482"
+    "0 -10 6 8 10 0" "10 0 0 10 0 -10" "10 0 -9.999962 0.027566 0 -10" "0 0 1 0.1 5 5"
+    "10 0 9.999999 0.004 -10 0.001" "3 4 5 0 4 3")
+  math(EXPR width "${width} + 1")
+  list(APPEND arcs "garc - F.SilkS - 0.${width} ${points}" "points ${new}22 ${points}")
+endforeach()
+cp_batch("${base}/inner-source.kicad_pcb" arcs 18 ${arcs})
+
+# When KiCad saves a locked group, it also locks the members and the groups in it.
+# This is the only difference to the board of Copperline.
+cp_apply("${base}/inner-source.kicad_pcb" group-lock 1 "lock ${new}41")
+cp_apply("${base}/inner-source.kicad_pcb" member-lock 4 "lock ${new}41" "lock ${new}40"
+  "lock ${new}20" "lock ${new}21")
+cp_compare(group-lock member-lock)
+cp_compare(member-lock member-lock)
 
 # Text boxes of footprints at angles that KiCad writes with a start and an end,
 # and at other angles. They turn around the footprint, and between the forms.
@@ -231,9 +269,20 @@ foreach(angle 0 90 180 270)
     math(EXPR index "${index} + 1")
   endforeach()
 endforeach()
+# Text boxes with outlines of the letters. A new width and a turn between two axes
+# move the letters.
+string(APPEND board "\n(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${new}50\") (at 20 120) (attr smd)
+(fp_text_box \"box\" (start 0 0) (end 5 3) (margins 0.5 0.5 0.5 0.5) (layer \"F.SilkS\") (uuid \"${new}51\")
+(effects (font (face \"DejaVu Sans\") (size 1 1) (thickness 0.1)) (justify left top)) (border yes) ${stroke} (knockout no)))")
+foreach(index 52 53 54)
+  string(APPEND board "\n(gr_text_box \"box\" (start ${index} 120) (end 60 123) (margins 0.5 0.5 0.5 0.5) (layer \"F.SilkS\")
+(uuid \"${new}${index}\") (effects (font (face \"DejaVu Sans\") (size 1 1) (thickness 0.1)) (justify left top)) (border yes) ${stroke} (knockout no))")
+endforeach()
+list(APPEND edits "width ${new}51 0.6" "rotate ${new}50 30" "width ${new}52 0.6" "rotate ${new}53 30 53 120"
+  "rotate ${new}54 90 54 120")
 file(WRITE "${base}/boxes-source.kicad_pcb" "${board}\n(embedded_fonts no))\n")
 cp_kicad_save("${base}/boxes-source.kicad_pcb")
-cp_batch("${base}/boxes-source.kicad_pcb" boxes 20 ${edits})
+cp_batch("${base}/boxes-source.kicad_pcb" boxes 25 ${edits})
 
 # Footprints of the KiCad libraries replace small ones at each angle, on both
 # sides of the board. Some have groups, zones, text boxes, shapes of a pad, or a
