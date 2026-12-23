@@ -63,7 +63,7 @@ static void measure_board(CpFabWork *work)
     CpGerberBox box = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     for (size_t i = work->outline.first; i < work->outline.end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        for (uint32_t s = 0U; s < object->shapes; ++s) {
+        for (uint32_t s = 0U; s < object->shapes && drawn(object); ++s) {
             const CpGerberBox *shape = &work->store.shapes[object->shape + s].box;
             box.left = shape->left < box.left ? shape->left : box.left;
             box.right = shape->right > box.right ? shape->right : box.right;
@@ -119,16 +119,25 @@ void cp_fab_read_outline(CpFabWork *work)
         block_outline(work, CP_FAB_NOTHING_EXAMINED, "outline");
         return;
     }
+    bool lines = false;
+    for (size_t i = outline->first; i < outline->end; ++i) {
+        lines = (bool)(lines || drawn(&work->store.objects[i]));
+    }
     outline->complete = true;
     work->outline_closed = true;
     for (size_t i = outline->first; i < outline->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         if (drawn(object)) {
-            check_end(work, i, object->a);
             check_end(work, i, object->b);
         }
+        check_end(work, i, object->a);
     }
-    measure_board(work);
+    if (lines) {
+        measure_board(work);
+    } else {
+        cp_fab_block(&work->results, CP_FAB_BOARD_LENGTH, CP_FAB_OPEN_OUTLINE, "outline");
+        cp_fab_block(&work->results, CP_FAB_BOARD_WIDTH, CP_FAB_OPEN_OUTLINE, "outline");
+    }
 }
 
 /* Read a mask and its legend one after the other, so that one search grid can

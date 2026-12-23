@@ -64,6 +64,17 @@ foreach(change
     --profile "${fab_jlcpcb}" --access "${base}/access.json")
 endforeach()
 
+# A net that the package does not have has no access, whatever its method is.
+foreach(change "LED_A|LED_X" "SIG|SIX")
+  string(REPLACE "|" ";" change "${change}")
+  list(GET change 0 old)
+  list(GET change 1 new)
+  file(COPY_FILE "${fab_fixture}/access.json" "${base}/access.json")
+  cp_fab_change("${base}/access.json" "\"net\": \"${old}\"" "\"net\": \"${new}\"")
+  cp_fab_check(3 "unknown net" "${p}" --access "${base}/access.json")
+  cp_fab_expect_failure("${report}" "test_access" "no_test_access" "${new}" "" "unknown net ${new}")
+endforeach()
+
 # A smaller pad than the probe is no access.
 file(COPY_FILE "${fab_fixture}/access.json" "${base}/access.json")
 cp_fab_change("${base}/access.json" "\"probe_diameter\": 1" "\"probe_diameter\": 2.5")

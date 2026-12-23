@@ -6,7 +6,9 @@ enum {
     /* A stack-up of KiCad has the sum of its layers, for example 1.6003 mm. */
     THICKNESS_STEP_NM = 10000,
     /* The time of one complete comparison of two holes, in steps of a search. */
-    PAIR_STEPS = 64
+    PAIR_STEPS = 64,
+    /* The measured points of a line in an area. */
+    EDGE_PARTS = 32
 };
 
 void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count)
@@ -126,14 +128,96 @@ int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId las
     return reach;
 }
 
+static bool same_point(CpGerberPoint left, CpGerberPoint right)
+{
+    return (bool)(left.x == right.x && left.y == right.y);
+}
+
+/* The first line of the closed line that ends directly before an area, or the area
+ * if there is no such line. */
+static size_t closed_line(const CpGerberStore *store, const CpFabLayer *layer, size_t area)
+{
+    size_t first = area;
+    if (area == layer->first || store->objects[area - 1U].kind != CP_GERBER_LINE) {
+        return area;
+    }
+    const CpGerberObject *last = &store->objects[area - 1U];
+    for (size_t i = area; i > layer->first; --i) {
+        const CpGerberObject *line = &store->objects[i - 1U];
+        bool next = (bool)(i == area || same_point(line->b, store->objects[i].a));
+        if (line->kind != CP_GERBER_LINE || !next || line->width != last->width
+            || line->net != last->net) {
+            break;
+        }
+        first = same_point(line->a, last->b) ? i - 1U : first;
+    }
+    return first;
+}
+
+/* The line is a side of the area, or it is inside. The area does not have each
+ * side when the closed line touches itself. */
+static bool in_area(CpFabWork *work, const CpGerberObject *line, uint32_t area)
+{
+    const CpGerberShape *shape = &work->store.shapes[work->store.objects[area].shape];
+    const CpGerberPoint *points = &work->store.points[shape->first];
+    if (!cp_gerber_step(&work->grid, shape->count)) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < shape->count; ++i) {
+        CpGerberPoint a = points[i];
+        CpGerberPoint b = points[(i + 1U) % shape->count];
+        if ((same_point(a, line->a) && same_point(b, line->b))
+            || (same_point(b, line->a) && same_point(a, line->b))) {
+            return true;
+        }
+    }
+    bool inside = true;
+    for (int i = 0; i <= (int)EDGE_PARTS && inside; ++i) {
+        double part = (double)i / (double)EDGE_PARTS;
+        CpGerberPoint at = {
+            cp_fab_nm((double)line->a.x + part * ((double)line->b.x - (double)line->a.x)),
+            cp_fab_nm((double)line->a.y + part * ((double)line->b.y - (double)line->a.y))};
+        CpGerberProbe probe = {at, at, 0};
+        inside = (bool)(cp_gerber_probe_ring(&work->grid, &probe, area)
+                        >= -(double)CP_GERBER_TOUCH_NM);
+    }
+    return inside;
+}
+
+/* KiCad writes the sides of a filled drawing as thin lines, and then its area.
+ * Such a line is a part of the area and has no width of its own. */
+void cp_fab_find_edges(CpFabWork *work, const CpFabLayer *layer)
+{
+    const CpGerberStore *store = &work->store;
+    for (size_t i = layer->first; i < layer->end; ++i) {
+        work->matched[i] = false;
+    }
+    for (size_t i = layer->first; i < layer->end; ++i) {
+        const CpGerberObject *area = &store->objects[i];
+        if (area->kind != CP_GERBER_REGION || area->shapes != 1U) {
+            continue;
+        }
+        for (size_t k = closed_line(store, layer, i); k < i; ++k) {
+            work->matched[k] = (bool)(store->objects[k].net == area->net
+                                      && in_area(work, &store->objects[k], (uint32_t)i));
+        }
+    }
+}
+
 static void copper_sizes(CpFabWork *work, const CpFabLayer *layer)
 {
+    cp_fab_find_edges(work, layer);
+    if (work->grid.incomplete) {
+        cp_fab_block(&work->results, CP_FAB_TRACK_WIDTH, CP_FAB_LIMIT_REACHED, "track");
+        cp_fab_block(&work->results, CP_FAB_VIA_DIAMETER, CP_FAB_LIMIT_REACHED, "via");
+        return;
+    }
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         bool pad = (bool)(object->kind == CP_GERBER_FLASH
                           && object->function == CP_GERBER_FUNCTION_VIA_PAD);
         bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);
-        if (pad || line) {
+        if (pad || (line && !work->matched[i])) {
             CpFabMeasure measure = {pad ? CP_FAB_VIA_DIAMETER : CP_FAB_TRACK_WIDTH, object->width,
                                     object->a, cp_fab_net_name(work, (uint32_t)i),
                                     work->files.files[layer->file].name};

@@ -24,6 +24,11 @@ typedef struct {
     uint32_t object;
 } Pair;
 
+static const CpFabLocal corner_signs[4] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
+static const uint32_t corner_cuts[4] = {CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
+                                        CP_BOARD_CHAMFER_BOTTOM_LEFT,
+                                        CP_BOARD_CHAMFER_BOTTOM_RIGHT};
+
 int32_t cp_fab_nm(double value)
 {
     double most = (double)CP_GERBER_MAX_NM;
@@ -72,13 +77,67 @@ static double round_radius(const CpBoardCopper *copper)
     return copper->outline == CP_BOARD_OUTLINE_ROUNDRECT ? least * copper->round_ratio : 0.0;
 }
 
+/* One round spot of a pad before the rotation, relative to its middle. */
+typedef struct {
+    double x;
+    double y;
+    double radius;
+} Spot;
+
+typedef struct {
+    double left;
+    double right;
+    double top;
+    double bottom;
+} Reach;
+
+/* Make the box larger by a spot of the turned pad. */
+static void reach_spot(Reach *reach, const Spot *spot, double turn)
+{
+    double x = spot->x * cos(turn) + spot->y * sin(turn);
+    double y = spot->y * cos(turn) - spot->x * sin(turn);
+    reach->left = fmin(reach->left, x - spot->radius);
+    reach->right = fmax(reach->right, x + spot->radius);
+    reach->top = fmin(reach->top, y - spot->radius);
+    reach->bottom = fmax(reach->bottom, y + spot->radius);
+}
+
+/* The box of a pad with cut corners. A cut corner has two points, and each other
+ * corner is round or has one point. */
+static CpBoardBox cut_box(const CpBoardCopper *copper, double angle)
+{
+    double turn = angle * PI / 180.0;
+    double width = (double)copper->size.x / 2.0;
+    double height = (double)copper->size.y / 2.0;
+    double radius = round_radius(copper);
+    double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
+    Reach reach = {0.0, 0.0, 0.0, 0.0};
+    for (size_t i = 0U; i < 4U; ++i) {
+        bool cut = (bool)((copper->chamfer & corner_cuts[i]) != 0U);
+        double x = corner_signs[i].x;
+        double y = corner_signs[i].y;
+        const Spot round = {x * (width - radius), y * (height - radius), radius};
+        const Spot first = {x * (width - chamfer), y * height, 0.0};
+        const Spot second = {x * width, y * (height - chamfer), 0.0};
+        reach_spot(&reach, cut ? &first : &round, turn);
+        reach_spot(&reach, cut ? &second : &round, turn);
+    }
+    double x = (double)copper->center.x;
+    double y = (double)copper->center.y;
+    CpBoardBox box = {{cp_fab_nm(x + reach.left), cp_fab_nm(y + reach.top)},
+                      {cp_fab_nm(x + reach.right), cp_fab_nm(y + reach.bottom)}};
+    return box;
+}
+
 /* The box of the pad on the board. The box in the index is larger for a turned
- * pad with round corners. */
+ * pad with round or cut corners. */
 CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle)
 {
-    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID
-        || copper->chamfer != 0U) {
+    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM || copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
         return copper->box;
+    }
+    if (copper->chamfer != 0U) {
+        return cut_box(copper, angle);
     }
     int64_t most = CP_GERBER_MAX_NM;
     if (llabs(copper->center.x) > most || llabs(copper->center.y) > most) {
@@ -191,9 +250,6 @@ static void add_corner(Corners *corners, const CpFabLocal *signs, CpFabLocal at)
 
 static void pad_corners(const CpBoardCopper *copper, Corners *corners)
 {
-    static const CpFabLocal signs[4] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
-    static const uint32_t cuts[4] = {CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
-                                     CP_BOARD_CHAMFER_BOTTOM_LEFT, CP_BOARD_CHAMFER_BOTTOM_RIGHT};
     double width = (double)copper->size.x / 2.0;
     double height = (double)copper->size.y / 2.0;
     double radius = round_radius(copper);
@@ -205,13 +261,13 @@ static void pad_corners(const CpBoardCopper *copper, Corners *corners)
         return;
     }
     for (size_t i = 0U; i < 4U; ++i) {
-        bool cut = (bool)((copper->chamfer & cuts[i]) != 0U);
+        bool cut = (bool)((copper->chamfer & corner_cuts[i]) != 0U);
         double back = cut ? chamfer : radius;
         double middle = cut ? chamfer / 2.0 : radius * (1.0 - sqrt(0.5));
         const CpFabLocal points[3] = {{width - back, height}, {width, height - back},
                                       {width - middle, height - middle}};
         for (size_t k = 0U; k < 3U; ++k) {
-            add_corner(corners, &signs[i], points[k]);
+            add_corner(corners, &corner_signs[i], points[k]);
         }
     }
 }
@@ -249,8 +305,7 @@ static bool same_edge(const Pair *pair)
     return same;
 }
 
-/* The boxes of the pad and of the flash are equal. For cut corners, the box of
- * the flash can be smaller. */
+/* The boxes of the pad and of the flash are equal. */
 static bool same_box(const Pair *pair)
 {
     const CpGerberStore *store = &pair->work->store;
@@ -281,8 +336,7 @@ static bool same_box(const Pair *pair)
     bool same = true;
     int64_t step = (int64_t)pad_step(pair->copper);
     for (size_t i = 0U; i < 4U; ++i) {
-        bool part = (bool)(pair->copper->chamfer == 0U && smaller[i] > step);
-        same = (bool)(same && !part && larger[i] <= step);
+        same = (bool)(same && smaller[i] <= step && larger[i] <= step);
     }
     return same;
 }

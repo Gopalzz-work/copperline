@@ -73,7 +73,7 @@ Copperline finds the function of a file from its type and its content. The first
 | 3D model, assembly drawing and picture | `.step`, `.stp`, `.pdf`, `.png`, `.jpg`, `.jpeg` or `.svg` |
 | Record of the package | `copperline-package.json` |
 
-A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. Only an assembly drawing and a picture can be there two times, for example for the top and the bottom. Without a record that lists the second one, it is NOT CHECKED with the code `duplicate_file`, because it can be an old file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. KiCad can also write drawings that a fabricator does not make, for example `AssemblyDrawing` and `Drillmap`. The package can have them. A Gerber file with any other function, or without one, is an unknown file. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
+A missing file, a second file with the same function and an unknown file are failures, also when the record lists the file. Only an assembly drawing and a picture can be there two times, for example for the top and the bottom. Without a record that lists the second one, it is NOT CHECKED with the code `duplicate_file`, because it can be an old file. A drill file in the Gerber format is an unknown file: export the drill files in the Excellon format. KiCad can also write drawings that a fabricator does not make, for example `AssemblyDrawing` and `Drillmap`. The package can have them. When there is no record and the job file does not list such a drawing, `layers` is NOT CHECKED with the code `job_mismatch`, because the drawing can be an old file. KiCad does not list its drill maps, courtyards and margins. A Gerber file with any other function, or without one, is an unknown file. A paste file is necessary when the board has pads with paste on that side. The record has the schema `copperline.fab-package.v1`: the SHA-256 of the board and of each file, the versions of KiCad and Copperline, and the exceptions. An exception names a check, a reason and its evidence. It changes no result. The record is checked only with `--board`.
 
 ## Checks
 
@@ -121,7 +121,7 @@ A limit can have these members:
 | --- | --- |
 | `min`, `max` | The board fails outside of these values. |
 | `recommended` | A lower value is counted in `below_recommended` of the report and is not a failure. |
-| `values` | The only values that the fabricator offers. |
+| `values` | The only values that the fabricator offers. A measured value can be 0.01 mm away from one of them. |
 | `plus`, `minus` | The tolerance of a hole diameter. |
 | `boards` | The kinds of boards for this limit. Without it, the limit is for all of them. |
 | `thinner_than` | The limit is only for boards that are thinner than this value. It then replaces the limit without this member. When the thickness of the board is not known, both are NOT CHECKED. |
@@ -134,7 +134,7 @@ A distance between two objects and the ring of a hole can only have `min` and `r
 | --- | --- |
 | `board_length`, `board_width` | The longer and the shorter side of the outline |
 | `board_thickness` | The thickness in the job file |
-| `track_width` | Width of each track and arc |
+| `track_width` | Width of each track and arc. The thin lines that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. |
 | `clearance` | Distance between copper of different nets on one layer |
 | `hole_size`, `npth_hole_size` | Diameter of a hole with and without plating |
 | `slot_width`, `npth_slot_width` | Width of a slot with and without plating |
@@ -319,7 +319,8 @@ The check does not find these faults:
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
 - **Text, filled shapes and target marks on the outline layer:** they give failures, also in a good package. A dashed line does too.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
-- **Curves and round corners of the outline:** a difference of less than 0.006 mm plus 1/1600 of the size of the curve is not found. A circle or an arc of the board is compared at some of its points.
+- **Curves and round corners of the outline:** a difference of less than 0.0075 mm is not found, and at large curves not one of less than 1/800 of the radius. A straight line is compared with a step of 0.0015 mm. A circle or an arc of the board is compared at some of its points.
+- **Vias without a setting:** when the board does not say if the mask covers its vias, a via with an opening and a via without one are both correct.
 - **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.
 - **Free pad shapes with a negative margin:** the opening can be smaller by up to three times the margin, because a corner with a small angle goes back more than the margin.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.

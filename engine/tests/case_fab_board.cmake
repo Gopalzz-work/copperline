@@ -173,10 +173,38 @@ foreach(function "Vcut" "Other,Copper old" "Other,User" "Drillmap" "Glue,Top" "O
   cp_fab_check(3 "function '${function}'" "${p}" --board "${fab_board}")
   if(function MATCHES "User|map|Glue|Drawing")
     cp_fab_expect_state("${report}" "files" "pass" "function '${function}'")
+    cp_fab_expect_reason("${report}" "layers" "job_mismatch" "fab-mini-other.gbr" "function '${function}'")
   else()
     cp_fab_expect_failure("${report}" "files" "unexpected_file" "fab-mini-other.gbr" "" "function '${function}'")
   endif()
 endforeach()
+
+# A drill file that names another project.
+cp_fab_package("${p}")
+cp_fab_change("${p}/fab-mini-PTH.drl" "; #@! TF.CreationDate" "; #@! TF.ProjectId,other,00000000,1\n; #@! TF.CreationDate")
+cp_fab_check(3 "other project of a drill file" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "export" "other_export" "fab-mini-PTH.drl" "" "other project of a drill file")
+
+# A drawing that is not in the job file can be an old one. The record says if it
+# is a file of this package.
+cp_fab_package("${p}")
+file(READ "${p}/fab-mini-F_Silkscreen.gto" text)
+string(REPLACE "Legend,Top" "AssemblyDrawing,Top" text "${text}")
+file(WRITE "${p}/fab-mini-F_Fab.gbr" "${text}")
+file(WRITE "${p}/old-F_Fab.gbr" "${text}")
+cp_fab_change("${p}/fab-mini-job.gbrjob" "\"FilesAttributes\": [" "\"FilesAttributes\": [
+    {\"Path\": \"fab-mini-F_Fab.gbr\", \"FileFunction\": \"AssemblyDrawing,Top\", \"FilePolarity\": \"Positive\"},")
+cp_fab_check(3 "old drawing" "${p}" --board "${fab_board}")
+cp_fab_expect_reason("${report}" "layers" "job_mismatch" "old-F_Fab.gbr" "old drawing")
+file(RENAME "${p}/old-F_Fab.gbr" "${base}/old-F_Fab.gbr")
+cp_fab_check(3 "listed drawing" "${p}" --board "${fab_board}")
+cp_fab_expect_state("${report}" "layers" "pass" "listed drawing")
+cp_fab_package("${p}")
+file(COPY "${fab_fixture}/mini/copperline-package.json" DESTINATION "${p}")
+file(COPY "${base}/old-F_Fab.gbr" DESTINATION "${p}")
+cp_fab_check(3 "drawing with a record" "${p}" --board "${fab_board}")
+cp_fab_expect_state("${report}" "layers" "pass" "drawing with a record")
+cp_fab_expect_failure("${report}" "record" "not_in_record" "old-F_Fab.gbr" "" "drawing with a record")
 
 # KiCad can write the attributes as comments. They do not count as attributes.
 file(READ "${p}/fab-mini-F_Cu.gtl" text)

@@ -318,10 +318,12 @@ typedef struct {
     uint32_t count;
     CpFabLocal from[CP_FAB_LINES_PART];
     CpFabLocal to[CP_FAB_LINES_PART];
+    /* How far the curve can be from the line. It is 0 for a straight side. */
+    double bend[CP_FAB_LINES_PART];
 } CpFabLines;
-/* The distance of a point from the middle of the nearest line of a shape. If
- * lines is not NULL, it gets the lines of the shape from its member first. The
- * shape has one point or more, and is not a circle. */
+/* The distance of a point from the middle of the nearest line of a shape, less
+ * the bend of that line. If lines is not NULL, it gets the lines of the shape from
+ * its member first. The shape has one point or more, and is not a circle. */
 double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, CpFabLocal at,
                           CpFabLines *lines);
 /* The change of the size on each side of an opening of the mask or the paste. */
@@ -377,6 +379,8 @@ void cp_fab_judge(CpFabWork *work, const CpFabMeasure *measure);
 void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count);
 /* Compare the least material at a hole with the tolerance of the hole. */
 void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure);
+/* Mark in matched the lines of a layer that are only the sides of an area. */
+void cp_fab_find_edges(CpFabWork *work, const CpFabLayer *layer);
 /* The largest distance that a check must look at. */
 int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId last);
 const char *cp_fab_net_name(const CpFabWork *work, uint32_t object);

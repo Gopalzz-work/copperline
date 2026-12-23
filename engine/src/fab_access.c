@@ -47,6 +47,23 @@ static bool side_has(CpFabWork *work, size_t side, uint32_t net, int32_t diamete
     return false;
 }
 
+/* A net of the plan is a net of the copper. A wrong name is not a net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool has_net(CpFabWork *work, uint32_t net)
+{
+    bool found = false;
+    for (size_t k = 0U; k < work->layer_count && !found; ++k) {
+        const CpFabLayer *layer = &work->layers[k];
+        if (!cp_gerber_step(&work->grid, layer->end - layer->first)) {
+            return false;
+        }
+        for (size_t i = layer->first; i < layer->end && !found; ++i) {
+            found = (bool)(work->store.objects[i].net == net);
+        }
+    }
+    return found;
+}
+
 static bool check_net(CpFabWork *work, const CpFabJson *json, int item, size_t side, // NOLINT(bugprone-easily-swappable-parameters)
                       int32_t diameter, bool *found)
 {
@@ -58,11 +75,11 @@ static bool check_net(CpFabWork *work, const CpFabJson *json, int item, size_t s
         || !cp_fab_json_text(json, item, "method", method, sizeof method)) {
         return false;
     }
-    if (cp_text_is(method, "other")) {
-        *found = true;
-        return cp_fab_json_text(json, item, "evidence", evidence, sizeof evidence);
+    bool other = cp_text_is(method, "other");
+    if (other && !cp_fab_json_text(json, item, "evidence", evidence, sizeof evidence)) {
+        return false;
     }
-    if (!cp_text_is(method, "probe")) {
+    if (!other && !cp_text_is(method, "probe")) {
         return cp_fab_json_fail(json, item, "The method must be probe or other.");
     }
     size_t len = 0U;
@@ -70,7 +87,10 @@ static bool check_net(CpFabWork *work, const CpFabJson *json, int item, size_t s
         len++;
     }
     uint32_t net = cp_gerber_name(&work->store, name, len);
-    *found = (bool)(*found || (net != 0U && work->copper_ready && side_has(work, side, net, diameter)));
+    if (*found || net == 0U || !work->copper_ready) {
+        return true;
+    }
+    *found = other ? has_net(work, net) : side_has(work, side, net, diameter);
     return true;
 }
 

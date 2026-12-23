@@ -32,6 +32,10 @@ typedef struct {
     Point high;
     uint32_t lines;
     Lines *keep;
+    /* How far the curve is from the next lines, and the distance of the point less
+     * this value. */
+    double bend;
+    double outside;
 } View;
 
 static Point point_of(const CpBoardIndex *board, const CpBoardShape *shape, uint32_t index)
@@ -55,7 +59,9 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
     double part = square > 0.0
         ? ((view->at.x - a.x) * x + (view->at.y - a.y) * y) / square : 0.0;
     Point near = point_at(a, b, fmin(fmax(part, 0.0), 1.0));
-    view->nearest = fmin(view->nearest, hypot(view->at.x - near.x, view->at.y - near.y));
+    double gap = hypot(view->at.x - near.x, view->at.y - near.y);
+    view->nearest = fmin(view->nearest, gap);
+    view->outside = fmin(view->outside, gap - view->bend);
     view->low.x = fmin(view->low.x, fmin(a.x, b.x));
     view->low.y = fmin(view->low.y, fmin(a.y, b.y));
     view->high.x = fmax(view->high.x, fmax(a.x, b.x));
@@ -64,6 +70,7 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
     if (keep != NULL && view->lines >= keep->first && keep->count < (uint32_t)CP_FAB_LINES_PART) {
         keep->from[keep->count] = a;
         keep->to[keep->count] = b;
+        keep->bend[keep->count] = view->bend;
         keep->count++;
     }
     view->lines++;
@@ -95,6 +102,8 @@ static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bug
     sweep += turn > 0.0 && sweep < 0.0 ? full : 0.0;
     sweep -= turn < 0.0 && sweep > 0.0 ? full : 0.0;
     Point last = start;
+    view->bend = (double)EDGE_STEP_NM
+        + radius * (1.0 - cos(sweep / (2.0 * (double)CP_FAB_ROUND_PARTS)));
     for (int i = 1; i <= (int)CP_FAB_ROUND_PARTS; ++i) {
         double angle = from + sweep * (double)i / (double)CP_FAB_ROUND_PARTS;
         Point next = {center.x + radius * cos(angle), center.y + radius * sin(angle)};
@@ -102,11 +111,24 @@ static void see_arc(View *view, Point start, Point mid, Point end) // NOLINT(bug
         see_line(view, last, next);
         last = next;
     }
+    view->bend = 0.0;
+}
+
+/* Two times the distance of the middle point from the middle of the others. */
+static double bow(Point a, Point b, Point c) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return hypot(a.x - 2.0 * b.x + c.x, a.y - 2.0 * b.y + c.y);
 }
 
 static void see_curve(View *view, const CpBoardIndex *board, const CpBoardShape *shape)
 {
     Point last = point_of(board, shape, 0U);
+    /* The second derivative of the curve is at most 6 times the larger bow. */
+    double most = fmax(bow(last, point_of(board, shape, 1U), point_of(board, shape, 2U)),
+                       bow(point_of(board, shape, 1U), point_of(board, shape, 2U),
+                           point_of(board, shape, 3U)));
+    view->bend = (double)EDGE_STEP_NM
+        + 0.75 * most / ((double)CP_FAB_ROUND_PARTS * (double)CP_FAB_ROUND_PARTS);
     for (int i = 1; i <= (int)CP_FAB_ROUND_PARTS; ++i) {
         double t = (double)i / (double)CP_FAB_ROUND_PARTS;
         Point ab = point_at(point_of(board, shape, 0U), point_of(board, shape, 1U), t);
@@ -116,6 +138,7 @@ static void see_curve(View *view, const CpBoardIndex *board, const CpBoardShape 
         see_line(view, last, next);
         last = next;
     }
+    view->bend = 0.0;
 }
 
 /* A rectangle with round corners. The middle of each corner arc is at 1 - 1 / sqrt(2)
@@ -166,7 +189,7 @@ static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShap
 static View view_from(Point at)
 {
     double far = (double)CP_GERBER_MAX_NM * 4.0;
-    View view = {at, far, false, {far, far}, {-far, -far}, 0U, NULL};
+    View view = {at, far, false, {far, far}, {-far, -far}, 0U, NULL, 0.0, far};
     return view;
 }
 
@@ -215,7 +238,7 @@ double cp_fab_shape_lines(const CpBoardIndex *board, const CpBoardShape *shape, 
         lines->count = 0U;
     }
     see_shape(&view, board, shape);
-    return view.nearest;
+    return view.outside;
 }
 
 /* The index has a box that can be larger than a curve or a turned rectangle

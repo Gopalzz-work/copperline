@@ -146,12 +146,22 @@ static void job_files(CpFabWork *work, int list)
         }
         item = cp_json_tree_node(tree, item)->next;
     }
+    /* A drawing that is not in the job file can be an old one. Only the record
+     * says that it is not. */
+    bool recorded = (bool)(cp_fab_file_find(&work->files, CP_FAB_ROLE_RECORD, 0U)
+                           != (size_t)CP_FAB_MAX_FILES);
     for (size_t i = 0U; i < work->files.count; ++i) {
         const CpFabFile *file = &work->files.files[i];
         bool gerber = (bool)(file->role >= CP_FAB_ROLE_COPPER && file->role <= CP_FAB_ROLE_PROFILE);
         if (gerber && !listed[i]) {
             cp_fab_file_fail(results, CP_FAB_LAYERS, CP_FAB_JOB_MISMATCH, file->name,
                              "The job file does not list it.");
+        }
+        if (file->role == CP_FAB_ROLE_DRAWING && !listed[i] && !recorded) {
+            CpFabFinding finding;
+            cp_fab_finding_init(&finding, CP_FAB_LAYERS, CP_FAB_JOB_MISMATCH);
+            cp_fab_text(finding.object, file->name);
+            cp_fab_skip(results, &finding);
         }
     }
 }
@@ -236,6 +246,11 @@ static void one_export(CpFabWork *work)
     results->checks[CP_FAB_EXPORT].run = true;
     for (size_t i = 0U; i < work->files.count; ++i) {
         const CpFabFile *file = &work->files.files[i];
+        /* KiCad writes no project in a drill file, but other programs can. */
+        if (file->role == CP_FAB_ROLE_DRILL && file->project[0] != '\0'
+            && work->job_project[0] != '\0' && !cp_text_is(file->project, work->job_project)) {
+            cp_fab_file_fail(results, CP_FAB_EXPORT, CP_FAB_OTHER_EXPORT, file->name, file->project);
+        }
         if (file->role < CP_FAB_ROLE_COPPER || file->role > CP_FAB_ROLE_DRAWING) {
             continue;
         }

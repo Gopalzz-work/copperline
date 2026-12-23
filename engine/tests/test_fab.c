@@ -119,6 +119,18 @@ static void test_macros(void)
     check(gerber_body("%AMM1*1,1,2,0,0*01,1,6,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
           "circle with the code 01");
     distance(5, 0, 2, "circle with the code 01");
+    /* An oval needs a rectangle between its circles. These bodies have the correct
+     * distances to the circles, but no area there. */
+    static const char *const thin[] = {
+        "%AMM1*4,1,4,1,0,5,0,3,0,-1,0,1,0,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*4,1,4,0,1,4,-1,4,1,0,-1,0,1,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"};
+    for (size_t i = 0U; i < sizeof thin / sizeof thin[0]; ++i) {
+        check(gerber_body(thin[i]), "oval with another body");
+        check(gap_at(2.0, 0.9, 0U) > 0.1, "side of an oval with another body");
+    }
+    check(gerber_body("%AMM1*4,1,4,0,1,4,1,4,-1,0,-1,0,1,0*1,1,2,0,0*1,1,2,4,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
+          "oval");
+    distance(2, 0.5, -0.5, "side of an oval");
     static const char *const refused[] = {
         "%AMM1*1,0,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*7,0,0,2,1,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",

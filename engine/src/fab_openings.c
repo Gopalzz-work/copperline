@@ -13,7 +13,6 @@ enum {
 
 /* The corner of a free shape has any angle. The other corners have a known one. */
 #define CUSTOM_PART 3.0
-#define CHAMFER_PART 0.5
 /* The sine of an angle that turns a pad. */
 #define TURNED 1.0e-6
 
@@ -159,8 +158,40 @@ static double acute_part(const CpBoardCopper *copper, bool turned)
         double part = fmax((hypot(width, x) + x) / width, (hypot(height, y) + y) / height);
         return turned ? part : part - 1.0;
     }
-    /* Two cut corners at the ends of one side can make a corner of 90 degrees. */
-    return copper->chamfer != 0U ? CHAMFER_PART : 0.0;
+    return 0.0;
+}
+
+/* The opening of a pad with cut corners. KiCad moves each side by the margin, or
+ * it makes the pad larger and keeps the parts of the corners. */
+static void cut_opening(Opening *opening, const CpBoardCopper *copper, double angle,
+                        CpFabMargin margin)
+{
+    CpBoardCopper scaled = *copper;
+    double turn = angle * 3.14159265358979323846 / 180.0;
+    double corner = fabs(cos(turn)) + fabs(sin(turn));
+    double value = (double)margin.x;
+    bool moved = (bool)(margin.x == margin.y);
+    /* A corner of 90 degrees goes back by the diagonal of the margin. */
+    double least = value < 0.0 ? value * sqrt(2.0) : value;
+    double most = value < 0.0 ? value : value * corner;
+    scaled.size.x = cp_fab_nm(fmax((double)copper->size.x + 2.0 * value, 0.0));
+    scaled.size.y = cp_fab_nm(fmax((double)copper->size.y + 2.0 * (double)margin.y, 0.0));
+    const CpBoardBox boxes[2] = {cp_fab_pad_box(copper, angle), cp_fab_pad_box(&scaled, angle)};
+    CpBoardPoint at = copper->center;
+    double far[2][SIDES];
+    for (size_t i = 0U; i < 2U; ++i) {
+        far[i][LEFT] = (double)at.x - (double)boxes[i].min.x;
+        far[i][RIGHT] = (double)boxes[i].max.x - (double)at.x;
+        far[i][UP] = (double)at.y - (double)boxes[i].min.y;
+        far[i][DOWN] = (double)boxes[i].max.y - (double)at.y;
+    }
+    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
+        double small = moved ? fmin(far[0][i] + least, far[1][i]) : far[1][i];
+        double large = moved ? fmax(far[0][i] + most, far[1][i]) : far[1][i];
+        opening->least[i] = small - (double)FREE_STEP_NM;
+        opening->most[i] = large + (double)FREE_STEP_NM;
+    }
+    opening->at = at;
 }
 
 /* The box of the opening of a pad: the box of the pad with its margin. A round
@@ -173,6 +204,10 @@ static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper
     double along = fabs(sin(turn));
     double x = (double)margin.x * across + (double)margin.y * along;
     double y = (double)margin.x * along + (double)margin.y * across;
+    if (copper->chamfer != 0U) {
+        cut_opening(opening, copper, angle, margin);
+        return;
+    }
     CpBoardBox box = cp_fab_pad_box(copper, angle);
     CpBoardBox least = copper->outline == CP_BOARD_OUTLINE_CUSTOM
         ? cp_fab_custom_box(&work->board, copper, angle) : box;
@@ -191,11 +226,7 @@ static void set_box(const CpFabWork *work, Opening *opening, const CpBoardCopper
     change.least = free ? fmin(change.least, (double)margin.x) : change.least;
     double less = change.most * (across + along - 1.0);
     if (free) {
-        /* The box of a turned pad has no cut corners, and an acute corner goes
-         * back more than the margin. */
-        double cut = copper->chamfer_ratio * fmin((double)copper->size.x, (double)copper->size.y);
-        double most = fmax(cut, copper->round_ratio * fmin((double)copper->size.x, (double)copper->size.y));
-        less += copper->chamfer != 0U ? most * fmin(across, along) : 0.0;
+        /* An acute corner goes back more than the margin. */
         less += acute_part(copper, fmin(across, along) > TURNED)
             * fmax(-fmin((double)margin.x, (double)margin.y), 0.0);
     }

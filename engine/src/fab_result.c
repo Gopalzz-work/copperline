@@ -81,7 +81,7 @@ static const Word words[CP_FAB_CODE_COUNT] = {
     {"bom_footprint", "The BOM and the placement file have different footprints for this part.",
      export_again},
     {"bom_quantity", "The quantity of the BOM row is not the number of its references.", "Export the BOM again."},
-    {"no_test_access", "No open test pad, plated pad or via of this net is large enough for a probe.",
+    {"no_test_access", "No open test pad, plated pad or via of this net is large enough for a probe, or the package does not have the net.",
      "Add a test point, or record another method that finds the fault."},
     {"below_limit", "The value is below the limit of the fabrication profile.", change_board},
     {"above_limit", "The value is above the limit of the fabrication profile.", change_board},

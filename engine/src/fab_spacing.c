@@ -396,9 +396,11 @@ static void legend_openings(CpFabWork *work, const CpFabLayer *mask, const CpFab
 
 static void legend_lines(CpFabWork *work, const CpFabLayer *silk)
 {
+    cp_fab_find_edges(work, silk);
     for (size_t i = silk->first; i < silk->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
-        if (object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC) {
+        bool line = (bool)(object->kind == CP_GERBER_LINE || object->kind == CP_GERBER_ARC);
+        if (line && !work->matched[i]) {
             CpFabMeasure measure = {CP_FAB_SILK_LINE_WIDTH, object->width, object->a, "line",
                                     work->files.files[silk->file].name};
             cp_fab_count(work, CP_FAB_SILK_LINE_WIDTH, 1U);
@@ -420,11 +422,11 @@ void cp_fab_check_silk(CpFabWork *work)
             cp_fab_block_layer(work, CP_FAB_SILK_CLEARANCE, silk, name);
             continue;
         }
+        legend_lines(work, silk);
         if (!mask->complete) {
             cp_fab_block_layer(work, CP_FAB_SILK_CLEARANCE, mask, i == 0U ? "mask_top" : "mask_bottom");
             continue;
         }
-        legend_lines(work, silk);
         if (silk->end > silk->first) {
             cp_fab_count(work, CP_FAB_SILK_CLEARANCE, silk->end - silk->first);
             need_limit(work, CP_FAB_SILK_CLEARANCE);

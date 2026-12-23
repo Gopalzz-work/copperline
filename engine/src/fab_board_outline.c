@@ -5,9 +5,9 @@
 enum {
     /* KiCad calculates the points of an arc again. */
     OUTLINE_STEP_NM = 1500,
-    /* Straight lines replace a curve here and in the file. The first step is
-     * for the file. The other one is a part of the size of the curve. */
-    BEND_STEP_NM = 6000,
+    /* No curve is farther from its straight lines than this distance and this
+     * part of the size of its shape. */
+    BEND_STEP_NM = 8000,
     BEND_PART = 1600,
     /* The distance between two points of the comparison, and the most of them
      * on one straight line. */
@@ -129,7 +129,7 @@ static uint32_t straight_sides(const CpBoardShape *shape)
     return closed ? shape->point_count : 0U;
 }
 
-/* How far a point of a curve can be from the straight lines for it. */
+/* The box of a shape is a first and rough comparison with a curve. */
 static int32_t bend_step(const CpBoardShape *shape)
 {
     double width = (double)shape->box.max.x - (double)shape->box.min.x;
@@ -141,7 +141,7 @@ static bool on_bend(const CpFabWork *work, const CpBoardShape *shape, CpGerberPo
 {
     CpFabLocal point = {(double)at.x + (double)work->origin.x, (double)work->origin.y - (double)at.y};
     return (bool)(shape->point_count > 0U
-        && cp_fab_shape_lines(&work->board, shape, point, NULL) <= (double)bend_step(shape));
+        && cp_fab_shape_lines(&work->board, shape, point, NULL) <= (double)OUTLINE_STEP_NM);
 }
 
 static bool on_shape(const CpFabWork *work, const CpBoardShape *shape, CpGerberPoint at)
@@ -265,7 +265,7 @@ static void follow_bend(CpFabWork *work, const CpBoardShape *shape)
             CpBoardPoint from = {cp_fab_nm(lines.from[i].x), cp_fab_nm(lines.from[i].y)};
             CpBoardPoint to = {cp_fab_nm(lines.to[i].x), cp_fab_nm(lines.to[i].y)};
             Line line = {cp_fab_to_gerber(work->origin, from), cp_fab_to_gerber(work->origin, to),
-                         bend_step(shape)};
+                         cp_fab_nm((double)OUTLINE_STEP_NM + lines.bend[i])};
             ok = follow(work, &line, IN_FILE);
         }
         lines.first += lines.count;
@@ -305,6 +305,9 @@ static void compare_object(CpFabWork *work, const CpGerberObject *object)
             ok = follow_point(work, points[i], ON_BOARD);
         }
         return;
+    }
+    if (ok && shape->count == 1U) {
+        ok = follow_point(work, points[0], ON_BOARD);
     }
     for (uint32_t i = 0U; ok && i + 1U < shape->count; ++i) {
         Line line = {points[i], points[i + 1U], OUTLINE_STEP_NM};
