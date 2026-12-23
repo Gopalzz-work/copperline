@@ -465,3 +465,21 @@ if(UNIX)
   endif()
   cp_assert_absent("${base}/cwd/new" "no temporary directory")
 endif()
+
+# The first run uses the rest of the total time, so no later run starts. The
+# program for tests has a shorter total time. The real program ignores it.
+if(NOT DEFINED FAULT_CLI OR NOT EXISTS "${FAULT_CLI}")
+  cp_fail("the program for tests is missing: ${FAULT_CLI}")
+endif()
+solver(stub-sleep)
+set(program_env ${saved} "COPPERLINE_SIM_TIMEOUT_MS=20000"
+  "COPPERLINE_TEST_SIM_TOTAL_MS=3000")
+set(real_cli "${CLI}")
+set(CLI "${FAULT_CLI}")
+simulate("total time" 6 incomplete)
+foreach(number RANGE 1 19)
+  run_is("total time" ${number} not_checked timeout)
+endforeach()
+set(CLI "${real_cli}")
+solver()
+simulate("total time of the real program" 0 pass)

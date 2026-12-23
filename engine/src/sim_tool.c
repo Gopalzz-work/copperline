@@ -388,11 +388,34 @@ bool cp_sim_tool_find(CpSimTool *tool, const char *variable, // NOLINT(bugprone-
                                 "The simulator is not installed."));
 }
 
+/* A test of the program can make the total time shorter, never longer. */
+static uint64_t total_time(void)
+{
+    uint64_t total = (uint64_t)CP_SIM_TOTAL_MS;
+#ifdef COPPERLINE_TEST_FAULTS
+    char text[CP_NAME_CAP] = {0};
+    uint64_t value = 0U;
+    size_t i = 0U;
+    if (cp_platform_env_get("COPPERLINE_TEST_SIM_TOTAL_MS", text, sizeof text)
+        != CP_ENV_OK) {
+        return total;
+    }
+    while (i < 6U && text[i] >= '0' && text[i] <= '9') {
+        value = value * 10U + (uint64_t)(text[i] - '0');
+        i++;
+    }
+    if (i > 0U && text[i] == '\0' && value < total) {
+        total = value;
+    }
+#endif
+    return total;
+}
+
 /* The time limit of the next run in milliseconds, or 0 if the time of all runs
  * is used. A clock that fails must not remove the limit. */
 static unsigned next_timeout(CpSimTool *tool)
 {
-    const uint64_t total = (uint64_t)CP_SIM_TOTAL_MS;
+    const uint64_t total = total_time();
     uint64_t now = 0U;
     if (!cp_platform_clock_ms(&now)) {
         return 0U;
