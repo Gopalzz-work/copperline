@@ -5,16 +5,16 @@
     "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set, local Ubuntu 24.04 container as root (not a hosted runner)",
     "measured_utc": "2026-12-23",
     "provenance": {
-      "measured_revision": "4c2011f4980919ef59fef5dc7adac16e0df8543b",
-      "measured_tree": "35ffeb32a442bcbc8f0b8e56255fd00b860e548f",
+      "measured_revision": "b0e13cc221372cdc2603b1b1a1c67af6921c093c",
+      "measured_tree": "c05ae5944b29cc34fece9c260e044ceea6af5adb",
       "toolchain": "Ubuntu clang version 18.1.3 (1ubuntu1)",
       "llvm_profdata": "Ubuntu LLVM version 18.1.3",
       "llvm_cov": "Ubuntu LLVM version 18.1.3",
       "fixture_set": "COPPERLINE_REAL_KICAD_TESTS=OFF",
       "export_schema": "llvm.coverage.json.export",
       "export_version": "2.0.1",
-      "export_sha256": "688714582525bbda92539319be92c0fca2ccce3f5a4011141d879b618818e34a",
-      "profile_files": 2007,
+      "export_sha256": "cb4c4a1f6831f7fd5129560326c67bece3f42123c1e97c17973f16b64ad8f1a1",
+      "profile_files": 2105,
       "test_count": 60,
       "source_sha256": {
         "engine/src/main.c": "f2eec52b75155d8495d20ee393b1a35c6d1de685ccfb4b1241bbe8e7e5f4a949",
@@ -79,8 +79,8 @@
       "lines_covered": 26301,
       "lines_percent": 89.61,
       "branches_count": 16012,
-      "branches_covered": 12873,
-      "branches_percent": 80.4
+      "branches_covered": 12872,
+      "branches_percent": 80.39
     },
     "files": {
       "engine/src/main.c": {
@@ -504,8 +504,8 @@
         "lines_covered": 1402,
         "lines_percent": 85.96,
         "branches_count": 1148,
-        "branches_covered": 879,
-        "branches_percent": 76.57
+        "branches_covered": 878,
+        "branches_percent": 76.48
       },
       "engine/src/platform/list_common.c": {
         "lines_count": 73,
