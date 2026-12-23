@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "local",
+      "displayName": "c-cpp local",
+      "description": "The local verifier stops the tests at 300 seconds. This preset leaves out the board tests, and .github/checks/verify.sh runs them as a separate step.",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "COPPERLINE_BOARD_TESTS": "OFF"
+      }
+    }
+  ]
+}
