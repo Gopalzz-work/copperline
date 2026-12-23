@@ -299,17 +299,14 @@ static bool find_original(CpUpgrade *u)
 /* Read the original with its own KiCad, and prove that this changed nothing. */
 static bool open_original(CpUpgrade *u)
 {
-    CpContext *context = u->context;
-    const bool known = (bool)(u->source_index < u->tools.candidate_count);
-    cp_context_init(context);
-    cp_toolchain_pin(known ? u->tools.candidates[u->source_index].path : NULL);
     /* Without a recorded KiCad, Copperline only reads the files. */
-    const bool good = known
-        ? cp_project_open(context, u->output, CP_SHEET_FORMATS_UPGRADE,
-                          &u->error)
-        : cp_project_open_files(context, u->output, CP_SHEET_FORMATS_UPGRADE,
-                                &u->error);
-    cp_toolchain_pin(NULL);
+    if (u->source_index == u->tools.candidate_count) {
+        cp_context_init(u->context);
+    }
+    const bool good = u->source_index < u->tools.candidate_count
+        ? cp_upgrade_read_recorded(u, u->output)
+        : cp_project_open_files(u->context, u->output,
+                                CP_SHEET_FORMATS_UPGRADE, &u->error);
     if (!good || !cp_project_files_read(u->output, &u->files, &u->error)) {
         return false;
     }

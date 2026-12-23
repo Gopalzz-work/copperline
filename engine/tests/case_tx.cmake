@@ -223,6 +223,56 @@ tx_run(json result "${CLI}" 0 tx --help)
 cp_assert_eq("${result}" "0" "help")
 cp_assert_match("${json}" "does not" "help")
 
+# Two processes. The first one waits at a step with the lock. The second one is
+# refused, also at a step where a directory "prepare-1" or "pending" is there, and
+# the first one then completes. A preparation of the first one stays.
+set(busy 0)
+set(recovery_busy 0)
+foreach(wait RANGE 4 36 4)
+  tx_start()
+  foreach(number RANGE 1 9)
+    file(MAKE_DIRECTORY "${state}/prepare-${number}/before")
+  endforeach()
+  file(REMOVE "${base}/go")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DCLI=${CLI}" "-DFAULT_CLI=${FAULT_CLI}"
+      "-DBASE=${base}" "-DSTATE=${state}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/tx_second.cmake"
+    COMMAND "${CMAKE_COMMAND}" -E env "COPPERLINE_TEST_TX_WAIT=${wait}"
+      "COPPERLINE_TEST_TX_GO=${base}/go" "${FAULT_CLI}" tx-test-apply
+      "my project" content
+    WORKING_DIRECTORY "${base}" RESULTS_VARIABLE results
+    OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+  cp_assert_eq("${results}" "0;0" "two processes at ${wait}: ${output}${error}")
+  cp_snapshot("${project}" found)
+  cp_assert_unchanged("${new_files}" "${found}" "two processes at ${wait}")
+  tx_show(json)
+  cp_json_assert_type("${json}" "NULL" "two processes" "transaction")
+  cp_json_assert_eq("${json}" "applied" "two processes" "checkpoints" 0 "state")
+  file(READ "${base}/second.txt" text)
+  if("${text}" MATCHES "^transaction_busy")
+    math(EXPR busy "${busy} + 1")
+  elseif("${text}" MATCHES "transaction_busy")
+    math(EXPR recovery_busy "${recovery_busy} + 1")
+  endif()
+endforeach()
+if(busy LESS 2 OR recovery_busy LESS 2)
+  message(FATAL_ERROR "The processes did not meet: ${busy}, ${recovery_busy}")
+endif()
+
+# A damaged open transaction blocks each change. The text says how to go on.
+tx_start()
+file(MAKE_DIRECTORY "${state}/pending")
+tx_run(json result "${CLI}" 0 tx "my project")
+cp_expect_error("${result}" "${json}" 2 "invalid_input" "damaged_transaction"
+  "damaged")
+cp_assert_match("${json}" "move the directory of the transaction out" "damaged")
+tx_apply(result 0)
+cp_assert_eq("${result}" "3" "change with a damaged transaction")
+file(RENAME "${state}/pending" "${base}/kept")
+tx_apply(result 0)
+cp_assert_eq("${result}" "0" "change after the removal")
+
 if(UNIX)
   # A read-only file is refused before the first change.
   tx_start()

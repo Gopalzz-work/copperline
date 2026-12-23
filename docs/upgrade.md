@@ -22,7 +22,7 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 
 **Install the new KiCad next to the old one if you can.** The old one reads the original for the comparison. If the installer replaces the old KiCad, first run `copperline upgrade my-amp` with the old one. The report gives a command that keeps the evidence next to the project. The upgrade then finds it.
 
-**The upgraded copy has no approval.** Each approval of the original is for the original files and the old KiCad.
+**The upgraded copy has no approval.** Each approval of the original is for the original files and the old KiCad. A digest and `--reviewed` do not show who confirmed the preview.
 
 ## What each answer means
 
@@ -33,7 +33,7 @@ Copperline finds the installed KiCad builds and uses the newest one that it supp
 | `blocked` | 3 to 6 | The upgrade changes the design, or the comparison is not complete. This preview cannot be adopted. `summary` and `error` give the cause. |
 | `up_to_date` | 0 | The project already has the newest supported build. |
 | `adopted` | 0 | The upgraded copy is in `output`. |
-| `original_ready` | 0 | The original is in `original`, and its KiCad can read it. |
+| `original_ready` | 0 | The original is in `original`, and its KiCad read it. |
 
 ## Options
 
@@ -76,6 +76,8 @@ The digest is a SHA-256 of: the source files, both toolchains with their library
 | `preview_changed` | A file of the preview changed. |
 | `preview_incomplete`, `missing_preview` | A command stopped before the end, or there is no preview. |
 | `toolchain_changed` | A build of the preview is not installed, or has other libraries. |
+| `transaction_pending` | An earlier change of the project was interrupted. Recover it first with [`copperline tx`](transactions.md). This also stops a preview. |
+| `preview_open` | A KiCad editor has the project of the preview open. |
 | `project_open` | A KiCad editor has the project open. This also stops a preview. |
 | `upgrade_blocked` | The comparison is not complete, or it found a change of the design. |
 | `review_not_confirmed` | A `needs_review` preview without `--reviewed`. |
@@ -85,11 +87,11 @@ The digest is a SHA-256 of: the source files, both toolchains with their library
 
 The copy gets its name in one step after all checks. A stopped command never leaves a partial project at that name. The copy has `copperline-toolchain.json` for the target, and `copperline-upgrade.json` with the relative path and the digest of the original, both toolchains and the digest of the preview.
 
-Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `*-backups`) are not in the digests.
+Local files of the KiCad window (`.kicad_prl`, lock files, `fp-info-cache`, `<project>-backups/*.zip`) are not in the digests. A sheet with such a name is refused (`unsupported_sheet_name`).
 
 ## The way back
 
-`--back` finds the original through `copperline-upgrade.json`. It compares the digest, looks for the recorded build with the same libraries, and reads the original with it. It changes nothing. The newer copy stays as it is. `newer_copy_has_edits` tells if it has edits that are not in the original. Copperline does not convert a project to an older KiCad and does not restore an approval.
+`--back` finds the original through `copperline-upgrade.json`. It compares the digest, looks for the recorded build with the same libraries, and reads a private copy of the original with it: the netlist, the electrical rules and the drawing. It changes nothing. The newer copy stays as it is. `newer_copy_has_edits` tells if it has edits that are not in the original. Copperline does not convert a project to an older KiCad and does not restore an approval.
 
 | `error.reason` | Cause |
 | --- | --- |

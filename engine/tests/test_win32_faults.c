@@ -1688,6 +1688,62 @@ static int check_transaction_files(const CpDirRef *left, const CpDirRef *right,
     return failures;
 }
 
+/* Each list of one handle has all names, also after a change of the directory.
+ * A file has one owner at a time. */
+static int check_list_and_lock(const CpDirRef *dir)
+{
+    const char *label = "windows list and lock";
+    static char names[2][4][CP_NAME_CAP];
+    size_t counts[2] = {0U, 0U};
+    CpPlatformFile first = {-1, NULL, false, {0}};
+    CpPlatformFile second = {-1, NULL, false, {0}};
+    int failures = 0;
+    if (cp_platform_list_names_at(dir, names[0], 4U, &counts[0]) != CP_SCAN_OK
+        || cp_platform_lock_at(dir, "lock", &first) != CP_DIR_OK
+        || cp_platform_list_names_at(dir, names[1], 4U, &counts[1])
+            != CP_SCAN_OK
+        || counts[0] == 0U || counts[1] != counts[0] + 1U) {
+        failures += fail_text(label, "second list");
+    }
+    if (cp_platform_lock_at(dir, "lock", &second) != CP_DIR_EXISTS
+        || !cp_platform_file_close(&first)
+        || cp_platform_lock_at(dir, "lock", &second) != CP_DIR_OK
+        || !cp_platform_file_close(&second)
+        || cp_platform_lock_at(dir, "dir", &second) != CP_DIR_ERROR
+        || cp_platform_lock_at(dir, "../lock", &second) != CP_DIR_ERROR
+        || !cp_platform_unlink_at(dir, "lock")) {
+        failures += fail_text(label, "lock");
+    }
+    return failures;
+}
+
+/* The current directory of a process can be the project, as in a terminal. */
+static int check_current_directory(const CpDirRef *left, const char *root)
+{
+    const char *label = "windows current directory";
+    char before[CP_PATH_CAP] = {0};
+    char path[CP_PATH_CAP];
+    CpDirRef dir;
+    const DWORD length = GetCurrentDirectoryA((DWORD)sizeof before, before);
+    int failures = 0;
+    cp_platform_dir_init(&dir);
+    if (length == 0U || length >= (DWORD)sizeof before
+        || !cp_path_join(path, root, "left/dir")
+        || SetCurrentDirectoryA(path) == 0) {
+        return fail_text(label, "setup");
+    }
+    if (!cp_platform_dir_open_at(left, "dir", &dir)
+        || cp_platform_dir_make_at(&dir, "new") != CP_DIR_OK
+        || !cp_platform_rmdir_at(&dir, "new")
+        || cp_platform_rmdir_at(left, "dir")) {
+        failures += fail_text(label, "open");
+    }
+    if (!cp_platform_dir_close(&dir) || SetCurrentDirectoryA(before) == 0) {
+        failures += fail_text(label, "close");
+    }
+    return failures;
+}
+
 static int run_transaction_files_test(void)
 {
     const char *label = "windows transaction files";
@@ -1713,7 +1769,9 @@ static int run_transaction_files_test(void)
         || !cp_platform_dir_open(&right, right_path)) {
         failures = fail_text(label, "fixture setup failed");
     } else {
-        failures = check_transaction_files(&left, &right, root, path);
+        failures = check_list_and_lock(&left);
+        failures += check_current_directory(&left, root);
+        failures += check_transaction_files(&left, &right, root, path);
     }
     if (!cp_platform_dir_close(&left) || !cp_platform_dir_close(&right)) {
         failures += fail_text(label, "close failed");

@@ -16,8 +16,8 @@
  *   before/<n>     the old file of entry n, after its move
  *   after/<n>      the new file of entry n, before its move
  *   state-<name>   a marker for the end of an apply or of a recovery
- * The rename of the prepared directory to "pending" starts the transaction, and
- * only one process can do it. */
+ * The rename of the prepared directory to "pending" starts the transaction. A
+ * process that changes something has the lock of the state directory. */
 typedef struct {
     CpDirRef parent;
     CpDirRef project;
@@ -32,6 +32,9 @@ typedef struct {
     /* The current name of the transaction directory. */
     char name[CP_TX_NAME_CAP];
     CpTxJournal journal;
+    /* Only one process changes a project and its transactions at a time. */
+    CpPlatformFile lock;
+    bool locked;
 } CpTxRun;
 
 /* False when the step must not run. Only a test can cause this. */
@@ -45,6 +48,9 @@ bool cp_tx_run_open(CpTxRun *run, const char *project);
 bool cp_tx_run_has_state(const CpTxRun *run);
 /* Make and pin the state directory if it is missing. */
 bool cp_tx_run_make_state(CpTxRun *run);
+/* Lock the state directory until the object closes. CP_DIR_EXISTS: another
+ * process has the lock. */
+CpDirResult cp_tx_run_lock(CpTxRun *run);
 bool cp_tx_run_close(CpTxRun *run);
 /* Pin the directory of one transaction. */
 bool cp_tx_run_enter(CpTxRun *run, const char *name);
@@ -58,10 +64,9 @@ bool cp_tx_run_publish(CpTxRun *run, const char *name);
 bool cp_tx_run_sync(CpTxRun *run);
 /* Remove a prepared directory that did not start. */
 bool cp_tx_run_discard(CpTxRun *run);
-/* Remove each prepared directory that an interruption left, also one that
- * another process prepares now: its change then fails before it starts. A
- * directory with an old file stays for a person. The result is the number of
- * the removed directories. */
+/* Remove each prepared directory that an interruption left. The caller has the
+ * lock. A directory with an old file stays for a person. The result is the
+ * number of the removed directories. */
 size_t cp_tx_run_discard_prepared(const CpTxRun *run);
 
 /* "0001" to "0999". The result is 0 for another text. */

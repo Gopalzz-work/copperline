@@ -356,16 +356,13 @@ static void test_leftovers(void)
     char path[CP_PATH_CAP];
     three_files();
     leave_prepared();
-    make_dir(state, "prepare-old");
     check((bool)(make_plan() && apply(name) && cp_text_is(name, "0001")),
           "leftovers", error.message);
     project_is(&wanted, "leftovers", "content");
     check((bool)(cp_path_join(path, state, "prepare-4/before/0001")
                  && cp_platform_entry_kind(path) == CP_ENTRY_FILE),
           "leftovers", "the old file stays");
-    check((bool)(cp_path_join(path, state, "prepare-old")
-                 && cp_platform_entry_kind(path) == CP_ENTRY_NONE
-                 && cp_path_join(path, state, "prepare-3")
+    check((bool)(cp_path_join(path, state, "prepare-3")
                  && cp_platform_entry_kind(path) == CP_ENTRY_NONE),
           "leftovers", "a copy stays");
 }

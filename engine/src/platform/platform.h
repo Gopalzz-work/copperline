@@ -185,6 +185,11 @@ bool cp_platform_dir_mode_copy(const CpDirRef *from, const CpDirRef *to);
 /* True when the user can write the regular file: it is not read-only, and on
  * Windows no other program keeps it open for itself. */
 bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name);
+/* Keep a file for this process until cp_platform_file_close. The system releases
+ * it when the process ends. The file is made if it is missing, and it stays.
+ * CP_DIR_EXISTS: another process has it. */
+CpDirResult cp_platform_lock_at(const CpDirRef *dir, const char *name,
+                                CpPlatformFile *lock);
 /* Remove an empty real directory. A missing directory is not a success. */
 bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name);
 

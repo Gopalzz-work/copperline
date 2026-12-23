@@ -197,7 +197,8 @@ static bool make_preview(CpEval *e)
     }
     cp_context_init(x);
     if (!cp_project_open(x, current->directory, CP_SHEET_FORMATS_EXACT,
-                         &e->error)) {
+                         &e->error)
+        || !cp_project_files_have_sheets(&current->files, x, &e->error)) {
         return false;
     }
     if (!cp_path_dirname(parent, e->preview)

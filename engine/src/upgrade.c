@@ -2,6 +2,7 @@
 #include "library_guard.h"
 #include "platform/platform.h"
 #include "preview_files.h"
+#include "project_tx.h"
 #include "text.h"
 #ifdef COPPERLINE_TEST_FAULTS
 #include <stdlib.h>
@@ -87,6 +88,15 @@ bool cp_upgrade_check_lock(CpUpgrade *u, const CpProjectFiles *files)
     }
     return cp_upgrade_refuse(u, CP_STATUS_INPUT, "project_open", message,
         "Save the project and close KiCad. If KiCad is not open, delete the lock file.");
+}
+
+/* An interrupted change leaves a mix of two revisions. */
+bool cp_upgrade_is_settled(CpUpgrade *u)
+{
+    return (bool)(!cp_tx_is_pending(u->directory)
+        || cp_upgrade_refuse(u, CP_STATUS_GATE, "transaction_pending",
+            "An interrupted change of this project waits for a recovery.",
+            "Run 'copperline tx <project>' to see the change, and follow its next step."));
 }
 
 bool cp_upgrade_sibling(const CpUpgrade *u, const char *suffix,
@@ -194,21 +204,30 @@ static bool copy_evidence(CpUpgrade *u, const char *file, CpEvidenceKind kind)
                                  length);
 }
 
-/* The recorded KiCad reads the source one more time. */
+/* The recorded KiCad reads a private copy of the project: the netlist, the
+ * electrical rules and the drawing. */
+bool cp_upgrade_read_recorded(CpUpgrade *u, const char *directory)
+{
+    const CpCheckRequest request = {CP_CHECK_BASELINE, directory, NULL, NULL,
+                                    NULL};
+    cp_toolchain_pin(u->tools.candidates[u->source_index].path);
+    const CpStatus status = cp_check_baseline(&request, u->context, u->check);
+    cp_toolchain_pin(NULL);
+    if (status == CP_STATUS_OK) {
+        return true;
+    }
+    u->error = u->check->error;
+    return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "evidence_failed",
+        "The recorded KiCad cannot read the project.",
+        "Open the project with its own KiCad and correct it.");
+}
+
 static bool make_evidence(CpUpgrade *u)
 {
     CpCheck *c = u->check;
-    const CpCheckRequest request = {CP_CHECK_BASELINE, u->directory, NULL,
-                                    NULL, NULL};
     size_t length = 0U;
-    cp_toolchain_pin(u->tools.candidates[u->source_index].path);
-    const CpStatus status = cp_check_baseline(&request, u->context, c);
-    cp_toolchain_pin(NULL);
-    if (status != CP_STATUS_OK) {
-        u->error = c->error;
-        return cp_upgrade_refuse(u, CP_STATUS_INTERNAL, "evidence_failed",
-            "The recorded KiCad cannot read the project.",
-            "Open the project with its own KiCad and correct it.");
+    if (!cp_upgrade_read_recorded(u, u->directory)) {
+        return false;
     }
     if (!cp_expect_write(&c->sides[0].snapshot, &c->expectation,
                          &c->expect_work, c->text, sizeof c->text, &length)) {
@@ -414,11 +433,12 @@ static bool read_source(CpUpgrade *u)
     CpContext *context = u->context;
     cp_context_init(context);
     if (!cp_project_files_read(u->directory, &u->files, &u->error)
-        || !cp_upgrade_check_lock(u, &u->files)) {
+        || !cp_upgrade_check_lock(u, &u->files) || !cp_upgrade_is_settled(u)) {
         return false;
     }
     if (!cp_project_open_files(context, u->request->project,
-                               CP_SHEET_FORMATS_UPGRADE, &u->error)) {
+                               CP_SHEET_FORMATS_UPGRADE, &u->error)
+        || !cp_project_files_have_sheets(&u->files, context, &u->error)) {
         return false;
     }
     u->conversion = false;

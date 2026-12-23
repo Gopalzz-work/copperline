@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "cp_limits.h"
+#include "inspect.h"
 #include "sha256.h"
 #include "status.h"
 
@@ -26,6 +27,10 @@ typedef struct {
  * that is not a regular file or a directory is refused (path_escape). */
 bool cp_project_files_read(const char *directory, CpProjectFiles *files,
                            CpError *error);
+/* True if each sheet of the opened project is in the list. A design with a sheet
+ * outside the list can change without a change of the digest. */
+bool cp_project_files_have_sheets(const CpProjectFiles *files,
+                                  const CpContext *context, CpError *error);
 /* The index of the file, or files->count. */
 size_t cp_project_files_find(const CpProjectFiles *files, const char *name);
 /* True for a file that only the KiCad window uses. */

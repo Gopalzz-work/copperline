@@ -30,12 +30,13 @@ The state is in `<project>.copperline`, next to the project. KiCad does not see 
 | `pending/` | The open transaction. There is at most one |
 | `0001/` to `0999/` | The finished transactions (checkpoints) |
 | `prepare-<n>/` | A preparation. It contains copies only, and the project is not changed yet |
+| `lock` | The process that changes something keeps this empty file. A second one gets `transaction_busy`. The system releases it when the process ends |
 | `*/journal.json` | The paths, actions, SHA-256 hashes and new directories. It does not change after the start |
 | `*/before/<n>` | The old file of entry `n` |
 | `*/after/<n>` | The new file of entry `n`, before it moves into the project or after a recovery |
 | `*/state-applied`, `state-restored`, `state-review` | The markers for the end of a change or a recovery |
 
-A finished change removes each preparation that an interruption left. If all nine names are in use, the next change removes them first. A preparation of another process that runs at the same time is then also removed, so that change fails before it starts. Copperline never removes a preparation that has an old file.
+A finished change removes each preparation that an interruption left. If all nine names are in use, the next change removes them first. Copperline never removes a preparation that has an old file.
 
 Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change needs a free number: it is refused after `0999`.
 
@@ -43,7 +44,7 @@ Copperline does not delete a checkpoint. When you do not need one, delete its di
 
 1. Check the files. The project must have the hashes of the plan, no KiCad editor can have it open, and each old file must be writable.
 2. Copy the new files to a `prepare-<n>` directory, check their hashes, write the journal, and flush them to the storage device.
-3. Rename the directory to `pending`. This is the start of the transaction. Only one process can do it.
+3. Rename the directory to `pending`. This is the start of the transaction.
 4. For each file, move the old file to `before`, read it again, and move the new file to its place.
 5. Check all places, write the marker, and rename `pending` to the next number.
 

@@ -212,6 +212,20 @@ static bool open_checked(CpTxRun *run, const char *project, CpError *error)
             "Move old checkpoints out of '<project>.copperline', and run the command again."));
 }
 
+static bool lock_state(CpTxRun *run, CpError *error)
+{
+    const CpDirResult result = cp_tx_run_lock(run);
+    if (result == CP_DIR_EXISTS) {
+        return refuse(error, CP_STATUS_GATE, "transaction_busy",
+            "Another Copperline command changes this project now.",
+            "Wait until the other command is complete, and run this command again.");
+    }
+    return (bool)(result == CP_DIR_OK
+        || refuse(error, CP_STATUS_INTERNAL, "state_unavailable",
+            "The directory for the transactions cannot be locked.",
+            "Make '<project>.copperline' writable. The project must be on a file system with file locks. Then run the command again."));
+}
+
 static bool make_state(CpTxRun *run, CpError *error)
 {
     CpDirIdentity left = {0U, 0U};
@@ -358,7 +372,8 @@ static bool roll_back(CpTxRun *run, CpError *error)
 static bool apply_open(CpTxRun *run, const char *content, CpError *error)
 {
     if (!check_dirs(run, error) || !check_writable(run, error)
-        || !make_state(run, error) || !prepare(run, content, error)) {
+        || !make_state(run, error) || !lock_state(run, error)
+        || !prepare(run, content, error)) {
         return false;
     }
     return (bool)(swap_all(run) || roll_back(run, error));
@@ -453,11 +468,11 @@ static void fill_view(const CpTxRun *run, CpTxView *view)
     view_digest(run, view);
 }
 
-static bool open_existing(CpTxRun *run, const char *project, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
-                          CpTxView *view, CpError *error)
+static bool open_named(CpTxRun *run, const char *project, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                       CpError *error)
 {
-    const char *target = name == NULL ? CP_TX_PENDING : name;
-    if (!cp_text_is(target, CP_TX_PENDING) && cp_tx_number(target) == 0U) {
+    if (name != NULL && !cp_text_is(name, CP_TX_PENDING)
+        && cp_tx_number(name) == 0U) {
         return refuse(error, CP_STATUS_INPUT, "invalid_checkpoint",
             "The name of the checkpoint is not valid.",
             "Give a name from the list of 'copperline tx <project>', for example 0001.");
@@ -467,8 +482,17 @@ static bool open_existing(CpTxRun *run, const char *project, const char *name, /
             "The project or its directory for transactions cannot be read.",
             "Check the path and the rights. A link is not followed.");
     }
-    if (!cp_tx_run_has_state(run)
-        || cp_platform_entry_kind_at(&run->state, target) == CP_ENTRY_NONE) {
+    return (bool)(cp_tx_run_has_state(run)
+        || refuse(error, CP_STATUS_INPUT, "no_transaction",
+            "The project has no such transaction.",
+            "Run 'copperline tx <project>' to see the transactions."));
+}
+
+static bool read_named(CpTxRun *run, const char *name, CpTxView *view,
+                       CpError *error)
+{
+    const char *target = name == NULL ? CP_TX_PENDING : name;
+    if (cp_platform_entry_kind_at(&run->state, target) == CP_ENTRY_NONE) {
         return refuse(error, CP_STATUS_INPUT, "no_transaction",
             "The project has no such transaction.",
             "Run 'copperline tx <project>' to see the transactions.");
@@ -477,7 +501,7 @@ static bool open_existing(CpTxRun *run, const char *project, const char *name, /
         || !cp_tx_journal_read(&run->tx, &run->journal)) {
         return refuse(error, CP_STATUS_INPUT, "damaged_transaction",
             "The journal of the transaction is missing or damaged, so Copperline does not touch the files.",
-            "The old files are in the directory 'before' of the transaction in '<project>.copperline'. Move them back by hand.");
+            "The old files are in the directory 'before' of the transaction in '<project>.copperline'. Move them back by hand. Then move the directory of the transaction out of '<project>.copperline', so that new changes are possible.");
     }
     fill_view(run, view);
     return true;
@@ -491,7 +515,8 @@ bool cp_tx_view(const char *project, const char *name, CpTxView *view, // NOLINT
         return false;
     }
     cp_zero_bytes(view, sizeof *view);
-    const bool good = open_existing(run, project, name, view, error);
+    const bool good = (bool)(open_named(run, project, name, error)
+                             && read_named(run, name, view, error));
     (void)cp_tx_run_close(run);
     return good;
 }
@@ -581,7 +606,8 @@ bool cp_tx_recover(const char *project, const char *name, const char *digest, //
         return false;
     }
     cp_zero_bytes(view, sizeof *view);
-    const bool good = (bool)(open_existing(run, project, name, view, error)
+    const bool good = (bool)(open_named(run, project, name, error)
+        && lock_state(run, error) && read_named(run, name, view, error)
         && may_recover(run, view, digest, error)
         && read_current(project, error) && recover_open(run, view, error));
     (void)cp_tx_run_close(run);
