@@ -1,0 +1,1526 @@
+[
+ {
+  "name": "width only layer 0",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "if (track->width < work->rule->min_width) {",
+    "if (track->width < work->rule->min_width && track->layer == 0U) {"
+   ]
+  ]
+ },
+ {
+  "name": "between refused",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "if (track->width < work->rule->min_width) {",
+    "if (track->width < work->rule->width && track->width != work->rule->min_width) {"
+   ]
+  ]
+ },
+ {
+  "name": "ignore EDGE",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "    default:\n        return keeps(work, body, index, item->clearance);",
+    "    default:\n        return true;"
+   ]
+  ]
+ },
+ {
+  "name": "ignore holes",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "return is_same_net(work, item) || keeps(work, body, index, item->clearance);",
+    "return true;"
+   ]
+  ]
+ },
+ {
+  "name": "ignore areas",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "return !forbidden || keeps(work, body, index, item->clearance);",
+    "return true;"
+   ]
+  ]
+ },
+ {
+  "name": "ignore hole_clearance",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "return is_same_net(work, item) || keeps(work, hole, index, work->rule->hole_clearance);",
+    "return true;"
+   ]
+  ]
+ },
+ {
+  "name": "ignore larger clearance",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "keeps(work, body, index, larger(item->clearance, work->rule->clearance));",
+    "keeps(work, body, index, work->rule->clearance);"
+   ]
+  ]
+ },
+ {
+  "name": "via layer 0",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "work->rule->via_size, UINT32_MAX};",
+    "work->rule->via_size, 1U};"
+   ]
+  ]
+ },
+ {
+  "name": "hole layer 0",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "work->rule->via_drill, UINT32_MAX};",
+    "work->rule->via_drill, 1U};"
+   ]
+  ]
+ },
+ {
+  "name": "via first only",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "for (uint32_t i = 0U; i < index; ++i) {",
+    "for (uint32_t i = 0U; i < index && i < 1U; ++i) {"
+   ]
+  ]
+ },
+ {
+  "name": "hole to hole ignored",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "return item->kind != CP_ROUTE_HOLE || keeps(work, hole, index, work->rule->hole_to_hole);",
+    "return true;"
+   ]
+  ]
+ },
+ {
+  "name": "forbidden swapped",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "work->check->via ? item->no_vias : item->no_tracks",
+    "work->check->via ? item->no_tracks : item->no_vias"
+   ]
+  ]
+ },
+ {
+  "name": "overlap thin",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "gap.distance == 0 || ",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "90 shorten",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "const double bend = turn == 0U ? 0.0 : (turn == 1U ? (double)CP_ROUTE_BEND_NM : 1e15);",
+    "const double bend = turn == 0U ? 0.0 : (turn <= 2U ? (double)CP_ROUTE_BEND_NM : 1e15);"
+   ]
+  ]
+ },
+ {
+  "name": "90 foot",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "|| length >= best || turn > 1U)",
+    "|| length >= best || turn > 2U)"
+   ]
+  ]
+ },
+ {
+  "name": "F1 coarse closed is NO_WAY",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "    run->result->step = 0;\n    for (uint32_t i = 0U; i < (uint32_t)FINEST; ++i) {",
+    "    run->result->step = 0;\n    if (known->closed[0][1]) { run->result->step = known->step[1]; return known->why[0]; }\n    for (uint32_t i = 0U; i < (uint32_t)FINEST; ++i) {"
+   ]
+  ]
+ },
+ {
+  "name": "F1 no smaller region",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "while (!ready && finest && margin / 2 >= least) {",
+    "while (!ready && finest && margin / 2 >= least && margin < 0) {"
+   ]
+  ]
+ },
+ {
+  "name": "F1 no pocket",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "if (!known->look[side]) {",
+    "if (known->look[side] || !known->look[side]) {"
+   ]
+  ]
+ },
+ {
+  "name": "F3 outside goals",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "const uint64_t groups = run->search.root_count == 0U ? run->starts : run->goals;",
+    "const uint64_t groups = run->starts | run->goals;"
+   ]
+  ]
+ },
+ {
+  "name": "F4 no via links",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "    link_vias(from, end);\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "F6 side pad",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "    return (bool)(at.x >= region->min.x && at.x <= region->max.x && at.y >= region->min.y\n                  && at.y <= region->max.y);",
+    "    return (bool)(at.x >= region->min.x && at.x <= region->max.x - 20000 && at.y >= region->min.y\n                  && at.y <= region->max.y);"
+   ]
+  ]
+ },
+ {
+  "name": "F7 1 m",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "static const double no_layer = 1e12;",
+    "static const double no_layer = 1e9;"
+   ]
+  ]
+ },
+ {
+  "name": "F8 odd drill",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "(run->rule->via_drill + 1) / 2",
+    "run->rule->via_drill / 2"
+   ]
+  ]
+ },
+ {
+  "name": "F9 step region",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "run->result->step = known->edge_step;",
+    "run->result->step = run->grid.step;"
+   ]
+  ]
+ },
+ {
+  "name": "F11 exits all",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "const bool used = (bool)(near && cp_route_in_groups",
+    "const bool used = (bool)(cp_route_in_groups"
+   ]
+  ]
+ },
+ {
+  "name": "grid margin 0",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "- reach + sure;",
+    "- reach + sure > 0.0 ? 0.0 : 0.0;"
+   ]
+  ]
+ },
+ {
+  "name": "grid margin no diag",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "2.0 * step * step",
+    "step * step"
+   ]
+  ]
+ },
+ {
+  "name": "columns",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "if (!is_in_columns(brush->grid, brush->shape, margin)) {",
+    "if (!is_in_columns(brush->grid, brush->shape, 0.0)) {"
+   ]
+  ]
+ },
+ {
+  "name": "flood no via",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "for (uint32_t i = 0U; i < grid->slot_count && via; ++i) {",
+    "for (uint32_t i = 0U; i < grid->slot_count && via && i > 99U; ++i) {"
+   ]
+  ]
+ },
+ {
+  "name": "flood ignores edge",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "queue.at_goal || search->edge_reached)",
+    "queue.at_goal)"
+   ]
+  ]
+ },
+ {
+  "name": "flood ignores goal",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "if (queue.at_goal || search->edge_reached",
+    "if (search->edge_reached"
+   ]
+  ]
+ },
+ {
+  "name": "beside box",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "(int64_t)reach + 1)) {\n            const double gap",
+    "0)) {\n            const double gap"
+   ]
+  ]
+ },
+ {
+  "name": "links full silent",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "        search->full = true;\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "is_outside sides",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "return (bool)((sides & grid->open_sides) != 0U);",
+    "return (bool)(sides != 0U && grid->open_sides != 0U);"
+   ]
+  ]
+ },
+ {
+  "name": "r check_via_region",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "    if (!in_region(work, at)) {",
+    "    if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "r check_track_region_to",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "if (!in_region(work, track->from) || !in_region(work, track->to))",
+    "if (!in_region(work, track->from))"
+   ]
+  ]
+ },
+ {
+  "name": "r check_far",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "const int64_t space = needed + body->width;",
+    "const int64_t space = needed;"
+   ]
+  ]
+ },
+ {
+  "name": "r check_new_holes_all",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "for (uint32_t i = 0U; i < index; ++i) {",
+    "for (uint32_t i = index > 0U ? index - 1U : 0U; i < index; ++i) {"
+   ]
+  ]
+ },
+ {
+  "name": "r input_hole",
+  "file": "route_input.c",
+  "changes": [
+   [
+    "|| !is_size(rule->hole_to_hole)",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r input_box",
+  "file": "route_input.c",
+  "changes": [
+   [
+    "&& box->min.x <= box->max.x && box->min.y <= box->max.y",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r input_filled_end",
+  "file": "route_input.c",
+  "changes": [
+   [
+    "&& (end->shape.filled || end->shape.count <= 2U)",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r links_few",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "(int64_t)CP_ROUTE_MAX_LINKS / 2 / ",
+    "(int64_t)CP_ROUTE_MAX_LINKS / 32 / "
+   ]
+  ]
+ },
+ {
+  "name": "r flood_full",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "        run->search.full = true;\n        return;",
+    "        return;"
+   ]
+  ]
+ },
+ {
+  "name": "r flood_edge",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "&& !search->edge_reached\n",
+    "\n"
+   ]
+  ]
+ },
+ {
+  "name": "r flood_edge2",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "if (queue.at_goal || search->edge_reached)",
+    "if (queue.at_goal)"
+   ]
+  ]
+ },
+ {
+  "name": "r pocket_all_ends",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "        if (cp_route_in_groups(run, &run->ends[i], run->starts)) {\n            include(&box, &run->end_boxes[i]);\n        }",
+    "        if (cp_route_in_groups(run, &run->ends[i], run->starts) && box.min.x > box.max.x) {\n            include(&box, &run->end_boxes[i]);\n        }"
+   ]
+  ]
+ },
+ {
+  "name": "r dead_restore",
+  "file": "route.c",
+  "changes": [
+   [
+    "        run->dead = dead;\n",
+    "        (void)dead;\n"
+   ]
+  ]
+ },
+ {
+  "name": "r name_ends",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "run->scene->end_count, &ends",
+    "run->end_count, &ends"
+   ]
+  ]
+ },
+ {
+  "name": "r order",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "CP_ROUTE_NO_WAY, CP_ROUTE_REGION, CP_ROUTE_WORK_LIMIT}",
+    "CP_ROUTE_REGION, CP_ROUTE_WORK_LIMIT, CP_ROUTE_NO_WAY}"
+   ]
+  ]
+ },
+ {
+  "name": "r outside_false",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "return (bool)((sides & grid->open_sides) != 0U);",
+    "return (bool)(sides > 15U);"
+   ]
+  ]
+ },
+ {
+  "name": "r outside_end",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "search->edge_reached || is_outside(run, run->starts)",
+    "search->edge_reached"
+   ]
+  ]
+ },
+ {
+  "name": "r cost_limit",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "if (move->cost >= cost_mask) {",
+    "if (move->cost >= UINT32_MAX) {"
+   ]
+  ]
+ },
+ {
+  "name": "r area_via_margin",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "(tracks ? run->rule->min_width : run->rule->via_size)",
+    "(tracks ? run->rule->min_width : run->rule->min_width)"
+   ]
+  ]
+ },
+ {
+  "name": "r is_near_via_layer",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "if (probe->use != CP_ROUTE_USE_VIA && (item",
+    "if ((item"
+   ]
+  ]
+ },
+ {
+  "name": "r link_region",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "    if (!in_region(&from->run->bins.region, from->at)) {\n        return;\n    }\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r via_steps",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "VIA_STEPS = 2",
+    "VIA_STEPS = 1"
+   ]
+  ]
+ },
+ {
+  "name": "r more_blockers",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "        result->more_blockers = true;\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r roots_full",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "        search->full = true;\n        return;\n    }\n    CpRouteRoot",
+    "        return;\n    }\n    CpRouteRoot"
+   ]
+  ]
+ },
+ {
+  "name": "r links_full",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "        search->full = true;\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r no_start_full",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "    if (run->search.full) {\n        return CP_ROUTE_SEARCH_FULL;\n    }\n    return is_outside",
+    "    return is_outside"
+   ]
+  ]
+ },
+ {
+  "name": "r part_partial",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "if (first <= second) {",
+    "if (first >= second) {"
+   ]
+  ]
+ },
+ {
+  "name": "r hole_first",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "if (cp_route_is_anchor(run, i)) {",
+    "if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "r via_drill_reach",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "hole + (double)rule->hole_clearance);",
+    "hole);"
+   ]
+  ]
+ },
+ {
+  "name": "r own_hole",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "same ? 0.0 : copper + (double)item->clearance);\n    case",
+    "copper + (double)item->clearance);\n    case"
+   ]
+  ]
+ },
+ {
+  "name": "r foot_clear",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "return cp_route_is_clear(run, &probe) ? add(run, foot) : true;",
+    "return add(run, foot);"
+   ]
+  ]
+ },
+ {
+  "name": "r touch_width",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "    middle.radius -= half;\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r conclude_edge",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "if (run->result->step == 0 && known->edge_step > 0) {",
+    "if (known->edge_step > 0) {"
+   ]
+  ]
+ },
+ {
+  "name": "r length",
+  "file": "route.c",
+  "changes": [
+   [
+    "length += cp_geom_round(cp_geom_span(line));",
+    "length = cp_geom_round(cp_geom_span(line));"
+   ]
+  ]
+ },
+ {
+  "name": "r line_reach_finest",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "&& run->grid.step > (int32_t)CP_ROUTE_FINEST_NM ? cross",
+    "? cross"
+   ]
+  ]
+ },
+ {
+  "name": "r odd_drill",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "(run->rule->via_drill + 1) / 2",
+    "run->rule->via_drill / 2"
+   ]
+  ]
+ },
+ {
+  "name": "r thin",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "gap.distance == 0 || ",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "r one_metre",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "no_layer = 1e12",
+    "no_layer = 1e9"
+   ]
+  ]
+ },
+ {
+  "name": "r foot_straight",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "const int64_t length = turn == 0U ? steps : steps + most;",
+    "const int64_t length = steps;"
+   ]
+  ]
+ },
+ {
+  "name": "r no_touch",
+  "file": "route.c",
+  "changes": [
+   [
+    "return cp_route_touch(run);",
+    "return false;"
+   ]
+  ]
+ },
+ {
+  "name": "r flood_via",
+  "file": "route_flood.c",
+  "changes": [
+   [
+    "i < grid->slot_count && via; ++i",
+    "i < grid->slot_count && false; ++i"
+   ]
+  ]
+ },
+ {
+  "name": "r pocket_look",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "            look_at_pocket(run, &known, side);",
+    "            (void)look_at_pocket;"
+   ]
+  ]
+ },
+ {
+  "name": "r path_len",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "if (count > (uint32_t)CP_ROUTE_MAX_VERTICES) {",
+    "if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "r min_clear",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "return same ? -1.0 : half + larger(item->clearance, rule->clearance);",
+    "return same ? -1.0 : half + (double)rule->clearance;"
+   ]
+  ]
+ },
+ {
+  "name": "r hole_clear_check",
+  "file": "route_check.c",
+  "changes": [
+   [
+    "keeps(work, hole, index, work->rule->hole_clearance)",
+    "keeps(work, hole, index, 0)"
+   ]
+  ]
+ },
+ {
+  "name": "r turn_goal",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "if (turn <= 1U && total",
+    "if (total"
+   ]
+  ]
+ },
+ {
+  "name": "r reach3",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "{0U, 2U}, {2U, 1U}}",
+    "{0U, 2U}, {0U, 2U}}"
+   ]
+  ]
+ },
+ {
+  "name": "n beside last off",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "if (ray->step >= from->all && is_beside_last(from, ray, turn, *way)) {",
+    "if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "n beside last always",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "if (ray->step >= from->all && is_beside_last(from, ray, turn, *way)) {",
+    "if (ray->step >= from->all && *way != WAY_CLOSED) {"
+   ]
+  ]
+ },
+ {
+  "name": "n steps share",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "        return (int32_t)CP_ROUTE_LINK_STEPS;\n",
+    "        return (int32_t)(256U / (exits + 1U) + 2U);\n"
+   ]
+  ]
+ },
+ {
+  "name": "n first steps",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "FIRST_STEPS = 4",
+    "FIRST_STEPS = 0"
+   ]
+  ]
+ },
+ {
+  "name": "n vias links",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "VIA_STEPS = 2",
+    "VIA_STEPS = 0"
+   ]
+  ]
+ },
+ {
+  "name": "n via place no end",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "(uint32_t)grid->narrow[place] & (uint32_t)grid->via[place % grid->points]",
+    "(uint32_t)grid->narrow[place]"
+   ]
+  ]
+ },
+ {
+  "name": "n through closed end",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "return (bool)(run->through || (both",
+    "return (bool)(false || (both"
+   ]
+  ]
+ },
+ {
+  "name": "n area reach exact",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "const double beside = reach < 0.0 ? -reach - sure : reach;",
+    "const double beside = reach < 0.0 ? -reach + sure : reach;"
+   ]
+  ]
+ },
+ {
+  "name": "n area no radius marks",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "    mark_inside(&brush, (uint8_t)here);\n",
+    "    mark_inside(&brush, (uint8_t)here);\n    if (reach >= 0.0) { goto done; }\n"
+   ],
+   [
+    "    const Range rows = rows_of(grid, &end->shape, (double)end->shape.radius);",
+    "done:;\n    const Range rows = rows_of(grid, &end->shape, (double)end->shape.radius);"
+   ]
+  ]
+ },
+ {
+  "name": "n area marks others",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "const uint32_t here = (uint32_t)CP_ROUTE_AREA_HERE;",
+    "const uint32_t here = goal->mark;"
+   ]
+  ]
+ },
+ {
+  "name": "n on_end radius",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "(reach < 0.0 ? sure : reach)",
+    "sure"
+   ]
+  ]
+ },
+ {
+  "name": "n holes no via",
+  "file": "route_grid.c",
+  "changes": [
+   [
+    "closed ? (uint8_t)CP_ROUTE_NO_VIA : (uint8_t)0U",
+    "(uint8_t)0U"
+   ]
+  ]
+ },
+ {
+  "name": "n goal box radius",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "(end->shape.filled ? end->shape.radius : 0)",
+    "0"
+   ]
+  ]
+ },
+ {
+  "name": "n foot layer",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "if (!track || end->shape.count != 2U",
+    "if (end->shape.count != 2U"
+   ]
+  ]
+ },
+ {
+  "name": "n direct off",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "if (search_direct(run, &known)) {",
+    "if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "n direct first only",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "if (first || cp_route_direct(run, other)) {",
+    "if (first) {"
+   ]
+  ]
+ },
+ {
+  "name": "n direct same layer",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "(bool)((other->layers & ~pad->layers) >> layer & 1U)",
+    "(bool)((other->layers) >> layer & 1U)"
+   ]
+  ]
+ },
+ {
+  "name": "n direct pad pad",
+  "file": "route_path.c",
+  "changes": [
+   [
+    "(other->shape.count == 1U ? same(at, other->shape.points[0])\n",
+    "(other->shape.count == 1U ? false\n"
+   ]
+  ]
+ },
+ {
+  "name": "n direct on end",
+  "file": "route_path.c",
+  "changes": [
+   [
+    ": cp_route_on_end(run, other, &vertex))",
+    ": true)"
+   ]
+  ]
+ },
+ {
+  "name": "n dead never",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "        if (near) {\n            run->dead &= ~bit_of(i);\n        }",
+    "        (void)near;"
+   ]
+  ]
+ },
+ {
+  "name": "n dead always",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "        if (near) {",
+    "        if (near || !near) {"
+   ]
+  ]
+ },
+ {
+  "name": "n dead no link margin",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "(int64_t)(CP_ROUTE_LINK_STEPS + 2) * (int64_t)CP_ROUTE_FINEST_NM",
+    "(int64_t)0"
+   ]
+  ]
+ },
+ {
+  "name": "n tried never",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "if (pair.distance < run->tried_at[pair.to]) {",
+    "if (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "n tried far",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "return (bool)(distance > 2.0 * run->tried_at[group]);",
+    "return (bool)(run->tried_at[group] < 0.0);"
+   ]
+  ]
+ },
+ {
+  "name": "n tried all",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "return (bool)(distance > 2.0 * run->tried_at[group]);",
+    "return (bool)(distance > run->tried_at[group]);"
+   ]
+  ]
+ },
+ {
+  "name": "n tried join",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "    run->tried_at[group] = -1.0;\n    run->dead",
+    "    run->dead"
+   ]
+  ]
+ },
+ {
+  "name": "n tried last why",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "if (run->tried_at[pair->from] < 0.0) {",
+    "if (true) {"
+   ]
+  ]
+ },
+ {
+  "name": "n tried only first",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "|| is_new(run, i, distance)",
+    "|| false"
+   ]
+  ]
+ },
+ {
+  "name": "n tried only second",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "is_new(run, group, distance)\n",
+    "false\n"
+   ]
+  ]
+ },
+ {
+  "name": "n tried no swap",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "if (only_to || (",
+    "if (("
+   ]
+  ]
+ },
+ {
+  "name": "n tried wrong swap",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "(!only_from && start_cost",
+    "(start_cost"
+   ]
+  ]
+ },
+ {
+  "name": "n sides skip",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "&& (run->open & ~run->dead & ~pair) != 0U",
+    "&& false"
+   ]
+  ]
+ },
+ {
+  "name": "n sides always",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "&& (run->open & ~run->dead & ~pair) != 0U",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "n near hole off",
+  "file": "route_link.c",
+  "changes": [
+   [
+    "        || cp_route_near_hole(run, start->at)) {",
+    "        ) {"
+   ]
+  ]
+ },
+ {
+  "name": "n near hole anchor",
+  "file": "route_space.c",
+  "changes": [
+   [
+    "near = (bool)!item_is_clear(run, &probe, i);",
+    "near = true;"
+   ]
+  ]
+ },
+ {
+  "name": "n end distance",
+  "file": "route_pairs.c",
+  "changes": [
+   [
+    "    measure_end(run, run->end_count);\n    look_again",
+    "    look_again"
+   ]
+  ]
+ },
+ {
+  "name": "n touch no layer",
+  "file": "route.c",
+  "changes": [
+   [
+    "if (!cp_route_pair(run, true, &pair) || cp_route_has_no_layer(&pair)) {",
+    "if (cp_route_pair(run, true, &pair) && cp_route_has_no_layer(&pair)) {\n        return false;\n    }\n    if (!cp_route_pair(run, true, &pair)) {"
+   ]
+  ]
+ },
+ {
+  "name": "n reached flood",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "return (bool)((marks & (uint32_t)CP_ROUTE_REACHED) != 0U);",
+    "return false;"
+   ]
+  ]
+ },
+ {
+  "name": "n reached rest",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "return (bool)(run->search.rest[point] != UINT32_MAX);",
+    "return false;"
+   ]
+  ]
+ },
+ {
+  "name": "n far off",
+  "file": "route_try.c",
+  "changes": [
+   [
+    "    look_far(run, &known);\n",
+    "    (void)look_far;\n"
+   ]
+  ]
+ },
+ {
+  "name": "n overlap areas",
+  "file": "route.c",
+  "changes": [
+   [
+    "run->path_count > 1U || end->shape.filled",
+    "run->path_count > 1U"
+   ]
+  ]
+ },
+ {
+  "name": "n limit",
+  "file": "route.c",
+  "changes": [
+   [
+    "(uint32_t)CP_ROUTE_MAX_GROUPS * (uint32_t)CP_ROUTE_MAX_GROUPS;",
+    "(uint32_t)CP_ROUTE_MAX_GROUPS;"
+   ]
+  ]
+ },
+ {
+  "name": "n blockers near vias",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "const uint32_t near = cp_route_near_via(run);",
+    "const uint32_t near = 0U;"
+   ]
+  ]
+ },
+ {
+  "name": "n blockers no retry",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "more = (bool)(near > 0U && cp_route_add_hole(run, run->path[near].at));",
+    "more = false;"
+   ]
+  ]
+ },
+ {
+  "name": "n why anchors stay",
+  "file": "route_why.c",
+  "changes": [
+   [
+    "    run->hole_count = holes;\n",
+    "    (void)holes;\n"
+   ]
+  ]
+ },
+ {
+  "name": "n region range",
+  "file": "route_input.c",
+  "changes": [
+   [
+    "return in_range(&copper) ? CP_ROUTE_REASON_NONE",
+    "return true ? CP_ROUTE_REASON_NONE"
+   ]
+  ]
+ },
+ {
+  "name": "n rest no vias",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "for (uint32_t i = 0U; i < grid->slot_count && via > 0U; ++i) {",
+    "for (uint32_t i = 0U; i < grid->slot_count && via > 0U && i > 99U; ++i) {"
+   ]
+  ]
+ },
+ {
+  "name": "n rest via cheap",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "cost + via);",
+    "cost + via / 2U);"
+   ]
+  ]
+ },
+ {
+  "name": "n rest via dear",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "cost + via);",
+    "cost + via * 2U);"
+   ]
+  ]
+ },
+ {
+  "name": "n rest step dear",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "cost + step);",
+    "cost + step + 1U);"
+   ]
+  ]
+ },
+ {
+  "name": "n rest step cheap",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "cost + step);",
+    "cost + step - 1U);"
+   ]
+  ]
+ },
+ {
+  "name": "n rest link cost",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "visit(search, link->slot * grid->points + link->point, link->cost);",
+    "visit(search, link->slot * grid->points + link->point, link->cost * 2U);"
+   ]
+  ]
+ },
+ {
+  "name": "n rest beyond",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "    search->beyond = search->stop;",
+    "    search->beyond = UINT32_MAX;"
+   ]
+  ]
+ },
+ {
+  "name": "n rest beyond low",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "    search->beyond = search->stop;",
+    "    search->beyond = 0U;"
+   ]
+  ]
+ },
+ {
+  "name": "n rest extra",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "EXTRA = 600",
+    "EXTRA = 0"
+   ]
+  ]
+ },
+ {
+  "name": "n rest starts",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "(uint32_t)CP_ROUTE_START_HERE | (uint32_t)CP_ROUTE_START_LINK;\n    CpRouteSearch",
+    "(uint32_t)CP_ROUTE_START_HERE;\n    CpRouteSearch"
+   ]
+  ]
+ },
+ {
+  "name": "n rest starts link",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "(uint32_t)CP_ROUTE_START_HERE | (uint32_t)CP_ROUTE_START_LINK;\n    CpRouteSearch",
+    "(uint32_t)CP_ROUTE_START_LINK;\n    CpRouteSearch"
+   ]
+  ]
+ },
+ {
+  "name": "n rest edge clear",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "    search->edge_reached = false;\n",
+    "    search->edge_reached = true;\n"
+   ]
+  ]
+ },
+ {
+  "name": "n rest nearest",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "nearest = distance < least ? place : nearest;",
+    "nearest = distance <= least || least != UINT32_MAX ? place : nearest;"
+   ]
+  ]
+ },
+ {
+  "name": "n rest full ok",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "return (bool)(found && !search->full);\n}\n\nuint32_t",
+    "return found;\n}\n\nuint32_t"
+   ]
+  ]
+ },
+ {
+  "name": "n rest old entries",
+  "file": "route_rest.c",
+  "changes": [
+   [
+    "while (found && search->around[*place] != search->current) {",
+    "while (false) {"
+   ]
+  ]
+ },
+ {
+  "name": "n search short only",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "(take_states(run, SHORT_SEARCH) && search_around(run))",
+    "take_states(run, SHORT_SEARCH)"
+   ]
+  ]
+ },
+ {
+  "name": "n search no exact",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "    search->exact = true;\n",
+    "    search->exact = false;\n"
+   ]
+  ]
+ },
+ {
+  "name": "n search no target",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "        search->target = cp_route_reach_all(run);\n",
+    "        search->target = CP_BOARD_NONE; (void)cp_route_reach_all;\n"
+   ]
+  ]
+ },
+ {
+  "name": "n search closed silent",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "        return search->full;\n    }\n    search->exact = true;",
+    "        return true;\n    }\n    search->exact = true;"
+   ]
+  ]
+ },
+ {
+  "name": "n search reach_all skipped",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "        (void)cp_route_reach_all(run);\n        return search->full;",
+    "        return search->full;"
+   ]
+  ]
+ },
+ {
+  "name": "n search stop roots",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "search->stop = root.f < search->stop ? root.f : search->stop;",
+    "search->stop = search->stop;"
+   ]
+  ]
+ },
+ {
+  "name": "n search start link mark",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "(uint8_t)(i < search->goal_links ? CP_ROUTE_START_LINK : CP_ROUTE_GOAL_LINK)",
+    "(uint8_t)(CP_ROUTE_GOAL_LINK)"
+   ]
+  ]
+ },
+ {
+  "name": "n pop stop",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "        if (search->current >= search->stop) {\n            return false;\n        }\n",
+    ""
+   ]
+  ]
+ },
+ {
+  "name": "n moved factor",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "(uint32_t)CP_ROUTE_BLOCKED_FACTOR : (uint32_t)CP_ROUTE_MOVED_FACTOR",
+    "(uint32_t)CP_ROUTE_BLOCKED_FACTOR : (uint32_t)CP_ROUTE_BLOCKED_FACTOR"
+   ]
+  ]
+ },
+ {
+  "name": "n moved via factor",
+  "file": "route_search.c",
+  "changes": [
+   [
+    "(uint32_t)CP_ROUTE_CLOSED_VIA_FACTOR : (uint32_t)CP_ROUTE_MOVED_VIA_FACTOR",
+    "(uint32_t)CP_ROUTE_CLOSED_VIA_FACTOR : (uint32_t)CP_ROUTE_CLOSED_VIA_FACTOR"
+   ]
+  ]
+ }
+]
