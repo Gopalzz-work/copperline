@@ -270,19 +270,19 @@ static void test_cover(TestState *state)
                    && g_binding.tests[0].points == cases[i].points,
                    cases[i].edit.find);
     }
-    /* No case has the mode of the test: 0 must not become all points. */
+    /* No case has the mode of the test. It would have no run, so it is refused. */
     static const Edit nominal = {
         "\"max\": 0.5, \"unit\": \"A\"}, {\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"continuous\"",
         "\"max\": 0.5, \"unit\": \"A\"}, {\"name\": \"load_mode\", \"kind\": \"load_mode\", \"mode\": \"peak\"",
         "", ""};
     static const Edit worst = {"\"mode\": \"continuous\"",
-                               "\"mode\": \"peak\"", "", ""};
+                               "\"mode\": \"peak\"", "no_operating_point",
+                               "no operating point of the requirement"};
     static char twice[TEST_TEXT_CAP];
     check_cond(state, replace_text(g_other, system_requirements_text, &nominal)
-               && replace_text(twice, g_other, &worst)
-               && bind_texts(system_scenario_text, twice)
-               && !g_binding.tests[0].covers && g_binding.tests[0].points == 0U,
-               "a test can cover no point");
+               && replace_text(twice, g_other, &worst), "no point");
+    check_edit(state, bind_texts(system_scenario_text, twice), CP_STATUS_INPUT,
+               &worst);
 }
 
 /* More tests of one requirement and method: each has its operating points. The
@@ -370,20 +370,141 @@ static void test_pairs(TestState *state)
                CP_STATUS_INPUT, &missing);
 }
 
+/* PWR-01 with one point that states the input, the load and its mode. */
+static const Edit one_point = {
+    "\"max\": 12, \"unit\": \"V\"}",
+    "\"max\": 12, \"unit\": \"V\"}, {\"name\": \"load\", \"min\": 1, "
+    "\"max\": 1, \"unit\": \"A\"}, {\"name\": \"load_mode\", \"kind\": "
+    "\"load_mode\", \"mode\": \"continuous\"}", "", ""};
+static const Edit volts = {"steady_state_voltage", "voltage", "", ""};
+
+/* The entries of tests for PWR-01. */
+#define FULL "\"parameters\": [{\"name\": \"vIn\", \"condition\": \"input\"}, " \
+    "{\"name\": \"iLoad\", \"condition\": \"load\"}],\n" \
+    "\"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"continuous\"},\n"
+#define HALF "\"parameters\": [{\"name\": \"iLoad\", \"condition\": " \
+    "\"load\"}],\n"
+#define PEAK "\"parameters\": [{\"name\": \"vIn\", \"condition\": \"input\"}],\n" \
+    "\"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"peak\"},\n"
+#define RANGE "\"measure\": {\"kind\": \"range\", \"port\": \"rail_5v\"}}"
+#define FINAL "\"measure\": {\"kind\": \"final\", \"port\": \"rail_5v\"}}"
+#define NEXT ",\n{\"requirement\": \"PWR-01\", \"method\": \"openmodelica:steady\",\n"
+static const char present[] = "\"parameters\": [{\"name\": \"vIn\", "
+    "\"condition\": \"input\"}],\n\"measure\": {\"kind\": \"range\", "
+    "\"port\": \"rail_5v\", \"after\": {\"value\": 10, \"unit\": \"ms\"}}}";
+static const Edit dropped[] = {
+    {present, FULL FINAL, "", ""},
+    {present, HALF RANGE, "unbound_condition", "the condition input"},
+    {present, HALF RANGE NEXT FULL FINAL, "unbound_condition",
+     "the condition input"},
+    {present, FULL FINAL NEXT HALF RANGE, "unbound_condition",
+     "the condition input"},
+    {present, PEAK RANGE, "no_operating_point", "no operating point"},
+    {present, PEAK RANGE NEXT FULL FINAL, "no_operating_point",
+     "no operating point"},
+    {present, FULL FINAL NEXT PEAK RANGE, "no_operating_point",
+     "no operating point"}};
+#undef FULL
+#undef HALF
+#undef PEAK
+#undef RANGE
+#undef FINAL
+#undef NEXT
+
+/* A test that has no operating point is refused, also when another test covers
+ * the point. Without that, the measure of the first test is not in the report,
+ * and a dip passes with the measure of the second test. */
+static void test_dropped(TestState *state)
+{
+    static char voltage[TEST_TEXT_CAP];
+    check_cond(state, replace_text(voltage, system_requirements_text, &volts)
+               && replace_text(g_other, voltage, &one_point), "one point");
+    for (size_t i = 0U; i < sizeof dropped / sizeof dropped[0]; ++i) {
+        const bool edited = replace_text(g_text, system_scenario_text,
+                                         &dropped[i]);
+        const bool bound = (bool)(edited && bind_texts(g_text, g_other));
+        check_cond(state, edited, dropped[i].find);
+        if (dropped[i].reason[0] == '\0') {
+            check_cond(state, bound, "a test with the point");
+        } else {
+            check_edit(state, bound, CP_STATUS_INPUT, &dropped[i]);
+        }
+    }
+    /* The conditions of SEQ-01 have the mode of the first test. */
+    const Edit peak = {second_place, second_peak, "no_operating_point",
+                       "Test of requirement SEQ-01"};
+    static const Edit all = {"\"mode\": \"peak\"", "\"mode\": \"continuous\"",
+                             "", ""};
+    check_cond(state, replace_text(g_text, system_scenario_text, &peak)
+               && replace_text(g_other, system_requirements_text, &all),
+               "each point has the first mode");
+    check_edit(state, bind_texts(g_text, g_other), CP_STATUS_INPUT, &peak);
+}
+
+/* A point with an open load mode has no result, so it does not refuse final.
+ * The order of the tests decides only which test has the point. */
+static void test_order(TestState *state)
+{
+    static const char steady[] = "{\"requirement\": \"PWR-01\", ";
+    static const char *const kinds[2] = {"range", "final"};
+    static const Edit place = {
+        "\"nominal\", \"conditions\": [{\"name\": \"input\"",
+        "\"transient\", \"conditions\": [{\"name\": \"input\"", "", ""};
+    static const Edit open_mode = {
+        "\"load_mode\", \"mode\": \"continuous\"}]}],\n\"verification\": "
+        "[{\"name\": \"openmodelica:steady\"",
+        "\"load_mode\", \"mode\": \"unspecified\"}]}],\n\"verification\": "
+        "[{\"name\": \"openmodelica:steady\"", "", ""};
+    static char first[TEST_TEXT_CAP];
+    static char second[TEST_TEXT_CAP];
+    check_cond(state, replace_text(first, system_requirements_text, &volts)
+               && replace_text(second, first, &one_point)
+               && replace_text(first, second, &place)
+               && replace_text(g_other, first, &open_mode), "open transient");
+    for (size_t i = 0U; i < 2U; ++i) {
+        char tests[1024];
+        const int written = snprintf(tests, sizeof tests,
+            "%s\"method\": \"openmodelica:steady\",\n\"parameters\": "
+            "[{\"name\": \"vIn\", \"condition\": \"input\"}, {\"name\": "
+            "\"iLoad\", \"condition\": \"load\"}],\n\"measure\": {\"kind\": "
+            "\"%s\", \"port\": \"rail_5v\"}},\n%s", steady, kinds[i], steady);
+        const Edit more = {steady, tests, "", ""};
+        const Edit load = {"\"input\"}],\n\"measure\"",
+            "\"input\"}, {\"name\": \"iLoad\", \"condition\": \"load\"}],\n"
+            "\"measure\"", "", ""};
+        const Edit kind = {"\"range\", \"port\": \"rail_5v\", \"after\"",
+            i == 0U ? "\"final\", \"port\": \"rail_5v\", \"after\""
+                    : "\"range\", \"port\": \"rail_5v\", \"after\"", "", ""};
+        check_cond(state, written > 0 && written < (int)sizeof tests
+                   && replace_text(second, system_scenario_text, &load)
+                   && replace_text(first, second, &kind)
+                   && replace_text(g_text, first, &more)
+                   && bind_texts(g_text, g_other)
+                   && g_binding.tests[1].points == 4U
+                   && !g_binding.tests[2].covers
+                   && g_binding.tests[2].points == 0U, kinds[i]);
+    }
+}
+
 /* One sample does not show a dip that recovers. */
 static void test_final(TestState *state)
 {
-    static const Edit measured = {"steady_state_voltage", "voltage", "", ""};
     static const Edit point = {
         "\"nominal\", \"conditions\": [{\"name\": \"input\"",
         "\"transient\", \"conditions\": [{\"name\": \"input\"", "", ""};
     static const Edit kind = {"\"range\"", "\"final\"", "measure_mismatch",
                               "a transient that recovers"};
     static char voltage[TEST_TEXT_CAP];
-    check_cond(state, replace_text(voltage, system_requirements_text, &measured)
+    check_cond(state, replace_text(voltage, system_requirements_text, &volts)
                && replace_text(g_other, voltage, &point)
                && replace_text(g_text, system_scenario_text, &kind), "final");
     check_cond(state, bind_texts(g_text, voltage), "final of a nominal point");
+    static const Edit worst = {
+        "\"nominal\", \"conditions\": [{\"name\": \"input\"",
+        "\"worst_case\", \"conditions\": [{\"name\": \"input\"", "", ""};
+    static char corner[TEST_TEXT_CAP];
+    check_cond(state, replace_text(corner, voltage, &worst)
+               && bind_texts(g_text, corner), "final of a worst case");
     check_edit(state, bind_texts(g_text, g_other), CP_STATUS_INPUT, &kind);
     check_cond(state, bind_texts(system_scenario_text, g_other),
                "range of a transient");
@@ -538,6 +659,8 @@ static void test_binding(TestState *state)
     test_wrong_requirement_binding(state);
     test_kinds(state);
     test_pairs(state);
+    test_dropped(state);
+    test_order(state);
     test_final(state);
 }
 

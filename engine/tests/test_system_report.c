@@ -88,7 +88,7 @@ static void test_items(void)
           "gap", note("not_modelled_1"));
     check(strstr(note("solver_settings"), "stop time 20 ms, 200 output intervals, tolerance 1e-8")
           != NULL, "solver", note("solver_settings"));
-    check(strstr(note("between_samples"), "about 0.1 ms") != NULL,
+    check(strstr(note("between_samples"), "is about 100 us. ") != NULL,
           "output step", note("between_samples"));
     check(strstr(note("between_samples"), "a delay can miss a crossing")
           != NULL, "delay between samples", note("between_samples"));
@@ -97,6 +97,34 @@ static void test_items(void)
     check(note("delay_without_minimum")[0] == '\0', "minimum is stated", "");
     check(cp_sim_conclude(&report) == CP_STATUS_GATE && !report.passed,
           "no run", report.summary);
+}
+
+/* A small step in the unit of a large stop time is never 0. */
+static void test_output_step(void)
+{
+    static const struct {
+        CpQuantity stop;
+        unsigned intervals;
+        const char *wanted;
+    } cases[] = {
+        {{50000, CP_UNIT_MS}, 100000U, "is about 0.5 ns. "},
+        {{20000000, CP_UNIT_MS}, 100000U, "is about 200 ns. "},
+        {{20000000, CP_UNIT_MS}, 200U, "is about 100 us. "},
+        {{100000000, CP_UNIT_MS}, 100U, "is about 1 ms. "},
+        {{999000000, CP_UNIT_US}, 1U, "is about 999 us. "},
+        {{3600000000, CP_UNIT_S}, 60U, "is about 60 s. "},
+        {{1000000, CP_UNIT_S}, 3U, "is about 333.333333 ms. "},
+        {{1000000, CP_UNIT_NS}, 100000U, "is about 0.00001 ns. "},
+        {{1, CP_UNIT_NS}, 2U, "is less than 0.000001 ns. "}};
+    if (!load("fixtures/system-simulation/scenario-pass.json")) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        work.scenario.solver.stop = cases[i].stop;
+        work.scenario.solver.intervals = cases[i].intervals;
+        check(fill() && strstr(note("between_samples"), cases[i].wanted)
+              != NULL, cases[i].wanted, note("between_samples"));
+    }
 }
 
 /* A test without an operating point is never a test with all points. */
@@ -348,6 +376,7 @@ static void test_values(void)
 int main(void)
 {
     test_items();
+    test_output_step();
     test_uncovered();
     test_shortened();
     test_gaps();

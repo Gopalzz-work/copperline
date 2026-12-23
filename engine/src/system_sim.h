@@ -181,14 +181,20 @@ bool cp_system_scenario_load(const char *text, size_t len, CpJsonTree *tree,
                              CpSystemScenario *scenario, CpError *error);
 
 /* The items that one test names. points is the set of the operating points that
- * the test covers, for CpSimTestRequest. A point is not in the set when the
- * requirement states another load mode for it than the test, when it does not
- * state a condition that the test binds, or when another test of the same
- * requirement and method binds a condition that this test does not bind. Two
- * tests of one requirement and method have no point together. A point with an open load mode is
- * in the set, because its runs then have the reason ambiguous_load_mode.
- * If covers is false, then points is 0. Do not add such a test to the report:
- * there, 0 means all points. cp_sim_add_missing reports what is not covered. */
+ * the test covers, for CpSimTestRequest. A point is not in the set in these
+ * cases:
+ * - The requirement states another load mode for the point than the test.
+ * - The point does not state a condition that the test binds.
+ * - The point states a condition that this test leaves open.
+ * If no point stays, cp_system_bind refuses the scenario, also when another
+ * test covers the points: unbound_condition or no_operating_point. So no test
+ * goes away without a message.
+ * Two tests of one requirement and method have no point together. A point with
+ * an open load mode is in the set of the first such test, because its runs then
+ * have the reason ambiguous_load_mode. A later test can lose its only point in
+ * this way. Then covers is false and points is 0. Do not add such a test to the
+ * report: there, 0 means all points. The result is incomplete in each case.
+ * cp_sim_add_missing reports what is not covered. */
 typedef struct {
     size_t requirement;
     size_t verification;

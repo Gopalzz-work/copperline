@@ -186,19 +186,46 @@ static bool note_solver(CpSimReport *report, const CpSystemSolver *solver)
                   && cp_sim_add_note(report, "solver_settings", line));
 }
 
+/* A quantity has millionths of its unit. The unit of the stop time can be too
+ * large for the step, so the step has the largest unit that is not above it.
+ * One millionth of 1 ns is one step of the canonical time. */
+static bool output_step(const CpSystemSolver *solver, CpQuantity *size)
+{
+    static const CpUnit units[] = {CP_UNIT_NS, CP_UNIT_US, CP_UNIT_MS,
+                                   CP_UNIT_S};
+    int64_t stop = 0;
+    if (!cp_quantity_canonical(&solver->stop, &stop)) {
+        return false;
+    }
+    int64_t value = stop / (int64_t)solver->intervals;
+    size_t unit = 0U;
+    while (unit + 1U < sizeof units / sizeof units[0]
+           && value >= INT64_C(1000000000)) {
+        value /= 1000;
+        unit++;
+    }
+    size->value_micro = value;
+    size->unit = units[unit];
+    return true;
+}
+
 static bool note_samples(CpSimReport *report, const CpSystemSolver *solver)
 {
     char line[CP_SIM_DETAIL_CAP];
     char step[CP_NAME_CAP];
-    const CpQuantity size = {
-        solver->stop.value_micro / (int64_t)solver->intervals,
-        solver->stop.unit};
+    CpQuantity size = {0, CP_UNIT_NS};
     CpText text;
+    if (!output_step(solver, &size)) {
+        return false;
+    }
+    const bool tiny = (bool)(size.value_micro == 0);
+    size.value_micro += tiny ? 1 : 0;
     if (!cp_quantity_format(&size, step, sizeof step)) {
         return false;
     }
     cp_text_init(&text, line, sizeof line);
-    cp_text_add(&text, "The output step is about ");
+    cp_text_add(&text, "The output step is ");
+    cp_text_add(&text, tiny ? "less than " : "about ");
     cp_text_add(&text, step);
     cp_text_add(&text, ". Between two samples, the measures range, minimum, maximum and final can miss a peak, and a delay can miss a crossing that returns.");
     return (bool)(!text.failed

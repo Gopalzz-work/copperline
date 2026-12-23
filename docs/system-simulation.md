@@ -85,6 +85,13 @@ A test evaluates one requirement with one of its verification methods. The kind 
 
 One requirement and method can have more than one test, for example a test for the steady load and a test for the load step. Each test evaluates the operating points that have its load mode and its conditions, and all these tests together must cover the requirement. Two tests of the same operating point are refused with `duplicate_test`. In the report, each test has its own `id`: `test-<n>` for entry `n` of `tests`.
 
+Each test must have at least one operating point, also if another test evaluates the same point. If not, its measure would go away without a message, so the scenario is refused:
+
+- `unbound_condition`: the test fits an operating point, but it does not set or state one of its conditions. The message names the condition.
+- `no_operating_point`: no operating point has the load mode and the conditions of the test.
+
+There is one exception. If a point has an open load mode, only the first test that fits has this point in the report. A later test for only this point is not in the report. The result is incomplete in each case, and the exit status is 3.
+
 Each requirement with an `openmodelica:` method needs a result for each operating point. A point without a test has the reason `missing_coverage`, and a point with an open load mode has the reason `ambiguous_load_mode`. If no run can start, for example because each load mode is open, OpenModelica does not compile the model. The report then has the note `not_compiled`, and the exit status is 3.
 
 A requirement in `not_modelled` has no result from this command. Its other methods decide what that means:
@@ -98,7 +105,7 @@ In each case, a note in `not_checked` says that this check does not cover the re
 
 | `kind` | Result |
 | --- | --- |
-| `range` | The lowest and the highest sample in the window. Both must be inside the limits. |
+| `range` | The lowest and the highest sample in the window. Both must be inside the limits. The window needs samples of two different times. If not, the reason is `insufficient_resolution`, and there is no result. |
 | `minimum`, `maximum` | The lowest or the highest sample |
 | `final` | The last sample in the window. It is one sample, so it does not show what occurred before it. |
 | `delay` | The time from the event `from` to the event `to`. Without `from`, the time from the start. |
@@ -108,7 +115,7 @@ The measure must check each limit of the requirement. These tests are refused wi
 - `maximum`, if the requirement has a minimum. For example, a rail at 0 V is below the maximum.
 - `minimum`, if the requirement has a maximum.
 - `final`, if the measurement of the requirement is `steady_state_voltage`.
-- `final`, if the test evaluates the operating point `transient`. A dip that recovers before the last sample would pass. `minimum` or `maximum` is also possible here.
+- `final`, if the test evaluates the operating point `transient`. A dip that recovers before the last sample would pass. `minimum` or `maximum` is also possible here. A point with an open load mode is not refused, because it has no result.
 
 For each other requirement, `final` compares only the last sample. The `detail` of the run states this.
 
@@ -192,7 +199,8 @@ One warning of a run is accepted: OpenModelica gives it for a parameter that is 
 | `timeout` | A loop without an end, or too many events |
 | `output_limit` | Too much text or too many values |
 | `tool_failure` | A crash, no C compiler, a parameter that the program ignored, or an unknown message |
-| `invalid_value` | `nan`, a missing column, a cut line, or a series that ends before the stop time |
+| `insufficient_resolution` | A limit is inside the interval of a delay, or a `range` has samples of fewer than two different times in its window |
+| `invalid_value` | `nan`, a missing column, a window without a sample for another measure than `range`, a cut line, or a series that ends before the stop time |
 
 ## What a pass does not prove
 

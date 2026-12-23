@@ -10,6 +10,8 @@ typedef struct {
     int64_t from_level;
     int64_t to_level;
     int64_t last_time;
+    int64_t first_in_window;
+    bool two_times; /* The window has samples of two different times. */
     bool from_above; /* An earlier sample was above the level of from. */
     bool to_above;
     bool any; /* The meter has read a row. */
@@ -54,7 +56,7 @@ static bool open_meter(Meter *meter, const CpSystemMeasure *m,
 
 /* The ends of the window are exact, and the time of a row is rounded. No time is
  * negative, so the differences fit. */
-static void take_sample(const Meter *meter, const CpSystemRow *row,
+static void take_sample(Meter *meter, const CpSystemRow *row,
                         CpSystemValue *value)
 {
     const int64_t sample = row->values[meter->measure->port];
@@ -63,6 +65,11 @@ static void take_sample(const Meter *meter, const CpSystemRow *row,
         || row->time - margin > meter->before) {
         return;
     }
+    if (value->samples == 0U) {
+        meter->first_in_window = row->time;
+    }
+    /* The time of a row is not before the row above it. */
+    meter->two_times = (bool)(row->time != meter->first_in_window);
     const bool only = (bool)(value->samples == 0U
                              || meter->measure->kind == CP_SYSTEM_FINAL);
     if (only || sample < value->low) {
@@ -115,6 +122,11 @@ static void take_row(Meter *meter, const CpSystemRow *row, CpSystemValue *value)
 
 static void finish_sample(const Meter *meter, CpSystemValue *value)
 {
+    if (meter->measure->kind == CP_SYSTEM_RANGE && !meter->two_times) {
+        stop(value, CP_SIM_REASON_INSUFFICIENT_RESOLUTION,
+             "A range needs samples of two different times in its window. Use a smaller output step or a longer window.");
+        return;
+    }
     if (value->samples == 0U) {
         stop(value, CP_SIM_REASON_INVALID_VALUE,
              "The series has no sample in the window of the measure.");

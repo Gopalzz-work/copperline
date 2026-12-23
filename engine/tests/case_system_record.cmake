@@ -32,10 +32,14 @@ record("wrong model" refused)
 cp_snapshot("${copy}/recorded" after)
 cp_assert_unchanged("${before}" "${after}" "wrong model")
 
-# The correct model gives the same values again.
+# The correct model gives the same bytes again. The recorded files can be from
+# another version of omc, so the comparison is with a recording of this omc.
+# real_openmodelica compares the recorded files with a tolerance.
 file(WRITE "${model}" "${text}")
 file(REMOVE "${copy}/recorded/run-0.csv")
 record("correct model" good)
-cp_assert_file_equal("${copy}/recorded/run-0.csv"
-  "${FIXTURES}/system-simulation/recorded/run-0.csv" "correct model")
+file(RENAME "${copy}/recorded/run-0.csv" "${base}/first.csv")
+record("correct model again" good)
+cp_assert_file_equal("${copy}/recorded/run-0.csv" "${base}/first.csv"
+  "correct model")
 message(STATUS "PASS real_openmodelica_record")

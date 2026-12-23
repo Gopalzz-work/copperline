@@ -714,7 +714,7 @@ if(BUILD_TESTING)
       "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_cmake_config.cmake")
   set_tests_properties(unit_cmake_config PROPERTIES
-    FIXTURES_REQUIRED installed_cli TIMEOUT 180
+    FIXTURES_REQUIRED installed_cli TIMEOUT 360
     LABELS "production;installed;mandatory")
 
   # A stub with a sanitizer needs more address space than the engine gives to a

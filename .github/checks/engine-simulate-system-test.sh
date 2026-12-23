@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Properties of engine-simulate-system.sh: it passes only if both required tests
-# ran, and a run that must be offline never passes with a network. Uses stub
+# Properties of engine-simulate-system.sh: it passes only if the three required
+# tests ran, and a run that must be offline never passes with a network. Uses stub
 # omc, cmake, ctest and unshare, so no OpenModelica and no privilege is needed.
 set -euo pipefail
 
@@ -146,7 +146,7 @@ check() {
   printf 'PASS simulate-system %s\n' "$label"
 }
 
-# 1. Both tests ran in the isolated run, and the build got the omc of the
+# 1. The three tests ran in the isolated run, and the build got the omc of the
 # evidence.
 check hosted-ok pass ok ok "devices=lo" GITHUB_ACTIONS=true
 grep -Fxq -- "-DCOPPERLINE_OMC_CLI=$stub_bin/omc" "$state/cmake.log" ||

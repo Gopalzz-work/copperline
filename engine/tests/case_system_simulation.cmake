@@ -9,6 +9,7 @@ file(WRITE "${base}/not-a-program.txt" "text\n")
 
 # Complete evidence. Two runs give the same bytes.
 simulate("pass" 0 "${base}/in/scenario-pass.json" --output evidence)
+check_tests("pass" scenario-pass.json)
 cp_json_assert_eq("${out}" "pass" "pass" verdict)
 cp_json_assert_on("${out}" "pass" complete)
 cp_json_assert_on("${out}" "pass" ok)
@@ -203,6 +204,7 @@ set(steady "{
 edit(scenario-pass.json "{
       \"requirement\": \"PWR-02\"" "${steady}\"requirement\": \"PWR-02\"")
 simulate("two tests" 0 "${base}/in/scenario-pass.json" --output evidence)
+check_tests("two tests" scenario-pass.json)
 cp_json_assert_on("${out}" "two tests" complete)
 count_state(passed pass)
 cp_assert_eq("${passed}" "13" "two tests: runs")
@@ -227,6 +229,36 @@ edit(scenario-pass.json "{\"name\": \"iLoad5\", \"condition\": \"load\"}],
 refused("two tests of one point" 2 duplicate_test
   "${base}/in/scenario-pass.json" --output evidence)
 fresh()
+
+# A test without an operating point is not in the report, so its measure would
+# go away without a message. It is refused, also if another test has the point.
+# Columns: the reason, and the parameters of the added test. The second test
+# has each condition, and a load mode that the point does not have.
+foreach(item IN ITEMS
+    "unbound_condition|{\"name\": \"iLoad5\", \"condition\": \"load\"}"
+    "no_operating_point|{\"name\": \"iLoad5\", \"condition\": \"load\"}, {\"name\": \"iStep\", \"condition\": \"load_step\"}")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 reason)
+  list(GET item 1 parameters)
+  set(load_mode "")
+  if(reason STREQUAL "no_operating_point")
+    set(load_mode "\"load_mode\": {\"condition\": \"load_mode\", \"mode\": \"continuous\"},")
+  endif()
+  edit(scenario-pass.json "{
+      \"requirement\": \"PWR-02\"" "{
+      \"requirement\": \"PWR-02\",
+      \"method\": \"openmodelica:load-step\",
+      \"parameters\": [${parameters}],
+      ${load_mode}
+      \"measure\": {\"kind\": \"range\", \"port\": \"rail_5v\"}
+    },
+    {
+      \"requirement\": \"PWR-02\"")
+  refused("a test without a point: ${reason}" 2 "${reason}"
+    "${base}/in/scenario-pass.json" --output evidence)
+  cp_json_assert_match("${out}" "PWR-02" "a test without a point" error message)
+  fresh()
+endforeach()
 
 # The known fault: the second rail starts too early.
 simulate("fail" 3 "${base}/in/scenario-fail.json" --output evidence)

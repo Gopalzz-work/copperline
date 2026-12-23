@@ -99,18 +99,19 @@ static void test_samples(TestState *state)
     run(&m, wave);
     check_cond(state, is_value(5 * V, 5 * V) && g_value.samples == 4U,
                "final is the last sample of the window");
-    m.kind = CP_SYSTEM_RANGE;
     m.has_after = true;
     m.after.value_micro = 2000000;
     m.after.unit = CP_UNIT_MS;
     run(&m, wave);
     check_cond(state, is_value(5 * V, 5 * V) && g_value.samples == 1U,
                "a sample at the start of the window is in the window");
+    m.kind = CP_SYSTEM_RANGE;
     m.before.value_micro = 2000000;
     m.after.value_micro = 1000000;
     run(&m, wave);
     check_cond(state, is_value(4 * V, 6 * V) && g_value.samples == 3U,
                "a sample at the end of the window is in the window");
+    m.kind = CP_SYSTEM_FINAL;
     m.after.value_micro = 1600000;
     m.before.value_micro = 1900000;
     run(&m, wave);
@@ -118,6 +119,50 @@ static void test_samples(TestState *state)
                && g_value.reason == CP_SIM_REASON_INVALID_VALUE
                && strstr(g_value.detail, "window") != NULL,
                "a window without a sample gives no result");
+}
+
+/* One moment does not show the range of a window. OpenModelica writes two rows
+ * for the time of an event, so the number of the samples does not decide. */
+static void test_range_times(TestState *state)
+{
+    static const struct {
+        const char *rows;
+        size_t samples;
+        bool good;
+    } cases[] = {
+        {"0,5,0\n0.003,5,0\n", 0U, false},
+        {"0,5,0\n0.0015,5,0\n0.003,5,0\n", 1U, false},
+        {"0,5,0\n0.0015,5,0\n0.0015,5,0\n0.003,5,0\n", 2U, false},
+        {"0,5,0\n0.0015,5,0\n0.0015,5,0\n0.0016,5,0\n0.003,5,0\n", 3U, true},
+        {"0,5,0\n0.0015,5,0\n0.0016,5,0\n0.0016,5,0\n0.003,5,0\n", 3U, true},
+        {"0,5,0\n0.0015,5,0\n0.0016,5,0\n0.003,5,0\n", 2U, true}};
+    CpSystemMeasure m = sample_of(CP_SYSTEM_RANGE, 0U);
+    char text[256];
+    m.has_after = true;
+    m.has_before = true;
+    m.after.value_micro = 1000000;
+    m.after.unit = CP_UNIT_MS;
+    m.before.value_micro = 2000000;
+    m.before.unit = CP_UNIT_MS;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpText out;
+        cp_text_init(&out, text, sizeof text);
+        cp_text_add(&out, HEAD);
+        cp_text_add(&out, cases[i].rows);
+        m.kind = CP_SYSTEM_RANGE;
+        run(&m, text);
+        const bool good = cases[i].good ? is_value(5 * V, 5 * V)
+            : (bool)(g_value.outcome == CP_SYSTEM_NO_RESULT
+                     && g_value.reason == CP_SIM_REASON_INSUFFICIENT_RESOLUTION
+                     && strstr(g_value.detail, "two different times") != NULL);
+        check_cond(state, good && g_value.samples == cases[i].samples,
+                   cases[i].rows);
+        m.kind = CP_SYSTEM_MINIMUM;
+        run(&m, text);
+        check_cond(state, cases[i].samples == 0U
+                   ? (bool)(g_value.reason == CP_SIM_REASON_INVALID_VALUE)
+                   : is_value(5 * V, 5 * V), "a minimum needs one sample");
+    }
 }
 
 /* OpenModelica writes a time with 16 or 17 digits, so a sample at the edge of
@@ -473,6 +518,7 @@ static void test_judgement(TestState *state)
 void test_system_series(TestState *state)
 {
     test_samples(state);
+    test_range_times(state);
     test_window_edges(state);
     test_delays(state);
     test_falls(state);

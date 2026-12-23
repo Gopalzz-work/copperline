@@ -387,6 +387,27 @@ static const CpCondition *open_condition(const CpSystemTest *test, // NOLINT(bug
     return NULL;
 }
 
+/* A test without an operating point has no run, so its measure would not be in
+ * the report. This does not depend on the other tests: a dip that only this
+ * test measures must not pass because another test evaluates the point. */
+static bool has_point(const Binder *b, const Pair *pair)
+{
+    if (pair->bound->points != 0U) {
+        return true;
+    }
+    for (size_t i = 0U; i < pair->requirement->case_count; ++i) {
+        const CpOperatingCase *item = &pair->requirement->cases[i];
+        const CpCondition *c = open_condition(pair->test, item);
+        if (c != NULL && fits(pair->test, item)) {
+            return refuse_test(b, pair, "unbound_condition",
+                "the test does not set or state the condition ", c->name);
+        }
+    }
+    return refuse_test(b, pair, "no_operating_point",
+        "no operating point of the requirement has the load mode and the conditions of the test",
+        NULL);
+}
+
 static bool bind_test(const Binder *b, size_t index)
 {
     size_t requirement = 0U;
@@ -413,7 +434,7 @@ static bool bind_test(const Binder *b, size_t index)
             bound->points |= 1U << (unsigned)r->cases[i].point;
         }
     }
-    return true;
+    return has_point(b, &pair);
 }
 
 /* Coverage of all tests */
@@ -472,12 +493,21 @@ static bool check_open(const Binder *b, const Pair *pair, size_t index)
     return true;
 }
 
-/* After a load step, a dip can recover before the last sample. */
+/* After a load step, a dip can recover before the last sample. A point with an
+ * open load mode has no result, and the order of the tests decides which test
+ * has it. So it is not checked here. */
 static bool check_final(const Binder *b, const Pair *pair)
 {
-    return pair->test->measure.kind != CP_SYSTEM_FINAL
-        || ((pair->bound->points >> (unsigned)CP_OPERATING_TRANSIENT) & 1U)
-            == 0U
+    bool good = true;
+    for (size_t i = 0U; i < pair->requirement->case_count; ++i) {
+        const CpOperatingCase *item = &pair->requirement->cases[i];
+        if (item->point == CP_OPERATING_TRANSIENT
+            && ((pair->bound->points >> (unsigned)item->point) & 1U) != 0U
+            && !cp_requirement_case_is_load_ambiguous(item)) {
+            good = false;
+        }
+    }
+    return good || pair->test->measure.kind != CP_SYSTEM_FINAL
         ? true : refuse_test(b, pair, "measure_mismatch",
             "the measure final is one sample, and it does not show a transient that recovers. Use the measure range, minimum or maximum.",
             NULL);
