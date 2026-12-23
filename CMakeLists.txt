@@ -131,6 +131,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sha256.c
   engine/src/project_files.c
   engine/src/preview_binding.c
+  engine/src/upgrade_tools.c
+  engine/src/upgrade.c
+  engine/src/upgrade_record.c
+  engine/src/upgrade_adopt.c
+  engine/src/upgrade_report.c
+  engine/src/upgrade_cli.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -178,6 +184,8 @@ set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
   "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
 set_property(CACHE COPPERLINE_REAL_KICAD_TESTS PROPERTY STRINGS AUTO ON OFF)
 set(COPPERLINE_KICAD_CLI "" CACHE FILEPATH "Trusted kicad-cli executable for real tests")
+set(COPPERLINE_KICAD_EARLIER_CLI "" CACHE FILEPATH
+  "Trusted kicad-cli of an older tested build for a real upgrade, if there is one")
 set(COPPERLINE_KICAD_SHARE "" CACHE PATH "Trusted KiCad share/kicad library directory for real tests")
 
 if(NOT COPPERLINE_REAL_KICAD_TESTS STREQUAL "AUTO"
@@ -291,6 +299,25 @@ if(BUILD_TESTING)
     endif()
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+  # The command with a profile of three invented builds, for the tests of an
+  # upgrade between two stubs. The profile data of the product stays as it is.
+  copperline_load_build_profile(
+    "${CMAKE_CURRENT_LIST_DIR}/engine/tests/upgrade-builds.json"
+    _cp_upgrade_version _cp_upgrade_builds
+    "${CMAKE_CURRENT_BINARY_DIR}/generated-upgrade/copperline_build_profile.h")
+  add_executable(copperline-upgrade-cli
+    engine/src/main.c
+    engine/src/kicad_adapter.c
+    engine/src/upgrade.c
+    engine/src/upgrade_adopt.c)
+  target_include_directories(copperline-upgrade-cli PRIVATE engine/include
+    engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated-upgrade")
+  target_compile_definitions(copperline-upgrade-cli PRIVATE
+    COPPERLINE_TEST_FAULTS=1)
+  target_link_libraries(copperline-upgrade-cli PRIVATE copperline_core)
+  set_target_properties(copperline-upgrade-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-kicad-stub engine/tests/stub_kicad.c)
@@ -432,7 +459,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation preview)
+      snapshot_compare expectation preview upgrade)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -731,6 +758,19 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
+  add_test(NAME installed_upgrade
+    COMMAND ${CMAKE_COMMAND}
+      "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+      "-DUPGRADE_CLI=$<TARGET_FILE:copperline-upgrade-cli>"
+      "-DSTUB_EXE=$<TARGET_FILE:copperline-kicad-stub>"
+      "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+      "-DWORK=${COPPERLINE_TEST_WORK}"
+      "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+      -P "${CMAKE_SOURCE_DIR}/engine/tests/case_upgrade.cmake")
+  set_tests_properties(installed_upgrade PROPERTIES
+    FIXTURES_REQUIRED installed_cli TIMEOUT 240
+    LABELS "production;installed;mandatory")
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)
@@ -823,6 +863,20 @@ if(BUILD_TESTING)
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
         LABELS "production;installed;mandatory;real-kicad")
     endforeach()
+    add_test(NAME installed_upgrade_real_kicad
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DWORK=${COPPERLINE_TEST_WORK}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DEARLIER_KICAD_CLI=${COPPERLINE_KICAD_EARLIER_CLI}"
+        -P "${CMAKE_SOURCE_DIR}/engine/tests/case_upgrade_real_kicad.cmake")
+    set_tests_properties(installed_upgrade_real_kicad PROPERTIES
+      FIXTURES_REQUIRED installed_cli TIMEOUT 240
+      LABELS "production;installed;mandatory;real-kicad")
   endif()
 
   # The long cases start first, so that no processor waits for one of them at

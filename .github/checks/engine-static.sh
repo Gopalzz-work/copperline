@@ -125,6 +125,12 @@ sources=(
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/upgrade_tools.c
+  engine/src/upgrade.c
+  engine/src/upgrade_record.c
+  engine/src/upgrade_adopt.c
+  engine/src/upgrade_report.c
+  engine/src/upgrade_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
