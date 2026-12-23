@@ -26,7 +26,7 @@ enum {
     CP_OBL_MAX_INPUTS = 1536,
     CP_OBL_INPUTS_EACH = 6, /* Two kinds from each of three origins. */
     CP_OBL_TEXT_CAP = 256,
-    CP_OBL_UUID_CAP = 40,
+    CP_OBL_UUID_CAP = 38,
     CP_OBL_PIN_CAP = 32,
     CP_OBL_NET_CAP = 1024,
     CP_OBL_NAMES_CAP = 1048576,
@@ -118,8 +118,9 @@ typedef enum {
     /* ratio, max: Largest divided by smallest capacitance of the capacitors in
      * parallel at one supply pin. */
     CP_OBL_DECOUPLING_VALUE_RATIO,
-    /* count, max: Capacitors that are not in the order of distance that the
-     * data sheet gives. */
+    /* count, max: Capacitors that are nearer to the supply pin than another one
+     * with a smaller rank, or as near. The rank of each capacitor gives the
+     * order of the data sheet. */
     CP_OBL_DECOUPLING_VALUE_ORDER,
     /* mm, max: Length of the loop with the fast switched current, along the
      * copper. */
@@ -154,7 +155,8 @@ typedef enum {
     /* mm, min: Smallest distance from the oscillator copper to another
      * signal. */
     CP_OBL_OSCILLATOR_SIGNAL_DISTANCE,
-    /* mm, max: Longest minus shortest routed length in the group. */
+    /* mm, max: Longest minus shortest routed length in the group. Each routed
+     * length here and below is as KiCad measures it for its rule "length". */
     CP_OBL_MATCHING_GROUP_SPREAD,
     /* mm, max: Difference of the two routed lengths of the pair. */
     CP_OBL_MATCHING_PAIR_SKEW,
@@ -164,11 +166,16 @@ typedef enum {
     CP_OBL_MATCHING_LAYERS,
     /* mm, range: Smallest and largest trace width of the pair. */
     CP_OBL_PAIR_WIDTH,
-    /* mm, range: Smallest and largest gap in the coupled part of the pair. */
+    /* mm, range: Smallest and largest gap where the traces of the pair run
+     * parallel beside each other on one layer. */
     CP_OBL_PAIR_GAP,
-    /* mm, max: Length of the pair that is not coupled. */
+    /* mm, max: Length of the pair without a parallel trace of the other net
+     * beside it on the same layer, at any gap. KiCad also counts a part with a
+     * gap outside its gap limit, so it is stricter. */
     CP_OBL_PAIR_UNCOUPLED_LENGTH,
-    /* count, max: Vias of the pair without a via of the other net beside it. */
+    /* count, max: Largest difference, for each two layers, between the number
+     * of vias of the two nets that connect them. The rule does not measure how
+     * far apart the vias are. */
     CP_OBL_PAIR_UNPAIRED_VIAS,
     /* mm, min: Smallest distance from the pair to another signal. */
     CP_OBL_PAIR_SPACING,
@@ -183,11 +190,14 @@ typedef enum {
     /* count, max: Places where the trace crosses a split or a slot of its
      * reference plane, also a slot of clearance holes that overlap. */
     CP_OBL_RETURN_PLANE_CROSSINGS,
-    /* count, max: Layer changes of the trace to another reference plane
-     * without a ground via beside them. */
+    /* count, max: Layer changes of the trace to another reference plane, if no
+     * ground via on the board connects the two planes. How far the nearest one
+     * is belongs to CP_OBL_RETURN_GROUND_VIA_DISTANCE, so this count does not
+     * depend on a limit. */
     CP_OBL_RETURN_MISSING_GROUND_VIA,
-    /* mm, max: Longest distance from a layer change of the trace to its ground
-     * via. */
+    /* mm, max: Longest distance from a layer change of the trace to another
+     * reference plane to the nearest ground via that connects the two planes.
+     * Without such a via, set absent. */
     CP_OBL_RETURN_GROUND_VIA_DISTANCE,
     /* count, max: Copper areas that connect to nothing. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
@@ -220,6 +230,9 @@ typedef enum {
     CP_OBL_CURRENT_VOLTAGE_DROP,
     /* A/mm2, max: Highest current density in the path of the current. */
     CP_OBL_CURRENT_DENSITY,
+    /* degC, max: Highest calculated temperature of the copper in the path of
+     * the current. */
+    CP_OBL_CURRENT_TEMPERATURE,
     /* count, min: Vias inside the thermal pad that connect to a plane. */
     CP_OBL_HEAT_PAD_VIAS,
     /* mm2, min: Area of the plane that connects to the thermal pad. */
@@ -229,7 +242,7 @@ typedef enum {
     /* mm, min: Smallest distance from the hot part to an electrolytic
      * capacitor or a precision part. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
-    /* degC, max: Highest calculated temperature of the part or its copper. */
+    /* degC, max: Highest calculated temperature of the part. */
     CP_OBL_HEAT_TEMPERATURE,
     /* mm, max: Straight distance from the copper of the connector pin to the
      * copper of the pad of the protection part. */
@@ -283,9 +296,9 @@ typedef enum {
     /* mm, range: Smallest and largest straight distance, from copper to
      * copper, between the subject and the other objects. */
     CP_OBL_GENERAL_DISTANCE,
-    /* count, max: Statements that only a person or a bench test can confirm.
-     * No checker measures it, so it stays NOT CHECKED until an engineer
-     * waives the missing check. */
+    /* count, max: Statements that no checker can measure. It stays NOT CHECKED
+     * until an engineer waives the missing check. The waiver accepts the open
+     * risk. It is no evidence that a test on the bench was done. */
     CP_OBL_GENERAL_PERSON_CHECK,
     CP_OBL_RULE_COUNT
 } CpOblRuleId;
@@ -368,7 +381,10 @@ typedef enum {
  * an object with a UUID or a path does not identify it, and it can be NULL. A
  * net name that is too long is refused. path is for the symbol kinds only: the
  * "path" of the footprint, "/<sheet>/<symbol>" with all sheet UUIDs, and at
- * most 1023 bytes. It is NULL for the other kinds. cp_obl_add copies both
+ * most 1023 bytes. It is NULL for the other kinds. rank is the place of a
+ * capacitor in the order of CP_OBL_DECOUPLING_VALUE_ORDER: 1 is the nearest to
+ * the pin, and two with the same rank have no order. Each subject of that rule
+ * needs it, and it is 0 for all other objects. cp_obl_add copies both
  * texts into the set, and the pointers of a stored object end there. Do not
  * copy a set by value. */
 typedef struct {
@@ -376,6 +392,7 @@ typedef struct {
     CpOblRole role;
     char uuid[CP_OBL_UUID_CAP];
     char pin[CP_OBL_PIN_CAP];
+    uint16_t rank;
     const char *name;
     const char *path;
 } CpOblObject;
@@ -399,9 +416,10 @@ typedef enum {
 
 /* evidence names the document and the page, or the calculation. stackup is for
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
- * time. After a change of the stackup, or if the stackup is not known, the
- * limit is outdated. It is 0 for all other limits. The set writes origin and
- * withdrawn, so a caller leaves them 0. */
+ * time. CP_OBL_IMPEDANCE_TRACE_WIDTH always needs it. After a change of the
+ * stackup, or if the stackup is not known, the limit is outdated. It is 0 for
+ * all other limits. The set writes origin and withdrawn, so a caller leaves
+ * them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
@@ -557,21 +575,22 @@ void cp_obl_init(CpOblSet *set);
 
 /* Add one obligation. If the set has one with the same rule and objects, give
  * its number. The order of the objects and the labels do not count, but the
- * roles do. For CP_OBL_GENERAL_PERSON_CHECK the statement also counts, because
- * it is the check. No draft makes an obligation optional.
+ * roles and the ranks do. For CP_OBL_GENERAL_PERSON_CHECK the statement also
+ * counts, because it is the check. No draft makes an obligation optional.
  *
- * A draft of an agent then only adds limits and inputs. A draft of the engine
- * or the handoff is the current design, so add it in a round (see below). It
- * replaces all limits and inputs that the same origin gave before, also those
- * that it does not have any more. The result is then advisory, as after
- * cp_obl_withdraw_limit. Thus give all limits and inputs of one origin for one
- * obligation in one draft. statement and unconfirmed come
- * from the handoff, or else from the engine, or else from an agent. match
- * comes from the engine, or else in the same order.
+ * A draft of an agent then only adds limits and inputs, and it can make the
+ * obligation mandatory. A draft of the engine or the handoff is the current
+ * design, so add it in a round (see below). It replaces all limits and inputs
+ * that the same origin gave before, also those that it does not have any
+ * more. The result is then advisory, as after cp_obl_withdraw_limit. Thus
+ * give all limits and inputs of one origin for one obligation in one draft.
+ * statement and unconfirmed come from the handoff, or else from the engine,
+ * or else from an agent. match comes from the engine, or else in the same
+ * order.
  *
- * A draft that is equal to the last one of its origin changes nothing. A limit
- * that was taken back then stays so. Each other draft ends the proof of all
- * decisions about the obligation, also of a removal.
+ * A draft that is equal to the last one of its origin changes nothing. A
+ * limit that was taken back then stays so. Each other draft ends the proof of
+ * all decisions about the obligation, also of a removal.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
@@ -677,7 +696,7 @@ typedef struct {
 typedef enum {
     CP_OBL_LIMIT_FOUND = 0,
     CP_OBL_LIMIT_ASKED = 1,        /* No source has a number. */
-    CP_OBL_LIMIT_CONFLICT = 2,     /* Two equal sources exclude each other. */
+    CP_OBL_LIMIT_CONFLICT = 2,     /* The minimum is above the maximum. */
     CP_OBL_LIMIT_PLANE_HEIGHT = 3, /* The height of the plane is not known. */
     CP_OBL_LIMIT_OVERFLOW = 4,
     CP_OBL_LIMIT_OUTDATED = 5      /* It was calculated for another stackup. */
@@ -687,11 +706,15 @@ enum {
     CP_OBL_VIEWS_MAX = 12
 };
 
-/* limit is absolute. views has all sources, also those that were not used.
- * reason is the reason of the profile for its choice, and points into it. */
+/* limit is absolute. min_source and max_source say where each bound comes from.
+ * For a bound that no source has, it is CP_OBL_SOURCE_PROFILE. views has all
+ * sources, also those that were not used; used means for one bound or both.
+ * reason is the reason of the profile for its choice, and points into it. It
+ * is empty if no bound comes from the profile. */
 typedef struct {
     CpOblLimitState state;
-    CpOblSourceKind source;
+    CpOblSourceKind min_source;
+    CpOblSourceKind max_source;
     CpOblLimit limit;
     bool disagree;
     const char *reason;
@@ -700,7 +723,10 @@ typedef struct {
 } CpOblChoice;
 
 /* A data sheet has priority over the handoff, a calculation and the profile,
- * in this order. Sources of one kind must all be met. */
+ * in this order, for each bound on its own. Thus a maximum of the handoff also
+ * counts if the data sheet gives only a minimum. Sources of one kind must all
+ * be met. If the minimum is then above the maximum, the state is a conflict and
+ * the reply asks, also if the two bounds have different sources. */
 void cp_obl_choose(const CpOblSet *set, const CpObligation *item,
                    const struct CpLayoutProfile *profile,
                    const CpOblBoardFacts *board, CpOblChoice *choice);
@@ -865,7 +891,7 @@ typedef struct {
 } CpOblResult;
 
 /* What a native value depends on in addition to the board: the rule, the
- * objects and the inputs. */
+ * objects and the inputs. No native value depends on a limit. */
 uint64_t cp_obl_basis(const CpOblSet *set, const CpObligation *item);
 /* What a KiCad verdict depends on: this, and the limit that was chosen. */
 uint64_t cp_obl_proof_basis(const CpOblSet *set, const CpObligation *item,
