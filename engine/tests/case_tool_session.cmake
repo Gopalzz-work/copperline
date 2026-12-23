@@ -1,6 +1,7 @@
 # The board tools of the installed MCP server: the same reports as the command
 # line in each revision (G3), bounded replies (G2), names as data (G4), decisions
 # of the engineer only (G5), the output schemas, and the agent guide.
+cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0007 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${SCRIPTS}/mcp_helpers.cmake" NO_POLICY_SCOPE)
