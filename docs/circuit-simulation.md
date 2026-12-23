@@ -59,7 +59,8 @@ A bench is one JSON file with the schema `copperline.circuit-bench.v1`. It says 
 ```
 
 - A connection is `ground` or a pin: a reference and a physical pin number. Each reference must be in `parts`, because its `path` proves that it is still the same symbol after a new annotation.
-- A value is a number with a unit, or `{"condition": "<name>"}` for a condition of the requirement. A stimulus or the temperature must apply each condition with a quantity. A level of the measurement does not apply it.
+- A value is a number with a unit, or `{"condition": "<name>"}` for a condition of the requirement. A stimulus or the temperature must apply each condition with a quantity [in the measured time](#steps-and-the-measured-time). A level of the measurement does not apply it.
+- `ground` is a pin on the net that is 0 V. A terminal of a simulated part must be on this net. If not, for example with a pin of an omitted part or with the terminal `null`, it is refused with `unconnected_ground`.
 - Copperline cannot apply a `load_mode` condition: the bench must model that load. The report says so with the note `load_mode_not_simulated`.
 - `operating_points` is optional. Without it, the test covers each operating point of the requirement.
 
@@ -73,9 +74,17 @@ A bench is one JSON file with the schema `copperline.circuit-bench.v1`. It says 
 | `subcircuit` | A `.subckt` | Each terminal of the model by its name |
 | `omitted` | None. `reason` is necessary. | Not permitted |
 
-`terminals` has each physical pin of the part one time. `function` is the pin name that KiCad gives, and it is necessary if KiCad gives one. A pin whose function is the name of another terminal of the model is refused with `wrong_terminal`, for example the function `K` with the terminal `A` of a diode. `terminal` is `null` for a pin that the model does not have. More than one pin can have the same terminal if all of them are on one net. Copperline puts the nets in the order of the model file, so the order in the bench has no effect.
+`terminals` has each physical pin of the part one time. `function` is the pin name that KiCad gives, and it is necessary if KiCad gives one. `terminal` is `null` for a pin that the model does not have. More than one pin can have the same terminal if all of them are on one net. Copperline puts the nets in the order of the model file, so the order in the bench has no effect.
 
-**Copperline finds two exchanged pins only if KiCad gives them different functions.** The two amplifiers of one package, for example, have the same functions. The note `ambiguous_pins` names such a part. Compare its pins with the datasheet.
+A reference of `R`, `C` or `L` and a number states the kind of the part. Another one of these three kinds is refused with `wrong_kind`, for example a resistor `C1`. The other kinds are permitted, for example a subcircuit for `L1`.
+
+**Copperline cannot find each exchange of two pins.** It compares only names, and the case has no effect:
+
+- A pin whose function is the name of a terminal of the model, for example `K` of a diode, must have this terminal. Another terminal, or `null`, is refused with `wrong_terminal`. `null` is permitted if another pin with the same function has the terminal, for example for the second unit of a package.
+- Each other function says nothing to Copperline. It does not know that `+` is `INP`, so a bench that exchanges `+` and `-` is accepted, and it can pass. The note `pin_names_differ` has one text for each such part, with each pin, its function and its terminal: `2 '-' = INN, 3 '+' = INP`. A long list ends with `and others`, and `ports` in the report has all pins. After 16 parts, the note `pin_names_not_listed` has only the references.
+- The note `ambiguous_pins` names a part in which pins with different terminals have the same function, or none, such as the two amplifiers of one package.
+
+Compare the pins in these notes with the datasheet. Without this comparison, a pass does not show that the pins are correct.
 
 A fitted part that shares a net with a simulated part, and that is not in `parts`, has no model. Then no run has a result, and the reason is `missing_model`. This includes the net of a pin with the terminal `null`. The ground net does not count for this rule. The note `open_pins` names each pin with the terminal `null` that has another fitted part on its net. A part that is not fitted is left out. If it is also not in `parts`, the note `not_fitted` names it.
 
@@ -88,7 +97,8 @@ These values are `unsupported`, because their size is not certain:
 - A digit directly after the first number and a space: `1 000` or `10 1%`.
 - A capacitor or an inductor without a prefix and without a unit: `100`. Write `100nF`.
 - A capacitor of 1 F or more, or an inductor of 1 H or more, without the unit.
-- A text that is not a value of this kind of part: `10k±1%` or `NTC`.
+- A resistor of less than 1 mohm without the unit ohm: `100n`.
+- A text that is not a value of this kind of part: `10k±1%` or `NTC`, or a value with the unit of another kind, such as `10uH` for a resistor.
 
 ### Stimuli and loads
 
@@ -100,7 +110,26 @@ These values are `unsupported`, because their size is not certain:
 
 Each end of a stimulus and of a measured voltage must be the ground, or a net with a terminal of a simulated part. Another net has no effect on the result, so it is refused with `unconnected_stimulus` or `unconnected_measurement`.
 
-A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …}` for a transient. It starts at `from`, goes to `value` after `delay`, and goes back after `width` if there is one. `ac` is its amplitude for an AC analysis.
+A voltage source is ideal, so nothing changes the voltage between its two nets. A load between them is refused with `unused_stimulus`, except in a test that measures the current of this source. A measurement of this voltage is refused with `measured_stimulus`. Copperline does not find the same effect through more than one source.
+
+A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …}` for a transient. It starts at `from`, goes to `value` after `delay` in the time `rise`, and goes back in the same time after `width` if there is one. `ac` is its amplitude for an AC analysis. In each run, at least one source must have an amplitude of more than 0. If not, the result is 0 at each frequency, and the test is refused with `missing_stimulus`.
+
+### Steps and the measured time
+
+A step that has no effect on the measured value is refused, because the report would show its conditions as tested. The measured time is:
+
+| `measure.function` | From | To |
+| --- | --- | --- |
+| `final` | The end only | `measure.stop`, or `analysis.stop` without it |
+| `min`, `max`, `average`, `peak_to_peak` | `measure.start`, or 0 | `measure.stop`, or `analysis.stop` without it |
+| `time_to`, `time_between` | `measure.start`, or 0 | `analysis.stop` |
+
+- `delay` + `rise` is before the end of the measured time. With `width`, `delay` + `rise` + `width` + `rise` is before it. Equal times are not sufficient. If not, the reason is `unused_step`. To measure during a pulse, leave out `width`.
+- A step from a value to the same value is refused with `unused_step`. If a value comes from a condition with a range, one corner can have equal values.
+- A condition must hold in a part of the measured time. The condition of `value` holds from the end of the rise to the start of the return. The condition of `from` holds to the start of the step, and again after the return. If not, the reason is `unbound_condition`. For the recovery after a pulse, set `measure.start` to the start of the return at the latest.
+- `time_to` and `time_between` have an event, and the simulation shows only later when it is. If the event is before the `delay` of a step of the test, the run has no result, with the reason `invalid_value`.
+
+This rule does not show that the circuit is settled. `min` and `max` also include the time before the step, if `measure.start` does not exclude it.
 
 ### Analysis and measurement
 
@@ -114,7 +143,8 @@ A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …
 
 | Function | Members | Value |
 | --- | --- | --- |
-| `final`, `min`, `max`, `average`, `peak_to_peak` | `start` and `stop`, optional | In this part of the time |
+| `final` | `stop`, optional | At this time |
+| `min`, `max`, `average`, `peak_to_peak` | `start` and `stop`, optional | In this part of the time |
 | `time_to` | `level`, `edge` (`rising` or `falling`), `start` optional | The time from `start` to the first crossing |
 | `time_between` | `level`, `to_level`, `edge`, `start` optional | The time from the first crossing of `level` to the next one of `to_level` |
 | `amplitude_at` | `at` | The amplitude at this frequency |
@@ -122,7 +152,7 @@ A source can have `"step": {"from": …, "delay": …, "rise": …, "width": …
 
 An analysis can have at most 100,000 points. An AC analysis has at least one step between `start` and `stop`, because ngspice never ends without one.
 
-The settings of an analysis, the times of a measurement and the values of a `step` are fixed values. The value of a stimulus, `ac`, a level and the temperature can come from a condition. `step` is only for a transient, and `ac` only for an AC analysis, which needs one source with `ac`. A crossing between two points is on a straight line, and in an AC analysis on scales with logarithms. `time_to` finds no event if the signal is past the level at `start`.
+The settings of an analysis, the times of a measurement and the values of a `step` are fixed values. The value of a stimulus, `ac`, a level and the temperature can come from a condition. `step` is only for a transient, and `ac` only for an AC analysis, which needs one source with `ac`. A crossing between two points is on a straight line, and in an AC analysis on scales with logarithms. `time_to` finds no event if the signal is past the level at `start`. The levels of `time_between` have the order of the edge in each corner.
 
 ## Models
 
@@ -150,7 +180,7 @@ The models BSIM3, BSIM4 and BSIMSOI are not in the table: ngspice 42 writes file
 
 ## Runs and evidence
 
-The operating point `nominal` uses the nominal values of the parts. So `vary` in a test with only this point is refused with `unused_tolerance`. Each other point uses each combination of the ends of the conditions and of the tolerances in `vary`. For each combination, Copperline starts ngspice one time with a new input file, in batch mode and without the start files of the user (`-n`, a private `SPICE_SCRIPTS`, no `SPICE_LIB_DIR`). KiCad works on a private copy of the project.
+The operating point `nominal` uses the nominal values of the parts. So `vary` in a test with only this point is refused with `unused_tolerance`. A resistor of 0 ohm in `vary` is refused with `invalid_tolerance`, because each corner has 1 mohm. Each other point uses each combination of the ends of the conditions and of the tolerances in `vary`. For each combination, Copperline starts ngspice one time with a new input file, in batch mode and without the start files of the user (`-n`, a private `SPICE_SCRIPTS`, no `SPICE_LIB_DIR`). KiCad works on a private copy of the project.
 
 The output directory is new and outside the project. It gets its name only when it is complete, also if a run fails. After an error of the command, it does not exist.
 
@@ -162,7 +192,12 @@ The output directory is new and outside the project. It gets its name only when 
 
 The report has the hash of each input and each file, the nets and the pins of each terminal, the settings of each corner, the value and its margin. A value is rounded to a millionth of its unit. `netlist.xml` and the logs can have paths of the computer. The report has only the path of the output and of ngspice.
 
-Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It is `null` if nothing states it, for example for a method without a test. It does not change the result.
+Each item of `tests` has `measured_as`: a text of at most 255 bytes that says what the test measured. It is `null` if nothing states it, for example for a method without a test. It does not change the result. For ngspice, it has the function, the nets of the voltage or the source of the current, and the net of the ground:
+
+- `value of the voltage from /OUT to GND. The ground is GND.`
+- `value of the current that vin delivers at /IN. The ground is GND.`
+
+Compare these nets with the requirement. A net name of more than 60 bytes has only its end, after `...`.
 
 The margin of a violation is always negative, also if the value rounds to the limit.
 
@@ -174,6 +209,8 @@ The margin of a violation is always negative, also if the value rounds to the li
 | `tolerance_not_stated` | A resistor, capacitor or inductor has no tolerance in the bench, and a test has an operating point other than nominal. |
 | `load_mode_not_simulated` | A requirement has a load mode. The bench must model it. |
 | `ambiguous_pins` | KiCad gives the same function, or none, to pins with different terminals. |
+| `pin_names_differ` | The function of a pin is not the name of its terminal. One note for each part, with the pins. |
+| `pin_names_not_listed` | The same for the parts after the first 16, with their references only. |
 | `open_pins` | A pin has no terminal of the model, and another fitted part is on its net. |
 | `not_fitted` | A part on a simulated net is not fitted, and the bench does not state it. |
 | `zero_resistance` | A resistor of 0 ohm has 1 mohm. |
@@ -188,7 +225,7 @@ The margin of a violation is always negative, also if the value rounds to the li
 | `missing_model` | `not_checked` | A part or a model has no definition |
 | `unsupported` | `not_checked` | The value of a part cannot be read, or ngspice did not use the model as it is written |
 | `not_converged` | `not_checked` | The solver failed, the result has no point, or it ends before the end of the analysis |
-| `invalid_value` | `not_checked` | A value is not a finite number |
+| `invalid_value` | `not_checked` | A value is not a finite number, or the event of a time measurement is before a step of the test |
 | `timeout`, `output_limit` | `not_checked` | ngspice exceeded the time or the size |
 | `tool_failure` | `not_checked` | Another error, a damaged or absent result, or an absent log |
 | `missing_coverage` | `not_checked` | A method or an operating point of the requirements has no test |
@@ -199,7 +236,7 @@ ngspice 42 also ends with 0 after it dropped or replaced a part of a model. A lo
 
 Copperline must read the complete log. A run without a log, or with a log of more than 256 KiB, has no result.
 
-Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `wrong_terminal`, `unconnected_stimulus`, `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `invalid_simulator` and `missing_simulator`.
+Common errors before a run: `other_part` (the reference is another symbol now), `other_function` and `unbound_pin` (the pins do not agree with KiCad), `wrong_terminal`, `wrong_kind`, `unconnected_ground`, `unconnected_stimulus`, `unused_stimulus`, `unused_step`, `unbound_condition`, `model_changed`, `unapproved_command`, `external_include`, `invalid_simulator` and `missing_simulator`.
 
 ## ngspice
 
@@ -234,7 +271,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | --- | --- |
 | `unit_sim_result` | The corners, the comparison with the limits and the report |
 | `unit_spice_data` | The filter of the models, the result file and the measurements |
-| `unit_spice_bench` | The bench, the binding of the pins and the input of ngspice |
+| `unit_spice_bench` | The bench, the times of the steps, the binding of the pins and the input of ngspice |
 | `installed_simulate_circuit` | The command with recorded answers: each value, a violation, each failure of the program, each refused input |
 | `installed_simulate_real` | KiCad 10.0.8 and ngspice: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
 | `fuzz_replay` | The modes `circuit-bench`, `spice-model` and `spice-raw` |
