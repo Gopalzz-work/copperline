@@ -126,7 +126,7 @@ Two TI reference designs have layout files and published measurements. Their lic
 | [TIDA-020065](https://www.ti.com/tool/TIDA-020065), 30 A, hottest place | 71.4 degC | 59.0 to 83.8 degC | 75.5 degC | -4.1 K |
 | 30 A, marked spot | 56.8 degC | 38.5 to 75.1 degC | 54.6 degC | +2.2 K |
 | 25 A, hottest place | 57.2 degC | 48.6 to 65.8 degC | 57.6 degC | -0.4 K |
-| 25 A, marked spot | 47.6 degC | 35.1 to 60.1 degC | 44.6 degC | +3.0 K |
+| 25 A, marked spot | 47.6 degC | 35.1 to 60.0 degC | 44.6 degC | +3.0 K |
 | [TIDA-00795](https://www.ti.com/tool/TIDA-00795), 30 A, test point TP2 to T2, with a shunt | 49.3 mV | 47.1 to 51.5 mV | 50 mV, in steps of 10 mV | -0.7 mV |
 | The same as a resistance, from 5 A to 30 A | 1.64 mohm | 1.57 to 1.72 mohm | 1.82 mohm, +-0.09 | -10 % |
 | Both boards, voltage drop of the copper alone | 0.41 to 0.64 mohm for TIDA-00795 | - | Not published | NOT CHECKED |
