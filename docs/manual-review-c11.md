@@ -229,7 +229,7 @@ This section records a change of the static storage after ticket #17. It does no
 - **Why it is safe:** `main` starts one command and then the process ends. Objects that one command needs at the same time are in one struct. The object has static storage duration, so a command starts with zero bytes, as before. The MCP operations already shared one storage, and each of them prepares its own object.
 - **Rule for new objects:** put an object of more than 16 MiB in `command_storage.h`. A command must not read the member of another command.
 - **MISRA C:2012 Rule 19.2 (advisory, `union`):** deviation for this storage and for the earlier union of the MCP operations. No code reads a member through another one.
-- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `part_cli.c` and `schem_cli.c` are the only files that name it.
+- **Scope (Power of Ten rule 6):** the storage has external linkage, so that each command file can name its own member. Before, each object was visible in one file only. `check_cli.c`, `eval_cli.c`, `mcp_run.c`, `native_run.c`, `part_cli.c`, `relayout_cli.c`, `schem_cli.c` and `session.c` are the only files that name it.
 - **Limit:** `installed_image_size` reads the size from the ELF, PE or Mach-O header of the installed program and fails at 1,280 MiB.
 
 ## Ticket #26 inventory and evidence
@@ -239,7 +239,7 @@ This section records the additions of ticket #26. It does not claim approval.
 | Item | Inventory after ticket #26 | Notes |
 | --- | ---: | --- |
 | Owned production C sources | 152 | 127 of ticket #17, 15 of ticket #14 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
-| Headers | 92 | 83 of ticket #17, 6 of ticket #14 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
+| Headers | 94 | 84 of ticket #17, `command_storage.h`, 6 of ticket #14 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
 | Owned static and coverage sources | 151 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Data between requests:** only `session.c` and `toolchain_cache.c` keep data between requests. Each request compares all bytes of the project files and of the KiCad files before it uses the data. No decision uses a time stamp. A sheet that failed to parse, and an installation whose program is a script, are never kept.
