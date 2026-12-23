@@ -485,20 +485,30 @@ static Position locate(const CpLimit *limits, const Bounds *b, double value)
     return p;
 }
 
+/* The limit in the unit of the report. */
+static CpQuantity in_unit(const CpQuantity *limit, CpUnit unit)
+{
+    CpQuantity shown = *limit;
+    double value = 0.0;
+    return limit->unit != unit && cp_sim_to_si(limit, &value)
+        && cp_sim_from_si(value, unit, &shown) ? shown : *limit;
+}
+
 /* The value in the report must show the violation, so it is never rounded to
  * the limit or across it. */
 static void show_violation(CpQuantity *value, const CpLimit *limits,
                            CpSimReason reason)
 {
+    const CpUnit unit = value->unit;
     int order = 0;
     if (reason == CP_SIM_REASON_BELOW_MIN
         && cp_quantity_compare(value, &limits->min, &order) && order >= 0) {
-        *value = limits->min;
+        *value = in_unit(&limits->min, unit);
         value->value_micro--;
     } else if (reason == CP_SIM_REASON_ABOVE_MAX
                && cp_quantity_compare(value, &limits->max, &order)
                && order <= 0) {
-        *value = limits->max;
+        *value = in_unit(&limits->max, unit);
         value->value_micro++;
     }
 }

@@ -464,8 +464,8 @@ static bool take_comma(Parser *p)
     return end_part(p);
 }
 
-/* The evaluator of the simulation gives == and < one precedence, and the
- * evaluator of parameters does not. A person can read 0==0>1 in two ways. A
+/* The evaluator of the simulation takes < before ==, and the evaluator of
+ * parameters goes from the left. A person can read 0==0>1 in two ways. A
  * function can also be a part of an expression of the simulation. */
 static bool take_comparison(Parser *p, char first, bool pair)
 {

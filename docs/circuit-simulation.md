@@ -196,7 +196,7 @@ A value is one number, one name of a parameter, or an expression in braces or qu
 | `1mil` in an expression | It is 1 milli |
 | `f(a==b)`, and `==` or `!=` in `.func` | The function gets another text or value |
 | `k==3`, `k>3`, `floor(k)` in a source, for a parameter `k` | ngspice rounds `k`. Compare it in `.param`. |
-| `1<v(a)<3`, `0==0>1` | `<` and `==` have one precedence in a source and two in a parameter. Write `0==(0>1)`. |
+| `1<v(a)<3`, `0==0>1` | A source takes `<` before `==`, and a parameter goes from the left. Write `0==(0>1)`. |
 | `2**3**2`, `2^3^2` | It is 64, not 512. Write `2**(3**2)`. |
 | `pwl(x,0,0,1,1)` in an expression | It continues in a straight line before the first point and after the last one, but the function of time `pwl` of a source holds its value |
 

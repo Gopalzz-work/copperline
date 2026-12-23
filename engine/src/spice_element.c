@@ -234,7 +234,7 @@ static bool take_initial(Element *e)
         if (!cp_spice_read_number(&text, &value) || value < 0.0
             || value > 0.0) {
             return cp_spice_fault(c,
-                "An initial condition has no effect, because each run starts from the operating point. Only the number 0 is permitted.");
+                "An initial condition has no effect, because each run starts from the operating point. Only the number 0 is permitted, after the value of the element.");
         }
         left--;
     } while (left > 0U && at_next_number(c));

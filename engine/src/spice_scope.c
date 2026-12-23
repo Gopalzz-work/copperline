@@ -247,7 +247,12 @@ static bool check_value(CpSpiceNames *n, const CpSpiceName *value)
     if (found == NULL) {
         return true;
     }
-    place(n, found > value ? found : value, NULL);
+    if (value->file != n->file) {
+        place(n, found, NULL);
+        return refuse(n, "malformed_model",
+            "An earlier model file has the name of this parameter as a value without braces. Write it there as in {rval}.");
+    }
+    place(n, value, NULL);
     return refuse(n, "malformed_model",
         "The value of an element is the name of a parameter without braces. Write it as in {rval}.");
 }

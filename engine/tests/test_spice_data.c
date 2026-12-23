@@ -750,6 +750,18 @@ static void test_messages(void)
         {ELEMENT("R1 a b rval") ".subckt t a b\n.param rval=1\n.ends\n", NULL},
         {ELEMENT("R1 a b rmod l=1u") ".model rmod r(rsh=100)\n", NULL}};
     check_messages(cases, sizeof cases / sizeof cases[0]);
+    /* The line is that of the element, also if the parameter comes later. */
+    check((bool)(!add(".subckt s a b\nR1 a b rval\n.param rval=1k\n.ends\n")
+                 && strncmp(error.message, "Line 2 ", 7U) == 0), "line",
+          error.message);
+    static const char element[] = "\n\n.subckt s a b\nR1 a b rval\n.ends\n";
+    static const char parameter[] = "* text\n.param rval=1k\n";
+    check((bool)(add(element)
+                 && !cp_spice_library_add(&library, 1U, parameter,
+                                          sizeof parameter - 1U, &error)
+                 && strncmp(error.message, "Line 2 ", 7U) == 0
+                 && strstr(error.message, "earlier model file") != NULL),
+          "line of another file", error.message);
 }
 
 /* Write levels subcircuits. Each one calls the one before it two times. */
