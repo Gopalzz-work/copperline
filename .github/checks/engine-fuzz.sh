@@ -137,6 +137,8 @@ modes=(
   sheet-merge
   review-json
   decision-json
+  drawings-sheet
+  drawings-facts
 )
 : > "$out/replay.log"
 mode_json=""

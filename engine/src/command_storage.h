@@ -4,6 +4,7 @@
 #include "bom.h"
 #include "check.h"
 #include "circuit_inspect.h"
+#include "drawings.h"
 #include "eval.h"
 #include "handoff.h"
 #include "inspect.h"
@@ -91,6 +92,8 @@ typedef union {
     CpCheckStorage check;
     /* generate schematic. */
     CpSchemRun schematic;
+    /* generate review. The command review has its own member. */
+    CpDrawings drawings;
     /* eval. */
     CpPreviewStorage preview;
     /* check part. */

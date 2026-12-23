@@ -4,6 +4,7 @@
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
+#include "drawings_cli.h"
 #include "eval_cli.h"
 #include "handoff.h"
 #include "inspect.h"
@@ -70,6 +71,7 @@ static const char usage[] =
     "       copperline generate constraints <model.json> --project <directory> --output <new-directory>\n"
     "       copperline generate bom <project> --output <new-directory>\n"
     "       copperline generate handoff <name.review.json> --output <new-directory> [--require approved]\n"
+    "       copperline generate review <project> --output <new-directory> [--facts <review-facts.json>]\n"
     "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
     "       copperline simulate system <scenario.json> --output <new-directory>\n"
     "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
@@ -97,6 +99,7 @@ static const char notes[] =
     "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
     "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
     "KiCad 10 net classes and custom rules for a generated project with generate constraints.\n"
+    "Review drawings of a schematic with a pin index and findings with generate review.\n"
     "New layout for one existing sheet, in a copy of the project, with relayout.\n"
     "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
     "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
@@ -135,6 +138,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "check upgrade | check handoff | import part | "
         "generate schematic | generate expectation | generate constraints | "
         "generate bom | generate handoff | "
+        "generate review | "
         "relayout | simulate circuit | simulate system | simulate variation | lookup | "
         "preview | eval | upgrade | review | tx | mcp --root <dir>. "
         "Options: --help.";
@@ -505,6 +509,9 @@ static int new_file_cli(CpContext *context, int argc, char **argv)
     }
     if (cp_text_is(argv[2], "handoff")) {
         return cp_handoff_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[2], "review")) {
+        return cp_drawings_cli_run(argc, argv, context, stdout);
     }
     return -1;
 }

@@ -348,8 +348,32 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
 - **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
-- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
+- **Known limit:** a drawing with more than 8192 texts is refused with `limit_exceeded`. Ticket #15 raised the limit from 1024, because a pin index has many texts.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #15 inventory and evidence
+
+This section records the additions of ticket #15. It does not claim approval.
+
+| Item | Inventory after ticket #15 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 170 | 150 before ticket #15 plus 20: `engine/src/drawings_cli.c`, `drawings_contact.c`, `drawings_draw.c`, `drawings_facts.c`, `drawings_files.c`, `drawings_html.c`, `drawings_index.c`, `drawings_join.c`, `drawings_map.c`, `drawings_nets.c`, `drawings_overlap.c`, `drawings_page.c`, `drawings_report.c`, `drawings_run.c`, `drawings_scan.c`, `drawings_shape.c`, `drawings_tables.c`, `schem_layout_index.c`, `schem_layout_notes.c` and `schem_layout_sides.c`. |
+| New headers of ticket #15 | 7 | `drawings.h`, `drawings_cli.h`, `drawings_html.h`, `drawings_map.h`, `schem_layout_index.h`, `schem_layout_notes.h` and `schem_layout_sides.h`. |
+| Owned static and coverage sources | 169 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy, the netlist, the rules check and the open pins are those of ticket #16. The drawings come from `kicad-cli sch export svg`. The review changes no byte of the project and does not make a drawing itself.
+- **Separate proof:** the review finds the contacts from the bytes of the sheets and has no code of the layout. The real KiCad case compares the contacts with the netlist of KiCad. The overview and detail cases find no fault in a generated drawing, before and after a save by KiCad.
+- **No score:** `cp_drawings_result` gives the worst of the electrical result and the drawing result. No function subtracts a finding. The exit status comes from the same result.
+- **Untrusted text:** each text of a sheet, of the netlist and of the facts file goes to a page through one function that escapes `<`, `>`, `&` and both quotes. The pages have no script, and their security policy permits only styles and images of the package. A drawing is shown as an image, so its content cannot run.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The points of a sheet and the areas of its texts are sorted with `index_sort.c`. The search for a wire, a bus, a dot or a near object compares one point with each object of the sheet, so its time grows with the square of the number of objects. The limit is 16,384 objects on one sheet. A sheet with 8,000 wires and 8,000 texts took 2.9 s. The names of nets need a time that grows with the number of nets multiplied by the number of different global names: 5,000 nets and 60,000 different names took 5.3 s, and 8,000 nets and 262,144 different names took 33 s. A name that many sheets have counts one time. The totals count each finding. The list has space for a fixed number, a listed warning gives its place to an error, and the report has the number of findings that are not in the list.
+- **Stack:** the largest frame of the new review sources has 4880 bytes, in `drawings_map.c`. The deepest path of the command has about 25300 bytes, in the round trip (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Function pointers (rule 9):** `ReadItem` in `drawings_facts.c`, `WriteContent` in `drawings_files.c` and `UseComponent` in `drawings_index.c` have one level and a fixed set of static functions in the same source.
+- **Static storage:** the operation object of the command has about 210 MB of zero storage. It is a member of `CpCommandStorage`, so it does not make the program larger. The work objects for the names of nets have about 18 MB. The system gives memory only for the pages that a run uses.
+- **Integers:** positions are integers in nanometres. The reader refuses a coordinate above 1.25 m, so a product of two distances fits in 64 bits. The sum of two products does not, so `is_near` examines the range first.
+- **OS calls:** the new sources contain no OS call. The package uses the functions of `platform/` for the staged publication.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects.
+- **Accepted risks:** the areas of texts are estimates of the KiCad font. The text of a table cell that a person changes to another valid pin is compared with the netlist, but the path table and the notes of an overview are not. The column `Function` is not compared. Tables and rule areas are not read. `not_checked` in the report says so.
+- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck with zero findings in the new sources, the 33-mode `fuzz_replay`, a mutation run of 582,874 sheets and 13,660 facts files with the sanitizers, 3,600 random designs that the review reads without an error, and the cases with KiCad 10. AFL++, MSVC and the hosted jobs did not run locally. The first tracing exercise of a person found the detail pages hard to read. In a second exercise with new drawings, two of three answers were correct. One answer had a wrong pin and a missing pin. The reader said that this answer was confusing. The wrong pin counts as a fault of the drawing until the human review decides it. The human review is pending.
 
 ## Ticket #21 inventory and evidence
 
@@ -477,17 +501,17 @@ This section records the additions of ticket #26. It does not claim approval.
 
 ## All tickets up to #26 together
 
-The sections of the tickets count each one alone or on an earlier base. This section has the numbers after the merge of tickets #17, #19 to #23, #25 and #26. It does not claim approval.
+The sections of the tickets count each one alone or on an earlier base. This section has the numbers after the merge of tickets #15, #17, #19 to #23, #25 and #26. It does not claim approval.
 
 | Item | Inventory | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 290 | 212 with ticket #26, 17 of ticket #19, 20 of ticket #20, 14 of ticket #21, 15 of ticket #22 and 12 of ticket #23 |
-| Headers | 162 | 128 with ticket #26, 5 of ticket #19, 12 of ticket #20, 7 of ticket #21, 5 of ticket #22 and 5 of ticket #23 |
-| Owned static and coverage sources | 288 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
+| Owned production C sources | 310 | 212 with ticket #26, 20 of ticket #15, 17 of ticket #19, 20 of ticket #20, 14 of ticket #21, 15 of ticket #22 and 12 of ticket #23 |
+| Headers | 169 | 128 with ticket #26, 7 of ticket #15, 5 of ticket #19, 12 of ticket #20, 7 of ticket #21, 5 of ticket #22 and 5 of ticket #23 |
+| Owned static and coverage sources | 308 | `platform/win32.c` and `platform/stop_win32.c` stay in the Windows MSVC job. |
 
-- **Static storage:** the program needs about 934 MiB (`size`, GCC 13.3.0, `-O3`). The objects of `check constraints`, `generate constraints`, `check stress`, `simulate circuit`, `simulate system` and `simulate variation` are members of `CpCommandStorage` too. `pcb_cli.c`, `stress_cli.c`, `simulate_cli.c`, `system_cli.c` and `vary_cli.c` name it. The netlist check that `simulate circuit` and `simulate variation` need is in the same struct as their own object.
+- **Static storage:** the program needs about 978 MiB (`size`, GCC 13.3.0, `-O3`). The objects of `check constraints`, `generate constraints`, `check stress`, `simulate circuit`, `simulate system`, `simulate variation` and `generate review` are members of `CpCommandStorage` too. `drawings_cli.c`, `pcb_cli.c`, `stress_cli.c`, `simulate_cli.c`, `system_cli.c` and `vary_cli.c` name it. The netlist check that `simulate circuit` and `simulate variation` need is in the same struct as their own object.
 - **Stack:** the deepest path of the command line has 30,848 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The recovery text of an error now has 1,024 bytes instead of 512.
-- **Fuzzing:** `fuzz_replay` has 45 modes.
+- **Fuzzing:** `fuzz_replay` has 47 modes.
 - **Verifier:** the bundled verifier reads 512 source entries. The build has more than 256.
 
 ## Human review record
