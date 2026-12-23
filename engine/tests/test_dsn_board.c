@@ -274,6 +274,14 @@ static void test_clearances(void)
                          && board.job.keepouts[0].tracks && board.job.keepouts[0].vias)),
               cases[i].part);
     }
+    /* The value of a footprint is for its own pads only. */
+    check((bool)(make(OUTLINE PART("10 10", "(clearance 0.9) (pad \"1\" smd rect (at 0 0)"
+                                   " (size 1 1) (layers \"F.Cu\")) (pad \"2\" smd rect (at 2 0)"
+                                   " (size 1 1) (layers \"F.Cu\"))")
+                      PAD("smd rect (at 0 0) (size 1 1) (layers \"F.Cu\")"))
+                 && board.job.pad_count == 3U && board.job.pads[0].clearance == MM(0.9)
+                 && board.job.pads[1].clearance == MM(0.9)
+                 && board.job.pads[2].clearance == 0), "two footprints");
 }
 
 static void test_holes(void)
@@ -571,6 +579,15 @@ static void test_far_tracks(void)
                  && board.uses[0] == CP_DSN_NET_PAD), "a via over the edge that stays");
     check((bool)(make(OUTLINE PAIR VIA("9 31", "(locked yes)"))
                  && board.uses[0] == CP_DSN_NET_PAD), "a locked via over the edge");
+    check((bool)(make_with(OUTLINE PAIR SEGMENT(3, 10, -1, 10, ""), &keep)
+                 && areas_at(0U, 1, 10) == 1U && board.uses[0] == CP_DSN_NET_PAD),
+          "a track over the left edge");
+    check((bool)(make_with(OUTLINE PAIR SEGMENT(10, -1, 10, 3, ""), &keep)
+                 && areas_at(0U, 10, 1) == 1U && board.uses[0] == CP_DSN_NET_PAD),
+          "a track over the top edge");
+    check((bool)(make_with(OUTLINE PAIR SEGMENT(0, 0, 40, 0, ""), &keep)
+                 && board.job.wire_count == 1U && board.uses[0] == CP_DSN_NET_ROUTED),
+          "a track on the edge");
 }
 
 static void test_requests(void)
