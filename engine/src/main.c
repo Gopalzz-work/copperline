@@ -3,12 +3,14 @@
 #include "circuit_report.h"
 #include "copperline/copperline.h"
 #include "inspect.h"
+#include "platform/platform.h"
 #include "report.h"
+#include "requirements_cli.h"
 #include "roundtrip.h"
 #include "status.h"
 #include "text.h"
 
-/* Fixed storage; keep the roughly 2.7 MiB Circuit JSON workspace off the
+/* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
  * process stack. */
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -30,8 +32,10 @@ static bool write_usage(FILE *out)
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
         "       copperline inspect --circuit-json <file>\n"
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
+        "       copperline check requirements <file> [--measure ID POINT VALUE UNIT]... [--resolve ID POINT MODE SOURCE]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
+        "Read-only check of structured requirements with check requirements.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -46,7 +50,8 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
 {
     cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME] | "
-        "copperline inspect --circuit-json <file>");
+        "copperline inspect --circuit-json <file> | "
+        "copperline check requirements <file>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -95,6 +100,9 @@ typedef struct {
 static int roundtrip_set_option(CpContext *context, int argc, char **argv,
                                 int *index, RoundtripArgs *args)
 {
+    if (args == NULL) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     const char *arg = argv[*index];
     const char **slot = NULL;
     if (cp_text_is(arg, "--copy")) {
@@ -342,9 +350,12 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
+    if (argc >= 2 && cp_text_is(argv[1], "check")) {
+        return cp_requirements_cli_run(argc, argv, stdout);
+    }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(&context, "usage",
-            "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>' or --help.");
+            "Use 'copperline inspect <project-dir-or-file>', 'copperline roundtrip <project> --copy <dir>', 'copperline check requirements <file>' or --help.");
     }
     CpInspectRequest request = {NULL, NULL, NULL};
     const char *circuit_json = NULL;
@@ -364,5 +375,8 @@ int copperline_main(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (!cp_platform_output_init()) {
+        return (int)CP_STATUS_INTERNAL;
+    }
     return copperline_main(argc, argv);
 }

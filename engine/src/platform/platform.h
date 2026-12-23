@@ -75,6 +75,10 @@ typedef enum {
     CP_ENV_OVER_LIMIT = 2
 } CpEnvResult;
 
+/* Make a write to a pipe without a reader return an error instead of ending
+ * the process. Call it once at process entry, before any output. Child
+ * processes keep the disposition that the caller of this process selected. */
+bool cp_platform_output_init(void);
 CpFileKind cp_platform_path_kind(const char *path);
 bool cp_platform_canonical(char out[CP_PATH_CAP], const char *path);
 bool cp_platform_is_absolute(const char *path);

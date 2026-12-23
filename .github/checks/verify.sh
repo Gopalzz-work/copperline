@@ -80,7 +80,10 @@ test -f engine/include/copperline/copperline.h
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
   circuit_report.c report.c text.c roundtrip.c \
-  platform/win32.c platform/posix.c; do
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c \
+  platform/list_common.c platform/win32.c platform/posix.c; do
   test -f "engine/src/$src"
 done
 grep -q 'copperline.circuit-json.v1' engine/src/circuit_report.c
@@ -96,6 +99,17 @@ test -f fixtures/inspect-mini/power.kicad_sch
 test -f fixtures/toolchain-recorded.json
 test -f fixtures/synthetic-kicad/share/kicad/template/sym-lib-table
 test -f fixtures/synthetic-kicad/share/kicad/template/fp-lib-table
+test -f fixtures/requirements/requirements-ambiguous.json
+test -f fixtures/requirements/requirements-resolved.json
+test -f fixtures/requirements/requirements-partial.json
+test -f engine/tests/test_json_scan.c
+test -f engine/tests/test_requirements.c
+test -f engine/tests/test_requirements_json.c
+test -f engine/tests/test_requirements_operation.c
+test -f engine/tests/test_requirements_cli.c
+test -f engine/tests/case_requirements_cli.cmake
+test -f engine/tests/test_requirements_fixtures.cmake
+test -f engine/tests/test_requirements_operation_fixtures.cmake
 test -f .github/checks/production-evidence.cmake
 test -f .github/checks/production-evidence-test.cmake
 test -f profiles/kicad-10-builds.json
@@ -152,7 +166,10 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
 fi
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
-  circuit_report.c report.c text.c; do
+  circuit_report.c report.c text.c \
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
     show_local_failure "normal log is missing owned source entry: engine/src/$src"
     exit 1
@@ -173,7 +190,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config)
+  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_requirements_cli unit_json_scan unit_requirements \
+  unit_requirements_json unit_requirements_operation unit_requirements_cli \
+  unit_requirements_fixtures unit_requirements_operation_fixtures)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -192,11 +212,14 @@ rm -rf build/verify
 cmake -S . -B build/verify -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCOPPERLINE_REAL_KICAD_TESTS=ON
 cmake --build build/verify
-jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 14' \
+jq -e '[.[] | select(.file | test("/engine/src/"))] | length >= 22' \
   build/verify/compile_commands.json
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
-  circuit_report.c report.c text.c roundtrip.c; do
+  circuit_report.c report.c text.c roundtrip.c \
+  requirements.c requirements_units.c requirements_eval.c \
+  requirements_trace.c requirements_json.c requirements_operation.c \
+  requirements_report.c requirements_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
 done
 
@@ -235,6 +258,27 @@ jq -e '.schema == "copperline.inspect.v1" and .ok and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json
+requirements_fixture="$(native_dir "$PWD/fixtures/requirements")/requirements-resolved.json"
+(
+  cd "$clean_cwd"
+  env -u KICAD_CLI -u KICAD_SHARE -u COPPERLINE_KICAD_TIMEOUT_MS \
+    PATH="$work/empty" ProgramFiles="$work/empty" \
+    "$exe" check requirements "$requirements_fixture" \
+      --measure PWR-01 nominal 5 V --measure PWR-01 worst_case 5.4 V \
+    > "$work/installed-requirements.json"
+)
+cp "$work/installed-requirements.json" evidence/production/installed-requirements.json
+jq -e '.schema == "copperline.requirements.v1" and
+  .operation == "check_requirements" and .ok and .complete and
+  .counts.requirements == 1 and .counts.fail == 1 and
+  .counts.cases_pass == 1 and .counts.cases_fail == 1 and
+  .counts.cases_not_checked == 1 and
+  .requirements[0].id == "PWR-01" and .requirements[0].state == "fail" and
+  .requirements[0].reason == "above_max" and
+  .requirements[0].cases[0].state == "pass" and
+  .requirements[0].cases[1].state == "fail" and
+  .requirements[0].cases[2].state == "not_checked"' \
+  evidence/production/installed-requirements.json
 (
   cd "$fixture_copy"
   find . -type f -print0 | sort -z | xargs -0 sha256sum
@@ -329,11 +373,12 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 10 and
+jq -e '.ok and (.cases | length) == 11 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mandatory_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
   ([.cases[] | select(.name == "stale_evidence" and .reason == "stale_evidence")] | length) == 1 and

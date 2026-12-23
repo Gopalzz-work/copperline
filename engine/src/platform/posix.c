@@ -443,6 +443,29 @@ bool cp_platform_clock_ms(uint64_t *now)
     return true;
 }
 
+static void broken_pipe_caught(int signal_number)
+{
+    (void)signal_number;
+}
+
+/* Catch SIGPIPE instead of ignoring it. An ignored signal stays ignored after
+ * exec, so kicad-cli would inherit it. A caught signal returns to its default
+ * action. A SIGPIPE that the caller already ignores stays ignored. */
+bool cp_platform_output_init(void)
+{
+    struct sigaction action;
+    if (sigaction(SIGPIPE, NULL, &action) != 0) {
+        return false;
+    }
+    if (action.sa_handler == SIG_IGN) {
+        return true;
+    }
+    action.sa_handler = broken_pipe_caught;
+    action.sa_flags = SA_RESTART;
+    return (bool)(sigemptyset(&action.sa_mask) == 0
+                  && sigaction(SIGPIPE, &action, NULL) == 0);
+}
+
 void cp_platform_sleep_ms(unsigned ms)
 {
     struct timespec request = {0, 0};

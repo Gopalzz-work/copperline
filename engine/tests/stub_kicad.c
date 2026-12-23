@@ -6,6 +6,8 @@
 #else
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 #include "../src/cp_limits.h"
@@ -962,9 +964,89 @@ static int run_version_probe(const char *directory, int argc, char **argv)
     return 2;
 }
 
+#ifndef COPPERLINE_TEST_WINDOWS
+/* Record the SIGPIPE disposition that the engine passed to this child. */
+static bool record_sigpipe(void)
+{
+    char path[CP_PATH_CAP] = {0};
+    if (cp_platform_env_get("COPPERLINE_TEST_SIGPIPE_LOG", path,
+                            sizeof path) != CP_ENV_OK) {
+        return true;
+    }
+    struct sigaction action;
+    if (sigaction(SIGPIPE, NULL, &action) != 0) {
+        return false;
+    }
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fputs(action.sa_handler == SIG_IGN ? "ignored\n" : "default\n",
+                    file) != EOF;
+    if (fclose(file) != 0) {
+        ok = false;
+    }
+    return ok;
+}
+
+static void exec_readerless(int writer, bool ignore, char **command)
+{
+    struct sigaction action = {0};
+    sigset_t pipe_set;
+    action.sa_handler = ignore ? SIG_IGN : SIG_DFL;
+    if (sigaction(SIGPIPE, &action, NULL) == 0 && sigemptyset(&pipe_set) == 0
+        && sigaddset(&pipe_set, SIGPIPE) == 0
+        && sigprocmask(SIG_UNBLOCK, &pipe_set, NULL) == 0 // NOLINT(concurrency-mt-unsafe)
+        && dup2(writer, STDOUT_FILENO) == STDOUT_FILENO
+        && close(writer) == 0 && execv(command[0], command) != 0) {
+        _exit(126);
+    }
+    _exit(125);
+}
+
+/* Run a command whose stdout is a pipe that has no reader. Set the inherited
+ * SIGPIPE disposition so that the result does not depend on the CI host.
+ * Close the read end before the fork. Then the command cannot write while the
+ * parent still holds a reader. Report how the command ended as "exit N" or
+ * "signal N". */
+static int run_readerless(const char *disposition, char **command)
+{
+    bool ignore = cp_text_is(disposition, "ignore");
+    int ends[2] = {-1, -1};
+    if ((!ignore && !cp_text_is(disposition, "default")) || pipe(ends) != 0) {
+        return 2;
+    }
+    if (close(ends[0]) != 0) {
+        (void)close(ends[1]);
+        return 2;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        exec_readerless(ends[1], ignore, command);
+    }
+    bool closed = (bool)(close(ends[1]) == 0);
+    int status = 0;
+    if (pid < 0 || waitpid(pid, &status, 0) != pid || !closed) {
+        return 2;
+    }
+    char line[32] = {0};
+    CpText text;
+    cp_text_init(&text, line, sizeof line);
+    cp_text_add(&text, WIFEXITED(status) ? "exit " : "signal ");
+    cp_text_uint(&text, (unsigned long long)(unsigned int)(WIFEXITED(status)
+        ? WEXITSTATUS(status) : WTERMSIG(status)));
+    return (bool)(!text.failed && print_line(line) == 0) ? 0 : 2;
+}
+#endif
+
 static int run_stub(const char *directory, int argc, char **argv)
 {
     int status = 0;
+#ifndef COPPERLINE_TEST_WINDOWS
+    if (!record_sigpipe()) {
+        return 2;
+    }
+#endif
     if (run_control_modes(directory, argv[0], argc, argv, &status)) {
         return status;
     }
@@ -997,6 +1079,11 @@ int main(int argc, char **argv)
         cp_platform_sleep_ms(30000U);
         return 0;
     }
+#ifndef COPPERLINE_TEST_WINDOWS
+    if (argc >= 4 && cp_text_is(argv[1], "--readerless-pipe")) {
+        return run_readerless(argv[2], argv + 3);
+    }
+#endif
     char directory[CP_PATH_CAP];
     if (!cp_path_dirname(directory, argv[0])) {
         if (fputs("Stub cannot resolve its directory.\n", stderr) == EOF) {

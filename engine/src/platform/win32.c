@@ -659,6 +659,12 @@ bool cp_platform_clock_ms(uint64_t *now)
     return true;
 }
 
+/* Windows has no SIGPIPE. A write to a closed pipe already returns an error. */
+bool cp_platform_output_init(void)
+{
+    return true;
+}
+
 void cp_platform_sleep_ms(unsigned ms)
 {
     Sleep((DWORD)ms);

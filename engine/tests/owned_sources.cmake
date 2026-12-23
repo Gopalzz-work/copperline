@@ -15,6 +15,14 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/circuit_report.c
   engine/src/report.c
   engine/src/text.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
 )

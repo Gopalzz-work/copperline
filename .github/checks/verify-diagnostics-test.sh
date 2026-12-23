@@ -79,7 +79,11 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
   installed_roundtrip_real_kicad unit_cmake_config \
-  installed_posix_descriptors unit_posix_faults)
+  installed_posix_descriptors unit_posix_faults \
+  installed_requirements_cli unit_json_scan unit_requirements \
+  unit_requirements_json unit_requirements_operation \
+  unit_requirements_cli unit_requirements_fixtures \
+  unit_requirements_operation_fixtures)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -108,7 +112,10 @@ write_pass_logs() {
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
     json_parse.c json_scan.c circuit_json.c circuit_graph.c \
     circuit_inspect.c circuit_report.c report.c text.c \
-    platform/win32.c platform/posix.c \
+    requirements.c requirements_units.c requirements_eval.c \
+    requirements_trace.c requirements_json.c requirements_operation.c \
+    requirements_report.c requirements_cli.c \
+    platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
