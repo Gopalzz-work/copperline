@@ -1,5 +1,4 @@
-# Shared steps of the two cases with recorded answers of KiCad 10.0.9. The case
-# sets base.
+# Shared steps of the two cases with recorded answers. The case sets base.
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/schematic_helpers.cmake" NO_POLICY_SCOPE)

@@ -20,6 +20,7 @@
 - The layout style `detail` and `copperline relayout` give a new sheet and an existing sheet functional groups and aligned channels for ticket #14. See [schematic layout](schematic-layout.md) and [layout change](relayout-cli.md). The hosted checks of the exact candidate and human review are pending.
 - Read-only `copperline check rails` checks current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences from a reviewed rail model for ticket #18. See [rail check](rail-check.md). `engine/src/rail.h` gives the results, the margins and the dependencies of each result for #19, #20, #22, #25 and #26. The hosted checks of the exact candidate and human review are pending.
 - `copperline check schematic` and `copperline check upgrade` compare what KiCad reads with a reviewed expectation, or a project with its upgrade, for ticket #16. See [schematic check](schematic-check.md). `check upgrade` gives #17 one summary and the state of the adoption. `kicad_run.h` runs KiCad privately for #20, `snapshot.h` has the parts, pins and nets, and the report has the hashes of the inputs for #25 and #26. The hosted checks of the exact candidate and human review are pending.
+- The plan can select an overview with functional blocks and traceable paths for ticket #13. See [schematic overview](schematic-overview.md). Hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

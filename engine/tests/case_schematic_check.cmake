@@ -1,5 +1,5 @@
-# Ticket #16 without KiCad: the stub gives recorded answers of KiCad 10.0.9. The
-# case changes one answer or one input at a time.
+# Ticket #16 without KiCad: the stub gives answers that were recorded with
+# KiCad 10.0.8 and have the version text of 10.0.9. The case changes one answer or one input at a time.
 cmake_policy(SET CMP0054 NEW)
 set(base "${WORK}/schematic-check")
 include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)

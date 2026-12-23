@@ -276,20 +276,40 @@ This section records the additions of ticket #16. It does not claim approval.
 - **Correction 2:** the state of a unit is that of its symbol and of the sheets above it, and a rule area that can change it stops the check. KiCad 10.0.8 showed that an area around a sheet symbol has no effect on the parts in the sheet. The loops over the sheets above a unit and over the fields of an object have the number of sheets and of fields as their limit. There is no new source file.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
 
-## Tickets #14, #16 and #18 together
+## Tickets #13, #14, #16 and #18 together
 
 The sections above count each ticket alone. This section has the numbers after the merge. It does not claim approval.
 
 | Item | Inventory | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 144 | 112 with ticket #14, 14 of ticket #18 and 18 of ticket #16 |
-| Headers | 98 | 81 with ticket #14, 4 of ticket #18 and 13 of ticket #16 |
-| Owned static and coverage sources | 143 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 150 | 118 with tickets #13 and #14, 14 of ticket #18 and 18 of ticket #16 |
+| Headers | 100 | 83 with tickets #13 and #14, 4 of ticket #18 and 13 of ticket #16 |
+| Owned static and coverage sources | 149 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Static storage:** the operation objects of the command have about 1,045 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this.
 - **Stack:** the deepest path of the command line has 30,168 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library).
 - **MCP:** `check_rails` has the operation number 6 and `check_schematic` has 7. The server has eight tools.
 - **Fuzzing:** `fuzz_replay` has 31 modes.
+
+## Ticket #13 inventory and evidence
+
+This section records the additions of ticket #13. It does not claim approval.
+
+| Item | Inventory after ticket #13 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 118 | 112 after ticket #14 and 6 from ticket #13: `engine/src/schem_layout_overview.c`, `schem_overview.c`, `schem_overview_order.c`, `schem_overview_index.c`, `schem_overview_parts.c` and `schem_overview_plan.c`. |
+| New headers of ticket #13 | 2 | `schem_overview.h` and `schem_overview_draw.h`. |
+| Owned static and coverage sources | 117 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the overview uses the drawing functions, the page sizes and the layout check of the shared boundary. It writes no file and reads no file.
+- **Separate proof:** the drawing cannot change the circuit without a refusal. `schem_layout_check.c` examines the contacts of the drawing, and `schem_verify.c` reads the staged files and compares their nets with the design.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The search for the order of the blocks has a budget of 40000000 steps and reports when it stops early. The other loops use the length of a bounded array.
+- **Stack:** the largest frame of the new sources is 1392 bytes (GCC 13.3.0, `-O3`), in `draw_sheet`. The paths of the call graph were not measured again.
+- **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
+- **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
+- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
+- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.9 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
 ## Human review record
 

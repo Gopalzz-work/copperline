@@ -103,6 +103,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_layout_side.c
   engine/src/schem_layout_path.c
   engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c

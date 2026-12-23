@@ -119,6 +119,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_layout_side.c
   engine/src/schem_layout_path.c
   engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -530,7 +536,8 @@ if(BUILD_TESTING)
     LABELS "production;unit;mandatory")
 
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout schematic-path relayout)
+      schematic-layout schematic-path
+      schematic-overview relayout)
     string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
     add_executable(copperline-${_schematic_test}-tests
       engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
@@ -636,7 +643,8 @@ if(BUILD_TESTING)
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout schematic-path relayout)
+      schematic-layout schematic-path
+      schematic-overview relayout)
     string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
@@ -959,7 +967,7 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 600
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers detail check)
+    foreach(_real_case IN ITEMS kicad local numbers detail overview check)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
