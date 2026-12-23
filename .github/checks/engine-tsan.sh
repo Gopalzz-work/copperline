@@ -113,7 +113,8 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_C_COMPILER="${CC:-clang}" \
   -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
 junit="$out/junit.xml"
 export TSAN_OPTIONS="halt_on_error=1"

@@ -1,0 +1,5 @@
+# copperline.variation-samples.v1 study=fnv1a64:0123456789abcdef bench=fnv1a64:0123456789abcdef requirements=fnv1a64:0123456789abcdef models=fnv1a64:0123456789abcdef design=fnv1a64:0123456789abcdef kicad=KiCad%2010.0.8 solver=ngspice%2042 generator=splitmix64-counter-1 engine=0.1.0 requested=3 executed=1 parameters=2
+sample,state,reason,measured,measured_unit,margin,margin_unit,R201[kohm],R202[kohm]
+1,pass,none,2.504189,V,0.095811,V,9.977395,10.011085
+2,not_checked,not_run,,,,,10.012345,9.987654
+3,not_checked,not_run,,,,,,

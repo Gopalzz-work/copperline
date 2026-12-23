@@ -1,0 +1,112 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPS-LDO-ADJ",
+  "source": {
+    "title": "Copperline synthetic adjustable regulator, not a data sheet",
+    "locator": "docs/stress-check.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000005704"
+  },
+  "package": {
+    "name": "TEST-4",
+    "terminal_count": 4,
+    "pitch_mm": 1.27,
+    "body_mm": null,
+    "numbering": "other",
+    "evidence": "Page 9"
+  },
+  "libraries": {"symbols": "10.0.9", "footprints": "10.0.9"},
+  "symbols": {"names": [], "generic": []},
+  "footprint": "Copperline_Test:regulator",
+  "model": {"applicable": false, "reason": "Test record"},
+  "pin_evidence": "Page 8",
+  "pins": [
+    {
+      "number": "1",
+      "function": "IN",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["1"]
+    },
+    {
+      "number": "2",
+      "function": "GND",
+      "type": "power_in",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["2"]
+    },
+    {
+      "number": "3",
+      "function": "OUT",
+      "type": "power_out",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["3"]
+    },
+    {
+      "number": "4",
+      "function": "FB",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": ["4"]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "input voltage",
+        "conditions": "full load",
+        "min": 4,
+        "max": 10,
+        "unit": "V",
+        "evidence": "Page 3, table 2"
+      },
+      {
+        "parameter": "output current",
+        "conditions": "full load",
+        "max": 300,
+        "unit": "mA",
+        "evidence": "Page 3, table 2"
+      },
+      {
+        "parameter": "junction temperature",
+        "conditions": "full load",
+        "min": -40,
+        "max": 125,
+        "unit": "degC",
+        "evidence": "Page 3, table 2"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "input voltage",
+        "conditions": "any",
+        "min": -0.3,
+        "max": 12,
+        "unit": "V",
+        "evidence": "Page 2, table 1"
+      },
+      {
+        "parameter": "feedback voltage",
+        "conditions": "any",
+        "min": -0.3,
+        "max": 6,
+        "unit": "V",
+        "evidence": "Page 2, table 1"
+      }
+    ]
+  }
+}

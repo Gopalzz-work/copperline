@@ -98,6 +98,17 @@ The distance from a value to its limit in the worst case. A negative margin is a
 **Limiting part**:
 The part and pin that set the limit of a result.
 
+**Stress model**:
+The input that states the ambient temperature, the derating policy, the limits of each part, the protection parts and the faults of a circuit, with evidence and a review for each statement.
+_Avoid_: Simulation model
+
+**Derated limit**:
+The limit of a part after its manufacturer curve and the project policy. It is not above the nominal rating.
+_Avoid_: Absolute maximum
+
+**Withstand voltage**:
+The voltage that a pin survives during a fault. It is not an operating limit.
+
 **Coincident peaks**:
 Peak currents that occur at the same time. Each rail states whether its peaks can coincide.
 
@@ -106,6 +117,21 @@ Current that a signal pin gives to a part that has no supply.
 
 **Stale review**:
 A review of a statement that changed later. It does not support a result.
+
+**Constraint model**:
+The input that states the net classes, the budgets, the calculation methods, the distances and the obligations of a layout, with evidence and a review for each statement.
+_Avoid_: Design rules, rule file
+
+**Process profile**:
+The limits and the price preferences of one revision of a board process.
+_Avoid_: Fabrication rules
+
+**Price preference**:
+A value that costs less. It has an effect on the defaults of the router and is never a limit.
+
+**Obligation**:
+A requirement for the layout that the engine records and does not check. It names the check or the person that closes it.
+_Avoid_: Rule, constraint
 
 **Part binding**:
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.

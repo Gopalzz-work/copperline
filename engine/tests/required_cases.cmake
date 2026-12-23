@@ -92,6 +92,21 @@ set(CP_MANDATORY_CASES_COMMON
   unit_tx_faults
   installed_tx
   unit_kicad_readers
+  unit_pcb
+  installed_constraints
+  unit_sim_result
+  unit_system_sim
+  unit_system_omc
+  unit_system_report
+  installed_system_simulation
+  unit_spice_data
+  unit_spice_bench
+  installed_simulate_circuit
+  unit_vary_math
+  unit_vary_study
+  installed_simulate_variation
+  unit_stress
+  installed_stress_check
   unit_sheet_merge
   unit_upgrade
   installed_upgrade
@@ -118,6 +133,9 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_overview
   installed_relayout_real_kicad
   installed_schematic_real_check
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
   installed_eval_real_kicad
   installed_upgrade_real_kicad
   installed_native_real_kicad
@@ -129,13 +147,17 @@ set(CP_MANDATORY_CASES_WINDOWS
   unit_win32_faults
 )
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
-# real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
+# real KiCad cases and the real ngspice case. Portable, sanitizer, coverage and
+# TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
   installed_eval_real_kicad installed_upgrade_real_kicad
   installed_native_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
@@ -145,5 +167,8 @@ list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
   installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
+  installed_constraints_real_kicad
+  installed_simulate_real
+  installed_variation_real
   installed_eval_real_kicad installed_upgrade_real_kicad
   installed_native_real_kicad)

@@ -1,0 +1,122 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "constraint-board",
+  "circuit": "board.circuit.json",
+  "parts": [
+    {
+      "id": "resistor",
+      "record": "resistor.json"
+    }
+  ],
+  "components": [
+    {
+      "component": "c_j1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_f1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_u1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_u2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_u3",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_c1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_r1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_r2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_r3",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_r4",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true
+    },
+    {
+      "component": "c_l1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true,
+      "reference": "R11"
+    },
+    {
+      "component": "c_l2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true,
+      "reference": "R12"
+    },
+    {
+      "component": "c_x1",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true,
+      "reference": "R21"
+    },
+    {
+      "component": "c_x2",
+      "part": "resistor",
+      "value": "10k",
+      "fitted": true,
+      "reference": "R22"
+    }
+  ],
+  "sheets": [
+    {
+      "instances": [
+        "/LEFT",
+        "/RIGHT"
+      ],
+      "file": "sense",
+      "title": "Voltage sense",
+      "labels": [
+        {
+          "name": "SENSE",
+          "component": "R1",
+          "pin": 2
+        }
+      ]
+    }
+  ],
+  "power_flags": [
+    "V24",
+    "GND"
+  ]
+}
