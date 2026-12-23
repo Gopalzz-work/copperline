@@ -45,12 +45,19 @@ Each tool calls the same engine function as the command. It does not start the c
 | `check_requirements` | `file`, optional `measurements` and `resolution` | `copperline check requirements <file>` with `--measure` and `--resolve` |
 | `check_part` | `record`, optional `reviewed` and `open_symbols` | `copperline check part <record>` with `--reviewed` and `--open-symbols` |
 | `check_schematic` | `project`, `expectation` | `copperline check schematic <project> --expect <expectation>` |
+| `lookup_net` | `project`, `name`, optional `revision` and `full` | `copperline lookup <project> --net <name>` with `--revision` |
+| `preview_value` | `project`, `sheet`, `reference`, `value`, optional `revision` and `full` | `copperline preview <project> --sheet <sheet> --reference <reference> --value <value>` with `--revision` |
+| `preview_block` | `project`, `sheet`, `reference`, optional `revision` and `full` | `copperline preview <project> --sheet <sheet> --reference <reference> --place` with `--revision` |
 
 Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md) and [part evidence](part-evidence.md) for their rules.
 
 The report of each project inspection has the KiCad installations found, the recorded and the selected profile, the supported operations and the recovery step for a failure. These data are the same through both interfaces. Neither interface changes the KiCad version, installs software or gives a confirmation for a person.
 
 The server refuses an argument that it does not know. It does not ignore it.
+
+### Fast tools
+
+`lookup_net`, `preview_value` and `preview_block` keep the project in memory between the calls. A repeated call starts no KiCad process, and it gives the same report as a full computation. Each other tool computes everything in each call. `full` forgets the kept data first. A preview changes no file and is not a verification: `complete` is `false`, and each external check is an open item. See [fast lookups and previews](native-previews.md).
 
 ### Operations that are not supported
 
@@ -81,6 +88,7 @@ The member `structuredContent` and the text block contain the same object with t
 | `miss_basis` | What a confirmed miss of `check_part` rests on: `proved_differences`, or `reviewed_rejection` for the statement of a reviewer. In each other case it is `null`. |
 | `open_symbol_count` | The number of stock symbols that no proof rules out, also when the report was omitted. It is `null` when no search ran. |
 | `report_bytes`, `report_limit_bytes`, `report_truncated` | The full size of the report, the limit, and `true` when the report did not fit |
+| `session` | What a fast tool took from memory: see [session](native-previews.md#session). `null` for each other tool. |
 | `error` | `category`, `reason`, `message` and `recovery` of an operation that failed, or `null` |
 | `report_omitted` | `reason`, `message` and `recovery` when the report is not in the result, or `null`. The reason is `report_limit` or `invalid_report`. |
 | `report` | The report of the command, byte for byte, or `null` |

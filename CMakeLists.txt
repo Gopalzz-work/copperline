@@ -560,6 +560,17 @@ if(BUILD_TESTING)
   add_executable(copperline-bench-fixture engine/bench/fixture.c)
   set_target_properties(copperline-bench-fixture PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  if(UNIX)
+    add_executable(copperline-session-bench engine/bench/session_bench.c)
+    target_link_libraries(copperline-session-bench PRIVATE copperline_core)
+    if(APPLE)
+      target_compile_definitions(copperline-session-bench PRIVATE _DARWIN_C_SOURCE)
+    else()
+      target_compile_definitions(copperline-session-bench PRIVATE _XOPEN_SOURCE=700)
+    endif()
+    set_target_properties(copperline-session-bench PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  endif()
   add_executable(copperline-session-tests
     engine/tests/test_session.c engine/src/session.c)
   target_include_directories(copperline-session-tests PRIVATE

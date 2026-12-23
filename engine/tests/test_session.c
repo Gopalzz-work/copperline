@@ -470,7 +470,13 @@ static void pass(TestState *state, size_t which)
             step % 2U == 0U ? value_of(sheet, reference, "47k")
                             : block_of(sheet, reference)};
         for (size_t i = 0U; i < (size_t)ANSWERS; ++i) {
-            requests[i].session.full = which == 1U;
+            /* The version calls of KiCad take most of a full run, so only
+             * some steps have them. The others forget both projects. */
+            requests[i].session.full = which == 1U && step % 5U < 2U;
+            cp_session()->models[0].ready =
+                which == 0U && cp_session()->models[0].ready;
+            cp_session()->models[1].ready =
+                which == 0U && cp_session()->models[1].ready;
             ask(state, &requests[i], &passes[which][step][i]);
         }
     }
@@ -495,8 +501,9 @@ static void test_random(TestState *state)
             /* A failed read leaves no project in a full run. */
             check_cond(state, full->model[0] == '\0'
                        || strcmp(warm->model, full->model) == 0, label);
-            check_cond(state, full->work.files_reused <= (size_t)FILES
-                       && full->work.installations_reused == 0U, label);
+            check_cond(state, step % 5U >= 2U
+                       || (full->work.files_reused == 0U
+                           && full->work.installations_reused == 0U), label);
             check_cond(state, step == 0U
                        || (warm->work.installations_checked == 0U
                            && warm->work.installations_reused > 0U
