@@ -14,6 +14,7 @@ enum {
     CP_SPICE_MAX_TEXT = 1048576,
     CP_SPICE_MAX_DEFINITIONS = 256,
     CP_SPICE_MAX_TERMINALS = 4096,
+    CP_SPICE_MAX_NAMES = 4096,
     CP_SPICE_NAME_CAP = 64,
     CP_SPICE_STATEMENT_CAP = 8192,
     CP_SPICE_NONE = -1
@@ -38,11 +39,21 @@ typedef struct {
     size_t terminal_count;
 } CpSpiceDefinition;
 
+/* A name of a parameter, a function, or a model in a subcircuit. */
+typedef struct {
+    char name[CP_SPICE_NAME_CAP];
+    bool model;
+} CpSpiceName;
+
+/* names has the global parameters and functions of all files, and then the
+ * names of the open subcircuit. */
 typedef struct {
     CpSpiceDefinition definitions[CP_SPICE_MAX_DEFINITIONS];
     size_t definition_count;
     char terminals[CP_SPICE_MAX_TERMINALS][CP_SPICE_NAME_CAP];
     size_t terminal_count;
+    CpSpiceName names[CP_SPICE_MAX_NAMES];
+    size_t name_count;
     char text[CP_SPICE_MAX_TEXT];
     size_t length;
     char statement[CP_SPICE_STATEMENT_CAP];

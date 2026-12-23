@@ -19,6 +19,8 @@ typedef struct {
     size_t used;
     /* The open subcircuit, or CP_SPICE_NONE. */
     int open;
+    /* The first name of the open subcircuit, or 0 for the global names. */
+    size_t scope;
 } Reader;
 
 /* A word of the statement. */
@@ -325,6 +327,90 @@ static bool check_words(Reader *r)
     return true;
 }
 
+/* Names */
+
+static bool repeated(Reader *r)
+{
+    return refuse(r, "repeated_model",
+        "The model files have more than one definition with this name.");
+}
+
+/* Keep a name of the current scope. For a second definition of a parameter or
+ * a function, ngspice silently uses the last one, also for the lines before
+ * it. A name of a subcircuit can hide a global name. */
+static bool keep_name(Reader *r, const Word *word, bool model)
+{
+    CpSpiceLibrary *l = r->library;
+    char name[CP_SPICE_NAME_CAP];
+    if (!take_name(word, name)) {
+        return malformed(r,
+            "The name of a parameter, a function or a model is not valid.");
+    }
+    for (size_t i = r->scope; i < l->name_count; ++i) {
+        if (l->names[i].model == model && cp_text_is(l->names[i].name, name)) {
+            return repeated(r);
+        }
+    }
+    if (l->name_count >= (size_t)CP_SPICE_MAX_NAMES) {
+        return limit(r);
+    }
+    (void)cp_copy(l->names[l->name_count].name, sizeof l->names[0].name, name);
+    l->names[l->name_count].model = model;
+    l->name_count++;
+    return true;
+}
+
+/* True for the = of an assignment, and not for ==, <=, >= or !=. */
+static bool is_assignment(const char *text, size_t at)
+{
+    return (bool)(text[at] == '=' && text[at + 1U] != '='
+                  && (at == 0U || !in_list("=<>!", text[at - 1U])));
+}
+
+static size_t skip_back(const char *text, size_t from, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    while (at > from && text[at - 1U] == ' ') {
+        at--;
+    }
+    return at;
+}
+
+/* The name before the = at a position: a in a=1, and f in f(x)=1. */
+static Word name_before(const char *text, size_t from, size_t at) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    size_t end = skip_back(text, from, at);
+    if (end > from && text[end - 1U] == ')') {
+        while (end > from && text[end - 1U] != '(') {
+            end--;
+        }
+        end = skip_back(text, from, end > from ? end - 1U : from);
+    }
+    size_t start = end;
+    while (start > from && !in_list(" ,(){}'=:", text[start - 1U])) {
+        start--;
+    }
+    const Word word = {&text[start], end - start};
+    return word;
+}
+
+/* Keep the name of each assignment of the statement. */
+static bool keep_assignments(Reader *r, size_t from, size_t *count)
+{
+    const char *text = r->library->statement;
+    *count = 0U;
+    for (size_t i = from; text[i] != '\0'; ++i) {
+        if (!is_assignment(text, i)) {
+            continue;
+        }
+        const Word word = name_before(text, from, i);
+        if (!keep_name(r, &word, false)) {
+            return false;
+        }
+        (*count)++;
+    }
+    return true;
+}
+
 /* Definitions */
 
 static CpSpiceDefinition *define(Reader *r, const char *name, CpSpiceType type)
@@ -332,8 +418,7 @@ static CpSpiceDefinition *define(Reader *r, const char *name, CpSpiceType type)
     CpSpiceLibrary *l = r->library;
     for (size_t i = 0U; i < l->definition_count; ++i) {
         if (cp_text_is(l->definitions[i].name, name)) {
-            (void)refuse(r, "repeated_model",
-                "The model files have more than one definition with this name.");
+            (void)repeated(r);
             return NULL;
         }
     }
@@ -393,6 +478,7 @@ static bool open_subcircuit(Reader *r, size_t position)
 {
     const char *text = r->library->statement;
     char name[CP_SPICE_NAME_CAP];
+    size_t count = 0U;
     Word word = next_word(text, &position);
     if (r->open != CP_SPICE_NONE) {
         return refuse(r, "unsupported_model",
@@ -401,6 +487,7 @@ static bool open_subcircuit(Reader *r, size_t position)
     if (!take_name(&word, name)) {
         return malformed(r, "The name of a subcircuit is not valid.");
     }
+    const size_t from = position;
     CpSpiceDefinition *d = define(r, name, CP_SPICE_SUBCIRCUIT);
     if (d == NULL) {
         return false;
@@ -419,7 +506,9 @@ static bool open_subcircuit(Reader *r, size_t position)
         return malformed(r, "A subcircuit has no terminal.");
     }
     r->open = (int)(r->library->definition_count - 1U);
-    return emit_text(r, text, '\n');
+    r->scope = r->library->name_count;
+    return (bool)(keep_assignments(r, from, &count)
+                  && emit_text(r, text, '\n'));
 }
 
 static bool close_subcircuit(Reader *r, size_t position)
@@ -433,7 +522,61 @@ static bool close_subcircuit(Reader *r, size_t position)
         return malformed(r, ".ends does not agree with .subckt.");
     }
     r->open = CP_SPICE_NONE;
+    r->library->name_count = r->scope;
+    r->scope = 0U;
     return emit_text(r, text, '\n');
+}
+
+/* The levels of each type that ngspice 42 has and that write no file. Each
+ * other level is refused: BSIM and SOI models write a file with a fixed name
+ * in the working directory, and ngspice silently uses another level for some
+ * unknown ones. */
+static const char *levels_of(const Word *type)
+{
+    static const struct {
+        const char *type;
+        const char *levels;
+    } rules[] = {{"nmos", "12369"}, {"pmos", "12369"}, {"npn", "149"},
+                 {"pnp", "149"}, {"njf", "12"}, {"pjf", "12"}, {"d", "13"}};
+    for (size_t i = 0U; i < sizeof rules / sizeof rules[0]; ++i) {
+        if (word_is(type, rules[i].type)) {
+            return rules[i].levels;
+        }
+    }
+    return "1";
+}
+
+/* True for a level that is one permitted digit. at is after the word level. */
+static bool level_ok(const char *text, size_t at, const char *levels) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const size_t start = at;
+    while (in_list(" =", text[at])) {
+        at++;
+    }
+    return (bool)(at > start && in_list(levels, text[at])
+                  && (text[at + 1U] == '\0' || in_list(" ,)", text[at + 1U])));
+}
+
+/* ngspice finds the text level at any place of the model. So each one must be
+ * the parameter, with a permitted level. */
+static bool check_level(Reader *r, const Word *type, size_t position)
+{
+    static const char level[] = "level";
+    const size_t length = sizeof level - 1U;
+    const char *text = r->library->statement;
+    for (size_t i = position; text[i] != '\0'; ++i) {
+        size_t k = 0U;
+        while (k < length && text[i + k] == level[k]) {
+            k++;
+        }
+        if (k == length
+            && (!in_list(" ,(", text[i - 1U])
+                || !level_ok(text, i + k, levels_of(type)))) {
+            return refuse(r, "unsupported_model",
+                "The level of a model is not one of the permitted numbers.");
+        }
+    }
+    return true;
 }
 
 /* The type is before a parenthesis, as in d(is=1n), or a word. */
@@ -465,15 +608,48 @@ static bool add_model(Reader *r, size_t position)
                       "The type of this model is not supported.");
     }
     /* A model in a subcircuit has no meaning outside it. */
-    return (bool)((r->open != CP_SPICE_NONE || define(r, name, kind) != NULL)
+    return (bool)(check_level(r, &type, position)
+                  && (r->open != CP_SPICE_NONE ? keep_name(r, &word, true)
+                                               : define(r, name, kind) != NULL)
                   && emit_text(r, text, '\n'));
+}
+
+static bool add_parameters(Reader *r, size_t position)
+{
+    size_t count = 0U;
+    if (!keep_assignments(r, position, &count)) {
+        return false;
+    }
+    return count > 0U ? emit_text(r, r->library->statement, '\n')
+        : malformed(r, "A statement has no parameter with a value.");
+}
+
+/* .func name(arguments) {expression} */
+static bool add_function(Reader *r, size_t position)
+{
+    const char *text = r->library->statement;
+    size_t end = position;
+    while (text[end] == ' ') {
+        end++;
+    }
+    Word word = {&text[end], 0U};
+    while (text[end] != '\0' && text[end] != ' ' && text[end] != '(') {
+        end++;
+        word.count++;
+    }
+    while (text[end] == ' ') {
+        end++;
+    }
+    if (text[end] != '(') {
+        return malformed(r, "A function has no list of arguments.");
+    }
+    return (bool)(keep_name(r, &word, false) && emit_text(r, text, '\n'));
 }
 
 static bool add_command(Reader *r)
 {
     static const char *const includes[] = {".include", ".inc", ".incl", ".lib",
                                            ".endl"};
-    static const char *const plain[] = {".param", ".func"};
     const char *text = r->library->statement;
     size_t position = 0U;
     const Word word = next_word(text, &position);
@@ -486,9 +662,11 @@ static bool add_command(Reader *r)
     if (word_is(&word, ".model")) {
         return add_model(r, position);
     }
-    if (word_in(&word, plain, sizeof plain / sizeof plain[0])) {
-        return next_word(text, &position).count > 0U ? emit_text(r, text, '\n')
-            : malformed(r, "A statement has no content.");
+    if (word_is(&word, ".param")) {
+        return add_parameters(r, position);
+    }
+    if (word_is(&word, ".func")) {
+        return add_function(r, position);
     }
     return word_in(&word, includes, sizeof includes / sizeof includes[0])
         ? refuse(r, "external_include", "A model must not read another file.")
@@ -516,10 +694,12 @@ static bool add_element(Reader *r)
     if (!take_name(&first, name)) {
         return malformed(r, "The name of an element is not valid.");
     }
-    while (count < 3U && next_word(text, &position).count > 0U) {
+    /* ngspice ignores a resistor, capacitor or inductor without a value. */
+    const size_t needed = in_list("rcl", text[0]) ? 4U : 3U;
+    while (count < needed && next_word(text, &position).count > 0U) {
         count++;
     }
-    return count == 3U ? emit_text(r, text, '\n')
+    return count == needed ? emit_text(r, text, '\n')
                        : malformed(r, "An element is not complete.");
 }
 
@@ -592,6 +772,7 @@ void cp_spice_library_reset(CpSpiceLibrary *library)
     if (library != NULL) {
         library->definition_count = 0U;
         library->terminal_count = 0U;
+        library->name_count = 0U;
         library->length = 0U;
         library->text[0] = '\0';
         library->statement[0] = '\0';
@@ -605,7 +786,7 @@ bool cp_spice_library_add(CpSpiceLibrary *library, size_t file, // NOLINT(bugpro
         return false;
     }
     Reader r = {library, error, text, length, 0U, file, 1U, 1U, 0U,
-                CP_SPICE_NONE};
+                CP_SPICE_NONE, 0U};
     library->statement[0] = '\0';
     if (length > (size_t)CP_SPICE_MAX_FILE) {
         return limit(&r);

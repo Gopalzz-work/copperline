@@ -93,12 +93,24 @@ static void test_accepted(void)
 
 #define SUB(line) ".subckt s a b\n" line "\n.ends\n"
 
+typedef struct {
+    const char *text;
+    const char *reason;
+} Refusal;
+
+static void check_refused(const Refusal *cases, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        check((bool)(!add(cases[i].text)
+                     && strcmp(error.reason, cases[i].reason) == 0
+                     && error.status == CP_STATUS_INPUT), cases[i].text,
+              error.reason);
+    }
+}
+
 static void test_refused(void)
 {
-    static const struct {
-        const char *text;
-        const char *reason;
-    } cases[] = {
+    static const Refusal cases[] = {
         {"*#shell echo x\n", "unapproved_command"},
         {SUB("  *#quit"), "unapproved_command"},
         {".control\nshell x\n.endc\n", "unapproved_command"},
@@ -154,15 +166,78 @@ static void test_refused(void)
         {".param\n", "malformed_model"},
         {".model d1 d\n.model D1 npn\n", "repeated_model"},
         {SUB("R1 a b 1") ".model S d\n", "repeated_model"}};
-    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
-        check((bool)(!add(cases[i].text)
-                     && strcmp(error.reason, cases[i].reason) == 0
-                     && error.status == CP_STATUS_INPUT), cases[i].text,
-              error.reason);
-    }
+    check_refused(cases, sizeof cases / sizeof cases[0]);
     check((bool)(!add("* one\n\n.model a d\n.include x\n")
                  && strncmp(error.message, "Line 4 ", 7U) == 0), "refused",
           error.message);
+}
+
+static void test_refused_names(void)
+{
+    static const Refusal cases[] = {
+        /* ngspice silently uses the last definition. */
+        {".param g=1\n.param G = 2\n", "repeated_model"},
+        {".param g=1 h={g*2} g=3\n", "repeated_model"},
+        {".func f(x) {x}\n.func F(y) {y*2}\n", "repeated_model"},
+        {".param f(x)={x}\n.func f(x) {x*2}\n", "repeated_model"},
+        {SUB(".model dd d(is=1n)\n.model DD d(is=1u)"), "repeated_model"},
+        {SUB(".param g=1\n.param g=2"), "repeated_model"},
+        {SUB(".func f(x) {x}\n.func f(x) {x*2}"), "repeated_model"},
+        {".subckt s a b params: g=1\n.param g=2\n.ends\n", "repeated_model"},
+        {".param g\n", "malformed_model"},
+        {".param =1\n", "malformed_model"},
+        {".param {a=1}\n+ =2\n", "malformed_model"},
+        {".func f\n", "malformed_model"},
+        {".func (x) {x}\n", "malformed_model"},
+        /* ngspice ignores such an element. */
+        {SUB("R1 a b"), "malformed_model"},
+        {SUB("C1 a b"), "malformed_model"},
+        {SUB("L1 a b"), "malformed_model"}};
+    check_refused(cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_refused_levels(void)
+{
+    static const Refusal cases[] = {
+        /* These levels write a file in the working directory, or ngspice does
+         * not have them. */
+        {".model m nmos level=8 version=3.3.0\n", "unsupported_model"},
+        {".model m nmos(LEVEL 49)\n", "unsupported_model"},
+        {".model m pmos (kp=1m level = 54)\n", "unsupported_model"},
+        {".model m nmos level=10\n", "unsupported_model"},
+        {".model m nmos level=08\n", "unsupported_model"},
+        {".model m nmos level=1e1\n", "unsupported_model"},
+        {".model m nmos level=1.0\n", "unsupported_model"},
+        {".model m nmos level={8}\n", "unsupported_model"},
+        {".param l=8\n.model m nmos level='l'\n", "unsupported_model"},
+        {".model m nmos level=1 level=8\n", "unsupported_model"},
+        {".model m nmos xlevel=8\n", "unsupported_model"},
+        {".model m nmos levels=1\n", "unsupported_model"},
+        {".model m nmos level\n", "unsupported_model"},
+        {".model m d(level=99)\n", "unsupported_model"},
+        {".model m npn(level=99)\n", "unsupported_model"},
+        {".model m njf(level=3)\n", "unsupported_model"},
+        {".model m pmf(level=2)\n", "unsupported_model"},
+        {".model m vdmos(level=2)\n", "unsupported_model"},
+        {SUB(".model m nmos level=57"), "unsupported_model"}};
+    check_refused(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* A name of a subcircuit hides a global name, as in ngspice. */
+static void test_names(void)
+{
+    static const char *const texts[] = {
+        ".param g=1 h = {g*2}\n.param k='g==1 ? 2 : 3'\n",
+        ".param g=1\n" SUB(".param g=2") ".param h=3\n",
+        SUB(".model dd d\n.param g=1") ".subckt t a b\n.model dd d\n.param g=1\n.ends\n",
+        ".func f(x) {x}\n" SUB(".func f(x) {x*2}"),
+        ".param level_shift=1\n.subckt level8 a b\nr1 a b 1k\n.ends\n",
+        ".model a nmos level=1\n.model b pmos(level = 3)\n.model c nmos(LEVEL 9)\n",
+        ".model a d(level=3)\n.model b npn(level=4)\n.model c njf(level=2 vto=-1)\n",
+        SUB("V1 a b")};
+    for (size_t i = 0U; i < sizeof texts / sizeof texts[0]; ++i) {
+        check(add(texts[i]), texts[i], error.message);
+    }
 }
 
 /* A model in another file must not get the name of an earlier one. */
@@ -180,6 +255,14 @@ static void test_files(void)
                                        &error)
                  && strcmp(error.reason, "repeated_model") == 0), "files",
           "repeated");
+    /* The last value of a parameter changes the models of each file. */
+    static const char one[] = ".param g0=1\n";
+    static const char two[] = ".param g0=100000\n";
+    check(add(one), "files", "parameter");
+    check((bool)(!cp_spice_library_add(&library, 1U, two, sizeof two - 1U,
+                                       &error)
+                 && strcmp(error.reason, "repeated_model") == 0), "files",
+          "repeated parameter");
 }
 
 static size_t fill(size_t at, char c, size_t count)
@@ -229,6 +312,15 @@ static void test_limits(void)
                  && library.definition_count
                      == (size_t)CP_SPICE_MAX_DEFINITIONS), "limits",
           "definitions");
+    cp_text_init(&text, buffer, sizeof buffer);
+    for (unsigned i = 0U; i <= (unsigned)CP_SPICE_MAX_NAMES; ++i) {
+        cp_text_add(&text, ".param p");
+        cp_text_uint(&text, i);
+        cp_text_add(&text, "=1\n");
+    }
+    check((bool)(!add_buffer(text.len)
+                 && strcmp(error.reason, "limit_exceeded") == 0), "limits",
+          "parameters");
     char name[CP_SPICE_NAME_CAP + 8];
     cp_text_init(&text, name, sizeof name);
     for (unsigned i = 0U; i < (unsigned)CP_SPICE_NAME_CAP; ++i) {
@@ -618,6 +710,9 @@ int main(void)
 {
     test_accepted();
     test_refused();
+    test_refused_names();
+    test_refused_levels();
+    test_names();
     test_files();
     test_limits();
     test_mutations();
