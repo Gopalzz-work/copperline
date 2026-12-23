@@ -184,7 +184,8 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Reference, value, label name, sheet name, title | 512 bytes each. This is 127 characters of any script |
 | Library ID | 256 bytes |
 | Instance path, sheet file path | 512 bytes each |
-| Error message, recovery, summary | 512 bytes each |
+| Error message, summary | 512 bytes each |
+| Recovery text of an error | 4,096 bytes |
 | `.kicad_pro` read | 65536 bytes |
 | Schematic sheet read | 16777216 bytes, maximum 256 sheets |
 | Recorded profile read | 8192 bytes |

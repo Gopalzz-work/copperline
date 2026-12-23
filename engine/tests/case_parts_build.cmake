@@ -89,15 +89,18 @@ foreach(name unit_zz_sample installed_zz_sample)
   endif()
 endforeach()
 cp_step("the help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
-if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\nRead-only")
+if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\n       copperline inspect zz-more <file> --part REF [|] --net NAME\r?\n       copperline inspect zz-more <file> \\[--all\\]\r?\nRead-only")
   message(FATAL_ERROR "The help text does not have the new command:\n${out}")
 endif()
 # The usage error of main.c names each new command one time, without the options.
+# "inspect" is not new, but its new subcommands are.
 execute_process(COMMAND "${base}/build/copperline${EXE_SUFFIX}" zz-unknown
   RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
 string(JSON recovery ERROR_VARIABLE err GET "${out}" error recovery)
 if(NOT result EQUAL 2
-   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] copperline zz-sample <number>$")
+   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] (copperline .* [|] )?copperline zz-sample <number> [|] copperline inspect zz-sample [|] copperline inspect zz-more <file>$"
+   OR recovery MATCHES "copperline inspect <board"
+   OR recovery MATCHES "copperline inspect zz-more.*copperline inspect zz-more")
   message(FATAL_ERROR "The usage error (exit ${result}) is not complete:\n${out}")
 endif()
 

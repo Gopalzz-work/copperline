@@ -19,6 +19,7 @@ set(_cp_functions "")
 set(_cp_next cp_parts_run_none)
 set(_cp_usage "")
 set(_cp_recovery "")
+set(_cp_named "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
@@ -26,9 +27,13 @@ foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
     # The usage error of main.c names its own commands. It must also name each
-    # new one, without the options.
-    if(NOT CP_SHARED_MAIN MATCHES "\"${_cp_name}\"")
-      string(REGEX REPLACE " \\[.*" "" _cp_line "${_cp_line}")
+    # new one, one time and without the options. All leading words are the
+    # command, so "inspect view" is new when main.c has only "inspect".
+    string(REGEX MATCH "^[a-z][a-z0-9_-]*( [a-z][a-z0-9_-]*)*" _cp_words "${_cp_line}")
+    if(NOT _cp_words IN_LIST _cp_named
+       AND NOT CP_SHARED_MAIN MATCHES "copperline ${_cp_words}[^a-z0-9_-]")
+      list(APPEND _cp_named "${_cp_words}")
+      string(REGEX REPLACE " [[|-].*" "" _cp_line "${_cp_line}")
       string(APPEND _cp_recovery " \\\n    \" | copperline ${_cp_line}\"")
     endif()
   endforeach()
