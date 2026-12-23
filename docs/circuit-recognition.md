@@ -63,7 +63,7 @@ A check that measures an obligation gets its objects by role:
 | Memory lane | Subjects: data nets, then the mask net. For matching, plane crossings and ground vias also the strobe nets. |
 | Decoupling | Subject: the capacitor pads. Serves: the supply pin. Reference: the ground net. |
 | Crystal, distance to the chip | Subject and serves alternate: a pad of the crystal, and the pin that it goes to. |
-| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, "away from" names each connector with a reference other than J, P, X, CN or CON. A check finds the others by the reference. |
+| Crystal, other rules | Subjects: the crystal, its load capacitors and its nets. Reference: the ground net. For the distance to connectors, "away from" names each connector with a reference other than J, P, CN or CON, such as USB1 or X1. A check finds the others by the reference. |
 | Sense resistor | Subjects: the two pads of the resistor. Serves: the two pins that measure. |
 | Isolation | Subject: the part. References: the ground of each side, or else a supply, or else the net with the most pads. |
 

@@ -427,7 +427,8 @@ const RecogniseCase recognise_circuits[] = {
      "U1|Package_QFP:LQFP-32|MCU|s1|0|0|0\n" ".1|VSS|power_in|GND\n.5|XIN|input|XI\n.6|XOUT|output|XO\n"
      "Y1|Crystal:Crystal_SMD_3225|16MHz|s1|5000|0|0\n" ".1|1|passive|XI\n.2|2|passive|XO\n"
      "J1|Connector:Conn_01x04|CONN|s1|9000|0|0\n" ".1|1|passive|N1\n.2|2|passive|N2\n.3|3|passive|N3\n"
-     "USB1|Connector_USB:USB_C_Receptacle|USB_C|s1|20000|0|0\n" ".1|1|passive|N4\n.2|2|passive|N5\n.3|3|passive|N6\n",
+     "USB1|Connector_USB:USB_C_Receptacle|USB_C|s1|20000|0|0\n" ".1|1|passive|N4\n.2|2|passive|N5\n.3|3|passive|N6\n"
+     "X1|Connector:Conn_01x04|CONN|s1|30000|0|0\n" ".1|1|passive|N7\n.2|2|passive|N8\n.3|3|passive|N9\n",
      "crystal Y1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
@@ -815,7 +816,7 @@ const RecogniseObjects recognise_objects[] = {
     {"memory with a mask pin that has a second name", CP_OBL_RETURN_GROUND_VIA_DISTANCE,
      "S:/D0 S:/D1 S:/D2 S:/D3 S:/D4 S:/D5 S:/D6 S:/D7 S:/DM S:/DQS_P S:/DQS_N R:GND"},
     {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_CONNECTOR_DISTANCE,
-     "S:Y1 S:XI S:XO A:USB1"},
+     "S:Y1 S:XI S:XO A:USB1 A:X1"},
     {"crystal on a board with a connector that has another reference", CP_OBL_OSCILLATOR_GROUND_GAPS,
      "S:Y1 S:XI S:XO R:GND"}
 };

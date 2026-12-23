@@ -163,7 +163,7 @@ bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part)
 {
     char letters[CP_NAME_CAP];
     reference_letters(c, part, letters);
-    return cp_rc_name_has(letters, " J P X CN CON ");
+    return cp_rc_name_has(letters, " J P CN CON ");
 }
 
 static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *start)

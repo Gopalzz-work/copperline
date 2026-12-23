@@ -91,8 +91,8 @@ uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pa
 
 /* The first pad of the part on a ground net, or CP_BOARD_NONE. */
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
-/* True if the reference is that of a connector for each check: J1, P1, X1, CN1
- * or CON1. */
+/* True if the reference is that of a connector for each check: J1, P1, CN1 or
+ * CON1. X1 can also be a crystal. */
 bool cp_rc_connector_by_name(const CpRcCircuit *c, uint32_t part);
 /* The return net of a signal: the ground net with the most pads of an IC on the
  * net, or else of a connector, or else of the board. CP_BOARD_NONE if the board
