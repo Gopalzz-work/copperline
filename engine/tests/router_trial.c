@@ -6,7 +6,8 @@
  *
  * "job" writes the design file and the settings of Freerouting. Both routers get
  * them. "check" reads the session copperline.ses of one router with the check that
- * the engine uses for Freerouting. Both print one line of JSON.
+ * the engine uses for Freerouting. Both print one line of JSON. "job" also writes
+ * which pads are connected already, for a router without zones.
  *
  * <board> is generated:<seed>:<parts>:<layers>, or a KiCad board that
  * adapters/router-trial prepared. */
@@ -74,9 +75,11 @@ static bool make_board(const char *name, CpError *error)
         return trial_kicad_open(name, &opened, error);
     }
     TrialBoard board = {0U, 0U, 0U};
+    if (strncmp(name, prefix, sizeof prefix - 1U) != 0) {
+        return false;
+    }
     const char *at = name + sizeof prefix - 1U;
-    return (bool)(strncmp(name, prefix, sizeof prefix - 1U) == 0
-                  && number(&at, &board.seed) && number(&at, &board.parts)
+    return (bool)(number(&at, &board.seed) && number(&at, &board.parts)
                   && number(&at, &board.layers) && *at == '\0'
                   && trial_board_make(&board, &made) && cp_dsn_job_check(board_job, error));
 }
@@ -93,6 +96,31 @@ static bool save(const char *directory, const char *name, const CpText *content)
     return (bool)(fclose(file) == 0 && wrote);
 }
 
+/* The pads that are connected without a router, as cp_ses_count joined them: one
+ * number for each pad, equal for connected pads. The pieces of copper of the pads
+ * are first in work.items, in the order of the pads. */
+static bool save_groups(const char *directory, uint32_t connections)
+{
+    char path[CP_PATH_CAP];
+    FILE *file = cp_path_join(path, directory, "groups.json") ? fopen(path, "wb") : NULL;
+    uint32_t item = 0U;
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fprintf(file, "{\"connections\":%u,\"groups\":[", (unsigned)connections) > 0;
+    for (uint32_t pad = 0U; pad < board_job->pad_count; ++pad) {
+        uint32_t root = item;
+        for (uint32_t step = 0U; step < (uint32_t)ITEM_CAP && items[root].parent != root; ++step) {
+            root = items[root].parent;
+        }
+        ok = (bool)(ok && items[item].kind == CP_SES_PAD
+                    && fprintf(file, "%s%u", pad == 0U ? "" : ",", (unsigned)root) > 0);
+        item += board_job->pads[pad].copper_count;
+    }
+    ok = (bool)(ok && fputs("]}\n", file) >= 0);
+    return (bool)(fclose(file) == 0 && ok);
+}
+
 static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
 {
     const CpDsnWork memory = {links, LINK_CAP};
@@ -101,6 +129,9 @@ static int write_job(const char *directory, unsigned timeout_ms, CpError *error)
     char result[CP_PATH_CAP];
     if (!cp_ses_count(board_job, &work, &before, error)) {
         return stop(error->reason, error->message);
+    }
+    if (!save_groups(directory, before.connections)) {
+        return stop("write_failed", "The connected pads cannot be written.");
     }
     cp_text_init(&out, text, sizeof text);
     if (!cp_dsn_write(board_job, &memory, &out, error)) {
@@ -191,8 +222,12 @@ static int check_session(const char *directory, CpError *error)
     CpSesResult result;
     FILE *file = cp_path_join(path, directory, "copperline.ses") ? fopen(path, "rb") : NULL;
     size_t len = file == NULL ? 0U : fread(text, 1U, sizeof text, file);
-    if (file == NULL || fclose(file) != 0 || len == 0U || len == sizeof text) {
-        return stop("router_no_result", "The session cannot be read.");
+    if (file == NULL) {
+        return stop("router_no_result", "The router made no session.");
+    }
+    bool failed = ferror(file) != 0;
+    if (fclose(file) != 0 || failed || len == 0U || len == sizeof text) {
+        return stop("read_failed", "The session cannot be read.");
     }
     if (!cp_ses_read(text, len, board_job, &session, error)
         || !cp_ses_check(board_job, &session, &work, &result, error)) {

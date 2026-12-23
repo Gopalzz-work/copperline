@@ -46,8 +46,8 @@ function pieces(trace) {
   return out;
 }
 
-// "slack" is 5 micrometres: a smaller error can come from the rounding.
-export function ownErrors(problem, traces, slack = 0.005) {
+// "slack" is 0.5 micrometres: a smaller error can come from the rounding.
+export function ownErrors(problem, traces, slack = 0.0005) {
   const count = { overlaps: 0, too_near: 0 };
   for (const trace of traces.filter((item) => !item.isFixed)) {
     for (const piece of pieces(trace)) {

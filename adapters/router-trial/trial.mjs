@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { readDesign } from "./lib/dsn.mjs";
 import { generatedBoard, generatedProject, readSession } from "./lib/board.mjs";
-import { drcOf, newErrors } from "./lib/drc.mjs";
+import { drcOf, newErrors, plainName } from "./lib/drc.mjs";
 import { prepareBoard, withRoutes } from "./lib/kicad.mjs";
 import { judge, summary } from "./lib/judge.mjs";
 
@@ -88,8 +88,16 @@ function tracksOf(directory) {
   return { wires: wires.filter((item) => !item.locked), vias: vias.filter((item) => !item.locked) };
 }
 
+// The name of each net of the design file, as KiCad writes it in a report.
+function boardNets(directory, board, design) {
+  if (!board.endsWith(".kicad_pcb")) return new Map([...design.nets.keys()].map((name) => [name, name]));
+  const { nets } = JSON.parse(readFileSync(join(directory, "names.json"), "utf8"));
+  return new Map(nets.map((name, i) => [`n${i}`, plainName(name)]));
+}
+
 // Put new tracks on the board with its locked copper.
 function kicadCheck(directory, board, design, tracks) {
+  const nets = boardNets(directory, board, design);
   const copper = locked(design);
   const file = join(directory, "board.kicad_pcb");
   if (board.endsWith(".kicad_pcb")) {
@@ -105,22 +113,20 @@ function kicadCheck(directory, board, design, tracks) {
       wires: [...copper.wires, ...tracks.wires], vias: [...copper.vias, ...tracks.vias] }));
     writeFileSync(join(directory, "board.kicad_pro"), generatedProject(design));
   }
-  return drcOf(options.kicad, file);
+  return drcOf(options.kicad, file, new Set(nets.values()));
 }
 
-// The names of the nets for the routers, as KiCad writes them.
 function routedNets(directory, board, design) {
-  const nets = [...design.nets.values()].filter((net) => net.class.routed && net.pins.length > 1)
-    .map((net) => net.name);
-  if (!board.endsWith(".kicad_pcb")) return new Set(nets);
-  const names = JSON.parse(readFileSync(join(directory, "names.json"), "utf8"));
-  return new Set(nets.map((net) => names.nets[Number(net.slice(1))]));
+  const names = boardNets(directory, board, design);
+  return new Set([...design.nets.values()].filter((net) => net.class.routed && net.pins.length > 1)
+    .map((net) => names.get(net.name)));
 }
 
 function runRouter(board, base, name, route) {
   const directory = join(base, name);
   mkdirSync(directory);
-  tool("job", board, directory, String(seconds * 1000));
+  const job = tool("job", board, directory, String(seconds * 1000));
+  if (!job.ok) throw new Error(`${board}: no job for ${name}: ${job.reason}`);
   const run = route(directory);
   const check = existsSync(join(directory, "copperline.ses"))
     ? tool("check", board, directory) : { ok: false, reason: "router_no_result" };

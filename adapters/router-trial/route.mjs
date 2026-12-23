@@ -3,7 +3,7 @@
 //   node route.mjs <directory> <seconds> [normal|wide] [effort]
 //
 // <directory> has copperline.dsn and freerouting.json, the same input that Freerouting
-// gets. The program writes copperline.ses there after a complete result, and always
+// gets, and groups.json, the pads that are connected without a router. The program writes copperline.ses there after a complete result, and always
 // prints one line of JSON. It opens no network connection and reads no other file.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,8 @@ function solve(Solver, problem) {
 async function main() {
   const design = readDesign(readFileSync(join(directory, "copperline.dsn"), "utf8"),
     JSON.parse(readFileSync(join(directory, "freerouting.json"), "utf8")));
-  const { problem, layers, notes } = toRouteJson(design, widths === "wide");
+  const { problem, layers, notes } = toRouteJson(design, widths === "wide",
+    JSON.parse(readFileSync(join(directory, "groups.json"), "utf8")));
   report.notes = notes;
   writeFileSync(join(directory, "problem.json"), JSON.stringify(problem));
   const { AutoroutingPipelineSolver, AUTOROUTER_VERSION } =

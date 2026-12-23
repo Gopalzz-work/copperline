@@ -38,7 +38,8 @@ static bool load(const char *path, char *out, size_t cap, size_t *len)
         return true;
     }
     *len = fread(out, 1U, cap, file);
-    return (bool)(fclose(file) == 0 && *len < cap);
+    bool good = ferror(file) == 0;
+    return (bool)(fclose(file) == 0 && good && *len < cap);
 }
 
 static bool same(CpBoardText name, const char *value, size_t len)

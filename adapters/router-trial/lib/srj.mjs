@@ -2,7 +2,7 @@
 //
 // SimpleRouteJson has one clearance, one via size and rectangles. So the job is
 // converted to limits that are never weaker than those that Freerouting gets.
-import { boxOf, coverPolygon, inside, shapeHas, smallestRectangle }
+import { boxOf, coverPolygon, shapeHas, smallestRectangle }
   from "./shapes.mjs";
 import { TrialError } from "./dsn.mjs";
 
@@ -39,23 +39,22 @@ function viaSize(design, item) {
   return Math.max(0, ...shapes.map((shape) => shape.size));
 }
 
-// The groups of pads of one net that a zone connects already. The check of
-// Copperline counts them in the same way: the position is in the zone outline.
-function zoneGroups(design, net) {
-  const planes = design.planes.filter((plane) => plane.net === net.name);
+// The pads of one net in groups that are connected already: by a zone, by locked
+// copper or because the pads touch. Copperline made the groups for its own count of
+// the missing connections. The number of a pad is the last part of its name.
+function connectedGroups(design, net, joined) {
   const groups = new Map();
   for (const pin of net.pins) {
-    const pad = design.pads.get(pin);
-    const index = planes.findIndex((plane) => pad.shapes.some((s) => s.layer === plane.shape.layer)
-      && inside(pad, plane.shape.points));
-    const key = index < 0 ? pin : `zone ${index}`;
-    groups.set(key, [...(groups.get(key) ?? []), pad]);
+    const key = joined === null ? pin : joined.groups[Number(pin.split("-").at(-1))];
+    if (key === undefined) throw new TrialError("invalid_groups", `The pad ${pin} has no group.`);
+    groups.set(key, [...(groups.get(key) ?? []), design.pads.get(pin)]);
   }
   return [...groups.values()];
 }
 
-// The router has no zones. For a net with a zone, give it only the shortest
-// connections between the groups. All other nets go to it complete.
+// The router has no zones and does not join pads that touch. For a net with
+// connected pads, give it only the shortest connections between the groups. All
+// other nets go to it complete.
 function shortestLinks(groups) {
   const joined = [groups[0]];
   const rest = groups.slice(1);
@@ -77,8 +76,9 @@ function shortestLinks(groups) {
 }
 
 class Builder {
-  constructor(design, wide) {
+  constructor(design, wide, joined) {
     this.design = design;
+    this.joined = joined;
     this.layers = visibleLayers(design);
     this.limits = limitsOf(design, wide);
     this.names = this.layers.map((_, i) => routerLayer(i, this.layers.length));
@@ -122,19 +122,20 @@ class Builder {
     for (const pad of this.design.pads.values()) {
       const grow = this.extra(Math.max(pad.clearance, this.clearanceOf(pad.net)));
       const seen = new Map();
+      const hidden = !pad.shapes.some((shape) => this.layers.includes(shape.layer));
       for (const shape of pad.shapes) {
         const rectangle = shape.kind === "circle"
           ? { ...shape.center, width: shape.size, height: shape.size, degrees: 0 }
           : smallestRectangle(shape.points);
         const key = JSON.stringify(rectangle);
         const known = seen.get(key) ?? { rectangle, round: shape.kind === "circle", layers: [] };
-        // A pad on a hidden layer only, such as a hole, is on all layers.
-        if (this.layers.includes(shape.layer)) known.layers.push(...this.namesOf(shape.layer));
+        // Copper only on hidden layers is on all layers here, so that no via hits it.
+        if (hidden || this.layers.includes(shape.layer)) known.layers.push(...this.namesOf(shape.layer));
         seen.set(key, known);
       }
       for (const { rectangle, round, layers } of seen.values()) {
         if (layers.length > 0) {
-          this.add(rectangle, layers, pad.net, grow, round ? { shape: "circle" } : {});
+          this.add(rectangle, [...new Set(layers)], pad.net, grow, round ? { shape: "circle" } : {});
         }
       }
     }
@@ -152,14 +153,29 @@ class Builder {
     }
   }
 
+  // A locked track on a layer that the router does not see closes all its layers.
+  hiddenWire(wire) {
+    const grow = this.extra(this.clearanceOf(wire.net));
+    wire.points.slice(1).forEach((to, i) => {
+      const from = wire.points[i];
+      this.add({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2,
+        width: Math.hypot(to.x - from.x, to.y - from.y) + wire.width, height: wire.width,
+        degrees: (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI },
+      this.names, wire.net, grow);
+    });
+  }
+
   lockedTraces() {
     const traces = [];
     const add = (net, route) => traces.push({ type: "pcb_trace", isFixed: true,
       pcb_trace_id: `locked${traces.length}`, connection_name: net, connectsTo: [net], route });
     for (const wire of this.design.wires.filter((item) => item.locked)) {
-      const [layer] = this.namesOf(wire.layer);
+      const [layer, ...others] = this.namesOf(wire.layer);
       const width = mm(wire.width + 2 * this.extra(this.clearanceOf(wire.net)));
-      if (!this.layers.includes(wire.layer)) continue;
+      if (others.length > 0 && !this.layers.includes(wire.layer)) {
+        this.hiddenWire(wire);
+        continue;
+      }
       add(wire.net, wire.points.map((p) => ({ route_type: "wire", x: mm(p.x), y: mm(p.y),
         width, layer })));
     }
@@ -198,6 +214,7 @@ class Builder {
 
   connections() {
     const connections = [];
+    let missing = 0;
     const add = (net, name, pads) => {
       const points = pads.map((pad) => this.point(pad)).filter((point) => point !== null);
       if (points.length < pads.length) this.notes.add("pad_without_routing_layer");
@@ -208,12 +225,17 @@ class Builder {
     };
     for (const net of this.design.nets.values()) {
       if (!net.class.routed || net.pins.length < 2) continue;
-      const groups = zoneGroups(this.design, net);
+      const groups = connectedGroups(this.design, net, this.joined);
+      missing += groups.length - 1;
       if (groups.length === net.pins.length) {
         add(net, net.name, groups.flat());
       } else if (groups.length > 1) {
         shortestLinks(groups).forEach((pads, i) => add(net, `${net.name}_link${i}`, pads));
       }
+    }
+    if (this.joined !== null && missing !== this.joined.connections) {
+      throw new TrialError("invalid_groups",
+        `The router would get ${missing} connections, not ${this.joined.connections}.`);
     }
     return connections;
   }
@@ -260,8 +282,10 @@ class Builder {
   }
 }
 
-export function toRouteJson(design, wide = false) {
-  const builder = new Builder(design, wide);
+// joined is the file groups.json of copperline-router-trial. Without it, no pads are
+// connected before routing.
+export function toRouteJson(design, wide = false, joined = null) {
+  const builder = new Builder(design, wide, joined);
   return { problem: builder.build(), layers: builder.layers, notes: [...builder.notes].sort() };
 }
 

@@ -4,7 +4,7 @@
 # Usage: router-trial.sh [<copperline-executable>], which it does not use.
 set -euo pipefail
 
-minimum_tests=12
+minimum_tests=17
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 out="$repo_root/evidence/parts/router-trial"
 rm -rf -- "$out"

@@ -6,7 +6,7 @@ import { parseTree, readDesign } from "../lib/dsn.mjs";
 import { toRouteJson } from "../lib/srj.mjs";
 import { changedLocked, sessionItems, writeSession } from "../lib/ses.mjs";
 import { readSession } from "../lib/board.mjs";
-import { newErrors } from "../lib/drc.mjs";
+import { newErrors, plainName, readReport } from "../lib/drc.mjs";
 import { removeTracks, reservedNets, withRoutes } from "../lib/kicad.mjs";
 import { ownErrors } from "../lib/own.mjs";
 import { judge } from "../lib/judge.mjs";
@@ -49,10 +49,33 @@ test("the second router gets no weaker limit", () => {
   assert.ok(problem.obstacles.some((item) => near(item.width, 2.6) && near(item.height, 1.6)));
 });
 
-test("a zone connects its pads, and the router gets only the other connections", () => {
-  const moved = text.replace("(polygon l1 0 100", "(polygon l0 0 100");
-  const { problem } = toRouteJson(readDesign(moved, settings));
-  assert.deepEqual(problem.connections.map((item) => item.name), ["n0", "n2"]);
+test("the router gets only the connections that are missing", () => {
+  const names = (...joined) => toRouteJson(design, false, ...joined).problem.connections
+    .map((item) => item.name);
+  // The pads c0-1 and c1-5 of net n1 are connected already.
+  assert.deepEqual(names({ connections: 2, groups: [0, 1, 2, 3, 4, 1, 6, 7] }), ["n0", "n2"]);
+  // A net with three pads, two of them connected: one connection from the nearest pad.
+  const three = readDesign(text.replace("(net n0 (pins c0-0 c1-6))", "(net n0 (pins c0-0 c1-6 c1-5))")
+    .replace("(net n1 (pins c0-1 c1-5))", "(net n1 (pins c0-1))"), settings);
+  const { problem } = toRouteJson(three, false, { connections: 2, groups: [0, 1, 2, 3, 4, 5, 5, 7] });
+  assert.deepEqual(problem.connections.map((item) => [item.name,
+    item.pointsToConnect.map((point) => point.pointId)]),
+  [["n0_link0", ["c0-0", "c1-5"]], ["n2", ["c0-2", "c1-4"]]]);
+  assert.throws(() => names({ connections: 2, groups: [0, 1, 2, 3, 4, 5, 6, 7] }), { reason: "invalid_groups" });
+  assert.throws(() => names({ connections: 3, groups: [0, 1] }), { reason: "invalid_groups" });
+});
+
+test("locked copper on a layer without routing closes the layers for the router", () => {
+  const hidden = text.replace(/\(wire \(path l0 ([\d.]+)/, "(wire (path l1 $1");
+  assert.notEqual(hidden, text);
+  const [open, closed] = [text, hidden].map((source) => toRouteJson(readDesign(source, settings)));
+  assert.equal(closed.problem.traces.length, open.problem.traces.length - 1);
+  assert.equal(closed.problem.obstacles.length, open.problem.obstacles.length + 1);
+  const [track] = readDesign(hidden, settings).wires.filter((item) => item.layer === "l1");
+  const box = closed.problem.obstacles.at(-1);
+  assert.deepEqual([box.layers, box.connectedTo], [["top", "bottom"], [track.net]]);
+  assert.ok(near(box.center.x, (track.points[0].x + track.points[1].x) / 2000));
+  assert.deepEqual(closed.notes, ["copper_on_hidden_layer"]);
 });
 
 test("wide gives all tracks the largest width", () => {
@@ -100,7 +123,7 @@ test("a change of locked copper is counted", () => {
 test("a result is complete only without a missing connection and a new error", () => {
   const nets = new Set(["n0"]);
   const run = { router: "x", check: { ok: true, unrouted: 0 }, locked_changed: 0 };
-  const clean = { counts: {}, unconnected: 0, open: [] };
+  const clean = { counts: {}, unconnected: 0, open: [], cut: [] };
   assert.equal(judge(run, clean, nets).complete, true);
   assert.equal(judge(run, null, nets).complete, false);
   assert.equal(judge(run, { ...clean, open: ["n0"] }, nets).complete, false);
@@ -110,9 +133,49 @@ test("a result is complete only without a missing connection and a new error", (
   assert.equal(judge({ ...run, check: { ok: true, unrouted: 0, outside: 2 } }, clean, nets).complete, false);
   const refused = judge({ ...run, check: { ok: false, reason: "session_width" } }, clean, nets);
   assert.deepEqual([refused.complete, refused.failed], [false, { session_width: 1 }]);
-  assert.deepEqual(newErrors({ counts: { clearance: 2 } },
-    { counts: { clearance: 5, tracks_crossing: 1 }, open: [], unconnected: 0 }).counts,
-  { clearance: 3, tracks_crossing: 1 });
+  assert.equal(judge(run, { ...clean, cut: ["clearance"] }, nets).complete, false);
+  assert.deepEqual(judge(run, { ...clean, counts: { solder_mask_bridge: 2 } }, nets).failed,
+    { kicad_solder_mask_bridge: 2 });
+});
+
+const item = (description, x = 0) => ({ description, pos: { x, y: 0 } });
+const error = (type, ...items) => ({ type, items });
+const known = new Set(["SDI/out0", "GND", "A"]);
+const report = (violations, unconnected = []) =>
+  readReport({ violations, unconnected_items: unconnected, kicad_version: "x" }, known);
+
+test("each error that the board did not have is new, also if the number is the same", () => {
+  const old = error("clearance", item("Pad 1 [GND]"), item("Pad 2 [A]", 1));
+  const turned = error("clearance", item("Pad 2 [A]", 1), item("Pad 1 [GND]"));
+  const other = error("clearance", item("Pad 1 [GND]"), item("Track [A]", 2));
+  const thermal = error("starved_thermal", item("Zone [GND]"), item("Pad 1 [GND]"));
+  const added = (before, after) => newErrors(report(before), report(after)).counts;
+  assert.deepEqual(added([old], [turned]), {});
+  assert.deepEqual(added([old], [other]), { clearance: 1 });
+  assert.deepEqual(added([old], [old, old]), { clearance: 1 });
+  assert.deepEqual(added([], [thermal, error("solder_mask_bridge", item("Via [A]"))]),
+    { starved_thermal: 1, solder_mask_bridge: 1 });
+});
+
+test("a list that KiCad cut does not pass", () => {
+  const many = (type, count) => Array.from({ length: count }, (_, i) => error(type, item("Pad", i)));
+  const cut = (before, after) => newErrors(report(...before), report(...after)).cut;
+  assert.deepEqual(cut([many("hole_clearance", 199)], [[]]), ["hole_clearance"]);
+  assert.deepEqual(cut([many("hole_clearance", 198)], [many("clearance", 498)]), []);
+  assert.deepEqual(cut([[]], [many("clearance", 499)]), ["clearance"]);
+  assert.deepEqual(cut([[], many("x", 499)], [[], many("x", 498)]), []);
+  assert.deepEqual(cut([[]], [[], many("x", 499)]), ["unconnected_items"]);
+});
+
+test("an open net is found by the name that KiCad writes in its report", () => {
+  assert.equal(plainName("SDI{slash}out0"), "SDI/out0");
+  assert.equal(plainName("{brace}slash}{other}"), "{slash}{other}");
+  const { open } = report([], [error("unconnected_items", item("Pad 1 [SDI/out0] of U1 on F.Cu"),
+    item("Track [no such net] on F.Cu"))]);
+  assert.deepEqual(open, ["?", "SDI/out0"]);
+  const run = { router: "x", check: { ok: true, unrouted: 0 }, locked_changed: 0 };
+  assert.deepEqual(judge(run, report([], [error("u", item("Pad 1 [SDI/out0] of U1"))]),
+    new Set(["SDI/out0"])).open_nets, ["SDI/out0"]);
 });
 
 test("rectangles cover each point of an area", () => {
