@@ -48,6 +48,10 @@
 - `generate schematic` accepts an earlier project library with the line ends of Windows. The review of symbols compares complete texts, shows the part that differs and says `complete: false` if a text was cut.
 - Raised the limit of the manifest to 8 MiB, so that a circuit with 512 components and 2,048 pins has a project and a later revision.
 - `generate schematic` and `roundtrip` refuse a destination if a directory, library or table of an installation cannot be read, and if another program replaces the parent directory after the check.
+- Added layout styles for the sheets of `generate schematic`. The style `detail` gives functional groups with headings, aligned channels that are each one connected path from left to right, wires to the ports, connectors, pull resistors and test points with one name on each wire, and rules that refuse overlaps, ambiguous crossings and a full page. A sheet without an entry in `layouts` keeps its style. [Issue #14](https://github.com/Gopalzz-work/copperline/issues/14).
+- Corrected the simple placement: no part is in the title block.
+- Added `copperline relayout <project> --sheet <file> --output <new-directory>`. It gives the blocks of one existing sheet new places in a copy of the project, and it changes only coordinates. Each heading keeps its group, equal channels get equal distances, and `--lock <uuid>` keeps a block at its place. The command compares nets, identifiers, fields and all other bytes before publication. [Issue #14](https://github.com/Gopalzz-work/copperline/issues/14).
+- Raised the largest coordinate of the sheet reader from 1 m to 1.25 m, so the complete A0 page can be read.
 
 ### Changed
 

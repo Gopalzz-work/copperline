@@ -532,7 +532,8 @@ bool cp_symbol_embed(CpSchematic *design, size_t index, const char *name,
     d.part->embedded.length = d.out.len;
     design->definition_used += d.out.len + 1U;
     if (cp_klib_symbol_at(text, d.out.len, 0U, &work->symbol) != CP_KLIB_OK
-        || !measure(text, d.out.len, &d.part->box)) {
+        || !measure(text, d.out.len, &d.part->box)
+        || !cp_symbol_bodies(text, d.out.len, d.part)) {
         return unsupported(&d, "The definition cannot be read again.");
     }
     return take_pins(&d);

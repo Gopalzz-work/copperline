@@ -17,6 +17,7 @@
 - The optional [tscircuit adapter](tscircuit-adapter.md) for ticket #7 builds trusted TSX in isolation on Linux. The evaluation recommends that TSX does not become the default front end. A person must decide.
 - Offline `copperline import part` converts a saved datasheets.md response to a draft part record for ticket #9. See [part evidence from datasheets.md](datasheets-md.md). The live check with an account is not done.
 - `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
+- The layout style `detail` and `copperline relayout` give a new sheet and an existing sheet functional groups and aligned channels for ticket #14. See [schematic layout](schematic-layout.md) and [layout change](relayout-cli.md). The hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 
