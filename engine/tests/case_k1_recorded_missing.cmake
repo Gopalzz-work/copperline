@@ -1,5 +1,7 @@
 cmake_policy(SET CMP0054 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
+# This case tests discovery, so a KiCad of the host stays a candidate.
+cp_show_host_kicad()
 
 set(base "${WORK}/k1-recorded-missing")
 cp_make_empty("${base}")
@@ -9,7 +11,7 @@ file(COPY_FILE "${FIXTURES}/toolchain-recorded.json"
   "${base}/project-mismatch/copperline-toolchain.json" ONLY_IF_DIFFERENT)
 file(READ "${base}/project-mismatch/copperline-toolchain.json" profile)
 # Use an unavailable recorded build so the test is independent of host KiCad.
-string(REPLACE "\"10.0.8\"" "\"10.0.9\"" profile "${profile}")
+string(REPLACE "\"10.0.8\"" "\"10.0.10\"" profile "${profile}")
 string(REPLACE "\"e432beac2668303194ba2040274f9e5efe773fc0\""
   "\"2222222222222222222222222222222222222222\"" profile "${profile}")
 file(WRITE "${base}/project/copperline-toolchain.json" "${profile}")
@@ -29,7 +31,7 @@ cp_run("${base}/cwd" out err res
   "${CLI}" inspect "${base}/project" --part R1)
 cp_expect_error("${res}" "${out}" "7" "environment" "recorded_missing"
   "recorded build missing")
-cp_json_assert_eq("${out}" "10.0.9" "recorded build version"
+cp_json_assert_eq("${out}" "10.0.10" "recorded build version"
   "toolchain" "recorded" "build" "version")
 cp_json_assert_type("${out}" "NULL" "selected null" "toolchain" "selected")
 cp_json_find_cli(newer_idx "${out}" "/newer/bin/kicad-cli")
@@ -90,7 +92,7 @@ cp_json_assert_eq("${out3}" "machine_setting" "explicit preview selection"
   "toolchain" "selection_reason")
 cp_json_assert_eq("${out3}" "10.0.8" "explicit preview version"
   "toolchain" "selected" "version")
-cp_json_assert_eq("${out3}" "10.0.9" "recorded build remains reported"
+cp_json_assert_eq("${out3}" "10.0.10" "recorded build remains reported"
   "toolchain" "recorded" "build" "version")
 cp_snapshot("${base}/project" after3)
 cp_assert_unchanged("${before}" "${after3}" "explicit preview preservation")

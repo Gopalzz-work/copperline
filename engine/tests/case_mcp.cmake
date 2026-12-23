@@ -13,9 +13,9 @@ set(MCP_OPTIONS "")
 set(kicad "${base}/kicad")
 set(root "${base}/root")
 cp_part_install("${kicad}")
-cp_install_stub("${base}/other" "10.0.9"
+cp_install_stub("${base}/other" "10.0.10"
   "1111111111111111111111111111111111111111")
-cp_install_stub("${base}/failing" "10.0.8" "${part_commit}")
+cp_install_stub("${base}/failing" "10.0.9" "${part_commit}")
 file(WRITE "${base}/failing/bin/stub-fail" "fail\n")
 cp_prepare_project("${root}/project")
 cp_prepare_recorded_project("${root}/recorded")
@@ -217,7 +217,7 @@ compare("project" "${kicad}" inspect_project [=[{"project":"project"}]=]
   inspect "${root}/project")
 expect_result("project" none ON)
 expect_open("project" "not_checked:design" not_checked)
-cp_json_assert_eq("${out}" "10.0.8" "selected version" toolchain selected
+cp_json_assert_eq("${out}" "10.0.9" "selected version" toolchain selected
   version)
 cp_json_assert_eq("${envelope}" "inspection" "project" kind)
 compare("project file" "${kicad}" inspect_project

@@ -42,7 +42,7 @@ cp_snapshot("${REAL_KICAD_SHARE}/symbols" before_symbols)
 # S7: a generic two-terminal part, a multi-unit part and a package variant.
 real_check(0 verified_match "resistor" "${records}/records/resistor.json")
 cp_json_assert_eq("${out}" "Device:R" "resistor" selection library_id)
-cp_json_assert_eq("${out}" "10.0.8+${REAL_KICAD_COMMIT}" "resistor revision"
+cp_json_assert_eq("${out}" "10.0.9+${REAL_KICAD_COMMIT}" "resistor revision"
   selection library_revision)
 real_check(0 verified_match "amplifier" "${records}/stock/lm358-soic8.json")
 cp_json_assert_eq("${out}" "Amplifier_Operational:LM358" "amplifier" selection
@@ -192,7 +192,11 @@ cp_json_assert_eq("${out}" "Connector:RJ45_Halo_HFJ11-x2450ERL" "connector"
 # Each stock symbol with an installed footprint. A record with the pads of that
 # footprint and the names of the symbol must not rule the symbol out. The list
 # of exceptions has the errors of the libraries and their explanations.
+# It reads each library and needs about 10 seconds alone, and more than 40
+# seconds with four busy programs for each processor.
+set(CP_RUN_TIMEOUT 200)
 cp_run("${base}/cwd" out err result "${SWEEP_EXE}" "${REAL_KICAD_SHARE}")
+unset(CP_RUN_TIMEOUT)
 cp_assert_eq("${result}" "0" "sweep exit (${err})")
 string(REGEX MATCH "SWEEP symbols [^\n]*" totals "${out}")
 message(STATUS "${totals}")

@@ -46,6 +46,8 @@ typedef struct {
 extern Harness harness;
 /* The switch gets textual pin numbers such as A10. */
 extern bool harness_grid;
+/* The resistor and the capacitor get a stock symbol with vertical pins. */
+extern bool harness_vertical;
 
 /* Read one file of the repository into out. */
 bool harness_load(const char *path, char *out, size_t cap);
