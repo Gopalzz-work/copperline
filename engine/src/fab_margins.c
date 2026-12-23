@@ -58,26 +58,34 @@ static bool find_field(const CpFabWork *work, const CpBoardSource *source, const
     return false;
 }
 
-/* A length in nm, or a ratio in 10^-6. */
+static bool blank(char c)
+{
+    return (bool)(c == ' ' || c == '\n' || c == '\r' || c == '\t');
+}
+
+/* Take the next number of a field: a length in nm, or a ratio in 10^-6. */
+static bool take_number(Field *field, int64_t *value)
+{
+    size_t start = 0U;
+    while (start < field->len && blank(field->text[start])) {
+        start++;
+    }
+    size_t end = start;
+    while (end < field->len && field->text[end] != ')' && !blank(field->text[end])) {
+        end++;
+    }
+    const char *number = &field->text[start];
+    field->text += end;
+    field->len -= end;
+    return (bool)(cp_gerber_decimal(number, end - start, value)
+                  && *value <= CP_GERBER_MAX_NM && *value >= -(int64_t)CP_GERBER_MAX_NM);
+}
+
 static bool find_number(const CpFabWork *work, const CpBoardSource *source, const char *name,
                         int64_t *value)
 {
     Field field = {"", 0U};
-    size_t start = 0U;
-    if (!find_field(work, source, name, &field)) {
-        return false;
-    }
-    while (start < field.len && (field.text[start] == ' ' || field.text[start] == '\n'
-                                 || field.text[start] == '\r' || field.text[start] == '\t')) {
-        start++;
-    }
-    size_t end = start;
-    while (end < field.len && field.text[end] != ')' && field.text[end] != ' '
-           && field.text[end] != '\n' && field.text[end] != '\r' && field.text[end] != '\t') {
-        end++;
-    }
-    return (bool)(cp_gerber_decimal(&field.text[start], end - start, value)
-                  && *value <= CP_GERBER_MAX_NM && *value >= -(int64_t)CP_GERBER_MAX_NM);
+    return (bool)(find_field(work, source, name, &field) && take_number(&field, value));
 }
 
 static const CpBoardSource *setup_of(const CpFabWork *work)
@@ -90,6 +98,21 @@ static const CpBoardSource *setup_of(const CpFabWork *work)
         }
     }
     return NULL;
+}
+
+bool cp_fab_drill_origin(const CpFabWork *work, CpBoardPoint *origin)
+{
+    Field field = {"", 0U};
+    int64_t x = 0;
+    int64_t y = 0;
+    const CpBoardSource *setup = work->has_board ? setup_of(work) : NULL;
+    if (setup == NULL || !find_field(work, setup, "aux_axis_origin", &field)
+        || !take_number(&field, &x) || !take_number(&field, &y)) {
+        return false;
+    }
+    origin->x = (int32_t)x;
+    origin->y = (int32_t)y;
+    return true;
 }
 
 static const char *const part_names[CP_FAB_SETTINGS] = {

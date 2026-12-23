@@ -126,6 +126,30 @@ static const Word words[CP_FAB_CODE_COUNT] = {
 void cp_fab_results_init(CpFabResults *results)
 {
     cp_zero_bytes(results, sizeof *results);
+    results->search_ended = NULL;
+}
+
+bool cp_fab_needs_search(CpFabCheckId check)
+{
+    static const CpFabCheckId checks[] = {
+        CP_FAB_DRILL, CP_FAB_CONNECTIONS, CP_FAB_COPPER, CP_FAB_OUTLINE, CP_FAB_OPENINGS,
+        CP_FAB_TEST_ACCESS, CP_FAB_TRACK_WIDTH, CP_FAB_CLEARANCE, CP_FAB_VIA_DIAMETER,
+        CP_FAB_ANNULAR_WIDTH, CP_FAB_VIA_ANNULAR_WIDTH, CP_FAB_HOLE_TO_HOLE,
+        CP_FAB_VIA_HOLE_TO_HOLE, CP_FAB_HOLE_CLEARANCE, CP_FAB_VIA_HOLE_CLEARANCE,
+        CP_FAB_NPTH_HOLE_CLEARANCE, CP_FAB_INNER_HOLE_CLEARANCE,
+        CP_FAB_INNER_VIA_HOLE_CLEARANCE, CP_FAB_EDGE_CLEARANCE, CP_FAB_SILK_LINE_WIDTH,
+        CP_FAB_SILK_CLEARANCE, CP_FAB_PLATED_HOLE_TOLERANCE, CP_FAB_NPTH_HOLE_TOLERANCE};
+    bool found = false;
+    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+        found = (bool)(found || checks[i] == check);
+    }
+    return found;
+}
+
+bool cp_fab_search_ended(const CpFabResults *results, CpFabCheckId check)
+{
+    return (bool)(results->search_ended != NULL && *results->search_ended
+                  && cp_fab_needs_search(check));
 }
 
 void cp_fab_finding_init(CpFabFinding *finding, CpFabCheckId check, CpFabCode code)
@@ -161,6 +185,13 @@ static void list_finding(CpFabResults *results, const CpFabFinding *finding)
 void cp_fab_fail(CpFabResults *results, const CpFabFinding *finding)
 {
     results->checks[finding->check].run = true;
+    static const char search[CP_FAB_OBJECT_CAP] = "objects near each other";
+    /* These two do not need a search. */
+    bool sure = (bool)(finding->code == CP_FAB_OPEN_OUTLINE || finding->code == CP_FAB_LAYER_ORDER);
+    if (!sure && cp_fab_search_ended(results, finding->check)) {
+        cp_fab_block(results, finding->check, CP_FAB_LIMIT_REACHED, search);
+        return;
+    }
     results->checks[finding->check].failed++;
     list_finding(results, finding);
 }

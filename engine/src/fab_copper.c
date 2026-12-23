@@ -494,7 +494,7 @@ static void find_origin(CpFabWork *work)
         work->origin = score > best ? corner : zero;
         best = score > best ? score : best;
     }
-    work->origin_known = true;
+    work->origin_known = (bool)!work->grid.incomplete;
 }
 
 /* A file with fewer decimals has rounded coordinates. */

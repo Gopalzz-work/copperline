@@ -142,7 +142,8 @@ void cp_fab_check_placement(CpFabWork *work)
         return;
     }
     if (!work->origin_known) {
-        cp_fab_block(&work->results, CP_FAB_PLACEMENT, CP_FAB_BLOCKED_BY_FILE, "copper");
+        cp_fab_block(&work->results, CP_FAB_PLACEMENT,
+                     work->grid.incomplete ? CP_FAB_LIMIT_REACHED : CP_FAB_BLOCKED_BY_FILE, "copper");
         return;
     }
     cp_fab_count(work, CP_FAB_PLACEMENT, work->placed_count);

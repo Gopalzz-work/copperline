@@ -67,14 +67,14 @@ static void block_copper(CpFabWork *work, CpFabCode reason, const char *object)
     }
 }
 
+/* The outline and the width of the legend say themselves that their search ended. */
 static void block_search(CpFabWork *work, const char *object)
 {
-    static const CpFabCheckId checks[] = {
-        CP_FAB_DRILL, CP_FAB_HOLE_TO_HOLE, CP_FAB_VIA_HOLE_TO_HOLE, CP_FAB_SILK_CLEARANCE,
-        CP_FAB_OPENINGS};
-    block_copper(work, CP_FAB_LIMIT_REACHED, object);
-    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
-        cp_fab_block(&work->results, checks[i], CP_FAB_LIMIT_REACHED, object);
+    for (size_t i = 0U; i < (size_t)CP_FAB_CHECK_COUNT; ++i) {
+        bool own = (bool)(i == (size_t)CP_FAB_OUTLINE || i == (size_t)CP_FAB_SILK_LINE_WIDTH);
+        if (!own && cp_fab_needs_search((CpFabCheckId)i)) {
+            cp_fab_block(&work->results, (CpFabCheckId)i, CP_FAB_LIMIT_REACHED, object);
+        }
     }
 }
 

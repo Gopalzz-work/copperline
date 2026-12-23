@@ -206,6 +206,8 @@ typedef struct {
     const char *board;
     const char *rotations;
     const char *access;
+    /* 0, or a lower limit for the steps of all searches. A test uses this. */
+    uint64_t step_limit;
 } CpFabInputs;
 
 /* Read a text file of the user, such as a profile, to work->text. */
@@ -257,6 +259,9 @@ void cp_fab_check_sizes(CpFabWork *work);
 void cp_fab_check_hole_pairs(CpFabWork *work);
 void cp_fab_check_spacing(CpFabWork *work);
 void cp_fab_check_silk(CpFabWork *work);
+
+/* The drill origin that is saved in the board. Return false without one. */
+bool cp_fab_drill_origin(const CpFabWork *work, CpBoardPoint *origin);
 
 /* The checks that need the board of the user. */
 bool cp_fab_open_board(CpFabWork *work, const char *path, CpError *error);

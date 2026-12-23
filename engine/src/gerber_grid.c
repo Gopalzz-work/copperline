@@ -307,6 +307,7 @@ void cp_gerber_grid_init(CpGerberGrid *grid, const CpGerberStore *store)
     }
     grid->query = 0U;
     grid->steps = 0U;
+    grid->step_limit = CP_GERBER_MAX_STEPS;
     grid->incomplete = false;
     grid->columns = 0U;
     grid->rows = 0U;
@@ -315,7 +316,7 @@ void cp_gerber_grid_init(CpGerberGrid *grid, const CpGerberStore *store)
 /* A query takes at least one step, so query cannot start again at 0. */
 bool cp_gerber_step(CpGerberGrid *grid, uint64_t steps)
 {
-    if (grid->incomplete || steps > CP_GERBER_MAX_STEPS - grid->steps) {
+    if (grid->incomplete || steps > grid->step_limit - grid->steps) {
         grid->incomplete = true;
         return false;
     }

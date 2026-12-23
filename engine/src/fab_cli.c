@@ -117,7 +117,8 @@ static bool parse(int argc, char **argv, Arguments *args)
 
 static bool check_package(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
 {
-    CpFabInputs inputs = {args->paths[0], args->profile, args->board, args->rotations, args->access};
+    CpFabInputs inputs = {args->paths[0], args->profile, args->board, args->rotations, args->access,
+                          0U};
     if (!cp_fab_check(&cp_command_storage.fab, &inputs, error)) {
         return false;
     }
@@ -129,7 +130,8 @@ static bool check_package(const Arguments *args, CpSink *sink, CpError *error, C
 
 static bool check_same(const Arguments *args, CpSink *sink, CpError *error, CpStatus *status)
 {
-    CpFabSame same;
+    /* Too large for the stack. */
+    static CpFabSame same;
     if (!cp_fab_same_package(&cp_command_storage.fab, args->paths[0], args->paths[1], &same, error)) {
         return false;
     }

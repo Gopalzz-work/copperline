@@ -4,6 +4,8 @@
 enum {
     ALIGN_SAMPLE = 64,
     ALIGN_TRIES = 8,
+    /* A tenth of all steps. */
+    ALIGN_STEPS = 100000000,
     ORDER_STEPS = 16
 };
 
@@ -195,18 +197,26 @@ static size_t hole_at(CpFabWork *work, const CpFabPoint *point, CpGerberPoint or
 typedef struct {
     uint32_t points[ALIGN_SAMPLE];
     size_t count;
+    /* The number of all points with a hole. */
+    size_t drilled;
 } Sample;
+
+/* The best origin of the netlist, and its number of points without a hole. */
+typedef struct {
+    CpGerberPoint origin;
+    size_t missed;
+    bool found;
+} Best;
 
 static Sample take_sample(const CpFabWork *work)
 {
-    Sample sample = {{0U}, 0U};
-    size_t drilled = 0U;
+    Sample sample = {{0U}, 0U, 0U};
     size_t seen = 0U;
     for (size_t i = 0U; i < work->netlist.count && work->netlist_ready; ++i) {
-        drilled += work->netlist.points[i].drill > 0 ? 1U : 0U;
+        sample.drilled += work->netlist.points[i].drill > 0 ? 1U : 0U;
     }
-    size_t step = (drilled / (size_t)ALIGN_SAMPLE) + 1U;
-    for (size_t i = 0U; i < work->netlist.count && seen < drilled; ++i) {
+    size_t step = (sample.drilled / (size_t)ALIGN_SAMPLE) + 1U;
+    for (size_t i = 0U; i < work->netlist.count && seen < sample.drilled; ++i) {
         if (work->netlist.points[i].drill == 0) {
             continue;
         }
@@ -219,25 +229,91 @@ static Sample take_sample(const CpFabWork *work)
     return sample;
 }
 
-/* The number of points of the sample with a hole. An origin needs more than half
- * of them, so stop when that is not possible. */
-static size_t matches(CpFabWork *work, const Sample *sample, CpGerberPoint origin)
+static size_t without_hole(CpFabWork *work, size_t index, CpGerberPoint origin)
 {
-    size_t count = 0U;
-    for (size_t i = 0U; i < sample->count && 2U * (i - count) < sample->count; ++i) {
-        const CpFabPoint *point = &work->netlist.points[sample->points[i]];
-        count += hole_at(work, point, origin) < (size_t)CP_DRILL_MAX_HOLES ? 1U : 0U;
+    const CpFabPoint *point = &work->netlist.points[index];
+    return point->drill > 0 && hole_at(work, point, origin) == (size_t)CP_DRILL_MAX_HOLES ? 1U : 0U;
+}
+
+/* Keep this origin if it leaves fewer points without a hole than the best one,
+ * and less than half of them. In a regular grid of holes, an origin that is
+ * wrong by one row agrees with most points, so compare all points. The points of
+ * the sample come first, because most origins do not agree with them. */
+static void try_origin(CpFabWork *work, const Sample *sample, CpGerberPoint origin, Best *best)
+{
+    size_t end = best->found ? best->missed : (sample->drilled + 1U) / 2U;
+    size_t missed = 0U;
+    for (size_t i = 0U; i < sample->count && missed < end; ++i) {
+        missed += without_hole(work, sample->points[i], origin);
     }
-    return count;
+    if (missed >= end) {
+        return;
+    }
+    missed = 0U;
+    for (size_t i = 0U; i < work->netlist.count && missed < end; ++i) {
+        missed += without_hole(work, i, origin);
+    }
+    if (missed < end && !work->grid.incomplete) {
+        best->origin = origin;
+        best->missed = missed;
+        best->found = true;
+    }
+}
+
+static void add_corner(CpGerberBox *box, CpGerberPoint at)
+{
+    box->left = at.x < box->left ? at.x : box->left;
+    box->right = at.x > box->right ? at.x : box->right;
+    box->bottom = at.y < box->bottom ? at.y : box->bottom;
+    box->top = at.y > box->top ? at.y : box->top;
+}
+
+/* Look for a better origin. After one agrees with most points, use only a part of
+ * the steps for this. */
+static bool can_try(const CpFabWork *work, const Best *best)
+{
+    return (bool)(!work->grid.incomplete
+        && (!best->found || (best->missed > 0U && work->grid.steps < (uint64_t)ALIGN_STEPS)));
+}
+
+/* Try the origins that put the outer plated points on the outer plated holes. If
+ * no outer hole is missing, one of them is correct, also in a large grid. */
+static void try_corners(CpFabWork *work, const Sample *sample, Best *best)
+{
+    CpGerberBox points = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+    CpGerberBox holes = points;
+    for (size_t i = 0U; i < work->netlist.count; ++i) {
+        const CpFabPoint *point = &work->netlist.points[i];
+        if (point->drill > 0 && point->plated) {
+            add_corner(&points, point->at);
+        }
+    }
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        if (work->drills.holes[i].plated) {
+            add_corner(&holes, cp_fab_hole_middle(&work->drills.holes[i]));
+        }
+    }
+    if (points.left > points.right || holes.left > holes.right) {
+        return;
+    }
+    const int64_t x[2] = {(int64_t)holes.left - points.left, (int64_t)holes.right - points.right};
+    const int64_t y[2] = {(int64_t)holes.bottom - points.bottom, (int64_t)holes.top - points.top};
+    for (size_t i = 0U; i < 4U && can_try(work, best); ++i) {
+        int64_t to_x = x[i % 2U];
+        int64_t to_y = y[i / 2U];
+        if (to_x <= CP_GERBER_MAX_NM && to_x >= -CP_GERBER_MAX_NM && to_y <= CP_GERBER_MAX_NM
+            && to_y >= -CP_GERBER_MAX_NM) {
+            CpGerberPoint origin = {(int32_t)to_x, (int32_t)to_y};
+            try_origin(work, sample, origin, best);
+        }
+    }
 }
 
 /* Try the origin that puts one point of the netlist on each hole in turn. */
-static size_t best_origin(CpFabWork *work, const CpFabPoint *point, const Sample *sample,
-                          CpGerberPoint *origin)
+static void try_holes(CpFabWork *work, const CpFabPoint *point, const Sample *sample, Best *best)
 {
-    size_t best = matches(work, sample, *origin);
-    for (size_t i = 0U; i < work->drills.count && best < sample->count
-         && !work->grid.incomplete; ++i) {
+    CpGerberPoint last = {0, 0};
+    for (size_t i = 0U; i < work->drills.count && can_try(work, best); ++i) {
         const CpDrillHole *hole = &work->drills.holes[i];
         CpGerberPoint middle = cp_fab_hole_middle(hole);
         int64_t x = (int64_t)middle.x - point->at.x;
@@ -248,12 +324,33 @@ static size_t best_origin(CpFabWork *work, const CpFabPoint *point, const Sample
             || y < -CP_GERBER_MAX_NM) {
             continue;
         }
-        CpGerberPoint tried = {(int32_t)x, (int32_t)y};
-        size_t found = matches(work, sample, tried);
-        if (found > best) {
-            best = found;
-            *origin = tried;
+        CpGerberPoint origin = {(int32_t)x, (int32_t)y};
+        if (origin.x != last.x || origin.y != last.y) {
+            try_origin(work, sample, origin, best);
         }
+        last = origin;
+    }
+}
+
+/* KiCad uses the drill origin of the board or no origin for the drill files, so
+ * a board leaves two possible origins. Without it, compare the holes. */
+static Best best_origin(CpFabWork *work, const Sample *sample)
+{
+    Best best = {{0, 0}, 0U, false};
+    const CpGerberPoint zero = {0, 0};
+    CpBoardPoint board = {0, 0};
+    try_origin(work, sample, zero, &best);
+    if (cp_fab_drill_origin(work, &board)) {
+        CpGerberPoint origin = {board.x, -board.y};
+        try_origin(work, sample, origin, &best);
+    }
+    if (best.found && work->has_board) {
+        return best;
+    }
+    try_corners(work, sample, &best);
+    /* One point can be a hole that is missing in the drill files. */
+    for (size_t i = 0U; i < sample->count && i < (size_t)ALIGN_TRIES && can_try(work, &best); ++i) {
+        try_holes(work, &work->netlist.points[sample->points[i]], sample, &best);
     }
     return best;
 }
@@ -298,18 +395,13 @@ static void move_netlist(CpFabWork *work, CpGerberPoint origin)
 void cp_fab_align_netlist(CpFabWork *work)
 {
     CpGerberPoint origin = {0, 0};
-    const Sample sample = take_sample(work);
-    size_t best = 0U;
     work->netlist_origin = origin;
-    /* One point can be a hole that is missing in the drill files. */
-    for (size_t i = 0U; i < sample.count && i < (size_t)ALIGN_TRIES
-         && best * 2U <= sample.count; ++i) {
-        best = best_origin(work, &work->netlist.points[sample.points[i]], &sample, &origin);
-    }
-    if (best * 2U <= sample.count) {
+    const Sample sample = take_sample(work);
+    const Best best = best_origin(work, &sample);
+    if (!best.found) {
         return;
     }
-    origin = mean_origin(work, origin);
+    origin = mean_origin(work, best.origin);
     if (difference_of(origin.x, 0) > (int64_t)CP_FAB_POSITION_NM
         || difference_of(origin.y, 0) > (int64_t)CP_FAB_POSITION_NM) {
         work->netlist_origin = origin;

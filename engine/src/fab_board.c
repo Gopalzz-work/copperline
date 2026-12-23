@@ -7,7 +7,8 @@ enum { THICKNESS_STEP_NM = 10000 };
 
 static bool index_board(CpFabWork *work, CpError *error)
 {
-    CpBoardInfo info;
+    /* Too large for the stack. */
+    static CpBoardInfo info;
     CpSha256 hash;
     cp_board_info_init(&info);
     if (!cp_board_read(work->board_file.data, work->board_file.len, NULL, &info, error)

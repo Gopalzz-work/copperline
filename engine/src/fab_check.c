@@ -83,6 +83,10 @@ static bool run(CpFabWork *work, const CpFabInputs *inputs, CpError *error)
     cp_fab_results_init(&work->results);
     cp_gerber_store_init(&work->store);
     cp_gerber_grid_init(&work->grid, &work->store);
+    if (inputs->step_limit > 0U && inputs->step_limit < work->grid.step_limit) {
+        work->grid.step_limit = inputs->step_limit;
+    }
+    work->results.search_ended = &work->grid.incomplete;
     work->stack.layers = 0U;
     work->stack.outer = 0;
     work->stack.inner = 0;

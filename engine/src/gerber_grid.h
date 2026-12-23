@@ -43,6 +43,7 @@ typedef struct {
     /* The steps since the start of the check. incomplete stays true after a
      * search that did not find everything. */
     uint64_t steps;
+    uint64_t step_limit;
     bool incomplete;
 } CpGerberGrid;
 

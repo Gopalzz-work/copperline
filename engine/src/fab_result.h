@@ -170,6 +170,8 @@ typedef struct {
     CpFabCheckResult checks[CP_FAB_CHECK_COUNT];
     CpFabFinding findings[CP_FAB_MAX_FINDINGS];
     size_t finding_count;
+    /* NULL, or the place that says that the searches took too many steps. */
+    const bool *search_ended;
 } CpFabResults;
 
 void cp_fab_results_init(CpFabResults *results);
@@ -177,7 +179,13 @@ void cp_fab_results_init(CpFabResults *results);
 void cp_fab_finding_init(CpFabFinding *finding, CpFabCheckId check, CpFabCode code);
 /* Copy a text to a finding. A long text loses its end. */
 void cp_fab_text(char out[CP_FAB_OBJECT_CAP], const char *text);
-/* Add a failure. Each check lists its first findings and counts all of them. */
+/* The result of this check needs the search for objects near each other. */
+bool cp_fab_needs_search(CpFabCheckId check);
+/* A search ended before it found everything, and this check needs it. */
+bool cp_fab_search_ended(const CpFabResults *results, CpFabCheckId check);
+/* Add a failure. Each check lists its first findings and counts all of them. A
+ * failure that a search without its end can cause is not a failure: the check is
+ * then not checked. */
 void cp_fab_fail(CpFabResults *results, const CpFabFinding *finding);
 /* Add an object that the check cannot examine. The check is then not checked. */
 void cp_fab_skip(CpFabResults *results, const CpFabFinding *finding);
