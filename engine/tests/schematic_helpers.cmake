@@ -23,7 +23,10 @@ endfunction()
 # then a test compares other bytes than it states. STYLE is LF or CRLF. The text
 # has line feeds, and the file ends with one line end.
 function(cp_schem_write file text style)
-  file(CONFIGURE OUTPUT "${file}" CONTENT "${text}" @ONLY NEWLINE_STYLE
+  # CONFIGURE replaces a name between two at signs, so each sign is a name.
+  string(ASCII 64 at_sign)
+  string(REPLACE "${at_sign}" "${at_sign}at_sign${at_sign}" content "${text}")
+  file(CONFIGURE OUTPUT "${file}" CONTENT "${content}" @ONLY NEWLINE_STYLE
     "${style}")
   if(style STREQUAL "CRLF")
     string(ASCII 13 return)
@@ -39,13 +42,14 @@ endfunction()
 # Read a text with line feeds, and the style of its line ends.
 function(cp_schem_read file text_out style_out)
   file(READ "${file}" text)
-  file(READ "${file}" bytes HEX)
   string(ASCII 13 return)
-  string(REPLACE "${return}\n" "\n" text "${text}")
   set(style LF)
-  if(bytes MATCHES "^([0-9a-f][0-9a-f])*0d0a")
+  # A pattern over the whole file needs too much stack for a large sheet.
+  string(FIND "${text}" "${return}\n" at)
+  if(NOT at EQUAL -1)
     set(style CRLF)
   endif()
+  string(REPLACE "${return}\n" "\n" text "${text}")
   set(${text_out} "${text}" PARENT_SCOPE)
   set(${style_out} "${style}" PARENT_SCOPE)
 endfunction()

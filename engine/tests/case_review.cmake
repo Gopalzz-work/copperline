@@ -1,0 +1,186 @@
+# Ticket #15 without KiCad: the stub gives recorded answers of KiCad 10. The case
+# checks the package, the refusals and that no failure of KiCad gives a pass.
+cmake_policy(SET CMP0054 NEW)
+set(base "${WORK}/review")
+include("${SCRIPTS}/check_helpers.cmake" NO_POLICY_SCOPE)
+set(root_sheet "${base}/project/dual-follower.kicad_sch")
+
+# Each run leaves the project as it was, and no staging directory stays.
+function(review label status)
+  file(REMOVE_RECURSE "${base}/out")
+  cp_snapshot("${base}/project" before)
+  copperline("${label}" "${status}" generate review "${base}/project"
+    --output "${base}/out" ${ARGN})
+  cp_snapshot("${base}/project" after)
+  cp_assert_unchanged("${before}" "${after}" "${label}")
+  file(GLOB stages "${base}/*stage*" "${base}/*.copperline*")
+  cp_assert_eq("${stages}" "" "${label}: staging")
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+
+function(no_package label status reason)
+  review("${label}" "${status}" ${ARGN})
+  cp_json_assert_eq("${out}" "${reason}" "${label}: reason" error reason)
+  cp_json_assert_eq("${out}" "incomplete" "${label}: result" result)
+  cp_json_assert_off("${out}" "${label}: complete" complete)
+  cp_assert_absent("${base}/out" "${label}: output")
+endfunction()
+
+# The values that say what the review found.
+function(results label overall electrical drawing complete)
+  cp_json_assert_eq("${out}" "${overall}" "${label}: result" result)
+  cp_json_assert_eq("${out}" "${electrical}" "${label}: electrical" electrical
+    result)
+  cp_json_assert_eq("${out}" "${drawing}" "${label}: drawing" drawing result)
+  if(complete)
+    cp_json_assert_on("${out}" "${label}: complete" complete)
+  else()
+    cp_json_assert_off("${out}" "${label}: complete" complete)
+  endif()
+endfunction()
+
+function(page_has label name text)
+  file(READ "${base}/out/${name}" page)
+  string(FIND "${page}" "${text}" at)
+  if(at EQUAL -1)
+    cp_fail("${label}: ${name} does not have: ${text}")
+  endif()
+endfunction()
+
+# The recorded findings of KiCad: one error and one warning. The drawing has no
+# finding, and the result is still an error.
+fresh()
+file(READ "${source}/answers/rules.json" text)
+review("recorded" 3)
+results("recorded" errors errors no_findings TRUE)
+cp_json_assert_eq("${out}" "1" "recorded: errors" electrical errors)
+cp_json_assert_eq("${out}" "1" "recorded: warnings" electrical warnings)
+file(GLOB_RECURSE files RELATIVE "${base}/out" "${base}/out/*")
+list(SORT files)
+cp_assert_eq("${files}" "drawings/sheet-01.svg;drawings/sheet-02.svg;drawings/sheet-03.svg;index.html;review.json;sheets/sheet-01.html;sheets/sheet-02.html;sheets/sheet-03.html"
+  "recorded: files")
+page_has("recorded" index.html "DRAFT, NOT APPROVED")
+page_has("recorded" drawings/sheet-01.svg "DRAFT, NOT APPROVED")
+page_has("recorded" index.html "href=\"sheets/sheet-02.html\"")
+page_has("recorded" sheets/sheet-01.html "src=\"../drawings/sheet-01.svg\"")
+file(READ "${base}/out/review.json" full)
+cp_json_assert_eq("${full}" "copperline.review.v1" "recorded: schema" schema)
+cp_json_assert_eq("${full}" "draft" "recorded: authority" authority)
+foreach(word IN ITEMS score rating percent)
+  string(TOLOWER "${full}" lower)
+  if(lower MATCHES "\"[a-z_]*${word}[a-z_]*\":")
+    cp_fail("recorded: a review has no ${word}")
+  endif()
+endforeach()
+file(RENAME "${base}/out" "${base}/first")
+review("again" 3)
+cp_snapshot("${base}/first" first)
+cp_snapshot("${base}/out" second)
+cp_assert_unchanged("${first}" "${second}" "same input, same package")
+
+# A clean report of KiCad and a clear drawing are the only way to exit 0.
+fresh()
+set(clean "${text}")
+string(JSON sheets LENGTH "${clean}" sheets)
+math(EXPR last "${sheets} - 1")
+foreach(index RANGE ${last})
+  string(JSON clean SET "${clean}" sheets ${index} violations "[]")
+endforeach()
+file(WRITE "${base}/stub/bin/answers/rules.json" "${clean}")
+review("no findings of KiCad" 0)
+results("no findings of KiCad" no_errors no_errors no_findings TRUE)
+
+# A failure of one part leaves the other part and is never a pass.
+foreach(item IN ITEMS
+    "netlist-fail=kicad_exit=incomplete=incomplete"
+    "erc-fail=kicad_exit=incomplete=no_findings"
+    "erc-silent=kicad_no_output=incomplete=no_findings"
+    "svg-fail=kicad_exit=errors=incomplete"
+    "svg-silent=drawings_partial=errors=incomplete"
+    "svg-partial=drawings_partial=errors=incomplete")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 marker)
+  list(GET item 1 reason)
+  list(GET item 2 electrical)
+  list(GET item 3 drawing)
+  fresh()
+  file(TOUCH "${base}/stub/bin/stub-${marker}")
+  review("${marker}" 3)
+  cp_json_assert_off("${out}" "${marker}: complete" complete)
+  cp_json_assert_eq("${out}" "${electrical}" "${marker}" electrical result)
+  cp_json_assert_eq("${out}" "${drawing}" "${marker}" drawing result)
+  if(marker MATCHES "^svg")
+    cp_json_assert_eq("${out}" "${reason}" "${marker}" drawing problem reason)
+  else()
+    cp_json_assert_eq("${out}" "${reason}" "${marker}" electrical problem reason)
+  endif()
+  if(NOT EXISTS "${base}/out/index.html")
+    cp_fail("${marker}: no package")
+  endif()
+endforeach()
+# A stale report of another project is not a result.
+fresh()
+edit_answer(rules.json "\"source\": \"dual-follower.kicad_sch\""
+  "\"source\": \"other.kicad_sch\"")
+review("report of another project" 3)
+cp_json_assert_eq("${out}" "erc_other_source" "other report" electrical problem
+  reason)
+cp_json_assert_eq("${out}" "incomplete" "other report" electrical result)
+
+# A missing child sheet: the drawings of the other sheets are there.
+fresh()
+file(RENAME "${base}/project/bias.kicad_sch" "${base}/bias.kicad_sch")
+file(WRITE "${base}/stub/bin/answers/drawings.txt"
+  "dual-follower.svg\ndual-follower-LEFT.svg\ndual-follower-RIGHT.svg\n")
+review("missing sheet" 3)
+results("missing sheet" errors incomplete errors FALSE)
+cp_json_assert_eq("${out}" "broken_sheet_link" "missing sheet" drawing findings 0
+  rule)
+cp_json_assert_eq("${out}" "missing_sheet" "missing sheet" electrical problem
+  reason)
+page_has("missing sheet" index.html "FILE MISSING")
+cp_assert_absent("${base}/out/drawings/sheet-02.svg" "missing sheet: drawing")
+file(REMOVE "${base}/bias.kicad_sch")
+
+# What a person states. A hostile text stays a text.
+fresh()
+file(WRITE "${base}/facts.json" "{\"schema\":\"copperline.review-facts.v1\",\"print_paper\":\"A4\",\"connectors\":[{\"reference\":\"U1\",\"view\":\"<script>alert(1)</script>\",\"pins\":[{\"pin\":\"1\",\"socket\":\"\\\"><img src=x>\",\"source\":\"DS-1\",\"status\":\"verified\"},{\"pin\":\"2\",\"status\":\"disputed\",\"dispute\":\"Two lists\"}]}]}")
+review("facts" 3 --facts "${base}/facts.json")
+cp_json_assert_eq("${out}" "1" "facts: disputed" service disputed)
+page_has("facts" index.html "&lt;script&gt;alert(1)&lt;/script&gt;")
+page_has("facts" index.html "&quot;&gt;&lt;img src=x&gt;")
+page_has("facts" index.html "DISPUTED:")
+page_has("facts" index.html "UNKNOWN")
+file(READ "${base}/out/index.html" page)
+if(page MATCHES "<script|<img src=x")
+  cp_fail("facts: a text of the facts file is markup")
+endif()
+no_package("no facts file" 2 unreadable_facts --facts "${base}/none.json")
+file(WRITE "${base}/facts.json" "{\"schema\":\"copperline.review-facts.v1\",\"score\":9}")
+no_package("facts with a score" 2 unsupported_field --facts "${base}/facts.json")
+
+# Refusals before KiCad starts
+no_package("no such option" 2 usage --score)
+no_package("facts without a file" 2 usage --facts)
+file(APPEND "${root_sheet}" "x")
+no_package("damaged sheet" 2 malformed_sheet)
+fresh()
+file(REMOVE "${root_sheet}")
+review("no root sheet" 2)
+cp_assert_absent("${base}/out" "no root sheet")
+fresh()
+file(MAKE_DIRECTORY "${base}/used")
+file(WRITE "${base}/used/note.txt" "mine")
+foreach(item IN ITEMS "used=destination_exists" "none/out=invalid_destination"
+    "project/out=invalid_destination")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 name)
+  list(GET item 1 reason)
+  copperline("${name}" 2 generate review "${base}/project" --output
+    "${base}/${name}")
+  cp_json_assert_eq("${out}" "${reason}" "${name}" error reason)
+endforeach()
+file(READ "${base}/used/note.txt" note)
+cp_assert_eq("${note}" "mine" "used directory")
+cp_assert_absent("${base}/project/out" "output in the project")
+message(STATUS "PASS installed_review")

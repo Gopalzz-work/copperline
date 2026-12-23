@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef COPPERLINE_TEST_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -1204,7 +1205,12 @@ static bool run_check_command(const char *directory, int argc, char **argv,
         return true;
     }
     if (cp_text_is(command, "svg")) {
-        *status = answer_drawings(directory, argv[argc - 2]);
+        static const char option[] = "--output=";
+        const char *folder = argv[argc - 2];
+        if (strncmp(folder, option, sizeof option - 1U) == 0) {
+            folder = &folder[sizeof option - 1U];
+        }
+        *status = answer_drawings(directory, folder);
         return true;
     }
     const char *output = argv[argc - 2];
