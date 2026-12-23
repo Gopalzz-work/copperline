@@ -597,6 +597,13 @@ endif()
 # an earlier KiCad can exist, so a person must confirm that.
 fresh_all()
 file(REMOVE "${amp}/copperline-toolchain.json")
+cp_run("${base}/work" text err result "${CMAKE_COMMAND}" -E env
+  "PATH=${base}/old/bin" "ProgramFiles=${base}/empty" "KICAD_CLI="
+  "KICAD_SHARE=" "TMPDIR=${base}/tmp" "TMP=${base}/tmp" "TEMP=${base}/tmp"
+  "${cli}" generate expectation --project amp --output no-record.json)
+cp_assert_eq("${result}" "0" "no record: evidence: ${text}")
+command("no record with evidence" 3 blocked amp --evidence no-record.json)
+cp_json_assert_match("${out}" "again without --evidence" "no record" summary)
 command("no record" 3 needs_review amp)
 cp_json_assert_type("${out}" NULL "no record" source_toolchain)
 cp_json_assert_eq("${out}" "inspection_only" "no record" comparison verdict)

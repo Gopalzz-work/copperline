@@ -321,6 +321,8 @@ static void list_nets(const CpSnapshot *s, const CpEvalClassWork *w,
         if (((net->wrong | doubtful) >> index & 1U) == 0U) {
             continue;
         }
+        change->certain = (bool)(change->certain
+                                 || (net->wrong >> index & 1U) != 0U);
         change->requested = (bool)(change->requested
             || (doubtful & net->asked) >> index & 1U);
         cp_sha256_line(&hash, cp_snap_text(s, s->nets[i].name));

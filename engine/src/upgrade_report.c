@@ -140,6 +140,8 @@ static void add_missing_evidence(const CpUpgrade *u, CpText *out)
     }
     if (u->conversion) {
         cp_text_add(out, " The project has an older file format, and this upgrade is only for KiCad 10 and newer projects. Save it with KiCad 10 first.");
+    } else if (!u->recorded.present) {
+        cp_text_add(out, " The project has no recorded KiCad, so the evidence cannot be checked. Run the command again without --evidence.");
     } else if (u->evidence != CP_EVIDENCE_NONE) {
         cp_text_add(out, " The evidence is not for these files or not from the recorded KiCad.");
     } else {
@@ -167,7 +169,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
         cp_text_add(out, count == 1U ? " file is rewritten in the copy."
                                      : " files are rewritten in the copy.");
     }
-    if (!u->recorded.present) {
+    if (!u->recorded.present && u->evidence == CP_EVIDENCE_NONE) {
         cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target. The copy records the target. Look at the project in KiCad before you confirm.");
     }
     add_missing_evidence(u, out);

@@ -353,10 +353,8 @@ static bool check_choices(CpEval *e)
 
 static bool preview(CpEval *e)
 {
-    if (!open_revisions(e) || !make_preview(e)) {
-        return false;
-    }
-    if (!cp_kicad_open(&e->check->kicad, &e->error)) {
+    if (!cp_kicad_open(&e->check->kicad, &e->error) || !open_revisions(e)
+        || !make_preview(e)) {
         return false;
     }
     if ((e->mode == CP_EVAL_EDIT ? !cp_eval_edit(e) : !cp_eval_stage(e))

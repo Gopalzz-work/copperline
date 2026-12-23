@@ -257,6 +257,8 @@ typedef struct {
     size_t extra;
     /* Only the proposal gave each missing class. */
     bool requested;
+    /* Each pin of the net came from another net. */
+    bool uncertain;
 } ClassCase;
 
 static void test_class(const ClassCase *item, size_t turn)
@@ -273,6 +275,8 @@ static void test_class(const ClassCase *item, size_t turn)
         missing += change->missing ? change->net_count : 0U;
         extra += change->missing ? 0U : change->net_count;
         requested = (bool)(requested || change->requested);
+        check((bool)(change->certain != item->uncertain), "certain class",
+              item->label);
     }
     check((bool)(classes.complete && missing == item->missing
                  && extra == item->extra && requested == item->requested),
@@ -283,61 +287,63 @@ static void test_classes(void)
 {
     static const ClassCase cases[] = {
         {"no change", {"Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd", "Vab+ Gcd"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"class of the proposal", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
-                                   "Vab+ Gcd"}, 0U, 0U, false},
+                                   "Vab+ Gcd"}, 0U, 0U, false, false},
         {"class of the proposal lost", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd",
-                                        "Vab Gcd"}, 1U, 0U, true},
+                                        "Vab Gcd"}, 1U, 0U, true, false},
         {"class of the person lost", {"Vab Gcd", "Vab+ Gcd", "Vab Gcd",
-                                      "Vab Gcd"}, 1U, 0U, false},
+                                      "Vab Gcd"}, 1U, 0U, false, false},
         {"one class of each side", {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd",
-                                    "Vab+* Gcd"}, 0U, 0U, false},
+                                    "Vab+* Gcd"}, 0U, 0U, false, false},
         {"one class of each side, one lost",
-         {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd", "Vab+ Gcd"}, 1U, 0U, true},
+         {"Vab Gcd", "Vab+ Gcd", "Vab* Gcd", "Vab+ Gcd"}, 1U, 0U, true, false},
         {"two classes, one lost", {"Vab Gcd", "Vab Gcd", "Vab+* Gcd",
-                                   "Vab+ Gcd"}, 1U, 0U, true},
+                                   "Vab+ Gcd"}, 1U, 0U, true, false},
         {"one of two equal directives", {"Vab Gcd", "Vab+ Gcd", "Vab+ Gcd+",
-                                         "Vab+ Gcd"}, 1U, 0U, true},
+                                         "Vab+ Gcd"}, 1U, 0U, true, false},
         {"two nets", {"Vab Gcd", "Vab Gcd", "Vab+ Gcd+", "Vab Gcd"},
-         2U, 0U, true},
+         2U, 0U, true, false},
         {"class taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd", "Vab Gcd"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"class not taken away", {"Vab+ Gcd", "Vab+ Gcd", "Vab Gcd",
-                                  "Vab+ Gcd"}, 0U, 1U, false},
+                                  "Vab+ Gcd"}, 0U, 1U, false, false},
         {"directive on the wrong net", {"Vabc+ Gdef", "Vabc+ Gdef",
                                         "Vabd+ Gcef", "Vabd Gcef+"},
-         1U, 1U, false},
+         1U, 1U, false, false},
         {"pin moved to another class", {"Vabc+ Gde", "Vab+ Gcde",
                                         "Vabc+ Gde", "Vab+ Gcde"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"moved pin and new class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
-                                     "Vab+ Gcde"}, 0U, 0U, false},
+                                     "Vab+ Gcde"}, 0U, 0U, false, false},
         {"moved pin and lost class", {"Vabc Gde", "Vab Gcde", "Vabc+ Gde",
-                                      "Vab Gcde"}, 1U, 0U, true},
+                                      "Vab Gcde"}, 1U, 0U, true, false},
         {"new net with a class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd+"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"new net without its class", {"Vab", "Vab", "Vab Ncd+", "Vab Ncd"},
-         1U, 0U, true},
+         1U, 0U, true, false},
         {"separated net without its class",
-         {"Vabcd", "Vabcd", "Vab Ncd+", "Vab Ncd"}, 1U, 0U, true},
+         {"Vabcd", "Vabcd", "Vab Ncd+", "Vab Ncd"}, 1U, 0U, true, false},
         {"new pin on a net that lost its class",
-         {"Vab+ Gcd", "Vab Gcd", "Vabx+ Gcd", "Vabx Gcd"}, 0U, 0U, false},
+         {"Vab+ Gcd", "Vab Gcd", "Vabx+ Gcd", "Vabx Gcd"}, 0U, 0U, false, false},
         {"new pin on a net with a class of the person",
-         {"Vab Gcd", "Vab+ Gcd", "Vabx Gcd", "Vabx+ Gcd"}, 0U, 0U, false},
+         {"Vab Gcd", "Vab+ Gcd", "Vabx Gcd", "Vabx+ Gcd"}, 0U, 0U, false, false},
         {"class of the person lost with the last pin",
-         {"Gabc Vd", "Gab Vcd+", "Gabc", "Gab Vc"}, 1U, 0U, false},
+         {"Gabc Vd", "Gab Vcd+", "Gabc", "Gab Vc"}, 1U, 0U, false, true},
         {"class of the proposal lost with the last pin",
-         {"Gabc Vd", "Gabc", "Gab Vcd+", "Gab Vc"}, 1U, 0U, true},
+         {"Gabc Vd", "Gabc", "Gab Vcd+", "Gab Vc"}, 1U, 0U, true, true},
+        {"class of a net whose first pins are removed",
+         {"Gabc Vde+", "Gab Vcde+", "Gabc", "Gab Vc"}, 1U, 0U, false, true},
         {"moved pin and class taken away",
-         {"Gabc Vde+", "Gab Vcde+", "Gabc Vde", "Gab Vcde"}, 0U, 0U, false},
+         {"Gabc Vde+", "Gab Vcde+", "Gabc Vde", "Gab Vcde"}, 0U, 0U, false, false},
         {"class of a net that a pin left for a new one",
          {"Vabc Gde", "Vabc+ Gde", "Vab Gde Nc", "Vab+ Gde Nc"},
-         0U, 0U, false},
+         0U, 0U, false, false},
         {"decided part", {"Vabc Gde", "Vabc< Gde", "Vab< Gc<de+",
-                          "Vabc< Gde+"}, 0U, 0U, false},
+                          "Vabc< Gde+"}, 0U, 0U, false, false},
         {"decided part and lost class", {"Va<b< Gcd", "Va<b< Gcd",
                                          "Va<b<+ Gcd", "Va<b< Gcd"},
-         1U, 0U, true}};
+         1U, 0U, true, false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (size_t turn = 0U; turn < 26U; ++turn) {
             test_class(&cases[i], turn);

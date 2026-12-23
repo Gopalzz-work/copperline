@@ -183,9 +183,9 @@ static void write_links(CpJsonWriter *w, const CpEval *e, bool connections)
         cp_json_write_text(w, "current", item->actual);
         write_pins(w, item);
         if (!connections) {
-            write_value(w, "proposed", cp_eval_value_in(&e->requested, item,
+            write_value(w, "proposed", cp_eval_value_in(e, &e->requested, item,
                                                         item->expected));
-            write_value(w, "result", cp_eval_value_in(&e->effect, item,
+            write_value(w, "result", cp_eval_value_in(e, &e->effect, item,
                                                       item->actual));
         }
         cp_json_write_optional(w, "decision", link->kept ? "keep" : "");
