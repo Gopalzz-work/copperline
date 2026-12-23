@@ -6,6 +6,7 @@
 
 #define STATE_SUFFIX ".copperline"
 #define PREPARE_PREFIX "prepare-"
+#define RETIRED_NAME PREPARE_PREFIX "old"
 
 enum {
     /* Checkpoints, prepared directories and the open transaction. */
@@ -294,29 +295,45 @@ static bool has_only_copies(const CpDirRef *dir)
     return (bool)(cp_platform_dir_close(&before) && empty);
 }
 
-/* Remove what a crash during a preparation left. It cannot start now, because
- * the open transaction has the name. */
-static void discard_prepared(CpTxRun *run)
+/* Take the name away first. Then no process can start this preparation, and one
+ * that started before keeps its directory, because the rename fails. */
+static bool retire_prepared(const CpTxRun *run, const char *name)
+{
+    CpDirRef old;
+    CpDirIdentity owned = {0U, 0U};
+    char path[CP_PATH_CAP];
+    cp_platform_dir_init(&old);
+    const bool good = (bool)(cp_tx_step()
+        && cp_platform_dir_open_at(&run->state, name, &old)
+        && cp_platform_dir_identity_ref(&old, &owned)
+        && has_only_copies(&old)
+        && (cp_text_is(name, RETIRED_NAME)
+            || (cp_tx_step()
+                && cp_platform_publish(&run->state, name, &old, &owned,
+                                       RETIRED_NAME)))
+        && cp_tx_step()
+        && cp_path_join(path, run->state_path, RETIRED_NAME)
+        && cp_platform_remove_owned_at(&run->state, RETIRED_NAME, path, &old,
+                                       &owned));
+    return (bool)(cp_platform_dir_close(&old) && good);
+}
+
+/* The retired name is after the numbers. An old one must go first, so the order
+ * is from the end. */
+size_t cp_tx_run_discard_prepared(const CpTxRun *run)
 {
     size_t count = 0U;
+    size_t removed = 0U;
     if (!list_state(run, &count)) {
-        return;
+        return 0U;
     }
-    for (size_t i = 0U; i < count; ++i) {
-        CpDirRef old;
-        CpDirIdentity owned = {0U, 0U};
-        char path[CP_PATH_CAP];
-        cp_platform_dir_init(&old);
-        if (is_prepared(state_names[i]) && cp_tx_step()
-            && cp_platform_dir_open_at(&run->state, state_names[i], &old)
-            && cp_platform_dir_identity_ref(&old, &owned)
-            && has_only_copies(&old)
-            && cp_path_join(path, run->state_path, state_names[i])) {
-            (void)cp_platform_remove_owned_at(&run->state, state_names[i],
-                                              path, &old, &owned);
+    for (size_t i = count; i > 0U; --i) {
+        if (is_prepared(state_names[i - 1U])
+            && retire_prepared(run, state_names[i - 1U])) {
+            removed++;
         }
-        (void)cp_platform_dir_close(&old);
     }
+    return removed;
 }
 
 /* Files */
@@ -539,7 +556,7 @@ bool cp_tx_run_finish(CpTxRun *run, const char *state)
     if (!mark(run, state)) {
         return false;
     }
-    discard_prepared(run);
+    (void)cp_tx_run_discard_prepared(run);
     const unsigned number = cp_tx_next_number(run, NULL, NULL);
     cp_tx_number_name(number, name);
     if (number == 0U || !cp_tx_run_publish(run, name)) {

@@ -329,6 +329,47 @@ static void test_numbers(void)
     project_is(&original, "number", "content");
 }
 
+/* What nine interrupted preparations leave. The old file in one of them stays. */
+static void leave_prepared(void)
+{
+    char name[] = "prepare-0";
+    char path[CP_PATH_CAP];
+    make_dir(root, "p.copperline");
+    for (unsigned i = 1U; i <= 9U; ++i) {
+        name[sizeof name - 2U] = (char)('0' + (int)i);
+        make_dir(state, name);
+        check(cp_path_join(path, state, name), "leave", name);
+        if (i % 3U != 0U) {
+            make_dir(path, "before");
+            make_dir(path, "after");
+            put(path, "after/0001", "copy");
+        }
+    }
+    check(cp_path_join(path, state, "prepare-4"), "leave", "path");
+    put(path, "before/0001", "old bytes");
+}
+
+/* Interrupted preparations never stop the next change. */
+static void test_leftovers(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char path[CP_PATH_CAP];
+    three_files();
+    leave_prepared();
+    make_dir(state, "prepare-old");
+    check((bool)(make_plan() && apply(name) && cp_text_is(name, "0001")),
+          "leftovers", error.message);
+    project_is(&wanted, "leftovers", "content");
+    check((bool)(cp_path_join(path, state, "prepare-4/before/0001")
+                 && cp_platform_entry_kind(path) == CP_ENTRY_FILE),
+          "leftovers", "the old file stays");
+    check((bool)(cp_path_join(path, state, "prepare-old")
+                 && cp_platform_entry_kind(path) == CP_ENTRY_NONE
+                 && cp_path_join(path, state, "prepare-3")
+                 && cp_platform_entry_kind(path) == CP_ENTRY_NONE),
+          "leftovers", "a copy stays");
+}
+
 #ifdef COPPERLINE_TEST_FAULTS
 
 enum { NAMES = 9, MAX_STEPS = 80, RANDOM_CASES = 400 };
@@ -409,6 +450,31 @@ static void test_each_failure(void)
         project_is(&wanted, label, "second apply");
     }
     check(applied, "fail", "each step");
+}
+
+/* A stop at each step while all names are in use. The next change works. */
+static void test_leftover_stops(void)
+{
+    char name[CP_TX_NAME_CAP];
+    char label[96];
+    bool applied = false;
+    for (unsigned stop = 1U; stop < 2U * (unsigned)MAX_STEPS && !applied;
+         ++stop) {
+        describe(label, "leftover stop", stop, 0U);
+        three_files();
+        leave_prepared();
+        check(make_plan(), label, error.message);
+        cp_tx_test_faults(stop, 0U);
+        applied = apply(name);
+        cp_tx_test_faults(0U, 0U);
+        if (cp_tx_is_pending(project)) {
+            check(recover(NULL), label, error.message);
+        }
+        project_is(applied ? &wanted : &original, label, "content");
+        check((bool)(applied || (make_plan() && apply(name))), label,
+              error.message);
+    }
+    check(applied, "leftover stop", "each step");
 }
 
 /* A flush that fails does not leave a change behind. */
@@ -604,9 +670,11 @@ int main(void)
     test_bad_plans();
     test_journals();
     test_numbers();
+    test_leftovers();
 #ifdef COPPERLINE_TEST_FAULTS
     test_each_stop();
     test_each_failure();
+    test_leftover_stops();
     test_flush();
     test_random();
 #endif

@@ -58,6 +58,11 @@ bool cp_tx_run_publish(CpTxRun *run, const char *name);
 bool cp_tx_run_sync(CpTxRun *run);
 /* Remove a prepared directory that did not start. */
 bool cp_tx_run_discard(CpTxRun *run);
+/* Remove each prepared directory that an interruption left, also one that
+ * another process prepares now: its change then fails before it starts. A
+ * directory with an old file stays for a person. The result is the number of
+ * the removed directories. */
+size_t cp_tx_run_discard_prepared(const CpTxRun *run);
 
 /* "0001" to "0999". The result is 0 for another text. */
 unsigned cp_tx_number(const char *name);

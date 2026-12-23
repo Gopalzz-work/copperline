@@ -231,28 +231,41 @@ static bool make_state(CpTxRun *run, CpError *error)
 
 /* Preparation: nothing in the project changes. */
 
+static bool open_prepared(CpTxRun *run, const char *name)
+{
+    return (bool)(cp_copy(run->name, sizeof run->name, name)
+        && cp_platform_dir_open_at(&run->state, name, &run->tx)
+        && cp_platform_dir_identity_ref(&run->tx, &run->owned)
+        && cp_tx_step()
+        && cp_platform_dir_make_at(&run->tx, "before") == CP_DIR_OK
+        && cp_platform_dir_make_at(&run->tx, "after") == CP_DIR_OK
+        && cp_platform_dir_open_at(&run->tx, "before", &run->before)
+        && cp_platform_dir_open_at(&run->tx, "after", &run->after));
+}
+
+/* CP_DIR_EXISTS: each name is in use. */
+static CpDirResult take_name(const CpTxRun *run, char name[CP_TX_NAME_CAP])
+{
+    char next[] = "prepare-0";
+    CpDirResult made = CP_DIR_EXISTS;
+    for (unsigned i = 1U; i <= (unsigned)MAX_PREPARED
+         && made == CP_DIR_EXISTS; ++i) {
+        next[sizeof next - 2U] = (char)('0' + (int)i);
+        made = cp_tx_step() ? cp_platform_dir_make_at(&run->state, next)
+                            : CP_DIR_ERROR;
+    }
+    return cp_copy(name, CP_TX_NAME_CAP, next) ? made : CP_DIR_ERROR;
+}
+
+/* Interruptions can leave a directory at each name. They have only copies. */
 static bool make_prepared(CpTxRun *run)
 {
-    char name[] = "prepare-0";
-    for (unsigned i = 1U; i <= (unsigned)MAX_PREPARED; ++i) {
-        name[sizeof name - 2U] = (char)('0' + (int)i);
-        const CpDirResult made = cp_tx_step()
-            ? cp_platform_dir_make_at(&run->state, name) : CP_DIR_ERROR;
-        if (made == CP_DIR_OK) {
-            return (bool)(cp_copy(run->name, sizeof run->name, name)
-                && cp_platform_dir_open_at(&run->state, name, &run->tx)
-                && cp_platform_dir_identity_ref(&run->tx, &run->owned)
-                && cp_tx_step()
-                && cp_platform_dir_make_at(&run->tx, "before") == CP_DIR_OK
-                && cp_platform_dir_make_at(&run->tx, "after") == CP_DIR_OK
-                && cp_platform_dir_open_at(&run->tx, "before", &run->before)
-                && cp_platform_dir_open_at(&run->tx, "after", &run->after));
-        }
-        if (made != CP_DIR_EXISTS) {
-            return false;
-        }
+    char name[CP_TX_NAME_CAP];
+    CpDirResult made = take_name(run, name);
+    if (made == CP_DIR_EXISTS && cp_tx_run_discard_prepared(run) > 0U) {
+        made = take_name(run, name);
     }
-    return false;
+    return (bool)(made == CP_DIR_OK && open_prepared(run, name));
 }
 
 static bool copy_entry(CpTxRun *run, const CpDirRef *content, size_t index)

@@ -35,6 +35,8 @@ The state is in `<project>.copperline`, next to the project. KiCad does not see 
 | `*/after/<n>` | The new file of entry `n`, before it moves into the project or after a recovery |
 | `*/state-applied`, `state-restored`, `state-review` | The markers for the end of a change or a recovery |
 
+A finished change removes each preparation that an interruption left. If all nine names are in use, the next change removes them first. A preparation of another process that runs at the same time is then also removed, so that change fails before it starts. Copperline never removes a preparation that has an old file.
+
 Copperline does not delete a checkpoint. When you do not need one, delete its directory. A change needs a free number: it is refused after `0999`.
 
 ## Steps of a change
