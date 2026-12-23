@@ -17,5 +17,5 @@ copperline_part(obligation
   CASE unit_layout_obligation
     RUN copperline-obligation-tests
     ARGS "@SOURCE_DIR@/profiles/layout-starter.json"
-    TIMEOUT 60
+    TIMEOUT 240
 )

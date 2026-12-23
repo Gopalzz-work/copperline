@@ -209,10 +209,10 @@ static size_t find_object(const CpOblObject *list, size_t count,
 
 /* No list has an object two times, so equal counts and this are sufficient. */
 static bool same_item(const CpOblSet *set, const CpObligation *item,
-                      const CpOblDraft *draft, uint64_t key)
+                      const CpOblDraft *draft)
 {
     const CpOblObject *list = &set->objects[item->first_object];
-    bool same = (bool)(item->key == key && item->rule == draft->rule
+    bool same = (bool)(item->rule == draft->rule
                        && item->object_count == draft->object_count
                        && (item->rule != CP_OBL_GENERAL_PERSON_CHECK
                            || cp_text_is(item->statement, draft->statement)));
@@ -224,16 +224,16 @@ static bool same_item(const CpOblSet *set, const CpObligation *item,
     return same;
 }
 
-/* Return the slot of the equal item, or the first empty slot. A slot has the
- * position + 1. At least half of the slots are empty. */
-static size_t find_slot(const CpOblSet *set, const CpOblDraft *draft,
-                        uint64_t key)
+/* Return the slot of the item with this key, or the first empty slot. A slot
+ * has the position + 1. At least half of the slots are empty. No two items have
+ * the same key, so a file with keys that were made equal does not make the
+ * search slow. */
+static size_t find_slot(const CpOblSet *set, uint64_t key)
 {
     size_t slot = (size_t)((key ^ (key >> 32U)) & (uint64_t)(CP_OBL_SLOTS - 1));
     for (size_t i = 0U; i < (size_t)CP_OBL_SLOTS; ++i) {
         size_t position = set->slots[slot];
-        if (position == 0U
-            || same_item(set, &set->items[position - 1U], draft, key)) {
+        if (position == 0U || set->items[position - 1U].key == key) {
             break;
         }
         slot = (slot + 1U) & (size_t)(CP_OBL_SLOTS - 1);
@@ -241,11 +241,16 @@ static size_t find_slot(const CpOblSet *set, const CpOblDraft *draft,
     return slot;
 }
 
-static size_t find_same(const CpOblSet *set, const CpOblDraft *draft,
-                        uint64_t key)
+/* index is the position of the equal obligation, or the number of them. */
+static bool find_same(const CpOblSet *set, const CpOblDraft *draft,
+                      uint64_t key, size_t *index, CpError *error)
 {
-    size_t position = set->slots[find_slot(set, draft, key)];
-    return position == 0U ? set->count : position - 1U;
+    size_t position = set->slots[find_slot(set, key)];
+    *index = position == 0U ? set->count : position - 1U;
+    return position == 0U || same_item(set, &set->items[*index], draft)
+        ? true
+        : refuse(error, "key_collision",
+            "Another obligation has the same 64-bit key. This does not occur by chance, so examine the names of the objects.");
 }
 
 enum {
@@ -524,17 +529,57 @@ static bool put_identity(CpOblSet *set, const CpObligation *item,
     return changed;
 }
 
+/* The bytes that the new labels of the design need. A label that is not longer
+ * takes the place of the old one. */
+static size_t label_room(const CpOblSet *set, const CpObligation *item,
+                         const CpOblDraft *draft)
+{
+    size_t room = 0U;
+    for (size_t i = 0U; i < draft->object_count; ++i) {
+        const CpOblObject *list = &set->objects[item->first_object];
+        size_t at = find_object(list, item->object_count, &draft->objects[i]);
+        size_t size = name_size(draft->objects[i].name);
+        room += at < item->object_count && size > name_size(list[at].name)
+            ? size : 0U;
+    }
+    return room;
+}
+
+/* A part can have a new reference, such as C15 for C12. */
+static bool put_label(CpOblSet *set, CpOblObject *object, const char *name)
+{
+    size_t size = name_size(name);
+    if (same_name(object->name, text_or_empty(name))) {
+        return false;
+    }
+    if (size > name_size(object->name)) {
+        object->name = store_name(set, name);
+        return true;
+    }
+    char *place = &set->names[object->name - set->names];
+    for (size_t i = 0U; i + 1U < size; ++i) {
+        place[i] = name[i];
+    }
+    place[size - 1U] = '\0';
+    return true;
+}
+
+/* labels: the draft leads, so its labels are those of the current design. */
 static bool put_identities(CpOblSet *set, const CpObligation *item,
-                           const CpOblDraft *draft)
+                           const CpOblDraft *draft, bool labels)
 {
     bool changed = false;
     for (size_t i = 0U; i < draft->object_count; ++i) {
         size_t at = find_object(&set->objects[item->first_object],
                                 item->object_count, &draft->objects[i]);
-        if (at < item->object_count
-            && put_identity(set, item, at, draft->objects[i].identity)) {
-            changed = true;
+        if (at >= item->object_count) {
+            continue;
         }
+        CpOblObject *object = &set->objects[item->first_object + at];
+        bool moved = put_identity(set, item, at, draft->objects[i].identity);
+        bool renamed = (bool)(labels
+                              && put_label(set, object, draft->objects[i].name));
+        changed = (bool)(changed || moved || renamed);
     }
     return changed;
 }
@@ -770,35 +815,68 @@ static void put_text(char out[CP_OBL_TEXT_CAP], const char *text, bool *changed)
     }
 }
 
+static uint8_t origin_bit(CpOblOrigin origin)
+{
+    return (uint8_t)(1U << (unsigned)origin);
+}
+
+/* False in a round before this origin gives the obligation again. Its old texts
+ * then do not hide those of another origin: it possibly does not come. */
+static bool still_gives(const CpOblSet *set, const CpObligation *item,
+                        CpOblOrigin origin)
+{
+    return (bool)(!set->deriving || (item->given & origin_bit(origin)) != 0U);
+}
+
+/* The texts of a draft of the design apply, but not if a better origin gives
+ * the obligation too. */
+static bool draft_leads(const CpOblSet *set, const CpObligation *item,
+                        const CpOblDraft *draft)
+{
+    return (bool)(draft->origin != CP_OBL_ORIGIN_AGENT
+                  && (origin_rank(draft->origin) >= origin_rank(item->origin)
+                      || !still_gives(set, item, item->origin)));
+}
+
 /* The engine or the handoff describes the current design. */
 static void refresh(CpOblSet *set, CpObligation *item, const CpOblDraft *draft,
                     bool *changed)
 {
     bool engine = (bool)(draft->origin == CP_OBL_ORIGIN_ENGINE);
-    bool leads = (bool)(origin_rank(draft->origin) >= origin_rank(item->origin));
+    bool higher = (bool)(origin_rank(draft->origin) >= origin_rank(item->origin));
+    bool leads = draft_leads(set, item, draft);
     drop_old(set, item, draft, changed);
     if (leads) {
-        *changed = (bool)(*changed || item->unconfirmed != draft->unconfirmed
-                          || item->origin != draft->origin);
+        *changed = (bool)(*changed || item->unconfirmed != draft->unconfirmed);
         item->unconfirmed = draft->unconfirmed;
-        item->origin = draft->origin;
         put_text(item->statement, draft->statement, changed);
     }
-    if (engine || (leads && !item->matched)) {
-        put_text(item->match, draft->match, changed);
-        *changed = (bool)(*changed || item->matched != engine);
-        item->matched = engine;
+    if (higher) {
+        *changed = (bool)(*changed || item->origin != draft->origin);
+        item->origin = draft->origin;
     }
+    if (engine || (leads && (!item->matched
+                             || !still_gives(set, item, CP_OBL_ORIGIN_ENGINE)))) {
+        put_text(item->match, draft->match, changed);
+    }
+    *changed = (bool)(*changed || (engine && !item->matched));
+    item->matched = (bool)(item->matched || engine);
 }
 
 static bool merge(CpOblSet *set, CpObligation *item, const CpOblDraft *draft,
                   CpError *error)
 {
     bool design = (bool)(draft->origin != CP_OBL_ORIGIN_AGENT);
+    bool leads = draft_leads(set, item, draft);
     size_t added = new_limits(set, item, draft);
     size_t kept = item->limit_count
         - (design ? old_limits(set, item, draft) : 0U);
     bool changed = (bool)(draft->mandatory && !item->mandatory);
+    if (leads && label_room(set, item, draft)
+            > sizeof set->names - set->names_used) {
+        return refuse(error, "limit_exceeded",
+            "The names of the project have the largest permitted size. Save and load the obligations, which frees the old names.");
+    }
     if (kept + added > (size_t)CP_OBL_LIMITS_EACH
         || added > (size_t)CP_OBL_MAX_LIMITS - set->limit_count
         || draft->input_count
@@ -813,7 +891,7 @@ static bool merge(CpOblSet *set, CpObligation *item, const CpOblDraft *draft,
     if (!put_values(set, item, draft, false, &changed, error)) {
         return false;
     }
-    if (put_identities(set, item, draft) || changed) {
+    if (put_identities(set, item, draft, leads) || changed) {
         content_changed(set, item);
     }
     return true;
@@ -846,16 +924,11 @@ static bool append(CpOblSet *set, const CpOblDraft *draft, bool keep,
     for (size_t i = 0U; i < draft->object_count; ++i) {
         store_object(set, &draft->objects[i]);
     }
-    set->slots[find_slot(set, draft, key)] = (uint16_t)(set->count + 1U);
+    set->slots[find_slot(set, key)] = (uint16_t)(set->count + 1U);
     set->count++;
     set->next++;
     set->change++;
     return true;
-}
-
-static uint8_t origin_bit(CpOblOrigin origin)
-{
-    return (uint8_t)(1U << (unsigned)origin);
 }
 
 /* An engineer decided for one design. The reasons, and the values of an agent,
@@ -863,11 +936,11 @@ static uint8_t origin_bit(CpOblOrigin origin)
 static void end_design(CpOblSet *set)
 {
     set->derived = 0U;
+    set->change++;
     for (size_t i = 0U; i < set->decision_count; ++i) {
         CpOblDecision *decision = &set->decisions[i];
-        if (decision->kind != CP_OBL_DECISION_ADOPT && decision->proven) {
+        if (decision->kind != CP_OBL_DECISION_ADOPT) {
             decision->proven = false;
-            set->change++;
         }
     }
 }
@@ -876,7 +949,8 @@ static void end_design(CpOblSet *set)
 static void note_draft(CpOblSet *set, CpObligation *item, CpOblOrigin origin)
 {
     item->given = (uint8_t)(item->given | origin_bit(origin));
-    if (origin != CP_OBL_ORIGIN_AGENT && !set->deriving) {
+    if (origin != CP_OBL_ORIGIN_AGENT && !set->deriving
+        && set->derived != 0U) {
         end_design(set);
     }
 }
@@ -888,7 +962,11 @@ bool cp_obl_add_stored(CpOblSet *set, const CpOblDraft *draft, CpError *error)
         return false;
     }
     uint64_t key = draft_key(draft);
-    if (find_same(set, draft, key) < set->count) {
+    size_t index = 0U;
+    if (!find_same(set, draft, key, &index, error)) {
+        return false;
+    }
+    if (index < set->count) {
         return refuse(error, "duplicate_obligation",
             "An earlier obligation has the same rule and objects.");
     }
@@ -906,7 +984,10 @@ bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft, uint32_t *number,
         return false;
     }
     uint64_t key = draft_key(draft);
-    size_t index = find_same(set, draft, key);
+    size_t index = 0U;
+    if (!find_same(set, draft, key, &index, error)) {
+        return false;
+    }
     bool ok = index < set->count
         ? merge(set, &set->items[index], draft, error)
         : append(set, draft, false, key, error);
@@ -1173,6 +1254,8 @@ static bool proves(CpOblSet *set, const CpOblDecision *decision,
     CpSink sink;
     CpJsonWriter writer;
     if (index >= set->count || set->derived == 0U
+        || (decision->kind == CP_OBL_DECISION_ACCEPT
+            && !cp_obl_objects_known(set, &set->items[index]))
         || !cp_obl_id(decision->number, target, sizeof target)) {
         return false;
     }
@@ -1192,6 +1275,25 @@ static bool needs_engineer(const CpOblSet *set, const CpOblDecision *decision)
     size_t index = cp_obl_find(set, decision->number);
     return (bool)(decision->kind != CP_OBL_DECISION_REMOVE
                   || index >= set->count || set->items[index].mandatory);
+}
+
+/* The accepted values follow the rule, so that a file can have them. */
+static bool range_valid(CpOblSet *set, const CpOblDecision *decision,
+                        CpError *error)
+{
+    const CpObligation *item = locate(set, decision->number, error);
+    if (item == NULL || !decision->has_accepted) {
+        return item != NULL;
+    }
+    const CpOblLimit range = {
+        .scale = CP_OBL_ABSOLUTE, .has_min = true, .has_max = true,
+        .min = decision->accepted_low, .max = decision->accepted_high
+    };
+    CpOblRule rule = *cp_obl_rule(item->rule);
+    rule.bound = CP_OBL_BOUND_RANGE;
+    return cp_obl_limit_valid(&rule, &range) ? true
+        : refuse(error, "invalid_decision",
+            "The accepted values are outside the range of the rule. A count is a whole number.");
 }
 
 static bool decision_valid(CpOblSet *set, const CpOblDecision *decision,
@@ -1227,7 +1329,7 @@ static bool decision_valid(CpOblSet *set, const CpOblDecision *decision,
         return refuse(error, "invalid_decision",
             "Only a waiver has a board, and it must have one. It ends on a date such as 2026-12-23, or with the revision.");
     }
-    return (bool)(adopt || locate(set, decision->number, error) != NULL);
+    return adopt ? true : range_valid(set, decision, error);
 }
 
 /* The newest decision of one kind replaces the older one. */
@@ -1266,6 +1368,12 @@ bool cp_obl_decide(CpOblSet *set, const CpOblDecision *decision,
             && decision->kind != CP_OBL_DECISION_ADOPT) {
             return refuse(error, "not_derived",
                 "An engineer decides for one design. Derive the obligations of the current design first.");
+        }
+        if (authority != NULL && decision->kind == CP_OBL_DECISION_ACCEPT
+            && !cp_obl_objects_known(set,
+                    &set->items[cp_obl_find(set, decision->number)])) {
+            return refuse(error, "object_unknown",
+                "The design does not say what an object of this obligation is, so nobody can accept it.");
         }
         return gate(error,
             decision->kind == CP_OBL_DECISION_REMOVE

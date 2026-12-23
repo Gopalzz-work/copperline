@@ -149,7 +149,7 @@ static const CpOblRule rules[CP_OBL_RULE_COUNT] = {
      "matching.layers", CP_OBL_COUNT, CP_OBL_BOUND_MAX,
      CP_OBL_FIT_BY_NONE, true, false, false, false,
      0U, 0U,
-     "Copper layers that the group uses between its fan-outs"},
+     "Copper layers that the traces of the group use, also at the pads"},
     {CP_OBL_PAIR_WIDTH, CP_OBL_FAMILY_PAIR,
      "pair.width", CP_OBL_LENGTH, CP_OBL_BOUND_RANGE,
      CP_OBL_FIT_BY_NONE, true, false, false, false,
@@ -295,8 +295,8 @@ static const CpOblRule rules[CP_OBL_RULE_COUNT] = {
      "heat.pad_vias", CP_OBL_COUNT, CP_OBL_BOUND_MIN,
      CP_OBL_FIT_BY_NONE, true, false, false, false,
      0U, 0U,
-     "Vias that connect to copper on another layer and have their "
-     "center inside the thermal pad"},
+     "Vias with their center inside the thermal pad that connect to the "
+     "largest area of copper on another layer"},
     {CP_OBL_HEAT_PLANE_CONTACT, CP_OBL_FAMILY_HEAT,
      "heat.plane_contact", CP_OBL_AREA, CP_OBL_BOUND_MIN,
      CP_OBL_FIT_BY_NONE, true, false, false, false,
@@ -515,7 +515,8 @@ static const char *const blocks[CP_OBL_BLOCK_COUNT] = {
     "not_applicable",
     "profile_missing", "profile_other",
     "profile_unconfirmed", "profile_not_adopted", "limit_not_accepted",
-    "kicad_proof_missing", "decision_unproven", "decision_missing"
+    "kicad_proof_missing", "decision_unproven", "decision_missing",
+    "object_unknown"
 };
 
 const char *cp_obl_state_name(CpOblState state)

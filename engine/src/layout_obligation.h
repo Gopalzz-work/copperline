@@ -49,7 +49,7 @@ enum {
     CP_OBL_REASON_CAP = 512,
     CP_OBL_NUMBER_MAX = 999999, /* The last ID of a project. */
     CP_OBL_FILE_MAX_BYTES = 50331648,
-    CP_OBL_CONTENT_CAP = 196608,
+    CP_OBL_CONTENT_CAP = 262144,
     CP_OBL_SCALE = 1000000
 };
 
@@ -798,13 +798,15 @@ typedef struct {
  * has_accepted, it covers a failure with all values from accepted_low to
  * accepted_high. With accepts_absent, it covers the failure
  * CP_OBL_REASON_ABSENT and nothing else. Without these two, it covers a missing
- * check only. It never covers a violation that KiCad reports. The values must
- * be in this range also with their stated error. A waiver of a failure needs a
- * complete measurement: it has no effect with skipped, object_missing,
- * incomplete, estimate or outside_model, or if examined is 0, because a worse
- * value is then possible. Complete the check first. If this is not possible,
- * the obligation needs another limit, or an engineer removes it for this
- * design. Both hashes are 0 for the other kinds. */
+ * check only, and then also the KiCad proof that is missing. A waiver of a
+ * failure does not cover a missing KiCad proof. It never covers a violation
+ * that KiCad reports. The values must be in this range also with their stated
+ * error. A waiver of a failure needs a complete measurement: it has no effect
+ * with skipped, object_missing, incomplete, estimate or outside_model, or if
+ * examined is 0, because a worse value is then possible. Complete the check
+ * first. If this is not possible, the obligation needs another limit, or an
+ * engineer removes it for this design. Both hashes are 0 for the other kinds.
+ * */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
@@ -904,7 +906,8 @@ void cp_obl_init(CpOblSet *set);
  * The result is then advisory, as after cp_obl_withdraw_limit. Thus give all
  * limits and inputs of one origin for one obligation in one draft. statement
  * and unconfirmed come from the handoff, or else from the engine, or else from
- * an agent. match comes from the engine, or else in the same order.
+ * an agent. match comes from the engine, or else in the same order. The labels
+ * of the objects come from the same origin as statement.
  *
  * A draft that is equal to the last one of its origin does not change the
  * obligation. A limit that cp_obl_withdraw_limit took back then stays so. A
@@ -913,7 +916,11 @@ void cp_obl_init(CpOblSet *set);
  * about the obligation, also of a removal. An obligation has at most
  * CP_OBL_LIMITS_EACH limits. If a draft is refused for this reason, take back a
  * limit of an agent first, which frees its place. A limit of the design that
- * was replaced or not given any more also frees its place.
+ * was replaced or not given any more also frees its place. The places of
+ * the project, such as CP_OBL_MAX_LIMITS, are free again after a load.
+ *
+ * Two obligations with an equal 64-bit key are refused with key_collision. This
+ * occurs only if somebody made such names.
  *
  * Use the kinds of a board for a part that is on the board, and the symbol
  * kinds only before that. The two kinds do not merge. */
@@ -981,7 +988,8 @@ bool cp_obl_dispute(CpOblSet *set, uint32_t number, const char *by,
  * that is not mandatory. Each other decision needs the proof of an engineer,
  * and is refused with CP_STATUS_GATE and engineer_required without it. If the
  * set is not derived, a decision with an authority that needs this proof is
- * refused with not_derived, but not the adoption of a profile. */
+ * refused with not_derived, but not the adoption of a profile. Nobody can
+ * accept an obligation with an object whose identity is 0: object_unknown. */
 bool cp_obl_decide(CpOblSet *set, const CpOblDecision *decision,
                    const struct CpLayoutProfile *profile,
                    const CpOblAuthority *authority, CpError *error);
@@ -1034,12 +1042,15 @@ typedef struct {
 } CpOblBoardFacts;
 
 /* One source that was compared. evidence points into the set or the profile,
- * so a change of either one ends it. */
+ * so a change of either one ends it. statement is what a source of the profile
+ * says, or empty. Such a source can have no number: then has_limit is false. */
 typedef struct {
     CpOblSourceKind source;
+    bool has_limit;
     CpOblLimit limit;
     uint64_t stackup;
     const char *evidence;
+    const char *statement;
     bool used;
 } CpOblView;
 
@@ -1292,12 +1303,15 @@ typedef enum {
     CP_OBL_BLOCK_KICAD_PROOF_MISSING,
     CP_OBL_BLOCK_DECISION_UNPROVEN,
     CP_OBL_BLOCK_DECISION_MISSING,
+    CP_OBL_BLOCK_OBJECT_UNKNOWN,
     CP_OBL_BLOCK_COUNT
 } CpOblBlock;
 
-/* blocks has the number of items for each reason. A mandatory obligation that
- * does not apply blocks until an engineer removes it. approvable means that
- * this check does not prevent an approval. It is never an approval. */
+/* blocks has the number of items for each reason, and first the number of the
+ * first obligation, or 0 if the reason is not about one. A mandatory obligation
+ * that does not apply blocks until an engineer removes it, and one with an
+ * object without an identity blocks until a round gives it. approvable means
+ * that this check does not prevent an approval. It is never an approval. */
 typedef struct {
     uint32_t last;    /* The number of the last result. */
     uint32_t change;  /* CpOblSet.change at the start. */
@@ -1314,6 +1328,7 @@ typedef struct {
     bool advisory;
     bool approvable;
     size_t blocks[CP_OBL_BLOCK_COUNT];
+    uint32_t first[CP_OBL_BLOCK_COUNT];
 } CpOblRelease;
 
 /* Collect the results of all obligations. First call cp_obl_release_begin,
@@ -1321,6 +1336,7 @@ typedef struct {
  * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end. A
  * result that is repeated, out of order, for another board or profile, or
  * older than a change of the set, does not count, and a missing result blocks.
+ * After a change of the set before the end, no result counts.
  * design_hash is that of cp_obl_derived for the current design. */
 void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
                           const struct CpLayoutProfile *profile,

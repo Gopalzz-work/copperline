@@ -71,8 +71,10 @@ static CpOblView *add_view(CpOblChoice *choice, CpOblSourceKind source,
     }
     CpOblView *view = &choice->views[choice->view_count];
     view->source = source;
+    view->has_limit = (bool)(limit->has_min || limit->has_max);
     view->limit = *limit;
     view->evidence = evidence;
+    view->statement = "";
     view->used = used;
     choice->view_count++;
     return view;
@@ -96,10 +98,15 @@ static void add_profile(const CpLayoutProfile *profile,
         const CpProfileView *view = &rule->views[i];
         bool used = (bool)(i == rule->chosen
             && gives_bound(choice, CP_OBL_SOURCE_PROFILE, &view->limit));
-        if (view->has_limit) {
-            (void)add_view(choice, CP_OBL_SOURCE_PROFILE, &view->limit,
-                           view->evidence, used);
+        CpOblView *added = add_view(choice, CP_OBL_SOURCE_PROFILE,
+                                    &view->limit, view->evidence, used);
+        if (added != NULL) {
+            added->statement = view->statement;
         }
+        /* The profile has another opinion without a number, such as "separate
+         * planes". */
+        choice->disagree = (bool)(choice->disagree
+                                  || (!view->has_limit && i != rule->chosen));
         if (used) {
             choice->reason = rule->reason;
         }
@@ -167,9 +174,18 @@ static bool views_disagree(const CpOblChoice *choice,
 {
     CpOblLimit first;
     CpOblLimit other;
-    for (size_t i = 1U; i < choice->view_count; ++i) {
-        (void)absolute(&choice->views[0].limit, board, &first);
-        (void)absolute(&choice->views[i].limit, board, &other);
+    const CpOblView *base = NULL;
+    for (size_t i = 0U; i < choice->view_count; ++i) {
+        const CpOblView *view = &choice->views[i];
+        if (!view->has_limit) {
+            continue;
+        }
+        if (base == NULL) {
+            base = view;
+            (void)absolute(&base->limit, board, &first);
+            continue;
+        }
+        (void)absolute(&view->limit, board, &other);
         if (!equal_limits(&first, &other)) {
             return true;
         }
@@ -191,7 +207,8 @@ void cp_obl_choose(const CpOblSet *set, const CpObligation *item,
     choice->state = CP_OBL_LIMIT_ASKED;
     choice->reason = "";
     collect(set, item, profile, choice);
-    choice->disagree = views_disagree(choice, board);
+    choice->disagree = (bool)(choice->disagree
+                              || views_disagree(choice, board));
     for (size_t i = 0U; i < choice->view_count; ++i) {
         CpOblLimit limit;
         if (!choice->views[i].used) {
@@ -231,31 +248,33 @@ static int64_t square_root(uint64_t value)
     return (int64_t)low;
 }
 
-/* The largest multiple of the plane height that the choice uses, or 0. */
-static int64_t used_multiple(const CpOblChoice *choice)
+/* The largest minimum with this scale that the choice uses, or 0. */
+static int64_t used_minimum(const CpOblChoice *choice, CpOblScale scale)
 {
-    int64_t multiple = 0;
+    int64_t minimum = 0;
     for (size_t i = 0U; i < choice->view_count; ++i) {
         const CpOblView *view = &choice->views[i];
-        if (view->used && view->limit.scale == CP_OBL_PLANE_HEIGHTS
-            && view->limit.min > multiple) {
-            multiple = view->limit.min;
+        if (view->used && view->limit.scale == scale && view->limit.has_min
+            && view->limit.min > minimum) {
+            minimum = view->limit.min;
         }
     }
-    return multiple;
+    return minimum;
 }
 
-/* A smaller plane height makes a limit in plane heights smaller. */
+/* A smaller plane height makes a limit in plane heights smaller, but not one in
+ * mm of another source. */
 static void suggest_height(const CpOblChoice *choice,
                            // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
                            const CpLayoutProfile *profile, int64_t distance,
                            unsigned layers, CpOblFit *fit)
 {
-    int64_t multiple = used_multiple(choice);
+    int64_t multiple = used_minimum(choice, CP_OBL_PLANE_HEIGHTS);
+    int64_t fixed = used_minimum(choice, CP_OBL_ABSOLUTE);
     const CpProfileView *plane = profile == NULL ? NULL
         : cp_profile_limit(profile, CP_OBL_STACKUP_PLANE_DISTANCE);
     int64_t needed = 0;
-    if (multiple <= 0) {
+    if (multiple <= 0 || fixed > distance) {
         return;
     }
     fit->plane_height_max = (distance * (int64_t)CP_OBL_SCALE) / multiple;
@@ -263,7 +282,7 @@ static void suggest_height(const CpOblChoice *choice,
         && plane->limit.has_max && plane->limit.max <= fit->plane_height_max
         && scale_length(multiple, plane->limit.max, &needed)) {
         fit->profile_height = plane->limit.max;
-        fit->profile_needed = needed;
+        fit->profile_needed = needed > fixed ? needed : fixed;
         fit->more_layers = (bool)(layers == 1U || layers == 2U);
     }
 }
@@ -481,7 +500,6 @@ static void hash_number(uint64_t *hash, uint64_t value)
     cp_hash_fnv1a_update(hash, bytes, sizeof bytes);
 }
 
-/* The key has the rule and the objects. */
 uint64_t cp_obl_board_hash(uint64_t board, uint64_t settings)
 {
     uint64_t hash = UINT64_C(14695981039346656037);
@@ -491,7 +509,7 @@ uint64_t cp_obl_board_hash(uint64_t board, uint64_t settings)
 }
 
 /* No engineer can accept what nobody knows. */
-static bool objects_known(const CpOblSet *set, const CpObligation *item)
+bool cp_obl_objects_known(const CpOblSet *set, const CpObligation *item)
 {
     for (size_t i = 0U; i < item->object_count; ++i) {
         if (cp_obl_object(set, item, i)->identity == 0U) {
@@ -501,6 +519,7 @@ static bool objects_known(const CpOblSet *set, const CpObligation *item)
     return true;
 }
 
+/* The key has the rule and the objects. */
 uint64_t cp_obl_basis(const CpOblSet *set, const CpObligation *item)
 {
     uint64_t hash = UINT64_C(14695981039346656037);
@@ -586,7 +605,7 @@ static bool limit_approved(const CpOblSet *set, const CpObligation *item,
     bool accepted = proven_decision(set, item, CP_OBL_DECISION_ACCEPT, &accept);
     bool own = (bool)(cp_obl_choice_own(choice)
                       || item->withdrawn || item->input_count > 0U);
-    if ((own && !accepted) || !objects_known(set, item)) {
+    if ((own && !accepted) || !cp_obl_objects_known(set, item)) {
         return false;
     }
     return (bool)(!cp_obl_choice_profile(choice)
@@ -634,9 +653,13 @@ void cp_obl_judge(const CpOblSet *set, const CpObligation *item,
         && result->measured.basis == cp_obl_basis(set, item)
         && result->measured.error >= 0
         && result->measured.low <= result->measured.high);
-    result->kicad_missing = (bool)(rule->kicad
-        && result->state == CP_OBL_PASS
-        && result->kicad != CP_OBL_KICAD_CLEAN);
     result->original = result->state;
     apply_waiver(set, item, result);
+    /* A waiver of a missing check also covers the proof of KiCad. A waiver of a
+     * value does not, because KiCad can find a violation. */
+    result->kicad_missing = (bool)(rule->kicad
+        && result->kicad != CP_OBL_KICAD_CLEAN
+        && (result->state == CP_OBL_PASS
+            || (result->state == CP_OBL_WAIVED
+                && result->original == CP_OBL_FAIL)));
 }

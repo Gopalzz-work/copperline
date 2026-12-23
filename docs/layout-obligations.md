@@ -35,7 +35,7 @@ KiCad and the native checks stay apart. A KiCad violation always fails. A clean 
 
 Copperline never invents a limit. Without a number from a source, the obligation stays `not_checked` and the reply has a `question`.
 
-The first source with a number wins: data sheet, handoff, calculation, layout profile. This applies to the minimum and the maximum separately, so a maximum from the handoff also counts when the data sheet gives only a minimum. Limits of the same kind of source must all be met. The reply lists all sources with `used`, and `sources_disagree` shows a difference. When the profile decides, `choice_reason` says why it chose this view.
+The first source with a number wins: data sheet, handoff, calculation, layout profile. This applies to the minimum and the maximum separately, so a maximum from the handoff also counts when the data sheet gives only a minimum. Limits of the same kind of source must all be met. The reply lists all sources with `used`, also a source of the profile that has only a `statement` and no number, and `sources_disagree` shows a difference. When the profile decides, `choice_reason` says why it chose this view.
 
 A limit that was calculated for one stackup ends when the stackup changes (`limit_outdated`).
 
@@ -55,13 +55,13 @@ A minimum distance can be a multiple of the height above the reference plane, wi
 | Remove a mandatory obligation | No | Yes |
 | Waive a result, accept a limit, adopt a profile | No | Yes |
 
-A decision of an engineer needs a proof from the approvals (`CpOblAuthority`). Until the approvals are connected, no such decision has an effect. A decision in a file is only a claim. Each change of an obligation, its limits or its inputs ends the proof. A waiver covers one board revision with its project settings, one layout profile, and the range of values that the engineer accepted. For something that is absent, such as a missing ground via, the waiver must say so (`accepts_absent`). A waiver never covers a KiCad violation, or a failure of a check that skipped something.
+A decision of an engineer needs a proof from the approvals (`CpOblAuthority`). Until the approvals are connected, no such decision has an effect. A decision in a file is only a claim. Each change of an obligation, its limits or its inputs ends the proof. A waiver covers one board revision with its project settings, one layout profile, and the range of values that the engineer accepted. For something that is absent, such as a missing ground via, the waiver must say so (`accepts_absent`). A waiver never covers a KiCad violation, or a failure of a check that skipped something. A waiver of a value does not cover a missing KiCad proof, but a waiver of a missing check does.
 
 ### When the design changes
 
 The recognition of circuits and the import of the handoff run again after each change of the design, as one complete round (`cp_obl_derive_begin` to `cp_obl_derived`). An equal obligation changes nothing. If a limit or an input is different, the new one replaces the old one, and an engineer must accept it again. A limit or an input that the round does not give any more has no effect. An obligation that the round does not give any more stays, but it is `withdrawn` and an engineer must decide about it again.
 
-Each object has an `identity`: a hash of its value, library identifier, footprint, part number, the nets of its pins and if it is fitted. For a net, it covers the pins and parts that the net connects. For a rule area, it covers the outline, the layers and the keepout settings. If another part takes the same place, all earlier decisions about the obligation end, also for an obligation that only an agent gave. This also brings back an obligation that an engineer removed for the old part. If the identity is not known, nobody can accept the obligation.
+Each object has an `identity`: a hash of its value, library identifier, footprint, part number, the nets of its pins and if it is fitted. For a net, it covers the pins and parts that the net connects. For a rule area, it covers the outline, the layers and the keepout settings. If another part takes the same place, all earlier decisions about the obligation end, also for an obligation that only an agent gave. This also brings back an obligation that an engineer removed for the old part. If the identity is not known, nobody can accept the obligation (`object_unknown`), and a mandatory one blocks a release. A new reference, such as C15 for C12, changes the label of the object only when the engine or the handoff gives the obligation again.
 
 An engineer decides for one design. A current, a limit or the reason of a removal can depend on parts that the obligation does not name. Thus each change of the design ends the acceptances, the removals and the waivers, and the engineer must decide again. An adopted profile stays adopted. Call `cp_obl_verify` after each round: the authority then proves the decisions again if the design is the same.
 
@@ -95,14 +95,17 @@ The objects of an obligation have roles. The circuit recognition and the checker
 
 ## Release
 
-`cp_obl_release_begin`, `_add` and `_end` collect the results. `approvable` means only that these checks do not block an approval. `blocked_by` lists the reasons with their counts:
+`cp_obl_release_begin`, `_add` and `_end` collect the results. `approvable` means only that these checks do not block an approval. `blocked_by` lists the reasons with their counts, and `first` names the first obligation:
 
 - a mandatory obligation that failed, was not checked or has no result
 - a missing KiCad proof
 - a profile that is absent, not adopted, or has unconfirmed limits
 - a limit or input that no engineer accepted
+- a mandatory obligation about an object that the current design does not identify (`object_unknown`)
 - obligations that were not derived from the current design
 - a decision without its proof, or a signed decision that is absent from the file
+
+A change of the set between the begin and the end makes all results old, so the release is then blocked.
 
 With an unadopted profile the checks still run. Their results are `advisory` and the approval is blocked.
 
@@ -117,7 +120,7 @@ Both files are beside the board. KiCad does not read them, and the board file ge
 
 Objects have the UUID that KiCad gives them. A net has its name, because KiCad gives it no UUID. A symbol has its complete path, because a sheet that is used two times has the same symbol UUIDs.
 
-The file has no states and no measured values, so an old `pass` cannot come from a file. An unknown member, a repeated member and a wrong unit are errors, and the complete file is then refused. IDs such as `OB-014` are never used again. A gap in the IDs blocks a release. If somebody deletes the last obligation and also changes `next`, the file alone does not show it. The recognition adds an obligation of the design again. The approvals find an obligation that an engineer accepted. This includes an acceptance for an earlier design: it has no effect any more, but it must stay in the file until an engineer decides again. An obligation that only an agent added can be lost or made optional by an edit of the file, so keep the file in version control.
+The file has no states and no measured values, so an old `pass` cannot come from a file. An unknown member, a repeated member, a wrong unit, and marks that contradict each other (`invalid_marks`), such as a withdrawn limit in an obligation without the mark `withdrawn`, are errors, and the complete file is then refused. IDs such as `OB-014` are never used again. A gap in the IDs blocks a release. If somebody deletes the last obligation and also changes `next`, the file alone does not show it. The recognition adds an obligation of the design again. The approvals find an obligation that an engineer accepted. This includes an acceptance for an earlier design: it has no effect any more, but it must stay in the file until an engineer decides again. An obligation that only an agent added can be lost or made optional by an edit of the file, so keep the file in version control.
 
 Numbers have at most six decimals in the base unit and are stored exactly. A number that would need rounding is refused.
 

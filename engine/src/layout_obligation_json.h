@@ -54,6 +54,8 @@ bool cp_obl_choice_profile(const CpOblChoice *choice);
 const CpOblDecision *cp_obl_decision(const CpOblSet *set,
                                      const CpObligation *item,
                                      CpOblDecisionKind kind);
+/* True when the design gave the identity of each object. */
+bool cp_obl_objects_known(const CpOblSet *set, const CpObligation *item);
 const char *cp_obl_source_name(CpOblSourceKind source);
 /* Write the members "objects" and "inputs" of one obligation. origin: also say
  * who gave each input. */

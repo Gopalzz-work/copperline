@@ -104,13 +104,24 @@ bool cp_obl_text_valid(const char *text, size_t cap, bool required)
                   && cp_utf8_valid(text, len));
 }
 
+static bool missing(const CpOblReader *r, int object, const char *key)
+{
+    char message[CP_OBL_ID_CAP * 2];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "The member \"");
+    cp_text_add(&text, key);
+    cp_text_add(&text, "\" is missing.");
+    return cp_obl_fail(r, object, "missing_member", message);
+}
+
 bool cp_obl_text(const CpOblReader *r, int object, const char *key,
                  bool required, char *out, size_t cap)
 {
     int index = cp_json_tree_member(r->tree, object, key);
     out[0] = '\0';
     if (index < 0) {
-        return required ? cp_obl_fail(r, object, "missing_member", key) : true;
+        return required ? missing(r, object, key) : true;
     }
     if (!is_kind(r, index, CP_JSON_TOKEN_STRING)
         || !cp_obl_text_valid(cp_json_tree_text(r->tree, index), cap, required)
@@ -125,7 +136,7 @@ bool cp_obl_bool(const CpOblReader *r, int object, const char *key, bool *out)
 {
     int index = cp_json_tree_member(r->tree, object, key);
     if (index < 0) {
-        return cp_obl_fail(r, object, "missing_member", key);
+        return missing(r, object, key);
     }
     *out = is_kind(r, index, CP_JSON_TOKEN_TRUE);
     return *out || is_kind(r, index, CP_JSON_TOKEN_FALSE)
@@ -176,7 +187,7 @@ bool cp_obl_uint(const CpOblReader *r, int object, const char *key,
     int index = cp_json_tree_member(r->tree, object, key);
     int64_t micro = 0;
     if (index < 0) {
-        return cp_obl_fail(r, object, "missing_member", key);
+        return missing(r, object, key);
     }
     if (!is_kind(r, index, CP_JSON_TOKEN_NUMBER)
         || !parse_micro(cp_json_tree_text(r->tree, index), &micro) || micro < 0
@@ -193,7 +204,7 @@ int cp_obl_array(const CpOblReader *r, int object, const char *key)
 {
     int index = cp_json_tree_member(r->tree, object, key);
     if (index < 0) {
-        (void)cp_obl_fail(r, object, "missing_member", key);
+        (void)missing(r, object, key);
         return CP_JSON_TREE_NONE;
     }
     if (!is_kind(r, index, CP_JSON_TOKEN_ARRAY_BEGIN)) {

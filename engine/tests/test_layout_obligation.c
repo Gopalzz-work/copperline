@@ -307,6 +307,83 @@ static bool has(const char *text, const char *part)
     return (bool)(strstr(text, part) != NULL);
 }
 
+static CpOblBoardFacts facts_of(int64_t width, int64_t height, int64_t plane)
+{
+    CpOblBoardFacts facts;
+    memset(&facts, 0, sizeof facts);
+    facts.board_hash = BOARD;
+    facts.has_outline = (bool)(width > 0);
+    facts.width = width;
+    facts.height = height;
+    facts.has_plane_height = (bool)(plane > 0);
+    facts.plane_height = plane;
+    facts.copper_layers = 2U;
+    return facts;
+}
+
+static size_t store(const CpOblSet *from, char *text)
+{
+    CpSink sink;
+    cp_sink_buffer(&sink, text, FILE_CAP - 1U);
+    check(cp_obl_write(from, &sink), "write the file");
+    text[sink.len] = '\0';
+    return sink.len;
+}
+
+static bool accept_first(void)
+{
+    CpOblMeasurement m = measured(40000);
+    signed_content = 0U;
+    check(decide(CP_OBL_DECISION_ACCEPT, 1U, NULL, &records), "accept");
+    return (bool)!judge(1U, NULL, NULL, &m).advisory;
+}
+
+static CpOblInput current(CpOblSourceKind source, int64_t value)
+{
+    CpOblInput input;
+    memset(&input, 0, sizeof input);
+    input.kind = CP_OBL_INPUT_CURRENT;
+    input.source = source;
+    input.value = value;
+    (void)cp_copy(input.evidence, sizeof input.evidence, "Handoff 7");
+    (void)cp_copy(input.op_case, sizeof input.op_case, "full load");
+    return input;
+}
+
+/* One obligation of the design: a voltage drop with a limit and a current. */
+typedef struct {
+    CpOblObject object;
+    CpOblStated limit;
+    CpOblInput input;
+    CpOblDraft draft;
+} Design;
+
+static void design(Design *d, CpOblOrigin origin)
+{
+    memset(d, 0, sizeof *d);
+    d->object = net("+5V", CP_OBL_ROLE_SUBJECT);
+    d->limit = stated(CP_OBL_SOURCE_DATASHEET, false, 50000,
+                      "Data sheet U3, page 4");
+    d->input = current(CP_OBL_SOURCE_HANDOFF, 1200000);
+    d->draft.rule = CP_OBL_CURRENT_DENSITY;
+    d->draft.origin = origin;
+    d->draft.statement = "The path to U3 is wide.";
+    d->draft.match = "Supply of U3, part A1";
+    d->draft.objects = &d->object;
+    d->draft.object_count = 1U;
+    d->draft.limits = &d->limit;
+    d->draft.limit_count = 1U;
+    d->draft.inputs = &d->input;
+    d->draft.input_count = 1U;
+}
+
+static bool readd(const Design *d)
+{
+    uint32_t number = 0U;
+    return (bool)(cp_obl_add(&set, &d->draft, &number, &error)
+                  && number == 1U && set.count == 1U);
+}
+
 /* ---- Tests ------------------------------------------------------------- */
 
 static void test_rules(void)
@@ -690,6 +767,25 @@ static void test_waiver_range(void)
     check(!cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
           "a waiver without a board");
     waiver.board_hash = BOARD;
+    waiver.accepted_low = -1;
+    check(!cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+          "a negative distance");
+    waiver.accepted_low = 0;
+    waiver.accepted_high = INT64_MAX;
+    check(!cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+          "a distance that a file cannot have");
+    waiver.number = add(CP_OBL_CRITICAL_LAYERS, "CLK", NULL, 0U);
+    waiver.accepted_high = CP_OBL_SCALE / 2;
+    check(!cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+          "half a layer");
+    waiver.accepted_high = CP_OBL_SCALE;
+    check(cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+          "one layer");
+    size_t len = store(&set, text_a);
+    check(cp_obl_load(&copy, text_a, len, &tree, &error),
+          "what the set accepts, a file can have");
+    waiver.number = number;
+    waiver.accepted_high = MM(3);
     (void)cp_copy(waiver.expires, sizeof waiver.expires, "soon");
     check(!cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
           "a waiver without a clear end");
@@ -730,6 +826,43 @@ static void test_o8(void)
     check((bool)(r.state == CP_OBL_FAIL
                  && r.choice.limit.max == INT64_C(4) * CP_OBL_SCALE),
           "two data sheets must both be met");
+}
+
+/* One source has a number and the other only says something else. */
+static void test_o8_statement(void)
+{
+    CpOblMeasurement m = measured(0);
+    cp_obl_init(&set);
+    uint32_t number = add(CP_OBL_RETURN_GROUND_SPLITS, "GND", NULL, 0U);
+    CpOblResult r = judge(number, &starter, NULL, &m);
+    const char *text = finding(&r);
+    check((bool)(r.state == CP_OBL_PASS && r.choice.disagree
+                 && r.choice.view_count == 2U
+                 && r.choice.views[0].has_limit
+                 && !r.choice.views[1].has_limit && !r.choice.views[1].used
+                 && has(text, "\"sources_disagree\":true")
+                 && has(text, "Ashby")), "O8: a source without a number");
+    CpOblStated sheet = stated(CP_OBL_SOURCE_DATASHEET, false, 0,
+                               "Data sheet X, page 30");
+    check(cp_obl_state_limit(&set, number, &sheet, &error), "data sheet");
+    r = judge(number, &starter, NULL, &m);
+    check((bool)(r.state == CP_OBL_PASS && r.choice.view_count == 3U
+                 && r.choice.max_source == CP_OBL_SOURCE_DATASHEET),
+          "O8: the data sheet wins");
+    number = add(CP_OBL_CRITICAL_LAYERS, "CLK", NULL, 0U);
+    r = judge(number, &starter, NULL, &m);
+    text = finding(&r);
+    check((bool)(r.reason == CP_OBL_REASON_NO_LIMIT && !r.choice.disagree
+                 && r.choice.view_count == 1U && has(text, "\"question\"")),
+          "one source without a number asks");
+    sheet = stated(CP_OBL_SOURCE_DATASHEET, false, CP_OBL_SCALE,
+                   "Data sheet X, page 31");
+    check(cp_obl_state_limit(&set, number, &sheet, &error), "data sheet");
+    m = measured(CP_OBL_SCALE);
+    r = judge(number, &starter, NULL, &m);
+    check((bool)(r.state == CP_OBL_PASS && !r.choice.disagree
+                 && r.choice.view_count == 2U),
+          "the choice of the profile has no number to disagree with");
 }
 
 /* The example of the specification: a 1.6 mm board with two layers. */
@@ -786,18 +919,54 @@ static void test_fit(void)
           "facts of another board are not used");
 }
 
-static CpOblBoardFacts facts_of(int64_t width, int64_t height, int64_t plane)
+/* The plane distance of the profile is not small enough for a small board. */
+static void test_fit_small(void)
 {
-    CpOblBoardFacts facts;
-    memset(&facts, 0, sizeof facts);
-    facts.board_hash = BOARD;
-    facts.has_outline = (bool)(width > 0);
-    facts.width = width;
-    facts.height = height;
-    facts.has_plane_height = (bool)(plane > 0);
-    facts.plane_height = plane;
-    facts.copper_layers = 2U;
-    return facts;
+    CpOblMeasurement m = measured(MM(1));
+    for (int64_t side = 9; side < 11; ++side) {
+        cp_obl_init(&set);
+        uint32_t number = add(CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "CLK", NULL,
+                              0U);
+        CpOblBoardFacts facts = facts_of(MM(side), MM(40), 1530000);
+        CpOblResult r = judge(number, &starter, &facts, &m);
+        check((bool)(r.fit.state == CP_OBL_FIT_IMPOSSIBLE
+                     && r.fit.plane_height_max == side * 25000
+                     && r.fit.profile_height == (side == 10 ? 250000 : 0)),
+              "the profile does not help");
+    }
+}
+
+/* A data sheet also gives a minimum in mm, which no plane height changes. */
+static void test_fit_two_limits(void)
+{
+    static const struct {
+        int64_t fixed;
+        int64_t height;
+        int64_t needed;
+    } cases[] = {
+        {MM(4), MM(1), MM(5)},
+        {MM(6), MM(1), MM(6)},
+        {MM(20), MM(1), MM(20)},
+        {MM(20) + 1, 0, 0}
+    };
+    CpOblMeasurement m = measured(MM(1));
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        cp_obl_init(&set);
+        CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, true,
+                                   20 * CP_OBL_SCALE, "Data sheet X, page 4");
+        limit.limit.scale = CP_OBL_PLANE_HEIGHTS;
+        uint32_t number = add(CP_OBL_CRITICAL_CLOCK_EDGE_DISTANCE, "CLK",
+                              &limit, 1U);
+        limit = stated(CP_OBL_SOURCE_DATASHEET, true, cases[i].fixed,
+                       "Data sheet X, page 5");
+        check(cp_obl_state_limit(&set, number, &limit, &error), "in mm");
+        CpOblBoardFacts facts = facts_of(MM(50), MM(40), 1530000);
+        CpOblResult r = judge(number, &starter, &facts, &m);
+        check((bool)(r.fit.state == CP_OBL_FIT_IMPOSSIBLE
+                     && r.fit.plane_height_max == cases[i].height
+                     && r.fit.profile_needed == cases[i].needed
+                     && r.fit.side_min > 0), "the two limits");
+    }
 }
 
 /* The largest number in a file, as a multiple of the plane height. */
@@ -972,6 +1141,9 @@ static void test_release_blocks(void)
     check((bool)(!r.approvable && r.blocks[CP_OBL_BLOCK_NOTHING_CHECKED] == 1U
                  && r.blocks[CP_OBL_BLOCK_NOT_DERIVED] == 1U),
           "an empty set never passes");
+    r = release(&confirmed, &engineer, 0U, MM(8));
+    check((bool)(r.blocks[CP_OBL_BLOCK_NOT_DERIVED] == 1U),
+          "0 is no design");
     (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL", NULL, 0U);
     derive(DESIGN);
     check(decide(CP_OBL_DECISION_ADOPT, 0U, &confirmed, &engineer), "adopt");
@@ -1025,13 +1197,151 @@ static void test_release_blocks(void)
           "a signed decision is not in the set");
 }
 
-static size_t store(const CpOblSet *from, char *text)
+/* True when this is the only reason. */
+static bool only_block(const CpOblRelease *r, CpOblBlock block, size_t count)
 {
-    CpSink sink;
-    cp_sink_buffer(&sink, text, FILE_CAP - 1U);
-    check(cp_obl_write(from, &sink), "write the file");
-    text[sink.len] = '\0';
-    return sink.len;
+    bool only = (bool)!r->approvable;
+    for (size_t i = 0U; i < (size_t)CP_OBL_BLOCK_COUNT; ++i) {
+        only = (bool)(only
+                      && r->blocks[i] == (i == (size_t)block ? count : 0U));
+    }
+    return only;
+}
+
+/* Each of these reasons blocks a release alone. */
+static void test_each_block(void)
+{
+    cp_obl_init(&set);
+    (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL", NULL, 0U);
+    (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL2", NULL, 0U);
+    derive(DESIGN);
+    check(decide(CP_OBL_DECISION_ADOPT, 0U, &confirmed, &engineer), "adopt");
+    CpOblRelease r = release(&confirmed, &engineer, DESIGN, MM(8));
+    check(r.approvable, "good release");
+    CpOblMeasurement m = measured(MM(8));
+    cp_obl_release_begin(&r, &set, &confirmed, &engineer, DESIGN, BOARD);
+    CpOblResult one = judge(1U, &confirmed, NULL, &m);
+    cp_obl_release_add(&r, &set, &one);
+    one = judge(2U, &confirmed, NULL, NULL);
+    cp_obl_release_add(&r, &set, &one);
+    cp_obl_release_end(&r, &set, &confirmed);
+    check((bool)(only_block(&r, CP_OBL_BLOCK_NOT_CHECKED, 1U)
+                 && r.first[CP_OBL_BLOCK_NOT_CHECKED] == 2U),
+          "one was not checked");
+    set.missing = 3U;
+    r = release(&confirmed, &engineer, DESIGN, MM(8));
+    check(only_block(&r, CP_OBL_BLOCK_OBLIGATION_MISSING, 3U), "a gap");
+    set.missing = 0U;
+    r = release(NULL, &engineer, DESIGN, MM(8));
+    check((bool)(r.blocks[CP_OBL_BLOCK_PROFILE_MISSING] == 1U && !r.approvable
+                 && r.advisory), "no profile");
+    r = release(&confirmed, &engineer, DESIGN, MM(8));
+    check(r.approvable, "adopted again");
+    static CpLayoutProfile other;
+    other = confirmed;
+    other.hash++;
+    (void)cp_copy(other.revision, sizeof other.revision, "other");
+    r = release(&other, NULL, DESIGN, MM(8));
+    check((bool)(r.blocks[CP_OBL_BLOCK_PROFILE_OTHER] == 1U
+                 && r.blocks[CP_OBL_BLOCK_PROFILE_NOT_ADOPTED] == 0U
+                 && r.blocks[CP_OBL_BLOCK_DECISION_UNPROVEN] == 1U
+                 && !r.approvable), "another revision");
+    CpOblStated sheet = stated(CP_OBL_SOURCE_DATASHEET, true, MM(7),
+                               "Data sheet X, page 9");
+    check(cp_obl_state_limit(&set, 2U, &sheet, &error), "limit");
+    check(decide(CP_OBL_DECISION_ACCEPT, 2U, &confirmed, &engineer), "accept");
+    check(cp_obl_withdraw_limit(&set, 2U, sheet.source, sheet.evidence, &error),
+          "take back");
+    check(judge(2U, &confirmed, NULL, &m).advisory, "a limit is gone");
+    r = release(&confirmed, &engineer, DESIGN, MM(6));
+    check((bool)(r.blocks[CP_OBL_BLOCK_FAILED] == 2U
+                 && r.first[CP_OBL_BLOCK_FAILED] == 1U), "the first of two");
+    int only_adopt = (int)CP_OBL_DECISION_ADOPT;
+    CpOblAuthority adopts = {&only_adopt, signs, has_all};
+    r = release(&confirmed, &adopts, DESIGN, MM(8));
+    check((bool)(r.blocks[CP_OBL_BLOCK_DECISION_UNPROVEN] == 1U
+                 && r.blocks[CP_OBL_BLOCK_LIMIT_NOT_ACCEPTED] == 1U
+                 && r.first[CP_OBL_BLOCK_LIMIT_NOT_ACCEPTED] == 2U
+                 && !r.approvable), "nobody accepted that the limit is gone");
+    r = release(&confirmed, &engineer, DESIGN, MM(8));
+    check(r.approvable, "accepted without the limit");
+}
+
+/* An adopted profile does not approve a limit by itself if something else is
+ * open. */
+static void test_adopted_only(void)
+{
+    CpOblMeasurement m = measured(MM(8));
+    cp_obl_init(&set);
+    (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL", NULL, 0U);
+    derive(DESIGN);
+    check(decide(CP_OBL_DECISION_ADOPT, 0U, &confirmed, &engineer), "adopt");
+    check(!judge(1U, &confirmed, NULL, &m).advisory, "approved");
+    cp_obl_derive_begin(&set);
+    cp_obl_derived(&set, DESIGN);
+    check(judge(1U, &confirmed, NULL, &m).advisory, "an unknown object");
+    check(decide(CP_OBL_DECISION_ADOPT, 0U, &starter, &engineer), "adopt");
+    derive(DESIGN);
+    for (size_t i = 0U; i < set.object_count; ++i) {
+        set.objects[i].identity = 1U;
+    }
+    size_t unconfirmed = starter.unconfirmed;
+    check(judge(1U, &starter, NULL, &m).advisory, "limits without a check");
+    starter.unconfirmed = 0U;
+    check(!judge(1U, &starter, NULL, &m).advisory, "only the check is open");
+    starter.unconfirmed = unconfirmed;
+    Design d;
+    cp_obl_init(&set);
+    design(&d, CP_OBL_ORIGIN_AGENT);
+    d.draft.limit_count = 0U;
+    CpProfileRule *rule = &confirmed.rules[CP_OBL_CURRENT_DENSITY];
+    CpProfileRule old = *rule;
+    *rule = confirmed.rules[CP_OBL_DECOUPLING_VALUE_RATIO];
+    check(readd(&d), "only a current");
+    check(decide(CP_OBL_DECISION_ADOPT, 0U, &confirmed, &engineer), "adopt");
+    m = measured(CP_OBL_SCALE);
+    CpOblResult r = judge(1U, &confirmed, NULL, &m);
+    check((bool)(r.choice.max_source == CP_OBL_SOURCE_PROFILE
+                 && r.choice.state == CP_OBL_LIMIT_FOUND && r.advisory),
+          "a current that no engineer accepted");
+    *rule = old;
+}
+
+/* cp_obl_release_add refuses each result that is not for today. */
+static void test_release_add(void)
+{
+    cp_obl_init(&set);
+    (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL", NULL, 0U);
+    derive(DESIGN);
+    CpOblRelease r;
+    CpOblMeasurement m = measured(MM(8));
+    cp_obl_release_begin(&r, &set, &confirmed, &engineer, DESIGN, BOARD);
+    CpOblResult good = judge(1U, &confirmed, NULL, &m);
+    CpOblResult bad = good;
+    bad.change++;
+    cp_obl_release_add(&r, &set, &bad);
+    bad = good;
+    bad.number = 2U;
+    cp_obl_release_add(&r, &set, &bad);
+    bad = good;
+    bad.board_hash++;
+    cp_obl_release_add(&r, &set, &bad);
+    check(r.passed == 0U, "not of today");
+    cp_obl_release_add(&r, &set, &good);
+    check(r.passed == 1U, "of today");
+    cp_obl_release_begin(&r, &set, &confirmed, &engineer, DESIGN, BOARD);
+    check(cp_obl_dispute(&set, 1U, "agent", "Wrong", &error), "a change");
+    good = judge(1U, &confirmed, NULL, &m);
+    cp_obl_release_add(&r, &set, &good);
+    check(r.passed == 0U, "a result after a change in the release");
+    check(decide(CP_OBL_DECISION_REMOVE, 1U, NULL, &engineer), "remove");
+    cp_obl_release_begin(&r, &set, &confirmed, &engineer, DESIGN, BOARD);
+    good = judge(1U, &confirmed, NULL, &m);
+    cp_obl_release_add(&r, &set, &good);
+    cp_obl_release_end(&r, &set, &confirmed);
+    check((bool)(r.passed == 0U && r.removed == 1U
+                 && r.blocks[CP_OBL_BLOCK_NOTHING_CHECKED] == 1U),
+          "a removed obligation gives no pass");
 }
 
 /* What an agent gives or takes back needs an engineer again. */
@@ -1062,52 +1372,6 @@ static void test_agent_changes(void)
     check(!cp_obl_withdraw_limit(&set, number, CP_OBL_SOURCE_DATASHEET,
                                  "Data sheet X, page 9", &error),
           "take back again");
-}
-
-static CpOblInput current(CpOblSourceKind source, int64_t value)
-{
-    CpOblInput input;
-    memset(&input, 0, sizeof input);
-    input.kind = CP_OBL_INPUT_CURRENT;
-    input.source = source;
-    input.value = value;
-    (void)cp_copy(input.evidence, sizeof input.evidence, "Handoff 7");
-    (void)cp_copy(input.op_case, sizeof input.op_case, "full load");
-    return input;
-}
-
-/* One obligation of the design: a voltage drop with a limit and a current. */
-typedef struct {
-    CpOblObject object;
-    CpOblStated limit;
-    CpOblInput input;
-    CpOblDraft draft;
-} Design;
-
-static void design(Design *d, CpOblOrigin origin)
-{
-    memset(d, 0, sizeof *d);
-    d->object = net("+5V", CP_OBL_ROLE_SUBJECT);
-    d->limit = stated(CP_OBL_SOURCE_DATASHEET, false, 50000,
-                      "Data sheet U3, page 4");
-    d->input = current(CP_OBL_SOURCE_HANDOFF, 1200000);
-    d->draft.rule = CP_OBL_CURRENT_DENSITY;
-    d->draft.origin = origin;
-    d->draft.statement = "The path to U3 is wide.";
-    d->draft.match = "Supply of U3, part A1";
-    d->draft.objects = &d->object;
-    d->draft.object_count = 1U;
-    d->draft.limits = &d->limit;
-    d->draft.limit_count = 1U;
-    d->draft.inputs = &d->input;
-    d->draft.input_count = 1U;
-}
-
-static bool readd(const Design *d)
-{
-    uint32_t number = 0U;
-    return (bool)(cp_obl_add(&set, &d->draft, &number, &error)
-                  && number == 1U && set.count == 1U);
 }
 
 /* Accept the obligation, and say if the signature is still for its content
@@ -1166,6 +1430,31 @@ static void test_recognise_again(void)
           "an input of the old design ends");
 }
 
+/* An agent changes a value that the engineer accepted. */
+static void test_changed_value(void)
+{
+    Design d;
+    CpOblMeasurement m = measured(10000);
+    cp_obl_init(&set);
+    design(&d, CP_OBL_ORIGIN_AGENT);
+    check(readd(&d), "of an agent");
+    derive(DESIGN);
+    check((bool)(accept_first() && !judge(1U, NULL, NULL, &m).advisory),
+          "accepted");
+    check((bool)(cp_obl_state_limit(&set, 1U, &d.limit, &error)
+                 && cp_obl_state_input(&set, 1U, &d.input, &error)
+                 && !judge(1U, NULL, NULL, &m).advisory), "equal values");
+    d.limit.limit.max = 60000;
+    check((bool)(cp_obl_state_limit(&set, 1U, &d.limit, &error)
+                 && set.items[0].limit_count == 1U
+                 && judge(1U, NULL, NULL, &m).advisory), "another limit");
+    check(accept_first(), "accepted again");
+    d.input.value = 5;
+    check((bool)(cp_obl_state_input(&set, 1U, &d.input, &error)
+                 && set.items[0].input_count == 1U
+                 && judge(1U, NULL, NULL, &m).advisory), "another current");
+}
+
 /* An agent and the design give the same obligation, in both orders. */
 static void test_agent_and_design(void)
 {
@@ -1206,6 +1495,20 @@ static void test_agent_and_design(void)
                                "The path to U3 is wide.")
                  && cp_text_is(set.items[0].match, "Of the engine")),
           "the engine gives the match");
+    cp_obl_init(&set);
+    design(&agent, CP_OBL_ORIGIN_HANDOFF);
+    agent.draft.limit_count = 0U;
+    agent.draft.input_count = 0U;
+    agent.draft.origin = CP_OBL_ORIGIN_AGENT;
+    check(readd(&agent), "of an agent");
+    uint32_t change = set.change;
+    agent.draft.origin = CP_OBL_ORIGIN_HANDOFF;
+    check((bool)(readd(&agent) && set.change != change),
+          "also of the handoff is a change");
+    change = set.change;
+    agent.draft.origin = CP_OBL_ORIGIN_ENGINE;
+    check((bool)(readd(&agent) && set.items[0].matched
+                 && set.change != change), "also of the engine is a change");
     handoff.draft.input_count = 2U;
     CpOblInput twice[2] = {handoff.input, handoff.input};
     handoff.draft.inputs = twice;
@@ -1254,14 +1557,10 @@ static void test_round(void)
     check((bool)(readd(&engine) && set.derived == 0U), "outside a round");
     cp_obl_derived(&set, DESIGN);
     check(set.derived == 0U, "an end without a begin");
-}
-
-static bool accept_first(void)
-{
-    CpOblMeasurement m = measured(40000);
-    signed_content = 0U;
-    check(decide(CP_OBL_DECISION_ACCEPT, 1U, NULL, &records), "accept");
-    return (bool)!judge(1U, NULL, NULL, &m).advisory;
+    check(accept_first(), "accept");
+    cp_obl_derived(&set, DESIGN);
+    check((bool)(set.derived == 0U && !set.decisions[0].proven),
+          "it ends the design and the proofs");
 }
 
 /* The authority finds its signature for the content of today. */
@@ -1412,8 +1711,185 @@ static void test_handoff_leaves(void)
     check(readd(&engine), "engine only");
     cp_obl_derived(&set, DESIGN + 1U);
     check((bool)(!set.decisions[0].proven && set.items[0].matched
+                 && set.items[0].withdrawn
                  && set.items[0].origin == CP_OBL_ORIGIN_ENGINE),
           "the handoff left");
+}
+
+/* One round with the engine, the handoff or both, in one of the two orders. */
+static void round_of(const Design *first, const Design *second,
+                     uint64_t design_hash)
+{
+    cp_obl_derive_begin(&set);
+    check((bool)(first == NULL || readd(first)), "first of the round");
+    check((bool)(second == NULL || readd(second)), "second of the round");
+    cp_obl_derived(&set, design_hash);
+}
+
+static bool has_texts(const char *statement, const char *match,
+                      bool unconfirmed)
+{
+    return (bool)(cp_text_is(set.items[0].statement, statement)
+                  && cp_text_is(set.items[0].match, match)
+                  && set.items[0].unconfirmed == unconfirmed);
+}
+
+/* The texts are those of the origins that give the obligation now. They do not
+ * depend on the order of the drafts, or on an earlier round. */
+static void test_round_texts(void)
+{
+    Design engine;
+    Design handoff;
+    design(&engine, CP_OBL_ORIGIN_ENGINE);
+    engine.draft.statement = "Of the engine";
+    engine.draft.match = "Match of the engine";
+    engine.draft.unconfirmed = true;
+    design(&handoff, CP_OBL_ORIGIN_HANDOFF);
+    handoff.draft.statement = "Of the handoff";
+    handoff.draft.match = "Match of the handoff";
+    for (int order = 0; order < 2; ++order) {
+        const Design *one = order == 0 ? &engine : &handoff;
+        const Design *two = order == 0 ? &handoff : &engine;
+        cp_obl_init(&set);
+        round_of(one, two, DESIGN);
+        check(has_texts("Of the handoff", "Match of the engine", false),
+              "both");
+        signed_content = 0U;
+        check(decide(CP_OBL_DECISION_ACCEPT, 1U, NULL, &records), "accept");
+        round_of(two, one, DESIGN);
+        check((bool)(cp_obl_verify(&set, NULL, &records) == 0U),
+              "the other order gives the same content");
+        round_of(&engine, NULL, DESIGN + 1U);
+        check((bool)(has_texts("Of the engine", "Match of the engine", true)
+                     && set.items[0].origin == CP_OBL_ORIGIN_ENGINE),
+              "the engine only");
+        CpOblRelease r = release(NULL, &engineer, DESIGN + 1U, 10000);
+        check((bool)(r.blocks[CP_OBL_BLOCK_OBLIGATION_UNCONFIRMED] == 0U
+                     && accept_first()), "accepted by an engineer");
+        round_of(&engine, NULL, DESIGN + 1U);
+        check(proven_again(), "a second equal round");
+        r = release(NULL, NULL, DESIGN + 1U, 10000);
+        check((bool)(r.blocks[CP_OBL_BLOCK_OBLIGATION_UNCONFIRMED] == 1U),
+              "an unconfirmed obligation blocks");
+        round_of(two, one, DESIGN);
+        check(has_texts("Of the handoff", "Match of the engine", false),
+              "both again");
+        round_of(&handoff, NULL, DESIGN + 2U);
+        check((bool)(has_texts("Of the handoff", "Match of the handoff", false)
+                     && set.items[0].origin == CP_OBL_ORIGIN_HANDOFF
+                     && !set.items[0].matched), "the handoff only");
+    }
+}
+
+/* A part gets another reference, and its UUID stays. */
+static void test_labels(void)
+{
+    static const char *const names[] = {"C12", "C15", "C1", "C10234", "C10234"};
+    CpOblObject object;
+    CpOblDraft draft;
+    uint32_t number = 0U;
+    memset(&object, 0, sizeof object);
+    memset(&draft, 0, sizeof draft);
+    object.kind = CP_OBL_OBJECT_PART;
+    object.identity = 1U;
+    (void)cp_copy(object.uuid, sizeof object.uuid, uuid_a);
+    draft.rule = CP_OBL_HEAT_PAD_VIAS;
+    draft.origin = CP_OBL_ORIGIN_ENGINE;
+    draft.statement = "s";
+    draft.match = "m";
+    draft.objects = &object;
+    draft.object_count = 1U;
+    cp_obl_init(&set);
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        uint32_t change = set.change;
+        object.name = names[i];
+        check(cp_obl_add(&set, &draft, &number, &error), "the same part");
+        check((bool)(set.count == 1U
+                     && cp_text_is(set.objects[0].name, names[i])
+                     && (set.change != change) == (i < 4U)),
+              "the label of today");
+    }
+    object.name = "Wrong";
+    draft.origin = CP_OBL_ORIGIN_AGENT;
+    check((bool)(cp_obl_add(&set, &draft, &number, &error)
+                 && cp_text_is(set.objects[0].name, "C10234")),
+          "an agent does not change a label");
+    object.name = "A very long name";
+    draft.origin = CP_OBL_ORIGIN_ENGINE;
+    size_t used = set.names_used;
+    set.names_used = sizeof set.names - 16U;
+    check((bool)(!cp_obl_add(&set, &draft, &number, &error)
+                 && cp_text_is(error.reason, "limit_exceeded")
+                 && cp_text_is(set.objects[0].name, "C10234")),
+          "no place for the label");
+    set.names_used = sizeof set.names - 17U;
+    check(cp_obl_add(&set, &draft, &number, &error), "exactly enough");
+    set.names_used = used;
+}
+
+/* Two net names with the same 64-bit hash, made for this test. */
+#define EQUAL_START "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" \
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+static void test_key_collision(void)
+{
+    static const char *const names[2] = {
+        EQUAL_START "6g0H-ACEVe3", EQUAL_START "konh78SXz92"
+    };
+    CpOblObject object = net(names[0], CP_OBL_ROLE_SUBJECT);
+    CpOblDraft draft;
+    uint32_t number = 0U;
+    memset(&draft, 0, sizeof draft);
+    draft.rule = CP_OBL_CRITICAL_SPACING;
+    draft.origin = CP_OBL_ORIGIN_AGENT;
+    draft.statement = "s";
+    draft.match = "m";
+    draft.objects = &object;
+    draft.object_count = 1U;
+    cp_obl_init(&set);
+    check(cp_obl_add(&set, &draft, &number, &error), "the first name");
+    object.name = names[1];
+    check((bool)(!cp_obl_add(&set, &draft, &number, &error)
+                 && cp_text_is(error.reason, "key_collision")
+                 && set.count == 1U), "another net with the same key");
+    check((bool)(!cp_obl_add_stored(&set, &draft, &error)
+                 && cp_text_is(error.reason, "key_collision")), "in a file");
+    object.name = names[0];
+    check((bool)(cp_obl_add(&set, &draft, &number, &error) && number == 1U),
+          "the first name again");
+}
+
+/* A result from before a change of the set does not count. */
+static void test_change_in_release(void)
+{
+    for (int kind = 0; kind < 5; ++kind) {
+        CpOblRelease r;
+        CpOblMeasurement m = measured(MM(8));
+        cp_obl_init(&set);
+        (void)add(CP_OBL_OSCILLATOR_SIGNAL_DISTANCE, "XTAL", NULL, 0U);
+        derive(DESIGN);
+        check(decide(CP_OBL_DECISION_ADOPT, 0U, &confirmed, &engineer),
+              "adopt");
+        cp_obl_release_begin(&r, &set, &confirmed, &engineer, DESIGN, BOARD);
+        CpOblResult one = judge(1U, &confirmed, NULL, &m);
+        if (kind == 1) {
+            check(cp_obl_dispute(&set, 1U, "agent", "Wrong", &error), "change");
+        }
+        cp_obl_release_add(&r, &set, &one);
+        if (kind == 2) {
+            cp_obl_derive_begin(&set);
+        } else if (kind == 3) {
+            derive(DESIGN);
+        } else if (kind == 4) {
+            (void)add(CP_OBL_CRITICAL_LAYERS, "CLK", NULL, 0U);
+        }
+        cp_obl_release_end(&r, &set, &confirmed);
+        size_t missing = kind == 0 ? 0U : kind == 4 ? 2U : 1U;
+        check((bool)(r.approvable == (kind == 0)
+                     && r.blocks[CP_OBL_BLOCK_RESULT_MISSING] == missing
+                     && r.blocks[CP_OBL_BLOCK_NOT_DERIVED]
+                         == (kind == 0 ? 0U : 1U)), "a change in a release");
+    }
 }
 
 /* An obligation that only an agent gave, for a part that changes. */
@@ -1452,8 +1928,24 @@ static void test_part_of_agent(void)
           "a draft with another part");
     cp_obl_derive_begin(&set);
     cp_obl_derived(&set, DESIGN + 2U);
-    check((bool)(set.objects[0].identity == 0U && !accept_first()),
+    check((bool)(set.objects[0].identity == 0U
+                 && !decide(CP_OBL_DECISION_ACCEPT, 1U, NULL, &engineer)
+                 && cp_text_is(error.reason, "object_unknown")),
           "nobody can accept a part that is not known");
+    check((bool)(!decide(CP_OBL_DECISION_ACCEPT, 1U, NULL, NULL)
+                 && cp_text_is(error.reason, "engineer_required")),
+          "an agent needs the engineer first");
+    CpOblRelease r = release(NULL, &engineer, DESIGN + 2U, 40000);
+    check((bool)(r.blocks[CP_OBL_BLOCK_OBJECT_UNKNOWN] == 1U
+                 && r.first[CP_OBL_BLOCK_OBJECT_UNKNOWN] == 1U
+                 && has(summary(&r), "\"first\":\"OB-001\"")),
+          "it blocks a release");
+    CpOblResult one = judge(1U, NULL, NULL, &m);
+    check(has(finding(&one), "\"object_unknown\":true"), "the reply says it");
+    check(decide(CP_OBL_DECISION_REMOVE, 1U, NULL, &engineer), "remove");
+    r = release(NULL, &engineer, DESIGN + 2U, 40000);
+    check((bool)(r.blocks[CP_OBL_BLOCK_OBJECT_UNKNOWN] == 0U),
+          "an engineer can remove it");
 }
 
 /* A board with the largest number of obligations and decisions. */
@@ -1522,12 +2014,29 @@ static void test_withdrawn_design_limit(void)
     check((bool)(stays_accepted(&d)
                  && judge(1U, NULL, NULL, &m).reason
                      == CP_OBL_REASON_NO_LIMIT), "it does not come back");
+    CpOblResult first = judge(1U, NULL, NULL, &m);
+    const char *text = finding(&first);
+    check((bool)(has(text, "\"withdrawn\":true,\"withdrawn_limits\":[{")
+                 && has(text, "\"max\":0.05")
+                 && !has(text, "\"unconfirmed\"")
+                 && !has(text, "\"object_unknown\"")),
+          "the reply shows the limit that was taken back");
     size_t len = store(&set, text_a);
     check((bool)(cp_obl_load(&copy, text_a, len, &tree, &error)
                  && copy.limits[0].withdrawn), "the file keeps the mark");
     CpOblStated other = stated(CP_OBL_SOURCE_DATASHEET, false, 70000,
                                "Data sheet U3, page 9");
     check(cp_obl_state_limit(&set, 1U, &other, &error), "the correct page");
+    CpSink sink;
+    CpJsonWriter w;
+    memset(text_b, 0, SMALL_CAP);
+    cp_sink_buffer(&sink, text_b, SMALL_CAP - 1U);
+    cp_json_write_init_sink(&w, &sink);
+    cp_obl_item_write(&w, &set, &set.items[0], false);
+    check((bool)(cp_json_write_finish(&w)
+                 && has(text_b, "page 4\",\"withdrawn\":true}")
+                 && has(text_b, "page 9\"}")),
+          "the engineer signs which limit was taken back");
     CpOblResult second = judge(1U, NULL, NULL, &m);
     check((bool)(second.choice.view_count == 1U
                  && second.choice.limit.max == 70000),
@@ -1609,10 +2118,158 @@ static void test_absent(void)
         check((bool)(judge(number, NULL, NULL, &part).state != CP_OBL_WAIVED),
               "a worse value is possible");
     }
+    r = judge(number, NULL, NULL, &m);
+    const char *text = finding(&r);
+    check((bool)(has(text, "\"waiver\":{\"by\":\"Test engineer\"")
+                 && has(text, "\"risk\":\"Noise\"")), "who accepted the risk");
     m.kicad.verdict = CP_OBL_KICAD_VIOLATED;
     m.kicad.board_hash = BOARD;
     check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_FAIL),
           "a waiver does not cover a KiCad violation");
+    m.kicad.verdict = CP_OBL_KICAD_NOT_RUN;
+    m.error = 1;
+    check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_WAIVED),
+          "the error is in the range");
+    m = measured(MM(5));
+    m.error = 1;
+    check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_FAIL),
+          "the error is outside the range");
+}
+
+/* KiCad can find a violation that the native check does not see. A waiver of a
+ * value does not cover this, and a waiver of a missing check does. */
+static void test_waiver_kicad(void)
+{
+    static const CpOblKicad verdicts[] = {
+        CP_OBL_KICAD_CLEAN, CP_OBL_KICAD_NOT_RUN, CP_OBL_KICAD_INCOMPLETE
+    };
+    CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, true, MM(3),
+                               "Data sheet X, page 9");
+    for (size_t i = 0U; i < sizeof verdicts / sizeof verdicts[0]; ++i) {
+        cp_obl_init(&set);
+        uint32_t number = add(CP_OBL_CRITICAL_SPACING, "CLK", &limit, 1U);
+        CpOblDecision waiver;
+        memset(&waiver, 0, sizeof waiver);
+        waiver.kind = CP_OBL_DECISION_WAIVE;
+        waiver.number = number;
+        waiver.board_hash = BOARD;
+        waiver.has_accepted = true;
+        waiver.accepted_low = MM(2);
+        waiver.accepted_high = MM(9);
+        (void)cp_copy(waiver.by, sizeof waiver.by, "Test engineer");
+        (void)cp_copy(waiver.reason, sizeof waiver.reason, "Tested");
+        (void)cp_copy(waiver.risk, sizeof waiver.risk, "Noise");
+        (void)cp_copy(waiver.record, sizeof waiver.record, "record-5");
+        check(cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+              "waive the value");
+        CpOblMeasurement m = measured(MM(2));
+        m.kicad.verdict = verdicts[i];
+        m.kicad.board_hash = BOARD;
+        CpOblResult r = judge(number, NULL, NULL, &m);
+        check((bool)(r.state == CP_OBL_WAIVED && r.original == CP_OBL_FAIL
+                     && r.kicad_missing == (i > 0U)), "KiCad did not say it");
+        CpOblRelease out;
+        cp_obl_release_begin(&out, &set, NULL, &engineer, DESIGN, BOARD);
+        r = judge(number, NULL, NULL, &m);
+        cp_obl_release_add(&out, &set, &r);
+        cp_obl_release_end(&out, &set, NULL);
+        check((bool)(out.blocks[CP_OBL_BLOCK_KICAD_PROOF_MISSING]
+                     == (i > 0U ? 1U : 0U)), "it blocks a release");
+        m.error = 1;
+        check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_FAIL),
+              "the error goes below the range");
+        m.error = 0;
+        waiver.has_accepted = false;
+        waiver.accepted_low = 0;
+        waiver.accepted_high = 0;
+        check(cp_obl_decide(settled(&set), &waiver, NULL, &engineer, &error),
+              "waive the check");
+        r = judge(number, NULL, NULL, NULL);
+        check((bool)(r.state == CP_OBL_WAIVED && !r.kicad_missing),
+              "a waiver of the check covers KiCad too");
+        m.has_value = false;
+        m.none_found = true;
+        m.note = "No other signal.";
+        r = judge(number, NULL, NULL, &m);
+        check((bool)(r.state == CP_OBL_PASS && r.kicad_missing == (i > 0U)),
+              "a pass still needs KiCad");
+    }
+}
+
+/* A measurement that contradicts itself, and an object that is not there. */
+static void test_bad_measurement(void)
+{
+    CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, false, MM(5),
+                               "Data sheet X, page 12");
+    cp_obl_init(&set);
+    uint32_t number = add(CP_OBL_DECOUPLING_PIN_DISTANCE, "VDD", &limit, 1U);
+    CpOblMeasurement m = measured(MM(1));
+    m.low = MM(2);
+    CpOblResult r = judge(number, NULL, NULL, &m);
+    check((bool)(r.reason == CP_OBL_REASON_INCOMPLETE && !r.has_value),
+          "the low end is above the high end");
+    m = measured(MM(1));
+    m.error = -1;
+    r = judge(number, NULL, NULL, &m);
+    check((bool)(r.reason == CP_OBL_REASON_INCOMPLETE && !r.has_value),
+          "a negative error");
+    m = measured(MM(1));
+    m.object_missing = true;
+    m.kicad.verdict = CP_OBL_KICAD_VIOLATED;
+    m.kicad.board_hash = BOARD;
+    r = judge(number, NULL, NULL, &m);
+    check((bool)(r.state == CP_OBL_NOT_CHECKED
+                 && r.reason == CP_OBL_REASON_OBJECT_MISSING),
+          "an object that is not there explains the violation");
+}
+
+/* What a KiCad verdict depends on. */
+static void test_proof_basis(void)
+{
+    cp_obl_init(&set);
+    (void)add(CP_OBL_CRITICAL_SPACING, "CLK", NULL, 0U);
+    CpOblChoice choices[6];
+    memset(choices, 0, sizeof choices);
+    choices[1].state = CP_OBL_LIMIT_CONFLICT;
+    choices[2].limit.has_min = true;
+    choices[3].limit.has_max = true;
+    choices[4].limit.min = 1;
+    choices[5].limit.max = 1;
+    for (size_t i = 0U; i < 6U; ++i) {
+        for (size_t k = 0U; k < i; ++k) {
+            check((bool)(cp_obl_proof_basis(&set, &set.items[0], &choices[i])
+                         != cp_obl_proof_basis(&set, &set.items[0],
+                                               &choices[k])), "another limit");
+        }
+    }
+}
+
+/* What a waiver of a missing check covers, and what it does not. */
+static void test_waiver_check(void)
+{
+    CpOblStated limit = stated(CP_OBL_SOURCE_DATASHEET, false, MM(2),
+                               "Data sheet X, page 12");
+    cp_obl_init(&set);
+    uint32_t number = add(CP_OBL_DECOUPLING_PIN_DISTANCE, "VDD", &limit, 1U);
+    CpOblMeasurement m = measured(MM(1));
+    check(decide(CP_OBL_DECISION_WAIVE, number, NULL, &engineer), "waive");
+    m.estimate = true;
+    check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_WAIVED),
+          "an estimate only");
+    m.object_missing = true;
+    check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_NOT_CHECKED),
+          "an object is not there");
+    m.object_missing = false;
+    m.board_hash = BOARD + 1U;
+    check((bool)(judge(number, NULL, NULL, &m).state == CP_OBL_NOT_CHECKED),
+          "a check of another board");
+    m.board_hash = BOARD;
+    m.basis = 1U;
+    CpOblResult r;
+    cp_obl_judge(&set, &set.items[0], NULL, NULL, &m, BOARD, &r);
+    check((bool)(r.state == CP_OBL_NOT_CHECKED
+                 && r.reason == CP_OBL_REASON_OTHER_BASIS),
+          "a check of another object");
 }
 
 /* A board on which nothing can violate the rule passes, but only that board. */
@@ -1703,7 +2360,8 @@ static void test_waiver_profile(void)
     (void)cp_copy(waiver.reason, sizeof waiver.reason, "Tested");
     (void)cp_copy(waiver.risk, sizeof waiver.risk, "Noise");
     (void)cp_copy(waiver.record, sizeof waiver.record, "record-4");
-    check(cp_obl_decide(settled(&set), &waiver, &confirmed, &engineer, &error), "waive");
+    check(cp_obl_decide(settled(&set), &waiver, &confirmed, &engineer, &error),
+          "waive");
     check((bool)(judge(number, &confirmed, NULL, &m).state == CP_OBL_WAIVED),
           "the profile of the waiver");
     check((bool)(judge(number, &starter, NULL, &m).state == CP_OBL_FAIL),
@@ -1795,7 +2453,8 @@ static void test_file(void)
     check((bool)(has(text_a, uuid_a) && has(text_a, other_path)
                  && !has(text_a, "\"state\"")), "the file has the UUIDs");
     check(cp_obl_load(&copy, text_a, len, &tree, &error), "load");
-    check((bool)(copy.count == 3U && copy.items[2].input_count == 2U && cp_obl_active(&copy, &copy.items[0])
+    check((bool)(copy.count == 3U && copy.items[2].input_count == 2U
+                 && cp_obl_active(&copy, &copy.items[0])
                  && !cp_profile_adopted(&confirmed, &copy)),
           "a decision of a file is only a claim");
     check((bool)(cp_obl_verify(settled(&copy), &confirmed, &engineer) == 0U
@@ -1874,7 +2533,8 @@ static void test_bad_files(void)
                                            "mm");
     check(cp_obl_load(&copy, good, sizeof good - 1U, &tree, &error),
           "the good example");
-    check((bool)(copy.missing == 1U), "a gap in the numbers is noticed");
+    check((bool)(copy.missing == 1U && copy.items[0].matched
+                 && !copy.items[0].withdrawn), "a gap in the numbers is noticed");
     check(load_text("", "empty_file"), "empty file");
     check(load_text("{}\n", "missing_member"), "no schema");
     check(load_text("{\"schema\":\"x\",\"next\":1,\"profile\":null}\n",
@@ -1898,6 +2558,12 @@ static void test_bad_files(void)
     check(load_text(HEADER ITEM("OB-001", "decoupling.pin_distance", "mm")
                     ITEM("OB-002", "decoupling.pin_distance", "mm"),
                     "duplicate_obligation"), "the same obligation again");
+    check(load_text(HEADER ITEM("OB-002", "decoupling.pin_distance", "mm")
+                    ITEM("OB-001", "mechanics.height", "mm"),
+                    "invalid_id"), "IDs that do not rise");
+    check(load_text(HEADER ITEM("OB-002", "decoupling.pin_distance", "mm")
+                    ITEM("OB-002", "mechanics.height", "mm"),
+                    "invalid_id"), "an ID two times");
 }
 
 typedef struct {
@@ -1919,6 +2585,69 @@ static bool change_text(const char *good, const Change *change)
 }
 
 #define SIX_ZEROS "0,0,0,0,0,0,"
+
+/* An edit of the file cannot hide that somebody took back a limit, or that the
+ * design does not give the obligation any more. */
+static void test_marks(const char *good)
+{
+    static const Change marks[] = {
+        {"\"matched\":true", "\"matched\":false", NULL},
+        {"\"withdrawn\":false", "\"withdrawn\":true", NULL}
+    };
+    for (size_t i = 0U; i < 2U; ++i) {
+        check((bool)(change_text(good, &marks[i])
+                     && cp_obl_load(&copy, text_b, strlen(text_b), &tree,
+                                    &error)
+                     && copy.items[0].matched == (i == 1U)
+                     && copy.items[0].withdrawn == (i == 1U)),
+              "the marks of the file");
+    }
+    static const char engine[] = HEADER ITEM("OB-001",
+                                             "decoupling.pin_distance", "mm");
+    static const Change left = {
+        "\"matched\":true", "\"matched\":false", "invalid_marks"
+    };
+    check((bool)(change_text(engine, &left) && load_text(text_b, left.reason)),
+          "an engine that does not give its obligation");
+    static const Change agent = {
+        "\"origin\":\"engine\"", "\"origin\":\"agent\"", "invalid_marks"
+    };
+    check((bool)(change_text(engine, &agent) && load_text(text_b, agent.reason)),
+          "the engine gives an obligation of an agent");
+    static const Change limit = {
+        "\"limits\":[{\"origin\":\"engine\"",
+        "\"limits\":[{\"origin\":\"handoff\"", "invalid_marks"
+    };
+    check((bool)(change_text(engine, &limit) && load_text(text_b, limit.reason)),
+          "a limit of a handoff that does not give the obligation");
+    static const Change steps[] = {
+        {"\"origin\":\"handoff\"", "\"origin\":\"engine\"", "invalid_marks"},
+        {"\"limits\":[{\"origin\":\"handoff\"",
+         "\"limits\":[{\"origin\":\"agent\"", "invalid_marks"},
+        {"\"inputs\":[{\"origin\":\"handoff\"",
+         "\"inputs\":[{\"origin\":\"engine\"", NULL}
+    };
+    (void)snprintf(text_a, sizeof text_a, "%s", good);
+    for (size_t i = 0U; i < 3U; ++i) {
+        check(change_text(text_a, &steps[i]), "one more change");
+        (void)snprintf(text_a, sizeof text_a, "%s", text_b);
+        check(steps[i].reason != NULL
+                  ? load_text(text_a, steps[i].reason)
+                  : cp_obl_load(&copy, text_a, strlen(text_a), &tree, &error),
+              "an input of a handoff that does not give the obligation");
+    }
+    static const Change units[] = {
+        {"\"max\":2,\"unit\":\"mm\"", "\"max\":0.0001,\"unit\":\"um\"",
+         "invalid_value"},
+        {"\"max\":2,\"unit\":\"mm\"", "\"max\":0.001,\"unit\":\"um\"", NULL}
+    };
+    check((bool)(change_text(engine, &units[0])
+                 && load_text(text_b, units[0].reason)),
+          "a length that needs rounding");
+    check((bool)(change_text(engine, &units[1])
+                 && cp_obl_load(&copy, text_b, strlen(text_b), &tree, &error)
+                 && copy.limits[0].limit.max == 1), "the smallest length");
+}
 
 /* Each change of a correct file gives its reason and an empty set. */
 static void test_file_changes(void)
@@ -1951,6 +2680,10 @@ static void test_file_changes(void)
         {"\"revision\":\"1\"", "\"revision\":1", "invalid_value"},
         {"{\"id\":\"p\",\"revision\":\"1\"}", "7", "invalid_value"},
         {"\"origin\":\"handoff\"", "\"origin\":\"nobody\"", "invalid_value"},
+        {"\"origin\":\"handoff\"", "\"origin\":\"agent\"", "invalid_marks"},
+        {"\"origin\":\"handoff\"", "\"origin\":\"engine\"", "invalid_marks"},
+        {"\"evidence\":\"Page 2\"",
+         "\"evidence\":\"Page 2\",\"withdrawn\":true", "invalid_marks"},
         {"\"mandatory\":true", "\"mandatory\":1", "invalid_value"},
         {"\"mandatory\":true,", "", "missing_member"},
         {"\"withdrawn\":false", "\"withdrawn\":null", "invalid_value"},
@@ -1970,6 +2703,10 @@ static void test_file_changes(void)
         {"\"limits\":[{", "\"limits\":{},\"limits\":[{", "duplicate_member"},
         {"\"max\":2.5", "\"max\":2.5000001", "invalid_value"},
         {"\"max\":2.5", "\"max\":25e-1", "invalid_value"},
+        {"\"evidence\":\"Page 2\"", "\"evidence\":\"??\"", "missing_evidence"},
+        {"\"evidence\":\"Page 2\"", "\"evidence\":\"- a2 -\"",
+         "missing_evidence"},
+        {"\"evidence\":\"Page 2\"", "\"evidence\":\"TBD\"", "missing_evidence"},
         {"\"max\":2.5", "\"max\":99999999999999999999", "invalid_value"},
         {"\"max\":2.5", "\"max\":9223372036854.775808", "invalid_value"},
         {"\"max\":2.5", "\"max\":\"2.5\"", "invalid_value"},
@@ -2007,6 +2744,7 @@ static void test_file_changes(void)
         check((bool)(change_text(good, &changes[i])
                      && load_text(text_b, changes[i].reason)), changes[i].to);
     }
+    test_marks(good);
     const char *decision = strstr(good, "{\"decision\"");
     const char *item = strstr(good, "{\"obligation\"");
     (void)snprintf(text_b, sizeof text_b, "%.*s%s%.*s", (int)(item - good),
@@ -2083,6 +2821,16 @@ static void test_refusals(void)
     limit = stated(CP_OBL_SOURCE_DATASHEET, true, -1, "Data sheet X, page 1");
     check(!cp_obl_state_limit(&set, number, &limit, &error),
           "a negative distance");
+    limit.limit.scale = CP_OBL_PLANE_HEIGHTS;
+    limit.limit.min = (CP_OBL_SCALE / 10) - 1;
+    check(!cp_obl_state_limit(&set, number, &limit, &error),
+          "less than a tenth of a plane height");
+    limit.limit.min = CP_OBL_SCALE / 10;
+    check((bool)(cp_obl_state_limit(&set, number, &limit, &error)
+                 && cp_obl_withdraw_limit(&set, number, limit.source,
+                                          limit.evidence, &error)),
+          "a tenth of a plane height");
+    limit.limit.scale = CP_OBL_ABSOLUTE;
     limit.limit.min = MM(1);
     check(!cp_obl_state_limit(&set, 99U, &limit, &error), "no obligation");
     check(!cp_obl_state_limit(&set, number, NULL, &error), "no limit");
@@ -2100,6 +2848,87 @@ static void test_refusals(void)
     check(!cp_obl_state_limit(&set, number, &limit, &error), "too many limits");
     limit.source = CP_OBL_SOURCE_PROFILE;
     check(set.items[0].limit_count == (size_t)CP_OBL_LIMITS_EACH, "limits");
+}
+
+/* A full project refuses a new obligation and stays as it is. */
+static void test_capacity(void)
+{
+    for (int kind = 0; kind < 5; ++kind) {
+        Design d;
+        uint32_t number = 0U;
+        cp_obl_init(&set);
+        design(&d, CP_OBL_ORIGIN_AGENT);
+        CpOblStated limits[2] = {d.limit, d.limit};
+        limits[1].source = CP_OBL_SOURCE_CALCULATION;
+        d.draft.limits = limits;
+        d.draft.limit_count = 2U;
+        size_t *const used[4] = {&set.object_count, &set.limit_count,
+                                 &set.input_count, &set.names_used};
+        const size_t most[4] = {(size_t)CP_OBL_MAX_OBJECTS,
+            (size_t)CP_OBL_MAX_LIMITS, (size_t)CP_OBL_MAX_INPUTS,
+            sizeof set.names};
+        const size_t needed[4] = {1U, 2U, 1U, 5U}; /* "+5V" and an empty path. */
+        if (kind == 4) {
+            set.next = (uint32_t)CP_OBL_NUMBER_MAX;
+        } else {
+            *used[kind] = most[kind] - needed[kind] + 1U;
+        }
+        size_t limits_used = set.limit_count;
+        check((bool)(!cp_obl_add(&set, &d.draft, &number, &error)
+                     && cp_text_is(error.reason, "limit_exceeded")
+                     && set.count == 0U && set.limit_count == limits_used),
+              "a full project");
+        if (kind == 4) {
+            set.next--;
+        } else {
+            *used[kind] = most[kind] - needed[kind];
+        }
+        check(cp_obl_add(&set, &d.draft, &number, &error), "the last place");
+        check((bool)(!cp_obl_state_limit(&set, 9U, &d.limit, &error)),
+              "no such obligation");
+    }
+}
+
+static bool drop(void *context, const char *data, size_t len)
+{
+    (void)context;
+    return (bool)(data != NULL && len > 0U);
+}
+
+/* A project that is too large for one file. */
+static void test_file_size(void)
+{
+    static char wide[CP_OBL_REASON_CAP];
+    char name[CP_OBL_ID_CAP];
+    bool ok = true;
+    memset(wide, '"', sizeof wide - 1U);
+    cp_obl_init(&set);
+    settled(&set);
+    for (uint32_t i = 1U; ok && i <= (uint32_t)CP_OBL_MAX_OBLIGATIONS; ++i) {
+        CpOblDecision decision;
+        memset(&decision, 0, sizeof decision);
+        decision.kind = CP_OBL_DECISION_WAIVE;
+        decision.number = i;
+        decision.board_hash = BOARD;
+        (void)cp_copy(decision.by, sizeof decision.by, "Test engineer");
+        (void)cp_copy(decision.record, sizeof decision.record, "record-1");
+        (void)cp_copy(decision.reason, sizeof decision.reason, wide);
+        (void)cp_copy(decision.risk, sizeof decision.risk, wide);
+        ok = (bool)(cp_obl_id(i, name, sizeof name)
+                    && add(CP_OBL_HEAT_PAD_VIAS, name, NULL, 0U) == i
+                    && cp_obl_dispute(&set, i, "agent", wide, &error)
+                    && cp_obl_claim(&set, &decision, &error));
+    }
+    check(ok, "a large project");
+    CpSink sink;
+    cp_sink_blocks(&sink, text_a, SMALL_CAP, drop, NULL);
+    check((bool)(!cp_obl_write(&set, &sink)
+                 && sink.len > (size_t)CP_OBL_FILE_MAX_BYTES),
+          "a file that nobody can load");
+    check((bool)(!cp_obl_load(&copy, text_a,
+                              (size_t)CP_OBL_FILE_MAX_BYTES + 1U, &tree, &error)
+                 && cp_text_is(error.reason, "limit_exceeded")),
+          "a file that is too large");
 }
 
 /* Two limits of one kind that exclude each other. */
@@ -2242,6 +3071,9 @@ static void test_profile(void)
     check(bad_profile(PROFILE(RULE(VIEW("true", "s", ZERO) ","
                                    VIEW("false", "s", ZERO))),
                       "missing_member"), "a choice without a reason");
+    check((bool)(bad_profile(PROFILE(RULE(VIEW("true", "s", ZERO) ","
+                                          VIEW("true", "s", ZERO))),
+                             "invalid_choice")), "two choices");
     check(bad_profile(PROFILE(RULE(VIEW("true", "s", ZERO)) ","
                               RULE(VIEW("true", "s", ZERO))),
                       "duplicate_rule"), "the same rule again");
@@ -2343,25 +3175,38 @@ int main(int argc, char **argv)
     test_calculated_limit();
     test_decisions();
     test_waiver_range();
+    test_waiver_kicad();
+    test_waiver_check();
+    test_bad_measurement();
+    test_proof_basis();
     test_o8();
+    test_o8_statement();
     test_fit();
+    test_fit_two_limits();
+    test_fit_small();
     test_fit_kinds();
     test_o5();
     test_mixed_approval();
     test_rank();
     test_release_blocks();
+    test_each_block();
+    test_release_add();
+    test_adopted_only();
     test_agent_changes();
     test_recognise_again();
+    test_changed_value();
     test_agent_and_design();
     test_part_unknown();
     test_design_change();
     test_removed_acceptance();
     test_handoff_leaves();
+    test_round_texts();
+    test_labels();
+    test_key_collision();
+    test_change_in_release();
     test_part_of_agent();
     test_board_hash();
-    test_large(0U);
     test_large(100000U);
-    test_large(200000U);
     test_round();
     test_withdrawn_design_limit();
     test_absent();
@@ -2376,6 +3221,8 @@ int main(int argc, char **argv)
     test_file_changes();
     test_objects();
     test_refusals();
+    test_capacity();
+    test_file_size();
     test_conflict();
     test_bounds();
     test_finding();

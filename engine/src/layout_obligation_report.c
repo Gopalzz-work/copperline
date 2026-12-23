@@ -45,8 +45,13 @@ static void write_sources(CpJsonWriter *w, const CpOblRule *rule,
         const CpOblView *view = &choice->views[i];
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "source", cp_obl_source_name(view->source));
-        cp_obl_limit_write(w, rule, &view->limit);
+        if (view->has_limit) {
+            cp_obl_limit_write(w, rule, &view->limit);
+        }
         cp_json_write_text(w, "evidence", view->evidence);
+        if (view->statement[0] != '\0') {
+            cp_json_write_text(w, "statement", view->statement);
+        }
         cp_json_write_bool(w, "used", view->used);
         cp_json_write_end(w);
     }
@@ -278,6 +283,50 @@ static void write_measurement(CpJsonWriter *w, const CpOblRule *rule,
 
 /* ---- Finding ----------------------------------------------------------- */
 
+/* The reasons why an engineer must look at the obligation again. */
+static void write_marks(CpJsonWriter *w, const CpOblSet *set,
+                        const CpObligation *item)
+{
+    if (item->unconfirmed) {
+        cp_json_write_bool(w, "unconfirmed", true);
+    }
+    if (!cp_obl_objects_known(set, item)) {
+        cp_json_write_bool(w, "object_unknown", true);
+    }
+    if (!item->withdrawn) {
+        return;
+    }
+    const CpOblRule *rule = cp_obl_rule(item->rule);
+    cp_json_write_bool(w, "withdrawn", true);
+    cp_json_write_array(w, "withdrawn_limits");
+    for (size_t i = 0U; i < item->limit_count; ++i) {
+        const CpOblStated *stated = &set->limits[item->limits[i]];
+        if (stated->withdrawn) {
+            cp_json_write_object(w, NULL);
+            cp_json_write_text(w, "source", cp_obl_source_name(stated->source));
+            cp_obl_limit_write(w, rule, &stated->limit);
+            cp_json_write_text(w, "evidence", stated->evidence);
+            cp_json_write_end(w);
+        }
+    }
+    cp_json_write_end(w);
+}
+
+static void write_waiver(CpJsonWriter *w, const CpOblDecision *waiver)
+{
+    if (waiver == NULL) {
+        return;
+    }
+    cp_json_write_object(w, "waiver");
+    cp_json_write_text(w, "by", waiver->by);
+    cp_json_write_text(w, "reason", waiver->reason);
+    cp_json_write_text(w, "risk", waiver->risk);
+    if (waiver->expires[0] != '\0') {
+        cp_json_write_text(w, "expires", waiver->expires);
+    }
+    cp_json_write_end(w);
+}
+
 void cp_obl_result_write(CpJsonWriter *w, const char *key, const CpOblSet *set,
                          const CpOblResult *result)
 {
@@ -303,6 +352,10 @@ void cp_obl_result_write(CpJsonWriter *w, const char *key, const CpOblSet *set,
     }
     cp_json_write_bool(w, "mandatory", item->mandatory);
     cp_json_write_bool(w, "advisory", result->advisory);
+    write_marks(w, set, item);
+    if (result->state == CP_OBL_WAIVED) {
+        write_waiver(w, cp_obl_decision(set, item, CP_OBL_DECISION_WAIVE));
+    }
     cp_json_write_text(w, "statement", item->statement);
     cp_json_write_text(w, "match", item->match);
     write_measurement(w, rule, result);
@@ -327,6 +380,26 @@ static void write_count(CpJsonWriter *w, const char *key, size_t count)
     cp_json_write_uint(w, key, (unsigned long long)count);
 }
 
+static void write_blocks(CpJsonWriter *w, const CpOblRelease *release)
+{
+    char id[CP_OBL_ID_CAP];
+    cp_json_write_array(w, "blocked_by");
+    for (size_t i = 0U; i < (size_t)CP_OBL_BLOCK_COUNT; ++i) {
+        if (release->blocks[i] == 0U) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "reason", cp_obl_block_name((CpOblBlock)i));
+        write_count(w, "count", release->blocks[i]);
+        if (release->first[i] > 0U
+            && cp_obl_id(release->first[i], id, sizeof id)) {
+            cp_json_write_text(w, "first", id);
+        }
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+}
+
 void cp_obl_release_write(CpJsonWriter *w, const char *key,
                           const CpOblRelease *release)
 {
@@ -340,15 +413,6 @@ void cp_obl_release_write(CpJsonWriter *w, const char *key,
     write_count(w, "waived", release->waived);
     write_count(w, "removed", release->removed);
     write_count(w, "disputed", release->disputed);
-    cp_json_write_array(w, "blocked_by");
-    for (size_t i = 0U; i < (size_t)CP_OBL_BLOCK_COUNT; ++i) {
-        if (release->blocks[i] > 0U) {
-            cp_json_write_object(w, NULL);
-            cp_json_write_text(w, "reason", cp_obl_block_name((CpOblBlock)i));
-            write_count(w, "count", release->blocks[i]);
-            cp_json_write_end(w);
-        }
-    }
-    cp_json_write_end(w);
+    write_blocks(w, release);
     cp_json_write_end(w);
 }

@@ -206,6 +206,7 @@ bool cp_obl_write(const CpOblSet *set, CpSink *out)
 {
     CpJsonWriter w;
     size_t lines = 1U + set->count + set->decision_count;
+    size_t start = out->len;
     for (size_t i = 0U; i < lines; ++i) {
         cp_json_write_init_sink(&w, out);
         if (i == 0U) {
@@ -215,7 +216,8 @@ bool cp_obl_write(const CpOblSet *set, CpSink *out)
         } else {
             write_decision(&w, set, &set->decisions[i - set->count - 1U]);
         }
-        if (!cp_json_write_finish(&w)) {
+        if (!cp_json_write_finish(&w)
+            || out->len - start > (size_t)CP_OBL_FILE_MAX_BYTES) {
             return false;
         }
     }
@@ -486,6 +488,32 @@ static bool add_item(Loader *l, int root, const CpOblDraft *draft,
         : cp_obl_fail(&l->r, root, inner.reason, inner.message);
 }
 
+/* The engine or the handoff cannot give a value for an obligation that it does
+ * not give. */
+static bool origin_agrees(const CpOblDraft *draft, CpOblOrigin origin,
+                          bool matched)
+{
+    return (bool)(origin == CP_OBL_ORIGIN_AGENT || origin == draft->origin
+                  || (origin == CP_OBL_ORIGIN_ENGINE && matched));
+}
+
+/* The set never writes other combinations, and they would hide from the
+ * engineer that somebody took back a limit. */
+static bool marks_agree(const CpOblDraft *draft, bool withdrawn, bool matched)
+{
+    bool agree = (bool)((draft->origin != CP_OBL_ORIGIN_ENGINE || matched)
+                        && (draft->origin != CP_OBL_ORIGIN_AGENT || !matched));
+    for (size_t i = 0U; i < draft->limit_count; ++i) {
+        agree = (bool)(agree && (withdrawn || !draft->limits[i].withdrawn)
+                       && origin_agrees(draft, draft->limits[i].origin, matched));
+    }
+    for (size_t i = 0U; i < draft->input_count; ++i) {
+        agree = (bool)(agree
+                       && origin_agrees(draft, draft->inputs[i].origin, matched));
+    }
+    return agree;
+}
+
 static bool read_item(Loader *l, int root)
 {
     static const char *const names[] = {
@@ -532,6 +560,10 @@ static bool read_item(Loader *l, int root)
     draft.objects = l->objects;
     draft.limits = l->limits;
     draft.inputs = l->inputs;
+    if (!marks_agree(&draft, withdrawn, matched)) {
+        return cp_obl_fail(r, root, "invalid_marks",
+            "The members origin, matched and withdrawn do not agree with each other or with the limits.");
+    }
     if (!add_item(l, root, &draft, number)) {
         return false;
     }

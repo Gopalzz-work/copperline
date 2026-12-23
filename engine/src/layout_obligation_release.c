@@ -25,6 +25,8 @@ void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
 static void block(CpOblRelease *release, CpOblBlock reason, bool blocked)
 {
     if (blocked) {
+        release->first[reason] = release->blocks[reason] == 0U
+            ? release->last : release->first[reason];
         release->blocks[reason]++;
     }
 }
@@ -84,6 +86,8 @@ void cp_obl_release_add(CpOblRelease *release, const CpOblSet *set,
           (bool)(item->unconfirmed && !accepted(set, item)));
     block(release, CP_OBL_BLOCK_NOT_APPLICABLE,
           (bool)(result->state == CP_OBL_NOT_APPLICABLE && item->mandatory));
+    block(release, CP_OBL_BLOCK_OBJECT_UNKNOWN,
+          (bool)(item->mandatory && !cp_obl_objects_known(set, item)));
     /* The profile has its own reasons. */
     block(release, CP_OBL_BLOCK_LIMIT_NOT_ACCEPTED,
           (bool)(result->advisory && item->mandatory
@@ -118,19 +122,23 @@ void cp_obl_release_end(CpOblRelease *release, const CpOblSet *set,
         active += cp_obl_active(set, &set->items[i]) ? 1U : 0U;
     }
     size_t checked = release->passed + release->failed;
-    size_t added = checked + release->waived + release->not_checked
-        + release->not_applicable;
+    /* After a change of the set, no result is for the current obligations. */
+    size_t added = set->change != release->change ? 0U
+        : checked + release->waived + release->not_checked
+            + release->not_applicable;
     release->removed = set->count - active;
     release->blocks[CP_OBL_BLOCK_RESULT_MISSING] =
         active > added ? active - added : 0U;
     release->blocks[CP_OBL_BLOCK_NOTHING_CHECKED] = checked == 0U ? 1U : 0U;
     release->blocks[CP_OBL_BLOCK_OBLIGATION_MISSING] = set->missing;
-    release->blocks[CP_OBL_BLOCK_NOT_DERIVED] = release->derived ? 0U : 1U;
+    release->blocks[CP_OBL_BLOCK_NOT_DERIVED] =
+        release->derived && set->change == release->change ? 0U : 1U;
     check_profile(release, set, profile);
     release->advisory = (bool)(release->blocks[CP_OBL_BLOCK_PROFILE_MISSING]
         + release->blocks[CP_OBL_BLOCK_PROFILE_OTHER]
         + release->blocks[CP_OBL_BLOCK_PROFILE_UNCONFIRMED]
         + release->blocks[CP_OBL_BLOCK_PROFILE_NOT_ADOPTED]
+        + release->blocks[CP_OBL_BLOCK_OBJECT_UNKNOWN]
         + release->blocks[CP_OBL_BLOCK_LIMIT_NOT_ACCEPTED] > 0U);
     release->approvable = true;
     for (size_t i = 0U; i < (size_t)CP_OBL_BLOCK_COUNT; ++i) {
