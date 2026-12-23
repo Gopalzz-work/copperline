@@ -186,6 +186,38 @@ static const CpBoardCopper *nearest_copper(const Painter *painter, CpBoardRef re
     return copper;
 }
 
+/* The size of the back drill that is visible from the side of the picture, or 0.
+ * It removes the copper of the nearest shown layer of a pad or via. */
+static int32_t back_drill(const Painter *painter, CpBoardLayerSet layers,
+                          const CpBoardDrills *drills)
+{
+    uint32_t count = painter->index->copper_count;
+    for (uint32_t i = 0U; i < count; ++i) {
+        CpBoardLayer layer = (CpBoardLayer)(painter->scene->bottom_first ? count - 1U - i : i);
+        if (cp_board_layer_has(painter->scene->copper, layer) && cp_board_layer_has(layers, layer)) {
+            return cp_board_layer_has(drills->layers, layer) ? drills->size : 0;
+        }
+    }
+    return 0;
+}
+
+static void draw_pad_hole(const Painter *painter, const CpBoardPad *pad, int32_t grow)
+{
+    const CpViewHole back = {pad->position, back_drill(painter, pad->layers, &pad->drills)};
+    if (back.size > 0) {
+        cp_view_draw_round_hole(painter->canvas, &painter->source, &back, grow);
+    } else {
+        cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, grow);
+    }
+}
+
+static void draw_via_hole(const Painter *painter, const CpBoardVia *via, int32_t grow)
+{
+    const int32_t back = back_drill(painter, via->layers, &via->drills);
+    const CpViewHole hole = {via->position, back > 0 ? back : via->drill};
+    cp_view_draw_round_hole(painter->canvas, &painter->source, &hole, grow);
+}
+
 static void draw_flat_pads(const Painter *painter, CpBoardLayer layer)
 {
     const CpBoardIndex *index = painter->index;
@@ -229,7 +261,7 @@ static void draw_drilled_pads(const Painter *painter)
         if (copper != NULL) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, pad->angle);
         } else {
-            cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, CP_CANVAS_UNIT);
+            draw_pad_hole(painter, pad, CP_CANVAS_UNIT);
         }
     }
 }
@@ -254,8 +286,7 @@ static void draw_vias(const Painter *painter)
         if (copper != NULL && copper->size.x > 0) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, 0.0);
         } else {
-            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i],
-                                  CP_CANVAS_UNIT);
+            draw_via_hole(painter, &index->vias[i], CP_CANVAS_UNIT);
         }
     }
 }
@@ -265,13 +296,13 @@ static void draw_holes(const Painter *painter)
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.vias; ++i) {
         if (via_belongs(painter, i)) {
-            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i], 0);
+            draw_via_hole(painter, &index->vias[i], 0);
         }
     }
     for (uint32_t i = 0U; i < index->counts.pads; ++i) {
         const CpBoardPad *pad = &index->pads[i];
         if (pad->drill.x > 0 && belongs(painter, CP_BOARD_KIND_PAD, i, pad->box)) {
-            cp_view_draw_pad_hole(painter->canvas, &painter->source, pad, 0);
+            draw_pad_hole(painter, pad, 0);
         }
     }
 }

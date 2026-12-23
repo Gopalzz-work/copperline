@@ -397,11 +397,11 @@ void cp_view_draw_pad_hole(CpCanvas *canvas, const CpViewSource *source,
                          (cp_view_length(source->frame, small) / 2) + grow);
 }
 
-void cp_view_draw_via_hole(CpCanvas *canvas, const CpViewSource *source,
-                           const CpBoardVia *via, int32_t grow)
+void cp_view_draw_round_hole(CpCanvas *canvas, const CpViewSource *source,
+                             const CpViewHole *hole, int32_t grow)
 {
-    if (via->drill > 0) {
-        (void)cp_canvas_circle(canvas, cp_view_point(source->frame, via->position),
-                               (cp_view_length(source->frame, via->drill) / 2) + grow);
+    if (hole->size > 0) {
+        (void)cp_canvas_circle(canvas, cp_view_point(source->frame, hole->position),
+                               (cp_view_length(source->frame, hole->size) / 2) + grow);
     }
 }

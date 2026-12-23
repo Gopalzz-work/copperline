@@ -557,6 +557,51 @@ static void test_corner_rings(void)
     check(!is_empty_at(9749, 12000) && is_empty_at(9700, 12000), "outline of the hole of a pad");
 }
 
+/* A back drill removes copper and has a larger hole. */
+static void test_back_drills(void)
+{
+#define BACK " (backdrill (size 0.8) (layers \"B.Cu\" \"In2.Cu\"))"
+#define DRILLED(number, place, extra, id) \
+    PAD(number, "thru_hole", "circle", place " (size 1.6 1.6) (drill 0.4) (layers \"*.Cu\")" extra, id)
+    static const char body[] =
+        PART("J1", "F.Cu", "5 5", "26000000-0000-4000-8000-000000000001",
+             DRILLED("1", "(at 0 0)", BACK, "26000000-0000-4000-8000-000000000002")
+             DRILLED("2", "(at 3 0)", "", "26000000-0000-4000-8000-000000000003")
+             DRILLED("3", "(at 6 0)", " (back_post_machining countersink (size 1.5) (angle 90))",
+                     "26000000-0000-4000-8000-000000000004"))
+        "\t(via (at 5 9) (size 1.2) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" BACK
+        " (net \"A\") (uuid \"26000000-0000-4000-8000-000000000005\"))\n";
+#undef DRILLED
+#undef BACK
+    static const char *const form = ": circle 1.6 x 1.6, angle 0, hole 0.4";
+    char line[256];
+    if (!board("back-drills", body)) {
+        return;
+    }
+    CpViewRequest area = area_request(0, 0, 14000, 12000);
+    check(draw(&area), "back drills from the top");
+    (void)snprintf(line, sizeof line, "Pads of J1, 1%s, back drill 0.8 on In2.Cu, B.Cu,"
+                   " on F.Cu, In1.Cu, In2.Cu, B.Cu, no ring on In2.Cu, B.Cu\n", form);
+    expect(line);
+    (void)snprintf(line, sizeof line, "Pads of J1, 2%s, on F.Cu, In1.Cu, In2.Cu, B.Cu\n", form);
+    expect(line);
+    (void)snprintf(line, sizeof line, "Pads of J1, 3%s, counterbore or countersink"
+                   " (not on the picture), on F.Cu, In1.Cu, In2.Cu, B.Cu\n", form);
+    expect(line);
+    expect("Via A at (5, 9) size 1.2 hole 0.4 F.Cu to B.Cu, back drill 0.8 on In2.Cu, B.Cu,"
+           " no ring on In2.Cu, B.Cu\n");
+    expect("Not or not completely on the picture: 1 object of the board");
+    check(!is_empty_at(5300, 5000) && !is_empty_at(5300, 9000), "small hole from the top");
+    area.side = CP_VIEW_SIDE_BOTTOM;
+    check(draw(&area), "back drills from the bottom");
+    check(is_empty_at(5300, 5000) && is_empty_at(5300, 9000), "large hole from the bottom");
+    check(!is_empty_at(8300, 5000) && !is_empty_at(5500, 5000), "copper beside the holes");
+    area.layers = "B.Cu";
+    check(draw(&area), "back drills on the back layer");
+    check(is_empty_at(5300, 5000) && is_empty_at(5600, 5000) && is_empty_at(5550, 9000)
+          && !is_empty_at(8300, 5000), "no copper on a drilled layer");
+}
+
 /* Arcs near slots and round holes, compared with KiCad 10.0.9. Positions are in
  * micrometres from the middle of the hole. */
 static void test_arc_rings(void)
@@ -702,7 +747,8 @@ static void test_other_layer(void)
     expect("Teardrop Z on F.Cu; filled; outline rectangle (1, 1) to (3, 3)\n");
     expect(", locked, 1 pin.");
     expect(" Only on the picture: 1 silkscreen shape.\n");
-    expect("Not on the picture: 1 text, hatch or other object on a copper layer of the board.\n");
+    expect("Not or not completely on the picture: 1 object of the board on these copper layers"
+           " (text, hatch, counterbore or other).\n");
 }
 
 /* Pads with other sizes on other layers, and a text on a layer that is not on
@@ -1075,6 +1121,7 @@ int main(int argc, char **argv)
     test_holes_in_pads();
     test_corner_rings();
     test_arc_rings();
+    test_back_drills();
     test_corners();
     test_findings();
     test_other_layer();

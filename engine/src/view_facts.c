@@ -204,10 +204,11 @@ static void write_totals(CpViewWriter *w)
 /* What the board has but the picture cannot show. */
 static void write_missing(CpViewWriter *w)
 {
-    if (w->index->unmeasured_copper > 0U) {
-        cp_say(w, "Not on the picture: ");
-        cp_say_count(w, w->index->unmeasured_copper, "text, hatch or other object");
-        cp_say(w, " on a copper layer of the board.");
+    uint32_t unmeasured = cp_board_unmeasured(w->index, w->scene->copper);
+    if (unmeasured > 0U) {
+        cp_say(w, "Not or not completely on the picture: ");
+        cp_say_count(w, unmeasured, "object");
+        cp_say(w, " of the board on these copper layers (text, hatch, counterbore or other).");
         cp_say_end(w);
     }
     if (w->index->missing_layers > 0U) {

@@ -38,18 +38,28 @@ static bool same_layers(CpBoardLayerSet left, CpBoardLayerSet right)
     return (bool)(left.bits[0] == right.bits[0] && left.bits[1] == right.bits[1]);
 }
 
-/* True when two pads have the same copper and hole. */
+static bool same_holes(const CpBoardPad *left, const CpBoardPad *right)
+{
+    return (bool)(left->drill.x == right->drill.x && left->drill.y == right->drill.y
+                  && left->drill_oval == right->drill_oval && left->type == right->type
+                  && same_layers(left->drills.layers, right->drills.layers)
+                  && left->drills.size == right->drills.size
+                  && left->drills.machined == right->drills.machined);
+}
+
+/* True when two pads have the same copper and holes. */
 static bool same_pad(const CpViewWriter *w, const CpBoardPad *left, const CpBoardPad *right)
 {
-    if (left->copper_count != right->copper_count || left->copper_count == 0U) {
-        return (bool)(left->copper_count == right->copper_count);
+    if (left->copper_count != right->copper_count || !same_holes(left, right)
+        || !same_layers(left->layers, right->layers)) {
+        return false;
+    }
+    if (left->copper_count == 0U) {
+        return true;
     }
     const CpBoardCopper *a = &w->index->copper[left->first_copper];
     const CpBoardCopper *b = &w->index->copper[right->first_copper];
-    bool copper = same_outline(a, b);
-    bool hole = (bool)(left->drill.x == right->drill.x && left->drill.y == right->drill.y);
-    return (bool)(copper && hole && same_number(left->angle, right->angle)
-                  && same_layers(left->layers, right->layers));
+    return (bool)(same_outline(a, b) && same_number(left->angle, right->angle));
 }
 
 static bool has_copper_layer(const CpBoardIndex *index, CpBoardLayerSet layers)
@@ -60,6 +70,18 @@ static bool has_copper_layer(const CpBoardIndex *index, CpBoardLayerSet layers)
         }
     }
     return false;
+}
+
+/* The drills that remove copper from a pad or via. */
+static void say_drills(CpViewWriter *w, const CpBoardDrills *drills)
+{
+    if (drills->size > 0 && has_copper_layer(w->index, drills->layers)) {
+        cp_say(w, ", back drill ");
+        cp_say_mm(w, drills->size);
+        cp_say(w, " on ");
+        cp_say_layers(w, drills->layers);
+    }
+    cp_say(w, drills->machined ? ", counterbore or countersink (not on the picture)" : "");
 }
 
 static void say_hole(CpViewWriter *w, const CpBoardPad *pad)
@@ -74,6 +96,7 @@ static void say_hole(CpViewWriter *w, const CpBoardPad *pad)
         cp_say_mm(w, pad->drill.y);
     }
     cp_say(w, pad->type == CP_BOARD_PAD_NP_THRU_HOLE ? " not plated" : "");
+    say_drills(w, &pad->drills);
 }
 
 /* What makes an outline different from its size, before the rotation. */
@@ -105,17 +128,21 @@ static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
     }
 }
 
-/* The shown layers where KiCad removed the copper of a pad or via. */
+/* The shown layers where a pad or via lost its copper, because it is not
+ * connected there or because of a back drill. */
 static CpBoardLayerSet missing_rings(const CpViewWriter *w, CpBoardRef ref)
 {
     CpBoardLayerSet missing = {{0U, 0U}};
     bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
     CpBoardUnused unused = via ? w->index->vias[ref.index].unused : w->index->pads[ref.index].unused;
     CpBoardLayerSet layers = via ? w->index->vias[ref.index].layers : w->index->pads[ref.index].layers;
-    for (uint32_t i = 0U; i < w->index->copper_count && unused != CP_BOARD_UNUSED_ALWAYS; ++i) {
+    CpBoardLayerSet drilled = via ? w->index->vias[ref.index].drills.layers
+        : w->index->pads[ref.index].drills.layers;
+    for (uint32_t i = 0U; i < w->index->copper_count; ++i) {
         uint64_t steps = 0U;
         CpBoardLayer layer = (CpBoardLayer)i;
-        if (cp_board_layer_has(layers, layer) && cp_board_layer_has(w->scene->copper, layer)
+        if ((unused != CP_BOARD_UNUSED_ALWAYS || cp_board_layer_has(drilled, layer))
+            && cp_board_layer_has(layers, layer) && cp_board_layer_has(w->scene->copper, layer)
             && cp_view_ring(w->index, &w->view->table, ref, layer, &steps) == NULL) {
             missing.bits[i / 64U] |= (uint64_t)1U << (i % 64U);
         }
@@ -316,6 +343,7 @@ void cp_view_say_via(CpViewWriter *w, uint32_t at)
         cp_say(w, " to ");
         cp_say_layer(w, via->bottom);
     }
+    say_drills(w, &via->drills);
     /* This needs a search, so it is only done for a line that the reader gets. */
     if (cp_say_on_page(w)) {
         const CpBoardRef ref = {CP_BOARD_KIND_VIA, at};

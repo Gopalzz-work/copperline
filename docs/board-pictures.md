@@ -106,4 +106,5 @@ The same board and request give the same bytes each time. The tests compare them
 - A picture is not a check. A rule check decides if a board is correct.
 - A PNG file is at most 3 MiB.
 - A picture has a limit for its drawing work. The KiCad 10 demonstration boards need less than 2% of it. After that limit the command gives `limit_exceeded`: select a smaller area or fewer layers.
+- A back drill removes the copper on its layers. The picture shows its larger hole only from the side of the drill. The text gives its size and layers. A counterbore or countersink is only in the text.
 - KiCad draws the hole of an unplated pad as filled copper in some exports. Copperline shows the hole.
