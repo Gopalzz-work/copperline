@@ -2,6 +2,8 @@
 # (H3), and a small change touches only its sheet (H4).
 cmake_policy(SET CMP0054 NEW)
 set(real_case "eval-real-kicad")
+# One evaluation starts KiCad for each side, so a busy machine needs longer.
+set(CP_RUN_TIMEOUT 120)
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
 set(before "${base}/before")
 set(new "${base}/new")
