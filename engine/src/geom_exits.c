@@ -150,7 +150,7 @@ typedef struct {
 
 /* A position is this much farther from the pad than the line. The copper of the pad is to the
  * left of the side. */
-static Place place_on(CpGeomSide side, double part, int32_t farther)
+static Place place_on(double part, CpGeomSide side, int32_t farther)
 {
     const double more = (double)farther / fmax(cp_geom_span(side), 1.0);
     const CpBoardPoint at = cp_geom_at(side, part);
@@ -162,7 +162,7 @@ static Place place_on(CpGeomSide side, double part, int32_t farther)
 }
 
 /* The point at a length from the first point. */
-static Place point_on(const Line *line, double length, int32_t farther)
+static Place point_on(double length, const Line *line, int32_t farther)
 {
     double left = length < 0.0 ? length + line->length : length;
     int32_t corner = line->first;
@@ -171,12 +171,12 @@ static Place point_on(const Line *line, double length, int32_t farther)
         const CpGeomSide side = side_at(line->pad, corner);
         const double size = cp_geom_span(side);
         if (left < size) {
-            return place_on(side, left / size, farther);
+            return place_on(left / size, side, farther);
         }
         left -= size;
         corner = line->pad->vertices[corner].after;
     }
-    return place_on(side_at(line->pad, line->first), 0.0, farther);
+    return place_on(0.0, side_at(line->pad, line->first), farther);
 }
 
 /* ---- Contacts ----------------------------------------------------------------- */
@@ -265,8 +265,8 @@ static CpGeomStatus find_contacts(Exits *exits, Contacts *contacts)
  * is not less than its width. 0 is a contact all around the pad. */
 static int32_t contact_width(const Line *line, Contact contact)
 {
-    const CpBoardPoint start = point_on(line, contact.start, 0).at;
-    const CpBoardPoint end = point_on(line, contact.end, 0).at;
+    const CpBoardPoint start = point_on(contact.start, line, 0).at;
+    const CpBoardPoint end = point_on(contact.end, line, 0).at;
     double width = distance_to(start, end);
     double before = 0.0;
     int32_t corner = line->first;
@@ -309,7 +309,7 @@ static CpGeomStatus add_positions(Exits *exits, Contact contact, uint32_t count)
     const double length = contact.end - contact.start;
     for (uint32_t i = 0U; i < count; ++i) {
         const double at = contact.start + length * ((double)i + 0.5) / (double)count;
-        const Place place = point_on(&exits->line, at, exits->out - exits->close);
+        const Place place = point_on(at, &exits->line, exits->out - exits->close);
         const CpGeomPort port = {place.out, exits->layer, width};
         if (!goes_on(exits, place)) {
             continue;
@@ -340,7 +340,7 @@ static CpGeomStatus list_contact(const Exits *exits, Contact contact)
 {
     CpGeomContacts *contacts = exits->contacts;
     const double middle = 0.5 * (contact.start + contact.end);
-    const CpGeomContact next = {point_on(&exits->line, middle, 0).at,
+    const CpGeomContact next = {point_on(middle, &exits->line, 0).at,
                                 contact_width(&exits->line, contact),
                                 cp_geom_round(contact.end - contact.start)};
     if (contacts->count >= contacts->capacity) {
@@ -391,6 +391,22 @@ static CpGeomStatus go_around_object(const CpBoardIndex *index, CpBoardRef ref, 
     exits->shapes = list;
     const CpGeomStatus status = cp_geom_board_shapes(index, ref, (CpBoardLayer)exits->layer, list);
     return status == CP_GEOM_OK ? add_exits(exits) : status;
+}
+
+CpGeomStatus cp_geom_shape_exits(const CpGeomShapes *shapes, CpGeomPort middle,
+                                 const CpGeomMesh *mesh, CpGeomPositions *exits)
+{
+    exits->count = 0U;
+    if (exits->capacity == 0U) {
+        return CP_GEOM_FULL;
+    }
+    exits->ports[0] = middle;
+    Exits all = {.mesh = *mesh, .shapes = shapes, .close = (int32_t)CLOSE_NM,
+                 .out = (int32_t)OUTSIDE_NM, .ports = exits->ports,
+                 .capacity = exits->capacity, .count = 1U, .layer = middle.layer};
+    const CpGeomStatus status = add_exits(&all);
+    exits->count = all.count;
+    return status;
 }
 
 CpGeomStatus cp_geom_board_layer_exits(const CpBoardIndex *index, CpBoardRef ref,

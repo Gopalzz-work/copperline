@@ -71,8 +71,8 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
 bool cp_geom_board_link(const CpBoardIndex *index, CpBoardRef ref, CpGeomLink *link);
 
 /* The links of a net, in the order of its items: each via and each pad with a plated hole.
- * layers has no layer of a back drill. width is the circumference of the hole. With CP_GEOM_CUT count
- * is correct, but the array has only the first capacity links. */
+ * layers has no layer of a back drill. width is the circumference of the hole. With CP_GEOM_CUT
+ * count is correct, but the array has only the first capacity links. */
 CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
                                  CpGeomLink *links, uint32_t capacity, uint32_t *count);
 
@@ -132,6 +132,11 @@ typedef struct {
 CpGeomStatus cp_geom_board_layer_exits(const CpBoardIndex *index, CpBoardRef ref,
                                        CpBoardLayer layer, const CpGeomMesh *mesh,
                                        CpGeomShapes *list, CpGeomPositions *exits);
+
+/* The same for shapes that are not on the board, for example a new via. middle is the first
+ * position: a point in the shapes, on their layer. */
+CpGeomStatus cp_geom_shape_exits(const CpGeomShapes *shapes, CpGeomPort middle,
+                                 const CpGeomMesh *mesh, CpGeomPositions *exits);
 
 /* One contact of a pad or via with other copper on one layer: see cp_geom_board_exits.
  * at is the middle of it. length is along the edge of the pad. width is 0 for a contact

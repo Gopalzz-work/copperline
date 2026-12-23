@@ -86,6 +86,8 @@ enum {
     /* The points of a line for a curve are on the curve. The line is at most
      * this far from it, on the side of the center. */
     CP_GEOM_ROUND_ERROR_NM = 1000,
+    /* The most sides for a full circle: sufficient for CP_GEOM_MAX_RADIUS_NM. */
+    CP_GEOM_ROUND_MAX = 512,
     /* The tolerance for the position of an edge in a mesh. Each point where
      * outlines cross is rounded, and very thin gaps between shapes that almost
      * touch are filled. */
@@ -250,6 +252,16 @@ typedef struct {
     int32_t next;
 } CpGeomCircle;
 
+/* The points of a circle with radius 1. */
+typedef struct {
+    double x;
+    double y;
+} CpGeomVector;
+typedef struct {
+    CpGeomVector points[CP_GEOM_ROUND_MAX];
+    uint32_t count;
+} CpGeomRound;
+
 /* The arrays of the caller. Start with a zeroed structure and set the arrays
  * and their capacities. The functions set the other fields. All meshes of a net
  * use one memory: a finished mesh keeps its part, and the next one starts after
@@ -268,8 +280,8 @@ typedef struct {
  *   lines      2 for each vertex of the largest mesh
  *   steps      for the search: 4 for each triangle of the net
  *
- * circles is for the ports of the two ends in cp_geom_neck. The structure has 25 KB, so
- * do not put it on the stack. */
+ * circles is for the ports of the two ends in cp_geom_neck, and round for the last shape with a
+ * radius. The structure has 33 KB, so do not put it on the stack. */
 typedef struct {
     CpGeomVertex *vertices;
     uint32_t vertex_capacity;
@@ -283,6 +295,7 @@ typedef struct {
     CpGeomStep *steps;
     uint32_t step_capacity;
     CpGeomCircle circles[2][CP_GEOM_MAX_PORTS];
+    CpGeomRound round;
     uint32_t stamp;
     bool building;
 } CpGeomMemory;
