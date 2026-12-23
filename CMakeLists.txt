@@ -332,14 +332,15 @@ if(BUILD_TESTING)
     ${COPPERLINE_PLATFORM_SOURCE})
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  if(UNIX)
+    target_link_libraries(copperline-fault-cli PRIVATE m)
+  endif()
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
   if(WIN32)
     target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
     if(MSVC)
       target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
     endif()
-  else()
-    target_link_libraries(copperline-fault-cli PRIVATE m)
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -381,7 +382,8 @@ if(BUILD_TESTING)
   set_target_properties(copperline-circuit-inspect-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
-  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c)
+  add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
+    engine/tests/fuzz_simulate.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
   set_target_properties(copperline-fuzz-parser PROPERTIES

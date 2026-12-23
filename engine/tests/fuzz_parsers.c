@@ -7,6 +7,7 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet
  *   netlist-xml rules-json expectation sheet-marks
+ *   circuit-bench spice-model spice-raw
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -20,6 +21,7 @@
  * netlist-xml and rules-json read an export and a rules report of KiCad for a
  * fixed small project. expectation and sheet-marks read those files and compare
  * them with themselves.
+ * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -49,6 +51,7 @@
 #include "../src/sheet_marks.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
+#include "fuzz_simulate.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -614,7 +617,8 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-symbol")
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
-    } else if (!fuzz_part_mode(mode, len, &sink)) {
+    } else if (!fuzz_part_mode(mode, len, &sink)
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {
