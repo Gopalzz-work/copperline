@@ -98,6 +98,12 @@ CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
     if (project->small_microvia && copy->microvias > 0U) {
         open_type(&needs, "via_diameter");
     }
+    if (project->edge_off) {
+        open_type(&needs, "edge_clearance");
+    }
+    if (project->silk_off) {
+        open_type(&needs, "silk_clearance");
+    }
     if (project->pair_profile) {
         open_type(&needs, CP_PROOF_PAIR_GAP);
     }

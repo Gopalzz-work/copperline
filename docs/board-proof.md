@@ -36,6 +36,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `class_priority` | `not_checked` | A net has two net classes, and KiCad uses the smaller clearance or microvia diameter of the two, or only one of their two tuning profiles. Copperline also reports it if it cannot test this: a project has more than 64 classes, or the name of a class is very long or has a special character, such as a quote. |
 | `microvia_size` | `not_checked` | The board has a microvia, and the microvia diameter of a net class is below the minimum of the board, or the class `Default` has none. KiCad then does not use this minimum. |
 | `pair_clearance` | `not_checked` | The board has a differential pair, and the gap of the class `Default` or of another class of the net is below the clearance of its net class. KiCad then uses the gap as the clearance. |
+| `negative_clearance` | `not_checked` | The project has a clearance below 0 to the board edge or to the silkscreen, and KiCad then does not do this check. Projects of KiCad 5 have the clearance -0.01 mm to the edge. |
 | `unknown_check` | `not_checked` | The report has a check that is not in the list of Copperline. |
 
 `checks` puts each check of KiCad in one list:
@@ -74,7 +75,7 @@ Copperline does up to three checks and joins their findings:
 | Check | Board | Rules | When |
 | --- | --- | --- | --- |
 | `as_saved` | The canary copy. KiCad fills all zones again and saves the copy. | The user's file and the canary | Always |
-| `board_limits` | The saved copy without local clearances, and with a copy of each filled area | The user's rules without their limits | The rules have a limit or hide a violation, the board has a local clearance, it has two or more filled areas, or the value of a net class can replace a stricter one |
+| `board_limits` | The saved copy without local clearances, and with a copy of each filled area | The user's rules without their limits | The rules have a limit or hide a violation, the board has a local clearance, it has two or more filled areas, or the gap or another value of a net class can replace a stricter one |
 | `strictest` | The same board | The limits in order, with the strictest last, and no severity that hides | A later limit is weaker, a rule hides a violation, or both a custom limit and one of the other two causes are present |
 
 A finding that is not in the first check is `hidden`. It blocks a release in the same way as each other finding. A finding that is a warning in the first check and an error in a stricter one is `hidden` too.
@@ -88,6 +89,8 @@ KiCad uses the track width, via size and drill of a net class only as defaults. 
 A net can have two or more net classes. KiCad then uses each value of the class with the highest priority, also if the value of another class is stricter. If a class can hide a stricter value of another one, the rules file `board_limits` has an assertion that finds each object with these two classes. Copperline then reports `class_priority`, so the person can change the priorities. The same is true for two classes with different tuning profiles: KiCad uses only one profile for a net.
 
 KiCad takes each two nets as a differential pair if their names differ only in `+` and `-`, or in `P` and `N`, at the end or before a last part of only digits and `_`. This includes two supply rails such as `V+` and `V-`. If the gap of their class is below its clearance, KiCad uses the gap as the clearance between them. Copperline accepts this only if a person gave the class its own gap, with another value than that of the class `Default`. The gap of the class `Default` itself is not a decision, because KiCad writes 0.25 mm in each new project. A class that only the schematic names, and the project does not have, gets the two values of the class `Default`. In each other case, an assertion in `board_limits` finds the pairs, and Copperline reports `pair_clearance`.
+
+The two nets of such a pair can also have different net classes. KiCad then uses the gap of one class for the pair, although the class of the other net can have a larger clearance. The gap of a class is a decision for this class only. So the rules file `board_limits` has clearance rules for a pair with two different classes, and a distance below the larger clearance is `hidden`.
 
 KiCad takes a missing clearance, gap or microvia diameter of the class `Default` as 0, not as its usual value.
 
@@ -108,9 +111,24 @@ KiCad also gives some rules less than their condition needs. The comparison is t
 | The condition uses | Constraints |
 | --- | --- |
 | The second object, `B` or `AB` | `track_width`, `track_segment_length`, `hole_size`, `annular_width`, `via_diameter`, `via_dangling`, `text_height`, `text_thickness`, `length`, `skew`, `via_count`, `diff_pair_gap`, `diff_pair_uncoupled`, `bridged_mask`, `disallow`, `assertion` |
-| The layer, `L` | `edge_clearance`, `hole_size`, `hole_to_hole`, `silk_clearance`, `disallow` |
+| The layer, `L` | `edge_clearance`, `hole_size`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `annular_width`, `via_diameter`, `via_dangling`, `via_count`, `disallow` |
 
-The list `(layer ...)` of a rule has an effect for all constraints. Copperline does not read a condition with a backslash and takes it for one that uses all of these.
+The list `(layer ...)` of a rule has no effect for some layers, and KiCad gives no message. Copperline reports `rule_order` for each list that is not permitted:
+
+| Constraint | KiCad | Permitted list |
+| --- | --- | --- |
+| `annular_width`, `via_diameter` | Examines a usual via or pad on `F.Cu` only | `outer`, `"F.Cu"` |
+| `courtyard_clearance` | Examines the two courtyards as `F.Cu` and `B.Cu` | `outer`, `"F.Cu"` |
+| `silk_clearance` | Uses the layer of the object near the silkscreen, not that of the silkscreen | `outer`, `"F.Cu"` |
+| `via_dangling`, `via_count` | Uses only the first layer of a via | None |
+
+KiCad does not use these limits at all, so Copperline reports `rule_order` for them:
+
+- `solder_mask_sliver`.
+- A `max` for `clearance`, `creepage`, `hole_clearance`, `edge_clearance`, `hole_to_hole`, `courtyard_clearance`, `silk_clearance`, `connection_width`, `physical_clearance` or `physical_hole_clearance`. The same is true for a rule of these types without a `min`.
+- A `min` for `diff_pair_uncoupled`, or a rule of this type without a `max`.
+
+Copperline does not read a condition with a backslash and takes it for one that uses all of these.
 
 A tuning profile for differential pairs has one gap for each layer, so a net class with a profile in a project with such a profile also gets `rule_order` for `diff_pair_gap`. The differential pair gap of a net class is only a preferred value. The limit without a custom rule is the minimum clearance of the board.
 
@@ -156,12 +174,12 @@ The tests ran with KiCad 10.0.9 on Linux on 2026-12-23. The use of custom rules 
 
 | Requirement | Test |
 | --- | --- |
-| C6: rules are really on | `board_proof_real_kicad_rules-loaded`, `unit_board_proof` |
-| B2: another violation, the same number | `board_proof_real_kicad_same-count` |
-| B5: one misspelled constraint | `board_proof_real_kicad_broken-rules` |
-| B6: an ignored check and an exclusion | `board_proof_real_kicad_ignored` |
-| L1: the strictest limit | `board_proof_real_kicad_strictest-limit`, `board_proof_real_kicad_hidden-limits`, `board_proof_real_kicad_hidden-shorts`, `board_proof_real_kicad_other-limits`, `board_proof_real_kicad_one-place`, `board_proof_real_kicad_project-limits` |
-| L2: 700 violations of one check, and both long lists | `board_proof_real_kicad_cut-list` |
+| C6: rules are really on | `installed_board_proof_rules_loaded`, `unit_board_proof` |
+| B2: another violation, the same number | `installed_board_proof_same_count` |
+| B5: one misspelled constraint | `installed_board_proof_broken_rules` |
+| B6: an ignored check and an exclusion | `installed_board_proof_ignored` |
+| L1: the strictest limit | `installed_board_proof_strictest_limit`, `installed_board_proof_hidden_limits`, `installed_board_proof_hidden_shorts`, `installed_board_proof_other_limits`, `installed_board_proof_one_place`, `installed_board_proof_project_limits` |
+| L2: 700 violations of one check, and both long lists | `installed_board_proof_cut_list` |
 
 `unit_board_proof` uses written reports and needs no KiCad. It also reads reports, rules and boards with damaged bytes.
 
@@ -173,10 +191,10 @@ We also ran the proof by hand on five demonstration boards of KiCad. The stricte
 - Copperline does not change a rule condition, so a rule with a wrong name, which matches nothing, stays invisible.
 - The copied areas have no UUID of their own for a teardrop, so `objects` has `null` for it.
 - A board with two rules for `length`, `skew`, `via_count` or `diff_pair_uncoupled` cannot get `pass` yet, also if the rules are for different nets. Copperline cannot prove that no object matches both conditions.
-- The two nets of a differential pair must have the same net classes. If they do not, KiCad can use the gap limit of the other net. Copperline does not find this.
+- The two nets of a differential pair must have the same net classes. If they do not, KiCad can use the limit of a `diff_pair_gap` rule for the other net. Copperline does not find this.
 - Two objects of the user must not have the same UUID. A hidden violation between them is not found, because Copperline takes it for a finding between a filled area and its copy.
 - When two objects of a net are at the same place, KiCad can name a different one of them in each run for a missing connection. The comparison then shows one `new` and one `resolved` finding for a board without a change.
-- A design can permit a violation, and KiCad then reports nothing: the footprint attribute `allow_soldermask_bridges`, a net tie, or a castellated pad. Copperline does not report these permissions.
+- A design can permit a violation, and KiCad then reports nothing: the footprint attribute `allow_soldermask_bridges`, the same setting of the board for all footprints, a net tie, or a castellated pad. Copperline does not report these permissions.
 - The gap that a person gave to a net class or to a tuning profile is the clearance between the tracks of its pairs, also if it is smaller than the clearance of the class.
 - For a net with two classes, `A.NetClass == 'HV'` is false. Write `A.hasNetclass('HV')`.
 - KiCad does not say that it examined a pair, so these checks are `unproven`.

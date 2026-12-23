@@ -126,10 +126,58 @@ static bool all_plain(const CpRulesClasses *classes)
     return plain;
 }
 
+/* Two nets of a pair with different classes */
+
+/* KiCad uses the gap of one net for the two. A class with its own gap does not
+ * decide the clearance of the class of the other net, so a clearance rule tests
+ * such a pair. */
+
+static int64_t smaller(int64_t left, int64_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return is_smaller(left, right) ? left : right;
+}
+
+/* The gap of a net with the class Default is always possible. */
+static int64_t smallest_gap(const CpRulesClasses *classes)
+{
+    int64_t gap = get_standard(classes).gap;
+    for (size_t i = 0U; i < classes->count; ++i) {
+        gap = smaller(classes->items[i].gap, gap);
+    }
+    return gap;
+}
+
+/* The index after the last class is for each net with the clearance of the class
+ * Default. Return the clearance that a gap can hide, or -1. */
+static int64_t mixed_clearance(const CpRulesClasses *classes, size_t index)
+{
+    const int64_t gap = smallest_gap(classes);
+    const bool last = (bool)(index == classes->count);
+    const int64_t clearance = last ? get_standard(classes).clearance
+                                   : classes->items[index].clearance;
+    if (!last && is_standard(&classes->items[index])) {
+        return -1;
+    }
+    return is_smaller(gap, clearance) ? clearance : -1;
+}
+
+/* Return true if a rule for this index needs only plain names. */
+static bool mixed_plain(const CpRulesClasses *classes, size_t index)
+{
+    return index == classes->count ? all_plain(classes)
+                                   : is_plain(classes->items[index].name);
+}
+
 CpRulesClassUse cp_rules_classes_use(const CpRulesClasses *classes)
 {
     bool found = false;
     bool plain = (bool)!classes->too_many;
+    for (size_t i = 0U; i <= classes->count; ++i) {
+        if (classes->count > 0U && mixed_clearance(classes, i) >= 0) {
+            found = true;
+            plain = (bool)(plain && mixed_plain(classes, i));
+        }
+    }
     for (size_t i = 0U; i < classes->count * classes->count; ++i) {
         const Pair pair = get_pair(classes, i);
         if (pair.order || pair.gap) {
@@ -181,11 +229,99 @@ static void put_rule(const CpRulesClasses *classes, const Pair *pair, bool gap, 
     cp_sink_text(sink, "\"))\n");
 }
 
+/* KiCad does not accept a larger clearance. */
+enum { MAXIMUM_CLEARANCE = 500000000, MILLIMETRE = 1000000 };
+
+/* Nanometres as millimetres, for example 0.250000mm. */
+static void put_length(CpSink *sink, int64_t value)
+{
+    const int64_t part = value > MAXIMUM_CLEARANCE ? MAXIMUM_CLEARANCE : value;
+    int64_t unit = (int64_t)MAXIMUM_CLEARANCE / 5;
+    while (unit > MILLIMETRE && part < unit) {
+        unit /= 10;
+    }
+    while (unit > 0) {
+        cp_sink_char(sink, (char)('0' + (int)((part / unit) % 10)));
+        cp_sink_text(sink, unit == MILLIMETRE ? "." : "");
+        unit /= 10;
+    }
+    cp_sink_text(sink, "mm");
+}
+
+/* The clearance of the class Default is for a net without another class that has
+ * its own clearance. */
+static void put_mixed_standard(const CpRulesClasses *classes, const CpRulesClass *other,
+                               CpSink *sink)
+{
+    put_test(sink, " && A.has", other);
+    put_test(sink, " && !B.has", other);
+    cp_sink_text(sink, " && B.hasNetclass('Default')");
+    for (size_t i = 0U; i < classes->count; ++i) {
+        const CpRulesClass *item = &classes->items[i];
+        if (item != other && !is_standard(item) && item->clearance >= 0) {
+            put_test(sink, " && !B.has", item);
+        }
+    }
+}
+
+/* other is NULL for a class with its own clearance. */
+static void put_mixed(const CpRulesClasses *classes, size_t index,
+                      const CpRulesClass *other, CpSink *sink)
+{
+    const int64_t clearance = mixed_clearance(classes, index);
+    cp_sink_text(sink, "(rule \"net class clearance\"\n"
+                       "\t(condition \"AB.isCoupledDiffPair()");
+    if (other != NULL) {
+        put_mixed_standard(classes, other, sink);
+    } else {
+        put_test(sink, " && !A.has", &classes->items[index]);
+        put_test(sink, " && B.has", &classes->items[index]);
+    }
+    cp_sink_text(sink, "\")\n\t(constraint clearance (min ");
+    put_length(sink, clearance < classes->minimum ? classes->minimum : clearance);
+    cp_sink_text(sink, ")))\n");
+}
+
+/* Write the rules for one clearance. */
+static void put_mixed_rules(const CpRulesClasses *classes, int64_t clearance, CpSink *sink)
+{
+    for (size_t i = 0U; i < classes->count; ++i) {
+        const CpRulesClass *item = &classes->items[i];
+        if (mixed_clearance(classes, i) == clearance) {
+            put_mixed(classes, i, NULL, sink);
+        }
+        if (!is_standard(item) && mixed_clearance(classes, classes->count) == clearance) {
+            put_mixed(classes, classes->count, item, sink);
+        }
+    }
+}
+
+/* KiCad uses the last rule that matches, so the largest clearance is last. */
+static void put_mixed_all(const CpRulesClasses *classes, CpSink *sink)
+{
+    int64_t written = -1;
+    for (size_t i = 0U; i <= classes->count; ++i) {
+        int64_t next = -1;
+        for (size_t k = 0U; k <= classes->count; ++k) {
+            const int64_t value = mixed_clearance(classes, k);
+            if (value > written && (next < 0 || value < next)) {
+                next = value;
+            }
+        }
+        if (next < 0) {
+            return;
+        }
+        put_mixed_rules(classes, next, sink);
+        written = next;
+    }
+}
+
 void cp_rules_write_classes(const CpRulesClasses *classes, CpSink *sink)
 {
     if (cp_rules_classes_use(classes) != CP_RULES_CLASSES_TEST) {
         return;
     }
+    put_mixed_all(classes, sink);
     for (size_t i = 0U; i < classes->count * classes->count; ++i) {
         const Pair pair = get_pair(classes, i);
         if (pair.order) {

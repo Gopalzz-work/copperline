@@ -37,6 +37,10 @@ typedef struct {
     /* A net class has a microvia diameter below the minimum of the board. KiCad
      * then uses the smaller value. */
     bool small_microvia;
+    /* The clearance to the board edge or to the silkscreen is below 0, so KiCad
+     * does not do the check. */
+    bool edge_off;
+    bool silk_off;
     CpRulesClasses classes;
 } CpProofProject;
 
@@ -154,6 +158,7 @@ typedef enum {
     CP_PROOF_CLASS_PRIORITY,
     CP_PROOF_MICROVIA_SIZE,
     CP_PROOF_PAIR_CLEARANCE,
+    CP_PROOF_NEGATIVE_CLEARANCE,
     CP_PROOF_UNKNOWN_CHECK
 } CpProofCode;
 

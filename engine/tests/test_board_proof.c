@@ -826,11 +826,25 @@ static void test_rule_scope(void)
         {"via_count", "(condition \"B.NetClass == 'x'\")", false},
         {"connection_width", "(layer \"F.Cu\")", true},
         {"connection_width", "(condition \"A.NetClass == 'HV'\")", false},
-        {"clearance", "(condition \"A.intersectsArea('z')\") (layer outer)", true}};
+        {"clearance", "(condition \"A.intersectsArea('z')\") (layer outer)", true},
+        /* KiCad examines a via and a courtyard on F.Cu only. */
+        {"annular_width", "(layer inner)", false}, {"annular_width", "(layer \"B.Cu\")", false},
+        {"annular_width", "(layer outer)", true}, {"annular_width", "(layer\n# x\nF.Cu)", true},
+        {"annular_width", "(condition \"L == 'In1.Cu'\")", false},
+        {"via_diameter", "(layer \"In1.Cu\")", false}, {"via_diameter", "(layer \"F.Cu\")", true},
+        {"courtyard_clearance", "(layer \"F.CrtYd\")", false},
+        {"courtyard_clearance", "(condition \"L == 'F.CrtYd'\")", false},
+        {"courtyard_clearance", "(layer outer)", true},
+        {"silk_clearance", "(layer \"F.SilkS\")", false}, {"silk_clearance", "(layer outer)", true},
+        {"via_count", "(layer outer)", false}, {"via_count", "", true},
+        {"track_width", "(layer inner)", true}, {"length", "(layer inner)", true},
+        /* KiCad reads this rule and does not use it. */
+        {"solder_mask_sliver", "", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const bool longest = cp_text_is(cases[i].type, "diff_pair_uncoupled");
         (void)snprintf(scratch, sizeof scratch,
-                       V "(rule a %s (constraint %s (min 1mm)))\n",
-                       cases[i].selection, cases[i].type);
+                       V "(rule a %s (constraint %s (%s 1mm)))\n",
+                       cases[i].selection, cases[i].type, longest ? "max" : "min");
         reset();
         expect_facts(scratch, true, false, cases[i].ordered, 0U);
         judge_needs();
@@ -850,6 +864,39 @@ static void test_rule_scope(void)
 }
 
 /* These rules have no limit that KiCad can hide, but KiCad does not use them. */
+/* KiCad does not use a maximum clearance or a minimum length without coupling. */
+static void test_unused_ends(void)
+{
+    static const struct {
+        const char *constraint;
+        bool ordered;
+    } cases[] = {
+        {"clearance (max 1mm)", false}, {"clearance (min 1mm) (max 2mm)", false},
+        {"clearance (opt 1mm)", false}, {"clearance (opt 2mm) (min 1mm)", true},
+        {"creepage (max 1mm)", false}, {"hole_clearance (max 1mm)", false},
+        {"edge_clearance (max 1mm)", false}, {"hole_to_hole (max 1mm)", false},
+        {"courtyard_clearance (max 1mm)", false}, {"silk_clearance (max 1mm)", false},
+        {"connection_width (max 1mm)", false}, {"physical_clearance (max 1mm)", false},
+        {"physical_hole_clearance (max 1mm)", false},
+        {"diff_pair_uncoupled (min 1mm)", false}, {"diff_pair_uncoupled (max 1mm)", true},
+        {"track_width (opt 1mm)", true}, {"track_width (max 1mm)", true},
+        {"annular_width (max 1mm)", true}, {"hole_size (min 1mm) (max 2mm)", true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint %s))\n",
+                       cases[i].constraint);
+        reset();
+        set_rules(scratch);
+        judge_needs();
+        check(rules.understood
+              && (result.verdict == CP_PROOF_PASS) == cases[i].ordered,
+              cases[i].constraint);
+    }
+    reset();
+    set_rules(V "(rule a (severity warning) (layer \"B.Cu\") (constraint via_dangling))\n");
+    judge_needs();
+    check(problem(CP_PROOF_RULE_ORDER, "via_dangling") != NULL, "a via on another layer");
+}
+
 static void test_unused_rules(void)
 {
     static const struct {
@@ -1066,10 +1113,13 @@ static void test_pair_clearance(void)
     } cases[] = {
         {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1}", true},
         {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.0}", false},
-        {"{\"name\":\"HV\",\"diff_pair_gap\":1}", false},
+        {"{\"name\":\"HV\",\"diff_pair_gap\":10}", false},
+        /* The other net of the pair can have the class Default. */
+        {"{\"name\":\"HV\",\"diff_pair_gap\":1}", true},
         /* A copy of the value of the class Default is not a decision. */
         {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1,\"diff_pair_gap\":9}", true},
-        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1,\"diff_pair_gap\":0.1}", false},
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1,\"diff_pair_gap\":9.2}", true},
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":8,\"diff_pair_gap\":9.2}", false},
         {"{\"name\":\"HV\",\"clearance\":2,\"priority\":0},"
          "{\"name\":\"X\",\"diff_pair_gap\":1,\"priority\":1}", true},
         {"{\"name\":\"Default\",\"clearance\":0.2}", true},
@@ -1099,7 +1149,7 @@ static void test_pair_clearance(void)
               == cases[i].test, cases[i].classes);
     }
     reset();
-    read_classes(cases[9].classes);
+    read_classes(cases[11].classes);
     check(in_order(write_file("", CP_RULES_BOARD_LIMITS), standard_words, 3U),
           "the rules for the class Default");
     /* The rule for the class Default has the name of each class. */
@@ -1132,6 +1182,90 @@ static void test_pair_clearance(void)
                                                &project, &error)
               && (cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_TEST)
                      == (i == 0U), standards[i]);
+    }
+}
+
+/* The two nets of a pair can have different classes. The gap of one class must
+ * not hide the clearance of the other one. */
+static void test_mixed_pair(void)
+{
+    static const char *const words[] = {
+        "!A.hasNetclass('LV') && B.hasNetclass('LV')\")\n\t(constraint clearance (min 0.500000mm))",
+        "!A.hasNetclass('HV') && B.hasNetclass('HV')\")\n\t(constraint clearance (min 1.000000mm))",
+        "\"AB.isCoupledDiffPair() && A.hasNetclass('HV') && !B.hasNetclass('HV')"
+        " && B.hasNetclass('Default') && !B.hasNetclass('LV')\")\n\t(constraint clearance (min 9.000000mm))",
+        "\"AB.isCoupledDiffPair() && A.hasNetclass('NC') && !B.hasNetclass('NC')"
+        " && B.hasNetclass('Default') && !B.hasNetclass('HV') && !B.hasNetclass('LV')\")"
+        "\n\t(constraint clearance (min 9.000000mm))",
+        "(rule \"" CP_DRC_CANARY_NAME "\""};
+    static const struct {
+        const char *minimum;
+        const char *clearance;
+        const char *text;
+    } cases[] = {{"0.1", "0.4", "(min 0.400000mm)"}, {"0.6", "0.4", "(min 0.600000mm)"},
+                 {"0", "12.34567891", "(min 12.345679mm)"}, {"0", "900", "(min 500.000000mm)"},
+                 {"0", "1e30", "(min 500.000000mm)"}};
+    reset();
+    read_classes("{\"name\":\"HV\",\"clearance\":1,\"diff_pair_gap\":1},"
+                 "{\"name\":\"LV\",\"clearance\":0.5,\"diff_pair_gap\":0.3},"
+                 "{\"name\":\"NC\"}");
+    check(in_order(write_file("", CP_RULES_BOARD_LIMITS), words, 5U), "mixed classes");
+    check(strstr(write_file("", CP_RULES_STRICTEST), "isCoupledDiffPair") == NULL,
+          "only for the limits of the board");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":%s}}},\"net_settings\":{\"classes\":["
+            "{\"name\":\"A\",\"clearance\":%s,\"diff_pair_gap\":0.3}]}}",
+            cases[i].minimum, cases[i].clearance);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error)
+              && strstr(write_file("", CP_RULES_BOARD_LIMITS), cases[i].text) != NULL,
+              cases[i].text);
+    }
+    /* A rule needs the name of each class. */
+    read_classes("{\"name\":\"H'V\",\"clearance\":1,\"diff_pair_gap\":0.3}");
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_UNKNOWN, "a quote");
+    read_classes("{\"name\":\"HV\",\"diff_pair_gap\":0.3},{\"name\":\"H'V\"}");
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_UNKNOWN,
+          "a quote in another class");
+    read_classes("{\"name\":\"HV\",\"diff_pair_gap\":9},{\"name\":\"H'V\"}");
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_SAFE,
+          "no gap below a clearance");
+}
+
+/* KiCad does not do a check with a clearance below 0. */
+static void test_negative_clearance(void)
+{
+    static const struct {
+        const char *member;
+        const char *value;
+        const char *subject;
+        const char *key;
+        bool off;
+    } cases[] = {
+        {"min_copper_edge_clearance", "-0.01", "copper_edge_clearance",
+         "copper_edge_clearance", true},
+        {"min_copper_edge_clearance", "-1e-2", "copper_edge_clearance",
+         "copper_edge_clearance", true},
+        {"min_copper_edge_clearance", "-0.0e5", "copper_edge_clearance",
+         "copper_edge_clearance", false},
+        {"min_copper_edge_clearance", "0.01", "copper_edge_clearance",
+         "copper_edge_clearance", false},
+        {"min_copper_edge_clearance", "null", "copper_edge_clearance",
+         "copper_edge_clearance", false},
+        {"min_silk_clearance", "-0.1", "silk_clearance", "silk_overlap", true},
+        {"min_silk_clearance", "0.0", "silk_clearance", "silk_overlap", false},
+        {"min_silk_clearance", "[-1]", "silk_clearance", "silk_overlap", false}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_clearance\":0.1,\"%s\":%s}}}}", cases[i].member, cases[i].value);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error), cases[i].value);
+        judge_needs();
+        check((problem(CP_PROOF_NEGATIVE_CLEARANCE, cases[i].subject) != NULL) == cases[i].off
+              && (state(cases[i].key) == CP_PROOF_CHECK_NOT_CHECKED) == cases[i].off
+              && (result.verdict == CP_PROOF_PASS) != cases[i].off, cases[i].value);
     }
 }
 
@@ -1519,11 +1653,11 @@ static void test_project(void)
     check(state("track_width") == CP_PROOF_CHECK_PASSED, "another check");
 }
 
-/* KiCad turns the limits of a tuning profile off by default, and they replace
- * those of the net class and the board. */
 /* 64 characters. A profile name can be longer than the space for it. */
 #define X64 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
+/* KiCad turns the limits of a tuning profile off by default, and they replace
+ * those of the net class and the board. */
 static void test_tuning_profile(void)
 {
     static const struct {
@@ -1664,10 +1798,13 @@ int main(void)
     test_tuning_profile();
     test_rule_scope();
     test_unused_rules();
+    test_unused_ends();
     test_variables();
     test_class_order();
     test_microvia();
     test_pair_clearance();
+    test_mixed_pair();
+    test_negative_clearance();
     test_rule_problems();
     test_json();
     if (failures == 0) {

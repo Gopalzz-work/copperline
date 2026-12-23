@@ -510,6 +510,42 @@ elseif(PART STREQUAL "one-place")
       expect(${name} not_checked "rule_order|creepage|||")
     endif()
   endforeach()
+  # KiCad examines a via and a courtyard on the front only, and a silkscreen on
+  # the layer of the other object. It does not use a rule for another layer.
+  # Each rule without a layer, or with "outer", gives violations.
+  set(silk "\t(gr_line (start 5 8.6) (end 12 8.6) (stroke (width 0.2) (type solid)) (layer \"F.SilkS\") (uuid \"77777777-0000-4000-8000-000000000001\"))\n")
+  foreach(rule "annular_width,min 0.3mm,inner,annular_width"
+      "via_diameter,min 1mm,B.Cu,via_diameter"
+      "courtyard_clearance,min 17mm,F.CrtYd,courtyards_overlap"
+      "silk_clearance,min 1mm,F.SilkS,silk_overlap" "via_count,max 0,B.Cu,too_many_vias")
+    string(REPLACE "," ";" rule "${rule}")
+    list(POP_FRONT rule type value layer check)
+    foreach(selection "" "(layer ${layer}) ")
+      set(name "${type}-used")
+      if(selection)
+        set(name "${type}-unused")
+      endif()
+      make_project(${name} BOARD "${silk}" RULES
+        "${rule_start}(rule \"one\" ${selection}(severity error) (constraint ${type} (${value})))\n")
+      prove(${name})
+      file(READ "${base}/${name}/saved/report.json" report)
+      if(selection)
+        if(report MATCHES "\"type\": \"${check}\"")
+          message(FATAL_ERROR "KiCad now uses the rule of ${name}: ${report}")
+        endif()
+        expect(${name} not_checked "rule_order|${type}|||")
+      else()
+        cp_assert_eq("${verdict}" "fail" "L1: ${name}")
+        if(NOT report MATCHES "\"type\": \"${check}\"")
+          message(FATAL_ERROR "KiCad does not use the rule of ${name}: ${report}")
+        endif()
+      endif()
+    endforeach()
+  endforeach()
+  # KiCad never uses this constraint, and it does not use a maximum clearance.
+  make_project(never RULES "${rule_start}(rule \"a\" (constraint solder_mask_sliver (min 5mm)))\n(rule \"b\" (constraint clearance (max 0.1mm)))\n")
+  prove(never)
+  expect(never not_checked "rule_order|clearance|||" "rule_order|solder_mask_sliver|||")
 elseif(PART STREQUAL "project-limits")
   # L1: the net IN has the classes HV (1 mm) and Signal (0.2 mm). KiCad uses the
   # clearance of the class with the lower number, not the larger one.
@@ -600,6 +636,39 @@ elseif(PART STREQUAL "project-limits")
       expect(default-own-gap pass)
     else()
       expect(default-${name} not_checked "pair_clearance|clearance|||")
+    endif()
+  endforeach()
+  # The net V_P has the class HV with 1 mm, and V_N has the class LV with its own
+  # gap 0.2 mm. This gap hides the clearance of HV.
+  foreach(name V_X V_P)
+    make_project(mixed-${name} BOARD "${near}" REPLACE
+      "\"clearance\": 1.0," "\"clearance\": 1.0, \"diff_pair_gap\": 1.0,"
+      "\"priority\": 0" "\"priority\": 0}, {\"name\": \"LV\", \"clearance\": 0.3, \"diff_pair_gap\": 0.2, \"priority\": 1"
+      "\"pattern\": \"IN\"" "\"pattern\": \"${name}\"}, {\"netclass\": \"LV\", \"pattern\": \"V_N\"")
+    foreach(type kicad_pcb kicad_sch)
+      file(READ "${base}/mixed-${name}/proof.${type}" text)
+      string(REPLACE "\"IN\"" "\"${name}\"" text "${text}")
+      string(REPLACE "\"A\"" "\"V_N\"" text "${text}")
+      file(WRITE "${base}/mixed-${name}/proof.${type}" "${text}")
+    endforeach()
+    prove(mixed-${name})
+    if(name STREQUAL "V_X")
+      expect(mixed-V_X fail "violations|clearance|2||")
+    else()
+      expect(mixed-V_P fail "hidden|clearance|2||")
+    endif()
+  endforeach()
+  # A track crosses the edge of the board. Old projects have the clearance
+  # -0.01 mm, and KiCad then does not do the check.
+  track(edge 1 "" 5 14 -3 0.25)
+  foreach(value 0.0 -0.01)
+    make_project(edge${value} BOARD "${edge}" REPLACE "\"min_clearance\": 0.1"
+      "\"min_clearance\": 0.1, \"min_copper_edge_clearance\": ${value}")
+    prove(edge${value})
+    if(value EQUAL 0)
+      expect(edge0.0 fail "violations|copper_edge_clearance|1||")
+    else()
+      expect(edge-0.01 not_checked "negative_clearance|copper_edge_clearance|||")
     endif()
   endforeach()
   # The class Default without a clearance. KiCad does not look for a short.

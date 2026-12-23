@@ -58,16 +58,37 @@ static void compare_later(const CpRules *rules, size_t at, CpRulesFacts *facts)
     }
 }
 
+/* True if KiCad possibly does not use the rule for each layer that the rule
+ * names. The gap of a pair is the same for all its layers. */
+static bool wrong_layer(const CpRule *rule, size_t type)
+{
+    const bool list = (bool)(cp_rules_type_is(type, CP_RULE_NO_LIST)
+        || cp_rules_type_scope(type) == CP_RULE_SCOPE_PAIR
+        || (cp_rules_type_is(type, CP_RULE_FRONT) && !rule->front));
+    return (bool)((rule->by_layer && cp_rules_type_is(type, CP_RULE_NO_LAYER))
+                  || (rule->layer.len > 0U && list));
+}
+
+/* True if KiCad does not use an end of the limit, or the limit has only a
+ * preferred value for a check that has no use for it. */
+static bool wrong_end(const CpRuleConstraint *c)
+{
+    const bool minimum = (bool)(c->min.text.len > 0U);
+    const bool maximum = (bool)(c->max.text.len > 0U);
+    return (bool)((cp_rules_type_is(c->type, CP_RULE_MIN_ONLY) && (maximum || !minimum))
+                  || (cp_rules_type_is(c->type, CP_RULE_MAX_ONLY)
+                      && (minimum || !maximum)));
+}
+
 /* True if KiCad possibly uses the limit of another object, or does not use the
- * rule. The gap of a pair is the same for all its layers. */
+ * rule. */
 static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
 {
-    const CpRuleScope scope = cp_rules_type_scope(c->type);
     const CpRule *rule = &rules->rules[c->rule];
-    return (bool)(rule->scope < scope
+    return (bool)(rule->scope < cp_rules_type_scope(c->type)
                   || (rule->second && cp_rules_type_is(c->type, CP_RULE_ONE_OBJECT))
-                  || (rule->by_layer && cp_rules_type_is(c->type, CP_RULE_NO_LAYER))
-                  || (scope == CP_RULE_SCOPE_PAIR && rule->layer.len > 0U));
+                  || cp_rules_type_is(c->type, CP_RULE_NEVER)
+                  || wrong_layer(rule, c->type) || wrong_end(c));
 }
 
 void cp_rules_facts(const CpRules *rules, CpRulesFacts *facts)

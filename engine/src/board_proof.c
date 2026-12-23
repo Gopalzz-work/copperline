@@ -120,6 +120,14 @@ static void judge_board(const CpProofInput *input, CpProofResult *result)
         add_problem(result, CP_PROOF_MICROVIA_SIZE, CP_PROOF_NOT_CHECKED,
                     "via_diameter");
     }
+    if (input->project.edge_off) {
+        add_problem(result, CP_PROOF_NEGATIVE_CLEARANCE, CP_PROOF_NOT_CHECKED,
+                    "copper_edge_clearance");
+    }
+    if (input->project.silk_off) {
+        add_problem(result, CP_PROOF_NEGATIVE_CLEARANCE, CP_PROOF_NOT_CHECKED,
+                    "silk_clearance");
+    }
     if (input->project.tuning_profile && cp_proof_profile_off(input->reports.saved)) {
         add_problem(result, CP_PROOF_TUNING_PROFILE, CP_PROOF_NOT_CHECKED,
                     CP_PROOF_TUNING_CHECK);

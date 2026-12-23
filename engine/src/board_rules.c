@@ -23,44 +23,49 @@ enum {
     OPTIONAL = CP_RULE_OPTIONAL,
     ONE = CP_RULE_ONE_OBJECT,
     GROUP = (unsigned)CP_RULE_GROUPED | (unsigned)CP_RULE_ONE_OBJECT,
-    LAYER = CP_RULE_NO_LAYER
+    LAYER = CP_RULE_NO_LAYER,
+    FRONT = (unsigned)CP_RULE_NO_LAYER | (unsigned)CP_RULE_FRONT,
+    VIA = (unsigned)CP_RULE_NO_LAYER | (unsigned)CP_RULE_NO_LIST,
+    NEVER = CP_RULE_NEVER,
+    MIN = CP_RULE_MIN_ONLY,
+    MAX = CP_RULE_MAX_ONLY
 };
 
 static const RuleType types[] = {
     {"assertion", CP_RULE_OTHER, UNIT_NONE, ONE, CP_RULE_SCOPE_ANY},
-    {"clearance", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
-    {"creepage", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_NETS},
-    {"hole_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
-    {"edge_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, LAYER, CP_RULE_SCOPE_ANY},
+    {"clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
+    {"creepage", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_NETS},
+    {"hole_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
+    {"edge_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, LAYER | MIN, CP_RULE_SCOPE_ANY},
     {"hole_size", CP_RULE_LIMIT, UNIT_REQUIRED, ONE | LAYER, CP_RULE_SCOPE_ANY},
-    {"hole_to_hole", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | LAYER, CP_RULE_SCOPE_ANY},
-    {"courtyard_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
-    {"silk_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | LAYER, CP_RULE_SCOPE_ANY},
+    {"hole_to_hole", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | LAYER | MIN, CP_RULE_SCOPE_ANY},
+    {"courtyard_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, FRONT | MIN, CP_RULE_SCOPE_ANY},
+    {"silk_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | FRONT | MIN, CP_RULE_SCOPE_ANY},
     {"text_height", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | ONE, CP_RULE_SCOPE_ANY},
     {"text_thickness", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | ONE, CP_RULE_SCOPE_ANY},
     {"track_width", CP_RULE_LIMIT, UNIT_REQUIRED, ONE, CP_RULE_SCOPE_ANY},
     {"track_angle", CP_RULE_LIMIT, UNIT_NONE, 0U, CP_RULE_SCOPE_ANY},
     {"track_segment_length", CP_RULE_LIMIT, UNIT_REQUIRED, ONE, CP_RULE_SCOPE_ANY},
-    {"connection_width", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL, CP_RULE_SCOPE_BOARD},
-    {"annular_width", CP_RULE_LIMIT, UNIT_REQUIRED, ONE, CP_RULE_SCOPE_ANY},
-    {"via_diameter", CP_RULE_LIMIT, UNIT_REQUIRED, ONE, CP_RULE_SCOPE_ANY},
-    {"via_dangling", CP_RULE_SWITCH, UNIT_NONE, OPTIONAL | ONE, CP_RULE_SCOPE_ANY},
+    {"connection_width", CP_RULE_LIMIT, UNIT_REQUIRED, OPTIONAL | MIN, CP_RULE_SCOPE_BOARD},
+    {"annular_width", CP_RULE_LIMIT, UNIT_REQUIRED, ONE | FRONT, CP_RULE_SCOPE_ANY},
+    {"via_diameter", CP_RULE_LIMIT, UNIT_REQUIRED, ONE | FRONT, CP_RULE_SCOPE_ANY},
+    {"via_dangling", CP_RULE_SWITCH, UNIT_NONE, OPTIONAL | ONE | VIA, CP_RULE_SCOPE_ANY},
     {"zone_connection", CP_RULE_OTHER, UNIT_NONE, 0U, CP_RULE_SCOPE_ANY},
     {"thermal_relief_gap", CP_RULE_OTHER, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
     {"thermal_spoke_width", CP_RULE_OTHER, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
     {"min_resolved_spokes", CP_RULE_LIMIT, UNIT_NONE, 0U, CP_RULE_SCOPE_ANY},
     {"solder_mask_expansion", CP_RULE_OTHER, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
-    {"solder_mask_sliver", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
+    {"solder_mask_sliver", CP_RULE_LIMIT, UNIT_REQUIRED, NEVER, CP_RULE_SCOPE_ANY},
     {"solder_paste_abs_margin", CP_RULE_OTHER, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
     {"solder_paste_rel_margin", CP_RULE_OTHER, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
     {"disallow", CP_RULE_OTHER, UNIT_NONE, ONE | LAYER, CP_RULE_SCOPE_ANY},
     {"length", CP_RULE_LIMIT, UNIT_REQUIRED, GROUP, CP_RULE_SCOPE_ANY},
     {"skew", CP_RULE_LIMIT, UNIT_REQUIRED, GROUP, CP_RULE_SCOPE_ANY},
-    {"via_count", CP_RULE_LIMIT, UNIT_NONE, GROUP, CP_RULE_SCOPE_ANY},
+    {"via_count", CP_RULE_LIMIT, UNIT_NONE, GROUP | VIA, CP_RULE_SCOPE_ANY},
     {"diff_pair_gap", CP_RULE_LIMIT, UNIT_REQUIRED, ONE, CP_RULE_SCOPE_PAIR},
-    {"diff_pair_uncoupled", CP_RULE_LIMIT, UNIT_REQUIRED, GROUP, CP_RULE_SCOPE_PAIR},
-    {"physical_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
-    {"physical_hole_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, 0U, CP_RULE_SCOPE_ANY},
+    {"diff_pair_uncoupled", CP_RULE_LIMIT, UNIT_REQUIRED, GROUP | MAX, CP_RULE_SCOPE_PAIR},
+    {"physical_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
+    {"physical_hole_clearance", CP_RULE_LIMIT, UNIT_REQUIRED, MIN, CP_RULE_SCOPE_ANY},
     {"bridged_mask", CP_RULE_SWITCH, UNIT_NONE, ONE, CP_RULE_SCOPE_ANY}
 };
 
@@ -430,17 +435,6 @@ static bool read_severity(Reader *r, CpRule *rule)
                   && expect(r, CP_BOARD_CLOSE));
 }
 
-/* Keep a list with one value. A second list of its kind is unknown. */
-static bool read_single(Reader *r, size_t start, CpRuleSpan *span)
-{
-    if (span->len != 0U || advance(r) == CP_BOARD_CLOSE || !skip_rest(r)) {
-        return unknown(r);
-    }
-    span->start = start;
-    span->len = r->token.start + 1U - start;
-    return true;
-}
-
 static bool is_word(char c)
 {
     return (bool)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
@@ -606,6 +600,25 @@ static bool read_condition(Reader *r, size_t start, CpRule *rule)
     return true;
 }
 
+/* The list has one name: a layer, "outer" or "inner". A second list is unknown. */
+static bool read_layer(Reader *r, size_t start, CpRule *rule)
+{
+    const char *text = r->lexer.text;
+    if (rule->layer.len != 0U || advance(r) == CP_BOARD_CLOSE) {
+        return unknown(r);
+    }
+    const CpRuleSpan name = token_span(r);
+    rule->front = (bool)(span_is(text, name, "outer") || span_is(text, name, "F.Cu")
+                         || span_is(text, name, "\"F.Cu\""));
+    (void)advance(r);
+    if (r->token.kind != CP_BOARD_CLOSE) {
+        return unknown(r);
+    }
+    rule->layer.start = start;
+    rule->layer.len = r->token.start + 1U - start;
+    return true;
+}
+
 static bool read_rule_part(Reader *r, CpRule *rule)
 {
     const char *text = r->lexer.text;
@@ -622,7 +635,7 @@ static bool read_rule_part(Reader *r, CpRule *rule)
         return read_condition(r, start, rule);
     }
     if (span_is(text, name, "layer")) {
-        return read_single(r, start, &rule->layer);
+        return read_layer(r, start, rule);
     }
     if (span_is(text, name, "severity") && rule->severity_text.len == 0U
         && read_severity(r, rule)) {

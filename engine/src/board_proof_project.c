@@ -11,6 +11,8 @@ typedef struct {
     bool class_zero;
     bool profile;
     bool pair_profile;
+    bool edge_off;
+    bool silk_off;
     /* The minimum of the board, and the smallest value of a net class. */
     int64_t board_microvia;
     int64_t class_microvia;
@@ -109,15 +111,48 @@ static bool read_value(const Reader *r, const char *name, int64_t *value)
     return false;
 }
 
+/* True if the value of the current member is below 0. KiCad does not do a check
+ * with such a clearance. */
+static bool read_negative(const Reader *r)
+{
+    if (!cp_json_pull_value(r->p)) {
+        return false;
+    }
+    if (r->p->token.kind != CP_JSON_TOKEN_NUMBER) {
+        (void)cp_json_pull_skip(r->p);
+        return false;
+    }
+    const char *text = r->p->scanner.text + r->p->token.offset;
+    bool negative = false;
+    for (size_t i = 1U; i < r->p->token.length && text[0] == '-'; ++i) {
+        if (text[i] == 'e' || text[i] == 'E') {
+            break;
+        }
+        negative = (bool)(negative || (text[i] >= '1' && text[i] <= '9'));
+    }
+    return negative;
+}
+
 static void read_rules(Reader *r)
 {
     while (cp_json_pull_member(r->p)) {
         int64_t value = 0;
+        if (cp_text_is(r->p->text, "min_copper_edge_clearance")) {
+            const bool off = read_negative(r);
+            r->edge_off = (bool)(r->edge_off || off);
+            continue;
+        }
+        if (cp_text_is(r->p->text, "min_silk_clearance")) {
+            const bool off = read_negative(r);
+            r->silk_off = (bool)(r->silk_off || off);
+            continue;
+        }
         if (cp_text_is(r->p->text, "min_microvia_diameter")) {
             (void)read_value(r, "min_microvia_diameter", &r->board_microvia);
         } else if (read_value(r, "min_clearance", &value)) {
             r->minimum_seen = true;
             r->minimum_zero = (bool)(r->minimum_zero || value == 0);
+            r->classes->minimum = value;
         }
     }
 }
@@ -299,13 +334,16 @@ static void read_part(Reader *r)
 bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
                            CpProofProject *project, CpError *error)
 {
-    Reader r = {pull, false, false, false, false, false, MICROVIA_MINIMUM,
+    Reader r = {pull, false, false, false, false, false, false, false, MICROVIA_MINIMUM,
                 INT64_MAX, false, &project->classes};
     cp_error_clear(error);
     project->zero_clearance = true;
     project->tuning_profile = true;
     project->pair_profile = true;
     project->small_microvia = true;
+    project->edge_off = true;
+    project->silk_off = true;
+    project->classes.minimum = 0;
     project->classes.count = 0U;
     project->classes.too_many = false;
     if (cp_json_pull_init(pull, text, len) && cp_json_pull_object(pull)) {
@@ -322,6 +360,8 @@ bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
     project->zero_clearance = (bool)((!r.minimum_seen || r.minimum_zero)
                                      && r.class_zero);
     project->tuning_profile = r.profile;
+    project->edge_off = r.edge_off;
+    project->silk_off = r.silk_off;
     if (!r.standard_seen && r.class_microvia > MICROVIA_DEFAULT) {
         r.class_microvia = MICROVIA_DEFAULT;
     }

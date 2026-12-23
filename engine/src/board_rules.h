@@ -87,6 +87,8 @@ typedef struct {
     /* The condition uses the second object, or the layer. */
     bool second;
     bool by_layer;
+    /* The list of layers is "outer" or "F.Cu". */
+    bool front;
     size_t line;
     size_t first;
     size_t count;
@@ -125,8 +127,19 @@ typedef enum {
     /* KiCad gives the condition one object, "A". A comparison with "B" is then
      * false, so KiCad does not use the rule. */
     CP_RULE_ONE_OBJECT = 4,
-    /* KiCad gives the condition no layer, so a comparison with "L" is false. */
-    CP_RULE_NO_LAYER = 8
+    /* KiCad gives the condition no layer or only one layer of the object, so a
+     * comparison with "L" can be false. */
+    CP_RULE_NO_LAYER = 8,
+    /* KiCad examines a via and a courtyard on "F.Cu", and a silkscreen on the
+     * layer of the other object. It does not use a rule for other layers. */
+    CP_RULE_FRONT = 16,
+    /* KiCad examines a via only on its first layer. */
+    CP_RULE_NO_LIST = 32,
+    /* KiCad reads the rule and never uses it. */
+    CP_RULE_NEVER = 64,
+    /* KiCad uses only the minimum, or only the maximum. */
+    CP_RULE_MIN_ONLY = 128,
+    CP_RULE_MAX_ONLY = 256
 } CpRuleTrait;
 
 bool cp_rules_type_is(size_t type, CpRuleTrait trait);
@@ -182,6 +195,8 @@ typedef struct {
 typedef struct {
     CpRulesClass items[CP_RULES_MAX_CLASSES];
     size_t count;
+    /* The minimum clearance of the board in nanometres. */
+    int64_t minimum;
     /* There are more classes, or a name is too long. */
     bool too_many;
 } CpRulesClasses;
@@ -199,7 +214,8 @@ CpRulesClassUse cp_rules_classes_use(const CpRulesClasses *classes);
 
 /* Write rules that find each object whose net has two classes with an unsafe
  * order, and each object of a differential pair whose gap is below the clearance
- * of the class. An assertion hides no other rule. */
+ * of the class. An assertion hides no other rule. The clearance rules are for a
+ * pair with two different classes, because an assertion sees only one net. */
 void cp_rules_write_classes(const CpRulesClasses *classes, CpSink *sink);
 
 /* The three rules files of the checks. */
