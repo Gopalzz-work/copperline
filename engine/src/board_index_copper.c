@@ -577,17 +577,18 @@ static void init_pad_stack(Stack *stack)
     stack->parts[0].size.y = DEFAULT_PAD;
 }
 
-/* KiCad corrects a size that is not positive, and it gives an unplated hole a
- * size if the file has none. A pad on one side has no hole. */
+/* KiCad corrects a size that is not positive, and it gives a hole a size if the
+ * file has none: 1 nm for a plated hole. A pad on one side has no hole. */
 static void correct_pad(CpBoardPad *pad, Stack *stack)
 {
     static const CpBoardPoint smallest = {SMALLEST_PAD, SMALLEST_PAD};
     static const CpBoardPoint no_drill = {0, 0};
     static const CpBoardPoint drill = {DEFAULT_PAD_DRILL, DEFAULT_PAD_DRILL};
+    static const CpBoardPoint plated = {1, 1};
     if (pad->type == CP_BOARD_PAD_SMD || pad->type == CP_BOARD_PAD_CONNECT) {
         pad->drill = no_drill;
-    } else if (pad->type == CP_BOARD_PAD_NP_THRU_HOLE && !stack->drilled) {
-        pad->drill = drill;
+    } else if (!stack->drilled) {
+        pad->drill = pad->type == CP_BOARD_PAD_NP_THRU_HOLE ? drill : plated;
     }
     if (stack->parts[0].size.x <= 0 || stack->parts[0].size.y <= 0) {
         stack->parts[0].size = smallest;

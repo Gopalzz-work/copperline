@@ -457,15 +457,17 @@ static void test_missing_sizes(void)
         "(arc (start 0 0) (mid 2 1) (end 5 0) (layer F.Cu))\n"
         "(via (at 1 1) (size 0.6) (layers F.Cu B.Cu)) (via micro (at 1 1) (size 0.6) (drill 0) (layers F.Cu B.Cu))\n"
         "(via (at 1 1) (size -1) (drill -1) (layers F.Cu B.Cu))\n"
-        "(via (at 1 1) (drill 0.4) (layers F.Cu B.Cu) (padstack (mode front_inner_back) (layer Inner) (layer B.Cu (size 0))) (size 0.6))\n"
+        "(via (at 1 1) (drill 0.4) (layers F.Cu B.Cu) (padstack (mode front_inner_back) (layer Inner) (layer B.Cu (size -1))) (size 0.6))\n"
         "(footprint a (layer F.Cu) (at 0 0) (pad 1 smd rect (at 0 0) (drill 1) (layers F.Cu))\n"
         "(pad 2 smd rect (at 0 0) (size 0 0) (layers F.Cu)) (pad 3 np_thru_hole circle (at 0 0) (size 1 1) (layers F.Cu))\n"
-        "(pad 4 np_thru_hole circle (at 0 0) (size 1 1) (drill 0) (layers F.Cu)))\n"
+        "(pad 4 np_thru_hole circle (at 0 0) (size 1 1) (drill 0) (layers F.Cu))\n"
+        "(pad 5 thru_hole circle (at 0 0) (size 1 1) (drill (offset 2 0)) (layers F.Cu)) (pad 6 thru_hole circle (at 0 0) (size 1 1) (drill 0) (layers F.Cu)))\n"
         "(zone (net A) (layer F.Cu) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
         "(zone (net A) (layer F.Cu) (connect_pads (clearance 0)) (min_thickness 0) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n"
         "(zone (layer F.Cu) (keepout (tracks not_allowed)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))\n";
     static const int32_t sizes[] = {
-        600000, 600000, 0, 600000, 600000, 0, 1524000, 1000, 1000000, 1000000
+        600000, 600000, 0, 600000, 600000, 0, 1524000, 1000, 1000000, 1000000,
+        1000000, 1000000
     };
     if (!open_body(body)) {
         check(false, "open the board for the missing sizes");
@@ -481,7 +483,9 @@ static void test_missing_sizes(void)
                  && vias[2].drill == 300000 && vias[2].size == 0
                  && vias[3].drill == 400000), "a via without a drill");
     check((bool)(pads[0].drill.x == 0 && pads[2].drill.x == 762000
-                 && pads[2].drill.y == 762000 && pads[3].drill.x == 0), "a hole without a size");
+                 && pads[2].drill.y == 762000 && pads[3].drill.x == 0
+                 && pads[4].drill.x == 1 && pads[4].box.min.x == -1
+                 && pads[5].drill.x == 0), "a hole without a size");
     check(copper_sizes_are(sizes, sizeof sizes / sizeof sizes[0]), "an outline without a size");
     check((bool)(zones[0].clearance == 500000 && zones[0].min_thickness == 250000
                  && zones[1].clearance == 0 && zones[1].min_thickness == 0
