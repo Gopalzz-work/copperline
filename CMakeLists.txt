@@ -131,6 +131,11 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/sha256.c
   engine/src/project_files.c
   engine/src/preview_binding.c
+  engine/src/tx_files.c
+  engine/src/tx_journal.c
+  engine/src/tx_run.c
+  engine/src/project_tx.c
+  engine/src/tx_cli.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -432,7 +437,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
-      snapshot_compare expectation preview)
+      snapshot_compare expectation preview project_tx)
     string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
     add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
     target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
@@ -444,6 +449,29 @@ if(BUILD_TESTING)
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
+
+  # The same source with the test faults: each interruption of a transaction.
+  add_executable(copperline-tx-fault-tests
+    engine/tests/test_project_tx.c
+    ${COPPERLINE_CORE_SOURCES}
+    ${COPPERLINE_PLATFORM_SOURCE})
+  target_include_directories(copperline-tx-fault-tests PRIVATE
+    engine/include engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  target_compile_definitions(copperline-tx-fault-tests
+    PRIVATE COPPERLINE_TEST_FAULTS=1)
+  if(WIN32)
+    target_link_libraries(copperline-tx-fault-tests PRIVATE ntdll advapi32)
+    if(MSVC)
+      target_compile_definitions(copperline-tx-fault-tests
+        PRIVATE COPPERLINE_COMPILER_MSVC=1)
+    endif()
+  endif()
+  set_target_properties(copperline-tx-fault-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_tx_faults
+    COMMAND $<TARGET_FILE:copperline-tx-fault-tests>)
+  set_tests_properties(unit_tx_faults PROPERTIES
+    TIMEOUT 300 LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
@@ -730,6 +758,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic case_schematic.cmake)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
+  copperline_add_installed_case(installed_tx case_tx.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
