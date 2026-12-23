@@ -220,35 +220,29 @@ static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
-/* Is the line in the copper of a pad or via? The line is examined at a number of
- * points. A line can be one point. */
-static bool line_in(const CpSesShape *shape, const CpBoardPoint ends[2])
-{
-    Track line = {ends, 0U, 0, 0U};
-    Direction along = direction_of(&line);
-    uint32_t steps = along.square > 0.0 ? (uint32_t)LINE_SAMPLES : 0U;
-    for (uint32_t i = 0U; i <= steps; ++i) {
-        CpBoardPoint point = point_at(&line, &along, (double)i / (double)LINE_SAMPLES);
-        CpSesShape disc = {&point, 1U, 0.0, false, false};
-        if (!cp_ses_closer(&disc, shape, (double)CP_DSN_TOLERANCE_NM)) {
-            return false;
-        }
-    }
-    return true;
-}
-
+/* Is the point in the copper of the pad? */
 static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
-                    const CpBoardPoint ends[2])
+                    const CpSesShape *point)
 {
     for (uint32_t k = 0U; k < pad->copper_count; ++k) {
         const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
         CpSesShape shape = shape_of(job, &copper->shape);
         shape.radius *= shape.count == 2U ? OVAL_GROWTH : 1.0;
-        if (cp_dsn_layer_has(&copper->layers, layer) && line_in(&shape, ends)) {
+        if (cp_dsn_layer_has(&copper->layers, layer)
+            && cp_ses_closer(point, &shape, (double)CP_DSN_TOLERANCE_NM)) {
             return true;
         }
     }
     return false;
+}
+
+static bool via_has(const CpDsnJob *job, const CpDsnVia *via, uint32_t layer,
+                    const CpSesShape *point)
+{
+    const CpDsnViaType *type = &job->via_types[via->type];
+    CpSesShape shape = {&via->position, 1U, (double)type->size / 2.0, false, false};
+    return (bool)(cp_dsn_layer_has(&type->layers, layer)
+                  && cp_ses_closer(point, &shape, (double)CP_DSN_TOLERANCE_NM));
 }
 
 /* The centre of a pad or via of the job. The vias are after the pads. */
@@ -262,17 +256,25 @@ static CpBoardPoint centre_of(const CpDsnJob *job, uint32_t index, uint32_t *net
     return job->vias[index - job->pad_count].position;
 }
 
-/* Is the line in the copper of this pad or via? */
+/* Is the line in the copper of this pad or via? The line is examined at a number
+ * of points. A line can be one point. */
 static bool centre_has(const CpDsnJob *job, uint32_t index, uint32_t layer, // NOLINT(bugprone-easily-swappable-parameters)
                        const CpBoardPoint ends[2])
 {
-    if (index < job->pad_count) {
-        return pad_has(job, &job->pads[index], layer, ends);
+    Track line = {ends, 0U, 0, 0U};
+    Direction along = direction_of(&line);
+    uint32_t steps = along.square > 0.0 ? (uint32_t)LINE_SAMPLES : 0U;
+    for (uint32_t i = 0U; i <= steps; ++i) {
+        CpBoardPoint point = point_at(&line, &along, (double)i / (double)LINE_SAMPLES);
+        CpSesShape disc = {&point, 1U, 0.0, false, false};
+        bool found = index < job->pad_count
+            ? pad_has(job, &job->pads[index], layer, &disc)
+            : via_has(job, &job->vias[index - job->pad_count], layer, &disc);
+        if (!found) {
+            return false;
+        }
     }
-    const CpDsnVia *via = &job->vias[index - job->pad_count];
-    const CpDsnViaType *type = &job->via_types[via->type];
-    CpSesShape shape = {&via->position, 1U, (double)type->size / 2.0, false, false};
-    return (bool)(cp_dsn_layer_has(&type->layers, layer) && line_in(&shape, ends));
+    return true;
 }
 
 /* Look at the lines from one pad centre to the ends of the locked tracks. */

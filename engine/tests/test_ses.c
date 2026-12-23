@@ -420,6 +420,56 @@ static void test_stubs(void)
     expect_job(&job, original, "session_locked", "a track to a pad on a different layer");
 }
 
+/* A pad with two shapes on one layer is one piece of copper. */
+static void test_two_shapes(void)
+{
+    static const CpBoardPoint halves[] = {
+        {MM(4.5), MM(9.5)}, {MM(5.1), MM(9.5)}, {MM(5.1), MM(10.5)}, {MM(4.5), MM(10.5)},
+        {MM(5.1), MM(9.5)}, {MM(5.5), MM(9.5)}, {MM(5.5), MM(10.5)}, {MM(5.1), MM(10.5)}
+    };
+    static CpDsnPad pads[JOB_PADS];
+    static CpDsnCopper copper[COUNT_OF(job_copper) + 2U];
+    CpDsnJob job = test_job();
+    CpDsnWork space = {links, ITEM_CAP};
+    CpText out;
+    memcpy(pads, job_pads, sizeof pads);
+    memcpy(copper, job_copper, sizeof job_copper);
+    memcpy(more_points, job_points, sizeof job_points);
+    memcpy(more_points + COUNT_OF(job_points), halves, sizeof halves);
+    copper[COUNT_OF(job_copper)] = job_copper[1];
+    copper[COUNT_OF(job_copper)].shape.first_point = COUNT_OF(job_points) + 4U;
+    copper[COUNT_OF(job_copper) + 1U] = job_copper[1];
+    copper[COUNT_OF(job_copper) + 1U].shape.first_point = COUNT_OF(job_points);
+    pads[1].first_copper = COUNT_OF(job_copper);
+    pads[1].copper_count = 2U;
+    job.pads = pads;
+    job.copper = copper;
+    job.copper_count = COUNT_OF(copper);
+    job.points = more_points;
+    job.point_count = COUNT_OF(job_points) + 8U;
+    check(cp_dsn_job_check(&job, &error), "a pad with two shapes on a layer");
+    cp_text_init(&out, changed, sizeof changed);
+    check(cp_dsn_write(&job, &space, &out, &error), "write the design with two shapes");
+    const char *first = strstr(changed, "(padstack p1 (shape (polygon l0");
+    const char *second = first == NULL ? NULL : strstr(first + 20, "(shape (polygon l0");
+    const char *next = strstr(changed, "(padstack p2");
+    check((bool)(second != NULL && next != NULL && second < next),
+          "both shapes are in the design");
+    expect_job(&job, original, NULL, "a track over both shapes of a pad");
+    check((bool)(result.connections == 3U && result.unrouted == 0U),
+          "two shapes are one pad");
+    pads[1].first_copper++;
+    pads[1].copper_count = 1U;
+    expect_job(&job, original, "session_locked", "a track to the missing shape of a pad");
+    pads[1].first_copper--;
+    check(!cp_dsn_job_check(&job, &error), "a pad position in no shape");
+    pads[1].copper_count = 2U;
+    copper[COUNT_OF(job_copper)].layers.bits[0] = 5U;
+    check((bool)(!cp_dsn_job_check(&job, &error)
+                 && cp_text_is(error.reason, "invalid_route_pad")),
+          "a pad position in a shape on only one of its layers");
+}
+
 /* Two locked tracks end on the line to the same pad centre. Freerouting 2.6.0
  * returned these tracks for the pads of n2. */
 static void test_two_stubs(void)
@@ -1110,7 +1160,12 @@ static void missing_point(CpDsnJob *job) { job->point_count--; }
 static void missing_net(CpDsnJob *job) { job->net_count--; }
 static void unlocked_sensitive(CpDsnJob *job) { bad_wires[0].locked = false; job->wires = bad_wires; }
 static void no_width(CpDsnJob *job) { bad_wires[1].width = 0; job->wires = bad_wires; }
-static void double_copper(CpDsnJob *job) { bad_pads[0].copper_count = 2U; job->pads = bad_pads; }
+static void other_copper(CpDsnJob *job)
+{
+    bad_pads[0].first_copper = 1U;
+    bad_pads[0].copper_count = 2U;
+    job->pads = bad_pads;
+}
 static void two_outlines(CpDsnJob *job) { bad_contours[1].hole = false; job->contours = bad_contours; }
 static void far_point(CpDsnJob *job) { bad_points[2].x = CP_DSN_MAX_NM + 1; job->points = bad_points; }
 
@@ -1163,7 +1218,7 @@ static void test_jobs(void)
     static const JobChange changes[] = {
         no_outline, no_layer, many_layers, unknown_layer, no_routed_layer, no_array,
         negative_edge, missing_pads, missing_class, wrong_default, missing_via, missing_point,
-        missing_net, unlocked_sensitive, no_width, double_copper, two_outlines, far_point,
+        missing_net, unlocked_sensitive, no_width, other_copper, two_outlines, far_point,
         no_via, thin_class, thin_track, thin_via, track_layer, plane_layer, plane_net,
         moved_pad, pad_edge, oval_edge, three_points, no_use, odd_origin, far_origin, far_end, far_low, far_via, far_pad, high_layer,
         two_points, thick_area, many_nets, many_points
@@ -1232,6 +1287,7 @@ int main(int argc, char **argv)
     test_count();
     test_stubs();
     test_two_stubs();
+    test_two_shapes();
     test_split_stub();
     test_oval_shape();
     test_round_oval();

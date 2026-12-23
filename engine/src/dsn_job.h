@@ -66,7 +66,9 @@ typedef struct {
     uint32_t pad_count;
 } CpDsnComponent;
 
-/* A pad with copper. net is CP_BOARD_NONE for a pad without a net. */
+/* A pad with copper. All its shapes are one piece for the connections. On each
+ * layer with copper of the pad, the position must be in one of the shapes. net
+ * is CP_BOARD_NONE for a pad without a net. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
