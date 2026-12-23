@@ -888,7 +888,8 @@ static void test_unused_ends(void)
         {"length (max 1ps*2)", false}, {"length (max 66.6666667ps)", false},
         {"length (max 1ps\n# limit\n)", false}, {"length (max \"1\\x70s\")", false},
         {"length (max \"5mm + 5mm\")", false}, {"track_width (min \"1/2 mm\")", false},
-        {"track_width (min 0.1234567mm)", false}, {"track_width (min \"0.5 mm\")", true},
+        {"track_width (min 0.1234567mm)", false}, {"track_width (min 5000deg)", false},
+        {"track_angle (min 90deg)", true}, {"track_width (min \"0.5 mm\")", true},
         {"track_width (min +0.5mm)", false}, {"track_width (min 0.50000000mm)", true}, {"skew (max \"1mm + 1fs\")", false},
         {"skew (max \"1 ps\")", false}, {"skew (max 1ps) (within_diff_pairs)", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -907,8 +908,9 @@ static void test_unused_ends(void)
     check(problem(CP_PROOF_RULE_ORDER, "via_dangling") != NULL, "a via on another layer");
 }
 
-/* KiCad calculates "||" before "&&". */
-static void test_mixed_operators(void)
+/* KiCad accepts these expressions, but some have another meaning than they have
+ * for a reader. */
+static void test_expressions(void)
 {
     static const struct {
         const char *expression;
@@ -920,7 +922,22 @@ static void test_mixed_operators(void)
         {"A.x == '1' && (A.c == '2' || A.z == '3') && !A.e('x')", true},
         {"(A.x == '1' && (A.c == '2') || A.z == '3')", false},
         {"A.x == '1 || 2' && A.c == '('", true}, {"A.x == '1' || A.c == '&&'", true},
-        {"A.x == '1')", false}, {"(((((((((((((((((((((((((((((((((A.x", false}};
+        {"A.x == '1')", false}, {"(((((((((((((((((((((((((((((((((A.x", false},
+        /* A calculation. "1/2 mm" is 0. */
+        {"A.Width >= 1/2 mm", false}, {"A.Width >= 1/2", false}, {"A.Width >= 1.5 - 1mm", false},
+        {"A.Width >= 2*0.25mm", false}, {"A.Width + 1mm > 2mm", false},
+        {"A.f('x') - 1mm > 0mm", false}, {"A.x == '1/2 * 3 - 4 + 5'", true},
+        {"A.Width >= -0.5mm", true}, {"A.Width > ( - 5mm)", true},
+        /* A text in quotes is 0 in a comparison of sizes. */
+        {"A.Width >= '0.5mm'", false}, {"A.Width > '0.5mm'", false},
+        {"'0.5mm' <= A.Width", false}, {"'0.5mm' < A.Width", false},
+        {"A.Width<'0.5mm'", false}, {"A.Width >= 0.5mm && A.x == '1'", true},
+        {"A.x == '1' && A.Width > 0.5 mm", true}, {"A.f('x') > 1mm", true},
+        {"A.Width > A.f('x')", true}, {"A.x == 'A < 1", false},
+        /* "!" belongs to the property only. */
+        {"!A.Width < 0.5mm", false}, {"! A.x == '1'", false},
+        {"!(A.Width < 0.5mm)", true}, {"! A.f ('x')", true}, {"A.x != '1'", true},
+        {"A.x == '\xC3\xA9' && A.\xC3\xA9 > 1mm", true}, {"A.Width # 1mm", false}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (size_t k = 0U; k < 2U; ++k) {
             (void)snprintf(scratch, sizeof scratch, k == 0U
@@ -1987,7 +2004,7 @@ int main(void)
     test_rule_scope();
     test_unused_rules();
     test_unused_ends();
-    test_mixed_operators();
+    test_expressions();
     test_assertion();
     test_variables();
     test_class_order();

@@ -78,6 +78,13 @@ static int finish(FILE *out, CpSink *sink, bool good)
     return good ? 0 : failed();
 }
 
+/* Open the file of the argument "out". */
+static FILE *open_output(void)
+{
+    const char *path = argument("out");
+    return path == NULL ? NULL : fopen(path, "wb");
+}
+
 static int write_board(bool canary)
 {
     CpSink sink;
@@ -89,7 +96,7 @@ static int write_board(bool canary)
                    || !cp_proof_names_free(rules_text.text, rules_text.len, &error))) {
         return failed();
     }
-    out = fopen(argument("out"), "wb");
+    out = open_output();
     if (out == NULL) {
         return 1;
     }
@@ -121,7 +128,7 @@ static int write_rules(void)
         || !load_project(argument("project"), &settings)) {
         return failed();
     }
-    out = fopen(argument("out"), "wb");
+    out = open_output();
     if (out == NULL) {
         return 1;
     }

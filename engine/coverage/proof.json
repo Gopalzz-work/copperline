@@ -7,6 +7,7 @@
     "engine/src/board_drc_catalog.c": {"line_percent": 98.0, "branch_percent": 98.0, "measured_line_percent": 100.00, "measured_branch_percent": 100.00},
     "engine/src/board_rules.c": {"line_percent": 95.0, "branch_percent": 91.0, "measured_line_percent": 97.83, "measured_branch_percent": 93.13},
     "engine/src/board_rules_classes.c": {"line_percent": 98.0, "branch_percent": 95.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.37},
+    "engine/src/board_rules_expression.c": {"line_percent": 97.0, "branch_percent": 94.0, "measured_line_percent": 100.00, "measured_branch_percent": 97.17},
     "engine/src/board_rules_write.c": {"line_percent": 96.0, "branch_percent": 91.0, "measured_line_percent": 98.99, "measured_branch_percent": 93.48},
     "engine/src/board_proof.c": {"line_percent": 97.0, "branch_percent": 93.0, "measured_line_percent": 99.10, "measured_branch_percent": 95.07},
     "engine/src/board_proof_collect.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 100.00, "measured_branch_percent": 95.92},

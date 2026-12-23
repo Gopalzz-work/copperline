@@ -237,7 +237,8 @@ static bool find_unit(const char *text, CpRuleSpan span, UnitRule rule,
     for (size_t i = 0U; i < sizeof units / sizeof units[0]; ++i) {
         if (span_is(text, span, units[i].name)) {
             *out = units[i];
-            return true;
+            /* KiCad takes an angle for a length of some nanometres. */
+            return (bool)(rule == UNIT_NONE || strcmp(units[i].name, "deg") != 0);
         }
     }
     return false;
@@ -517,52 +518,6 @@ static bool uses_variable(const char *text, CpRuleSpan condition, // NOLINT(bugp
     return found;
 }
 
-/* The operator "&&" or "||" in each level of brackets, or 0. */
-enum { MAX_BRACKETS = 32 };
-
-typedef struct {
-    char operators[MAX_BRACKETS];
-    size_t depth;
-    /* A level has the two operators, or the brackets have an unknown form. */
-    bool mixed;
-} Brackets;
-
-static void add_character(Brackets *b, char c)
-{
-    if (c == '(') {
-        if (b->depth + 1U == (size_t)MAX_BRACKETS) {
-            b->mixed = true;
-            return;
-        }
-        b->depth++;
-        b->operators[b->depth] = '\0';
-    } else if (c == ')') {
-        b->mixed = (bool)(b->mixed || b->depth == 0U);
-        b->depth -= b->depth > 0U ? 1U : 0U;
-    } else if (c == '&' || c == '|') {
-        const char first = b->operators[b->depth];
-        b->mixed = (bool)(b->mixed || (first != '\0' && first != c));
-        b->operators[b->depth] = c;
-    }
-}
-
-/* KiCad calculates "||" before "&&", but most languages do the opposite. So the
- * two in one pair of brackets give another rule than the author reads. */
-static bool is_mixed(const char *text, CpRuleSpan condition)
-{
-    Brackets brackets = {{0}, 0U, false};
-    bool quoted = false;
-    for (size_t i = 0U; i < condition.len; ++i) {
-        const char c = text[condition.start + i];
-        if (c == '\'') {
-            quoted = (bool)!quoted;
-        } else if (!quoted) {
-            add_character(&brackets, c);
-        }
-    }
-    return brackets.mixed;
-}
-
 /* The two nets of a pair have different names, but normally the same class. */
 static CpRuleScope find_scope(const char *text, CpRuleSpan condition)
 {
@@ -591,7 +546,8 @@ static void read_expression(const char *text, CpRuleSpan expression, CpRule *rul
     rule->second = (bool)(!plain || uses_variable(text, inner, "b")
                           || uses_variable(text, inner, "ab"));
     rule->by_layer = (bool)(!plain || uses_variable(text, inner, "l"));
-    rule->mixed = (bool)(!plain || is_mixed(text, inner));
+    rule->unsafe = (bool)(!plain
+        || cp_rules_expression_unsafe(text + inner.start, inner.len));
 }
 
 /* The expression of a condition or an assertion. Comments can be around it. */
@@ -615,7 +571,7 @@ static bool read_assertion(Reader *r, CpRuleConstraint *c)
         return false;
     }
     read_expression(r->lexer.text, c->test, &rule);
-    c->unsafe_test = (bool)(rule.second || rule.by_layer || rule.mixed);
+    c->unsafe_test = (bool)(rule.second || rule.by_layer || rule.unsafe);
     return true;
 }
 

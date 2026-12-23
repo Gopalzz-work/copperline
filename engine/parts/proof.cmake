@@ -5,6 +5,7 @@ copperline_part(proof
     engine/src/board_drc_catalog.c
     engine/src/board_rules.c
     engine/src/board_rules_classes.c
+    engine/src/board_rules_expression.c
     engine/src/board_rules_write.c
     engine/src/board_proof.c
     engine/src/board_proof_collect.c

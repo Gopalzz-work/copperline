@@ -285,6 +285,19 @@ elseif(PART STREQUAL "broken-rules")
       expect(brackets fail "violations|track_width|2||")
     endif()
   endforeach()
+  # KiCad accepts these assertions, and they are true for each width.
+  set(number 0)
+  foreach(value "1/2 mm" "'0.5mm'" "1.5 - 1mm" "0.5mm")
+    math(EXPR number "${number} + 1")
+    make_project(value-${number} RULES
+      "${rule_start}(rule \"width\" (condition \"A.Type == 'Track'\") (constraint assertion \"A.Width >= ${value}\"))\n")
+    prove(value-${number})
+    if(value STREQUAL "0.5mm")
+      expect(value-${number} fail "violations|assertion_failure|3||")
+    else()
+      expect(value-${number} not_checked "rule_order|assertion|||")
+    endif()
+  endforeach()
   # The test footprint gives no finding of its own.
   make_project(no-text RULES "${rule_start}(rule \"text\" (layer outer) (constraint disallow text))\n")
   prove(no-text)
@@ -845,7 +858,7 @@ elseif(PART STREQUAL "project-limits")
     "\"text_variables\": {\"SEL\": \"A.NetClass == B.NetClass\"}"
     RULES "${rule_start}(rule \"width\" (condition \"\${SEL}\") (constraint track_width (min 0.5mm)))\n")
   prove(variable)
-  expect(variable not_checked "rules_not_understood|proof.kicad_dru|||")
+  expect(variable not_checked "rules_not_understood|proof.kicad_dru|||" "rule_order|track_width|||")
 elseif(PART STREQUAL "cut-list")
   # L2: KiCad shows 199 of 700 violations.
   set(objects "")

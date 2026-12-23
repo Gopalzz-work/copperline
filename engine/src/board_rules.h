@@ -92,8 +92,8 @@ typedef struct {
     /* The condition uses the second object, or the layer. */
     bool second;
     bool by_layer;
-    /* The condition has "&&" and "||" without brackets. See docs/board-proof.md. */
-    bool mixed;
+    /* KiCad can calculate the condition in another way than it looks. */
+    bool unsafe;
     /* The list of layers is "outer" or "F.Cu". */
     bool front;
     size_t line;
@@ -119,6 +119,10 @@ typedef struct {
 /* Read the rules file. An unknown form is not an error: understood is then
  * false. The spans point into text. */
 bool cp_rules_read(const char *text, size_t len, CpRules *rules, CpError *error);
+
+/* True if KiCad can calculate a condition or an assertion in another way than it
+ * looks. text is the expression without its quotes. */
+bool cp_rules_expression_unsafe(const char *text, size_t len);
 
 /* The name of a constraint type, for example "clearance". */
 const char *cp_rules_type_name(size_t type);

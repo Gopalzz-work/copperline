@@ -53,7 +53,7 @@ Only `pass` can support a release. `problems` gives each reason with a code, a s
 | `unproven` | It found nothing, and KiCad does not say if it examined an object. Examples are a text height, a length and a differential pair. The check is also here if the board has a slot or a footprint without a courtyard that KiCad leaves out. |
 | `not_checked` | Its list is cut, the canary did not fire, a stricter check is missing, or one of the problems above is about its limit. |
 
-A check is mandatory if KiCad gives it the severity `error` by default. The checks for a missing, extra or duplicate footprint and for a different net or symbol are mandatory too. A finding of a mandatory check blocks a release with each severity. A check that Copperline does not know is mandatory.
+A check is mandatory if KiCad gives it the severity `error` by default. Some older projects, and some templates of KiCad, have the severity `ignore` for `npth_inside_courtyard` and `pth_inside_courtyard`. Give them the severity `error`, or the result is `fail`. The checks for a missing, extra or duplicate footprint and for a different net or symbol are mandatory too. A finding of a mandatory check blocks a release with each severity. A check that Copperline does not know is mandatory.
 
 ## The canary
 
@@ -61,13 +61,13 @@ One wrong word in the custom rules file disables the rules, and KiCad gives no m
 
 Copperline gives KiCad a copy of the board with one more footprint and a copy of the rules with one more rule. The footprint has no pad and no shape. The rule is an assertion that is false for this footprint only, and it is the **last** rule. If KiCad reports it, KiCad compiled all rules before it.
 
-KiCad does not stop at an error in an assertion, for example a number without a unit. The assertion is then true for each object. So Copperline also writes each assertion as the condition of a rule without an effect, before the canary. KiCad stops at an error in a condition, and the canary does not fire.
+KiCad does not stop at an error in an assertion, for example a single number without a unit. The assertion is then true for each object. So Copperline also writes each assertion as the condition of a rule without an effect, before the canary. KiCad stops at an error in a condition, and the canary does not fire.
 
 The footprint is not in the schematic, so KiCad must also report it as an extra footprint. Without this finding, KiCad did not compare the board with the schematic. KiCad writes an empty list and no error when it cannot read the schematic.
 
 The findings of the canary are not in the result. A board or a rules file that already uses the name `copperline_canary` or its UUID is refused with `canary_name_used`.
 
-The canary does not show that a rule matches the objects that its author had in mind. A condition with a wrong net class name is correct for KiCad and matches nothing. The same is true for a wrong value or a condition such as `!A.Type == 'Via'`.
+The canary does not show that a rule matches the objects that its author had in mind. A condition with a wrong net class name is correct for KiCad and matches nothing. The same is true for a wrong value.
 
 ## Strictest limit
 
@@ -118,7 +118,16 @@ KiCad also gives some rules less than their condition needs. The comparison is t
 
 An assertion must not use `B`, `AB` or `L` in its own expression, for the same reason.
 
-KiCad calculates `||` before `&&`. So `X && Y || Z` is `X && (Y || Z)` for KiCad, and a rule for two cases can match nothing. Copperline reports `rule_order` for a condition or an assertion that has the two operators without brackets between them. Write `(X && Y) || Z`.
+KiCad calculates `||` before `&&`. So `X && Y || Z` is `X && (Y || Z)` for KiCad, and a rule for two cases can match nothing. Write `(X && Y) || Z`. KiCad accepts other expressions too that have another meaning than they have for a reader. Copperline reports `rule_order` for a condition or an assertion with one of these:
+
+| Expression | KiCad | Write |
+| --- | --- | --- |
+| `&&` and `\|\|` without brackets between them | Calculates `\|\|` first | `(X && Y) \|\| Z` |
+| A calculation with `+`, `-`, `*` or `/` | `1/2 mm` and `1/2` are 0, and `1.5 - 1mm` is below 0 | `0.5mm` |
+| `<`, `<=`, `>` or `>=` with a text in quotes | `'0.5mm'` is 0 | `0.5mm` |
+| `!` before a property without brackets | `!A.Width < 1mm` compares the result of `!A.Width` | `!(A.Width < 1mm)` |
+
+Copperline does not know which properties are lengths. KiCad accepts a comparison of a width with an angle, with a net name, or with `!= '0.5mm'`, and Copperline does not report it.
 
 The list `(layer ...)` of a rule has no effect for some layers, and KiCad gives no message. Copperline reports `rule_order` for each list that is not permitted:
 
@@ -137,7 +146,7 @@ KiCad does not use these limits at all, so Copperline reports `rule_order` for t
 
 KiCad looks for the board edge near the silkscreen only up to the largest edge clearance of the rules and the board. Copperline reports `rule_order` for `silk_clearance` if a rule or the board has a larger minimum for the silkscreen. If a rule for `silk_clearance` hides the minimum of the board, only the edge clearance of the board counts. Give the edge clearance of the board the same value.
 
-KiCad can calculate a value in another way than it looks: `1/2 mm` is 0. Copperline does not calculate, and reports `rule_order` for each `min` or `max` that is not one number with a unit and at most six decimals. Write the result, for example `0.5mm`.
+The same is true for the value of a limit. Copperline reports `rule_order` for each `min` or `max` that is not one number with a unit and at most six decimals. Write the result, for example `0.5mm`.
 
 KiCad compares a limit in `ps` or `fs` with the delay of the net. This delay is 0 without a tuning profile, so a maximum has no effect. Copperline does not calculate the delay and reports `rule_order` for each limit with a time. Use a length in `mm`.
 

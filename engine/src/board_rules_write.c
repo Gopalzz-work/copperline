@@ -96,7 +96,7 @@ static bool wrong_condition(const CpRules *rules, const CpRuleConstraint *c)
     return (bool)(rule->scope < cp_rules_type_scope(c->type)
                   || (rule->second && cp_rules_type_is(c->type, CP_RULE_ONE_OBJECT))
                   || cp_rules_type_is(c->type, CP_RULE_NEVER)
-                  || rule->mixed || c->unsafe_test
+                  || rule->unsafe || c->unsafe_test
                   || wrong_layer(rule, c->type) || wrong_end(c)
                   || unsafe_value(&c->min) || unsafe_value(&c->max));
 }
