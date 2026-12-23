@@ -223,6 +223,16 @@ static bool net_level(const Exposure *x, CpStressTrace *trace, int64_t *high,
     return good;
 }
 
+/* True when the rail model states the current of the pin or its source. A
+ * reason for no current does not say what the pin takes during a fault. */
+static bool states_current(const CpRailFacts *r, const CpRailPin *pin)
+{
+    return (bool)(pin->use == CP_RAIL_USE_OUTPUT
+        || pin->use == CP_RAIL_USE_INPUT
+        || (pin->use == CP_RAIL_USE_LOAD
+            && r->model.items[pin->supply_owner].reason[0] == '\0'));
+}
+
 /* A passive pin needs no port in the rail model, so no statement says what it
  * gives or takes when the supply of its part changes. A part between two nets
  * has no supply, and the scope check examines an excluded net. */
@@ -235,8 +245,7 @@ static void check_no_port(const Exposure *x)
     int64_t high = 0;
     int driver = CP_STRESS_NONE;
     cp_zero_bytes(&trace, sizeof trace);
-    if (pin->type != CP_PIN_PASSIVE || pin->use == CP_RAIL_USE_OUTPUT
-        || cp_stress_powers(r, (size_t)x->pin)
+    if (pin->type != CP_PIN_PASSIVE || states_current(r, pin)
         || f->eval->facts->ends[x->component][0] >= 0
         || cp_stress_is_return(f->eval, x->net) || f->nets[x->net].shorted
         || r->nets[x->net].exclusion >= 0) {

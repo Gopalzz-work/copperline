@@ -882,6 +882,26 @@ static const Rule g_gap_rules[] = {
      {{CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"},
       {CIRCUIT, "\"name\": \"D2\"", "\"name\": \"D2\"", "\"name\": \"D2\", \"capacitance\": 1e-10"}},
      {{"scope:net/FB", OPEN, NULL, NULL, NULL}}},
+    {"a passive strap on a rail",
+     {{(FileId)(PARTS + 6), "\"number\": \"4\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {CIRCUIT, "\"p_u2_4\"]", "n_irq", "n_v5"},
+      {RAILS, "\"id\": \"controller-irq\"", NULL, NULL},
+      {RAILS, "\"id\": \"host-clamp\"", "\"id\": \"host-clamp\"", "\"id\": \"strap\", \"components\": [\"c_u2\"], \"pins\": [\"4\"], \"no_load\": \"x\"}, {\"id\": \"host-clamp\""}},
+     {{"back_power:logic-rail-short/c_u2.4/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
+    {"a passive strap on a rail with a reason",
+     {{(FileId)(PARTS + 6), "\"number\": \"4\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {CIRCUIT, "\"p_u2_4\"]", "n_irq", "n_v5"},
+      {RAILS, "\"id\": \"controller-irq\"", NULL, NULL},
+      {RAILS, "\"id\": \"host-clamp\"", "\"id\": \"host-clamp\"", "\"id\": \"strap\", \"components\": [\"c_u2\"], \"pins\": [\"4\"], \"no_load\": \"x\"}, {\"id\": \"host-clamp\""},
+      {MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"component\": \"c_u2\", \"pin\": \"4\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""}},
+     {{"back_power:logic-rail-short/c_u2.4/worst_case", SKIP, "excluded", NULL, NULL}}},
+    {"a pin without a net",
+     {{(FileId)(PARTS + 6), "\"number\": \"4\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {CIRCUIT, "\"t_20\"", NULL, NULL},
+      {RAILS, "\"id\": \"controller-irq\"", NULL, NULL},
+      {RAILS, "\"id\": \"host-clamp\"", "\"id\": \"host-clamp\"", "\"id\": \"strap\", \"components\": [\"c_u2\"], \"pins\": [\"4\"], \"no_load\": \"x\"}, {\"id\": \"host-clamp\""},
+      {RAILS, "\"id\": \"controller-rx\"", "\"supply_pin\": \"1\", ", ""}},
+     {{"back_power:logic-rail-short/c_u2.3/worst_case", OPEN, "missing_supply_pin", NULL, NULL}}},
     {"a display value that the check cannot read",
      {{CIRCUIT, "\"name\": \"R1\"", "\"name\": \"R1\"", "\"name\": \"R1\", \"display_value\": \"22 kilohm\""}},
      {{"tolerance:logic-rail/worst_case", OPEN, "resistance_conflict", NULL, NULL}}},
@@ -1112,30 +1132,54 @@ static void test_reviews(TestState *state)
     check_cond(state, (bool)!g_run.check.ok, "no review", "the check passes");
 }
 
-/* A new pin on an excluded net makes the review of its exclusion stale. */
+typedef struct {
+    const char *id;
+    bool same; /* The digest is that of the row before it. */
+    Edit edits[MAX_EDITS];
+} DigestRow;
+
+/* The digest of an exclusion covers the fitted pins on its net. */
+static const DigestRow g_digests[] = {
+    {"FB", false, {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""}}},
+    {"FB", true,
+     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+      {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_irq"}}},
+    {"FB", true,
+     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+      {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"},
+      {PLAN, "\"component\": \"c_d2\"", "true", "false"}}},
+    {"FB", false,
+     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+      {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"}}},
+    {"c_u2.3", false,
+     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"component\": \"c_u2\", \"pin\": \"3\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+      {(FileId)(PARTS + 6), "\"number\": \"3\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL}}},
+    {"c_u2.3", false,
+     {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"component\": \"c_u2\", \"pin\": \"3\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
+      {(FileId)(PARTS + 6), "\"number\": \"3\"", "\"type\": \"input\"", "\"type\": \"passive\""},
+      {RAILS, "\"id\": \"controller-rx\"", NULL, NULL},
+      {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_irq"}}}};
+
 static void test_net_digest(TestState *state)
 {
-    static const Edit edits[3][MAX_EDITS] = {
-        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""}},
-        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
-         {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_irq"}},
-        {{MODEL, "\"exclusions\"", "\"component\": \"c_fb1\"", "\"net\": \"FB\", \"reason\": \"x\"}, {\"component\": \"c_fb1\""},
-         {CIRCUIT, "\"p_d2_1\"]", "n_host_tx", "n_fb"}}};
-    char digest[3][32] = {{0}};
-    for (size_t i = 0U; i < 3U; ++i) {
-        (void)run_edited(state, "net digest", edits[i]);
+    char last[32] = {0};
+    for (size_t i = 0U; i < sizeof g_digests / sizeof g_digests[0]; ++i) {
+        const DigestRow *row = &g_digests[i];
+        char detail[64] = {0};
+        (void)snprintf(detail, sizeof detail, "row %zu", i);
+        (void)run_edited(state, "net digest", row->edits);
         int at = cp_stress_find(&g_run.facts.model, CP_STRESS_DECL_EXCLUSION,
-                                "FB");
-        check_cond(state, (bool)(at >= 0), "net digest", "no exclusion");
-        if (at >= 0) {
-            (void)snprintf(digest[i], sizeof digest[i], "%s",
-                           g_run.facts.model.items[at].digest);
+                                row->id);
+        check_cond(state, (bool)(at >= 0), "net digest", detail);
+        if (at < 0) {
+            continue;
         }
+        const char *digest = g_run.facts.model.items[at].digest;
+        check_cond(state, (bool)((strcmp(last, digest) == 0) == row->same),
+                   "net digest", detail);
+        (void)snprintf(last, sizeof last, "%s", digest);
     }
-    check_cond(state, (bool)(strcmp(digest[0], digest[1]) == 0), "net digest",
-               "a pin on another net changes it");
-    check_cond(state, (bool)(strcmp(digest[0], digest[2]) != 0), "net digest",
-               "a new pin on the net does not change it");
 }
 
 /* Without a fault and without a part the check does not pass. */
@@ -1400,7 +1444,7 @@ int main(int argc, char **argv)
                    sizeof g_scope_rules / sizeof g_scope_rules[0]);
         test_refusals(&state);
         test_reviews(&state);
-    test_net_digest(&state);
+        test_net_digest(&state);
         test_empty(&state);
         test_rails_fail(&state);
         test_report(&state);
