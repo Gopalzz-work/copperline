@@ -28,6 +28,15 @@ typedef struct {
     size_t net_count;
 } CpDeckPart;
 
+/* The nets of the two ends of each stimulus and of the measurement of a test.
+ * The ends of a measured current are those of its source. */
+typedef struct {
+    size_t plus[CP_BENCH_MAX_ELEMENTS];
+    size_t minus[CP_BENCH_MAX_ELEMENTS];
+    size_t measure_plus;
+    size_t measure_minus;
+} CpDeckEnds;
+
 /* problem is not empty if the circuit has a part without a usable model. Then
  * no test can run, and its reason is missing_model or unsupported. */
 typedef struct {
@@ -35,6 +44,7 @@ typedef struct {
     size_t nets[CP_DECK_MAX_NODES];
     size_t net_count;
     size_t ground;
+    CpDeckEnds ends[CP_BENCH_MAX_TESTS];
     CpSimReason reason;
     char problem[CP_SIM_DETAIL_CAP];
     size_t pin_order[CP_SNAP_MAX_PINS];
@@ -49,15 +59,22 @@ typedef struct {
 bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
                   const CpSpiceLibrary *library, CpDeckCircuit *circuit,
                   CpSimReport *report, CpError *error);
-/* The tolerance of a part, for the corners of a test. */
+/* The tolerance of a part, for the corners of a test. False for a part without
+ * a value: call this only if the circuit has no problem. It is also false for
+ * a value of more than about 9.2 Mohm, 9.2 F or 9.2 MH, which the comparison
+ * of quantities cannot hold. */
 bool cp_deck_tolerance(const CpBench *bench, const CpDeckCircuit *circuit,
                        int part, CpSimTolerance *out);
-/* Write the input of ngspice. It has no .control block and no file name. */
+/* Write the input of ngspice. It has no .control block and no file name. test
+ * is an item of bench->tests. */
 bool cp_deck_write(const CpBench *bench, const CpDeckCircuit *circuit,
                    const CpSpiceLibrary *library, const CpBenchTest *test,
                    const CpSimRun *run, char *out, size_t cap, size_t *length,
                    CpError *error);
-/* The names of the saved variables in the result file, and the measurement. */
+/* The names of the saved variables in the result file. A voltage is plus minus
+ * minus. The current of a source is positive if the source delivers it at its
+ * plus end: the deck writes each voltage source with its ends exchanged and
+ * its value negated, so the sign in the result file is already correct. */
 typedef struct {
     char plus[CP_DECK_NODE_CAP];
     char minus[CP_DECK_NODE_CAP];
