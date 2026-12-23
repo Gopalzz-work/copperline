@@ -46,7 +46,7 @@ set(new_programs "copperline-zz-sample-tests;copperline-zz-sample-stub")
 set(new_cases unit_zz_sample installed_zz_sample)
 set(new_synthetic-cases ${new_cases})
 set(new_fuzz-modes zz-sample)
-set(new_commands zz-sample)
+set(new_commands zz_sample/zz-sample zz_sample/inspect)
 set(new_hosted .github/checks/zz-sample.sh)
 foreach(name IN LISTS names)
   cp_list(after ${name})
@@ -148,15 +148,41 @@ cp_change(duplicate_case "CASE unit_zz_sample" "CASE unit_path_join")
 cp_change(duplicate_fuzz_mode "FUZZ zz-sample" "FUZZ board")
 cp_change(duplicate_fuzz_mode "FUZZ zz-sample" "FUZZ sheet")
 cp_change(duplicate_program "copperline-zz-sample-tests" "copperline-board-tests")
-cp_change(duplicate_command
-  "COMMAND zz-sample\n    HEADER engine/src/zz_sample.h\n    HANDLER cp_zz_sample_run\n    USAGE \"zz-sample"
-  "COMMAND roundtrip\n    HEADER engine/src/zz_sample.h\n    HANDLER cp_zz_sample_run\n    ACCEPTS cp_zz_sample_accepts\n    USAGE \"roundtrip")
 cp_change(duplicate_script ".github/checks/zz-sample.sh" ".github/checks/board-demos.sh")
 cp_change(unused_program "  CASE unit_zz_sample"
   "  PROGRAM copperline-zz-other\n    FILES engine/tests/test_zz_sample.c\n  CASE unit_zz_sample")
 cp_change(missing_program "EXPECTED=zz 7" "EXPECTED=$<TARGET_FILE:copperline-zz-other>")
 cp_change(not_data "# A synthetic part." "set(value 1)")
 cp_change(not_data "\"@WORK@\"" "\"\${CMAKE_SOURCE_DIR}\"")
+# One part cannot have a command two times, also with ACCEPTS.
+cp_change(duplicate_command
+  "  FUZZ zz-sample\n"
+  "  COMMAND inspect\n    HEADER engine/src/zz_sample.h\n    HANDLER cp_zz_inspect_run\n    ACCEPTS cp_zz_inspect_accepts\n    USAGE inspect\n  FUZZ zz-sample\n")
+# Two parts can share a command only if both have ACCEPTS. The other part is
+# before or after the synthetic part. main.c does not have this command.
+set(accepts cp_zz_inspect_accepts)
+string(REPLACE "    HANDLER cp_zz_sample_run\n"
+  "    HANDLER cp_zz_sample_run\n    ACCEPTS ${accepts}\n" accepting_text "${part_text}")
+foreach(other aa_sample zz_zz)
+  set(other_file "${root}/engine/parts/${other}.cmake")
+  cp_parts_add_command("${root}" ${other} zz-sample cp_zz_sample_run ${accepts})
+  cp_expect_part_error(duplicate_command)
+  cp_parts_add_command("${root}" ${other} zz-sample cp_zz_sample_run "")
+  cp_expect_part_error(duplicate_command)
+  file(WRITE "${part}" "${accepting_text}")
+  cp_expect_part_error(duplicate_command)
+  cp_parts_add_command("${root}" ${other} zz-sample cp_zz_sample_run ${accepts})
+  cp_list(shared commands)
+  set(expected ${before_commands} zz_sample/zz-sample zz_sample/inspect zz_zz/zz-sample)
+  if(other STREQUAL "aa_sample")
+    set(expected aa_sample/zz-sample ${before_commands} zz_sample/zz-sample zz_sample/inspect)
+  endif()
+  if(NOT shared STREQUAL expected)
+    message(FATAL_ERROR "The shared commands are '${shared}', expected '${expected}'.")
+  endif()
+  file(REMOVE "${other_file}")
+  file(WRITE "${part}" "${part_text}")
+endforeach()
 # A command of main.c needs ACCEPTS. No other part has this command here.
 file(READ "${root}/engine/src/main.c" main_text)
 file(APPEND "${root}/engine/src/main.c" "/* \"zz-sample\" */\n")

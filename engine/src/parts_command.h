@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdio.h>
 
-/* A command from engine/parts. If accepts is not NULL and returns false, main.c
- * handles the arguments itself. */
+/* A command from engine/parts. If accepts is not NULL and returns false, the next
+ * part with the same command gets the arguments, and main.c gets them last. */
 typedef struct {
     const char *name;
     bool (*accepts)(int argc, char **argv);

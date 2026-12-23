@@ -11,7 +11,8 @@
 #   CP_PART_PROGRAMS         test programs, with CP_PROGRAM_<name>_FILES
 #   CP_PART_CASES            CTest cases, with CP_CASE_<name>_<field>
 #   CP_PART_FUZZ_MODES       fuzz modes, with CP_FUZZ_<name>_<field>
-#   CP_PART_COMMANDS         commands, with CP_COMMAND_<name>_<field>
+#   CP_PART_COMMANDS         commands as <part>/<name>, because parts can share a
+#                            name, with CP_COMMAND_<part>/<name>_<field>
 #   CP_PART_HOSTED           hosted scripts
 #   CP_PART_CASES_POSIX, _POSIX_SYNTHETIC and _WINDOWS
 #   CP_PART_CASES_REAL_KICAD
@@ -147,13 +148,21 @@ function(cp_part_check_record part kind name)
         cp_part_fail("invalid_value" "The USAGE line '${line}' in part ${part} must start with '${name}' and must have plain text.")
       endif()
     endforeach()
-    # A command with the name of a command in main.c must state which arguments
-    # it accepts. The remaining calls go to main.c.
-    set(shared "")
-    if(NOT f_ACCEPTS)
-      set(shared "${CP_SHARED_MAIN}")
+    # Parts and main.c can share a command name if each part states which
+    # arguments it accepts. The calls that no part accepts go to main.c.
+    if(NOT f_ACCEPTS AND CP_SHARED_MAIN MATCHES "\"${name}\"")
+      cp_part_fail("duplicate_command" "main.c has the command '${name}' of part ${part} already, so the part needs ACCEPTS.")
     endif()
-    cp_part_unique("${part}" command "${name}" CP_PART_COMMANDS "${shared}" "\"${name}\"")
+    foreach(key IN LISTS CP_PART_COMMANDS)
+      if(key STREQUAL "${part}/${name}")
+        cp_part_fail("duplicate_command" "Part ${part} registers the command '${name}' more than once.")
+      elseif(key MATCHES "^(.*)/${name}$")
+        set(owner "${CMAKE_MATCH_1}")
+        if(NOT f_ACCEPTS OR NOT CP_COMMAND_${key}_ACCEPTS)
+          cp_part_fail("duplicate_command" "The parts ${owner} and ${part} share the command '${name}', so each of them needs ACCEPTS.")
+        endif()
+      endif()
+    endforeach()
   endif()
   set(CP_PART_SOURCES "${CP_PART_SOURCES}" PARENT_SCOPE)
   set(CP_PART_HOSTED "${CP_PART_HOSTED}" PARENT_SCOPE)
@@ -175,9 +184,13 @@ macro(cp_part_store)
     set(list_CASE CP_PART_CASES)
     set(list_FUZZ CP_PART_FUZZ_MODES)
     set(list_COMMAND CP_PART_COMMANDS)
-    list(APPEND ${list_${record_kind}} "${record_name}")
+    set(record_key "${record_name}")
+    if(record_kind STREQUAL "COMMAND")
+      set(record_key "${part}/${record_name}")
+    endif()
+    list(APPEND ${list_${record_kind}} "${record_key}")
     foreach(field IN LISTS CP_PART_FIELDS_${record_kind})
-      set(CP_${record_kind}_${record_name}_${field} "${f_${field}}" PARENT_SCOPE)
+      set(CP_${record_kind}_${record_key}_${field} "${f_${field}}" PARENT_SCOPE)
     endforeach()
     list(APPEND CP_PART_TEST_FILES ${f_FILES} ${f_SCRIPT})
     if(record_kind STREQUAL "PROGRAM")

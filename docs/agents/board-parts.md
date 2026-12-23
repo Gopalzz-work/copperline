@@ -34,7 +34,8 @@ copperline_part(geom
 - `@SOURCE_DIR@`, `@WORK@` and other build variables work in `ARGS` and `DEFINES`. The file has no other variables.
 - `@WORK@`, and `WORK` in a script, is the work directory of one case. It is empty at the start of each run, and no other case uses it. Its files stay after the run.
 - Each `PROGRAM` links `copperline_core`. On Windows it has `COPPERLINE_TEST_WINDOWS=1`. For a stub that the engine starts, add `PROGRAM copperline-geom-stub` with its `FILES`, and give the case `DEFINES "GEOM_STUB=$<TARGET_FILE:copperline-geom-stub>"`. The script then uses `${GEOM_STUB}`.
-- A handler is `int name(int argc, char **argv, FILE *out)`. If `main.c` has the command already, add `ACCEPTS` with a `bool name(int argc, char **argv)`. See `engine/parts/board.cmake`.
+- A handler is `int name(int argc, char **argv, FILE *out)`.
+- Parts can share a command, such as `inspect`, with `main.c` and with other parts. Each of them then needs `ACCEPTS` with a `bool name(int argc, char **argv)`. This function must accept only the words of its own ticket, for example `argv[2]` is `view`, so that the order of the parts never matters. `main.c` gets the calls that no part accepts. See `engine/parts/board.cmake`.
 - A fuzz function has the type `CpPartsFuzz` from `engine/tests/parts_fuzz.h`. Its saved inputs are in `engine/fuzz/corpus/<mode>/`.
 - Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths.
 - Keep a case below 10 seconds without KiCad. Every case gets the label `board`.

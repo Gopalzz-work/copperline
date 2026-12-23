@@ -3,7 +3,7 @@
 # Usage:
 #   cmake -DLIST=<list> [-DROOT=<repository>] -P .github/checks/parts.cmake
 # Lists: parts, sources, programs, cases, synthetic-cases, fuzz-modes, commands
-# and hosted. The case lists are for the platform of this host.
+# (as <part>/<command>) and hosted. The case lists are for the platform of this host.
 cmake_policy(VERSION 3.22)
 cmake_policy(SET CMP0054 NEW)
 if(DEFINED ROOT)

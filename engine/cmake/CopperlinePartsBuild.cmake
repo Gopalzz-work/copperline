@@ -10,20 +10,22 @@ foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
   include("${CMAKE_CURRENT_SOURCE_DIR}/${_cp_file}")
 endforeach()
 
-# main.c includes the command table and uses it before its own commands.
+# main.c includes the command table and uses it before its own commands. Parts
+# that share a command name have their entries in the order of the part files.
 set(_cp_headers "")
 set(_cp_rows "")
 set(_cp_usage "")
-foreach(_cp_name IN LISTS CP_PART_COMMANDS)
-  get_filename_component(_cp_header "${CP_COMMAND_${_cp_name}_HEADER}" NAME)
+foreach(_cp_key IN LISTS CP_PART_COMMANDS)
+  get_filename_component(_cp_name "${_cp_key}" NAME)
+  get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
   list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
-  set(_cp_accepts "${CP_COMMAND_${_cp_name}_ACCEPTS}")
+  set(_cp_accepts "${CP_COMMAND_${_cp_key}_ACCEPTS}")
   if(NOT _cp_accepts)
     set(_cp_accepts NULL)
   endif()
   string(APPEND _cp_rows
-    "    {\"${_cp_name}\", ${_cp_accepts}, ${CP_COMMAND_${_cp_name}_HANDLER}},\n")
-  foreach(_cp_line IN LISTS CP_COMMAND_${_cp_name}_USAGE)
+    "    {\"${_cp_name}\", ${_cp_accepts}, ${CP_COMMAND_${_cp_key}_HANDLER}},\n")
+  foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
   endforeach()
 endforeach()
