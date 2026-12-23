@@ -271,6 +271,11 @@ void cp_kicad_use_symbol(CpKicadRun *run, const char *id)
     use_library(&run->symbols, id);
 }
 
+void cp_kicad_use_footprint(CpKicadRun *run, const char *id)
+{
+    use_library(&run->footprints, id);
+}
+
 /* Configuration */
 
 static bool store_file(const CpDirRef *folder, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
@@ -381,13 +386,13 @@ static bool exit_error(int code, const char *action, CpError *error)
                       signal ? "kicad_signal" : "kicad_exit", message);
 }
 
-static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
-                        const char *action, CpError *error)
+static bool run_timed(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
+                      unsigned timeout_ms, const char *action, CpError *error)
 {
     size_t length = 0U;
     int code = 0;
     /* The texts that KiCad prints are not used. Its result is a file. */
-    switch (cp_platform_spawn_capture(argv, run->timeout_ms, NULL,
+    switch (cp_platform_spawn_capture(argv, timeout_ms, NULL,
         run->tool.library_root, run->text, sizeof run->text, &length, &code)) {
     case CP_SPAWN_OK:
         return true;
@@ -404,6 +409,12 @@ static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugp
         return tool_error(error, CP_STATUS_TOOL, "kicad_start_failed",
             "KiCad cannot be started or controlled.");
     }
+}
+
+static bool run_command(CpKicadRun *run, const char *const *argv, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *action, CpError *error)
+{
+    return run_timed(run, argv, run->timeout_ms, action, error);
 }
 
 static bool fresh_output(CpKicadRun *run, const char *name, CpError *error)
@@ -454,6 +465,30 @@ bool cp_kicad_rules(CpKicadRun *run, const char *schematic, const char *name, //
     return (bool)(run_command(run, argv,
                               "The electrical rules check of KiCad", error)
                   && read_output(run, text, cap, length, error));
+}
+
+bool cp_kicad_board_rules(CpKicadRun *run, const char *board, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                          bool refill, char *text, size_t cap, size_t *length,
+                          CpError *error)
+{
+    if (!fresh_output(run, name, error)) {
+        return false;
+    }
+    /* Without the last two options for a run that does not fill the zones. */
+    const char *const argv[] = {run->tool.launch_path, "pcb", "drc",
+        "--severity-all", "--format=json", "--schematic-parity",
+        "--all-track-errors", "-o", run->output, board,
+        refill ? "--refill-zones" : NULL, "--save-board", NULL};
+    /* With the locale "C", KiCad gives no message and does not use a condition
+     * with a character that is not ASCII. */
+    if (!cp_platform_env_set("LC_ALL", cp_platform_utf8_locale())) {
+        return io_error(error, "The environment for KiCad cannot be set.");
+    }
+    const bool good = (bool)(run_timed(run, argv,
+                      run->timeout_ms * (unsigned)CP_KICAD_BOARD_TIMES,
+                      "The design rules check of KiCad", error)
+                  && read_output(run, text, cap, length, error));
+    return (bool)(cp_platform_env_set("LC_ALL", "C") && good);
 }
 
 static bool make_drawings(CpKicadRun *run, const char *name, CpError *error)

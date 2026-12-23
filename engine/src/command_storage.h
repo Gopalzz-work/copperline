@@ -2,6 +2,7 @@
 #define CP_COMMAND_STORAGE_H
 
 #include "board_batch_cli.h"
+#include "board_proof_run.h"
 #include "board_request.h"
 #include "bom.h"
 #include "check.h"
@@ -130,6 +131,8 @@ typedef union {
     CpBom bom;
     /* generate handoff and check handoff. */
     CpHandoff handoff;
+    /* check board. */
+    CpProofRun proof;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
      * and review of a board only mcp.operation.obligation, and eval of a board only
      * mcp.operation.board_batch. */

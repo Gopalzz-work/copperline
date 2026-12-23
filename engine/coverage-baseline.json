@@ -196,7 +196,7 @@
     "engine/src/check.c": "bb7476b337bb46c086d726720bc15c1f199c3c8773bfd4db35b40d0c95d9c699",
     "engine/src/check_files.c": "99018db702636809dba25815ca428755385c417874bf0f280e5a7585bf08694b",
     "engine/src/check_side.c": "f5e36dd95533d6ba1bb452282247b92b24434ccae4dc0b27786161ce4b4fe9ce",
-    "engine/src/kicad_run.c": "c716402a436eaaf219ea506d734e91ca2f112eec26ef5dd0410d98e6ca6b55fb",
+    "engine/src/kicad_run.c": "265f60e9c4531c940157e56aea466d62b199f856e5eb258c3d3f71dbeb6c7a7b",
     "engine/src/schem_expect.c": "7c967860284e4a4e0afaaa279bdd1c7daf382054498d25f94c2c57ce9d889bec",
     "engine/src/expectation.c": "d17bacf7657b07065b4accec1cdb87ebe2505ba2fc24e13135f55840ca49f487",
     "engine/src/sheet_marks.c": "a786cc87fefac4bedd418d6f2e0dae5b667688ed56382f44ded5285e28551ce4",
@@ -334,7 +334,7 @@
     "engine/src/drawings_files.c": "c1774182325fa59cebb78823d40ac26ea73d5d3035971c44543a6b74df80c748",
     "engine/src/drawings_run.c": "55ccb595efb264b95b9f54f0e57dfe33cff642b6e1785c19a952b7af7bbffa08",
     "engine/src/drawings_cli.c": "0d018ff3e0cc4c758a814dd7c1b8620936fdc979ebee61324deadcf4f053ecf0",
-    "engine/src/platform/posix.c": "9b3a3a491f60d849fff15304a6d384a9a6574a7fb3271cef45bbf1e9def3eb3a",
+    "engine/src/platform/posix.c": "f01bad16d4d86624386ea61a4faa42bf54bb6cb3e18e07ece7ce5fdd9e82852f",
     "engine/src/platform/stop_posix.c": "6319f36dee97403cd734264ad4257b745f811fe17f17a6cd4e820b847204ce33",
     "engine/src/platform/list_common.c": "96870d9e4f04460e03e7af8944e54bc99c8da700ea87daf63bec1ae0e3b841e7",
     "engine/src/platform/interrupt.c": "71990af5b1f11d4c3115f39d545e5353b399d9f5ef7dd731ddf5580c1e8a66c5"

@@ -693,7 +693,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 8) {
+    if (argc > 12) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -736,10 +736,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 5U) {
+    if (extra_count > 9U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[9];
+    const char *argv[13];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -765,8 +765,8 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[10] = {fx->self, "--args-probe", marker,
-                            "a", "b", "c", "d", "e", "f", NULL};
+    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -774,7 +774,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "9 arguments was not rejected before launch");
+        return fail_text(label, "13 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -848,7 +848,8 @@ static int run_spawn_validation_cases(const SpawnArgsFixture *fx,
                                                      &out_len, &exit_code)
                                == CP_SPAWN_FAILED, label,
                            "below-minimum timeout accepted");
-    failures += check_bool(cp_platform_spawn_capture(echo_argv, 60001U,
+    failures += check_bool(cp_platform_spawn_capture(echo_argv,
+                                                     (unsigned)CP_CHILD_MAX_TIMEOUT_MS + 1U,
                                                      fx->root, fx->root, out,
                                                      sizeof out, &out_len,
                                                      &exit_code)
@@ -857,8 +858,10 @@ static int run_spawn_validation_cases(const SpawnArgsFixture *fx,
     out[0] = '\0';
     out_len = 0U;
     exit_code = -1;
-    CpSpawnResult result = cp_platform_spawn_capture(echo_argv, 1000U, NULL,
-                                                     NULL, out, sizeof out,
+    /* This program has more time than kicad-cli has for a small command. */
+    CpSpawnResult result = cp_platform_spawn_capture(echo_argv,
+                                                     (unsigned)CP_CHILD_MAX_TIMEOUT_MS,
+                                                     NULL, NULL, out, sizeof out,
                                                      &out_len, &exit_code);
     failures += check_bool(result == CP_SPAWN_OK && exit_code == 0
                                && out_len == 3U
@@ -885,11 +888,11 @@ static int run_spawn_args_test(const char *argv0)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker8[CP_PATH_CAP];
-    char marker9[CP_PATH_CAP];
+    char marker12[CP_PATH_CAP];
+    char marker13[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker8, fx.temp, "args8.marker")
-        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        || !cp_path_join(marker12, fx.temp, "args12.marker")
+        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
         cleanup_quiet(fx.root, true);
         cleanup_quiet(fx.temp, true);
         return fail_text(label, "marker path join failed");
@@ -898,12 +901,12 @@ static int run_spawn_args_test(const char *argv0)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *five[5] = {"a", "b", "c", "d", "e"};
-        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
-                                "8 arguments did not run as expected");
+        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
+                                label, "12 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker9, label);
+        failure = spawn_too_many_case(&fx, marker13, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
@@ -912,8 +915,8 @@ static int run_spawn_args_test(const char *argv0)
         failure = run_spawn_validation_cases(&fx, label);
     }
     cleanup_quiet(marker7, false);
-    cleanup_quiet(marker8, false);
-    cleanup_quiet(marker9, false);
+    cleanup_quiet(marker12, false);
+    cleanup_quiet(marker13, false);
     if (cleanup_result(fx.root, true) != 0
         || cleanup_result(fx.temp, true) != 0) {
         if (failure == 0) {
@@ -2541,6 +2544,10 @@ static int run_path_boundary_tests(void)
                                                         sizeof env_out)
                                        == CP_ENV_ABSENT && env_out[0] == '\0',
                                    label, "empty env differed");
+            failures += check_bool(cp_platform_env_exists(env_name)
+                                       && !cp_platform_env_exists("COPPERLINE_NO_ENV")
+                                       && !cp_platform_env_exists(NULL),
+                                   label, "existing env differed");
         }
         if (failures == 0 && setenv(env_name, "value", 1) != 0) { // NOLINT(concurrency-mt-unsafe)
             failures += fail_text(label, "environment set failed");
