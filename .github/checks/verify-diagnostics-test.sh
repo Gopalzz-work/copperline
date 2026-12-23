@@ -64,10 +64,12 @@ normal_log="${logdir}/normal.log"
 test_log="${logdir}/test.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds \
   unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
   unit_qualification_gate unit_workflow_policy unit_script_policy \
-  installed_qualification installed_input_preservation \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract \
+  installed_qualification installed_inspect_synthetic installed_circuit_json \
+  installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -91,7 +93,7 @@ write_report() {
       ok: $ok,
       results: [
         {name: "normal", status: "PASS", required: true,
-         detail: "17 source entries", log: $normal_path},
+         detail: "22 source entries", log: $normal_path},
         {name: "TEST", status: $status, required: true,
          detail: $detail, log: $test_path},
         {name: "GITHUB-HOSTED", status: "SKIPPED", required: false,
@@ -104,7 +106,9 @@ write_pass_logs() {
   : > "$normal_log"
   local src
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-    json_parse.c report.c text.c platform/win32.c platform/posix.c \
+    json_parse.c json_scan.c circuit_json.c circuit_graph.c \
+    circuit_inspect.c circuit_report.c report.c text.c \
+    platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
@@ -128,7 +132,7 @@ case "$mode" in
     ;;
   pass)
     write_pass_logs
-    write_report true "PASS" "17 tests" "$test_log" "$normal_log"
+    write_report true "PASS" "39 tests" "$test_log" "$normal_log"
     cat "$expected"
     exit 0
     ;;
@@ -150,16 +154,18 @@ verify_cases="$tmp_root/verify-required-cases.txt"
 stub_cases="$tmp_root/stub-required-cases.txt"
 sed -n '/^required_cases=(/,/^done/p' "$base/.github/checks/verify.sh" \
   | tr ' ()\t' '\n\n\n\n' \
-  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$verify_cases" || true
+  | grep -E '^(production|installed|unit|circuit|json|fuzz)_[a-z0-9_]+$' | sort -u > "$verify_cases" || true
 sed -n '/^required_cases=(/,/^)/p' "$stub_dir/stub-c-cpp.sh" \
   | tr ' ()\t' '\n\n\n\n' \
-  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$stub_cases" || true
+  | grep -E '^(production|installed|unit|circuit|json|fuzz)_[a-z0-9_]+$' | sort -u > "$stub_cases" || true
 if ! cmp -s "$verify_cases" "$stub_cases"; then
   diff -u "$verify_cases" "$stub_cases" >&2 || true
   fail "verify diagnostics stub required cases drifted from verify.sh"
 fi
 for case in installed_roundtrip_synthetic \
-  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad; do
+  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract installed_circuit_json; do
   grep -qx -- "$case" "$stub_cases" \
     || fail "verify diagnostics stub is missing mandatory case: $case"
 done

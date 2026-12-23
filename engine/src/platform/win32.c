@@ -48,15 +48,31 @@ static bool win_open_owned_at(HANDLE parent, const wchar_t *name,
 
 #ifdef COPPERLINE_TEST_WINDOWS
 static unsigned cp_test_file_closes; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void (*cp_test_capture_hook)(void); // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void cp_test_reset_file_close_count(void);
 unsigned cp_test_file_close_count(void);
+void cp_test_fail_next_file_read(void);
+void cp_test_fail_next_file_close(void);
 void cp_test_set_capture_hook(void (*hook)(void));
 
 void cp_test_reset_file_close_count(void)
 {
     cp_test_file_closes = 0U;
+    cp_test_file_read_failures = 0U;
+    cp_test_file_close_failures = 0U;
+}
+
+void cp_test_fail_next_file_read(void)
+{
+    cp_test_file_read_failures = 1U;
+}
+
+void cp_test_fail_next_file_close(void)
+{
+    cp_test_file_close_failures = 1U;
 }
 
 unsigned cp_test_file_close_count(void)
@@ -1196,6 +1212,12 @@ CpFileResult cp_platform_file_read(CpPlatformFile *file, char *buffer,
         || got == NULL || cap > (size_t)0xFFFFFFFFU) {
         return CP_FILE_UNREADABLE;
     }
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (cp_test_file_read_failures > 0U) {
+        cp_test_file_read_failures--;
+        return CP_FILE_UNREADABLE;
+    }
+#endif
     DWORD read_count = 0U;
     if (ReadFile(file->handle, buffer, (DWORD)cap, &read_count, NULL) == 0) {
         return CP_FILE_UNREADABLE;
@@ -1214,6 +1236,12 @@ bool cp_platform_file_close(CpPlatformFile *file)
 #endif
     bool closed = CloseHandle(file->handle) != 0;
     file->handle = NULL;
+#ifdef COPPERLINE_TEST_WINDOWS
+    if (cp_test_file_close_failures > 0U) {
+        cp_test_file_close_failures--;
+        closed = false;
+    }
+#endif
 #ifdef COPPERLINE_TEST_FAULTS
     bool fault = close_fault(file);
     return (bool)(closed && !fault);

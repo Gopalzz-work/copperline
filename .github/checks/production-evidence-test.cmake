@@ -171,7 +171,7 @@ cp_record_case("zero_tests" "zero_tests" "${case_dir}/manifest.json"
 # Missing mandatory case.
 set(case_dir "${OUT_DIR}/missing_mandatory_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REPLACE "name=\"installed_k1_recorded_missing\""
+string(REPLACE "name=\"circuit_builder_contract\""
   "name=\"removed_mandatory_case\"" missing_xml "${real_xml}")
 if(missing_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create missing-mandatory-case mutation")

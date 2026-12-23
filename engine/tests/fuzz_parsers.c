@@ -1,8 +1,11 @@
 /* Bounded parser fuzz harness for the owned C11 engine.
  * Usage: copperline-fuzz-parser <mode> [work-directory]
  * The input is read from standard input and bounded to 1 MiB. Modes:
- *   json-project json-profile sheet sheet-header adapter
+ *   json-project json-profile json-scan circuit-json
+ *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
+ * json-scan drives the shared schema-neutral JSON scanner. circuit-json
+ * drives the Circuit JSON importer within the documented 1 MiB limit.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -10,8 +13,10 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include "../src/circuit.h"
 #include "../src/cp_limits.h"
 #include "../src/json_parse.h"
+#include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
 #include "../src/sexpr.h"
 
@@ -19,6 +24,8 @@ enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
 /* The harness keeps one bounded input buffer for the lifetime of the process. */
 static char fuzz_input[CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCircuitWorkspace fuzz_circuit_workspace; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCircuitGraph fuzz_circuit_graph; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -62,6 +69,55 @@ static void fuzz_json(size_t len, CpJsonSchema schema, unsigned *sink)
     *sink ^= (unsigned)facts.duplicate;
     *sink ^= (unsigned)facts.limit_exceeded;
     *sink ^= (unsigned)facts.project_version;
+}
+
+static void fuzz_json_scan(size_t len, unsigned *sink)
+{
+    CpJsonScanner scanner;
+    CpJsonScanLimits limits;
+    CpJsonToken token;
+    char decoded[64];
+    clear_bytes(&scanner, sizeof scanner);
+    clear_bytes(&limits, sizeof limits);
+    clear_bytes(&token, sizeof token);
+    clear_bytes(decoded, sizeof decoded);
+    cp_json_scan_limits_default(&limits);
+    CpJsonScanStatus status = cp_json_scan_init(&scanner, fuzz_input, len,
+                                                &limits);
+    *sink ^= (unsigned)status;
+    for (size_t step = 0U;
+         status == CP_JSON_SCAN_OK
+         && step <= (size_t)CP_JSON_SCAN_TOKEN_CAP;
+         ++step) {
+        status = cp_json_scan_next(&scanner, &token, decoded,
+                                   sizeof decoded);
+        *sink ^= (unsigned)status;
+        *sink ^= (unsigned)token.kind;
+        *sink ^= (unsigned)(token.offset & 0xFFU);
+        *sink ^= (unsigned)(token.decoded_len & 0xFFU);
+        *sink ^= (unsigned)token.truncated;
+        *sink ^= (unsigned)token.has_nul;
+        *sink ^= (unsigned)(unsigned char)decoded[0];
+    }
+    *sink ^= (unsigned)(scanner.tokens & 0xFFU);
+}
+
+static void fuzz_circuit_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    clear_bytes(&error, sizeof error);
+    cp_circuit_workspace_init(&fuzz_circuit_workspace);
+    cp_circuit_graph_init(&fuzz_circuit_graph);
+    bool ok = cp_circuit_import_json(fuzz_input, len, &fuzz_circuit_workspace,
+                                     &fuzz_circuit_graph, &error);
+    *sink ^= (unsigned)ok;
+    *sink ^= (unsigned)error.status;
+    *sink ^= (unsigned)(unsigned char)error.category[0];
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(fuzz_circuit_graph.component_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.pin_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.net_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.net_pin_count & 0xFFU);
 }
 
 static void fuzz_sheet(size_t len, unsigned *sink)
@@ -172,6 +228,10 @@ int main(int argc, char **argv)
         fuzz_json(len, CP_JSON_PROJECT, &sink);
     } else if (mode_is(mode, "json-profile")) {
         fuzz_json(len, CP_JSON_PROFILE, &sink);
+    } else if (mode_is(mode, "json-scan")) {
+        fuzz_json_scan(len, &sink);
+    } else if (mode_is(mode, "circuit-json")) {
+        fuzz_circuit_json(len, &sink);
     } else if (mode_is(mode, "sheet")) {
         fuzz_sheet(len, &sink);
     } else if (mode_is(mode, "sheet-header")) {

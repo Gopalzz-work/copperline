@@ -1,0 +1,14 @@
+#ifndef COPPERLINE_CIRCUIT_REPORT_H
+#define COPPERLINE_CIRCUIT_REPORT_H
+
+#include <stdbool.h>
+#include <stdio.h>
+#include "circuit_inspect.h"
+
+/* Write one compact JSON report and a trailing newline to out. Success reports
+ * carry schema, ok, operation, graph and summary. Error reports carry schema,
+ * ok, operation and error, and omit any graph. Returns false on a write failure
+ * or invalid report state. */
+bool cp_circuit_report_write(const CpCircuitInspect *inspect, FILE *out);
+
+#endif

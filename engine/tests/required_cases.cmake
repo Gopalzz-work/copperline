@@ -4,6 +4,10 @@ set(CP_MANDATORY_CASES_COMMON
   production_install
   production_cleanup
   unit_path_join
+  json_scan_unit
+  circuit_json_focused
+  circuit_json_inspect
+  circuit_builder_contract
   unit_profile_data
   fuzz_replay
   unit_coverage_gate
@@ -14,6 +18,7 @@ set(CP_MANDATORY_CASES_COMMON
   unit_cmake_config
   installed_qualification
   installed_inspect_synthetic
+  installed_circuit_json
   installed_tested_builds
   installed_input_preservation
   installed_s6_missing_cli

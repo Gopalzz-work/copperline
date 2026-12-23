@@ -1,17 +1,25 @@
 # Manual Power of Ten, CERT C and MISRA-informed review
 
-Status: implementer review record prepared for ticket #3. Human reviewer acceptance is pending.
+Status: historical implementer review record prepared for ticket #3. Human reviewer acceptance is pending.
 This is not a formal MISRA compliance assessment and grants no certification.
 
 ## Scope
 
-Reviewed owned production C11 sources:
+### Historical ticket #3 inventory (11 sources, 11 headers)
+
+The reviewed owned production C11 sources in the historical ticket #3 record are:
 
 - `engine/src/main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c` and `text.c`.
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
-- Public headers under `engine/include` and internal headers under `engine/src`.
+- Public headers under `engine/include` and internal headers under `engine/src` (11 headers at that revision).
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
+
+### Current ticket #5 scope
+
+The ticket #5 integration adds five production C11 sources: `engine/src/json_scan.c`, `circuit_json.c`, `circuit_graph.c`, `circuit_inspect.c` and `circuit_report.c`. It adds five headers: `engine/src/json_scan.h`, `circuit.h`, `circuit_inspect.h`, `circuit_internal.h` and `circuit_report.h`. With the ticket #4 round-trip sources `roundtrip.c` and `roundtrip.h`, the current tree contains 17 production C sources including the Windows adapter and 17 owned headers. `engine/tests/owned_sources.cmake` and `.github/checks/engine-static.sh` list the 16 POSIX/common owned sources for coverage and static analysis; the Windows job compiles and tests `platform/win32.c`.
+
+The historical counts, assertion inventory and analyzer exceptions below describe only the ticket #3 11-source inventory. They do not claim manual review of the five sources added by ticket #5. Those five sources are included in the current static-analysis and coverage gates and ticket #5 automated evidence, and their human manual review remains pending. Ticket #6 requirements sources are outside this ticket #5 scope.
 
 ## Power of Ten review
 
@@ -31,7 +39,7 @@ Excluded from production claims: tests, the fuzz harness, the bundled verifier, 
 
 ### Rule 5 assertion inventory and desktop exception
 
-**Inventory and scope.** Reviewed scope: 11 production C source files (`main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c`, `text.c`, `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`) and 11 headers (`engine/src/*.h`, `engine/src/platform/platform.h`, `engine/include/copperline/copperline.h`). Counts in that scope: `assert` = 0, `static_assert`/`_Static_assert` = 0, `NDEBUG` references = 0, assertion macros per function = 0. Validation is explicit and unconditional: 95 error-reporting call sites (`cp_error_set` and `set_*error` helpers) plus Boolean and status-returning checks in the JSON parser, S-expression parser, KiCad adapter, report writer and OS adapters. Parsers reject depth, token, encoding and size overruns; public boundaries return `CpError` with category, reason, message and a nonempty recovery string; platform adapters return bounded status codes. Recovery never writes design or library files.
+**Inventory and scope.** Historical ticket #3 reviewed scope: 11 production C source files (`main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c`, `text.c`, `platform/list_common.c`, `platform/posix.c`, `platform/win32.c`) and 11 headers (`engine/src/*.h`, `engine/src/platform/platform.h`, `engine/include/copperline/copperline.h`). Counts in that historical scope: `assert` = 0, `static_assert`/`_Static_assert` = 0, `NDEBUG` references = 0, assertion macros per function = 0. Validation is explicit and unconditional: 95 error-reporting call sites (`cp_error_set` and `set_*error` helpers) plus Boolean and status-returning checks in the JSON parser, S-expression parser, KiCad adapter, report writer and OS adapters. Parsers reject depth, token, encoding and size overruns; public boundaries return `CpError` with category, reason, message and a nonempty recovery string; platform adapters return bounded status codes. Recovery never writes design or library files.
 
 **Desktop exception.** Reason: Copperline is a desktop read-only inspection CLI whose failures are reported to an agent or person. An aborting `assert` gives no recovery and hides the machine-readable error; explicit checks return stable JSON errors and remain active in Release builds even though CMake Release adds `-DNDEBUG`. Risk: an internal invariant violation that external input cannot reach is not trapped by a debug assertion; it relies on tests, strict warnings, static analysis, fuzzing and sanitizers, so this is an accepted gap, not proof of absence. Tests: `test_text.c`, `unit_path_join`, `unit_posix_faults`/`unit_win32_faults`, `installed_limits`, `installed_settings`, `installed_invalid_input`, `installed_temp_confinement`, `installed_s6_*` environment cases, `fuzz_replay`, ASan+UBSan and hosted Release builds. This record does not claim compliance or certification.
 
@@ -64,4 +72,4 @@ These `NOLINT` annotations are in OS adapters or owned policy scopes and are rec
 
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
-| Pending candidate | Pending human reviewer | Pending | Pending | No human review or waiver recorded for ticket #3. |
+| Pending candidate | Pending human reviewer | Pending | Pending | Historical ticket #3 11-source record; the five ticket #5 added sources remain pending human review. No human review or waiver is recorded. |
