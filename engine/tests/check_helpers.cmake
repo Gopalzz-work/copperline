@@ -3,12 +3,16 @@
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/schematic_helpers.cmake" NO_POLICY_SCOPE)
+include("${CMAKE_CURRENT_LIST_DIR}/check_units.cmake" NO_POLICY_SCOPE)
 cp_make_empty("${base}")
 file(MAKE_DIRECTORY "${base}/empty" "${base}/cwd" "${base}/tmp")
 set(source "${FIXTURES}/schematic-check")
 
-# A new project and a stub with the recorded answers.
+# A new project and a stub with the recorded answers. A name selects the units.
 function(fresh)
+  if(ARGN)
+    set(source "${UNITS}")
+  endif()
   file(REMOVE_RECURSE "${base}/project" "${base}/target" "${base}/stub/bin/answers")
   file(COPY "${source}/project" DESTINATION "${base}")
   file(COPY "${source}/answers" DESTINATION "${base}/stub/bin")
@@ -35,10 +39,11 @@ function(edit_answer name)
 endfunction()
 
 set(timeout "")
+set(temporary "${base}/tmp")
 function(copperline label status)
   cp_run("${base}/cwd" out err result "${CMAKE_COMMAND}" -E env
-    "PATH=${base}/empty" "ProgramFiles=${base}/empty" "TMPDIR=${base}/tmp"
-    "TMP=${base}/tmp" "TEMP=${base}/tmp" "LANG=de_DE.UTF-8"
+    "PATH=${base}/empty" "ProgramFiles=${base}/empty" "TMPDIR=${temporary}"
+    "TMP=${temporary}" "TEMP=${temporary}" "LANG=de_DE.UTF-8"
     "LANGUAGE=de" "KICAD_CLI=${base}/stub/bin/kicad-cli${EXE_SUFFIX}"
     "KICAD_SHARE=${base}/stub/share/kicad"
     "COPPERLINE_KICAD_TIMEOUT_MS=${timeout}" "${CLI}" ${ARGN})

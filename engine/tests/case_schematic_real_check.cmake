@@ -3,6 +3,7 @@
 cmake_policy(SET CMP0054 NEW)
 set(real_case "schematic-check-real")
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/check_units.cmake" NO_POLICY_SCOPE)
 
 function(check label status verdict)
   copperline("${label}" "${status}" check schematic "${base}/${label}"
@@ -62,6 +63,51 @@ file(WRITE "${base}/fields/bias.kicad_sch" "${text}")
 check(fields 3 fail)
 cp_json_assert_eq("${out}" "fail" "fields: fitted" checks 3 result)
 cp_json_assert_eq("${out}" "pass" "fields: connectivity" checks 4 result)
+
+# KiCad uses the state of the symbol, of each sheet above it and of each rule
+# area around it, and its netlist has one unit of a part only.
+function(units_result label status key value)
+  copperline("units ${label}" "${status}" check schematic "${base}/units"
+    --expect "${base}/units.json")
+  cp_json_assert_eq("${out}" "${value}" "units ${label}" ${key})
+  set(out "${out}" PARENT_SCOPE)
+endfunction()
+function(copy_units)
+  file(REMOVE_RECURSE "${base}/units")
+  file(COPY "${UNITS}/project/" DESTINATION "${base}/units")
+endfunction()
+copy_units()
+copperline("units" 0 generate expectation --project "${base}/units" --output
+  "${base}/units.json")
+units_result(same 0 verdict pass)
+kicad_nets("${base}/units" units nets components)
+# KiCad does not say that unit 2 of U2 is not fitted.
+set_statement("${base}/units/outer.kicad_sch" "(dnp no)" "(dnp yes)" "(sheet\n"
+  "\"LEFT\"" "(sheet\n")
+kicad_nets("${base}/units" units nets_after components_after)
+cp_assert_eq("${components_after}" "${components}" "units: netlist of KiCad")
+units_result(sheet 3 verdict fail)
+cp_json_assert_eq("${out}" "unit_attributes_differ" "units sheet" differences
+  items 0 kind)
+# KiCad finds that unit 1 of U1 is in the area. Copperline gives no result.
+copy_units()
+add_area("${base}/units/units.kicad_sch" "(dnp no)" "(dnp yes)")
+kicad_nets("${base}/units" units nets_after components_after)
+cp_assert_match("${components_after}" "<property name=\"dnp\"/>"
+  "units: area in KiCad")
+units_result(area 3 verdict incomplete)
+cp_json_assert_eq("${out}" "rule_area_units" "units area" error reason)
+# Each unit is not fitted: by its symbol, or by the sheet OUTER.
+copy_units()
+file(READ "${base}/units/units.kicad_sch" text)
+string(REPLACE "(dnp no)" "(dnp yes)" text "${text}")
+file(WRITE "${base}/units/units.kicad_sch" "${text}")
+file(REMOVE "${base}/units.json")
+copperline("units not fitted" 0 generate expectation --project "${base}/units"
+  --output "${base}/units.json")
+units_result("not fitted" 0 verdict pass)
+file(READ "${base}/units.json" text)
+cp_assert_match("${text}" "\"fitted\":false" "units not fitted: expectation")
 
 # KiCad writes a field of the user with the name of a statement as another
 # property. The part is still fitted.

@@ -119,7 +119,6 @@ static CpMark *add_mark(CpMarks *m, CpMarkKind kind)
     CpMark *mark = &m->marks[m->count];
     cp_zero_bytes(mark, sizeof *mark);
     mark->kind = kind;
-    mark->field_start = m->field_count;
     m->count++;
     return mark;
 }
@@ -197,6 +196,7 @@ static CpKlibStatus add_field(CpMarks *m, CpMark *mark, const char *name)
         return CP_KLIB_LIMIT;
     }
     CpMarkField *field = &m->fields[m->field_count];
+    field->owner = (size_t)(mark - m->marks);
     field->name = store(m, name);
     field->value = store(m, value);
     m->field_count++;
@@ -469,6 +469,28 @@ static int order_id(const void *context, size_t left, size_t right) // NOLINT(bu
     return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
 }
 
+static int order_field(const void *context, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpMarks *m = context;
+    const CpMarkField *a = &m->fields[left];
+    const CpMarkField *b = &m->fields[right];
+    int order = by_number((int64_t)a->owner, (int64_t)b->owner);
+    order = order != 0 ? order : cp_string_compare(&m->text[a->name],
+                                                   &m->text[b->name]);
+    return order != 0 ? order : by_number((int64_t)left, (int64_t)right);
+}
+
+/* The fields of a sheet and of its pins can alternate in the file. */
+static void sort_fields(CpMarks *m)
+{
+    size_t start = 0U;
+    cp_index_order(m->field_order, m->field_count, order_field, m);
+    for (size_t i = 0U; i < m->count; ++i) {
+        m->marks[i].field_start = start;
+        start += m->marks[i].field_count;
+    }
+}
+
 CpKlibStatus cp_marks_read(CpMarks *m, const char *text, size_t length)
 {
     if (m == NULL || text == NULL) {
@@ -486,6 +508,7 @@ CpKlibStatus cp_marks_read(CpMarks *m, const char *text, size_t length)
     if (status == CP_KLIB_OK) {
         cp_index_order(m->order, m->count, order_mark, m);
         cp_index_order(m->id_order, m->id_count, order_id, m);
+        sort_fields(m);
     }
     return status;
 }
@@ -550,21 +573,29 @@ bool cp_marks_has_id(const CpMarks *m, const char *uuid)
     return false;
 }
 
-const CpMark *cp_marks_find(const CpMarks *m, const char *uuid)
+/* An object without a UUID has no name, so no search finds it. */
+const CpMark *cp_marks_find(const CpMarks *m, const char *uuid, // NOLINT(bugprone-easily-swappable-parameters)
+                            CpMarkKind kind)
 {
     size_t low = 0U;
-    size_t high = m->count;
+    size_t high = uuid[0] == '\0' ? 0U : m->count;
+    const size_t end = high;
     while (low < high) {
         const size_t middle = low + ((high - low) / 2U);
         const CpMark *mark = &m->marks[m->order[middle]];
-        const int order = cp_string_compare(&m->text[mark->uuid], uuid);
-        if (order == 0) {
-            return mark;
-        }
-        if (order < 0) {
+        if (cp_string_compare(&m->text[mark->uuid], uuid) < 0) {
             low = middle + 1U;
         } else {
             high = middle;
+        }
+    }
+    for (size_t i = low; i < end; ++i) {
+        const CpMark *mark = &m->marks[m->order[i]];
+        if (!cp_text_is(&m->text[mark->uuid], uuid)) {
+            return NULL;
+        }
+        if (mark->kind == kind) {
+            return mark;
         }
     }
     return NULL;
@@ -684,16 +715,39 @@ static void add_detail(const MarkCompare *m, CpDiffKind kind,
     (void)cp_copy(item->path, sizeof item->path, &m->left->text[left->uuid]);
 }
 
-static const char *field_value(const CpMarks *m, const CpMark *mark,
-                               const char *name)
+static const CpMarkField *field_at(const CpMarks *m, const CpMark *mark,
+                                   size_t index)
 {
-    for (size_t i = 0U; i < mark->field_count; ++i) {
-        const CpMarkField *field = &m->fields[mark->field_start + i];
-        if (cp_text_is(&m->text[field->name], name)) {
-            return &m->text[field->value];
+    return index < mark->field_count
+        ? &m->fields[m->field_order[mark->field_start + index]] : NULL;
+}
+
+/* Both lists have the order of the names, so the time is linear. */
+static void compare_fields(const MarkCompare *m, const CpMark *left,
+                           const CpMark *right)
+{
+    size_t i = 0U;
+    size_t k = 0U;
+    while (i < left->field_count || k < right->field_count) {
+        const CpMarkField *a = field_at(m->left, left, i);
+        const CpMarkField *b = field_at(m->right, right, k);
+        const char *name = a == NULL ? "" : &m->left->text[a->name];
+        const char *other = b == NULL ? "" : &m->right->text[b->name];
+        int order = a == NULL ? 1 : -1;
+        if (a != NULL && b != NULL) {
+            order = cp_string_compare(name, other);
         }
+        const char *before = a == NULL || order > 0
+            ? NULL : &m->left->text[a->value];
+        const char *after = b == NULL || order < 0
+            ? NULL : &m->right->text[b->value];
+        if (order != 0 || !cp_text_is(before, after)) {
+            add_detail(m, CP_DIFF_OBJECT_FIELD, left, order > 0 ? other : name,
+                       before, after);
+        }
+        i += order <= 0 ? 1U : 0U;
+        k += order >= 0 ? 1U : 0U;
     }
-    return NULL;
 }
 
 /* KiCad reads the fields and the statements of one unit only, so a netlist does
@@ -701,23 +755,7 @@ static const char *field_value(const CpMarks *m, const CpMark *mark,
 static void compare_content(const MarkCompare *m, const CpMark *left,
                             const CpMark *right)
 {
-    for (size_t i = 0U; i < left->field_count; ++i) {
-        const CpMarkField *field = &m->left->fields[left->field_start + i];
-        const char *name = &m->left->text[field->name];
-        const char *before = &m->left->text[field->value];
-        const char *after = field_value(m->right, right, name);
-        if (after == NULL || !cp_text_is(before, after)) {
-            add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, before, after);
-        }
-    }
-    for (size_t i = 0U; i < right->field_count; ++i) {
-        const CpMarkField *field = &m->right->fields[right->field_start + i];
-        const char *name = &m->right->text[field->name];
-        if (field_value(m->left, left, name) == NULL) {
-            add_detail(m, CP_DIFF_OBJECT_FIELD, left, name, NULL,
-                       &m->right->text[field->value]);
-        }
-    }
+    compare_fields(m, left, right);
     if (left->state != right->state) {
         char before[CP_COMPARE_TEXT_CAP];
         char after[CP_COMPARE_TEXT_CAP];

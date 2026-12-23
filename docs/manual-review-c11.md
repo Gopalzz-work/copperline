@@ -180,6 +180,7 @@ This section records the additions of ticket #16. It does not claim approval.
 - **Accepted risk:** the hashes find accidental changes. They do not resist a person who makes a collision on purpose, and they do not show who reviewed an expectation.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with both, clang-tidy and Cppcheck with zero findings, the 25-mode `fuzz_replay`, a libFuzzer run of one minute for each of the four new modes, and 23 deliberate errors in the guards of the check, each found by a test.
 - **Correction 1:** the settings of the rules check, the fields and statements of the files, the comparison of the bytes of two saves, and the source without a record are in [the regression properties](agents/regression-properties.md). The readers got one more run of libFuzzer of one minute for each of the modes `rules-json`, `expectation` and `sheet-marks`. There is no new source file.
+- **Correction 2:** the state of a unit is that of its symbol and of the sheets above it, and a rule area that can change it stops the check. KiCad 10.0.8 showed that an area around a sheet symbol has no effect on the parts in the sheet. The loops over the sheets above a unit and over the fields of an object have the number of sheets and of fields as their limit. There is no new source file.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
 
 ## Human review record

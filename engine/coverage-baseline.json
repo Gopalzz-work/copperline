@@ -87,7 +87,7 @@
         "engine/src/schem_source.c": "2a94f3e5d5f6dc1898dcba4c9d7bb935b7af835be33b5991e1d9172d39ba820c",
         "engine/src/schem_values.c": "54495d1c941a7fceff68f57a3abfd9a2612505519fde738dbcc64a0602c9d7b1",
         "engine/src/symbol_children.c": "70745f3c9dfa66d65d8f996bddc5ddc26ef91a39ff6d1367bc9f0630d5136a79",
-        "engine/src/check.c": "5356c8756807da7d56cce1c747f059a1ca5667b846ff737958fba28a40bd7533",
+        "engine/src/check.c": "5542151e700ed66cb485b6e25e7b2b8f2e32b1bf3373882ad0bcebe0f9dcf8c8",
         "engine/src/check_cli.c": "1e6f96a842440a498ae43f744f4565487db1a04b4df5895f2cd5f9274ea2a57d",
         "engine/src/check_files.c": "99018db702636809dba25815ca428755385c417874bf0f280e5a7585bf08694b",
         "engine/src/check_report.c": "2d8bdd61a26c9f21f10cdd2491d4f563c60f3030e1ce3948af7648bb7cc05dc0",
@@ -101,7 +101,7 @@
         "engine/src/kicad_run.c": "e7036faa7b0c00bd8e9849f3d6df0de9ec9486231e0c9c608117aec9ca84a589",
         "engine/src/netlist_read.c": "512809092cc47259592dc4b1d54f7faa8c0563ffb14d737a32b7f0204e9a1580",
         "engine/src/schem_expect.c": "ea12e6a0ab43ca45ceef5cec659bcec30ae363d920f0c3944e166eb5a441092f",
-        "engine/src/sheet_marks.c": "7b12ceba5403abcf068879872d4f2f379bd4c665f9f4694db66e22cf4af0492c",
+        "engine/src/sheet_marks.c": "a786cc87fefac4bedd418d6f2e0dae5b667688ed56382f44ded5285e28551ce4",
         "engine/src/snapshot.c": "28dd6d89e20337c5e97dde724a9918ba719751f803a29fa35e6cb7f78e16366f",
         "engine/src/snapshot_compare.c": "f33fb4f1734c2c54b4f089b52d92225045286d2d97587275c4bd0814b857568b",
         "engine/src/xml_read.c": "829dae5a24be49abccb72412e51c645acdad0301b04833e9ba9dc3c61549f898"
