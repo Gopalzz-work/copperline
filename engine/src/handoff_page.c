@@ -148,7 +148,7 @@ static void number(CpSink *sink, unsigned long long value)
 static void head(const CpHandoff *h, CpSink *sink)
 {
     cp_sink_text(sink, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
-    cp_sink_text(sink, h->approved ? "" : "DRAFT ");
+    cp_sink_text(sink, h->mark ? "" : "DRAFT ");
     html(sink, h->review.inputs[CP_REVIEW_IN_DESIGN].path);
     cp_sink_text(sink, " handoff</title>\n<style>\n"
         "body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:75rem;padding:0 1rem;color:#1a1a1a;background:#fff}\n"
@@ -161,9 +161,9 @@ static void head(const CpHandoff *h, CpSink *sink)
 
 static void status(const CpHandoff *h, CpSink *sink)
 {
-    cp_sink_text(sink, h->approved ? "<p class=\"m a\">APPROVED. "
+    cp_sink_text(sink, h->mark ? "<p class=\"m a\">APPROVED. "
                                    : "<p class=\"m\">DRAFT. NOT APPROVED. ");
-    cp_sink_text(sink, h->approved
+    cp_sink_text(sink, h->mark
         ? "A person approved this exact manifest."
         : (h->complete
            ? "Each necessary file is here, and no result blocks the approval. A person must review and sign the exact manifest."
@@ -199,10 +199,13 @@ static void problems(const CpHandoff *h, CpSink *sink)
         cp_sink_text(sink, "</li>\n");
     }
     for (size_t i = 0U; i < h->review.input_count; ++i) {
-        if (cp_review_input_blocks(&h->review, i)) {
+        const char *problem = cp_review_input_problem(&h->review, i);
+        if (problem != NULL) {
             open_list(sink, &count, title);
             html(sink, h->review.inputs[i].path);
-            cp_sink_text(sink, ": made from another revision</li>\n");
+            cp_sink_text(sink, cp_text_is(problem, "check_not_passed")
+                ? ": this check did not pass</li>\n"
+                : ": made from another revision</li>\n");
         }
     }
     for (size_t i = 0U; i < h->review.row_count; ++i) {
@@ -256,19 +259,23 @@ static void first_files(const CpHandoff *h, CpSink *sink)
     cp_sink_text(sink, "</ul>\n");
 }
 
+const char *cp_handoff_decision_state(const CpHandoff *h)
+{
+    return h->mark ? "approved" : "open";
+}
+
 static void decisions(const CpHandoff *h, CpSink *sink)
 {
-    cp_sink_text(sink, "<h2>Decisions</h2>\n<div class=\"t\"><table>\n<tr><th>Item</th><th>Decision</th><th>Open risk</th><th>State</th><th>Person</th></tr>\n");
+    cp_sink_text(sink, "<h2>Decisions</h2>\n<p>In a draft, each decision is open here. <code>copperline review</code> shows the decisions of a person after that time.</p>\n<div class=\"t\"><table>\n<tr><th>Item</th><th>Decision</th><th>Open risk</th><th>State</th><th>Person</th></tr>\n");
     for (size_t i = 0U; i < h->review.item_count; ++i) {
         const CpReviewItem *item = &h->review.items[i];
-        const bool proved = (bool)(item->last != NULL
-                                   && item->last->authority.proved);
         cp_sink_text(sink, "<tr>");
         cell(sink, item->id);
         cell(sink, item->title);
         cell(sink, item->risk);
-        cell(sink, cp_review_item_state_name(item->state));
-        cell(sink, proved ? item->last->authority.person : "");
+        cell(sink, cp_handoff_decision_state(h));
+        cell(sink, h->mark && item->last != NULL
+            ? item->last->authority.person : "");
         cp_sink_text(sink, "</tr>\n");
     }
     cp_sink_text(sink, "</table></div>\n");
@@ -321,7 +328,7 @@ void cp_handoff_write_page(const CpHandoff *h, CpSink *sink)
     status(h, sink);
     problems(h, sink);
     first_files(h, sink);
-    cp_sink_text(sink, "<h2>How to check this package</h2>\n<p>Run <code>copperline check handoff &lt;this directory&gt;</code>. It calculates each digest, each result and the approval again. This page is only a copy of the state when the package was written.</p>\n");
+    cp_sink_text(sink, "<h2>How to check this package</h2>\n<p>Run <code>copperline check handoff &lt;this directory&gt;</code>. It calculates each digest, each result and the approval again. It also makes this page again and compares it.</p>\n");
     decisions(h, sink);
     matrix(h, sink);
     files(h, sink);

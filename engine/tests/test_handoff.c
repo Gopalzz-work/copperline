@@ -17,6 +17,10 @@ static CpHandoffList parsed; // NOLINT(cppcoreguidelines-avoid-non-const-global-
 static char text_buffer[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char other_buffer[MAX_TEXT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#define HASH "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define CHECK_REPORT(operation, ok, complete) "{\"schema\":\"copperline.schematic-check.v1\",\"operation\":\"" operation "\",\"ok\":" ok ",\"complete\":" complete ",\"verdict\":\"x\"}"
+static const char good_check[] = CHECK_REPORT("check_schematic", "true", "true");
+
 /* What the review file states. */
 typedef struct {
     /* The number of the input that is not there, or MADE. */
@@ -145,7 +149,8 @@ static const Input inputs[] = {{"p1", "part", "part.json", false},
     {"as", "assumptions", "assume.md", false},
     {"si", "simulation", "sim", false},
     {"tp", "test_points", "bom/tp.csv", true},
-    {"be", "bench_procedure", "bench.md", false}};
+    {"be", "bench_procedure", "bench.md", false},
+    {"sc", "schematic_check", "check.json", true}};
 enum { INPUTS = (int)(sizeof inputs / sizeof inputs[0]) };
 
 static void add_hash(CpText *out, const char *id, const char *hash) // NOLINT(bugprone-easily-swappable-parameters)
@@ -256,6 +261,7 @@ static void write_design(void)
         {"source/part.json", "part"}, {"source/bom/bom.csv", "bom"},
         {"source/bom/tp.csv", "points"}, {"source/assume.md", "assume"},
         {"source/bench.md", "bench"}, {"source/sim/report.json", "report"},
+        {"source/check.json", good_check},
         {"source/drawings/index.html", "index"},
         {"source/drawings/sheets/1.svg", "sheet"},
         {"source/amp/amp.kicad_pro", "{\"meta\":{\"version\":3}}"},
@@ -414,7 +420,9 @@ static void test_approved(void)
     write_file("final/part.json", "another part");
     refused(examine("final", true, true), CP_STATUS_GATE, "handoff_not_valid",
             "changed after approval");
-    check((bool)!handoff.approved, "approved", "changed");
+    check((bool)(!handoff.approved && handoff.review.item_count == 1U
+                 && handoff.review.items[0].state == CP_ITEM_SUPERSEDED),
+          "approved", "changed");
     refused(generate("final/amp.review.json", "no", true, true),
             CP_STATUS_GATE, "not_approved", "changed after approval");
     check((bool)(generate("final/amp.review.json", "late", false, true)
@@ -495,10 +503,148 @@ static void test_forged_list(void)
     remove_tree("out");
 }
 
+/* The digest of a text in a list. */
+static void replace_digest(const char *name)
+{
+    static char list[MAX_TEXT];
+    char path[CP_PATH_CAP];
+    char hash[CP_SHA256_CAP];
+    char old[CP_SHA256_CAP];
+    char package[CP_PATH_CAP];
+    path_of("out", package);
+    check(cp_path_join(path, package, name), "digest", name);
+    check(cp_project_file_hash(package, path, hash), "digest", name);
+    (void)cp_copy(list, sizeof list, read_file("out/" CP_HANDOFF_LIST));
+    const char *at = strstr(list, name);
+    at = at == NULL ? NULL : strstr(at, "\"sha256\":\"");
+    check((bool)(at != NULL), "digest", name);
+    if (at == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i + 1U < sizeof old; ++i) {
+        old[i] = at[10U + i];
+    }
+    old[sizeof old - 1U] = '\0';
+    write_file("out/" CP_HANDOFF_LIST, with(list, old, hash));
+}
+
+/* Only the wrong text is a problem, and its digest in the list is good. */
+static void test_forged_texts(void)
+{
+    static const char *const files[] = {CP_HANDOFF_PAGE, CP_HANDOFF_MATRIX,
+        CP_HANDOFF_DRAFT};
+    static const char *const edits[][2] = {
+        {"\"state\":\"open\",\"person\":null",
+         "\"state\":\"approved\",\"person\":\"test.person\""},
+        {"\"later\":[]", "\"later\":[\"R0/nominal/bench\"]"},
+        {"\"role\":\"part\"", "\"role\":\"evidence\""},
+        {"\"bytes\":4", "\"bytes\":5"}};
+    char original[CP_NAME_CAP];
+    write_design();
+    check((bool)(make("out") == CP_STATUS_OK), "forged text", "make");
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        remove_tree("out");
+        check((bool)(make("out") == CP_STATUS_OK), "forged text", files[i]);
+        char path[CP_PATH_CAP];
+        check((bool)(cp_copy(path, sizeof path, "out/")
+                     && cp_copy(&path[4], sizeof path - 4U, files[i])),
+              "forged text", "path");
+        write_file(path, "APPROVED. A person approved this exact manifest.");
+        replace_digest(files[i]);
+        has_problem("content_differs", files[i], "forged text");
+    }
+    remove_tree("out");
+    check((bool)(make("out") == CP_STATUS_OK), "forged text", "list");
+    for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
+        (void)cp_copy(original, sizeof original, edits[i][0]);
+        write_file("out/" CP_HANDOFF_LIST,
+                   with(read_file("out/" CP_HANDOFF_LIST), original,
+                        edits[i][1]));
+        has_problem("content_differs", CP_HANDOFF_LIST, edits[i][1]);
+        write_file("out/" CP_HANDOFF_LIST,
+                   with(read_file("out/" CP_HANDOFF_LIST), edits[i][1],
+                        original));
+    }
+    write_file("out/" CP_HANDOFF_LIST,
+               with(read_file("out/" CP_HANDOFF_LIST),
+                    "\"engine_version\":\"", "\"engine_version\":\"9"));
+    has_problem("other_version", handoff.list.engine, "other version");
+    remove_tree("out");
+    /* No other file can have the role of a file that Copperline writes. */
+    check((bool)(make("out") == CP_STATUS_OK), "forged text", "extra");
+    write_file("out/order.txt", "Order 100 boards.");
+    write_file("out/" CP_HANDOFF_LIST,
+               with(read_file("out/" CP_HANDOFF_LIST), "\"files\":[",
+                    "\"files\":[{\"path\":\"order.txt\",\"role\":\"derived\",\"id\":\"\",\"sha256\":\"" HASH "\",\"bytes\":17},"));
+    replace_digest("order.txt");
+    has_problem("file_not_in_review", "order.txt", "extra derived file");
+    remove_tree("out");
+}
+
+/* Names */
+
+static void test_names(void)
+{
+    static const char *const good[] = {"a", "a.b/c d/e-1_%.x", ".hidden",
+        "console.txt", "com.txt", "com10", "lpt/x", "nullx", "a/.b"};
+    static const char *const bad[] = {"", "/a", "a/", "a//b", "a<b", "a>b",
+        "a:b", "a\"b", "a|b", "a?", "*", "a\\b", "a\nb", "a.", "a ", "a./b",
+        "CON", "con.txt", "x/Aux.json", "nul", "PRN .txt", "com1", "LPT9.x",
+        "com0/a", ".."};
+    static CpHandoffFiles files;
+    Model m = good_model;
+    for (size_t i = 0U; i < sizeof good / sizeof good[0]; ++i) {
+        check(cp_handoff_name_ok(good[i]), "good name", good[i]);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)!cp_handoff_name_ok(bad[i]), "bad name", bad[i]);
+    }
+    files.count = 0U;
+    check(cp_handoff_add(&handoff, &files, "Ev/a.json", "x", "", HASH),
+          "names", "add");
+    check((bool)(cp_handoff_name_clashes(&files, "ev/a.json")
+                 && cp_handoff_name_clashes(&files, "Ev/A.json")
+                 && cp_handoff_name_clashes(&files, "ev")
+                 && cp_handoff_name_clashes(&files, "Ev/a.JSON/b")
+                 && !cp_handoff_name_clashes(&files, "Ev/a.json")
+                 && !cp_handoff_name_clashes(&files, "Ev/b.json")
+                 && !cp_handoff_name_clashes(&files, "Ev/a.jsonx")
+                 && !cp_handoff_name_clashes(&files, "Eva")), "names",
+          "clash");
+    /* Windows cannot have this file, so the review finds no file there. */
+    write_design();
+#ifndef _WIN32
+    write_file("source/aux.csv", "bom");
+    m.bom_path = "aux.csv";
+    record(&m);
+    refused(make("out"), CP_STATUS_INPUT, "name_not_portable", "device");
+    check((bool)(strstr(handoff.error.message, "aux.csv") != NULL
+                 && !exists("out")), "names", "message");
+#endif
+    /* One file has the role of one input only. */
+    m.bom_path = "assume.md";
+    record(&m);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "one file");
+    check((bool)(handoff.missing_count == 1U
+                 && cp_text_is(handoff.missing[0], "assumptions")), "names",
+          "one file with two roles");
+    remove_tree("out");
+    /* The drawings need their page. */
+    write_design();
+    remove_file("source/drawings/index.html");
+    record(&good_model);
+    refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "no index");
+    check((bool)(handoff.missing_count == 1U
+                 && cp_text_is(handoff.missing[0], "drawings")), "names",
+          "no index");
+    remove_tree("out");
+}
+
 static void test_missing(void)
 {
     static const char *const roles[] = {"part", "bom", "drawings",
-        "assumptions", "simulation", "test_points", "bench_procedure"};
+        "assumptions", "simulation", "test_points", "bench_procedure",
+        "schematic_check"};
     write_design();
     for (size_t i = 0U; i < (size_t)INPUTS; ++i) {
         Model m = good_model;
@@ -547,6 +693,37 @@ static void test_missing(void)
     remove_tree("out");
 }
 
+/* The schematic check has no row, and its failure blocks the package. */
+static void test_failed_check(void)
+{
+    static const char *const reports[] = {
+        CHECK_REPORT("check_schematic", "false", "true"),
+        CHECK_REPORT("check_schematic", "true", "false"),
+        CHECK_REPORT("check_rails", "true", "true"),
+        "{\"ok\":true,\"complete\":true}", "true", "[]", "", "x",
+        CHECK_REPORT("check_schematic", "true", "true") "x",
+        CHECK_REPORT("check_schematic", "false", "true,\"ok\":true"),
+        CHECK_REPORT("check_schematic", "\"true\"", "true")};
+    for (size_t i = 0U; i < sizeof reports / sizeof reports[0]; ++i) {
+        write_design();
+        write_file("source/check.json", reports[i]);
+        refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", reports[i]);
+        check((bool)(handoff.review.blocking_inputs == 1U
+                     && handoff.review.blocking == 0U
+                     && handoff.missing_count == 0U && !handoff.complete),
+              "failed check", reports[i]);
+        approve("out/amp.review.json");
+        refused(generate("out/amp.review.json", "no", true, true),
+                CP_STATUS_GATE, "not_approved", "approval of a failed check");
+        refused(examine("out", false, true), CP_STATUS_GATE,
+                "incomplete_handoff", reports[i]);
+        check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE),
+                            "check.json: this check did not pass") != NULL),
+              "failed check", "page");
+        remove_tree("out");
+    }
+}
+
 /* A failed or an old result never gives a complete package, and an approval of
  * a person does not change that. */
 static void test_blocked(void)
@@ -566,7 +743,7 @@ static void test_blocked(void)
     write_design();
     write_file("source/amp/amp.kicad_dru", "(version 1) ");
     refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "old");
-    check((bool)(handoff.review.blocking_inputs == 3U
+    check((bool)(handoff.review.blocking_inputs == 4U
                  && handoff.review.blocking == 1U), "blocked", "old inputs");
     check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE),
                         "bom/bom.csv: made from another revision") != NULL),
@@ -577,11 +754,12 @@ static void test_blocked(void)
     m.old = true;
     write_review(&m);
     refused(make("out"), CP_STATUS_GATE, "incomplete_handoff", "old list");
-    check((bool)(handoff.review.blocking_inputs == 3U
+    check((bool)(handoff.review.blocking_inputs == 4U
                  && handoff.review.blocking == 0U
                  && handoff.missing_count == 0U && !handoff.complete),
           "blocked", "only old inputs");
     remove_tree("out");
+    test_failed_check();
     /* No file with the evidence. */
     write_design();
     remove_file("source/sim/report.json");
@@ -629,9 +807,8 @@ static void test_output(void)
 
 /* The list */
 
-#define HASH "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define FILE_TEXT "{\"path\":\"a/b\",\"role\":\"part\",\"id\":\"\",\"sha256\":\"" HASH "\",\"bytes\":3}"
-#define LIST_TEXT "{\"schema\":\"copperline.handoff.v1\",\"review\":\"a.review.json\",\"project\":\"a\",\"manifest\":\"" HASH "\",\"mark\":\"draft\",\"complete\":true,\"scope\":\"x\",\"missing\":[],\"files\":[" FILE_TEXT "]}"
+#define LIST_TEXT "{\"schema\":\"copperline.handoff.v1\",\"engine_version\":\"1\",\"review\":\"a.review.json\",\"project\":\"a\",\"manifest\":\"" HASH "\",\"mark\":\"draft\",\"complete\":true,\"scope\":\"x\",\"missing\":[],\"files\":[" FILE_TEXT "]}"
 
 static bool parses(const char *text)
 {
@@ -689,6 +866,8 @@ static void test_cells(void)
     cell_is("10k", "10k,");
     cell_is("", ",");
     cell_is("a,b", "\"a,b\",");
+    cell_is("x;=1+1", "\"x;=1+1\",");
+    cell_is("x\t=1+1", "\"x\t=1+1\",");
     cell_is("say \"x\"", "\"say \"\"x\"\"\",");
     cell_is("a\nb", "\"a\nb\",");
     cell_is("=1+1", "'=1+1,");
@@ -703,14 +882,20 @@ static void test_cells(void)
 static void test_page(void)
 {
     write_design();
-    write_file("source/a<b&'c.md", "bench");
+    /* Windows cannot have a file with '<', so the text of the decision has it. */
+    write_file("source/a&'c.md", "bench");
     write_file("source/amp.review.json",
                with(read_file("source/amp.review.json"), "bench.md",
-                    "a<b&'c.md"));
-    (void)make("out");
-    check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE), "a<b") == NULL
-                 && strstr(text_buffer, "./a%3Cb%26%27c.md") != NULL
-                 && strstr(text_buffer, "a&lt;b&amp;") != NULL), "page",
+                    "a&'c.md"));
+    write_file("source/amp.review.json",
+               with(read_file("source/amp.review.json"), "\"items\":[]",
+                    "\"items\":[{\"id\":\"i\",\"title\":\"<script>x</script>\",\"risk\":\"<b>\\\"&\",\"inputs\":[\"p1\"],\"after\":[]}]"));
+    check((bool)(make("out") == CP_STATUS_OK), "page", "make");
+    check((bool)(strstr(read_file("out/" CP_HANDOFF_PAGE), "<script") == NULL
+                 && strstr(text_buffer, "<b>") == NULL
+                 && strstr(text_buffer, "./a%26%27c.md") != NULL
+                 && strstr(text_buffer, "&lt;b&gt;&quot;&amp;") != NULL
+                 && strstr(text_buffer, "&lt;script&gt;x") != NULL), "page",
           "escaped");
     remove_tree("out");
 }
@@ -738,6 +923,8 @@ int main(void)
     test_approved();
     test_changes();
     test_forged_list();
+    test_forged_texts();
+    test_names();
     test_missing();
     test_blocked();
     test_output();

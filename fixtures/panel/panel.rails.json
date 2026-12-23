@@ -636,6 +636,21 @@
       "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:b365788752ac0900"}
     },
     {
+      "requirement": "FLT-01",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:7cdbd07adeb933bc"}
+    },
+    {
+      "requirement": "FLT-02",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:03dd338aef81ee21"}
+    },
+    {
+      "requirement": "FLT-03",
+      "reason": "The stress check calculates the faults",
+      "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:4bc1fe505a7e4322"}
+    },
+    {
       "requirement": "MON-01",
       "reason": "ngspice calculates the monitors",
       "review": {"reviewer": "Synthetic reviewer", "date": "2026-12-23", "digest": "fnv1a64:202ab16d4b2707db"}

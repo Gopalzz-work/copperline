@@ -144,11 +144,17 @@ file(WRITE "${base}/copy/power.kicad_sch" "${text}\t(text \"Note of a person\"
 \t)
 )
 ")
+# KiCad writes the project file again and can add members to it. The rules stay.
+file(READ "${base}/copy/panel.kicad_pro" text)
+string(JSON text SET "${text}" net_settings classes 1 tuning_profile "\"\"")
+string(JSON text SET "${text}" net_settings classes 1 pcb_color
+  "\"rgba(0, 0, 0, 0.000)\"")
+file(WRITE "${base}/copy/panel.kicad_pro" "${text}")
 make_package("upgraded" ON "${panel}" "-DPROJECT=${base}/copy")
 expect_complete("upgraded")
 file(READ "${package}/handoff.json" list)
 foreach(i RANGE 2)
-  cp_json_assert_eq("${list}" "pending" "upgraded: decisions" decisions ${i}
+  cp_json_assert_eq("${list}" "open" "upgraded: decisions" decisions ${i}
     state)
 endforeach()
 cp_assert_absent("${package}/panel.decisions" "upgraded")

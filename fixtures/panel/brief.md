@@ -20,7 +20,7 @@ The panel operates from -20 degC to 60 degC. The junction of the regulator stays
 
 ## faults
 
-A reversed adapter, a surge and a discharge on the connector must not damage a part.
+A reversed adapter does not damage a part. The regulator takes -0.3 V at its input. A surge on the connector does not damage a part. The regulator takes 12 V at its input. A discharge on the connector does not damage a part. The controller takes -0.5 V at its input.
 
 ## supply
 

@@ -7,7 +7,7 @@
 #include "sha256.h"
 
 /* The bill of materials and the test points of a project, from the netlist that
- * KiCad exports. See docs/handoff.md. */
+ * KiCad exports. See docs/package.md. */
 #define CP_BOM_REPORT_SCHEMA "copperline.bom-report.v1"
 #define CP_BOM_FILE "bom.csv"
 #define CP_BOM_POINTS_FILE "test-points.csv"

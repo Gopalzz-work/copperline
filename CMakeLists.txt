@@ -339,6 +339,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -356,6 +357,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/handoff_check.c
   engine/src/handoff_collect.c
   engine/src/handoff_list.c
+  engine/src/handoff_names.c
   engine/src/handoff_page.c
   engine/src/handoff_report.c
   engine/src/handoff_cli.c
@@ -1669,7 +1671,7 @@ if(BUILD_TESTING)
     if(NOT _cp_real_kicad OR NOT _cp_real_ngspice OR NOT _cp_real_omc)
       message(FATAL_ERROR "COPPERLINE_HANDOFF_TESTS needs the tested KiCad, ngspice and OpenModelica.")
     endif()
-    set(_handoff_parts complete blocked)
+    set(_handoff_parts complete blocked edited)
     if(COPPERLINE_KICAD_EARLIER_CLI)
       list(APPEND _handoff_parts upgrade)
     endif()

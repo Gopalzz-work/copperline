@@ -1,3 +1,4 @@
+#include "copperline/copperline.h"
 #include "handoff_internal.h"
 #include "command_text.h"
 #include "text.h"
@@ -50,15 +51,14 @@ static void write_decisions(CpJsonWriter *w, const CpHandoff *h)
     cp_json_write_array(w, "decisions");
     for (size_t i = 0U; i < h->review.item_count; ++i) {
         const CpReviewItem *item = &h->review.items[i];
-        const bool proved = (bool)(item->last != NULL
-                                   && item->last->authority.proved);
+        const bool shown = (bool)(h->mark && item->last != NULL);
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "item", item->id);
-        cp_json_write_text(w, "state", cp_review_item_state_name(item->state));
-        cp_json_write_optional(w, "person", proved
+        cp_json_write_text(w, "state", cp_handoff_decision_state(h));
+        cp_json_write_optional(w, "person", shown
             ? item->last->authority.person : "");
-        cp_json_write_optional(w, "date", item->last == NULL
-            ? "" : item->last->decision.date);
+        cp_json_write_optional(w, "date", shown
+            ? item->last->decision.date : "");
         cp_json_write_end(w);
     }
     cp_json_write_end(w);
@@ -70,11 +70,12 @@ void cp_handoff_write_list(const CpHandoff *h, CpSink *sink)
     cp_json_write_init_sink(&w, sink);
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", CP_HANDOFF_SCHEMA);
+    cp_json_write_text(&w, "engine_version", COPPERLINE_VERSION);
     cp_json_write_text(&w, "review", h->review.name);
     cp_json_write_text(&w, "project",
                        h->review.inputs[CP_REVIEW_IN_DESIGN].path);
     cp_json_write_text(&w, "manifest", h->review.manifest);
-    cp_json_write_text(&w, "mark", h->approved ? "approved" : "draft");
+    cp_json_write_text(&w, "mark", h->mark ? "approved" : "draft");
     cp_json_write_bool(&w, "complete", h->complete);
     cp_json_write_text(&w, "scope", cp_handoff_scope);
     write_missing(&w, h);

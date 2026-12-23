@@ -87,11 +87,12 @@ static bool read_files(CpHandoffList *list)
 
 /* Document */
 
-/* The members that a check calculates again, and does not read. */
+/* The members that a check does not use. It makes the complete list again and
+ * compares the bytes, so a changed one is found there. */
 static bool is_other(const char *name)
 {
-    static const char *const names[] = {"scope", "summary", "missing",
-        "blocking", "decisions", "later"};
+    static const char *const names[] = {"scope", "missing", "blocking",
+        "decisions", "later"};
     size_t i = 0U;
     while (i < sizeof names / sizeof names[0] && !cp_text_is(name, names[i])) {
         i++;
@@ -127,12 +128,13 @@ static bool read_member(CpHandoffList *list, const TextMember *members,
 
 static bool read_document(CpHandoffList *list)
 {
-    enum { TEXTS = 5 };
+    enum { TEXTS = 6 };
     char schema[CP_NAME_CAP] = {0};
     char mark[CP_NAME_CAP] = {0};
     const unsigned all = (1U << (unsigned)TEXTS << 2U) - 1U;
     const TextMember members[TEXTS] = {
         {"schema", schema, sizeof schema},
+        {"engine_version", list->engine, sizeof list->engine},
         {"review", list->review, sizeof list->review},
         {"project", list->project, sizeof list->project},
         {"manifest", list->manifest, sizeof list->manifest},
@@ -164,6 +166,7 @@ bool cp_handoff_parse(const char *text, size_t length, CpHandoffList *list,
     list->review[0] = '\0';
     list->project[0] = '\0';
     list->manifest[0] = '\0';
+    list->engine[0] = '\0';
     list->approved = false;
     list->complete = false;
     if (cp_json_pull_init(&pull, text, length) && read_document(list)) {

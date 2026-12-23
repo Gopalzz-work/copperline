@@ -22,11 +22,16 @@ The [review file](review.md) is the only manifest. It names the project, the req
 | `library`, `project` | The libraries and each other file of the project | no |
 | `review`, `requirements` | The review file and the requirements | yes |
 | `part` | The evidence records of the parts | yes |
+| `schematic_check` | The report of `copperline check schematic` for this design | yes |
 | `bom`, `test_points` | The parts list and the test points | yes |
-| `drawings` | The [review drawings](review-drawings.md) | yes |
+| `drawings` | The [review drawings](review-drawings.md) with their `index.html` | yes |
 | `assumptions`, `bench_procedure` | What nobody proved, and the proposed measurements for a later board | yes |
 | `simulation` | The reports and inputs of the simulations | yes |
-| `constraints`, `model`, `profile`, `file`, `evidence` | Each other input and each evidence file | no |
+| `check`, `constraints`, `model`, `profile`, `file`, `evidence` | Each other input and each evidence file | no |
+
+A file has the role of the first input that names it. So one file cannot be, for example, the assumptions and the simulation.
+
+A person can open the package on another system. So a name that Windows cannot have is refused (`name_not_portable`): `<`, `>`, `:`, `"`, `|`, `?`, `*` or `\` in a name, a name of a device such as `aux.json`, a dot or a space at the end, and two names that differ only in the capital letters `A` to `Z`.
 
 Copperline adds four files. The review cannot name a file with such a name (`reserved_name`).
 
@@ -45,7 +50,8 @@ The drawings always say "DRAFT, NOT APPROVED", because a drawing cannot know the
 
 - Each necessary role has a file.
 - No mandatory requirement with a check for the schematic stage is open or failed, except with a valid waiver.
-- The parts list, the drawings and the test points are from this exact design and this KiCad version (`made_from` in [the review file](review.md#review-file)).
+- The check of the schematic passed, and also each other report with the kind `check` or `constraints`. No requirement must name them, and nobody can waive them.
+- The check of the schematic, the parts list, the drawings and the test points are from this exact design and this KiCad version (`made_from` in [the review file](review.md#review-file)).
 - The history of the decisions has no damage.
 
 `generate handoff` also writes an incomplete package, so a person can see what is missing. It then exits with 3 (`incomplete_handoff`), the reports have `complete: false`, and `missing` and `blocking` have the reasons. With `--require approved`, it writes nothing without a valid approval of this exact manifest.
@@ -58,7 +64,7 @@ Copperline writes to `<name>.copperline-stage`, reads each copy again, and gives
 
 ## Examine a package
 
-`check handoff` calculates everything again: the digest of each file, the files that the review names, the state of each requirement, and the signatures. It does not trust `handoff.json`.
+`check handoff` calculates everything again: the digest of each file, the files that the review names, the state of each requirement, and the signatures. It also makes `HANDOFF.html`, `requirements-matrix.csv`, the text of the draft and `handoff.json` again and compares the bytes. So a changed text is found, also if somebody wrote its new digest in the list.
 
 | `problems[].reason` | Meaning |
 | --- | --- |
@@ -66,6 +72,8 @@ Copperline writes to `<name>.copperline-stage`, reads each copy again, and gives
 | `file_not_listed`, `file_not_in_review` | The list and the review do not name the same files |
 | `unknown_file`, `unreadable_directory` | The package has a file that nobody listed |
 | `manifest_changed`, `list_differs` | The list is from another revision, or it says something else than the review |
+| `content_differs` | A file that Copperline wrote does not say what the review says. This is examined only if there is no other problem. |
+| `other_version` | Another version of Copperline wrote the package, so its texts cannot be compared. Use that version, or write a new package. |
 | `history_damaged` | A decision is missing, or it changed |
 | `approval_not_valid` | The mark says "approved", but no valid signature covers this manifest |
 | `review_not_valid` | The review file cannot be read. Unknown files are then not searched. |
@@ -74,8 +82,10 @@ Copperline writes to `<name>.copperline-stage`, reads each copy again, and gives
 | --- | --- |
 | 0 | Complete and unchanged. The mark can be a draft. |
 | 1 | Internal error, or the output cannot be written |
-| 2 | Invalid input, for example `invalid_destination`, `destination_exists`, `staging_exists`, `missing_package` or `missing_input` |
+| 2 | Invalid input, for example `invalid_destination`, `destination_exists`, `staging_exists`, `missing_package`, `missing_input`, `reserved_name` or `name_not_portable` |
 | 3 | `incomplete_handoff`, `not_approved`, `handoff_not_valid`, `missing_list`, `invalid_list` or `history_damaged` |
+
+The page and the list of a draft show each decision as `open`, because the approvers are not the same on each computer. `copperline review` shows the decisions. After a waiver, write a new package, because a waiver changes the matrix.
 
 A signature in the package adds a file to `<name>.decisions/`, and nothing else changes. The check permits these files, because the history protects itself. After the signature the package still has the mark of a draft. Write the approved package with `generate handoff <package>/<name>.review.json --output <new-directory> --require approved`.
 
@@ -104,7 +114,8 @@ A signature in the package adds a file to `<name>.decisions/`, and nothing else 
 - The reports of KiCad and of the simulators can have the paths of temporary files. On Windows, such a path can have the name of the user. Read the files in `evidence/` before you give a package to other persons.
 - The package has the evidence, and not the programs. To repeat a simulation, install the versions in the reports.
 - The installed libraries of KiCad are not in the package. The toolchain record has their fingerprints, and each sheet has a copy of its symbols.
-- `check handoff` proves that the files are those of the manifest. It does not prove that the circuit works.
+- `check handoff` proves that the files are those of the manifest. It does not prove that the circuit works. A person who can sign can also sign a bad design.
+- Names are compared without the capital letters `A` to `Z` only. Two names that differ in another capital letter, for example `Ä`, are not found.
 
 ## Tests
 
@@ -114,7 +125,8 @@ A signature in the package adds a file to `<name>.decisions/`, and nothing else 
 | `installed_handoff` | The installed commands without KiCad: parts list, each blocked package, an interrupted copy, arguments. No agent can sign. |
 | `real_handoff_complete` | `fixtures/panel` with the real KiCad, ngspice and OpenModelica: brief to package, replay at another place without these programs, the same reports through MCP, one edit with its undo, an interrupted copy |
 | `real_handoff_blocked` | The same with an old stock response, a failed start of the supply and a missing model |
+| `real_handoff_edited` | A person changed a value and a net class that no requirement names. The package is not complete. |
 | `real_handoff_upgrade` | K1 to K4 on `fixtures/panel`, and a package of the upgraded project without a decision |
 | `fuzz_replay` | The reader of `handoff.json` (`handoff-json`) |
 
-The three real tests need `-DCOPPERLINE_HANDOFF_TESTS=ON`. The last one also needs `-DCOPPERLINE_KICAD_EARLIER_CLI=<kicad-cli 10.0.8>`. `.github/checks/engine-handoff.sh` runs them without a network.
+The four real tests need `-DCOPPERLINE_HANDOFF_TESTS=ON`. The last one also needs `-DCOPPERLINE_KICAD_EARLIER_CLI=<kicad-cli 10.0.8>`. `.github/checks/engine-handoff.sh` runs them without a network.

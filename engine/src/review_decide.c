@@ -85,7 +85,7 @@ static bool approval_ok(CpReview *review, const CpDecision *d)
     for (size_t i = 0U; i < review->input_count; ++i) {
         if (cp_review_input_blocks(review, i)) {
             return refuse(review, CP_STATUS_GATE, "approval_blocked",
-                "The schematic cannot be approved while an input was made from another revision. Make this file again. Its name follows.",
+                "The schematic cannot be approved while an input was made from another revision, or while a check did not pass. Correct the design, and make this file again. Its name follows.",
                 review->inputs[i].id);
         }
     }

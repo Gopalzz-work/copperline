@@ -31,7 +31,7 @@ static bool is_formula(const char *text)
 
 void cp_csv_cell(CpSink *sink, const char *text, bool last)
 {
-    const bool quoted = has_one_of(text, ",\"\r\n");
+    const bool quoted = has_one_of(text, ",;\t\"\r\n");
     cp_sink_text(sink, quoted ? "\"" : "");
     cp_sink_text(sink, is_formula(text) ? "'" : "");
     for (size_t i = 0U; text[i] != '\0'; ++i) {

@@ -39,6 +39,7 @@ void cp_handoff_start(CpHandoff *h, bool generate)
     h->judged = false;
     h->complete = false;
     h->approved = false;
+    h->mark = false;
     h->written = false;
     cp_error_clear(&h->error);
 }
@@ -48,36 +49,6 @@ static bool limit(CpHandoff *h)
     return cp_handoff_refuse(h, CP_STATUS_INPUT, "limit_exceeded",
         "The review names too many files, or a path is too long.",
         "Remove the inputs that no result and no item needs, and run the command again.");
-}
-
-static int lower(char c)
-{
-    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
-}
-
-/* True if the text starts with this word, in capital or small letters. Return
- * the place after it in end. */
-static bool starts_as(const char *text, const char *word, size_t *end) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    size_t i = 0U;
-    while (word[i] != '\0' && lower(text[i]) == lower(word[i])) {
-        i++;
-    }
-    *end = i;
-    return (bool)(word[i] == '\0');
-}
-
-bool cp_handoff_is_derived(const char *path)
-{
-    static const char *const names[] = {CP_HANDOFF_LIST, CP_HANDOFF_PAGE,
-        CP_HANDOFF_MATRIX, CP_HANDOFF_DRAFT};
-    bool found = false;
-    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
-        size_t end = 0U;
-        found = (bool)(found || (starts_as(path, names[i], &end)
-                                 && (path[end] == '\0' || path[end] == '/')));
-    }
-    return found;
 }
 
 bool cp_handoff_decisions(const CpReview *review, char out[CP_NAME_CAP])
@@ -118,6 +89,19 @@ bool cp_handoff_add(CpHandoff *h, CpHandoffFiles *files, const char *path, // NO
     return true;
 }
 
+static bool refuse_name(CpHandoff *h, const char *path)
+{
+    char message[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, "Windows cannot have this file with its name, or it cannot have it together with another file whose name differs only in capital letters: ");
+    cp_text_add(&text, path);
+    return cp_handoff_refuse(h, CP_STATUS_INPUT, "name_not_portable",
+        text.failed ? "A file of the review has a name that Windows cannot have."
+                    : message,
+        "Give this file another name, change the review file, and run the command again.");
+}
+
 /* A file of the review. The names of the derived files and the decisions have
  * another meaning in a package. */
 static bool take(CpHandoff *h, const char *path, const char *role, // NOLINT(bugprone-easily-swappable-parameters)
@@ -131,11 +115,14 @@ static bool take(CpHandoff *h, const char *path, const char *role, // NOLINT(bug
         return limit(h);
     }
     if (cp_handoff_is_derived(path)
-        || (starts_as(path, decisions, &end)
+        || (cp_handoff_starts_as(path, decisions, &end)
             && (path[end] == '\0' || path[end] == '/'))) {
         return cp_handoff_refuse(h, CP_STATUS_INPUT, "reserved_name",
             "The review names a file with a name that Copperline uses in a package: " CP_HANDOFF_LIST ", " CP_HANDOFF_PAGE ", " CP_HANDOFF_MATRIX ", " CP_HANDOFF_DRAFT " or the directory of the decisions.",
             "Give this file another name, change the review file, and run the command again.");
+    }
+    if (!cp_handoff_name_ok(path) || cp_handoff_name_clashes(&h->files, path)) {
+        return refuse_name(h, path);
     }
     const size_t before = h->files.count;
     if (!cp_handoff_add(h, &h->files, path, role, id, hash)) {
@@ -238,30 +225,32 @@ static bool take_evidence(CpHandoff *h)
 
 /* Roles */
 
-static bool has_role(const CpHandoff *h, const char *role) // NOLINT(bugprone-easily-swappable-parameters)
+/* A directory of drawings needs the page that shows them. */
+static bool is_role_file(const CpHandoffFile *file, const char *role)
 {
-    for (size_t i = 0U; i < h->files.count; ++i) {
-        if (cp_text_is(h->files.files[i].role, role)) {
-            return true;
-        }
+    return (bool)(cp_text_is(file->role, role)
+                  && (!cp_text_is(role, CP_REVIEW_KIND_DRAWINGS)
+                      || ends_with(file->path, "/index.html")));
+}
+
+/* A file has the role of the first input that names it. So one file cannot be
+ * the assumptions and the simulation. */
+static bool has_role(const CpHandoff *h, const char *role)
+{
+    size_t i = 0U;
+    while (i < h->files.count && !is_role_file(&h->files.files[i], role)) {
+        i++;
     }
-    /* Two inputs can name one file. */
-    for (size_t i = (size_t)CP_REVIEW_IN_COUNT; i < h->review.input_count;
-         ++i) {
-        if (cp_text_is(h->review.inputs[i].kind, role)) {
-            return true;
-        }
-    }
-    return false;
+    return (bool)(i < h->files.count);
 }
 
 static void judge(CpHandoff *h)
 {
     static const char *const needed[CP_HANDOFF_ROLES] = {"sheet", "settings",
-        "rules", "toolchain", "part", CP_REVIEW_KIND_BOM,
-        CP_REVIEW_KIND_DRAWINGS, CP_REVIEW_KIND_ASSUMPTIONS,
-        CP_REVIEW_KIND_SIMULATION, CP_REVIEW_KIND_TEST_POINTS,
-        CP_REVIEW_KIND_BENCH};
+        "rules", "toolchain", "part", CP_REVIEW_KIND_SCHEMATIC,
+        CP_REVIEW_KIND_BOM, CP_REVIEW_KIND_DRAWINGS,
+        CP_REVIEW_KIND_ASSUMPTIONS, CP_REVIEW_KIND_SIMULATION,
+        CP_REVIEW_KIND_TEST_POINTS, CP_REVIEW_KIND_BENCH};
     h->missing_count = 0U;
     for (size_t i = 0U; i < (size_t)CP_HANDOFF_ROLES; ++i) {
         if (!has_role(h, needed[i])) {
@@ -275,6 +264,7 @@ static void judge(CpHandoff *h)
                          && !h->review.log.damaged
                          && cp_review_has_gate(&h->review));
     h->approved = (bool)(h->complete && h->review.approved);
+    h->mark = h->approved;
 }
 
 bool cp_handoff_collect(CpHandoff *h)

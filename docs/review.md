@@ -47,9 +47,10 @@ All paths are relative to the directory of the review file and stay in it. Links
 }
 ```
 
-- `kind` is `part`, `profile`, `model`, `library`, `file`, `evidence`, `bom`, `drawings`, `assumptions`, `simulation`, `constraints`, `test_points` or `bench_procedure`. [The package of a design](handoff.md) needs some of them.
+- `kind` is `part`, `profile`, `model`, `library`, `file`, `evidence`, `bom`, `drawings`, `assumptions`, `simulation`, `constraints`, `test_points`, `bench_procedure`, `schematic_check` or `check`. [The package of a design](package.md) needs some of them.
 - `path` is a file or a directory. The digest of a directory has the hash and the name of each file in it, as for `design`. An empty directory is refused.
-- `made_from` states the inputs from which a file was made, with their hashes at that time. It can name `requirements`, `design`, `toolchain` and earlier inputs. A `bom`, `drawings` and `test_points` need it, with `design` and `toolchain`. Each other input can have it. If a hash is different now, the input is old, and it blocks the approval.
+- `made_from` states the inputs from which a file was made, with their hashes at that time. It can name `requirements`, `design`, `toolchain` and earlier inputs. A `bom`, `drawings`, `test_points` and `schematic_check` need it, with `design` and `toolchain`. Each other input can have it. If a hash is different now, the input is old, and it blocks the approval.
+- A `schematic_check` is the JSON report of `copperline check schematic`, a `constraints` is the one of `copperline generate constraints`, and a `check` is the one of each other `copperline check`. Its `ok` and `complete` must be `true`. If they are not, or if the file is not such a report, the input blocks the approval (`"problem": "check_not_passed"`). The limit is 4 MiB.
 - Three inputs always exist. `requirements` is the requirements file. `design` is each project file except those in [Files that `design` does not have](#files-that-design-does-not-have). `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
 - `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. A claim has no value to compare, so an `outcome` needs `claim_sha256` of the report in this member. It also covers the limits. Thus an `outcome` gives `stale_requirement` after a changed limit, and a person must state it again.
@@ -110,7 +111,7 @@ The first reason that applies is in the report:
 A failure is `not_checked` when its evidence is not current. The measured value stays in the report.
 Requirements that are not valid give an error and no rows. Without a mandatory requirement for the schematic stage, nothing is checked, and the revision is a draft.
 
-An input with an old `made_from` blocks the approval too. A waiver is for a row, so it does not accept an old input: make the file again.
+An input with an old `made_from`, or a check that did not pass, blocks the approval too. A waiver is for a row, so it does not accept such an input: correct the design and make the file again.
 
 A row of a mandatory requirement with a method for the schematic stage blocks the approval while it is `fail` or `not_checked`. Rows for a later stage are in the report with `"due": "production"` and do not block.
 
@@ -153,7 +154,7 @@ The item `schematic` is after each other item.
 | 1, 7 | An internal error, or an error of the environment |
 
 - `complete` is false when there is no manifest. Then there are no items and rows, and `error` has the reason.
-- `inputs` has each input with its kind, its current hash and `made_from` with the recorded and the current hash of each source.
+- `inputs` has each input with its kind, its current hash and `made_from` with the recorded and the current hash of each source. `problem` is `made_from_changed` or `check_not_passed` for an input that blocks.
 - `blocking` has each item, each row and each input that prevents the approval. `later` has the checks for the production stage.
 - An item has its `decision`. `person` and `key` are there only with a proof. `claimed_reviewer` is the name in the record.
 - `changed_inputs` of a `superseded` item has each input with another hash than a result recorded. A record has no hashes of inputs, so this is `null` when no result shows the change.

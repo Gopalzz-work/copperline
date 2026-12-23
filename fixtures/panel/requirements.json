@@ -180,6 +180,75 @@
       "mandatory": true
     },
     {
+      "id": "FLT-01",
+      "sources": [{"reference": "brief#faults", "excerpt": "A reversed adapter does not damage a part. The regulator takes -0.3 V at its input."}],
+      "subject": "V5",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": -0.3, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "input", "min": -5.25, "max": -4.75, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:reversed-adapter", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "FLT-02",
+      "sources": [{"reference": "brief#faults", "excerpt": "A surge on the connector does not damage a part. The regulator takes 12 V at its input."}],
+      "subject": "V5",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "max": {"value": 12, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "surge", "min": 48, "max": 48, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:surge", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
+      "id": "FLT-03",
+      "sources": [{"reference": "brief#faults", "excerpt": "A discharge on the connector does not damage a part. The controller takes -0.5 V at its input."}],
+      "subject": "HOST_TX",
+      "measurement": "steady_state_voltage",
+      "limits": {
+        "min": {"value": -0.5, "unit": "V"}
+      },
+      "operating_points": [
+        {
+          "point": "worst_case",
+          "conditions": [
+            {"name": "contact_discharge", "min": 8000, "max": 8000, "unit": "V"},
+            {"name": "ambient", "min": -20, "max": 60, "unit": "degC"}
+          ]
+        }
+      ],
+      "verification": [
+        {"name": "copperline:check-stress", "kind": "calculation", "required_at": ["schematic"]},
+        {"name": "bench:discharge", "kind": "bench", "required_at": ["production"]}
+      ],
+      "mandatory": true
+    },
+    {
       "id": "SUP-01",
       "sources": [
         {

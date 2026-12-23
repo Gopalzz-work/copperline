@@ -2,7 +2,7 @@
 
 Ticket [#27](https://github.com/Gopalzz-work/copperline/issues/27). A person examines the package of [the example panel](../fixtures/panel/README.md) in KiCad, makes one edit, and signs the exact version. An agent cannot do these steps and must not fill the records at the end.
 
-**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. Every other step of the workflow is automatic.
+**You need:** Windows with KiCad 10, `copperline.exe`, and the package directory `handoff`. A hosted run of the checks has both: the artifact `windows-engine-Release` has the program, and `engine-handoff` has the package. Every other step of the workflow is automatic.
 
 The example is synthetic. Your signature says that you examined this schematic package. It gives no permission to make a board, to order parts or to publish something.
 
@@ -19,7 +19,7 @@ The example is synthetic. Your signature says that you examined this schematic p
 
 1. Copy the directory `handoff\panel` to your desktop. Do not work in the package.
 2. Open `panel.kicad_pro` in the copy, and open the schematic.
-3. On the sheet `POWER`, add a text, for example "Reviewed in KiCad". Move one part a little if you want. Do not change a value or a connection, because the calculations are for the present values.
+3. On the sheet `POWER`, add a text, for example "Reviewed in KiCad". Do not move a part, because a wire can stay behind. Do not change a value or a connection: the check of the schematic finds that, and then the package is not complete.
 4. Save, close KiCad, and give the directory back.
 
 A new package is then made from your files:
@@ -63,9 +63,11 @@ Then write the approved package:
 | Replay of the calculations from the package only, without KiCad, a simulator, a provider or a network | `real_handoff_complete` |
 | Old stock response and failed measurement. The package says incomplete. | `real_handoff_blocked` |
 | Missing model. There is no package. | `real_handoff_blocked` |
-| Changed approved file, and an approval of an earlier revision | `real_handoff_complete`, `unit_handoff` |
+| A person changed a value or a rule that no requirement names. The package says incomplete. | `real_handoff_edited` |
+| Forged page, list or mark | `unit_handoff`, `installed_handoff` |
+| Changed approved file, and an approval of an earlier revision | `unit_handoff` with an invented approver (`superseded`) |
 | Interrupted copy | `real_handoff_complete`, `installed_handoff` |
-| An agent cannot sign | `installed_handoff`, `unit_authority_faults` |
+| An agent cannot sign, and a record without a signature is not an approval | `unit_authority_faults`, `installed_handoff`, `real_handoff_complete` |
 | K1 to K4 with two real KiCad releases | `real_handoff_upgrade` |
 
 ### K1 to K4 on the example

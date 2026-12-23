@@ -20,18 +20,26 @@ bool cp_review_row_blocks(const CpReviewRow *row)
                   && row->state != CP_EVIDENCE_WAIVED);
 }
 
-bool cp_review_input_blocks(const CpReview *review, size_t input)
+const char *cp_review_input_problem(const CpReview *review, size_t input)
 {
     if (review == NULL || input >= review->input_count) {
-        return false;
+        return NULL;
     }
     const CpReviewInput *from = &review->inputs[input];
+    if (from->failed) {
+        return "check_not_passed";
+    }
     size_t i = 0U;
     while (i < from->use_count
            && !cp_review_use_is_stale(review, &from->uses[i])) {
         i++;
     }
-    return (bool)(i < from->use_count);
+    return i < from->use_count ? "made_from_changed" : NULL;
+}
+
+bool cp_review_input_blocks(const CpReview *review, size_t input)
+{
+    return (bool)(cp_review_input_problem(review, input) != NULL);
 }
 
 bool cp_review_has_gate(const CpReview *review)

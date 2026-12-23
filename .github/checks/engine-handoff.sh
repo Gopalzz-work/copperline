@@ -38,7 +38,7 @@ tree="$(git rev-parse "HEAD^{tree}")"
 options=(-DCMAKE_BUILD_TYPE=Release -DCOPPERLINE_REAL_KICAD_TESTS=ON
   -DCOPPERLINE_REAL_NGSPICE_TESTS=ON -DCOPPERLINE_REAL_OMC_TESTS=ON
   -DCOPPERLINE_HANDOFF_TESTS=ON)
-required=(real_handoff_complete real_handoff_blocked)
+required=(real_handoff_complete real_handoff_blocked real_handoff_edited)
 environment=(env)
 if [[ -n "$earlier" ]]; then
   options+=("-DCOPPERLINE_KICAD_EARLIER_CLI=$earlier/usr/bin/kicad-cli")

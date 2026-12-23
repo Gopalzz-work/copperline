@@ -14,6 +14,7 @@ static CpProjectFiles project_files; // NOLINT(cppcoreguidelines-avoid-non-const
 static char file_text[CP_REVIEW_MAX_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpContext sheets; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpJsonPull project_text; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char check_text[CP_REVIEW_MAX_CHECK_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool refuse(CpReview *review, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *name)
@@ -330,10 +331,30 @@ static bool read_requirements(CpReview *review)
     return true;
 }
 
+/* The digest and the result come from the same bytes. */
+static bool read_check(CpReview *review, const char *path, CpReviewInput *input)
+{
+    size_t length = 0U;
+    if (cp_project_read_bounded(review->root, path, check_text,
+                                (size_t)CP_REVIEW_MAX_CHECK_BYTES, &length)
+        != CP_READ_OK) {
+        return refuse(review, "unreadable_input",
+            "The report of a check is not a file that can be read, or it is larger than 4 MiB.",
+            input->path);
+    }
+    hash_text(check_text, length, input->hash);
+    input->failed = (bool)!cp_review_check_passed(input->kind, check_text,
+                                                  length);
+    return true;
+}
+
 /* An input can be a directory, for example the drawings. Its digest has the hash
  * and the name of each file. */
 static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
 {
+    if (cp_review_is_check_kind(input->kind)) {
+        return read_check(review, path, input);
+    }
     if (cp_platform_path_kind(path) == CP_FS_DIR) {
         if (!cp_project_files_read(path, &project_files, &review->error)) {
             return false;

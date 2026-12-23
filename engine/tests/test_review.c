@@ -1252,6 +1252,48 @@ static void test_made_from(void)
     check((bool)(review.blocking_inputs == 1U), "made from", "other KiCad");
 }
 
+/* Only the report of a complete check that passed is good, and only for its
+ * kind. */
+static void test_check_reports(void)
+{
+    static const struct {
+        const char *kind;
+        const char *operation;
+        bool good;
+    } cases[] = {{"check", "check_rails", true},
+        {"check", "check_schematic", true},
+        {"check", "generate_constraints", false},
+        {"schematic_check", "check_schematic", true},
+        {"schematic_check", "check_rails", false},
+        {"constraints", "generate_constraints", true},
+        {"constraints", "check_rails", false}};
+    static const char *const bad[] = {
+        "{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true}",
+        "{\"schema\":\"other.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}",
+        "{\"x\":{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}}",
+        "{\"schema\":1,\"operation\":\"check_x\",\"ok\":true,\"complete\":true}"};
+    char text[256];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpText out;
+        cp_text_init(&out, text, sizeof text);
+        cp_text_add(&out, "{\"more\":[{\"ok\":false}],\"ok\":true,\"complete\":true,\"schema\":\"copperline.x\",\"operation\":\"");
+        cp_text_add(&out, cases[i].operation);
+        cp_text_add(&out, "\"}");
+        check((bool)(cp_review_is_check_kind(cases[i].kind)
+                     && cp_review_check_passed(cases[i].kind, text,
+                                               strlen(text)) == cases[i].good),
+              "check report", cases[i].kind);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)!cp_review_check_passed("check", bad[i], strlen(bad[i])),
+              "check report", bad[i]);
+    }
+    check((bool)(!cp_review_is_check_kind("evidence")
+                 && !cp_review_check_passed(NULL, "{}", 2U)
+                 && !cp_review_check_passed("check", NULL, 0U)),
+          "check report", "nothing");
+}
+
 /* An input can be a directory. */
 static void test_directory(void)
 {
@@ -3172,6 +3214,7 @@ int main(void)
     test_nothing();
     test_format();
     test_made_from();
+    test_check_reports();
     test_directory();
     test_transaction();
     test_find();

@@ -262,6 +262,7 @@ static bool is_made_kind(const char *kind)
 {
     return (bool)(cp_text_is(kind, CP_REVIEW_KIND_BOM)
                   || cp_text_is(kind, CP_REVIEW_KIND_DRAWINGS)
+                  || cp_text_is(kind, CP_REVIEW_KIND_SCHEMATIC)
                   || cp_text_is(kind, CP_REVIEW_KIND_TEST_POINTS));
 }
 
@@ -271,7 +272,7 @@ static bool read_kind(const Loader *l, int node, CpReviewInput *input)
         "file", "evidence", CP_REVIEW_KIND_BOM, CP_REVIEW_KIND_DRAWINGS,
         CP_REVIEW_KIND_ASSUMPTIONS, CP_REVIEW_KIND_SIMULATION,
         CP_REVIEW_KIND_CONSTRAINTS, CP_REVIEW_KIND_TEST_POINTS,
-        CP_REVIEW_KIND_BENCH};
+        CP_REVIEW_KIND_BENCH, CP_REVIEW_KIND_SCHEMATIC, CP_REVIEW_KIND_CHECK};
     const size_t count = sizeof kinds / sizeof kinds[0];
     size_t kind = 0U;
     if (!read_text(l, node, "kind", input->kind, sizeof input->kind)) {
@@ -282,7 +283,7 @@ static bool read_kind(const Loader *l, int node, CpReviewInput *input)
     }
     return (bool)(kind < count
         || fail(l, cp_json_tree_member(l->tree, node, "kind"),
-            "The kind must be part, profile, model, library, file, evidence, bom, drawings, assumptions, simulation, constraints, test_points or bench_procedure."));
+            "The kind must be part, profile, model, library, file, evidence, bom, drawings, assumptions, simulation, constraints, test_points, bench_procedure, schematic_check or check."));
 }
 
 /* A file that KiCad helps to make depends on the design and on the KiCad
@@ -293,7 +294,7 @@ static bool read_made_from(const Loader *l, int node, CpReviewInput *input)
     const bool made = is_made_kind(input->kind);
     if (cp_json_tree_member(l->tree, node, "made_from") < 0) {
         return (bool)(!made || fail(l, node,
-            "An input of the kind bom, drawings or test_points needs the member 'made_from' with the inputs 'design' and 'toolchain'."));
+            "An input of the kind bom, drawings, test_points or schematic_check needs the member 'made_from' with the inputs 'design' and 'toolchain'."));
     }
     if (!read_uses(l, node, "made_from", input->id, input->uses,
                    &input->use_count)) {

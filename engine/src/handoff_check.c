@@ -1,4 +1,5 @@
 #include "handoff_internal.h"
+#include "copperline/copperline.h"
 #include "inspect.h"
 #include "text.h"
 
@@ -62,6 +63,15 @@ static void check_listed(CpHandoff *h)
     }
 }
 
+/* No other file can have the role "derived". */
+static bool is_derived_entry(const CpHandoffFile *file)
+{
+    return (bool)(cp_text_is(file->role, CP_HANDOFF_DERIVED)
+                  && (cp_text_is(file->path, CP_HANDOFF_PAGE)
+                      || cp_text_is(file->path, CP_HANDOFF_MATRIX)
+                      || cp_text_is(file->path, CP_HANDOFF_DRAFT)));
+}
+
 /* The review and the list must name the same files. */
 static void compare_lists(CpHandoff *h)
 {
@@ -74,7 +84,7 @@ static void compare_lists(CpHandoff *h)
     }
     for (size_t i = 0U; i < h->list.files.count; ++i) {
         const CpHandoffFile *file = &h->list.files.files[i];
-        if (!cp_text_is(file->role, CP_HANDOFF_DERIVED)
+        if (!is_derived_entry(file)
             && cp_handoff_find(&h->files, file->path) == h->files.count) {
             cp_handoff_problem(h, "file_not_in_review", file->path);
         }
@@ -200,6 +210,36 @@ static void check_claims(CpHandoff *h)
     }
 }
 
+static bool compare_derived(CpHandoff *h, const char *name, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *hash)
+{
+    char path[CP_PATH_CAP];
+    char found[CP_SHA256_CAP];
+    (void)length;
+    if (!cp_path_join(path, h->root, name)
+        || !cp_project_file_hash(h->root, path, found)
+        || !cp_text_is(found, hash)) {
+        cp_handoff_problem(h, "content_differs", name);
+    }
+    return true;
+}
+
+/* A person reads the page and the matrix, and the digests in the list do not
+ * protect them. So make each of them again. A package with another problem is
+ * already refused, and its derived files would differ too. */
+static bool check_derived(CpHandoff *h)
+{
+    if (h->problem_count > 0U) {
+        return true;
+    }
+    if (!cp_text_is(h->list.engine, COPPERLINE_VERSION)) {
+        cp_handoff_problem(h, "other_version", h->list.engine);
+        return true;
+    }
+    h->mark = h->list.approved;
+    return cp_handoff_derive_all(h, compare_derived);
+}
+
 static bool check_package(CpHandoff *h, const CpHandoffRequest *request,
                           const CpAuthoritySource *source)
 {
@@ -224,7 +264,7 @@ static bool check_package(CpHandoff *h, const CpHandoffRequest *request,
     compare_lists(h);
     check_entries(h);
     check_claims(h);
-    return true;
+    return check_derived(h);
 }
 
 CpStatus cp_handoff_check(const CpHandoffRequest *request,
@@ -252,7 +292,7 @@ CpStatus cp_handoff_check(const CpHandoffRequest *request,
                 : "This package is a draft. No valid approval of a person covers this exact manifest on this computer.",
             h->approved
                 ? "Write a new package from this one with 'copperline generate handoff ... --require approved'."
-                : "A person reviews the package and signs the exact manifest. See docs/handoff.md.");
+                : "A person reviews the package and signs the exact manifest. See docs/package.md.");
     }
     return h->error.status;
 }

@@ -7,7 +7,7 @@
   "reviewed": {
     "by": "Synthetic reviewer",
     "circuit": "fnv1a64:99ca2f16058cd33a",
-    "requirements": "fnv1a64:cf910257bc95a11e",
+    "requirements": "fnv1a64:7133c6ae98074b41",
     "model": "fnv1a64:27499e37ef84d73d"
   },
   "reference": "GND",

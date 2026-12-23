@@ -150,12 +150,12 @@ static bool read_again(CpHandoff *h, const CpAuthoritySource *source)
 
 /* Derived files */
 
-static bool derive(CpHandoff *h, const char *name,
-                   void (*write)(const CpHandoff *, CpSink *))
+/* Make a file in h->text. */
+static bool derive(CpHandoff *h, void (*write)(const CpHandoff *, CpSink *),
+                   size_t *length, char hash[CP_SHA256_CAP])
 {
     CpSink sink;
     CpSha256 state;
-    char hash[CP_SHA256_CAP];
     cp_sink_buffer(&sink, h->text, sizeof h->text);
     write(h, &sink);
     if (sink.failed || cp_sink_overflowed(&sink)) {
@@ -166,18 +166,59 @@ static bool derive(CpHandoff *h, const char *name,
     cp_sha256_init(&state);
     cp_sha256_update(&state, h->text, sink.len);
     cp_sha256_final(&state, hash);
-    if (!cp_output_put(&h->stage, name, h->text, sink.len, &h->error)) {
+    *length = sink.len;
+    return true;
+}
+
+typedef struct {
+    const char *name;
+    void (*write)(const CpHandoff *, CpSink *);
+} DerivedFile;
+
+/* The list is the last file, and it has no line for itself. */
+static bool derive_one(CpHandoff *h, const DerivedFile *file,
+                       CpHandoffTake take)
+{
+    char hash[CP_SHA256_CAP];
+    size_t length = 0U;
+    const size_t at = h->files.count;
+    if (!derive(h, file->write, &length, hash)
+        || !take(h, file->name, length, hash)) {
         return false;
     }
-    if (cp_text_is(name, CP_HANDOFF_LIST)) {
+    if (cp_text_is(file->name, CP_HANDOFF_LIST)) {
         return true;
     }
-    const size_t at = h->files.count;
-    if (!cp_handoff_add(h, &h->files, name, CP_HANDOFF_DERIVED, "", hash)) {
+    if (!cp_handoff_add(h, &h->files, file->name, CP_HANDOFF_DERIVED, "",
+                        hash)) {
         return false;
     }
-    h->files.files[at].bytes = (unsigned long long)sink.len;
+    h->files.files[at].bytes = (unsigned long long)length;
     return true;
+}
+
+bool cp_handoff_derive_all(CpHandoff *h, CpHandoffTake take)
+{
+    static const DerivedFile files[] = {
+        {CP_HANDOFF_MATRIX, cp_handoff_write_matrix},
+        {CP_HANDOFF_DRAFT, cp_handoff_write_draft},
+        {CP_HANDOFF_PAGE, cp_handoff_write_page},
+        {CP_HANDOFF_LIST, cp_handoff_write_list}};
+    for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
+        const bool wanted = (bool)(!h->mark
+            || !cp_text_is(files[i].name, CP_HANDOFF_DRAFT));
+        if (wanted && !derive_one(h, &files[i], take)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool put_derived(CpHandoff *h, const char *name, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *hash)
+{
+    (void)hash;
+    return cp_output_put(&h->stage, name, h->text, length, &h->error);
 }
 
 static bool write_package(CpHandoff *h, const CpAuthoritySource *source)
@@ -188,11 +229,7 @@ static bool write_package(CpHandoff *h, const CpAuthoritySource *source)
         && copy_files(h, source_root)
         && copy_decisions(h, source_root, records)
         && read_again(h, source)
-        && derive(h, CP_HANDOFF_MATRIX, cp_handoff_write_matrix)
-        && (h->approved
-            || derive(h, CP_HANDOFF_DRAFT, cp_handoff_write_draft))
-        && derive(h, CP_HANDOFF_PAGE, cp_handoff_write_page)
-        && derive(h, CP_HANDOFF_LIST, cp_handoff_write_list)
+        && cp_handoff_derive_all(h, put_derived)
         && cp_output_publish(&h->stage, &h->error));
 }
 

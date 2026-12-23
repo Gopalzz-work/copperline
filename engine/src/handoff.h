@@ -10,7 +10,7 @@
 
 /* The package of one design revision: a copy of each file of a review with a
  * list of their digests. The review file stays the only manifest. See
- * docs/handoff.md. */
+ * docs/package.md. */
 #define CP_HANDOFF_SCHEMA "copperline.handoff.v1"
 #define CP_HANDOFF_REPORT_SCHEMA "copperline.handoff-report.v1"
 #define CP_HANDOFF_LIST "handoff.json"
@@ -23,7 +23,7 @@
 enum {
     CP_HANDOFF_MAX_FILES = 1024,
     CP_HANDOFF_MAX_PROBLEMS = 64,
-    CP_HANDOFF_ROLES = 11,
+    CP_HANDOFF_ROLES = 12,
     CP_HANDOFF_LIST_BYTES = 2097152
 };
 
@@ -52,6 +52,8 @@ typedef struct {
     char review[CP_NAME_CAP];
     char project[CP_NAME_CAP];
     char manifest[CP_SHA256_CAP];
+    /* The version of Copperline that wrote the package. */
+    char engine[CP_NAME_CAP];
     /* The mark of the package: approved or draft. */
     bool approved;
     bool complete;
@@ -90,6 +92,9 @@ typedef struct {
     bool complete;
     /* complete, and a person approved this exact manifest. */
     bool approved;
+    /* The mark that the derived files have. A later signature in a package does
+     * not change it. */
+    bool mark;
     /* The package has its final name. */
     bool written;
     char text[CP_MAX_TREE_FILE_BYTES + 1];
@@ -106,7 +111,8 @@ CpStatus cp_handoff_check(const CpHandoffRequest *request,
 bool cp_handoff_report(const CpHandoff *h, CpSink *sink);
 int cp_handoff_cli_run(int argc, char **argv, FILE *out);
 
-/* Read the list of a package. Unknown and repeated members are refused. */
+/* Read the list of a package. An unknown member is refused, and also a second
+ * one of the members that a check uses. */
 bool cp_handoff_parse(const char *text, size_t length, CpHandoffList *list,
                       CpError *error);
 

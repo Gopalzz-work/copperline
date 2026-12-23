@@ -28,4 +28,14 @@ Set the current limit to 100 mA for steps 1 to 3. Connect the negative lead to T
 | 5 | `bench:start` | Switch the supply on. Measure from TP1 at 4.5 V to TP2 at 3.0 V. | TP1, TP2 | 0 ms to 5 ms |
 | 6 | `bench:regulator-temperature` | Operate with the load for 30 minutes at 5.25 V. Calculate the junction for 60 degC. | U1 | 115 degC or less |
 
+## Faults
+
+Use a board that you do not need after the tests. Do the first test only after all steps above gave good values. The other two need the equipment of a test laboratory.
+
+| Method | Do this | Point | Limit |
+| --- | --- | --- | --- |
+| `bench:reversed-adapter` | Set the current limit to 100 mA. Connect 5.25 V with the wrong polarity to J1. | TP1 | -0.3 V or more |
+| `bench:surge` | Put a surge of 48 V with 2 ohm on J1.1. Measure with an oscilloscope. | TP1 | 12 V or less |
+| `bench:discharge` | Put a contact discharge of 8 kV on J1.3. Then do step 1 to step 5 again. | J1.3 | Each value is inside its limit |
+
 Write each value, the date, the name of the person and the serial number of the board. If a value is outside its limit, stop, and correct the design.

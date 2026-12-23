@@ -48,6 +48,9 @@ typedef struct {
      * a bill of materials. */
     CpReviewUse uses[CP_REVIEW_MAX_USES];
     size_t use_count;
+    /* The file is not the report of a complete check that passed, and the kind
+     * says that it is one. */
+    bool failed;
 } CpReviewInput;
 
 typedef struct {
@@ -126,8 +129,7 @@ typedef struct {
     char manifest[CP_SHA256_CAP];
     CpDecisionLog log;
     char today[CP_DECISION_DATE_CAP];
-    /* The rows that block the approval, and the inputs that were made from
-     * another revision. */
+    /* The rows and the inputs that block the approval. */
     size_t blocking;
     size_t blocking_inputs;
     /* Each item is approved, no row and no input blocks, and the history is
@@ -150,8 +152,10 @@ bool cp_review_report(const CpReview *review, CpSink *sink);
 
 /* True if the row blocks the schematic approval. */
 bool cp_review_row_blocks(const CpReviewRow *row);
-/* True if the file was made from another revision of one of its inputs. A person
- * cannot waive this: the file must be made again. */
+/* Why an input blocks the approval: "check_not_passed", or "made_from_changed" if
+ * the file was made from another revision of one of its inputs. NULL if it does
+ * not block. A person cannot waive this: the file must be made again. */
+const char *cp_review_input_problem(const CpReview *review, size_t input);
 bool cp_review_input_blocks(const CpReview *review, size_t input);
 size_t cp_review_find_item(const CpReview *review, const char *id);
 size_t cp_review_find_row(const CpReview *review, const char *key);

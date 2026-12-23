@@ -335,6 +335,7 @@ sources=(
   engine/src/decision_log.c
   engine/src/review.c
   engine/src/review_input.c
+  engine/src/review_check.c
   engine/src/review_rows.c
   engine/src/review_items.c
   engine/src/review_find.c
@@ -352,6 +353,7 @@ sources=(
   engine/src/handoff_check.c
   engine/src/handoff_collect.c
   engine/src/handoff_list.c
+  engine/src/handoff_names.c
   engine/src/handoff_page.c
   engine/src/handoff_report.c
   engine/src/handoff_cli.c

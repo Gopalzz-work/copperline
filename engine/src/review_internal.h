@@ -7,7 +7,7 @@
 
 /* The steps of cp_review_read. See docs/review.md. */
 
-/* The kinds of input that a handoff looks for. See docs/handoff.md. */
+/* The kinds of input that a handoff looks for. See docs/package.md. */
 #define CP_REVIEW_KIND_BOM "bom"
 #define CP_REVIEW_KIND_DRAWINGS "drawings"
 #define CP_REVIEW_KIND_ASSUMPTIONS "assumptions"
@@ -15,9 +15,13 @@
 #define CP_REVIEW_KIND_CONSTRAINTS "constraints"
 #define CP_REVIEW_KIND_TEST_POINTS "test_points"
 #define CP_REVIEW_KIND_BENCH "bench_procedure"
+/* The report of 'copperline check schematic', and of each other check. */
+#define CP_REVIEW_KIND_SCHEMATIC "schematic_check"
+#define CP_REVIEW_KIND_CHECK "check"
 
 enum {
     CP_REVIEW_MAX_BYTES = CP_JSON_TREE_MAX_BYTES,
+    CP_REVIEW_MAX_CHECK_BYTES = 4194304,
     /* The inputs that always exist, in this order. */
     CP_REVIEW_IN_REQUIREMENTS = 0,
     CP_REVIEW_IN_DESIGN = 1,
@@ -47,6 +51,11 @@ bool cp_review_project_name_ok(const char *name);
  * other members are not checked. False for text that is not valid JSON. */
 bool cp_review_parse_project(const char *text, size_t length,
                              char out[CP_NAME_CAP]);
+
+/* True for a kind whose file is the report of a check of Copperline. */
+bool cp_review_is_check_kind(const char *kind);
+/* True for the report of a complete check that passed. */
+bool cp_review_check_passed(const char *kind, const char *text, size_t length);
 
 /* The canonical path of a file of the review. missing is set, and there is no
  * error, when nothing has this name. */

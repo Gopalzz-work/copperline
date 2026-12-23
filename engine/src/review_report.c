@@ -44,8 +44,8 @@ void cp_review_summary(const CpReview *review, char out[CP_SUMMARY_CAP])
                   " results block it, ");
         if (review->blocking_inputs > 0U) {
             add_count(&text, review->blocking_inputs,
-                      " file was made from another revision, ",
-                      " files were made from another revision, ");
+                      " input is old or did not pass, ",
+                      " inputs are old or did not pass, ");
         }
         cp_text_add(&text, "and ");
         add_count(&text, open, " item has no current approval",
@@ -317,6 +317,8 @@ static void write_inputs(CpJsonWriter *w, const CpReview *review)
         cp_json_write_optional(w, "path", input->path);
         cp_json_write_optional(w, "sha256", input->hash);
         cp_json_write_bool(w, "blocks", cp_review_input_blocks(review, i));
+        cp_json_write_optional(w, "problem",
+                               cp_review_input_problem(review, i));
         write_uses(w, "made_from", review, input->uses, input->use_count);
         cp_json_write_end(w);
     }

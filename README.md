@@ -50,7 +50,7 @@ To move a project to a newer installed KiCad, run `copperline upgrade <project>`
 
 To see which requirements are proved and what a person must still decide, run `copperline review <name>.review.json`. A person approves an exact revision with a signing key that has a password, so an agent cannot approve its own work. See [review a design](docs/review.md).
 
-The `generate handoff` command copies one exact revision with all its evidence to a package: `copperline generate handoff <name>.review.json --output <new-directory>`. `copperline check handoff <directory>` examines the package later. A package is a draft until a person signs it. `generate bom` writes the parts list and the test points. [The example panel](fixtures/panel/README.md) shows the complete workflow with one command. See [package a design](docs/handoff.md).
+The `generate handoff` command copies one exact revision with all its evidence to a package: `copperline generate handoff <name>.review.json --output <new-directory>`. `copperline check handoff <directory>` examines the package later. A package is a draft until a person signs it. `generate bom` writes the parts list and the test points. [The example panel](fixtures/panel/README.md) shows the complete workflow with one command. See [package a design](docs/package.md).
 
 The `lookup` and `preview` commands answer from the project files: the pins of a net, or the result of a new value or a new place before the edit. In the MCP server, a repeated request starts no KiCad process if the session can keep the installation. A preview writes no file and is not a verification. See [fast lookups and previews](docs/native-previews.md) and the [benchmark](docs/benchmark.md).
 

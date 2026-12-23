@@ -102,6 +102,7 @@ This section records the additions of ticket #8. It does not claim approval.
 | Owned static and coverage sources | 35 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the new sources use the shared JSON scanner, S-expression tokenizer, quantity parser, FNV-1a hash, bounded file reader and toolchain discovery. `sexpr.h` now gives the tokenizer to `kicad_library.c`. No second tokenizer exists.
+- **Results without a requirement:** `review_check.c` reads the result of a check. A text that is not a report of the right check did not pass, so an error in this reader blocks and never approves.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The alias search stops after eight steps, and the nesting of symbols and footprints uses a fixed stack of 256 levels. The search for exchanged pins compares each pad with each other pad at most a fixed number of times, for at most 1,024 pads. The open symbols are in one list of 32,768 entries, and a stable merge sort of indexes puts them in order. The outer loop doubles the run width, so it has at most 15 steps. All loops use a fixed budget or the length of a bounded input. The two CLI buffers are static and use about 62 MB, mostly for one library file of up to 32 MiB and for the list of open symbols.
 - **Stack:** the budget of [requirements validation](requirements.md) applies: 16384 bytes for one function and less than 32768 bytes for one internal call path, without the static CLI buffers. The largest frame of the new sources is 11920 bytes, in `cp_part_match_symbol`. The deepest path is `cp_part_check_run`, `cp_part_search_run` (4544 bytes) and `cp_part_match_symbol`, with less than 20000 bytes in total (GCC 13.3.0, `-O3 -fstack-usage`; `-O0` gives 11664 bytes for the largest frame).
 - **OS calls:** the new sources call the existing bounded reader. They contain no OS call.
@@ -520,14 +521,14 @@ This section records the additions of ticket #27. It does not claim approval.
 
 | Item | Inventory after ticket #27 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 321 | 310 after ticket #26 and 11 new: `bom.c`, `bom_cli.c`, 7 `handoff*.c`, `output_stage.c` and `table_write.c`. |
+| Owned production C sources | 323 | 310 after ticket #26 and 13 new: `bom.c`, `bom_cli.c`, 8 `handoff*.c`, `output_stage.c`, `review_check.c` and `table_write.c`. |
 | Headers | 174 | 169 and 5 new. |
-| Owned static and coverage sources | 319 | The two sources for Windows stay in the Windows MSVC job. |
+| Owned static and coverage sources | 321 | The two sources for Windows stay in the Windows MSVC job. |
 
-- **One manifest:** a package has no approval of its own. `handoff.c` and `handoff_check.c` read the review file again and use the result of `authority_ssh.c`. The list `handoff.json` states a claim only, and `check handoff` calculates each claim again.
+- **One manifest:** a package has no approval of its own. `handoff.c` and `handoff_check.c` read the review file again and use the result of `authority_ssh.c`. The list `handoff.json` states a claim only, and `check handoff` makes the list and the pages again and compares the bytes.
 - **Copies:** `output_stage.c` compares the digest of each copied file with the digest of the review before the directory gets its name. If the program stops before that, there is no package at the destination. It never replaces a directory.
 - **Untrusted text:** `table_write.c` writes a mark in front of a cell that a spreadsheet program can read as a formula. The HTML page writes all text of a project as text. The names of files in `handoff.json` go through the same check of paths as the names in a review.
-- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The large objects are in `CpCommandStorage`. The list of the names in a directory is static in `handoff_check.c`.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The large objects are in `CpCommandStorage`. The list of the names in a directory is static in `handoff_check.c`, and the text of a check (4 MiB) in `review.c`. The program needs about 983 MiB.
 - **OS calls:** the new sources contain no OS call.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one variable that stops the copy after a number of files. The installed program does not have it.
 - **Fuzzing:** the mode `handoff-json` reads the list. `fuzz_replay` has 48 modes.

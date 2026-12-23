@@ -1,7 +1,8 @@
 # Ticket #27 with the real KiCad, ngspice and OpenModelica on fixtures/panel. PART
-# selects one of three independent parts:
+# selects one of four independent parts:
 #   complete  the brief to the package, its offline replay, MCP, an edit, and an
 #             interrupted copy
+#   edited    a person changed a value and a net class
 #   blocked   an old stock response, a failed simulation and a missing model
 #   upgrade   K1 to K4: from EARLIER_KICAD_CLI to the pinned KiCad
 # No part gives an approval. That is for a person: see docs/release-review.md.
@@ -106,7 +107,7 @@ if(PART STREQUAL "complete")
   file(READ "${package}/requirements-matrix.csv" matrix)
   string(REGEX MATCHALL "\n[^\n]*pass" passed "${matrix}")
   list(LENGTH passed count)
-  cp_assert_eq("${count}" "10" "rows with a result:\n${matrix}")
+  cp_assert_eq("${count}" "13" "rows with a result:\n${matrix}")
 
   if(NOT "${KEEP}" STREQUAL "")
     file(REMOVE_RECURSE "${KEEP}")
@@ -192,6 +193,10 @@ if(PART STREQUAL "complete")
   foreach(name IN LISTS sheets)
     file(SHA256 "${source}/panel/${name}" "old_${name}")
   endforeach()
+  run(alone "decisions" 3 review "${source}/panel.review.json" --require
+    approved)
+  cp_json_assert_eq("${out}" "no_proof" "decisions" refused 0 refused_reason)
+  cp_json_assert_eq("${out}" "pending" "decisions" items 2 state)
   run(real "edit" 0 eval "${source}/panel" --edit-sheet control.kicad_sch
     --edit-ref R6 --edit-value 1k2)
   string(JSON digest GET "${out}" digest)
@@ -209,13 +214,17 @@ if(PART STREQUAL "complete")
     --output "${base}/changed")
   cp_json_assert_eq("${out}" "incomplete_handoff" "changed design" error reason)
   foreach(id IN ITEMS bom drawings test-points schematic-check
-      circuit-simulation)
+      constraints circuit-simulation)
     expect_list("changed design" "blocking;inputs" "${id}")
   endforeach()
   expect_list("changed design" "blocking;rows"
     "MON-01/worst_case/ngspice:monitor-a")
+  # A record without a signature is not an approval, before and after the edit.
+  # unit_handoff has the approval of a person for an earlier revision.
   run(alone "old approval" 3 review "${source}/panel.review.json" --require
     approved)
+  cp_json_assert_eq("${out}" "pending" "old approval" items 2 state)
+  cp_json_assert_eq("${out}" "no_proof" "old approval" refused 0 refused_reason)
   run(real "undo" 0 tx "${source}/panel" --checkpoint 0001)
   string(JSON next GET "${out}" next)
   string(REGEX MATCH "--recover ([0-9a-f]+)" found "${next}")
@@ -225,9 +234,9 @@ if(PART STREQUAL "complete")
     --output "${base}/undone")
   cp_json_assert_eq("${out}" "${manifest}" "after the undo" manifest)
   # The undo opened each decision again, so no old decision applies.
-  file(READ "${base}/undone/handoff.json" list)
+  run(alone "reopened" 3 review "${source}/panel.review.json" --require approved)
   foreach(i RANGE 2)
-    cp_json_assert_eq("${list}" "pending" "after the undo" decisions ${i} state)
+    cp_json_assert_eq("${out}" "pending" "after the undo" items ${i} state)
   endforeach()
 elseif(PART STREQUAL "blocked")
   # Three days after the stock response, and with a slow regulator.
@@ -275,6 +284,37 @@ elseif(PART STREQUAL "blocked")
     --output "${base}/none")
   cp_json_assert_eq("${out}" "missing_input" "missing model" error reason)
   cp_assert_absent("${base}/none" "missing model")
+elseif(PART STREQUAL "edited")
+  # A person changed one value and one net class. No requirement names them, and
+  # the package is still not complete.
+  run(real "project" 0 generate schematic "${panel}/panel.plan.json" --output
+    "${base}/person")
+  run(real "rules" 0 generate constraints "${panel}/panel.constraints.json"
+    --project "${base}/person" --output "${base}/rules")
+  file(COPY "${base}/rules/panel.kicad_pro" "${base}/rules/panel.kicad_dru"
+    DESTINATION "${base}/person")
+  file(READ "${base}/person/control.kicad_sch" text)
+  string(REPLACE "\"Value\" \"1k\"" "\"Value\" \"1k2\"" changed "${text}")
+  if(changed STREQUAL text)
+    cp_fail("the sheet has no resistor of 1k")
+  endif()
+  file(WRITE "${base}/person/control.kicad_sch" "${changed}")
+  file(READ "${base}/person/panel.kicad_pro" text)
+  string(JSON text SET "${text}" net_settings classes 1 clearance "0.05")
+  file(WRITE "${base}/person/panel.kicad_pro" "${text}")
+  make_package("edited" OFF "${panel}" "-DPROJECT=${base}/person")
+  cp_json_assert_eq("${out}" "incomplete_handoff" "edited" error reason)
+  cp_json_assert_off("${out}" "edited" complete)
+  expect_list("edited" "blocking;inputs" schematic-check)
+  expect_list("edited" "blocking;inputs" constraints)
+  string(JSON count LENGTH "${out}" blocking inputs)
+  cp_assert_eq("${count}" "2" "edited: inputs ${out}")
+  string(JSON count LENGTH "${out}" blocking rows)
+  cp_assert_eq("${count}" "0" "edited: rows ${out}")
+  file(READ "${package}/HANDOFF.html" text)
+  cp_assert_match("${text}"
+    "evidence/schematic-check.json: this check did not pass" "edited: page")
+  run(alone "edited: check" 3 check handoff "${package}")
 elseif(PART STREQUAL "upgrade")
   if(NOT DEFINED EARLIER_KICAD_CLI OR "${EARLIER_KICAD_CLI}" STREQUAL "")
     message(FATAL_ERROR "EARLIER_KICAD_CLI is required")
