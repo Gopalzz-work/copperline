@@ -609,7 +609,7 @@ static void add_pads(Check *check)
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
             const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
             CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
-            item.shape = shape_of(job, &copper->shape);
+            item.shape = shape_of(job, copper->hole_only ? &pad->hole : &copper->shape);
             item.no_zone = pad->no_zone;
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
@@ -791,7 +791,8 @@ static bool compare_all(const Check *check)
     return true;
 }
 
-/* Count the groups of connected pads of each net. One group is complete. */
+/* Count the groups of connected copper of each net, as KiCad does: a track that
+ * touches no pad is a group too. A zone is not. One group is complete. */
 static uint32_t count_open(const Check *check)
 {
     const CpDsnJob *job = check->job;
@@ -806,7 +807,7 @@ static uint32_t count_open(const Check *check)
     }
     for (uint32_t i = 0U; i < check->count; ++i) {
         uint32_t net = items[i].net;
-        if (items[i].kind != CP_SES_PAD || net == CP_BOARD_NONE
+        if (items[i].kind == CP_SES_PLANE || net == CP_BOARD_NONE
             || !job->classes[job->nets[net].net_class].routed) {
             continue;
         }

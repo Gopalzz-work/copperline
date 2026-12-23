@@ -246,7 +246,7 @@ void cp_dsn_shape(CpDsnBuild *build, uint32_t first, uint32_t count, int32_t wid
     int32_t used = width < (int32_t)CP_DSN_MIN_WIDTH_NM ? (int32_t)CP_DSN_MIN_WIDTH_NM : width;
     CpDsnShape shape = {first, count, filled ? 0 : used, filled};
     if (build->target == CP_DSN_TARGET_PAD) {
-        CpDsnCopper copper = {build->layers, shape};
+        CpDsnCopper copper = {build->layers, shape, build->hole_only};
         cp_dsn_put(build, CP_DSN_LIST_COPPER, &copper);
     } else {
         CpDsnKeepout area = {build->layers, shape, true, true, build->area_clearance};

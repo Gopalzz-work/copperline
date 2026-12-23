@@ -70,7 +70,10 @@ typedef struct {
     const int32_t *drills;
     /* One value for each track and via of the index. true means that it stays on the
      * board: it is locked, it is an arc, its net is not for the router, the router
-     * cannot make it again, or the request keeps it. The result of the router replaces all others. */
+     * cannot make it again, or the request keeps it. A via also stays when it has more
+     * than one size, two end layers and a drill, such as a back drill. The tracks and
+     * vias of a complete or partial result replace all others. When the router did
+     * not run (CP_ROUTER_NOTHING), remove nothing. */
     const bool *kept_tracks;
     const bool *kept_vias;
     uint32_t routed_nets;

@@ -59,6 +59,8 @@ typedef struct {
     CpDsnPath path;
     CpDsnTarget target;
     CpBoardLayerSet layers;
+    /* New copper of the pad is only connected by its hole. */
+    bool hole_only;
     bool has_arcs;
     bool keep_tracks;
     /* The box of the board outline, in the second pass. */
@@ -195,6 +197,9 @@ bool cp_dsn_edges(CpDsnBuild *build);
 /* Add the footprints with their pads, and the holes in layers without copper. A
  * pad can close its net for the router. */
 bool cp_dsn_pads(CpDsnBuild *build);
+/* Add the vias that the router cannot describe as pads: with a back drill, with
+ * layers without copper, or with different sizes. They stay in their place. */
+bool cp_dsn_via_pads(CpDsnBuild *build);
 /* Close the nets with locked tracks or vias beyond the box of the outline. */
 void cp_dsn_far_tracks(CpDsnBuild *build);
 /* Add the tracks and vias. The classes of the nets must be complete. */

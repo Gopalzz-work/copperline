@@ -56,6 +56,12 @@ CpObjectName cp_object_name(const char *text, size_t len)
     return CP_NAME_OTHER;
 }
 
+const char *cp_object_name_text(CpObjectName name)
+{
+    size_t at = (size_t)name;
+    return names[at < (size_t)CP_NAME_COUNT ? at : 0U];
+}
+
 void cp_object_init(CpObjectWalk *walk, CpObjectText text)
 {
     cp_board_lex_init(&walk->lexer, text.data, text.len);

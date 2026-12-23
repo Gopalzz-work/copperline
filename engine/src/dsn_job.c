@@ -162,6 +162,14 @@ static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
         || !length_ok(pad->clearance)) {
         return false;
     }
+    if (pad->hole.point_count > 0U) {
+        return shape_ok(job, &pad->hole);
+    }
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        if (job->copper[pad->first_copper + i].hole_only) {
+            return false;
+        }
+    }
     return true;
 }
 

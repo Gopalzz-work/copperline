@@ -35,7 +35,7 @@ static bool read_uuid(CpObjectText token, uint64_t identity[2])
     return (bool)(digits == 32U);
 }
 
-static void write_uuid(const CpDigestItem *item, char out[CP_OBJECT_UUID_CAP])
+void cp_batch_digest_uuid(const CpDigestItem *item, char out[CP_OBJECT_UUID_CAP])
 {
     static const char digits[] = "0123456789abcdef";
     CpText text;
@@ -122,22 +122,55 @@ static void keep_item(CpBoardDigest *digest, const CpDigestItem *item)
 
 /* The objects without a UUID have one identity for each name. KiCad can write them
  * in another order when it saves, so only their content tells what changed. */
-static void add_item(CpBoardDigest *digest, CpObjectText object)
+static void set_name(CpDigestItem *item, const char *name, size_t len)
+{
+    item->identity[0] = cp_board_hash_start();
+    item->identity[1] = 0U;
+    cp_hash_fnv1a_update(&item->identity[0], (const unsigned char *)name, len);
+}
+
+void cp_batch_digest_item(CpObjectText object, CpDigestItem *item)
 {
     CpObjectWalk walk;
     CpObjectSpan uuid;
-    CpDigestItem item = {{0U, 0U}, cp_board_hash_start(), cp_object_type(object), false};
-    digest->total++;
-    cp_hash_fnv1a_update(&item.content, (const unsigned char *)object.data, object.len);
-    item.has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
-        && read_uuid(cp_object_part(object, uuid), item.identity));
-    if (!item.has_uuid) {
+    item->type = cp_object_type(object);
+    item->content = cp_board_hash_start();
+    cp_hash_fnv1a_update(&item->content, (const unsigned char *)object.data, object.len);
+    item->has_uuid = (bool)(cp_object_child_value(object, CP_NAME_UUID, 0U, &uuid)
+        && read_uuid(cp_object_part(object, uuid), item->identity));
+    if (!item->has_uuid) {
         cp_object_init(&walk, object);
         (void)cp_object_next(&walk);
-        item.identity[0] = cp_board_hash_start();
-        cp_hash_fnv1a_update(&item.identity[0],
-            (const unsigned char *)object.data + walk.name.start, walk.name.len);
+        set_name(item, object.data + walk.name.start, walk.name.len);
     }
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_batch_digest_identity(const char *type, const char *uuid, CpDigestItem *item)
+{
+    size_t type_len = 0U;
+    CpObjectText token = {uuid, 0U};
+    while (type[type_len] != '\0') {
+        type_len++;
+    }
+    while (uuid[token.len] != '\0') {
+        token.len++;
+    }
+    item->content = 0U;
+    item->type = cp_object_name(type, type_len);
+    item->has_uuid = (bool)(token.len > 0U);
+    if (!item->has_uuid) {
+        set_name(item, type, type_len);
+    }
+    return (bool)(item->type != CP_NAME_OTHER
+                  && (!item->has_uuid || read_uuid(token, item->identity)));
+}
+
+static void add_item(CpBoardDigest *digest, CpObjectText object)
+{
+    CpDigestItem item;
+    digest->total++;
+    cp_batch_digest_item(object, &item);
     keep_item(digest, &item);
 }
 
@@ -175,7 +208,7 @@ static void list_change(CpBoardDifference *difference, const CpDigestItem *item,
         CpDigestChange *change = &difference->items[difference->listed];
         change->action = action;
         change->type = item->type;
-        write_uuid(item, change->uuid);
+        cp_batch_digest_uuid(item, change->uuid);
         difference->listed++;
     }
 }
@@ -278,4 +311,79 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
     }
     difference->only_layout = (bool)(before->board != now->board && difference->complete
         && difference->created + difference->changed + difference->deleted == 0U);
+}
+
+/* The index of an equal item, or count. */
+static size_t find_item(const CpBoardDigest *digest, const CpDigestItem *item)
+{
+    size_t low = 0U;
+    size_t high = digest->count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2U;
+        if (compare_items(&digest->items[middle], item) < 0) {
+            low = middle + 1U;
+        } else {
+            high = middle;
+        }
+    }
+    return low < digest->count && compare_items(&digest->items[low], item) == 0
+        ? low : digest->count;
+}
+
+/* An object after the last one of a digest that is not complete is not known. */
+static bool is_known(const CpDigestItem *last, bool complete, const CpDigestItem *item)
+{
+    return (bool)(complete || compare_items(item, last) <= 0);
+}
+
+/* Take the new objects and the new forms of the changed ones out. */
+static void take_back(CpBoardDigest *digest, const CpDigestUndo *changes, size_t count)
+{
+    size_t kept = 0U;
+    for (size_t i = 0U; i < count; ++i) {
+        if (changes[i].at < digest->count) {
+            /* No object has this type. */
+            digest->items[changes[i].at].type = CP_NAME_COUNT;
+        }
+    }
+    for (size_t i = 0U; i < digest->count; ++i) {
+        if (digest->items[i].type != CP_NAME_COUNT) {
+            digest->items[kept] = digest->items[i];
+            kept++;
+        }
+    }
+    digest->count = kept;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+bool cp_board_digest_undo(CpBoardDigest *digest, CpDigestUndo *changes, size_t count,
+                          uint64_t base)
+{
+    const size_t most = (size_t)CP_DIGEST_MAX_OBJECTS;
+    bool complete = (bool)(digest->total == digest->count);
+    CpDigestItem last = digest->items[digest->count > 0U ? digest->count - 1U : 0U];
+    for (size_t i = 0U; i < count; ++i) {
+        bool gone = (bool)(changes[i].action == CP_BATCH_DELETED);
+        changes[i].at = gone ? digest->count : find_item(digest, &changes[i].item);
+        if (!gone && changes[i].at == digest->count
+            && is_known(&last, complete, &changes[i].item)) {
+            return false;
+        }
+    }
+    take_back(digest, changes, count);
+    /* keep_item needs a heap when the digest is full. */
+    for (size_t i = digest->count == most ? most / 2U : 0U; i > 0U; --i) {
+        sift(digest->items, i - 1U, most);
+    }
+    for (size_t i = 0U; i < count; ++i) {
+        digest->total -= changes[i].action == CP_BATCH_CREATED ? 1U : 0U;
+        digest->total += changes[i].action == CP_BATCH_DELETED ? 1U : 0U;
+        if (changes[i].action != CP_BATCH_CREATED
+            && is_known(&last, complete, &changes[i].before)) {
+            keep_item(digest, &changes[i].before);
+        }
+    }
+    sort_items(digest->items, digest->count);
+    digest->board = base;
+    return true;
 }
