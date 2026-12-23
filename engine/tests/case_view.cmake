@@ -91,7 +91,7 @@ foreach(fact
     "Track ~{OUT} B.Cu width 0.4: (122, 114) to (126, 114)\n"
     "Track VIN F.Cu width 0.4: (106.5, 110) to (106, 122)\n"
     "Via ~{OUT} at (118, 110) size 1 hole 0.5 F.Cu to B.Cu\n"
-    "Zone GND on B.Cu; filled; outline rectangle (107, 117) to (136, 128)\n"
+    "Zone GND on B.Cu; filled; outline rectangle (107, 117) to (136, 128); covers of this area: 22.1 % on B.Cu\n"
     "Zone GND on F.Cu; no filled copper on F.Cu, so the picture has its outline; outline rectangle (112, 117) to (136, 128)\n")
   cp_view_has("${fact}" "board")
 endforeach()
@@ -141,7 +141,7 @@ cp_view_has("Subject: Tracks are too near. Other objects are dim." "finding")
 cp_view_has("Via ~{OUT} at (118, 110)" "finding")
 
 # Select layers, a side and a size.
-cp_picture(layer 640 495 "fnv1a64:daebaff1dbf45c6c" --layers B.Cu --side bottom --size 640)
+cp_picture(layer 640 495 "fnv1a64:1ba220e76f6901f0" --layers B.Cu --side bottom --size 640)
 cp_view_has("Copper layers: B.Cu." "layer")
 cp_view_has_not(" F.Cu width" "layer")
 

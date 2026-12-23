@@ -4,17 +4,23 @@
 
 - Added `copperline inspect view`. It draws a KiCad 10 board, a part, a net, an area or the objects of a finding as a PNG picture with names and rulers, and gives the same facts as text. The same board and request give the same picture. It needs no KiCad installation. [Issue #59](https://github.com/Gopalzz-work/copperline/issues/59).
 - Added the fuzz mode `view`.
+- The text of a filled zone gives how much of the area its copper covers on each layer.
+
+## Changed
+
+- For a crop, the text has only the board outline near the area and the box of the complete outline. A part without a pin on the picture is only in a list. A part without a pin on the shown layers has no name on the picture. The [exercise with new agents](../agent-exercise.md) showed that these lines were not necessary.
 
 ## Documents
 
 | Question | Read |
 | --- | --- |
 | How do I get a picture of a board, with the same facts as text? | [Board pictures](../board-pictures.md) |
+| Can a new agent finish a task with only the guide? | [Exercise with new agents](../agent-exercise.md) |
 | Which corrected defects have a test? | [Regression properties](../agents/regression-properties/view.md) |
 
 ## Manual C review
 
-Reviewed files: `png_write.c`, `view_board.c`, `view_canvas.c`, `view_cli.c`, `view_draw.c`, `view_facts.c`, `view_frame.c`, `view_label.c`, `view_names.c`, `view_object.c`, `view_report.c`, `view_ring.c`, `view_say.c`, `view_scene.c`, `view_text.c`, `view_touch.c` and their headers.
+Reviewed files: `png_write.c`, `view_board.c`, `view_canvas.c`, `view_cli.c`, `view_cover.c`, `view_draw.c`, `view_facts.c`, `view_frame.c`, `view_label.c`, `view_names.c`, `view_object.c`, `view_report.c`, `view_ring.c`, `view_say.c`, `view_scene.c`, `view_text.c`, `view_touch.c` and their headers.
 
 | Subject | Finding |
 | --- | --- |

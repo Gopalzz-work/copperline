@@ -53,6 +53,7 @@ A finding from KiCad or Copperline names its objects by UUID. Use its message as
 - The bottom side is seen through the board from the top. Nothing is mirrored, so a position is the same on both sides.
 - A white name is a part or a pin. A green name is a net. A line connects a name to its object when the object could be another one, for example when a name is on another part.
 - When a name has no space, it is not on the picture. The text gives the number of missing names. Select a smaller area to see them. The line of a net name can end on a pad, and then the picture does not show the number of this pad.
+- A part without a pin on the shown layers has no name on the picture, for example a part on the bottom side when you select `--layers F.Cu`.
 - A net with one object has no connection, so its name is only in the text, which gives the number of these nets.
 - A yellow frame shows a selected object. A selected line on a layer that is not copper is also yellow.
 - The legend at the bottom gives the colour of each copper layer. `+3` at its end means that there are three more layers. The text names all layers.
@@ -65,10 +66,10 @@ The text describes the area of the picture. All positions and sizes are exact an
 
 - The position of a pixel, the side, the copper layers and the subject.
 - The numbers of objects, and the numbers of names that have no space on the picture.
-- The corners of the board outline.
-- Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad.
+- The board outline. For a complete board, all its corners. For another crop, only the pieces that are near the area, and the box of the complete outline.
+- Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad. A part without a pin on the picture is only in a list with its side.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
+- Each track, via, zone, copper shape and text. A filled zone also gives how much of the area its copper covers on each layer. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 
@@ -77,6 +78,14 @@ One reply contains one page. `next_line` is the number for `--line` to get the n
 The text names what the picture does not show, for example a zone that KiCad has not filled, a part outside the board outline, or a layer that the board does not define.
 
 Names and notes from a board can contain any bytes. Bytes that are not valid text, control characters and marks that change the direction of a text become `?`, so a name cannot look like another line.
+
+### What is beneath a part
+
+1. Get the part with `--part`. Its line gives its `box`.
+2. Get this area on the layer of the other side, for example `--area 149,104,4,4 --layers F.Cu`. A box has the form `(left, top) to (right, bottom)`, and `--area` needs the left and top position, the width and the height.
+3. The reply has each part, pin, net, track and via there. `covers of this area` gives the copper of the zones. If it is `100 %`, the area is full of this copper. If it is `no copper`, there is none. To know if this copper is at one place, use a small area: the smallest one has sides of 0.5 mm.
+
+The box is parallel to the edges of the picture. For a part at an angle such as 45 degrees, the corners of the box are outside the part. Compare the positions with the pins of the part.
 
 ## Removed copper
 

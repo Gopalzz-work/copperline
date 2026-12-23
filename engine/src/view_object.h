@@ -7,11 +7,15 @@
 
 /* Describe one object of the board in one or more lines. at is its record. */
 
+/* The number of pins of a part. A pad without copper, such as an opening for
+ * solder paste, is not a pin. shown counts only the pins on the picture. */
+uint32_t cp_view_count_pins(const CpViewWriter *w, uint32_t part, bool shown);
 /* A part with its pins on the picture. pads also gives the form of each pad. */
 void cp_view_say_part(CpViewWriter *w, uint32_t at, bool pads);
 void cp_view_say_track(CpViewWriter *w, uint32_t at);
 void cp_view_say_via(CpViewWriter *w, uint32_t at);
-/* A zone or rule area with the corners of its outline. */
+/* A zone or rule area with the corners of its outline. For a filled zone, also
+ * the part of the area that its copper covers. */
 void cp_view_say_zone(CpViewWriter *w, uint32_t at);
 void cp_view_say_shape(CpViewWriter *w, uint32_t at);
 void cp_view_say_label(CpViewWriter *w, uint32_t at);

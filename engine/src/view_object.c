@@ -1,4 +1,5 @@
 #include "view_object.h"
+#include "view_cover.h"
 #include "view_ring.h"
 #include "view_touch.h"
 
@@ -274,16 +275,25 @@ static uint32_t say_pins(CpViewWriter *w, const CpBoardFootprint *part)
     return count;
 }
 
+uint32_t cp_view_count_pins(const CpViewWriter *w, uint32_t part, bool shown)
+{
+    const CpBoardFootprint *footprint = &w->index->footprints[part];
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < footprint->pad_count; ++i) {
+        const CpBoardRef ref = {CP_BOARD_KIND_PAD, footprint->first_pad + i};
+        bool counts = shown ? cp_view_shows(w->scene, w->index, ref)
+            : has_copper_layer(w->index, w->index->pads[ref.index].layers);
+        count += counts ? 1U : 0U;
+    }
+    return count;
+}
+
 void cp_view_say_part(CpViewWriter *w, uint32_t at, bool pads)
 {
     const CpBoardFootprint *part = &w->index->footprints[at];
     const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, at};
     CpBoardFacts facts;
-    uint32_t pins = 0U;
-    for (uint32_t i = 0U; i < part->pad_count; ++i) {
-        pins += has_copper_layer(w->index, w->index->pads[part->first_pad + i].layers)
-            ? 1U : 0U;
-    }
+    uint32_t pins = cp_view_count_pins(w, at, false);
     cp_say(w, "Part ");
     cp_say_text(w, part->reference);
     cp_say(w, part->value.len > 0U ? " " : "");
@@ -432,6 +442,40 @@ static void say_fill(CpViewWriter *w, const CpBoardZone *zone)
     }
 }
 
+static void say_thousandths(CpViewWriter *w, int32_t cover)
+{
+    if (cover <= 0) {
+        cp_say(w, cover == 0 ? "less than 0.1 %" : "no copper");
+        return;
+    }
+    cp_text_uint(&w->line, (unsigned long long)(cover / 10));
+    if (cover % 10 != 0) {
+        cp_say(w, ".");
+        cp_text_uint(&w->line, (unsigned long long)(cover % 10));
+    }
+    cp_say(w, " %");
+}
+
+/* The picture shows the form of the filled copper. The text gives how much of
+ * the area it covers, so a reader without the picture can ask for a small area. */
+static void say_cover(CpViewWriter *w, const CpBoardZone *zone)
+{
+    CpBoardLayerSet unfilled = cp_view_unfilled(w->scene, w->index, zone);
+    bool first = true;
+    for (uint32_t i = 0U; i < w->index->copper_count && w->work <= CP_CANVAS_MAX_WORK; ++i) {
+        CpBoardLayer layer = (CpBoardLayer)i;
+        if (!cp_board_layer_has(zone->layers, layer) || cp_board_layer_has(unfilled, layer)
+            || !cp_board_layer_has(w->scene->copper, layer)) {
+            continue;
+        }
+        cp_say(w, first ? "; covers of this area: " : ", ");
+        say_thousandths(w, cp_view_cover(w->index, zone, layer, &w->scene->frame.area, &w->work));
+        cp_say(w, " on ");
+        cp_say_layer(w, layer);
+        first = false;
+    }
+}
+
 void cp_view_say_zone(CpViewWriter *w, uint32_t at)
 {
     const CpBoardIndex *index = w->index;
@@ -456,6 +500,11 @@ void cp_view_say_zone(CpViewWriter *w, uint32_t at)
                               outline->point_count, outline->arc_count, outline->box};
         cp_say(w, i == 0U ? "; outline " : "; hole in it ");
         say_closed_line(w, &line);
+    }
+    /* A teardrop has the form of its outline. The sum over all points is only for
+     * a line that the reader gets. */
+    if (!zone->rule_area && !zone->teardrop && cp_say_on_page(w)) {
+        say_cover(w, zone);
     }
     cp_say_end(w);
 }
