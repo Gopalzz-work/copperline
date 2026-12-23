@@ -58,14 +58,17 @@ cat > "$stub_dir/stub-c-cpp.sh" <<'STUB'
 set -euo pipefail
 
 mode="${VERIFY_PROPERTY_MODE:?}"
+# verify.sh runs the checker one time for each part of the tests.
+part="${COPPERLINE_TEST_PART:?}"
 logdir="${VERIFY_PROPERTY_LOGDIR:?}"
 expected="${logdir}/expected-local.json"
 normal_log="${logdir}/normal.log"
-test_log="${logdir}/test.log"
+test_log="${logdir}/test-${part}.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
   unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
   unit_qualification_gate unit_workflow_policy unit_script_policy \
+  unit_test_parts \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract \
   installed_qualification installed_inspect_synthetic installed_circuit_json \
@@ -158,6 +161,13 @@ write_pass_logs() {
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
+    # Each part has its own cases. The fixture cases are in both parts.
+    case "$name" in
+      production_install|production_cleanup) ;;
+      *_real_*) [[ "$part" == real-kicad ]] || continue ;;
+      *) [[ "$part" == other ]] || continue ;;
+    esac
+    [[ "$name" != "${VERIFY_PROPERTY_LOST_CASE:-}" ]] || continue
     printf 'Test #%d: %s ..........................   Passed 0.01 sec\n' \
       "$i" "$name" >> "$test_log"
     i=$((i + 1))
@@ -454,8 +464,32 @@ CMAKE
   printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
 }
 
+# Each part has a passed run, but a mandatory case is in neither one.
+scenario_lost() {
+  local case="$1" copy="$tmp_root/lost-$1" logdir="$tmp_root/lost-$1-logs"
+  new_copy "$copy"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+    VERIFY_PROPERTY_LOST_CASE="$case"
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "lost $case: exit status"
+  assert_contains "$logdir/verify.stderr" \
+    "TEST logs are missing passed mandatory case: $case" "lost $case"
+  # The output has the results of both parts, not only of the last one.
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-other.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" ": unit_json_scan ." "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-real-kicad.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    ": installed_roundtrip_real_kicad ." "lost $case"
+  assert_exists "$copy/evidence/local-other.json"
+  assert_exists "$copy/evidence/local-real-kicad.json"
+  printf 'PASS verify diagnostics: %s is in no part\n' "$case"
+}
+
 scenario_small
 scenario_large
+scenario_lost unit_path_join
+scenario_lost installed_real_kicad
 scenario_ctest stopped
 scenario_ctest parallel
 scenario_ctest failed

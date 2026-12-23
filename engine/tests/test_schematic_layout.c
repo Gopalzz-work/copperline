@@ -226,27 +226,32 @@ static void test_pin_in_body(TestState *state)
     static const struct {
         const char *pin;
         CpSchemBox body;
+        const char *type;
     } cases[] = {
-        {"-3 1 0) (hide no", {-3, -5, 5, 5}}, {"-4 1", {-5, -5, 5, 5}},
-        {"-4 1 0) (hide yes", {-5, -5, 5, 5}},
-        {"-4 1 0) (hide", {-5, -5, 5, 5}},
-        {"-4 1 0))(pin passive line (at 0 1 0", {-4, -5, 5, 5}},
-        {"0 1 0))(pin passive line (at -4 1 0", {-4, -5, 5, 5}},
-        {"-4 1 0", {-4, -5, 5, 5}}, {"4 1 180", {-5, -5, 4, 5}},
-        {"1 -4 90", {-5, -5, 5, 4}}, {"1 4 270", {-5, -4, 5, 5}},
-        {"-2 1 0", {-5, -5, 5, 5}}, {"-5 1 0", {-5, -5, 5, 5}},
-        {"-7 1 0", {-5, -5, 5, 5}}, {"-4 7 0", {-5, -5, 5, 5}},
-        {"-4 1 45", {-5, -5, 5, 5}}};
+        {"-3 1 0) (hide no", {-3, -5, 5, 5}, "no_connect"},
+        {"-4 1", {-5, -5, 5, 5}, NULL},
+        {"-4 1 0) (hide yes", {-5, -5, 5, 5}, "no_connect"},
+        {"-4 1 0) (hide", {-5, -5, 5, 5}, "no_connect"},
+        {"-4 1 0) (hide yes", {-4, -5, 5, 5}, "passive"},
+        {"4 1 180) (hide", {-5, -5, 4, 5}, "output"},
+        {"-4 1 0))(pin passive line (at 0 1 0", {-4, -5, 5, 5}, NULL},
+        {"0 1 0))(pin passive line (at -4 1 0", {-4, -5, 5, 5}, NULL},
+        {"-4 1 0", {-4, -5, 5, 5}, NULL}, {"4 1 180", {-5, -5, 4, 5}, NULL},
+        {"1 -4 90", {-5, -5, 5, 4}, NULL}, {"1 4 270", {-5, -4, 5, 5}, NULL},
+        {"-2 1 0", {-5, -5, 5, 5}, NULL}, {"-5 1 0", {-5, -5, 5, 5}, NULL},
+        {"-7 1 0", {-5, -5, 5, 5}, NULL}, {"-4 7 0", {-5, -5, 5, 5}, NULL},
+        {"-4 1 45", {-5, -5, 5, 5}, NULL}};
     static CpSchemPart part;
     for (size_t i = 0U; i < 2U * sizeof cases / sizeof cases[0]; ++i) {
         const size_t at = i / 2U;
         char text[320];
         /* The pin comes before the graphics, for one unit or for all units. */
         (void)snprintf(text, sizeof text, "(symbol \"S\" (symbol \"S_%zu_1\""
-                       " (pin passive line (at %s) (length 1)))"
+                       " (pin %s line (at %s) (length 1)))"
                        " (symbol \"S_0_1\" (rectangle (start -5 -2) (end 3 5)))"
                        " (symbol \"S_1_1\" (rectangle (start 0 -5) (end 5 5))))",
-                       i % 2U, cases[at].pin);
+                       i % 2U, cases[at].type == NULL ? "passive" : cases[at].type,
+                       cases[at].pin);
         check_cond(state, cp_symbol_bodies(text, strlen(text), &part),
                    "symbol with a pin");
         const CpSchemBox *a = &part.bodies[0];
@@ -264,6 +269,8 @@ static void test_pin_in_body(TestState *state)
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 x 0))))",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 1 up))))",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 (a)))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin (at 1 1 0))))",
+        "(symbol \"S\" (symbol \"S_1_1\" (pin",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1 1 (a)))))",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (hide",
         "(symbol \"S\" (symbol \"S_1_1\" (pin passive line (at 1"};

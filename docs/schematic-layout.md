@@ -72,7 +72,7 @@ Each connected piece of wire has one name, so that a reader finds the net in the
 
 **Wire search.** `schem_layout_route.c` finds the cheapest wire between two pieces of a net on the 1.27 mm grid. A step costs 1, a bend 8 and a crossing 30, so a short wire with few bends and crossings wins. The wire does not touch a body, its edge, a text or a pin of another net. The rules below then check the drawing. If they refuse it, the wire goes away and the labels stay. At the end, no wire has a loose end.
 
-**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body. A graphic can go past the end of a pin, for example the light arrows of an LED. If the end of the pin is not more than 2.54 mm inside the area of the graphics, the body stops there for all rules. A hidden pin does not change the body. A symbol with a connected pin at a greater depth gives `layout_overlap`.
+**Free space.** The bodies in a path have a space of at least 1.27 mm between them, and no wire is on the edge of a body. A graphic can go past the end of a pin, for example the light arrows of an LED. If the end of the pin is not more than 2.54 mm inside the area of the graphics, the body stops there for all rules. A hidden pin of the type `no_connect` does not change the body. Each other hidden pin has the same rule as a visible pin. A symbol with a connected pin at a greater depth gives `layout_overlap`.
 
 Copperline compares each path alone with the rules below. If a path does not obey them, it becomes shorter, or its parts get labels. If the sheet does not fit on the permitted paper, Copperline tries smaller paths in this order: at most three stages, eight stages and then three without side parts, one stage with and without side parts, and no paths.
 
@@ -114,6 +114,6 @@ The width of a text is an estimate of 1.3 mm for each character at the usual siz
 | Test | Evidence |
 | --- | --- |
 | `unit_schematic_layout` | The plan members, each rule with a layout that breaks it, aligned channels, signal paths with their ports and feedback, groups, regions, page selection and stable text identifiers |
-| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 200 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
+| `unit_schematic_path` | Small circuits with signal paths: the direction of a signal, gain stages, ports, side parts, regulators, equal channels, groups, the paper limits, each unit and port drawn once, free space around each body, one name on each piece of wire and no loose wire. 100 random circuits with amplifiers, filters, connectors, test points, regulators and groups. |
 | `unit_schematic_random` | Random designs in the style `detail` and in the style `simple` keep their nets, obey the rules and do not depend on the order of the input |
 | `installed_schematic_real_detail` | Four input channels with stock symbols and KiCad 10.0.9: netlist, electrical rules, re-save, the same symbol identifiers in both styles, and a page that is too small |

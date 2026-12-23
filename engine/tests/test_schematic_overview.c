@@ -11,7 +11,7 @@
 #include "../src/text.h"
 
 enum {
-    MAX_BLOCKS = 128, MAX_PARTS = 24, GATE_PINS = 8, MAX_LINES = 4000,
+    MAX_BLOCKS = 128, MAX_SIMPLE = 12, MAX_PARTS = 24, GATE_PINS = 8, MAX_LINES = 4000,
     LINE_CAP = 200, RANDOM_DESIGNS = 120, NO_NET = -1, MAX_TOP = 48,
     ROOT = MAX_BLOCKS
 };
@@ -32,6 +32,8 @@ typedef struct {
     bool resistors;
     bool passive;
     int passive_part;
+    /* The child sheets have the style simple in place of the default. */
+    bool simple;
     bool top_resistors;
     /* The blocks and the top parts after the first are in the group M, and M has
      * the overview. The first top part is a gate on the root sheet. */
@@ -395,11 +397,28 @@ static void add_nets(void)
     }
 }
 
+/* The entries of the child sheets, or an empty text for the default style. */
+static const char *child_styles(void)
+{
+    static char text[(CP_STEM_CAP + 40) * MAX_SIMPLE];
+    size_t used = 0U;
+    text[0] = '\0';
+    for (int b = 0; board.simple && b < board.blocks && b < MAX_SIMPLE; ++b) {
+        char path[16];
+        char stem[CP_STEM_CAP];
+        (void)snprintf(path, sizeof path, "/B%d", b);
+        (void)cp_schem_sheet_stem(path, stem);
+        used += (size_t)snprintf(&text[used], sizeof text - used,
+            ",{\"sheet\":\"%s\",\"style\":\"simple\"}", stem);
+    }
+    return text;
+}
+
 static void write_plan(void)
 {
     char *plan = harness.plan_text;
     (void)snprintf(plan, HARNESS_TEXT_CAP,
-        "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"board\",%s\"circuit\":\"c.json\",\"parts\":[{\"id\":\"%s\",\"record\":\"%s.json\"}%s],\"layouts\":[{\"sheet\":\"%s\",\"style\":\"overview\"%s%s%s}],\"components\":[",
+        "{\"schema\":\"copperline.schematic-plan.v1\",\"project\":\"board\",%s\"circuit\":\"c.json\",\"parts\":[{\"id\":\"%s\",\"record\":\"%s.json\"}%s],\"layouts\":[{\"sheet\":\"%s\",\"style\":\"overview\"%s%s%s}%s],\"components\":[",
         board.twin ? "\"sheets\":[{\"file\":\"middle\",\"instances\":[\"/M\",\"/N\"]},{\"file\":\"first\",\"instances\":[\"/M/B0\",\"/N/B0\"]},{\"file\":\"second\",\"instances\":[\"/M/B1\",\"/N/B1\"]}],"
                    : board.nested ? "\"sheets\":[{\"file\":\"middle\",\"instances\":[\"/M\"]}]," : "",
         board.resistors ? "resistor" : "gate",
@@ -408,7 +427,7 @@ static void write_plan(void)
         board.nested ? "middle" : "board",
         board.paper == NULL ? "" : ",\"paper\":\"",
         board.paper == NULL ? "" : board.paper,
-        board.paper == NULL ? "" : "\"");
+        board.paper == NULL ? "" : "\"", child_styles());
     join(plan, &components);
     size_t used = strlen(plan);
     used += (size_t)snprintf(&plan[used], (size_t)HARNESS_TEXT_CAP - used,
@@ -1656,6 +1675,8 @@ static void random_board(void)
     int blocks = 2 + (int)pick(9U);
     clear_board(blocks, 1 + (int)pick(4U));
     unsigned nets = 4U + pick(30U);
+    /* The paths of a detail sheet have their own random tests. */
+    board.simple = true;
     board.top = (int)pick(3U);
     board.passive = (bool)(pick(4U) == 0U);
     for (int p = 0; p < board.top; ++p) {
