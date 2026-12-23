@@ -1859,6 +1859,92 @@ static void test_key_collision(void)
           "the first name again");
 }
 
+static CpOblObject pin_of(char last, unsigned pin, const char *path)
+{
+    CpOblObject object;
+    memset(&object, 0, sizeof object);
+    object.kind = path == NULL ? CP_OBL_OBJECT_PIN : CP_OBL_OBJECT_SYMBOL_PIN;
+    object.path = path;
+    if (path == NULL) {
+        (void)snprintf(object.uuid, sizeof object.uuid,
+                       "0000000%c-1111-4111-8111-111111111111", last);
+    }
+    (void)snprintf(object.pin, sizeof object.pin, "%u", pin);
+    return object;
+}
+
+/* A chip with many equal channels: the obligations differ only in the numbers
+ * of near pins, the net and the part. Each is an obligation of its own. */
+static void test_equal_channels(void)
+{
+    enum { PINS = 40, NETS = 9, PARTS = 4 };
+    static const CpOblRuleId rules[] = {
+        CP_OBL_SWITCHING_LOOP_LENGTH, CP_OBL_SWITCHING_LOOP_LAYERS
+    };
+    static const char *const nets[] = {"L", "SW", "/power/PHASE_"};
+    for (size_t form = 0U; form < 3U; ++form) {
+        size_t added = 0U;
+        cp_obl_init(&set);
+        for (unsigned i = 0U; i < 2U * PINS * NETS * PARTS; ++i) {
+            char name[CP_OBL_ID_CAP * 2U];
+            unsigned rest = i / 2U;
+            unsigned pin = 1U + (rest % PINS);
+            char part = (char)('1' + (int)((rest / (PINS * NETS)) % PARTS));
+            const char *path = form == 2U ? sheet_path : NULL;
+            CpOblObject objects[5] = {
+                pin_of(part, 1U, NULL), pin_of('0', pin, path),
+                pin_of('0', 50U, path), pin_of(part, 2U, NULL)
+            };
+            (void)snprintf(name, sizeof name, "%s%u", nets[form],
+                           1U + ((rest / PINS) % NETS));
+            objects[4] = net(name, CP_OBL_ROLE_SERVES);
+            CpOblDraft draft;
+            uint32_t number = 0U;
+            memset(&draft, 0, sizeof draft);
+            draft.rule = rules[i % 2U];
+            draft.statement = "s";
+            draft.match = "m";
+            draft.objects = objects;
+            draft.object_count = 5U;
+            added += cp_obl_add(&set, &draft, &number, &error)
+                    && number == i + 1U ? 1U : 0U;
+        }
+        check((bool)(added == (size_t)(2 * PINS * NETS * PARTS)
+                     && set.count == added), "each channel is separate");
+    }
+}
+
+/* Statements that differ only at the start, such as "H bridge" and "hbridge",
+ * are separate checks by a person. */
+static void test_near_statements(void)
+{
+    enum { FIRST = 32, LETTERS = 95 };
+    CpOblObject object = net("VDD", CP_OBL_ROLE_SUBJECT);
+    size_t added = 0U;
+    cp_obl_init(&set);
+    for (unsigned i = 0U; i < (LETTERS + 1U) * LETTERS; ++i) {
+        char statement[CP_OBL_TEXT_CAP];
+        char start[3] = {(char)(FIRST + (int)(i % LETTERS)), '\0', '\0'};
+        if (i >= (unsigned)LETTERS) {
+            start[1] = (char)(FIRST + (int)(i / LETTERS) - 1);
+        }
+        (void)snprintf(statement, sizeof statement, "%sbridge dead time",
+                       start);
+        CpOblDraft draft;
+        uint32_t number = 0U;
+        memset(&draft, 0, sizeof draft);
+        draft.rule = CP_OBL_GENERAL_PERSON_CHECK;
+        draft.statement = statement;
+        draft.match = "m";
+        draft.objects = &object;
+        draft.object_count = 1U;
+        added += cp_obl_add(&set, &draft, &number, &error)
+                && number == i + 1U ? 1U : 0U;
+    }
+    check((bool)(added == (size_t)(LETTERS + 1) * LETTERS),
+          "each statement is separate");
+}
+
 /* A result from before a change of the set does not count. */
 static void test_change_in_release(void)
 {
@@ -4178,6 +4264,8 @@ int main(int argc, char **argv)
     test_round_texts();
     test_labels();
     test_key_collision();
+    test_equal_channels();
+    test_near_statements();
     test_change_in_release();
     test_load_in_release();
     test_part_of_agent();
