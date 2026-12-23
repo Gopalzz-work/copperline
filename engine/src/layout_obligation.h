@@ -121,20 +121,24 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split or a slot.
  *   The clearance hole of one via or pin is no edge and no gap, and the via or
  *   pin in it is above the plane. Clearance holes that overlap are a slot.
- * - The ground net is the net with CP_OBL_ROLE_REFERENCE. The ground plane is
- *   its largest filled area. If more than one layer has the same area, it is
- *   the nearest one. Other copper of the ground net is not a plane.
+ * - A plane is the filled copper of one net on one layer, if all its areas
+ *   there together cover at least a quarter of the board. The reference plane
+ *   of a trace is the nearest plane on another layer.
+ * - The ground net is the net with CP_OBL_ROLE_REFERENCE. A ground plane is a
+ *   plane of this net, so a board can have more than one. The ground plane of
+ *   an oscillator is the nearest one on another layer.
  * - A signal is each net that is not a net of the obligation and not a supply
  *   net. A supply net has a pad with the KiCad pin type power_in, and a
  *   capacitor to the ground net, and no capacitor to a different net. The pin
  *   type alone is not sufficient, because a switch node or a motor output can
  *   also have a power pin type. Such a net is a signal. A capacitor is a part
- *   with two pads and a reference that starts with "C". Without a ground net,
+ *   with two pads and a reference such as "C12". Without a ground net,
  *   no net is a supply net.
- * - A ground via is a via or a plated hole that connects to the ground plane.
- *   A part uses it if it is the nearest one to a ground pad of the part.
- *   If a ground pad has such a hole itself, or is on the ground plane, its
- *   distance to the via is 0.
+ * - A ground via is a via or a plated hole that connects to a ground plane on
+ *   another layer. A distance from a pad to it is along the copper of the layer
+ *   of the pad, and never through another via. A part uses the ground via that
+ *   is the nearest one to its ground pad in this way. If a ground pad has such
+ *   a hole itself, or is on the only ground plane, the distance is 0.
  * - The fan-out of a part does not count for a distance between two nets that
  *   both connect to the part: its pads, and a trace from such a pad as long as
  *   its distance to the other net grows.
@@ -254,7 +258,12 @@ typedef enum {
     /* count, max: Zone areas and tracks that connect to no pad. A pad or a
      * fiducial without a net does not count. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
-    /* count, max: Splits between areas of one ground plane. */
+    /* count, max: Areas of a ground plane that do not connect to each other on
+     * its layer, minus 1, but not less than 0. An area does not count if a
+     * ground via connects it to a ground plane of one area on another layer: a
+     * trace that crosses the gap then belongs to CP_OBL_RETURN_PLANE_CROSSINGS.
+     * With more than one ground plane, the largest count. Without one, set
+     * absent. */
     CP_OBL_RETURN_GROUND_SPLITS,
     /* mm, max: Largest distance from a signal layer to the nearest plane.
      * Without a plane, set absent. */
@@ -569,21 +578,26 @@ typedef struct {
 
 /* number is 0 for a profile. record names the signed record of the engineer. A
  * decision of a file is only a claim until cp_obl_verify proves it. A waiver
- * needs a risk and the board_hash that the engineer saw. It has no effect on
- * any other board, thus it ends with each edit. expires is a date, "revision"
- * or empty; the authority refuses a date that is over. With has_accepted, it
- * covers a failure with all values from accepted_low to accepted_high. Without
- * it, it covers a missing check only. It never covers a violation that KiCad
- * reports or something that is absent. The values must be in this range also
- * with their stated error. board_hash is 0 for the other kinds. */
+ * needs a risk, and the board_hash and CpLayoutProfile.hash (or 0 without a
+ * profile) that the engineer saw. It has no effect on any other board or
+ * profile, thus it ends with each edit and with each new limit. expires is a
+ * date, "revision" or empty; the authority refuses a date that is over. With
+ * has_accepted, it covers a failure with all values from accepted_low to
+ * accepted_high. With accepts_absent, it covers the failure
+ * CP_OBL_REASON_ABSENT and nothing else. Without these two, it covers a
+ * missing check only. It never covers a violation that KiCad reports. The
+ * values must be in this range also with their stated error. Both hashes are 0
+ * for the other kinds. */
 typedef struct {
     CpOblDecisionKind kind;
     uint32_t number;
     bool proven;
+    bool accepts_absent;
     bool has_accepted;
     int64_t accepted_low;
     int64_t accepted_high;
     uint64_t board_hash;
+    uint64_t profile_hash;
     char by[CP_OBL_PERSON_CAP];
     char record[CP_NAME_CAP];
     char reason[CP_OBL_REASON_CAP];
@@ -1001,8 +1015,8 @@ typedef struct {
 } CpOblResult;
 
 /* What a native value depends on in addition to the board: the rule, the
- * objects with their identities, and the inputs. No native value depends on a
- * limit. */
+ * objects with their roles, ranks and identities, and the inputs. No native
+ * value depends on a limit. */
 uint64_t cp_obl_basis(const CpOblSet *set, const CpObligation *item);
 /* What a KiCad verdict depends on: this, and the limit that was chosen. */
 uint64_t cp_obl_proof_basis(const CpOblSet *set, const CpObligation *item,
