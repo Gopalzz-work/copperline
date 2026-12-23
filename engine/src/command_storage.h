@@ -1,6 +1,7 @@
 #ifndef CP_COMMAND_STORAGE_H
 #define CP_COMMAND_STORAGE_H
 
+#include "board_batch_cli.h"
 #include "board_request.h"
 #include "check.h"
 #include "circuit_inspect.h"
@@ -63,6 +64,8 @@ typedef union {
     CpMcpSchematicStorage schematic;
     /* Also for the commands check obligations and review of a board. */
     CpObligationStorage obligation;
+    /* Also for the command eval of a board. */
+    CpBoardBatchStorage board_batch;
 } CpMcpStorage;
 
 /* The session keeps the project between two calls, also when another operation
@@ -92,8 +95,9 @@ typedef union {
     CpRailRun rail;
     /* review. */
     CpReview review;
-    /* mcp. The commands lookup and preview use only mcp.native, and check
-     * obligations and review of a board only mcp.operation.obligation. */
+    /* mcp. The commands lookup and preview use only mcp.native, check obligations
+     * and review of a board only mcp.operation.obligation, and eval of a board only
+     * mcp.operation.board_batch. */
     CpMcpServerStorage mcp;
 } CpCommandStorage;
 

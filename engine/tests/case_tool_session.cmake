@@ -162,6 +162,10 @@ same(${short} check_obligations [[{"board":"board.kicad_pcb","obligation":"OB-09
 same(${short} list_requests [[{"board":"board.kicad_pcb"}]] review "${b}")
 same(${short} request_decision [[{"board":"board.kicad_pcb","action":"approve","reason":"All \"checks\" passed; go."}]]
   review "${b}" --request approve --reason "All \"checks\" passed\; go.")
+same(${short} edit_board [[{"board":"board.kicad_pcb","base":"fnv1a64:0123456789abcdef","edits":["{\"edit\":\"fly\"}"],"preview":"new"}]]
+  eval "${b}" --base fnv1a64:0123456789abcdef --edit "{\"edit\":\"fly\"}" --preview "${root}/new")
+cp_json_assert_eq("${report}" "edit_value" "an unknown edit" error reason)
+same(${short} compare_board [[{"board":"board.kicad_pcb","preview":"new"}]] eval "${b}" --compare "${root}/new")
 same(${long} read_guide "{}" guide)
 string(REPEAT "x" 7000 value)
 same(${short} request_decision "{\"board\":\"board.kicad_pcb\",\"action\":\"approve\",\"reason\":\"${value}\"}"
@@ -416,7 +420,7 @@ endif()
 string(REGEX MATCHALL "`[a-z]+_[a-z]+`" named "${guide}")
 list(REMOVE_DUPLICATES named)
 list(TRANSFORM named REPLACE "`" "")
-set(members engineer_required poll_ms run_id next_line)
+set(members engineer_required poll_ms run_id next_line failed_edit board_changed)
 foreach(name IN LISTS named)
   if(NOT name IN_LIST expected AND NOT name IN_LIST members)
     cp_fail("The guide names '${name}', which does not exist")

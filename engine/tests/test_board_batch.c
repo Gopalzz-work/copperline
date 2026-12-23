@@ -5,8 +5,10 @@
 #include <string.h>
 #include <time.h>
 #include "../src/board_batch.h"
+#include "../src/board_batch_part.h"
 #include "../src/board_copy.h"
 #include "../src/cp_limits.h"
+#include "../src/platform/platform.h"
 #include "../src/text.h"
 
 enum {
@@ -1823,15 +1825,193 @@ static void test_line_endings(void)
                   && difference.only_layout == (row == 0U),
               "other line endings are not a change of an object");
     }
-    /* A carriage return alone is a change. */
+    /* The reader skips a carriage return alone, but another number is a change. */
     if (open_body("", LINE("1", "01"))) {
         cp_board_digest(&old_digest, &board);
         char *line = strstr(board.data, "\t\t(end");
         line[0] = '\r';
         cp_board_digest(&new_digest, &board);
         cp_board_digest_compare(&old_digest, &new_digest, &difference);
-        check(difference.changed == 1U && !difference.only_layout, "one other byte");
+        check(difference.changed == 0U && difference.only_layout, "one carriage return");
+        line = strchr(line, '9');
+        check(line != NULL, "a number");
+        line[0] = '8';
+        cp_board_digest(&new_digest, &board);
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        check(difference.changed == 1U && !difference.only_layout, "another number");
     }
+}
+
+#define PART(x, id) "\t\t(fp_line\n\t\t\t(start " x " 0)\n\t\t\t(end 9 0)\n" \
+    "\t\t\t(uuid \"" NEW id "\")\n\t\t)\n"
+#define PARTS(name, parts) "\t(footprint \"" name "\"\n\t\t(uuid \"" NEW "20\")\n" parts "\t)\n"
+
+/* KiCad can write the parts of a footprint in another order. Only another part, or
+ * a part that is there one more time, is a change. In the third row the sum of the
+ * FNV hashes of the parts is equal, so it needs one more step. */
+static void test_order_of_parts(void)
+{
+    static const char *const now[] = {
+        PARTS("L:A", PART("1", "22") PART("4", "66")),
+        PARTS("L:A", PART("4", "66") PART("1", "22")),
+        PARTS("L:A", PART("4", "22") PART("1", "66")),
+        PARTS("L:B", PART("1", "22") PART("4", "66")),
+        PARTS("L:A", PART("1", "22")),
+        PARTS("L:A", PART("1", "22") PART("4", "66") PART("4", "66")),
+        PARTS("L:A", PART("1", "22") PART("4", "66") PART("4", "66") PART("4", "66"))
+    };
+    static CpBoardDifference difference;
+    for (size_t i = 0U; i < sizeof now / sizeof now[0]; ++i) {
+        if (!open_body("", now[0])) {
+            return;
+        }
+        cp_board_digest(&old_digest, &board);
+        if (!open_body("", now[i])) {
+            return;
+        }
+        cp_board_digest(&new_digest, &board);
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        check(difference.changed == (i < 2U ? 0U : 1U) && difference.only_layout == (i == 1U)
+                  && difference.created == 0U && difference.deleted == 0U,
+              "the order of the parts is not a change");
+    }
+}
+
+#define FIELD(name, value) "\t\t(property \"" name "\" \"" value "\")\n"
+#define TEXT(kind, value) "\t\t(fp_text " kind " \"" value "\" (at 0 0) (layer \"F.Fab\"))\n"
+#define POINT(x) "\t\t(point (at " x " 0) (size 1) (layer \"F.Fab\"))\n"
+#define ZERO "00000000-0000-0000-0000-0000000000"
+#define GROUP(id, member) "\t\t(group \"\"\n\t\t\t(uuid \"" NEW id "\")\n\t\t\t(members \"" member "\")\n\t\t)\n"
+
+/* The order counts where KiCad uses it: the last of two fields with one name gives
+ * the value, and the last group with an object has the object. */
+static void test_order_that_counts(void)
+{
+    static const char *const rows[][2] = {
+        {FIELD("A", "1") FIELD("B", "2"), FIELD("B", "2") FIELD("A", "1")},
+        {TEXT("user", "1") TEXT("user", "2"), TEXT("user", "2") TEXT("user", "1")},
+        {POINT("1") POINT("2"), POINT("2") POINT("1")},
+        {GROUP("31", NEW "22") GROUP("32", NEW "31"), GROUP("32", NEW "31") GROUP("31", NEW "22")},
+        {FIELD("A", "1") FIELD("A", "2"), FIELD("A", "2") FIELD("A", "1")},
+        {FIELD("A", "1") FIELD("B", "0") FIELD("A", "2"), FIELD("A", "2") FIELD("B", "0") FIELD("A", "1")},
+        {FIELD("AB", "1") FIELD("A\\x42", "2"), FIELD("A\\x42", "2") FIELD("AB", "1")},
+        {FIELD("A", "1") "\t\t(property A \"2\")\n", "\t\t(property A \"2\")\n" FIELD("A", "1")},
+        {TEXT("value", "1") TEXT("value", "2"), TEXT("value", "2") TEXT("value", "1")},
+        {TEXT("reference", "1") FIELD("Reference", "2"), FIELD("Reference", "2") TEXT("reference", "1")},
+        {GROUP("31", NEW "22") GROUP("32", NEW "22"), GROUP("32", NEW "22") GROUP("31", NEW "22")},
+        {GROUP("31", NEW "2a") GROUP("32", NEW "2A"), GROUP("32", NEW "2A") GROUP("31", NEW "2a")},
+        {GROUP("31", NEW "22") GROUP("32", "{" NEW "22}"), GROUP("32", "{" NEW "22}") GROUP("31", NEW "22")},
+        {GROUP("31", "22") GROUP("32", ZERO "22"), GROUP("32", ZERO "22") GROUP("31", "22")}
+    };
+    char body[2048];
+    static CpBoardDifference difference;
+    for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
+        for (size_t k = 0U; k < 2U; ++k) {
+            (void)snprintf(body, sizeof body, PARTS("L:A", PART("1", "22") "%s"), rows[i][k]);
+            if (!open_body("", body)) {
+                return;
+            }
+            cp_board_digest(k == 0U ? &old_digest : &new_digest, &board);
+        }
+        cp_board_digest_compare(&old_digest, &new_digest, &difference);
+        check(difference.changed == (i < 4U ? 0U : 1U) && difference.only_layout == (i < 4U),
+              "an order that counts is a change");
+    }
+}
+
+/* Write a group with this number of members, and then two groups with one member. */
+static size_t write_groups(char *out, size_t cap, size_t members, bool exchanged)
+{
+    static const char *const last[] = {GROUP("31", NEW "22") GROUP("32", NEW "22"),
+                                       GROUP("32", NEW "22") GROUP("31", NEW "22")};
+    CpText text;
+    char number[16];
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, "(footprint \"L:A\"\n(group \"\" (uuid \"" NEW "30\") (members");
+    for (size_t i = 0U; i < members; ++i) {
+        (void)snprintf(number, sizeof number, "%08x", (unsigned)i);
+        cp_text_add(&text, " \"");
+        cp_text_add(&text, number);
+        cp_text_add(&text, "-0000-4000-8000-000000000000\"");
+    }
+    cp_text_add(&text, "))\n");
+    cp_text_add(&text, last[exchanged ? 1U : 0U]);
+    cp_text_add(&text, ")");
+    check(!text.failed, "the text of the groups");
+    return text.len;
+}
+
+/* The order also counts when there are more names than the table can have. */
+static void test_many_names(void)
+{
+    static const size_t members[] = {0U, 510U, 511U, 512U, 600U};
+    static char texts[2][65536];
+    for (size_t i = 0U; i < sizeof members / sizeof members[0]; ++i) {
+        CpDigestItem items[2];
+        for (size_t k = 0U; k < 2U; ++k) {
+            const CpObjectText text = {texts[k],
+                write_groups(texts[k], sizeof texts[k], members[i], k == 1U)};
+            cp_batch_digest_item(text, &items[k]);
+        }
+        check(items[0].content != items[1].content, "two groups with one member");
+    }
+}
+
+/* KiCad can write a list on one line that had more. */
+static void test_space(void)
+{
+    static const char *const now[] = {
+        "\t(gr_text \"a\\\"  b\"\n\t\t(at 1 2)\n\t\t(uuid \"" NEW "01\")\n\t)\n",
+        "\t( gr_text  \"a\\\"  b\"(at 1\t2 )(uuid\n\"" NEW "01\"))\n",
+        "\t(gr_text \"a\\\" b\"\n\t\t(at 1 2)\n\t\t(uuid \"" NEW "01\")\n\t)\n",
+        "\t(gr_text \"a\\\"  b\"\n\t\t(at 12)\n\t\t(uuid \"" NEW "01\")\n\t)\n"
+    };
+    /* A quote in a word starts no text, and # is a comment only at the start of a line. */
+    static const char *const pairs[][2] = {
+        {"(gr_text \"a\"\n# x\n(at 1 2))", "(gr_text \"a\"\n# x (at 1 2)\n)"},
+        {"(members \"a\"\n# \"b\"\n)", "(members \"a\" # \"b\"\n)"},
+        {"(property 3\"x \"a  b\")", "(property 3\"x \"a b\")"},
+        {"(gr_line (start 1 2) (end 3 4))", "(gr_line (start 1 2) (mid 3 4))"},
+        {"(gr_line (start 1 2) \"a", "(gr_line (start 1 2) \"b"},
+        {"(property 3\"x \"a (b\")", "(property 3\"x \"a(b\")"}
+    };
+    CpDigestItem items[sizeof now / sizeof now[0]];
+    for (size_t i = 0U; i < sizeof now / sizeof now[0]; ++i) {
+        const CpObjectText text = {now[i], strlen(now[i])};
+        cp_batch_digest_item(text, &items[i]);
+        check((items[i].content == items[0].content) == (i < 2U), "the space in an object");
+    }
+    for (size_t i = 0U; i < sizeof pairs / sizeof pairs[0]; ++i) {
+        const CpObjectText left = {pairs[i][0], strlen(pairs[i][0])};
+        const CpObjectText right = {pairs[i][1], strlen(pairs[i][1])};
+        cp_batch_digest_item(left, &items[0]);
+        cp_batch_digest_item(right, &items[1]);
+        check(items[0].content != items[1].content, "another value");
+    }
+}
+
+static bool stop_third(void *context)
+{
+    size_t *calls = context;
+    (*calls)++;
+    return *calls == 3U;
+}
+
+/* A stop between two edits refuses the batch. */
+static void test_stop(void)
+{
+    static const char body[] = LINE("1", "01");
+    CpBoardOp edits[4];
+    size_t calls = 0U;
+    if (!open_body("", body)) {
+        return;
+    }
+    for (size_t i = 0U; i < 4U; ++i) {
+        edits[i] = edit_of(i % 2U == 0U ? CP_EDIT_LOCK : CP_EDIT_UNLOCK, NEW "01");
+    }
+    cp_platform_set_interrupt(stop_third, &calls);
+    (void)refused(edits, 4U, "stopped", 2U);
+    cp_platform_set_interrupt(NULL, NULL);
 }
 
 static void check_crlf(void)
@@ -2627,6 +2807,11 @@ int main(int argc, char **argv)
     test_changed_board();
     test_difference();
     test_line_endings();
+    test_order_of_parts();
+    test_order_that_counts();
+    test_many_names();
+    test_space();
+    test_stop();
     test_teardrops();
     test_large_difference();
     test_refill();
