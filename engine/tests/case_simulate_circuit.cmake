@@ -209,6 +209,43 @@ fresh_bench(bench.json "\"delay\": {
               \"unit\": \"ms\"")
 one_end("event before the step" 18 3 invalid_value)
 run_is("event before the step" 19 pass "")
+# The output is at 2 V after 0.92 ms, and at 2.25 V after 1.25 ms. The time
+# between them has the effect of a step at 1 ms, but not of one at 2 ms.
+foreach(item IN ITEMS "1=0=pass=pass=" "2=3=incomplete=not_checked=invalid_value")
+  string(REPLACE "=" ";" item "${item}")
+  list(GET item 0 delay)
+  list(GET item 1 status)
+  list(GET item 2 verdict)
+  list(GET item 3 state)
+  list(GET item 4 reason)
+  fresh_bench(bench.json "\"function\": \"time_to\"," "\"function\": \"time_between\",
+        \"to_level\": {\"value\": 2.25, \"unit\": \"V\"},"
+    bench.json "\"value\": 2.25,
+          \"unit\": \"V\"
+        },
+        \"edge\"" "\"value\": 2,
+          \"unit\": \"V\"
+        },
+        \"edge\""
+    bench.json "\"rise\": {
+              \"value\": 1,
+              \"unit\": \"us\"
+            }
+          }
+        }," "\"rise\": {
+              \"value\": 1,
+              \"unit\": \"us\"
+            }
+          }
+        },
+        {\"name\": \"pull\", \"kind\": \"current_load\", \"plus\": \"U1.1\",
+          \"minus\": \"ground\", \"value\": {\"value\": 1, \"unit\": \"mA\"},
+          \"step\": {\"from\": {\"value\": 0, \"unit\": \"mA\"},
+            \"delay\": {\"value\": ${delay}, \"unit\": \"ms\"},
+            \"rise\": {\"value\": 1, \"unit\": \"us\"}}},")
+  simulate("time between, step at ${delay} ms" ${status} ${verdict})
+  run_is("time between, step at ${delay} ms" 18 ${state} "${reason}")
+endforeach()
 fresh_bench()
 
 # The whole log must be read, also if the result is complete.

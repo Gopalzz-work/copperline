@@ -1057,6 +1057,12 @@ static void test_ideal_source(void)
     check(bind_changed(current,
         "\"value\":{\"condition\":\"input\"}},{\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.1\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"mA\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\""),
           "ideal source", error.message);
+    /* It does not change the current of another source. */
+    check((bool)(!bind_changed(current,
+        "\"value\":{\"condition\":\"input\"}},{\"name\":\"aux\",\"kind\":\"voltage_source\",\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"V\"}},{\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1,\"unit\":\"mA\"}}],\"measure\":{\"function\":\"value\",\"current\":\"vin\"")
+                 && cp_text_is(error.reason, "unused_stimulus")
+                 && strstr(error.message, "aux") != NULL), "ideal source",
+          error.message);
 }
 
 /* A function that is the name of another terminal shows exchanged pins. */
