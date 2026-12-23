@@ -2,7 +2,7 @@
 
 `copperline review` shows what the evidence of a design proves, which decisions of a person are open, and if the exact revision is approved.
 
-**Status.** This document is the contract for ticket #25. The method that proves that a person made a decision is in [Authority](#authority).
+**Status.** This document is the contract for ticket #25. The user did not confirm the method in [Authority](#authority) yet.
 
 ## Terms
 
@@ -107,8 +107,26 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 - A waiver is for a row only. Therefore a damaged history, a refused path, an open transaction or a missing proof of a person cannot be waived.
 - An approval without a valid proof stays in the history, and the report lists it in `refused`. It never changes the state of an item.
 - A reopening does not change project files.
+- An interrupted command can leave `0003.new-0`. The history ignores it, and the next record removes it.
+- Git can change the line ends of a record on Windows, and the history is then damaged. Put `*.decisions/** -text` in `.gitattributes`.
 - `copperline tx --recover` first adds a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
 
 ## Authority
 
-To be completed with the decision of the user.
+An SSH signature proves an approval or a waiver. The private key has a password that only the person knows. An agent can prepare the record, but it cannot sign it.
+
+1. The person makes one key: `ssh-keygen -t ed25519 -f <key>`, with a password.
+2. An administrator puts the public key in the list of approvers. This is necessary one time for each computer that checks approvals.
+3. An agent or the person prepares a record: `copperline review <file> --approve all --person <name>`. It has no effect yet.
+4. The person runs `copperline review <file> --sign <number> --key <key>` in a terminal. It shows the manifest, the items, the waiver and the risks, and then `ssh-keygen` asks for the password. The signature is in `<number>.json.sig`.
+
+| Rule | Reason |
+| --- | --- |
+| The list is `/etc/copperline/approvers`, or `copperline\approvers` in the Program Files directory of Windows. No option, variable or project file can name another list. | An agent with the rights of the person cannot add its own key. |
+| A list that the current user can change is refused (`approvers_not_protected`). | The same |
+| The format is that of `allowed_signers` of OpenSSH. The namespace is `copperline-decision`. | A signature for another purpose, for example a Git commit, is not an approval. |
+| The program is `/usr/bin/ssh-keygen`, or the one in the system directory of Windows. `PATH` has no effect. | An agent cannot put another program in its place. |
+| The name in the signature must be the `reviewer` of the record. | The record cannot name another person. |
+| `--sign` refuses a key without a password (`key_without_password`). | An agent could use it. |
+
+**Limits.** Do not add the key to `ssh-agent`, and do not give the password to an agent: each program of the person can then sign. An agent with administrator rights can change the list or Copperline itself. Check the approval on another computer if this is a risk. The signature shows that somebody knew the password. It does not show that the person read the design.
