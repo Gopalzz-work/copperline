@@ -133,6 +133,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
   rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -252,6 +254,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
   rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -291,8 +295,10 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_schematic unit_schematic_read unit_schematic_random \
   installed_schematic installed_schematic_review \
   unit_rail installed_rail_check \
+  unit_pcb installed_constraints \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers)
+  installed_schematic_real_numbers
+  installed_constraints_real_kicad)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -325,6 +331,8 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
   rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
+  pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+  pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

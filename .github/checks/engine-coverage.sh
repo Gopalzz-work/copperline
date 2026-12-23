@@ -100,6 +100,7 @@ binaries=(
   "$build/copperline-schematic-read-tests"
   "$build/copperline-schematic-random-tests"
   "$build/copperline-rail-tests"
+  "$build/copperline-pcb-tests"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

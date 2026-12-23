@@ -39,6 +39,7 @@
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
 - Added the read-only, offline `copperline check rails <model.json>` command and the MCP tool `check_rails`. They join the circuit, the requirements and the part records with a reviewed rail model, and they check current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences for each operating case. Each result has its margin, limiting pin, requirements, assumptions and inputs. A missing, unreviewed or stale statement does not pass, and an absolute maximum never replaces an operating limit. [Issue #18](https://github.com/Gopalzz-work/copperline/issues/18).
+- Added the read-only, offline `copperline check constraints <model.json>` command and `copperline generate constraints <model.json> --project <schematic directory> --output <new directory>`. They calculate the net classes, track widths, clearances and creepage distances from the rail check, a reviewed constraint model and a reviewed process profile. The electrical minimum, the process limit, the upper bound and the price preference stay apart. The generation writes the KiCad 10 net classes and custom rules, and a check with KiCad 10.0.8 proves that each kind of rule reports a violation. Placement, feedback, return path, pair, via and test access stay open obligations with a named check or reviewer. [Issue #22](https://github.com/Gopalzz-work/copperline/issues/22).
 
 ### Changed
 

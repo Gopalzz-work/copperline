@@ -94,6 +94,21 @@ Current that a signal pin gives to a part that has no supply.
 **Stale review**:
 A review of a statement that changed later. It does not support a result.
 
+**Constraint model**:
+The input that states the net classes, the budgets, the calculation methods, the distances and the obligations of a layout, with evidence and a review for each statement.
+_Avoid_: Design rules, rule file
+
+**Process profile**:
+The limits and the price preferences of one revision of a board process.
+_Avoid_: Fabrication rules
+
+**Price preference**:
+A value that costs less. It has an effect on the defaults of the router and is never a limit.
+
+**Obligation**:
+A requirement for the layout that the engine records and does not check. It names the check or the person that closes it.
+_Avoid_: Rule, constraint
+
 **Part binding**:
 The hashes, the selected symbol and the pin map of one part check. A later check uses it to find changes.
 _Avoid_: Approval

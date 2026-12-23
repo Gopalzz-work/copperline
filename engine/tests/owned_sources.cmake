@@ -61,6 +61,21 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/rail_text.c
   engine/src/rail_report.c
   engine/src/rail_cli.c
+  engine/src/pcb_read.c
+  engine/src/pcb_model.c
+  engine/src/pcb_math.c
+  engine/src/pcb_load.c
+  engine/src/pcb_join.c
+  engine/src/pcb_trace.c
+  engine/src/pcb_width.c
+  engine/src/pcb_spacing.c
+  engine/src/pcb_eval.c
+  engine/src/pcb_nets.c
+  engine/src/pcb_rules.c
+  engine/src/pcb_files.c
+  engine/src/pcb_text.c
+  engine/src/pcb_report.c
+  engine/src/pcb_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c

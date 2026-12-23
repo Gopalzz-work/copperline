@@ -6,6 +6,7 @@
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet rail-model
+ *   constraint-model
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -19,6 +20,9 @@
  * rail-model loads a rail model, joins it to the fixed board of
  * fuzz_rail_board.h, evaluates all rules and writes the report. It accepts each
  * review, because a changed number would make each review stale.
+ * constraint-model loads the input as a constraint model or as a process
+ * profile, with fixed files for the rest. It accepts each review, evaluates all
+ * rules, and writes the report and both KiCad files.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -39,6 +43,7 @@
 #include "../src/part_binding.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
+#include "../src/pcb.h"
 #include "../src/rail.h"
 #include "../src/requirements.h"
 #include "../src/schem_plan.h"
@@ -46,6 +51,7 @@
 #include "../src/sexpr.h"
 #include "../src/sheet_read.h"
 #include "../src/sink.h"
+#include "fuzz_pcb_board.h"
 #include "fuzz_rail_board.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
@@ -73,6 +79,7 @@ static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-gl
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static CpRailRun fuzz_rail; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPcbRun fuzz_pcb; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_report[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -432,17 +439,17 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
 }
 
 /* The fixed sources are valid, so a failure here is an error of the harness. */
-static bool rail_sources(void)
+static bool rail_sources(CpRailRun *run)
 {
     CpPlanError error;
-    CpRailFacts *facts = &fuzz_rail.facts;
-    cp_circuit_workspace_init(&fuzz_rail.work.circuit);
+    CpRailFacts *facts = &run->facts;
+    cp_circuit_workspace_init(&run->work.circuit);
     cp_circuit_graph_init(&facts->graph);
     return (bool)(cp_schem_plan_load(rail_plan, sizeof rail_plan - 1U,
                                      &fuzz_tree, &facts->plan, &error)
         && cp_circuit_import_json(rail_circuit, sizeof rail_circuit - 1U,
-                                  &fuzz_rail.work.circuit, &facts->graph,
-                                  &fuzz_rail.error.error)
+                                  &run->work.circuit, &facts->graph,
+                                  &run->error.error)
         && cp_requirements_load(rail_requirements,
                                 sizeof rail_requirements - 1U,
                                 &facts->requirements) == CP_REQ_LOAD_OK);
@@ -458,7 +465,7 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
         *sink ^= (unsigned)(unsigned char)error.reason[0];
         return;
     }
-    if (!rail_sources()) {
+    if (!rail_sources(&fuzz_rail)) {
         abort();
     }
     if (!cp_rail_bind(facts, &fuzz_rail.error)) {
@@ -473,6 +480,71 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
     *sink ^= (unsigned)(fuzz_rail.check.counts.pass & 0xFFU);
     cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
     *sink ^= (unsigned)cp_rail_report_write_sink(&fuzz_rail, &report);
+}
+
+/* The rail check of the fixed files. A failure here is an error of the harness,
+ * and a constraint without a rail result is a valid state. */
+static bool pcb_rail_check(void)
+{
+    CpPlanError error;
+    CpRailRun *rail = &fuzz_pcb.rail;
+    if (!cp_rail_model_load(pcb_rails, sizeof pcb_rails - 1U, &fuzz_tree,
+                            &rail->facts.model, &error)
+        || !rail_sources(rail) || !cp_rail_bind(&rail->facts, &rail->error)) {
+        return false;
+    }
+    cp_rail_bind_finish(&rail->facts);
+    for (size_t i = 0U; i < rail->facts.model.count; ++i) {
+        rail->facts.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_rail_evaluate(&rail->facts, NULL, &rail->check);
+    return true;
+}
+
+/* The input is the model, or the profile for the fixed model. */
+static bool pcb_input(size_t len, CpPlanError *error)
+{
+    CpPcbModel *model = &fuzz_pcb.model;
+    if (cp_pcb_model_load(fuzz_input, len, &fuzz_tree, model, error)) {
+        return cp_pcb_profile_load(pcb_profile, sizeof pcb_profile - 1U,
+                                   &fuzz_tree, model, error);
+    }
+    if (!cp_pcb_model_load(pcb_model, sizeof pcb_model - 1U, &fuzz_tree, model,
+                           error)) {
+        abort();
+    }
+    return cp_pcb_profile_load(fuzz_input, len, &fuzz_tree, model, error);
+}
+
+static void fuzz_constraint_model(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    CpText out;
+    CpSink report;
+    if (!pcb_input(len, &error)) {
+        *sink ^= (unsigned)(unsigned char)error.reason[0];
+        return;
+    }
+    if (!pcb_rail_check()) {
+        abort();
+    }
+    if (!cp_pcb_bind(&fuzz_pcb)) {
+        *sink ^= (unsigned)(unsigned char)fuzz_pcb.path[0];
+        return;
+    }
+    for (size_t i = 0U; i < fuzz_pcb.model.item_count; ++i) {
+        fuzz_pcb.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_pcb_evaluate(&fuzz_pcb);
+    *sink ^= (unsigned)(fuzz_pcb.check.counts.pass & 0xFFU);
+    cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
+    *sink ^= (unsigned)cp_pcb_report_write_sink(&fuzz_pcb, &report);
+    if (fuzz_pcb.check.ok) {
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_rules(&fuzz_pcb, &out);
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_project(&fuzz_pcb, &out);
+    }
 }
 
 typedef struct {
@@ -493,7 +565,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"schematic-plan", fuzz_schematic_plan},
         {"schematic-manifest", fuzz_schematic_manifest},
         {"schematic-sheet", fuzz_schematic_sheet},
-        {"rail-model", fuzz_rail_model}};
+        {"rail-model", fuzz_rail_model},
+        {"constraint-model", fuzz_constraint_model}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

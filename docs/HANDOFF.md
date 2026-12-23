@@ -14,6 +14,7 @@
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
 - `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
 - Read-only `copperline check rails` checks current budgets, supply ranges, logic levels, back-power paths, connector roles and power sequences from a reviewed rail model for ticket #18. See [rail check](rail-check.md). `engine/src/rail.h` gives the results, the margins and the dependencies of each result for #19, #20, #22, #25 and #26. The hosted checks of the exact candidate and human review are pending.
+- `copperline check constraints` and `copperline generate constraints` calculate net classes, widths, clearances and creepage distances, and write the KiCad 10 net classes and custom rules for ticket #22. See [PCB constraints](pcb-constraints.md). `engine/src/pcb.h` gives the results, the obligations and the digest of each result for #25 and #26. The two commands are not MCP tools. The hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

@@ -178,6 +178,25 @@ This section records the additions of ticket #18. It does not claim approval.
 - **Accepted risk:** a digest finds accidental changes. It does not resist a person who makes a collision on purpose, and it does not prove who wrote a review.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
 
+## Ticket #22 inventory and evidence
+
+This section records the additions of ticket #22. It does not claim approval.
+
+| Item | Inventory after ticket #22 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 100 | 85 before ticket #22 plus 15: `engine/src/pcb_read.c`, `pcb_model.c`, `pcb_math.c`, `pcb_load.c`, `pcb_join.c`, `pcb_trace.c`, `pcb_width.c`, `pcb_spacing.c`, `pcb_eval.c`, `pcb_nets.c`, `pcb_rules.c`, `pcb_files.c`, `pcb_text.c`, `pcb_report.c` and `pcb_cli.c`. |
+| Headers | 64 | 59 before ticket #22 plus 5: `pcb.h`, `pcb_model.h`, `pcb_read.h`, `pcb_math.h` and `pcb_eval.h`. |
+| Owned static and coverage sources | 99 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check runs as it is, and its results are read. The sheet reader finds the nets of the schematic, and the staged publication, the bounded file reader, the JSON tree, the JSON writer and the hash are the existing ones.
+- **Exact values:** `pcb_math.c` uses integers only. The power formula uses a binary logarithm with 28 binary places and a bound of 2 units for its error, and each use takes the side that makes the width larger. The search for the width has at most 64 steps. The products stay below 2^57, and the comment of the function gives the reason (CERT INT30-C, INT32-C).
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object has about 99 MB of zero storage in `pcb_cli.c`. Most of it is the existing sheet reader and rail check, and a check without `--project` does not touch the sheet reader.
+- **Stack:** the largest frame of the new sources is 4624 bytes, in `cp_pcb_publish`. The deepest path is `cp_pcb_cli_run` with 22864 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library and without calls through a pointer). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call. They use the functions of `platform/`.
+- **Text for KiCad:** one error in a rule file disables all of its rules without a message. A class name has letters, digits, `-` and `_` only. A net name in a rule cannot have a quotation mark, a backslash, a wildcard or the start of a KiCad variable (`${`, `@{`). The KiCad case does the design rule check of a board that violates each kind of rule.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the behaviour of the rules comes from tests with KiCad 10.0.8. A later version can change it. The registered KiCad case finds that when it runs with the new version.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
