@@ -85,7 +85,8 @@ static void parse_args(int argc, char **argv, ViewArgs *args)
             args->problem = "An option is unknown, or more than 16 objects are selected.";
             return;
         }
-        if (i + 1 >= argc || *slot != NULL || !value_valid(argv[i + 1])) {
+        if (i + 1 >= argc || *slot != NULL
+            || (slot != &args->output && !value_valid(argv[i + 1]))) {
             args->problem = "An option value is missing, repeated or not valid.";
             return;
         }
@@ -167,12 +168,24 @@ static bool fail_value(CpError *error, const char *message)
     return false;
 }
 
+static bool fail_destination(CpError *error)
+{
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
+        "The picture file cannot be created.",
+        "Name a new .png file in an existing directory that you can write to. Use only ASCII letters.");
+    return false;
+}
+
 static bool make_request(const ViewArgs *args, CpViewRequest *request, size_t *line,
                          CpError *error)
 {
     size_t size = (size_t)CP_VIEW_DEFAULT_SIZE;
     if (args->problem != NULL) {
         return fail_value(error, args->problem);
+    }
+    /* Windows gives other letters in the code page of the system. */
+    if (args->output != NULL && !cp_printable(args->output)) {
+        return fail_destination(error);
     }
     if (args->size != NULL && (!parse_number(args->size, &size)
         || size < (size_t)CP_VIEW_MIN_SIZE || size > (size_t)CP_VIEW_MAX_SIZE)) {
@@ -205,14 +218,6 @@ static bool make_request(const ViewArgs *args, CpViewRequest *request, size_t *l
     request->layers = args->layers;
     request->size = (int32_t)size;
     return true;
-}
-
-static bool fail_destination(CpError *error)
-{
-    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_destination",
-        "The picture file cannot be created.",
-        "Name a new .png file in an existing directory that you can write to. Use only ASCII letters.");
-    return false;
 }
 
 /* Write a new file and check its size. Remove it again after an error, because

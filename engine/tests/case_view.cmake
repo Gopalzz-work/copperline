@@ -226,9 +226,12 @@ cp_refused(usage "an area with a long text" --area "1.${digits},1.${digits},1.${
 cp_view("${board}" --output "${base}/missing/new.png")
 cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a missing directory")
 # A path that is not possible is not an existing file.
-string(ASCII 195 169 letter)
-cp_view("${board}" --output "${base}/out/${letter}.png")
-cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a path with other letters")
+# Windows gives the letter as one byte, which is not valid UTF-8.
+foreach(bytes "195;169" "233")
+  string(ASCII ${bytes} letter)
+  cp_view("${board}" --output "${base}/out/${letter}.png")
+  cp_expect_error("${res}" "${out}" 2 invalid_input invalid_destination "a path with other letters")
+endforeach()
 cp_view("${base}/in/none.kicad_pcb")
 cp_assert_eq("${res}" "2" "a missing board (${out})")
 cp_json_assert_off("${out}" "a missing board" "ok")
