@@ -63,6 +63,8 @@ void cp_rc_name_remove_number(char *name, const char *number);
 /* True for the name of a clock, but not for its enable or request signal and
  * not for the clock of a debug probe. */
 bool cp_rc_name_clock(const char *name);
+/* The part of a net name after the name of its bus: "SCK" for "SPI1.SCK". */
+const char *cp_rc_name_member(const char *name);
 bool cp_rc_name_ground(const char *net);
 bool cp_rc_name_supply(const char *net);
 
@@ -88,7 +90,7 @@ int cp_rc_name_data(const char *name);
 int cp_rc_name_lane(const char *name);
 
 /* Read a resistance such as "10m", "0R01", "R010", "0.05" or "4k7" in micro
- * ohm. The value must be the first word. */
+ * ohm. The value must be the first word after the package: "R0402_22R_1%". */
 bool cp_rc_value_ohms(const char *value, uint64_t *micro);
 
 #endif

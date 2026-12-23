@@ -29,7 +29,9 @@ static const PrefixRule prefix_rules[] = {
     {" J P CN CON CONN USB JST X_CONN ", CP_RC_PART_CONNECTOR},
     {" K RL RLY ", CP_RC_PART_RELAY},
     {" F ", CP_RC_PART_FUSE},
-    {" S SW BTN ", CP_RC_PART_SWITCH}
+    {" S SW BTN ", CP_RC_PART_SWITCH},
+    {" JP ", CP_RC_PART_OTHER}, /* A jumper. */
+    {" J* ", CP_RC_PART_CONNECTOR}
 };
 
 /* The first word of the footprint name, for a part with other letters. */

@@ -21,7 +21,7 @@ static const PinRule pin_rules[PIN_RULES] = {
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
     {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
-    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX~ LXA LXB L1 L2 HS~ "},
+    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWC SWD SWN SWNODE VSW~ VLX~ LXA LXB L1 L2 HS~ "},
     {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ "},
     {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
                    " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~ "},
@@ -254,7 +254,19 @@ bool cp_rc_name_clock(const char *name)
         }
     }
     return (bool)((cp_rc_name_contains(name, "CLK") || cp_rc_name_has(name, " SCK~ CK~ "))
-                  && !cp_rc_name_has(name, " EN* REQ* SEL* CKE* "));
+                  && !cp_rc_name_has(name, " EN* REQ* SEL* CKE* CS~ NCS* MOSI* MISO* SDI* SDO* SDA* SCL~"
+                                           " DIR* IRQ* INT~ OE* LOCK* DET* RST* RESET* "));
+}
+
+const char *cp_rc_name_member(const char *name)
+{
+    size_t start = 0U;
+    for (size_t i = 0U; name[i] != '\0'; ++i) {
+        if (name[i] == '.' && is_word(name[i + 1U])) {
+            start = i + 1U;
+        }
+    }
+    return name + start;
 }
 
 static uint32_t function_bits(const char *word)
@@ -425,12 +437,15 @@ bool cp_rc_name_pair(const char *positive, const char *negative)
     if (!cp_rc_name_polarity(positive, &polarity) || !polarity.positive) {
         return false;
     }
-    while (positive[i] != '\0' && (positive[i] == negative[i] || i == polarity.at)) {
+    while (positive[i] != '\0' && negative[i] != '\0'
+           && (positive[i] == negative[i] || i == polarity.at)) {
         i++;
     }
-    char other = negative[0] == '\0' ? '\0' : negative[polarity.at];
-    return (bool)(positive[i] == '\0' && negative[i] == '\0' && other != '\0'
-                  && (other == polarity.others[0] || other == polarity.others[1]));
+    if (positive[i] != '\0' || negative[i] != '\0') {
+        return false;
+    }
+    char other = negative[polarity.at];
+    return (bool)(other != '\0' && (other == polarity.others[0] || other == polarity.others[1]));
 }
 
 static int read_number(const char *text, size_t *at)
@@ -490,6 +505,10 @@ int cp_rc_name_lane(const char *name)
             if (name[at] == 'U' || name[at] == 'L') {
                 return channel + (name[at] == 'U' ? 1 : 0);
             }
+            at += name[at] == '_' ? 1U : 0U;
+            if (is_letter(name[at]) && is_digit(name[at + 1U])) {
+                at++; /* The polarity comes first: "DQS_P2". */
+            }
             int number = read_number(name, &at);
             return channel + (number < 0 ? 0 : number);
         }
@@ -518,7 +537,17 @@ static uint64_t unit_factor(char c)
     }
 }
 
-bool cp_rc_value_ohms(const char *value, uint64_t *micro)
+/* True for a word with the size of a package, such as "0402" or "R1206". */
+static bool is_package(const char *word)
+{
+    static const char sizes[] = " 0201 0402 0603 0805 1005 1206 1210 1608 1812 2010 2012 2512 3216"
+                                " 3225 6332 ";
+    size_t at = word[0] == 'R' ? 1U : 0U;
+    at += at == 1U && (word[1] == 'C' || word[1] == 'E') ? 1U : 0U;
+    return (bool)(word_in(word + at, sizes) || cp_text_is(word, "R") || cp_text_is(word, "RES"));
+}
+
+static bool read_ohms(const char *value, uint64_t *micro)
 {
     uint64_t number = 0U;
     uint64_t scale = 1U;
@@ -543,9 +572,6 @@ bool cp_rc_value_ohms(const char *value, uint64_t *micro)
         }
     }
     char end = value[i];
-    if (value[0] == 'R' && (end == '_' || end == '-' || (i > 4U && value[1] != '0'))) {
-        return false; /* A package name, such as "R1206_10K". */
-    }
     if (digits == 0U || is_digit(end) || (end >= 'A' && end <= 'Z' && end != 'O' && end != 'R')
         || (end >= 'a' && end <= 'z' && end != 'o' && end != 'r')) {
         return false;
@@ -558,4 +584,27 @@ bool cp_rc_value_ohms(const char *value, uint64_t *micro)
     }
     *micro = number * factor / scale;
     return true;
+}
+
+bool cp_rc_value_ohms(const char *value, uint64_t *micro)
+{
+    char word[CP_RC_WORD_CAP];
+    size_t start = 0U;
+    for (size_t words = 0U; words < 4U; ++words) {
+        size_t len = 0U;
+        while (value[start + len] != '\0' && value[start + len] != '_' && value[start + len] != ' '
+               && len + 1U < sizeof word) {
+            word[len] = value[start + len];
+            len++;
+        }
+        word[len] = '\0';
+        if (len > 0U && !is_package(word)) {
+            return read_ohms(word, micro);
+        }
+        if (value[start + len] == '\0') {
+            return false;
+        }
+        start += len + 1U;
+    }
+    return false;
 }

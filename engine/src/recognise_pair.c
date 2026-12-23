@@ -48,7 +48,7 @@ static bool fast_name(const char *name)
     for (size_t i = polarity.at; base[i] != '\0'; ++i) {
         base[i] = base[i + 1U];
     }
-    return cp_rc_name_has(base, " D~ TX~ RX~ TD~ RD~ CK~ TXD~ RXD~ PET~ PER~ ETH* DSI* CSI* ");
+    return cp_rc_name_has(base, " D~ TX~ RX~ TD~ RD~ CK~ TXD~ RXD~ PET~ PER~ AUX* ETH* DSI* CSI* ");
 }
 
 /* Find the net with the same name and the other polarity. */
@@ -125,6 +125,17 @@ static bool in_chain(const Chain *chain, uint32_t net)
     return false;
 }
 
+/* True if the net has a name from a person that says nothing about a pair. */
+static bool other_name(const CpRcCircuit *c, uint32_t net)
+{
+    char name[CP_NAME_CAP];
+    char full[CP_OBL_NET_CAP];
+    CpRcPolarity polarity;
+    return (bool)(cp_board_text_copy(c->board, c->board->nets[net].name, full, sizeof full)
+                  && cp_rc_name_net(name, sizeof name, full) && name[0] != '\0'
+                  && !cp_rc_name_polarity(cp_rc_name_member(name), &polarity));
+}
+
 /* True if the pins or nets say that the first net is the negative one. */
 static bool reversed(const CpRcCircuit *c, uint32_t first, uint32_t second)
 {
@@ -160,6 +171,32 @@ static uint32_t across_series(const CpRcCircuit *c, uint32_t pad, uint32_t net)
     return other != CP_BOARD_NONE && free_signal(c, other) ? other : CP_BOARD_NONE;
 }
 
+/* The pad on the other net of the pair that leads to the partner of a net. If the
+ * names do not say it, only one equal part can be there. */
+static uint32_t matching_net(const CpRcCircuit *c, uint32_t part, uint32_t from, uint32_t first)
+{
+    uint32_t pads = cp_rc_net_pads(c, from);
+    uint32_t found = CP_BOARD_NONE;
+    size_t count = 0U;
+    for (uint32_t k = 0U; k < pads; ++k) {
+        uint32_t pad = cp_rc_net_pad(c, from, k);
+        uint32_t other = cp_rc_pad_of(c, pad)->footprint;
+        uint32_t second = other == part ? CP_BOARD_NONE : across_series(c, pad, from);
+        if (second == CP_BOARD_NONE || second == first
+            || cp_rc_class_of(c, other) != cp_rc_class_of(c, part)
+            || !cp_board_text_equal(c->board, cp_rc_part_of(c, part)->value,
+                                    cp_rc_part_of(c, other)->value)) {
+            continue;
+        }
+        if (reversed(c, first, second) || reversed(c, second, first)) {
+            return second;
+        }
+        found = second;
+        count++;
+    }
+    return count == 1U ? found : CP_BOARD_NONE;
+}
+
 /* The other two nets of a choke with both nets of the pair. */
 static void follow_choke(const CpRcCircuit *c, Chain *chain, uint32_t part, const uint32_t pair[2])
 {
@@ -190,7 +227,6 @@ static void follow(const CpRcCircuit *c, Chain *chain, size_t at)
 {
     const uint32_t pair[2] = {chain->nets[at][0], chain->nets[at][1]};
     uint32_t left_pads = cp_rc_net_pads(c, pair[0]);
-    uint32_t right_pads = cp_rc_net_pads(c, pair[1]);
     for (uint32_t i = 0U; i < left_pads; ++i) {
         uint32_t left = cp_rc_net_pad(c, pair[0], i);
         uint32_t part = cp_rc_pad_of(c, left)->footprint;
@@ -199,17 +235,10 @@ static void follow(const CpRcCircuit *c, Chain *chain, size_t at)
         }
         follow_choke(c, chain, part, pair);
         uint32_t first = across_series(c, left, pair[0]);
-        for (uint32_t k = 0U; k < right_pads && first != CP_BOARD_NONE; ++k) {
-            uint32_t right = cp_rc_net_pad(c, pair[1], k);
-            uint32_t second = across_series(c, right, pair[1]);
-            uint32_t other = cp_rc_pad_of(c, right)->footprint;
-            if (second != CP_BOARD_NONE && other != part
-                && cp_rc_class_of(c, other) == cp_rc_class_of(c, part)
-                && cp_board_text_equal(c->board, cp_rc_part_of(c, part)->value,
-                                       cp_rc_part_of(c, other)->value)) {
-                append(c, chain, first, second);
-                first = CP_BOARD_NONE;
-            }
+        uint32_t second = first == CP_BOARD_NONE ? CP_BOARD_NONE
+            : matching_net(c, part, pair[1], first);
+        if (second != CP_BOARD_NONE) {
+            append(c, chain, first, second);
         }
     }
 }
@@ -254,7 +283,7 @@ static void find_ends(const CpRcCircuit *c, Chain *chain)
             uint32_t part = cp_rc_pad_of(c, pad)->footprint;
             CpRcPartClass type = cp_rc_class_of(c, part);
             bool end = (bool)(type == CP_RC_PART_IC || type == CP_RC_PART_CONNECTOR
-                              || type == CP_RC_PART_TRANSFORMER);
+                              || type == CP_RC_PART_TRANSFORMER || type == CP_RC_PART_CRYSTAL);
             if (end && cp_rc_part_pad_on(c, part, chain->nets[at][1]) != CP_BOARD_NONE) {
                 add_end(c, chain, pad);
             }
@@ -327,7 +356,9 @@ static bool write_pair(CpRcCircuit *c, const Chain *chain)
     if (!cp_rc_match_begin(c, CP_RECOG_PAIR, CP_BOARD_NONE, chain->nets[0][0])) {
         return false;
     }
-    cp_rc_match_fact(c, "$1 and $2 have names with opposite polarity.", positive, negative, positive);
+    if (reversed(c, chain->nets[0][1], chain->nets[0][0])) {
+        cp_rc_match_fact(c, "$1 and $2 are nets with opposite polarity.", positive, negative, positive);
+    }
     if (chain->named_ends > 0U) {
         cp_rc_match_fact(c, "$1 and $2 have pin names with opposite polarity.",
                          cp_rc_item_pad(chain->pins[0]), cp_rc_item_pad(chain->pins[1]), positive);
@@ -360,14 +391,16 @@ void cp_rc_find_pairs(CpRcCircuit *c)
 {
     for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
         Chain chain = {0};
+        bool by_pins = false;
         if (!free_signal(c, net)) {
             continue;
         }
         uint32_t other = partner_by_name(c, net);
         if (other == CP_BOARD_NONE) {
             other = partner_by_pins(c, net);
+            by_pins = true;
         }
-        if (other == CP_BOARD_NONE) {
+        if (other == CP_BOARD_NONE || (by_pins && (other_name(c, net) || other_name(c, other)))) {
             continue;
         }
         chain.nets[0][0] = net;

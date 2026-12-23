@@ -354,6 +354,16 @@ static bool is_driver(const CpRcCircuit *c, uint32_t pin)
                                     | (uint32_t)CP_RC_PIN_FEEDBACK, 0U) == CP_BOARD_NONE);
 }
 
+/* A transistor between two supplies is a load switch. Its gate is slow. */
+static bool is_load_switch(const CpRcCircuit *c, uint32_t fet)
+{
+    uint32_t source = cp_rc_part_pin(c, fet, (uint32_t)CP_RC_PIN_SOURCE, 0U);
+    uint32_t drain = cp_rc_part_pin(c, fet, (uint32_t)CP_RC_PIN_DRAIN, 0U);
+    return (bool)(source != CP_BOARD_NONE && drain != CP_BOARD_NONE
+                  && cp_rc_net_class(c, cp_rc_pad_of(c, source)->net) == CP_RC_NET_SUPPLY
+                  && cp_rc_net_class(c, cp_rc_pad_of(c, drain)->net) == CP_RC_NET_SUPPLY);
+}
+
 static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
 {
     uint32_t fet = cp_rc_pad_of(c, drive->gate)->footprint;
@@ -391,6 +401,7 @@ static void check_gate(CpRcCircuit *c, uint32_t gate)
     }
     drive.output = cp_rc_chip_pin(c, net, outputs, CP_BOARD_NONE, &drive.series);
     if (drive.output == CP_BOARD_NONE || !is_driver(c, drive.output)
+        || is_load_switch(c, cp_rc_pad_of(c, gate)->footprint)
         || !cp_rc_match_begin(c, CP_RECOG_GATE_DRIVER, cp_rc_pad_of(c, drive.output)->footprint,
                               net)) {
         return;

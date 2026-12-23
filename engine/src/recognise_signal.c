@@ -68,7 +68,10 @@ static bool collect_nets(const CpRcCircuit *c, Crystal *x)
             x->ground = net;
         }
         supply = (bool)(supply || cp_rc_net_class(c, net) == CP_RC_NET_SUPPLY);
-        if (!is_signal(c, net) || (x->net_count > 0U && net == x->nets[0])) {
+        char name[CP_NAME_CAP];
+        cp_rc_pad_function(c, pad, name);
+        if (!is_signal(c, net) || (x->net_count > 0U && net == x->nets[0])
+            || cp_rc_name_has(name, " EN* OE* E INH* ST* VC* TRI* ")) {
             continue;
         }
         if (x->net_count < 2U) {
@@ -357,6 +360,7 @@ typedef struct {
     uint32_t bit;
     uint32_t pin;  /* A pin with the name. */
     bool net_name; /* The net has the name. */
+    bool slow;     /* The clock of an I2C bus. */
     size_t parts;  /* ICs, connectors and oscillators on the net, up to two. */
 } Line;
 
@@ -376,7 +380,9 @@ static void look_at_line(const CpRcCircuit *c, uint32_t net, Line *line)
     uint32_t last = CP_BOARD_NONE;
     if (cp_board_text_copy(c->board, c->board->nets[net].name, full, sizeof full)
         && cp_rc_name_net(name, sizeof name, full)) {
-        line->net_name = line_name(name, line->kind);
+        const char *member = cp_rc_name_member(name);
+        line->net_name = line_name(member, line->kind);
+        line->slow = cp_rc_name_has(member, " SCL~ ");
     }
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
@@ -415,13 +421,13 @@ static void find_lines(CpRcCircuit *c, CpRecogKind kind, uint32_t bit)
 {
     bool reset = (bool)(kind == CP_RECOG_RESET);
     for (uint32_t net = 0U; net < c->board->net_count && !c->failed; ++net) {
-        Line line = {kind, bit, CP_BOARD_NONE, false, 0U};
+        Line line = {kind, bit, CP_BOARD_NONE, false, false, 0U};
         if (!is_signal(c, net) || marked(c, net)) {
             continue;
         }
         look_at_line(c, net, &line);
         size_t needed = kind == CP_RECOG_CLOCK ? 2U : 1U;
-        if ((line.pin == CP_BOARD_NONE && !line.net_name) || line.parts < needed
+        if ((line.pin == CP_BOARD_NONE && !line.net_name) || line.slow || line.parts < needed
             || !cp_rc_match_begin(c, kind, CP_BOARD_NONE, net)) {
             continue;
         }
