@@ -8,12 +8,16 @@
 /* The only place where the proof of a person joins the review. See "Authority"
  * in docs/review.md. */
 
-/* The source that proves the records, or NULL while there is none. Without a
- * source, no record is proved, and each revision is a draft. */
+/* The source that proves the records. */
 const CpAuthoritySource *cp_review_authority(void);
 
+/* True for a name that can have a proof. */
+bool cp_review_person_ok(const char *name);
+
 /* Sign the record at this canonical path with the key of a person. The caller
- * showed the record first. The function must ask for the password of the key. */
-bool cp_review_sign(const char *record, const char *key, CpError *error);
+ * showed the record with this hash first. The function asks for the password of
+ * the key, and refuses other bytes. */
+bool cp_review_sign(const char *record, const char *key, const char *hash,
+                    CpError *error);
 
 #endif

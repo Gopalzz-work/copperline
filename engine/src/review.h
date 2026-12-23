@@ -64,6 +64,9 @@ typedef struct {
      * at the time of the evidence, and now. */
     char requirement_hash[CP_SHA256_CAP];
     char requirement_current[CP_SHA256_CAP];
+    /* The same with the limits. A claim is for the limits too, because
+     * Copperline cannot compare it again. */
+    char requirement_claim[CP_SHA256_CAP];
     char evidence[CP_SHEET_FILE_CAP];
     char evidence_hash[CP_SHA256_CAP];
     /* The hash of the evidence file now, or empty when there is no file. */

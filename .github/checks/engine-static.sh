@@ -170,6 +170,7 @@ sources=(
   engine/src/review_show.c
   engine/src/review_sign.c
   engine/src/review_cli.c
+  engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

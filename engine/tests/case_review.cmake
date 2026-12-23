@@ -200,6 +200,8 @@ cp_json_assert_eq("${out}" "${nominal_conditions}" "requirement of row 1"
   rows 0 requirement_sha256)
 cp_json_assert_eq("${out}" "${hot_conditions}" "requirement of row 4"
   rows 3 requirement_sha256)
+cp_json_assert_eq("${out}" "${nominal}" "claim of row 1" rows 0 claim_sha256)
+cp_json_assert_eq("${out}" "${input}" "claim of row 5" rows 4 claim_sha256)
 lines(row1 row "${sim}" "${nominal}" pass "" "" "5.01 V" "${h_nominal.json}"
   design "${design}" model-u1 "${h_u1.lib}" toolchain "${toolchain}")
 lines(row2 row "PWR-1/nominal/bench:dc-load" "${nominal}" not_checked
@@ -288,6 +290,13 @@ edit(requirements.json "\"max\": 5.25" "\"max\": 5.4")
 review("limit" 0 amp.review.json)
 expect_row("limit" "${sim}" pass "")
 expect_row("limit" "${worst}" pass "")
+fresh()
+edit(requirements.json "\"max\": 0.5" "\"max\": 0.4")
+review("limit of a claim" 0 amp.review.json)
+expect_row("limit of a claim" "${polarity}" not_checked stale_requirement)
+fresh()
+edit(requirements.json "\"max\": 5.25" "\"max\": 5.4")
+review("limit" 0 amp.review.json)
 cp_json_assert_eq("${out}" "${nominal_conditions}" "limit" rows 0
   requirement_sha256)
 
@@ -343,7 +352,7 @@ endif()
 refuse("transaction gate" 3 transaction_pending --require approved)
 
 refuse_decision("transaction" 3 transaction_pending --reject part-u1
-  --person "R. Example" --reason no)
+  --person "r.example" --reason no)
 
 # 10. Arguments.
 fresh()
@@ -366,22 +375,22 @@ foreach(option IN ITEMS "--require approved" "--approve all" "--waive <row>"
     cp_fail("help: no ${option}: ${out}")
   endif()
 endforeach()
-set(who --person "R. Example")
+set(who --person "r.example")
 set(why --reason "A test")
 foreach(arguments IN ITEMS
     "--approve;all" "--approve;all;--manifest;${manifest}"
-    "--approve;all;--person;R. Example" "--approve"
-    "--approve;--manifest;${manifest};--person;R. Example"
-    "--approve;all;--manifest;${manifest};--person;R. Example;--risk;x"
-    "--approve;all;--manifest;${manifest};--person;R. Example;--require;approved"
-    "--approve;all;--reject;part-u1;--manifest;${manifest};--person;R. Example"
-    "--approve;all;--manifest;${manifest};--person;R. Example;--person;S. Other"
+    "--approve;all;--person;r.example" "--approve"
+    "--approve;--manifest;${manifest};--person;r.example"
+    "--approve;all;--manifest;${manifest};--person;r.example;--risk;x"
+    "--approve;all;--manifest;${manifest};--person;r.example;--require;approved"
+    "--approve;all;--reject;part-u1;--manifest;${manifest};--person;r.example"
+    "--approve;all;--manifest;${manifest};--person;r.example;--person;S. Other"
     "--approve;all;--manifest;${manifest};--person;--reason;x"
-    "--reject;part-u1;--person;R. Example"
-    "--reopen;part-u1;--person;R. Example"
-    "--waive;${worst};--manifest;${manifest};--person;R. Example;--reason;x;--risk;x"
-    "--waive;${worst};--manifest;${manifest};--person;R. Example;--reason;x;--expires;revision"
-    "--waive;${worst};${sim};--manifest;${manifest};--person;R. Example;--reason;x;--risk;x;--expires;revision"
+    "--reject;part-u1;--person;r.example"
+    "--reopen;part-u1;--person;r.example"
+    "--waive;${worst};--manifest;${manifest};--person;r.example;--reason;x;--risk;x"
+    "--waive;${worst};--manifest;${manifest};--person;r.example;--reason;x;--expires;revision"
+    "--waive;${worst};${sim};--manifest;${manifest};--person;r.example;--reason;x;--risk;x;--expires;revision"
     "--sign;1" "--sign;--key;k" "--sign;1;2;--key;k" "--key;k"
     "--manifest;${manifest}")
   refuse_decision("usage ${arguments}" 2 usage ${arguments})
@@ -459,6 +468,9 @@ refuse_decision("no date" 2 invalid_expiry --waive "${worst}" ${waiver}
 refuse_decision("two times" 2 invalid_decision --approve part-u1 part-u1 ${as})
 refuse_decision("control" 2 invalid_decision --reject part-u1 --person
   "R.\tExample" ${why})
+# The list of approvers cannot have such a name.
+refuse_decision("name" 2 name_not_permitted --approve part-u1 --manifest
+  "${manifest}" --person "R. Example")
 refuse_decision("no record" 2 unknown_record --sign 6 --key k)
 refuse_decision("signature" 2 signature_not_necessary --sign 3 --key k)
 
@@ -467,8 +479,11 @@ source_files(before)
 cp_run("${work}" out err result "${CLI}" review amp.review.json --sign 2 --key k)
 source_files(after)
 cp_assert_unchanged("${before}" "${after}" "sign")
-cp_assert_eq("${result}" "7" "sign: exit")
-cp_json_assert_eq("${out}" "signing_not_available" "sign" error reason)
+if(result EQUAL 0 OR EXISTS "${work}/amp.decisions/0002.json.sig")
+  cp_fail("sign: a signature without a key and a terminal")
+endif()
+cp_json_assert_match("${out}" "^(no_terminal|key_missing|invalid_key|unreadable_key)$"
+  "sign" error reason)
 foreach(line IN ITEMS "WAIVER" "Manifest:     \"${seen}\""
     "Row:        \"${worst}\"" "Result:   \"fail\"" "Measured: \"5.31 V\""
     "Expected: \"4.75..5.25 V\"" "Reason:   \"A test\""
@@ -487,8 +502,8 @@ refuse_decision("race waiver" 4 stale_manifest --waive "${worst}" ${waiver}
   --expires revision)
 refuse_decision("race signature" 4 stale_manifest --sign 1 --key k)
 file(WRITE "${work}/amp.decisions/0009.json" "{}")
-foreach(arguments IN ITEMS "--reject;part-u1;--person;R. Example;--reason;x"
-    "--reopen;part-u1;--person;R. Example;--reason;x" "--sign;1;--key;k")
+foreach(arguments IN ITEMS "--reject;part-u1;--person;r.example;--reason;x"
+    "--reopen;part-u1;--person;r.example;--reason;x" "--sign;1;--key;k")
   refuse_decision("damaged ${arguments}" 3 history_damaged ${arguments})
 endforeach()
 file(REMOVE_RECURSE "${base}")

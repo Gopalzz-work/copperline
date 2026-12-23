@@ -82,6 +82,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_decision_faults
   unit_review
   installed_review
+  unit_authority
+  unit_authority_faults
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

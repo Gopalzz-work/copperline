@@ -48,7 +48,7 @@ typedef struct {
 #define CP_REVIEW_RECORD_REPORT_SCHEMA "copperline.review-record.v1"
 
 typedef bool (*CpReviewSigner)(const char *record, const char *key,
-                               CpError *error);
+                               const char *hash, CpError *error);
 
 /* Read the review again, check the rules and add exactly one record. After a
  * refusal, nothing was written and the error is in review. */

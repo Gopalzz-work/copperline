@@ -64,6 +64,10 @@ static void check(bool condition, const char *label, const char *detail) // NOLI
 static const char conditions[] =
     "+5V\nsteady_state_voltage\ninput\n24 V\n24 V\n\nload\n2 A\n2 A\n\n"
     "ambient\n25 degC\n25 degC\n\nload_mode\n\n\ncontinuous\n";
+/* A claim is also for the limits of RANGE. */
+static const char claim_conditions[] =
+    "+5V\nsteady_state_voltage\n4.75 V\n5.25 V\ninput\n24 V\n24 V\n\nload\n2 A\n"
+    "2 A\n\nambient\n25 degC\n25 degC\n\nload_mode\n\n\ncontinuous\n";
 static const char *load_value = "2"; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* Files */
@@ -185,7 +189,7 @@ static void add_result(CpText *out, const Result *r)
         cp_text_add(out, r->outcome);
         cp_text_add(out, "\",");
     }
-    hash_of(conditions, hash);
+    hash_of(r->outcome == NULL ? conditions : claim_conditions, hash);
     cp_text_add(out, "\"requirement_sha256\":\"");
     cp_text_add(out, hash);
     cp_text_add(out, "\",");
@@ -271,7 +275,7 @@ static void answer(void *context, const char *path, const char *bytes, // NOLINT
     cp_zero_bytes(authority, sizeof *authority);
     authority->proved = (bool)(*proved && path != NULL && bytes != NULL
                                && length > 0U);
-    (void)cp_copy(authority->person, sizeof authority->person, "Test Person");
+    (void)cp_copy(authority->person, sizeof authority->person, "test.person");
     (void)cp_copy(authority->key, sizeof authority->key, "test-key");
     (void)cp_copy(authority->reason, sizeof authority->reason,
                   authority->proved ? "" : "no_proof");
@@ -365,7 +369,7 @@ static void decide(CpDecisionAction action, const char *targets, // NOLINT(bugpr
     d.action = action;
     (void)cp_copy(d.review, sizeof d.review, "amp.review.json");
     (void)cp_copy(d.manifest, sizeof d.manifest, review.manifest);
-    (void)cp_copy(d.reviewer, sizeof d.reviewer, "Test Person");
+    (void)cp_copy(d.reviewer, sizeof d.reviewer, "test.person");
     (void)cp_copy(d.date, sizeof d.date, "2026-12-23");
     (void)cp_copy(d.reason, sizeof d.reason, "test");
     if (action == CP_DECISION_WAIVE) {
@@ -669,11 +673,16 @@ static void test_requirement(void)
           "requirement", "other digest");
     write_inputs(&base_model);
     other[1].limits = "\"min\":4.75,\"max\":5.1,\"unit\":\"V\"";
+    other[4].limits = other[1].limits;
+    other[5].limits = other[1].limits;
     other[7].limits = "\"max\":10,\"unit\":\"V\"";
     write_requirements(other, 8U);
     read_good("other limits");
     expect_row("R1", CP_EVIDENCE_FAIL, "above_max");
     expect_row("R7", CP_EVIDENCE_PASS, "");
+    /* Copperline cannot compare a claim with the new limits. */
+    expect_row("R4", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
+    expect_row("R5", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
     check(cp_text_is(review.rows[1].requirement_current, current),
           "requirement", "limits are not in the digest");
 }
@@ -960,7 +969,7 @@ static bool command(CpDecisionAction action, const char *targets, // NOLINT(bugp
     static char names[8][CP_DECISION_ID_CAP];
     char path[CP_PATH_CAP];
     const bool waiver = (bool)(action == CP_DECISION_WAIVE);
-    CpReviewRequest request = {path, action, {NULL}, 0U, seen, "Test Person",
+    CpReviewRequest request = {path, action, {NULL}, 0U, seen, "test.person",
         "test", waiver ? "a risk" : NULL, expires};
     path_of("amp.review.json", path);
     for (size_t at = 0U; targets[at] != '\0' && request.target_count < 8U;) {
@@ -1141,7 +1150,7 @@ static void test_requests(void)
     start_failure();
     path_of("amp.review.json", path);
     CpReviewRequest q = {path, CP_DECISION_APPROVE, {"part"}, 1U, NULL,
-                         "Test Person", NULL, NULL, NULL};
+                         "test.person", NULL, NULL, NULL};
     check((bool)(!cp_review_add(&q, NULL, &review, &added)
                  && cp_text_is(review.error.reason, "stale_manifest")),
           "request", "no manifest");
@@ -1158,7 +1167,7 @@ static void test_requests(void)
     check((bool)(!cp_review_add(&q, NULL, &review, &added)
                  && cp_text_is(review.error.reason, "limit_exceeded")),
           "request", "long person");
-    q.person = "Test Person";
+    q.person = "test.person";
     q.action = CP_DECISION_REJECT;
     check((bool)(!cp_review_add(&q, NULL, &review, &added)
                  && cp_text_is(review.error.reason, "invalid_decision")
@@ -1341,8 +1350,10 @@ static struct {
     char record[CP_PATH_CAP];
 } signer; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-static bool sign_test(const char *file, const char *key, CpError *error) // NOLINT(bugprone-easily-swappable-parameters)
+static bool sign_test(const char *file, const char *key, const char *hash, // NOLINT(bugprone-easily-swappable-parameters)
+                      CpError *error)
 {
+    check(cp_sha256_text_ok(hash), "signer", "the hash of the record");
     signer.calls++;
     (void)cp_copy(signer.record, sizeof signer.record, file);
     check(cp_text_is(key, "test-key"), "signer", key);

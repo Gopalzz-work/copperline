@@ -1,6 +1,7 @@
 #include "review_decide.h"
 #include "command_text.h"
 #include "review_internal.h"
+#include "review_sign.h"
 #include "text.h"
 
 /* The rules for a new record are also the rules for the signature: a record can
@@ -321,6 +322,13 @@ bool cp_review_add(const CpReviewRequest *request,
             "The review has another manifest than the one that was seen. A file changed after that, or the digest is wrong.",
             NULL);
     }
+    /* A signature for another name is never a proof, so say it before the
+     * person signs. */
+    if (needs_signature(d) && !cp_review_person_ok(request->person)) {
+        return refuse(review, CP_STATUS_INPUT, "name_not_permitted",
+            "The list of approvers cannot have this name. Use a name without spaces and special characters, for example r.example.",
+            NULL);
+    }
     if (!fill(review, request, d) || !rules_ok(review, d)) {
         return false;
     }
@@ -455,7 +463,7 @@ bool cp_review_sign_record(const CpReviewSigning *signing,
             "The decision cannot be shown, so it is not signed.", NULL);
     }
     record->decision = entry->decision;
-    if (!signer(file, signing->key, &review->error)
+    if (!signer(file, signing->key, hash, &review->error)
         || !confirm(review, source, number, hash, record)) {
         return false;
     }

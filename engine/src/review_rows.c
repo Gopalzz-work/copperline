@@ -256,7 +256,8 @@ static const char *evidence_problem(const CpReview *review,
         && cp_review_row_uses(row, (size_t)CP_REVIEW_IN_TOOLCHAIN)) {
         return "toolchain_not_recorded";
     }
-    if (!cp_text_is(row->requirement_hash, row->requirement_current)) {
+    if (!cp_text_is(row->requirement_hash, row->claimed
+                    ? row->requirement_claim : row->requirement_current)) {
         return "stale_requirement";
     }
     for (size_t i = 0U; i < row->use_count; ++i) {
@@ -294,13 +295,11 @@ static void decide(const CpReview *review, CpReviewRow *row)
 
 static void row_digest(const CpReview *review, CpReviewRow *row)
 {
-    char requirement[CP_SHA256_CAP];
     CpSha256 hash;
-    requirement_digest(review, row, true, requirement);
     cp_sha256_init(&hash);
     cp_sha256_line(&hash, "row");
     cp_sha256_line(&hash, row->key);
-    cp_sha256_line(&hash, requirement);
+    cp_sha256_line(&hash, row->requirement_claim);
     cp_sha256_line(&hash, cp_evidence_state_name(row->original));
     cp_sha256_line(&hash, row->reason);
     cp_sha256_line(&hash, row->note);
@@ -331,6 +330,8 @@ bool cp_review_make_rows(CpReview *review, const CpReviewFile *file)
         }
         requirement_digest(review, &review->rows[i], false,
                            review->rows[i].requirement_current);
+        requirement_digest(review, &review->rows[i], true,
+                           review->rows[i].requirement_claim);
         decide(review, &review->rows[i]);
         row_digest(review, &review->rows[i]);
     }

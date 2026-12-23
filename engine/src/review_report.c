@@ -291,6 +291,7 @@ static void write_row(CpJsonWriter *w, const CpReview *review,
     cp_json_write_bool(w, "claimed", row->claimed);
     cp_json_write_optional(w, "tool", row->tool);
     cp_json_write_text(w, "requirement_sha256", row->requirement_current);
+    cp_json_write_text(w, "claim_sha256", row->requirement_claim);
     write_evidence(w, row);
     write_uses(w, review, row);
     write_waiver(w, review, row);

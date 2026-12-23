@@ -46,7 +46,7 @@ All paths are relative to the directory of the review file and stay in it. Links
 - `kind` is `part`, `profile`, `model`, `library`, `file` or `evidence`.
 - Three inputs always exist. `requirements` is the requirements file. `design` is each project file except `copperline-toolchain.json` and `copperline-upgrade.json`. `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
-- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. An `outcome` stays after a changed limit, but the row gets another digest, so its approvals and waivers are obsolete.
+- `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. A claim has no value to compare, so an `outcome` needs `claim_sha256` of the report in this member. It also covers the limits. An `outcome` stays after a changed limit, but the row gets another digest, so its approvals and waivers are obsolete.
 - The hashes in `inputs` of a result are those at the time of the evidence.
 - `after` names earlier items only.
 - `project` is a directory next to the review file, not a link, with a KiCad project file. `copperline tx --recover` finds the review there.
@@ -149,7 +149,7 @@ The first four read the review again, check the rules and add exactly one record
 | Exit | `reason` |
 | --- | --- |
 | 1 | `write_failed`: the history is as it was. `not_confirmed`: the record is in the history, but the storage did not confirm it. |
-| 2 | `usage`, `unknown_target`, `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded` |
+| 2 | `usage`, `unknown_target`, `name_not_permitted`, `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded` |
 | 3 | `approval_blocked`: a result blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`, `signature_refused` |
 | 4 | `stale_manifest`, `target_changed`, `history_changed`, `record_changed`: the record changed while the person read it |
 | 7 | `signing_not_available`, `display_failed` |
@@ -166,7 +166,7 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
  "manifest": "<64 digits>",
  "targets": [{"id": "REQ-1/nominal/ngspice:dc-load", "digest": "<64 digits>"}],
  "original": {"state": "fail", "reason": "above_max", "expected": "4.75..5.25 V", "measured": "5.31 V"},
- "reviewer": "R. Example", "date": "2026-12-23",
+ "reviewer": "r.example", "date": "2026-12-23",
  "reason": "...", "risk": "...", "expires": "2027-06-30"}
 ```
 
@@ -191,21 +191,51 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 
 An SSH signature proves an approval or a waiver. The private key has a password that only the person knows. An agent can prepare the record, but it cannot sign it.
 
+The method is in `authority_ssh.c`, behind `CpAuthoritySource` of `decision.h`. Another method can replace it without a change of the history.
+
 1. The person makes one key: `ssh-keygen -t ed25519 -f <key>`, with a password.
 2. An administrator puts the public key in the list of approvers. This is necessary one time for each computer that checks approvals.
 3. An agent or the person prepares a record: `copperline review <file> --approve all --manifest <digest> --person <name>`. It has no effect yet.
 4. The person runs `copperline review <file> --sign <number> --key <key>` in a terminal. It shows the manifest, the items, the waiver and the risks, and then `ssh-keygen` asks for the password. The signature is in `<number>.json.sig`.
 
+The list has one line for each key of a person:
+
+```text
+r.example namespaces="copperline-decision" ssh-ed25519 AAAA...
+```
+
 | Rule | Reason |
 | --- | --- |
-| The list is `/etc/copperline/approvers`, or `copperline\approvers` in the Program Files directory of Windows. No option, variable or project file can name another list. | An agent with the rights of the person cannot add its own key. |
-| A list that the current user can change is refused (`approvers_not_protected`). | The same |
+| The list is `/etc/copperline/approvers` (macOS: `/private/etc/copperline/approvers`), or `copperline\approvers` in the Program Files directory of Windows. The registry of the computer gives this directory. No option, variable or project file can name another list. | An agent with the rights of the person cannot add its own key. |
+| A list that the current user can change is refused (`approvers_not_protected`). On POSIX, root owns the file and each directory above it, no group and no other user can write to them, and no part of the path is a link. On Windows, the user has no right to write, delete or change the permissions of the file and its directory, and cannot replace a directory above it. | The same |
+| The check does not accept a list when it runs as root, or as an administrator with full rights. | Root can change each file, so the list proves nothing there. Run Copperline as a standard user, also in a container. |
 | The format is that of `allowed_signers` of OpenSSH. The namespace is `copperline-decision`. | A signature for another purpose, for example a Git commit, is not an approval. |
-| The program is `/usr/bin/ssh-keygen`, or the one in the system directory of Windows. `PATH` has no effect. | An agent cannot put another program in its place. |
-| The name in the signature must be the `reviewer` of the record. | The record cannot name another person. |
-| `--sign` refuses a key without a password (`key_without_password`). | An agent could use it. |
+| The program is `/usr/bin/ssh-keygen`, or `OpenSSH\ssh-keygen.exe` in the system directory of Windows. `PATH` has no effect. OpenSSH 8.2 or later is necessary. | An agent cannot put another program in its place. |
+| The name in the signature must be the `reviewer` of the record. A name has no white space, does not start with `-`, and has none of these characters: `*`, `?`, `!`, `,`, `#`, `\`, `'` and `"`. On Windows, it has ASCII characters only. | The record cannot name another person, and the list cannot read the name as a pattern. |
+| `ssh-keygen` gets the exact bytes that Copperline parsed, not the path of the record. | A change of the file at the same time has no effect. |
+| `--sign` signs only the record that it showed (`record_changed`), and never changes an existing signature. | The person signs what is on the screen. |
+| `--sign` refuses a key without a password (`key_without_password`). It does not use `ssh-agent` or a program that gives the password, and it needs a terminal (`no_terminal`). | An agent could use them. |
 
-**Limits.** Do not add the key to `ssh-agent`, and do not give the password to an agent: each program of the person can then sign. An agent with administrator rights can change the list or Copperline itself. Check the approval on another computer if this is a risk. The signature shows that somebody knew the password. It does not show that the person read the design.
+A record without a proof has one of these reasons:
+
+| Reason | Condition |
+| --- | --- |
+| `no_proof` | There is no signature. |
+| `signature_invalid` | The file is not a signature of these bytes for `copperline-decision`. |
+| `name_not_permitted` | The signature is good, but the list does not permit this key for this name now. Or the name has a character that is not permitted. |
+| `no_approvers` | The list is missing, or the user cannot read it. |
+| `approvers_not_protected` | See the rules above. |
+| `verifier_missing`, `verifier_failed` | There is no `ssh-keygen`, or it gave no clear answer in 10 seconds. |
+
+The list applies at the time of the check. After an administrator removes a key, or after the date in `valid-before`, the earlier approvals with this key have no effect.
+
+**Limits.**
+
+- Do not add the key to `ssh-agent`, and do not give the password to an agent: each program of the person can then sign.
+- A signature does not show if its key has a password. A person can sign with `ssh-keygen` directly, and then Copperline cannot refuse a key without a password. The administrator must ask for this before the key goes into the list.
+- An agent with administrator rights can change the list or Copperline itself. This includes `sudo` without a password.
+- An agent that runs as the same user can change how Copperline starts, for example with a debugger, `LD_PRELOAD` or a container, or record the password while the person types. Check the approval on another computer if this is a risk.
+- The signature shows that somebody knew the password. It does not show that the person read the design.
 
 ## Tests
 

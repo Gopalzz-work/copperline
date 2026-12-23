@@ -75,7 +75,7 @@
       "method": "review:polarity",
       "outcome": "pass",
       "reason": "The connector has a key.",
-      "requirement_sha256": "b3c580103c788b4c8f473c912f934735257303e2577914a19abb1f1161b05eb6",
+      "requirement_sha256": "6573f7ed939d287e82097d9fbb5e95143fe1c5fb5f063e73e90d14aed009e4a1",
       "evidence": {
         "path": "evidence/polarity.txt",
         "sha256": "ba613f80a8ed0da74a2e70cf99cb7bbc6ea68e4732135092687b70524d63ef6e"
