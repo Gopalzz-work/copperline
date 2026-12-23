@@ -341,21 +341,22 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  # Only these sources have test faults. The other ones come from the library, so
+  # that the list of the compiled files stays below the limit of the local
+  # verifier (256).
+  set(COPPERLINE_FAULT_SOURCES
+    engine/src/roundtrip.c
+    engine/src/sim_tool.c
+    ${COPPERLINE_PLATFORM_SOURCE})
   add_executable(copperline-fault-cli
     engine/src/main.c
-    ${COPPERLINE_CORE_SOURCES}
-    ${COPPERLINE_PLATFORM_SOURCE})
+    ${COPPERLINE_FAULT_SOURCES})
   target_include_directories(copperline-fault-cli PRIVATE engine/include engine/src
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
-  if(UNIX)
-    target_link_libraries(copperline-fault-cli PRIVATE m)
-  endif()
   target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_TEST_FAULTS=1)
-  if(WIN32)
-    target_link_libraries(copperline-fault-cli PRIVATE ntdll advapi32)
-    if(MSVC)
-      target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
-    endif()
+  target_link_libraries(copperline-fault-cli PRIVATE copperline_core)
+  if(MSVC)
+    target_compile_definitions(copperline-fault-cli PRIVATE COPPERLINE_COMPILER_MSVC=1)
   endif()
   set_target_properties(copperline-fault-cli PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
