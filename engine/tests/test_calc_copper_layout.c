@@ -25,6 +25,7 @@ static void test_open(void)
     add_terminal(0.0);
     add_terminal(1.0);
     CpCopperNet net = make_net(1U, target);
+    net.window_nm = 500000;
     cp_copper_solve(&work, &net, &answer);
     check((bool)(refused(&answer.drop[1], CP_CALC_REASON_INVALID_INPUT)
                  && answer.open_terminal == 1U), "open copper is not checked");
@@ -52,6 +53,7 @@ static void test_tolerance(void)
     drawing.sheets[0].thickness = range(0.9 * 17.241e-6, 1.1 * 17.241e-6);
     net.temperature = range(20.0, 60.0);
     net.edge = range(0.0, 25e-6);
+    net.window_nm = 500000;
     cp_copper_solve(&work, &net, &answer);
     const double low = 10.0e-3 / 1.1 / 1.05;
     const double high = 10.0e-3 / 0.9 / 0.95 * (1.0 + 0.00393 * 40.0) * 1.005;
