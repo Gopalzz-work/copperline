@@ -246,8 +246,10 @@ cp_ref_error("${base}/bad" "part record as a design" unsupported_schema
   parts/diode.json)
 file(WRITE "${base}/bad/text.json" "{")
 cp_ref_error("${base}/bad" "not JSON" invalid_json text.json)
-# The largest file and one more byte
+# The largest file and one more byte. A text without line ends has the same
+# size on each system.
 file(READ "${good}/circuit.json" text)
+string(REGEX REPLACE "[\r\n]" " " text "${text}")
 string(LENGTH "${text}" length)
 math(EXPR rest "262144-${length}")
 string(REPEAT " " ${rest} fill)
@@ -256,6 +258,7 @@ cp_ref_check("${base}/bad" "largest file" 0 large.json)
 file(WRITE "${base}/bad/large.json" "${text}${fill} ")
 cp_ref_error("${base}/bad" "too large" limit_exceeded large.json)
 file(READ "${good}/requirements.json" text)
+string(REGEX REPLACE "[\r\n]" " " text "${text}")
 string(LENGTH "${text}" length)
 math(EXPR rest "131072-${length}")
 string(REPEAT " " ${rest} fill)

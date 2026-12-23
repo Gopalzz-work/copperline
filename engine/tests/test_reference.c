@@ -225,8 +225,8 @@ static void test_division(TestState *t)
                          && cp_ref_number_compare(&ratio.lo, &ratio.hi) <= 0);
         /* The width of the result is at most one unit of the 17th digit. */
         const CpRefRange step = {.lo = {1, -16}, .hi = {1, -16}};
-        CpRefRange width;
-        CpRefRange most;
+        CpRefRange width = {.lo = {0, 0}, .hi = {0, 0}};
+        CpRefRange most = {.lo = {0, 0}, .hi = {0, 0}};
         const CpRefRange size = {.lo = ratio.hi, .hi = ratio.hi};
         ok = (bool)(ok && cp_ref_range_apply(CP_REF_OP_SUBTRACT, &ratio, &ratio,
                                              &width) == CP_REF_MATH_OK
