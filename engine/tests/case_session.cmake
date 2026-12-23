@@ -30,17 +30,20 @@ cp_run("${base}" out err result "${BENCH_FIXTURE}" "${base}/pin/panel" large)
 cp_assert_eq("${result}" "2" "unknown size")
 
 cp_install_stub("${base}/kicad" "10.0.8" "${part_commit}")
-cp_install_stub("${base}/other" "10.0.8"
+file(STRINGS "${base}/kicad/bin/stub-version.txt" release)
+cp_install_stub("${base}/other" "${release}"
   "0000000000000000000000000000000000000000")
 # Two installations that the session cannot keep.
-cp_install_stub("${base}/broken" "10.0.8" "${part_commit}")
+cp_install_stub("${base}/broken" "${release}" "${part_commit}")
 file(REMOVE "${base}/broken/share/kicad/symbols/Device.kicad_sym")
 string(REPEAT "0123456789abcdef" 196608 bytes)
 file(APPEND "${base}/broken/bin/kicad-cli${EXE_SUFFIX}" "${bytes}")
-cp_install_stub("${base}/script" "10.0.8" "${part_commit}")
+cp_install_stub("${base}/script" "${release}" "${part_commit}")
 file(WRITE "${base}/script/bin/kicad-cli${EXE_SUFFIX}" "#!/bin/sh\nexit 1\n")
 # Three recorded toolchains: the two builds, and one that is not installed.
 file(READ "${FIXTURES}/toolchain-recorded.json" text)
+string(REGEX REPLACE "\"version\": \"[0-9.]+\""
+  "\"version\": \"${release}\"" text "${text}")
 string(REGEX REPLACE "\"commit\": \"[0-9a-f]+\""
   "\"commit\": \"${part_commit}\"" text "${text}")
 file(WRITE "${base}/recorded-kicad.json" "${text}")
