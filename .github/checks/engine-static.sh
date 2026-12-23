@@ -125,6 +125,11 @@ sources=(
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/project_tx.c
+  engine/src/tx_run.c
+  engine/src/tx_files.c
+  engine/src/tx_journal.c
+  engine/src/tx_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

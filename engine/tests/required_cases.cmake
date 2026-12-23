@@ -68,6 +68,9 @@ set(CP_MANDATORY_CASES_COMMON
   installed_schematic_check
   unit_snapshot_compare
   unit_expectation
+  unit_project_tx
+  unit_tx_faults
+  installed_tx
   unit_kicad_readers
 )
 set(CP_MANDATORY_CASES_POSIX
