@@ -51,7 +51,7 @@ copperline_part(geom
 - A header needs no registration. It has only declarations, types and macros. Put each function in a `.c` file, also a `static inline` function, because a header cannot have a coverage threshold.
 - A static object of more than 16 MiB must be a member of the union in `engine/src/command_storage.h`, so that all commands share the space. A ticket can add its member there. The build without parts compiles that header too, so include only headers. `installed_image_size` fails if the program needs 1,280 MiB.
 - A function can use at most 16,384 bytes of the stack, and a call path less than 32,768. `CpBoardInfo` alone has more than 19,000 bytes, so make it, `CpBoardResult` and `CpError` objects of a command `static`. Set such an object at the start of each call. `engine-static.sh` measures this with `stack-use.sh`, which you can also run alone.
-- A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
+- A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build. A script that a registered script reads with `include` counts as registered.
 - The tests of the first release are in `CMakeLists.txt`. A test file there can have a name from a variable. It then counts as registered if its case is in `engine/tests/required_cases.cmake`: `installed_x` or `unit_x` for `case_x.cmake`, and `unit_x` for `test_x.c`. This is not possible for a case that `CMakeLists.txt` registers with its complete name, or for a second file of one case. The check of the results fails if such a case does not run. Do not add a board case to that file.
 
 Add these files too:
@@ -82,7 +82,7 @@ ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failur
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 547 entries with all parts and 376 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
+`c-cpp local` checks the part files, but it does not build or test any part, because it reads at most 512 compile entries and stops the tests at 300 seconds. On 23 December 2026 the build has 561 entries with all parts and 390 without them. So the preset `local` sets `COPPERLINE_BOARD_PARTS=OFF`. It also does not run the `CONFIGURE` files. Its build log says `NOT BUILT and NOT TESTED`. `verify.sh` and each hosted job with the production tests build and test all parts. Other jobs, such as `portable` and `engine-qualify.sh`, do not test them. To run all board tests, also those with KiCad 10.0.9, use a separate build:
 
 ```sh
 cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

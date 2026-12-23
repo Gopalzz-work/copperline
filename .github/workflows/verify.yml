@@ -168,7 +168,8 @@ jobs:
             project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
             upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
             decision_record.c decision_log.c \
-            review.c review_input.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+            review.c review_input.c review_check.c review_rows.c review_items.c review_find.c review_affected.c review_report.c review_decide.c review_show.c review_sign.c review_cli.c \
+            output_stage.c table_write.c bom.c bom_cli.c handoff.c handoff_check.c handoff_collect.c handoff_list.c handoff_names.c handoff_page.c handoff_report.c handoff_cli.c \
             authority_ssh.c \
             drawings_shape.c drawings_map.c drawings_scan.c drawings_contact.c drawings_join.c drawings_overlap.c drawings_nets.c drawings_index.c drawings_facts.c \
             drawings_draw.c drawings_report.c drawings_html.c drawings_tables.c drawings_page.c drawings_files.c drawings_run.c drawings_cli.c \
@@ -252,7 +253,8 @@ jobs:
             unit_review installed_review \
             unit_authority unit_authority_faults \
             installed_native installed_session \
-            unit_drawings installed_drawings; do
+            unit_drawings installed_drawings \
+            unit_handoff installed_handoff; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -385,7 +387,7 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz runs 47 modes and 7 modes of engine/parts (23 December 2026). Each
+    # engine-fuzz runs 48 modes and 7 modes of engine/parts (23 December 2026). Each
     # needs 30 seconds, and three run at a time.
     timeout-minutes: 35
     strategy:
@@ -403,6 +405,7 @@ jobs:
           - fuzz
           - performance
           - simulate
+          - engine-handoff
     env:
       CC: clang
       CXX: clang++
@@ -498,8 +501,8 @@ jobs:
       - name: Benchmark lookups and previews against full recomputation
         if: matrix.check == 'performance'
         run: bash .github/checks/engine-bench.sh engine-baseline
-      - name: ngspice and OpenModelica reference circuits
-        if: matrix.check == 'simulate'
+      - name: Install ngspice and OpenModelica
+        if: matrix.check == 'simulate' || matrix.check == 'engine-handoff'
         run: |
           curl -fsSL https://build.openmodelica.org/apt/openmodelica.asc |
             sudo gpg --dearmor -o /usr/share/keyrings/openmodelica.gpg
@@ -509,6 +512,15 @@ jobs:
             sudo tee /etc/apt/sources.list.d/openmodelica.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends omc ngspice
+      - name: Complete schematic workflow with two KiCad releases
+        if: matrix.check == 'engine-handoff'
+        run: |
+          bash .github/checks/kicad-linux.sh
+          bash .github/checks/kicad-earlier.sh "$RUNNER_TEMP/kicad-10.0.8"
+          bash .github/checks/engine-handoff.sh --earlier "$RUNNER_TEMP/kicad-10.0.8"
+      - name: ngspice and OpenModelica reference circuits
+        if: matrix.check == 'simulate'
+        run: |
           bash .github/checks/simulate.sh
           bash .github/checks/engine-simulate-system-test.sh
           bash .github/checks/engine-simulate-system.sh --require-offline

@@ -408,6 +408,22 @@ endforeach()
 file(WRITE "${script}" "${script_text}set(x test_zz_${more}.c)\n")
 cp_script("a file that a test script uses" "" out -DLIST=parts -P "${checks}/parts.cmake")
 file(REMOVE "${root}/engine/tests/test_zz_${more}.c")
+# A script is also in use if a registered script includes it. A name in another
+# command, in a comment or in a script that nothing registers does not count.
+set(piece "case_zz_${more}.cmake")
+file(WRITE "${root}/engine/tests/${piece}" "\n")
+foreach(line "set(x /${piece})" "# include(/${piece})" "include(/x_${piece})"
+    "include(x) set(x /${piece})")
+  file(WRITE "${script}" "${script_text}${line}\n")
+  cp_expect_part_error(unregistered_file)
+endforeach()
+file(WRITE "${script}" "${script_text}")
+file(WRITE "${root}/engine/tests/case_zz_other.cmake" "include(/${piece})\n")
+cp_expect_part_error(unregistered_file)
+file(REMOVE "${root}/engine/tests/case_zz_other.cmake")
+file(WRITE "${script}" "${script_text}include(\"\${SCRIPTS}/${piece}\" NO_POLICY_SCOPE)\n")
+cp_script("a script that a registered script includes" "" out -DLIST=parts -P "${checks}/parts.cmake")
+file(REMOVE "${root}/engine/tests/${piece}")
 file(WRITE "${script}" "${script_text}")
 # A mandatory case registers the test file with its name, because CMakeLists.txt
 # can make the file name from a variable. Another name does not.

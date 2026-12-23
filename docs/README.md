@@ -32,6 +32,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I make drawings for a review, and what does Copperline find in them? | [Review drawings](review-drawings.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | What do the checks prove, and how does a person approve a design? | [Review a design and record decisions](review.md) |
+| How do I give a complete design to a person or to the board phase? | [Package a design](package.md) and [the review of the first release](release-review.md) |
 | How do I recover an interrupted change, or undo a finished one? | [Transactions](transactions.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade a project](upgrade.md), [upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |

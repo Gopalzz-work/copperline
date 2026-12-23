@@ -344,7 +344,7 @@ static void record_hashes(const Model *m)
         (void)cp_copy(recorded[i], sizeof recorded[i], review.inputs[i].hash);
     }
     for (size_t i = 0U; i < m->inputs; ++i) {
-        hash_of(numbered("input ", i, ""), recorded[FILE0 + i]);
+        hash_of(numbered("\"input ", i, "\""), recorded[FILE0 + i]);
     }
     render(m);
     read_good("second");
@@ -353,7 +353,7 @@ static void record_hashes(const Model *m)
 static void write_inputs(const Model *m)
 {
     for (size_t i = 0U; i < m->inputs; ++i) {
-        write_file(numbered("in", i, ".json"), numbered("input ", i, ""));
+        write_file(numbered("in", i, ".json"), numbered("\"input ", i, "\""));
     }
     for (size_t i = 0U; i < m->result_count; ++i) {
         const size_t e = m->results[i].evidence;
@@ -582,12 +582,12 @@ static void test_changes(void)
         size_t row;
     } edits[] = {
         /* A part: its row, its item, and the two items after it. */
-        {"in0.json", "x", 1U << 1U, 1U | 1U << 3U | 1U << 4U, "stale_input", 1U},
-        {"in1.json", "x", 1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U,
+        {"in0.json", "1", 1U << 1U, 1U | 1U << 3U | 1U << 4U, "stale_input", 1U},
+        {"in1.json", "1", 1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U,
          "stale_input", 4U},
         /* The model: also the row of the design that used it. */
-        {"in2.json", "x", 1U, 1U << 1U | 1U << 2U, "stale_input", 0U},
-        {"in3.json", "x", 1U << 3U, 1U << 4U, "stale_input", 3U},
+        {"in2.json", "1", 1U, 1U << 1U | 1U << 2U, "stale_input", 0U},
+        {"in3.json", "1", 1U << 3U, 1U << 4U, "stale_input", 3U},
         /* The design has no item of its own, but two items have its rows. */
         {"amp/amp.kicad_sch", SHEET("x"), 1U | 1U << 5U, 1U << 1U | 1U << 2U,
          "stale_input", 0U},
@@ -864,7 +864,7 @@ static void test_requirement(void)
     load_value = "2.5";
     write_requirements(other, 8U);
     load_value = "2";
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     write_file("e4.json", "x");
     read_good("other load");
     expect_row("R0", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
@@ -940,7 +940,7 @@ static void test_items(void)
     expect_item("part", CP_ITEM_APPROVED, "reopen");
     expect_item("last", CP_ITEM_PENDING, "reopen");
     decide(CP_DECISION_REJECT, "model", NULL);
-    write_file("in2.json", "x");
+    write_file("in2.json", "1");
     read_good("reject of old bytes");
     expect_item("model", CP_ITEM_SUPERSEDED, "reject of old bytes");
 }
@@ -999,16 +999,16 @@ static void test_waivers(void)
     read_good("revision");
     expect_waiver(true, "revision");
     /* Another input changes the manifest, but not the digest of the row. */
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     read_good("other revision");
     check((bool)(review.rows[1].state == CP_EVIDENCE_FAIL), "waiver",
           "other revision");
     waive_failure("2999-12-31");
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     read_good("other input");
     check((bool)(review.rows[1].state == CP_EVIDENCE_WAIVED), "waiver",
           "other input");
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     read_good("changed row");
     check((bool)(review.rows[1].state == CP_EVIDENCE_NOT_CHECKED), "waiver",
           "changed row");
@@ -1080,8 +1080,14 @@ static void test_nothing(void)
                  && !review.approved), "nothing", "later only");
 }
 
-/* Replace one text of the review file. */
-static void refuse_edit(const char *from, const char *to, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+#define IN1_PATH "\"path\":\"in1.json\""
+#define IN1 "\"kind\":\"part\"," IN1_PATH
+#define ZEROS "0000000000000000000000000000000000000000000000000000000000000000"
+#define USE(id) "{\"id\":\"" id "\",\"sha256\":\"" ZEROS "\"}"
+#define MADE(id) ",\"made_from\":[" USE(id) "]"
+
+/* Replace one text of the review file of the base model. */
+static bool edit_review(const char *from, const char *to) // NOLINT(bugprone-easily-swappable-parameters)
 {
     static char edited[MAX_TEXT];
     CpText out;
@@ -1089,7 +1095,7 @@ static void refuse_edit(const char *from, const char *to, const char *reason) //
     const char *at = strstr(text_buffer, from);
     check((bool)(at != NULL), "format", from);
     if (at == NULL) {
-        return;
+        return false;
     }
     cp_text_init(&out, edited, sizeof edited);
     for (const char *p = text_buffer; p < at; ++p) {
@@ -1097,7 +1103,16 @@ static void refuse_edit(const char *from, const char *to, const char *reason) //
     }
     cp_text_add(&out, to);
     cp_text_add(&out, at + strlen(from));
+    check((bool)!out.failed, "format", "size");
     write_file("amp.review.json", edited);
+    return true;
+}
+
+static void refuse_edit(const char *from, const char *to, const char *reason) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (!edit_review(from, to)) {
+        return;
+    }
     check((bool)(!read_as(true) && cp_text_is(review.error.reason, reason)
                  && review.error.status == CP_STATUS_INPUT && !review.approved
                  && review.row_count == 0U && review.item_count == 0U
@@ -1121,7 +1136,20 @@ static void test_format(void)
         {"req.json", "none.json", "missing_file"},
         {"\"in0.json", "\"a/../in0.json", "path_escape"},
         {"\"in0.json", "\"none.json", "missing_input"},
-        {"\"in0.json", "\"amp", "unreadable_input"},
+        {"\"in0.json", "\"empty", "unreadable_input"},
+        {IN1, "\"kind\":\"bom\"," IN1_PATH, "invalid_review"},
+        {IN1, "\"kind\":\"drawings\"," IN1_PATH, "invalid_review"},
+        {IN1, "\"kind\":\"test_points\"," IN1_PATH, "invalid_review"},
+        {IN1, IN1 ",\"made_from\":[]", "invalid_review"},
+        {IN1, IN1 ",\"made_from\":{}", "invalid_review"},
+        {IN1, IN1 MADE("in1"), "unknown_input"},
+        {IN1, IN1 MADE("in2"), "unknown_input"},
+        {IN1, IN1 MADE("design"), "invalid_review"},
+        {IN1, "\"kind\":\"bom\"," IN1_PATH MADE("in0"), "invalid_review"},
+        {IN1, IN1 ",\"made_from\":[" USE("in0") "," USE("in0") "]",
+         "duplicate_id"},
+        {IN1, IN1 ",\"made_from\":[{\"id\":\"in0\",\"sha256\":\"0\"}]",
+         "invalid_review"},
         {"\"in1\",\"kind\"", "\"in0\",\"kind\"", "duplicate_id"},
         {"\"in1\",\"kind\"", "\"design\",\"kind\"", "reserved_id"},
         {"\"in1\",\"kind\"", "\"schematic\",\"kind\"", "reserved_id"},
@@ -1161,6 +1189,7 @@ static void test_format(void)
         {"\"after\":[\"part\"]", "\"after\":[\"part\",\"part\"]",
          "duplicate_id"}};
     start();
+    make_directory("empty");
     for (size_t i = 0U; i < sizeof edits / sizeof edits[0]; ++i) {
         refuse_edit(edits[i][0], edits[i][1], edits[i][2]);
     }
@@ -1177,6 +1206,143 @@ static void test_format(void)
                  && !cp_review_read("none.review.json", NULL, &review)
                  && cp_text_is(review.error.reason, "missing_file")
                  && !cp_review_read(path, NULL, NULL)), "format", "path");
+}
+
+/* The member "made_from" of the bill of materials in in1.json. */
+static void made_from_design(char *out, size_t cap)
+{
+    CpText text;
+    cp_text_init(&text, out, cap);
+    cp_text_add(&text, "\"kind\":\"bom\"," IN1_PATH ",\"made_from\":[{\"id\":\"design\",\"sha256\":\"");
+    cp_text_add(&text, recorded[CP_REVIEW_IN_DESIGN]);
+    cp_text_add(&text, "\"},{\"id\":\"toolchain\",\"sha256\":\"");
+    cp_text_add(&text, recorded[CP_REVIEW_IN_TOOLCHAIN]);
+    cp_text_add(&text, "\"}]");
+    check((bool)!text.failed, "made from", "size");
+}
+
+/* A file that is made from the design is for this design only. */
+static void test_made_from(void)
+{
+    static char made[1024];
+    start();
+    made_from_design(made, sizeof made);
+    check(edit_review(IN1, made), "made from", "edit");
+    read_good("made from");
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("made from, approved");
+    check((bool)(review.blocking_inputs == 0U
+                 && review.inputs[FILE0 + 1U].use_count == 2U
+                 && !cp_review_input_blocks(&review, FILE0 + 1U)),
+          "made from", "current");
+    write_file("amp/notes.txt", "another revision");
+    read_good("made from, other design");
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("made from, other design, approved");
+    expect_item("schematic", CP_ITEM_APPROVED, "made from");
+    check((bool)(!review.approved && review.blocking_inputs == 1U
+                 && cp_review_input_blocks(&review, FILE0 + 1U)
+                 && !cp_review_input_blocks(&review, FILE0)
+                 && !cp_review_input_blocks(&review, review.input_count)
+                 && !cp_review_input_blocks(NULL, 0U)),
+          "made from", "other design");
+    remove_file("amp/notes.txt");
+    write_toolchain("10.0.9");
+    read_good("made from, other KiCad");
+    check((bool)(review.blocking_inputs == 1U), "made from", "other KiCad");
+}
+
+/* Only the report of a complete check that passed is good, and only for its
+ * kind. */
+static void test_check_reports(void)
+{
+    static const struct {
+        const char *kind;
+        const char *operation;
+        bool good;
+    } cases[] = {{"check", "check_rails", true},
+        {"check", "check_schematic", true},
+        {"check", "simulate_circuit", false},
+        {"check", "generate_constraints", false},
+        {"schematic_check", "check_schematic", true},
+        {"schematic_check", "check_rails", false},
+        {"constraints", "generate_constraints", true},
+        {"constraints", "check_rails", false},
+        {"simulation", "simulate_circuit", true},
+        {"simulation", "check_rails", false}};
+    static const char *const bad[] = {
+        "{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true}",
+        "{\"schema\":\"other.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}",
+        "{\"x\":{\"schema\":\"copperline.x\",\"operation\":\"check_x\",\"ok\":true,\"complete\":true}}",
+        "{\"schema\":1,\"operation\":\"check_x\",\"ok\":true,\"complete\":true}"};
+    char text[256];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        CpText out;
+        cp_text_init(&out, text, sizeof text);
+        cp_text_add(&out, "{\"more\":[{\"ok\":false}],\"ok\":true,\"complete\":true,\"schema\":\"copperline.x\",\"operation\":\"");
+        cp_text_add(&out, cases[i].operation);
+        cp_text_add(&out, "\"}");
+        check((bool)(cp_review_is_check_kind(cases[i].kind)
+                         != (strcmp(cases[i].kind, "simulation") == 0)
+                     && cp_review_check_passed(cases[i].kind, text,
+                                               strlen(text)) == cases[i].good),
+              "check report", cases[i].kind);
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)!cp_review_check_passed("check", bad[i], strlen(bad[i])),
+              "check report", bad[i]);
+    }
+    static const struct {
+        const char *text;
+        bool good;
+    } drawings[] = {
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"no_errors\",\"complete\":true,\"drawing\":{\"result\":\"errors\"}}", true},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"errors\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"incomplete\",\"complete\":false}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"no_errors\",\"complete\":false}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"result\":\"errors\",\"result\":\"no_errors\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.review-drawings.v1\",\"complete\":true}", false},
+        {"{\"schema\":\"copperline.x\",\"result\":\"no_errors\",\"complete\":true}", false},
+        {"", false}};
+    for (size_t i = 0U; i < sizeof drawings / sizeof drawings[0]; ++i) {
+        check((bool)(cp_review_drawings_passed(drawings[i].text,
+                                               strlen(drawings[i].text))
+                     == drawings[i].good), "drawings report", drawings[i].text);
+    }
+    check((bool)!cp_review_drawings_passed(NULL, 0U), "drawings report",
+          "nothing");
+    check((bool)(!cp_review_is_check_kind("evidence")
+                 && !cp_review_check_passed(NULL, "{}", 2U)
+                 && !cp_review_check_passed("check", NULL, 0U)),
+          "check report", "nothing");
+}
+
+/* An input can be a directory. */
+static void test_directory(void)
+{
+    char hash[CP_SHA256_CAP];
+    start();
+    make_directory("pages");
+    write_file("pages/b.txt", "b");
+    make_directory("pages/sub");
+    write_file("pages/sub/a.txt", "a");
+    check(edit_review("\"in1.json", "\"pages"), "directory", "edit");
+    read_good("directory");
+    (void)cp_copy(hash, sizeof hash, review.inputs[FILE0 + 1U].hash);
+    check(cp_sha256_text_ok(hash), "directory", "digest");
+    write_file("pages/sub/a.txt", "c");
+    read_good("directory, other file");
+    check((bool)!cp_text_is(hash, review.inputs[FILE0 + 1U].hash),
+          "directory", "a changed file");
+    write_file("pages/sub/a.txt", "a");
+    write_file("pages/c.txt", "");
+    read_good("directory, new file");
+    check((bool)!cp_text_is(hash, review.inputs[FILE0 + 1U].hash),
+          "directory", "a new file");
+    remove_file("pages/c.txt");
+    read_good("directory, first files");
+    check(cp_text_is(hash, review.inputs[FILE0 + 1U].hash), "directory",
+          "the same files");
 }
 
 /* Commands. The digest that the person saw is in seen, and proof says if the
@@ -1489,7 +1655,7 @@ static void test_sequence(void)
                  && cp_text_is(file, review.file_hash)), "sequence",
           "approved without a changed byte");
     save_digests();
-    write_file("in1.json", "x");
+    write_file("in1.json", "1");
     read_good("changed");
     expect_changed(1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U, "sequence");
     expect_item("part", CP_ITEM_APPROVED, "changed");
@@ -1499,7 +1665,7 @@ static void test_sequence(void)
     /* The race: the person saw the manifest before the change. */
     refused(CP_DECISION_APPROVE, "all", NULL, "stale_manifest",
             CP_STATUS_SCOPE);
-    write_file("in1.json", "input 1");
+    write_file("in1.json", "\"input 1\"");
     read_good("old bytes");
     check(review.approved, "sequence", "old bytes without a reopening");
 }
@@ -1513,12 +1679,12 @@ static void test_reopened(void)
     accepted(CP_DECISION_APPROVE, "schematic", NULL);
     read_good("approved");
     check(review.approved, "reopened", "two records");
-    write_file("in1.json", "x");
+    write_file("in1.json", "1");
     see("changed");
     accepted(CP_DECISION_REOPEN, "child schematic", NULL);
     refused(CP_DECISION_REOPEN, "child", NULL, "nothing_to_reopen",
             CP_STATUS_INPUT);
-    write_file("in1.json", "input 1");
+    write_file("in1.json", "\"input 1\"");
     read_good("old bytes");
     expect_item("child", CP_ITEM_PENDING, "old bytes after a reopening");
     expect_item("part", CP_ITEM_APPROVED, "old bytes after a reopening");
@@ -1547,7 +1713,7 @@ static void test_waive_command(void)
     read_good("reopened");
     expect_waiver(false, "reopened by the command");
     accepted(CP_DECISION_WAIVE, row, "revision");
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     read_good("changed row");
     check((bool)(review.rows[1].state == CP_EVIDENCE_NOT_CHECKED
                  && review.rows[1].waiver == NULL && !review.approved),
@@ -1672,7 +1838,7 @@ static void make_cause(Cause cause)
         model.results[7].value = "5.31\",\"unit\":\"V";
         model.result_count = 8U;
     } else if (cause == CAUSE_INPUT) {
-        write_file("in0.json", "x");
+        write_file("in0.json", "1");
     } else if (cause == CAUSE_NO_FILE) {
         remove_file("e1.json");
     } else if (cause == CAUSE_OTHER_FILE) {
@@ -1879,7 +2045,7 @@ static void test_sign(void)
     not_signed("2", "approval_blocked");
     proof = true;
     see("approved");
-    write_file("in2.json", "x");
+    write_file("in2.json", "1");
     see("changed");
     accepted(CP_DECISION_APPROVE, "model", NULL);
     check((bool)(added.decision.sequence == 3U), "sign", "third");
@@ -1955,7 +2121,7 @@ static void test_not_signed(void)
     not_signed("3", "target_changed");
     decide(CP_DECISION_APPROVE, NULL, NULL);
     not_signed("4", "approval_blocked");
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     not_signed("1", "stale_manifest");
     write_file("amp.decisions/0009.json", "{}");
     not_signed("1", "history_damaged");
@@ -1992,7 +2158,7 @@ static void test_late_failures(void)
               cases[i].reason);
         after_signature("1");
         if (cases[i].mode == SIGNER_NO_INPUT) {
-            write_file("in1.json", numbered("input ", 1U, ""));
+            write_file("in1.json", numbered("\"input ", 1U, "\""));
             read_good("late");
             check((bool)(review.items[0].state == CP_ITEM_APPROVED), "late",
                   "effect");
@@ -2944,7 +3110,7 @@ static void change_input(size_t input)
     } else if (input == 2U) {
         write_toolchain("10.0.9");
     } else {
-        write_file(numbered("in", input - FILE0, ".json"), "changed");
+        write_file(numbered("in", input - FILE0, ".json"), "\"changed\"");
     }
 }
 
@@ -3070,6 +3236,9 @@ int main(void)
     test_second_read();
     test_nothing();
     test_format();
+    test_made_from();
+    test_check_reports();
+    test_directory();
     test_transaction();
     test_find();
     test_refusals();

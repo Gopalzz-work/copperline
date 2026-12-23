@@ -26,7 +26,10 @@ All paths are relative to the directory of the review file and stay in it. Links
   "requirements": "requirements.json",
   "inputs": [
     {"id": "part-u1", "kind": "part", "path": "parts/u1.json"},
-    {"id": "model-u1", "kind": "model", "path": "models/u1.lib"}
+    {"id": "model-u1", "kind": "model", "path": "models/u1.lib"},
+    {"id": "bom", "kind": "bom", "path": "bom/bom.csv",
+     "made_from": [{"id": "design", "sha256": "<64 digits>"},
+                   {"id": "toolchain", "sha256": "<64 digits>"}]}
   ],
   "results": [
     {"requirement": "REQ-1", "case": "nominal", "method": "ngspice:dc-load",
@@ -44,7 +47,10 @@ All paths are relative to the directory of the review file and stay in it. Links
 }
 ```
 
-- `kind` is `part`, `profile`, `model`, `library`, `file` or `evidence`.
+- `kind` is `part`, `profile`, `model`, `library`, `file`, `evidence`, `bom`, `drawings`, `assumptions`, `simulation`, `constraints`, `test_points`, `bench_procedure`, `schematic_check` or `check`. [The package of a design](package.md) needs some of them.
+- `path` is a file or a directory. The digest of a directory has the hash and the name of each file in it, as for `design`. An empty directory is refused.
+- `made_from` states the inputs from which a file was made, with their hashes at that time. It can name `requirements`, `design`, `toolchain` and earlier inputs. A `bom`, `drawings`, `test_points` and `schematic_check` need it, with `design` and `toolchain`. Each other input can have it. If a hash is different now, the input is old, and it blocks the approval.
+- A `schematic_check` is the JSON report of `copperline check schematic`, a `constraints` is the one of `copperline generate constraints`, and a `check` is the one of each other `copperline check`. Its `ok` and `complete` must be `true`. If they are not, or if the file is not such a report, the input blocks the approval (`"problem": "check_not_passed"`). A `drawings` is the directory of `copperline generate review`, and it has the same problem if its `drawings.json` does not state `complete` with the result `no_errors`. Copperline also reads each `.json` file of `design`, of the drawings and of each other input, at each place in a directory. It does not read a report in a file with another name. The input has this problem if such a file is a report of `copperline simulate` without `ok` or `complete`, or if it is not valid JSON in UTF-8 without a byte order mark. So a variation study must pass, and a study that stopped early blocks.
 - Three inputs always exist. `requirements` is the requirements file. `design` is each project file except those in [Files that `design` does not have](#files-that-design-does-not-have). `toolchain` is the KiCad version, the commit and the fingerprints of both libraries in `copperline-toolchain.json`. Thus a KiCad patch changes `toolchain` and not `design`.
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
 - `requirement_sha256` is the digest of the subject, the measurement, and the conditions of this case at the time of the evidence. The report shows the current one for each row. If the conditions change, the result gives `stale_requirement`. A changed limit does not need new evidence, because Copperline compares the value again. A claim has no value to compare, so an `outcome` needs `claim_sha256` of the report in this member. It also covers the limits. Thus an `outcome` gives `stale_requirement` after a changed limit, and a person must state it again.
@@ -105,6 +111,8 @@ The first reason that applies is in the report:
 A failure is `not_checked` when its evidence is not current. The measured value stays in the report.
 Requirements that are not valid give an error and no rows. Without a mandatory requirement for the schematic stage, nothing is checked, and the revision is a draft.
 
+An input with an old `made_from`, or a check that did not pass, blocks the approval too. A waiver is for a row, so it does not accept such an input: correct the design and make the file again.
+
 A row of a mandatory requirement with a method for the schematic stage blocks the approval while it is `fail` or `not_checked`. Rows for a later stage are in the report with `"due": "production"` and do not block.
 
 ## Digests
@@ -132,7 +140,7 @@ A changed input changes only the digests that use it. The item `schematic` alway
 
 The item `schematic` is after each other item.
 
-`authority` is `approved` only if each item is approved, no row blocks, and the history is complete. In each other case it is `draft`. No option and no member of a file can set it.
+`authority` is `approved` only if each item is approved, no row and no input blocks, and the history is complete. In each other case it is `draft`. No option and no member of a file can set it.
 
 ## Command
 
@@ -146,7 +154,8 @@ The item `schematic` is after each other item.
 | 1, 7 | An internal error, or an error of the environment |
 
 - `complete` is false when there is no manifest. Then there are no items and rows, and `error` has the reason.
-- `blocking` has each item and each row that prevents the approval. `later` has the checks for the production stage.
+- `inputs` has each input with its kind, its current hash and `made_from` with the recorded and the current hash of each source. `problem` is `made_from_changed` or `check_not_passed` for an input that blocks.
+- `blocking` has each item, each row and each input that prevents the approval. `later` has the checks for the production stage.
 - An item has its `decision`. `person` and `key` are there only with a proof. `claimed_reviewer` is the name in the record.
 - `changed_inputs` of a `superseded` item has each input with another hash than a result recorded. A record has no hashes of inputs, so this is `null` when no result shows the change.
 - A `waiver` that does not apply has `"valid": false` and a `problem`: `result_changed`, `date_not_permitted`, `waiver_expired` or `not_necessary`.
@@ -177,7 +186,7 @@ The first four read the review again, check the rules and add exactly one record
 | --- | --- |
 | 1 | `write_failed`: the history is as it was, and there is no new signature. `not_confirmed`: the record is in the history, but the storage did not confirm it. `signature_not_removed`: Copperline did not confirm the new signature and cannot remove it, so delete `<number>.json.sig`. `internal` |
 | 2 | `usage`, `unknown_target`, `name_not_permitted` (`--approve`, `--waive`), `cannot_waive`, `date_not_permitted`, `invalid_expiry`, `waiver_expired`, `nothing_to_reopen`, `invalid_decision`, `other_review`, `unknown_record`, `signature_not_necessary`, `already_signed`, `limit_exceeded`. For the signature: `record_unreadable`, `signature_exists`, `key_unreadable`. Also each reason for a review that cannot be read, for example `missing_input`. |
-| 3 | `approval_blocked`: a result blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`. For the signature: `key_without_password`, `name_not_permitted`, `signature_refused` |
+| 3 | `approval_blocked`: a result or an old input blocks `schematic`, nothing was checked, or another item is not approved in this record or before. `history_damaged`, `transaction_pending`. For the signature: `key_without_password`, `name_not_permitted`, `signature_refused` |
 | 4 | `stale_manifest`, `target_changed`, `history_changed`, `record_changed`: the record changed while the person read it |
 | 5 | `signing_failed`: `ssh-keygen` made no signature, for example after a wrong password. `verifier_failed`: it did not confirm the signature, and Copperline removed it. `signature_invalid`: see below. |
 | 6 | `signing_timeout`: the password did not arrive in 5 minutes. |
