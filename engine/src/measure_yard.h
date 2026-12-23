@@ -25,8 +25,11 @@ typedef struct {
     bool bottom;
 } CpYardSide;
 CpYardState cp_yard_read(CpMeasure *m, CpYardSide side);
-/* Join the lines in CpMeasure.others to closed lines at the end of CpMeasure.counted[0]. */
-CpYardState cp_yard_join(CpMeasure *m);
+/* Join the lines in CpMeasure.others to closed lines at the end of CpMeasure.counted[0], with the
+ * same points as KiCad: where two lines do not meet exactly, the end of the line before the gap
+ * stays, and the line after it starts there. A line with filled is an arc of three points. With
+ * ends, a line with more than two points keeps both of its ends, as a curve in KiCad. */
+CpYardState cp_yard_join(CpMeasure *m, bool ends);
 /* Add the outline of a zone or a rule area with its holes. The arcs are lines with an error of
  * CP_GEOM_ROUND_ERROR_NM. */
 CpYardState cp_yard_zone(CpMeasure *m, uint32_t zone);
@@ -34,6 +37,8 @@ CpYardState cp_yard_zone(CpMeasure *m, uint32_t zone);
  * one. Return false without copper there. */
 bool cp_yard_copper(CpMeasure *m, CpBoardRef ref, bool bottom, CpMeasureYard *yard);
 void cp_yard_drop(CpMeasure *m, const CpMeasureYard *yard);
+/* The box around two boxes. */
+CpBoardBox cp_yard_both_boxes(CpBoardBox one, CpBoardBox two);
 /* Move the outlines of a part. */
 void cp_yard_move(CpMeasure *m, CpMeasureYard *yard, CpBoardPoint by);
 /* The two have a common area. at is a point there. A part that is completely in a hole of the

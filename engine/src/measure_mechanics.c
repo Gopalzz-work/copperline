@@ -81,10 +81,12 @@ static int64_t offset_of(const Lock *lock, int64_t *error)
     const double x = (double)lock->at.x - (double)lock->wanted.x;
     const double y = (double)lock->at.y - (double)lock->wanted.y;
     const int64_t distance = cp_geom_round(sqrt(x * x + y * y));
-    /* Both squares are whole numbers below 2^62. The root of the sum is a whole number only if
-     * its square is the same sum. */
+    /* The root is exact only if its square is the same sum of two squares. The comparison needs
+     * places in the range of the geometry: the sum is then below 2^63. */
     const CpGeomSide way = {lock->wanted, lock->at};
-    *error = distance * distance == cp_geom_square(way) ? 0 : 1;
+    const bool exact = (bool)(fits(lock->at.x) && fits(lock->at.y)
+                              && distance * distance == cp_geom_square(way));
+    *error = exact ? 0 : 1;
     return distance;
 }
 

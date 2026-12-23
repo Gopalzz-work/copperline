@@ -205,14 +205,17 @@ static bool is_yard_clear(const CpMeasure *m, const CpMeasureYard *own, uint32_t
     return clear;
 }
 
-/* The same for all outlines of a part. */
+/* The same for all outlines of a part. It is not known for a part without one, such as a part with
+ * only pads. */
 static bool is_clear(const CpMeasure *m, uint32_t part, uint32_t area)
 {
     bool clear = true;
+    bool found = false;
     for (uint32_t i = 0U; clear && i < m->yard_count; ++i) {
+        found = (bool)(found || m->yards[i].part == part);
         clear = (bool)(m->yards[i].part != part || is_yard_clear(m, &m->yards[i], area));
     }
-    return clear;
+    return (bool)(found && clear);
 }
 
 /* One place on a square ring. The first one is to the right. */

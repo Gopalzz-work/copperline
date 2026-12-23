@@ -5,7 +5,8 @@
  * CP_BOARD_KIND_FOOTPRINT for the outer line of an area. */
 
 enum {
-    INSET = 5000,        /* KiCad makes each courtyard smaller by this. */
+    INSET = 5000,        /* KiCad makes each courtyard smaller by this. It is also the largest
+                          * error of the points on an arc. */
     JOIN = 20000,        /* KiCad joins the ends of two lines of a courtyard in this distance. */
     LONGEST_CORNER = 20  /* The corner of a sharp angle moves by at most 20 times INSET. */
 };
@@ -88,10 +89,16 @@ static bool make_smaller(CpGeomShape *shape, CpBoardPoint *points)
 
 /* ---- The lines of a courtyard -------------------------------------------------------- */
 
-static bool is_near(CpBoardPoint one, CpBoardPoint two)
+/* The square of the distance. */
+static int64_t apart(CpBoardPoint one, CpBoardPoint two)
 {
     const CpGeomSide side = {one, two};
-    return (bool)(cp_geom_square(side) <= (int64_t)JOIN * JOIN);
+    return cp_geom_square(side);
+}
+
+static bool is_near(CpBoardPoint one, CpBoardPoint two)
+{
+    return (bool)(apart(one, two) <= (int64_t)JOIN * JOIN);
 }
 
 static CpBoardPoint end_of(const CpGeomShape *line, bool back)
@@ -99,35 +106,35 @@ static CpBoardPoint end_of(const CpGeomShape *line, bool back)
     return line->points[back ? 0U : line->count - 1U];
 }
 
-/* A line that waits for its neighbours. */
+/* A rectangle, a polygon or a circle is an outline of its own. */
+static bool is_closed(const CpGeomShape *line)
+{
+    return (bool)(line->count > 2U && !line->filled
+                  && cp_measure_same_point(end_of(line, true), end_of(line, false)));
+}
+
+/* A line of the outline. With back, it goes from its last point to its first one. */
 typedef struct {
     uint32_t line;
     bool back;
 } Next;
 
-/* The nearest line that starts or ends here, nearer than the start of the loop. A used line has
- * no points. */
-static bool find_next(const CpGeomShapes *list, CpGeomSide back_to_start, Next *next)
+/* The line that starts or ends the nearest to this point. A used line has no points. */
+static bool find_next(const CpGeomShapes *list, CpBoardPoint at, Next *next)
 {
-    const CpBoardPoint at = back_to_start.from;
-    const bool closes = is_near(at, back_to_start.to);
-    double best = closes ? cp_geom_span(back_to_start) : (double)JOIN + 1.0;
-    bool found = false;
+    int64_t best = INT64_MAX;
     for (uint32_t i = 0U; i < 2U * list->shape_count; ++i) {
         const CpGeomShape *line = &list->shapes[i / 2U];
         const bool back = (bool)(i % 2U != 0U);
-        if (line->count == 0U || !is_near(at, end_of(line, (bool)!back))) {
+        if (line->count == 0U || is_closed(line) || !is_near(at, end_of(line, (bool)!back))
+            || apart(at, end_of(line, (bool)!back)) >= best) {
             continue;
         }
-        const CpGeomSide side = {at, end_of(line, (bool)!back)};
-        if (cp_geom_span(side) < best) {
-            best = cp_geom_span(side);
-            next->line = i / 2U;
-            next->back = back;
-            found = true;
-        }
+        best = apart(at, end_of(line, (bool)!back));
+        next->line = i / 2U;
+        next->back = (bool)(apart(at, end_of(line, true)) >= apart(at, end_of(line, false)));
     }
-    return found;
+    return (bool)(best < INT64_MAX);
 }
 
 static bool add_points(CpGeomShapes *list, const CpGeomShape *line, bool back)
@@ -152,7 +159,9 @@ static CpYardState add_loop(CpGeomShapes *list, uint32_t first)
     const uint32_t count = without_doubles(points, list->point_count - first);
     const CpGeomShape shape = {points, count, 0, true};
     list->point_count = first + count;
-    if (count < 3U || cp_geom_direction(points, count) == 0) {
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    if (count < 3U || cp_geom_direction(points, count) == 0
+        || cp_geom_box(&shape, &box) != CP_GEOM_OK) {
         return CP_YARD_UNKNOWN;
     }
     list->shapes[list->shape_count] = shape;
@@ -160,31 +169,117 @@ static CpYardState add_loop(CpGeomShapes *list, uint32_t first)
     return CP_YARD_FOUND;
 }
 
-/* Follow the lines from one line until they come back to its start. */
-static CpYardState follow(CpMeasure *m, uint32_t line)
+/* Add a line to the outline. As in KiCad, its first point is the end of the line before it, and the
+ * short gap goes away. An arc has its points on a new circle. */
+static bool add_line(CpGeomShapes *list, const CpGeomShape *line, bool back, bool ends)
+{
+    if (!line->filled) {
+        const uint32_t skipped = line->count == 2U || !ends ? 1U : 0U;
+        const CpGeomShape rest = {&line->points[back ? 0U : skipped], line->count - skipped, 0,
+                                  false};
+        return add_points(list, &rest, back);
+    }
+    const CpMeasureRouteTrack arc = {.start = list->points[list->point_count - 1U],
+                                     .mid = line->points[1],
+                                     .end = end_of(line, back), .arc = true};
+    const uint32_t count = list->shape_count;
+    const bool good = cp_measure_route_round(&arc, (int32_t)INSET, list);
+    list->shape_count = count;
+    return good;
+}
+
+static int64_t apart_from_ends(CpBoardPoint at, const CpGeomShape *line)
+{
+    const int64_t first = apart(at, end_of(line, true));
+    const int64_t last = apart(at, end_of(line, false));
+    return first < last ? first : last;
+}
+
+/* In an outline of two lines, the second line is near both ends of the first one. KiCad then starts
+ * with the end of the first line that has the larger gap, or with its last point. */
+static bool starts_back(CpGeomShapes *list, uint32_t line)
+{
+    const CpGeomShape seed = list->shapes[line];
+    Next next = {line, false};
+    list->shapes[line].count = 0U;
+    const bool found = (bool)(!is_closed(&seed) && find_next(list, end_of(&seed, false), &next));
+    list->shapes[line] = seed;
+    return (bool)(found && apart_from_ends(end_of(&seed, true), &list->shapes[next.line])
+                  <= apart_from_ends(end_of(&seed, false), &list->shapes[next.line]));
+}
+
+/* Follow the lines from one line until no other line is near. */
+static CpYardState follow(CpMeasure *m, uint32_t line, bool ends)
 {
     CpGeomShapes *list = &m->counted[0].list;
     const uint32_t point = list->point_count;
-    const CpBoardPoint start = m->others.shapes[line].points[0];
-    Next next = {line, false};
-    for (uint32_t i = 0U; i < m->others.shape_count; ++i) {
-        CpGeomShape *used = &m->others.shapes[next.line];
-        const CpGeomSide rest = {end_of(used, next.back), start};
-        if (!add_points(list, used, next.back)) {
+    const CpGeomShape seed = m->others.shapes[line];
+    Next next = {line, starts_back(&m->others, line)};
+    const CpBoardPoint start = end_of(&seed, (bool)!next.back);
+    const CpGeomShape single = {&start, 1U, 0, false};
+    bool more = add_points(list, &single, false);
+    if (!more) {
+        return CP_YARD_FULL;
+    }
+    for (uint32_t i = 0U; more && i < m->others.shape_count; ++i) {
+        const CpGeomShape used = m->others.shapes[next.line];
+        m->others.shapes[next.line].count = 0U;
+        if (!add_line(list, &used, next.back, ends)) {
             return CP_YARD_FULL;
         }
-        used->count = 0U;
-        if (!find_next(&m->others, rest, &next)) {
-            return is_near(rest.from, start) ? add_loop(list, point) : CP_YARD_UNKNOWN;
-        }
+        const CpBoardPoint end = end_of(&used, next.back);
+        /* Two outlines can have a corner in common. */
+        more = (bool)(!is_closed(&seed) && !cp_measure_same_point(end, start)
+                      && find_next(&m->others, end, &next));
     }
-    return CP_YARD_UNKNOWN;
+    if (!is_near(list->points[list->point_count - 1U], start)) {
+        return CP_YARD_UNKNOWN;
+    }
+    /* The start of the first line closes the outline. */
+    list->points[list->point_count - 1U] = start;
+    return add_loop(list, point);
 }
 
 static CpYardState state_of(CpGeomStatus status)
 {
     const CpYardState bad = status == CP_GEOM_FULL ? CP_YARD_FULL : CP_YARD_UNKNOWN;
     return status == CP_GEOM_OK ? CP_YARD_FOUND : bad;
+}
+
+/* An arc stays as its three points until its place in the outline is known. KiCad turns each arc to
+ * the same direction when it reads it. */
+static CpGeomStatus add_arc_line(CpMeasure *m, const CpBoardPoint *points)
+{
+    const CpGeomSide chord = {points[0], points[2]};
+    const bool turned = (bool)(cp_geom_side_of(chord, points[1]) > 0);
+    const CpBoardPoint ends[3] = {points[turned ? 2 : 0], points[1], points[turned ? 0 : 2]};
+    const CpGeomShape arc = {ends, 3U, 0, true};
+    return cp_measure_add_shape(&m->others, &arc) ? CP_GEOM_OK : CP_GEOM_FULL;
+}
+
+/* KiCad makes lines of points from the arcs and circles of a courtyard. The difference to the true
+ * circle is up to 2.5 um, and it decides for two courtyards that almost touch. */
+static CpGeomStatus add_round(CpMeasure *m, const CpBoardShape *shape)
+{
+    const CpBoardPoint *points = &m->index->points[shape->first_point];
+    const CpGeomShape line = {points, shape->point_count, 0, false};
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    const CpGeomStatus status = cp_geom_box(&line, &box);
+    if (status != CP_GEOM_OK) {
+        return status;
+    }
+    if (shape->kind == CP_BOARD_SHAPE_ARC) {
+        return add_arc_line(m, points);
+    }
+    const CpGeomSide side = {points[0], points[1]};
+    const int64_t radius = cp_geom_round(cp_geom_span(side));
+    if (radius > (int64_t)CP_GEOM_MAX_RADIUS_NM) {
+        return CP_GEOM_OUT_OF_RANGE;
+    }
+    const CpBoardPoint right = cp_measure_moved(points[0], (CpBoardPoint){(int32_t)radius, 0});
+    const CpBoardPoint left = cp_measure_moved(points[0], (CpBoardPoint){-(int32_t)radius, 0});
+    const CpMeasureRouteTrack circle = {.start = right, .mid = left, .end = right, .arc = true};
+    return cp_measure_route_round(&circle, (int32_t)INSET, &m->others) ? CP_GEOM_OK : CP_GEOM_FULL;
 }
 
 /* The middle lines of the shapes of a part on one layer go to the end of others. */
@@ -194,18 +289,21 @@ static CpYardState read_lines(CpMeasure *m, const CpBoardFootprint *record, CpBo
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < record->shape_count; ++i) {
         const CpBoardShape *shape = &m->index->shapes[record->first_shape + i];
         if (shape->parent.kind == CP_BOARD_KIND_FOOTPRINT && shape->layer == layer) {
-            status = cp_geom_board_line(m->index, record->first_shape + i, &m->others);
+            const bool bent = (bool)(shape->kind == CP_BOARD_SHAPE_CIRCLE
+                                     || shape->kind == CP_BOARD_SHAPE_ARC);
+            status = bent ? add_round(m, shape)
+                          : cp_geom_board_line(m->index, record->first_shape + i, &m->others);
         }
     }
     return state_of(status);
 }
 
-CpYardState cp_yard_join(CpMeasure *m)
+CpYardState cp_yard_join(CpMeasure *m, bool ends)
 {
     CpYardState state = CP_YARD_FOUND;
     for (uint32_t i = 0U; state == CP_YARD_FOUND && i < m->others.shape_count; ++i) {
         if (m->others.shapes[i].count != 0U) {
-            state = follow(m, i);
+            state = follow(m, i, ends);
         }
     }
     return state;
@@ -215,7 +313,7 @@ static CpYardState read_courtyard(CpMeasure *m, const CpBoardFootprint *part, Cp
 {
     cp_geom_shapes_clear(&m->others);
     const CpYardState state = read_lines(m, part, layer);
-    return state == CP_YARD_FOUND ? cp_yard_join(m) : state;
+    return state == CP_YARD_FOUND ? cp_yard_join(m, true) : state;
 }
 
 /* ---- The pads and shapes ------------------------------------------------------------- */
@@ -328,7 +426,7 @@ static bool is_hole(const CpMeasure *m, uint32_t first, uint32_t i)
     return hole;
 }
 
-static CpBoardBox box_of_both(CpBoardBox one, CpBoardBox two)
+CpBoardBox cp_yard_both_boxes(CpBoardBox one, CpBoardBox two)
 {
     const CpBoardBox both = {{one.min.x < two.min.x ? one.min.x : two.min.x,
                               one.min.y < two.min.y ? one.min.y : two.min.y},
@@ -360,7 +458,7 @@ static void finish_shapes(CpMeasure *m, CpMeasureYard *yard, bool holes)
         kept->shapes[count] = shape;
         kept->refs[count] = kept->refs[i];
         yard->box = count == yard->first ? kept->boxes[count]
-                                         : box_of_both(yard->box, kept->boxes[count]);
+                                         : cp_yard_both_boxes(yard->box, kept->boxes[count]);
         count++;
     }
     kept->list.shape_count = count;

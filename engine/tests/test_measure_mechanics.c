@@ -139,6 +139,7 @@ static void test_lock_no_fix(void)
 static void test_lock_hole(void)
 {
     mt_board();
+    small_part("R1", 60.0, 40.0, "");
     tm_part("H1", 10.0, 10.0, 90, "");
     tm_pad(1, "*", 2.0, 0.0, "GND");
     tm_end();
@@ -153,11 +154,38 @@ static void test_lock_hole(void)
     CHECK(mt_fix(via)[0] == '\0', "no fix for a via");
     mt_expect_reason(two, CP_OBL_NOT_CHECKED, CP_OBL_REASON_NOTHING_EXAMINED);
     CHECK(mt_note_has(two, "one part, pin or via"), "one position for two objects");
+    /* The part goes back with its pin: from (10, 10) to (14, 7), and the pin to (14, 5). */
+    CpBoardPoint to = {0, 0};
+    const uint32_t moved = lock_rule("S:H1.1", tm_at(14.0, 5.0));
+    mt_expect(moved, CP_OBL_FAIL, 5 * MM, 0);
+    CHECK(mt_fix_move(moved, "H1", &to) && to.x == 14 * MM && to.y == 7 * MM
+          && mt_predicted(moved) == 0, "move the part of a pin");
     mt_again();
     mt_via("V1", tm_at(20.0, 21.0), "GND");
     CHECK(mt_open(), "open the board without the part");
     mt_expect(via, CP_OBL_PASS, 0, 0);
     mt_expect_reason(pin, CP_OBL_NOT_CHECKED, CP_OBL_REASON_OBJECT_MISSING);
+}
+
+/* KiCad permits places up to 2.1 m, but the geometry goes to 1 m. */
+static void test_far_away(void)
+{
+    mt_board();
+    small_part("J1", 2100.0, 2100.0, "(locked yes)\n");
+    small_part("J2", 2100.0, 2100.5, "(property \"Height\" \"2 mm\" (at 0 0) (layer \"F.Fab\"))\n");
+    CHECK(mt_open(), "a part far away");
+    const uint32_t item = lock_rule("S:J1", tm_at(-1000.0, -1000.0));
+    /* sqrt(3100^2 + 3100^2) mm. The root is not exact. */
+    mt_expect(item, CP_OBL_FAIL, 4384062043, 0);
+    CHECK(mt_judge(item)->measured.error == 1, "the root of a large number");
+    CHECK(mt_fix(item)[0] == '\0', "the part is locked");
+    /* 3100 mm to the side and 0 mm up: the root is a whole number, but no exact comparison. */
+    mt_again();
+    small_part("J1", 2100.0, 40.0, "");
+    CHECK(mt_open(), "a part far to the right");
+    mt_input(item, CP_OBL_INPUT_POSITION_Y, 40 * MM);
+    mt_expect(item, CP_OBL_FAIL, 3100 * (int64_t)MM, 0);
+    CHECK(mt_judge(item)->measured.error == 1, "outside the geometry");
 }
 
 /* ---- The height ---------------------------------------------------------------------- */
@@ -215,6 +243,35 @@ static void test_height(void)
     area("\"F.Cu\"");
     CHECK(mt_open(), "open the empty board");
     mt_expect(item, CP_OBL_PASS, 0, 0);
+}
+
+/* The fix moves one part. If the next one is also too high, the fix is a part of the way. A part
+ * with only pads has no outline to compare with the area, so it does not move. */
+static void test_height_steps(void)
+{
+    mt_board();
+    area("\"F.Cu\"");
+    high_part("U1", 45.0, 40.0, "4 mm");
+    high_part("L1", 50.0, 40.0, "4.5 mm");
+    CHECK(mt_open(), "open the board with two high parts");
+    const uint32_t item = height_rule();
+    mt_expect(item, CP_OBL_FAIL, 4500 * UM, 0);
+    CHECK(mt_fix(item)[0] != '\0' && mt_predicted(item) == 4 * MM, "the first step");
+    CHECK(mt_open_fixed(item), "open the board after it");
+    mt_expect(item, CP_OBL_FAIL, 4 * MM, 0);
+    CHECK(mt_fix(item)[0] != '\0' && mt_predicted(item) == 0, "the second step");
+    CHECK(mt_open_fixed(item), "open the board after both");
+    mt_expect(item, CP_OBL_PASS, 0, 0);
+    mt_again();
+    area("\"F.Cu\"");
+    mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid U2) (at 50 40)\n"
+           "(property \"Reference\" \"U2\" (at 0 0) (layer \"F.SilkS\"))\n"
+           "(property \"Height\" \"6 mm\" (at 0 0) (layer \"F.Fab\"))\n"
+           "(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"SIG\")"
+           " (uuid U2_1)))\n");
+    CHECK(mt_open(), "open the board with a part that has only pads");
+    mt_expect(item, CP_OBL_FAIL, 6 * MM, 0);
+    CHECK(mt_fix(item)[0] == '\0', "no place is known for it");
 }
 
 /* One part at a time beside the edge of the area. Its courtyard goes 1 mm to each side. */
@@ -373,17 +430,48 @@ static void test_height_not_an_area(void)
     CHECK(mt_note_has(inner, "needs a rule area"), "the note");
 }
 
+/* An area for the back side, with a part there. The part of the front side is no part of it. */
+static void back_area(CpBoardPoint at)
+{
+    const TmBox yard = {-1.0, -1.0, 1.0, 1.0};
+    mt_again();
+    area("\"B.Cu\"");
+    high_part("U1", 50.0, 41.0, "9 mm");
+    tm_bottom_part("L1", (double)at.x / (double)MM, (double)at.y / (double)MM, 0,
+                   "(property \"Height\" \"4.5 mm\" (at 0 0) (layer \"B.Fab\"))\n");
+    tm_rect("B.CrtYd", yard);
+    tm_pad(1, "B", 0.0, 0.0, "A");
+    tm_end();
+}
+
+static void test_height_back(void)
+{
+    CpBoardPoint to = {0, 0};
+    mt_board();
+    back_area(tm_at(50.0, 40.0));
+    CHECK(mt_open(), "a part on the back side");
+    const uint32_t item = height_rule();
+    mt_expect(item, CP_OBL_FAIL, 4500 * UM, 0);
+    CHECK(mt_fix_move(item, "L1", &to) && mt_predicted(item) == 0, "move L1 out");
+    back_area(to);
+    CHECK(mt_open(), "open the corrected board");
+    mt_expect(item, CP_OBL_PASS, 0, 0);
+}
+
 void test_measure_mechanics(void)
 {
     test_lock();
     test_lock_no_fix();
     test_lock_hole();
+    test_far_away();
     test_height();
+    test_height_steps();
     test_height_edge();
     test_height_texts();
     test_height_unknown();
     test_height_outlines();
     test_height_not_an_area();
+    test_height_back();
     test_measure_mechanics_yard();
     test_measure_mechanics_marks();
     test_measure_mechanics_access();
