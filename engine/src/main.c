@@ -3,6 +3,7 @@
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
+#include "eval_cli.h"
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
@@ -45,6 +46,7 @@ static bool write_usage(FILE *out)
         "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -53,6 +55,7 @@ static bool write_usage(FILE *out)
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+        "Preview of a design change and apply of exactly this preview with eval.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -386,6 +389,9 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "eval")) {
+        return cp_eval_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

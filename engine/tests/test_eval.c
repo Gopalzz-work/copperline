@@ -1,0 +1,166 @@
+#include <stdio.h>
+#include "../src/eval.h"
+#include "../src/text.h"
+
+/* The connections that two changes together give, and the next command. */
+static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSnapshot snapshot; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalPins pins[CP_REV_COUNT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalPinWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEval eval; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void check(bool condition, const char *label, const char *detail)
+{
+    if (!condition) {
+        failures++;
+        if (fprintf(stderr, "FAIL %s: %s\n", label, detail) < 0) {
+            failures++;
+        }
+    }
+}
+
+static void add_pin(char name, size_t net)
+{
+    const char text[2] = {name, '\0'};
+    CpSnapComponent *item = cp_snap_add_component(&snapshot);
+    CpSnapUnit *unit = cp_snap_add_unit(&snapshot);
+    CpSnapPin *pin = cp_snap_add_pin(&snapshot);
+    if (item == NULL || unit == NULL || pin == NULL) {
+        check(false, "fixture", text);
+        return;
+    }
+    unit->path = cp_snap_store(&snapshot, text);
+    pin->component = snapshot.component_count - 1U;
+    pin->net = net;
+    pin->number = cp_snap_store(&snapshot, "1");
+}
+
+/* One letter is one pin. A space starts the next net. A mark after the letter
+ * is a no-connect mark. */
+static void read_nets(CpEvalRevisionId id, const char *nets)
+{
+    cp_snap_reset(&snapshot);
+    (void)cp_snap_add_net(&snapshot);
+    for (size_t i = 0U; nets[i] != '\0'; ++i) {
+        if (nets[i] == ' ') {
+            (void)cp_snap_add_net(&snapshot);
+        } else if (nets[i] == '!') {
+            snapshot.pins[snapshot.pin_count - 1U].no_connect = true;
+        } else {
+            add_pin(nets[i], snapshot.net_count - 1U);
+        }
+    }
+    cp_eval_pins(&snapshot, &work, &pins[id]);
+}
+
+typedef struct {
+    const char *label;
+    const char *nets[CP_REV_COUNT];
+    bool decided;
+    size_t wrong;
+} Case;
+
+static void test_nets(void)
+{
+    static const Case cases[] = {
+        {"no change", {"ab cd", "ab cd", "cd ab", "dc ba"}, false, 0U},
+        {"proposal only", {"ab cd", "ab cd", "abc d", "abc d"}, false, 0U},
+        {"proposal lost", {"ab cd", "ab cd", "abc d", "ab cd"}, false, 3U},
+        {"person only", {"ab cd", "abc d", "ab cd", "abc d"}, false, 0U},
+        {"person lost", {"ab cd", "abc d", "ab cd", "ab cd"}, false, 3U},
+        {"both on one net", {"ab c d", "abc d", "abd c", "abcd"}, false, 0U},
+        {"one of both", {"ab c d", "abc d", "abd c", "abc d"}, false, 2U},
+        {"different nets", {"ab c de f", "abc de f", "ab c def", "abc def"},
+         false, 0U},
+        {"same change", {"ab c", "abc", "abc", "abc"}, false, 0U},
+        {"new parts", {"ab", "abx", "aby", "abxy"}, false, 0U},
+        {"new parts alone", {"ab", "ab xz", "ab yw", "ab xz yw"}, false, 0U},
+        {"removed part", {"abc", "abcx", "ab", "abx"}, false, 0U},
+        {"part comes back", {"abc", "abcx", "ab", "abcx"}, false, 1U},
+        {"both separate", {"abcd", "ab cd", "ac bd", "a b c d"}, false, 0U},
+        {"separate and join", {"ab d", "a b d", "abd", "a bd"}, false, 3U},
+        {"join again", {"ab d", "a b d", "abd", "abd"}, false, 2U},
+        {"no connect", {"a b", "a! b", "a b!", "a! b!"}, false, 0U},
+        {"no connect lost", {"a b", "a! b", "a b!", "a b!"}, false, 1U},
+        {"decided", {"ab c d", "abc d", "abd c", "abc d"}, true, 0U},
+        {"decided for nothing", {"ab c d", "abc d", "abd c", "a b c d"}, true,
+         2U}};
+    uint64_t ids[CP_EVAL_MAX_BROKEN];
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
+            read_nets((CpEvalRevisionId)k, cases[i].nets[k]);
+        }
+        const size_t wrong = cp_eval_broken(pins, cases[i].decided, &work,
+                                            ids);
+        check((bool)(wrong == cases[i].wrong), "nets", cases[i].label);
+        if (wrong != cases[i].wrong) {
+            (void)fprintf(stderr, "  %lu wrong pins\n", (unsigned long)wrong);
+        }
+    }
+}
+
+/* The next command must keep each argument of the request. */
+static void test_next(void)
+{
+    static CpEvalRequest request; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+    char next[1024];
+    request.project = "/a b/$c";
+    request.baseline = "/base";
+    request.proposed = "/new";
+    request.scope_count = 1U;
+    (void)cp_copy(request.scopes[0].file, sizeof request.scopes[0].file,
+                  "bias.kicad_sch");
+    (void)cp_copy(request.scopes[0].reference,
+                  sizeof request.scopes[0].reference, "R1");
+    eval.request = &request;
+    eval.mode = CP_EVAL_REGENERATE;
+    eval.state = CP_EVAL_RECONCILE;
+    eval.items.count = 1U;
+    eval.items.items[0].source = CP_MERGE_CONFLICT;
+    (void)cp_copy(eval.items.items[0].id, sizeof eval.items.items[0].id,
+                  "0123456789abcdef");
+    check(cp_eval_next(&eval, next, sizeof next), "next", "fits");
+    check(cp_text_is(next, "copperline eval \"/a b/\\$c\" --baseline /base"
+              " --proposed /new --scope bias.kicad_sch:R1"
+              " --keep 0123456789abcdef"), "next", next);
+    eval.state = CP_EVAL_READY;
+    (void)cp_copy(eval.digest, sizeof eval.digest, "00ff");
+    check((bool)(cp_eval_next(&eval, next, sizeof next)
+                 && cp_text_is(next,
+                        "copperline eval \"/a b/\\$c\" --apply 00ff")),
+          "next", next);
+    eval.state = CP_EVAL_BLOCKED;
+    check((bool)(cp_eval_next(&eval, next, sizeof next) && next[0] == '\0'),
+          "next", "blocked");
+    eval.state = CP_EVAL_READY;
+    check((bool)!cp_eval_next(&eval, next, 16U), "next", "too small");
+}
+
+/* A change that the plan cannot state has no member. */
+static void test_members(void)
+{
+    CpMergeItem item;
+    cp_zero_bytes(&item, sizeof item);
+    item.class_of = CP_MERGE_VALUE;
+    check(cp_text_is(cp_eval_plan_member(&item), "components.value"),
+          "member", "value");
+    item.class_of = CP_MERGE_WIRING;
+    check(cp_text_is(cp_eval_plan_member(&item), "circuit"), "member",
+          "wire");
+    (void)cp_copy(item.object, sizeof item.object, "no_connect");
+    check(cp_text_is(cp_eval_plan_member(&item), "no_connects"), "member",
+          "mark");
+    item.class_of = CP_MERGE_GEOMETRY;
+    check((bool)(cp_eval_plan_member(&item) == NULL), "member", "position");
+}
+
+int main(void)
+{
+    test_nets();
+    test_next();
+    test_members();
+    if (failures > 0) {
+        return 1;
+    }
+    return puts("Preview of a change: tests passed") < 0 ? 1 : 0;
+}
