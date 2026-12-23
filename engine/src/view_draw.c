@@ -1,4 +1,5 @@
 #include "view_draw.h"
+#include "view_touch.h"
 
 enum {
     /* The thinnest line that stays visible: one pixel. */
@@ -94,13 +95,6 @@ static int32_t short_side(CpBoardPoint size)
     return size.x < size.y ? size.x : size.y;
 }
 
-/* A part of the short side of a pad. ratio is from 0 to 0.5 in KiCad. */
-static int32_t part_of(const CpBoardCopper *copper, double ratio)
-{
-    double limit = ratio > 0.5 ? 0.5 : ratio;
-    return limit > 0.0 ? (int32_t)((double)short_side(copper->size) * limit) : 0;
-}
-
 static void draw_oval(CpCanvas *canvas, const CpViewSource *source,
                       CpBoardPoint size, const Placement *placement)
 {
@@ -115,16 +109,8 @@ static void draw_oval(CpCanvas *canvas, const CpViewSource *source,
 static void draw_trapezoid(CpCanvas *canvas, const CpViewSource *source,
                            const CpBoardCopper *copper, const Placement *placement)
 {
-    int32_t x = copper->size.x / 2;
-    int32_t y = copper->size.y / 2;
-    int32_t dx = copper->delta.x / 2;
-    int32_t dy = copper->delta.y / 2;
-    const CpBoardPoint corners[CORNERS] = {
-        {limited(-(int64_t)x - dy), limited((int64_t)y + dx)},
-        {limited((int64_t)x + dy), limited((int64_t)y - dx)},
-        {limited((int64_t)x - dy), limited(-(int64_t)y + dx)},
-        {limited(-(int64_t)x + dy), limited(-(int64_t)y - dx)}
-    };
+    CpBoardPoint corners[CORNERS];
+    cp_view_trapezoid(copper, corners);
     for (size_t i = 0U; i < (size_t)CORNERS; ++i) {
         (void)cp_canvas_edge(canvas, placed(source, placement, corners[i]),
                              placed(source, placement, corners[(i + 1U) % (size_t)CORNERS]));
@@ -152,8 +138,8 @@ void cp_view_draw_copper(CpCanvas *canvas, const CpViewSource *source,
         draw_trapezoid(canvas, source, copper, &placement);
     } else {
         block.radius = outline == CP_BOARD_OUTLINE_ROUNDRECT
-            ? part_of(copper, copper->round_ratio) : 0;
-        block.cut = part_of(copper, copper->chamfer_ratio);
+            ? cp_view_corner(copper, copper->round_ratio) : 0;
+        block.cut = cp_view_corner(copper, copper->chamfer_ratio);
         block.cut_corners = block.cut > 0 ? copper->chamfer : 0U;
         draw_block(canvas, source, &block, &placement);
     }
@@ -412,10 +398,10 @@ void cp_view_draw_pad_hole(CpCanvas *canvas, const CpViewSource *source,
 }
 
 void cp_view_draw_via_hole(CpCanvas *canvas, const CpViewSource *source,
-                           const CpBoardVia *via)
+                           const CpBoardVia *via, int32_t grow)
 {
     if (via->drill > 0) {
         (void)cp_canvas_circle(canvas, cp_view_point(source->frame, via->position),
-                               cp_view_length(source->frame, via->drill) / 2);
+                               (cp_view_length(source->frame, via->drill) / 2) + grow);
     }
 }

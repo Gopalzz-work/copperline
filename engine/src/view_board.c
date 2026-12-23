@@ -241,15 +241,21 @@ static bool via_belongs(const Painter *painter, uint32_t at)
                   && belongs(painter, CP_BOARD_KIND_VIA, at, via->box));
 }
 
+/* The hole of a via without copper gets a ring, as for a pad. */
 static void draw_vias(const Painter *painter)
 {
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.vias; ++i) {
         const CpBoardRef ref = {CP_BOARD_KIND_VIA, i};
-        const CpBoardCopper *copper = via_belongs(painter, i)
-            ? nearest_copper(painter, ref) : NULL;
-        if (copper != NULL) {
+        if (!via_belongs(painter, i)) {
+            continue;
+        }
+        const CpBoardCopper *copper = nearest_copper(painter, ref);
+        if (copper != NULL && copper->size.x > 0) {
             cp_view_draw_copper(painter->canvas, &painter->source, copper, 0.0);
+        } else {
+            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i],
+                                  CP_CANVAS_UNIT);
         }
     }
 }
@@ -259,7 +265,7 @@ static void draw_holes(const Painter *painter)
     const CpBoardIndex *index = painter->index;
     for (uint32_t i = 0U; i < index->counts.vias; ++i) {
         if (via_belongs(painter, i)) {
-            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i]);
+            cp_view_draw_via_hole(painter->canvas, &painter->source, &index->vias[i], 0);
         }
     }
     for (uint32_t i = 0U; i < index->counts.pads; ++i) {
@@ -384,7 +390,7 @@ bool cp_view_render(CpView *view, const CpBoardIndex *index,
     cp_view_names_draw(view, index);
     if (cp_canvas_too_much_work(&view->canvas)) {
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
-            "The area has too many large objects for one picture.",
+            "The area needs too much drawing work for one picture.",
             "Use a smaller area, fewer layers or a smaller size.");
         return false;
     }

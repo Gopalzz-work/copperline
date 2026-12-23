@@ -137,11 +137,24 @@ static void write_subject(CpViewWriter *w)
     cp_say_end(w);
 }
 
+/* The nets on the picture that have only one object. They have no name there. */
+static uint32_t count_single_nets(const CpViewWriter *w)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < w->index->net_count; ++i) {
+        const CpBoardNet *net = &w->index->nets[i];
+        count += net->item_count == 1U && i != w->scene->net
+            && cp_view_shows(w->scene, w->index, w->index->net_items[net->first_item]) ? 1U : 0U;
+    }
+    return count;
+}
+
 static void write_label_counts(CpViewWriter *w)
 {
     static const char *const names[CP_VIEW_LABEL_KINDS] = {"part", "pin", "net", "note"};
     const CpViewLabels *labels = &w->view->labels;
     size_t missing = 0U;
+    uint32_t single = count_single_nets(w);
     cp_say(w, "Names on the picture: ");
     for (size_t i = 0U; i < 3U; ++i) {
         cp_say(w, i > 0U ? ", " : "");
@@ -156,6 +169,11 @@ static void write_label_counts(CpViewWriter *w)
         }
     }
     cp_say(w, missing > 0U ? ". A smaller area has space for more names." : "");
+    if (single > 0U) {
+        cp_say(w, " Only in the text: ");
+        cp_say_count(w, single, "net");
+        cp_say(w, " with one object.");
+    }
     cp_say_end(w);
 }
 
@@ -200,19 +218,35 @@ static void write_missing(CpViewWriter *w)
     }
 }
 
-/* A picture of the complete board shows the area of its outline. Name the
- * parts that are not in this area, for example parts without a place. */
-static void write_parts_outside(CpViewWriter *w)
+/* A part that has only texts has no box. Its position decides where it is. */
+static bool is_part_in_area(const CpViewWriter *w, uint32_t at)
+{
+    const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, at};
+    CpBoardPoint position = w->index->footprints[at].position;
+    const CpBoardBox place = {position, position};
+    CpBoardFacts facts;
+    bool has_box = (bool)(cp_board_facts(w->index, ref, &facts)
+                          && facts.box.min.x <= facts.box.max.x);
+    return cp_view_touches(&w->scene->frame, has_box ? facts.box : place);
+}
+
+/* The parts that are not on the picture: those in the area have nothing to
+ * draw. Those outside have a line only for the complete board, because there
+ * the user did not select the area. */
+static void write_hidden_parts(CpViewWriter *w, bool in_area)
 {
     uint32_t count = 0U;
-    for (uint32_t i = 0U; w->scene->crop == CP_VIEW_BOARD && i < w->index->counts.footprints; ++i) {
+    for (uint32_t i = 0U; i < w->index->counts.footprints; ++i) {
         const CpBoardFootprint *part = &w->index->footprints[i];
         const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, i};
-        if (cp_view_shows(w->scene, w->index, ref)) {
+        if (cp_view_shows(w->scene, w->index, ref) || is_part_in_area(w, i) != in_area) {
             continue;
         }
-        cp_say(w, count == 0U ? "Parts outside this area:" : "");
-        (void)cp_say_wrap(w, "More parts outside this area:");
+        if (count == 0U) {
+            cp_say(w, in_area ? "Parts with nothing to draw:" : "Parts outside this area:");
+        }
+        (void)cp_say_wrap(w, in_area ? "More parts with nothing to draw:"
+            : "More parts outside this area:");
         cp_say(w, " ");
         cp_say_text(w, part->reference);
         cp_say(w, " ");
@@ -220,6 +254,47 @@ static void write_parts_outside(CpViewWriter *w)
         count++;
     }
     if (count > 0U) {
+        cp_say_end(w);
+    }
+}
+
+/* The copper objects of one kind that are outside the area. */
+static uint32_t count_outside(const CpViewWriter *w, CpBoardKind kind)
+{
+    const CpBoardCounts *all = &w->index->counts;
+    uint32_t total = kind == CP_BOARD_KIND_TRACK ? all->tracks : kind == CP_BOARD_KIND_VIA
+        ? all->vias : kind == CP_BOARD_KIND_ZONE ? all->zones : all->shapes;
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < total; ++i) {
+        const CpBoardRef ref = {kind, i};
+        CpBoardFacts facts;
+        count += cp_board_facts(w->index, ref, &facts)
+            && cp_board_layer_overlap(facts.layers, w->scene->copper)
+            && !cp_view_touches(&w->scene->frame, facts.box) ? 1U : 0U;
+    }
+    return count;
+}
+
+/* A picture of the complete board shows the area of its outline. Name what is
+ * not in this area, for example parts without a place. */
+static void write_outside(CpViewWriter *w)
+{
+    static const char *const names[4] = {"track", "via", "zone", "copper shape"};
+    const uint32_t counts[4] = {
+        count_outside(w, CP_BOARD_KIND_TRACK), count_outside(w, CP_BOARD_KIND_VIA),
+        count_outside(w, CP_BOARD_KIND_ZONE), count_outside(w, CP_BOARD_KIND_SHAPE)
+    };
+    bool any = false;
+    write_hidden_parts(w, false);
+    for (size_t i = 0U; i < 4U; ++i) {
+        if (counts[i] > 0U) {
+            cp_say(w, any ? ", " : "Also outside this area: ");
+            cp_say_count(w, counts[i], names[i]);
+            any = true;
+        }
+    }
+    if (any) {
+        cp_say(w, ".");
         cp_say_end(w);
     }
 }
@@ -411,7 +486,10 @@ void cp_view_facts_write(CpViewFacts *facts, const CpView *view,
     write_totals(&w);
     write_missing(&w);
     write_edge(&w);
-    write_parts_outside(&w);
+    if (view->scene.crop == CP_VIEW_BOARD) {
+        write_outside(&w);
+    }
+    write_hidden_parts(&w, true);
     for (size_t i = 0U; i < view->scene.object_count; ++i) {
         cp_view_say_object(&w, view->scene.objects[i]);
     }

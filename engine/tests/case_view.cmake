@@ -73,12 +73,12 @@ function(cp_picture name width height hash)
 endfunction()
 
 # The complete board. The text has every object of the board file.
-cp_picture(board 1024 790 "fnv1a64:fc4128046f6c1777")
+cp_picture(board 1024 790 "fnv1a64:9a9cb7427decd3bf")
 cp_json_assert_eq("${out}" "inspect view" "operation" "operation")
 cp_json_assert_match("${out}" "^fnv1a64:[0-9a-f]+$" "board hash" "board" "hash")
 cp_json_assert_type("${out}" "NULL" "the only page" "text" "next_line")
 foreach(fact
-    "Names on the picture: 4 parts, 10 pins, 3 nets.\n"
+    "Names on the picture: 4 parts, 9 pins, 3 nets. Without a name: 1 pin. A smaller area has space for more names.\n"
     "In the area: 4 parts, 10 pins, 4 tracks, 1 via, 2 zones, 0 copper shapes.\n"
     "Board outline: rectangle (100, 100) to (140, 130)\n"
     "Part R1 10k: top, at (108, 110), angle 0, box (105.8, 109.1) to (110.2, 110.9), 2 pins. Pins: 1 VIN (106.5, 110); 2 ~{OUT} (109.5, 110)\n"
@@ -105,7 +105,7 @@ cp_expect_error("${res}" "${out}" 2 invalid_input destination_exists "an existin
 cp_assert_file_equal("${base}/out/board.png" "${base}/out/again.png" "the existing picture")
 
 # A part on the bottom side is drawn from the bottom side.
-cp_picture(part 1024 945 "fnv1a64:00f809d063f1a1a1" --part U1)
+cp_picture(part 1024 945 "fnv1a64:67169f531acec582" --part U1)
 cp_view_has("Bottom side over the other layers" "part")
 cp_view_has("Subject: part U1." "part")
 cp_view_has("In the area: 1 part, 4 pins" "part")
@@ -114,11 +114,11 @@ cp_view_has("Pads of U1, 4: oval 3.6 x 1.6, angle 90, on B.Cu\n" "part")
 cp_view_has_not("Part R1" "part")
 
 # A part with an angle. Each platform must make the same picture.
-cp_picture(turned 1024 849 "fnv1a64:6b4d1aca758aa69b" --part R2)
+cp_picture(turned 1024 849 "fnv1a64:5cb81d60c47bf3d7" --part R2)
 cp_view_has("Pads of R2, 1: round rectangle 1.4 x 1.8, corner radius 0.35, angle 52.5, on F.Cu\n" "turned")
 
 # A net shows all its objects. The subject is before the other objects.
-cp_picture(net 1024 561 "fnv1a64:32d5f06fd6e3577d" --net "~{OUT}")
+cp_picture(net 1024 561 "fnv1a64:da63cbff2b220ab9" --net "~{OUT}")
 cp_view_has("Subject: net ~{OUT}. Other objects are dim." "net")
 cp_view_has("All pins of this net: R1.2 U1.1" "net")
 string(FIND "${text}" "Net ~{OUT}:" subject)
@@ -128,20 +128,20 @@ if(NOT subject LESS other)
 endif()
 
 # An area shows only its objects.
-cp_picture(area 1024 528 "fnv1a64:a60c6b5bf9a987d7" --area "104,107,12,6")
+cp_picture(area 1024 528 "fnv1a64:18660f3d9e9fd5bc" --area "104,107,12,6")
 cp_view_has("Board area: x 104 to 116 mm, y 107 to 113 mm." "area")
 cp_view_has("In the area: 1 part, 2 pins, 2 tracks, 0 vias, 0 zones, 0 copper shapes." "area")
 cp_view_has("Net VIN: 1 pin, 1 track, 0 vias, 0 zones on the picture; 3 other pins." "area")
 cp_view_has_not("Part U1" "area")
 
 # A finding: its objects by UUID, with its message.
-cp_picture(finding 1024 1014 "fnv1a64:480e8b390ce35bc5" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
+cp_picture(finding 1024 1014 "fnv1a64:1a4779feb1a2cf58" --object "59000000-0000-4000-8000-000000000020" --object "59000000-0000-4000-8000-000000000021"
   --note "Tracks are too near")
 cp_view_has("Subject: Tracks are too near. Other objects are dim." "finding")
 cp_view_has("Via ~{OUT} at (118, 110)" "finding")
 
 # Select layers, a side and a size.
-cp_picture(layer 640 495 "fnv1a64:ac108a057803ba33" --layers B.Cu --side bottom --size 640)
+cp_picture(layer 640 495 "fnv1a64:daebaff1dbf45c6c" --layers B.Cu --side bottom --size 640)
 cp_view_has("Copper layers: B.Cu." "layer")
 cp_view_has_not(" F.Cu width" "layer")
 

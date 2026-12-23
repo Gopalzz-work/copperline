@@ -48,10 +48,11 @@ A finding from KiCad or Copperline names its objects by UUID. Use its message as
 - The rulers on the left and at the bottom are in millimetres. y goes down, as in KiCad.
 - The first lines of the text give the exact board position of each pixel.
 - The bottom side is seen through the board from the top. Nothing is mirrored, so a position is the same on both sides.
-- A white name is a part or a pin. A green name is a net. A line connects a name to its object when there is no space near it.
-- When a name has no space, it is not on the picture. The text gives the number of missing names. Select a smaller area to see them.
+- A white name is a part or a pin. A green name is a net. A line connects a name to its object when the object could be another one, for example when a name is on another part.
+- When a name has no space, it is not on the picture. The text gives the number of missing names. Select a smaller area to see them. The line of a net name can end on a pad, and then the picture does not show the number of this pad.
+- A net with one object has no connection, so its name is only in the text, which gives the number of these nets.
 - A yellow frame shows a selected object. A selected line on a layer that is not copper is also yellow.
-- The legend at the bottom gives the colour of each copper layer.
+- The legend at the bottom gives the colour of each copper layer. `+3` at its end means that there are three more layers. The text names all layers.
 
 The letters always have the same size in pixels, also on a full board, and two names never cover each other. That is why a picture of a full board does not show each pin.
 
@@ -64,7 +65,7 @@ The text describes the area of the picture. All positions and sizes are exact an
 - The corners of the board outline.
 - Each part with its box, its pins and their nets. For the subject, also the form, size and corners of each pad.
 - Each net with its number of objects on the picture, and its pins in other places.
-- Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper.
+- Each track, via, zone, copper shape and text. A pad or via names the layers where KiCad removed its copper. An outline with more than 200 corners has its box and the number of corners.
 
 The subject comes before the other objects. For a finding, each selected object has its own line.
 
@@ -86,6 +87,11 @@ Two pads of one part never connect, and two pads that can both lose copper never
 
 The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 4,000 differs. Almost all of these agree when the other nets are not on the board. In two cases an arc ends at the edge of a hole. A layer without copper shows the hole as a thin outline.
 
+There are two known differences:
+
+- Objects without a net connect to each other. If objects of different nets touch, KiCad gives some of them another net while it opens the board. Then its Gerber files can have more copper. Copperline uses only the nets in the file.
+- For a pad with a special shape, Copperline uses the box around the shape. A pad or via near a corner of this box can keep copper that KiCad removes.
+
 ## The same picture each time
 
 The same board and request give the same bytes each time. The tests compare them on each supported operating system. The drawing uses whole numbers. Arcs, curves and turned objects need floating-point numbers. These steps have one multiplication or division in each statement, so that a compiler cannot join two of them. The position of a pad on a part with an angle that is not a multiple of 90 degrees comes from the sine and cosine of the C library. Libraries can differ in the last digit, so there a position could differ by 1 nanometre. That is much less than a pixel, but it can change the edge of a shape by one level of colour. The letters are part of Copperline, so the picture does not depend on an installed font.
@@ -99,5 +105,5 @@ The same board and request give the same bytes each time. The tests compare them
 - Fill the zones in KiCad first. Without that, only the outline of a zone is visible.
 - A picture is not a check. A rule check decides if a board is correct.
 - A PNG file is at most 3 MiB.
-- A picture has a limit for its drawing work. The KiCad 10 demonstration boards need less than 1% of it. After that limit the command gives `limit_exceeded`: select a smaller area or fewer layers.
+- A picture has a limit for its drawing work. The KiCad 10 demonstration boards need less than 2% of it. After that limit the command gives `limit_exceeded`: select a smaller area or fewer layers.
 - KiCad draws the hole of an unplated pad as filled copper in some exports. Copperline shows the hole.

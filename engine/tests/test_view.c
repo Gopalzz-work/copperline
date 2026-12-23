@@ -524,6 +524,33 @@ static void test_work_limit(void)
     check_area(0.0, 0.01, "nothing is drawn after too much work");
 }
 
+/* Shapes outside the picture also cost work. A long arc costs more, because its
+ * short lines are calculated first. */
+static void test_work_outside(void)
+{
+    const CpCanvasPoint arc[3] = {at(-90000, 1000), at(-50000, -900), at(-9000, 1000)};
+    int lines = 0;
+    int edges = 0;
+    int arcs = 0;
+    fresh();
+    cp_canvas_add_work(&canvas, CP_CANVAS_MAX_WORK - 100000U);
+    while (lines < 100000 && cp_canvas_line(&canvas, at(-90, -90), at(-50, -90), U)) {
+        lines++;
+    }
+    fresh();
+    cp_canvas_add_work(&canvas, CP_CANVAS_MAX_WORK - 100000U);
+    while (edges < 100000 && cp_canvas_edge(&canvas, at(-90, -90), at(-50, -90))) {
+        edges++;
+    }
+    fresh();
+    cp_canvas_add_work(&canvas, CP_CANVAS_MAX_WORK - 100000U);
+    while (arcs < 100000 && cp_canvas_edge_arc(&canvas, arc)) {
+        arcs++;
+    }
+    check(lines > 100 && lines < 10000 && edges > 100 && edges < 10000, "work outside the picture");
+    check(arcs > 0 && arcs < 3, "work of a long arc");
+}
+
 static void test_paint(void)
 {
     fresh();
@@ -619,7 +646,7 @@ static void test_text(void)
 static bool add_label(CpViewLabelKind kind, CpViewPlace place, CpCanvasRect target,
                       const char *text)
 {
-    const CpViewLabelRequest request = {kind, place, target, text, strlen(text)};
+    const CpViewLabelRequest request = {kind, place, target, text, strlen(text), 0U};
     return cp_view_labels_add(&labels, &request);
 }
 
@@ -664,6 +691,128 @@ static void test_label_places(void)
     }
 }
 
+static bool add_part(CpCanvasRect target, uint32_t body, const char *text)
+{
+    const CpViewLabelRequest request = {CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, target, text,
+                                        strlen(text), body};
+    return cp_view_labels_add(&labels, &request);
+}
+
+/* The exact distance of a pixel from a box, or 0. */
+static int32_t outside_box(CpCanvasRect box, int32_t x, int32_t y)
+{
+    int32_t across = x < box.left ? box.left - x : x > box.right ? x - box.right : 0;
+    int32_t down = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+    return across > down ? across : down;
+}
+
+/* The line of a label, in 64 steps. Return true when it goes under a box. */
+static bool line_is_under(const CpViewLabel *label, CpCanvasRect box)
+{
+    int32_t x = label->anchor_x < label->box.left ? label->box.left
+        : label->anchor_x > label->box.right ? label->box.right : label->anchor_x;
+    int32_t y = label->anchor_y < label->box.top ? label->box.top
+        : label->anchor_y > label->box.bottom ? label->box.bottom : label->anchor_y;
+    for (int32_t i = 0; i <= 64; ++i) {
+        int32_t px = label->anchor_x + (((x - label->anchor_x) * i) / 64);
+        int32_t py = label->anchor_y + (((y - label->anchor_y) * i) / 64);
+        if (px > box.left && px < box.right && py > box.top && py < box.bottom) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The name of a part is never on or directly beside another part without a
+ * line, and no line goes under the name of another part. */
+static void test_part_names(void)
+{
+    static CpCanvasRect parts[60];
+    const CpCanvasRect map = {0, 0, 700, 560};
+    size_t lines = 0U;
+    for (uint32_t seed = 1U; seed <= 12U; ++seed) {
+        uint32_t state = seed * 104729U;
+        cp_view_labels_start(&labels, map);
+        for (uint32_t i = 0U; i < 60U; ++i) {
+            int32_t x = (int32_t)(next_random(&state) % 580U);
+            int32_t y = (int32_t)(next_random(&state) % 480U);
+            int32_t size = i % 10U == 0U ? 100 : 20;
+            const CpCanvasRect box = {x, y, x + size + (int32_t)(next_random(&state) % 20U),
+                                      y + 20 + (int32_t)(next_random(&state) % 60U)};
+            parts[i] = box;
+            cp_view_labels_body(&labels, box, i + 1U);
+        }
+        for (uint32_t i = 0U; i < 60U; ++i) {
+            char name[2] = {(char)('A' + (int)(i % 26U)), '\0'};
+            size_t before = labels.count;
+            if (!add_part(parts[i], i + 1U, name)) {
+                continue;
+            }
+            const CpViewLabel *label = &labels.items[before];
+            int32_t own = (parts[i].right - parts[i].left) + (parts[i].bottom - parts[i].top);
+            lines += label->leader ? 1U : 0U;
+            check(!label->leader
+                  || outside_box(parts[i], label->anchor_x, label->anchor_y) == 0, "line to its part");
+            for (uint32_t k = 0U; k < 60U && !label->leader; ++k) {
+                const CpCanvasRect near = {parts[k].left - 5, parts[k].top - 5,
+                                           parts[k].right + 5, parts[k].bottom + 5};
+                const CpCanvasRect inner = {parts[k].left + 3, parts[k].top + 3,
+                                            parts[k].right - 3, parts[k].bottom - 3};
+                int32_t other = (parts[k].right - parts[k].left) + (parts[k].bottom - parts[k].top);
+                bool wrong = label->inside ? (bool)(other < own && boxes_overlap(label->box, inner))
+                    : boxes_overlap(label->box, near);
+                /* Where the two parts overlap, the smaller one is on top. */
+                wrong = (bool)(wrong && (other < own || !boxes_overlap(parts[i], parts[k])));
+                check(k == i || !wrong, "name on another part without a line");
+            }
+        }
+        for (size_t i = 0U; i < labels.count; ++i) {
+            for (size_t k = 0U; k < labels.count; ++k) {
+                check(i == k || !labels.items[i].leader
+                      || !line_is_under(&labels.items[i], labels.items[k].box),
+                      "line under another name");
+            }
+        }
+    }
+    check(lines > 50U, "names with a line");
+}
+
+/* A part under other parts: its line starts at a free place, and a part that
+ * cannot be seen has no name. */
+static void test_hidden_part(void)
+{
+    const CpCanvasRect map = {0, 0, 600, 400};
+    const CpCanvasRect large = {200, 100, 300, 200};
+    const CpCanvasRect small = {230, 130, 270, 170};
+    const CpCanvasRect around = {180, 80, 320, 220};
+    const CpCanvasRect cover = {195, 95, 255, 205};
+    const CpCanvasRect rest = {250, 95, 306, 204};
+    cp_view_labels_start(&labels, map);
+    cp_view_labels_body(&labels, large, 1U);
+    cp_view_labels_body(&labels, small, 2U);
+    check(add_part(large, 1U, "U1") && !labels.items[0].inside, "no name on the small part");
+    check(add_part(small, 2U, "C2") && labels.items[1].inside, "name in the small part");
+    cp_view_labels_start(&labels, map);
+    cp_view_labels_body(&labels, large, 1U);
+    cp_view_labels_body(&labels, small, 2U);
+    for (int i = 0; i < 3; ++i) {
+        cp_view_labels_avoid(&labels, around);
+    }
+    check(add_part(large, 1U, "A long name of a part") && labels.items[0].leader
+          && outside_box(small, labels.items[0].anchor_x, labels.items[0].anchor_y) > 0
+          && outside_box(large, labels.items[0].anchor_x, labels.items[0].anchor_y) == 0,
+          "line from a free place");
+    cp_view_labels_start(&labels, map);
+    cp_view_labels_body(&labels, large, 1U);
+    cp_view_labels_body(&labels, cover, 2U);
+    cp_view_labels_body(&labels, rest, 3U);
+    check(!add_part(large, 1U, "U1") && labels.missing[CP_VIEW_LABEL_PART] == 1U,
+          "no name for a hidden part");
+    cp_view_labels_start(&labels, map);
+    check(add_label(CP_VIEW_LABEL_NET, CP_VIEW_PLACE_FAR, small, "~{A_NAME_THAT_IS_MUCH_TOO_LONG_FOR_IT}")
+          && strncmp(labels.items[0].text, "...~{", 5U) == 0, "a cut name keeps its bar");
+}
+
 static void test_label_rules(void)
 {
     const CpCanvasRect map = {0, 0, 600, 400};
@@ -674,7 +823,7 @@ static void test_label_rules(void)
     check(!add_label(CP_VIEW_LABEL_PIN, CP_VIEW_PLACE_INSIDE, small, "12"), "pin too small");
     check(add_label(CP_VIEW_LABEL_PIN, CP_VIEW_PLACE_INSIDE, large, "12")
           && labels.items[0].inside, "pin inside");
-    check(add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, small, "U1")
+    check(add_part(small, 1U, "U1")
           && !labels.items[1].inside && !labels.items[1].leader, "part beside");
     check(!add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, nothing, "U1")
           && !add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, small, ""), "no target or text");
@@ -699,12 +848,15 @@ static void test_far_label(void)
     check(add_label(CP_VIEW_LABEL_PART, CP_VIEW_PLACE_FAR, small, "U1"), "far label");
     const CpViewLabel *label = &labels.items[0];
     check(label->leader && !boxes_overlap(label->box, small), "line to the object");
+    check(label->anchor_x == 303 && label->anchor_y == 203, "the line starts in the middle");
     check(!add_label(CP_VIEW_LABEL_NET, CP_VIEW_PLACE_FAR, small, "\xE4\xB8\xAD")
           && labels.missing[CP_VIEW_LABEL_NET] == 1U, "name with unknown letters");
     cp_view_labels_miss(&labels, CP_VIEW_LABEL_NET);
     check(labels.missing[CP_VIEW_LABEL_NET] == 2U, "object without a place");
     check(cp_canvas_start(&canvas, 600, 400, black), "picture for labels");
     cp_view_labels_draw(&labels, &canvas);
+    check(cp_canvas_pixel(&canvas, 303, 203).red == 255U
+          && cp_canvas_pixel(&canvas, 300, 203).red == 0U, "point on the object");
     size_t inside = 0U;
     size_t outside = 0U;
     for (int32_t i = 0; i < 240000; ++i) {
@@ -746,7 +898,7 @@ static void test_same_pixels(void)
             hash = (hash ^ bytes[k]) * 1099511628211ULL;
         }
     }
-    if (hash != 0x473CB188CC7502C2ULL) {
+    if (hash != 0x4EB6DC5D19F3518CULL) {
         failures++;
         printf("FAIL the pixels have the hash 0x%016llX\n", (unsigned long long)hash);
     }
@@ -831,10 +983,13 @@ int main(void)
     test_random_arcs();
     test_short_lines();
     test_work_limit();
+    test_work_outside();
     test_paint();
     test_letters();
     test_text();
     test_label_places();
+    test_part_names();
+    test_hidden_part();
     test_label_rules();
     test_far_label();
     test_same_pixels();

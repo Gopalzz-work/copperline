@@ -23,7 +23,7 @@ enum {
 };
 
 /* The largest amount of work for one picture, in pixels and sample lines. The
- * KiCad 10 demonstration boards need less than a hundredth of it. */
+ * KiCad 10 demonstration boards need less than 2% of it. */
 #define CP_CANVAS_MAX_WORK 4000000000ULL
 
 /* A point in units, from the top left corner of the picture. y goes down. */

@@ -49,12 +49,14 @@ static void check(bool ok, const char *label)
     }
 }
 
+static const char *board_header = header;
+
 static FILE *start_board(char path[CP_PATH_CAP], const char *name)
 {
     (void)snprintf(path, CP_PATH_CAP, "%s/%s.kicad_pcb", directory, name);
     FILE *out = fopen(path, "wb");
     if (out != NULL) {
-        (void)fputs(header, out);
+        (void)fputs(board_header, out);
     }
     return out;
 }
@@ -204,11 +206,46 @@ static bool has_label(const char *name)
 
 /* ---- Copper that KiCad removes ------------------------------------------- */
 
-#define VIA(x, y, id) \
+#define VIA_OF(net, x, y, id) \
     "\t(via (at " x " " y ") (size 1) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")" \
-    " (remove_unused_layers yes) (keep_end_layers yes) (net \"A\") (uuid \"" id "\"))\n"
+    " (remove_unused_layers yes) (keep_end_layers yes)" net " (uuid \"" id "\"))\n"
+#define VIA(x, y, id) VIA_OF(" (net \"A\")", x, y, id)
 #define TRACK(points, layer, net, id) \
     "\t(segment " points " (width 0.2) (layer \"" layer "\") (net \"" net "\") (uuid \"" id "\"))\n"
+
+/* With more pads and vias than the lists can have, all of them are compared. The
+ * result is the same, and each comparison counts as work. */
+static void check_full_table(void)
+{
+    enum { CHECKS = 256 };
+    static const CpBoardCopper *fast[CHECKS];
+    uint32_t vias = index_storage.counts.vias;
+    uint32_t rings = 0U;
+    check(vias > 0U && vias <= (uint32_t)CHECKS / 4U, "number of vias");
+    for (uint32_t i = 0U; i < (uint32_t)CHECKS * 2U; ++i) {
+        const CpBoardRef ref = {CP_BOARD_KIND_VIA, (i % (uint32_t)CHECKS) / 4U};
+        uint64_t steps = 0U;
+        if (i == (uint32_t)CHECKS) {
+            view.table.complete = false;
+            for (size_t k = 0U; k < (size_t)CP_VIEW_NEAR_HEADS; ++k) {
+                view.table.heads[k] = UINT32_MAX;
+            }
+        }
+        if (ref.index >= vias) {
+            continue;
+        }
+        const CpBoardCopper *ring = cp_view_ring(&index_storage, &view.table, ref,
+                                                 (CpBoardLayer)(i % 4U), &steps);
+        if (i < (uint32_t)CHECKS) {
+            fast[i] = ring;
+            rings += ring != NULL ? 1U : 0U;
+        } else {
+            check(ring == fast[i - (uint32_t)CHECKS], "ring with a full table");
+            check(ring != NULL || steps > (uint64_t)vias * 8U, "work of the comparisons");
+        }
+    }
+    check(rings > 0U && rings < vias * 4U, "rings and removed rings");
+}
 
 /* KiCad 10.0.9 gives the same rings for each of these connections. A track must
  * touch the hole. A graphic shape does not count as a connection. */
@@ -244,6 +281,8 @@ static void test_removed_rings(void)
     check(draw(&inner), "inner layer");
     check(!is_empty_at(5350, 5000), "a ring with a track");
     check(is_empty_at(13350, 7000), "no ring where KiCad removed it");
+    check(!is_empty_at(13215, 7000) && is_empty_at(13000, 7100), "outline of a hole without copper");
+    check_full_table();
     expect("Via A at (13, 7) size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu\n");
     expect("Via A at (5, 5) size 1 hole 0.4 F.Cu to B.Cu\n");
     CpViewRequest all = area_request(0, 0, 20000, 20000);
@@ -323,10 +362,18 @@ static void test_pad_forms(void)
                  " (gr_circle (center -1.5 0) (end -1 0) (width 0) (fill yes)))",
                  "21000000-0000-4000-8000-000000000004")
              PAD("", "thru_hole", "oval", "(at 7 0) (size 2 3) (drill oval 1 2) (layers \"*.Cu\")",
-                 "21000000-0000-4000-8000-000000000005"));
+                 "21000000-0000-4000-8000-000000000005")
+             PAD("5", "smd", "roundrect", "(at -6 5) (size 2 1) (layers \"F.Cu\") (roundrect_rratio 1e30)"
+                 " (chamfer_ratio 1e30) (chamfer top_left)", "21000000-0000-4000-8000-000000000006")
+             PAD("6", "smd", "roundrect", "(at -2 5) (size 2 1) (layers \"F.Cu\") (roundrect_rratio 0.7)",
+                 "21000000-0000-4000-8000-000000000007")
+             PAD("7", "np_thru_hole", "circle", "(at 2 6) (size 1 1) (drill 1) (layers \"*.Cu\")",
+                 "21000000-0000-4000-8000-000000000008")
+             PAD("8", "thru_hole", "rect", "(at 6 6) (size 3 1) (drill 0.6 (offset 1 0)) (layers \"*.Cu\")",
+                 "21000000-0000-4000-8000-000000000009"));
     /* x and y in micrometres, and 1 for copper. */
-    static const int32_t places[13][3] = {
-        {3300, 8900, 1}, {3300, 10000, 1}, {4700, 10000, 1}, {4700, 8800, 0}, {7200, 9200, 0},
+    static const int32_t places[15][3] = {
+        {17000, 9150, 0}, {17000, 10850, 0}, {3300, 8900, 1}, {3300, 10000, 1}, {4700, 10000, 1}, {4700, 8800, 0}, {7200, 9200, 0},
         {8800, 9200, 1}, {7200, 10800, 1}, {12000, 9700, 1}, {10500, 10000, 1}, {13300, 12000, 1},
         {12300, 12000, 0}, {17800, 10000, 1}, {18300, 10000, 0}
     };
@@ -335,7 +382,7 @@ static void test_pad_forms(void)
     }
     CpViewRequest part = request(CP_VIEW_PART, "U2");
     check(draw(&part), "forms of pads");
-    for (size_t i = 0U; i < 13U; ++i) {
+    for (size_t i = 0U; i < 15U; ++i) {
         if (is_empty_at(places[i][0], places[i][1]) == (places[i][2] == 1)) {
             failures++;
             printf("FAIL pad form at place %d\n", (int)i);
@@ -345,6 +392,15 @@ static void test_pad_forms(void)
     expect("Pads of U2, 2: round rectangle 2 x 2, corners cut by 0.8: top-left, angle 0, on F.Cu\n");
     expect("Pads of U2, 3: special shape around 1 x 1, box (10, 9.5) to (13.5, 13), angle 0, on F.Cu\n");
     expect("oval 2 x 3, angle 0, hole 1 x 2, on F.Cu, In1.Cu, In2.Cu, B.Cu\n");
+    /* KiCad has a limit of half of the short side. */
+    expect("Pads of U2, 5: round rectangle 2 x 1, corner radius 0.5, corners cut by 0.5: top-left,");
+    expect("Pads of U2, 6: round rectangle 2 x 1, corner radius 0.5, angle 0, on F.Cu\n");
+    expect("Pads of U2, 7: circle 1 x 1, angle 0, hole 1 not plated,");
+    /* The copper of a pad can have another middle than its hole. */
+    expect("; 8 no net (16, 16) with copper around (17, 16)");
+    CpViewRequest pad = request(CP_VIEW_OBJECTS, "21000000-0000-4000-8000-000000000009");
+    check(draw(&pad), "a pad with an offset");
+    expect("Pin 8 of U2 no net at (16, 16) with copper around (17, 16): rectangle 3 x 1,");
 }
 
 /* Pads that lose their copper on an inner layer, compared with KiCad 10.0.9. */
@@ -398,6 +454,15 @@ static void test_pad_rings(void)
             printf("FAIL ring of a pad at place %d\n", (int)i);
         }
     }
+    CpViewRequest part = request(CP_VIEW_PART, "U3");
+    check(draw(&part), "a part with removed copper");
+    expect(" 1: rectangle 4 x 1, angle 45, hole 2 x 0.5, on F.Cu, In1.Cu, In2.Cu, B.Cu,"
+           " no ring on In1.Cu, In2.Cu\n");
+    expect(" 2: rectangle 4 x 1, angle 45, hole 2 x 0.5, on F.Cu, In1.Cu, In2.Cu, B.Cu,"
+           " no ring on In2.Cu\n");
+    CpViewRequest pad = request(CP_VIEW_OBJECTS, "22000000-0000-4000-8000-000000000002");
+    check(draw(&pad), "a pad with removed copper");
+    expect(" on F.Cu, In1.Cu, In2.Cu, B.Cu, no ring on In1.Cu, In2.Cu\n");
 }
 
 /* A hole completely in a pad, and a hole in a pad with a special shape. KiCad
@@ -421,6 +486,75 @@ static void test_holes_in_pads(void)
     check(draw(&all), "holes in pads");
     expect("Via A at (12, 3) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
     expect("Via A at (19, 9.2) size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n");
+}
+
+/* Outlines with cut and round corners, objects without a net, and pads of two
+ * parts that can both lose copper. KiCad 10.0.9 gives the same rings. */
+static void test_corner_rings(void)
+{
+#define SMD(number, form, place, extra, net, id) \
+    PAD(number, "smd", form, place " (size 2 2) (layers \"In1.Cu\")" extra " (net \"" net "\")", id)
+#define LOSES(id) \
+    PAD("1", "thru_hole", "circle", "(at 0 0) (size 2 2) (drill 0.5) (layers \"*.Cu\")" \
+        " (remove_unused_layers yes) (keep_end_layers yes) (net \"T\")", id)
+#define CORNER " (roundrect_rratio 0.25) (chamfer_ratio 0.4) (chamfer top_left)"
+    static const char body[] =
+        PART("U6", "F.Cu", "0 0", "24000000-0000-4000-8000-000000000001",
+             SMD("1", "roundrect", "(at 5 5)", CORNER, "P", "24000000-0000-4000-8000-000000000002")
+             SMD("2", "trapezoid", "(at 4 10)", " (rect_delta 1 0)", "Q", "24000000-0000-4000-8000-000000000003")
+             SMD("3", "roundrect", "(at 10 5 90)", CORNER, "R", "24000000-0000-4000-8000-000000000004")
+             SMD("4", "roundrect", "(at 15 12)", CORNER, "S", "24000000-0000-4000-8000-000000000018"))
+        PART("U7", "F.Cu", "10 12", "24000000-0000-4000-8000-000000000005",
+             LOSES("24000000-0000-4000-8000-000000000006"))
+        PART("U8", "F.Cu", "10.5 12", "24000000-0000-4000-8000-000000000007",
+             LOSES("24000000-0000-4000-8000-000000000008"))
+        VIA_OF(" (net \"P\")", "4.15", "4.15", "24000000-0000-4000-8000-000000000009")
+        VIA_OF(" (net \"P\")", "6.05", "3.95", "24000000-0000-4000-8000-000000000010")
+        VIA_OF(" (net \"S\")", "14.3", "11.3", "24000000-0000-4000-8000-000000000011")
+        VIA_OF(" (net \"P\")", "5.9", "5.9", "24000000-0000-4000-8000-000000000012")
+        VIA_OF(" (net \"Q\")", "4.9", "8.9", "24000000-0000-4000-8000-000000000013")
+        VIA_OF(" (net \"Q\")", "3.1", "8.7", "24000000-0000-4000-8000-000000000014")
+        VIA_OF(" (net \"Q\")", "3.1", "11.3", "24000000-0000-4000-8000-000000000021")
+        VIA_OF(" (net \"Q\")", "4.9", "11.1", "24000000-0000-4000-8000-000000000022")
+        VIA_OF(" (net \"R\")", "9.15", "5.85", "24000000-0000-4000-8000-000000000015")
+        VIA_OF("", "15", "5", "24000000-0000-4000-8000-000000000016")
+        /* The table has one mark for a long track. */
+        VIA_OF(" (net \"L\")", "2", "19", "24000000-0000-4000-8000-000000000019")
+        TRACK("(start 2 19) (end 40 60)", "In1.Cu", "L", "24000000-0000-4000-8000-000000000020")
+        "\t(segment (start 15 5) (end 18 5) (width 0.2) (layer \"In1.Cu\")"
+        " (uuid \"24000000-0000-4000-8000-000000000017\"))\n";
+#undef CORNER
+#undef LOSES
+#undef SMD
+    static const char *const both = " size 1 hole 0.4 F.Cu to B.Cu, no ring on In1.Cu, In2.Cu\n";
+    static const char *const one = " size 1 hole 0.4 F.Cu to B.Cu, no ring on In2.Cu\n";
+    static const struct {
+        const char *name;
+        bool ring;
+    } vias[11] = {
+        {"Via P at (4.15, 4.15)", false}, {"Via P at (6.05, 3.95)", false},
+        {"Via S at (14.3, 11.3)", true}, {"Via P at (5.9, 5.9)", true},
+        {"Via Q at (4.9, 8.9)", false}, {"Via Q at (3.1, 8.7)", true},
+        {"Via Q at (3.1, 11.3)", true}, {"Via Q at (4.9, 11.1)", false},
+        {"Via R at (9.15, 5.85)", false}, {"Via no net at (15, 5)", true},
+        {"Via L at (2, 19)", true}
+    };
+    if (!board("corner-rings", body)) {
+        return;
+    }
+    CpViewRequest all = area_request(0, 0, 20000, 20000);
+    check(draw(&all), "corners and holes");
+    for (size_t i = 0U; i < 11U; ++i) {
+        char line[160];
+        (void)snprintf(line, sizeof line, "%s%s", vias[i].name, vias[i].ring ? one : both);
+        expect(line);
+    }
+    expect("Pads of U7, 1: circle 2 x 2, angle 0, hole 0.5, on F.Cu, In1.Cu, In2.Cu, B.Cu,"
+           " no ring on In1.Cu, In2.Cu\n");
+    CpViewRequest inner = area_request(9000, 11000, 2000, 2000);
+    inner.layers = "In2.Cu";
+    check(draw(&inner), "a hole without copper");
+    check(!is_empty_at(9749, 12000) && is_empty_at(9700, 12000), "outline of the hole of a pad");
 }
 
 /* ---- Outline, zones and shapes ------------------------------------------- */
@@ -475,6 +609,94 @@ static void test_corners(void)
     expect("Zone A on F.Cu; filled; outline rectangle (1, 6) to (9, 9)\n");
 }
 
+/* The text says nothing about the copper of a zone that is not on the shown
+ * layers. */
+static void test_other_layer(void)
+{
+    static const char body[] =
+        "\t(zone (net \"Z\") (layer \"B.Cu\") (uuid \"32000000-0000-4000-8000-000000000001\")"
+        " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
+        " (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+        " (polygon (pts (xy 1 6) (xy 9 6) (xy 9 9) (xy 1 9))))\n"
+        "\t(zone (net \"Z\") (layer \"F.Cu\") (uuid \"32000000-0000-4000-8000-000000000002\")"
+        " (attr (teardrop (type padvia)))"
+        " (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25)"
+        " (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+        " (polygon (pts (xy 1 1) (xy 3 1) (xy 3 3) (xy 1 3)))"
+        " (filled_polygon (layer \"F.Cu\") (pts (xy 1 1) (xy 3 1) (xy 3 3) (xy 1 3))))\n"
+        "\t(footprint \"T:L\" (layer \"F.Cu\") (locked yes) (uuid \"32000000-0000-4000-8000-000000000003\")"
+        " (at 12 5) (property \"Reference\" \"L1\" (at 0 0 0) (layer \"F.SilkS\")"
+        " (uuid \"32000000-0000-4000-8000-000000000004\") (effects (font (size 1 1) (thickness 0.15))))\n"
+        PAD("1", "smd", "rect", "(at 0 0) (size 1 1) (layers \"F.Cu\")", "32000000-0000-4000-8000-000000000005")
+        "\t)\n\t(gr_line (start 10 2) (end 12 2) (stroke (width 0.2) (type default)) (layer \"F.SilkS\")"
+        " (uuid \"32000000-0000-4000-8000-000000000006\"))\n"
+        "\t(gr_text \"T\" (at 9 2 0) (layer \"F.Cu\") (uuid \"32000000-0000-4000-8000-000000000007\")"
+        " (effects (font (size 1 1) (thickness 0.15))))\n";
+    if (!board("other-layer", body)) {
+        return;
+    }
+    CpViewRequest zone = request(CP_VIEW_OBJECTS, "32000000-0000-4000-8000-000000000001");
+    zone.layers = "F.Cu";
+    check(draw(&zone), "a zone on another layer");
+    expect("Zone Z on no layer of the picture; outline rectangle (1, 6) to (9, 9)\n");
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole), "a teardrop, a locked part and a copper text");
+    expect("Zone Z on B.Cu; no filled copper on B.Cu, so the picture has its outline;");
+    expect("Teardrop Z on F.Cu; filled; outline rectangle (1, 1) to (3, 3)\n");
+    expect(", locked, 1 pin.");
+    expect(" Only on the picture: 1 silkscreen shape.\n");
+    expect("Not on the picture: 1 text, hatch or other object on a copper layer of the board.\n");
+}
+
+/* Pads with other sizes on other layers, and a text on a layer that is not on
+ * the picture. A part with 7 pins has its name. */
+static void test_pad_stack(void)
+{
+    static const char body[] =
+        PART("U9", "F.Cu", "3 5", "34000000-0000-4000-8000-000000000001",
+             "\t\t(pad \"1\" thru_hole circle (at 0 0) (size 2 2) (drill 0.5) (layers \"*.Cu\")"
+             " (padstack (mode front_inner_back) (layer \"Inner\" (shape rect) (size 1 1))"
+             " (layer \"B.Cu\" (shape circle) (size 1.5 1.5)))"
+             " (uuid \"34000000-0000-4000-8000-000000000002\"))\n"
+             PAD("2", "smd", "rect", "(at 2 0) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000003")
+             PAD("3", "smd", "rect", "(at 4 0) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000004")
+             PAD("4", "smd", "rect", "(at 6 0) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000005")
+             PAD("5", "smd", "rect", "(at 6 2) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000006")
+             PAD("6", "smd", "rect", "(at 4 2) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000007")
+             PAD("7", "smd", "rect", "(at 2 2) (size 1 1) (layers \"F.Cu\")", "34000000-0000-4000-8000-000000000008"))
+        "\t(gr_text \"OTHER\" (at 5 6 0) (layer \"F.Mask\") (uuid \"34000000-0000-4000-8000-000000000009\")"
+        " (effects (font (size 1 1) (thickness 0.15))))\n";
+    if (!board("pad-stack", body)) {
+        return;
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole) && has_label("U9"), "a part with 7 pins");
+    expect_not("OTHER");
+    CpViewRequest part = request(CP_VIEW_PART, "U9");
+    check(draw(&part), "a pad with other sizes");
+    expect("Pads of U9, 1: circle 2 x 2, angle 0, other sizes on other layers, hole 0.5,");
+}
+
+/* An outline with many corners has its box. */
+static void test_many_corners(void)
+{
+    char path[CP_PATH_CAP];
+    FILE *out = start_board(path, "many-corners");
+    if (out != NULL) {
+        (void)fputs("\t(gr_poly (pts", out);
+        for (int i = 0; i < 300; ++i) {
+            (void)fprintf(out, " (xy %d.%d %d)", 1 + (i / 10), i % 10, i % 2 == 0 ? 3 : 4);
+        }
+        (void)fputs(" (xy 15 9)) (stroke (width 0) (type default)) (fill yes) (layer \"F.Cu\")"
+                    " (uuid \"33000000-0000-4000-8000-000000000001\"))\n", out);
+    }
+    if (open_board(out, path)) {
+        CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+        check(draw(&whole), "an outline with many corners");
+        expect("Shape on F.Cu width 0, filled: polygon with 301 corners in the box (1, 3) to (30.9, 9)\n");
+    }
+}
+
 /* Every kind of object in a finding has its line, and objects of the bottom
  * side are drawn from there. Call this after test_corners. */
 static void test_findings(void)
@@ -525,8 +747,8 @@ static void test_round_forms(void)
         "\t(gr_poly (pts (xy 12 17) (arc (start 14 17) (mid 16 19) (end 14 21)) (xy 12 21))" STROKE
         " (fill yes) (layer \"F.Cu\") (net \"A\") (uuid \"31000000-0000-4000-8000-000000000007\"))\n";
 #undef STROKE
-    static const int32_t places[14][3] = {
-        {5000, 3000, 1}, {5000, 4000, 0}, {14000, 5500, 1}, {14000, 6300, 0}, {5000, 8000, 1},
+    static const int32_t places[16][3] = {
+        {2250, 2750, 1}, {16060, 4000, 1}, {5000, 3000, 1}, {5000, 4000, 0}, {14000, 5500, 1}, {14000, 6300, 0}, {5000, 8000, 1},
         {1586, 8586, 1}, {1100, 8100, 0}, {5000, 11000, 0}, {14000, 12000, 1}, {14000, 14000, 0},
         {14000, 7000, 1}, {14000, 9000, 0}, {15700, 19000, 1}, {16300, 19000, 0}
     };
@@ -535,7 +757,7 @@ static void test_round_forms(void)
     }
     CpViewRequest area = area_request(0, 0, 20000, 22000);
     check(draw(&area), "round forms");
-    for (size_t i = 0U; i < 14U; ++i) {
+    for (size_t i = 0U; i < 16U; ++i) {
         if (is_empty_at(places[i][0], places[i][1]) == (places[i][2] == 1)) {
             failures++;
             printf("FAIL round form at place %d\n", (int)i);
@@ -608,6 +830,85 @@ static void test_names(void)
     expect("Subject: x?Track GND?. Other objects are dim.\n");
 }
 
+/* A net with one object, and a note for a first object without a position. */
+static void test_single_net(void)
+{
+    static const char body[] =
+        TRACK("(start 1 5) (end 9 5)", "F.Cu", "ONE", "41000000-0000-4000-8000-000000000001")
+        TRACK("(start 1 7) (end 9 7)", "F.Cu", "TWO", "41000000-0000-4000-8000-000000000002")
+        TRACK("(start 9 7) (end 9 9)", "F.Cu", "TWO", "41000000-0000-4000-8000-000000000003")
+        "\t(group \"g\" (uuid \"41000000-0000-4000-8000-000000000004\")"
+        " (members \"41000000-0000-4000-8000-000000000001\"))\n";
+    if (!board("single-net", body)) {
+        return;
+    }
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    check(draw(&whole) && has_label("TWO") && !has_label("ONE"), "names of nets");
+    expect("Names on the picture: 0 parts, 0 pins, 1 net. Only in the text: 1 net with one object.\n");
+    CpViewRequest net = request(CP_VIEW_NET, "ONE");
+    check(draw(&net) && has_label("ONE"), "the subject has its name");
+    expect_not("Only in the text");
+    CpViewRequest finding = request(CP_VIEW_OBJECTS, "41000000-0000-4000-8000-000000000004");
+    finding.objects[1] = "41000000-0000-4000-8000-000000000002";
+    finding.object_count = 2U;
+    finding.note = "too near";
+    check(draw(&finding) && has_label("too near"), "note at the second object");
+}
+
+/* The legend has the colour of each layer that has space, and then the number
+ * of the others. */
+static void test_legend(void)
+{
+    static const char many[] =
+        "(kicad_pcb\n\t(version 20260206)\n\t(generator \"pcbnew\")\n\t(generator_version \"10.0\")\n"
+        "\t(general (thickness 1.6))\n\t(paper \"A4\")\n\t(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal)"
+        " (6 \"In2.Cu\" signal) (8 \"In3.Cu\" signal) (10 \"In4.Cu\" signal) (12 \"In5.Cu\" signal)"
+        " (14 \"In6.Cu\" signal) (16 \"In7.Cu\" signal) (18 \"In8.Cu\" signal) (2 \"B.Cu\" signal)"
+        " (25 \"Edge.Cuts\" user))\n\t(setup (pad_to_mask_clearance 0))\n";
+    board_header = many;
+    bool ok = board("legend", TRACK("(start 1 5) (end 9 5)", "F.Cu", "A",
+                                    "42000000-0000-4000-8000-000000000001"));
+    board_header = header;
+    CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
+    whole.size = 400;
+    if (!ok || !draw(&whole)) {
+        check(false, "a board with ten layers");
+        return;
+    }
+    const CpViewFrame *frame = &view.scene.frame;
+    int32_t row = frame->map.bottom + CP_VIEW_RULER_HEIGHT + 10;
+    int32_t last = 0;
+    uint32_t shown = 0U;
+    for (uint32_t i = 0U; i < 10U; ++i) {
+        CpCanvasColour wanted = cp_view_layer_colour(&index_storage, (CpBoardLayer)i);
+        for (uint32_t k = 0U; k < i; ++k) {
+            CpCanvasColour other = cp_view_layer_colour(&index_storage, (CpBoardLayer)k);
+            check(wanted.red != other.red || wanted.green != other.green || wanted.blue != other.blue,
+                  "each layer has its colour");
+        }
+        for (int32_t x = frame->map.left; x < frame->width; ++x) {
+            CpCanvasColour colour = cp_canvas_pixel(&view.canvas, x, row);
+            if (colour.red == wanted.red && colour.green == wanted.green && colour.blue == wanted.blue) {
+                last = x;
+                shown++;
+                break;
+            }
+        }
+    }
+    int32_t dark = 0;
+    bool more = false;
+    for (int32_t x = last + 13; x < frame->width; ++x) {
+        bool lit = false;
+        for (int32_t y = row - 5; y < row + 5; ++y) {
+            lit = (bool)(lit || cp_canvas_pixel(&view.canvas, x, y).red > 150U);
+        }
+        more = (bool)(more || (lit && dark > 12));
+        dark = lit ? 0 : dark + 1;
+    }
+    check(shown == 4U && last > frame->width / 2 && more, "four layers and the number of the others");
+    expect("Copper layers: F.Cu, In1.Cu, In2.Cu, In3.Cu, In4.Cu, In5.Cu, In6.Cu, In7.Cu, In8.Cu, B.Cu.\n");
+}
+
 /* ---- Objects that are easy to miss --------------------------------------- */
 
 static void test_omitted(void)
@@ -617,7 +918,11 @@ static void test_omitted(void)
              PAD("1", "smd", "rect", "(at 0 0) (size 1 1) (layers \"F.Cu\")", "50000000-0000-4000-8000-000000000002"))
         PART("R2", "F.Cu", "60 10", "50000000-0000-4000-8000-000000000003",
              PAD("1", "smd", "rect", "(at 0 0) (size 1 1) (layers \"F.Cu\")", "50000000-0000-4000-8000-000000000004"))
-        TRACK("(start 1 5) (end 9 5)", "In9.Cu", "A", "50000000-0000-4000-8000-000000000005");
+        TRACK("(start 1 5) (end 9 5)", "In9.Cu", "A", "50000000-0000-4000-8000-000000000005")
+        PART("LOGO1", "F.Cu", "5 15", "50000000-0000-4000-8000-000000000007", "")
+        TRACK("(start 40 5) (end 49 5)", "F.Cu", "B", "50000000-0000-4000-8000-000000000008")
+        TRACK("(start 40 6) (end 49 6)", "F.Cu", "B", "50000000-0000-4000-8000-000000000009")
+        VIA("40", "9", "50000000-0000-4000-8000-000000000010");
     char path[CP_PATH_CAP];
     FILE *out = start_board(path, "omitted");
     if (out != NULL) {
@@ -629,7 +934,13 @@ static void test_omitted(void)
     }
     CpViewRequest whole = request(CP_VIEW_BOARD, NULL);
     check(draw(&whole), "a part outside the outline");
-    expect("Parts outside this area: R2 (60, 10)\n");
+    expect("Parts outside this area: R2 (60, 10)\nAlso outside this area: 2 tracks, 1 via.\n"
+           "Parts with nothing to draw: LOGO1 (5, 15)\n");
+    CpViewRequest area = area_request(0, 0, 20000, 20000);
+    check(draw(&area), "an area with a part that has only texts");
+    expect("Parts with nothing to draw: LOGO1 (5, 15)\n");
+    expect_not("outside this area");
+    check(draw(&whole), "the complete board again");
     expect("Not on the picture: objects with 1 reference to layers that the board does not define.\n");
     if (board("no-outline", TRACK("(start 1 5) (end 9 5)", "F.Cu", "A",
                                   "50000000-0000-4000-8000-000000000006"))) {
@@ -705,11 +1016,17 @@ int main(int argc, char **argv)
     test_pad_forms();
     test_pad_rings();
     test_holes_in_pads();
+    test_corner_rings();
     test_corners();
     test_findings();
+    test_other_layer();
+    test_pad_stack();
+    test_many_corners();
     test_round_forms();
     test_ambiguous();
     test_names();
+    test_single_net();
+    test_legend();
     test_omitted();
     test_many_vias();
     test_wide_arcs();

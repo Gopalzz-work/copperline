@@ -1,5 +1,6 @@
 #include "view_object.h"
 #include "view_ring.h"
+#include "view_touch.h"
 
 enum {
     /* A line with more corners says only their number. */
@@ -12,6 +13,7 @@ typedef struct {
     const uint32_t *arcs;
     uint32_t point_count;
     uint32_t arc_count;
+    CpBoardBox box;
 } Corners;
 
 static bool same_number(double left, double right)
@@ -31,6 +33,11 @@ static bool same_outline(const CpBoardCopper *left, const CpBoardCopper *right)
                   && same_number(left->chamfer_ratio, right->chamfer_ratio));
 }
 
+static bool same_layers(CpBoardLayerSet left, CpBoardLayerSet right)
+{
+    return (bool)(left.bits[0] == right.bits[0] && left.bits[1] == right.bits[1]);
+}
+
 /* True when two pads have the same copper and hole. */
 static bool same_pad(const CpViewWriter *w, const CpBoardPad *left, const CpBoardPad *right)
 {
@@ -42,8 +49,7 @@ static bool same_pad(const CpViewWriter *w, const CpBoardPad *left, const CpBoar
     bool copper = same_outline(a, b);
     bool hole = (bool)(left->drill.x == right->drill.x && left->drill.y == right->drill.y);
     return (bool)(copper && hole && same_number(left->angle, right->angle)
-                  && left->layers.bits[0] == right->layers.bits[0]
-                  && left->layers.bits[1] == right->layers.bits[1]);
+                  && same_layers(left->layers, right->layers));
 }
 
 static bool has_copper_layer(const CpBoardIndex *index, CpBoardLayerSet layers)
@@ -70,14 +76,6 @@ static void say_hole(CpViewWriter *w, const CpBoardPad *pad)
     cp_say(w, pad->type == CP_BOARD_PAD_NP_THRU_HOLE ? " not plated" : "");
 }
 
-/* A part of the smaller side, in nanometres. */
-static int64_t part_of_side(const CpBoardCopper *copper, double ratio)
-{
-    int32_t side = copper->size.x < copper->size.y ? copper->size.x : copper->size.y;
-    double part = (double)side * ratio;
-    return (int64_t)part;
-}
-
 /* What makes an outline different from its size, before the rotation. */
 static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
 {
@@ -95,11 +93,11 @@ static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
     }
     if (copper->outline == CP_BOARD_OUTLINE_ROUNDRECT && copper->round_ratio > 0.0) {
         cp_say(w, ", corner radius ");
-        cp_say_mm(w, part_of_side(copper, copper->round_ratio));
+        cp_say_mm(w, cp_view_corner(copper, copper->round_ratio));
     }
     if (corners && copper->chamfer != 0U && copper->chamfer_ratio > 0.0) {
         cp_say(w, ", corners cut by ");
-        cp_say_mm(w, part_of_side(copper, copper->chamfer_ratio));
+        cp_say_mm(w, cp_view_corner(copper, copper->chamfer_ratio));
         cp_say(w, ":");
         for (uint32_t i = 0U; i < 4U; ++i) {
             cp_say(w, ((copper->chamfer >> i) & 1U) != 0U ? names[i] : "");
@@ -107,8 +105,48 @@ static void say_outline_details(CpViewWriter *w, const CpBoardCopper *copper)
     }
 }
 
+/* The shown layers where KiCad removed the copper of a pad or via. */
+static CpBoardLayerSet missing_rings(const CpViewWriter *w, CpBoardRef ref)
+{
+    CpBoardLayerSet missing = {{0U, 0U}};
+    bool via = (bool)(ref.kind == CP_BOARD_KIND_VIA);
+    CpBoardUnused unused = via ? w->index->vias[ref.index].unused : w->index->pads[ref.index].unused;
+    CpBoardLayerSet layers = via ? w->index->vias[ref.index].layers : w->index->pads[ref.index].layers;
+    for (uint32_t i = 0U; i < w->index->copper_count && unused != CP_BOARD_UNUSED_ALWAYS; ++i) {
+        uint64_t steps = 0U;
+        CpBoardLayer layer = (CpBoardLayer)i;
+        if (cp_board_layer_has(layers, layer) && cp_board_layer_has(w->scene->copper, layer)
+            && cp_view_ring(w->index, &w->view->table, ref, layer, &steps) == NULL) {
+            missing.bits[i / 64U] |= (uint64_t)1U << (i % 64U);
+        }
+    }
+    return missing;
+}
+
+static void say_missing_rings(CpViewWriter *w, CpBoardLayerSet missing)
+{
+    if ((missing.bits[0] | missing.bits[1]) != 0U) {
+        cp_say(w, ", no ring on ");
+        cp_say_layers(w, missing);
+    }
+}
+
+/* The position of a pad is the middle of its hole. Its copper can have another
+ * middle. */
+static void say_pad_place(CpViewWriter *w, const CpBoardPad *pad)
+{
+    cp_say_point(w, pad->position);
+    if (pad->copper_count > 0U) {
+        CpBoardPoint center = w->index->copper[pad->first_copper].center;
+        if (center.x != pad->position.x || center.y != pad->position.y) {
+            cp_say(w, " with copper around ");
+            cp_say_point(w, center);
+        }
+    }
+}
+
 /* The copper and the hole of a pad. The size is before the rotation. */
-static void say_pad_form(CpViewWriter *w, const CpBoardPad *pad)
+static void say_pad_form(CpViewWriter *w, const CpBoardPad *pad, CpBoardLayerSet missing)
 {
     static const char *const names[6] = {
         "circle ", "rectangle ", "oval ", "trapezoid ", "round rectangle ",
@@ -127,6 +165,7 @@ static void say_pad_form(CpViewWriter *w, const CpBoardPad *pad)
     say_hole(w, pad);
     cp_say(w, ", on ");
     cp_say_layers(w, pad->layers);
+    say_missing_rings(w, missing);
 }
 
 static void say_number(CpViewWriter *w, const CpBoardPad *pad)
@@ -143,11 +182,20 @@ static void say_number(CpViewWriter *w, const CpBoardPad *pad)
 static void say_pad_forms(CpViewWriter *w, const CpBoardFootprint *part)
 {
     const CpBoardPad *pads = w->index->pads + part->first_pad;
+    CpBoardRef ref = {CP_BOARD_KIND_PAD, part->first_pad};
+    CpBoardLayerSet missing = {{0U, 0U}};
+    CpBoardLayerSet next_missing = part->pad_count > 0U ? missing_rings(w, ref) : missing;
     uint32_t next = 0U;
     for (uint32_t i = 0U; i < part->pad_count; i = next) {
-        next = i + 1U;
-        while (next < part->pad_count && same_pad(w, &pads[i], &pads[next])) {
+        bool same = true;
+        missing = next_missing;
+        next = i;
+        while (same) {
             next++;
+            ref.index = part->first_pad + next;
+            next_missing = next < part->pad_count ? missing_rings(w, ref) : missing;
+            same = (bool)(next < part->pad_count && same_pad(w, &pads[i], &pads[next])
+                          && same_layers(missing, next_missing));
         }
         if (!has_copper_layer(w->index, pads[i].layers)) {
             continue;
@@ -161,7 +209,7 @@ static void say_pad_forms(CpViewWriter *w, const CpBoardFootprint *part)
             say_number(w, &pads[next - 1U]);
         }
         cp_say(w, ": ");
-        say_pad_form(w, &pads[i]);
+        say_pad_form(w, &pads[i], missing);
         cp_say_end(w);
     }
 }
@@ -194,7 +242,7 @@ static uint32_t say_pins(CpViewWriter *w, const CpBoardFootprint *part)
         cp_say(w, " ");
         cp_say_net(w, pad->net);
         cp_say(w, " ");
-        cp_say_point(w, pad->position);
+        say_pad_place(w, pad);
         count++;
     }
     return count;
@@ -224,7 +272,7 @@ void cp_view_say_part(CpViewWriter *w, uint32_t at, bool pads)
     cp_say(w, part->locked ? ", locked, " : ", ");
     cp_say_count(w, pins, "pin");
     cp_say(w, ".");
-    cp_say(w, say_pins(w, part) == 0U && pins > 0U ? " No pin is on the picture." : "");
+    cp_say(w, say_pins(w, part) == 0U && pins > 0U ? " No pin is in this area and on these layers." : "");
     cp_say_end(w);
     if (pads) {
         say_pad_forms(w, part);
@@ -251,32 +299,6 @@ void cp_view_say_track(CpViewWriter *w, uint32_t at)
     cp_say_end(w);
 }
 
-/* The shown layers of a via where KiCad removed its copper. This needs a
- * search, so it is only done for a line that the reader gets. */
-static void say_missing_rings(CpViewWriter *w, uint32_t at)
-{
-    const CpBoardVia *via = &w->index->vias[at];
-    const CpBoardRef ref = {CP_BOARD_KIND_VIA, at};
-    CpBoardLayerSet missing = {{0U, 0U}};
-    bool any = false;
-    if (via->unused == CP_BOARD_UNUSED_ALWAYS || !cp_say_on_page(w)) {
-        return;
-    }
-    for (uint32_t i = 0U; i < w->index->copper_count; ++i) {
-        uint64_t steps = 0U;
-        CpBoardLayer layer = (CpBoardLayer)i;
-        if (cp_board_layer_has(via->layers, layer) && cp_board_layer_has(w->scene->copper, layer)
-            && cp_view_ring(w->index, &w->view->table, ref, layer, &steps) == NULL) {
-            missing.bits[i / 64U] |= (uint64_t)1U << (i % 64U);
-            any = true;
-        }
-    }
-    if (any) {
-        cp_say(w, ", no ring on ");
-        cp_say_layers(w, missing);
-    }
-}
-
 void cp_view_say_via(CpViewWriter *w, uint32_t at)
 {
     const CpBoardVia *via = &w->index->vias[at];
@@ -294,7 +316,11 @@ void cp_view_say_via(CpViewWriter *w, uint32_t at)
         cp_say(w, " to ");
         cp_say_layer(w, via->bottom);
     }
-    say_missing_rings(w, at);
+    /* This needs a search, so it is only done for a line that the reader gets. */
+    if (cp_say_on_page(w)) {
+        const CpBoardRef ref = {CP_BOARD_KIND_VIA, at};
+        say_missing_rings(w, missing_rings(w, ref));
+    }
     cp_say_end(w);
 }
 
@@ -305,6 +331,8 @@ static void say_corners(CpViewWriter *w, const Corners *line)
     if (line->point_count > (uint32_t)MAX_CORNERS) {
         cp_say(w, "with ");
         cp_say_count(w, line->point_count, "corner");
+        cp_say(w, " in the box ");
+        cp_say_box(w, line->box);
         return;
     }
     cp_say(w, "with corners");
@@ -365,6 +393,9 @@ static void say_keepout(CpViewWriter *w, uint32_t keepout)
 static void say_fill(CpViewWriter *w, const CpBoardZone *zone)
 {
     CpBoardLayerSet unfilled = cp_view_unfilled(w->scene, w->index, zone);
+    if (!cp_board_layer_overlap(zone->layers, w->scene->copper)) {
+        return;
+    }
     if (cp_board_layer_overlap(unfilled, w->scene->copper)) {
         cp_say(w, "; no filled copper on ");
         cp_say_layers(w, unfilled);
@@ -395,7 +426,7 @@ void cp_view_say_zone(CpViewWriter *w, uint32_t at)
         const CpBoardPolygon *outline = &index->polygons[zone->first_polygon + i];
         const Corners line = {index->points + outline->first_point,
                               outline->arc_count > 0U ? index->arcs + outline->first_arc : NULL,
-                              outline->point_count, outline->arc_count};
+                              outline->point_count, outline->arc_count, outline->box};
         cp_say(w, i == 0U ? "; outline " : "; hole in it ");
         say_closed_line(w, &line);
     }
@@ -427,7 +458,7 @@ void cp_view_say_form(CpViewWriter *w, const CpBoardShape *shape)
     const CpBoardIndex *index = w->index;
     const Corners line = {index->points + shape->first_point,
                           shape->arc_count > 0U ? index->arcs + shape->first_arc : NULL,
-                          shape->point_count, shape->arc_count};
+                          shape->point_count, shape->arc_count, shape->box};
     if ((size_t)shape->kind >= 6U || shape->point_count < needed[(size_t)shape->kind]) {
         cp_say(w, "shape without a form");
         return;
@@ -486,6 +517,7 @@ void cp_view_say_label(CpViewWriter *w, uint32_t at)
 static void say_pad(CpViewWriter *w, uint32_t at)
 {
     const CpBoardPad *pad = &w->index->pads[at];
+    const CpBoardRef ref = {CP_BOARD_KIND_PAD, at};
     cp_say(w, "Pin ");
     say_number(w, pad);
     if (pad->footprint != CP_BOARD_NONE) {
@@ -495,9 +527,9 @@ static void say_pad(CpViewWriter *w, uint32_t at)
     cp_say(w, " ");
     cp_say_net(w, pad->net);
     cp_say(w, " at ");
-    cp_say_point(w, pad->position);
+    say_pad_place(w, pad);
     cp_say(w, ": ");
-    say_pad_form(w, pad);
+    say_pad_form(w, pad, missing_rings(w, ref));
     cp_say_end(w);
 }
 

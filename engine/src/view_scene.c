@@ -58,7 +58,13 @@ static void add_margin(CpViewArea *area, int64_t part)
     area->bottom += margin;
 }
 
-/* The area of the board outline, or of all objects when there is none. */
+static bool is_copper_shape(const CpBoardIndex *index, uint32_t at)
+{
+    return (bool)((uint32_t)index->shapes[at].layer < index->copper_count);
+}
+
+/* The area of the board outline, or of all copper and parts when there is
+ * none. */
 static CpViewArea board_area(const CpViewScene *scene, const CpBoardIndex *index)
 {
     CpViewArea area = no_area();
@@ -78,6 +84,11 @@ static CpViewArea board_area(const CpViewScene *scene, const CpBoardIndex *index
         for (uint32_t i = 0U; i < counts[k]; ++i) {
             const CpBoardRef ref = {kinds[k], i};
             include_object(&area, index, ref);
+        }
+    }
+    for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
+        if (is_copper_shape(index, i)) {
+            include(&area, index->shapes[i].box);
         }
     }
     return area;

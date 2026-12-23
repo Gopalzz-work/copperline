@@ -195,21 +195,33 @@ static bool track_is_near(const Search *search, CpBoardBox box)
     return false;
 }
 
+/* A track of the net, by its number in the net. Tracks without a net are not
+ * in a list, so there all tracks of the board are compared. */
+static const CpBoardSegment *track_of(const Search *search, uint32_t at)
+{
+    const CpBoardIndex *index = search->index;
+    if (search->net == CP_BOARD_NONE) {
+        return &index->tracks[at];
+    }
+    /* The items of a net are its pads, its tracks and then the other kinds. */
+    const CpBoardNet *net = &index->nets[search->net];
+    return &index->tracks[index->net_items[net->first_item + net->pad_count + at].index];
+}
+
 static bool has_track(const Search *search, const CpViewSolid *hole)
 {
     const CpBoardIndex *index = search->index;
-    const CpBoardNet *net = &index->nets[search->net];
+    uint32_t count = search->net == CP_BOARD_NONE ? index->counts.tracks
+        : index->nets[search->net].track_count;
     CpBoardBox box = hole_box(index, search->ref);
     if (!track_is_near(search, box)) {
         return false;
     }
-    /* The items of a net are its pads, its tracks and then the other kinds. */
-    uint32_t first = net->first_item + net->pad_count;
-    *search->steps += (uint64_t)net->track_count * (uint64_t)COMPARE_WORK;
-    for (uint32_t i = 0U; i < net->track_count; ++i) {
-        const CpBoardSegment *track = &index->tracks[index->net_items[first + i].index];
-        if (track->layer == search->layer && boxes_touch(box, track->box)
-            && cp_view_track_touches(track, hole)) {
+    *search->steps += (uint64_t)count * (uint64_t)COMPARE_WORK;
+    for (uint32_t i = 0U; i < count; ++i) {
+        const CpBoardSegment *track = track_of(search, i);
+        if (track->net == search->net && track->layer == search->layer
+            && boxes_touch(box, track->box) && cp_view_track_touches(track, hole)) {
             return true;
         }
     }
@@ -235,9 +247,6 @@ static void add_item(CpViewNear *table, const CpBoardIndex *index, uint32_t item
 {
     CpBoardRef ref = ref_of(index, item);
     uint32_t net = net_of(index, ref);
-    if (net == CP_BOARD_NONE) {
-        return;
-    }
     CpBoardBox box = space_of(index, ref);
     const CpBoardPoint middle = {
         (int32_t)(((int64_t)box.min.x + box.max.x) / 2),
@@ -372,9 +381,7 @@ void cp_view_near_make(CpViewNear *table, const CpBoardIndex *index, uint64_t *s
         table->heads[i] = NO_ITEM;
     }
     for (uint32_t i = 0U; i < index->counts.tracks; ++i) {
-        if (index->tracks[i].net != CP_BOARD_NONE) {
-            mark_track(table, &index->tracks[i], steps);
-        }
+        mark_track(table, &index->tracks[i], steps);
     }
     table->complete = (bool)(count <= (uint64_t)CP_VIEW_NEAR_ITEMS);
     for (uint32_t i = 0U; table->complete && i < (uint32_t)count; ++i) {
@@ -398,7 +405,7 @@ const CpBoardCopper *cp_view_ring(const CpBoardIndex *index, const CpViewNear *t
     }
     const Search search = {index, table, ref, layer, net_of(index, ref), space_of(index, ref),
                            steps};
-    if (search.net == CP_BOARD_NONE || !cp_view_solid_hole(index, ref, &hole)) {
+    if (!cp_view_solid_hole(index, ref, &hole)) {
         return NULL;
     }
     return has_track(&search, &hole) || has_item(&search) ? copper : NULL;

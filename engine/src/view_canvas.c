@@ -9,6 +9,10 @@ enum {
     PATH_POINTS = (2 * ARC_STEPS) + 1,
     /* The work for one sample line without its pixels. */
     LINE_WORK = 16,
+    /* The work for one shape without its sample lines, also outside the
+     * picture, and for one of the short lines of an arc. */
+    SHAPE_WORK = 32,
+    ARC_POINT_WORK = 64,
     /* A shorter line needs a finer unit for an exact direction. */
     SHORT_LINE = 1048576,
     FINER = 1024
@@ -247,6 +251,7 @@ bool cp_canvas_circle(CpCanvas *canvas, CpCanvasPoint centre, int32_t radius)
     if (!point_ok(centre) || !radius_ok(radius) || cp_canvas_too_much_work(canvas)) {
         return false;
     }
+    cp_canvas_add_work(canvas, SHAPE_WORK);
     Lines lines = line_range(canvas, centre, centre, radius);
     for (int64_t line = lines.first; line < lines.last; ++line) {
         Span span = empty_span(line);
@@ -263,6 +268,7 @@ bool cp_canvas_ring(CpCanvas *canvas, CpCanvasPoint centre, int32_t inner,
         || cp_canvas_too_much_work(canvas)) {
         return false;
     }
+    cp_canvas_add_work(canvas, SHAPE_WORK);
     Lines lines = line_range(canvas, centre, centre, outer);
     for (int64_t line = lines.first; line < lines.last; ++line) {
         Span whole = empty_span(line);
@@ -305,6 +311,7 @@ bool cp_canvas_line(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to,
         || cp_canvas_too_much_work(canvas)) {
         return false;
     }
+    cp_canvas_add_work(canvas, SHAPE_WORK);
     CpCanvasPoint side = line_side(from, to, radius);
     const CpCanvasPoint corners[4] = {
         {from.x + side.x, from.y + side.y}, {to.x + side.x, to.y + side.y},
@@ -342,6 +349,7 @@ bool cp_canvas_edge(CpCanvas *canvas, CpCanvasPoint from, CpCanvasPoint to)
     if (!point_ok(from) || !point_ok(to) || cp_canvas_too_much_work(canvas)) {
         return false;
     }
+    cp_canvas_add_work(canvas, SHAPE_WORK);
     CpCanvasPoint upper = from.y <= to.y ? from : to;
     CpCanvasPoint lower = from.y <= to.y ? to : from;
     int64_t first = larger(sample_from(upper.y), 0);
@@ -527,9 +535,10 @@ static bool draw_full_circle(CpCanvas *canvas, CpCanvasPoint start, CpCanvasPoin
 }
 
 /* Change an arc to short lines. Its start and end stay exact. */
-static bool find_path(ArcPath *path, const CpCanvasPoint points[3])
+static bool find_path(CpCanvas *canvas, ArcPath *path, const CpCanvasPoint points[3])
 {
-    if (!point_ok(points[0]) || !point_ok(points[1]) || !point_ok(points[2])) {
+    if (!point_ok(points[0]) || !point_ok(points[1]) || !point_ok(points[2])
+        || cp_canvas_too_much_work(canvas)) {
         return false;
     }
     Precise start = precise(points[0]);
@@ -560,6 +569,7 @@ static bool find_path(ArcPath *path, const CpCanvasPoint points[3])
         path->count = 3U;
     }
     path->points[path->count - 1U] = points[2];
+    cp_canvas_add_work(canvas, (uint64_t)path->count * (uint64_t)ARC_POINT_WORK);
     return true;
 }
 
@@ -573,7 +583,7 @@ bool cp_canvas_arc(CpCanvas *canvas, const CpCanvasPoint points[3], int32_t radi
         return (bool)(point_ok(points[0]) && point_ok(points[1])
                       && draw_full_circle(canvas, points[0], points[1], radius));
     }
-    if (!find_path(&path, points)) {
+    if (!find_path(canvas, &path, points)) {
         return false;
     }
     bool ok = true;
@@ -586,7 +596,7 @@ bool cp_canvas_arc(CpCanvas *canvas, const CpCanvasPoint points[3], int32_t radi
 bool cp_canvas_edge_arc(CpCanvas *canvas, const CpCanvasPoint points[3])
 {
     ArcPath path;
-    if (!find_path(&path, points)) {
+    if (!find_path(canvas, &path, points)) {
         return false;
     }
     bool ok = true;

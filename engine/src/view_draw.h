@@ -34,10 +34,10 @@ void cp_view_draw_outline(CpCanvas *canvas, const CpViewSource *source,
 void cp_view_draw_shape(CpCanvas *canvas, const CpViewSource *source,
                         const CpBoardShape *shape);
 
-/* The hole of a pad. grow makes it larger by a number of canvas units. */
+/* The hole of a pad or via. grow makes it larger by a number of canvas units. */
 void cp_view_draw_pad_hole(CpCanvas *canvas, const CpViewSource *source,
                            const CpBoardPad *pad, int32_t grow);
 void cp_view_draw_via_hole(CpCanvas *canvas, const CpViewSource *source,
-                           const CpBoardVia *via);
+                           const CpBoardVia *via, int32_t grow);
 
 #endif

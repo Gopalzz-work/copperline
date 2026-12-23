@@ -13,7 +13,11 @@
  *     two touch on any copper layer. On a layer where a pad or via can lose its
  *     copper, only its hole counts. Two pads of one part are never a
  *     connection, and also not two pads that can both lose copper.
- *   - Zones and graphic shapes are not a connection here. */
+ *   - Zones and graphic shapes are not a connection here.
+ * Objects without a net connect to each other. If objects of different nets
+ * touch, KiCad gives some of them another net while it opens the board, and
+ * then its Gerber files can have more copper. Here only the nets of the file
+ * count. */
 
 enum {
     CP_VIEW_MARK_WORDS = 65536,

@@ -1,9 +1,11 @@
 #include "view_touch.h"
 #include <math.h>
 
-/* An arc is compared with this number of points on the line of a hole. */
 enum {
-    LINE_POINTS = 17
+    SIDES = 4,
+    /* A round corner of an outline that also has a cut corner gets this number
+     * of points. */
+    ROUND_POINTS = CP_VIEW_SOLID_CORNERS / SIDES
 };
 
 /* A line between two points, which can be equal. */
@@ -87,7 +89,7 @@ static bool edges_near(Edge a, Edge b, double reach)
 
 static uint32_t edge_count(const CpViewSolid *solid)
 {
-    return solid->count == 4U ? 4U : 1U;
+    return solid->count > 2U ? solid->count : 1U;
 }
 
 static Edge edge_at(const CpViewSolid *solid, uint32_t at)
@@ -101,10 +103,10 @@ static bool contains(const CpViewSolid *solid, CpViewSpot point)
 {
     bool left = false;
     bool right = false;
-    if (solid->count != 4U) {
+    if (solid->count < 3U) {
         return false;
     }
-    for (uint32_t i = 0U; i < 4U; ++i) {
+    for (uint32_t i = 0U; i < solid->count; ++i) {
         double side = side_of(edge_at(solid, i), point);
         left = (bool)(left || side > 0.0);
         right = (bool)(right || side < 0.0);
@@ -163,20 +165,99 @@ static CpViewSolid oval(const Placement *placement, CpBoardPoint size)
     return solid;
 }
 
+int32_t cp_view_corner(const CpBoardCopper *copper, double ratio)
+{
+    int32_t side = copper->size.x < copper->size.y ? copper->size.x : copper->size.y;
+    double limit = ratio > 0.5 ? 0.5 : ratio;
+    double length = (double)side * limit;
+    return length > 0.0 ? (int32_t)length : 0;
+}
+
+static int32_t limited(int64_t value)
+{
+    if (value > INT32_MAX) {
+        return INT32_MAX;
+    }
+    return value < INT32_MIN ? INT32_MIN : (int32_t)value;
+}
+
+void cp_view_trapezoid(const CpBoardCopper *copper, CpBoardPoint corners[4])
+{
+    int64_t x = copper->size.x / 2;
+    int64_t y = copper->size.y / 2;
+    int64_t dx = copper->delta.x / 2;
+    int64_t dy = copper->delta.y / 2;
+    const CpBoardPoint result[SIDES] = {
+        {limited(-x - dy), limited(y + dx)}, {limited(x + dy), limited(y - dx)},
+        {limited(x - dy), limited(-y + dx)}, {limited(-x + dy), limited(-y - dx)}
+    };
+    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
+        corners[i] = result[i];
+    }
+}
+
+static CpViewSolid trapezoid(const Placement *placement, const CpBoardCopper *copper)
+{
+    CpBoardPoint corners[SIDES];
+    CpViewSolid solid = {{{0.0, 0.0}}, (uint32_t)SIDES, 0.0};
+    cp_view_trapezoid(copper, corners);
+    for (size_t i = 0U; i < (size_t)SIDES; ++i) {
+        solid.corners[i] = placed(placement, corners[i].x, corners[i].y);
+    }
+    return solid;
+}
+
+/* A rectangle with sharp or round corners. */
 static CpViewSolid rectangle(const Placement *placement, const CpBoardCopper *copper)
 {
     int64_t x = copper->size.x / 2;
     int64_t y = copper->size.y / 2;
-    double least = (double)(x < y ? x : y);
-    double radius = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT
-        ? smaller(2.0 * least * copper->round_ratio, least) : 0.0;
-    CpViewSolid solid = {{{0.0, 0.0}}, 4U, radius};
-    x -= (int64_t)radius;
-    y -= (int64_t)radius;
+    int32_t radius = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT
+        ? cp_view_corner(copper, copper->round_ratio) : 0;
+    CpViewSolid solid = {{{0.0, 0.0}}, (uint32_t)SIDES, (double)radius};
+    x -= radius;
+    y -= radius;
     solid.corners[0] = placed(placement, -x, -y);
     solid.corners[1] = placed(placement, x, -y);
     solid.corners[2] = placed(placement, x, y);
     solid.corners[3] = placed(placement, -x, y);
+    return solid;
+}
+
+/* A rectangle with one or more cut corners. The parts of a round corner are
+ * the cosine and sine of 0, 30, 60 and 90 degrees. */
+static CpViewSolid cut_rectangle(const Placement *placement, const CpBoardCopper *copper)
+{
+    static const int32_t right[SIDES] = {-1, 1, 1, -1};
+    static const int32_t down[SIDES] = {-1, -1, 1, 1};
+    static const uint32_t names[SIDES] = {
+        CP_BOARD_CHAMFER_TOP_LEFT, CP_BOARD_CHAMFER_TOP_RIGHT,
+        CP_BOARD_CHAMFER_BOTTOM_RIGHT, CP_BOARD_CHAMFER_BOTTOM_LEFT
+    };
+    static const double parts[ROUND_POINTS] = {1.0, 0.8660254037844386, 0.5, 0.0};
+    int32_t cut = cp_view_corner(copper, copper->chamfer_ratio);
+    int32_t radius = copper->outline == CP_BOARD_OUTLINE_ROUNDRECT
+        ? cp_view_corner(copper, copper->round_ratio) : 0;
+    CpViewSolid solid = {{{0.0, 0.0}}, (uint32_t)CP_VIEW_SOLID_CORNERS, 0.0};
+    for (size_t i = 0U; i < (size_t)CP_VIEW_SOLID_CORNERS; ++i) {
+        size_t corner = i / (size_t)ROUND_POINTS;
+        size_t step = i % (size_t)ROUND_POINTS;
+        /* The corners go around the rectangle, so each second one starts at the
+         * other side. */
+        size_t across = corner % 2U == 0U ? step : (size_t)ROUND_POINTS - 1U - step;
+        bool is_cut = (bool)((copper->chamfer & names[corner]) != 0U);
+        int32_t size = is_cut ? cut : radius;
+        double x = (double)size * parts[across];
+        double y = (double)size * parts[(size_t)ROUND_POINTS - 1U - across];
+        if (is_cut) {
+            x = across < 2U ? (double)size : 0.0;
+            y = across < 2U ? 0.0 : (double)size;
+        }
+        int64_t from_middle_x = ((int64_t)(copper->size.x / 2) - size) + (int64_t)x;
+        int64_t from_middle_y = ((int64_t)(copper->size.y / 2) - size) + (int64_t)y;
+        solid.corners[i] = placed(placement, right[corner] * from_middle_x,
+                                  down[corner] * from_middle_y);
+    }
     return solid;
 }
 
@@ -207,7 +288,7 @@ bool cp_view_solid_hole(const CpBoardIndex *index, CpBoardRef ref, CpViewSolid *
     }
     size.y = size.y > 0 ? size.y : size.x;
     *solid = oval(&placement, size);
-    return (bool)(size.x > 0);
+    return (bool)(size.x >= 0);
 }
 
 CpViewSolid cp_view_solid_copper(const CpBoardIndex *index, CpBoardRef ref,
@@ -217,6 +298,13 @@ CpViewSolid cp_view_solid_copper(const CpBoardIndex *index, CpBoardRef ref,
         ? index->pads[ref.index].angle : 0.0};
     if (copper->outline == CP_BOARD_OUTLINE_CIRCLE || copper->outline == CP_BOARD_OUTLINE_OVAL) {
         return oval(&placement, copper->size);
+    }
+    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID) {
+        return trapezoid(&placement, copper);
+    }
+    if ((copper->outline == CP_BOARD_OUTLINE_RECT || copper->outline == CP_BOARD_OUTLINE_ROUNDRECT)
+        && copper->chamfer != 0U && cp_view_corner(copper, copper->chamfer_ratio) > 0) {
+        return cut_rectangle(&placement, copper);
     }
     if (copper->outline == CP_BOARD_OUTLINE_RECT || copper->outline == CP_BOARD_OUTLINE_ROUNDRECT) {
         return rectangle(&placement, copper);
@@ -276,16 +364,34 @@ static double arc_distance(const CpBoardSegment *arc, const Circle *circle, CpVi
     return same_side ? fabs(length - circle->radius) : to_end;
 }
 
+/* The nearest point of a line to an arc is one of its ends, the point nearest
+ * to the center of the circle, a point where it crosses the circle, or a point
+ * near an end of the arc. */
 static bool arc_touches(const CpBoardSegment *arc, const Circle *circle,
                         const CpViewSolid *solid)
 {
     double reach = solid->radius + ((double)arc->width / 2.0);
-    CpViewSpot line = minus(solid->corners[solid->count - 1U], solid->corners[0]);
-    for (int i = 0; i < (int)LINE_POINTS; ++i) {
-        double part = (double)i / (double)((int)LINE_POINTS - 1);
-        double x = line.x * part;
-        double y = line.y * part;
-        const CpViewSpot point = {solid->corners[0].x + x, solid->corners[0].y + y};
+    const Edge edge = {solid->corners[0], solid->corners[solid->count - 1U]};
+    CpViewSpot line = minus(edge.to, edge.from);
+    CpViewSpot offset = minus(circle->center, edge.from);
+    double length = dot(line, line);
+    double nearest = length > 0.0 ? dot(line, offset) / length : 0.0;
+    double x = line.x * nearest;
+    double y = line.y * nearest;
+    const CpViewSpot rest = {offset.x - x, offset.y - y};
+    double square = circle->radius * circle->radius;
+    double inside = square - dot(rest, rest);
+    double half = inside > 0.0 && length > 0.0 ? sqrt(inside / length) : 0.0;
+    const double parts[5] = {0.0, 1.0, nearest, nearest - half, nearest + half};
+    if (in_reach(distance_to(edge, spot(arc->start)), reach)
+        || in_reach(distance_to(edge, spot(arc->end)), reach)) {
+        return true;
+    }
+    for (size_t i = 0U; i < 5U; ++i) {
+        double part = parts[i] < 0.0 ? 0.0 : smaller(parts[i], 1.0);
+        double along = line.x * part;
+        double down = line.y * part;
+        const CpViewSpot point = {edge.from.x + along, edge.from.y + down};
         if (arc_distance(arc, circle, point) < reach) {
             return true;
         }
@@ -300,7 +406,7 @@ bool cp_view_track_touches(const CpBoardSegment *track, const CpViewSolid *solid
     if (track->arc && !full && find_circle(track, &circle)) {
         return arc_touches(track, &circle, solid);
     }
-    const CpViewSolid line = {{spot(track->start), spot(track->end), {0.0, 0.0}, {0.0, 0.0}},
+    const CpViewSolid line = {{spot(track->start), spot(track->end)},
                               2U, (double)track->width / 2.0};
     return cp_view_solids_touch(&line, solid);
 }

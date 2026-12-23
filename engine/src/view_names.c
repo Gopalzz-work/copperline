@@ -12,6 +12,8 @@ enum {
     MANY_PINS = 8,
     SOME_PINS = 3,
     SWATCH = 12,
+    LEGEND_GAP = 18,
+    MORE_WIDTH = LEGEND_GAP + 26,
     NUMBER_CAP = 24
 };
 
@@ -82,7 +84,7 @@ static void add_parts(Names *names, bool subject, uint32_t low, uint32_t high)
         }
         CpViewLabelRequest request = {CP_VIEW_LABEL_PART,
                                       subject ? CP_VIEW_PLACE_FAR : CP_VIEW_PLACE_NEAR,
-                                      part_pixels(names, i), NULL, 0U};
+                                      part_pixels(names, i), NULL, 0U, i + 1U};
         add_label(names, &request, part->reference);
     }
 }
@@ -101,7 +103,7 @@ static void add_pins(Names *names, bool subject)
         }
         CpViewLabelRequest request = {CP_VIEW_LABEL_PIN,
                                       subject ? CP_VIEW_PLACE_FAR : CP_VIEW_PLACE_INSIDE,
-                                      cp_view_pixels(&scene->frame, pad->box), NULL, 0U};
+                                      cp_view_pixels(&scene->frame, pad->box), NULL, 0U, 0U};
         add_label(names, &request, pad->number);
     }
 }
@@ -279,14 +281,14 @@ static Anchor net_anchor(const Names *names, const CpBoardNet *net, bool *shown)
 }
 
 /* Name each net one time. A net with one object has no connection to show, so
- * its name is only in the text. */
+ * its name is only in the text, which gives the number of these nets. */
 static void add_nets(Names *names, bool subject)
 {
     const CpViewScene *scene = &names->view->scene;
     for (uint32_t i = 0U; i < names->index->net_count; ++i) {
         const CpBoardNet *net = &names->index->nets[i];
         bool shown = false;
-        if ((scene->net == i) != subject || net->item_count < 2U) {
+        if ((scene->net == i) != subject || (net->item_count < 2U && !subject)) {
             continue;
         }
         Anchor anchor = net_anchor(names, net, &shown);
@@ -294,7 +296,7 @@ static void add_nets(Names *names, bool subject)
             && (subject || anchor.length >= NET_PIXELS || net->track_count + net->pad_count == 0U)) {
             CpViewLabelRequest request = {CP_VIEW_LABEL_NET,
                                           subject ? CP_VIEW_PLACE_FAR : CP_VIEW_PLACE_NEAR,
-                                          anchor.target, NULL, 0U};
+                                          anchor.target, NULL, 0U, 0U};
             add_label(names, &request, net->name);
         } else if (shown) {
             cp_view_labels_miss(&names->view->labels, CP_VIEW_LABEL_NET);
@@ -302,9 +304,13 @@ static void add_nets(Names *names, bool subject)
     }
 }
 
-static void avoid_copper(Names *names)
+/* Mark the places of parts, pads and vias before the first name. */
+static void avoid_objects(Names *names)
 {
     const CpViewScene *scene = &names->view->scene;
+    for (uint32_t i = 0U; i < names->index->counts.footprints; ++i) {
+        cp_view_labels_body(&names->view->labels, part_pixels(names, i), i + 1U);
+    }
     for (uint32_t i = 0U; i < names->index->counts.pads; ++i) {
         const CpBoardPad *pad = &names->index->pads[i];
         if (cp_board_layer_overlap(pad->layers, scene->copper)) {
@@ -319,21 +325,23 @@ static void avoid_copper(Names *names)
     }
 }
 
-/* The name of a finding, near the objects of the picture. */
+/* The name of a finding, near the first of its objects that is on the map. */
 static void add_note(Names *names)
 {
     const CpViewScene *scene = &names->view->scene;
-    CpBoardFacts facts;
-    if (scene->note == NULL || scene->object_count == 0U
-        || !cp_board_facts(names->index, scene->objects[0], &facts)) {
+    CpViewLabelRequest request = {CP_VIEW_LABEL_MARK, CP_VIEW_PLACE_FAR, {0, 0, 0, 0},
+                                  scene->note, 0U, 0U};
+    if (scene->note == NULL) {
         return;
     }
-    CpViewLabelRequest request = {CP_VIEW_LABEL_MARK, CP_VIEW_PLACE_FAR,
-                                  cp_view_pixels(&scene->frame, facts.box), scene->note,
-                                  text_length(scene->note, (size_t)CP_NAME_CAP)};
-    if (!is_empty(request.target)) {
-        (void)cp_view_labels_add(&names->view->labels, &request);
+    request.len = text_length(scene->note, (size_t)CP_NAME_CAP);
+    for (size_t i = 0U; i < scene->object_count && is_empty(request.target); ++i) {
+        CpBoardFacts facts;
+        if (cp_board_facts(names->index, scene->objects[i], &facts)) {
+            request.target = cp_view_pixels(&scene->frame, facts.box);
+        }
     }
+    (void)cp_view_labels_add(&names->view->labels, &request);
 }
 
 int64_t cp_view_ruler_step(const CpViewFrame *frame)
@@ -433,8 +441,31 @@ static void draw_rulers(CpView *view)
     cp_canvas_paint(&view->canvas, colour_text);
 }
 
+/* The number of copper layers on the picture from a layer on. */
+static uint32_t layers_from(const Names *names, uint32_t first)
+{
+    uint32_t count = 0U;
+    for (uint32_t i = first; i < names->index->copper_count; ++i) {
+        count += cp_board_layer_has(names->view->scene.copper, (CpBoardLayer)i) ? 1U : 0U;
+    }
+    return count;
+}
+
+/* "+3" at the end of the legend, for layers without space. */
+static void draw_more_layers(CpView *view, uint32_t count, CpCanvasPoint at)
+{
+    char digits[NUMBER_CAP];
+    CpText number;
+    cp_text_init(&number, digits, sizeof digits);
+    cp_text_char(&number, '+');
+    cp_text_uint(&number, (unsigned long long)count);
+    CpCanvasText text = {digits, number.len, at, 10 * CP_CANVAS_UNIT};
+    (void)cp_canvas_text(&view->canvas, &text, 0);
+    cp_canvas_paint(&view->canvas, colour_text);
+}
+
 /* The colour and name of each copper layer on the picture, as far as they
- * fit. The text has all of them. */
+ * fit, and then the number of the others. The text has all of them. */
 static void draw_legend(Names *names)
 {
     CpView *view = names->view;
@@ -451,7 +482,9 @@ static void draw_legend(Names *names)
         CpCanvasText text = {name, cp_canvas_text_trim(name, sizeof name - 1U),
                              pixel_point(x + SWATCH + 5, y + 1), 10 * CP_CANVAS_UNIT};
         int32_t width = SWATCH + 5 + (cp_canvas_text_width(&text) / CP_CANVAS_UNIT);
-        if (x + width > frame->width) {
+        uint32_t rest = layers_from(names, i + 1U);
+        if (x + width + (rest > 0U ? MORE_WIDTH : 0) > frame->width) {
+            draw_more_layers(view, rest + 1U, pixel_point(x, y + 1));
             return;
         }
         (void)cp_canvas_box(&view->canvas, pixel_point(x, y),
@@ -459,7 +492,7 @@ static void draw_legend(Names *names)
         cp_canvas_paint(&view->canvas, cp_view_layer_colour(names->index, layer));
         (void)cp_canvas_text(&view->canvas, &text, 0);
         cp_canvas_paint(&view->canvas, colour_text);
-        x += width + 18;
+        x += width + LEGEND_GAP;
     }
 }
 
@@ -469,7 +502,7 @@ void cp_view_names_draw(CpView *view, const CpBoardIndex *index)
     cp_view_labels_start(&view->labels, view->scene.frame.map);
     draw_rulers(view);
     draw_legend(&names);
-    avoid_copper(&names);
+    avoid_objects(&names);
     add_note(&names);
     add_parts(&names, true, 0U, UINT32_MAX);
     add_nets(&names, true);
