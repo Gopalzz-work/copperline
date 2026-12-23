@@ -237,7 +237,7 @@ static size_t cut_length(const CpProofReports *reports, size_t check)
 static bool with_gap(const CpProofInput *input, const char *key)
 {
     const CpProofCopyFacts *copy = input->copy;
-    if (cp_text_is(key, "hole_to_hole")) {
+    if (cp_text_is(key, "hole_to_hole") || cp_text_is(key, "holes_co_located")) {
         return (bool)(copy->slots > 0U || copy->apart_vias);
     }
     /* KiCad can read 30 degrees at a T junction as 60 degrees. */

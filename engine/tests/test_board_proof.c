@@ -1658,6 +1658,10 @@ static void test_left_out(void)
         {PAD("circle", "(remove_unused_layers yes) (keep_end_layers yes)"), 0U, 0U, 0U, 0U, false},
         {PAD("circle", "(remove_unused_layers no)"), 0U, 0U, 0U, 0U, false},
         {PAD("circle", "(remove_unused_layers yes)") PAD("circle", ""), 0U, 1U, 0U, 0U, false},
+        {PAD("circle", "(remove_unused_layers yes) (keep_end_layers yes)")
+         PAD("circle", "(remove_unused_layers yes)"), 0U, 1U, 0U, 0U, false},
+        {PAD("roundrect", "(chamfer top_left)") PAD("circle", ""), 1U, 0U, 0U, 0U, false},
+        {VIA("blind", "\"In2.Cu\" \"B.Cu\"") PAD("circle", ""), 0U, 1U, 0U, 1U, false},
         {PLAIN("\"*.Mask\""), 0U, 0U, 1U, 0U, false},
         {PLAIN("\"*.Cu\" \"*.Mask\""), 0U, 0U, 0U, 0U, false},
         {VIA("", "\"F.Cu\" \"B.Cu\""), 0U, 0U, 0U, 0U, false},
@@ -1687,11 +1691,12 @@ static void test_areas(void)
 {
     static const char text[] = "(kicad_pcb (zone (keepout (tracks not_allowed)"
         " (vias not_allowed) (pads allowed) (footprints allowed)))"
-        " (footprint \"f\" (zone (keepout (vias allowed) (pads not_allowed)))))";
+        " (footprint \"f\" (zone (keepout (vias allowed) (pads not_allowed)))"
+        " (zone (keepout (vias allowed) (pads not_allowed)))))";
     CpProofCopyFacts found;
     check(cp_proof_scan(text, sizeof text - 1U, &found, &error), "scan");
     check_count(found.via_areas, 1U, "areas for vias");
-    check_count(found.pad_areas, 1U, "areas for pads");
+    check_count(found.pad_areas, 2U, "areas for pads");
     check_count(found.part_areas, 0U, "areas for footprints");
 }
 
@@ -1732,6 +1737,7 @@ static void test_left_out_result(void)
     set_rules("(version 1)\n(rule \"a\" (constraint track_angle (min 45)))");
     judge_needs();
     check(state("hole_to_hole") == CP_PROOF_CHECK_UNPROVEN
+          && state("holes_co_located") == CP_PROOF_CHECK_UNPROVEN
           && state("track_angle") == CP_PROOF_CHECK_UNPROVEN, "vias apart and an angle");
 }
 

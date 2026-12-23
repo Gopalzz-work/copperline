@@ -173,11 +173,12 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | --- | --- | --- |
 | A plated pad with other sizes on other layers: KiCad uses the size on the front | `annular_width` | `not_examined` |
 | A plated pad or a via with a hole that is not in its copper, for example a slot that is longer than its pad, or a via with less copper on an inner layer: KiCad takes the width of the ring without its sign. For a pad with a custom shape, only the anchor counts as copper. A trapezoid and a pad with a chamfer always count | `annular_width` | `not_examined` |
+| A plated pad in a larger pad with the same number, for example a thermal via in the exposed pad of a chip: KiCad measures the ring only on the front, together with the larger pad | `annular_width` | Not reported |
 | A hole without plating (`np_thru_hole`) that has a ring of copper | `annular_width` | Not reported |
 | A plated pad or a via that possibly has no ring on the front: the unused rings are removed and not kept on the end layers, or the via does not start on `F.Cu`. KiCad then measures from the hole, not from the rings on the other layers | `copper_edge_clearance` | `not_examined` |
-| A hole without plating that is on no copper layer, for example `*.Mask` only | `hole_clearance`, also with a rule for `physical_hole_clearance`. `items_not_allowed`, if a rule area forbids pads or a rule has `disallow` | `not_examined` |
+| A hole without plating that is on no copper layer, for example `*.Mask` only. KiCad finds a track or a via near it, but not each pad or zone | `hole_clearance`, also with a rule for `physical_hole_clearance`. `items_not_allowed`, if a rule area forbids pads or a rule has `disallow` | `not_examined` |
 | A blind, buried or microvia in a rule area that forbids vias by its settings. A rule for `disallow via` with `intersectsArea` finds it | `items_not_allowed` | `not_examined` |
-| A via, if the board has two vias without a common layer. KiCad stops its search at the first via that has no common layer | `hole_to_hole`, `drilled_holes_colocated` | `unproven` for `hole_to_hole` |
+| A via, if the board has two vias without a common layer. KiCad stops its search at the first via that has no common layer | `hole_to_hole`, `holes_co_located` | `unproven` |
 | The angle of two tracks at a T junction or a crossing: KiCad can read 30 degrees as 60 degrees, and the opposite. It does not examine an arc, or two ends with a small gap | `track_angle` | `unproven` |
 | Text, a table or a dimension on copper near or on the hole of a pad | `hole_clearance` | Not reported |
 | The second drill of a hole: a counterbore, a countersink or a backdrill | `hole_clearance` | Not reported |
@@ -191,7 +192,7 @@ KiCad leaves out some objects and gives no message. We measured this with KiCad 
 | Two objects that both have an opening of the solder mask, for example two pads: KiCad compares them with the minimum width of a web, not with the clearance from the mask to copper | `solder_mask_bridge` | Not reported |
 | The thermal gap and the spoke width in a filled zone, see [Values that KiCad does not check](#values-that-kicad-does-not-check) | `starved_thermal` | `unproven` with a rule for one of them |
 | Silkscreen on an opening but not on the copper of its pad, if the minimum width of a web is 0 | `silk_over_copper`, also with a rule for `silk_clearance` | Not reported |
-| A pad with an oval hole (a slot) | `hole_to_hole` | `unproven` |
+| A pad with an oval hole (a slot) | `hole_to_hole`, `holes_co_located` | `unproven` |
 | A footprint without a courtyard | `courtyards_overlap`, `pth_inside_courtyard`, `npth_inside_courtyard`, also with a rule for `courtyard_clearance` | `unproven` |
 | A footprint without a courtyard in a rule area that forbids footprints, by its settings or by a rule for `disallow footprint` with `intersectsArea` | `items_not_allowed` | `unproven` |
 | Two objects of the same net, or two objects without a net, also with a rule that has `A.NetName == B.NetName` | `clearance`, `hole_clearance`. To examine them, use a rule for `physical_clearance` or `physical_hole_clearance`, for two zones with a condition on the nets. | Not reported |
