@@ -427,10 +427,9 @@ static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
             return refuse(review, "unreadable_input",
                 "The directory of an input has no files.", input->path);
         }
-        input->failed = (bool)!(
-            cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)
-                ? drawings_passed(review, path)
-                : json_files_passed(review, path));
+        input->failed = (bool)!(json_files_passed(review, path)
+            && (!cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)
+                || drawings_passed(review, path)));
         return cp_copy(input->hash, sizeof input->hash, project_files.digest);
     }
     if (!cp_project_file_hash(review->root, path, input->hash)) {

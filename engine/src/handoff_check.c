@@ -113,13 +113,17 @@ static bool entry_known(const CpHandoff *h, const char *path)
     return false;
 }
 
+/* One directory can have each file of the package. More entries are not from
+ * Copperline: a decision directory and the files of a person. */
+enum { ENTRIES = CP_HANDOFF_MAX_FILES + 128 };
+
 /* The review covers each file of the project except the local files and the
  * history of the KiCad window. So the project needs no second examination.
  * directory is relative, and empty for the package itself. */
 static void check_directory(CpHandoff *h, const char *directory)
 {
     /* Too large for the stack. The engine has one thread. */
-    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    static char names[ENTRIES][CP_NAME_CAP];
     char path[CP_PATH_CAP];
     char entry[CP_SHEET_FILE_CAP];
     size_t count = 0U;
@@ -131,8 +135,7 @@ static void check_directory(CpHandoff *h, const char *directory)
         /* The files below it have a problem already. */
         return;
     }
-    if (cp_platform_list_names(path, names, (size_t)CP_MAX_SCAN_ENTRIES,
-                               &count) != CP_SCAN_OK) {
+    if (cp_platform_list_names(path, names, (size_t)ENTRIES, &count) != CP_SCAN_OK) {
         cp_handoff_problem(h, "unreadable_directory", directory);
         return;
     }

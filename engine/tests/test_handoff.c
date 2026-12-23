@@ -34,10 +34,12 @@ typedef struct {
     const char *simulation;
     const char *drawings;
     const char *assumptions;
+    /* The number of files x100.txt, x101.txt and so on at the top. */
+    unsigned more;
 } Model;
 
 static const Model good_model = {(size_t)MADE, false, "5.01", "bom/bom.csv",
-    "sim", "drawings", "assume.md"};
+    "sim", "drawings", "assume.md", 0U};
 static char design[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char toolchain[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char conditions[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -189,6 +191,16 @@ static const char *input_path(const Model *m, const Input *input)
     return strcmp(input->kind, "drawings") == 0 ? m->drawings : m->bom_path;
 }
 
+static const char *more_name(unsigned number)
+{
+    static char name[16];
+    CpText out;
+    cp_text_init(&out, name, sizeof name);
+    cp_text_add(&out, "x");
+    cp_text_uint(&out, 100ULL + number);
+    return name;
+}
+
 static void write_review(const Model *m)
 {
     bool first = true;
@@ -212,6 +224,13 @@ static void write_review(const Model *m)
         }
         cp_text_add(&out, "}");
         first = false;
+    }
+    for (unsigned i = 0U; i < m->more; ++i) {
+        cp_text_add(&out, ",{\"id\":\"");
+        cp_text_add(&out, more_name(i));
+        cp_text_add(&out, "\",\"kind\":\"file\",\"path\":\"");
+        cp_text_add(&out, more_name(i));
+        cp_text_add(&out, "\"}");
     }
     cp_text_add(&out, "],\"results\":[{\"requirement\":\"R0\",\"case\":\"nominal\",\"method\":\"sim:a/b\",\"tool\":\"test 1\",\"measured\":{\"value\":\"");
     cp_text_add(&out, m->value);
@@ -910,18 +929,21 @@ static void test_simulation_reports(void)
               m.assumptions);
         remove_tree("out");
     }
-    /* The project is an input too. */
-    for (size_t i = 0U; i < 3U; ++i) {
+    /* The project is an input too, and the drawings can have other files. */
+    for (size_t i = 0U; i < 6U; ++i) {
         static const char *const texts[] = {good, open_run, "// x"};
+        const bool drawings = (bool)(i > 2U);
         write_design();
-        make_directory("source/amp/sim");
-        write_file("source/amp/sim/start.json", texts[i]);
+        make_directory(drawings ? "source/drawings/sim" : "source/amp/sim");
+        write_file(drawings ? "source/drawings/sim/start.json"
+                            : "source/amp/sim/start.json", texts[i % 3U]);
         record(&good_model);
         const CpStatus status = make("out");
-        check((bool)(status == (i == 0U ? CP_STATUS_OK : CP_STATUS_GATE)
-                     && handoff.complete == (i == 0U)
-                     && handoff.review.blocking_inputs == (i == 0U ? 0U : 1U)),
-              "in the project", texts[i]);
+        check((bool)(status == (i % 3U == 0U ? CP_STATUS_OK : CP_STATUS_GATE)
+                     && handoff.complete == (i % 3U == 0U)
+                     && handoff.review.blocking_inputs == (i % 3U == 0U ? 0U : 1U)),
+              drawings ? "in the drawings" : "in the project",
+              texts[i % 3U]);
         remove_tree("out");
     }
     test_large_reports(good, open_run);
@@ -934,6 +956,33 @@ static void test_simulation_reports(void)
     check((bool)(handoff.review.blocking_inputs == 1U && !handoff.complete),
           "drawings", "one page");
     remove_tree("out");
+}
+
+/* The top of the package has 14 other entries. The check permits as many files
+ * in one directory as the package can have. */
+static void test_many_files(void)
+{
+    static const unsigned numbers[] = {114U, 115U, 117U};
+    for (size_t i = 0U; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        Model m = good_model;
+        char path[CP_PATH_CAP];
+        write_design();
+        for (unsigned k = 0U; k < numbers[i]; ++k) {
+            check(cp_path_join(path, "source", more_name(k)), "many", "path");
+            write_file(path, "x");
+        }
+        m.more = numbers[i];
+        record(&m);
+        check((bool)(make("out") == CP_STATUS_OK && handoff.complete), "many",
+              "generate");
+        check((bool)(examine("out", false, true) == CP_STATUS_OK
+                     && handoff.problem_count == 0U), "many", "check");
+        write_file("out/unknown.txt", "x");
+        refused(examine("out", false, true), CP_STATUS_GATE,
+                "handoff_not_valid", "many, unknown");
+        has_problem("unknown_file", "unknown.txt", "many");
+        remove_tree("out");
+    }
 }
 
 /* A failed or an old result never gives a complete package, and an approval of
@@ -974,6 +1023,7 @@ static void test_blocked(void)
     test_failed_check();
     test_failed_directories();
     test_simulation_reports();
+    test_many_files();
     /* No file with the evidence. */
     write_design();
     remove_file("source/sim/result.txt");
