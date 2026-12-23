@@ -186,7 +186,7 @@ ngspice 42 ends with 0 and prints nothing for each text of these tables, but it 
 | `1k5`, `1_000`, `1.5.3k`, `1k+500`, `rs=5,00`, `1k 5` | 1000, 1, 1.5, 1000, 5, and 5 |
 | `0x10`, `1e` | 0, or a hexadecimal number in braces, and 1 |
 
-A value is one number, one name of a parameter, or an expression in braces or quotation marks. A number has digits, an optional exponent, and then only letters. The letters are the scale factor and a unit, so `10uF`, `1kohm`, `4.7K` and `2.5V` are permitted. **`M` is always milli and `MEG` is mega. `F` is femto and `A` is atto, also in `1F` and `1A`. `mil` is 25.4 µm.** This is the documented reading of ngspice, so Copperline does not refuse it. A parameter and a value in a call can also have an expression without braces and spaces, such as `g=2*3`.
+A value is one number, one name of a parameter, or an expression in braces or quotation marks. **The value of R, C or L needs braces for a parameter: `R1 a b {rval}`, or `r=rval`.** For `R1 a b rval`, ngspice looks for a model with this name, so Copperline refuses the name of a parameter there. A number has digits, an optional exponent, and then only letters. The letters are the scale factor and a unit, so `10uF`, `1kohm`, `4.7K` and `2.5V` are permitted. **`M` is always milli and `MEG` is mega. `F` is femto and `A` is atto, also in `1F` and `1A`. `mil` is 25.4 µm.** This is the documented reading of ngspice, so Copperline does not refuse it. A parameter and a value in a call can also have an expression without braces and spaces, such as `g=2*3`.
 
 | Expressions | Defect of ngspice |
 | --- | --- |
@@ -196,9 +196,13 @@ A value is one number, one name of a parameter, or an expression in braces or qu
 | `1mil` in an expression | It is 1 milli |
 | `f(a==b)`, and `==` or `!=` in `.func` | The function gets another text or value |
 | `k==3`, `k>3`, `floor(k)` in a source, for a parameter `k` | ngspice rounds `k`. Compare it in `.param`. |
-| `1<v(a)<3` in a source | `<` and `==` have one precedence |
+| `1<v(a)<3`, `0==0>1` | `<` and `==` have one precedence in a source and two in a parameter. Write `0==(0>1)`. |
+| `2**3**2`, `2^3^2` | It is 64, not 512. Write `2**(3**2)`. |
+| `pwl(x,0,0,1,1)` in an expression | It continues in a straight line before the first point and after the last one, but the function of time `pwl` of a source holds its value |
 
-The rules for a sign, `? :` and `1mil` are only for the values before the simulation, not for an expression with `v()`, `i()`, `time`, `temper` or `hertz`. `x**y` and `x^y` use the absolute value of `x`, as the manual states. In a source, `pow(x,y)` also does.
+**A list of `pwl()` in an expression needs a flat segment at each end.** The first two values are equal, and the last two values are equal: write `pwl(x,-1,0,0,0,1,1,2,1)` to hold 0 below 0 and 1 above 1. Copperline compares them as numbers, so `1m` and `0.001` are equal. If one of them is not a number, it compares the texts.
+
+The rules for a sign, `? :` and `1mil` are only for the values before the simulation, not for an expression with `v()`, `i()`, `time`, `temper` or `hertz`. `x**y` and `x^y` use the absolute value of `x`, as the manual states. In a source, `pow(x,y)` also does. `pwr(x,y)` has two meanings: `pwr(-2,2)` is 4 for a parameter and -4 in a source. Copperline does not refuse these functions.
 
 | Elements and models | ngspice |
 | --- | --- |
@@ -210,6 +214,26 @@ The rules for a sign, `? :` and `1mil` are only for the values before the simula
 | `.model d1 d(rs)`, `d(rs=5 00)`, or `m` in a model that is not a diode | Ignores it |
 | Commas, brackets or a text after `)` in a `vdmos` model, or `pchan` in one of its values | Drops them, never ends, or changes the type |
 | A fourth node for a transistor with a `vdmos` model that is not its source | Ignores it |
+| `ic=5`, `icvds=1`, or `v1=1` of a line T | Uses it only with `uic`. See below. |
+| `r=` or `td=` for `pulse`, `sin`, `exp`, `sffm` or `am` | Uses them only for `pwl` of a voltage source |
+| `td=` with `f=` or `nl=` for a line T | Ignores `f` and `nl` |
+| `m=` for B or E with a voltage | Multiplies the voltage |
+| `distof1`, `distof2` | Uses them only for an analysis of distortion |
+
+`D1 a k dmod 2` is refused, because ngspice 42 gives an error for it. Write `area=2`. A switch with two states, such as `on off`, is refused.
+
+**Each run starts from the operating point.** Copperline writes each analysis without `uic`, so an initial condition has no effect. Only the number 0 is permitted, as in `ic=0`, because many models have it. Then the report has the note `initial_condition_unused` with the name of the model file. To start from another state, use a `step` of a stimulus.
+
+**A source of a model has no amplitude for an AC analysis.** `ac 1` in a model adds to the measured value, so only `ac 0` is permitted. The bench states the amplitude.
+
+These texts are permitted, and they do not have an effect in each analysis:
+
+- `off` for a transistor or a diode, and `on` or `off` for a switch, are only where the solver starts.
+- A source with `dc` and a function of time uses the function in a transient, and `dc` in the other analyses.
+- `ac` of a resistor is its value only in an AC analysis.
+- `temp` of an element is a fixed temperature. The temperature of the test has no effect on this element. `dtemp` is a difference to it.
+- `w`, `l`, `lm`, `wm`, `lp` and `wp` of a diode have an effect only for a model with `level=3`. `w` and `l` of R and C have none if the element also has a value.
+- Copperline has no analysis of noise, distortion or permitted maximum values. The parameters for them have no effect, such as `noisy`, `kf`, `af`, `bv_max` and `vce_max`.
 
 | Names | ngspice |
 | --- | --- |
@@ -219,6 +243,7 @@ The rules for a sign, `? :` and `1mil` are only for the values before the simula
 | A parameter with the name of a function, a model or a subcircuit | Replaces the name of the model in an element |
 | A parameter of a subcircuit that hides a global one, if the subcircuit calls another one or a global function uses the name | Changes the global parameter there |
 | A default value of `.subckt` that has the name of a `.param` in it | Uses the inner parameter |
+| A subcircuit that calls itself | Has no end |
 
 A call must have the number of nodes of its `.subckt`, and only parameters that this line has. This is also checked if the subcircuit is later in the file or in a later file. An argument such as `k={j}` is refused if the called subcircuit has its own `j` and the call has no `j={j}`, because ngspice uses the inner `j`. ngspice reports a name that no file defines, and the run has no result.
 
@@ -260,6 +285,7 @@ The margin of a violation is always negative, also if the value rounds to the li
 | `open_pins` | A pin has no terminal of the model, and another fitted part is on its net. |
 | `not_fitted` | A part on a simulated net is not fitted, and the bench does not state it. |
 | `zero_resistance` | A resistor of 0 ohm has 1 mohm. |
+| `initial_condition_unused` | These model files have `ic=0` or a similar parameter. It has no effect, because each run starts from the operating point. |
 | `solver_version_not_tested` | The version of ngspice is not 42. |
 
 ## A run without a pass
@@ -300,6 +326,8 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | The bench file | 256 KiB |
 | One model file, all models | 256 KiB and 1 MiB |
 | Points of one analysis | 100,000 |
+| Elements of one subcircuit, with the subcircuits that it calls | 20,000 |
+| Elements of the circuit, with those in its models | 100,000 |
 | Parameters and functions of all models, with the models, the calls and the arguments in their subcircuits | 4,096 |
 | Time for all runs | 10 minutes. The last run gets only the rest of this time. |
 | Result file, log | 32 MiB and 256 KiB |
@@ -307,6 +335,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | `tolerance_percent` | 0 to 50, with 4 decimals at most |
 | `reason` of an omitted part | 160 bytes |
 
+- **Copperline limits the time and the result of ngspice, but not its memory.** The limits of the elements prevent the usual cause: a few subcircuits that call each other two times made ngspice use 1.8 GB in 8 seconds. Another model can still need much memory.
 - A resistor of 0 ohm is simulated as 1 mohm, with a note.
 - A reference with a point cannot be in a bench.
 - A test cannot vary a part that is not fitted.
@@ -321,7 +350,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | `unit_spice_data` | The filter of the models with the texts that ngspice changes silently, the result file and the measurements |
 | `unit_spice_bench` | The bench, the times of the steps, the binding of the pins and the input of ngspice |
 | `installed_simulate_circuit` | The command with recorded answers: each value, a violation, each failure of the program, each refused input |
-| `installed_simulate_real` | The tested KiCad and ngspice 42: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, models that ngspice changes, forms of the models of manufacturers, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
+| `installed_simulate_real` | The tested KiCad and ngspice 42: hand-calculated values, a violation, a missing model, two kinds of a circuit without a solution, an initial condition of 0, `pwl()` with flat ends, models that ngspice changes, forms of the models of manufacturers, commands in model and start files that do not run, and each permitted `level` without a new file in the project |
 | `fuzz_replay` | The modes `circuit-bench`, `spice-model` and `spice-raw` |
 
 `COPPERLINE_REAL_NGSPICE_TESTS` is `AUTO`, `ON` or `OFF`. The test needs ngspice 42 and the tested KiCad. With `ON`, a missing program or another version stops the configuration. With `AUTO`, the configuration states it and leaves the test out. The production job uses `ON`. The hand calculation is in [the fixture](../fixtures/simulation/README.md).
