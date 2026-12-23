@@ -11,7 +11,7 @@
 
 ## Changed
 
-- `c-cpp local` builds and tests the first release only, because it reads at most 256 compile entries and stops at 300 seconds. Its build log says `NOT BUILT and NOT TESTED` with the numbers of the parts. `verify.sh` builds and tests them in separate mandatory steps.
+- `c-cpp local` builds and tests the first release only, because it reads at most 512 compile entries and stops at 300 seconds. Its build log says `NOT BUILT and NOT TESTED` with the numbers of the parts. `verify.sh` builds and tests them in separate mandatory steps.
 - A real KiCad case of a part runs alone. The other KiCad tests keep their own settings.
 - A test file of the first release can have a name from a variable if its case is mandatory.
 

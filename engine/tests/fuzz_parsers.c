@@ -7,8 +7,11 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
- *   netlist-xml rules-json expectation sheet-marks sheet-merge
- *   review-json decision-json
+ *   netlist-xml rules-json expectation sheet-marks constraint-model
+ *   circuit-bench spice-model spice-raw stress-model
+ *   system-scenario system-model system-variables system-series
+ *   variation-study variation-samples
+ *   sheet-merge review-json decision-json
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -29,6 +32,12 @@
  * fixed small project. rules-json also reads the settings of the rules check
  * from the same text. expectation and sheet-marks read those files and compare
  * them with themselves.
+ * constraint-model loads the input as a constraint model or as a process
+ * profile, with fixed files for the rest. It accepts each review, evaluates all
+ * rules, and writes the report and both KiCad files.
+ * stress-model does the same for a stress model, with the fixed rail model of
+ * fuzz_stress.h.
+ * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
  * sheet-merge merges three sheets. The byte 0x1E is between two of them, and a
  * missing one is equal to the one before it.
  * review-json calls the reader of a review file. An accepted file must have only
@@ -61,6 +70,7 @@
 #include "../src/part_import_report.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
+#include "../src/pcb.h"
 #include "../src/rail.h"
 #include "../src/relayout.h"
 #include "../src/requirements.h"
@@ -73,10 +83,15 @@
 #include "../src/sheet_read.h"
 #include "../src/sink.h"
 #include "copperline_parts_fuzz.h"
+#include "fuzz_pcb_board.h"
 #include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
+#include "fuzz_stress.h"
 #include "../src/text.h"
+#include "fuzz_system.h"
+#include "fuzz_simulate.h"
+#include "fuzz_vary.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -106,6 +121,7 @@ static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-gl
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static CpRailRun fuzz_rail; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPcbRun fuzz_pcb; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_report[4096]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -568,6 +584,26 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(unsigned char)error.error.reason[0];
 }
 
+static void fuzz_scenario_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_scenario(fuzz_input, len, sink);
+}
+
+static void fuzz_model_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_model(fuzz_input, len, sink);
+}
+
+static void fuzz_variables_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_variables(fuzz_input, len, sink);
+}
+
+static void fuzz_series_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_series(fuzz_input, len, sink);
+}
+
 static bool keep_changed(void *context, const char *data, size_t length)
 {
     size_t *used = context;
@@ -637,17 +673,17 @@ static void fuzz_relayout_sheet(size_t len, unsigned *sink)
 }
 
 /* The fixed sources are valid, so a failure here is an error of the harness. */
-static bool rail_sources(void)
+static bool rail_sources(CpRailRun *run)
 {
     CpPlanError error;
-    CpRailFacts *facts = &fuzz_rail.facts;
-    cp_circuit_workspace_init(&fuzz_rail.work.circuit);
+    CpRailFacts *facts = &run->facts;
+    cp_circuit_workspace_init(&run->work.circuit);
     cp_circuit_graph_init(&facts->graph);
     return (bool)(cp_schem_plan_load(rail_plan, sizeof rail_plan - 1U,
                                      &fuzz_tree, &facts->plan, &error)
         && cp_circuit_import_json(rail_circuit, sizeof rail_circuit - 1U,
-                                  &fuzz_rail.work.circuit, &facts->graph,
-                                  &fuzz_rail.error.error)
+                                  &run->work.circuit, &facts->graph,
+                                  &run->error.error)
         && cp_requirements_load(rail_requirements,
                                 sizeof rail_requirements - 1U,
                                 &facts->requirements) == CP_REQ_LOAD_OK);
@@ -663,7 +699,7 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
         *sink ^= (unsigned)(unsigned char)error.reason[0];
         return;
     }
-    if (!rail_sources()) {
+    if (!rail_sources(&fuzz_rail)) {
         abort();
     }
     if (!cp_rail_bind(facts, &fuzz_rail.error)) {
@@ -678,6 +714,76 @@ static void fuzz_rail_model(size_t len, unsigned *sink)
     *sink ^= (unsigned)(fuzz_rail.check.counts.pass & 0xFFU);
     cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
     *sink ^= (unsigned)cp_rail_report_write_sink(&fuzz_rail, &report);
+}
+
+/* The rail check of the fixed files. A failure here is an error of the harness,
+ * and a constraint without a rail result is a valid state. */
+static bool pcb_rail_check(void)
+{
+    CpPlanError error;
+    CpRailRun *rail = &fuzz_pcb.rail;
+    if (!cp_rail_model_load(pcb_rails, sizeof pcb_rails - 1U, &fuzz_tree,
+                            &rail->facts.model, &error)
+        || !rail_sources(rail) || !cp_rail_bind(&rail->facts, &rail->error)) {
+        return false;
+    }
+    cp_rail_bind_finish(&rail->facts);
+    for (size_t i = 0U; i < rail->facts.model.count; ++i) {
+        rail->facts.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_rail_evaluate(&rail->facts, NULL, &rail->check);
+    return true;
+}
+
+/* The input is the model, or the profile for the fixed model. */
+static bool pcb_input(size_t len, CpPlanError *error)
+{
+    CpPcbModel *model = &fuzz_pcb.model;
+    if (cp_pcb_model_load(fuzz_input, len, &fuzz_tree, model, error)) {
+        return cp_pcb_profile_load(pcb_profile, sizeof pcb_profile - 1U,
+                                   &fuzz_tree, model, error);
+    }
+    if (!cp_pcb_model_load(pcb_model, sizeof pcb_model - 1U, &fuzz_tree, model,
+                           error)) {
+        abort();
+    }
+    return cp_pcb_profile_load(fuzz_input, len, &fuzz_tree, model, error);
+}
+
+static void fuzz_constraint_model(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    CpText out;
+    CpSink report;
+    if (!pcb_input(len, &error)) {
+        *sink ^= (unsigned)(unsigned char)error.reason[0];
+        return;
+    }
+    if (!pcb_rail_check()) {
+        abort();
+    }
+    if (!cp_pcb_bind(&fuzz_pcb)) {
+        *sink ^= (unsigned)(unsigned char)fuzz_pcb.path[0];
+        return;
+    }
+    for (size_t i = 0U; i < fuzz_pcb.model.item_count; ++i) {
+        fuzz_pcb.model.items[i].review = CP_RAIL_REVIEW_CURRENT;
+    }
+    cp_pcb_evaluate(&fuzz_pcb);
+    *sink ^= (unsigned)(fuzz_pcb.check.counts.pass & 0xFFU);
+    cp_sink_buffer(&report, fuzz_report, sizeof fuzz_report);
+    *sink ^= (unsigned)cp_pcb_report_write_sink(&fuzz_pcb, &report);
+    if (fuzz_pcb.check.ok) {
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_rules(&fuzz_pcb, &out);
+        cp_text_init(&out, fuzz_pcb.text, sizeof fuzz_pcb.text);
+        *sink ^= (unsigned)cp_pcb_write_project(&fuzz_pcb, &out);
+    }
+}
+
+static void fuzz_stress_model(size_t len, unsigned *sink)
+{
+    fuzz_stress_text(fuzz_input, len, &fuzz_tree, sink);
 }
 
 typedef struct {
@@ -958,6 +1064,12 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
+        {"constraint-model", fuzz_constraint_model},
+        {"stress-model", fuzz_stress_model},
+        {"system-scenario", fuzz_scenario_mode},
+        {"system-model", fuzz_model_mode},
+        {"system-variables", fuzz_variables_mode},
+        {"system-series", fuzz_series_mode},
         {"sheet-merge", fuzz_sheet_merge},
         {"review-json", fuzz_review_json},
         {"decision-json", fuzz_decision_json}};
@@ -1013,7 +1125,9 @@ int main(int argc, char **argv)
         fuzz_reference_design(fuzz_input, len, &sink);
     } else if (mode_is(mode, "reference-binding")) {
         fuzz_reference_binding(fuzz_input, len, &sink);
-    } else if (!fuzz_part_mode(mode, len, &sink)) {
+    } else if (!fuzz_part_mode(mode, len, &sink)
+               && !fuzz_simulate(mode, fuzz_input, len, &sink)
+               && !fuzz_vary(mode, fuzz_input, len, &sink)) {
         return 2;
     }
     if (status != 0) {

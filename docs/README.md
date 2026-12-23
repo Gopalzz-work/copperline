@@ -22,6 +22,11 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I draw an overview with blocks and traceable paths? | [Schematic overview](schematic-overview.md) |
 | How do I check rail budgets, logic levels, connectors and power sequences? | [Rail check](rail-check.md) |
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
+| How do I calculate net classes, track widths and clearances and put them in KiCad? | [PCB constraints](pcb-constraints.md) |
+| How do I check rail sequences and load steps with a system model? | [System simulation](system-simulation.md) |
+| How do I test a circuit against its requirements with ngspice? | [Circuit simulation](circuit-simulation.md) |
+| How do I examine the effect of component variation on a circuit? | [Variation study](variation-study.md) |
+| How do I check derating, tolerances and the effects of faults? | [Stress check](stress-check.md) |
 | How do I find the pins of a net, or see the result of one edit, without a start of KiCad? | [Fast lookups and previews](native-previews.md) |
 | How fast are they, and how is this measured? | [Benchmark](benchmark.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |

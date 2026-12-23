@@ -7,12 +7,17 @@
 #include "inspect.h"
 #include "native.h"
 #include "part_resolve.h"
+#include "pcb.h"
 #include "rail.h"
 #include "relayout.h"
 #include "requirements_input.h"
 #include "review.h"
 #include "schem_run.h"
 #include "session.h"
+#include "simulate.h"
+#include "stress.h"
+#include "system_operation.h"
+#include "vary_run.h"
 
 /* The large objects of the commands. They are too large for the stack, and all
  * of them together are too large for the program: Windows permits 2 GiB.
@@ -39,6 +44,17 @@ typedef struct {
     CpCheck check;
     CpEval eval;
 } CpPreviewStorage;
+
+/* A simulation needs the netlist and the parts of a check. */
+typedef struct {
+    CpCheck check;
+    CpSimulation run;
+} CpSimulationStorage;
+
+typedef struct {
+    CpCheck check;
+    CpVariation study;
+} CpVariationStorage;
 
 typedef struct {
     CpContext context;
@@ -81,6 +97,16 @@ typedef union {
     CpRelayout relayout;
     /* check rails. */
     CpRailRun rail;
+    /* check constraints and generate constraints. */
+    CpPcbRun pcb;
+    /* check stress. */
+    CpStressRun stress;
+    /* simulate circuit. */
+    CpSimulationStorage simulation;
+    /* simulate variation. */
+    CpVariationStorage variation;
+    /* simulate system. */
+    CpSystemWork system;
     /* review. */
     CpReview review;
     /* mcp. The commands lookup and preview use only mcp.native. */

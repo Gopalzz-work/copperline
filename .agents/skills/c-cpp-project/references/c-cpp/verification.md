@@ -87,7 +87,7 @@ Create `.c-cpp.json` at the project root to specify targets and budgets. Only in
 - For fuzzing, expose a target when CMake variable `C_CPP_FUZZ` is ON. Compile each source of that target with libFuzzer instrumentation. Use a CMake version that records the target object path in the compilation database. Check linked libraries separately. Link the executable with the fuzzer runtime. Use a 1 to 1000000 run limit. The default is 1000. Keep failing inputs from the fuzz directory. To reuse seeds, add a project-relative `corpus` folder under `fuzz`.
 - Install Arduino CLI, board cores and libraries separately. Set `ARDUINO_CLI` to an executable path if necessary. The CLI also checks the standard Arduino IDE location on Windows. Both section measurements must exist. Project warnings fail the check. Review external warnings. Limits use bytes in the CLI's text and data sections. Static RAM does not include stack or heap peaks.
 
-Limits: 8 boards, 8 coverage binaries and 256 compiled project entries. Each path or argument can contain 1023 bytes. Each parsed file can contain 32 JSON levels, 32767 tokens, 128 keys per object and 4 MiB. Use the CMake command form with absolute source paths. Invalid evidence fails the check. A tool has 300 seconds per call, or 8 seconds for the inventory.
+Limits: 8 boards, 8 coverage binaries and 512 compiled project entries. Each path or argument can contain 1023 bytes. Each parsed file can contain 32 JSON levels, 32767 tokens, 128 keys per object and 4 MiB. Use the CMake command form with absolute source paths. Invalid evidence fails the check. A tool has 300 seconds per call, or 8 seconds for the inventory.
 
 ## Results
 

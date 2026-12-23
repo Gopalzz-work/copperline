@@ -104,20 +104,32 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
+  unit_sim_result unit_system_sim unit_system_omc unit_system_report \
+  installed_system_simulation \
   unit_snapshot_compare \
+  unit_expectation \
+  unit_kicad_readers \
+  unit_pcb installed_constraints \
+  installed_schematic_real_kicad installed_schematic_real_local \
+  unit_stress installed_stress_check \
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check \
+  installed_constraints_real_kicad \
+  unit_spice_data unit_spice_bench \
+  installed_simulate_circuit \
+  installed_simulate_real \
+  unit_vary_math unit_vary_study installed_simulate_variation \
+  installed_variation_real \
   unit_eval installed_eval \
-  unit_expectation unit_preview \
+  unit_preview \
   unit_project_tx unit_tx_faults installed_tx \
-  unit_kicad_readers unit_sheet_merge \
+  unit_sheet_merge \
   unit_upgrade installed_upgrade \
   unit_decision unit_decision_faults \
   unit_review installed_review \
   unit_authority unit_authority_faults \
-  installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
-  unit_relayout installed_relayout installed_relayout_real_kicad \
-  installed_schematic_real_check
-  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_eval_real_kicad installed_upgrade_real_kicad \
   installed_native installed_session installed_native_real_kicad)
 
 write_report() {
@@ -169,6 +181,19 @@ write_pass_logs() {
     eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
     xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+    pcb_read.c pcb_model.c pcb_math.c pcb_load.c pcb_join.c pcb_trace.c pcb_width.c pcb_spacing.c \
+    pcb_eval.c pcb_nets.c pcb_rules.c pcb_files.c pcb_text.c pcb_report.c pcb_cli.c \
+    sim_result.c sim_report.c sim_tool.c spice_model.c spice_raw.c spice_measure.c spice_bench.c \
+    sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+    system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+    system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
+    spice_syntax.c spice_expression.c spice_element.c spice_source.c spice_names.c spice_scope.c \
+    spice_bench_check.c spice_bind.c spice_notes.c spice_deck.c simulate.c simulate_run.c simulate_cli.c \
+    vary_math.c vary_stats.c vary_samples.c vary_study.c vary_check.c vary_run.c vary_judge.c vary_notes.c vary_report.c vary_cli.c \
+    stress_math.c stress_read.c stress_model.c stress_join.c stress_load.c \
+    stress_eval.c stress_values.c stress_ambient.c stress_part.c stress_network.c \
+    stress_guard.c stress_fault.c stress_expose.c stress_scope.c stress_text.c \
+    stress_report.c stress_cli.c \
     project_tx.c tx_run.c tx_files.c tx_journal.c tx_cli.c \
     upgrade_tools.c upgrade.c upgrade_record.c upgrade_adopt.c upgrade_report.c upgrade_cli.c \
     decision_record.c decision_log.c \
@@ -184,6 +209,7 @@ write_pass_logs() {
     native_compare.c native_preview.c native_run.c native_report.c native_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
+    platform/stop_posix.c platform/stop_win32.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
@@ -195,9 +221,10 @@ write_pass_logs() {
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
-    # Each part has its own cases. The fixture cases are in both parts.
+    # Each part has its own cases. The fixture cases are in each part.
     case "$name" in
       production_install|production_cleanup) ;;
+      installed_schematic_real_*) [[ "$part" == real-schematic ]] || continue ;;
       *_real_*) [[ "$part" == real-kicad ]] || continue ;;
       *) [[ "$part" == other ]] || continue ;;
     esac
@@ -499,7 +526,7 @@ CMAKE
   printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
 }
 
-# Each part has a passed run, but a mandatory case is in neither one.
+# Each part has a passed run, but a mandatory case is in none.
 scenario_lost() {
   local case="$1" copy="$tmp_root/lost-$1" logdir="$tmp_root/lost-$1-logs"
   new_copy "$copy"
@@ -508,7 +535,7 @@ scenario_lost() {
   [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "lost $case: exit status"
   assert_contains "$logdir/verify.stderr" \
     "TEST logs are missing passed mandatory case: $case" "lost $case"
-  # The output has the results of both parts, not only of the last one.
+  # The output has the results of all parts, not only of the last one.
   assert_contains "$logdir/verify.stderr" \
     "--- test results: $logdir/test-other.log ---" "lost $case"
   assert_contains "$logdir/verify.stderr" ": unit_json_scan ." "lost $case"
@@ -516,8 +543,13 @@ scenario_lost() {
     "--- test results: $logdir/test-real-kicad.log ---" "lost $case"
   assert_contains "$logdir/verify.stderr" \
     ": installed_roundtrip_real_kicad ." "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-real-schematic.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    ": installed_schematic_real_check ." "lost $case"
   assert_exists "$copy/evidence/local-other.json"
   assert_exists "$copy/evidence/local-real-kicad.json"
+  assert_exists "$copy/evidence/local-real-schematic.json"
   printf 'PASS verify diagnostics: %s is in no part\n' "$case"
 }
 
@@ -525,6 +557,7 @@ scenario_small
 scenario_large
 scenario_lost unit_path_join
 scenario_lost installed_real_kicad
+scenario_lost installed_schematic_real_kicad
 scenario_ctest stopped
 scenario_ctest parallel
 scenario_ctest failed

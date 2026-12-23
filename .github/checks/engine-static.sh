@@ -35,6 +35,7 @@ fi
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_C_COMPILER=clang
 run_logged cmake --build "$build"
@@ -130,6 +131,38 @@ sources=(
   engine/src/rail_text.c
   engine/src/rail_report.c
   engine/src/rail_cli.c
+  engine/src/pcb_read.c
+  engine/src/pcb_model.c
+  engine/src/pcb_math.c
+  engine/src/pcb_load.c
+  engine/src/pcb_join.c
+  engine/src/pcb_trace.c
+  engine/src/pcb_width.c
+  engine/src/pcb_spacing.c
+  engine/src/pcb_eval.c
+  engine/src/pcb_nets.c
+  engine/src/pcb_rules.c
+  engine/src/pcb_files.c
+  engine/src/pcb_text.c
+  engine/src/pcb_report.c
+  engine/src/pcb_cli.c
+  engine/src/stress_math.c
+  engine/src/stress_read.c
+  engine/src/stress_model.c
+  engine/src/stress_join.c
+  engine/src/stress_load.c
+  engine/src/stress_eval.c
+  engine/src/stress_values.c
+  engine/src/stress_ambient.c
+  engine/src/stress_part.c
+  engine/src/stress_network.c
+  engine/src/stress_guard.c
+  engine/src/stress_fault.c
+  engine/src/stress_expose.c
+  engine/src/stress_scope.c
+  engine/src/stress_text.c
+  engine/src/stress_report.c
+  engine/src/stress_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -225,6 +258,50 @@ sources=(
   engine/src/xml_read.c
   engine/src/snapshot.c
   engine/src/index_sort.c
+  engine/src/sim_result.c
+  engine/src/sim_report.c
+  engine/src/sim_tool.c
+  engine/src/sim_decimal.c
+  engine/src/system_read.c
+  engine/src/system_scenario.c
+  engine/src/system_scenario_tests.c
+  engine/src/system_bind.c
+  engine/src/system_source.c
+  engine/src/system_variables.c
+  engine/src/system_series.c
+  engine/src/system_measure.c
+  engine/src/system_omc.c
+  engine/src/system_report.c
+  engine/src/system_inputs.c
+  engine/src/system_operation.c
+  engine/src/system_cli.c
+  engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
+  engine/src/spice_raw.c
+  engine/src/spice_measure.c
+  engine/src/spice_bench.c
+  engine/src/spice_bench_check.c
+  engine/src/spice_bind.c
+  engine/src/spice_notes.c
+  engine/src/spice_deck.c
+  engine/src/simulate.c
+  engine/src/simulate_run.c
+  engine/src/simulate_cli.c
+  engine/src/vary_math.c
+  engine/src/vary_stats.c
+  engine/src/vary_samples.c
+  engine/src/vary_study.c
+  engine/src/vary_check.c
+  engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
+  engine/src/vary_report.c
+  engine/src/vary_cli.c
   engine/src/project_tx.c
   engine/src/tx_run.c
   engine/src/tx_files.c
@@ -257,6 +334,7 @@ sources=(
   engine/src/review_cli.c
   engine/src/authority_ssh.c
   engine/src/platform/posix.c
+  engine/src/platform/stop_posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
 )

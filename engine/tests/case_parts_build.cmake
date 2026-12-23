@@ -240,14 +240,20 @@ cp_entries(count local "/zz_sample[.]c")
 if(NOT count EQUAL 0)
   message(FATAL_ERROR "The local preset compiles ${count} files of a part.")
 endif()
-# The verifier reads at most 256 compile entries and gives no reason for more. The
+# The verifier has a limit for the compile entries and gives no reason for more. The
 # number does not depend on the parts, so it is the number of the repository.
 cp_entries(count local "")
-math(EXPR reserve "256 - ${count}")
-if(count LESS 100 OR reserve LESS 0)
-  message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most 256.")
+file(STRINGS "${SOURCE_DIR}/.agents/skills/c-cpp-project/tools/src/verify.h" limit
+  REGEX "[ ,]SOURCES = [0-9]+")
+if(NOT limit MATCHES "[ ,]SOURCES = ([0-9]+)")
+  message(FATAL_ERROR "verify.h does not have the limit for the compile entries.")
 endif()
-message(STATUS "The local preset has ${count} compile entries of 256, reserve ${reserve}.")
+set(limit "${CMAKE_MATCH_1}")
+math(EXPR reserve "${limit} - ${count}")
+if(count LESS 100 OR reserve LESS 0)
+  message(FATAL_ERROR "The local preset has ${count} compile entries. The bundled verifier accepts at most ${limit}.")
+endif()
+message(STATUS "The local preset has ${count} compile entries of ${limit}, reserve ${reserve}.")
 # This build has no command of a part.
 cp_step("the local build" out "${CMAKE_COMMAND}" --build "${base}/local" --target copperline)
 cp_step("the local help text" out "${base}/local/copperline${EXE_SUFFIX}" --help)

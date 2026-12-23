@@ -1923,7 +1923,13 @@ int main(int argc, char **argv)
 {
     char mode[32];
     if (cp_platform_env_get(FAKE, mode, sizeof mode) == CP_ENV_OK) {
-        return run_fake(mode, argc, argv);
+        const int code = run_fake(mode, argc, argv);
+#ifndef _WIN32
+        /* The product stops a program with too much output. A normal exit then
+         * can leave a part of a coverage file, and the tools refuse all files. */
+        _exit(code);
+#endif
+        return code;
     }
     if (argc < 1 || !cp_platform_canonical(self, argv[0])) {
         check(false, "start", "the path of this program");

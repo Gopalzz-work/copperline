@@ -147,7 +147,6 @@ endif()
 # Engine sources can call functions of the math library. Some test programs
 # compile engine sources and do not use copperline_core.
 if(UNIX)
-  target_link_libraries(copperline_core PUBLIC m)
   get_property(_cp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_cp_target IN LISTS _cp_targets)
     get_target_property(_cp_type ${_cp_target} TYPE)

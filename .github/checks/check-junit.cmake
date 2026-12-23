@@ -24,6 +24,9 @@ if(DEFINED SYNTHETIC_ONLY AND SYNTHETIC_ONLY)
     installed_schematic_real_kicad installed_schematic_real_local
     installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad
     installed_schematic_real_check
+    installed_constraints_real_kicad
+    installed_simulate_real
+    installed_variation_real
     installed_eval_real_kicad installed_upgrade_real_kicad
     installed_native_real_kicad)
 endif()
