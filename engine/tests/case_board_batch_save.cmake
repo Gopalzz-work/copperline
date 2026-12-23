@@ -41,6 +41,24 @@ if(old STREQUAL new)
   cp_fail("the batch changes nothing")
 endif()
 
+run(out result 0 "${BATCH_EXE}" difference amp)
+cp_assert_eq("${out}" "layout 0\napplied 0\n" "no difference before the apply")
+
+# The directory for temporary files must be outside the project.
+file(MAKE_DIRECTORY "${project}/tmp")
+cp_run("${base}" out err result "${CMAKE_COMMAND}" -E env "TMPDIR=${project}/tmp"
+  "TMP=${project}/tmp" "TEMP=${project}/tmp" "${BATCH_EXE}" save amp amp edits.txt stub)
+cp_assert_match("${out}" "^refused temporary_in_project:" "temporary files in the project")
+file(REMOVE_RECURSE "${project}/tmp")
+
+# A link instead of the board is not read.
+if(NOT CMAKE_HOST_WIN32)
+  file(RENAME "${project}/amp.kicad_pcb" "${base}/other.kicad_pcb")
+  file(CREATE_LINK "${base}/other.kicad_pcb" "${project}/amp.kicad_pcb" SYMBOLIC)
+  run(out result 0 "${BATCH_EXE}" difference amp)
+  cp_assert_match("${out}" "^refused path_escape:" "a link to a board")
+endif()
+
 set(done FALSE)
 set(recoveries 0)
 set(stop 1)
@@ -68,5 +86,3 @@ if(NOT done OR recoveries LESS 5)
 endif()
 cp_snapshot("${project}" now)
 cp_assert_unchanged("${new}" "${now}" "the complete change")
-run(out result 0 "${BATCH_EXE}" difference amp)
-cp_assert_match("${out}" "changed segment c0b0a1d0-0000-4000-8000-00000000007a\n.*layout 0" "difference")

@@ -10,6 +10,7 @@
 /* The same place as the previews of "eval", so that "copperline eval --apply"
  * finds it. */
 #define SUFFIX ".copperline-preview"
+#define KIND "edit"
 
 enum {
     CHUNK = 16384,
@@ -18,7 +19,6 @@ enum {
 
 typedef struct {
     const CpBoardSaveRequest *request;
-    CpContext *context;
     CpBoardSave *save;
     CpError *error;
 } Work;
@@ -37,12 +37,25 @@ static bool scope(CpError *error, const char *reason, const char *message, // NO
     return false;
 }
 
+static bool source_changed(CpError *error)
+{
+    return scope(error, "source_changed", "The project changed while the command read it.",
+                 "Finish the save in the other program, and run the command again.");
+}
+
 static bool write_failed(CpError *error)
 {
     cp_error_set(error, CP_STATUS_INTERNAL, "io_error", "write_failed",
         "The preview of the board cannot be written.",
         "Check the free space and the permissions of the directory of the preview.");
     return false;
+}
+
+static bool no_board(CpError *error)
+{
+    return refuse(error, "board_not_found",
+        "The project has no board with the name of the project.",
+        "Copperline saves only the board that KiCad opens with the project.");
 }
 
 static bool check_batch(const Work *w)
@@ -120,27 +133,18 @@ static bool is_base(const Work *w)
 static bool check_files(const Work *w)
 {
     const CpBoardSave *save = w->save;
-    const CpObjectText project = w->request->project_text;
+    const char *project = w->request->batch->project_base;
+    const size_t at = cp_project_files_find(&save->current, save->project);
     if (cp_project_files_find(&save->current, save->board) >= save->current.count) {
-        return refuse(w->error, "board_not_found",
-            "The project has no board with the name of the project.",
-            "Copperline saves only the board that KiCad opens with the project.");
+        return no_board(w->error);
     }
     if (!is_base(w)) {
         return scope(w->error, "board_changed",
             "The board file is not the revision that the batch was made for.",
             "Nothing was changed. Open the board again and make a new preview.");
     }
-    if (project.data == NULL) {
-        return w->request->batch->project_len == 0U
-            || refuse(w->error, "missing_project_text",
-                      "The batch changes the project file, but its earlier text is not given.",
-                      "Give the text that the plan got.");
-    }
-    CpSha256 hash;
-    cp_sha256_init(&hash);
-    cp_sha256_update(&hash, project.data, project.len);
-    return is_file_hash(&save->current, save->project, &hash)
+    return project[0] == '\0'
+        || (at < save->current.count && cp_text_is(save->current.hashes[at], project))
         || scope(w->error, "project_changed",
                  "The project file is not the revision that the batch was made for.",
                  "Nothing was changed. Read the project file again and make a new preview.");
@@ -184,24 +188,29 @@ static bool copy_bytes(CpPlatformFile *from, CpPlatformFile *to)
     return false;
 }
 
-static bool copy_file(const CpBoardSave *save, const char *name)
+/* The file was there when the list of the files was made. */
+static bool copy_file(const Work *w, const char *name)
 {
+    const CpBoardSave *save = w->save;
     char from[CP_PATH_CAP];
     char to[CP_PATH_CAP];
     CpPlatformFile source = {-1, NULL, false, {0}};
     CpPlatformFile target = {-1, NULL, false, {0}};
     if (!make_parents(save->staged, name) || !cp_path_join(from, save->directory, name)
-        || !cp_path_join(to, save->staged, name)
-        || cp_platform_file_open(&source, save->directory, from) != CP_FILE_OK) {
-        return false;
+        || !cp_path_join(to, save->staged, name)) {
+        return write_failed(w->error);
+    }
+    if (cp_platform_file_open(&source, save->directory, from) != CP_FILE_OK) {
+        return source_changed(w->error);
     }
     if (cp_platform_file_create(&target, save->staged, to) != CP_FILE_OK) {
         (void)cp_platform_file_close(&source);
-        return false;
+        return write_failed(w->error);
     }
     const bool copied = copy_bytes(&source, &target);
     const bool closed = cp_platform_file_close(&target);
-    return (bool)(cp_platform_file_close(&source) && closed && copied);
+    return (bool)((cp_platform_file_close(&source) && closed && copied)
+                  || write_failed(w->error));
 }
 
 /* The new text of a file that the batch changes, or a text without data. */
@@ -219,6 +228,16 @@ static CpObjectText new_text(const Work *w, const char *name)
     return text;
 }
 
+static bool stage_file(const Work *w, const char *name)
+{
+    const CpObjectText text = new_text(w, name);
+    if (text.data == NULL) {
+        return copy_file(w, name);
+    }
+    return cp_preview_put(w->save->staged, name, text.data, text.len, w->error)
+        || write_failed(w->error);
+}
+
 static bool stage(const Work *w)
 {
     CpBoardSave *save = w->save;
@@ -227,12 +246,8 @@ static bool stage(const Work *w)
         return write_failed(w->error);
     }
     for (size_t i = 0U; i < save->current.count; ++i) {
-        const char *name = save->current.names[i];
-        const CpObjectText text = new_text(w, name);
-        if (text.data != NULL
-            ? !cp_preview_put(save->staged, name, text.data, text.len, w->error)
-            : !copy_file(save, name)) {
-            return write_failed(w->error);
+        if (!stage_file(w, save->current.names[i])) {
+            return false;
         }
     }
     return cp_project_files_read(save->staged, &save->merged, w->error);
@@ -261,10 +276,7 @@ static bool check_staged(const Work *w)
     if (!cp_project_files_read(w->save->directory, &now, w->error)) {
         return false;
     }
-    return (bool)((good && cp_text_is(now.digest, old->digest))
-        || scope(w->error, "source_changed",
-                 "The project changed while the command read it.",
-                 "Finish the save in the other program, and run the command again."));
+    return (bool)((good && cp_text_is(now.digest, old->digest)) || source_changed(w->error));
 }
 
 /* Preview */
@@ -302,7 +314,7 @@ static bool store(const Work *w)
                         &toolchain->candidates[toolchain->selected_index]);
     binding->target_tool = binding->source_tool;
     hash_request(w->request->batch, binding->request);
-    if (!cp_copy(binding->kind, sizeof binding->kind, "edit")
+    if (!cp_copy(binding->kind, sizeof binding->kind, KIND)
         || !cp_copy(binding->source, sizeof binding->source, save->current.digest)
         || !cp_copy(binding->output, sizeof binding->output, save->merged.digest)
         || !cp_copy(binding->state, sizeof binding->state, state)
@@ -330,10 +342,10 @@ static bool make_preview(const Work *w)
     return cp_preview_create(&place, save->preview, w->error);
 }
 
-bool cp_board_save_preview(const CpBoardSaveRequest *request, CpContext *context,
-                           CpBoardSave *save, CpError *error)
+bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
+                         CpBoardSave *save, CpError *error)
 {
-    const Work w = {request, context, save, error};
+    const Work w = {request, save, error};
     cp_zero_bytes(save, sizeof *save);
     if (request->toolchain->selected_index < 0
         || (size_t)request->toolchain->selected_index >= request->toolchain->candidate_count) {
@@ -341,11 +353,15 @@ bool cp_board_save_preview(const CpBoardSaveRequest *request, CpContext *context
             "No KiCad is available for this project.", "Install the supported KiCad.");
         return false;
     }
-    if (!check_batch(&w) || !open_project(context, request->project, save, error)
-        || !cp_project_files_read(save->directory, &save->current, error)
-        || !check_files(&w) || !make_preview(&w)) {
-        return false;
-    }
+    return (bool)(check_batch(&w) && open_project(context, request->project, save, error)
+                  && cp_project_files_read(save->directory, &save->current, error)
+                  && check_files(&w) && make_preview(&w));
+}
+
+bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,
+                          CpError *error)
+{
+    const Work w = {request, save, error};
     if (stage(&w) && check_staged(&w) && store(&w)) {
         return true;
     }
@@ -353,6 +369,13 @@ bool cp_board_save_preview(const CpBoardSaveRequest *request, CpContext *context
     cp_error_clear(&ignored);
     (void)cp_preview_discard(save->preview, &ignored);
     return false;
+}
+
+bool cp_board_save_preview(const CpBoardSaveRequest *request, CpContext *context,
+                           CpBoardSave *save, CpError *error)
+{
+    return (bool)(cp_board_save_start(request, context, save, error)
+                  && cp_board_save_finish(request, save, error));
 }
 
 /* Difference */
@@ -416,6 +439,50 @@ static bool load_preview(CpBoardSaveCheck *check, CpError *error)
     return true;
 }
 
+/* Find the newest transaction with this preview. The preview stays on the disk
+ * after an apply, so the project can have the changes of the batch. */
+static bool find_apply(CpBoardSaveCheck *check, CpError *error)
+{
+    const char *directory = check->save.directory;
+    CpTxView *view = &check->view;
+    size_t count = 0U;
+    check->applied = false;
+    cp_preview_digest(&check->save.binding, check->save.digest);
+    if (!cp_tx_checkpoints(directory, check->checkpoints, &count, error)) {
+        return false;
+    }
+    for (size_t i = count; i > 0U; --i) {
+        const CpTxCheckpoint *item = &check->checkpoints[i - 1U];
+        /* A damaged checkpoint has no kind. It can be that of the preview. */
+        if (item->kind[0] != '\0' && !cp_text_is(item->kind, KIND)) {
+            continue;
+        }
+        if (!cp_tx_view(directory, item->name, view, error)) {
+            return false;
+        }
+        if (cp_text_is(view->plan.preview, check->save.digest)) {
+            check->applied = cp_text_is(view->state, "applied");
+            return !cp_text_is(view->state, "review")
+                || scope(error, "undo_incomplete",
+                         "An undo of this preview restored only some files.",
+                         "Look at the project in KiCad, and make a new preview.");
+        }
+    }
+    return true;
+}
+
+/* The files of the project now. The list refuses a link in the project. */
+static bool read_now(CpBoardSaveCheck *check, CpError *error)
+{
+    CpBoardSave *save = &check->save;
+    if (!cp_project_files_read(save->directory, &save->current, error)) {
+        return false;
+    }
+    return cp_project_files_find(&save->current, save->board) < save->current.count
+        ? digest_board(save->directory, save->board, &check->now, error)
+        : no_board(error);
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_board_save_difference(const char *project, const char *preview,
                               CpContext *context, CpBoardSaveCheck *check,
@@ -428,14 +495,18 @@ bool cp_board_save_difference(const char *project, const char *preview,
     }
     const CpPreviewPlace place = {save->directory, preview, SUFFIX};
     if (!cp_preview_path(&place, save->preview, error) || !load_preview(check, error)
+        || !find_apply(check, error)
         || !digest_board(save->staged, save->board, &check->before, error)) {
         return false;
     }
-    if (!cp_board_digest_undo(&check->before, check->changes, check->change_count,
-                              check->base)) {
+    /* The staged board has the changes of the batch. Take them out if the project
+     * does not have them. */
+    if (!check->applied
+        && !cp_board_digest_undo(&check->before, check->changes, check->change_count,
+                                 check->base)) {
         return preview_changed(error);
     }
-    if (!digest_board(save->directory, save->board, &check->now, error)) {
+    if (!read_now(check, error)) {
         return false;
     }
     cp_board_digest_compare(&check->before, &check->now, difference);

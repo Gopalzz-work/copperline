@@ -8,6 +8,7 @@
 #include "board_copy.h"
 #include "board_object.h"
 #include "board_workspace.h"
+#include "sha256.h"
 #include "status.h"
 
 /* A batch of exact edits of one open board.
@@ -168,6 +169,8 @@ typedef struct {
     /* The new project text in memory, or a length of 0 without a change. */
     size_t project_start;
     size_t project_len;
+    /* The hash of the project text that the plan got, or an empty text. */
+    char project_base[CP_SHA256_CAP];
     /* Zones on the board have copper that no longer fits the other objects.
      * Fill all zones before a check or an export. */
     bool refill_needed;
@@ -260,12 +263,13 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
                              CpBoardDifference *difference);
 
 /* One object that a batch changed. item has the content after the batch, or
- * the old content of a deleted object. before is the old content of a changed
- * object. at is work storage. */
+ * the old content of a deleted object. before and type_before are the old content
+ * and type of a changed object. at is work storage. */
 typedef struct {
     CpBatchAction action;
     CpDigestItem item;
     uint64_t before;
+    CpObjectName type_before;
     size_t at;
 } CpDigestUndo;
 

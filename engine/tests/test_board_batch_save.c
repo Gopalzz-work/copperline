@@ -21,7 +21,8 @@ enum {
     MM = 1000000,
     TEXT_CAP = 65536,
     MEMORY_CAP = 16777216,
-    MANY = 65600
+    MANY = 65600,
+    LIMIT = CP_BOARD_SAVE_MAX_BYTES
 };
 
 static const char board_text[] = HEAD SEGMENT("01", "1") SEGMENT("02", "2") SEGMENT("03", "3")
@@ -50,6 +51,8 @@ static char memory[MEMORY_CAP];
 static char file_text[TEXT_CAP];
 static char many[MANY * 80];
 static CpBoardSaveRequest request;
+/* The plan gets the text of the project file. */
+static bool with_project = true;
 
 static void check(bool condition, const char *label)
 {
@@ -132,12 +135,12 @@ static bool run(const CpBoardOp *edits, size_t count)
         return false;
     }
     ask.base = board.hash;
+    ask.project.data = with_project ? project_text : NULL;
     request.project = directory;
     request.preview = NULL;
     request.toolchain = &toolchain;
     request.board = &board;
     request.batch = &batch;
-    request.project_text = ask.project;
     return (bool)(cp_board_batch_plan(&batch, &ask, &error)
                   && cp_board_batch_apply(&batch, &board, &info, &error));
 }
@@ -190,7 +193,7 @@ static void test_preview(void)
     (void)get("p.copperline-preview/report.json");
     check(strstr(file_text, "\"changed\":1,\"created\":1,\"deleted\":1") != NULL
               && strstr(file_text, "\"project_file_changed\":true") != NULL
-              && strstr(file_text, "\"action\":\"deleted\",\"type\":\"segment\",\"uuid\":\"" ID "02\"")
+              && strstr(file_text, "\"action\":\"deleted\",\"type\":\"segment\",\"type_before\":\"segment\",\"uuid\":\"" ID "02\"")
                   != NULL, "the report lists the changes");
     /* A second preview replaces the first one, but not one that a person changed. */
     check(store(), "second preview");
@@ -208,10 +211,18 @@ static bool apply(char name[CP_TX_NAME_CAP])
         && cp_tx_apply(save.directory, save.staged, &plan, name, &error));
 }
 
+static bool undo(const char *name)
+{
+    char digest[CP_SHA256_CAP];
+    cp_error_clear(&error);
+    return (bool)(cp_tx_view(directory, name, &view, &error)
+                  && cp_copy(digest, sizeof digest, view.digest)
+                  && cp_tx_recover(directory, name, digest, NULL, &view, &error));
+}
+
 static void test_apply(const char *text)
 {
     char name[CP_TX_NAME_CAP];
-    char digest[CP_SHA256_CAP];
     start(text);
     check(four_edits() && store(), "preview before the apply");
     check(apply(name) && plan.count == 2U, "apply changes two files");
@@ -220,13 +231,11 @@ static void test_apply(const char *text)
     check((strstr(file_text, "\r\n") != NULL) == (strstr(text, "\r\n") != NULL), "line endings");
     /* The next batch starts from the saved board. */
     CpBoardOp next = edit_of(CP_EDIT_MOVE, ID "03");
+    with_project = false;
     check(run(&next, 1U), "the next batch");
-    request.project_text.data = NULL;
+    with_project = true;
     check(store(), "the next preview without the text of the project file");
-    cp_error_clear(&error);
-    check(cp_tx_view(directory, name, &view, &error)
-              && cp_copy(digest, sizeof digest, view.digest)
-              && cp_tx_recover(directory, name, digest, NULL, &view, &error), "undo");
+    check(undo(name), "undo");
     check(strcmp(get("p/p.kicad_pcb"), text) == 0, "the undo gives the old board");
     check(strcmp(get("p/p.kicad_pro"), project_text) == 0, "the undo gives the old project file");
 }
@@ -283,6 +292,16 @@ static void test_refusals(void)
     refused("board_too_large");
     check(strstr(error.message, "16777216") != NULL, "the error names the limit");
     batch.base_len = len;
+    check(cp_copy(toolchain.candidates[0].library_root,
+                  sizeof toolchain.candidates[0].library_root, root), "path");
+    refused("invalid_preview");
+    toolchain.candidates[0].library_root[0] = '\0';
+    put_text("p.copperline/pending/journal.json", "{}\n");
+    refused("transaction_pending");
+    check(cp_path_join(inside, root, "p.copperline"), "path");
+    clear(inside);
+    check(cp_preview_take(root, "p/p.kicad_pro", &error), "take the project file");
+    check(!store(), "no project file");
     put_text("p/p.kicad_pro", "{}\n");
     refused("project_changed");
     put_text("p/p.kicad_pro", project_text);
@@ -294,13 +313,82 @@ static void test_refusals(void)
     check(cp_board_batch_undo(&batch, &board, &error), "undo in memory");
     refused("batch_not_applied");
     start(board_text);
-    check(four_edits(), "four edits again");
-    request.project_text.data = NULL;
-    refused("missing_project_text");
     CpBoardOp back[2] = {edit, edit};
     back[1].point.x = -MM;
     check(run(back, 2U) && batch.count == 0U, "two edits without a result");
     refused("no_change");
+}
+
+/* A project that changes while the preview is written. */
+static void test_source_changed(void)
+{
+    static const char *const notes = "p/sub/deep/notes.txt";
+    CpBoardOp edit = edit_of(CP_EDIT_MOVE, ID "01");
+    for (size_t i = 0U; i < 5U; ++i) {
+        start(board_text);
+        check(run(&edit, 1U), "one edit");
+        cp_error_clear(&error);
+        check(cp_board_save_start(&request, &context, &save, &error), "the first step");
+        const size_t at = cp_project_files_find(&save.current, "sub/deep/notes.txt");
+        check(at < save.current.count, "the notes are in the list");
+        if (i == 0U) {
+            check(cp_preview_take(root, notes, &error), "take the notes");
+        } else if (i == 1U) {
+            put_text(notes, "others\n");
+        } else if (i == 2U) {
+            put_text("p/new.txt", "new\n");
+        } else if (i == 3U && at < save.current.count) {
+            /* The file changed back before the last look. */
+            save.current.hashes[at][0] = 'x';
+        }
+        const bool good = cp_board_save_finish(&request, &save, &error);
+        check(good == (i == 4U), "a changed project is refused");
+        check(good || (strcmp(error.reason, "source_changed") == 0 && !exists(preview)),
+              "source_changed without a preview");
+    }
+}
+
+/* A board of nearly the limit becomes too large with a new object. */
+static void test_size(void)
+{
+    static char large[LIMIT + 1];
+    static const char tail[] = "\t(embedded_fonts no)\n)\n";
+    static const char head[] = HEAD SEGMENT("01", "1");
+    const size_t end = (size_t)LIMIT - (sizeof tail - 1U);
+    CpBoardOp edits[1] = {edit_of(CP_EDIT_MOVE, ID "01")};
+    edits[0].point.x = -MM;
+    memset(large, ' ', sizeof large);
+    memcpy(large, head, sizeof head - 1U);
+    memcpy(large + end, tail, sizeof tail);
+    start(large);
+    check(run(edits, 1U) && board.len == (size_t)LIMIT && store(), "a board of the limit");
+    edits[0].point.x = MM / 1000;
+    check(run(edits, 1U) && batch.base_len == (size_t)LIMIT, "one more digit");
+    refused("board_too_large");
+}
+
+/* The state and the report of a preview. */
+static void test_state(void)
+{
+    static const char zone[] = "\t(zone\n\t\t(net \"B\")\n\t\t(layer \"F.Cu\")\n"
+        "\t\t(uuid \"" ID "60\")\n\t\t(hatch edge 0.5)\n\t\t(connect_pads\n\t\t\t(clearance 0.2)\n\t\t)\n"
+        "\t\t(min_thickness 0.25)\n\t\t(fill yes\n\t\t\t(thermal_gap 0.3)\n"
+        "\t\t\t(thermal_bridge_width 0.3)\n\t\t)\n"
+        "\t\t(polygon\n\t\t\t(pts\n\t\t\t\t(xy 0 0) (xy 9 0) (xy 9 9)\n\t\t\t)\n\t\t)\n"
+        "\t\t(filled_polygon\n\t\t\t(layer \"F.Cu\")\n\t\t\t(pts\n"
+        "\t\t\t\t(xy 0 0) (xy 9 0) (xy 9 9)\n\t\t\t)\n\t\t)\n\t)\n";
+    static char text[TEXT_CAP];
+    CpBoardOp edits[2] = {edit_of(CP_EDIT_MOVE, ID "01"), edit_of(CP_EDIT_MOVE, ID "01")};
+    (void)snprintf(text, sizeof text, "%s%s\t(embedded_fonts no)\n)\n", HEAD SEGMENT("01", "1"),
+                   zone);
+    start(text);
+    check(run(edits, 2U) && batch.refill_needed && store()
+              && strcmp(save.binding.state, "needs_review") == 0, "zones need a fill");
+    (void)get("p.copperline-preview/report.json");
+    check(strstr(file_text, "\"state\":\"needs_review\"") != NULL
+              && strstr(file_text, "\"refill_needed\":true") != NULL
+              && strstr(file_text, "\"first_edit\":0,\"last_edit\":1,") != NULL,
+          "the report has the state and the edits");
 }
 
 /* The person changed the board after the preview. The changes of the batch are
@@ -341,42 +429,155 @@ static void test_difference(void)
     check(!compare(board_text) && strcmp(error.reason, "preview_changed") == 0,
           "a changed preview gives no difference");
     clear(preview);
+    check(four_edits() && store(), "preview with another report");
+    put_text("p.copperline-preview/report.json", "{}\n");
+    check(!compare(board_text) && strcmp(error.reason, "preview_changed") == 0,
+          "a changed report gives no difference");
+    check(four_edits(), "four edits for another project");
+    clear(preview);
+    check(store(), "preview of another project");
+    char other[CP_PATH_CAP];
+    put_text("q/q.kicad_pro", project_text);
+    put_text("q/q.kicad_pcb", board_text);
+    cp_error_clear(&error);
+    check(cp_path_join(other, root, "q")
+              && !cp_board_save_difference(other, preview, &context, &work, &difference, &error)
+              && strcmp(error.reason, "other_preview") == 0, "the preview of another project");
+    clear(other);
+    check(cp_preview_take(root, "p/p.kicad_pcb", &error), "take the board");
+    check(!cp_board_save_difference(directory, NULL, &context, &work, &difference, &error)
+              && strcmp(error.reason, "board_not_found") == 0, "no board");
+    clear(preview);
     check(!compare(board_text) && strcmp(error.reason, "preview_incomplete") == 0,
           "no preview");
 }
 
-/* A report must have exactly the form that Copperline writes. */
-static void test_report(void)
+/* Remove the object from the text. */
+static void drop(char *text, const char *uuid)
 {
+    char *at = strstr(text, uuid);
+    char *start = at;
+    while (at != NULL && start > text && strncmp(start, "\n\t(", 3U) != 0) {
+        start--;
+    }
+    const char *end = at == NULL ? NULL : strstr(at, "\n\t)\n");
+    check(end != NULL, uuid);
+    if (end != NULL) {
+        memmove(start, end + 3, strlen(end + 3) + 1U);
+    }
+}
+
+/* The project has the changes of the batch, and then the person changed it. */
+static void test_difference_after_apply(void)
+{
+    static char text[TEXT_CAP];
+    char name[CP_TX_NAME_CAP];
+    char made[CP_OBJECT_UUID_CAP] = {0};
+    start(board_text);
+    check(four_edits() && store() && apply(name), "apply before the difference");
+    for (size_t i = 0U; i < batch.count; ++i) {
+        if (batch.patches[i].action == CP_BATCH_CREATED) {
+            (void)cp_copy(made, sizeof made, batch.patches[i].uuid);
+        }
+    }
+    (void)snprintf(text, sizeof text, "%s", get("p/p.kicad_pcb"));
+    check(compare(text) && work.applied && difference.listed == 0U && !difference.only_layout,
+          "the changes of the batch are not a difference");
+    drop(text, made);
+    drop(text, ID "03");
+    check(compare(text) && work.applied && difference.listed == 2U && difference.deleted == 2U
+              && (lists(0U, CP_BATCH_DELETED, made) || lists(1U, CP_BATCH_DELETED, made))
+              && (lists(0U, CP_BATCH_DELETED, ID "03") || lists(1U, CP_BATCH_DELETED, ID "03")),
+          "the person deleted an object of the batch");
+    check(undo(name) && strcmp(view.state, "review") == 0, "an undo that leaves the board");
+    check(!compare(text) && strcmp(error.reason, "undo_incomplete") == 0,
+          "no difference after a part of an undo");
+    start(board_text);
+    check(four_edits() && store() && apply(name) && undo(name), "a complete undo");
+    check(compare(HEAD SEGMENT("01", "1") SEGMENT("02", "2") SEGMENT("03", "3")
+                  "\t(embedded_fonts no)\n)\n")
+              && !work.applied && difference.listed == 1U && lists(0U, CP_BATCH_DELETED, ID "04"),
+          "the difference after an undo");
+    put_text("p.copperline/0009/journal.json", "{}\n");
+    check(!compare(board_text) && strcmp(error.reason, "damaged_transaction") == 0,
+          "a damaged checkpoint can be that of the preview");
+}
+
+/* A turned rectangle becomes a polygon. The board of the person had a rectangle. */
+static void test_difference_type(void)
+{
+    CpBoardOp edit = edit_of(CP_EDIT_ROTATE, ID "70");
+    edit.angle = 450000000000;
+    edit.has_center = true;
+    start(HEAD "\t(gr_rect\n\t\t(start 0 0)\n\t\t(end 9 5)\n\t\t(stroke\n\t\t\t(width 0.2)\n"
+          "\t\t\t(type solid)\n\t\t)\n\t\t(fill no)\n\t\t(layer \"Edge.Cuts\")\n\t\t(uuid \"" ID
+          "70\")\n\t)\n" SEGMENT("01", "1") "\t(embedded_fonts no)\n)\n");
+    check(run(&edit, 1U) && store(), "turn a rectangle");
+    check(strstr(get("p.copperline-preview/report.json"),
+                 "\"type\":\"gr_poly\",\"type_before\":\"gr_rect\"") != NULL, "both types");
+    check(compare(HEAD SEGMENT("01", "1") "\t(embedded_fonts no)\n)\n")
+              && difference.listed == 1U && lists(0U, CP_BATCH_DELETED, ID "70")
+              && difference.items[0].type == CP_NAME_GR_RECT, "the type on the board");
+}
+
+/* A report must have exactly the form that Copperline writes. */
 #define OBJECTS "\"objects\":["
-#define ROW(action, before, after) "{\"action\":\"" action "\",\"type\":\"segment\",\"uuid\":\"" ID \
-    "01\",\"first_edit\":0,\"last_edit\":0,\"before\":" before ",\"after\":" after "}"
+#define ROW(action, type, uuid, before, after) "{\"action\":" action ",\"type\":\"segment\"," \
+    "\"type_before\":" type ",\"uuid\":" uuid ",\"before\":" before ",\"after\":" after "}"
+#define TYPE "\"segment\""
+#define UUID "\"0a0b0c0d-0000-4000-8000-000000000001\""
 #define BASE "{\"schema\":\"copperline.board-edit.v1\",\"base\":\"fnv1a64:00000000000000ff\","
 #define ONE "\"fnv1a64:0123456789abcdef\""
+#define GOOD ROW("\"changed\"", TYPE, UUID, ONE, ONE)
+
+static bool parse(size_t len)
+{
+    return cp_board_save_parse(&work, len);
+}
+
+static void test_report(void)
+{
     static const struct {
         const char *text;
         bool good;
     } rows[] = {
-        {BASE OBJECTS ROW("changed", ONE, ONE) "]}", true},
-        {BASE OBJECTS ROW("created", "null", ONE) "," ROW("deleted", ONE, "null") "]}", true},
+        {GOOD, true},
+        {GOOD "," GOOD, true},
+        {ROW("\"created\"", "null", UUID, "null", ONE), true},
+        {ROW("\"deleted\"", TYPE, UUID, ONE, "null"), true},
+        {ROW("\"changed\"", TYPE, "null", ONE, ONE), true},
+        {ROW("\"changed\"", "\"gr_rect\"", UUID, ONE, ONE), true},
+        {ROW("\"created\"", TYPE, UUID, "null", ONE), false},
+        {ROW("\"created\"", TYPE, UUID, ONE, ONE), false},
+        {ROW("\"deleted\"", "null", UUID, "null", "null"), false},
+        {ROW("\"deleted\"", TYPE, UUID, ONE, ONE), false},
+        {ROW("\"changed\"", "null", UUID, "null", ONE), false},
+        {ROW("\"changed\"", "null", UUID, ONE, ONE), false},
+        {ROW("\"changed\"", "\"\"", UUID, ONE, ONE), false},
+        {ROW("\"changed\"", "\"unknown_list\"", UUID, ONE, ONE), false},
+        {ROW("\"changed\"", "1", UUID, ONE, ONE), false},
+        {ROW("\"moved\"", TYPE, UUID, ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, UUID, "\"fnv1a64:0123\"", ONE), false},
+        {ROW("\"changed\"", TYPE, UUID, "\"fnv1a64:0123456789ABCDEF\"", ONE), false},
+        {ROW("\"changed\"", TYPE, UUID, "\"\"", ONE), false},
+        {ROW("\"changed\"", TYPE, UUID, "1", ONE), false},
+        {ROW("\"created\"", "null", UUID, "1", ONE), false},
+        {ROW("\"deleted\"", TYPE, UUID, ONE, "false"), false},
+        {ROW("\"changed\"", TYPE, "\"\"", ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, "1", ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, "\"12\"", ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, "\"0A0B0C0D-0000-4000-8000-000000000001\"", ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, "\"0a0b0c0d000040008000000000000001\"", ONE, ONE), false},
+        {ROW("\"changed\"", TYPE, "\"0a0b0c0d-0000-4000-8000-000000000001-\"", ONE, ONE), false},
+        {"{\"action\":\"changed\"}", false},
+        {"{\"action\":\"changed\",\"action\":\"changed\"}", false},
+        {"1", false}
+    };
+    static const struct {
+        const char *text;
+        bool good;
+    } reports[] = {
         {BASE "\"other\":{\"a\":[1]}," OBJECTS "]}", true},
-        {BASE OBJECTS ROW("created", ONE, ONE) "]}", false},
-        {BASE OBJECTS ROW("deleted", "null", "null") "]}", false},
-        {BASE OBJECTS ROW("changed", "null", ONE) "]}", false},
-        {BASE OBJECTS ROW("moved", ONE, ONE) "]}", false},
-        {BASE OBJECTS ROW("changed", "\"fnv1a64:0123\"", ONE) "]}", false},
-        {BASE OBJECTS ROW("changed", "\"fnv1a64:0123456789ABCDEF\"", ONE) "]}", false},
-        {BASE OBJECTS ROW("changed", "\"\"", ONE) "]}", false},
-        {BASE OBJECTS ROW("changed", "1", ONE) "]}", false},
-        {BASE OBJECTS "{\"action\":\"changed\"}]}", false},
-        {BASE OBJECTS "1]}", false},
-        {BASE OBJECTS "{\"action\":\"changed\",\"action\":\"changed\"}]}", false},
-        {BASE OBJECTS "{\"action\":\"changed\",\"type\":\"unknown_list\",\"uuid\":null,"
-              "\"before\":" ONE ",\"after\":" ONE "}]}", false},
-        {BASE OBJECTS "{\"action\":\"changed\",\"type\":\"setup\",\"uuid\":null,"
-              "\"before\":" ONE ",\"after\":" ONE "}]}", true},
-        {BASE OBJECTS "{\"action\":\"changed\",\"type\":\"setup\",\"uuid\":\"12\","
-              "\"before\":" ONE ",\"after\":" ONE "}]}", false},
         {BASE OBJECTS "]", false},
         {BASE OBJECTS "]} x", false},
         {BASE "\"objects\":1}", false},
@@ -385,14 +586,42 @@ static void test_report(void)
         {"{\"schema\":\"copperline.eval.v1\"}", false}
     };
     for (size_t i = 0U; i < sizeof rows / sizeof rows[0]; ++i) {
-        size_t len = strlen(rows[i].text);
-        memcpy(work.report, rows[i].text, len + 1U);
-        if (cp_board_save_parse(&work, len) != rows[i].good) {
+        int len = snprintf(work.report, sizeof work.report, "%s%s]}", BASE OBJECTS, rows[i].text);
+        if (len < 0 || parse((size_t)len) != rows[i].good) {
+            failures++;
+            printf("FAIL row %lu\n", (unsigned long)i);
+        }
+    }
+    for (size_t i = 0U; i < sizeof reports / sizeof reports[0]; ++i) {
+        size_t len = strlen(reports[i].text);
+        memcpy(work.report, reports[i].text, len + 1U);
+        if (parse(len) != reports[i].good) {
             failures++;
             printf("FAIL report %lu\n", (unsigned long)i);
         }
     }
     check(work.base == 0U, "a refused report has no base");
+}
+
+/* A report cannot have more objects than a batch. */
+static void test_report_size(void)
+{
+    static const char row[] = GOOD ",";
+    const size_t start_len = sizeof BASE OBJECTS - 1U;
+    const size_t most = (size_t)CP_BATCH_MAX_EDITS;
+    memcpy(work.report, BASE OBJECTS, start_len);
+    for (size_t i = 0U; i <= most; ++i) {
+        memcpy(work.report + start_len + i * (sizeof row - 1U), row, sizeof row - 1U);
+    }
+    for (size_t extra = 0U; extra < 2U; ++extra) {
+        const size_t len = start_len + (most + extra) * (sizeof row - 1U) - 1U;
+        char old[3];
+        memcpy(old, work.report + len, sizeof old);
+        memcpy(work.report + len, "]}", sizeof old);
+        check(parse(len + 2U) == (extra == 0U), "the largest report");
+        memcpy(work.report + len, old, sizeof old);
+    }
+    check(work.change_count == most, "the number of the objects");
 }
 
 /* The text of a board with many objects. skip and other name one object. */
@@ -443,6 +672,7 @@ static void undo_many(size_t count, size_t made, bool last)
     changes[0].item = item_of(&digests[0], gone);
     changes[1].action = CP_BATCH_CHANGED;
     changes[1].before = item_of(&digests[0], other).content;
+    changes[1].type_before = CP_NAME_VIA;
     changes[2].action = CP_BATCH_CREATED;
     write_many(count, gone, other);
     digest_many(&digests[1]);
@@ -483,8 +713,14 @@ int main(int argc, char **argv)
     test_preview();
     test_line_endings();
     test_refusals();
+    test_source_changed();
+    test_size();
+    test_state();
     test_difference();
+    test_difference_after_apply();
+    test_difference_type();
     test_report();
+    test_report_size();
     test_digest_undo();
     cp_board_workspace_release(&board);
     printf("%d failures\n", failures);

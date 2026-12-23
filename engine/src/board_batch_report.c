@@ -49,6 +49,8 @@ static void write_object(CpJsonWriter *w, const CpBoardBatch *batch, const CpBat
     cp_json_write_object(w, NULL);
     cp_json_write_text(w, "action", actions[patch->action]);
     cp_json_write_text(w, "type", cp_object_name_text(has_new ? new.type : old.type));
+    /* A turned rectangle becomes a polygon. */
+    cp_json_write_optional(w, "type_before", has_old ? cp_object_name_text(old.type) : "");
     cp_json_write_optional(w, "uuid", uuid);
     cp_json_write_uint(w, "first_edit", patch->edit);
     cp_json_write_uint(w, "last_edit", patch->last);
@@ -134,17 +136,23 @@ static bool read_hash(CpJsonPull *pull, uint64_t *hash)
     return (bool)(cp_hash_format(again, *hash) && cp_text_is(pull->text, again));
 }
 
+static bool is_null(const CpJsonPull *pull)
+{
+    return (bool)(pull->token.kind == CP_JSON_TOKEN_NULL);
+}
+
 /* A hash, or null for an object that is not there. */
 static bool read_state(CpJsonPull *pull, uint64_t *hash, bool *present)
 {
     *hash = 0U;
-    *present = (bool)(pull->token.kind == CP_JSON_TOKEN_STRING);
+    *present = (bool)!is_null(pull);
     return *present ? read_hash(pull, hash) : cp_json_pull_skip(pull);
 }
 
 typedef struct {
     char action[16];
     char type[40];
+    char type_before[40];
     char uuid[CP_OBJECT_UUID_CAP];
     uint64_t before;
     uint64_t after;
@@ -157,14 +165,22 @@ static bool read_text(CpJsonPull *pull, char *out, size_t cap)
     return (bool)(cp_json_pull_string(pull) && cp_copy(out, cap, pull->text));
 }
 
+/* A text that is not empty, or null. out is empty for null. */
+static bool read_optional(CpJsonPull *pull, char *out, size_t cap)
+{
+    return is_null(pull) ? cp_json_pull_skip(pull)
+                         : (bool)(read_text(pull, out, cap) && out[0] != '\0');
+}
+
 static bool read_row_member(CpJsonPull *pull, Row *row, unsigned *seen)
 {
-    static const char *const known[] = {"action", "type", "uuid", "before", "after"};
+    static const char *const known[] = {"action", "type", "uuid", "before", "after",
+                                        "type_before"};
     unsigned at = 0U;
-    while (at < 5U && !cp_text_is(pull->text, known[at])) {
+    while (at < 6U && !cp_text_is(pull->text, known[at])) {
         at++;
     }
-    if (at < 5U && !cp_json_pull_once(pull, seen, 1U << at)) {
+    if (at < 6U && !cp_json_pull_once(pull, seen, 1U << at)) {
         return false;
     }
     if (!cp_json_pull_value(pull)) {
@@ -176,21 +192,42 @@ static bool read_row_member(CpJsonPull *pull, Row *row, unsigned *seen)
     case 1U:
         return read_text(pull, row->type, sizeof row->type);
     case 2U:
-        return pull->token.kind == CP_JSON_TOKEN_STRING
-            ? read_text(pull, row->uuid, sizeof row->uuid) : cp_json_pull_skip(pull);
+        return read_optional(pull, row->uuid, sizeof row->uuid);
     case 3U:
         return read_state(pull, &row->before, &row->has_before);
     case 4U:
         return read_state(pull, &row->after, &row->has_after);
+    case 5U:
+        return read_optional(pull, row->type_before, sizeof row->type_before);
     default:
         return cp_json_pull_skip(pull);
     }
 }
 
+/* The object of a row, with the UUID in the written form. */
+static bool read_item(const Row *row, CpDigestUndo *change)
+{
+    CpDigestItem old;
+    char uuid[CP_OBJECT_UUID_CAP];
+    if (!cp_batch_digest_identity(row->type, row->uuid, &change->item)) {
+        return false;
+    }
+    cp_batch_digest_uuid(&change->item, uuid);
+    change->type_before = change->item.type;
+    if (row->has_before) {
+        if (!cp_batch_digest_identity(row->type_before, row->uuid, &old)) {
+            return false;
+        }
+        change->type_before = old.type;
+    }
+    return (bool)(cp_text_is(row->uuid, uuid)
+                  && row->has_before == (row->type_before[0] != '\0'));
+}
+
 static bool read_row(CpBoardSaveCheck *check)
 {
     CpJsonPull *pull = &check->pull;
-    Row row = {{0}, {0}, {0}, 0U, 0U, false, false};
+    Row row = {{0}, {0}, {0}, {0}, 0U, 0U, false, false};
     unsigned seen = 0U;
     if (check->change_count >= (size_t)CP_BATCH_MAX_EDITS || !cp_json_pull_object(pull)) {
         return false;
@@ -205,8 +242,8 @@ static bool read_row(CpBoardSaveCheck *check)
     while (action < 3U && !cp_text_is(row.action, actions[action])) {
         action++;
     }
-    if (pull->failed || seen != 31U || action == 3U
-        || !cp_batch_digest_identity(row.type, row.uuid, &change->item)
+    if (pull->failed || seen != 63U || action == 3U
+        || !read_item(&row, change)
         || row.has_before != (action != (size_t)CP_BATCH_CREATED)
         || row.has_after != (action != (size_t)CP_BATCH_DELETED)) {
         return false;

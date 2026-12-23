@@ -75,6 +75,7 @@ function(copperline_edit label)
   if(NOT out MATCHES "objects ([0-9]+) different 0" OR CMAKE_MATCH_1 LESS 5)
     cp_fail("${label}: no objects were compared: ${out}")
   endif()
+  set(digest "${digest}" PARENT_SCOPE)
 endfunction()
 
 file(WRITE "${project}/amp.kicad_pro"
@@ -104,6 +105,17 @@ has("(gr_text \"changed by a person\"\n\t\t(at 151 152 0)" "the note of the pers
 has("(start 150 161)" "the track of the person")
 has("(start 150 171)" "the track of Copperline")
 
+# After the apply, the difference has the changes of the person and not those of
+# Copperline. KiCad can write the zones in another order.
+run("difference after the save of KiCad" 0 "${BATCH_EXE}" difference amp)
+cp_assert_match("${out}" "^layout [01]\napplied 1\n$" "no difference after the apply")
+person("(gr_text \"changed by a person\"" "(gr_text \"changed two times\"")
+run("second apply" 4 "${CLI}" eval amp --apply "${digest}")
+cp_json_assert_eq("${out}" "stale_preview" "second apply" error reason)
+run("difference after the apply" 0 "${BATCH_EXE}" difference amp)
+cp_assert_eq("${out}" "changed gr_text ${note}1\nlayout 0\napplied 1\n" "difference after the apply")
+person("(gr_text \"changed two times\"" "(gr_text \"changed by a person\"")
+
 # 4. The person changes the board after the preview. The apply is refused, and
 # the difference has only the change of the person.
 preview("third edit" 0 "move ${note}3 0 1" "limit min_clearance 0.15")
@@ -114,7 +126,7 @@ cp_json_assert_eq("${out}" "stale_preview" "stale apply" error reason)
 file(SHA256 "${board}" after)
 cp_assert_eq("${after}" "${before}" "a stale preview changes nothing")
 run("difference" 0 "${BATCH_EXE}" difference amp)
-cp_assert_eq("${out}" "changed gr_text ${note}1\nlayout 0\n" "difference")
+cp_assert_eq("${out}" "changed gr_text ${note}1\nlayout 0\napplied 0\n" "difference")
 
 # 5. A board with the line endings of Windows keeps them.
 file(READ "${board}" text)

@@ -8,6 +8,7 @@
 #include "json_pull.h"
 #include "preview_binding.h"
 #include "project_files.h"
+#include "project_tx.h"
 #include "toolchain.h"
 
 /* Save a batch of board edits to the project on the disk.
@@ -40,8 +41,6 @@ typedef struct {
     /* The board with the applied batch. */
     const CpBoardWorkspace *board;
     const CpBoardBatch *batch;
-    /* The text of the .kicad_pro file that the plan got, or NULL data. */
-    CpObjectText project_text;
 } CpBoardSaveRequest;
 
 /* The structure is large: give it static storage. */
@@ -64,9 +63,22 @@ typedef struct {
 bool cp_board_save_preview(const CpBoardSaveRequest *request, CpContext *context,
                            CpBoardSave *save, CpError *error);
 
-/* Work storage. The structure is large: give it static storage. */
+/* The two steps of cp_board_save_preview: check the files and make the directory
+ * of the preview, then write its files. Only the tests use them one by one, to
+ * change a file between them. */
+bool cp_board_save_start(const CpBoardSaveRequest *request, CpContext *context,
+                         CpBoardSave *save, CpError *error);
+bool cp_board_save_finish(const CpBoardSaveRequest *request, CpBoardSave *save,
+                          CpError *error);
+
+/* applied is the result of cp_board_save_difference: the project has the changes
+ * of the preview. The rest is work storage. The structure is large: give it
+ * static storage. */
 typedef struct {
+    bool applied;
     CpBoardSave save;
+    CpTxCheckpoint checkpoints[CP_TX_MAX_CHECKPOINTS];
+    CpTxView view;
     CpBoardDigest before;
     CpBoardDigest now;
     CpDigestUndo changes[CP_BATCH_MAX_EDITS];
@@ -77,8 +89,11 @@ typedef struct {
 } CpBoardSaveCheck;
 
 /* Compare the board of the project with the board that a preview started from.
- * project and preview are as for cp_board_save_preview. Use it when an apply is
- * refused with stale_preview. */
+ * If the project has the changes of the preview, compare it with the board of the
+ * preview. So the difference never has the changes of the batch. The checkpoints
+ * of the project tell if the preview was applied, and each one is read, so many
+ * checkpoints take time. project and preview are as for cp_board_save_preview.
+ * Use it when an apply is refused with stale_preview. */
 bool cp_board_save_difference(const char *project, const char *preview,
                               CpContext *context, CpBoardSaveCheck *check,
                               CpBoardDifference *difference, CpError *error);

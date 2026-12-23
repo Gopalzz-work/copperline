@@ -345,7 +345,8 @@ static void take_back(CpBoardDigest *digest, const CpDigestUndo *changes, size_t
             CpDigestItem *item = &digest->items[changes[i].at];
             item->content = changes[i].before;
             /* No object has this type. */
-            item->type = changes[i].action == CP_BATCH_CREATED ? CP_NAME_COUNT : item->type;
+            item->type = changes[i].action == CP_BATCH_CREATED ? CP_NAME_COUNT
+                                                               : changes[i].type_before;
         }
     }
     for (size_t i = 0U; i < digest->count; ++i) {

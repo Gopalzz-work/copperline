@@ -580,7 +580,7 @@ static int save_batch(char **argv)
     CpError error;
     CpBoardWorkspace board;
     CpBatchRequest request = {&board, 0U, &info, edits, 0U, {project, 0U}};
-    CpBoardSaveRequest place = {argv[2], NULL, &toolchain, &board, &batch, {project, 0U}};
+    CpBoardSaveRequest place = {argv[2], NULL, &toolchain, &board, &batch};
     cp_error_clear(&error);
     (void)snprintf(path[0], CP_PATH_CAP, "%s/%s.kicad_pcb", argv[2], argv[3]);
     (void)snprintf(path[1], CP_PATH_CAP, "%s/%s.kicad_pro", argv[2], argv[3]);
@@ -596,7 +596,6 @@ static int save_batch(char **argv)
     request.base = board.hash;
     request.edit_count = read_script(argv[4]);
     request.project.len = read_file(path[1], project, sizeof project);
-    place.project_text = request.project;
     cp_board_batch_init(&batch, memory, sizeof memory);
     if (!cp_board_batch_plan(&batch, &request, &error)
         || !cp_board_batch_apply(&batch, &board, &info, &error)
@@ -623,7 +622,7 @@ static int print_difference(const char *directory)
         printf("%s %s %s\n", actions[change->action], cp_object_name_text(change->type),
                change->uuid);
     }
-    printf("layout %d\n", (int)difference.only_layout);
+    printf("layout %d\napplied %d\n", (int)difference.only_layout, (int)check.applied);
     return 0;
 }
 
