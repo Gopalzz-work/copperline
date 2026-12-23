@@ -1,0 +1,102 @@
+# Hand-written connectivity of fixtures/connectivity-mini, from the drawing.
+# junction|<sheet file>|<x> <y>|<uuid>   Every connection dot in the file.
+# net|<name>|<pins>                      Every net. The name * is for an automatic name.
+# value|<reference>|<value>              Every placed part, with its resolved value.
+#
+# Root sheet: a T with a dot, a crossing with a dot, a T without a dot
+# (STEM stays separate from BAR), a crossing without a dot, and a T of three
+# split wires with a dot and no label.
+junction|connectivity-mini.kicad_sch|38.1 25.4|000000b1-0000-4000-8000-000000000003
+junction|connectivity-mini.kicad_sch|76.2 25.4|000000b1-0000-4000-8000-00000000000d
+junction|connectivity-mini.kicad_sch|190.5 25.4|000000b1-0000-4000-8000-000000000030
+net|/TEE|TP1.1 TP2.1 TP3.1
+net|/CROSS|TP4.1 TP5.1 TP6.1 TP7.1
+net|/BAR|TP8.1 TP9.1
+net|/STEM|TP10.1
+net|/OVER|TP11.1 TP12.1
+net|/UNDER|TP13.1 TP14.1
+net|*|TP15.1 TP16.1 TP17.1
+# channel.kicad_sch is used by the sheets Channel A, Channel B and Channel C.
+junction|channel.kicad_sch|63.5 50.8|000000b1-0000-4000-8000-000000000049
+junction|channel.kicad_sch|50.8 50.8|000000b1-0000-4000-8000-00000000004e
+junction|channel.kicad_sch|63.5 78.74|000000b1-0000-4000-8000-000000000053
+net|/DRIVE_A|R101.1 R111.1 TP101.1 TP111.1 TP21.1
+net|/DRIVE_B|R201.1 R211.1 TP201.1 TP211.1 TP22.1
+net|/DRIVE_C|R301.1 R311.1 TP23.1 TP301.1 TP311.1
+net|/Channel A/MID|R101.2 R102.1 R121.1 TP121.1
+net|/Channel B/MID|R201.2 R202.1 R221.1 TP221.1
+net|/Channel C/MID|R301.2 R302.1 R321.1 TP321.1
+net|/Channel A/RETURN|R102.2 TP102.1
+net|/Channel B/RETURN|R202.2 TP202.1
+net|/Channel C/RETURN|R302.2 TP302.1
+# nested/tap.kicad_sch is used by the sheets Tap 1 and Tap 2 of every channel.
+junction|nested/tap.kicad_sch|63.5 50.8|000000b1-0000-4000-8000-000000000061
+junction|nested/tap.kicad_sch|63.5 76.2|000000b1-0000-4000-8000-000000000069
+net|/Channel A/Tap 1/NODE|R111.2 TP112.1 TP113.1 TP114.1
+net|/Channel A/Tap 2/NODE|R121.2 TP122.1 TP123.1 TP124.1
+net|/Channel B/Tap 1/NODE|R211.2 TP212.1 TP213.1 TP214.1
+net|/Channel B/Tap 2/NODE|R221.2 TP222.1 TP223.1 TP224.1
+net|/Channel C/Tap 1/NODE|R311.2 TP312.1 TP313.1 TP314.1
+net|/Channel C/Tap 2/NODE|R321.2 TP322.1 TP323.1 TP324.1
+value|TP1|P1
+value|TP2|P2
+value|TP3|P3
+value|TP4|P4
+value|TP5|P5
+value|TP6|P6
+value|TP7|P7
+value|TP8|P8
+value|TP9|P9
+value|TP10|P10
+value|TP11|P11
+value|TP12|P12
+value|TP13|P13
+value|TP14|P14
+value|TP15|P15
+value|TP16|P16
+value|TP17|P17
+value|TP21|P21
+value|TP22|P22
+value|TP23|P23
+value|R101|10k
+value|R102|1k
+value|TP101|IN
+value|TP102|RET
+value|R111|2k2
+value|TP111|SENSE
+value|TP112|N1
+value|TP113|N2
+value|TP114|N3
+value|R121|2k2
+value|TP121|SENSE
+value|TP122|N1
+value|TP123|N2
+value|TP124|N3
+value|R201|22k
+value|R202|1k
+value|TP201|IN
+value|TP202|RET
+value|R211|2k2
+value|TP211|SENSE
+value|TP212|N1
+value|TP213|N2
+value|TP214|N3
+value|R221|2k2
+value|TP221|SENSE
+value|TP222|N1
+value|TP223|N2
+value|TP224|N3
+value|R301|47k
+value|R302|1k
+value|TP301|IN
+value|TP302|RET
+value|R311|2k2
+value|TP311|SENSE
+value|TP312|N1
+value|TP313|N2
+value|TP314|N3
+value|R321|2k2
+value|TP321|SENSE
+value|TP322|N1
+value|TP323|N2
+value|TP324|N3

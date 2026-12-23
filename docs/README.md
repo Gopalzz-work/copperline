@@ -11,7 +11,10 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I inspect a KiCad project and read the result? | [Inspection CLI](inspect-cli.md) |
 | How do I copy or edit a KiCad project without losing bytes? | [Round-trip CLI](roundtrip-cli.md) |
 | How do I define, question and check engineering requirements? | [Requirements validation](requirements.md) |
+| Can I write a circuit in TSX? | [Optional tscircuit adapter](tscircuit-adapter.md) |
 | How do I check a part, its pins and its footprint against the installed libraries? | [Part evidence](part-evidence.md) |
+| How do I compare a build with saved stock data? | [Stock check](stock-check.md) |
+| How do I use a reviewed reference circuit and check its instances? | [Reference circuits](reference-circuits.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | How do I use datasheets.md for part evidence? | [Part evidence from datasheets.md](datasheets-md.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
@@ -39,7 +42,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 - [Professional checks](research/professional-checks.md) gives primary sources, a worked power supply example and the proposed tscircuit trial. The [trial results](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md#evidence-and-limitations) document what was tested.
 - [KiCad kit comparison](research/kicad-kit.md) identifies reusable behaviours, failure cases and differences from the existing kit.
 
-The specification defines required behaviour. The architecture defines how to achieve it. Research notes are supporting evidence. The TSX evaluation, library selection and performance measurements are still open.
+The specification defines required behaviour. The architecture defines how to achieve it. Research notes are supporting evidence. The [TSX evaluation](tscircuit-adapter.md#recommendation) recommends an optional adapter and needs a human decision. Library selection and performance measurements are still open.
 
 ## History
 

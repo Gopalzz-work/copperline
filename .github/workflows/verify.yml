@@ -91,7 +91,7 @@ jobs:
             fi
           }
           set +e
-          ./checker/c-cpp local --project . --json \
+          CTEST_PARALLEL_LEVEL=3 ./checker/c-cpp local --project . --json \
             > "$json" 2> local-portable.err
           status=$?
           set -e
@@ -123,7 +123,7 @@ jobs:
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c json_scan.c circuit_json.c circuit_graph.c \
             circuit_inspect.c circuit_report.c report.c text.c \
-            requirements.c requirements_units.c requirements_eval.c \
+            roundtrip.c requirements.c requirements_units.c requirements_eval.c \
             requirements_trace.c requirements_json.c \
             requirements_operation.c requirements_report.c \
             requirements_cli.c \
@@ -132,7 +132,13 @@ jobs:
             part_resolve.c part_report.c part_cli.c \
             requirements_input.c sink.c mcp_message.c mcp_path.c \
             mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
-            mcp_cli.c part_import_input.c part_import_convert.c \
+            mcp_cli.c stock_time.c stock_record.c stock_live.c \
+            stock_check.c stock_report.c stock_cli.c \
+            reference_math.c reference_json.c reference_pattern.c \
+            reference_design.c reference_check.c reference_binding.c \
+            reference_run.c reference_report.c reference_circuit.c \
+            reference_cli.c \
+            part_import_input.c part_import_convert.c \
             part_import_compare.c part_import.c part_import_report.c \
             part_import_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
@@ -158,7 +164,10 @@ jobs:
             installed_external_tool_failure \
             installed_subprocess_capture installed_temp_confinement \
             installed_settings installed_roundtrip_synthetic \
-            installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
+            installed_roundtrip_upgrade_synthetic \
+            installed_roundtrip_shared_sheets \
+            installed_roundtrip_line_endings \
+            installed_roundtrip_integrity installed_posix_descriptors \
             unit_cmake_config unit_posix_faults \
             installed_requirements_cli unit_json_scan unit_requirements \
             unit_requirements_json unit_requirements_operation \
@@ -167,7 +176,10 @@ jobs:
             unit_part_record unit_part_library installed_part_evidence \
             installed_part_review \
             unit_mcp unit_mcp_server installed_mcp \
-            installed_mcp_session unit_part_import \
+            installed_mcp_session unit_stock installed_stock \
+            unit_reference installed_reference installed_reference_parts \
+            installed_reference_review \
+            unit_part_import \
             installed_part_import; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
@@ -480,9 +492,36 @@ jobs:
             evidence/production/
           if-no-files-found: error
 
+  authoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+      CANDIDATE_REVISION: >-
+        ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Install the pinned packages without package scripts
+        run: npm ci --ignore-scripts --prefix adapters/tscircuit
+      - name: Test the optional tscircuit adapter in isolation
+        run: bash .github/checks/authoring.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: authoring
+          path: evidence/authoring/
+          if-no-files-found: error
+
   required:
     name: Copperline required checks
-    needs: [portable, engine, windows, engineering, production]
+    needs: [portable, engine, windows, engineering, production, authoring]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -494,9 +533,11 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           ENGINEERING: ${{ needs.engineering.result }}
           PRODUCTION: ${{ needs.production.result }}
+          AUTHORING: ${{ needs.authoring.result }}
         run: |
           test "$PORTABLE" = success
           test "$ENGINE" = success
           test "$WINDOWS" = success
           test "$ENGINEERING" = success
           test "$PRODUCTION" = success
+          test "$AUTHORING" = success

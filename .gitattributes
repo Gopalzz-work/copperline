@@ -6,5 +6,8 @@
 *.yml text eol=lf
 # Keep fixture bytes stable across platforms for library fingerprints and snapshots.
 fixtures/** -text
-# The part-import seeds have a separator line, so their line ends must not change.
-engine/fuzz/corpus/part-import/** -text
+# These fixtures contain CRLF and mixed line endings on purpose.
+fixtures/line-endings/** whitespace=cr-at-eol,-trailing-space
+# Keep saved parser inputs byte-identical, so a replay tests the same input on all hosts.
+engine/fuzz/corpus/** -text
+reference-circuits/** -text

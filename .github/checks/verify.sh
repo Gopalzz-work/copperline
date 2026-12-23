@@ -24,9 +24,14 @@ show_ctest_state() {
   {
     echo "--- CTest state ---"
     awk '
-      /^ *Start +[0-9]+: / { running = $0; sub(/^ */, "", running) }
+      /^ *Start +[0-9]+: / {
+        text = $0; sub(/^ */, "", text)
+        number = text; sub(/^Start +/, "", number); sub(/:.*/, "", number)
+        order[++started] = number; running[number] = text
+      }
       /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
-        running = ""; done++
+        number = $0; sub(/^[^#]*#/, "", number); sub(/:.*/, "", number)
+        delete running[number]; done++
         if (match($0, /[0-9.]+ sec/)) {
           seconds += substr($0, RSTART, RLENGTH - 4)
         }
@@ -38,7 +43,8 @@ show_ctest_state() {
         for (i = 1; i <= bad && i <= 20; i++) print "failed: " failed[i]
         if (summary != "") print summary
         else print "CTest stopped without a summary (time limit or crash)."
-        if (running != "") print "running at the end: " running
+        for (i = 1; i <= started; i++)
+          if (order[i] in running) print "running at the end: " running[order[i]]
       }' "$log" | cut -c1-200
     echo "slowest tests (seconds):"
     sed -nE 's/^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: +([A-Za-z0-9_]+).* ([0-9.]+) sec.*/\2 \1/p' \
@@ -125,6 +131,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c \
   platform/list_common.c platform/interrupt.c platform/win32.c \
@@ -169,6 +180,17 @@ test -f engine/tests/mcp_feeder.cmake
 test -f engine/tests/mcp_hanging.cmake
 test -f engine/tests/case_mcp.cmake
 test -f engine/tests/case_mcp_session.cmake
+test -f engine/tests/test_stock.c
+test -f engine/tests/case_stock.cmake
+test -f fixtures/stock/request.json
+test -f engine/tests/test_reference.c
+test -f engine/tests/fuzz_reference.c
+test -f engine/tests/reference_helpers.cmake
+test -f engine/tests/case_reference.cmake
+test -f engine/tests/case_reference_parts.cmake
+test -f engine/tests/case_reference_review.cmake
+test -f reference-circuits/adjustable-linear-regulator/circuit.json
+test -f fixtures/reference-circuits/buffered-divider.json
 test -f fixtures/part-evidence/records/dual-amplifier.json
 test -f fixtures/part-evidence/stock/lm358-soic8.json
 test -f fixtures/part-evidence/share/kicad/template/sym-lib-table
@@ -204,9 +226,12 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log
+# One after the other, the tests need more than the 300 second limit of the
+# checker when KiCad is installed. Each test has its own work directory.
+parallel_level="${CTEST_PARALLEL_LEVEL:-3}"
 local_start=$SECONDS
 set +e
-./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
+CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
 local_status=$?
 set -e
 echo "c-cpp local: $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
@@ -231,7 +256,7 @@ if [[ ! -f "$normal_log" || ! -f "$test_log" ]]; then
 fi
 for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   json_scan.c circuit_json.c circuit_graph.c circuit_inspect.c \
-  circuit_report.c report.c text.c \
+  circuit_report.c report.c text.c roundtrip.c \
   requirements.c requirements_units.c requirements_eval.c \
   requirements_trace.c requirements_json.c requirements_operation.c \
   requirements_report.c requirements_cli.c \
@@ -239,6 +264,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c; do
   if ! grep -q "engine/src/$src" "$normal_log"; then
@@ -261,14 +291,20 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_roundtrip_integrity \
+  unit_cmake_config \
   installed_requirements_cli unit_json_scan unit_requirements \
   unit_requirements_json unit_requirements_operation unit_requirements_cli \
   unit_requirements_fixtures unit_requirements_operation_fixtures \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session unit_part_import installed_part_import)
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import)
 case "$(uname -s)" in
   Linux|Darwin) required_cases+=(installed_posix_descriptors unit_posix_faults) ;;
 esac
@@ -299,6 +335,11 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   part_match.c part_binding.c part_search.c part_resolve.c part_report.c \
   part_cli.c requirements_input.c sink.c mcp_message.c mcp_path.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
+  stock_time.c stock_record.c stock_live.c \
+  stock_check.c stock_report.c stock_cli.c \
+  reference_math.c reference_json.c reference_pattern.c reference_design.c \
+  reference_check.c reference_binding.c reference_run.c reference_report.c \
+  reference_circuit.c reference_cli.c \
   part_import_input.c part_import_convert.c part_import_compare.c \
   part_import.c part_import_report.c part_import_cli.c; do
   grep -q "engine/src/$src" build/verify/compile_commands.json
@@ -409,7 +450,8 @@ cmp "$work/circuit.sha256.before" "$work/circuit.sha256.after"
 junit="$(native_dir "$PWD/evidence/production")/junit.xml"
 binding_src="$PWD/build/verify/test-evidence/installed-executable.sha256"
 rm -f -- "$binding_src"
-ctest --test-dir build/verify --no-tests=error --output-on-failure \
+CTEST_PARALLEL_LEVEL="$parallel_level" \
+  ctest --test-dir build/verify --no-tests=error --output-on-failure \
   --output-junit "$junit"
 if [[ ! -f "$binding_src" ]]; then
   echo "CTest did not record the tested executable binding: $binding_src" >&2
@@ -445,7 +487,7 @@ gate_result="$(native_dir "$PWD/evidence/production")/gate.json"
 cmake -DMODE=record -DEXE="$(native_path "$retained_exe")" -DREPORT="$junit" \
   -DBINDING="$(native_path "$evidence_binding")" \
   -DMANIFEST="$manifest" -DREVISION="$expected_revision" \
-  -DCOMMAND_TEXT="ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
+  -DCOMMAND_TEXT="CTEST_PARALLEL_LEVEL=$parallel_level ctest --test-dir build/verify --no-tests=error --output-on-failure --output-junit evidence/production/junit.xml" \
   -P .github/checks/production-evidence.cmake
 cmake -DMODE=check -DMANIFEST="$manifest" \
   -DEXPECTED_REVISION="$expected_revision" -DRESULT="$gate_result" \
@@ -461,7 +503,7 @@ cmake -DMANIFEST="$manifest" -DEXPECTED_REVISION="$expected_revision" \
   -DGATE_SCRIPT="$gate_script" \
   -DSUMMARY_COMMAND="$proof_command" \
   -P .github/checks/production-evidence-test.cmake
-jq -e '.ok and (.cases | length) == 14 and
+jq -e '.ok and (.cases | length) == 16 and
   ([.cases[] | select(.passed != true)] | length) == 0 and
   ([.cases[] | select(.name == "missing_executable" and .reason == "missing_executable")] | length) == 1 and
   ([.cases[] | select(.name == "zero_tests" and .reason == "zero_tests")] | length) == 1 and
@@ -469,6 +511,8 @@ jq -e '.ok and (.cases | length) == 14 and
   ([.cases[] | select(.name == "missing_requirements_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_part_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_mcp_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_stock_case" and .reason == "missing_mandatory_case")] | length) == 1 and
+  ([.cases[] | select(.name == "missing_reference_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "missing_import_case" and .reason == "missing_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "skipped_mandatory_case" and .reason == "skipped_mandatory_case")] | length) == 1 and
   ([.cases[] | select(.name == "failed_case" and .reason == "failed_case")] | length) == 1 and
