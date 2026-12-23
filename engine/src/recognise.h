@@ -105,7 +105,8 @@ typedef struct {
     bool high;   /* A gate driver with an output for a high transistor. */
     bool floating; /* The same, and no pin with a name such as "SW" or "OUT". */
     bool drives;   /* It has an output for the gate of a transistor. */
-    bool gated;    /* A pin "G" and few different pin names, as a transistor. */
+    bool gated;    /* A transistor with a pin "G". */
+    bool named;    /* The same, with the names of a source and a drain. */
 } CpRecogPart;
 
 /* What was examined. A board without parts or nets gives no match, and these

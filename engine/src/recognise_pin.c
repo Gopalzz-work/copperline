@@ -4,8 +4,6 @@
 
 #include <string.h>
 
-enum { TRANSISTOR_NAMES = 12 };
-
 /* The pins of the parts: what each pin does, and which pin of a part is the
  * correct one if several pins have the same function. */
 
@@ -39,36 +37,8 @@ static bool is_power_return(const CpRcCircuit *c, uint32_t pad)
 /* The names of the pins whose function the other pins of the part show. */
 static const char emitters[] = " E# EMITTER# PS# C2E1 D2S1 ";
 static const char driver_sources[] = " DS# KS# SS# SK# KE# EK# KELVIN* ";
+static const char collectors[] = " C# COLLECTOR# ";
 static const char returns[] = " OUT~ BRIDGE~ ";
-
-/* True if the part has a pin "G" and few different pin names. The number of its pads
- * does not show a transistor: a package can have many pads for one pin, and pads
- * without a number for the paste. */
-static bool is_gated(const CpRcCircuit *c, uint32_t part)
-{
-    char seen[TRANSISTOR_NAMES][CP_NAME_CAP];
-    char name[CP_NAME_CAP];
-    size_t count = 0U;
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    if (cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) == CP_BOARD_NONE) {
-        return false;
-    }
-    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
-        bool known = false;
-        cp_rc_pad_function(c, pad, name);
-        for (size_t i = 0U; i < count; ++i) {
-            known = (bool)(known || strcmp(seen[i], name) == 0);
-        }
-        if (!known && count == (size_t)TRANSISTOR_NAMES) {
-            return false;
-        }
-        if (!known) {
-            cp_rc_pad_function(c, pad, seen[count]);
-            count++;
-        }
-    }
-    return true;
-}
 
 /* The function of a pin of a transistor with a gate. The emitter is the return of
  * its gate, as a source. A fast transistor can have a source pin only for its
@@ -84,7 +54,8 @@ static uint32_t transistor_bits(const CpRcCircuit *c, uint32_t pad)
     if (cp_rc_name_has(name, driver_sources) || strcmp(name, "S_K") == 0 || strcmp(name, "E_K") == 0) {
         return (uint32_t)CP_RC_PIN_DRIVER_SOURCE;
     }
-    return cp_rc_name_has(name, emitters) ? (uint32_t)CP_RC_PIN_SOURCE : 0U;
+    return (cp_rc_name_has(name, emitters) ? (uint32_t)CP_RC_PIN_SOURCE : 0U)
+        | (cp_rc_name_has(name, collectors) ? (uint32_t)CP_RC_PIN_DRAIN : 0U);
 }
 
 /* True if the part has a pin with a name from each list, on two different nets. */
@@ -164,7 +135,8 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         c->r->pins[pad] = read_bits(c, pad);
     }
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
-        c->r->parts[part].gated = is_gated(c, part);
+        c->r->parts[part].gated = (bool)(cp_rc_reference_has(c, part, " Q ")
+            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) != CP_BOARD_NONE);
     }
     for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
         if (is_power_return(c, pad)) {
@@ -173,6 +145,9 @@ void cp_rc_circuit_read_pins(CpRcCircuit *c)
         c->r->pins[pad] |= transistor_bits(c, pad);
     }
     for (uint32_t part = 0U; part < c->board->counts.footprints; ++part) {
+        c->r->parts[part].named = (bool)(c->r->parts[part].gated
+            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SOURCE, 0U) != CP_BOARD_NONE
+            && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRAIN, 0U) != CP_BOARD_NONE);
         mark_mains(c, part);
         c->r->parts[part].high = has_high_output(c, part);
         if (c->r->parts[part].high) {

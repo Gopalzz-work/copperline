@@ -2053,7 +2053,8 @@ const RecogniseCase recognise_circuits[] = {
      ".3|S|passive|GND|2540|0\n.4|S|passive|GND|3810|0\n.5|D|passive|SW|2540|9000\n"
      "C1|C|1u\n.1||passive|+400V\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n"
      ".2||passive|GND\nC4|C|1n\n.1||passive|SW\n.2||passive|GND\nC3|C|1u\n.1||passive|VB\n"
-     ".2||passive|KH\nJ1|Conn|M\n.1|P|passive|SW\n",
+     ".2||passive|KH\nC5|C|1n\n.1||passive|KH\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
      "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
     {"isolated gate driver and a transistor with a source pin for the driver",
      "U1|SO16|1EDI20I12AF\n.1|VCC1|power_in|+5V|0|0\n.2|IN+|input|P|0|1270\n"
@@ -2217,7 +2218,7 @@ const RecogniseCase recognise_circuits[] = {
     {"transistor at a supply with another pin at ground",
      "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
      ".6|IN+|input|PWM\nQ1|TO-252-5|PMOS\n.1|G|input|G\n.2|D|passive|LOAD\n"
-     ".3|S|passive|+24V\n.4|TEMP|passive|GND\nC1|C|1u\n.1||passive|+12V\n.2||passive|GND\n"
+     ".3|S|passive|+24V\n.4|SENSE|passive|GND\nC1|C|1u\n.1||passive|+12V\n.2||passive|GND\n"
      "C2|C|1u\n.1||passive|+24V\n.2||passive|GND\n",
      "gate_driver U1;decoupling U1;"},
     {"transistor with a pin that measures its current",
@@ -2251,11 +2252,210 @@ const RecogniseCase recognise_circuits[] = {
      ".7|VO1|output|TXI|6000|1270\n.8|VDDB|power_in|+3V3_ISO|6000|0\n"
      "J1|Conn|A\n.1|1|passive|+3V3\n.2|2|passive|GND\nJ2|Conn|B\n.1|1|passive|+3V3_ISO\n"
      ".2|2|passive|GND_ISO\n",
-     "isolation U1;?decoupling U1;?decoupling U1;"}
+     "isolation U1;?decoupling U1;?decoupling U1;"},
+    {"transistor with a thermistor pin at ground and a shunt",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
+     ".6|IN+|input|PWM\nC9|C|1u\n.1||passive|+12V\n.2||passive|GND\nQ1|MODULE|IGBT\n"
+     ".1|G|input|G\n.2|C|passive|SWN\n.3|E|passive|SHN\n.4|NTC1|passive|TEMP\n"
+     ".5|NTC2|passive|GND\nR1|R_2512|5m\n.1||passive|SHN\n.2||passive|GND\n",
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"transistor with a diode at ground in its package and a shunt",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
+     ".6|IN+|input|PWM\nC9|C|1u\n.1||passive|+12V\n.2||passive|GND\nQ1|SOT-563|FDFMA2N\n"
+     ".1|A|passive|GND\n.2|NC|no_connect|\n.3|D|passive|SWN\n.4|S|passive|SHN\n"
+     ".5|G|input|G\n.6|K|passive|SWN\nR1|R_2512|50m\n.1||passive|SHN\n.2||passive|GND\n",
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"controller with a P transistor, its diode at ground and a shunt",
+     "U1|MSOP-8|LM3489\n.1|ISENSE|input|SNS\n.2|GND|power_in|GND\n.3|EN|input|+12V\n"
+     ".4|FB|input|FB\n.5|ADJ|input|ADJ\n.6|PGND|power_in|GND\n.7|PGATE|output|G\n"
+     ".8|VIN|power_in|+12V\nR4|R|24k\n.1||passive|ADJ\n.2||passive|+12V\nR5|R|100\n"
+     ".1||passive|SNS\n.2||passive|SHN\nQ1|MLP-6|FDFMA2P853\n.1|A|passive|GND\n"
+     ".2|NC|no_connect|\n.3|D|passive|SW\n.4|S|passive|SHN\n.5|G|input|G\n"
+     ".6|K|passive|SW\nR1|R_2512|50m\n.1||passive|SHN\n.2||passive|+12V\nL1|L|10u\n"
+     ".1||passive|SW\n.2||passive|+3V3\nC1|C|10u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|22u\n.1||passive|+3V3\n.2||passive|GND\nR2|R|10k\n.1||passive|+3V3\n"
+     ".2||passive|FB\nR3|R|4k7\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;sense_resistor R1;decoupling U1;"},
+    {"half-bridge module with a thermistor pin at ground and a shunt",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|MODULE|IGBT_HB\n.1|C1|passive|HVDC\n.2|G1|input|HO\n"
+     ".4|E1/C2|passive|SW\n.5|G2|input|LO\n.7|E2|passive|SHN\n.8|T1|passive|TEMP\n"
+     ".9|T2|passive|GND\nR1|R_2512|5m\n.1||passive|SHN\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"step-up converter whose driver source has another ground net and a shunt",
+     "U1|SOIC-8W|UCC5350\n.1|VCC1|power_in|+3V3\n.2|IN+|input|PWM\n.3|IN-|input|GND\n"
+     ".4|GND1|power_in|GND\n.5|VCC2|power_in|+15V_DRV\n.6|OUTH|output|OH\n"
+     ".7|OUTL|output|OL\n.8|VEE2|power_in|GND_DRV\nR1|R|5\n.1||passive|OH\n.2||passive|G\n"
+     "R2|R|2\n.1||passive|OL\n.2||passive|G\nQ1|TO-247-4|C3M0065\n.1|D|passive|DR\n"
+     ".2|S|passive|SHN\n.3|S_K|passive|GND_DRV\n.4|G|input|G\nR3|R|5m\n.1||passive|SHN\n"
+     ".2||passive|PGND\nL1|L|200u\n.1||passive|+48V\n.2||passive|DR\nD1|TO-220|C3D\n"
+     ".1|K|passive|+400V\n.2|A|passive|DR\nC1|C|470u\n.1||passive|+400V\n"
+     ".2||passive|PGND\nC2|C|1u\n.1||passive|+48V\n.2||passive|PGND\nC3|C|1u\n"
+     ".1||passive|+15V_DRV\n.2||passive|GND_DRV\nC4|C|1u\n.1||passive|+3V3\n"
+     ".2||passive|GND\n",
+     "converter L1;gate_driver U1;?sense_resistor R3;decoupling U1;decoupling U1;"},
+    {"three-phase module with a shunt and a thermistor",
+     "Q1|Converter_DCDC:X|FS25R12W1T7\n.EU|EU|passive|SHU\n.EV|EV|passive|SHU\n"
+     ".EW|EW|passive|SHU\n.G1|G1|passive|HO1\n.G2|G2|passive|LO1\n.G3|G3|passive|HO2\n"
+     ".G4|G4|passive|LO2\n.G5|G5|passive|HO3\n.G6|G6|passive|LO3\n.P|P|passive|HVDC\n"
+     ".T1|T1|passive|TEMP\n.T2|T2|passive|VTH\n.U|U|passive|PHU\n.V|V|passive|PHV\n"
+     ".W|W|passive|PHW\nR1|R_2512|10m\n.1||passive|SHU\n.2||passive|GND\nC11|C|1u\n"
+     ".1||passive|VB1\n.2||passive|PHU\nC12|C|1u\n.1||passive|VB2\n.2||passive|PHV\n"
+     "C13|C|1u\n.1||passive|VB3\n.2||passive|PHW\nU9|SOIC-28|IR2136\n"
+     ".1|VCC|power_in|+15V\n.12|VSS|power_in|GND\n.13|COM|power_in|GND\n"
+     ".20|VB1|passive|VB1\n.21|HO1|output|HO1\n.22|VS1|passive|PHU\n.23|LO1|output|LO1\n"
+     ".24|HIN1|input|h1\n.25|LIN1|input|l1\n.26|VB2|passive|VB2\n.27|HO2|output|HO2\n"
+     ".28|VS2|passive|PHV\n.29|LO2|output|LO2\n.30|HIN2|input|h2\n.31|LIN2|input|l2\n"
+     ".32|VB3|passive|VB3\n.33|HO3|output|HO3\n.34|VS3|passive|PHW\n.35|LO3|output|LO3\n"
+     ".36|HIN3|input|h3\n.37|LIN3|input|l3\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|Conn|M\n.1|1|passive|PHU\n"
+     ".2|2|passive|PHV\n.3|3|passive|PHW\nR9|R|10k\n.1||passive|+15V\n.2||passive|TEMP\n",
+     "?converter PHU;?converter PHV;?converter PHW;?converter TEMP;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?sense_resistor R1;decoupling U9;"},
+    {"three-phase module with a thermistor at ground",
+     "Q1|Converter_DCDC:X|FS25R12W1T7\n.EU|EU|passive|SHU\n.EV|EV|passive|SHV\n"
+     ".EW|EW|passive|SHW\n.G1|G1|passive|HO1\n.G2|G2|passive|LO1\n.G3|G3|passive|HO2\n"
+     ".G4|G4|passive|LO2\n.G5|G5|passive|HO3\n.G6|G6|passive|LO3\n.P|P|passive|HVDC\n"
+     ".T1|T1|passive|TEMP\n.T2|T2|passive|GND\n.U|U|passive|PHU\n.V|V|passive|PHV\n"
+     ".W|W|passive|PHW\nR1|R_2512|10m\n.1||passive|SHU\n.2||passive|GND\nC11|C|1u\n"
+     ".1||passive|VB1\n.2||passive|PHU\nR2|R_2512|10m\n.1||passive|SHV\n.2||passive|GND\n"
+     "C12|C|1u\n.1||passive|VB2\n.2||passive|PHV\nR3|R_2512|10m\n.1||passive|SHW\n"
+     ".2||passive|GND\nC13|C|1u\n.1||passive|VB3\n.2||passive|PHW\nU9|SOIC-28|IR2136\n"
+     ".1|VCC|power_in|+15V\n.12|VSS|power_in|GND\n.13|COM|power_in|GND\n"
+     ".20|VB1|passive|VB1\n.21|HO1|output|HO1\n.22|VS1|passive|PHU\n.23|LO1|output|LO1\n"
+     ".24|HIN1|input|h1\n.25|LIN1|input|l1\n.26|VB2|passive|VB2\n.27|HO2|output|HO2\n"
+     ".28|VS2|passive|PHV\n.29|LO2|output|LO2\n.30|HIN2|input|h2\n.31|LIN2|input|l2\n"
+     ".32|VB3|passive|VB3\n.33|HO3|output|HO3\n.34|VS3|passive|PHW\n.35|LO3|output|LO3\n"
+     ".36|HIN3|input|h3\n.37|LIN3|input|l3\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|Conn|M\n.1|1|passive|PHU\n"
+     ".2|2|passive|PHV\n.3|3|passive|PHW\nR9|R|10k\n.1||passive|+15V\n.2||passive|TEMP\n",
+     "?converter PHU;?converter PHV;?converter PHW;?converter SHU;?converter SHV;?converter SHW;?converter TEMP;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?gate_driver U9;?sense_resistor R1;?sense_resistor R2;?sense_resistor R3;decoupling U9;"},
+    {"high transistor with a pin for the current at ground",
+     "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|SW\n.3|VB|passive|B\n"
+     ".4|GND|power_in|GND\nQ1|MODULE|NMOS\n.1|G|input|G\n.2|D|passive|+48V\n"
+     ".3|S|passive|SW\n.4|SENSE|passive|GND\n"
+     "C1|C|1u\n.1||passive|+48V\n.2||passive|GND\nJ1|Conn|X\n.1||passive|SW\n",
+     "gate_driver U1;"},
+    {"dual transistor whose other source is at ground",
+     "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|VSX\n.3|VB|passive|B\n"
+     ".4|GND|power_in|GND\n.5|HIN|input|PWM\nQ1|SO8|DUAL\n.1|S1|passive|LOADA|0|0\n"
+     ".2|G1|input|G|0|1270\n.3|S2|passive|GND|0|2540\n.4|G2|input|GB|0|3810\n"
+     ".5|D2|passive|XB|5000|3810\n.7|D1|passive|+48V|5000|1270\nR2|R|1k\n.1||passive|GB\n"
+     ".2||passive|PWM\nC3|C|1u\n.1||passive|B\n.2||passive|VSX\nJ1|Conn|X\n"
+     ".1||passive|LOADA\n.2||passive|VSX\n",
+     "gate_driver U1;"},
+    {"transistor with a shunt and a pin for the current at ground",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
+     ".6|IN+|input|PWM\nQ1|TO-263-5|N\n.1|G|input|G\n.2|SENSE|passive|GND\n"
+     ".3|D|passive|LOAD\n.4|S|passive|SHN\nR1|R_2512|5m\n.1||passive|SHN\n"
+     ".2||passive|GND\nC1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"transistor with a pin for the current and no return pin",
+     "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|VSX\n.3|VB|passive|B\n"
+     ".4|GND|power_in|GND\n.5|HIN|input|PWM\n.6|CS|input|CSN\nQ1|TO-263-5|SENSEFET\n"
+     ".1|G|input|G\n.2|SENSE|passive|CSN\n.3|D|passive|+48V\n.4|S|passive|LOAD\nR2|R|100\n"
+     ".1||passive|CSN\n.2||passive|LOAD\nC3|C|1u\n.1||passive|B\n.2||passive|VSX\n"
+     "J1|Conn|X\n.1||passive|LOAD\n.2||passive|VSX\n",
+     "gate_driver U1;"},
+    {"half bridge whose source pins for the driver are on the switch net",
+     "U1|SOIC-16|IR2110\n.1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n"
+     ".5|VS|passive|SW\n.6|VB|passive|VB\n.7|HO|output|HO\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|TO-263-7|IMBG65\n.1|G|input|HO|0|0\n.2|KS|passive|SW|1270|0\n"
+     ".3|S|passive|SW|2540|0\n.5|D|passive|+400V|2540|9000\nQ2|TO-263-7|IMBG65\n"
+     ".1|G|input|LO|0|0\n.2|KS|passive|GND|1270|0\n.3|S|passive|GND|2540|0\n"
+     ".4|S|passive|GND|3810|0\n.5|D|passive|SW|2540|9000\nC1|C|1u\n.1||passive|+400V\n"
+     ".2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\nC4|C|1n\n"
+     ".1||passive|SW\n.2||passive|GND\nC3|C|1u\n.1||passive|VB\n.2||passive|SW\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"half-bridge module with a filter behind its thermistor",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|MODULE|IGBT_HB\n.1|C1|passive|HVDC\n.2|G1|input|HO\n"
+     ".4|E1/C2|passive|SW\n.5|G2|input|LO\n.7|E2|passive|SHN\n.8|TEMP+|passive|TEMP\n"
+     ".9|TEMP-|passive|GND\nR1|R_2512|5m\n.1||passive|SHN\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\nU2|LQFP|MCU\n.1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n"
+     ".3|PA0|input|TEMP\nR10|R|10k\n.1||passive|+3V3\n.2||passive|TEMP\nL9|L|10u\n"
+     ".1||passive|TEMP\n.2||passive|TEMPF\nC9|C|1u\n.1||passive|TEMPF\n.2||passive|GND\n"
+     "C8|C|100n\n.1||passive|+3V3\n.2||passive|GND\n",
+     "converter SW;gate_driver U1;gate_driver U1;?sense_resistor R1;decoupling U1;decoupling U2;"},
+    {"three-phase module with the numbers of its transistors",
+     "U9|SO28|IR2136\n.1|VCC|power_in|+15V\n.12|VSS|power_in|GND\n.13|COM|power_in|GND\n"
+     ".14|HO1|output|G1\n.15|VS1|passive|PH1\n.16|VB1|passive|VB1\n.17|LO1|output|G4\n"
+     ".18|HO2|output|G2\n.19|VS2|passive|PH2\n.20|VB2|passive|VB2\n.21|LO2|output|G5\n"
+     ".22|HO3|output|G3\n.23|VS3|passive|PH3\n.24|VB3|passive|VB3\n.25|LO3|output|G6\n"
+     "Q1|MODULE|SIXPACK\n.1|C1|passive|HVDC\n.2|G1|passive|G1\n.3|E1|passive|PH1\n"
+     ".4|C4|passive|PH1\n.5|G4|passive|G4\n.6|E4|passive|GND\n.7|C2|passive|HVDC\n"
+     ".8|G2|passive|G2\n.9|E2|passive|PH2\n.10|C5|passive|PH2\n.11|G5|passive|G5\n"
+     ".12|E5|passive|GND\n.13|C3|passive|HVDC\n.14|G3|passive|G3\n.15|E3|passive|PH3\n"
+     ".16|C6|passive|PH3\n.17|G6|passive|G6\n.18|E6|passive|GND\nC1|C|100u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1||passive|PH1\n.2||passive|PH2\n.3||passive|PH3\n",
+     "converter PH1;converter PH2;converter PH3;gate_driver U9;gate_driver U9;gate_driver U9;gate_driver U9;gate_driver U9;gate_driver U9;decoupling U9;"},
+    {"step-down converter with a thermistor in its transistor",
+     "U1|SO8|DRIVER\n.1|HO|output|G\n.2|VS|passive|SW\n.3|VB|passive|B\n"
+     ".4|GND|power_in|GND\n.5|VCC|power_in|+12V\n.6|HIN|input|PWM\n.7|FB|input|FB\n"
+     "Q1|MODULE|IGBT\n.1|G|input|G\n.2|C|passive|+48V\n.3|E|passive|SW\n"
+     ".4|NTC1|passive|TEMP\n.5|NTC2|passive|GND\nD1|SMC|SS54\n.1|K|passive|SW\n"
+     ".2|A|passive|GND\nL1|L|10u\n.1||passive|SW\n.2||passive|+5V\nC1|C|10u\n"
+     ".1||passive|+48V\n.2||passive|GND\nC2|C|22u\n.1||passive|+5V\n.2||passive|GND\n"
+     "R1|R|10k\n.1||passive|+5V\n.2||passive|FB\nR2|R|10k\n.1||passive|FB\n"
+     ".2||passive|GND\nR3|R|10k\n.1||passive|TEMP\n.2||passive|+5V\n"
+     "U3|SO8|DRIVER\n.1|HO|output|G9\n.2|VS|passive|GND\n.3|VB|passive|+12V\n"
+     "Q3|SOT-23|N\n.1|G|input|G9\n.2|S|passive|GND\n.3|D|passive|LOAD\n"
+     "J3|Conn|L\n.1||passive|LOAD\n",
+     "converter L1;gate_driver U1;gate_driver U3;?decoupling U1;"},
+    {"module with two gates and pins without the names of a transistor",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|MODULE|IGBT_HB\n.1|P|passive|HVDC\n.2|G1|input|HO\n"
+     ".4|OUT|passive|SW\n.5|G2|input|LO\n.7|N|passive|SHN\n.8|T1|passive|TEMP\n"
+     ".9|T2|passive|GND\nR1|R_2512|5m\n.1||passive|SHN\n.2||passive|GND\nC1|C|10u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
+     "?converter SHN;?converter SW;?gate_driver U1;?gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"half-bridge module with another name at its middle",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|SW\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nR1|R|10\n.1||passive|HO\n.2||passive|G1\nR2|R|10\n"
+     ".1||passive|LO\n.2||passive|G2\nQ1|ISOPLUS|DUAL\n.1|C1|passive|HVDC|0|0|1500|2000\n"
+     ".2|G1|passive|G1|3000|0|1500|2000\n.3|MID|passive|SW|6000|0|1500|2000\n"
+     ".4|G2|passive|G2|9000|0|1500|2000\n.5|E2|passive|GND|12000|0|1500|2000\nC1|C|10u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;?gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"half-bridge module with a switch pin and no return of a driver",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|GND\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nR1|R|10\n.1||passive|HO\n.2||passive|G1\nR2|R|10\n"
+     ".1||passive|LO\n.2||passive|G2\nQ1|ISOPLUS|DUAL\n.1|C1|passive|HVDC|0|0|1500|2000\n"
+     ".2|G1|passive|G1|3000|0|1500|2000\n.3|SW|passive|SW|6000|0|1500|2000\n"
+     ".4|G2|passive|G2|9000|0|1500|2000\n.5|E2|passive|GND|12000|0|1500|2000\nC1|C|10u\n"
+     ".1||passive|HVDC\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;?gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"transistor with a second source pin beside a shunt",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|OL\n"
+     ".8|OUTH|output|G\n.6|IN+|input|PWM\n"
+     "Q1|Package_TO_SOT_THT:TO-247-4_Vertical|IMZ120R045M1\n.1|D|passive|DR\n"
+     ".2|S|passive|SHN\n.3|S|passive|GND\n.4|G|input|G\nR1|R_2512|5m\n.1||passive|SHN\n"
+     ".2||passive|GND\nC3|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
 const RecogniseCase recognise_decoys[] = {
+    {"a switched supply with a capacitor and an IC with a pin SW is not a half bridge",
+     "U1|DFN-8|CHARGER\n.1|VIN|power_in|+5V\n.2|SW|passive|LOADV\n.3|GND|power_in|GND\n"
+     "Q1|SOT-23|PMOS\n.1|G|input|GA\n.2|S|passive|+5V\n.3|D|passive|LOADV\n"
+     "Q2|SOT-23|NMOS\n.1|G|input|GB\n.2|S|passive|GND\n.3|D|passive|LOADV\nU2|LQFP|MCU\n"
+     ".1|VDD|power_in|+5V\n.2|VSS|power_in|GND\n.3|PA1|bidirectional|GA\n"
+     ".4|PA2|bidirectional|GB\nC1|C|1u\n.1||passive|LOADV\n.2||passive|GND\nC2|C|1u\n"
+     ".1||passive|+5V\n.2||passive|GND\nJ1|Conn|X\n.1||passive|LOADV\n",
+     "decoupling U1;decoupling U2;"},
     {"a dual transistor without channel names does not show the source of a gate",
      "U1|Package_SO:SOIC-8|DRV0001|s1|0|0|0\n" ".3|LO|output|GL1\n.4|COM|power_in|GND\n"
      "Q1|Package_TO_SOT_SMD:TSOT-26|DUAL|s1|6000|0|0\n" ".1|G|input|GL1\n.5|S|passive|GND\n.6|D|passive|LOAD1\n.2|S|passive|VX\n.3|G|input|GP\n.4|D|passive|LOAD2\n",
@@ -3232,6 +3432,22 @@ const RecogniseObjects recognise_objects[] = {
      "S:U1.7 S:R1.1 S:R1.2 S:Q1.2 S:Q1.3 S:U1.5"},
     {"step-up converter whose driver source has another ground net", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:C1.1 S:D1.1 S:D1.2 S:Q1.8 S:Q1.3 S:C1.2 V:DR"},
+    {"transistor with a thermistor pin at ground and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.5 S:Q1.1 S:Q1.3 S:R1.1 S:R1.2 S:U1.4"},
+    {"transistor with a diode at ground in its package and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.5 S:Q1.5 S:Q1.4 S:R1.1 S:R1.2 S:U1.4"},
+    {"controller with a P transistor, its diode at ground and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.7 S:Q1.5 S:Q1.4"},
+    {"half-bridge module with a thermistor pin at ground and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.1 S:Q1.7 S:R1.1 S:R1.2 S:C1.2 V:SW"},
+    {"half-bridge module with a thermistor pin at ground and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.1 S:Q1.5 S:Q1.7 S:R1.1 S:R1.2 S:U1.2"},
+    {"step-up converter whose driver source has another ground net and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:D1.1 S:D1.2 S:Q1.1 S:Q1.2 S:R3.1 S:R3.2 S:C1.2 V:DR"},
+    {"three-phase module with a shunt and a thermistor", CP_OBL_SWITCHING_LOOP_LENGTH,
+     NULL},
+    {"three-phase module with the numbers of its transistors", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.7 S:Q1.12 S:C1.2 V:PH2"},
     {"supply module of a known series with a bead at its input", CP_OBL_ISOLATION_CLEARANCE,
      "S:U1 R:GND R:GND_ISO"}
 };

@@ -120,7 +120,13 @@ bool cp_rc_is_high_return(const CpRcCircuit *c, uint32_t pad);
 
 /* True if the value of a resistor is above zero and at most 1 ohm. */
 bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part);
-/* The first pad of the part on a ground net, or CP_BOARD_NONE. */
+/* False for a pin of a transistor that does not carry the switched current: the source
+ * pin for the driver, and a pin with another name such as "NTC2", if the part has the
+ * names of a source and a drain. The return of a driver shows the pin between the two
+ * transistors of a module. */
+bool cp_rc_carries_current(const CpRcCircuit *c, uint32_t pad);
+/* The first pad of the part on a ground net that can carry its current, or
+ * CP_BOARD_NONE. */
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 /* True if the reference is that of a connector for each check: J1, P1, CN1,
  * CON1, CONN1, USB1 or JST1. X1 can also be a crystal. */

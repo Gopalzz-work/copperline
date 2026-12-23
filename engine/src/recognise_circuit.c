@@ -284,21 +284,34 @@ bool cp_rc_part_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
                   && text_before(c, a->source.uuid, b->source.uuid));
 }
 
+bool cp_rc_carries_current(const CpRcCircuit *c, uint32_t pad)
+{
+    static const uint32_t power = (uint32_t)CP_RC_PIN_SOURCE | (uint32_t)CP_RC_PIN_DRAIN
+        | (uint32_t)CP_RC_PIN_ANODE | (uint32_t)CP_RC_PIN_CATHODE
+        | (uint32_t)CP_RC_PIN_SWITCH | (uint32_t)CP_RC_PIN_POWER_OUT;
+    uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+    uint32_t net = cp_rc_pad_of(c, pad)->net;
+    uint32_t bits = cp_rc_pad_bits(c, pad);
+    if (part == CP_BOARD_NONE || !c->r->parts[part].named) {
+        return (bool)((bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U);
+    }
+    /* A module can have another name for the pin between its transistors, such as "MID".
+     * The driver of the high transistor has its return there. */
+    bool middle = (bool)(net < c->board->net_count && (c->r->chips[net] & CP_RC_RETURN) != 0U
+                         && cp_rc_net_class(c, net) != CP_RC_NET_GROUND);
+    return (bool)((bits & power) != 0U || (middle && (bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U));
+}
+
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    uint32_t found = CP_BOARD_NONE; /* A source pin for the driver, if no other pad is there. */
-    for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        uint32_t pad = fp->first_pad + i;
-        if (cp_rc_net_class(c, cp_rc_pad_of(c, pad)->net) != CP_RC_NET_GROUND) {
-            continue;
-        }
-        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U) {
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        if (cp_rc_net_class(c, cp_rc_pad_of(c, pad)->net) == CP_RC_NET_GROUND
+            && cp_rc_carries_current(c, pad)) {
             return pad;
         }
-        found = found == CP_BOARD_NONE ? pad : found;
     }
-    return found;
+    return CP_BOARD_NONE;
 }
 
 /* The number of pads of the part on the net. */

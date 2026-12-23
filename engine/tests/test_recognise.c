@@ -1099,11 +1099,9 @@ static void test_driver_sources(void)
                                                       : "S:U1.1 S:Q1.4 S:Q1.2 S:U1.2");
         }
     }
-    /* An IC with a pin "G" has more names. */
-    check(run("U1|TSSOP|IC\n.1|G|output|G\n.2|SS|passive|SS\n.3|A1|input|a\n.4|A2|input|b\n.5|A3|input|c\n"
-              ".6|A4|input|d\n.7|A5|input|e\n.8|A6|input|f\n.9|A7|input|g\n.10|A8|input|h\n"
-              ".11|A9|input|i\n.12|VCC|power_in|+5V\n.13|GND|power_in|GND\n", NULL)
-          && !result.parts[0].gated, "source for the driver", "an IC with 13 names");
+    /* "SS" of an IC is not such a pin. */
+    check(run("U1|TSSOP|IC\n.1|G|output|G\n.2|SS|passive|SS\n.3|GND|power_in|GND\n", NULL)
+          && !result.parts[0].gated && result.pins[1] == 0U, "source for the driver", "an IC");
 }
 
 /* A supply module with an unknown name has its input at the ends of the two rows, and a
