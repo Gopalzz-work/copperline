@@ -141,49 +141,38 @@ static bool ends_with(const char *name, const char *end) // NOLINT(bugprone-easi
     return (bool)(k == 0U);
 }
 
-static bool has_name(const char *path, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    const size_t all = strlen(path);
-    const size_t length = strlen(name);
-    return (bool)(ends_with(path, name)
-                  && (all == length || path[all - length - 1U] == '/'));
-}
-
 bool cp_review_is_json_name(const char *name)
 {
     return ends_with(name, ".json");
 }
 
-/* True if the text says that it is a report of a simulation, up to the first
- * error of the text. */
-static bool is_simulation_report(const char *text, size_t length)
+/* Read the operation of the member that begins here, or skip its value. */
+static bool find_simulation(bool *simulation)
 {
-    if (!cp_json_pull_init(&pull, text, length)
-        || !cp_json_pull_object(&pull)) {
+    const bool operation = cp_text_is(pull.text, "operation");
+    if (!cp_json_pull_value(&pull)) {
         return false;
     }
-    while (cp_json_pull_member(&pull)) {
-        const bool operation = cp_text_is(pull.text, "operation");
-        if (!cp_json_pull_value(&pull)) {
-            return false;
-        }
-        if (operation) {
-            return (bool)(cp_json_pull_string(&pull)
-                          && starts_with(pull.text, "simulate_"));
-        }
-        if (!cp_json_pull_skip(&pull)) {
-            return false;
-        }
+    if (operation && pull.token.kind == CP_JSON_TOKEN_STRING) {
+        *simulation = (bool)(*simulation || starts_with(pull.text, "simulate_"));
     }
-    return false;
+    return cp_json_pull_skip(&pull);
 }
 
-bool cp_review_simulation_passed(const char *name, const char *text,
-                                 size_t length)
+bool cp_review_json_passed(const char *text, size_t length)
 {
-    const bool ours = (bool)(has_name(name, "report.json")
-                             || has_name(name, "variation.json")
-                             || is_simulation_report(text, length));
-    return (bool)(!ours || cp_review_check_passed(CP_REVIEW_KIND_SIMULATION,
-                                                  text, length));
+    bool simulation = false;
+    bool valid = cp_json_pull_init(&pull, text, length);
+    if (valid && pull.token.kind == CP_JSON_TOKEN_OBJECT_BEGIN) {
+        while (valid && cp_json_pull_member(&pull)) {
+            valid = find_simulation(&simulation);
+        }
+    } else {
+        valid = (bool)(valid && cp_json_pull_skip(&pull));
+    }
+    /* A report of Copperline does not reach a limit of the reader. */
+    valid = (bool)((valid && cp_json_pull_finish(&pull)) || pull.limit);
+    return simulation ? cp_review_check_passed(CP_REVIEW_KIND_SIMULATION, text,
+                                               length)
+                      : valid;
 }

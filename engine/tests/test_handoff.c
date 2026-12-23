@@ -33,10 +33,11 @@ typedef struct {
     const char *bom_path;
     const char *simulation;
     const char *drawings;
+    const char *assumptions;
 } Model;
 
 static const Model good_model = {(size_t)MADE, false, "5.01", "bom/bom.csv",
-    "sim", "drawings"};
+    "sim", "drawings", "assume.md"};
 static char design[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char toolchain[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char conditions[CP_SHA256_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -150,7 +151,7 @@ typedef struct {
 /* The model gives the paths that are NULL. */
 static const Input inputs[] = {{"p1", "part", "part.json", false},
     {"bom", "bom", NULL, true}, {"dr", "drawings", NULL, true},
-    {"as", "assumptions", "assume.md", false},
+    {"as", "assumptions", NULL, false},
     {"si", "simulation", NULL, false},
     {"tp", "test_points", "bom/tp.csv", true},
     {"be", "bench_procedure", "bench.md", false},
@@ -181,6 +182,9 @@ static const char *input_path(const Model *m, const Input *input)
     }
     if (strcmp(input->kind, "simulation") == 0) {
         return m->simulation;
+    }
+    if (strcmp(input->kind, "assumptions") == 0) {
+        return m->assumptions;
     }
     return strcmp(input->kind, "drawings") == 0 ? m->drawings : m->bom_path;
 }
@@ -272,7 +276,7 @@ static void write_design(void)
         "source/bom", "source/drawings", "source/drawings/sheets",
         "source/sim"};
     static const char *const files[][2] = {
-        {"source/part.json", "part"}, {"source/bom/bom.csv", "bom"},
+        {"source/part.json", "\"part\""}, {"source/bom/bom.csv", "bom"},
         {"source/bom/tp.csv", "points"}, {"source/assume.md", "assume"},
         {"source/bench.md", "bench"}, {"source/sim/result.txt", "report"},
         {"source/sim/report.json",
@@ -435,7 +439,7 @@ static void test_approved(void)
     refused(generate("out/amp.review.json", "no", true, false),
             CP_STATUS_GATE, "not_approved", "no proof");
     /* A changed design makes the approval old. */
-    write_file("final/part.json", "another part");
+    write_file("final/part.json", "\"another part\"");
     refused(examine("final", true, true), CP_STATUS_GATE, "handoff_not_valid",
             "changed after approval");
     check((bool)(!handoff.approved && handoff.review.item_count == 1U
@@ -801,7 +805,8 @@ static void test_failed_directories(void)
     }
 }
 
-/* Each report of a simulation that the input has, and no other file. */
+/* Each report of a simulation that an input has, and no valid file of another
+ * program. */
 static void test_simulation_reports(void)
 {
     static const char good[] = CHECK_REPORT("simulate_circuit", "true", "true");
@@ -815,7 +820,12 @@ static void test_simulation_reports(void)
     } cases[] = {{"sim", "source/sim/other.csv", "1,2", true},
         {"sim", "source/sim/other.json", "{\"complete\":false}", true},
         {"sim", "source/sim/other.json", "1", true},
-        {"sim", "source/sim/my-report.json", "x", true},
+        {"sim", "source/sim/other.json", "[{\"operation\":\"simulate_x\"}]", true},
+        {"sim", "source/sim/other.json", "x", false},
+        {"sim", "source/sim/other.json", "", false},
+        {"sim", "source/sim/other.json", "\357\273\277" CHECK_REPORT("simulate_circuit", "true", "false"), false},
+        {"sim", "source/sim/other.json", "\377\376{", false},
+        {"sim", "source/sim/other.json", "{\"operation\":\"x\",\"operation\":\"simulate_x\"}", false},
         {"sim", "source/sim/other.json",
          CHECK_REPORT("check_rails", "false", "false"), true},
         {"sim", "source/sim/other.json", open_run, false},
@@ -851,6 +861,21 @@ static void test_simulation_reports(void)
                      && handoff.review.blocking_inputs
                          == (cases[i].complete ? 0U : 1U)),
               cases[i].path, cases[i].text);
+        remove_tree("out");
+    }
+    /* Also in an input of another kind, as a file and as a directory. */
+    for (size_t i = 0U; i < 4U; ++i) {
+        const bool good_one = (bool)(i > 1U);
+        Model m = good_model;
+        write_design();
+        make_directory("source/other");
+        write_file("source/other/start.json", good_one ? good : open_run);
+        m.assumptions = i % 2U == 0U ? "other" : "other/start.json";
+        record(&m);
+        const CpStatus status = make("out");
+        check((bool)(status == (good_one ? CP_STATUS_OK : CP_STATUS_GATE)
+                     && handoff.complete == good_one), "another kind",
+              m.assumptions);
         remove_tree("out");
     }
     /* One page is not the directory of the drawings. */

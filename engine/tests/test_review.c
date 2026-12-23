@@ -344,7 +344,7 @@ static void record_hashes(const Model *m)
         (void)cp_copy(recorded[i], sizeof recorded[i], review.inputs[i].hash);
     }
     for (size_t i = 0U; i < m->inputs; ++i) {
-        hash_of(numbered("input ", i, ""), recorded[FILE0 + i]);
+        hash_of(numbered("\"input ", i, "\""), recorded[FILE0 + i]);
     }
     render(m);
     read_good("second");
@@ -353,7 +353,7 @@ static void record_hashes(const Model *m)
 static void write_inputs(const Model *m)
 {
     for (size_t i = 0U; i < m->inputs; ++i) {
-        write_file(numbered("in", i, ".json"), numbered("input ", i, ""));
+        write_file(numbered("in", i, ".json"), numbered("\"input ", i, "\""));
     }
     for (size_t i = 0U; i < m->result_count; ++i) {
         const size_t e = m->results[i].evidence;
@@ -582,12 +582,12 @@ static void test_changes(void)
         size_t row;
     } edits[] = {
         /* A part: its row, its item, and the two items after it. */
-        {"in0.json", "x", 1U << 1U, 1U | 1U << 3U | 1U << 4U, "stale_input", 1U},
-        {"in1.json", "x", 1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U,
+        {"in0.json", "1", 1U << 1U, 1U | 1U << 3U | 1U << 4U, "stale_input", 1U},
+        {"in1.json", "1", 1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U,
          "stale_input", 4U},
         /* The model: also the row of the design that used it. */
-        {"in2.json", "x", 1U, 1U << 1U | 1U << 2U, "stale_input", 0U},
-        {"in3.json", "x", 1U << 3U, 1U << 4U, "stale_input", 3U},
+        {"in2.json", "1", 1U, 1U << 1U | 1U << 2U, "stale_input", 0U},
+        {"in3.json", "1", 1U << 3U, 1U << 4U, "stale_input", 3U},
         /* The design has no item of its own, but two items have its rows. */
         {"amp/amp.kicad_sch", SHEET("x"), 1U | 1U << 5U, 1U << 1U | 1U << 2U,
          "stale_input", 0U},
@@ -864,7 +864,7 @@ static void test_requirement(void)
     load_value = "2.5";
     write_requirements(other, 8U);
     load_value = "2";
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     write_file("e4.json", "x");
     read_good("other load");
     expect_row("R0", CP_EVIDENCE_NOT_CHECKED, "stale_requirement");
@@ -940,7 +940,7 @@ static void test_items(void)
     expect_item("part", CP_ITEM_APPROVED, "reopen");
     expect_item("last", CP_ITEM_PENDING, "reopen");
     decide(CP_DECISION_REJECT, "model", NULL);
-    write_file("in2.json", "x");
+    write_file("in2.json", "1");
     read_good("reject of old bytes");
     expect_item("model", CP_ITEM_SUPERSEDED, "reject of old bytes");
 }
@@ -999,16 +999,16 @@ static void test_waivers(void)
     read_good("revision");
     expect_waiver(true, "revision");
     /* Another input changes the manifest, but not the digest of the row. */
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     read_good("other revision");
     check((bool)(review.rows[1].state == CP_EVIDENCE_FAIL), "waiver",
           "other revision");
     waive_failure("2999-12-31");
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     read_good("other input");
     check((bool)(review.rows[1].state == CP_EVIDENCE_WAIVED), "waiver",
           "other input");
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     read_good("changed row");
     check((bool)(review.rows[1].state == CP_EVIDENCE_NOT_CHECKED), "waiver",
           "changed row");
@@ -1655,7 +1655,7 @@ static void test_sequence(void)
                  && cp_text_is(file, review.file_hash)), "sequence",
           "approved without a changed byte");
     save_digests();
-    write_file("in1.json", "x");
+    write_file("in1.json", "1");
     read_good("changed");
     expect_changed(1U << 4U | 1U << 7U, 1U << 3U | 1U << 4U, "sequence");
     expect_item("part", CP_ITEM_APPROVED, "changed");
@@ -1665,7 +1665,7 @@ static void test_sequence(void)
     /* The race: the person saw the manifest before the change. */
     refused(CP_DECISION_APPROVE, "all", NULL, "stale_manifest",
             CP_STATUS_SCOPE);
-    write_file("in1.json", "input 1");
+    write_file("in1.json", "\"input 1\"");
     read_good("old bytes");
     check(review.approved, "sequence", "old bytes without a reopening");
 }
@@ -1679,12 +1679,12 @@ static void test_reopened(void)
     accepted(CP_DECISION_APPROVE, "schematic", NULL);
     read_good("approved");
     check(review.approved, "reopened", "two records");
-    write_file("in1.json", "x");
+    write_file("in1.json", "1");
     see("changed");
     accepted(CP_DECISION_REOPEN, "child schematic", NULL);
     refused(CP_DECISION_REOPEN, "child", NULL, "nothing_to_reopen",
             CP_STATUS_INPUT);
-    write_file("in1.json", "input 1");
+    write_file("in1.json", "\"input 1\"");
     read_good("old bytes");
     expect_item("child", CP_ITEM_PENDING, "old bytes after a reopening");
     expect_item("part", CP_ITEM_APPROVED, "old bytes after a reopening");
@@ -1713,7 +1713,7 @@ static void test_waive_command(void)
     read_good("reopened");
     expect_waiver(false, "reopened by the command");
     accepted(CP_DECISION_WAIVE, row, "revision");
-    write_file("in0.json", "x");
+    write_file("in0.json", "1");
     read_good("changed row");
     check((bool)(review.rows[1].state == CP_EVIDENCE_NOT_CHECKED
                  && review.rows[1].waiver == NULL && !review.approved),
@@ -1838,7 +1838,7 @@ static void make_cause(Cause cause)
         model.results[7].value = "5.31\",\"unit\":\"V";
         model.result_count = 8U;
     } else if (cause == CAUSE_INPUT) {
-        write_file("in0.json", "x");
+        write_file("in0.json", "1");
     } else if (cause == CAUSE_NO_FILE) {
         remove_file("e1.json");
     } else if (cause == CAUSE_OTHER_FILE) {
@@ -2045,7 +2045,7 @@ static void test_sign(void)
     not_signed("2", "approval_blocked");
     proof = true;
     see("approved");
-    write_file("in2.json", "x");
+    write_file("in2.json", "1");
     see("changed");
     accepted(CP_DECISION_APPROVE, "model", NULL);
     check((bool)(added.decision.sequence == 3U), "sign", "third");
@@ -2121,7 +2121,7 @@ static void test_not_signed(void)
     not_signed("3", "target_changed");
     decide(CP_DECISION_APPROVE, NULL, NULL);
     not_signed("4", "approval_blocked");
-    write_file("in3.json", "x");
+    write_file("in3.json", "1");
     not_signed("1", "stale_manifest");
     write_file("amp.decisions/0009.json", "{}");
     not_signed("1", "history_damaged");
@@ -2158,7 +2158,7 @@ static void test_late_failures(void)
               cases[i].reason);
         after_signature("1");
         if (cases[i].mode == SIGNER_NO_INPUT) {
-            write_file("in1.json", numbered("input ", 1U, ""));
+            write_file("in1.json", numbered("\"input ", 1U, "\""));
             read_good("late");
             check((bool)(review.items[0].state == CP_ITEM_APPROVED), "late",
                   "effect");
@@ -3110,7 +3110,7 @@ static void change_input(size_t input)
     } else if (input == 2U) {
         write_toolchain("10.0.9");
     } else {
-        write_file(numbered("in", input - FILE0, ".json"), "changed");
+        write_file(numbered("in", input - FILE0, ".json"), "\"changed\"");
     }
 }
 

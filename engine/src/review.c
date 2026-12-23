@@ -339,7 +339,7 @@ static bool read_check(CpReview *review, const char *path, CpReviewInput *input)
                                 (size_t)CP_REVIEW_MAX_CHECK_BYTES, &length)
         != CP_READ_OK) {
         return refuse(review, "unreadable_input",
-            "The report of a check is not a file that can be read, or it is larger than 4 MiB.",
+            "The report of a check is not a file that can be read, or it is larger than 16 MiB.",
             input->path);
     }
     hash_text(check_text, length, input->hash);
@@ -379,9 +379,9 @@ static bool drawings_passed(const CpReview *review, const char *directory)
                   && cp_review_drawings_passed(check_text, length));
 }
 
-/* A simulation can have files of another program. Each report of Copperline
- * must have a result, at each place in the directory. */
-static bool simulation_passed(const CpReview *review, const char *directory)
+/* An input can have files of another program. Each report of a simulation of
+ * Copperline must have a result, at each place in the directory. */
+static bool json_files_passed(const CpReview *review, const char *directory)
 {
     char path[CP_PATH_CAP];
     bool passed = true;
@@ -391,23 +391,13 @@ static bool simulation_passed(const CpReview *review, const char *directory)
         if (cp_review_is_json_name(name)) {
             passed = (bool)(cp_path_join(path, directory, name)
                 && read_again(review, path, project_files.hashes[i], &length)
-                && cp_review_simulation_passed(name, check_text, length));
+                && cp_review_json_passed(check_text, length));
         }
     }
     return passed;
 }
 
-static bool directory_passed(const CpReview *review, const char *directory,
-                             const char *kind)
-{
-    if (cp_text_is(kind, CP_REVIEW_KIND_DRAWINGS)) {
-        return drawings_passed(review, directory);
-    }
-    return (bool)(!cp_text_is(kind, CP_REVIEW_KIND_SIMULATION)
-                  || simulation_passed(review, directory));
-}
-
-/* The drawings are always a directory. A simulation can be one file. */
+/* The drawings are always a directory. */
 static bool file_passed(const CpReview *review, const char *path,
                         const CpReviewInput *input)
 {
@@ -415,11 +405,9 @@ static bool file_passed(const CpReview *review, const char *path,
     if (cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)) {
         return false;
     }
-    return (bool)(!cp_text_is(input->kind, CP_REVIEW_KIND_SIMULATION)
-                  || !cp_review_is_json_name(input->path)
+    return (bool)(!cp_review_is_json_name(input->path)
                   || (read_again(review, path, input->hash, &length)
-                      && cp_review_simulation_passed(input->path, check_text,
-                                                     length)));
+                      && cp_review_json_passed(check_text, length)));
 }
 
 /* An input can be a directory, for example the drawings. Its digest has the hash
@@ -437,7 +425,10 @@ static bool hash_input(CpReview *review, const char *path, CpReviewInput *input)
             return refuse(review, "unreadable_input",
                 "The directory of an input has no files.", input->path);
         }
-        input->failed = (bool)!directory_passed(review, path, input->kind);
+        input->failed = (bool)!(
+            cp_text_is(input->kind, CP_REVIEW_KIND_DRAWINGS)
+                ? drawings_passed(review, path)
+                : json_files_passed(review, path));
         return cp_copy(input->hash, sizeof input->hash, project_files.digest);
     }
     if (!cp_project_file_hash(review->root, path, input->hash)) {

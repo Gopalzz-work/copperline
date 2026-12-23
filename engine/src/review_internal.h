@@ -21,7 +21,7 @@
 
 enum {
     CP_REVIEW_MAX_BYTES = CP_JSON_TREE_MAX_BYTES,
-    CP_REVIEW_MAX_CHECK_BYTES = 4194304,
+    CP_REVIEW_MAX_CHECK_BYTES = CP_MAX_TREE_FILE_BYTES,
     /* The inputs that always exist, in this order. */
     CP_REVIEW_IN_REQUIREMENTS = 0,
     CP_REVIEW_IN_DESIGN = 1,
@@ -60,10 +60,9 @@ bool cp_review_check_passed(const char *kind, const char *text, size_t length);
 bool cp_review_drawings_passed(const char *text, size_t length);
 /* A name that ends with '.json', in capital letters or not. */
 bool cp_review_is_json_name(const char *name);
-/* False for a report of 'copperline simulate' without a result, and for a file
- * with the name of such a report and other content. */
-bool cp_review_simulation_passed(const char *name, const char *text,
-                                 size_t length);
+/* False for a report of 'copperline simulate' without a result, and for a text
+ * that is not valid JSON, because it can be such a report. */
+bool cp_review_json_passed(const char *text, size_t length);
 
 /* The canonical path of a file of the review. missing is set, and there is no
  * error, when nothing has this name. */
