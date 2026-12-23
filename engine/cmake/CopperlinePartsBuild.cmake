@@ -1,0 +1,244 @@
+# Add the parts of engine/parts to the targets and tests of CMakeLists.txt.
+include("${CMAKE_CURRENT_LIST_DIR}/CopperlineParts.cmake")
+
+option(COPPERLINE_BOARD_TESTS "Register the tests of engine/parts" ON)
+set(_cp_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
+list(LENGTH CP_PARTS _cp_part_count)
+message(STATUS "Copperline parts: ${_cp_part_count} (${CP_PARTS})")
+
+foreach(_cp_file IN LISTS CP_PART_CONFIGURES)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/${_cp_file}")
+endforeach()
+
+# main.c calls cp_parts_run() before its own commands. Each command has one small
+# function with direct calls. Parts that share a command name are tried in the
+# order of the part files.
+set(_cp_headers "")
+set(_cp_functions "")
+set(_cp_number 0)
+set(_cp_calls "")
+set(_cp_usage "")
+foreach(_cp_key IN LISTS CP_PART_COMMANDS)
+  get_filename_component(_cp_name "${_cp_key}" NAME)
+  get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
+  list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
+  math(EXPR _cp_number "${_cp_number} + 1")
+  set(_cp_function "cp_parts_run_${_cp_number}")
+  set(_cp_condition "!cp_text_is(argv[1], \"${_cp_name}\")")
+  if(CP_COMMAND_${_cp_key}_ACCEPTS)
+    string(APPEND _cp_condition
+      "\n        || !${CP_COMMAND_${_cp_key}_ACCEPTS}(argc, argv)")
+  endif()
+  string(APPEND _cp_functions
+"/* ${_cp_key} */
+static bool ${_cp_function}(int argc, char **argv, FILE *out, int *status)
+{
+    if (${_cp_condition}) {
+        return false;
+    }
+    *status = ${CP_COMMAND_${_cp_key}_HANDLER}(argc, argv, out);
+    return true;
+}
+
+")
+  string(APPEND _cp_calls "\n        || ${_cp_function}(argc, argv, out, status)")
+  foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
+    string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
+  endforeach()
+endforeach()
+list(REMOVE_DUPLICATES _cp_headers)
+list(JOIN _cp_headers "" _cp_headers)
+file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_commands.h" @ONLY CONTENT
+"/* Generated from engine/parts by CopperlinePartsBuild.cmake. */
+#ifndef COPPERLINE_PARTS_COMMANDS_H
+#define COPPERLINE_PARTS_COMMANDS_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include \"text.h\"
+@_cp_headers@
+/* The help lines end with NULL. */
+static const char *const cp_parts_usage[] = {
+@_cp_usage@    NULL
+};
+
+@_cp_functions@/* Run the first command that accepts the arguments. Return false if no part
+ * accepts them, so that main.c handles them. */
+static bool cp_parts_run(int argc, char **argv, FILE *out, int *status)
+{
+    if (argc < 2) {
+        return false;
+    }
+    return (bool)(false@_cp_calls@);
+}
+
+#endif
+")
+target_include_directories(copperline PRIVATE engine/src "${_cp_generated}")
+
+set(_cp_part_targets copperline_core)
+if(BUILD_TESTING)
+  list(APPEND _cp_part_targets copperline-fault-cli)
+endif()
+list(TRANSFORM CP_PART_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
+  OUTPUT_VARIABLE _cp_absolute)
+foreach(_cp_target IN LISTS _cp_part_targets)
+  target_sources(${_cp_target} PRIVATE ${_cp_absolute})
+endforeach()
+
+# Engine sources can call functions of the math library. Some test programs
+# compile engine sources and do not use copperline_core.
+if(UNIX)
+  target_link_libraries(copperline_core PUBLIC m)
+  get_property(_cp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(_cp_target IN LISTS _cp_targets)
+    get_target_property(_cp_type ${_cp_target} TYPE)
+    if(_cp_type STREQUAL "EXECUTABLE")
+      target_link_libraries(${_cp_target} PRIVATE m)
+    endif()
+  endforeach()
+endif()
+
+if(NOT BUILD_TESTING)
+  return()
+endif()
+
+# The fuzz program calls the function of a part for the modes that it does not
+# know. A shared test runs all modes, also without the tests of the parts.
+set(_cp_prototypes "")
+set(_cp_rows "")
+foreach(_cp_name IN LISTS CP_PART_FUZZ_MODES)
+  set(_cp_function "${CP_FUZZ_${_cp_name}_FUNCTION}")
+  string(APPEND _cp_prototypes "CpPartsFuzz ${_cp_function};\n")
+  string(APPEND _cp_rows "    {\"${_cp_name}\", ${_cp_function}},\n")
+  list(TRANSFORM CP_FUZZ_${_cp_name}_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/"
+    OUTPUT_VARIABLE _cp_absolute)
+  target_sources(copperline-fuzz-parser PRIVATE ${_cp_absolute})
+endforeach()
+file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_fuzz.h" @ONLY CONTENT
+"/* Generated from engine/parts by CopperlinePartsBuild.cmake. */
+#ifndef COPPERLINE_PARTS_FUZZ_H
+#define COPPERLINE_PARTS_FUZZ_H
+
+#include \"parts_fuzz.h\"
+
+@_cp_prototypes@
+/* The table ends with an empty entry. */
+static const CpPartsFuzzMode cp_parts_fuzz_modes[] = {
+@_cp_rows@    {NULL, NULL}
+};
+
+#endif
+")
+target_include_directories(copperline-fuzz-parser PRIVATE
+  engine/tests "${_cp_generated}")
+
+if(NOT COPPERLINE_BOARD_TESTS)
+  set(_cp_left_out ${CP_PART_CASES_POSIX})
+  if(WIN32)
+    set(_cp_left_out ${CP_PART_CASES_WINDOWS})
+  endif()
+  list(LENGTH _cp_left_out _cp_count)
+  list(JOIN _cp_left_out " " _cp_left_out)
+  message(STATUS "NOT RUN: ${_cp_count} board tests (COPPERLINE_BOARD_TESTS=OFF): ${_cp_left_out}")
+  return()
+endif()
+
+# A program can be a stub that the engine starts, so it gets the platform
+# definitions of copperline-kicad-stub.
+set(_cp_platform_definition _XOPEN_SOURCE=700)
+if(WIN32)
+  set(_cp_platform_definition COPPERLINE_TEST_WINDOWS=1)
+elseif(APPLE)
+  set(_cp_platform_definition _DARWIN_C_SOURCE)
+endif()
+foreach(_cp_name IN LISTS CP_PART_PROGRAMS)
+  add_executable(${_cp_name} ${CP_PROGRAM_${_cp_name}_FILES})
+  target_link_libraries(${_cp_name} PRIVATE copperline_core)
+  target_include_directories(${_cp_name} PRIVATE engine/src)
+  target_compile_definitions(${_cp_name} PRIVATE ${_cp_platform_definition})
+  set_target_properties(${_cp_name} PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+endforeach()
+
+# Replace @NAME@ with the value of the build variable. An unknown name is an
+# error, because a test with an empty value can pass without a check.
+function(copperline_part_expand out_var case)
+  set(result "")
+  foreach(value IN LISTS ARGN)
+    string(REGEX MATCHALL "@[A-Z_]+@" names "${value}")
+    foreach(name IN LISTS names)
+      string(REPLACE "@" "" name "${name}")
+      if("${${name}}" STREQUAL "")
+        cp_part_fail("unknown_variable" "Case '${case}' uses @${name}@, but the build has no such value.")
+      endif()
+    endforeach()
+    string(CONFIGURE "${value}" value @ONLY)
+    list(APPEND result "${value}")
+  endforeach()
+  set(${out_var} "${result}" PARENT_SCOPE)
+endfunction()
+
+set(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(_cp_runner "${CMAKE_CURRENT_LIST_DIR}/CopperlinePartsCase.cmake")
+foreach(_cp_name IN LISTS CP_PART_CASES)
+  set(_cp_real "${CP_CASE_${_cp_name}_REAL_KICAD}")
+  set(_cp_platform "${CP_CASE_${_cp_name}_PLATFORM}")
+  if((_cp_real AND NOT _cp_real_kicad) OR (WIN32 AND _cp_platform STREQUAL "posix")
+     OR (NOT WIN32 AND _cp_platform STREQUAL "windows"))
+    continue()
+  endif()
+  # CopperlinePartsCase.cmake empties this directory at the start of the case.
+  set(WORK "${COPPERLINE_TEST_WORK}/parts/${_cp_name}")
+  copperline_part_expand(_cp_args "${_cp_name}" ${CP_CASE_${_cp_name}_ARGS})
+  copperline_part_expand(_cp_defines "${_cp_name}" ${CP_CASE_${_cp_name}_DEFINES})
+  list(TRANSFORM _cp_defines PREPEND "-D")
+  set(_cp_script "${CP_CASE_${_cp_name}_SCRIPT}")
+  if(CP_CASE_${_cp_name}_RUN)
+    add_test(NAME ${_cp_name}
+      COMMAND ${CMAKE_COMMAND} "-DPART_WORK=${WORK}" -P "${_cp_runner}"
+        -- $<TARGET_FILE:${CP_CASE_${_cp_name}_RUN}> ${_cp_args})
+  elseif(_cp_real)
+    add_test(NAME ${_cp_name}
+      COMMAND ${CMAKE_COMMAND}
+        "-DCLI=${COPPERLINE_INSTALLED_CLI}"
+        "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+        "-DFIXTURES=${CMAKE_SOURCE_DIR}/fixtures"
+        "-DPART_WORK=${WORK}"
+        "-DPART_SCRIPT=${CMAKE_SOURCE_DIR}/${_cp_script}"
+        "-DSCRIPTS=${CMAKE_SOURCE_DIR}/engine/tests"
+        "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+        "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
+        "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
+        "-DREAL_KICAD_COMMIT=${COPPERLINE_KICAD_COMMIT}"
+        ${_cp_defines}
+        -P "${_cp_runner}")
+  else()
+    copperline_add_installed_case(${_cp_name} ../cmake/CopperlinePartsCase.cmake
+      "-DPART_WORK=${WORK}"
+      "-DPART_SCRIPT=${CMAKE_SOURCE_DIR}/${_cp_script}"
+      "-DC_COMPILER=${CMAKE_C_COMPILER}" ${_cp_defines})
+  endif()
+  set(_cp_labels production installed mandatory board)
+  if(_cp_name MATCHES "^unit_")
+    set(_cp_labels production unit mandatory board)
+  endif()
+  list(APPEND _cp_labels "part-${CP_CASE_${_cp_name}_PART}")
+  if(_cp_real)
+    list(APPEND _cp_labels real-kicad)
+  endif()
+  set_tests_properties(${_cp_name} PROPERTIES
+    FIXTURES_REQUIRED installed_cli
+    TIMEOUT ${CP_CASE_${_cp_name}_TIMEOUT} LABELS "${_cp_labels}")
+endforeach()
+
+# KiCad programs share one lock file in the temporary directory. Two at the same
+# time can write a warning that these tests do not accept.
+get_property(_cp_tests DIRECTORY PROPERTY TESTS)
+foreach(_cp_name IN LISTS _cp_tests)
+  get_test_property(${_cp_name} LABELS _cp_labels)
+  if("real-kicad" IN_LIST _cp_labels)
+    set_tests_properties(${_cp_name} PROPERTIES RESOURCE_LOCK kicad_cli)
+  endif()
+endforeach()
