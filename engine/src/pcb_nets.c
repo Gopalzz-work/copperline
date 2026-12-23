@@ -4,6 +4,8 @@
 #include "schem_text.h"
 #include "text.h"
 
+#include <string.h>
+
 /* The KiCad name of each circuit net. The names come from the labels of the
  * sheets, and the nets from the pins. A name that is not clear is a refusal,
  * because a net without its class would lose its limits. */
@@ -128,25 +130,65 @@ static bool class_field(const Token *t)
     return (bool)(match == sizeof word - 1U);
 }
 
-/* The name of a field is after the word property, and KiCad can write the word
- * private between them. */
-static bool gives_class(const char *text, size_t length)
+typedef struct {
+    Token token;
+    size_t depth;
+    size_t label; /* The depth of the open label, or 0. */
+    bool open;    /* The token before this one is an open bracket. */
+    bool name;    /* The next token is the name of a field. */
+} Scan;
+
+static bool is_label(const Token *t)
 {
-    Token t = {text, length, 0U, 0U, 0U, false};
-    bool open = false;
-    bool name = false;
+    static const char *const words[] = {"label", "global_label",
+        "hierarchical_label", "directive_label", "netclass_flag"};
     bool found = false;
-    for (size_t i = 0U; i < length && !found && next_token(&t); ++i) {
-        const bool skip = (bool)(name && token_is(&t, "private"));
-        found = (bool)(name && !skip && class_field(&t));
-        name = (bool)(skip || (open && token_is(&t, "property")));
-        open = token_is(&t, "(");
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        found = (bool)(found || token_is(t, words[i]));
     }
     return found;
 }
 
+/* KiCad knows the class field of a label by its name in each of its languages.
+ * Thus a label can have only the field that KiCad adds for the sheet numbers. */
+static bool label_field(const Token *t)
+{
+    static const char word[] = "Intersheetrefs";
+    return (bool)(t->count == sizeof word - 1U
+        && memcmp(t->text + t->start, word, sizeof word - 1U) == 0);
+}
+
+/* The name of a field is after the word property, and KiCad can write the word
+ * private between them. True if this field can give a class. */
+static bool scan_field(Scan *s)
+{
+    const Token *t = &s->token;
+    const bool skip = (bool)(s->name && token_is(t, "private"));
+    const bool field = (bool)(s->name && !skip);
+    s->name = (bool)(skip || (s->open && token_is(t, "property")));
+    return (bool)(field
+        && (class_field(t) || (s->label != 0U && !label_field(t))));
+}
+
+static void scan_depth(Scan *s)
+{
+    const Token *t = &s->token;
+    if (s->open && s->label == 0U && is_label(t)) {
+        s->label = s->depth;
+    }
+    s->open = token_is(t, "(");
+    if (s->open) {
+        s->depth++;
+    }
+    if (token_is(t, ")") && s->depth > 0U) {
+        s->label = s->depth == s->label ? 0U : s->label;
+        s->depth--;
+    }
+}
+
 /* A label with a class field adds a second class to its net. The limits of that
- * class can then replace those of the first one. */
+ * class can then replace those of the first one. KiCad ignores a line that
+ * starts with a number sign, and the reader of the sheets does not. */
 static bool read_sheet(void *context, const char *name, char *text, size_t cap,
                        size_t *length)
 {
@@ -154,9 +196,19 @@ static bool read_sheet(void *context, const char *name, char *text, size_t cap,
     if (!read_text(f, name, text, cap, length)) {
         return false;
     }
-    return !gives_class(text, *length)
-        ? true : refuse(f, "net_class_in_sheet", name,
-            "A field of the sheet gives a net class. Only the constraint model can give the class of a net.");
+    Scan s = {{text, *length, 0U, 0U, 0U, false}, 0U, 0U, false, false};
+    for (size_t i = 0U; i < *length && next_token(&s.token); ++i) {
+        if (!s.token.quoted && text[s.token.start] == '#') {
+            return refuse(f, "comment_in_sheet", name,
+                "The sheet has a comment line, which KiCad does not read. Save the sheet in KiCad to remove it.");
+        }
+        if (scan_field(&s)) {
+            return refuse(f, "net_class_in_sheet", name,
+                "A field of the sheet can give a net class. Only the constraint model can give the class of a net. Remove the fields of the labels.");
+        }
+        scan_depth(&s);
+    }
+    return true;
 }
 
 static bool hash_text(const char *text, size_t length, char out[32])
