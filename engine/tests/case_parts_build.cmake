@@ -103,6 +103,30 @@ foreach(hook COPPERLINE_TEST_FAULTS CP_UPGRADE_STOP)
   endif()
 endforeach()
 
+# The installed test names programs of the first release too. A new CTest does not
+# start a test if a program in its command is missing, so build all of them. The
+# list is from the generated tests.
+file(STRINGS "${base}/build/CTestTestfile.cmake" lines REGEX "^add_test.*zz_sample")
+string(REGEX MATCHALL "/parts-build/build/[^/\"]*copperline-[^/\"]*\"" lines "${lines}")
+set(programs "")
+foreach(line IN LISTS lines)
+  string(REGEX REPLACE "^.*/|\"$" "" line "${line}")
+  list(APPEND programs "${line}")
+endforeach()
+list(REMOVE_DUPLICATES programs)
+foreach(name copperline-kicad-stub copperline-zz-sample-tests copperline-zz-sample-stub)
+  if(NOT "${name}${EXE_SUFFIX}" IN_LIST programs)
+    message(FATAL_ERROR "The new tests do not name ${name}: ${programs}")
+  endif()
+endforeach()
+cp_step("the programs of the new tests" out "${CMAKE_COMMAND}" --build "${base}/build"
+  --target ${programs})
+foreach(name IN LISTS programs)
+  if(NOT EXISTS "${base}/build/${name}")
+    message(FATAL_ERROR "A new test needs ${name}, and the build did not make it:\n${out}")
+  endif()
+endforeach()
+
 # The new tests run in the build. The installed test uses the new command. Each
 # test runs two times and fails if its work directory is not empty.
 cp_step("the tests of the new part" out "${CMAKE_CTEST_COMMAND}" --test-dir "${base}/build"

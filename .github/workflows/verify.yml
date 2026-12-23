@@ -382,7 +382,8 @@ jobs:
 
   engineering:
     runs-on: ubuntu-24.04
-    # engine-fuzz needs 30 seconds for each of 45 modes.
+    # engine-fuzz needs 30 seconds for each of 52 modes: 45 of the first release and
+    # 7 of engine/parts.
     timeout-minutes: ${{ matrix.check == 'engine-fuzz' && 45 || 35 }}
     strategy:
       fail-fast: false

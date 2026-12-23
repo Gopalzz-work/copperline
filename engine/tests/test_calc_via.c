@@ -67,7 +67,7 @@ static void test_unknown_return(void)
     static const int32_t distances[] = {600000, 700000, 1000000, 3000000, 8000000};
     CpViaPath path = {1600000, 400000, 0, 0};
     CpCalcResult alone;
-    CpCalcResult loop;
+    CpCalcResult loop = {0};
     check(cp_via_inductance(&path, &alone), "no return via");
     path.return_diameter_nm = 400000;
     for (size_t i = 0U; i < sizeof distances / sizeof distances[0]; ++i) {

@@ -61,7 +61,7 @@ static void test_exact(void)
 /* The share increases with the distance, up to that of the plane. */
 static void test_distances(void)
 {
-    CpCalcResult result;
+    CpCalcResult result = {0};
     CpCalcResult plane = {.model = NULL};
     double last = 0.0;
     check(cp_return_plane(&inner, &plane), "share of the plane");

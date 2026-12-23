@@ -26,7 +26,7 @@ This review is for the hooks in `engine/src/main.c` and the generated header `co
 | Fixed bounds | The number of commands is known at build time. The loop for the help lines stops at the size of the constant array. |
 | Generated text | The loader accepts only function names that start with `cp_`, and command and usage text without quotation marks or backslashes. |
 | Usage error | The text is constant. `_Static_assert` stops the build if it does not fit into `CP_RECOVERY_CAP`. An error structure has the size of the first release. |
-| Stack | The deepest path of the first release keeps its 30,848 bytes with the parts. Three functions of the parts are [above the budget](../manual-review-c11.md#stack-of-the-board-parts) and are corrected separately. |
+| Stack | The parts do not make a path of the first release longer. `stack-use.sh` measures all functions and paths, also those of the parts, and has no exception. |
 | Errors | A failed write of the help text gives exit `1`. The handler checks its arguments and its writes, and its result is the exit code. |
 | Evidence | `unit_parts_data`, `installed_parts_build`, and `engine-static.sh`, which also checks the generated header. |
 
