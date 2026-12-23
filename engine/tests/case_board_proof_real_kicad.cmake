@@ -427,7 +427,10 @@ elseif(PART STREQUAL "other-limits")
   if(report MATCHES "tracks_crossing|shorting_items")
     message(FATAL_ERROR "KiCad now looks for shorts in a pair without a gap: ${report}")
   endif()
-  expect(pair not_checked "zero_clearance|clearance|||" "pair_clearance|clearance|||")
+  # The two nets have different classes, so the clearance rule of Copperline
+  # finds the short.
+  expect(pair fail "zero_clearance|clearance|||" "pair_clearance|clearance|||"
+    "hidden|tracks_crossing|1||")
   # The net A has 18 mm of track. A later rule takes the length limit away.
   set(first "(rule \"first\" (condition \"A.NetName == 'A'\") (constraint length (min 40mm) (max 60mm)))\n")
   make_project(length RULES "${rule_start}${first}")

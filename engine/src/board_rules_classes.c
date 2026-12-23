@@ -296,23 +296,26 @@ static void put_mixed_rules(const CpRulesClasses *classes, int64_t clearance, Cp
     }
 }
 
+/* The smallest clearance of a rule above this one, or -1. */
+static int64_t next_clearance(const CpRulesClasses *classes, int64_t written)
+{
+    int64_t next = -1;
+    for (size_t i = 0U; i <= classes->count; ++i) {
+        const int64_t value = mixed_clearance(classes, i);
+        if (value > written && (next < 0 || value < next)) {
+            next = value;
+        }
+    }
+    return next;
+}
+
 /* KiCad uses the last rule that matches, so the largest clearance is last. */
 static void put_mixed_all(const CpRulesClasses *classes, CpSink *sink)
 {
-    int64_t written = -1;
-    for (size_t i = 0U; i <= classes->count; ++i) {
-        int64_t next = -1;
-        for (size_t k = 0U; k <= classes->count; ++k) {
-            const int64_t value = mixed_clearance(classes, k);
-            if (value > written && (next < 0 || value < next)) {
-                next = value;
-            }
-        }
-        if (next < 0) {
-            return;
-        }
-        put_mixed_rules(classes, next, sink);
-        written = next;
+    int64_t clearance = next_clearance(classes, -1);
+    for (size_t i = 0U; i <= classes->count && clearance >= 0; ++i) {
+        put_mixed_rules(classes, clearance, sink);
+        clearance = next_clearance(classes, clearance);
     }
 }
 
