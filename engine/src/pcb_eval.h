@@ -37,6 +37,8 @@ void cp_pcb_finish(const CpPcbEval *e, CpPcbResult *result, CpPcbCode reason);
 /* Compare the minimum, the maximum and the preferred value. */
 CpPcbCode cp_pcb_compare(const CpPcbResult *result);
 
+/* The return of a rail, or CP_PCB_NONE. */
+int cp_pcb_return_of(const CpRailFacts *facts, int rail);
 /* The voltage of each net of a class. */
 void cp_pcb_find_voltages(const CpPcbEval *e);
 void cp_pcb_check_widths(const CpPcbEval *e);

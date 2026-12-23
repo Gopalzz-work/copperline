@@ -42,6 +42,7 @@ typedef enum {
     CP_PCB_CODE_RAIL_NOT_VERIFIED,
     CP_PCB_CODE_MISSING_CURRENT,
     CP_PCB_CODE_MISSING_VOLTAGE,
+    CP_PCB_CODE_MISSING_REFERENCE,
     CP_PCB_CODE_MISSING_RISE,
     CP_PCB_CODE_MISSING_LENGTH,
     CP_PCB_CODE_MISSING_DROP,
@@ -68,7 +69,8 @@ typedef enum {
     CP_PCB_ASSUME_CONDITION = 64,
     CP_PCB_ASSUME_NO_CREEPAGE = 128,
     CP_PCB_ASSUME_NO_DROP = 256,
-    CP_PCB_ASSUME_COUNT = 9
+    CP_PCB_ASSUME_CONVERTER = 512,
+    CP_PCB_ASSUME_COUNT = 10
 } CpPcbAssumption;
 
 typedef enum {
@@ -139,9 +141,11 @@ typedef struct {
     size_t obligations; /* Recorded obligations. They stay open. */
 } CpPcbCounts;
 
-/* The range of the voltage of one net, or what stops it. */
+/* The range of the voltage of one net to its return, or what stops it. ret is
+ * the position of that return in the rail model. */
 typedef struct {
     bool known;
+    int ret;
     int64_t low;
     int64_t high;
     CpPcbTrace trace;
@@ -150,6 +154,7 @@ typedef struct {
 typedef struct {
     int class_of[CP_CIRCUIT_MAX_NETS];
     CpPcbVoltage voltages[CP_CIRCUIT_MAX_NETS];
+    CpPcbVoltage returns[CP_RAIL_MAX_RETURNS]; /* To the common 0 V. */
     CpPcbResult results[CP_PCB_MAX_RESULTS];
     size_t result_count;
     CpPcbCounts counts;

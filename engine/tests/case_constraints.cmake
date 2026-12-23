@@ -111,7 +111,22 @@ expect(nets FB class SIGNAL state pass)
 expect(obligations decoupling kind placement state not_checked stage board
   pins/0/component c_u1 pins/0/pin 2 pins/0/net V5
   verification/method human_review verification/by "Layout reviewer")
-expect(obligations feedback away_from/0 V24F)
+expect(obligations feedback away_from/0 V24F cases/0 nominal cases/1 worst_case)
+cp_json_assert_eq("${report}" "worst_case" "nominal: cases" cases 1)
+set(open "")
+string(JSON count LENGTH "${report}" not_checked)
+set(index 0)
+while(index LESS count)
+  string(JSON code GET "${report}" not_checked ${index} code)
+  list(APPEND open "${code}")
+  math(EXPR index "${index}+1")
+endwhile()
+foreach(code IN ITEMS operating_cases zones local_clearances pads_without_class
+    copper_graphics)
+  if(NOT code IN_LIST open)
+    cp_fail("the report does not name ${code}: ${open}")
+  endif()
+endforeach()
 expect(obligations data-return reference_net GND verification/method checker)
 expect(obligations data-pair limits/0/quantity track_length limits/0/maximum 80
   limits/0/kicad_rule "copperline track_length data-pair")
@@ -238,6 +253,13 @@ refuse_project("quotation mark" unsupported_net_name ${sheet} "(label \"FB\""
 # ignores the case of the letters.
 refuse_project("wildcard" unsupported_net_name ${sheet} "(label \"DATA+\""
   "(label \"DATA*\"")
+# KiCad replaces a text variable in a label. An open one disables all rules.
+refuse_project("text variable" unsupported_net_name ${sheet} "(label \"FB\""
+  "(label \"\${X}\"")
+refuse_project("open variable" unsupported_net_name ${sheet} "(label \"FB\""
+  "(label \"A\${B\"")
+refuse_project("expression" unsupported_net_name ${sheet} "(label \"FB\""
+  "(label \"@{1+1}\"")
 refuse_project("letter case" unsupported_net_name ${sheet} "(label \"DATA+\""
   "(label \"fb\"")
 refuse_project("damaged sheet" - ${sheet} "(kicad_sch" "(kicad_pcb")
@@ -351,6 +373,38 @@ run("conflict after the review" 3 check constraints "${edited}")
 expect(results "width:POWER/outer" state fail reason conflicting_bounds
   minimum 0.60973 maximum 0.5)
 
+# A change of the profile after the files are in the project. The working copy
+# is refused, and the unchanged project gives the new limits.
+file(COPY "${base}/project/" DESTINATION "${base}/working")
+foreach(extension IN ITEMS kicad_pro kicad_dru)
+  file(COPY_FILE "${base}/first/constraint-board.${extension}"
+    "${base}/working/constraint-board.${extension}")
+endforeach()
+refuse("working copy" 2 edited_project "${base}/out" generate constraints
+  "${model}" --project "${base}/working")
+file(REMOVE_RECURSE "${base}/edited")
+file(COPY "${input}/" DESTINATION "${base}/edited")
+set(edited "${base}/edited/process.profile.json")
+edit_first("${edited}" "\"min\": 0.1," "\"min\": 0.12,")
+run("new process" 3 check constraints "${base}/edited/nominal.constraints.json")
+string(JSON count LENGTH "${report}" declarations)
+set(index 0)
+while(index LESS count)
+  string(JSON id GET "${report}" declarations ${index} id)
+  if(id STREQUAL "limit:track_width")
+    string(JSON digest GET "${report}" declarations ${index} digest)
+  endif()
+  math(EXPR index "${index}+1")
+endwhile()
+file(READ "${edited}" text)
+string(JSON old GET "${text}" limits 0 review digest)
+cp_schem_edit("${edited}" "${old}" "${digest}")
+run("generation with the new process" 0 generate constraints
+  "${base}/edited/nominal.constraints.json" --project "${base}/project"
+  --output "${base}/newer")
+expect(results "width:SIGNAL/outer" state pass minimum 0.12)
+expect(results "width:POWER/outer" state pass minimum 0.60973)
+
 # Invalid input gives a report and the exit status 2.
 file(WRITE "${base}/broken.json" "{not json")
 foreach(path IN ITEMS "${base}/broken.json" "${base}/absent.json")
@@ -389,7 +443,7 @@ endforeach()
 
 cp_snapshot("${input}" after)
 cp_assert_eq("${after}" "${before}" "the command changed its input")
-if(command_count LESS 40)
+if(command_count LESS 46)
   cp_fail("only ${command_count} commands ran")
 endif()
 message(STATUS "PASS installed_constraints (${command_count} commands)")

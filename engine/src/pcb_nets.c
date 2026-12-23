@@ -487,6 +487,12 @@ static bool name_clear(const Finder *f, size_t net)
             return refuse(f, "unsupported_net_name", net_name(f, net),
                 "A KiCad rule cannot name a net with a quotation mark or a backslash.");
         }
+        /* KiCad replaces a text variable, and then the name is another one.
+         * An incomplete variable disables the whole rule file. */
+        if ((name[i] == '$' || name[i] == '@') && name[i + 1U] == '{') {
+            return refuse(f, "unsupported_net_name", net_name(f, net),
+                "KiCad reads ${ and @{ in a net name as the start of a variable.");
+        }
     }
     for (size_t i = 0U; i < net; ++i) {
         if (cp_text_is(f->run->nets[i].name, name)) {

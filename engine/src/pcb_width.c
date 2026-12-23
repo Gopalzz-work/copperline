@@ -1,5 +1,6 @@
 #include "pcb_eval.h"
 #include "pcb_math.h"
+#include "rail_eval.h"
 #include "rail_math.h"
 #include "text.h"
 
@@ -19,6 +20,8 @@ typedef struct {
 typedef struct {
     int net;
     const char *kind; /* rail or return */
+    int point;
+    int mode;
 } Supply;
 
 static void take_current(Width *w, int64_t current, int net, // NOLINT(bugprone-easily-swappable-parameters)
@@ -46,36 +49,88 @@ static const CpRailResult *rail_result(const CpRailCheck *check,
 
 /* The demand of one rail or return in one case and mode. The rail check gives
  * it, and it must be inside the capacity there. */
-static void rail_current(Width *w, const Supply *s, int point, int mode) // NOLINT(bugprone-easily-swappable-parameters)
+static int64_t demand_of(Width *w, const Supply *s, char id[CP_PCB_ID_CAP])
 {
-    char id[CP_PCB_ID_CAP] = {0};
     const CpRailRun *rail = w->eval->rail;
     CpText text;
-    cp_text_init(&text, id, sizeof id);
+    cp_text_init(&text, id, (size_t)CP_PCB_ID_CAP);
     cp_text_add(&text, s->kind);
     cp_text_char(&text, ':');
     cp_text_add(&text, rail->facts.graph.nets[s->net].name);
     cp_text_char(&text, '/');
-    cp_text_add(&text, cp_operating_point_name((CpOperatingPoint)point));
+    cp_text_add(&text, cp_operating_point_name((CpOperatingPoint)s->point));
     cp_text_char(&text, '/');
-    cp_text_add(&text, cp_rail_slot_name((CpRailSlot)mode));
+    cp_text_add(&text, cp_rail_slot_name((CpRailSlot)s->mode));
     const CpRailResult *found = rail_result(&rail->check, id);
     if (found == NULL || found->state != CP_EVIDENCE_PASS || !found->measured) {
         cp_pcb_block(&w->result->trace, CP_PCB_CODE_RAIL_NOT_VERIFIED, id);
-        return;
+        return CP_PCB_NONE;
     }
-    take_current(w, found->value, s->net, id);
+    return found->value;
 }
 
-static void supply_current(Width *w, const Supply *s)
+/* The net that a switching converter supplies, if the converter takes its
+ * power from a rail of the same return. */
+static int converter_output(const CpRailFacts *f, int source, int ret) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    for (int point = 0; point < CP_OPERATING_COUNT; ++point) {
-        if ((w->eval->rail->facts.model.cases & (1U << (unsigned)point))
-            == 0U) {
+    const CpRailDeclaration *d = &f->model.items[source];
+    if (d->kind != CP_RAIL_DECL_SOURCE
+        || d->choice != (unsigned)CP_RAIL_SWITCHING) {
+        return CP_PCB_NONE;
+    }
+    int in = cp_rail_of_pin(f, cp_rail_first_pin(f, source, &d->inputs, 0U));
+    int out = cp_rail_of_pin(f, cp_rail_first_pin(f, source, &d->pins, 0U));
+    if (in < 0 || out < 0 || cp_pcb_return_of(f, in) != ret
+        || cp_pcb_return_of(f, out) != ret) {
+        return CP_PCB_NONE;
+    }
+    return cp_circuit_find_net(&f->graph, f->model.items[out].id);
+}
+
+/* The rail check gives the current that comes into a return from outside. A
+ * converter on the board can supply more current than it takes, and that
+ * current flows in the return between the load and the converter. Each other
+ * source takes at least the current that it supplies. The sum is thus not less
+ * than the current in any part of the return. */
+static int64_t add_converters(Width *w, const Supply *s, int64_t sum)
+{
+    const CpRailFacts *f = &w->eval->rail->facts;
+    char id[CP_PCB_ID_CAP] = {0};
+    for (size_t i = 0U; i < f->model.count && sum >= 0; ++i) {
+        const Supply out = {converter_output(f, (int)i, f->nets[s->net].ret),
+                            "rail", s->point, s->mode};
+        if (out.net < 0) {
             continue;
         }
-        for (int mode = 0; mode < CP_RAIL_MODE_COUNT; ++mode) {
-            rail_current(w, s, point, mode);
+        int64_t demand = demand_of(w, &out, id);
+        w->result->trace.assumptions |= (unsigned)CP_PCB_ASSUME_CONVERTER;
+        if (demand < 0) {
+            sum = CP_PCB_NONE;
+        } else if (!cp_rail_add(sum, demand, &sum)) {
+            cp_pcb_block(&w->result->trace, CP_PCB_CODE_OVERFLOW, id);
+            sum = CP_PCB_NONE;
+        }
+    }
+    return sum;
+}
+
+static void mode_current(Width *w, const Supply *s)
+{
+    char id[CP_PCB_ID_CAP] = {0};
+    int64_t current = demand_of(w, s, id);
+    if (w->eval->rail->facts.nets[s->net].ret >= 0) {
+        current = add_converters(w, s, current);
+    }
+    take_current(w, current, s->net, id);
+}
+
+static void supply_current(Width *w, Supply *s)
+{
+    const unsigned cases = w->eval->rail->facts.model.cases;
+    for (s->point = 0; s->point < CP_OPERATING_COUNT; ++s->point) {
+        const bool used = (bool)((cases & (1U << (unsigned)s->point)) != 0U);
+        for (s->mode = 0; used && s->mode < CP_RAIL_MODE_COUNT; ++s->mode) {
+            mode_current(w, s);
         }
     }
 }
@@ -84,7 +139,7 @@ static void net_current(Width *w, int net)
 {
     const CpRailNet *item = &w->eval->rail->facts.nets[net];
     if (item->rail >= 0 || item->ret >= 0) {
-        const Supply s = {net, item->rail >= 0 ? "rail" : "return"};
+        Supply s = {net, item->rail >= 0 ? "rail" : "return", 0, 0};
         supply_current(w, &s);
         return;
     }

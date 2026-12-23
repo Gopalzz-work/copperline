@@ -233,6 +233,7 @@ static void write_class(const Report *r, size_t index)
     cp_json_write_object(r->w, NULL);
     cp_json_write_text(r->w, "id", item_id(r, (int)index));
     cp_json_write_optional(r->w, "role", c->role);
+    cp_json_write_optional(r->w, "voltage_reference", c->reference);
     cp_json_write_array(r->w, "layers");
     for (size_t i = 0U; i < (size_t)CP_PCB_LAYER_COUNT; ++i) {
         if (c->layers[i]) {
@@ -320,6 +321,18 @@ static void write_names(const Report *r, const char *key,
     cp_json_write_end(r->w);
 }
 
+static void write_cases(const Report *r, unsigned cases)
+{
+    cp_json_write_array(r->w, "cases");
+    for (int i = 0; i < CP_OPERATING_COUNT; ++i) {
+        if ((cases & (1U << (unsigned)i)) != 0U) {
+            cp_json_write_text(r->w, NULL,
+                               cp_operating_point_name((CpOperatingPoint)i));
+        }
+    }
+    cp_json_write_end(r->w);
+}
+
 static void write_obligation_limits(const Report *r, size_t index)
 {
     const CpPcbObligation *o = &r->run->model.obligations[index];
@@ -375,6 +388,7 @@ static void write_obligation(const Report *r, const CpPcbResult *item)
     write_names(r, "away_from", &o->away);
     cp_json_write_optional(r->w, "reference_net", o->reference);
     cp_json_write_optional(r->w, "requirement", o->requirement);
+    write_cases(r, o->cases != 0U ? o->cases : f->model.cases);
     write_obligation_limits(r, (size_t)item->index);
     cp_json_write_object(r->w, "verification");
     cp_json_write_text(r->w, "method", cp_pcb_means_name(o->means));
@@ -477,7 +491,11 @@ static void write_not_checked(CpJsonWriter *w)
         const char *message;
     } items[] = {
         {"board", "No board was examined. The limits apply when KiCad does the design rule check of the board."},
+        {"operating_cases", "An operating case that the rail model does not state. The member cases gives the stated cases."},
         {"zones", "The width of zones, necks and thermal spokes. The width rule of KiCad examines tracks only."},
+        {"local_clearances", "A pad or a footprint with its own clearance. KiCad uses that value in place of the clearance rule, and it shows no violation. The creepage rule still applies."},
+        {"pads_without_class", "The distance to a pad without a net or with a net outside the circuit, such as an unused pin. Only the limits of the process apply there."},
+        {"copper_graphics", "The width of copper lines and shapes that are not tracks."},
         {"via_current", "The current, the resistance and the number of vias that share a current."},
         {"routed_length", "The routed length and the voltage drop of the finished copper."},
         {"board_temperature", "The temperature of the board material and the heat of adjacent conductors and parts."},
@@ -550,6 +568,7 @@ static void write_counts(const Report *r)
     cp_json_write_bool(r->w, "ok", rail->ok);
     cp_json_write_bool(r->w, "complete", rail->complete);
     cp_json_write_end(r->w);
+    write_cases(r, rail->result_count > 0U ? r->run->rail.facts.model.cases : 0U);
     cp_json_write_object(r->w, "process");
     cp_json_write_text(r->w, "name", r->run->model.process);
     cp_json_write_text(r->w, "revision", r->run->model.revision);

@@ -159,7 +159,7 @@ static bool read_class_numbers(const CpPcbLoader *l, int node, CpPcbClass *c)
 static bool read_class(const CpPcbLoader *l, int node, void *context)
 {
     static const char *const keys[] = {"id", "nets", "layers", "role",
-        "current", "voltage", "temperature_rise", "length", "voltage_drop",
+        "voltage_reference", "current", "voltage", "temperature_rise", "length", "voltage_drop",
         "width", "clearance", "evidence", "review"};
     const CpPcbShape shape = {keys, COUNT_OF(keys), 3U};
     CpPcbModel *m = l->model;
@@ -171,6 +171,8 @@ static bool read_class(const CpPcbLoader *l, int node, void *context)
     if (!cp_pcb_shape(l, node, &shape)
         || !cp_pcb_item(l, node, CP_PCB_ITEM_CLASS, NULL, &c->item)
         || !cp_pcb_name(l, node, "role", c->role)
+        || !cp_pcb_token(l, node, "voltage_reference", c->reference,
+                         sizeof c->reference)
         || !cp_pcb_nets(l, node, "nets", &c->nets)
         || !cp_pcb_each(l, cp_pcb_member(l, node, "layers"), read_layer_name,
                         c)
@@ -408,11 +410,39 @@ static bool obligation_complete(const CpPcbLoader *l, int node,
         ? true : cp_pcb_fail(l, node, "missing_field");
 }
 
+static bool read_case(const CpPcbLoader *l, int node, void *context)
+{
+    unsigned *cases = context;
+    const CpJsonNode *item = cp_json_tree_node(l->tree, node);
+    for (unsigned i = 0U; i < (unsigned)CP_OPERATING_COUNT; ++i) {
+        if (item->kind == CP_JSON_TOKEN_STRING && (*cases & (1U << i)) == 0U
+            && cp_text_is(cp_json_tree_text(l->tree, node),
+                          cp_operating_point_name((CpOperatingPoint)i))) {
+            *cases |= 1U << i;
+            return true;
+        }
+    }
+    return cp_pcb_fail(l, node, "invalid_value");
+}
+
+/* An absent list means all cases. An empty list is an error. */
+static bool read_cases(const CpPcbLoader *l, int object, unsigned *cases)
+{
+    int node = cp_pcb_member(l, object, "cases");
+    if (node < 0) {
+        return true;
+    }
+    if (!cp_pcb_each(l, node, read_case, cases)) {
+        return false;
+    }
+    return *cases != 0U ? true : cp_pcb_fail(l, node, "missing_field");
+}
+
 static bool read_obligation(const CpPcbLoader *l, int node, void *context)
 {
     static const char *const keys[] = {"id", "kind", "statement",
         "verification", "verifier", "pins", "nets", "away_from", "reference",
-        "requirement", "limits", "evidence", "review"};
+        "requirement", "cases", "limits", "evidence", "review"};
     const CpPcbShape shape = {keys, COUNT_OF(keys), 5U};
     CpPcbModel *m = l->model;
     unsigned kind = 0U;
@@ -437,6 +467,7 @@ static bool read_obligation(const CpPcbLoader *l, int node, void *context)
                          sizeof o->reference)
         || !cp_pcb_token(l, node, "requirement", o->requirement,
                          sizeof o->requirement)
+        || !read_cases(l, node, &o->cases)
         || !read_obligation_limits(l, node, o)) {
         return false;
     }

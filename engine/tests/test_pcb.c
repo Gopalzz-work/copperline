@@ -14,7 +14,7 @@
 #include "../src/platform/platform.h"
 #include "../src/text.h"
 
-enum { FILE_CAP = 131072, FILE_COUNT = 7, MAX_EDITS = 6, RULES_CAP = 65536 };
+enum { FILE_CAP = 131072, FILE_COUNT = 7, MAX_EDITS = 12, RULES_CAP = 65536 };
 
 typedef enum {
     MODEL = 0,
@@ -345,7 +345,72 @@ typedef struct {
     int64_t minimum;
 } Rule;
 
+/* V5 gets its own return DATA-, as behind an isolated converter. The voltage
+ * between the returns is 40 V at most. */
+#define ISOLATED_RAILS \
+    {RAILS, "\"net\": \"DATA-\"", NULL, NULL}, \
+    {RAILS, "\"net\": \"V5\"", "\"return\": \"GND\"", "\"return\": \"DATA-\""}, \
+    {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}, \
+    {RAILS, "\"returns\": [", "\"returns\": [", \
+     "\"returns\": [{\"net\": \"DATA-\", \"continuous\": " CAPACITY \
+     ", \"startup\": " CAPACITY ", \"peak\": " CAPACITY "},"}
+#define CAPACITY \
+    "{\"cases\": [\"nominal\", \"worst_case\"], \"min\": 8, \"unit\": \"A\", \"evidence\": \"x\"}"
+#define SWITCHING \
+    "\"kind\": \"switching\", \"efficiency\": {\"cases\": [\"nominal\", \"worst_case\"], " \
+    "\"min\": 0.9, \"max\": 0.95, \"evidence\": \"x\"}"
+#define ISOLATED_CLASS(voltage) \
+    {MODEL, "\"id\": \"PAIR\"", ",\n        \"DATA-\"", ""}, \
+    {MODEL, "\"classes\": [", "\"classes\": [", \
+     "\"classes\": [{\"id\": \"ISO\", \"nets\": [\"DATA-\"], " \
+     "\"layers\": [\"outer\"], \"evidence\": \"x\", " voltage \
+     "\"temperature_rise\": {\"max\": 16, \"unit\": \"K\", \"evidence\": \"x\"}, " \
+     "\"voltage_drop\": {\"not_applicable\": \"x\"}},"}
+#define BARRIER \
+    "\"voltage\": {\"min\": -40, \"max\": 40, \"unit\": \"V\", \"evidence\": \"x\"}, "
+#define COMMON \
+    {MODEL, "\"id\": \"RETURN\"", "\"role\"", \
+     "\"voltage\": {\"min\": 0, \"max\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, \"role\""}
+#define SIGNAL_TO(name) \
+    {MODEL, "\"id\": \"SIGNAL\"", "\"role\"", \
+     "\"voltage_reference\": \"" name "\", \"role\""}
+
 static const Rule g_rules_table[] = {
+    {"isolated return",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND")},
+     "clearance:ISO/RETURN", PASS, "", "", 500000},
+    {"isolated rail to the other return",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND")},
+     "clearance:LOGIC/RETURN", PASS, "", "", 500000},
+    {"isolated rail to its own return",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND")},
+     "clearance:ISO/LOGIC", PASS, "", "", 100000},
+    {"isolated return to the largest rail",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND")},
+     "creepage:ISO/POWER", OPEN, "outside_table", "spacing_table:creepage",
+     NONE},
+    {"signal of the other return",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND")},
+     "clearance:ISO/SIGNAL", PASS, "", "", 500000},
+    {"signal of the isolated return",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("DATA-")},
+     "clearance:ISO/SIGNAL", PASS, "", "", 100000},
+    {"isolated return without a voltage",
+     {ISOLATED_RAILS, ISOLATED_CLASS(""), COMMON, SIGNAL_TO("GND")},
+     "creepage:ISO/RETURN", OPEN, "missing_voltage", "class:ISO/voltage",
+     NONE},
+    {"main return without a voltage",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), SIGNAL_TO("GND")},
+     "clearance:ISO/RETURN", OPEN, "missing_voltage", "class:RETURN/voltage",
+     NONE},
+    {"signal without a reference",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON},
+     "clearance:ISO/SIGNAL", OPEN, "missing_reference",
+     "class:SIGNAL/voltage_reference", NONE},
+    {"return without a class",
+     {ISOLATED_RAILS, {MODEL, "\"id\": \"PAIR\"", ",\n        \"DATA-\"", ""},
+      COMMON, SIGNAL_TO("GND")},
+     "clearance:LOGIC/RETURN", OPEN, "missing_voltage", "DATA-", NONE},
     {"class maximum below the need",
      {{MODEL, "\"id\": \"POWER\"", "\"max\": 5,", "\"max\": 0.6,"}},
      "width:POWER/outer", FAIL, "conflicting_bounds", "", 609730},
@@ -627,6 +692,11 @@ static const Refusal g_refusals[] = {
     {{{MODEL, "\"id\": \"POWER\"", "\"role\"",
        "\"current\": {\"max\": 1, \"unit\": \"A\", \"evidence\": \"x\"}, \"role\""}},
      "conflicting_fields", "class:POWER"},
+    {{COMMON}, "conflicting_fields", "class:RETURN"},
+    {{{MODEL, "\"id\": \"POWER\"", "\"role\"", "\"voltage_reference\": \"GND\", \"role\""}},
+     "conflicting_fields", "class:POWER"},
+    {{SIGNAL_TO("V5")}, "unknown_return", "class:SIGNAL/V5"},
+    {{ISOLATED_RAILS, COMMON, SIGNAL_TO("GND")}, "conflicting_fields", "class:PAIR"},
     {{{MODEL, "\"id\": \"SIGNAL\"", "\"max\": 1,", "\"max\": -1,"}}, "invalid_value", "classes[3].current"},
     {{{MODEL, "\"id\": \"SIGNAL\"", "\"mA\"", "\"V\""}}, "invalid_unit", "classes[3].current.unit"},
     {{{MODEL, "\"id\": \"SIGNAL\"", "\"unit\": \"mA\",", ""}}, "missing_field", "classes[3].current"},
@@ -722,6 +792,15 @@ static const Refusal g_refusals[] = {
      "invalid_value", "obligations[5].nets[0]"},
     {{{MODEL, "\"id\": \"sense-probe\"", "\"evidence\"", "\"limits\": {\"distance\": {\"max\": 1, \"unit\": \"mm\", \"evidence\": \"x\"}}, \"evidence\""}},
      "missing_field", "obligations[5]"},
+    {{{MODEL, "\"id\": \"feedback\"", "\"away_from\"", "\"cases\": [\"hot\"], \"away_from\""}},
+     "invalid_value", "obligations[1].cases[0]"},
+    {{{MODEL, "\"id\": \"feedback\"", "\"away_from\"", "\"cases\": [\"nominal\", \"nominal\"], \"away_from\""}},
+     "invalid_value", "obligations[1].cases[1]"},
+    {{{MODEL, "\"id\": \"feedback\"", "\"away_from\"", "\"cases\": [], \"away_from\""}},
+     "missing_field", "obligations[1].cases"},
+    {{{RAILS, "\"cases\": [", ",\n    \"worst_case\"", ""},
+      {MODEL, "\"id\": \"feedback\"", "\"away_from\"", "\"cases\": [\"worst_case\"], \"away_from\""}},
+     "unknown_case", "obligation:feedback/cases"},
     /* Profile */
     {{{PROFILE, "\"revision\"", "\"revision\": \"A\"", "\"revision\": \"TBD\""}}, "missing_field", "document"},
     {{{PROFILE, "\"copper\"", "17.2", "0"}}, "invalid_value", "copper"},
@@ -871,6 +950,81 @@ static void test_profile_changes(TestState *state)
     cp_pcb_evaluate(&g_run);
     check_cond(state, (bool)(changed_results(state, "load", widths, 1U) == 3U),
                "load", "number of changed results");
+}
+
+/* The current of the return behind a converter that lowers the voltage. The
+ * output current flows between the load and the converter, so a return that is
+ * sufficient for the supply current only is too narrow. */
+static const CpRailResult *rail_value(const char *id)
+{
+    for (size_t i = 0U; i < g_run.rail.check.result_count; ++i) {
+        if (strcmp(g_run.rail.check.results[i].id, id) == 0) {
+            return &g_run.rail.check.results[i];
+        }
+    }
+    return NULL;
+}
+
+#define LOAD_EDITS(value) \
+    {RAILS, "\"id\": \"logic\"", "\"max\": 200,", "\"max\": " value ","}, \
+    {RAILS, "\"id\": \"logic\"", "\"max\": 200,", "\"max\": " value ","}, \
+    {RAILS, "\"id\": \"logic\"", "\"max\": 200,", "\"max\": " value ","}
+#define SOURCE_EDITS \
+    {RAILS, "\"id\": \"regulator\"", "\"min\": 500,", "\"min\": 10000,"}, \
+    {RAILS, "\"id\": \"regulator\"", "\"min\": 500,", "\"min\": 10000,"}, \
+    {RAILS, "\"id\": \"regulator\"", "\"min\": 500,", "\"min\": 10000,"}
+
+static void test_converter(TestState *state)
+{
+    static const struct {
+        const char *label;
+        Edit edits[MAX_EDITS];
+        bool converter;
+    } items[] = {
+        {"linear", {SOURCE_EDITS, LOAD_EDITS("3000")}, false},
+        {"small load",
+         {SOURCE_EDITS, LOAD_EDITS("10"),
+          {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}},
+         true},
+        {"large load",
+         {SOURCE_EDITS, LOAD_EDITS("8000"),
+          {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}},
+         true}};
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        check_cond(state, load_edited(state, items[i].label, items[i].edits),
+                   items[i].label, g_run.error.reason);
+        accept_reviews();
+        cp_pcb_evaluate(&g_run);
+        const CpPcbResult *r = find_in(&g_run.check, "width:RETURN/outer");
+        const CpRailResult *in = rail_value("return:GND/worst_case/startup");
+        const CpRailResult *out = rail_value("rail:V5/worst_case/startup");
+        if (r == NULL || in == NULL || out == NULL) {
+            check_cond(state, false, items[i].label, "no result");
+            continue;
+        }
+        int64_t want = in->value + (items[i].converter ? out->value : 0);
+        bool noted = (bool)((r->trace.assumptions
+                             & (unsigned)CP_PCB_ASSUME_CONVERTER) != 0U);
+        check_cond(state, (bool)(r->state == PASS && r->current == want
+                                 && r->current >= out->value
+                                 && noted == items[i].converter),
+                   items[i].label, r->id);
+    }
+    /* An isolated output has its own return, so no current is added. */
+    static const Edit isolated[MAX_EDITS] = {ISOLATED_RAILS,
+        ISOLATED_CLASS(BARRIER), COMMON, SIGNAL_TO("GND"), END};
+    check_cond(state, load_edited(state, "isolated", isolated), "isolated",
+               g_run.error.reason);
+    accept_reviews();
+    cp_pcb_evaluate(&g_run);
+    const CpPcbResult *near = find_in(&g_run.check, "width:RETURN/outer");
+    const CpPcbResult *far = find_in(&g_run.check, "width:ISO/outer");
+    const CpRailResult *in = rail_value("return:GND/worst_case/startup");
+    const CpRailResult *out = rail_value("rail:V5/worst_case/startup");
+    check_cond(state, (bool)(near != NULL && far != NULL && in != NULL
+                             && out != NULL && near->current == in->value
+                             && far->current == out->value), "isolated",
+               "the current of a return");
 }
 
 /* Arithmetic */
@@ -1252,6 +1406,7 @@ int main(int argc, char **argv)
         test_refusals(&state);
         test_reviews(&state);
         test_profile_changes(&state);
+        test_converter(&state);
         test_rule_file(&state);
         test_project_file(&state);
         test_limits(&state);

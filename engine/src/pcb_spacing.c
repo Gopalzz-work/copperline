@@ -5,7 +5,35 @@
 /* The clearance and the creepage between each two classes, from the largest
  * voltage difference of their nets. */
 
-/* Voltages */
+/* Voltages. The voltage of a rail or a signal is relative to its return. With
+ * more than one return, the class of each return states the voltage of the
+ * return to a common 0 V. */
+
+int cp_pcb_return_of(const CpRailFacts *facts, int rail)
+{
+    int net = cp_circuit_find_net(&facts->graph,
+                                  facts->model.items[rail].other);
+    return net < 0 ? CP_PCB_NONE : facts->nets[net].ret;
+}
+
+/* The position of a declaration in the returns of the rail model. */
+static int return_position(const CpRailFacts *f, int item)
+{
+    int position = 0;
+    for (int i = 0; i < item; ++i) {
+        position += f->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1 : 0;
+    }
+    return item < 0 || position >= CP_RAIL_MAX_RETURNS ? CP_PCB_NONE : position;
+}
+
+static bool one_return(const CpRailFacts *f)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < f->model.count; ++i) {
+        count += f->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1U : 0U;
+    }
+    return (bool)(count < 2U);
+}
 
 static void take_voltage(CpPcbVoltage *v, int64_t low, int64_t high) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -52,7 +80,7 @@ static void rail_voltage(const CpPcbEval *e, const char *net, CpPcbVoltage *v)
     }
 }
 
-static void signal_voltage(const CpPcbEval *e, const CpPcbClass *c,
+static void stated_voltage(const CpPcbEval *e, const CpPcbClass *c,
                            CpPcbVoltage *v)
 {
     if (!c->voltage.has_low) {
@@ -73,16 +101,70 @@ static void return_voltage(const CpPcbEval *e, int item, CpPcbVoltage *v)
     }
 }
 
+/* The only return is the reference of a class that names none. */
+static void signal_voltage(const CpPcbEval *e, const CpPcbClass *c,
+                           CpPcbVoltage *v)
+{
+    const CpRailFacts *f = &e->rail->facts;
+    stated_voltage(e, c, v);
+    if (c->reference[0] != '\0') {
+        int net = cp_circuit_find_net(&f->graph, c->reference);
+        v->ret = net < 0 ? CP_PCB_NONE : return_position(f, f->nets[net].ret);
+    } else if (one_return(f)) {
+        v->ret = 0;
+    }
+    if (v->ret < 0) {
+        cp_pcb_block_item(e, &v->trace, CP_PCB_CODE_MISSING_REFERENCE, c->item,
+                          "voltage_reference");
+    }
+}
+
 static void find_voltage(const CpPcbEval *e, size_t net, size_t owner) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const CpRailNet *item = &e->rail->facts.nets[net];
+    const CpRailFacts *f = &e->rail->facts;
+    const CpRailNet *item = &f->nets[net];
+    const char *name = f->graph.nets[net].name;
     CpPcbVoltage *v = &e->check->voltages[net];
+    v->ret = CP_PCB_NONE;
     if (item->rail >= 0) {
-        rail_voltage(e, e->rail->facts.graph.nets[net].name, v);
+        rail_voltage(e, name, v);
+        v->ret = return_position(f, cp_pcb_return_of(f, item->rail));
+        if (v->ret < 0) {
+            block_rail(v, "rail", name, CP_PCB_NONE);
+        }
     } else if (item->ret >= 0) {
         return_voltage(e, item->ret, v);
+        v->ret = return_position(f, item->ret);
     } else {
         signal_voltage(e, &e->model->classes[owner], v);
+    }
+    v->known = (bool)(v->trace.blocker_count == 0U);
+}
+
+/* The voltage of one return to the common 0 V, from the classes of its nets.
+ * The only return of a board is the common 0 V. */
+static void find_return(const CpPcbEval *e, int item)
+{
+    const CpRailFacts *f = &e->rail->facts;
+    int position = return_position(f, item);
+    size_t count = 0U;
+    if (position < 0) {
+        return;
+    }
+    CpPcbVoltage *v = &e->check->returns[position];
+    v->ret = position;
+    for (size_t i = 0U; i < f->graph.net_count; ++i) {
+        int owner = e->check->class_of[i];
+        if (f->nets[i].ret == item && owner >= 0) {
+            const CpPcbClass *c = &e->model->classes[owner];
+            cp_pcb_use(e, &v->trace, c->item);
+            stated_voltage(e, c, v);
+            count++;
+        }
+    }
+    if (count == 0U) {
+        cp_pcb_block(&v->trace, CP_PCB_CODE_MISSING_VOLTAGE,
+                     f->model.items[item].id);
     }
     v->known = (bool)(v->trace.blocker_count == 0U);
 }
@@ -90,11 +172,18 @@ static void find_voltage(const CpPcbEval *e, size_t net, size_t owner) // NOLINT
 /* Each range starts with 0 V, because each net can be without power. */
 void cp_pcb_find_voltages(const CpPcbEval *e)
 {
-    for (size_t i = 0U; i < e->rail->facts.graph.net_count; ++i) {
+    const CpRailFacts *f = &e->rail->facts;
+    for (size_t i = 0U; i < f->graph.net_count; ++i) {
         int owner = e->check->class_of[i];
         cp_zero_bytes(&e->check->voltages[i], sizeof e->check->voltages[i]);
         if (owner >= 0) {
             find_voltage(e, i, (size_t)owner);
+        }
+    }
+    cp_zero_bytes(e->check->returns, sizeof e->check->returns);
+    for (size_t i = 0U; i < f->model.count && !one_return(f); ++i) {
+        if (f->model.items[i].kind == CP_RAIL_DECL_RETURN) {
+            find_return(e, (int)i);
         }
     }
 }
@@ -108,17 +197,43 @@ typedef struct {
     size_t count; /* The pairs of nets. */
 } Pair;
 
+/* The range of a net to the common 0 V. */
+static bool common_range(const CpPcbEval *e, const CpPcbVoltage *v,
+                         CpPcbResult *r, int64_t range[2])
+{
+    const CpPcbVoltage *base = &e->check->returns[v->ret];
+    cp_pcb_merge(&r->trace, &base->trace);
+    if (!base->known) {
+        return false;
+    }
+    if (!cp_rail_add(v->low, base->low, &range[0])
+        || !cp_rail_add(v->high, base->high, &range[1])) {
+        cp_pcb_block(&r->trace, CP_PCB_CODE_OVERFLOW, r->id);
+        return false;
+    }
+    return true;
+}
+
+/* Two nets with one return have a difference that does not depend on the
+ * voltage of the return. */
 static void compare_nets(const Pair *p, CpPcbResult *r, size_t a, size_t b) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpPcbVoltage *left = &p->eval->check->voltages[a];
     const CpPcbVoltage *right = &p->eval->check->voltages[b];
+    int64_t one[2] = {left->low, left->high};
+    int64_t two[2] = {right->low, right->high};
     int64_t up = 0;
     int64_t down = 0;
     if (!left->known || !right->known) {
         return;
     }
-    if (!cp_rail_subtract(left->high, right->low, &up)
-        || !cp_rail_subtract(right->high, left->low, &down)) {
+    if (left->ret != right->ret
+        && (!common_range(p->eval, left, r, one)
+            || !common_range(p->eval, right, r, two))) {
+        return;
+    }
+    if (!cp_rail_subtract(one[1], two[0], &up)
+        || !cp_rail_subtract(two[1], one[0], &down)) {
         cp_pcb_block(&r->trace, CP_PCB_CODE_OVERFLOW, r->id);
         return;
     }

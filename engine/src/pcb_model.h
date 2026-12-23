@@ -95,9 +95,11 @@ typedef struct {
     int64_t max;
 } CpPcbBounds;
 
+/* reference is the return that the voltage of the signals is relative to. */
 typedef struct {
     size_t item;
     char role[CP_PCB_NAME_CAP];
+    char reference[CP_CIRCUIT_NAME_CAP];
     CpRailSpan nets;
     bool layers[CP_PCB_LAYER_COUNT];
     CpPcbNumber current;
@@ -172,10 +174,11 @@ typedef struct {
 } CpPcbPin;
 
 /* nets are the subject. away names the nets to stay away from, and reference
- * is the return net. */
+ * is the return net. cases is a mask of operating cases, and 0 means all. */
 typedef struct {
     size_t item;
     CpPcbObligationKind kind;
+    unsigned cases;
     char statement[CP_PART_TEXT_CAP];
     CpRailSpan pins;
     CpRailSpan nets;

@@ -35,7 +35,16 @@ copperline generate constraints fixtures/constraints/nominal.constraints.json \
 
 Copy the first two files into the project directory, and then open the project in KiCad 10. Do this before you change the project settings. The command refuses a project file that changed after its generation, because the new file would remove those changes. It also refuses a project that has a custom rule file.
 
-Do the generation again after a change of the circuit, the rail model, the constraint model or the process profile. Copperline does not merge the result with settings or rules that a person wrote.
+Copperline does not merge the result with settings or rules that a person wrote.
+
+### Generate again
+
+Do the generation again after a change of the circuit, the rail model, the constraint model or the process profile. The command refuses the project with the copied files (`edited_project` or `existing_rules`), because it cannot know who changed them. Use one of these directories as `--project`:
+
+- **The sheets are as generated:** an unchanged copy of the generated project. Keep one. `copperline generate schematic` with the same inputs makes the same project again.
+- **A person changed the sheets:** a copy of the project with the changed sheets, the first `.kicad_pro` and no `.kicad_dru`.
+
+Then replace the `.kicad_dru` file. Replace the `.kicad_pro` file also, or put the new values of the net classes into the settings by hand if KiCad has other settings that you must keep.
 
 ## Sources
 
@@ -50,7 +59,7 @@ The constraint model names a [rail model](rail-check.md) and a process profile. 
 
 The electrical limits and the limits of the process are in different files, because different persons are responsible for them. The report keeps them apart: `electrical_minimum`, `process_minimum`, `maximum` and `preferred`.
 
-A result of the rail check is used only if it passed. Otherwise the limit is `rail_not_verified`. Other failures of the rail check do not stop the constraints. `rail_check` in the report gives its complete state.
+A current of the rail check is used only if its result passed. A voltage is used only if the rail check calculated it without a missing input. Otherwise the limit is `rail_not_verified`. Other failures of the rail check do not stop the constraints. `rail_check` in the report gives its complete state.
 
 ## Constraint model
 
@@ -78,14 +87,28 @@ Each item has `evidence`, which names the document, the page or the calculation,
 | `id` | The name of the class in KiCad: letters, digits, `-` and `_`, at most 31 characters. `Default` is reserved. Names that differ only in the case of the letters are equal. |
 | `nets` | The names of the nets in the circuit. A net is in one class only. |
 | `layers` | `outer`, `inner` or both. |
-| `current`, `voltage` | For a net that is not a rail or a return. They must be absent if all nets of the class are rails or returns. |
+| `current` | For a net that is not a rail or a return. It must be absent if all nets of the class are rails or returns. |
+| `voltage` | `min` and `max`. For a net that is not a rail or a return, the range to its return. For a return of a board with [more than one return](#more-than-one-return), the range of the return to the common 0 V. |
+| `voltage_reference` | The return that `voltage` of the signals is relative to. It is necessary on a board with more than one return. |
 | `temperature_rise` | `max` in K. |
 | `length` | `max`, the longest path. |
 | `voltage_drop` | `max`, or `not_applicable` with a reason. |
-| `width`, `clearance` | Optional `max`, a hard bound, and `preferred`, the default of the router. |
+| `width`, `clearance` | Optional `max`, a hard bound, and `preferred`, the default of the router. The `max` of `clearance` has no KiCad rule. It only shows a conflict with the minimum. |
 | `role` | An optional word for the reader. |
 
 A net without a class gives `unclassified_net`. In KiCad it is in the class `Default`, and a rule reports its tracks, vias and zones.
+
+### More than one return
+
+One return is the 0 V of the board, and its class has no `voltage`. If the rail model has two returns or more, for example on the two sides of an isolated converter, the check does not assume that they have the same voltage:
+
+- The class of each return states `voltage`, the range of this return to a common 0 V. For the barrier of a converter this is its working voltage. For the return that is the common 0 V, and for a return that is connected to it, state 0 V with the evidence.
+- The class of each signal states `voltage_reference`.
+- A class cannot have a return and a signal.
+
+The difference of two nets with the same return does not include the voltage of the return. The difference of two nets with different returns includes both. Without a voltage or a reference, such a pair is `missing_voltage` or `missing_reference`.
+
+A clearance and a creepage distance from a table are not a proof of the insulation. The applicable safety standard and a person decide that.
 
 ### Width methods
 
@@ -112,7 +135,7 @@ Each row has `up_to`, a voltage, and `distance`. The first row that covers the v
 | `via` | `nets` |
 | `test_access` | `nets` or `pins` |
 
-- `statement` is the requirement in words. `verification` is `checker`, `human_review` or `bench_test`, and `verifier` names who or what does it. `requirement` can name a requirement of the requirements file.
+- `statement` is the requirement in words. `verification` is `checker`, `human_review` or `bench_test`, and `verifier` names who or what does it. `requirement` can name a requirement of the requirements file. `cases` can name the operating cases of the rail model that the obligation is for. Without it the obligation is for all of them.
 - `limits` can have `distance`, `track_length`, `skew` and `via_count`. Without a number the obligation has no number. Copperline does not calculate a distance from words such as "near".
 - `track_length`, `skew` and `via_count` get a KiCad rule. `distance` does not, because no KiCad rule measures the distance between two pins. The report gives `kicad_rule: null` for it.
 - An obligation is always `not_checked` with the stage `board`. `open_obligations` counts them. A KiCad rule for one of its limits does not close it.
@@ -145,7 +168,16 @@ The minimum is the largest of three values:
 2. **Voltage drop.** `width = current × resistivity × length / (thickness × drop)`. The resistivity is that at the ambient temperature plus the permitted rise.
 3. **Process.** The limit `track_width`.
 
-The current of a rail or a return is the largest demand of all operating cases and of the modes continuous, startup and peak. Each net of a class must have enough width for the largest current of the class.
+The current of a rail is the largest demand of all operating cases and of the modes continuous, startup and peak.
+
+The current of a return is the sum of two parts, for the same case and mode:
+
+- The current that comes into the return from outside, as the rail check gives it.
+- The output current of each switching converter that has its input and its output on this return. A converter that lowers the voltage supplies more current than it takes. That current flows in the return between the load and the converter.
+
+This sum is not less than the current in any part of the return. It can be more than necessary.
+
+Each net of a class must have enough width for the largest current of the class.
 
 ### Clearance and creepage
 
@@ -174,7 +206,7 @@ Each result has `verification`, which gives the name of its KiCad rule. The desi
 | `copperline process <limit>` | A limit of the process for all objects |
 | `copperline no net class` | No track, via or zone in the class `Default` |
 | `copperline width <class> <layer>` | Minimum, default and maximum width |
-| `copperline no routing <class> <layer>` | No track and no zone on a layer that the class does not use |
+| `copperline no routing <class> <layer>` | No track, no zone and no copper shape on a layer that the class does not use |
 | `copperline clearance <class> <class>` | A clearance above that of the process |
 | `copperline creepage <class> <class>` | The creepage distance |
 | `copperline track_length <obligation>`, `skew`, `via_count` | The limits of an obligation |
@@ -185,11 +217,12 @@ These properties of KiCad 10.0.8 give the form of the files:
 
 - The last rule that applies to an object has priority. Thus a general rule is before a specific one, and of two length limits for one net the smaller one is last. Rules that you add later can hide these rules.
 - A custom rule hides the clearance of the net class. The net classes give only defaults. All limits are rules.
+- A pad or a footprint can have its own clearance. KiCad then uses that value in place of the clearance rule, and it shows no violation. The creepage rule still applies. Some footprints of the KiCad libraries have such a value. Examine the clearance of each selected footprint.
 - One error in the file disables all rules without a message. Do a design rule check on a board with a known violation after each manual change.
 - The class of a net comes from a pattern of its name. The pattern has an escape for each special character, so it applies to one name.
 - A rule for one net (`track_length`, `skew`, `via_count`) compares names without the case of the letters, and `*` and `?` are wildcards. The command refuses names that are not clear there.
 
-Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark or a backslash.
+Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${` or `@{`. KiCad reads the last two as the start of a variable, and an incomplete variable disables all rules.
 
 ## Reviews
 
@@ -210,6 +243,7 @@ The report has the schema `copperline.constraints.v1`.
 | Member | Content |
 | --- | --- |
 | `ok`, `complete`, `changed`, `counts` | The state of the check. `changed` is `true` after `generate` wrote the files. |
+| `cases` | The operating cases of the rail model. The limits are for these cases only. |
 | `results` | One item for each limit, each preference and the default via. |
 | `classes` | The layers and the router defaults of each class. |
 | `nets` | The class, the pins and the KiCad name of each net. |
@@ -224,7 +258,7 @@ A result has these members:
 - `minimum`, `limited_by`, `electrical_minimum`, `process_minimum`, `maximum` and `preferred`, all in mm.
 - `current` or `voltage_difference`, `limiting_nets`, and `rail_result`, the result of the rail check that gives the current.
 - `method`, `severity` and `verification`.
-- `assumptions`, `blockers`, `inputs` and `digest`. `inputs` names each item that the result used. `digest` changes only if one of these items, its review or a used value of the rail check changes. After a change of the profile, compare the digests to find the affected results.
+- `assumptions`, `blockers`, `inputs` and `digest`. `inputs` names each item that the result used. `digest` changes only if one of these items, its review or a used value of the rail check changes. After a change of the profile, compare the digests to find the affected results. A price preference has an effect on `router_defaults` only, so it changes the digest of its own result and not that of a width or a clearance.
 
 ### Codes of a failure
 
@@ -246,7 +280,8 @@ A result has these members:
 | `unclassified_net` | No class has this net. |
 | `rail_not_verified` | The rail check has no passed result for this value. |
 | `missing_current` | The class of a signal has no current. |
-| `missing_voltage` | The class of a signal does not have both ends of the voltage. |
+| `missing_voltage` | The class of a signal, or of a return on a board with more returns, does not have both ends of the voltage. |
+| `missing_reference` | The board has more than one return, and the class of a signal does not name its return. |
 | `missing_temperature_rise` | The class has no temperature rise. |
 | `missing_length` | The class has a voltage drop but no length. |
 | `missing_voltage_drop` | The class has no voltage drop and no reason. |
@@ -268,11 +303,12 @@ A result has these members:
 | `largest_current` | The largest current flows all the time. |
 | `stated_length` | The path is not longer than `length`. |
 | `own_drop_budget` | The voltage drop is for this conductor only. The return has its own. |
-| `return_at_zero` | Each return is at 0 V. |
+| `return_at_zero` | All nets of one return have the same voltage. |
 | `independent_voltages` | Each net can be at 0 V or at an end of its range, independently of the others. |
 | `stated_condition` | The board stays in the stated condition. |
 | `creepage_not_applicable` | No creepage distance applies, as stated. |
 | `voltage_drop_not_applicable` | No voltage drop budget applies, as stated. |
+| `converter_current` | The output current of each switching converter flows in its return, in addition to the current from the supply. |
 
 ## Limits
 
@@ -281,5 +317,9 @@ A result has these members:
 - A net class has one default width for all layers. It is the larger default of its layers.
 - The rules find a violation only when KiCad does the design rule check. KiCad shows no violation for a net that has no copper.
 - `copperline no net class` applies to tracks, vias and zones. It does not apply to pads.
+- A pad without a net, or with a net that KiCad gives to an unused pin, has no class. Only the limits of the process apply to its distances. Near a net with a high voltage, examine these pads. A pad without a net can also make a creepage path shorter.
+- A clearance of a pad or a footprint hides the clearance rule. Look for such values before you trust a check without violations.
+- The width rules examine tracks only. A copper line or shape with a net has no minimum width.
+- The current of a return does not include a current that comes in through a signal or from another board.
 - A `skew` limit of two obligations cannot share a net.
 - The limits of the input are 16 classes, 8 tables with 128 rows in total, 128 obligations and 256 reviewed items.

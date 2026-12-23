@@ -16,6 +16,7 @@ copperline("constraints" 0 generate constraints
   "${input}/nominal.constraints.json" --project "${base}/project"
   --output "${base}/rules")
 cp_json_assert_on("${out}" "constraints: changed" changed)
+file(COPY_FILE "${base}/project/${name}.kicad_pro" "${base}/generated.kicad_pro")
 foreach(extension IN ITEMS kicad_pro kicad_dru)
   file(COPY_FILE "${base}/rules/${name}.${extension}"
     "${base}/project/${name}.${extension}")
@@ -280,6 +281,77 @@ check_board(obligations found)
 rules_of(found rules)
 cp_assert_eq("${rules}" "copperline skew data-pair;copperline track_length data-pair;copperline via_count data-vias"
   "the limits of the obligations")
+
+# What the rules cannot find. A pad with its own clearance hides the clearance
+# rule, and a pad without a net has the clearance of the process only. The
+# report names both. A pad without a local value shows that the rule is active.
+function(pad net x y clearance)
+  set(local "")
+  if(NOT clearance STREQUAL "")
+    set(local " (clearance ${clearance})")
+  endif()
+  set(owner "")
+  if(NOT net STREQUAL "")
+    set(owner " (net \"${net}\")")
+  endif()
+  string(APPEND board "(footprint \"Pad\" (layer \"F.Cu\") (at ${x} ${y})"
+    " (attr smd board_only exclude_from_pos_files exclude_from_bom)"
+    " (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\")${owner}${local}))\n")
+  set(board "${board}" PARENT_SCOPE)
+endfunction()
+
+function(check_pad label net clearance)
+  board_begin()
+  track("/V24" 5 10 1 "F.Cu")
+  pad("${net}" 15 11.12 "${clearance}")
+  check_board(pad-${label} found)
+  rules_of(found rules)
+  cp_assert_eq("${rules}" "${ARGN}" "a pad 0.12 mm from V24: ${label}")
+endfunction()
+
+check_pad(rule "/GND" "" "copperline clearance POWER RETURN"
+  "copperline creepage POWER RETURN")
+check_pad(local "/GND" 0.1 "copperline creepage POWER RETURN")
+check_pad(no-net "" "")
+
+# A copper line with a net on a layer that its class does not use.
+board_begin()
+string(APPEND board "(gr_line (start 5 10) (end 25 10) (stroke (width 1)"
+  " (type solid)) (layer \"In1.Cu\") (net \"/V24\"))\n")
+check_board(graphic found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "copperline no routing POWER inner" "a copper line")
+
+# Unusual names of a net. KiCad gives it the class, and the rules stay active.
+file(COPY "${base}/project/" DESTINATION "${base}/names")
+file(REMOVE "${base}/names/${name}.kicad_dru")
+file(COPY_FILE "${base}/generated.kicad_pro" "${base}/names/${name}.kicad_pro")
+file(READ "${base}/names/${name}.kicad_sch" text)
+string(REPLACE "(label \"DATA+\"" "(label \"~{D}$A@B%[0]\"" text "${text}")
+file(WRITE "${base}/names/${name}.kicad_sch" "${text}")
+copperline("names" 0 generate constraints "${input}/nominal.constraints.json"
+  --project "${base}/names" --output "${base}/names-rules")
+foreach(extension IN ITEMS kicad_pro kicad_dru)
+  file(COPY_FILE "${base}/names-rules/${name}.${extension}"
+    "${base}/names/${name}.${extension}")
+  file(COPY_FILE "${base}/names-rules/${name}.${extension}"
+    "${base}/rules/${name}.${extension}")
+endforeach()
+kicad("names" sch export netlist --format kicadsexpr --output
+  "${base}/names.net" "${base}/names/${name}.kicad_sch")
+file(READ "${base}/names.net" text)
+string(REGEX MATCH "\\(name \"/~{D}[^\"]*\"\\)[ \n\t]*\\(class \"PAIR\"\\)" found
+  "${text}")
+if(found STREQUAL "")
+  cp_fail("the unusual name has no class")
+endif()
+board_begin()
+track("/V24" 5 10 0.3 "F.Cu")
+track("/~{D}$A@B%[0]" 5 20 0.31 "F.Cu")
+check_board(names-board found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "copperline width PAIR outer;copperline width POWER outer"
+  "the rules with an unusual name")
 
 check_installation()
 message(STATUS "PASS installed_constraints_real_kicad")

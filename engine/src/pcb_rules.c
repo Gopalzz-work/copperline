@@ -233,7 +233,7 @@ static void result_rule(const CpPcbRun *run, const CpPcbResult *r, CpText *out)
     class_condition(out, run, r->index, layer[0] == '\0' ? r->other
                                                          : (int)SAME);
     if (r->kind == CP_PCB_RESULT_LAYER) {
-        cp_text_add(out, "  (constraint disallow track zone))\n");
+        cp_text_add(out, "  (constraint disallow track zone graphic))\n");
         return;
     }
     const bool width = (bool)(r->kind == CP_PCB_RESULT_WIDTH);

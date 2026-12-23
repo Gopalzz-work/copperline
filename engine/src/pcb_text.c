@@ -30,7 +30,9 @@ static const Word codes[CP_PCB_CODE_COUNT] = {
     {"missing_current",
      "The net is not a rail, and its class does not state the largest current."},
     {"missing_voltage",
-     "The net is not a rail, and its class does not state both ends of the voltage."},
+     "The class does not state both ends of the voltage. A class of signals needs it, and with more than one return also each class of a return."},
+    {"missing_reference",
+     "The board has more than one return, and the class does not name the return that its voltage is relative to."},
     {"missing_temperature_rise",
      "The class does not state the permitted temperature rise."},
     {"missing_length", "The class does not state the longest path."},
@@ -60,7 +62,7 @@ static const Word assumptions[CP_PCB_ASSUME_COUNT] = {
      "The path is not longer than the stated length. The routed length was not measured."},
     {"own_drop_budget",
      "The voltage drop budget is for this conductor only. The return has its own budget."},
-    {"return_at_zero", "Each return net is at 0 V."},
+    {"return_at_zero", "All nets of one return have the same voltage."},
     {"independent_voltages",
      "Each net can be at 0 V or at an end of its range, independently of the other nets."},
     {"stated_condition",
@@ -68,7 +70,9 @@ static const Word assumptions[CP_PCB_ASSUME_COUNT] = {
     {"creepage_not_applicable",
      "No creepage distance applies, as stated for the environment."},
     {"voltage_drop_not_applicable",
-     "No voltage drop budget applies, as stated for the class."}};
+     "No voltage drop budget applies, as stated for the class."},
+    {"converter_current",
+     "The output current of each switching converter flows in its return, in addition to the current that comes in from the supply."}};
 
 const char *cp_pcb_code_name(CpPcbCode code)
 {

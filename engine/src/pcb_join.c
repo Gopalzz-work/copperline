@@ -23,8 +23,27 @@ static bool refuse(CpPcbRun *run, const char *reason, const CpPcbItem *item, // 
 
 /* Classes */
 
+static bool join_reference(CpPcbRun *run, const CpPcbItem *item,
+                           const char *name)
+{
+    const CpRailFacts *f = &run->rail.facts;
+    if (name[0] == '\0') {
+        return true;
+    }
+    int net = cp_circuit_find_net(&f->graph, name);
+    return net >= 0 && f->nets[net].ret >= 0
+        ? true : refuse(run, "unknown_return", item, name,
+            "The rail model does not declare this net as a return.");
+}
+
+/* What the nets of a class are. */
+typedef struct {
+    bool signals;
+    bool returns;
+} Members;
+
 static bool join_class_net(CpPcbRun *run, size_t index, const char *name,
-                           bool *signal)
+                           Members *members)
 {
     const CpRailFacts *f = &run->rail.facts;
     const CpPcbItem *item = &run->model.items[run->model.classes[index].item];
@@ -38,32 +57,61 @@ static bool join_class_net(CpPcbRun *run, size_t index, const char *name,
                       "A net can be in one class only.");
     }
     run->check.class_of[net] = (int)index;
-    if (f->nets[net].rail < 0 && f->nets[net].ret < 0) {
-        *signal = true;
+    if (f->nets[net].ret >= 0) {
+        members->returns = true;
+    } else if (f->nets[net].rail < 0) {
+        members->signals = true;
     }
     return true;
+}
+
+static bool more_returns(const CpRailFacts *f)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < f->model.count; ++i) {
+        count += f->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1U : 0U;
+    }
+    return (bool)(count > 1U);
+}
+
+/* A voltage is for the signals of the class, or for its returns if the board
+ * has more than one return. It cannot be for both. */
+static bool join_numbers(CpPcbRun *run, const CpPcbClass *c,
+                         const Members *members)
+{
+    const CpPcbItem *item = &run->model.items[c->item];
+    const bool returns = (bool)(members->returns
+                                && more_returns(&run->rail.facts));
+    if (returns && members->signals) {
+        return refuse(run, "conflicting_fields", item, "",
+            "The board has more than one return, so a class cannot have a return and a signal.");
+    }
+    if (!members->signals && (c->current.stated || c->reference[0] != '\0')) {
+        return refuse(run, "conflicting_fields", item, "",
+            "All nets of the class are rails or returns, so their current and their return come from the rail check.");
+    }
+    return members->signals || returns || !c->voltage.stated
+        ? true : refuse(run, "conflicting_fields", item, "",
+            "All nets of the class are rails or the only return, so their voltage comes from the rail check.");
 }
 
 static bool join_class(CpPcbRun *run, size_t index)
 {
     const CpPcbClass *c = &run->model.classes[index];
     const CpPcbItem *item = &run->model.items[c->item];
-    bool signal = false;
+    Members members = {false, false};
     if (cp_schem_same_name(item->id, "Default")) {
         return refuse(run, "reserved_name", item, "",
             "KiCad uses the class name Default for each net without a class.");
     }
     for (size_t i = 0U; i < c->nets.count; ++i) {
         if (!join_class_net(run, index, run->model.nets[c->nets.start + i],
-                            &signal)) {
+                            &members)) {
             return false;
         }
     }
-    if (!signal && (c->current.stated || c->voltage.stated)) {
-        return refuse(run, "conflicting_fields", item, "",
-            "All nets of the class are rails or returns, so their current and voltage come from the rail check.");
-    }
-    return true;
+    return (bool)(join_numbers(run, c, &members)
+                  && join_reference(run, item, c->reference));
 }
 
 /* Tables */
@@ -120,19 +168,6 @@ static bool join_pins(CpPcbRun *run, const CpPcbItem *item,
     return true;
 }
 
-static bool join_reference(CpPcbRun *run, const CpPcbItem *item,
-                           const char *name)
-{
-    const CpRailFacts *f = &run->rail.facts;
-    if (name[0] == '\0') {
-        return true;
-    }
-    int net = cp_circuit_find_net(&f->graph, name);
-    return net >= 0 && f->nets[net].ret >= 0
-        ? true : refuse(run, "unknown_return", item, name,
-            "The rail model does not declare this net as a return.");
-}
-
 static bool join_requirement(CpPcbRun *run, const CpPcbItem *item,
                              const char *name)
 {
@@ -148,6 +183,14 @@ static bool join_requirement(CpPcbRun *run, const CpPcbItem *item,
     }
     return refuse(run, "unknown_requirement", item, name,
         "The requirements do not have a requirement with this identifier.");
+}
+
+/* The cases of an obligation are cases of the rail model. */
+static bool join_cases(CpPcbRun *run, const CpPcbItem *item, unsigned cases)
+{
+    return (cases & ~run->rail.facts.model.cases) == 0U
+        ? true : refuse(run, "unknown_case", item, "cases",
+            "The rail model does not have this operating case.");
 }
 
 static bool span_has(const CpPcbModel *m, const CpRailSpan *span,
@@ -199,6 +242,7 @@ static bool join_obligation(CpPcbRun *run, size_t index)
                   && join_pins(run, item, &o->pins)
                   && join_reference(run, item, o->reference)
                   && join_requirement(run, item, o->requirement)
+                  && join_cases(run, item, o->cases)
                   && one_skew_group(run, index));
 }
 
