@@ -38,6 +38,8 @@
 - Added physical pin numbers such as `A1` for BGA parts and connectors. The new Circuit JSON record `copperline_pin_numbers` states them, and `generate schematic` uses them in the symbols, the labels and the report. `A2` is before `A10`.
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
+- Added layout styles for the sheets of `generate schematic`. The style `detail` gives functional groups with headings, aligned channels and rules that refuse overlaps, ambiguous crossings and a full page. A sheet without an entry in `layouts` keeps its style. [Issue #14](https://github.com/Gopalzz-work/copperline/issues/14).
+- Corrected the simple placement: no part is in the title block.
 
 ### Changed
 

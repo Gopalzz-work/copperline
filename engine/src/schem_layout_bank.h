@@ -1,0 +1,66 @@
+#ifndef COPPERLINE_SCHEM_LAYOUT_BANK_H
+#define COPPERLINE_SCHEM_LAYOUT_BANK_H
+
+#include "schem_layout_parts.h"
+
+/* A bank is a drawing of parts with two vertical pins, such as resistors and
+ * capacitors. Parts in series are one column, from the upper to the lower net.
+ * Columns next to each other join their equal nets with a wire. Symbols are
+ * never turned, so the pin order of the circuit gives the direction. */
+
+/* top and bottom are local nets, or CP_SCHEM_NONE for an open pin. */
+typedef struct {
+    size_t component;
+    size_t pins[2];
+    int nets[2];
+    bool marked[2];
+    /* The pins are vertical, so the part can be in a bank. */
+    bool vertical;
+    /* Parts with an equal set share a net that is not a supply. */
+    size_t set;
+    bool used;
+} CpBankPart;
+
+/* The parts of a column are parts of the order list. row is the row of its
+ * upper end relative to the other columns of its bank. */
+typedef struct {
+    size_t first;
+    size_t count;
+    int row;
+    size_t set;
+} CpBankColumn;
+
+typedef struct {
+    CpBankPart parts[CP_CIRCUIT_MAX_COMPONENTS];
+    size_t part_count;
+    size_t order[CP_CIRCUIT_MAX_COMPONENTS];
+    CpBankColumn columns[CP_CIRCUIT_MAX_COMPONENTS];
+    size_t column_count;
+} CpBankSet;
+
+/* The columns from first are one bank. */
+typedef struct {
+    size_t first;
+    size_t count;
+    uint64_t signature;
+} CpBankRange;
+
+/* True for a part with one unit and two pins with different nets. */
+bool cp_bank_part(const CpSchematic *design, size_t sheet, size_t component,
+                  CpBankPart *part);
+/* Find the sets of the parts. rails is true for each supply net of the graph. */
+void cp_bank_join(CpBankSet *set, const CpSchematic *design, const bool *rails);
+/* Make the columns, in the order of the parts. */
+void cp_bank_columns(CpBankSet *set, const CpSchematic *design,
+                     const bool *rails);
+/* The next bank from this column: a set, or single equal columns with the same
+ * supply nets, for example repeated input channels. A wide set is more than one
+ * bank, and labels connect them. */
+CpBankRange cp_bank_next(const CpBankSet *set, const CpSchematic *design,
+                         const bool *rails, size_t column);
+/* Append the elements of one bank at the origin. */
+bool cp_bank_draw(const CpBankSet *set, const CpBankRange *range,
+                  const CpSchematic *design, CpLayout *layout,
+                  CpSchemBox *area);
+
+#endif

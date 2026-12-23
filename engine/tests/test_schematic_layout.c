@@ -335,6 +335,167 @@ static void test_arrange(TestState *state)
                "a page that is too small");
 }
 
+/* Detail style */
+
+/* The input stage with a different text of the plan. */
+static const char *run_stage(const char *from, const char *to) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (!harness_fixture("input-stage.plan.json", "input-stage.json")
+        || (from != NULL && !harness_edit(harness.plan_text,
+                sizeof harness.plan_text, from, to))) {
+        return "fixture";
+    }
+    return harness_run();
+}
+
+/* The unit of a component of the last sheet, with its place. */
+static const CpLayoutItem *unit_of(const char *reference)
+{
+    static const CpLayoutItem none;
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        if (l->items[i].kind == CP_ITEM_UNIT
+            && strcmp(harness.design.components[l->items[i].index].reference,
+                      reference) == 0) {
+            return &l->items[i];
+        }
+    }
+    return &none;
+}
+
+static const CpLayoutText *text_of(const char *text)
+{
+    static const CpLayoutText none;
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->text_count; ++i) {
+        if (strcmp(l->texts[i].text, text) == 0) {
+            return &l->texts[i];
+        }
+    }
+    return &none;
+}
+
+/* Each channel has the same drawing, at one height and at equal distances. */
+static void test_channels(TestState *state)
+{
+    static const char *const channels[4][3] = {{"R1", "R2", "C1"},
+        {"R3", "R4", "C2"}, {"R5", "R6", "C3"}, {"R7", "R8", "C4"}};
+    const CpLayoutItem *first = unit_of("R1");
+    const int64_t step = unit_of("R3")->x - first->x;
+    check_cond(state, (bool)(step > 0), "distance of the channels");
+    for (size_t i = 0U; i < 4U; ++i) {
+        const CpLayoutItem *top = unit_of(channels[i][0]);
+        check_cond(state, (bool)(top->y == first->y
+            && top->x == first->x + (int64_t)i * step), "aligned channel");
+        for (size_t k = 1U; k < 3U; ++k) {
+            const CpLayoutItem *own = unit_of(channels[i][k]);
+            const CpLayoutItem *same = unit_of(channels[0][k]);
+            check_cond(state, (bool)(own->x - top->x == same->x - first->x
+                && own->y == same->y && own->y > top->y), "part of a channel");
+        }
+    }
+    /* The fields are at the right of the body. */
+    const CpSchemBox body = cp_layout_body_box(&harness.design, first);
+    check_cond(state, (bool)(first->text_x > body.right
+        && first->text_y > body.top && first->text_y < body.bottom),
+        "fields next to the body");
+}
+
+static void test_regions(TestState *state)
+{
+    const CpLayout *l = &harness.layout;
+    static const char *const headings[] = {"Interface", "Reference voltage",
+        "Signal conditioning", "LM358DR", "Supply bypass", "Bias",
+        "Test points"};
+    for (size_t i = 0U; i < sizeof headings / sizeof headings[0]; ++i) {
+        const CpLayoutText *text = text_of(headings[i]);
+        check_cond(state, (bool)(text->role == CP_TEXT_HEADING && text->bold
+                                 && text->x >= l->frame.body.left
+                                 && text->y >= l->frame.body.top), headings[i]);
+    }
+    check_cond(state, (bool)(strcmp(l->texts[0].text, "Four input channels") == 0
+        && strcmp(l->texts[1].text, "${SHEETPATH}") == 0), "title and path");
+    for (size_t i = 0U; i < l->item_count; ++i) {
+        const CpSchemBox box = l->items[i].kind == CP_ITEM_UNIT
+            ? cp_layout_item_box(&harness.design, &l->items[i])
+            : l->frame.body;
+        check_cond(state, (bool)(box.left >= l->frame.body.left
+            && box.top >= l->frame.body.top && box.right <= l->frame.body.right
+            && box.bottom <= l->frame.body.bottom), "part in the body region");
+    }
+    /* The parts of the group are below its heading, before the next one. */
+    const CpLayoutText *group = text_of("Reference voltage");
+    const CpLayoutText *next = text_of("Signal conditioning");
+    static const char *const members[] = {"R9", "R10", "C5"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        const CpLayoutItem *item = unit_of(members[i]);
+        check_cond(state, (bool)(item->x > group->x && item->y > group->y
+                                 && item->x < next->x), "part of the group");
+    }
+}
+
+/* Two supply parts with the same nets share their wires. */
+static void test_bypass(TestState *state)
+{
+    const CpLayoutItem *left = unit_of("C6");
+    const CpLayoutItem *right = unit_of("C7");
+    check_cond(state, (bool)(left->y == right->y && left->x < right->x
+                             && text_of("Supply bypass")->y < left->y),
+               "bypass parts in one row");
+    /* With one other device, the bypass parts belong to its section. */
+    check_text(state, run_stage("\"C5\"\n          ]\n        }",
+        "\"C5\"]},{\"heading\":\"Second amplifier\",\"components\":[\"U2\"]}"),
+        "", "one device without a group");
+    check_cond(state, (bool)(text_of("Supply bypass")->text[0] == '\0'
+                             && unit_of("C6")->y > text_of("LM358DR")->y
+                             && text_of("Second amplifier")->bold),
+               "bypass parts of the device");
+}
+
+/* The page, and the identifiers of a different page. */
+static void test_page(TestState *state)
+{
+    static const char member[] = "\"sheet\": \"inputs\",";
+    check_text(state, run_stage(member, "\"sheet\": \"inputs\", \"paper\": \"A4\","),
+               "layout_page_full", "page that is too small");
+    check_text(state, harness.error.subject, "inputs.kicad_sch",
+               "subject of a full page");
+    check_text(state, run_stage(NULL, NULL), "", "input stage");
+    check_text(state, harness.layout.paper, "A3", "smallest page");
+    static CpLayoutText texts[CP_LAYOUT_MAX_TEXTS];
+    const size_t count = harness.layout.text_count;
+    (void)memcpy(texts, harness.layout.texts, sizeof texts);
+    check_text(state, run_stage(member, "\"sheet\": \"inputs\", \"paper\": \"A2\","),
+               "", "larger page");
+    check_text(state, harness.layout.paper, "A2", "page of the plan");
+    check_cond(state, (bool)(count == harness.layout.text_count),
+               "texts of a larger page");
+    for (size_t i = 0U; i < count; ++i) {
+        const CpLayoutText *text = &harness.layout.texts[i];
+        check_cond(state, (bool)(strcmp(texts[i].key, text->key) == 0
+            && texts[i].size == text->size), "text of a larger page");
+        for (size_t k = 0U; k < i; ++k) {
+            check_cond(state, (bool)(texts[k].role != texts[i].role
+                || strcmp(texts[k].key, texts[i].key) != 0), "text key");
+        }
+    }
+}
+
+static void test_detail(TestState *state)
+{
+    harness_vertical = true;
+    check_text(state, run_stage(NULL, NULL), "", "detail style");
+    test_channels(state);
+    test_regions(state);
+    test_bypass(state);
+    test_page(state);
+    harness_vertical = false;
+    /* Parts with horizontal pins are not turned. */
+    check_text(state, run_stage(NULL, NULL), "", "detail style, flat parts");
+    check_cond(state, (bool)(unit_of("R9")->x > text_of("Reference voltage")->x),
+               "flat part in its group");
+}
+
 int main(void)
 {
     TestState state = {0, 0};
@@ -345,6 +506,7 @@ int main(void)
     test_writer(&state);
     test_parts(&state);
     test_arrange(&state);
+    test_detail(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
                       state.checks);

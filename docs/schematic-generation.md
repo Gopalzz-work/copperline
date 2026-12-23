@@ -2,7 +2,7 @@
 
 `copperline generate schematic` writes an editable KiCad 10 project from a prebuilt Circuit JSON file and reviewed part records. It works offline. It does not change the installed libraries, the input or an earlier revision.
 
-**The project is a draft for a reviewer. It is not an approval.** The placement is simple and nobody reviewed its readability.
+**The project is a draft for a reviewer. It is not an approval.** Nobody reviewed the readability of the placement. See [schematic layout](schematic-layout.md).
 
 ```sh
 copperline generate schematic <plan.json> --output <new-directory>
@@ -35,6 +35,7 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `sheets` | Optional. `file` (the name without an extension), `instances`, and optional `title` and `labels` |
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
+| `layouts` | Optional. The style, the paper and the functional groups of a sheet. See [schematic layout](schematic-layout.md). |
 
 Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
 ### Part numbers and values of the circuit

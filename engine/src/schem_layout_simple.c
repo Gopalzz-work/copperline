@@ -44,6 +44,8 @@ typedef struct {
     int64_t cursor_y;
     int64_t row_height;
     int64_t right;
+    /* The cell stays at the origin, and the caller moves it. */
+    bool loose;
 } Placer;
 
 /* Too large for the stack. One process runs one command. */
@@ -276,48 +278,6 @@ static bool put_contacts(Placer *p)
 
 /* Placement of one cell */
 
-typedef struct {
-    size_t wire;
-    size_t junction;
-    size_t no_connect;
-    size_t label;
-    size_t sheet_pin;
-} Mark;
-
-static Mark mark(const CpLayout *out)
-{
-    const Mark m = {out->wire_count, out->junction_count,
-                    out->no_connect_count, out->label_count,
-                    out->sheet_pin_count};
-    return m;
-}
-
-static void move(CpLayout *out, const Mark *from, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    for (size_t i = from->wire; i < out->wire_count; ++i) {
-        out->wires[i].x1 += x;
-        out->wires[i].x2 += x;
-        out->wires[i].y1 += y;
-        out->wires[i].y2 += y;
-    }
-    for (size_t i = from->junction; i < out->junction_count; ++i) {
-        out->junctions[i].x += x;
-        out->junctions[i].y += y;
-    }
-    for (size_t i = from->no_connect; i < out->no_connect_count; ++i) {
-        out->no_connects[i].x += x;
-        out->no_connects[i].y += y;
-    }
-    for (size_t i = from->label; i < out->label_count; ++i) {
-        out->labels[i].x += x;
-        out->labels[i].y += y;
-    }
-    for (size_t i = from->sheet_pin; i < out->sheet_pin_count; ++i) {
-        out->sheet_pins[i].x += x;
-        out->sheet_pins[i].y += y;
-    }
-}
-
 /* The next grid position at or after the value. */
 static int64_t on_grid(int64_t value)
 {
@@ -325,26 +285,30 @@ static int64_t on_grid(int64_t value)
     return (steps * PITCH < value ? steps + 1 : steps) * PITCH;
 }
 
-static bool put_cell(Placer *p, const Mark *from, CpLayoutItem *item)
+static bool put_cell(Placer *p, const CpLayoutMark *from, CpLayoutItem *item)
 {
     int64_t width = p->cell.right - p->cell.left + GAP;
     int64_t height = p->cell.bottom - p->cell.top + GAP;
     if (p->out->item_count >= (size_t)CP_LAYOUT_MAX_ITEMS) {
         return limit(p);
     }
+    if (p->loose) {
+        p->out->items[p->out->item_count] = *item;
+        p->out->item_count++;
+        return true;
+    }
     if (p->cursor_x > PAPER_MARGIN && p->cursor_x + width > p->right) {
         p->cursor_x = PAPER_MARGIN;
         p->cursor_y += p->row_height;
         p->row_height = 0;
     }
-    item->x = on_grid(p->cursor_x - p->cell.left);
-    item->y = on_grid(p->cursor_y - p->cell.top);
-    item->text_x += item->x;
-    item->text_y += item->y;
-    move(p->out, from, item->x, item->y);
+    int64_t x = on_grid(p->cursor_x - p->cell.left);
+    int64_t y = on_grid(p->cursor_y - p->cell.top);
     p->out->items[p->out->item_count] = *item;
     p->out->item_count++;
-    p->cursor_x = item->x + p->cell.right + GAP;
+    const CpLayoutMark end = cp_layout_mark(p->out);
+    cp_layout_shift(p->out, from, &end, x, y);
+    p->cursor_x = x + p->cell.right + GAP;
     height += PITCH;
     p->row_height = height > p->row_height ? height : p->row_height;
     return (bool)(width <= p->right - PAPER_MARGIN);
@@ -398,7 +362,7 @@ static bool place_unit(Placer *p, size_t component, unsigned unit)
     const CpSchematic *d = p->design;
     const CpSchemComponent *c = &d->components[component];
     const CpSchemPart *part = &d->parts[c->part];
-    const Mark from = mark(p->out);
+    const CpLayoutMark from = cp_layout_mark(p->out);
     CpLayoutItem item;
     cp_zero_bytes(&item, sizeof item);
     item.kind = CP_ITEM_UNIT;
@@ -473,7 +437,7 @@ static bool place_components(Placer *p)
 static bool place_sheet(Placer *p, size_t instance)
 {
     const CpSchematic *d = p->design;
-    const Mark from = mark(p->out);
+    const CpLayoutMark from = cp_layout_mark(p->out);
     CpLayoutItem item;
     cp_zero_bytes(&item, sizeof item);
     item.kind = CP_ITEM_SHEET;
@@ -527,7 +491,7 @@ static bool place_sheets(Placer *p)
 
 static bool place_port(Placer *p, size_t net)
 {
-    const Mark from = mark(p->out);
+    const CpLayoutMark from = cp_layout_mark(p->out);
     CpLayoutItem item;
     cp_zero_bytes(&item, sizeof item);
     item.kind = CP_ITEM_PORT;
@@ -550,7 +514,7 @@ static bool place_flag(Placer *p, size_t net)
     const CpSchematic *d = p->design;
     const CpSchemPart *part = &d->parts[d->part_count];
     const CpSchemSymbolPin *pin = &d->symbol_pins[part->symbol_pin_start];
-    const Mark from = mark(p->out);
+    const CpLayoutMark from = cp_layout_mark(p->out);
     CpLayoutItem item;
     cp_zero_bytes(&item, sizeof item);
     item.kind = CP_ITEM_FLAG;
@@ -645,6 +609,27 @@ bool cp_layout_parts(const CpSchematic *design, size_t sheet, CpLayout *layout,
     new_row(p);
     *bottom = p->cursor_y;
     return true;
+}
+
+bool cp_layout_cell(const CpSchematic *design, size_t sheet, CpLayout *layout,
+                    const CpLayoutItem *item, CpSchemBox *area,
+                    CpSchemError *error)
+{
+    if (design == NULL || layout == NULL || item == NULL || area == NULL
+        || error == NULL || sheet >= design->sheet_count) {
+        return false;
+    }
+    Placer *p = &placer_state;
+    begin(p, design, sheet, layout);
+    p->error = error;
+    p->loose = true;
+    bool good = item->kind == CP_ITEM_UNIT
+            ? place_unit(p, item->index, item->unit)
+        : item->kind == CP_ITEM_SHEET ? place_sheet(p, item->index)
+        : item->kind == CP_ITEM_FLAG ? place_flag(p, item->index)
+                                     : place_port(p, item->index);
+    *area = p->cell;
+    return good;
 }
 
 /* Try each paper from the smallest. The positions depend only on the design. */

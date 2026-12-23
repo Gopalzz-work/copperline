@@ -15,6 +15,8 @@ enum {
 /* Styles. */
 bool cp_layout_simple(const CpSchematic *design, size_t sheet,
                       CpLayout *layout, CpSchemError *error);
+bool cp_layout_detail(const CpSchematic *design, size_t sheet,
+                      CpLayout *layout, CpSchemError *error);
 /* Append the components and the power flags of a sheet below top on the paper of
  * the layout. bottom is the first free place below them, and it can be below
  * the page: false without an error means that a component is too wide for the
@@ -25,6 +27,8 @@ bool cp_layout_parts(const CpSchematic *design, size_t sheet, CpLayout *layout,
 /* Remove all elements and select a paper: 0 is A4 and 4 is A0. This also sets
  * the regions. */
 void cp_layout_start(CpLayout *layout, size_t paper);
+/* Select a paper and its regions, and keep the elements. */
+void cp_layout_set_paper(CpLayout *layout, size_t paper);
 /* The width of one line of text at the usual size. */
 int64_t cp_layout_text_width(const char *text);
 
@@ -37,6 +41,26 @@ bool cp_layout_add_no_connect(CpLayout *layout, const CpLayoutPoint *point);
 bool cp_layout_add_label(CpLayout *layout, const CpLayoutLabel *label);
 bool cp_layout_add_sheet_pin(CpLayout *layout, const CpLayoutSheetPin *pin);
 bool cp_layout_add_text(CpLayout *layout, const CpLayoutText *text);
+
+/* The elements between two marks are one part of the drawing. */
+typedef struct {
+    size_t item;
+    size_t wire;
+    size_t junction;
+    size_t no_connect;
+    size_t label;
+    size_t sheet_pin;
+} CpLayoutMark;
+
+CpLayoutMark cp_layout_mark(const CpLayout *layout);
+void cp_layout_shift(CpLayout *layout, const CpLayoutMark *from,
+                     const CpLayoutMark *to, int64_t dx, int64_t dy);
+/* Append one item with the short wires, labels and fields of the simple style,
+ * at the origin. item gives the kind, the index and the unit. area is the space
+ * that it needs. */
+bool cp_layout_cell(const CpSchematic *design, size_t sheet, CpLayout *layout,
+                    const CpLayoutItem *item, CpSchemBox *area,
+                    CpSchemError *error);
 
 /* The local net of the pin of an element, or CP_SCHEM_NONE for an open pin. */
 int cp_layout_owner_net(const CpSchematic *design, size_t sheet,
