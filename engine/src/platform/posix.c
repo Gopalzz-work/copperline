@@ -26,7 +26,7 @@
 extern char **environ; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* POSIX subprocess and process-group settlement budgets. */
-enum { POSIX_MAX_ARGS = 8, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
+enum { POSIX_MAX_ARGS = CP_CHILD_MAX_ARGS, POSIX_SCAN_MAX = 64, POSIX_READ_EINTR_MAX = 16,
        POSIX_PROC_SCAN_MAX = 8192, POSIX_GROUP_WORK_MAX = 65536,
        POSIX_GROUP_RETRY_MAX = 100, POSIX_GROUP_RETRY_MS = 500,
        POSIX_SETTLE_MAX = 250, POSIX_UNKNOWN_MAX = 8,
@@ -2833,7 +2833,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
 {
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
-    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+    if (!request_ok(&request, CP_CHILD_MAX_TIMEOUT_MS)) {
         return CP_SPAWN_FAILED;
     }
     int fd = create_capture_fd(project_root, library_root);

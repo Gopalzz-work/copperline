@@ -1142,7 +1142,7 @@ static int run_args_probe(int argc, char **argv)
     if (wrote != 0) {
         return wrote;
     }
-    if (argc > 8) {
+    if (argc > 12) {
         return 3;
     }
     for (int i = 3; i < argc; ++i) {
@@ -1180,10 +1180,10 @@ static int spawn_ok_case(const SpawnArgsFixture *fx, const char *marker,
                          const char *label, // NOLINT(bugprone-easily-swappable-parameters)
                          const char *what)
 {
-    if (extra_count > 5U) {
+    if (extra_count > 9U) {
         return fail_text(label, "probe vector too long");
     }
-    const char *argv[9];
+    const char *argv[13];
     argv[0] = fx->self;
     argv[1] = "--args-probe";
     argv[2] = marker;
@@ -1208,8 +1208,8 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
                                const char *marker, // NOLINT(bugprone-easily-swappable-parameters)
                                const char *label) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const char *argv[10] = {fx->self, "--args-probe", marker,
-                            "a", "b", "c", "d", "e", "f", NULL};
+    const char *argv[14] = {fx->self, "--args-probe", marker, "a", "b", "c",
+                            "d", "e", "f", "g", "h", "i", "j", NULL};
     char out[16] = "unchanged";
     size_t out_len = 1U;
     int exit_code = -1;
@@ -1217,7 +1217,7 @@ static int spawn_too_many_case(const SpawnArgsFixture *fx,
         fx->root, out, sizeof out, &out_len, &exit_code);
     if (result != CP_SPAWN_FAILED || exit_code != 0 || out_len != 0U
         || out[0] != '\0' || cp_platform_path_kind(marker) != CP_FS_NONE) {
-        return fail_text(label, "9 arguments was not rejected before launch");
+        return fail_text(label, "13 arguments was not rejected before launch");
     }
     return 0;
 }
@@ -1269,11 +1269,11 @@ static int run_spawn_args_test(void)
         return failure;
     }
     char marker7[CP_PATH_CAP];
-    char marker8[CP_PATH_CAP];
-    char marker9[CP_PATH_CAP];
+    char marker12[CP_PATH_CAP];
+    char marker13[CP_PATH_CAP];
     if (!cp_path_join(marker7, fx.temp, "args7.marker")
-        || !cp_path_join(marker8, fx.temp, "args8.marker")
-        || !cp_path_join(marker9, fx.temp, "args9.marker")) {
+        || !cp_path_join(marker12, fx.temp, "args12.marker")
+        || !cp_path_join(marker13, fx.temp, "args13.marker")) {
         bool removed = remove_if_present(fx.root, true);
         if (!remove_if_present(fx.temp, true) || !removed) {
             return fail_text(label, "fixture cleanup failed");
@@ -1284,21 +1284,21 @@ static int run_spawn_args_test(void)
     failure = spawn_ok_case(&fx, marker7, four, 4U, "a,b,c,d", label,
                             "7 arguments did not run as expected");
     if (failure == 0) {
-        const char *five[5] = {"a", "b", "c", "d", "e"};
-        failure = spawn_ok_case(&fx, marker8, five, 5U, "a,b,c,d,e", label,
-                                "8 arguments did not run as expected");
+        const char *nine[9] = {"a", "b", "c", "d", "e", "f", "g", "h", "i"};
+        failure = spawn_ok_case(&fx, marker12, nine, 9U, "a,b,c,d,e,f,g,h,i",
+                                label, "12 arguments did not run as expected");
     }
     if (failure == 0) {
-        failure = spawn_too_many_case(&fx, marker9, label);
+        failure = spawn_too_many_case(&fx, marker13, label);
     }
     if (failure == 0) {
         failure = run_spawn_malformed_cases(&fx, label);
     }
     bool cleaned = remove_if_present(marker7, false);
-    if (!remove_if_present(marker8, false)) {
+    if (!remove_if_present(marker12, false)) {
         cleaned = false;
     }
-    if (!remove_if_present(marker9, false)) {
+    if (!remove_if_present(marker13, false)) {
         cleaned = false;
     }
     if (!remove_if_present(fx.root, true)) {

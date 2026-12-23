@@ -297,10 +297,17 @@ bool cp_platform_stdout_write(const char *data, size_t len);
  * address space and the size of each file, and Windows the memory of the job.
  * The size of the captured output and the time have a limit on each platform. */
 enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
+/* The most arguments of a child with its own name, and the longest time for
+ * one that captures its output. A check of a large board needs some minutes. */
+enum { CP_CHILD_MAX_ARGS = 12, CP_CHILD_MAX_TIMEOUT_MS = 1800000 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
- * bounds argv[0] to an existing executable and timeout_ms to 100..60000.
- * The NULL-terminated argv holds at most 8 arguments including argv[0].
+ * bounds argv[0] to an existing executable and timeout_ms to
+ * CP_MIN_TIMEOUT_MS..CP_CHILD_MAX_TIMEOUT_MS. The NULL-terminated argv holds at
+ * most CP_CHILD_MAX_ARGS arguments including argv[0].
+ * The child and all programs that it started end at the time limit, at a stop
+ * request of the caller and when a signal ends this process. The first two give
+ * CP_SPAWN_TIMEOUT: cp_platform_interrupted() is true after a stop request.
  * Capture files never go inside project_root or library_root. */
 CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeout_ms,
     const char *project_root, const char *library_root,
