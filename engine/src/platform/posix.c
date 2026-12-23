@@ -54,6 +54,7 @@ static void (*cp_test_fs_hook)(int event); // NOLINT(cppcoreguidelines-avoid-non
 static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static unsigned cp_test_late_end_ms; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_late_ends; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -80,11 +81,13 @@ void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_fail_limits(unsigned count);
 void cp_test_miss_group_kills(unsigned count);
-void cp_test_delay_end(unsigned count);
+void cp_test_delay_end(unsigned count, unsigned check_ms);
 
-/* The next checks find that the child still runs, as on a machine that stalls. */
-void cp_test_delay_end(unsigned count)
+/* The next checks find that the child still runs, as on a machine that stalls.
+ * Each of them needs this time more. */
+void cp_test_delay_end(unsigned count, unsigned check_ms) // NOLINT(bugprone-easily-swappable-parameters)
 {
+    cp_test_late_end_ms = check_ms;
     cp_test_late_ends = count;
 }
 
@@ -2573,6 +2576,7 @@ static int child_ended(pid_t pid)
 #ifdef COPPERLINE_TEST_FAULTS
     if (cp_test_late_ends > 0U) {
         cp_test_late_ends--;
+        cp_platform_sleep_ms(cp_test_late_end_ms);
         return 0;
     }
 #endif

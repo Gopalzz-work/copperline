@@ -216,14 +216,14 @@ The limits of each operation also apply. See the reference page of each command.
 
 ## Cancellation
 
-One operation runs at a time. While it runs, the server reads its input at each file open, at each file read, at each eighth symbol of a library search, during the comparison with a reviewed statement and about each 2 ms while it waits for `kicad-cli`. It does not read its input while it stops `kicad-cli`, which can take about 6 seconds on a machine that stalls. At these points it answers `ping`, sends errors and stops the operation after:
+One operation runs at a time. While it runs, the server reads its input at each file open, at each file read, at each eighth symbol of a library search, during the comparison with a reviewed statement and about each 2 ms while it waits for `kicad-cli`. At these points it answers `ping`, sends errors and stops the operation after:
 
 - `notifications/cancelled` with the ID of the call. There is no answer to a cancelled call.
 - the time limit. The answer has the reason `operation_time_limit`.
 - a failure of standard output.
 - 10 seconds after the end of standard input.
 
-The server cannot stop between these points. A short calculation on data that it already read finishes first. A stopped child process is terminated. A stopped search is never complete, so it gives no match and no miss. The next call does not use data of a stopped call.
+The server cannot stop between these points. A short calculation on data that it already read finishes first. A stopped child process is terminated. This can take about 6 seconds on a machine that stalls, and the server does not read its input during that time. A stopped search is never complete, so it gives no match and no miss. The next call does not use data of a stopped call.
 
 ## Signals
 
