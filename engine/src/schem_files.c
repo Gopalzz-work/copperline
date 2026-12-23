@@ -1,4 +1,4 @@
-#include <string.h>
+#include "kicad_run.h"
 #include "library_guard.h"
 #include "platform/platform.h"
 #include "schem_run.h"
@@ -455,24 +455,8 @@ static bool drawn_before(const CpSchematic *d, size_t part)
     return false;
 }
 
-/* KiCad writes the time of the export in the title. Remove it, because the
- * same input must give the same project. */
-static size_t remove_time(char *text, size_t length)
-{
-    char *title = strstr(text, "<title>");
-    char *end = title == NULL ? NULL : strstr(title, "</title>");
-    char *from = title == NULL ? NULL : strstr(title, " date ");
-    if (end == NULL || from == NULL || from > end) {
-        return length;
-    }
-    size_t left = length - (size_t)(end - text);
-    for (size_t i = 0U; i <= left; ++i) {
-        from[i] = end[i];
-    }
-    return length - (size_t)(end - from);
-}
-
-/* Write each drawing again without the time, and keep its hash. */
+/* Write each drawing again without the time, and keep its hash: the same input
+ * must give the same project. */
 static bool settle_drawings(Stage *s)
 {
     CpSchemRun *run = s->run;
@@ -489,7 +473,7 @@ static bool settle_drawings(Stage *s)
         good = load_file(&folder, d->names[i], text, sizeof run->work.text,
                          &length);
         if (good) {
-            length = remove_time(text, length);
+            length = cp_kicad_drawing_settle(text, length);
             cp_symbol_hash(text, length, d->hashes[i]);
             good = (bool)(cp_platform_unlink_at(&folder, d->names[i])
                           && store_file(&folder, d->names[i], text, length));

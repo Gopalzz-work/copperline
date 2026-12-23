@@ -36,6 +36,7 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
 | `layouts` | Optional. The style, the paper and the functional groups of a sheet. See [schematic layout](schematic-layout.md). |
+| `overview` | Optional. The roles and the order of the blocks of an [overview](schematic-overview.md) |
 
 Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
 ### Part numbers and values of the circuit
@@ -170,7 +171,7 @@ This reader is not an electrical rules check. It accepts only the elements that 
 
 ### Upgrade of an older project
 
-To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries.
+To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries. Then compare the copy with its source: [`check upgrade`](schematic-check.md#upgrade-a-project).
 
 ### Stable identifiers
 
@@ -188,7 +189,7 @@ File names use the letters, digits, `-` and `_` that all systems accept. Names t
 
 ## Later revisions
 
-Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new project** ([issue #17](https://github.com/Gopalzz-work/copperline/issues/17)).
+Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new directory.** To put the new design into the edited project and keep the edits, use [`copperline eval`](edits.md#put-a-new-design-into-an-edited-project).
 
 An editor or Git on Windows can change the line ends of the project library. That is not an edit: Copperline compares symbols without white space, the edits of a person stay, and the new library has line feeds.
 
@@ -275,7 +276,7 @@ The report lists these items in `not_checked`:
 - All other fields of the circuit that Copperline does not read, for example `do_not_connect`.
 - Alternate pin functions.
 - Edits in the sheets of an earlier revision.
-- The electrical rules. Run the check in KiCad.
+- The electrical rules. Make an expectation from the same plan and run [`check schematic`](schematic-check.md).
 - Readability.
 
 ## Tests
@@ -290,4 +291,5 @@ The report lists these items in `not_checked`:
 | `installed_schematic_real_kicad` | A stock design with KiCad 10.0.9: netlist, electrical rules, re-save and drawings |
 | `installed_schematic_real_local` | A local symbol with KiCad 10.0.9: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
 | `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.9: netlist, electrical rules and re-save |
+| `unit_schematic_overview`, `installed_schematic_real_overview` | See [Schematic overview](schematic-overview.md#tests) |
 | `fuzz_replay` | The plan, manifest and sheet readers |

@@ -1,5 +1,6 @@
 # Shared steps of the installed schematic cases.
 include("${CMAKE_CURRENT_LIST_DIR}/test_helpers.cmake" NO_POLICY_SCOPE)
+cmake_policy(SET CMP0053 NEW)
 cmake_policy(SET CMP0054 NEW)
 cmake_policy(SET CMP0057 NEW)
 
@@ -21,9 +22,14 @@ endfunction()
 
 # Write exactly these bytes. file(WRITE) changes the line ends on Windows, and
 # then a test compares other bytes than it states. STYLE is LF or CRLF. The text
-# has line feeds, and the file ends with one line end.
+# has line feeds, and the file ends with one line end. file(CONFIGURE) replaces
+# @NAME@, and a recorded answer has such a text, so each @ goes in as a variable.
 function(cp_schem_write file text style)
-  file(CONFIGURE OUTPUT "${file}" CONTENT "${text}" @ONLY NEWLINE_STYLE
+  set(cp_schem_at "@")
+  # The parts are separate, so that the old rules for this file keep them.
+  string(CONCAT variable "@" "cp_schem_at" "@")
+  string(REPLACE "@" "${variable}" content "${text}")
+  file(CONFIGURE OUTPUT "${file}" CONTENT "${content}" @ONLY NEWLINE_STYLE
     "${style}")
   if(style STREQUAL "CRLF")
     string(ASCII 13 return)
@@ -50,7 +56,8 @@ function(cp_schem_read file text_out style_out)
   set(${style_out} "${style}" PARENT_SCOPE)
 endfunction()
 
-# Replace a text. No other byte of the file changes.
+# Replace a text. No other byte of the file changes, but a file without a line
+# end at its end gets one.
 function(cp_schem_edit file from to)
   cp_schem_read("${file}" text style)
   string(FIND "${text}" "${from}" at)
@@ -58,6 +65,9 @@ function(cp_schem_edit file from to)
     message(FATAL_ERROR "${file} has no text: ${from}")
   endif()
   string(REPLACE "${from}" "${to}" text "${text}")
+  if(NOT text MATCHES "\n$")
+    string(APPEND text "\n")
+  endif()
   cp_schem_write("${file}" "${text}" "${style}")
 endfunction()
 

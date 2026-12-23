@@ -1,11 +1,11 @@
 #include "platform/platform.h"
+#include "command_storage.h"
 #include "schem_cli.h"
 #include "schem_run.h"
 #include "text.h"
 
 /* The state is too large for the process stack. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static CpSchemRun cli_run;
+static CpSchemRun *const cli_run = &cp_command_storage.schematic; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     CpSchemRequest request;
@@ -43,11 +43,11 @@ static int write_help(FILE *out)
 
 static int usage_error(FILE *out, const char *message)
 {
-    cp_error_set(&cli_run.error.error, CP_STATUS_INPUT, "invalid_input",
+    cp_error_set(&cli_run->error.error, CP_STATUS_INPUT, "invalid_input",
         "usage", message,
         "Usage: copperline generate schematic <plan.json> --output <new-directory> [--previous <project-directory>] [--local-symbols keep|replace --review <digest>]");
-    return cp_schem_report_write(&cli_run, out) ? (int)CP_STATUS_INPUT
-                                                : (int)CP_STATUS_INTERNAL;
+    return cp_schem_report_write(cli_run, out) ? (int)CP_STATUS_INPUT
+                                               : (int)CP_STATUS_INTERNAL;
 }
 
 static void set_local(Arguments *a, const char *value)
@@ -132,7 +132,7 @@ int cp_schem_cli_run(int argc, char **argv, FILE *out)
     if (a.problem != NULL) {
         return usage_error(out, a.problem);
     }
-    CpStatus status = cp_schem_run(&a.request, &cli_run);
-    return cp_schem_report_write(&cli_run, out) ? (int)status
-                                                : (int)CP_STATUS_INTERNAL;
+    CpStatus status = cp_schem_run(&a.request, cli_run);
+    return cp_schem_report_write(cli_run, out) ? (int)status
+                                               : (int)CP_STATUS_INTERNAL;
 }

@@ -93,6 +93,9 @@ bool cp_project_scan_sheets(CpContext *context, CpSheetFormatMode mode,
                             CpError *error);
 bool cp_project_open(CpContext *context, const char *input,
                      CpSheetFormatMode mode, CpError *error);
+/* Read the files only. The caller has the toolchain from a run before. */
+bool cp_project_open_files(CpContext *context, const char *input,
+                           CpSheetFormatMode mode, CpError *error);
 CpReadStatus cp_project_read_bounded(const char *root, const char *path,
                                      char *buffer, size_t max_bytes,
                                      size_t *length);

@@ -3,6 +3,7 @@
 #include "library_convert.h"
 #include "library_guard.h"
 #include "platform/platform.h"
+#include "project_files.h"
 #include "sexpr.h"
 #include "text.h"
 
@@ -35,6 +36,7 @@ typedef struct {
     /* The local symbol libraries in an older format: their place in the tree. */
     size_t libraries[CP_CONVERT_MAX_LIBRARIES];
     size_t library_count;
+    bool keep_formats;
 } RoundtripPlan;
 
 /* The bytes of the edit sheet at planning time. All offsets of the edit refer
@@ -80,6 +82,21 @@ static bool rt_set_input(CpError *error, const char *reason, const char *message
     cp_error_set(error, CP_STATUS_INPUT, "invalid_input", reason, message,
         "Provide a valid KiCad project and a new copy destination outside the original project.");
     return false;
+}
+
+/* A stopped copy leaves this directory. Only a person knows if it still runs. */
+static void rt_set_staging_exists(CpError *error, const char *staging)
+{
+    char recovery[CP_ERROR_CAP];
+    CpText text;
+    cp_text_init(&text, recovery, sizeof recovery);
+    cp_text_add(&text, "If no other Copperline command runs, delete the directory '");
+    cp_text_add(&text, staging);
+    cp_text_add(&text, "'. Then run the command again.");
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "staging_exists",
+        "The copy staging directory already exists. A stopped command can leave it.",
+        text.failed ? "Delete the directory '<output>.copperline-stage' if no other Copperline command runs. Then run the command again."
+                    : recovery);
 }
 
 static bool rt_set_limit(CpError *error, const char *message)
@@ -436,6 +453,9 @@ static bool rt_tree_add_entry(ProjectTree *tree, const char *root,
     if (!rt_join_rel(rel, rel_dir, name) || !cp_path_join(full, root, rel)) {
         return rt_set_limit(error, "A project entry path exceeds the documented budget.");
     }
+    if (cp_project_entry_is_history(rel)) {
+        return true;
+    }
     CpEntryKind entry_kind = cp_platform_entry_kind(full);
     if (entry_kind == CP_ENTRY_LINK) {
         return rt_set_input(error, "path_escape",
@@ -489,7 +509,8 @@ static bool rt_tree_scan_dir(ProjectTree *tree, const char *root,
     } else if (!cp_path_join(dir_path, root, rel_dir)) {
         return rt_set_limit(error, "A project directory path exceeds the documented budget.");
     }
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names(dir_path, names,
                                                CP_MAX_SCAN_ENTRIES, &listed);
@@ -594,8 +615,8 @@ static bool prepare_destination(const CpContext *context,
             "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
-        return rt_set_input(error, "staging_exists",
-            "The copy staging directory already exists. Remove it after checking ownership.");
+        rt_set_staging_exists(error, staging);
+        return false;
     }
     cp_platform_dir_init(parent_dir);
 #ifdef COPPERLINE_TEST_FAULTS
@@ -627,8 +648,8 @@ static bool rt_create_stage(const char *parent_path, const char *stage_name,
     CpDirResult made = cp_platform_stage_create(parent_dir, stage_name, staging,
                                                 stage_dir, owned);
     if (made == CP_DIR_EXISTS) {
-        return rt_set_input(error, "staging_exists",
-            "The copy staging directory already exists. Remove it after checking ownership.");
+        rt_set_staging_exists(error, staging);
+        return false;
     }
     if (made == CP_DIR_UNCERTAIN) {
         rt_set_cleanup_failed(error);
@@ -751,7 +772,8 @@ static bool rt_stream_copy(CpPlatformFile *src, CpPlatformFile *dst,
                            unsigned long long total_limit, uint64_t *hash,
                            CpError *error)
 {
-    char chunk[16384];
+    /* Too large for the stack. The engine has one thread. */
+    static char chunk[16384];
     unsigned long long file_bytes = 0ULL;
     size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
     for (size_t step = 0U; step < steps; ++step) {
@@ -1205,7 +1227,9 @@ static bool rt_compute_patch(const CpRoundtripResult *result)
     return rt_recorded_libraries_match(result);
 }
 
-static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *error)
+static bool validate_recorded_compat(const CpRoundtripRequest *request,
+                                     const CpRoundtripResult *result,
+                                     CpError *error)
 {
     const CpRoundtripToolchain *tc = &result->toolchain;
     if (!tc->selected_present || !tc->symbols_ok || !tc->footprints_ok) {
@@ -1220,6 +1244,9 @@ static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *e
         return rt_set_env(error, "unsupported_version",
             "Recorded toolchain profile is not supported by this Copperline adapter.",
             "Use a toolchain profile compatible with the kicad-10 adapter.");
+    }
+    if (request->other_release) {
+        return true;
     }
     if (!cp_text_is(tc->recorded_build_version, tc->selected_version)) {
         return rt_set_scope(error, "not_toolchain_patch",
@@ -1831,15 +1858,17 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
                 "Phase 1 cannot convert a schematic independently of an existing board file.",
                 "Keep the project unchanged and convert it in a supported KiCad workflow with its board.");
         }
-        return validate_recorded_compat(result, error);
+        return validate_recorded_compat(request, result, error);
     }
-    if (has_older) {
+    plan->keep_formats = (bool)(request->keep_formats
+                                && request->mode == CP_RT_MODE_ROUND_TRIP);
+    if (has_older && !plan->keep_formats) {
         return rt_set_format(error, "format_conversion_required",
             "An older schematic or symbol library format needs an explicit conversion copy.",
             "Use --convert on a separate copy to convert the complete hierarchy and the local symbol libraries with the selected toolchain.");
     }
     if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
-        if (!validate_recorded_compat(result, error)) {
+        if (!validate_recorded_compat(request, result, error)) {
             return false;
         }
         return true;
@@ -1892,8 +1921,10 @@ static CpReadStatus rt_profile_unchanged(CopyState *state, const char *profile_r
 static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
                                     CpError *error)
 {
-    char profile[CP_MAX_PROFILE_BYTES] = {0};
+    /* Too large for the stack. The engine has one thread. */
+    static char profile[CP_MAX_PROFILE_BYTES];
     size_t profile_len = 0U;
+    cp_zero_bytes(profile, sizeof profile);
     if (!rt_render_profile(result, profile, &profile_len)) {
         return rt_set_io(error, "write_failed",
             "Cannot render the recorded toolchain profile.");
@@ -2096,7 +2127,8 @@ static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
     }
     unsigned expected = cp_adapter_schematic_format();
     for (size_t i = 0U; i < context->sheet_count; ++i) {
-        if (context->sheets[i].format_version != expected) {
+        if (context->sheets[i].format_version != expected
+            && !plan->keep_formats) {
             return rt_set_tool(error, "conversion_incomplete",
                 "The converted copy does not use the profile schematic format identifier.");
         }
@@ -2114,7 +2146,8 @@ static bool rt_hash_open_file(CpPlatformFile *file, unsigned long long *size,
                               uint64_t *hash, const char *read_reason,
                               CpError *error)
 {
-    char chunk[16384];
+    /* Too large for the stack. The engine has one thread. */
+    static char chunk[16384];
     unsigned long long total = 0ULL;
     uint64_t value = rt_initial_hash();
     size_t steps = (size_t)(CP_MAX_TREE_FILE_BYTES / (int)sizeof chunk) + 2U;
@@ -2557,7 +2590,8 @@ static bool rt_staged_list_dir(StagedVerify *verify, const char *rel_dir)
             "A converted project directory cannot be verified.");
     }
     const CpDirRef *dir = is_root ? verify->stage_root : &opened;
-    char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
+    /* Too large for the stack. The engine has one thread. */
+    static char names[CP_MAX_SCAN_ENTRIES][CP_NAME_CAP];
     size_t listed = 0U;
     CpScanStatus scan = cp_platform_list_names_at(dir, names,
                                                   CP_MAX_SCAN_ENTRIES, &listed);
@@ -2586,11 +2620,17 @@ static bool rt_verify_staged_inventory(const CpDirRef *stage_root,
                                        CpRoundtripResult *result,
                                        CpError *error)
 {
-    StagedVerify verify = {.stage_root = stage_root, .plan = plan,
-        .state = state, .error = error, .stack = {{0}}, .stack_count = 1U,
-        .file_count = 0U, .dir_count = 1U, .total_bytes = 0ULL,
-        .converted = (bool)(result->mode == CP_RT_MODE_CONVERT),
-        .edit_changed = false};
+    /* Too large for the stack. The engine has one thread, and each run clears
+     * it first. */
+    static StagedVerify verify;
+    cp_zero_bytes(&verify, sizeof verify);
+    verify.stage_root = stage_root;
+    verify.plan = plan;
+    verify.state = state;
+    verify.error = error;
+    verify.stack_count = 1U;
+    verify.dir_count = 1U;
+    verify.converted = (bool)(result->mode == CP_RT_MODE_CONVERT);
     verify.stack[0][0] = '\0';
     while (verify.stack_count > 0U) {
         char current[CP_SHEET_FILE_CAP];
@@ -2840,6 +2880,27 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
                             plan, state, result, error);
 }
 
+/* The hashes are those of the bytes that went into the copy. */
+static bool rt_list_copied(const CopyState *state, CpCopyList *list,
+                           CpError *error)
+{
+    if (list == NULL) {
+        return true;
+    }
+    list->count = state->tree->file_count;
+    list->board_present = state->tree->board_present;
+    for (size_t i = 0U; i < list->count; ++i) {
+        list->hashes[i] = state->hashes[i];
+        if (!state->hash_valid[i]
+            || !cp_copy(list->names[i], CP_SHEET_FILE_CAP,
+                        state->tree->files[i])) {
+            return rt_set_limit(error,
+                "The list of the copied files is not complete.");
+        }
+    }
+    return true;
+}
+
 static bool rt_create_source_dirs(CopyState *state, CpError *error)
 {
     for (size_t i = 1U; i < state->tree->dir_count; ++i) {
@@ -2872,7 +2933,8 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
 #ifdef COPPERLINE_TEST_FAULTS
     rt_test_replace_source(state.source_root);
 #endif
-    if (!rt_copy_tree(&state, error)) {
+    if (!rt_copy_tree(&state, error)
+        || !rt_list_copied(&state, request->copied, error)) {
         return false;
     }
     if (!rt_finish_mode(context, request, result, plan, tree, stage_root,

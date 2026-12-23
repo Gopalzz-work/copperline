@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "cp_limits.h"
 #include "inspect.h"
 #include "library_convert.h"
@@ -17,6 +18,14 @@ typedef enum {
     CP_RT_MODE_CONVERT = 2
 } CpRoundtripMode;
 
+/* The files of the source project and the hashes of their bytes. */
+typedef struct {
+    char names[CP_MAX_TREE_FILES][CP_SHEET_FILE_CAP];
+    uint64_t hashes[CP_MAX_TREE_FILES];
+    size_t count;
+    bool board_present;
+} CpCopyList;
+
 typedef struct {
     const char *project_path;
     const char *copy_path;
@@ -25,6 +34,15 @@ typedef struct {
     const char *edit_value;
     bool edit_requested;
     CpRoundtripMode mode;
+    /* Copy older formats without a conversion. Only for a private copy that a
+     * check reads. */
+    bool keep_formats;
+    /* The selected KiCad can have another tested version and other libraries
+     * than the recorded one. Only for the preview of an upgrade, which compares
+     * the copy with its source. */
+    bool other_release;
+    /* NULL, or the place for the list of the copied files. */
+    CpCopyList *copied;
 } CpRoundtripRequest;
 
 typedef struct {

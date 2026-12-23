@@ -1,0 +1,175 @@
+#ifndef COPPERLINE_UPGRADE_H
+#define COPPERLINE_UPGRADE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "check.h"
+#include "preview_binding.h"
+#include "project_files.h"
+#include "review_affected.h"
+#include "roundtrip.h"
+
+/* copperline upgrade: a preview of a project with a newer KiCad, the separate
+ * adoption of exactly that preview as a new copy, and the way back to the
+ * original. No step changes the original project, its recorded toolchain or an
+ * installation. */
+
+#define CP_UPGRADE_SCHEMA "copperline.upgrade.v1"
+#define CP_UPGRADE_RECORD_SCHEMA "copperline.upgrade-record.v1"
+#define CP_UPGRADE_RECORD "copperline-upgrade.json"
+#define CP_UPGRADE_EVIDENCE "evidence.json"
+#define CP_UPGRADE_DIR_SUFFIX ".copperline-upgrade"
+
+enum { CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP };
+
+typedef enum {
+    CP_UPGRADE_PREVIEW = 0,
+    CP_UPGRADE_ADOPT = 1,
+    CP_UPGRADE_BACK = 2
+} CpUpgradeMode;
+
+typedef struct {
+    CpUpgradeMode mode;
+    const char *project;
+    /* <version> or <version>+<start of the commit>, or NULL. */
+    const char *target;
+    const char *evidence;
+    /* NULL for "<project>.copperline-upgrade". */
+    const char *preview;
+    const char *digest;
+    /* NULL for "<project>-kicad-<version>". */
+    const char *output;
+    bool reviewed;
+} CpUpgradeRequest;
+
+typedef enum {
+    CP_EVIDENCE_NONE = 0,
+    /* The recorded KiCad read the source for this preview. */
+    CP_EVIDENCE_MADE = 1,
+    /* An expectation file that the user gave. */
+    CP_EVIDENCE_GIVEN = 2,
+    /* "<project>.copperline-evidence.json". */
+    CP_EVIDENCE_STORED = 3
+} CpEvidenceKind;
+
+/* The content of copperline-upgrade.json in an adopted copy. */
+typedef struct {
+    char project[CP_NAME_CAP];
+    char preview[CP_SHA256_CAP];
+    /* The source directory, relative to the copy, with "/". */
+    char source_directory[CP_PATH_CAP];
+    char source_digest[CP_SHA256_CAP];
+    /* The files of the copy at the adoption, without this record. */
+    char target_digest[CP_SHA256_CAP];
+    CpPreviewTool source_tool;
+    CpPreviewTool target_tool;
+    /* The two approval statements must be false. */
+} CpUpgradeRecord;
+
+/* State and result of one command. It is too large for the stack. */
+typedef struct {
+    const CpUpgradeRequest *request;
+    CpContext *context;
+    CpCheck *check;
+    char directory[CP_PATH_CAP];
+    char project[CP_NAME_CAP];
+    RecordedProfile recorded;
+    /* Each installation, also one that is not the target. */
+    CpToolchain tools;
+    /* The index of the installation, or the number of installations. */
+    size_t source_index;
+    size_t target_index;
+    size_t untested_index;
+    CpPreviewTool source_tool;
+    CpPreviewTool target_tool;
+    CpProjectFiles files;
+    CpProjectFiles staged;
+    CpRoundtripResult copy;
+    CpPreviewBinding binding;
+    CpUpgradeRecord record;
+    /* What the copy means for the reviews next to the project. */
+    CpAffected affected;
+    char digest[CP_SHA256_CAP];
+    char preview[CP_PATH_CAP];
+    char output[CP_PATH_CAP];
+    CpEvidenceKind evidence;
+    bool conversion;
+    bool checked;
+    bool copy_changed;
+    char state[32];
+    char summary[CP_SUMMARY_CAP * 2];
+    char next[CP_UPGRADE_COMMAND_CAP];
+    char back[CP_UPGRADE_COMMAND_CAP];
+    CpError error;
+} CpUpgrade;
+
+/* context and check are work storage. The result is the exit status. */
+CpStatus cp_upgrade_run(const CpUpgradeRequest *request, CpContext *context,
+                        CpCheck *check, CpUpgrade *upgrade);
+/* Write the summary and the commands that can follow. */
+void cp_upgrade_describe(CpUpgrade *upgrade);
+/* stored selects the report in the preview: it has the complete check, but no
+ * path, no digest and no command. */
+bool cp_upgrade_report_write(const CpUpgrade *upgrade, bool stored,
+                             CpSink *sink);
+
+/* The steps of the three commands. */
+bool cp_upgrade_preview(CpUpgrade *upgrade);
+bool cp_upgrade_adopt(CpUpgrade *upgrade);
+bool cp_upgrade_back(CpUpgrade *upgrade);
+
+/* Shared steps. Each returns false after it set the error. */
+bool cp_upgrade_refuse(CpUpgrade *upgrade, CpStatus status, const char *reason,
+                       const char *message, const char *recovery);
+bool cp_upgrade_locate(CpUpgrade *upgrade, const char *project);
+/* Find all installations. root is the project that they must not write to. */
+bool cp_upgrade_find_tools(CpUpgrade *upgrade, const char *root);
+/* The index of an installation with this build and these libraries. */
+size_t cp_upgrade_find_tool(const CpUpgrade *upgrade,
+                            const CpPreviewTool *tool);
+/* True when the build is installed, also with other libraries. */
+bool cp_upgrade_has_build(const CpUpgrade *upgrade, const CpPreviewTool *tool);
+bool cp_upgrade_choose_target(CpUpgrade *upgrade);
+/* Refuse a project with the lock file of an open editor. */
+bool cp_upgrade_check_lock(CpUpgrade *upgrade, const CpProjectFiles *files);
+/* Refuse a project with an interrupted transaction. */
+bool cp_upgrade_is_settled(CpUpgrade *upgrade);
+/* Read a project with the KiCad at source_index. */
+bool cp_upgrade_read_recorded(CpUpgrade *upgrade, const char *directory);
+/* A path next to the project directory: its name and the suffix. */
+bool cp_upgrade_sibling(const CpUpgrade *upgrade, const char *suffix,
+                        char out[CP_PATH_CAP]);
+/* The canonical path of a new directory. It must be outside the project and
+ * outside each installed library. */
+bool cp_upgrade_new_path(CpUpgrade *upgrade, const char *path,
+                         char out[CP_PATH_CAP]);
+bool cp_upgrade_write_file(CpUpgrade *upgrade, const char *directory,
+                           const char *name, const char *text, size_t length);
+/* The request of the preview: the target, the kind of the evidence, and the
+ * digest of the reviews that the person sees in the report. */
+void cp_upgrade_request_digest(const CpPreviewTool *target,
+                               CpEvidenceKind evidence, const char *reviews,
+                               char out[CP_SHA256_CAP]);
+
+/* copperline-upgrade.json */
+bool cp_upgrade_record_write(CpUpgrade *upgrade, const char *directory);
+bool cp_upgrade_record_read(CpUpgrade *upgrade, const char *directory);
+/* The path from the directory "from" to the directory "to", with "/". Both are
+ * canonical. False if there is none, for example on another drive. */
+bool cp_upgrade_relative(const char *from, const char *to,
+                         char out[CP_PATH_CAP]);
+/* True for "../" one or more times, and then plain names. */
+bool cp_upgrade_relative_ok(const char *path);
+/* The digest of the files without one file of the project root. */
+void cp_upgrade_digest_without(const CpProjectFiles *files, const char *name,
+                               char out[CP_SHA256_CAP]);
+
+#ifdef COPPERLINE_TEST_FAULTS
+/* End the process without a cleanup, as after a loss of power. */
+void cp_upgrade_test_stop(const char *step);
+#define CP_UPGRADE_STOP(step) cp_upgrade_test_stop(step)
+#else
+#define CP_UPGRADE_STOP(step) (void)0
+#endif
+
+#endif

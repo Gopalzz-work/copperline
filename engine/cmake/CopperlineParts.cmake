@@ -31,7 +31,8 @@ set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER AC
 # The build sets these names for each script case.
 set(CP_PART_RESERVED CLI STUB_EXE EXE_SUFFIX FIXTURES WORK SCRIPTS SOURCE_DIR
   DISCOVERY_PROBE FAULT_CLI ENGINE_WRAPPER C_COMPILER REAL_KICAD_CLI
-  REAL_KICAD_SHARE REAL_KICAD_COMMIT HOST_KICAD_HIDER)
+  REAL_KICAD_SHARE REAL_KICAD_COMMIT HOST_KICAD_HIDER SANITIZER_FLAGS
+  SANITIZER_COMPILER)
 set(CP_PART_LISTS CP_PARTS CP_PART_SOURCES CP_PART_CONFIGURES CP_PART_PROGRAMS
   CP_PART_CASES CP_PART_FUZZ_MODES CP_PART_COMMANDS CP_PART_HOSTED
   CP_PART_TEST_FILES CP_PART_USED_PROGRAMS)
@@ -433,8 +434,8 @@ endforeach()
 # CMakeLists.txt can make a file name from a variable. So a test file is also in
 # use if its case is mandatory: installed_x or unit_x for case_x.cmake, and
 # unit_x for test_x.c. The check of the test results fails without that case. A
-# case has one file, and a case with its complete name in CMakeLists.txt has the
-# complete name of its file there too.
+# case has one file, and a case that CMakeLists.txt registers with its complete
+# name has the complete name of its file there too.
 file(GLOB _cp_sources ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
   "${CP_PARTS_ROOT}/engine/src/*.c" "${CP_PARTS_ROOT}/engine/src/platform/*.c")
 file(GLOB _cp_scripts ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
@@ -446,7 +447,10 @@ string(REGEX MATCHALL "engine/src/[A-Za-z0-9_/-]+[.]c" _cp_known_sources "${CP_S
 string(REGEX MATCHALL "[A-Za-z0-9_-]+[.](cmake|c)" _cp_known_scripts "${CP_SHARED_CHECKS}")
 set(_cp_known_programs "${_cp_known_scripts}")
 string(REGEX MATCHALL "[A-Za-z0-9_-]+" _cp_words "${CP_SHARED_CASES}")
-string(REGEX MATCHALL "(installed|unit)_[A-Za-z0-9_-]+" _cp_literal "${CP_SHARED_BUILD}")
+string(REGEX MATCHALL
+  "(add_test[(][ \t\r\n]*NAME[ \t\r\n]+|_installed_case[(][ \t\r\n]*)[A-Za-z0-9_-]+"
+  _cp_literal "${CP_SHARED_BUILD}")
+list(TRANSFORM _cp_literal REPLACE "^.*[^A-Za-z0-9_-]" "")
 foreach(_cp_word IN LISTS _cp_words)
   if(_cp_word IN_LIST _cp_literal OR NOT _cp_word MATCHES "^(installed|unit)_(.+)$")
     continue()

@@ -83,7 +83,7 @@ typedef struct {
  * board without them. An unlocked track that the router kept also has added =
  * true. work->open has the missing connections of each net. session->line and
  * session->net say where a refused item is. */
-bool cp_ses_check(const CpDsnJob *job, CpSession *session, const CpSesWork *work,
+bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error);
 
 /* Count the missing connections of the board without a session. A pad that is so
