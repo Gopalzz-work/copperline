@@ -180,6 +180,26 @@ This section records the additions of ticket #16. It does not claim approval.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with both, clang-tidy and Cppcheck with zero findings, the 25-mode `fuzz_replay`, a libFuzzer run of one minute for each of the four new modes, and 23 deliberate errors in the guards of the check, each found by a test.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
 
+## Ticket #21 inventory and evidence
+
+This section records the additions of ticket #21, and the sources that it shares with ticket #20. It does not claim approval.
+
+| Item | Inventory after ticket #21 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 106 | 89 after ticket #16, 3 shared with ticket #20 (`engine/src/sim_result.c`, `sim_report.c` and `sim_tool.c`) and 14: `sim_decimal.c`, `system_read.c`, `system_scenario.c`, `system_scenario_tests.c`, `system_bind.c`, `system_source.c`, `system_variables.c`, `system_series.c`, `system_measure.c`, `system_omc.c`, `system_report.c`, `system_inputs.c`, `system_operation.c` and `system_cli.c`. |
+| Headers | 77 | 68 after ticket #16 and 9: `sim_result.h`, `sim_tool.h`, `sim_decimal.h`, `system_sim.h`, `system_internal.h`, `system_omc.h`, `system_report.h`, `system_operation.h` and `system_cli.h`. |
+| Owned static and coverage sources | 105 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The operation object is static. It has one buffer of 16 MiB, which holds one file at a time.
+- **Stack:** the deepest path of `simulate system` has 20280 bytes, and the largest frame of the new sources has 4592 bytes, in `cp_omc_run` (GCC, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Numbers:** the scenario, the values for the model and the series are integers with a fixed number of decimal places. A measured value becomes a floating-point number only for the comparison in `sim_result.c`, which accepts a difference below a part in 10^12 as a rounding error (CERT FLP).
+- **External program:** a model is code that runs as the user. The filter of the language, the private directory and the limits are not a sandbox. The [document](system-simulation.md#isolation) tells this to the user. Four variables that change the build are removed, and each variable is restored (CERT ENV).
+- **OS calls:** they are only in `platform/`. The new sources use the spawn adapter and the directory functions of `sim_tool.c`.
+- **Paths:** each input is opened inside the directory of the scenario, and the open file is checked, so a link cannot leave it (CERT FIO). The output is a new directory next to its final name and gets that name last.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects of `system_cli.c`.
+- **Accepted risk:** the reviewer of a scenario is a stated text, and the hashes do not resist a collision on purpose. A command that is stopped by a signal can leave a private directory.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with Clang, clang-tidy and Cppcheck with zero findings, the 29-mode `fuzz_replay`, tests with OpenModelica 1.28.0-dev.beta.2, and deliberate errors in the operation and the report, each found by a test. MSVC, AFL++ and the hosted jobs did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

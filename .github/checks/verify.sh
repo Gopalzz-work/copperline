@@ -133,6 +133,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  sim_result.c sim_report.c sim_tool.c sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -252,6 +255,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  sim_result.c sim_report.c sim_tool.c sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
@@ -292,6 +298,8 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_schematic installed_schematic_review \
   installed_upgrade_check \
   installed_schematic_check \
+  unit_sim_result unit_system_sim unit_system_omc unit_system_report \
+  installed_system_simulation \
   unit_snapshot_compare \
   unit_expectation \
   unit_kicad_readers \
@@ -329,6 +337,9 @@ for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c json_parse.c \
   mcp_tools.c mcp_run.c mcp_result.c mcp_server.c mcp_cli.c \
   xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
   expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
+  sim_result.c sim_report.c sim_tool.c sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
+  system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
+  system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
   uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
   schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
   schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \

@@ -45,7 +45,8 @@ run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_C_COMPILER=clang \
   "-DCMAKE_C_FLAGS=-fprofile-instr-generate -fcoverage-mapping" \
   "-DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate" \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build"
 
 junit="$out/junit.xml"
@@ -102,6 +103,11 @@ binaries=(
   "$build/copperline-kicad-readers-tests"
   "$build/copperline-snapshot-compare-tests"
   "$build/copperline-expectation-tests"
+  "$build/copperline-sim-result-tests"
+  "$build/copperline-omc-stub"
+  "$build/copperline-system-sim-tests"
+  "$build/copperline-system-omc-tests"
+  "$build/copperline-system-report-tests"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

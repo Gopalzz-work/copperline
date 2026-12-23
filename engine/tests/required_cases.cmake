@@ -69,6 +69,11 @@ set(CP_MANDATORY_CASES_COMMON
   unit_snapshot_compare
   unit_expectation
   unit_kicad_readers
+  unit_sim_result
+  unit_system_sim
+  unit_system_omc
+  unit_system_report
+  installed_system_simulation
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

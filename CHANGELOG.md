@@ -39,6 +39,7 @@
 - Corrected the MCP descriptions of `ok` and of the input of `check_requirements`.
 - `check part` needs about half of the time.
 - Added `copperline generate expectation`, `copperline check schematic` and `copperline check upgrade`, and the MCP tool `check_schematic`. They run the verified KiCad on private copies and compare sheets, parts, fields, fitted states, sets of connected pins, findings, drawings and the result of a re-save with a reviewed file, or a project with its upgrade. An incomplete result never passes. [Issue #16](https://github.com/Gopalzz-work/copperline/issues/16).
+- Added `copperline simulate system <scenario.json> --output <new-directory>`. It runs a reviewed Modelica model with the installed OpenModelica for each corner of the requirements, and it compares rail voltages, start sequences and load steps with their limits. Behaviour without a model, a failed run and a missing test never pass. [Issue #21](https://github.com/Gopalzz-work/copperline/issues/21).
 - The round trip and the start of KiCad use less stack. The deepest path has less than 32,768 bytes.
 
 ### Changed

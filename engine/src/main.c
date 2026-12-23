@@ -12,6 +12,7 @@
 #include "roundtrip.h"
 #include "schem_cli.h"
 #include "status.h"
+#include "system_cli.h"
 #include "text.h"
 
 /* Fixed storage; keep the roughly 3.9 MiB Circuit JSON workspace off the
@@ -45,6 +46,7 @@ static bool write_usage(FILE *out)
         "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline simulate system <scenario.json> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -53,10 +55,12 @@ static bool write_usage(FILE *out)
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+        "Compare a reviewed Modelica model with the requirements in OpenModelica with simulate system.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
-        "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
+        "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS,\n"
+        "       COPPERLINE_OMC, COPPERLINE_SIM_TIMEOUT_MS.\n"
         "Exits: 0 success, 1 internal error, 2 invalid input, 3 failed gate, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
     if (fputs(usage, out) == EOF) {
         return false;
@@ -71,6 +75,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline inspect --circuit-json <file> | "
         "copperline check requirements <file> | "
         "copperline check part <record.json> | "
+        "copperline simulate system <scenario.json> --output <new-directory> | "
         "copperline mcp --root <directory>");
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
@@ -348,6 +353,29 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* The commands with two words. Return -1 for other arguments. */
+static int run_two_words(CpContext *context, int argc, char **argv)
+{
+    const char *first = argv[1];
+    const char *second = argv[2];
+    if (cp_text_is(first, "check") && cp_text_is(second, "part")) {
+        return cp_part_cli_run(argc, argv, stdout);
+    }
+    if ((cp_text_is(first, "check")
+         && (cp_text_is(second, "schematic") || cp_text_is(second, "upgrade")))
+        || (cp_text_is(first, "generate")
+            && cp_text_is(second, "expectation"))) {
+        return cp_check_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(first, "generate") && cp_text_is(second, "schematic")) {
+        return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(first, "simulate") && cp_text_is(second, "system")) {
+        return cp_system_cli_run(argc, argv, stdout);
+    }
+    return -1;
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -368,24 +396,12 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "check")
-        && cp_text_is(argv[2], "part")) {
-        return cp_part_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3
-        && ((cp_text_is(argv[1], "check")
-             && (cp_text_is(argv[2], "schematic")
-                 || cp_text_is(argv[2], "upgrade")))
-            || (cp_text_is(argv[1], "generate")
-                && cp_text_is(argv[2], "expectation")))) {
-        return cp_check_cli_run(argc, argv, context, stdout);
+    const int named = argc >= 3 ? run_two_words(context, argc, argv) : -1;
+    if (named >= 0) {
+        return named;
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return cp_requirements_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 3 && cp_text_is(argv[1], "generate")
-        && cp_text_is(argv[2], "schematic")) {
-        return cp_schem_cli_run(argc, argv, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

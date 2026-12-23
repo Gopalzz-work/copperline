@@ -87,7 +87,8 @@ run_logged() {
 run_logged cmake -S . -B "$build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=afl-clang-fast \
-  -DCOPPERLINE_REAL_KICAD_TESTS=OFF
+  -DCOPPERLINE_REAL_KICAD_TESTS=OFF \
+  -DCOPPERLINE_REAL_OMC_TESTS=OFF
 run_logged cmake --build "$build" --target copperline-fuzz-parser
 
 modes=(
@@ -116,6 +117,10 @@ modes=(
   rules-json
   expectation
   sheet-marks
+  system-scenario
+  system-model
+  system-variables
+  system-series
 )
 : > "$out/replay.log"
 mode_json=""

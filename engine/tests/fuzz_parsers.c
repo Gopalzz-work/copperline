@@ -7,6 +7,7 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message schematic-plan schematic-manifest schematic-sheet
  *   netlist-xml rules-json expectation sheet-marks
+ *   system-scenario system-model system-variables system-series
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -49,6 +50,7 @@
 #include "../src/sheet_marks.h"
 #include "../src/sheet_read.h"
 #include "../src/text.h"
+#include "fuzz_system.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -441,6 +443,26 @@ static void fuzz_schematic_sheet(size_t len, unsigned *sink)
     *sink ^= (unsigned)(unsigned char)error.error.reason[0];
 }
 
+static void fuzz_scenario_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_scenario(fuzz_input, len, sink);
+}
+
+static void fuzz_model_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_model(fuzz_input, len, sink);
+}
+
+static void fuzz_variables_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_variables(fuzz_input, len, sink);
+}
+
+static void fuzz_series_mode(size_t len, unsigned *sink)
+{
+    fuzz_system_series(fuzz_input, len, sink);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -570,7 +592,11 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"netlist-xml", fuzz_netlist_xml},
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
-        {"sheet-marks", fuzz_sheet_marks}};
+        {"sheet-marks", fuzz_sheet_marks},
+        {"system-scenario", fuzz_scenario_mode},
+        {"system-model", fuzz_model_mode},
+        {"system-variables", fuzz_variables_mode},
+        {"system-series", fuzz_series_mode}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

@@ -14,12 +14,13 @@
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
 - `copperline generate schematic` writes an editable KiCad project from Circuit JSON and part records for ticket #12. See [schematic generation](schematic-generation.md). `engine/src/schem_layout.h` is the boundary for the placement work of #13 and #14. The sheet reader (`sheet_read.h`) finds pin-to-net sets for #16 and #17. The hosted checks of the exact candidate and human review are pending. Edits in earlier sheets are not carried over; that is #17.
 - `copperline check schematic` and `copperline check upgrade` compare what KiCad reads with a reviewed expectation, or a project with its upgrade, for ticket #16. See [schematic check](schematic-check.md). `check upgrade` gives #17 one summary and the state of the adoption. `kicad_run.h` runs KiCad privately for #20, `snapshot.h` has the parts, pins and nets, and the report has the hashes of the inputs for #25 and #26. The hosted checks of the exact candidate and human review are pending.
+- `copperline simulate system` compares a reviewed Modelica model with the requirements in OpenModelica for ticket #21. See [system simulation](system-simulation.md). `sim_result.h`, `sim_report.c` and `sim_tool.h` are shared with the circuit tests of #20, and `system_sim.h` has the rules of a scenario without a program. The tests with OpenModelica run in the `simulate` job. The hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 
 - Ticket #3 candidate awaits independent review, GitHub-hosted verification on the exact revision and human review. Local results do not authorize merge.
 - The qualification foundation compares the current profile with a compatible candidate patch using redistributable synthetic toolchain fixtures. Real candidate KiCad release qualification, candidate-watch publication and the KiCad 11 API trial belong to #35; no publication automation or automatic promotion is implemented here.
-- The prototype is not a general importer, layout engine or migration tool. Production approvals, simulation adapters and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
+- The prototype is not a general importer, layout engine or migration tool. Production approvals, the ngspice adapter and provider integration remain planned. Check the [workflow](../.github/workflows/verify.yml) results for the exact revision on GitHub.
 - Only the project shortcut belongs in `.pi/prompts/`. Keep `.pi/mcp.json` private and untracked.
 
 ## Next
