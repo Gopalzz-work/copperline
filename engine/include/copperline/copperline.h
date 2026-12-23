@@ -12,6 +12,8 @@
 #define COPPERLINE_CONSTRAINT_MODEL_SCHEMA "copperline.constraint-model.v1"
 #define COPPERLINE_PROCESS_PROFILE_SCHEMA "copperline.process-profile.v1"
 #define COPPERLINE_CONSTRAINT_REPORT_SCHEMA "copperline.constraints.v1"
+#define COPPERLINE_STRESS_MODEL_SCHEMA "copperline.stress-model.v1"
+#define COPPERLINE_STRESS_REPORT_SCHEMA "copperline.stress-check.v1"
 
 /* Run the command line entry point. Returns the process exit code. */
 int copperline_main(int argc, char **argv);

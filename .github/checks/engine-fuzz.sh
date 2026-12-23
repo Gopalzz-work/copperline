@@ -128,6 +128,7 @@ modes=(
   spice-raw
   variation-study
   variation-samples
+  stress-model
 )
 : > "$out/replay.log"
 mode_json=""

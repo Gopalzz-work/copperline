@@ -8,7 +8,7 @@
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
  *   netlist-xml rules-json expectation sheet-marks constraint-model
- *   circuit-bench spice-model spice-raw
+ *   circuit-bench spice-model spice-raw stress-model
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -33,6 +33,8 @@
  * profile, with fixed files for the rest. It accepts each review, evaluates all
  * rules, and writes the report and both KiCad files.
  * circuit-bench, spice-model and spice-raw are in fuzz_simulate.c.
+ * stress-model does the same for a stress model, with the fixed rail model of
+ * fuzz_stress.h.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -72,6 +74,7 @@
 #include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
+#include "fuzz_stress.h"
 #include "../src/text.h"
 #include "fuzz_simulate.h"
 #include "fuzz_vary.h"
@@ -726,6 +729,11 @@ static void fuzz_constraint_model(size_t len, unsigned *sink)
     }
 }
 
+static void fuzz_stress_model(size_t len, unsigned *sink)
+{
+    fuzz_stress_text(fuzz_input, len, &fuzz_tree, sink);
+}
+
 typedef struct {
     const char *name;
     void (*run)(size_t len, unsigned *sink);
@@ -864,7 +872,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"rules-json", fuzz_rules_json},
         {"expectation", fuzz_expectation},
         {"sheet-marks", fuzz_sheet_marks},
-        {"constraint-model", fuzz_constraint_model}};
+        {"constraint-model", fuzz_constraint_model},
+        {"stress-model", fuzz_stress_model}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

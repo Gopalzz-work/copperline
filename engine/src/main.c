@@ -19,6 +19,7 @@
 #include "simulate_cli.h"
 #include "status.h"
 #include "stock_cli.h"
+#include "stress.h"
 #include "text.h"
 #include "vary_cli.h"
 
@@ -53,6 +54,7 @@ static bool write_usage(FILE *out)
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
         "       copperline check rails <model.json>\n"
         "       copperline check constraints <model.json>\n"
+        "       copperline check stress <model.json>\n"
         "       copperline check schematic <project> --expect <expectation.json>\n"
         "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
@@ -71,6 +73,7 @@ static bool write_usage(FILE *out)
         "Read-only check of reference circuits and their instances with check reference.\n"
         "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
         "Read-only calculation of net classes, widths and spacings with check constraints.\n"
+        "Read-only check of derating, tolerances and fault effects with check stress.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "KiCad 10 net classes and custom rules for a generated project with generate constraints.\n"
@@ -101,6 +104,7 @@ static int usage_error(CpContext *context, const char *reason, const char *messa
         "copperline check reference | "
         "copperline check rails | "
         "copperline check constraints | "
+        "copperline check stress | "
         "copperline check schematic | "
         "copperline check upgrade | "
         "copperline import part | "
@@ -405,6 +409,9 @@ static int check_cli(int argc, char **argv)
     }
     if (argc >= 3 && cp_text_is(argv[2], "constraints")) {
         return cp_pcb_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[2], "stress")) {
+        return cp_stress_cli_run(argc, argv, stdout);
     }
     if (argc >= 3 && (cp_text_is(argv[2], "schematic")
                       || cp_text_is(argv[2], "upgrade"))) {

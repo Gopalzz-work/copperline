@@ -369,6 +369,25 @@ This section records the additions of ticket #23. It does not claim approval. Th
 - **Accepted risk:** the digest of a review finds accidental changes only.
 - `platform/win32.c` and Ctrl+C on Windows were not tested locally. `platform/stop_win32.c` was only compiled, with mingw-w64 GCC. In the tests on Windows, the program calls its console handler directly, because a real event goes to each process of the console. AFL++ did not run locally. Human review is pending.
 
+## Ticket #19 inventory and evidence
+
+This section records the additions of ticket #19. It does not claim approval.
+
+| Item | Inventory after ticket #19 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 167 | 150 before ticket #19 plus 17: `engine/src/stress_model.c`, `stress_read.c`, `stress_join.c`, `stress_load.c`, `stress_math.c`, `stress_values.c`, `stress_eval.c`, `stress_ambient.c`, `stress_part.c`, `stress_network.c`, `stress_guard.c`, `stress_fault.c`, `stress_expose.c`, `stress_scope.c`, `stress_text.c`, `stress_report.c` and `stress_cli.c`. |
+| Headers | 105 | 100 before ticket #19 plus 5: `stress.h`, `stress_eval.h`, `stress_fault.h`, `stress_model.h` and `stress_read.h`. |
+| Owned static and coverage sources | 166 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the rail check, its scaling and its text of values, the JSON tree and writer, the record loader, the units and the hash are the existing ones. No source of the rail check changed.
+- **Exact values:** `stress_math.c` uses the scaling of `rail_math.c` with 128-bit products. Each rounding makes the margin smaller. There is no floating-point number.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The search for the nets of a fault stops after 64 passes. If the state is not stable then, the result is `no_effect_model` and not a pass. The operation object has about 30 MB of zero storage in `stress_cli.c`.
+- **Stack:** the largest frame of the new sources is 7136 bytes, in `check_fault`. The deepest path is `cp_stress_cli_run` with 27104 bytes, and 13312 of them are in the existing `cp_circuit_import_json` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes and less than 32768 bytes.
+- **OS calls:** the new sources contain no OS call.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
+- **Accepted risk:** the fault rules are a static model of the declared parts. A path through a part with more than two pins that the rail model does not state as a source is not followed. `not_checked` says so in each report.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 32-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |

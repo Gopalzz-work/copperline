@@ -98,6 +98,17 @@ The distance from a value to its limit in the worst case. A negative margin is a
 **Limiting part**:
 The part and pin that set the limit of a result.
 
+**Stress model**:
+The input that states the ambient temperature, the derating policy, the limits of each part, the protection parts and the faults of a circuit, with evidence and a review for each statement.
+_Avoid_: Simulation model
+
+**Derated limit**:
+The limit of a part after its manufacturer curve and the project policy. It is not above the nominal rating.
+_Avoid_: Absolute maximum
+
+**Withstand voltage**:
+The voltage that a pin survives during a fault. It is not an operating limit.
+
 **Coincident peaks**:
 Peak currents that occur at the same time. Each rail states whether its peaks can coincide.
 

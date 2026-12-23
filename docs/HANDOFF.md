@@ -24,6 +24,7 @@
 - `copperline simulate variation` runs a reviewed sensitivity and Monte Carlo study for ticket #23. See [variation study](variation-study.md). It uses the corners, the runs and the evidence of `simulate.h`. `vary.h` has the numbers, the table of the samples and the comparison with an earlier study. There is no MCP tool for it. The hosted checks of the exact candidate and human review are pending.
 - The plan can select an overview with functional blocks and traceable paths for ticket #13. See [schematic overview](schematic-overview.md). Hosted checks of the exact candidate and human review are pending.
 - `copperline check constraints` and `copperline generate constraints` calculate net classes, widths, clearances and creepage distances, and write the KiCad 10 net classes and custom rules for ticket #22. See [PCB constraints](pcb-constraints.md). `engine/src/pcb.h` gives the results, the obligations and the digest of each result for #25 and #26. The two commands are not MCP tools. The hosted checks of the exact candidate and human review are pending.
+- Read-only `copperline check stress` checks derating, tolerances and fault effects from a reviewed stress model for ticket #19. See [stress check](stress-check.md). `engine/src/stress.h` gives the results, the margins and the values with their extremes for #23. The hosted checks of the exact candidate and human review are pending.
 
 ## In progress
 

@@ -94,6 +94,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_vary_math
   unit_vary_study
   installed_simulate_variation
+  unit_stress
+  installed_stress_check
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
