@@ -16,7 +16,7 @@
     "engine/src/board_object_footprint.c": {"line_percent": 89.0, "branch_percent": 77.0, "measured_line_percent": 90.51, "measured_branch_percent": 78.69},
     "engine/src/board_object_geom.c": {"line_percent": 93.0, "branch_percent": 87.0, "measured_line_percent": 95.25, "measured_branch_percent": 88.52},
     "engine/src/board_object_layer.c": {"line_percent": 96.0, "branch_percent": 84.0, "measured_line_percent": 97.65, "measured_branch_percent": 86.44},
-    "engine/src/board_object_library.c": {"line_percent": 88.0, "branch_percent": 78.0, "measured_line_percent": 89.82, "measured_branch_percent": 79.58},
+    "engine/src/board_object_library.c": {"line_percent": 88.0, "branch_percent": 78.0, "measured_line_percent": 90.25, "measured_branch_percent": 80.20},
     "engine/src/board_object_limit.c": {"line_percent": 94.0, "branch_percent": 76.0, "measured_line_percent": 95.50, "measured_branch_percent": 78.42},
     "engine/src/board_object_move.c": {"line_percent": 90.0, "branch_percent": 82.0, "measured_line_percent": 92.17, "measured_branch_percent": 83.51},
     "engine/src/board_object_order.c": {"line_percent": 83.0, "branch_percent": 75.0, "measured_line_percent": 84.85, "measured_branch_percent": 76.79},

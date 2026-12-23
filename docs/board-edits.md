@@ -93,7 +93,7 @@ These objects have more limits:
 
 A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If a group has the UUID of another group or of a footprint, an edit of its members is refused.
 
-Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each member of a locked group, except a footprint, when it saves. After such a save, unlock these members too.
+Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each member of a locked group, except footprints, targets and points, when it saves. After such a save, unlock these members too.
 
 A footprint with a locked text, graphic, zone or group cannot be replaced or deleted, because this would remove the locked part. A locked field prevents only the deletion, because it stays in a replaced footprint.
 
@@ -136,13 +136,13 @@ KiCad 10.0.9 saves each result again without a change of the edited objects. The
 - **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
 - **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
 - **Letters of an outline font.** KiCad stores their shapes in a cache. Copperline keeps the cache only when a text moves without a turn. All other edits of the text or of its footprint that can change the letters remove it: a turn, a flip, a new text, layer or line width, and the texts of a library. KiCad makes the cache again when it saves. It can also start the outline of a letter at another point then, with corners that differ by a few nanometres.
-- **Text variables.** Copperline does not calculate a variable such as `${REFERENCE}`. If an edit of a field changes the value that another text shows, KiCad draws the letters of that text again when it saves.
+- **Text variables.** Copperline does not calculate a variable such as `${REFERENCE}`. If an edit changes the value that another text shows, for example a new field text or a replaced footprint, KiCad draws the letters of that text again when it saves.
 - **Middle of an arc.** KiCad moves a graphic arc to the wrong side when its middle point is near an end. Copperline writes the real middle of such an arc. The arc is the same. A track arc keeps its point.
 - **Zone connections of a via.** A flip exchanges the layers in `zone_layer_connections`. KiCad keeps the old names until the next fill.
 - **Flat arcs.** An arc with a radius of 2000 mm or more is refused. KiCad would change it to a line.
 - **Equal graphics.** KiCad removes a graphic or text of the board when it saves, if an equal one is at the same place. The net, the mask opening, the color, the lock and the knockout can be different. Do not put two such graphics at one place.
 - **Nets.** When KiCad saves, it can give a track, a via or a graphic on copper the net of the copper that it touches.
-- **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint.
+- **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint. If the footprint brings a font that the computer does not have, save the board in KiCad two times before a check or an export. Before that, KiCad draws the letters with another font.
 - **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.
 - **First corner.** A flipped rectangle or polygon can start at another corner. KiCad also exchanges the corners of a rectangle that is wider or higher than 2147 mm when it saves. The shape is the same.
 

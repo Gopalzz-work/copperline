@@ -437,31 +437,40 @@ static bool has_offset(const Reader *reader)
     return false;
 }
 
+/* The word "oval" alone is no size. */
+static bool has_size(CpObjectText drill)
+{
+    CpObjectSpan value;
+    return (bool)(cp_object_value(drill, 1U, &value)
+                  || (cp_object_value(drill, 0U, &value) && !cp_object_is(drill, value, "oval")));
+}
+
 /* KiCad writes an offset of 0 only if a layer of the pad stack has another
  * offset, and a drill list only if it has a size or an offset. */
 static bool read_drill(Reader *reader)
 {
     CpObjectSpan span;
     CpObjectSpan list;
-    CpObjectSpan values[2];
+    CpObjectSpan x;
+    CpObjectSpan y;
     CpBoardPoint offset;
     if (!ahead_part(reader, &span)) {
         return incomplete(reader->error);
     }
     CpObjectText drill = cp_object_part(reader->in, span);
     if (!cp_object_child(drill, CP_NAME_OFFSET, 0U, &list)) {
-        return true;
+        return has_size(drill) || drop_list(reader);
     }
-    if (!cp_object_child_value(drill, CP_NAME_OFFSET, 0U, &values[0])
-        || !cp_object_child_value(drill, CP_NAME_OFFSET, 1U, &values[1])
-        || !cp_object_length_parse(cp_object_part(drill, values[0]), &offset.x)
-        || !cp_object_length_parse(cp_object_part(drill, values[1]), &offset.y)) {
+    if (!cp_object_child_value(drill, CP_NAME_OFFSET, 0U, &x)
+        || !cp_object_child_value(drill, CP_NAME_OFFSET, 1U, &y)
+        || !cp_object_length_parse(cp_object_part(drill, x), &offset.x)
+        || !cp_object_length_parse(cp_object_part(drill, y), &offset.y)) {
         return refuse(reader->error, "An offset of the library footprint is not a number.");
     }
     if (offset.x != 0 || offset.y != 0 || has_offset(reader)) {
         return true;
     }
-    if (!cp_object_value(drill, 0U, &values[0])) {
+    if (!has_size(drill)) {
         return drop_list(reader);
     }
     copy_to(reader, span.start + cp_object_with_space(drill.data, list).start);

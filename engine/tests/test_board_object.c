@@ -466,6 +466,9 @@ static const Row rows[] = {
     {"text with outlines after a half turn", MOVE,
      "(gr_text \"A\" (at 1 0 0) (layer \"F.SilkS\") (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
      "(gr_text \"A\" (at -1 0 180) (layer \"F.SilkS\"))", NULL, TURN(180)},
+    {"turn a footprint with outlines of a text", MOVE,
+     PART("F.Cu", "0 0", "(fp_text user \"A\" (at 1 2 0) (layer \"F.SilkS\") (render_cache \"A\" 0 (polygon (pts (xy 2 3)))))"),
+     PART("F.Cu", "0 0 90", "(fp_text user \"A\" (at 1 2 90) (layer \"F.SilkS\"))"), NULL, TURN(90)},
     {"new layer of a text with outlines", LAYER,
      "(gr_text \"${LAYER}\" (at 0 0) (layer \"F.SilkS\") (render_cache \"F.Silkscreen\" 0 (polygon)))",
      "(gr_text \"${LAYER}\" (at 0 0) (layer \"F.Mask\"))", NULL, NO_MOTION, .value = "F.Mask"},
@@ -1244,6 +1247,16 @@ static const Row rows[] = {
      KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (drill (offset 0 0)) (layers \"F.Cu\")"
           " (padstack (mode custom) (layer \"In5.Cu\" (shape rect) (size 1 1) (offset 0.1 0))))"),
      KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\") (padstack (mode custom)))"),
+     NULL, NO_MOTION},
+    {"library surface pads with an oval form without a size", LIBRARY,
+     KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (drill oval (offset 0 0)) (layers \"F.Cu\"))"
+          " (pad \"2\" smd rect (at 1 2) (size 1 1) (drill oval) (layers \"F.Cu\"))"
+          " (pad \"3\" smd rect (at 1 2) (size 1 1) (drill oval (offset 0.2 0)) (layers \"F.Cu\"))"
+          " (pad \"4\" thru_hole oval (at 1 2) (size 2 1) (drill oval 1 0.5 (offset 0 0)) (layers \"*.Cu\"))"),
+     KEEP("(pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\"))"
+          " (pad \"2\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\"))"
+          " (pad \"3\" smd rect (at 1 2) (size 1 1) (drill oval (offset 0.2 0)) (layers \"F.Cu\"))"
+          " (pad \"4\" thru_hole oval (at 1 2) (size 2 1) (drill oval 1 0.5) (layers \"*.Cu\"))"),
      NULL, NO_MOTION},
     {"library hole with an offset on a layer", LIBRARY,
      KEEP("(pad \"1\" thru_hole circle (at 1 2) (size 1 1) (drill 0.5 (offset 0 0)) (layers \"*.Cu\")"
