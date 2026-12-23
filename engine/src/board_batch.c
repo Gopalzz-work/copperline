@@ -25,6 +25,7 @@ void cp_board_batch_init(CpBoardBatch *batch, char *memory, size_t size)
     batch->count = 0U;
     batch->project_start = 0U;
     batch->project_len = 0U;
+    batch->project_base[0] = '\0';
     batch->refill_needed = false;
     batch->failed_edit = SIZE_MAX;
     batch->conflict[0] = '\0';
@@ -262,6 +263,12 @@ bool cp_board_batch_plan(CpBoardBatch *batch, const CpBatchRequest *request, CpE
     planner.deleted = false;
     batch->base = cp_batch_hash(request->board);
     batch->base_len = request->board->len;
+    if (request->project.data != NULL) {
+        CpSha256 hash;
+        cp_sha256_init(&hash);
+        cp_sha256_update(&hash, request->project.data, request->project.len);
+        cp_sha256_final(&hash, batch->project_base);
+    }
     if (!run(&planner)) {
         batch->failed_edit = planner.edit;
         batch->count = 0U;
