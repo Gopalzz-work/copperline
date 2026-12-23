@@ -129,7 +129,7 @@ target_include_directories(copperline_core PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(COPPERLINE_REAL_KICAD_TESTS "AUTO" CACHE STRING
-  "Run real KiCad 10.0.8 tests: AUTO, ON or OFF")
+  "Run real KiCad 10.0.9 tests: AUTO, ON or OFF")
 set_property(CACHE COPPERLINE_REAL_KICAD_TESTS PROPERTY STRINGS AUTO ON OFF)
 set(COPPERLINE_KICAD_CLI "" CACHE FILEPATH "Trusted kicad-cli executable for real tests")
 set(COPPERLINE_KICAD_SHARE "" CACHE PATH "Trusted KiCad share/kicad library directory for real tests")

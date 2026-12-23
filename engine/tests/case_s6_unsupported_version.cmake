@@ -4,7 +4,7 @@ include("${SCRIPTS}/test_helpers.cmake")
 set(base "${WORK}/s6-unsupported-version")
 cp_make_empty("${base}")
 cp_prepare_project("${base}/project")
-cp_install_stub("${base}/stub" "10.0.9" "1111111111111111111111111111111111111111")
+cp_install_stub("${base}/stub" "10.0.10" "1111111111111111111111111111111111111111")
 cp_install_stub("${base}/unverified" "10.0.8"
   "2222222222222222222222222222222222222222")
 cp_make_empty("${base}/empty")
@@ -21,7 +21,7 @@ cp_json_find_cli(stub_idx "${out}" "/stub/bin/kicad-cli")
 if(stub_idx LESS 0)
   message(FATAL_ERROR "Expected the unsupported stub candidate in available list")
 endif()
-cp_json_assert_eq("${out}" "10.0.9" "detected version"
+cp_json_assert_eq("${out}" "10.0.10" "detected version"
   "toolchain" "available" ${stub_idx} "version")
 cp_json_assert_eq("${out}" "unsupported" "compatibility"
   "toolchain" "available" ${stub_idx} "compatibility")

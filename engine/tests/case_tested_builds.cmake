@@ -8,14 +8,15 @@ cp_make_empty("${base}/cwd")
 cp_prepare_project("${base}/project")
 cp_snapshot("${base}/project" project_before)
 
-set(official "e432beac2668303194ba2040274f9e5efe773fc0")
+set(earlier "e432beac2668303194ba2040274f9e5efe773fc0")
+set(official "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
 set(ubuntu "0000000000000000000000000000000000000000")
 set(other "3333333333333333333333333333333333333333")
 
-function(cp_expect_tested name expected_commit)
+function(cp_expect_tested name expected_version expected_commit)
   set(stub "${base}/${name}")
   set(label "${name} tested build")
-  cp_install_stub("${stub}" "10.0.8" "${expected_commit}")
+  cp_install_stub("${stub}" "${expected_version}" "${expected_commit}")
   cp_snapshot("${stub}" before)
   cp_run_stub("${stub}" "${base}/empty" "${base}/cwd" out err res
     inspect "${base}/project" --part R1)
@@ -24,11 +25,11 @@ function(cp_expect_tested name expected_commit)
     message(FATAL_ERROR "${label} stderr not empty: ${err}")
   endif()
   cp_json_assert_on("${out}" "${label} ok" "ok")
-  cp_json_assert_eq("${out}" "10.0.8" "${label} version"
+  cp_json_assert_eq("${out}" "${expected_version}" "${label} version"
     "toolchain" "selected" "version")
   cp_json_assert_eq("${out}" "${expected_commit}" "${label} commit"
     "toolchain" "selected" "commit")
-  cp_json_assert_eq("${out}" "10.0.8+${expected_commit}"
+  cp_json_assert_eq("${out}" "${expected_version}+${expected_commit}"
     "${label} exact build" "toolchain" "selected" "exact_build")
   cp_json_assert_eq("${out}" "supported" "${label} compatibility"
     "toolchain" "selected" "compatibility")
@@ -46,11 +47,14 @@ function(cp_expect_tested name expected_commit)
   cp_assert_unchanged("${before}" "${after}" "${label} preservation")
 endfunction()
 
-cp_expect_tested("official" "${official}")
-cp_expect_tested("ubuntu" "${ubuntu}")
+cp_expect_tested("official" "10.0.9" "${official}")
+cp_expect_tested("ubuntu" "10.0.9" "${ubuntu}")
+# The release before it stays usable, so that a project can move from it.
+cp_expect_tested("earlier-official" "10.0.8" "${earlier}")
+cp_expect_tested("earlier-ubuntu" "10.0.8" "${ubuntu}")
 
 set(rejected "${base}/rejected")
-cp_install_stub("${rejected}" "10.0.8" "${other}")
+cp_install_stub("${rejected}" "10.0.9" "${other}")
 cp_snapshot("${rejected}" rejected_before)
 cp_run_stub("${rejected}" "${base}/empty" "${base}/cwd" out_r err_r res_r
   inspect "${base}/project" --part R1)
@@ -62,7 +66,7 @@ if(idx LESS 0)
 endif()
 cp_json_assert_eq("${out_r}" "${other}" "unverified commit reported"
   "toolchain" "available" ${idx} "commit")
-cp_json_assert_eq("${out_r}" "10.0.8+${other}" "unverified exact build"
+cp_json_assert_eq("${out_r}" "10.0.9+${other}" "unverified exact build"
   "toolchain" "available" ${idx} "exact_build")
 cp_json_assert_eq("${out_r}" "unverified_build" "unverified compatibility"
   "toolchain" "available" ${idx} "compatibility")
@@ -82,7 +86,7 @@ cp_assert_unchanged("${rejected_before}" "${rejected_after}"
   "unverified build preservation")
 
 set(newer "${base}/newer")
-cp_install_stub("${newer}" "10.0.9" "${ubuntu}")
+cp_install_stub("${newer}" "10.0.10" "${ubuntu}")
 cp_run_stub("${newer}" "${base}/empty" "${base}/cwd" out_n err_n res_n
   inspect "${base}/project" --part R1)
 cp_expect_error("${res_n}" "${out_n}" "7" "environment" "unsupported_version"
@@ -91,7 +95,7 @@ cp_json_find_cli(newer_idx "${out_n}" "/newer/bin/kicad-cli")
 if(newer_idx LESS 0)
   message(FATAL_ERROR "Expected the newer-version candidate in available list")
 endif()
-cp_json_assert_eq("${out_n}" "10.0.9" "newer version reported"
+cp_json_assert_eq("${out_n}" "10.0.10" "newer version reported"
   "toolchain" "available" ${newer_idx} "version")
 cp_json_assert_eq("${out_n}" "unsupported" "newer version compatibility"
   "toolchain" "available" ${newer_idx} "compatibility")

@@ -95,7 +95,7 @@ static bool rt_set_env(CpError *error, const char *reason, const char *message,
 static bool rt_set_tool(CpError *error, const char *reason, const char *message)
 {
     cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", reason, message,
-        "Keep the original project and retry the copy with a tested KiCad 10.0.8 build.");
+        "Keep the original project and retry the copy with a tested KiCad 10 build.");
     return false;
 }
 
@@ -1115,7 +1115,7 @@ static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *e
     if (!tc->selected_present || !tc->symbols_ok || !tc->footprints_ok) {
         return rt_set_env(error, "unsupported_version",
             "The selected KiCad toolchain is not compatible with profile kicad-10.",
-            "Use a tested KiCad 10.0.8 build with the official libraries.");
+            "Use a tested KiCad 10 build with the official libraries.");
     }
     if (!tc->recorded_present) {
         return true;
@@ -1616,7 +1616,7 @@ static bool rt_run_upgrade_sheet(const CpContext *context, const char *stage_roo
     if (cand == NULL) {
         return rt_set_env(error, "unsupported_version",
             "No selected KiCad toolchain is available for format conversion.",
-            "Select a tested KiCad 10.0.8 build with the official libraries.");
+            "Select a tested KiCad 10 build with the official libraries.");
     }
     char staged[CP_PATH_CAP];
     if (!cp_path_join(staged, stage_root, sheet_rel)) {
@@ -1626,7 +1626,7 @@ static bool rt_run_upgrade_sheet(const CpContext *context, const char *stage_roo
     if (!cp_adapter_upgrade_argv(cand->launch_path, staged, argv)) {
         return rt_set_env(error, "unsupported_version",
             "The selected adapter does not define a format upgrade command.",
-            "Use a tested KiCad 10.0.8 build with the kicad-10 adapter.");
+            "Use a tested KiCad 10 build with the kicad-10 adapter.");
     }
     char out[256] = {0};
     size_t out_len = 0U;

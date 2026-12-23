@@ -331,7 +331,7 @@ jobs:
           sudo apt-get install -y ninja-build jq libjq-dev clang libclang-rt-dev
           clang --version
           cmake --version
-      - name: Install exact KiCad 10.0.8 for production verification
+      - name: Install exact KiCad 10.0.9 for production verification
         if: matrix.check == 'verify'
         run: bash .github/checks/kicad-linux.sh
       - name: Test Phase 1 scheduling properties without credentials
@@ -450,7 +450,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Install exact KiCad 10.0.8 and official libraries
+      - name: Install exact KiCad 10.0.9 and official libraries
         run: bash .github/checks/kicad-linux.sh
       - name: Prepare production build tools
         run: |

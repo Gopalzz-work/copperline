@@ -327,7 +327,7 @@ cp "$work/installed-inspect.json" evidence/production/installed-inspect.json
 jq -e '.schema == "copperline.inspect.v1" and .ok and
   .project.sheet_count == 2 and .project.parts_count == 2 and
   .selection.reference == "R1" and .selection.value == "10k" and
-  .toolchain.selected.version == "10.0.8" and
+  .toolchain.selected.version == "10.0.9" and
   .toolchain.selected.libraries.symbols.status == "ok" and
   .toolchain.selected.libraries.footprints.status == "ok"' \
   evidence/production/installed-inspect.json

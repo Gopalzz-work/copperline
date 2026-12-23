@@ -37,7 +37,7 @@ The record is JSON with the schema `copperline.part.v1`. One record describes on
 | `manufacturer`, `orderable_id` | The manufacturer and the full orderable identifier |
 | `source` | `title`, `locator`, `revision` and `sha256` of the manufacturer document |
 | `package` | `name`, `terminal_count`, `pitch_mm`, `body_mm` (`[length, width]`), `numbering` and `evidence` |
-| `libraries` | `symbols` and `footprints`: the KiCad version of the reviewed libraries, for example `10.0.8` |
+| `libraries` | `symbols` and `footprints`: the KiCad version of the reviewed libraries, for example `10.0.9` |
 | `symbols` | `names`: stock symbol names for this part. `generic`: full identifiers such as `Device:R` |
 | `footprint` | The full footprint identifier, for example `Resistor_SMD:R_0603_1608Metric` |
 | `model` | `{"applicable": true, "name", "revision", "sha256"}` or `{"applicable": false, "reason"}` |
@@ -300,5 +300,5 @@ The records and libraries in `fixtures/part-evidence` are original synthetic dat
 | Outcomes for resistor, diode, amplifier, regulator, swapped pads, wrong pitch, wrong body, incomplete search, open symbols and reviewed rejections | `installed_part_evidence` |
 | Stale results, changed evidence, missing target library and substitutions | `installed_part_review` |
 | Each symbol against a record with the pads of its own footprint | `unit_part_library` for the libraries in `share` and `sweep`, `installed_real_part_evidence` for the real libraries |
-| Real KiCad 10.0.8 libraries | `installed_real_part_evidence`, only in the hosted `production` job |
+| Real KiCad 10.0.9 libraries | `installed_real_part_evidence`, only in the hosted `production` job |
 | Parsers with hostile input | `fuzz_replay` and `engine-fuzz`, modes `part-record`, `part-binding`, `klib-table`, `klib-symbol` and `klib-footprint` |

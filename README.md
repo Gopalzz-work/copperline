@@ -4,7 +4,7 @@ Copperline is a Python-free KiCad engine for AI agents. Phase 1 targets editable
 
 ## Build and inspect locally
 
-Use CMake 3.22 or later, Ninja, a C11 compiler and the supported KiCad 10.0.8 installation. From the repository root:
+Use CMake 3.22 or later, Ninja, a C11 compiler and the supported KiCad 10.0.9 installation. From the repository root:
 
 ```sh
 cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -42,7 +42,7 @@ The [root configuration](.c-cpp.json) selects the production CMake project with 
 
 ## Hosted verification
 
-The [workflow](.github/workflows/verify.yml) runs only on GitHub-hosted runners with read-only `contents: read` permissions and commit-SHA pinned actions. The `production` job checks the exact candidate revision on `ubuntu-24.04`: it installs pinned KiCad 10.0.8, builds and installs the production CLI outside the source and build trees, runs the named mandatory CTest cases including the scanner, Circuit JSON core, inspection report and installed `--circuit-json` cases, requires the revision-bound [production evidence gate](.github/checks/production-evidence.cmake), retains failure proofs and diagnostic artifacts. `Copperline required checks` depends on `portable`, `engine`, `windows`, `engineering` and `production`.
+The [workflow](.github/workflows/verify.yml) runs only on GitHub-hosted runners with read-only `contents: read` permissions and commit-SHA pinned actions. The `production` job checks the exact candidate revision on `ubuntu-24.04`: it installs pinned KiCad 10.0.9, builds and installs the production CLI outside the source and build trees, runs the named mandatory CTest cases including the scanner, Circuit JSON core, inspection report and installed `--circuit-json` cases, requires the revision-bound [production evidence gate](.github/checks/production-evidence.cmake), retains failure proofs and diagnostic artifacts. `Copperline required checks` depends on `portable`, `engine`, `windows`, `engineering` and `production`.
 
 The `engine` job builds and tests the owned engine for Linux GCC and Clang and macOS Apple Clang in Debug and Release with warnings as errors. The `windows` job builds and tests the owned engine with MSVC in Debug and Release. The `engineering` matrix also runs owned-engine `engine-static` (Safety-critical clang-tidy and Cppcheck), `engine-sanitize` (ASan plus UBSan), `engine-tsan` (explicit not-applicable or TSan evidence), `engine-coverage` (reviewed [coverage baseline](engine/coverage-baseline.json) and line/branch thresholds), `engine-fuzz` (bounded AFL++ parser fuzzing) and `engine-qualify` (redistributable-fixture qualification comparison and K2 data-only profile evidence). The existing pinned [prototype fixture](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md) jobs remain additional regression checks; neither the prototype nor verifier self-tests substitute for production evidence. Keep the prototype branch separate.
 

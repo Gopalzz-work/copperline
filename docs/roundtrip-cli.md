@@ -144,7 +144,7 @@ The named cases are also added to the production evidence required case list and
 
 ## Current limits
 
-- Only the `kicad-10` profile and the schematic format `20260306` are supported. The tests use the two tested `10.0.8` builds from the adapter profile.
+- Only the `kicad-10` profile and the schematic format `20260306` are supported. The tests use the tested `10.0.9` and `10.0.8` builds from the adapter profile.
 - Conversion accepts source sheets whose syntax the current parser reads and whose format identifier is older than the profile identifier. An older format with incompatible syntax fails closed during validation or staging with no output.
 - Project-local libraries, tables, rules and settings are copied byte-identical. Copperline validates library/table format identifiers against the profile and refuses mismatched or malformed files; it does not convert library file formats or generate symbols in this slice.
 - The command does not implement a preview digest, lock check, stale-input recheck, multi-file recovery journal or project upgrade adoption. Those belong to issue #17.

@@ -11,11 +11,11 @@ if(NOT EXISTS "${CLI}")
   message(FATAL_ERROR "copperline CLI not found: ${CLI}")
 endif()
 
-set(part_commit "e432beac2668303194ba2040274f9e5efe773fc0")
+set(part_commit "dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3")
 set(part_records "${FIXTURES}/part-evidence/records")
 
 function(cp_part_install destination)
-  cp_install_stub("${destination}" "10.0.8" "${part_commit}")
+  cp_install_stub("${destination}" "10.0.9" "${part_commit}")
   file(REMOVE_RECURSE "${destination}/share/kicad")
   file(COPY "${FIXTURES}/part-evidence/share/kicad/"
     DESTINATION "${destination}/share/kicad")

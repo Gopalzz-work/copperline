@@ -60,7 +60,8 @@ typedef struct {
     const char *commit;
 } CpBuildId;
 
-/* Versioned tested build list for the kicad-10 adapter. */
+/* Versioned tested build list for the kicad-10 adapter. The first builds are
+ * those of the newest tested version. */
 typedef struct {
     const char *version;
     const char *commit;
