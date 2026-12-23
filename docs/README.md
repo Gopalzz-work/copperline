@@ -18,6 +18,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |
+| How will Copperline place, route and check a board? | [Phase 2 specification](specs/2026-12-22-phase-2-pcb.md) |
 | How should a person trace or change a circuit? | [Schematic review and editing](specs/schematic-editing.md) |
 | Where do the C11 engine and external tools meet? | [Architecture](architecture.md) |
 | How fast should interactive changes be? | [Proposed performance budgets](architecture.md#performance-acceptance) |
@@ -34,6 +35,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 - Inputs and compatibility: [agent and design intent](adr/0002-agent-and-design-intent.md), [KiCad profiles](adr/0003-kicad-compatibility.md) and [symbol selection](adr/0004-symbol-resolution.md).
 - Design review: [editable schematics](adr/0005-editable-schematics.md), [human approval](adr/0006-human-approval.md) and [offline part evidence](adr/0007-offline-parts.md).
 - Verification: [simulation](adr/0008-simulation-evidence.md), [routing constraints](adr/0009-routing-constraints.md), [C11 checks](adr/0010-critical-c11-checks.md) and [incremental previews](adr/0011-incremental-preview.md).
+- Board design: [KiCad re-save reference](adr/0012-kicad-resave-reference.md), [split routing](adr/0013-split-routing.md) and [external quality benchmark](adr/0014-external-quality-benchmark.md).
 - [Professional checks](research/professional-checks.md) gives primary sources, a worked power supply example and the proposed tscircuit trial. The [trial results](https://github.com/Gopalzz-work/copperline/blob/37a5dfbdc8608fd2b11a5b2c5e18d8768c6a3943/prototype/README.md#evidence-and-limitations) document what was tested.
 - [KiCad kit comparison](research/kicad-kit.md) identifies reusable behaviours, failure cases and differences from the existing kit.
 
