@@ -71,12 +71,14 @@ typedef struct {
 } CpImportFindings;
 
 /* One pin of the supplier. An empty text and CP_PIN_TYPE_NONE are missing. row
- * is the node of the supplier row in the JSON tree. */
+ * is the node of the supplier row in the JSON tree. supply tells that the row
+ * says only that this is a supply pin, so type is missing. */
 typedef struct {
     int row;
     char number[CP_PART_NUMBER_CAP];
     char function[CP_PART_NAME_CAP];
     CpPinType type;
+    bool supply;
 } CpImportPin;
 
 typedef struct {
@@ -236,13 +238,22 @@ const char *cp_import_filter(const char *text, size_t len, char *out,
  * empty text give an empty text and true. */
 bool cp_import_text(const CpJsonTree *tree, int node, char *out, size_t cap);
 
-/* True when one text has the package name of the other text. A text can be a
- * list with commas, and a name can be less exact than the other name. */
-bool cp_import_same_package(const char *left, const char *right);
+/* A partial result has no contradiction, but one text states a size or an item
+ * of its list that the other text does not state. */
+typedef enum {
+    CP_PACKAGE_DIFFERS = 0,
+    CP_PACKAGE_PARTIAL = 1,
+    CP_PACKAGE_SAME = 2
+} CpPackageMatch;
+
+/* Compare two package names. The words of an item can have another order. */
+CpPackageMatch cp_import_match_package(const char *left, const char *right);
 /* The names of a pin table and of a pinout can have other separators and
  * another case. Return the length of the start of text that is word, or 0 when
  * text does not start with the full word. */
 size_t cp_import_match_name(const char *text, const char *word);
+/* True when both texts are one name with other separators or another case. */
+bool cp_import_same_name(const char *left, const char *right);
 /* True when exact is a more exact statement of the plain direction of stated,
  * such as open_collector for output. */
 bool cp_import_type_covers(CpPinType stated, CpPinType exact);

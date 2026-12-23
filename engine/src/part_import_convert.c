@@ -175,6 +175,22 @@ static int first_of(const Convert *c, int object, const char *key)
     return array == NULL ? CP_JSON_TREE_NONE : array->first;
 }
 
+static bool has_more(const Convert *c, int object, const char *key)
+{
+    const CpJsonTree *tree = c->source->tree;
+    const CpJsonNode *array = typed(tree, cp_json_tree_member(tree, object, key),
+                                    CP_JSON_TOKEN_ARRAY_BEGIN);
+    return (bool)(array != NULL && array->count > 1U);
+}
+
+/* The evidence has only the first source of a list. */
+static void note_more_sources(const Convert *c, const char *subject)
+{
+    cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+        "evidence_more_sources", subject,
+        "The response names more than one source. The evidence uses the first one. Make sure that it shows this part.");
+}
+
 /* Pins */
 
 typedef struct {
@@ -255,7 +271,8 @@ static void read_type(const Convert *c, int node, CpImportPin *pin, // NOLINT(bu
     char type[CP_PART_NAME_CAP];
     bool usable = cp_import_text(c->source->tree, node, type, sizeof type);
     pin->type = usable ? type_of(type) : CP_PIN_TYPE_NONE;
-    if (usable && supply_word(type)) {
+    pin->supply = (bool)(usable && supply_word(type));
+    if (pin->supply) {
         note_row(c, CP_IMPORT_FINDING_MISSING, "power_direction_unknown", index,
                  "The row says only that this is a supply pin. State from the manufacturer document if it takes or gives power.");
     } else if (pin->type == CP_PIN_TYPE_NONE) {
@@ -367,6 +384,28 @@ static void repeated_pins(CpImportFindings *findings, const CpImportPins *pins)
     }
 }
 
+typedef enum {
+    NAME_DIFFERS = 0,
+    NAME_EXACT = 1,
+    NAME_SPELLED = 2,
+    NAME_NUMBERED = 3,
+    NAME_FUNCTION = 4
+} NameMatch;
+
+/* Pins that agree in the same way. first is the number of the first one. */
+typedef struct {
+    size_t count;
+    char first[CP_PART_NUMBER_CAP];
+} PinGroup;
+
+typedef struct {
+    const Convert *c;
+    const CpImportPins *table;
+    const CpImportPins *pinout;
+    PinGroup spelled;
+    PinGroup functions;
+} PinTables;
+
 /* True when text has only digits after an optional separator. */
 static bool only_number(const char *text)
 {
@@ -383,6 +422,15 @@ static bool unconnected_name(const char *text)
 {
     return (bool)(lower(text[0]) == 'n' && lower(text[1]) == 'c'
                   && only_number(&text[2]));
+}
+
+/* The names of two open pins say nothing about their function. */
+static bool open_pins(const CpImportPin *pin, const CpImportPin *other)
+{
+    return (bool)(pin->type == CP_PIN_NO_CONNECT
+                  && other->type == CP_PIN_NO_CONNECT
+                  && unconnected_name(pin->function)
+                  && unconnected_name(other->function));
 }
 
 /* Return the length of the longest function of the pinout at the start of
@@ -436,38 +484,139 @@ static bool numbered(const char *left, const char *right)
 
 /* The pinout gives names for a symbol. It changes separators, adds functions
  * and changes the number of a repeated supply or open pin. */
-static bool same_pin_name(const Convert *c, const CpImportPin *pin,
+static NameMatch match_pin_name(const Convert *c, const CpImportPin *pin,
+                                const CpImportPin *other)
+{
+    bool open = open_pins(pin, other);
+    bool power = (bool)(other->type == CP_PIN_POWER_IN
+                        || other->type == CP_PIN_POWER_OUT);
+    bool number = numbered(pin->function, other->function);
+    if (cp_text_is(pin->function, other->function)) {
+        return NAME_EXACT;
+    }
+    if (cp_import_same_name(pin->function, other->function)) {
+        return NAME_SPELLED;
+    }
+    if (open || (number && power && (pin->supply || pin->type == other->type))) {
+        return NAME_NUMBERED;
+    }
+    if (names_functions(c, pin->function, other->row)) {
+        return number ? NAME_NUMBERED : NAME_FUNCTION;
+    }
+    return NAME_DIFFERS;
+}
+
+/* True when another pin of the pin table has the name of the pinout pin. */
+static bool table_has(const PinTables *tables, const CpImportPin *pin,
+                      const CpImportPin *other)
+{
+    bool found = false;
+    for (size_t i = 0U; i < tables->table->count && !found; ++i) {
+        const CpImportPin *item = &tables->table->items[i];
+        found = (bool)(!cp_text_is(item->number, pin->number)
+                       && !cp_text_is(item->function, pin->function)
+                       && cp_import_same_name(item->function,
+                                              other->function));
+    }
+    return found;
+}
+
+/* True when another pin of the pinout has the name of the pin. The pin table
+ * can give one name to both pins, such as GND. */
+static bool pinout_has(const PinTables *tables, const CpImportPin *pin)
+{
+    bool found = false;
+    for (size_t i = 0U; i < tables->pinout->count && !found; ++i) {
+        const CpImportPin *item = &tables->pinout->items[i];
+        if (!cp_text_is(item->number, pin->number)
+            && cp_import_same_name(item->function, pin->function)) {
+            const CpImportPin *own = find_pin(tables->table, item->number);
+            found = (bool)(own == NULL
+                           || !cp_text_is(own->function, pin->function));
+        }
+    }
+    return found;
+}
+
+static void add_pin(PinGroup *group, const CpImportPin *pin)
+{
+    if (group->count == 0U) {
+        (void)cp_copy(group->first, sizeof group->first, pin->number);
+    }
+    group->count++;
+}
+
+/* Write one notice for a group, such as "33 pins, first 2". */
+static void note_group(const Convert *c, const PinGroup *group,
+                       const char *code, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char subject[CP_PART_NAME_CAP];
+    CpText text;
+    if (group->count == 0U) {
+        return;
+    }
+    cp_text_init(&text, subject, sizeof subject);
+    cp_text_uint(&text, (unsigned long long)group->count);
+    cp_text_add(&text, group->count == 1U ? " pin, " : " pins, first ");
+    cp_text_add(&text, group->first);
+    cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE, code, subject,
+                   message);
+}
+
+static void compare_names(PinTables *tables, const CpImportPin *pin,
                           const CpImportPin *other)
 {
-    size_t used = cp_import_match_name(pin->function, other->function);
-    if (used > 0U && pin->function[used] == '\0') {
-        return true;
+    CpImportFindings *findings = tables->c->findings;
+    if (pin->function[0] == '\0' || other->function[0] == '\0') {
+        return;
     }
-    if (pin->type == CP_PIN_NO_CONNECT && other->type == CP_PIN_NO_CONNECT
-        && unconnected_name(pin->function)
-        && unconnected_name(other->function)) {
-        return true;
+    NameMatch match = match_pin_name(tables->c, pin, other);
+    if (match == NAME_DIFFERS) {
+        pin_conflict(findings, pin, "The pin table and the pinout give this pin different names.");
+    } else if (match != NAME_EXACT && !open_pins(pin, other)
+               && (table_has(tables, pin, other) || pinout_has(tables, pin))) {
+        pin_conflict(findings, pin, "The name in one source is the name of another pin in the other source.");
+    } else if (match == NAME_NUMBERED) {
+        cp_import_note(findings, CP_IMPORT_FINDING_NOTICE,
+            "pin_name_number_differs", pin->number,
+            "The pin table and the pinout give the name of this pin another number at the end. The draft keeps the name of the pin table.");
+    } else if (match == NAME_SPELLED) {
+        add_pin(&tables->spelled, pin);
+    } else if (match == NAME_FUNCTION) {
+        add_pin(&tables->functions, pin);
     }
-    bool supply = (bool)((other->type == CP_PIN_POWER_IN
-                          || other->type == CP_PIN_POWER_OUT)
-                         && (pin->type == other->type
-                             || pin->type == CP_PIN_TYPE_NONE));
-    return (bool)((supply && numbered(pin->function, other->function))
-                  || names_functions(c, pin->function, other->row));
+}
+
+/* A supply word gives no direction, but the pin is not a signal. */
+static void compare_supply(const Convert *c, const CpImportPin *pin, // NOLINT(bugprone-easily-swappable-parameters)
+                           CpPinType type)
+{
+    if (type == CP_PIN_PASSIVE) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "supply_pin_passive", pin->number,
+            "One source says that this is a supply pin, and the other source gives the type passive.");
+    } else if (type != CP_PIN_TYPE_NONE && type != CP_PIN_POWER_IN
+               && type != CP_PIN_POWER_OUT) {
+        pin_conflict(c->findings, pin, "One source says that this is a supply pin, and the other source gives another type.");
+    }
 }
 
 static void compare_types(const Convert *c, const CpImportPin *pin,
                           const CpImportPin *other)
 {
-    if (pin->type == CP_PIN_TYPE_NONE || other->type == CP_PIN_TYPE_NONE
-        || pin->type == other->type
-        || cp_import_type_covers(other->type, pin->type)) {
+    if (pin->supply || other->supply) {
+        compare_supply(c, pin, pin->supply ? other->type : pin->type);
         return;
     }
-    if (cp_import_type_covers(pin->type, other->type)) {
+    if (pin->type == CP_PIN_TYPE_NONE || other->type == CP_PIN_TYPE_NONE
+        || pin->type == other->type) {
+        return;
+    }
+    if (cp_import_type_covers(pin->type, other->type)
+        || cp_import_type_covers(other->type, pin->type)) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
             "pin_type_less_exact", pin->number,
-            "The pinout gives this pin a more exact type. The draft keeps the type of the pin table.");
+            "One source gives this pin a more exact type than the other source. The draft keeps the type of the pin table.");
         return;
     }
     pin_conflict(c->findings, pin, "The pin table and the pinout give this pin different types.");
@@ -477,6 +626,7 @@ static void compare_types(const Convert *c, const CpImportPin *pin,
 static void compare_tables(const Convert *c, const CpImportPins *table,
                            const CpImportPins *pinout)
 {
+    PinTables tables = {c, table, pinout, {0U, ""}, {0U, ""}};
     for (size_t i = 0U; i < table->count; ++i) {
         const CpImportPin *pin = &table->items[i];
         const CpImportPin *other = find_pin(pinout, pin->number);
@@ -485,10 +635,8 @@ static void compare_tables(const Convert *c, const CpImportPins *table,
         }
         if (other == NULL) {
             pin_conflict(c->findings, pin, "The pinout does not have this pin of the pin table.");
-        } else if (pin->function[0] != '\0' && other->function[0] != '\0'
-                   && !same_pin_name(c, pin, other)) {
-            pin_conflict(c->findings, pin, "The pin table and the pinout give this pin different names.");
         } else {
+            compare_names(&tables, pin, other);
             compare_types(c, pin, other);
         }
     }
@@ -498,6 +646,10 @@ static void compare_tables(const Convert *c, const CpImportPins *table,
             pin_conflict(c->findings, pin, "The pin table does not have this pin of the pinout.");
         }
     }
+    note_group(c, &tables.spelled, "pin_name_spelling",
+        "The pin table and the pinout write these names with other separators or another case. The draft keeps the names of the pin table.");
+    note_group(c, &tables.functions, "pin_name_from_functions",
+        "The name in the pin table is only a part of the name in the pinout. The draft keeps the names of the pin table.");
 }
 
 typedef struct {
@@ -543,6 +695,7 @@ static void pin_evidence(const Convert *c, int array, int common, // NOLINT(bugp
     all.complete = true;
     CpImportPlace shared;
     bool has_shared = locate_source(c, common, &shared);
+    bool more = false;
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
     for (size_t i = 0U; node != NULL && i < node->count; ++i) {
         CpImportPlace place;
@@ -553,10 +706,15 @@ static void pin_evidence(const Convert *c, int array, int common, // NOLINT(bugp
             keep_place(&all, &place);
         } else if (has_shared) {
             keep_place(&all, &shared);
+            more = (bool)(more || next_of(tree, common) >= 0);
         } else {
             all.complete = false;
         }
+        more = (bool)(more || has_more(c, row, "sources"));
         row = next_of(tree, row);
+    }
+    if (more) {
+        note_more_sources(c, c->section);
     }
     CpText text;
     cp_text_init(&text, part->pin_evidence, sizeof part->pin_evidence);
@@ -817,6 +975,43 @@ static bool repeated_rating(const CpJsonTree *tree, int row, // NOLINT(bugprone-
     return false;
 }
 
+static bool other_limit(bool has, bool known, const CpQuantity *left, // NOLINT(bugprone-easily-swappable-parameters)
+                        const CpQuantity *right)
+{
+    int order = 0;
+    return (bool)(has != known
+                  || (has && (!cp_quantity_compare(left, right, &order)
+                              || order != 0)));
+}
+
+/* Two rows with one parameter and no condition do not say why their limits
+ * differ. The last row of ratings is compared with the rows before it. */
+static void note_open_limits(const Convert *c, const CpImportRatings *ratings,
+                             size_t index)
+{
+    const CpImportRating *row = &ratings->items[ratings->count - 1U];
+    bool found = false;
+    for (size_t i = 0U; i + 1U < ratings->count && !found; ++i) {
+        const CpImportRating *item = &ratings->items[i];
+        const CpQuantity low[2] = {{row->min, row->unit},
+                                   {item->min, item->unit}};
+        const CpQuantity high[2] = {{row->max, row->unit},
+                                    {item->max, item->unit}};
+        found = (bool)(row->parameter[0] != '\0'
+            && row->conditions[0] == '\0' && item->conditions[0] == '\0'
+            && (row->has_min || row->has_max)
+            && (item->has_min || item->has_max)
+            && same_text(row->parameter, item->parameter)
+            && (other_limit(row->has_min, item->has_min, &low[0], &low[1])
+                || other_limit(row->has_max, item->has_max, &high[0],
+                               &high[1])));
+    }
+    if (found) {
+        note_row(c, CP_IMPORT_FINDING_NOTICE, "limits_differ_without_condition",
+                 index, "Another row has the same parameter with other limits, and neither row states a condition.");
+    }
+}
+
 static void convert_ratings(Convert *c, int params, const char *key,
                             CpImportRatings *ratings)
 {
@@ -840,8 +1035,14 @@ static void convert_ratings(Convert *c, int params, const char *key,
             cp_zero_bytes(rating, sizeof *rating);
             read_rating(c, row, rating, i);
             ratings->count++;
+            note_open_limits(c, ratings, i);
         }
         row = next_of(tree, row);
+    }
+    if (ratings->repeated_rows > 0U) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "typical_rows_repeated", key,
+            "More rows have only a typical value for the same parameter, condition and unit. The draft has the first of them.");
     }
     if (ratings->count == 0U && c->refused == NULL) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "ratings_missing", key,
@@ -850,138 +1051,6 @@ static void convert_ratings(Convert *c, int params, const char *key,
 }
 
 /* Package */
-
-/* A group of letters or of digits in a package name. */
-static size_t word_length(const char *text, size_t len)
-{
-    size_t i = 0U;
-    while (i < len
-           && (is_digit(text[0]) ? is_digit(text[i]) : is_letter(text[i]))) {
-        i++;
-    }
-    return i;
-}
-
-typedef struct {
-    const char *text;
-    size_t len;
-} Name;
-
-static bool has_word(const Name *name, const char *word, size_t len)
-{
-    for (size_t i = 0U; i < name->len;) {
-        size_t used = word_length(&name->text[i], name->len - i);
-        size_t same = 0U;
-        while (used == len && same < len
-               && lower(name->text[i + same]) == lower(word[same])) {
-            same++;
-        }
-        if (used > 0U && same == len) {
-            return true;
-        }
-        i += used > 0U ? used : 1U;
-    }
-    return false;
-}
-
-/* True when each word of part is also in name. */
-static bool has_words(const Name *name, const Name *part)
-{
-    size_t words = 0U;
-    for (size_t i = 0U; i < part->len;) {
-        size_t used = word_length(&part->text[i], part->len - i);
-        if (used > 0U && !has_word(name, &part->text[i], used)) {
-            return false;
-        }
-        words += used > 0U ? 1U : 0U;
-        i += used > 0U ? used : 1U;
-    }
-    return (bool)(words > 0U);
-}
-
-/* A part of a list is a name when it has digits and two letters together. A
- * part such as 3 x 3 mm is a size. */
-static bool names_package(const Name *part)
-{
-    static const char unit[] = "mm";
-    bool digits = false;
-    bool letters = false;
-    for (size_t i = 0U; i < part->len; ++i) {
-        digits = (bool)(digits || is_digit(part->text[i]));
-        letters = (bool)(letters || (i > 0U && is_letter(part->text[i])
-                                     && is_letter(part->text[i - 1U])));
-    }
-    return (bool)(digits && letters && !has_word(part, unit, 2U));
-}
-
-/* Take the next part of a list. The full text is one part when it has no
- * comma. Return false at the end. */
-static bool next_name(const char *text, size_t *at, Name *part)
-{
-    bool found = false;
-    while (!found && text[*at] != '\0') {
-        size_t start = *at;
-        while (text[*at] != '\0' && text[*at] != ',') {
-            *at += 1U;
-        }
-        part->text = &text[start];
-        part->len = *at - start;
-        found = (bool)(names_package(part)
-                       || (start == 0U && text[*at] == '\0'));
-        *at += text[*at] == ',' ? 1U : 0U;
-    }
-    return found;
-}
-
-static bool in_list(const Name *name, const char *list)
-{
-    size_t at = 0U;
-    Name part;
-    while (next_name(list, &at, &part)) {
-        if (has_words(name, &part) || has_words(&part, name)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* True when the full text name is one item of the list. An item without
- * digits, such as DPAK, counts only here. */
-static bool list_item(const char *name, const char *list) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    Name full = {name, 0U};
-    size_t at = 0U;
-    while (name[full.len] != '\0') {
-        full.len++;
-    }
-    while (list[at] != '\0') {
-        Name item = {&list[at], 0U};
-        while (item.text[item.len] != '\0' && item.text[item.len] != ',') {
-            item.len++;
-        }
-        if (has_words(&item, &full) && has_words(&full, &item)) {
-            return true;
-        }
-        at += item.len + (item.text[item.len] == ',' ? 1U : 0U);
-    }
-    return false;
-}
-
-bool cp_import_same_package(const char *left, const char *right)
-{
-    size_t at = 0U;
-    Name part;
-    if (left == NULL || right == NULL) {
-        return false;
-    }
-    while (next_name(left, &at, &part)) {
-        if (in_list(&part, right)) {
-            return true;
-        }
-    }
-    return (bool)(cp_text_is(left, right) || list_item(left, right)
-                  || list_item(right, left));
-}
 
 static bool same_member(const CpJsonTree *tree, int left, int right, // NOLINT(bugprone-easily-swappable-parameters)
                         const char *key)
@@ -993,6 +1062,21 @@ static bool same_member(const CpJsonTree *tree, int left, int right, // NOLINT(b
     bool other = cp_import_text(tree, cp_json_tree_member(tree, right, key),
                                 two, sizeof two);
     return (bool)(usable == other && cp_text_is(one, two));
+}
+
+/* The service states if a person checked a dimension. */
+static void note_review(const Convert *c, int row, const char *name)
+{
+    const CpJsonTree *tree = c->source->tree;
+    char review[CP_PART_NAME_CAP];
+    if (!cp_import_text(tree, cp_json_tree_member(tree, row, "review"), review,
+                        sizeof review)
+        || (!cp_text_is(review, "checked")
+            && !cp_text_is(review, "confirmed"))) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "dimension_unchecked", name,
+            "The service does not mark this dimension as checked. Compare it with the package drawing.");
+    }
 }
 
 /* Two rows with one name must state the same value. */
@@ -1008,6 +1092,9 @@ static void compare_rows(const Convert *c, int first, int row, // NOLINT(bugpron
                 "The response gives this item of the package more than one time with different values.");
             return;
         }
+    }
+    if (!same_member(tree, first, row, "review")) {
+        note_review(c, row, name);
     }
 }
 
@@ -1044,18 +1131,17 @@ static int find_row(const Convert *c, const Table *table, const char *name)
     return first;
 }
 
-/* The service states if a person checked a dimension. */
-static void note_review(const Convert *c, int row, const char *name)
+/* A row can state a value and a nominal size. Both must be the same number. */
+static void compare_nominal(const Convert *c, int row, const char *name)
 {
-    const CpJsonTree *tree = c->source->tree;
-    char review[CP_PART_NAME_CAP];
-    if (!cp_import_text(tree, cp_json_tree_member(tree, row, "review"), review,
-                        sizeof review)
-        || (review[0] != '\0' && !cp_text_is(review, "checked")
-            && !cp_text_is(review, "confirmed"))) {
-        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
-            "dimension_unchecked", name,
-            "The service does not mark this dimension as checked. Compare it with the package drawing.");
+    const Number value = read_number(c->source->tree, row, "value");
+    const Number nominal = read_number(c->source->tree, row, "nom");
+    if (value.stated && nominal.stated
+        && (!value.usable || !nominal.usable
+            || value.micro != nominal.micro)) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
+            "package_conflict", name,
+            "The value and the nominal size of this item differ.");
     }
 }
 
@@ -1073,6 +1159,7 @@ static bool read_size(const Convert *c, const Table *table, const char *name,
         return false;
     }
     note_review(c, row, name);
+    compare_nominal(c, row, name);
     Number number = read_number(tree, row, "value");
     if (!number.stated) {
         number = read_number(tree, row, "nom");
@@ -1096,6 +1183,7 @@ static void read_leads(const Convert *c, const Table *table,
     const Number leads = read_number(c->source->tree, row, "value");
     if (row >= 0) {
         note_review(c, row, name);
+        compare_nominal(c, row, name);
     }
     if (leads.usable && leads.micro > 0 && leads.micro % MICRO == 0
         && leads.micro / MICRO <= (int64_t)CP_PART_MAX_PINS) {
@@ -1141,16 +1229,28 @@ static void package_name(const Convert *c, int params, int metadata, // NOLINT(b
         || package->name[0] == '\0') {
         package->name[0] = '\0';
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "package_name_missing",
-            "package_information", "The response gives no package name.");
+            "package_information", "The package data of the response gives no package name.");
         return;
     }
-    if (!cp_import_text(tree, cp_json_tree_member(tree, metadata, "package"),
-                        other, sizeof other)
-        || (other[0] != '\0'
-            && !cp_import_same_package(package->name, other))) {
+    bool usable = cp_import_text(tree,
+        cp_json_tree_member(tree, metadata, "package"), other, sizeof other);
+    if (usable && (other[0] == '\0' || cp_text_is(package->name, other))) {
+        return;
+    }
+    CpPackageMatch match = usable
+        ? cp_import_match_package(package->name, other) : CP_PACKAGE_DIFFERS;
+    if (match == CP_PACKAGE_DIFFERS) {
         cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
             "package_conflict", "metadata.package",
             "The response gives this part two different package names.");
+    } else if (match == CP_PACKAGE_PARTIAL) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "package_name_partial", "metadata.package",
+            "Only one of the two package names of the response states a size or an item of its list. The draft keeps the name of the package data.");
+    } else {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "package_name_spelling", "metadata.package",
+            "The response writes the package name in two forms. The draft keeps the name of the package data.");
     }
 }
 
@@ -1162,6 +1262,10 @@ static void convert_package(const Convert *c, int params, int metadata, // NOLIN
     CpImportPlace place;
     CpText text;
     cp_text_init(&text, package->evidence, sizeof package->evidence);
+    if (has_more(c, params, "_package_information_figures")
+        || has_more(c, params, "_package_information_sources")) {
+        note_more_sources(c, "package_information");
+    }
     int figure = first_of(c, params, "_package_information_figures");
     int source = first_of(c, params, "_package_information_sources");
     if (locate_node(c, figure, &place) || locate_source(c, source, &place)) {

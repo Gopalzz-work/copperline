@@ -142,7 +142,7 @@ This section records the additions of ticket #9. It does not claim approval.
 
 - **Reuse:** the new sources use the shared JSON scanner, JSON tree, JSON writer, quantity parser, FNV-1a hash, bounded file reader and part record loader. The loader reads each draft before the report shows it.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The work storage of the command is static and has about 12.5 MB, mostly for two input files of up to 4 MiB.
-- **Stack:** the largest frame of the new sources is 1040 bytes, in `pin_evidence` (GCC 13.3.0, `-O3 -fstack-usage`). The budget is 16384 bytes for one function.
+- **Stack:** the largest frame of the new sources is 4288 bytes, in `cp_import_match_package` (GCC 13.3.0, `-O3 -fstack-usage`). The budget is 16384 bytes for one function.
 - **OS calls:** the new sources call the platform functions that create, write, close and remove one file. They contain no OS call. The create function accepts only a path that does not exist.
 - **Untrusted input:** each supplier text goes through one function that refuses control characters, invisible characters and characters that change the writing direction. The credential test runs on the bytes of each input, on the decoded JSON texts and on the draft.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the six new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static CLI buffers in `part_import_cli.c`.

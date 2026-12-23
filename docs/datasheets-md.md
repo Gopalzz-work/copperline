@@ -68,7 +68,7 @@ The service also has tools that write to a workspace. They are not in the list, 
 - Remove the signature from a temporary download address. State the address of the manufacturer in `document.locator` instead.
 - If a credential was in a file that other people or tools could read, revoke it at the service.
 
-The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, secret JSON members, API key headers and parameters, a cookie with a value, an address with a user name and a password, and addresses with a token or a signature of a signed download (`token`, `Signature`, `sig`, `Key-Pair-Id`, and the Amazon and Google forms). A word such as "token" or "signature" in a normal text is permitted. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
+The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, secret JSON members with a text value (also `api_key`, `apikey`, `api-key` and `x-api-key`), API key headers with or without a space after the colon, API key parameters, a cookie with a value, an address with a user name and a password, and addresses with a token or a signature of a signed download (`token`, `Signature`, `sig`, `Key-Pair-Id`, and the Amazon and Google forms). A word such as "token" or "signature" in a normal text is permitted. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
 
 ### Without an account
 
@@ -169,17 +169,33 @@ These rules apply to each value:
 
 - A value that is absent or not usable stays absent, and `missing_information` names the row or the member and the reason. The part check then reports the member as missing. Nothing is guessed. This is also true for the lead count, the pitch, each side of the body, the condition of a rating and the revision of the component.
 - A member with another JSON form than the documented one is a gap with the code `member_unusable`. It is not ignored.
-- A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit. If more rows have only a typical value and the same parameter, condition and unit, the draft has the first one. The other rows are in `counts.repeated_rows`. The service writes such rows for the variants of a part. A row with a limit is never left out.
+- A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit. If more rows have only a typical value and the same parameter, condition and unit, the draft has the first one. The other rows are in `counts.repeated_rows`, and the notice `typical_rows_repeated` names the group. The service writes such rows for the variants of a part. A row with a limit is never left out.
+- If two rows have the same parameter, different limits and no condition, both stay in the draft with the notice `limits_differ_without_condition`.
 - If one limit of a row is not one plain number, both limits stay absent. One limit alone would hide the problem.
 - The two groups of ratings stay separate. Electrical characteristics are not operating limits, so the import does not read them.
 - Rows without a value are only counted, in `counts.empty_rows`.
 - A pin table that differs from the pinout of the same response is a conflict. A pin that is in one of them more than one time is also a conflict. See [names and types of pins](#names-and-types-of-pins).
-- An item of the package with two different values is a conflict. The package name of the part and the name in the package data must agree. They agree when one name has all words of the other, for example `SOIC-8` and `8-SOIC (0.154", 3.90mm Width)`, or when one is an item in the list of the other, for example `DPAK` and `DPAK, TO-252`. Another form of the same package can thus be a conflict that a person must resolve.
+- An item of the package with two different values is a conflict. This is also true for a dimension row whose `value` and `nom` are different numbers. The package name of the package data and the name in the metadata of the part must agree. See [names of packages](#names-of-packages).
 - A pin number has letters and at most one group of digits, for example `12`, `A1` or `EP`. A list or a range such as `5-8` is not one pin.
 - A package with one lead less than the pin table can have an exposed pad. The import does not decide this.
 - Text with control characters, invisible characters or characters that change the writing direction is not used.
-- An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading that begins with the word page, for example `## Page 3 of 40`, the page is unknown.
-- These marks are in `notices`: a more exact type in the pinout (`pin_type_less_exact`), pins that come only from the pinout (`pins_from_pinout`), a difference to a distributor (`distributor_mismatch`), a warning of the service about its own extraction (`supplier_warning`), a pin or rating row that the service did not map to its scheme (`row_not_canonical`), and a dimension that the service does not mark as checked (`dimension_unchecked`). They do not stop the import. Read them before the review.
+- An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading of any level that begins with the word page, for example `## Page 3 of 40` or `### **Page 3**`, the page is unknown. The marks `*`, `_` and `` ` `` do not count as a part of the word.
+- The evidence uses the first source of a list. If the list has more sources, the notice `evidence_more_sources` names the group.
+- These marks are in `notices`. They do not stop the import. Read them before the review.
+
+  | Code | Meaning |
+  | --- | --- |
+  | `pin_name_number_differs`, `pin_name_spelling`, `pin_name_from_functions` | The pin table and the pinout do not give the same text as the name of a pin, but the names agree. See [names and types of pins](#names-and-types-of-pins). |
+  | `pin_type_less_exact`, `supply_pin_passive` | The two sources give types that agree, but one says less. |
+  | `pins_from_pinout` | The pins come only from the pinout. |
+  | `package_name_spelling`, `package_name_partial` | The two package names agree, but their texts differ. |
+  | `limits_differ_without_condition`, `typical_rows_repeated` | See the rules for ratings above. |
+  | `evidence_more_sources` | The evidence shows only the first source. |
+  | `distributor_mismatch` | A distributor gives another value. |
+  | `supplier_warning` | The service gives a warning about its own extraction. |
+  | `row_not_canonical` | The service did not map this row to its scheme. |
+  | `dimension_unchecked` | The service does not mark this dimension as checked, or it gives no mark. |
+
 - Conflicts that the check of a part record finds in the draft, for example a repeated pin or crossed limits, are in `record_conflicts`. They stop the draft in the same way as `conflicts`.
 
 A reviewer must add the members in `needs_review`: the libraries, the symbols, the footprint, the model, the numbering, other packages and the unit, polarity, exposed pad and pads of each pin. The service also gives symbols and footprints. They are not manufacturer evidence, so the import does not read them.
@@ -202,14 +218,44 @@ The pin table repeats the manufacturer document. The service makes the pinout fo
 
 A supply word does not give the direction. The service uses the word `power` for the input and also for the output of a regulator, and its pinout can then show the output as `power_in`. A wrong direction would hide an error in the electrical check of KiCad. Thus the import does not use the type of the pinout, and the reviewer states `power_in` or `power_out` from the manufacturer document.
 
-These differences between the pin table and the pinout are not conflicts:
+The import compares the name and the type of each pin with the pinout. These differences are not conflicts. Each one gives a notice:
 
-- Another case or another separator (`_`, `-`, `/` or a space) between two letters or digits, for example `PC13-TAMPER-RTC` and `PC13_TAMPER-RTC`. A separator can also be absent, but not between two digits: `P1_1` is not `P11`.
-- The name is one entry of `functions` of the pinout, or a list of these entries, for example `PA0-WKUP`.
-- The number of a repeated supply pin or open pin, for example `VSS_1` and `VSS`, or `NC3` and `NC_2`. For a supply pin, the pinout must give a power type. For an open pin, both types must be `no_connect`.
-- The pin table says `input` or `output`, and the pinout gives a more exact type of the same direction, for example `open_collector`. The draft keeps the type of the pin table.
+| Difference | Notice |
+| --- | --- |
+| Another case or another separator (`_`, `-`, `/` or a space) between two letters or digits, for example `PC13-TAMPER-RTC` and `PC13_TAMPER-RTC`. A separator can also be absent, but not between two digits: `P1_1` is not `P11`. | `pin_name_spelling`, one with the number of pins |
+| The name is one entry of `functions` of the pinout, or a list of these entries, for example `PA0-WKUP`. | `pin_name_from_functions`, one with the number of pins |
+| The number of a repeated supply pin or open pin, for example `VSS_1` and `VSS`, or `NC3` and `NC_2`. For a supply pin, the pinout must give a power type. For an open pin, both types must be `no_connect`. | `pin_name_number_differs`, one for each pin |
+| Both sources give types of the same direction, but one is more exact, for example `output` and `open_collector`. The draft keeps the type of the pin table. | `pin_type_less_exact`, one for each pin |
+| A supply word in one source and the type `passive` in the other source. | `supply_pin_passive`, one for each pin |
+
+A name that is not the same text is a conflict if it is the name of a different pin in the other source. For example, the pin table has 1 = `VDD` and 2 = `VDD_12`, and the pinout has 1 = `VDD_12` and 2 = `VDD`. These names are exchanged, and the number rule must not hide that. The rule applies to names from `functions` and to other separators too. It has two exceptions:
+
+- The pin table gives one name to both pins, for example `GND` and `GND`, and the pinout gives `GND` and `GND_2`.
+- Both pins are open and have names such as `NC` and `NC_2`. These names say nothing about a function.
+
+If the pinout gives `VDD` for the pins `VDD_12` and `VDD_33` of the pin table, the number rule permits it. The notice of each pin keeps this visible. Two rails can have different voltages, so compare these pins with the manufacturer document.
+
+A supply word agrees with `power_in` and `power_out`. Each signal type, and also `no_connect`, is a conflict with a supply word.
 
 A `+`, a `-` at the start or the end, `~`, `#` and an overbar are part of the name. `IN1+` and `IN1-` are different pins. Other names, other types, and a pin that only one of the two sources has are conflicts.
+
+### Names of packages
+
+The import compares two package names in parts:
+
+- **Items:** a comma separates the items of a list, for example `DPAK, TO-252`. Each item is a name of the same package.
+- **Words:** each group of letters and each group of digits is a word. Case, order, separators and brackets do not count. Two items are equal if they have the same words the same number of times, for example `SOIC-8` and `8-SOIC`.
+- **Sizes:** a number with a fraction, a unit or a times sign (`x` or `×`) is a size, for example `3.90mm`, `0.154"` or `3 x 3`. `P0.65` and `0.65mm Pitch` are a pitch. The words width, length, height, body and pitch after a size only describe it.
+
+Sizes are compared as numbers in any order: `3.9` is `3.90`. A size in inches agrees with a size in millimetres if the difference is not more than 0.0127 mm. An inch size that repeats a millimetre size of the same name does not count again.
+
+| Result | Condition | In one response | With `--reviewed` |
+| --- | --- | --- | --- |
+| Same | The items and the sizes are equal. | Notice `package_name_spelling` if the texts differ | Agrees |
+| Partial | At least one item is equal, and only one of the names has more items, a body size or a pitch. For example `QFN8` and `8-QFN (3x3)`. | Notice `package_name_partial` | Not compared, with the notice `reviewed_package_partial`. The status is `partial`. |
+| Different | No item is equal, or both names have an item that the other does not have. Or both state a body size or a pitch, and these are not equal. For example `DFN-8 (2x2)` and `DFN-8 (2x3)`. | Conflict | Conflict |
+
+A name with more than 64 words or 32 sizes, or a size with more than six digits before or after the point, agrees only with the same text. The import does not compare a size in a package name with `package_dimensions`.
 
 ### Comparison with a reviewed record
 
@@ -221,7 +267,7 @@ A `+`, a `-` at the start or the end, `~`, `#` and an overbar are part of the na
 | `differs` | At least one value differs. The conflicts name it. |
 | `partial` | No value differs, but at least one statement of the record or one row of the response was not compared, or the response is in conflict with itself. |
 
-`not_compared` counts the statements of the record without a usable value in the response, and the unusable rows of the response. A row without a condition cannot confirm a limit. The lead count agrees with the terminal count also when it leaves out the exposed pads of the record. The comparison does not cover the evidence texts, the title and the members that only a reviewer states.
+`not_compared` counts the statements of the record without a usable value in the response, and the unusable rows of the response. A row without a condition cannot confirm a limit. A supply word cannot confirm `power_in` or `power_out`, and with a signal type in the record it is a conflict. A package name with a size or an item that the other name does not have is not fully compared. The lead count agrees with the terminal count also when it leaves out the exposed pads of the record. The two sides of the body can have the other order. A notice names each of these three cases (`reviewed_package_partial`, `reviewed_leads_without_pads`, `reviewed_body_turned`). Case does not count in a parameter, a condition and a package name. The comparison does not cover the evidence texts, the title and the members that only a reviewer states.
 
 `agrees` does not renew an approval. It says only that the new response gives no reason to change the record.
 
@@ -261,7 +307,9 @@ Repository tests use only [synthetic responses](../fixtures/datasheets-md/README
 | The completed draft gives the same symbol, footprint, pin map and rating checks as the written record | `installed_part_import` |
 | Missing, conflicting and expired evidence stay visible | `unit_part_import`, `installed_part_import` |
 | A conflict stays visible in a full report, for 8 to 200 pins | `unit_part_import`, `installed_part_import` |
-| Other spellings of one pin name agree, other pins do not | `unit_part_import` |
+| Other spellings of one pin name agree with a notice, other pins and exchanged names do not | `unit_part_import`, `installed_part_import` |
+| A supply word is in conflict with each signal type | `unit_part_import`, `installed_part_import` |
+| Two package names with different sizes do not agree | `unit_part_import`, `installed_part_import` |
 | A supply word gives no type | `unit_part_import`, `installed_part_import` |
 | `agrees` only when each statement was compared and each row is usable | `unit_part_import`, `installed_part_import` |
 | Denial, timeout and cache miss write nothing and keep the reviewed record | `installed_part_import` |

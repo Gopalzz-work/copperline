@@ -143,12 +143,16 @@ static void test_credentials(TestState *state)
         "a.pdf?a=1&Key-Pair-Id=EXAMPLE0", "a.pdf?token=EXAMPLE0",
         "a.pdf?a=1\\u0026sig=EXAMPLE0", "a.pdf?a=1&amp;TOKEN=EXAMPLE0",
         "a.pdf?api_key=EXAMPLE0", "apikey=EXAMPLE0", "api-key=EXAMPLE0",
-        "X-Api-Key: EXAMPLE0", "Cookie: session=EXAMPLE",
+        "X-Api-Key: EXAMPLE0", "X-Api-Key:EXAMPLE0", "x-api-key:  EXAMPLE0",
+        "Authorization:Basic EXAMPLE0", "{\"x-api-key\":\"EXAMPLE\"}",
+        "{\"X-API-Key\" : \"EXAMPLE\"}", "{\"apiKey\":\"EXAMPLE\"}",
+        "{\"api-key\":\"EXAMPLE\"}", "Cookie: session=EXAMPLE",
         "https://user:EXAMPLE@example.invalid/a.pdf",
         "\"eyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0.EXAMPLE\""};
     static const char *const plain[] = {
         "", "the bearer of this part", "dsh_", "\"api_key\": null",
-        "\"password\": \"\"", "\"authorization\" is required",
+        "\"password\": \"\"", "\"x-api-key\": \"\"", "\"apikey\": null",
+        "X-Api-Key:", "X-Api-Key: \"\"", "the X-Api-Key header", "\"authorization\" is required",
         "AAAAeyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0", "eyJ", "\"password\"",
         "The device signature = 0x1E950F and the token are in table 4.",
         "Device signature=0x1E950F00", "?signature=", "one token=8 bytes",
@@ -239,11 +243,14 @@ static void test_page_headings(TestState *state)
     static const char *const unknown[] = {"## Page 3 of 40", "## Page 3b",
         "## Page", "## Page three", "## Page 0", "## Page 1234567",
         "##  Page 3", "## Page  3", "## PAGE: 3", "### Page 3", "# Page 3",
-        "## Page 3-4", " ## Page 3 of 40"};
+        "## Page 3-4", " ## Page 3 of 40", "## **Page 3 of 40**",
+        "# __Page__ 3b", "### `Page 3 of 40`", "## * _Page 3 of 40_",
+        "## P**age** 3 of 40", "## **Page 3**"};
     static const char *const exact[] = {"## Page 3", "## Page 3 ",
         "## Page 3 \t ", "## Page 3\r", "## page 3"};
     static const char *const other[] = {"## Overview", "Page 3 of 40", "#",
-        "| ## Page 3 |"};
+        "| ## Page 3 |", "## **Pin** page 3",
+        "**Page 3 of 40**"};
     for (size_t i = 0U; i < sizeof unknown / sizeof unknown[0]; ++i) {
         check_cond(state, page_after(unknown[i]) == 0UL, unknown[i]);
     }
@@ -395,6 +402,26 @@ static const Edit contradictions[] = {
      CP_IMPORT_FINDING_NOTICE},
     {"\"package\": \"QFN8\"", "\"package\": \"MO-220, SC-59, qfn8\"", NULL,
      NULL, CP_IMPORT_FINDING_NOTICE},
+    {"\"package\": \"QFN8\"", "\"package\": \"8-QFN (3x3)\"",
+     "package_name_partial", "metadata.package", CP_IMPORT_FINDING_NOTICE},
+    {"\"package\": \"QFN8\"", "\"package\": \"QFN-8\"",
+     "package_name_spelling", "metadata.package", CP_IMPORT_FINDING_NOTICE},
+    {"\"nom\": 0.5", "\"value\": 0.65, \"nom\": 0.5", "package_conflict",
+     "package:pitch", CP_IMPORT_FINDING_CONFLICT},
+    {"\"nom\": 0.5", "\"value\": \"0.50\", \"nom\": 0.5", NULL, NULL,
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"value\": 8", "\"value\": 8, \"nom\": 10", "package_conflict",
+     "package:leadCount", CP_IMPORT_FINDING_CONFLICT},
+    {"\"nom\": 0.5,\n      \"unit\": \"mm\",\n      \"review\": \"unchecked\"",
+     "\"nom\": 0.5, \"unit\": \"mm\"", "dimension_unchecked",
+     "package:pitch", CP_IMPORT_FINDING_NOTICE},
+    {"\"package_dimensions\": [", "\"package_dimensions\": ["
+     "{\"k\":\"package:pitch\",\"nom\":0.5,\"unit\":\"mm\","
+     "\"review\":\"checked\"},", "dimension_unchecked", "package:pitch",
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"_package_information_figures\": [",
+     "\"_package_information_figures\": [\"f10001\",",
+     "evidence_more_sources", "package_information", CP_IMPORT_FINDING_NOTICE},
     {"\"package\": \"QFN8\"", "\"package\": null", NULL, NULL,
      CP_IMPORT_FINDING_NOTICE},
     {"\"pin_table\": [", "\"pin_table\": {\"a\": 1}, \"other\": [",
@@ -561,7 +588,15 @@ static const Compared comparisons[] = {
      CP_COMPARE_PARTIAL, 1U},
     {"\"absolute_maximum_ratings\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
     {"\"Pin Type\": \"input\"", "\"Pin Type\": \"I\"", CP_COMPARE_AGREES, 0U},
-    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"S\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"S\"", CP_COMPARE_DIFFERS, 1U},
+    {"\"Pin Type\": \"power_in\"", "\"Pin Type\": \"S\"",
+     CP_COMPARE_PARTIAL, 1U},
+    {"\"Pin Name\": \"IN\",\n        \"Pin Type\": \"power_in\"",
+     "\"Pin Name\": \"VIN\",\"Pin Type\": \"S\"", CP_COMPARE_DIFFERS, 1U},
+    {"\"value\": \"QFN8\"", "\"value\": \"8-QFN (3x3)\"",
+     CP_COMPARE_PARTIAL, 1U},
+    {"\"value\": \"QFN8\"", "\"value\": \"QFN-8, Wide\"",
+     CP_COMPARE_PARTIAL, 1U},
     {"\"Pin Type\": \"power_out\"", "\"Pin Type\": \"output\"",
      CP_COMPARE_DIFFERS, 0U},
     {"\"Pin Type\": \"input\"", "\"Pin Type\": \"output\"",
@@ -867,27 +902,224 @@ static void test_repeated_rows(TestState *state)
 }
 
 typedef struct {
+    const char *table;
+    const char *type;
+    const char *pinout;
+    const char *etype;
+    const char *functions;
+    size_t conflicts;
+    size_t numbers;
+    const char *spelled;
+} RailCase;
+
+/* Append one row for each name of a list with the separator |. */
+static size_t add_rows(size_t at, const char *names, bool table,
+                       const char *tail)
+{
+    size_t number = 1U;
+    size_t from = 0U;
+    for (size_t i = 0U; at < sizeof g_text; ++i) {
+        if (names[i] != '|' && names[i] != '\0') {
+            continue;
+        }
+        at += (size_t)snprintf(&g_text[at], sizeof g_text - at,
+            "%s{\"%s\":\"%zu\",\"%s\":\"%.*s\",%s}",
+            number == 1U ? "" : ",", table ? "Pin Number" : "number", number,
+            table ? "Pin Name" : "name", (int)(i - from), &names[from], tail);
+        number++;
+        from = i + 1U;
+        if (names[i] == '\0') {
+            break;
+        }
+    }
+    return at;
+}
+
+static const char *convert_rails(const RailCase *item)
+{
+    char tail[128];
+    size_t at = (size_t)snprintf(g_text, sizeof g_text, "%s",
+        "{\"metadata\":{},\"param_data\":{\"pin_table\":[");
+    (void)snprintf(tail, sizeof tail, "\"Pin Type\":\"%s\"", item->type);
+    at = add_rows(at, item->table, true, tail);
+    at += (size_t)snprintf(&g_text[at], sizeof g_text - at, "%s",
+                           "]},\"cad_config\":{\"pinout\":[");
+    (void)snprintf(tail, sizeof tail, "\"etype\":\"%s\",\"functions\":%s",
+                   item->etype, item->functions);
+    at = add_rows(at, item->pinout, false, tail);
+    (void)snprintf(&g_text[at], sizeof g_text - at, "%s", "]}}");
+    return convert(g_text);
+}
+
+/* A name that is not exact must not be the name of another pin. Two rails that
+ * become one name stay visible. */
+static void test_rails(TestState *state)
+{
+    static const RailCase cases[] = {
+        {"VDD|VDD_12", "S", "VDD_12|VDD", "power_in", "[]", 2U, 0U, NULL},
+        {"VOUT|VOUT_2", "power_out", "VOUT_2|VOUT", "power_out", "[]", 2U, 0U,
+         NULL},
+        {"VDD|VDD_12", "power", "VDD|VDD", "power_in", "[\"VDD\"]", 1U, 0U,
+         NULL},
+        {"VDD|VDD", "power", "VDD|VDD_12", "power_in", "[]", 0U, 1U, NULL},
+        {"VDD_12|VDD_33", "power", "VDD|VDD", "power_in", "[]", 0U, 2U, NULL},
+        {"VSS_1|VSS_2", "S", "VSS|VSS", "power_in", "[\"VSS\"]", 0U, 2U, NULL},
+        {"VSS_1|VSS_2", "S", "VSS|VSS_2", "power_in", "[]", 0U, 1U, NULL},
+        {"GND|GND|GND", "ground", "GND|GND_2|GND_3", "power_in", "[\"GND\"]",
+         0U, 2U, NULL},
+        {"Vcc|Vcc", "power", "VCC|VCC", "power_in", "[]", 0U, 0U,
+         "2 pins, first 1"},
+        {"VDD_A|VDDA", "power", "VDDA|VDD_A", "power_in", "[]", 2U, 0U, NULL},
+        {"TX|RX", "O", "RX|TX", "output", "[\"TX\",\"RX\"]", 2U, 0U, NULL},
+        {"NC2|NC3", "NC", "NC|NC_2", "no_connect", "[\"NC\"]", 0U, 2U, NULL},
+        {"A_B|C", "I", "A/B|C", "input", "[]", 0U, 0U, "1 pin, 1"},
+        {"TX|RX", "NC", "RX|TX", "no_connect", "[\"TX\",\"RX\"]", 2U, 0U,
+         NULL},
+        {"A|B", "I", "A|B", "input", "[]", 0U, 0U, NULL}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const RailCase *item = &cases[i];
+        check_cond(state, convert_rails(item) == NULL, item->table);
+        check_cond(state, count_code("pin_table_conflict", NULL)
+                   == item->conflicts, item->table);
+        check_cond(state, count_code("pin_name_number_differs", NULL)
+                   == item->numbers, item->table);
+        check_cond(state, count_code("pin_name_spelling", item->spelled)
+                   == (item->spelled == NULL ? 0U : 1U), item->table);
+    }
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{\"pin_table\":["
+        "{\"Pin Number\":1,\"Pin Name\":\"A\",\"Pin Type\":\"I\","
+        "\"sources\":[{\"row_uuid\":\"a\"},{\"row_uuid\":\"b\"}]}]}}") == NULL
+        && count_code("evidence_more_sources", "pin_table") == 1U,
+        "more sources of one pin are visible");
+    const RailCase part = {"PA0|PA1", "I/O", "PA0_X|PA1_X", "bidirectional",
+                           "[\"PA0\",\"PA1\",\"X\"]", 0U, 0U, NULL};
+    check_cond(state, convert_rails(&part) == NULL
+               && count_code("pin_name_from_functions", "2 pins, first 1")
+                   == 1U, "a shorter name than the pinout is visible");
+}
+
+/* A supply pin is not a signal pin. */
+static void test_supply_types(TestState *state)
+{
+    static const char *const words[] = {"power", "S", "Supply", "P", "ground"};
+    static const char *const signals[] = {"no_connect", "input", "output",
+        "bidirectional", "tri_state", "open_collector", "open_emitter", "free"};
+    static const char *const powers[] = {"power_in", "power_out"};
+    RailCase item = {"VX", "", "VX", "", "[]", 0U, 0U, NULL};
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        item.type = words[i];
+        for (size_t k = 0U; k < sizeof signals / sizeof signals[0]; ++k) {
+            item.etype = signals[k];
+            check_cond(state, convert_rails(&item) == NULL
+                       && count_code("pin_table_conflict", "1") == 1U,
+                       signals[k]);
+        }
+        for (size_t k = 0U; k < sizeof powers / sizeof powers[0]; ++k) {
+            item.etype = powers[k];
+            check_cond(state, convert_rails(&item) == NULL
+                       && count_code("pin_table_conflict", NULL) == 0U
+                       && count_code("supply_pin_passive", NULL) == 0U,
+                       powers[k]);
+        }
+        item.etype = "passive";
+        check_cond(state, convert_rails(&item) == NULL
+                   && count_code("pin_table_conflict", NULL) == 0U
+                   && count_code("supply_pin_passive", "1") == 1U,
+                   "a passive supply pin");
+    }
+    const RailCase other = {"VX", "open_collector", "VX", "output", "[]", 0U,
+                            0U, NULL};
+    check_cond(state, convert_rails(&other) == NULL
+               && count_code("pin_type_less_exact", "1") == 1U,
+               "a less exact type of the pinout is visible");
+}
+
+typedef struct {
     const char *left;
     const char *right;
-    bool same;
+    CpPackageMatch match;
 } PackageCase;
 
-static void test_package_items(TestState *state)
+static void test_package_names(TestState *state)
 {
     static const PackageCase cases[] = {
-        {"DPAK, TO-252", "DPAK", true}, {"TO-252, dpak", "DPAK", true},
-        {"DPAK, TO-252", "TO-252", true}, {"SC-79, SOD-523", "SOD-523", true},
-        {"DPAK, TO-252", "D2PAK", false}, {"DPAK, TO-252", "PAK", false},
-        {"DPAK, TO-252", "DPAK, TO-263", false},
-        {"SOIC-8, Exposed Pad", "TSSOP-16, Exposed Pad", false},
-        {"DPAK, TO-252", "", false}, {",,", "DPAK", false}};
+        {"SOIC-8, 3.90mm Width", "SOIC-8, 5.30mm Width", CP_PACKAGE_DIFFERS},
+        {"DFN-8 (2x2)", "DFN-8 (2x3)", CP_PACKAGE_DIFFERS},
+        {"DFN-8 (2x3)", "DFN-8 (2x3x3)", CP_PACKAGE_DIFFERS},
+        {"DFN-8 (2x2)", "DFN-10 (2x2)", CP_PACKAGE_DIFFERS},
+        {"DFN-8, P0.5", "DFN-8, P0.65", CP_PACKAGE_DIFFERS},
+        {"SOIC-8, 3.9 mm", "SOIC-8 3.90mm Width", CP_PACKAGE_SAME},
+        {"DFN-8-1EP, 3 \xC3\x97 3 mm, P0.5", "dfn-8-1ep-3x3mm-p0.50mm",
+         CP_PACKAGE_SAME},
+        {"DFN-8 (2x3)", "8-DFN 3 X 2", CP_PACKAGE_SAME},
+        {"DFN-8 3mmx3mm", "DFN-8 (3x3)", CP_PACKAGE_SAME},
+        {"8-SOIC (0.154\", 3.90mm Width)", "SOIC-8, 3.9mm", CP_PACKAGE_SAME},
+        {"8-SOIC (0.154\")", "SOIC-8, 3.9mm", CP_PACKAGE_SAME},
+        {"8-SOIC (0.209 in)", "SOIC-8, 3.9mm", CP_PACKAGE_DIFFERS},
+        {"QFN8", "8-QFN (3x3)", CP_PACKAGE_PARTIAL},
+        {"QFN8", "QFN-8", CP_PACKAGE_SAME},
+        {"DFN-8 (2x2), P0.5", "DFN-8 (2x2)", CP_PACKAGE_PARTIAL},
+        {"DFN-8, 0.5mm Pitch", "DFN-8 P0.5", CP_PACKAGE_SAME},
+        {"SOT-23", "SOT-23-3", CP_PACKAGE_DIFFERS},
+        {"SOT-23-3", "SOT-23-3-3", CP_PACKAGE_DIFFERS},
+        {"SOIC-8, Wide", "SOIC-8, Narrow", CP_PACKAGE_DIFFERS},
+        {"SOIC-8, Wide", "SOIC-8", CP_PACKAGE_PARTIAL},
+        {"SOIC-8, Exposed Pad", "TSSOP-16, Exposed Pad", CP_PACKAGE_DIFFERS},
+        {"TO-236-3, SC-59, SOT-23-3", "SOT-23-3", CP_PACKAGE_PARTIAL},
+        {"SC-79, SOD-523", "SOD-523, SC-79", CP_PACKAGE_SAME},
+        {"DPAK, TO-252", "DPAK", CP_PACKAGE_PARTIAL},
+        {"TO-252, dpak", "DPAK", CP_PACKAGE_PARTIAL},
+        {"DPAK, TO-252", "TO-252", CP_PACKAGE_PARTIAL},
+        {"DPAK, TO-252", "D2PAK", CP_PACKAGE_DIFFERS},
+        {"DPAK, TO-252", "PAK", CP_PACKAGE_DIFFERS},
+        {"DPAK, TO-252", "DPAK, TO-263", CP_PACKAGE_DIFFERS},
+        {"DPAK, TO-252", "", CP_PACKAGE_DIFFERS},
+        {",,", "DPAK", CP_PACKAGE_DIFFERS},
+        {"DFN-8 1.0000001mm", "DFN-8 1.0000002mm", CP_PACKAGE_DIFFERS},
+        {"DFN-8 \xC2\xB5", "DFN-8", CP_PACKAGE_DIFFERS},
+        {"3 x 3 mm", "3 x 3 mm", CP_PACKAGE_SAME},
+        {"1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1x1 A",
+         "1x1 A", CP_PACKAGE_DIFFERS}};
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         const PackageCase *item = &cases[i];
-        check_cond(state, cp_import_same_package(item->left, item->right)
-                   == item->same, item->left);
-        check_cond(state, cp_import_same_package(item->right, item->left)
-                   == item->same, item->right);
+        check_cond(state, cp_import_match_package(item->left, item->right)
+                   == item->match, item->left);
+        check_cond(state, cp_import_match_package(item->right, item->left)
+                   == item->match, item->right);
     }
+}
+
+typedef struct {
+    const char *rows;
+    size_t notices;
+} LimitCase;
+
+static void test_open_limits(TestState *state)
+{
+    static const LimitCase cases[] = {
+        {"{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"vin\",\"max\":6,\"unit\":\"V\"}", 1U},
+        {"{\"name\":\"VIN\",\"min\":1,\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"}", 1U},
+        {"{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"VIN\",\"max\":5000,\"unit\":\"mV\"}", 0U},
+        {"{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"VOUT\",\"max\":6,\"unit\":\"V\"}", 0U},
+        {"{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"VIN\",\"max\":6,\"unit\":\"V\",\"condition\":\"x\"}", 0U},
+        {"{\"name\":\"VIN\",\"max\":5,\"unit\":\"V\"},"
+         "{\"name\":\"VIN\",\"typ\":6,\"unit\":\"V\"}", 0U}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(g_text, sizeof g_text, "{\"metadata\":{},\"param_data\":"
+            "{\"absolute_maximum_ratings\":[%s]}}", cases[i].rows);
+        check_cond(state, convert(g_text) == NULL
+                   && count_code("limits_differ_without_condition", NULL)
+                       == cases[i].notices, cases[i].rows);
+    }
+    check_cond(state, convert_rows(3U, true, "typ") == NULL
+               && count_code("typical_rows_repeated",
+                             "recommended_operating_conditions") == 1U,
+               "repeated typical rows are visible");
 }
 
 /* A partial file that stays must not be called removed. */
@@ -1000,6 +1232,11 @@ static void test_spellings(TestState *state)
         "\"b10001\"}]}}") == NULL
         && strcmp(g_import.part.pin_evidence, "Page 2, table b10001") == 0,
         "the source of the whole table");
+    check_cond(state, convert("{\"metadata\":{},\"param_data\":{\"pin_table\":"
+        "[{\"Pin Number\":1}],\"_pin_table_sources\":[{\"element_id\":"
+        "\"b10001\"},{\"element_id\":\"b10002\"}]}}") == NULL
+        && count_code("evidence_more_sources", "pin_table") == 1U,
+        "more sources of the pin table are visible");
 }
 
 static void test_run_guards(TestState *state)
@@ -1041,7 +1278,10 @@ int main(void)
     test_type_words(&state);
     test_pin_names(&state);
     test_repeated_rows(&state);
-    test_package_items(&state);
+    test_rails(&state);
+    test_supply_types(&state);
+    test_package_names(&state);
+    test_open_limits(&state);
     test_output_error(&state);
     test_refusals(&state);
     test_amplifier(&state);

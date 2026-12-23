@@ -144,15 +144,12 @@ static bool marked(const Bytes *b, size_t at)
     static const Mark marks[] = {
         {"dsh_", 8U, false},
         {"bearer ", 16U, true},
-        {"authorization: basic ", 4U, true},
-        {"authorization: token ", 4U, true},
         {"access_token=", 8U, true},
         {"refresh_token=", 8U, true},
         {"client_secret=", 8U, true},
         {"api_key=", 8U, true},
         {"apikey=", 8U, true},
         {"api-key=", 8U, true},
-        {"x-api-key: ", 4U, true},
         {"x-amz-signature", 0U, false},
         {"x-amz-credential", 0U, false},
         {"x-amz-security-token", 0U, false},
@@ -173,6 +170,43 @@ static bool marked(const Bytes *b, size_t at)
     for (size_t i = 0U; i < sizeof parameters / sizeof parameters[0]
                         && parameter_start(b, at); ++i) {
         if (mark_at(b, at, &parameters[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static size_t skip_spaces(const char *data, size_t len, size_t at)
+{
+    while (at < len && (data[at] == ' ' || data[at] == '\t')) {
+        at++;
+    }
+    return at;
+}
+
+/* Read "X-Api-Key: value" or "Authorization: Basic value". A header can have no
+ * space after the colon. */
+static bool header(const char *data, size_t len)
+{
+    static const char *const names[][2] = {
+        {"x-api-key:", ""}, {"authorization:", "basic "},
+        {"authorization:", "token "}};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        size_t at = starts(data, len, names[i][0]);
+        if (at == 0U) {
+            continue;
+        }
+        at = skip_spaces(data, len, at);
+        size_t scheme = starts(&data[at], len - at, names[i][1]);
+        if (names[i][1][0] != '\0' && scheme == 0U) {
+            continue;
+        }
+        at = skip_spaces(data, len, at + scheme);
+        size_t run = 0U;
+        while (run < 4U && at + run < len && token_char(data[at + run], true)) {
+            run++;
+        }
+        if (run == 4U) {
             return true;
         }
     }
@@ -245,7 +279,8 @@ static bool secret_member(const char *data, size_t len)
 {
     static const char *const names[] = {
         "\"access_token\"", "\"refresh_token\"", "\"client_secret\"",
-        "\"id_token\"", "\"api_key\"", "\"authorization\"", "\"password\""};
+        "\"id_token\"", "\"api_key\"", "\"apikey\"", "\"api-key\"",
+        "\"x-api-key\"", "\"authorization\"", "\"password\""};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         size_t at = starts(data, len, names[i]);
         if (at == 0U) {
@@ -275,7 +310,8 @@ bool cp_import_has_credential(const char *data, size_t len)
             found = password_address(&data[i], len - i);
         } else if (is_letter(c)) {
             found = (bool)(marked(&bytes, i) || web_token(data, len, i)
-                           || cookie(&data[i], len - i));
+                           || cookie(&data[i], len - i)
+                           || header(&data[i], len - i));
         }
         if (found) {
             return true;
@@ -764,6 +800,29 @@ static bool blank(char c)
     return (bool)(c == ' ' || c == '\t' || c == '\r');
 }
 
+static bool emphasis(char c)
+{
+    return (bool)(c == '*' || c == '_' || c == '`');
+}
+
+/* True when the heading text begins with the word page. The marks of an
+ * emphasis can be before the word and in it. */
+static bool names_page(const char *text, size_t len)
+{
+    static const char word[] = "page";
+    size_t at = 0U;
+    size_t used = 0U;
+    while (at < len && word[used] != '\0') {
+        bool skip = (bool)(emphasis(text[at]) || (used == 0U && blank(text[at])));
+        if (!skip && lower(text[at]) != word[used]) {
+            return false;
+        }
+        used += skip ? 0U : 1U;
+        at++;
+    }
+    return (bool)(word[used] == '\0');
+}
+
 /* Read a heading at the start of a line. "## Page N" gives the page. Each
  * other heading that begins with the word page makes the page unknown. */
 static void page_heading(const char *text, size_t len, unsigned long *page)
@@ -776,11 +835,7 @@ static void page_heading(const char *text, size_t len, unsigned long *page)
     while (at < len && text[at] == '#') {
         at++;
     }
-    size_t word = at;
-    while (word < len && blank(text[word])) {
-        word++;
-    }
-    if (at == level || starts(&text[word], len - word, "page") == 0U) {
+    if (at == level || !names_page(&text[at], len - at)) {
         return;
     }
     *page = 0UL;

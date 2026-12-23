@@ -62,9 +62,9 @@
         "engine/src/mcp_server.c": "d76dfce19e198f1ca597368ca44c6e53b4b17356d4eea398970b679bf748354c",
         "engine/src/mcp_cli.c": "f2f184fcdb45081f6c6da559ea672f4e2d5e0205d2ddd21a8bf4b8af8beb9185",
         "engine/src/platform/interrupt.c": "77b526fee62170791fb8c988df09c07c90bb2b13a48f0d81833172b5a39033b9",
-        "engine/src/part_import_input.c": "c2e4f03901763984a8e501a2bc6c93068934aed787ccfd8ed5eb1fbc30d6cfeb",
-        "engine/src/part_import_convert.c": "b54788ffdf0ec01204ea92ed15fd3aa21dd1283c7c78636cab20abb147218b0a",
-        "engine/src/part_import_compare.c": "5f4a87462af00bd8fbad2ac4250ca6f69d217de9ca843f7fd69df6b6e78f3305",
+        "engine/src/part_import_input.c": "15f6e7554b7d6310b41cfcf6a9cb00fd9f2177f7e7cb0913bbe86d3a2c209345",
+        "engine/src/part_import_convert.c": "8ac209dcf625f0e53d716ce7e29b46e8614701643116a05487dc543769e78589",
+        "engine/src/part_import_compare.c": "bbe8e8024fb5dac414f7bddc416aaaf6d7a8d962f1b9fb0ee9c50234405a62b3",
         "engine/src/part_import.c": "f477449963231919f9014c90bc4033db97386c065eb39899277af9948989b705",
         "engine/src/part_import_report.c": "dee7ed47bb7817eacb2d8c002fb7ad0a7d1cfd965773e43870acf22b5e1b8464",
         "engine/src/part_import_cli.c": "888050eb479f799cf0b75b6c3ebd02a716bc8172151f74e745f9822d72778084"

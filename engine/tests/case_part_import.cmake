@@ -465,7 +465,8 @@ foreach(text IN ITEMS "https://example.invalid/a.pdf?X-Goog-Signature=${shape}"
     "https://example.invalid/a.pdf?a=1&Key-Pair-Id=${shape}"
     "https://example.invalid/a.pdf?token=${shape}"
     "https://example.invalid/a.pdf?api_key=${shape}"
-    "https://user:${shape}@example.invalid/a.pdf" "Cookie: session=${shape}")
+    "https://user:${shape}@example.invalid/a.pdf" "Cookie: session=${shape}"
+    "X-Api-Key:${shape}")
   foreach(member IN ITEMS "docs/part-evidence.md"
       "CPR330QN synthetic data sheet")
     import_edit(regulator-request.json "${base}/secret.json" "${member}"
@@ -563,6 +564,25 @@ foreach(pair IN ITEMS "invalid_json|{" "unsupported_response|[1]"
   import_refuse("response ${text}" "${reason}" response ${request}
     --response "${changed}")
 endforeach()
+# The two pin sources and the two package names of one response. Each pair
+# agrees in one form only by a wrong rule.
+foreach(item IN ITEMS
+    "S|power_in|VDD|VDD_12|VDD_12|VDD|SOIC-8|SOIC-8|pin_table_conflict|1"
+    "power|no_connect|VDD|GND|VDD|GND|SOIC-8|SOIC-8|pin_table_conflict|2"
+    "S|power_in|VDD|GND|VDD|GND|DFN-8 (2x2)|DFN-8 (2x3)|package_conflict|metadata.package"
+    "S|power_in|VDD|GND|VDD|GND|SOIC-8, 3.90mm Width|SOIC-8, 5.30mm Width|package_conflict|metadata.package")
+  string(REPLACE "|" ";" parts "${item}")
+  list(GET parts 0 1 2 3 4 5 6 7 8 9 values)
+  list(POP_FRONT values type etype one two first second package other code
+    subject)
+  file(WRITE "${changed}"
+    "{\"metadata\":{\"manufacturer\":\"Copperline Test Parts\",\"part_number\":\"CPR330QN\",\"package\":\"${other}\"},\"param_data\":{\"package_information\":[{\"name\":\"Package / Case\",\"value\":\"${package}\"}],\"pin_table\":[{\"Pin Number\":1,\"Pin Name\":\"${one}\",\"Pin Type\":\"${type}\"},{\"Pin Number\":2,\"Pin Name\":\"${two}\",\"Pin Type\":\"${type}\"}]},\"cad_config\":{\"pinout\":[{\"number\":\"1\",\"name\":\"${first}\",\"etype\":\"${etype}\"},{\"number\":\"2\",\"name\":\"${second}\",\"etype\":\"${etype}\"}]}}")
+  import_expect("contradiction ${item}" unresolved_evidence
+    conflicting_evidence ${request} --response "${changed}")
+  cp_part_find("${out}" "contradiction ${item}" conflicts -- code "${code}"
+    subject "${subject}")
+endforeach()
+
 # A limit has its name in the message. Rows that repeat one typical value for
 # each variant of a part do not use the budget.
 function(import_limit label content message)
