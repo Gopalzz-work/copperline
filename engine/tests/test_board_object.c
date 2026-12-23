@@ -863,6 +863,26 @@ static const Row rows[] = {
          "ckness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts"
          " (xy 0 0) (xy 1 0) (xy 1 1))))"),
      "", NULL, NO_MOTION},
+    {"library zone with the largest priority", CHECK,
+     WHOLE("(zone (layers \"*.Cu\") (hatch edge 0.5) (priority 2147483647) (connect_pads (clearance 0))"
+         " (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+         " (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     "", NULL, NO_MOTION},
+    {"library zone with a short priority", CHECK,
+     WHOLE("(zone (layers \"*.Cu\") (hatch edge 0.5) (priority 999999999) (connect_pads (clearance 0))"
+         " (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+         " (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     "", NULL, NO_MOTION},
+    {"library zone with a priority of more than 32 bits", CHECK,
+     WHOLE("(zone (layers \"*.Cu\") (hatch edge 0.5) (priority 2147483648) (connect_pads (clearance 0))"
+         " (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+         " (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library zone with a priority of 11 digits", CHECK,
+     WHOLE("(zone (layers \"*.Cu\") (hatch edge 0.5) (priority 10000000000) (connect_pads (clearance 0))"
+         " (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))"
+         " (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     NULL, "invalid_footprint", NO_MOTION},
     {"library zone without a layer", CHECK,
      WHOLE("(zone  (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (fil"
          "l (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 0 0) (xy 1 0"

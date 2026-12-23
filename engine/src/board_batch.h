@@ -22,7 +22,8 @@
 
 typedef enum {
     /* Move by point, or with absolute to point. The position of an object is
-     * its "at", or its first point. */
+     * its "at", or its first point. A part of a footprint needs an "at" for
+     * absolute. */
     CP_EDIT_MOVE = 0,
     /* Turn counterclockwise by angle, at most one turn. With absolute: turn a
      * footprint or text to this angle. The center is the position of the object

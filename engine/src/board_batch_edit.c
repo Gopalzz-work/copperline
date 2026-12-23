@@ -503,7 +503,7 @@ static bool plan_motion(CpBatchPlanner *planner, const CpBoardOp *edit, const Cp
     if (edit->kind == CP_EDIT_MOVE) {
         if (edit->absolute && !first_point(target, part, &point)) {
             return refuse(planner, "edit_unsupported",
-                "The object has no position. Move it by a distance.");
+                "This object cannot move to a point. Move it by a distance.");
         }
         if (!cp_object_add_nm(edit->point.x, -(int64_t)point.x, &motion->dx)
             || !cp_object_add_nm(edit->point.y, -(int64_t)point.y, &motion->dy)) {

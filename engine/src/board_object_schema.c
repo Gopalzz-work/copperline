@@ -2,6 +2,8 @@
 #include "board_object.h"
 #include "text.h"
 
+#include <string.h>
+
 /* The form of a footprint in the libraries of the newest supported format. A
  * library text is accepted only if each list has a rule here and has the values
  * and the lists that the rule needs. Then KiCad can open the footprint on the
@@ -12,7 +14,7 @@ enum {
     /* Elements in the values of a rule. */
     MAX_ELEMENTS = 4,
     MAX_DECIMALS = 6,
-    MAX_WHOLE_DIGITS = 9,
+    MAX_WHOLE_DIGITS = 10,
     /* The bits of a stack after B.Cu and In1.Cu to In30.Cu. */
     FRONT_BIT = 31,
     INNER_BIT = 32
@@ -679,6 +681,14 @@ static bool is_digits(CpObjectText token, size_t from, size_t to)
     return digits;
 }
 
+/* A whole number of 32 bits, as KiCad stores it. */
+static bool is_whole(CpObjectText token)
+{
+    return (bool)(token.len <= (size_t)MAX_WHOLE_DIGITS && is_digits(token, 0U, token.len)
+                  && (token.len < (size_t)MAX_WHOLE_DIGITS
+                      || memcmp(token.data, "2147483647", token.len) <= 0));
+}
+
 /* KiCad writes a length with at most six decimals and without an exponent. */
 static bool is_length(CpObjectText token, int32_t least)
 {
@@ -762,7 +772,7 @@ static bool is_choice(const Checker *checker, const char *choice, size_t len)
         return number && cp_object_angle_parse(token.data, token.len, &angle) && angle >= 0
             && angle <= CP_OBJECT_DEGREE / 2;
     case '=':
-        return token.len <= (size_t)MAX_WHOLE_DIGITS && is_digits(token, 0U, token.len);
+        return is_whole(token);
     case '$':
         return cp_object_is_quoted(token);
     case '@':

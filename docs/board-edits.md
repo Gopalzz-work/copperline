@@ -34,7 +34,7 @@ Lengths are whole nanometres. Angles are whole units of 10<sup>-10</sup> degrees
 
 | Edit | Objects |
 | --- | --- |
-| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields, graphics, zones, dimensions, tables, images, barcodes and points, but not pads. |
+| Move by a distance or to a point | All objects with a position or points, except groups and tuning patterns. In a footprint: texts, fields, graphics, zones, dimensions, tables, images, barcodes and points, but not pads. Lines, areas, zones, dimensions, tables and text boxes in a footprint move only by a distance. |
 | Rotate around the object or a center | As for a move, but not tables, images and dimensions. An absolute angle is for footprints, texts and barcodes. |
 | Flip to the other side | As for a rotation, but not barcodes, targets, points or parts of a footprint |
 | Lock, unlock | All objects with a lock in KiCad. Pads, targets and points have none. |
@@ -93,7 +93,7 @@ These objects have more limits:
 
 A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If a group has the UUID of another group or of a footprint, an edit of its members is refused.
 
-Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each member of a locked group, except footprints, targets and points, when it saves. After such a save, unlock these members too.
+Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each member of a locked group, except footprints, pads, targets and points, when it saves. After such a save, unlock these members too.
 
 A footprint with a locked text, graphic, zone or group cannot be replaced or deleted, because this would remove the locked part. A locked field prevents only the deletion, because it stays in a replaced footprint.
 
