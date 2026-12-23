@@ -226,7 +226,7 @@ These properties of KiCad 10.0.8 give the form of the files:
 - The class of a net comes from a pattern of its name. The pattern has an escape for each special character, so it applies to one name.
 - A rule for one net (`track_length`, `skew`, `via_count`) compares names without the case of the letters, and `*` and `?` are wildcards. The command refuses names that are not clear there.
 
-Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${`, `@{` or a word in brackets such as `{lt}`. KiCad replaces these words and variables, and an incomplete variable disables all rules.
+Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a part that is fitted in the sheets and not in the plan, or the reverse. It refuses a label with a field `Netclass`, because KiCad then gives the net two classes, and the limits of the second one can have priority. It also refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${`, `@{` or a word in brackets such as `{lt}`. KiCad replaces these words and variables, and an incomplete variable disables all rules.
 
 ## Reviews
 
@@ -327,6 +327,9 @@ A result has these members:
 - A clearance of a pad or a footprint hides the clearance rule. Look for such values before you trust a check without violations.
 - Copper lines, shapes and text that are not tracks have no minimum width. Without a net they have no class. Only the clearance of the process applies to them, and KiCad does not include them in a creepage path. Two short gaps with such a shape between them can be less than the necessary distance.
 - KiCad finds no creepage violation between copper on one side of the board and copper on the other side, around an edge or through a slot. Measure this path at each isolation barrier.
+- KiCad adds the way around each slot to a creepage path. A standard can require a least width of a slot, and a narrower slot does not count there. Examine the width of each slot that a barrier needs.
+- The stated current and voltage of a signal are not compared with the circuit. Examine them again after a change of the circuit.
+- The values and part numbers in the sheets, and the variants of a design, are not compared with the circuit.
 - A switching converter has current pulses at its input and output. The widths come from the stated currents, and the heating effect of the pulses can be larger. Examine the conductors between the converter and its capacitors, and use a calculation or a measurement of the RMS current there.
 - Copperline does not know which obligations are missing. An empty list gives no message.
 - The current of a return does not include a current that comes in through a signal or from another board.

@@ -345,6 +345,11 @@ check_board(one-side found)
 rules_of(found rules)
 cp_assert_eq("${rules}" "copperline creepage POWER RETURN"
   "creepage on one side of the board")
+# KiCad adds the way around a slot of 0.1 mm to the path.
+string(APPEND board "(gr_rect (start 0.5 12.45) (end 30 12.55)"
+  " (stroke (width 0.05) (type solid)) (fill no) (layer \"Edge.Cuts\"))\n")
+check_board(narrow-slot found)
+cp_assert_eq("${found}" "" "creepage around a narrow slot")
 file(COPY_FILE "${base}/kept.kicad_dru" "${base}/rules/${name}.kicad_dru")
 
 # A copper line with a net on a layer that its class does not use.

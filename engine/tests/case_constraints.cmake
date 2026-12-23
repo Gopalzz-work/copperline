@@ -122,7 +122,8 @@ while(index LESS count)
   math(EXPR index "${index}+1")
 endwhile()
 foreach(code IN ITEMS operating_cases zones local_clearances pads_without_class
-    copper_graphics creepage_between_sides pulsed_current missing_obligations)
+    copper_graphics creepage_between_sides narrow_slots signal_numbers part_values
+    pulsed_current missing_obligations)
   if(NOT code IN_LIST open)
     cp_fail("the report does not name ${code}: ${open}")
   endif()
@@ -264,6 +265,13 @@ refuse_project("replaced word" unsupported_net_name ${sheet} "(label \"FB\""
   "(label \"{lt}\"")
 refuse_project("replaced word in a name" unsupported_net_name ${sheet}
   "(label \"FB\"" "(label \"{slash}A{space}B\"")
+# A field of a label can give a second class to its net.
+foreach(field IN ITEMS "Netclass" "Net Class" "NETCLASS" "Net\\x63lass")
+  refuse_project("field ${field}" net_class_in_sheet ${sheet} "(label \"FB\""
+    "(label \"FB\" (property \"${field}\" \"POWER\" (at 0 0 0))")
+endforeach()
+refuse_project("field of a child sheet" net_class_in_sheet sense.kicad_sch
+  "(hierarchical_label \"" "(hierarchical_label (property\n\"Netclass\" \"POWER\") \"")
 refuse_project("letter case" unsupported_net_name ${sheet} "(label \"DATA+\""
   "(label \"fb\"")
 refuse_project("damaged sheet" - ${sheet} "(kicad_sch" "(kicad_pcb")
@@ -293,6 +301,14 @@ function(refuse_first label reason from to)
   set(command_count "${command_count}" PARENT_SCOPE)
 endfunction()
 
+# Mark the part R102 in the sheet. The plan has it as fitted.
+file(READ "${base}/project/${sheet}" text)
+string(FIND "${text}" "(property \"Reference\" \"R102\"" at)
+string(SUBSTRING "${text}" 0 ${at} head)
+string(FIND "${head}" "(dnp no)" at REVERSE)
+string(SUBSTRING "${text}" ${at} 200 found)
+string(REPLACE "(dnp no)" "(dnp yes)" marked "${found}")
+refuse_first("part that is not fitted" different_parts "${found}" "${marked}")
 refuse_first("net divided" different_connection "(label \"FB\"" "(label \"FBX\"")
 file(READ "${base}/project/${sheet}" text)
 string(REGEX MATCH "\\(label \"FB\"[ \n\t]*(\\(at [^)]*\\))" found "${text}")
@@ -448,7 +464,7 @@ endforeach()
 
 cp_snapshot("${input}" after)
 cp_assert_eq("${after}" "${before}" "the command changed its input")
-if(command_count LESS 49)
+if(command_count LESS 55)
   cp_fail("only ${command_count} commands ran")
 endif()
 message(STATUS "PASS installed_constraints (${command_count} commands)")

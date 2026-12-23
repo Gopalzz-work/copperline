@@ -37,11 +37,72 @@ static bool read_text(const Finder *f, const char *name, char *text, // NOLINT(b
                       == CP_READ_OK);
 }
 
+/* True for the name of a field that gives a net class: Netclass or Net Class.
+ * An escape is not decoded, so a name with a backslash is also a class. */
+static bool class_field(const char *text, size_t at, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char word[] = "netclass";
+    size_t match = 0U;
+    for (size_t i = at; i < length; ++i) {
+        const char c = text[i];
+        if (c == '\\') {
+            return true;
+        }
+        if (c == '"' || c == '(' || c == ')') {
+            break;
+        }
+        if (c == ' ' || c == '_') {
+            continue;
+        }
+        const int lower = c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : (int)c;
+        if (match >= sizeof word - 1U || lower != (int)word[match]) {
+            return false;
+        }
+        match++;
+    }
+    return (bool)(match == sizeof word - 1U);
+}
+
+static bool is_space(char c)
+{
+    return (bool)(c == ' ' || c == '\t' || c == '\r' || c == '\n');
+}
+
+/* The position after the word property and its white space, or 0. */
+static size_t after_property(const char *text, size_t at, size_t length) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char key[] = "(property";
+    size_t i = 0U;
+    while (key[i] != '\0' && at + i < length && text[at + i] == key[i]) {
+        i++;
+    }
+    if (key[i] != '\0') {
+        return 0U;
+    }
+    size_t next = at + i;
+    while (next < length && is_space(text[next])) {
+        next++;
+    }
+    return next < length && text[next] == '"' ? next + 1U : 0U;
+}
+
+/* A label with a class field adds a second class to its net. The limits of that
+ * class can then replace those of the first one. */
 static bool read_sheet(void *context, const char *name, char *text, size_t cap,
                        size_t *length)
 {
     const Finder *f = context;
-    return read_text(f, name, text, cap, length);
+    if (!read_text(f, name, text, cap, length)) {
+        return false;
+    }
+    for (size_t i = 0U; i < *length; ++i) {
+        size_t at = text[i] == '(' ? after_property(text, i, *length) : 0U;
+        if (at > 0U && class_field(text, at, *length)) {
+            return refuse(f, "net_class_in_sheet", name,
+                "A field of the sheet gives a net class. Only the constraint model can give the class of a net.");
+        }
+    }
+    return true;
 }
 
 static bool hash_text(const char *text, size_t length, char out[32])
@@ -281,8 +342,13 @@ static bool symbol_pins(Finder *f, size_t instance, size_t symbol, // NOLINT(bug
     if (d->power) {
         return true;
     }
-    const int component =
-        component_of(f, reference_in(p, s, p->instances[instance].path));
+    const char *reference = reference_in(p, s, p->instances[instance].path);
+    const int component = component_of(f, reference);
+    if (component >= 0
+        && s->fitted != f->run->rail.facts.components[component].fitted) {
+        return refuse(f, "different_parts", reference,
+            "The sheet and the plan do not agree if this part is fitted. The currents are those of the plan.");
+    }
     for (size_t i = 0U; i < d->pins.count; ++i) {
         const CpReadPin *pin = &p->pins[d->pins.start + i];
         if (!cp_read_pin_used(pin, s->unit)) {
@@ -605,6 +671,7 @@ static bool load_sheets(Finder *f)
     const CpReadSource source = {read_sheet, f};
     CpSchemError *error = &run->project_error;
     (void)cp_copy(name, sizeof name, run->project.project);
+    /* A refusal of read_sheet is the first error, and it stays. */
     return cp_read_project(&run->project, name, &source, error)
             && cp_read_connect(&run->project, error)
         ? true : refuse(f, error->error.reason, error->subject,
