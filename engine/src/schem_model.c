@@ -1202,7 +1202,9 @@ bool cp_schem_model_build(CpSchematic *design, const CpSchemPlan *plan,
     }
     if (!take_components(&b) || !take_no_connects(&b) || !check_nets(&b)
         || !make_instances(&b) || !check_plan_instances(&b)
-        || !make_sheets(&b) || !name_sheets(&b) || !match_instances(&b)) {
+        || !make_sheets(&b) || !name_sheets(&b) || !match_instances(&b)
+        || !cp_schem_join_layouts(design, plan, error)
+        || !cp_schem_join_overview(design, plan, error)) {
         return false;
     }
     count_inside(design);

@@ -8,16 +8,26 @@
 #include "part_record.h"
 #include "schem_text.h"
 
-/* The schematic plan joins one Circuit JSON file to part records. It has no
- * coordinates. Keep docs/schematic-generation.md in step. */
+/* The schematic plan joins one Circuit JSON file to part records. It can select
+ * the style and the functional groups of a sheet, but it has no coordinates. Keep docs/schematic-generation.md in step. */
 enum {
     CP_PLAN_MAX_PARTS = 64,
     CP_PLAN_MAX_SHEETS = 64,
     CP_PLAN_MAX_INSTANCES = 128,
     CP_PLAN_MAX_LABELS = 512,
     CP_PLAN_FILE_CAP = 256,
-    CP_PLAN_MAX_OVERRIDES = 1024
+    CP_PLAN_MAX_OVERRIDES = 1024,
+    CP_PLAN_MAX_LAYOUTS = 64,
+    CP_PLAN_MAX_GROUPS = 256,
+    CP_PLAN_ROLE_CAP = 256,
+    CP_PLAN_MAX_ORDER = 999
 };
+
+typedef enum {
+    CP_STYLE_SIMPLE = 0,
+    CP_STYLE_OVERVIEW = 1,
+    CP_STYLE_DETAIL = 2
+} CpLayoutStyle;
 
 typedef struct {
     char id[CP_PART_NAME_CAP];
@@ -59,6 +69,40 @@ typedef struct {
     size_t label_count;
 } CpPlanSheet;
 
+/* A functional group of a sheet. The members are names of components of the
+ * first instance, as in CpPlanLabel. */
+typedef struct {
+    char heading[CP_NAME_CAP];
+    size_t member_start;
+    size_t member_count;
+} CpPlanGroup;
+
+/* The style of one sheet file. sheet is its name without an extension. paper is
+ * empty, or the only paper that the layout can use. */
+typedef struct {
+    char sheet[CP_STEM_CAP];
+    CpLayoutStyle style;
+    char paper[4];
+    size_t group_start;
+    size_t group_count;
+} CpPlanLayout;
+
+/* What the overviews say about one child sheet. order is 0 when the plan does
+ * not state it. Blocks with a lower order are farther left. */
+typedef struct {
+    char instance[CP_CIRCUIT_INSTANCE_CAP];
+    char role[CP_PLAN_ROLE_CAP];
+    unsigned order;
+} CpPlanBlock;
+
+/* controller is empty, or the source_component_id of the part that the pin
+ * index describes. */
+typedef struct {
+    char controller[CP_CIRCUIT_ID_CAP];
+    CpPlanBlock blocks[CP_PLAN_MAX_INSTANCES];
+    size_t block_count;
+} CpPlanOverview;
+
 typedef struct {
     char project[CP_STEM_CAP];
     char circuit[CP_PLAN_FILE_CAP];
@@ -78,6 +122,13 @@ typedef struct {
     size_t no_connect_count;
     char power_flags[CP_CIRCUIT_MAX_NETS][CP_CIRCUIT_NAME_CAP];
     size_t power_flag_count;
+    CpPlanLayout layouts[CP_PLAN_MAX_LAYOUTS];
+    size_t layout_count;
+    CpPlanGroup groups[CP_PLAN_MAX_GROUPS];
+    size_t group_count;
+    char members[CP_CIRCUIT_MAX_COMPONENTS][CP_NAME_CAP];
+    size_t member_count;
+    CpPlanOverview overview;
 } CpSchemPlan;
 
 typedef struct {

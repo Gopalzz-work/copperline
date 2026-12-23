@@ -84,8 +84,9 @@ CpKlibStatus cp_walk_text(CpSexprReader *r, char *out, size_t cap)
 
 CpKlibStatus cp_walk_length(CpSexprReader *r, int64_t *out)
 {
-    /* One metre. The limit keeps all products of two lengths in 64 bits. */
-    const int64_t limit = 1000000000;
+    /* A0 is 1189 mm wide. The limit keeps all products of two lengths in 64
+     * bits. */
+    const int64_t limit = 1250000000;
     CpSexprToken token;
     CpKlibStatus status = cp_walk_next(r, &token);
     if (status != CP_KLIB_OK) {

@@ -45,8 +45,9 @@ Each tool calls the same engine function as the command. It does not start the c
 | `check_requirements` | `file`, optional `measurements` and `resolution` | `copperline check requirements <file>` with `--measure` and `--resolve` |
 | `check_part` | `record`, optional `reviewed` and `open_symbols` | `copperline check part <record>` with `--reviewed` and `--open-symbols` |
 | `check_rails` | `model` | `copperline check rails <model>` |
+| `check_schematic` | `project`, `expectation` | `copperline check schematic <project> --expect <expectation>` |
 
-Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md), [part evidence](part-evidence.md) and [rail check](rail-check.md) for their rules.
+Each measurement is an object with `requirement_id`, `point`, `value` and `unit`. The resolution is an object with `requirement_id`, `point`, `mode` and `source`. All these members are necessary. See [requirements validation](requirements.md), [part evidence](part-evidence.md), [rail check](rail-check.md) and [schematic check](schematic-check.md) for their rules.
 
 The report of each project inspection has the KiCad installations found, the recorded and the selected profile, the supported operations and the recovery step for a failure. These data are the same through both interfaces. Neither interface changes the KiCad version, installs software or gives a confirmation for a person.
 
@@ -57,7 +58,7 @@ The server refuses an argument that it does not know. It does not ignore it.
 The answer to these names is error -32602 with the text `Unsupported operation`: `roundtrip`, `upgrade_preview`, `suggest`, `qualify`, `eval`, `route`, `export`, `release`, `tx`, `approve`, `waive`, `sign_off`, `install`, `switch_version`, `shell`, `exec`, `tsx` and similar names. Each other name gives `Unknown tool`.
 
 - The round-trip copy writes files. It is available only as [a command](roundtrip-cli.md).
-- The command line has no upgrade preview, so the server has none.
+- The comparison with an upgrade is available only as [a command](schematic-check.md#upgrade-a-project). The same is true for an expectation, because the command writes a file.
 - Approval belongs to a person and a trusted human interface. See [ADR 0006](adr/0006-human-approval.md).
 
 ## Result

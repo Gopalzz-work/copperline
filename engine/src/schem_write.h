@@ -14,6 +14,10 @@ bool cp_write_project(const CpSchematic *design, CpText *out);
 /* The project library table with one relative path. */
 bool cp_write_table(CpText *out);
 bool cp_write_toolchain(const CpCandidate *toolchain, CpText *out);
+/* The UUID of one placed unit. component must be a component of the first
+ * instance of its sheet: each instance of the sheet has the same symbols. */
+bool cp_write_unit_uuid(const CpSchematic *design, size_t component,
+                        unsigned unit, char out[CP_UUID_CAP]);
 /* The path of one instance: the identifiers from the root sheet, for example
  * /ROOT/CHILD. */
 bool cp_write_instance_path(const CpSchematic *design, size_t instance,

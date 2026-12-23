@@ -508,13 +508,52 @@ static void check_candidate_libraries(CpCandidate *candidate)
     cp_adapter_check_library(candidate->library_root, false, &candidate->footprints);
 }
 
+typedef struct {
+    CpCandidate items[CP_MAX_CANDIDATES];
+    size_t count;
+    bool on;
+} KnownCandidates;
+
+static KnownCandidates known; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void cp_toolchain_reuse(bool on)
+{
+    known.count = 0U;
+    known.on = on;
+}
+
+static bool take_known(CpCandidate *candidate)
+{
+    for (size_t i = 0U; i < known.count; ++i) {
+        const CpCandidate *item = &known.items[i];
+        if (cp_text_is(item->launch_path, candidate->launch_path)
+            && cp_text_is(item->path, candidate->path)
+            && cp_text_is(item->library_root, candidate->library_root)
+            && cp_text_is(item->source, candidate->source)
+            && item->exists == candidate->exists) {
+            *candidate = *item;
+            return true;
+        }
+    }
+    return false;
+}
+
 static void probe_all(CpToolchain *tc, const char *project_root)
 {
     for (size_t i = 0U; i < tc->candidate_count; ++i) {
         CpCandidate *candidate = &tc->candidates[i];
+        const bool shown_only = (bool)(known.on && tc->has_explicit_cli
+                                       && !candidate->explicit_setting);
+        if (shown_only && take_known(candidate)) {
+            continue;
+        }
         probe_candidate(candidate, tc->timeout_ms, project_root);
         if (candidate->supported) {
             check_candidate_libraries(candidate);
+        }
+        if (shown_only && known.count < (size_t)CP_MAX_CANDIDATES) {
+            known.items[known.count] = *candidate;
+            known.count++;
         }
     }
 }
@@ -586,9 +625,14 @@ static void set_library_error(const CpCandidate *candidate, CpError *error)
         message[0] = '\0';
     }
     char recovery[CP_ERROR_CAP];
-    format_tested_version(recovery,
-        "Install the official KiCad ",
-        " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    CpText rec;
+    cp_text_init(&rec, recovery, sizeof recovery);
+    cp_text_add(&rec, "Install the official KiCad ");
+    cp_text_add(&rec, candidate->version);
+    cp_text_add(&rec, " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    if (rec.failed) {
+        recovery[0] = '\0';
+    }
     set_env_error(error, library_reason(primary), message, recovery);
 }
 
@@ -766,9 +810,7 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     char recovery[CP_ERROR_CAP];
     CpText rec;
     cp_text_init(&rec, recovery, sizeof recovery);
-    cp_text_add(&rec, "Install a tested KiCad ");
-    cp_text_add(&rec, cp_adapter_tested_version());
-    cp_text_add(&rec, " build (");
+    cp_text_add(&rec, "Install a tested KiCad build (");
     append_tested_builds(&rec);
     cp_text_add(&rec, ") or use a qualified profile.");
     if (rec.failed) {

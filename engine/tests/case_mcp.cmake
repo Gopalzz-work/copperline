@@ -13,11 +13,15 @@ set(MCP_OPTIONS "")
 set(kicad "${base}/kicad")
 set(root "${base}/root")
 cp_part_install("${kicad}")
-cp_install_stub("${base}/other" "10.0.9"
+cp_install_stub("${base}/other" "10.0.10"
   "1111111111111111111111111111111111111111")
-cp_install_stub("${base}/failing" "10.0.8" "${part_commit}")
+cp_install_stub("${base}/failing" "10.0.9" "${part_commit}")
 file(WRITE "${base}/failing/bin/stub-fail" "fail\n")
 cp_prepare_project("${root}/project")
+file(COPY "${FIXTURES}/schematic-check/answers" DESTINATION "${kicad}/bin")
+file(TOUCH "${kicad}/bin/stub-answers")
+file(COPY "${FIXTURES}/schematic-check/project/" DESTINATION
+  "${root}/schematic")
 cp_prepare_recorded_project("${root}/recorded")
 file(MAKE_DIRECTORY "${root}/no-project")
 file(COPY "${FIXTURES}/requirements" "${FIXTURES}/circuit-json"
@@ -32,6 +36,22 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E cat
   "${FIXTURES}/encoding/project-invalid-utf8.json"
   OUTPUT_FILE "${root}/invalid-utf8.json" RESULT_VARIABLE result)
 cp_assert_eq("${result}" "0" "invalid UTF-8 input")
+mcp_environment(environment "${kicad}")
+foreach(name IN ITEMS accepted other)
+  cp_run("${base}/cwd" out err status ${environment} "${CLI}" generate
+    expectation --project "${root}/schematic" --output "${root}/${name}.json")
+  cp_assert_eq("${status}" "0" "expectation ${name}: ${out}")
+  # The second file states the project before a pin moved.
+  if(name STREQUAL "accepted")
+    file(READ "${kicad}/bin/answers/netlist.xml" netlist)
+    string(REGEX MATCH "      <node ref=\"U1\" pin=\"3\"[^\n]*\n" pin "${netlist}")
+    string(REPLACE "${pin}" "" changed "${netlist}")
+    string(REGEX REPLACE "(      <node ref=\"U1\" pin=\"4\"[^\n]*\n)"
+      "\\1${pin}" changed "${changed}")
+    file(WRITE "${kicad}/bin/answers/netlist.xml" "${changed}")
+  endif()
+endforeach()
+file(WRITE "${kicad}/bin/answers/netlist.xml" "${netlist}")
 cp_snapshot("${root}" root_before)
 cp_snapshot("${kicad}" kicad_before)
 set(compare_count 0)
@@ -217,7 +237,7 @@ compare("project" "${kicad}" inspect_project [=[{"project":"project"}]=]
   inspect "${root}/project")
 expect_result("project" none ON)
 expect_open("project" "not_checked:design" not_checked)
-cp_json_assert_eq("${out}" "10.0.8" "selected version" toolchain selected
+cp_json_assert_eq("${out}" "10.0.9" "selected version" toolchain selected
   version)
 cp_json_assert_eq("${envelope}" "inspection" "project" kind)
 compare("project file" "${kicad}" inspect_project
@@ -398,6 +418,49 @@ foreach(name IN ITEMS broken absent)
   expect_result("rails ${name}" error OFF)
 endforeach()
 
+# Two results with one identifier are an error, also through the server.
+file(READ "${root}/rails/nominal.rails.json" text)
+string(REPLACE "\"loads\": [" "\"loads\": [{\"id\": \"ldo\", \"components\": [\"c_u1\"], \"pins\": [\"2\"], \"no_load\": \"x\", \"supply\": {\"cases\": [\"nominal\"], \"min\": 0, \"max\": 1, \"unit\": \"V\", \"evidence\": \"x\"}}, "
+  text "${text}")
+file(WRITE "${root}/rails/repeated.rails.json" "${text}")
+compare("rails repeated" "" check_rails
+  "{\"model\":\"rails/repeated.rails.json\"}"
+  check rails "${root}/rails/repeated.rails.json")
+expect_result("rails repeated" error OFF)
+cp_json_assert_eq("${out}" "duplicate_result" "rails repeated" error reason)
+
+# The spelling of the path is not a part of a report. The server uses the
+# canonical root, and the command line has a root with a link in it, as each
+# temporary directory of macOS has. Each tool that reads one file has this rule.
+if(NOT WIN32)
+  file(CREATE_LINK "${root}" "${base}/linked" RESULT result SYMBOLIC)
+  cp_assert_eq("${result}" "0" "a link to the root")
+  set(MCP_ROOT "${base}/linked")
+  foreach(name IN ITEMS broken absent)
+    foreach(row IN ITEMS "check_rails|model|check;rails"
+        "check_requirements|file|check;requirements"
+        "check_part|record|check;part"
+        "inspect_circuit_json|file|inspect;--circuit-json")
+      string(REPLACE "|" ";" row "${row}")
+      list(GET row 0 tool)
+      list(GET row 1 member)
+      list(SUBLIST row 2 -1 command)
+      compare("linked ${tool} ${name}" "" "${tool}"
+        "{\"${member}\":\"${name}.json\"}"
+        ${command} "${base}/linked/${name}.json")
+      expect_result("linked ${tool} ${name}" error OFF)
+    endforeach()
+  endforeach()
+  foreach(name IN ITEMS nominal overload repeated)
+    compare("linked rails ${name}" "" check_rails
+      "{\"model\":\"rails/${name}.rails.json\"}"
+      check rails "${base}/linked/rails/${name}.rails.json")
+  endforeach()
+  set(MCP_ROOT "${root}")
+  file(REMOVE "${base}/linked")
+endif()
+file(REMOVE "${root}/rails/repeated.rails.json")
+
 # Part evidence
 compare("matched part" "${kicad}" check_part
   [=[{"record":"parts/dual-amplifier.json"}]=]
@@ -457,6 +520,20 @@ compare("part without an installation" "" check_part
   check part "${root}/parts/resistor.json")
 expect_result("part without an installation" incomplete OFF)
 expect_open("part without an installation" "not_checked:operation" not_checked)
+compare("schematic" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic" pass ON)
+expect_open("schematic" "not_checked:circuit_function" not_checked)
+cp_part_find("${envelope}" "schematic claim" unverified_claims -- id expectation)
+compare("schematic with a moved pin" "${kicad}" check_schematic
+  [=[{"project":"schematic","expectation":"other.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/other.json")
+expect_result("schematic with a moved pin" fail ON)
+compare("schematic without KiCad" "" check_schematic
+  [=[{"project":"schematic","expectation":"accepted.json"}]=]
+  check schematic "${root}/schematic" --expect "${root}/accepted.json")
+expect_result("schematic without KiCad" error OFF)
 compare("absent record" "${kicad}" check_part
   [=[{"record":"parts/absent.json"}]=] check part "${root}/parts/absent.json")
 compare("absent review" "${kicad}" check_part
@@ -600,7 +677,11 @@ foreach(index RANGE 1 7)
   endif()
 endforeach()
 
-if(NOT compare_count EQUAL 52)
+set(compare_expected 56)
+if(NOT WIN32)
+  set(compare_expected 67)
+endif()
+if(NOT compare_count EQUAL compare_expected)
   cp_fail("only ${compare_count} operations were compared")
 endif()
 cp_snapshot("${kicad}" kicad_after)

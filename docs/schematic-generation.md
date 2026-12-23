@@ -2,7 +2,7 @@
 
 `copperline generate schematic` writes an editable KiCad 10 project from a prebuilt Circuit JSON file and reviewed part records. It works offline. It does not change the installed libraries, the input or an earlier revision.
 
-**The project is a draft for a reviewer. It is not an approval.** The placement is simple and nobody reviewed its readability.
+**The project is a draft for a reviewer. It is not an approval.** Nobody reviewed the readability of the placement. See [schematic layout](schematic-layout.md).
 
 ```sh
 copperline generate schematic <plan.json> --output <new-directory>
@@ -35,6 +35,8 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `sheets` | Optional. `file` (the name without an extension), `instances`, and optional `title` and `labels` |
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
+| `layouts` | Optional. The style, the paper and the functional groups of a sheet. See [schematic layout](schematic-layout.md). |
+| `overview` | Optional. The roles and the order of the blocks of an [overview](schematic-overview.md) |
 
 Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
 ### Part numbers and values of the circuit
@@ -58,14 +60,31 @@ The value of a component comes from the first of these sources that states one. 
 
 Two statements in step 2 or step 3 need a value in the plan (`ambiguous_value`).
 
+If the number of step 2 or the text of step 3 is the amount of a display text with more text, the full display text is the value. Thus `10000` with `10k 1%` gives `10k 1%`.
+
 The conversion of a number is exact:
 
-- Copperline moves the decimal point and keeps each digit. It does not round. `10000` becomes `10k`, `12345` becomes `12.345k`, and `4.699999999999999e-6` becomes `4.699999999999999u`.
+- Copperline moves the decimal point and keeps each digit. `10000` becomes `10k`, and `12345` becomes `12.345k`.
+- There is one exception, for the noise of a program that calculates with binary numbers. A JSON number with 16 digits or more becomes a decimal of 12 digits or less, if the two are the same `double` or the next one. Thus `9.999999999999999e-06` becomes `10u`. The difference is less than 1 in 10<sup>15</sup>. A number with fewer digits, a text and a number that is further away keep each digit: `4.69999999999e-6` becomes `4.69999999999u`.
 - The prefixes are `p`, `n`, `u`, `m`, `k`, `M` and `G`. The number before the prefix is from 1 to 999, except below 1 p and above 999 G.
 - Only a frequency gets a unit: `16MHz`. A resistance, a capacitance and an inductance get none, as is usual in KiCad.
 - A negative number, an exponent that is too large and more than 64 digits give `unsupported_value`.
 
-A comparison of two values is also exact. `4k7`, `4.7k`, `4700` and `4.7 kohm` are the same number. A text after a space or after `/` is a comment, for example in `100n/50V`. If both values have a unit, the units must be the same.
+A comparison of two values uses the complete texts:
+
+- `4k7`, `4.7k`, `4700` and `4.7 kohm` are the same amount. If both values have a unit, the units must be the same.
+- The text after the amount is a list of words. A space, `/` or a comma with a space separates them. A number with `V`, `A`, `W` or `%` is a voltage, a current, a power or a tolerance, and it compares as a number: `50V` is `50 V`, and `1%` is `±1%`. Each other word must have the same bytes, for example `X7R`. Two ratings of different kinds can have any order. All other words keep their order.
+- `1/4W` and `1/4 W` are 0.25 W, and `1/4` is the number 0.25. In `1/50V` the amount is 1 and the voltage is 50 V. An amount in `V`, `A`, `W` or `%` does not agree with a number without the unit.
+
+| Result | Meaning |
+| --- | --- |
+| `used` | The statement is the source of the value. |
+| `equal` | The amount and all of the text agree. |
+| `amount_only` | The amounts agree, and only one side has a text after it, for example a tolerance. The list `amount_only` in the report gives the component, both texts, the side and the text that nothing compared. |
+| `overridden` | The plan states another value, with a reason. |
+| `not_compared` | Nothing in the plan or the part record compares with this statement. |
+
+Two different amounts, or two different texts after them, are a `value_conflict`: `100nF 16V` does not agree with `100n/50V`. If Copperline cannot read an amount, only the same text is equal.
 
 To use a different value or part number on purpose, state it in the plan:
 
@@ -86,7 +105,7 @@ To use a different value or part number on purpose, state it in the plan:
 - The root sheet is the group path `/`. Each other group that contains components is a sheet. Its path is the path of the group, for example `/CH_A/FILTER`.
 - Two groups use one sheet file only if one entry of `sheets` lists both in `instances`. All instances must have the same parts, values, fitted states and connections. If they do not, the command refuses the plan (`sheet_instances_differ`).
 - `labels` gives a net of the sheet a name: `name`, and a `component` and `pin` of the first instance. `pin` is the physical number: `1`, or a text such as `"A1"`. Without an entry, a net that is the same in each instance keeps its name. Another net gets the name of its first pin, for example `R1_2`.
-- A component of the root sheet keeps its name as the reference. A component of another sheet gets the page number and its own number: `R1` on page 2 becomes `R201`. State `reference` to select another one. Two equal references are refused.
+- A name that only one component of the circuit has is its reference. A name that several components have gets the page number of the sheet before its own number, also on the root sheet, which is page 1: `R1` becomes `R101` on the root sheet and `R201` on page 2. A number from 100 gets the page number times 100,000: `R100` on page 2 becomes `R200100`. State `reference` to select another one. Two equal references are refused.
 
 ### Pins
 
@@ -128,7 +147,7 @@ The same comparison with the record accepts a stock symbol and a generated symbo
 
 The files have no absolute path and no time. Lines end with one line feed. The same input gives the same bytes, and the order of the input makes no difference.
 
-The output directory must not exist, and it must not be in the installed KiCad libraries (`invalid_destination`). Copperline compares the identities of the directories, not the texts of the paths. Thus a symbolic link, a junction, a short name or other letters of a path do not hide a library. The protected directories are the share directory, its `symbols`, `footprints` and `template` directories, and the directory of each library in the installed tables. A table row that Copperline cannot resolve has no known directory and is not protected. The [round trip](roundtrip-cli.md) uses the same check.
+The output directory must not exist, and it must not be in the installed KiCad libraries (`invalid_destination`). Copperline compares the identities of the directories, not the texts of the paths. Thus a symbolic link, a junction, a short name or other letters of a path do not hide a library. The protected directories are the share directory, its `symbols`, `footprints` and `template` directories, and the directory of each library in the installed tables. A table row that Copperline cannot resolve has no known directory and is not protected. If one of these directories, a library or a table of an installation is there but cannot be read, Copperline does not know what it protects, and it refuses each destination. An installation without a table is permitted. After the check, Copperline opens the parent directory and compares its identity again (`write_failed` for another directory). The [round trip](roundtrip-cli.md) uses the same check.
 
 Copperline writes all files to `<output>.copperline-stage`, reads the sheets and the library again, and then renames the directory. After a failure it removes the staging directory. An earlier revision stays as it was.
 
@@ -146,13 +165,13 @@ Copperline finds the nets again from the staged files: wires, junctions, labels,
 
 `readback` gives the counts. A difference is `readback_mismatch`. It stops the command and is a defect of Copperline. A library that changed during the run gives `symbol_changed`.
 
-The reader and the writer are separate code, but they share the S-expression tokenizer, the text functions and the library reader. An error in one of these can stay hidden. The tests with KiCad 10.0.8 do not have this limit.
+The reader and the writer are separate code, but they share the S-expression tokenizer, the text functions and the library reader. An error in one of these can stay hidden. The tests with KiCad 10.0.9 do not have this limit.
 
 This reader is not an electrical rules check. It accepts only the elements that Copperline writes. It refuses buses, groups and turned symbols (`sheet_unsupported`), a sheet pin without a label in its sheet (`sheet_pin_without_port`), and three wire ends at one point without a junction (`unclear_contact`).
 
 ### Upgrade of an older project
 
-To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries.
+To use a project of KiCad 9 or earlier, convert a copy of it with [`roundtrip --convert`](roundtrip-cli.md#format-conversion-copy-k3). It converts the sheets and the local symbol libraries. Then compare the copy with its source: [`check upgrade`](schematic-check.md#upgrade-a-project).
 
 ### Stable identifiers
 
@@ -171,6 +190,8 @@ File names use the letters, digits, `-` and `_` that all systems accept. Names t
 ## Later revisions
 
 Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new project** ([issue #17](https://github.com/Gopalzz-work/copperline/issues/17)).
+
+An editor or Git on Windows can change the line ends of the project library. That is not an edit: Copperline compares symbols without white space, the edits of a person stay, and the new library has line feeds.
 
 If nothing changed, the earlier local symbol stays as it is, also after an edit by hand. `edited_after_generation` is then `true`. The symbol must still agree with the part record.
 
@@ -195,9 +216,9 @@ A change gives a preview with exit 3, and nothing is written. Copperline finds a
 | `edited_after_generation` | `true` if the current definition differs from the generated one |
 | `current_hash`, `generated_hash` | The definition in the project library now, and as it was generated |
 | `edit` | What the edit changed: each field, pin, unit and other statement, with `before` and `after`. It is `null` if `copperline-generated.kicad_sym` is missing or has another hash. |
-| `replacement_id`, `replacement_hash`, `replacement` | The symbol that `replace` would use, and each change from the current one. They are empty if the part left the plan. |
+| `replacement_id`, `replacement_hash`, `replacement` | The symbol that `replace` would use, and each change from the current one. They are `null` if the part left the plan. `replacement` is also `null` if the current symbol cannot be read. |
 
-Each list has at most 128 items. `count` is the full number, and `complete` is `false` for a longer list.
+Copperline compares complete texts. Each list has at most 128 items, and `count` is the full number. A text of more than 255 bytes is shown as the part around the first difference, with `...` for each part that was cut, and `excerpt` is then `true`. `complete` is `true` only if the list has all items and no excerpt. A repeated field or statement is compared with the one at the same place.
 
 Examine the preview, and then run the command again with `--review <changes.digest>` and one of these options:
 
@@ -238,7 +259,9 @@ A hidden power input is refused, because KiCad connects it to a global net that 
 | One sheet file | 16 MiB |
 | Statements of part numbers and values in the circuit | 4,096, and 64 for one component |
 | `overrides` of all components | 1,024 |
-| Earlier manifest | 262,144 bytes |
+| Components, pins and nets of the circuit | 512, 2,048 and 512 |
+| Name of the output directory | 110 bytes, because a name has at most 127 bytes and the suffix `.copperline-stage` has 17. A name of 111 to 127 bytes gives `limit_exceeded` before a file is written. |
+| Manifest | 8 MiB. Copperline refuses a design with a larger one before it writes a file (`limit_exceeded`). |
 
 The limits of the circuit are those of [Circuit JSON](circuit-json.md).
 
@@ -253,19 +276,20 @@ The report lists these items in `not_checked`:
 - All other fields of the circuit that Copperline does not read, for example `do_not_connect`.
 - Alternate pin functions.
 - Edits in the sheets of an earlier revision.
-- The electrical rules. Run the check in KiCad.
+- The electrical rules. Make an expectation from the same plan and run [`check schematic`](schematic-check.md).
 - Readability.
 
 ## Tests
 
 | Test | Evidence |
 | --- | --- |
-| `unit_schematic` | Identifiers against Python, text rules, plan errors and limits, refused designs, generated symbols, derived symbols, the exact conversion of values and the comparison of symbol definitions |
+| `unit_schematic` | Identifiers against Python, text rules, plan errors and limits, refused designs, generated symbols, derived symbols, the exact conversion and the complete comparison of values, the comparison of symbol definitions, and large manifests |
 | `unit_schematic_read` | Each removed, moved or changed element of the sheets gives a difference. The reader finds the nets that KiCad finds. |
 | `unit_schematic_random` | Random hierarchies, with stacked connected and open pins, stay equal to the input. The order of the input makes no difference. |
-| `installed_schematic` | The command with the synthetic libraries: output, refusals, failures of each write step |
-| `installed_schematic_review` | Kept, edited, changed, renamed, removed and replaced local symbols (S9), and an edit after the preview |
-| `installed_schematic_real_kicad` | A stock design with KiCad 10.0.8: netlist, electrical rules, re-save and drawings |
-| `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
-| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.8: netlist, electrical rules and re-save |
+| `installed_schematic` | The command with the synthetic libraries: output, refusals, failures of each write step, and a design with 512 components in 128 sheet instances |
+| `installed_schematic_review` | Kept, edited, changed, renamed, removed and replaced local symbols (S9), other line ends, and an edit after the preview or during the operation |
+| `installed_schematic_real_kicad` | A stock design with KiCad 10.0.9: netlist, electrical rules, re-save and drawings |
+| `installed_schematic_real_local` | A local symbol with KiCad 10.0.9: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
+| `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.9: netlist, electrical rules and re-save |
+| `unit_schematic_overview`, `installed_schematic_real_overview` | See [Schematic overview](schematic-overview.md#tests) |
 | `fuzz_replay` | The plan, manifest and sheet readers |

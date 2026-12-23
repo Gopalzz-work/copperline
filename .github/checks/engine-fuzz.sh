@@ -109,10 +109,19 @@ modes=(
   klib-symbol
   klib-footprint
   mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
   schematic-plan
   schematic-manifest
   schematic-sheet
+  relayout-sheet
   rail-model
+  netlist-xml
+  rules-json
+  expectation
+  sheet-marks
   constraint-model
 )
 : > "$out/replay.log"

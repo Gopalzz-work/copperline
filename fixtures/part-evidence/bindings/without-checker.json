@@ -2,9 +2,9 @@
  "schema": "copperline.part-binding.v1",
  "outcome": "verified_match",
  "orderable_id": "CPA201DR",
- "record_hash": "fnv1a64:5a491169b7a4773f",
+ "record_hash": "fnv1a64:a655a0b2da66e317",
  "profile": "kicad-10",
- "build": "10.0.8+e432beac2668303194ba2040274f9e5efe773fc0",
+ "build": "10.0.9+dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3",
  "symbol_table_hash": "fnv1a64:97a1bd40ba1d74eb",
  "footprint_table_hash": "fnv1a64:55d882e6bacc15b6",
  "symbols_hash": "fnv1a64:ecc97c957be340ad",
@@ -79,5 +79,5 @@
    "symbol_unit": 3
   }
  ],
- "digest": "fnv1a64:ae68506985e150c1"
+ "digest": "fnv1a64:61fde70a8ffc2688"
 }

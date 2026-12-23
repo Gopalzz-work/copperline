@@ -63,11 +63,13 @@ static bool list_ancestors(const char *directory, Ancestors *out)
     return true;
 }
 
+/* A path without an entry protects nothing. An entry without an identity can
+ * be each directory of the list, so the answer is the safe one. */
 static bool has_ancestor(const Ancestors *list, const char *root)
 {
     CpDirIdentity id = {0U, 0U};
     if (!cp_platform_path_identity(root, &id)) {
-        return false;
+        return (bool)(cp_platform_entry_kind(root) != CP_ENTRY_NONE);
     }
     for (size_t i = 0U; i < list->count; ++i) {
         if (list->items[i].part1 == id.part1
@@ -94,34 +96,39 @@ static bool in_library(const char *folder, const char *file, bool symbols) // NO
 {
     char path[CP_PATH_CAP];
     char real[CP_PATH_CAP];
-    if (!cp_path_join(path, folder, file)
-        || !cp_platform_canonical(real, path)
-        || (symbols && !parent_of(real))) {
-        return false;
+    if (!cp_path_join(path, folder, file)) {
+        return true;
     }
-    return has_ancestor(&guard.ancestors, real);
+    if (!cp_platform_canonical(real, path)) {
+        return (bool)(cp_platform_entry_kind(path) != CP_ENTRY_NONE);
+    }
+    return (bool)((symbols && !parent_of(real))
+                  || has_ancestor(&guard.ancestors, real));
 }
 
+/* An installation can have no table. A table that is there but cannot be read
+ * completely can name a library behind any directory. */
 static bool in_table(const char *share, bool symbols)
 {
     char table[CP_PATH_CAP];
     char sample[CP_PATH_CAP];
     char folder[CP_PATH_CAP];
     size_t length = 0U;
-    if (!cp_path_join(folder, share, symbols ? "symbols" : "footprints")) {
-        return false;
-    }
-    if (has_ancestor(&guard.ancestors, folder)) {
+    if (!cp_path_join(folder, share, symbols ? "symbols" : "footprints")
+        || has_ancestor(&guard.ancestors, folder)
+        || !(symbols ? cp_adapter_symbol_paths(share, table, sample)
+                     : cp_adapter_footprint_paths(share, table, sample))) {
         return true;
     }
-    if (!(symbols ? cp_adapter_symbol_paths(share, table, sample)
-                  : cp_adapter_footprint_paths(share, table, sample))
-        || cp_project_read_bounded(NULL, table, guard.text,
-                                   (size_t)CP_MAX_TABLE_BYTES, &length)
+    if (cp_platform_entry_kind(table) == CP_ENTRY_NONE) {
+        return false;
+    }
+    if (cp_project_read_bounded(NULL, table, guard.text,
+                                (size_t)CP_MAX_TABLE_BYTES, &length)
             != CP_READ_OK
         || cp_klib_table_parse(guard.text, length, symbols, &guard.table)
             != CP_KLIB_OK) {
-        return false;
+        return true;
     }
     for (size_t i = 0U; i < guard.table.count; ++i) {
         const CpKlibRow *row = &guard.table.rows[i];
@@ -139,9 +146,18 @@ static bool in_share(const char *share)
         return false;
     }
     return (bool)(has_ancestor(&guard.ancestors, share)
-                  || (cp_path_join(templates, share, "template")
-                      && has_ancestor(&guard.ancestors, templates))
+                  || !cp_path_join(templates, share, "template")
+                  || has_ancestor(&guard.ancestors, templates)
                   || in_table(share, true) || in_table(share, false));
+}
+
+bool cp_guard_opened(const CpDirRef *directory)
+{
+    CpDirIdentity id = {0U, 0U};
+    const CpDirIdentity *checked = &guard.ancestors.items[0];
+    return (bool)(guard.ancestors.count > 0U
+                  && cp_platform_dir_identity_ref(directory, &id)
+                  && id.part1 == checked->part1 && id.part2 == checked->part2);
 }
 
 bool cp_guard_in_libraries(const CpToolchain *toolchain, const char *directory)

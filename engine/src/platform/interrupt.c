@@ -27,3 +27,27 @@ bool cp_platform_interrupted(void)
     }
     return active.set;
 }
+
+typedef struct {
+    CpEndCleanup run;
+    void *context;
+} Cleanup;
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static Cleanup at_end;
+
+void cp_platform_set_cleanup(CpEndCleanup cleanup, void *context)
+{
+    at_end.run = cleanup;
+    at_end.context = context;
+}
+
+void cp_platform_run_cleanup(void)
+{
+    const Cleanup last = at_end;
+    at_end.run = NULL;
+    at_end.context = NULL;
+    if (last.run != NULL) {
+        last.run(last.context);
+    }
+}

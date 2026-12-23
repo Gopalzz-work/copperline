@@ -1,3 +1,4 @@
+#include "check.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "inspect.h"
@@ -15,6 +16,11 @@ typedef struct {
     CpPartCheck check;
 } PartStorage;
 
+typedef struct {
+    CpContext context;
+    CpCheck check;
+} SchematicStorage;
+
 /* Only one operation runs at a time. The storage is too large for the stack. */
 typedef union {
     CpContext inspect;
@@ -22,6 +28,7 @@ typedef union {
     CpRequirementsWork requirements;
     PartStorage part;
     CpRailRun rail;
+    SchematicStorage schematic;
 } Storage;
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -593,6 +600,70 @@ static bool run_rails(const Run *run)
     return cp_rail_report_write_sink(rail, run->sink);
 }
 
+/* Schematic */
+
+/* The notes do not need an answer, so they are only in the report. */
+static void difference_items(CpMcpView *view, const CpComparison *from,
+                             const char *prefix)
+{
+    size_t stored = 0U;
+    for (size_t i = 0U; i < from->stored; ++i) {
+        const CpDifference *one = &from->items[i];
+        if (one->level == CP_LEVEL_NOTE) {
+            continue;
+        }
+        stored++;
+        CpMcpItem *item = item_add(view, "fail");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){prefix,
+                cp_diff_name(one->kind), ":", one->subject, ":", one->path,
+                NULL});
+            item_text(item, cp_diff_name(one->kind), "");
+            join(item->message, sizeof item->message, (const char *const[8]){
+                "Before: ", one->expected, " After: ", one->actual, NULL});
+        }
+    }
+    view->outstanding_count += from->blocking + from->review - stored;
+}
+
+static void schematic_view(const CpCheck *check, CpMcpView *view)
+{
+    view->ok = (bool)(view->status == CP_STATUS_OK);
+    view->complete = check->complete;
+    view->verdict = view->ok ? "pass" : "fail";
+    if (!cp_copy(view->summary, sizeof view->summary, check->summary)) {
+        view->summary[0] = '\0';
+    }
+    difference_items(view, &check->comparison, "difference:");
+    difference_items(view, &check->resave, "resave:");
+    for (size_t i = 0U; i < cp_check_limit_count(); ++i) {
+        const CpCheckLimit *limit = cp_check_limit_at(i);
+        CpMcpItem *item = item_add(view, "not_checked");
+        if (item != NULL) {
+            item_id(item, (const char *const[8]){"not_checked:", limit->code,
+                                                 NULL});
+            item_text(item, limit->code, limit->message);
+        }
+    }
+    claim_add(view, "expectation", check->expectation.digest,
+        "The caller supplied this expectation. Copperline did not verify that a person reviewed it. The digest is not a signature.");
+}
+
+static bool run_schematic(const Run *run)
+{
+    CpCheck *check = &storage.schematic.check;
+    const CpCheckRequest request = {CP_CHECK_DESIGN, run->path, NULL,
+                                    run->other, run->root};
+    run->view->status = cp_check_run(&request, &storage.schematic.context,
+                                     check);
+    if (check->error.status == CP_STATUS_OK) {
+        schematic_view(check, run->view);
+    } else {
+        cp_mcp_view_fail(run->view, &check->error);
+    }
+    return cp_check_report_write(check, run->sink);
+}
+
 /* The report must be one JSON value without a line end. A project file can
  * have text that is not valid UTF-8, and the message must not repeat it. */
 static bool report_valid(const char *data, size_t length)
@@ -698,6 +769,9 @@ void cp_mcp_tool_run(const char *root, CpMcpArguments *arguments,
         break;
     case CP_MCP_OP_CHECK_RAILS:
         written = run_rails(&run);
+        break;
+    case CP_MCP_OP_CHECK_SCHEMATIC:
+        written = run_schematic(&run);
         break;
     case CP_MCP_OP_INSPECT_PROJECT:
     case CP_MCP_OP_INSPECT_PART:

@@ -130,7 +130,8 @@ static bool receives(CpRailRole role)
                   || role == CP_RAIL_OPEN_DRAIN_IO);
 }
 
-/* True when the port of the pin has the direction of a signal contact. */
+/* True when the port of the pin has the direction of a signal contact. A
+ * contact without a port has no direction, and check_contact blocks it. */
 static bool direction_agrees(const CpRailFacts *f, int pin, // NOLINT(bugprone-easily-swappable-parameters)
                              CpRailContactRole role)
 {
@@ -221,6 +222,19 @@ static CpRailCode contact_code(const CpRailFacts *f, const CpRailDeclaration *d,
     return mate_code(contact->role, contact->mate_role);
 }
 
+/* A signal of the mating part without a port was compared with nothing. Only a
+ * reviewed statement that excludes its net replaces the port. */
+static void block_contact(const CpRailEval *e, CpRailTrace *trace, int pin)
+{
+    const CpRailFacts *f = e->facts;
+    int exclusion = f->nets[f->graph.pins[pin].net_index].exclusion;
+    if (exclusion >= 0) {
+        (void)cp_rail_read(e, trace, exclusion);
+    } else {
+        cp_rail_block_pin(f, trace, CP_RAIL_CODE_UNDECLARED_PORT, pin);
+    }
+}
+
 static void check_contact(const CpRailEval *e, int index, int pin) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailFacts *f = e->facts;
@@ -254,7 +268,12 @@ static void check_contact(const CpRailEval *e, int index, int pin) // NOLINT(bug
                   "mating part");
     (void)cp_copy(r->counterpart.pin, sizeof r->counterpart.pin,
                   contact->mate_pin);
-    cp_rail_finish(r, contact_code(f, d, contact, pin));
+    CpRailCode code = contact_code(f, d, contact, pin);
+    if (code == CP_RAIL_CODE_NONE && f->pins[pin].signal_contact
+        && f->pins[pin].port < 0) {
+        block_contact(e, &r->trace, pin);
+    }
+    cp_rail_finish(r, code);
 }
 
 static void check_connector(const CpRailEval *e, int index)
@@ -306,36 +325,71 @@ static bool is_power(CpPinType type)
     return (bool)(type == CP_PIN_POWER_IN || type == CP_PIN_POWER_OUT);
 }
 
-static bool is_signal(CpPinType type)
+/* True for a pin that can connect a part to a net. */
+static bool is_connected(CpPinType type)
 {
-    return (bool)(type != CP_PIN_TYPE_NONE && type != CP_PIN_PASSIVE
-                  && type != CP_PIN_FREE && type != CP_PIN_NO_CONNECT
-                  && !is_power(type));
+    return (bool)(type != CP_PIN_FREE && type != CP_PIN_NO_CONNECT);
+}
+
+/* True for a pin that must not be on a rail or on a return without a port. A
+ * load or the input of a source states a current, but not the limits of the
+ * pin. An output on such a net is a failure of the result drive, and so is the
+ * output of a source on a return. A rail names an unconnected pin in its
+ * budget, but a return has no budget of its pins. */
+static bool needs_port(const CpRailFacts *f, int pin)
+{
+    const CpRailPin *p = &f->pins[pin];
+    bool ret = (bool)(f->nets[f->graph.pins[pin].net_index].ret >= 0);
+    if (p->port >= 0 || p->use == CP_RAIL_USE_OUTPUT) {
+        return false;
+    }
+    return (bool)((ret && (p->type == CP_PIN_POWER_OUT
+                           || p->type == CP_PIN_NO_CONNECT))
+                  || (p->type != CP_PIN_OUTPUT
+                      && cp_rail_signal_type(p->type)));
 }
 
 /* The code for a net that needs a declaration and has none. */
 static CpRailCode net_code(const CpRailFacts *f, size_t index)
 {
     const CpRailNet *net = &f->nets[index];
-    bool signal = false;
+    bool tied = (bool)(net->rail >= 0 || net->ret >= 0);
+    bool connected = false;
     bool port = false;
-    if (net->rail >= 0 || net->ret >= 0) {
-        return CP_RAIL_CODE_NONE;
-    }
     for (size_t i = 0U; i < (size_t)f->graph.nets[index].pin_count; ++i) {
         int pin = cp_circuit_net_pin(&f->graph, index, i);
         if (pin < 0
             || !f->components[f->graph.pins[pin].component_index].fitted) {
             continue;
         }
+        if (tied) {
+            port = (bool)(port || needs_port(f, pin));
+            continue;
+        }
         if (is_power(f->pins[pin].type)) {
             return CP_RAIL_CODE_UNDECLARED_RAIL;
         }
-        signal = (bool)(signal || is_signal(f->pins[pin].type));
+        connected = (bool)(connected || is_connected(f->pins[pin].type));
         port = (bool)(port || f->pins[pin].port >= 0);
     }
-    return signal && !port && net->interface < 0
+    if (tied) {
+        return port ? CP_RAIL_CODE_UNDECLARED_PORT : CP_RAIL_CODE_NONE;
+    }
+    return connected && !port && net->interface < 0
         ? CP_RAIL_CODE_UNDECLARED_INTERFACE : CP_RAIL_CODE_NONE;
+}
+
+/* Name each pin of a rail or a return that needs a port. */
+static void block_pins(const CpRailFacts *f, CpRailTrace *trace, size_t index)
+{
+    for (size_t i = 0U; i < (size_t)f->graph.nets[index].pin_count; ++i) {
+        int pin = cp_circuit_net_pin(&f->graph, index, i);
+        if (pin >= 0
+            && f->components[f->graph.pins[pin].component_index].fitted
+            && needs_port(f, pin)) {
+            cp_rail_block_pin(f, trace, CP_RAIL_CODE_UNDECLARED_PORT, pin);
+        }
+    }
 }
 
 static void check_net(const CpRailEval *e, size_t index)
@@ -358,7 +412,11 @@ static void check_net(const CpRailEval *e, size_t index)
         cp_rail_not_applicable(r, CP_RAIL_CODE_OUT_OF_SCOPE);
         return;
     }
-    cp_rail_block_input(e, &r->trace, code, CP_RAIL_INPUT_NET, index);
+    if (code == CP_RAIL_CODE_UNDECLARED_PORT) {
+        block_pins(f, &r->trace, index);
+    } else {
+        cp_rail_block_input(e, &r->trace, code, CP_RAIL_INPUT_NET, index);
+    }
     cp_rail_finish(r, CP_RAIL_CODE_NONE);
 }
 
@@ -388,31 +446,139 @@ static void check_component(const CpRailEval *e, size_t index)
     cp_rail_finish(r, CP_RAIL_CODE_NONE);
 }
 
-/* Two or more rails need a sequence, or a reviewed statement that no order is
- * necessary. */
+/* Give one group to all rails that the sequences connect. */
+static void group_rails(const CpRailEval *e, size_t groups[CP_RAIL_MAX_RAILS])
+{
+    const CpRailModel *m = &e->facts->model;
+    for (size_t i = 0U; i < e->check->rail_count; ++i) {
+        groups[i] = i;
+    }
+    for (size_t i = 0U; i < m->count; ++i) {
+        const CpRailDeclaration *d = &m->items[i];
+        if (d->kind != CP_RAIL_DECL_SEQUENCE) {
+            continue;
+        }
+        size_t from = groups[cp_rail_position(
+            e, cp_rail_find(m, CP_RAIL_DECL_RAIL, d->net))];
+        size_t to = groups[cp_rail_position(
+            e, cp_rail_find(m, CP_RAIL_DECL_RAIL, d->other))];
+        for (size_t k = 0U; k < e->check->rail_count; ++k) {
+            groups[k] = groups[k] == from ? to : groups[k];
+        }
+    }
+}
+
+/* The sequences must connect all rails, or a reviewed statement says that no
+ * other order is necessary. One sequence says nothing about a third rail. */
 static void check_sequences_stated(const CpRailEval *e)
 {
     const CpRailModel *m = &e->facts->model;
+    size_t groups[CP_RAIL_MAX_RAILS] = {0U};
     int exclusion = cp_rail_find(m, CP_RAIL_DECL_EXCLUSION, "sequence");
-    for (size_t i = 0U; i < m->count; ++i) {
-        if (m->items[i].kind == CP_RAIL_DECL_SEQUENCE) {
-            return;
-        }
+    bool excluded = (bool)(exclusion >= 0
+                           && m->items[exclusion].after[0] != '\0');
+    bool open = false;
+    group_rails(e, groups);
+    for (size_t i = 1U; i < e->check->rail_count; ++i) {
+        open = (bool)(open || groups[i] != groups[0]);
     }
-    if (e->check->rail_count < 2U) {
-        return;
-    }
-    CpRailResult *r = begin_scope(e, "sequence", "");
+    CpRailResult *r = open || excluded ? begin_scope(e, "sequence", "") : NULL;
     if (r == NULL) {
         return;
     }
-    if (exclusion >= 0 && m->items[exclusion].after[0] != '\0') {
+    cp_rail_mark(e, &r->trace, CP_RAIL_INPUT_MODEL,
+                 (size_t)CP_RAIL_MODEL_SEQUENCES);
+    if (excluded) {
         (void)cp_rail_read(e, &r->trace, exclusion);
         cp_rail_not_applicable(r, CP_RAIL_CODE_OUT_OF_SCOPE);
         return;
     }
-    cp_rail_block(&r->trace, CP_RAIL_CODE_SEQUENCE_NOT_STATED, r->id);
+    for (size_t i = 1U; i < e->check->rail_count; ++i) {
+        if (groups[i] != groups[0]) {
+            cp_rail_block_input(e, &r->trace, CP_RAIL_CODE_SEQUENCE_NOT_STATED,
+                CP_RAIL_INPUT_DECLARATION,
+                (size_t)cp_rail_find(m, CP_RAIL_DECL_RAIL, e->check->rails[i]));
+        }
+    }
     cp_rail_finish(r, CP_RAIL_CODE_NONE);
+}
+
+/* A case that a number or a requirement has and that the model does not list
+ * is a case that nothing checks. */
+static void check_cases_listed(const CpRailEval *e)
+{
+    unsigned open = cp_rail_stated_cases(e->facts) & ~e->facts->model.cases;
+    for (int point = 0; point < (int)CP_OPERATING_COUNT; ++point) {
+        const CpRailKey key = {"scope", "case", "", point, CP_RAIL_NONE};
+        CpRailResult *r = (open & (1U << (unsigned)point)) != 0U
+            ? cp_rail_begin(e, &key) : NULL;
+        if (r != NULL) {
+            cp_rail_mark(e, &r->trace, CP_RAIL_INPUT_MODEL,
+                         (size_t)CP_RAIL_MODEL_CASES);
+            cp_rail_block_input(e, &r->trace, CP_RAIL_CODE_CASE_NOT_STATED,
+                                CP_RAIL_INPUT_MODEL,
+                                (size_t)CP_RAIL_MODEL_CASES);
+            cp_rail_finish(r, CP_RAIL_CODE_NONE);
+        }
+    }
+}
+
+/* A declaration of parts that are not fitted has nothing to state. */
+static bool is_present(const CpRailFacts *f, const CpRailDeclaration *d)
+{
+    for (size_t i = 0U; i < d->components.count; ++i) {
+        int at = cp_rail_component(f, cp_rail_name(f, &d->components, i));
+        if (at >= 0 && f->components[at].fitted) {
+            return true;
+        }
+    }
+    return (bool)(d->components.count == 0U);
+}
+
+/* The results show the review and the numbers of the declarations that they
+ * use. Each other declaration has a result here. Call this last. */
+static void check_declarations_used(const CpRailEval *e)
+{
+    const CpRailFacts *f = e->facts;
+    CpRailTrace all;
+    cp_zero_bytes(&all, sizeof all);
+    for (size_t i = 0U; i < e->check->result_count; ++i) {
+        for (size_t k = 0U; k < (size_t)CP_RAIL_INPUT_WORDS; ++k) {
+            all.used[k] |= e->check->results[i].trace.used[k];
+        }
+    }
+    /* A declaration has the same index in the model and in the inputs. */
+    for (size_t i = 0U; i < f->model.count; ++i) {
+        if ((all.used[i / 32U] & (1U << (unsigned)(i % 32U))) != 0U
+            || !is_present(f, &f->model.items[i])) {
+            continue;
+        }
+        CpRailResult *r = begin_scope(e, "declaration", e->check->inputs[i].id);
+        if (r != NULL) {
+            (void)cp_rail_read(e, &r->trace, (int)i);
+            cp_rail_block_input(e, &r->trace, CP_RAIL_CODE_UNUSED_DECLARATION,
+                                CP_RAIL_INPUT_DECLARATION, i);
+            cp_rail_finish(r, CP_RAIL_CODE_NONE);
+        }
+    }
+}
+
+/* An external source comes through a connector. */
+static void check_source_connector(const CpRailEval *e, size_t index)
+{
+    const CpRailFacts *f = e->facts;
+    const CpRailDeclaration *d = &f->model.items[index];
+    if (d->kind != CP_RAIL_DECL_SOURCE
+        || d->choice != (unsigned)CP_RAIL_EXTERNAL || has_connector(f, d)) {
+        return;
+    }
+    CpRailResult *r = begin_scope(e, "connector", d->id);
+    if (r != NULL) {
+        (void)cp_rail_read(e, &r->trace, (int)index);
+        cp_rail_block_input(e, &r->trace, CP_RAIL_CODE_UNDECLARED_CONNECTOR,
+                            CP_RAIL_INPUT_DECLARATION, index);
+        cp_rail_finish(r, CP_RAIL_CODE_NONE);
+    }
 }
 
 void cp_rail_check_scope(const CpRailEval *e)
@@ -425,18 +591,9 @@ void cp_rail_check_scope(const CpRailEval *e)
         check_component(e, i);
     }
     for (size_t i = 0U; i < f->model.count; ++i) {
-        const CpRailDeclaration *d = &f->model.items[i];
-        if (d->kind != CP_RAIL_DECL_SOURCE
-            || d->choice != (unsigned)CP_RAIL_EXTERNAL || has_connector(f, d)) {
-            continue;
-        }
-        CpRailResult *r = begin_scope(e, "connector", d->id);
-        if (r != NULL) {
-            (void)cp_rail_read(e, &r->trace, (int)i);
-            cp_rail_block_input(e, &r->trace, CP_RAIL_CODE_UNDECLARED_CONNECTOR,
-                                CP_RAIL_INPUT_DECLARATION, i);
-            cp_rail_finish(r, CP_RAIL_CODE_NONE);
-        }
+        check_source_connector(e, i);
     }
     check_sequences_stated(e);
+    check_cases_listed(e);
+    check_declarations_used(e);
 }

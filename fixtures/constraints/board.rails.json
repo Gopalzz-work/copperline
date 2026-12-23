@@ -500,6 +500,15 @@
   "sequences": [],
   "out_of_scope": [
     {
+      "requirement": "THM-01",
+      "reason": "The thermal analysis of the case covers this requirement",
+      "review": {
+        "reviewer": "Fixture reviewer",
+        "date": "2026-07-31",
+        "digest": "fnv1a64:743fac47807fed94"
+      }
+    },
+    {
       "net": "FB",
       "reason": "An analog or a differential net without a logic level",
       "review": {
