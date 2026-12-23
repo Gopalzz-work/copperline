@@ -249,6 +249,35 @@ static void test_many_ports(void)
     CHECK(cp_geom_path(&board.net, &ends, &path) == CP_GEOM_BAD_INPUT, "too many ports");
 }
 
+/* The most ports on both ends of a neck. Each port has another width, and the widest one is
+ * the last one or the first one. The narrower of the two widest ports limits the way. */
+static void test_many_ports_of_neck(void)
+{
+    static CpGeomPort ports[2][CP_GEOM_MAX_PORTS];
+    enum { STEP = 1000 };
+    board_reset();
+    CHECK(board_layer(copper, 3U) == CP_GEOM_OK && board_net() == CP_GEOM_OK, "copper");
+    for (int order = 0; order < 8; ++order) {
+        const int32_t more[2] = {(order & 1) * 500, (1 - (order & 1)) * 500};
+        for (int32_t i = 0; i < 2 * CP_GEOM_MAX_PORTS; ++i) {
+            const int32_t end = i % 2;
+            const int32_t place = i / 2;
+            const bool back = (bool)((order & (2 << end)) != 0);
+            CpGeomPort *port = &ports[end][back ? CP_GEOM_MAX_PORTS - 1 - place : place];
+            port->at.x = (end == 0 ? MM : 18 * MM) + 1000 * place;
+            port->at.y = 5 * MM;
+            port->layer = 0U;
+            port->width = STEP * (place + 1) + more[end];
+        }
+        const CpGeomEnds ends = {ports[0], CP_GEOM_MAX_PORTS, ports[1], CP_GEOM_MAX_PORTS};
+        const int32_t x = ((order & 1) != 0 ? 18 * MM : MM) + 1000 * (CP_GEOM_MAX_PORTS - 1);
+        CpGeomNeck neck;
+        CHECK(cp_geom_neck(&board.net, &ends, &neck) == CP_GEOM_OK
+            && neck.width == STEP * CP_GEOM_MAX_PORTS && neck.from.x == x && neck.to.x == x
+            && neck.from.y == 5 * MM && neck.ports_skipped == 0U, "the widest ports");
+    }
+}
+
 /* Lines and paths from a corner of the copper, in all directions. A corner belongs to
  * several triangles, and the line goes into only one of them. The copper is a round
  * plane with a round hole, and each corner of the hole is a start. */
@@ -345,5 +374,6 @@ void test_limits(void)
     test_wrong_mesh();
     test_wrong_net();
     test_many_ports();
+    test_many_ports_of_neck();
     test_starts_at_corners();
 }
