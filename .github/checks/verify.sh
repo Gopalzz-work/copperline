@@ -303,7 +303,7 @@ run_local_part() {
     show_local_failure "c-cpp local did not produce normal or TEST logs"
     exit 1
   fi
-  echo "tests '${part}': $(grep -m 1 'Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
+  echo "tests '${part}': $(grep -m 1 '^Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()

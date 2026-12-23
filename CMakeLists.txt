@@ -1331,6 +1331,7 @@ if(BUILD_TESTING)
       "-DWORK=${COPPERLINE_TEST_WORK}"
       "-DCTEST_COMMAND=${CMAKE_CTEST_COMMAND}"
       "-DCONFIG=$<CONFIG>"
+      "-DC_FLAGS=${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${_cp_build_type}}"
       -P "${CMAKE_SOURCE_DIR}/engine/tests/case_test_parts.cmake")
   set_tests_properties(unit_test_parts PROPERTIES
     FIXTURES_REQUIRED installed_cli TIMEOUT 60
