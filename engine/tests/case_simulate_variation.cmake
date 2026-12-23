@@ -113,7 +113,12 @@ cp_json_assert_eq("${out}" "bench:output-voltage" "pass" required_methods 0 meth
 cp_json_assert_eq("${out}" "bench" "pass" required_methods 0 kind)
 cp_json_assert_eq("${out}" "SIM-01" "pass" required_methods 0 requirement)
 cp_json_assert_eq("${out}" "ngspice 42" "pass" identity solver)
-cp_json_assert_eq("${out}" "KiCad 10.0.8" "pass" identity kicad)
+# The stub gives the tested release, which changes with the shared helpers.
+string(JSON kicad GET "${out}" identity kicad)
+if(NOT kicad MATCHES "^KiCad 10[.]0[.][0-9]+$" OR kicad STREQUAL "KiCad 10.0.7")
+  message(FATAL_ERROR "pass: unexpected KiCad identity: ${kicad}")
+endif()
+string(REPLACE " " "%20" kicad_text "${kicad}")
 cp_json_assert_eq("${out}" "value of the voltage from /OUT_A to /GND. The ground is /GND."
   "pass" test measured_as)
 foreach(code IN ITEMS models_only distributions_not_verified
@@ -241,7 +246,7 @@ damage("${from}" "${to}")
 study("changed margin" 3 incomplete complete --replay "${base}/damaged")
 cp_json_assert_eq("${out}" "different" "changed margin" replay state)
 cp_json_assert_eq("${out}" "9" "changed margin" replay first_different)
-damage("kicad=KiCad%2010.0.8" "kicad=KiCad%2010.0.7")
+damage("kicad=${kicad_text}" "kicad=KiCad%2010.0.7")
 refuse_study("another KiCad" 2 replay_input_changed --replay "${base}/damaged")
 cp_json_assert_match("${out}" "member: kicad$" "another KiCad" error message)
 # A bench with another hash is refused also without an earlier study.
