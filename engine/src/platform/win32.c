@@ -24,7 +24,7 @@ enum {
     WIN_PATH_MAX = CP_PATH_CAP,
     WIN_SCAN_MAX = 64,
     /* Maximum NULL-terminated vector entries including argv[0]. */
-    WIN_MAX_ARGS = 8,
+    WIN_MAX_ARGS = CP_CHILD_MAX_ARGS,
     WIN_LINE_CAP = 8192,
     WIN_FINAL_CAP = 4096
 };
@@ -683,6 +683,16 @@ CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap)
         return CP_ENV_OVER_LIMIT;
     }
     return out[0] != '\0' ? CP_ENV_OK : CP_ENV_ABSENT;
+}
+
+bool cp_platform_env_exists(const char *key)
+{
+    return (bool)(key != NULL && GetEnvironmentVariableA(key, NULL, 0U) != 0U);
+}
+
+const char *cp_platform_utf8_locale(void)
+{
+    return "C.UTF-8";
 }
 
 bool cp_platform_env_set(const char *key, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
@@ -3122,7 +3132,7 @@ CpSpawnResult cp_platform_spawn_capture(const char *const *argv, unsigned timeou
 {
     const SpawnRequest request = {argv, timeout_ms, out, out_cap, out_len,
                                   exit_code};
-    if (!request_ok(&request, CP_MAX_TIMEOUT_MS)) {
+    if (!request_ok(&request, CP_CHILD_MAX_TIMEOUT_MS)) {
         return CP_SPAWN_FAILED;
     }
     ChildFiles files = {NULL, NULL, false};

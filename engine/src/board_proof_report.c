@@ -116,7 +116,7 @@ static const struct {
     const char *message;
 } codes[] = {
     {"rules_not_loaded",
-     "KiCad did not apply the custom rules file. The test rule at its end found nothing, so one part of the file is wrong. KiCad gives no message about it."},
+     "KiCad did not apply the custom rules file. The test rule at its end found nothing, so one part of the file is wrong, or KiCad cannot read UTF-8 texts on this computer. KiCad gives no message about it."},
     {"mandatory_ignored",
      "The severity of this check is \"ignore\" in the project. Set it to \"error\"."},
     {"violations", "KiCad found violations of this check."},
@@ -154,6 +154,16 @@ static const struct {
      "The project has a clearance below 0 for this check, and KiCad then does not do the check. Set the clearance to 0 or more."},
     {"not_examined",
      "KiCad does not examine all objects or distances of the board in this check: a plated pad with other sizes on other layers, a hole that is not in its copper or on no copper layer, a via or pad without a ring on the front, a blind via in a rule area, a text box on copper near a pad, or copper near a solder mask opening."},
+    {"place_text",
+     "A text of the board or a text variable of the project uses the git revision, the path of the board file, the name of the design variant, a time, a random number, or a name that is made of parts, or KiCad calculates the text of a dimension with the language and the unit of the user. The value is different or not known in the private copy, so KiCad possibly examined another text. Write the value as a usual text. For a dimension, write its value and select a fixed unit, or put it on a layer for documents."},
+    {"font_text",
+     "The shape of a text in a font of the computer depends on the language and the fonts of each computer, so another computer can make another board. Use the font of KiCad, or convert the text to polygons."},
+    {"variant_text",
+     "A design variant gives a field another value, and a text on a layer with checks can show this field. KiCad examines only the default variant. Hide the field, or put the text on a layer for documents."},
+    {"environment_variable",
+     "A text uses a variable that the project does not define, but that the environment of this computer has. KiCad then gives no finding, and the text stays on the board as it is. Define the variable in the project with a usual text, or correct its name."},
+    {"library_missing",
+     "KiCad did not find the library of a footprint, or \"lib_footprint_issues\" is ignored, so it did not compare each footprint with its library. The project gives a difference the severity \"error\"."},
     {"unknown_check", "The report has a check that Copperline does not know."}
 };
 
@@ -313,20 +323,62 @@ static void write_runs(Writer *w, const CpProofReports *reports)
     put_end(w);
 }
 
+/* The SHA-256 of each file. A release can compare them with its own files. */
+static void write_files(Writer *w, const CpProofFiles *files)
+{
+    if (files == NULL) {
+        return;
+    }
+    put_array(w, "files");
+    for (size_t i = 0U; i < files->count; ++i) {
+        if (files->items[i].hash[0] != '\0') {
+            put_object(w, NULL);
+            put_text(w, "file", files->items[i].name);
+            put_text(w, "sha256", files->items[i].hash);
+            put_end(w);
+        }
+    }
+    put_end(w);
+}
+
+static void write_start(Writer *w, CpSink *sink)
+{
+    w->sink = sink;
+    w->depth = 0U;
+    put_object(w, NULL);
+    put_text(w, "schema", "copperline.board-proof.v1");
+    /* Results of Copperline's own checks are never in this document. */
+    put_text(w, "proof", "kicad");
+}
+
+bool cp_proof_write_error(const char *board_name, const CpError *error, // NOLINT(bugprone-easily-swappable-parameters)
+                          CpSink *sink)
+{
+    Writer w;
+    write_start(&w, sink);
+    put_text(&w, "board", board_name);
+    put_text(&w, "verdict", verdict_names[CP_PROOF_NOT_CHECKED]);
+    put_object(&w, "error");
+    put_text(&w, "category", error->category);
+    put_uint(&w, "code", (size_t)error->status);
+    put_text(&w, "reason", error->reason);
+    put_text(&w, "message", error->message);
+    put_text(&w, "recovery", error->recovery);
+    put_end(&w);
+    put_end(&w);
+    return (bool)(cp_sink_flush(sink) && !cp_sink_overflowed(sink));
+}
+
 bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
                     CpSink *sink)
 {
     Writer w;
-    w.sink = sink;
-    w.depth = 0U;
-    put_object(&w, NULL);
-    put_text(&w, "schema", "copperline.board-proof.v1");
-    /* Results of Copperline's own checks are never in this document. */
-    put_text(&w, "proof", "kicad");
+    write_start(&w, sink);
     put_text(&w, "kicad_version", input->version);
     put_text(&w, "board", input->board_name);
     put_text(&w, "rules", input->rules_name);
     put_text(&w, "verdict", verdict_names[result->verdict]);
+    write_files(&w, input->files);
     write_runs(&w, &input->reports);
     put_uint(&w, "rules_that_hide", input->facts->suppressing);
     write_problems(&w, result);
