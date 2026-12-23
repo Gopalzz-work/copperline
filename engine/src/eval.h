@@ -174,13 +174,13 @@ typedef struct {
     char summary[CP_SUMMARY_CAP];
     CpError error;
     char texts[CP_REV_COUNT][CP_MAX_TREE_FILE_BYTES + 1];
-    CpCheck check;
+    CpCheck *check;
 } CpEval;
 
-/* Make a preview, or apply one. context is work storage. The result is the
- * exit status. */
+/* Make a preview, or apply one. context and check are work storage. The
+ * result is the exit status. */
 CpStatus cp_eval_run(const CpEvalRequest *request, CpContext *context,
-                     CpEval *eval);
+                     CpCheck *check, CpEval *eval);
 
 /* Set the first error. The result is always false. */
 bool cp_eval_refuse(CpEval *e, CpStatus status, const char *reason,

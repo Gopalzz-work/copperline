@@ -15,7 +15,7 @@ static bool copy_edited(CpEval *e, const char *destination, const char *value) /
         r->reference, value, true, CP_RT_MODE_ROUND_TRIP, false, false,
         NULL};
     cp_context_init(e->context);
-    if (!cp_roundtrip_run(e->context, &request, &e->check.copy)) {
+    if (!cp_roundtrip_run(e->context, &request, &e->check->copy)) {
         e->error = e->context->error;
         if (cp_text_is(e->error.reason, "invalid_target")) {
             (void)cp_copy(e->error.recovery, sizeof e->error.recovery,
@@ -25,7 +25,7 @@ static bool copy_edited(CpEval *e, const char *destination, const char *value) /
             "The edited copy of the project cannot be made.",
             "Examine the project with 'copperline inspect'.");
     }
-    return cp_copy(e->edited, sizeof e->edited, e->check.copy.edit_sheet);
+    return cp_copy(e->edited, sizeof e->edited, e->check->copy.edit_sheet);
 }
 
 /* Fitted state */
@@ -180,7 +180,7 @@ bool cp_eval_edit(CpEval *e)
         return copy_edited(e, e->revisions[CP_REV_MERGED].directory,
                            e->request->value);
     }
-    return (bool)(cp_kicad_path(&e->check.kicad, "probe", probe, &e->error)
+    return (bool)(cp_kicad_path(&e->check->kicad, "probe", probe, &e->error)
                   && copy_edited(e, probe, marker)
                   && cp_eval_stage(e) && set_fitted(e, probe));
 }

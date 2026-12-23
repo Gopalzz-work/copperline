@@ -11,18 +11,18 @@ static CpCheckSide *side_of(CpEval *e, CpEvalRevisionId id)
     case CP_REV_PROPOSED:
         return &e->sides[1];
     case CP_REV_CURRENT:
-        return &e->check.sides[0];
+        return &e->check->sides[0];
     case CP_REV_MERGED:
     case CP_REV_COUNT:
     default:
-        return &e->check.sides[1];
+        return &e->check->sides[1];
     }
 }
 
 static bool take_error(CpEval *e)
 {
     if (e->error.status == CP_STATUS_OK) {
-        e->error = e->check.error;
+        e->error = e->check->error;
     }
     return cp_eval_refuse(e, CP_STATUS_INTERNAL, "comparison_failed",
         "The comparison of the revisions stopped.",
@@ -37,23 +37,23 @@ static bool open_side(CpEval *e, CpEvalRevisionId id)
     cp_snap_reset(&side->snapshot);
     side->files.count = 0U;
     return (bool)((cp_copy(side->name, sizeof side->name, names[id])
-                   && cp_side_copy(&e->check, side,
+                   && cp_side_copy(e->check, side,
                                    e->revisions[id].directory,
                                    CP_RT_MODE_ROUND_TRIP, false)
-                   && cp_side_open(&e->check, side))
+                   && cp_side_open(e->check, side))
                   || take_error(e));
 }
 
 static bool read_side(CpEval *e, CpEvalRevisionId id)
 {
     CpCheckSide *side = side_of(e, id);
-    if (!cp_side_netlist(&e->check, side, "netlist")) {
+    if (!cp_side_netlist(e->check, side, "netlist")) {
         return take_error(e);
     }
     cp_eval_pins(&side->snapshot, &e->pin_work, &e->pins[id]);
     /* The findings of the two revisions that the person will compare. */
     if ((id == CP_REV_CURRENT || id == CP_REV_MERGED)
-        && !cp_side_rules(&e->check, side, "rules")) {
+        && !cp_side_rules(e->check, side, "rules")) {
         return take_error(e);
     }
     return true;
@@ -66,7 +66,7 @@ static bool read_sides(CpEval *e, const CpEvalRevisionId *ids, size_t count)
             return false;
         }
     }
-    if (!cp_kicad_configure(&e->check.kicad, &e->check.error)) {
+    if (!cp_kicad_configure(&e->check->kicad, &e->check->error)) {
         return take_error(e);
     }
     for (size_t i = 0U; i < count; ++i) {
@@ -294,7 +294,7 @@ static void compare_design(CpEval *e, CpEvalRevisionId left, // NOLINT(bugprone-
                            CpEvalRevisionId right, CpComparison *out)
 {
     cp_compare_design(&side_of(e, left)->snapshot,
-                      &side_of(e, right)->snapshot, &e->check.compare_work,
+                      &side_of(e, right)->snapshot, &e->check->compare_work,
                       out);
 }
 
@@ -355,7 +355,7 @@ bool cp_eval_compare(CpEval *e)
     check_connections(e);
     cp_compare_findings(&side_of(e, CP_REV_CURRENT)->snapshot,
                         &side_of(e, CP_REV_MERGED)->snapshot,
-                        &e->check.compare_work, &e->effect);
+                        &e->check->compare_work, &e->effect);
     cp_eval_pair_findings(&e->effect);
     e->compared = true;
     return true;

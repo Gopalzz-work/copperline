@@ -20,7 +20,7 @@ bool cp_eval_refuse(CpEval *e, CpStatus status, const char *reason, // NOLINT(bu
 
 static void start_check(CpEval *e)
 {
-    CpCheck *c = &e->check;
+    CpCheck *c = e->check;
     c->mode = CP_CHECK_DESIGN;
     c->context = e->context;
     c->allowed_root = NULL;
@@ -37,8 +37,10 @@ static void start_check(CpEval *e)
     }
 }
 
-static void start(CpEval *e, const CpEvalRequest *request, CpContext *context)
+static void start(CpEval *e, const CpEvalRequest *request, CpContext *context,
+                  CpCheck *check)
 {
+    e->check = check;
     e->request = request;
     e->mode = request->mode;
     e->context = context;
@@ -220,7 +222,7 @@ bool cp_eval_stage(CpEval *e)
         NULL, NULL, NULL, false, CP_RT_MODE_ROUND_TRIP, false, false,
         NULL};
     cp_context_init(e->context);
-    if (!cp_roundtrip_run(e->context, &request, &e->check.copy)) {
+    if (!cp_roundtrip_run(e->context, &request, &e->check->copy)) {
         e->error = e->context->error;
         return cp_eval_refuse(e, CP_STATUS_INTERNAL, "copy_failed",
             "The project cannot be copied to the preview.",
@@ -339,7 +341,7 @@ static bool preview(CpEval *e)
     if (!open_revisions(e) || !make_preview(e)) {
         return false;
     }
-    if (!cp_kicad_open(&e->check.kicad, &e->error)) {
+    if (!cp_kicad_open(&e->check->kicad, &e->error)) {
         return false;
     }
     if ((e->mode == CP_EVAL_EDIT ? !cp_eval_edit(e) : !cp_eval_stage(e))
@@ -349,7 +351,7 @@ static bool preview(CpEval *e)
         || !cp_eval_compare(e) || !check_choices(e)) {
         return false;
     }
-    cp_preview_tool_set(&e->tool, &e->check.kicad.tool);
+    cp_preview_tool_set(&e->tool, &e->check->kicad.tool);
     if (!same_sources(e)) {
         return false;
     }
@@ -373,9 +375,9 @@ static void clean(CpEval *e, bool good)
 }
 
 CpStatus cp_eval_run(const CpEvalRequest *request, CpContext *context,
-                     CpEval *e)
+                     CpCheck *check, CpEval *e)
 {
-    if (request == NULL || context == NULL || e == NULL
+    if (request == NULL || context == NULL || check == NULL || e == NULL
         || request->project == NULL
         || (request->mode == CP_EVAL_EDIT
             && (request->sheet == NULL || request->reference == NULL
@@ -387,7 +389,7 @@ CpStatus cp_eval_run(const CpEvalRequest *request, CpContext *context,
         return CP_STATUS_INTERNAL;
     }
     cp_toolchain_reuse(true);
-    start(e, request, context);
+    start(e, request, context, check);
     const bool apply = (bool)(request->mode == CP_EVAL_APPLY);
     const bool good = apply ? cp_eval_apply(e) : preview(e);
     if (!good) {
@@ -395,8 +397,8 @@ CpStatus cp_eval_run(const CpEvalRequest *request, CpContext *context,
             "The command stopped without a stated reason.",
             "Report this defect with the command that you used.");
     }
-    if (e->check.kicad.open) {
-        (void)cp_kicad_close(&e->check.kicad, &e->error);
+    if (e->check->kicad.open) {
+        (void)cp_kicad_close(&e->check->kicad, &e->error);
     }
     cp_toolchain_reuse(false);
     clean(e, (bool)(good && e->error.status == CP_STATUS_OK));

@@ -1,4 +1,5 @@
 #include "eval_cli.h"
+#include "check_cli.h"
 #include "eval.h"
 #include "text.h"
 
@@ -259,5 +260,6 @@ int cp_eval_cli_run(int argc, char **argv, CpContext *context, FILE *out)
                              "Run 'copperline eval --help' to see the options.");
         return write_report(out, cp_eval_summarize(&cli_eval));
     }
-    return write_report(out, cp_eval_run(&cli_request, context, &cli_eval));
+    return write_report(out, cp_eval_run(&cli_request, context,
+                                         cp_check_cli_work(), &cli_eval));
 }
