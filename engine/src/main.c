@@ -11,6 +11,7 @@
 #include "requirements_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
+#include "simulate_cli.h"
 #include "status.h"
 #include "text.h"
 
@@ -45,6 +46,7 @@ static bool write_usage(FILE *out)
         "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline simulate circuit <project> --bench <bench.json> --requirements <requirements.json> --output <new-directory>\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
@@ -53,6 +55,7 @@ static bool write_usage(FILE *out)
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+        "Test of a reviewed circuit test bench with ngspice with simulate circuit.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
@@ -348,6 +351,16 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* The commands of check_cli.c. */
+static bool is_kicad_check(const char *command, const char *what) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)((cp_text_is(command, "check")
+                   && (cp_text_is(what, "schematic")
+                       || cp_text_is(what, "upgrade")))
+                  || (cp_text_is(command, "generate")
+                      && cp_text_is(what, "expectation")));
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
@@ -372,12 +385,7 @@ int copperline_main(int argc, char **argv)
         && cp_text_is(argv[2], "part")) {
         return cp_part_cli_run(argc, argv, stdout);
     }
-    if (argc >= 3
-        && ((cp_text_is(argv[1], "check")
-             && (cp_text_is(argv[2], "schematic")
-                 || cp_text_is(argv[2], "upgrade")))
-            || (cp_text_is(argv[1], "generate")
-                && cp_text_is(argv[2], "expectation")))) {
+    if (argc >= 3 && is_kicad_check(argv[1], argv[2])) {
         return cp_check_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
@@ -386,6 +394,9 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "simulate")) {
+        return cp_simulate_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

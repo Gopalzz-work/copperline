@@ -1,0 +1,426 @@
+#include "simulate.h"
+#include "text.h"
+
+/* One start of ngspice for one run. The result file decides: ngspice can end
+ * with 0 without a result. The log only names the cause. */
+
+typedef struct {
+    char deck[CP_NAME_CAP];
+    char raw[CP_NAME_CAP];
+    char log[CP_NAME_CAP];
+} Names;
+
+static bool internal(CpSimulation *s, const char *message)
+{
+    if (s->report.error.status == CP_STATUS_OK) {
+        cp_error_set(&s->report.error, CP_STATUS_INTERNAL, "internal",
+            "simulation_failed", message,
+            "Report this defect with the command that you used.");
+    }
+    return false;
+}
+
+/* Text of ngspice */
+
+static char lower(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+/* needle is in lower case. Return the position in text, or length. */
+static size_t find_text(const char *text, size_t length, const char *needle)
+{
+    size_t matched = 0U;
+    for (size_t i = 0U; i < length; ++i) {
+        size_t k = 0U;
+        while (needle[k] != '\0' && i + k < length
+               && lower(text[i + k]) == needle[k]) {
+            k++;
+        }
+        matched = k;
+        if (needle[matched] == '\0') {
+            return i;
+        }
+    }
+    return length;
+}
+
+/* The line at a position. A line with a path is not taken, because the report
+ * has no private path. */
+static void take_line(const char *text, size_t length, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
+                      char out[CP_SIM_DETAIL_CAP])
+{
+    size_t from = at;
+    size_t used = 0U;
+    while (from > 0U && text[from - 1U] != '\n') {
+        from--;
+    }
+    for (size_t i = from; i < length && text[i] != '\n'
+                          && used + 1U < (size_t)CP_SIM_DETAIL_CAP; ++i) {
+        if (text[i] == '/' || text[i] == '\\') {
+            used = 0U;
+            break;
+        }
+        if (text[i] >= ' ' && text[i] <= '~') {
+            out[used] = text[i];
+            used++;
+        }
+    }
+    out[used] = '\0';
+}
+
+typedef struct {
+    const char *text;
+    CpSimReason reason;
+} Marker;
+
+/* The first text that the log has gives the cause. */
+static CpSimReason find_cause(const char *log, size_t length, // NOLINT(bugprone-easily-swappable-parameters)
+                              CpSimReason otherwise,
+                              char detail[CP_SIM_DETAIL_CAP])
+{
+    static const Marker markers[] = {
+        {"unknown subckt", CP_SIM_REASON_MISSING_MODEL},
+        {"can't find model", CP_SIM_REASON_MISSING_MODEL},
+        {"unable to find definition of model", CP_SIM_REASON_MISSING_MODEL},
+        {"could not find a valid modelname", CP_SIM_REASON_MISSING_MODEL},
+        {"timestep too small", CP_SIM_REASON_NOT_CONVERGED},
+        {"singular matrix", CP_SIM_REASON_NOT_CONVERGED},
+        {"stepping failed", CP_SIM_REASON_NOT_CONVERGED},
+        {"no convergence", CP_SIM_REASON_NOT_CONVERGED},
+        {"iteration limit", CP_SIM_REASON_NOT_CONVERGED}};
+    detail[0] = '\0';
+    for (size_t i = 0U; i < sizeof markers / sizeof markers[0]; ++i) {
+        const size_t at = find_text(log, length, markers[i].text);
+        if (at < length) {
+            take_line(log, length, at, detail);
+            return markers[i].reason;
+        }
+    }
+    const size_t at = find_text(log, length, "error");
+    if (at < length) {
+        take_line(log, length, at, detail);
+    }
+    return otherwise;
+}
+
+/* Solver */
+
+static bool tool_error(CpSimulation *s, CpStatus status, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                       const char *message)
+{
+    if (s->report.error.status == CP_STATUS_OK) {
+        cp_error_set(&s->report.error, status,
+            status == CP_STATUS_TIMEOUT ? "timeout" : "environment", reason,
+            message,
+            "Install ngspice, or set COPPERLINE_NGSPICE to the absolute path of its console program.");
+    }
+    return false;
+}
+
+/* The program prints "ngspice-42", and later versions "ngspice-46+". */
+static bool read_version(CpSimulation *s)
+{
+    static const char name[] = "ngspice-";
+    const CpSimTool *tool = &s->tool;
+    char *out = s->report.solver_version;
+    const size_t start = find_text(tool->print, tool->print_length, name)
+        + sizeof name - 1U;
+    size_t used = 0U;
+    unsigned number = 0U;
+    for (size_t i = start; i < tool->print_length && used < 16U
+         && ((tool->print[i] >= '0' && tool->print[i] <= '9')
+             || tool->print[i] == '.' || tool->print[i] == '+'); ++i) {
+        out[used] = tool->print[i];
+        used++;
+    }
+    out[used] = '\0';
+    for (size_t i = 0U; i < 4U && out[i] >= '0' && out[i] <= '9'; ++i) {
+        number = number * 10U + (unsigned)(out[i] - '0');
+    }
+    if (number == 0U) {
+        return tool_error(s, CP_STATUS_ENV, "invalid_simulator",
+                          "The program does not state a version of ngspice.");
+    }
+    return (bool)(number == (unsigned)CP_SIMULATE_TESTED_NGSPICE
+        || cp_sim_add_note(&s->report, "solver_version_not_tested",
+            "Copperline is tested with ngspice 42. Another version can give other values and other messages."));
+}
+
+/* ngspice reads start files from the directory of its scripts and from the
+ * home directory, and it runs each command in them. The variable names a
+ * directory that does not exist, and the option -n skips the other file. */
+bool cp_simulate_environment(CpSimulation *s)
+{
+    CpError *error = &s->report.error;
+    char scripts[CP_PATH_CAP];
+    return (bool)(cp_sim_stage_path(&s->stage, "no-scripts", scripts, error)
+        && cp_sim_env_set(&s->environment, "SPICE_SCRIPTS", scripts, error)
+        && cp_sim_env_set(&s->environment, "SPICE_LIB_DIR", NULL, error)
+        && cp_sim_env_set(&s->environment, "SPICE_ASCIIRAWFILE", "1", error)
+        && cp_sim_env_set(&s->environment, "LC_ALL", "C", error));
+}
+
+bool cp_simulate_solver(CpSimulation *s)
+{
+    /* The other program of Windows opens a window. */
+    const char *program = cp_platform_is_absolute("C:\\") ? "ngspice_con"
+                                                          : "ngspice";
+    if (!cp_sim_tool_find(&s->tool, "COPPERLINE_NGSPICE", program,
+                          &s->report.error)) {
+        return false;
+    }
+    (void)cp_copy(s->report.solver_path, sizeof s->report.solver_path,
+                  s->tool.path);
+    const char *const argv[] = {s->tool.path, "--version", NULL};
+    const CpSpawnResult result = cp_sim_tool_run(&s->tool, argv,
+                                                 s->project_root);
+    if (result == CP_SPAWN_TIMEOUT) {
+        return tool_error(s, CP_STATUS_TIMEOUT, "simulator_timeout",
+                          "ngspice did not state its version in time.");
+    }
+    return result == CP_SPAWN_OK ? read_version(s)
+        : tool_error(s, CP_STATUS_ENV, "invalid_simulator",
+                     "ngspice cannot be started, or it does not state its version.");
+}
+
+/* Files of a run */
+
+static bool make_name(char out[CP_NAME_CAP], size_t run, const char *end)
+{
+    CpText text;
+    cp_text_init(&text, out, CP_NAME_CAP);
+    cp_text_add(&text, "run-");
+    cp_text_uint(&text, (unsigned long long)run + 1ULL);
+    cp_text_add(&text, end);
+    return (bool)!text.failed;
+}
+
+/* Keep a file of ngspice with its hash. A file that is too large to read is
+ * removed, so that each file of the evidence has a hash. */
+static bool keep_file(CpSimulation *s, size_t run, const char *role, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *name, char *text, size_t cap, size_t *length,
+                      CpSimRead *status)
+{
+    CpSimFile file;
+    *status = cp_sim_stage_read(&s->stage, name, text, cap, length);
+    if (*status == CP_SIM_READ_OK) {
+        return (bool)((cp_sim_file_make(&file, role, name, text, *length)
+                       && cp_sim_add_file(&s->report.runs[run], &file))
+                      || internal(s, "A file of a run cannot be recorded."));
+    }
+    text[0] = '\0';
+    *length = 0U;
+    return (bool)(*status == CP_SIM_READ_MISSING
+                  || cp_platform_unlink_at(&s->stage.root, name)
+                  || internal(s, "A file of ngspice cannot be read or removed."));
+}
+
+/* Result */
+
+static void stop(CpSimulation *s, size_t run, CpSimReason reason,
+                 const char *detail)
+{
+    cp_sim_stop(&s->report, run, reason, detail);
+}
+
+/* True if ngspice ended by itself with 0. */
+static bool ended(CpSimulation *s, size_t run, CpSpawnResult result, // NOLINT(bugprone-easily-swappable-parameters)
+                  size_t log_length)
+{
+    char detail[CP_SIM_DETAIL_CAP];
+    switch (result) {
+    case CP_SPAWN_OK:
+        return true;
+    case CP_SPAWN_EXIT: {
+        const CpSimReason reason = find_cause(s->log, log_length,
+            CP_SIM_REASON_TOOL_FAILURE, detail);
+        stop(s, run, reason, detail[0] != '\0' ? detail
+            : "ngspice ended with an error. Read its log.");
+        return false;
+    }
+    case CP_SPAWN_TIMEOUT:
+        stop(s, run, CP_SIM_REASON_TIMEOUT,
+             "ngspice did not end before the time limit.");
+        return false;
+    case CP_SPAWN_TOO_LARGE:
+        stop(s, run, CP_SIM_REASON_OUTPUT_LIMIT,
+             "ngspice printed more text than the documented limit.");
+        return false;
+    case CP_SPAWN_FAILED:
+    default:
+        stop(s, run, CP_SIM_REASON_TOOL_FAILURE,
+             "ngspice cannot be started or controlled.");
+        return false;
+    }
+}
+
+static bool raw_present(CpSimulation *s, size_t run, CpSimRead status, // NOLINT(bugprone-easily-swappable-parameters)
+                        size_t log_length)
+{
+    char detail[CP_SIM_DETAIL_CAP];
+    if (status == CP_SIM_READ_OK) {
+        return true;
+    }
+    if (status == CP_SIM_READ_LIMIT) {
+        stop(s, run, CP_SIM_REASON_OUTPUT_LIMIT,
+             "The result file is larger than the documented limit.");
+        return false;
+    }
+    const CpSimReason reason = find_cause(s->log, log_length,
+        CP_SIM_REASON_TOOL_FAILURE, detail);
+    stop(s, run, reason, detail[0] != '\0' ? detail
+        : "ngspice ended without an error, but it wrote no result file.");
+    return false;
+}
+
+static bool wave_ok(CpSimulation *s, size_t run, CpRawStatus status, // NOLINT(bugprone-easily-swappable-parameters)
+                    size_t log_length)
+{
+    char detail[CP_SIM_DETAIL_CAP];
+    CpSimReason reason = CP_SIM_REASON_TOOL_FAILURE;
+    const char *text = "The result file of ngspice is damaged.";
+    switch (status) {
+    case CP_RAW_OK:
+        return true;
+    case CP_RAW_EMPTY:
+        reason = find_cause(s->log, log_length, CP_SIM_REASON_NOT_CONVERGED,
+                            detail);
+        text = detail[0] != '\0' ? detail : "The analysis gave no point.";
+        break;
+    case CP_RAW_MISSING_VARIABLE:
+        text = "The result file does not have the measured variable.";
+        break;
+    case CP_RAW_LIMIT:
+        reason = CP_SIM_REASON_OUTPUT_LIMIT;
+        text = "The result has more points than the documented limit.";
+        break;
+    case CP_RAW_NOT_FINITE:
+        reason = CP_SIM_REASON_INVALID_VALUE;
+        text = "The result has a value that is not a finite number.";
+        break;
+    case CP_RAW_MALFORMED:
+    default:
+        break;
+    }
+    stop(s, run, reason, text);
+    return false;
+}
+
+/* The time that a measurement covers if the bench does not state it. */
+static double last_x(const CpBenchTest *test, const CpSimRun *run)
+{
+    double value = 0.0;
+    return cp_bench_value(&test->stop, run, &value) ? value : 0.0;
+}
+
+static CpSpiceMeasure measure_of(const CpBenchTest *test, const CpSimRun *run)
+{
+    const CpBenchMeasure *m = &test->measure;
+    CpSpiceMeasure out = {m->function, m->rising, 0.0, 0.0, 0.0, 0.0, 0.0};
+    (void)cp_bench_value(&m->level, run, &out.level);
+    (void)cp_bench_value(&m->to_level, run, &out.to_level);
+    (void)cp_bench_value(&m->at, run, &out.at);
+    if (test->analysis == CP_BENCH_AC) {
+        (void)cp_bench_value(&test->start, run, &out.start);
+    } else {
+        (void)cp_bench_value(&m->start, run, &out.start);
+    }
+    if (test->analysis == CP_BENCH_AC
+        || !cp_bench_value(&m->stop, run, &out.stop)) {
+        out.stop = last_x(test, run);
+    }
+    return out;
+}
+
+static void judge(CpSimulation *s, size_t run, const CpBenchTest *test)
+{
+    double value = 0.0;
+    const CpSpiceMeasure measure = measure_of(test, &s->report.runs[run]);
+    switch (cp_spice_measure(&s->wave, &measure, &value)) {
+    case CP_MEASURE_OK:
+        cp_sim_judge(&s->report, run, value);
+        break;
+    case CP_MEASURE_NO_EVENT:
+        cp_sim_event_missing(&s->report, run, value);
+        break;
+    case CP_MEASURE_SHORT:
+        stop(s, run, CP_SIM_REASON_NOT_CONVERGED,
+             "The result ends before the end of the analysis.");
+        break;
+    case CP_MEASURE_INVALID:
+    default:
+        stop(s, run, CP_SIM_REASON_INVALID_VALUE,
+             "The measurement has no value for this result.");
+        break;
+    }
+}
+
+static bool examine(CpSimulation *s, size_t run, const Names *names,
+                    CpSpawnResult result)
+{
+    const CpBenchTest *test = &s->bench.tests[s->report.runs[run].test];
+    size_t log_length = 0U;
+    size_t raw_length = 0U;
+    CpSimRead status = CP_SIM_READ_FAILED;
+    CpDeckNames variables;
+    if (!keep_file(s, run, "log", names->log, s->log, sizeof s->log,
+                   &log_length, &status)
+        || !keep_file(s, run, "raw", names->raw, s->check.text,
+                      sizeof s->check.text, &raw_length, &status)) {
+        return false;
+    }
+    if (!ended(s, run, result, log_length)
+        || !raw_present(s, run, status, log_length)) {
+        return true;
+    }
+    if (!cp_deck_names(&s->bench, &s->circuit, test, &variables,
+                       &s->report.error)) {
+        return internal(s, "The measured variable cannot be named.");
+    }
+    const CpRawRequest request = {test->analysis, variables.plus,
+        variables.has_minus ? variables.minus : NULL};
+    if (wave_ok(s, run, cp_spice_raw_read(s->check.text, raw_length, &request,
+                                          &s->wave), log_length)) {
+        judge(s, run, test);
+    }
+    return true;
+}
+
+static bool store_deck(CpSimulation *s, size_t run, const char *name)
+{
+    CpSimFile file;
+    CpError *error = &s->report.error;
+    size_t length = 0U;
+    const CpBenchTest *test = &s->bench.tests[s->report.runs[run].test];
+    return (bool)((cp_deck_write(&s->bench, &s->circuit, &s->library, test,
+                                 &s->report.runs[run], s->deck, sizeof s->deck,
+                                 &length, error)
+                   && cp_sim_stage_store(&s->stage, name, s->deck, length,
+                                         error)
+                   && cp_sim_file_make(&file, "input", name, s->deck, length)
+                   && cp_sim_add_file(&s->report.runs[run], &file))
+                  || internal(s, "The input of ngspice cannot be written."));
+}
+
+bool cp_simulate_run(CpSimulation *s, size_t run)
+{
+    Names names;
+    char deck[CP_PATH_CAP];
+    char raw[CP_PATH_CAP];
+    char log[CP_PATH_CAP];
+    CpError *error = &s->report.error;
+    if (!make_name(names.deck, run, ".cir") || !make_name(names.raw, run, ".raw")
+        || !make_name(names.log, run, ".log")
+        || !store_deck(s, run, names.deck)
+        || !cp_sim_stage_path(&s->stage, names.deck, deck, error)
+        || !cp_sim_stage_path(&s->stage, names.raw, raw, error)
+        || !cp_sim_stage_path(&s->stage, names.log, log, error)) {
+        return false;
+    }
+    /* -n: no start file of the user. -b: no terminal. */
+    const char *const argv[] = {s->tool.path, "-n", "-b", "-r", raw, "-o", log,
+                                deck, NULL};
+    return examine(s, run, &names,
+                   cp_sim_tool_run(&s->tool, argv, s->project_root));
+}

@@ -116,6 +116,11 @@ CpStatus cp_check_run(const CpCheckRequest *request, CpContext *context,
 /* Read a project with KiCad and state it as an expectation. */
 CpStatus cp_check_baseline(const CpCheckRequest *request, CpContext *context,
                            CpCheck *check);
+/* Read only the netlist of a project. After success, sides[0] has the digest
+ * and the parts with their nets, text has the exported netlist and its null
+ * byte, and kicad.tool is the KiCad that exported it. */
+CpStatus cp_check_netlist(const CpCheckRequest *request, CpContext *context,
+                          CpCheck *check);
 
 /* Steps of a side, in check_side.c. */
 bool cp_side_copy(CpCheck *check, CpCheckSide *side, const char *project,

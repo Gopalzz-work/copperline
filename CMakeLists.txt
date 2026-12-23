@@ -131,6 +131,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/spice_bind.c
   engine/src/spice_deck.c
   engine/src/simulate.c
+  engine/src/simulate_run.c
   engine/src/simulate_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
