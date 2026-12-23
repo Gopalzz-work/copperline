@@ -12,7 +12,14 @@ enum {
 
 /* A place is good enough if no other one is higher by more than this part. */
 static const double margin = 0.05;
-/* The density at the end of a thin slot rises with this power of the distance. No
+/* Large squares can hide a part of the density at a corner. So a place with this part
+ * of the highest one also gets smaller squares if its density rises. */
+static const double hidden_part = 0.8;
+static const double least_rise = 1.2;
+/* If the first network has less than this part of the density of the second one, there
+ * can be a slit in the copper that is closed in the first network. */
+static const double closed_part = 0.5;
+/* The density at the end of a narrow slit rises with this power of the distance. No
  * other edge of the copper has a higher one. At a pad it can be higher, but there
  * the squares are already smaller than the pad. */
 static const double steepest = 0.5;
@@ -163,7 +170,8 @@ static double extend(double here, double around, double levels) // NOLINT(bugpro
 /* The density that the window could have in a leaf that is too large for it. An
  * error at the edge of the copper raises only one of the networks, but an inner
  * corner raises both. A leaf that is larger than the window or only partly copper
- * can hide a corner from one of them, so there the higher one counts. */
+ * can hide a corner from one of them, and the first network can close a narrow slit.
+ * So the higher one counts there. */
 static double reach_of(const CpSheetWork *work, uint32_t leaf)
 {
     const int32_t size = cp_tree_size(&work->tree, leaf);
@@ -176,7 +184,7 @@ static double reach_of(const CpSheetWork *work, uint32_t leaf)
     const double worst = mean_of(&work->tiles[leaf], CP_SHEET_WORST);
     const double best_around = mean_of(&work->tiles[block], CP_SHEET_BEST);
     const double worst_around = mean_of(&work->tiles[block], CP_SHEET_WORST);
-    if (size > work->window_nm || !(worst > 0.0)) {
+    if (size > work->window_nm || !(worst > 0.0) || best < closed_part * worst) {
         return fmax(extend(best, best_around, levels), extend(worst, worst_around, levels));
     }
     return extend(0.5 * (best + worst), 0.5 * (best_around + worst_around), levels);
@@ -223,12 +231,22 @@ static bool is_settled(const CpSheetWork *work, const CpSheetSpots *spots, uint3
                   && distance_to(&work->tree, leaf, spots->last) < 2 * size * (int64_t)GRADE);
 }
 
+/* True if smaller squares are necessary at a leaf. reach is the density that the
+ * window could have there, and highest is the highest one that is known. */
+static bool is_doubtful(const CpSheetWork *work, uint32_t leaf, double reach, double highest) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const CpSheetTile *tile = &work->tiles[leaf];
+    const double mean = fmax(mean_of(tile, CP_SHEET_BEST), mean_of(tile, CP_SHEET_WORST));
+    return (bool)(reach > (1.0 + margin) * highest
+                  || (reach > hidden_part * highest && reach > least_rise * mean));
+}
+
 /* Find the highest density that the window could have in a leaf that is too large
  * for it. Return the leaf with the highest one that no place covers. */
-static uint32_t find_rough(const CpSheetWork *work, const CpSheetSpots *spots, double limit,
+static uint32_t find_rough(const CpSheetWork *work, const CpSheetSpots *spots, double known,
                            double *reach)
 {
-    double highest = limit;
+    double highest = 0.0;
     uint32_t leaf = CP_TREE_NONE;
     for (uint32_t i = 0U; i < work->tree.count; ++i) {
         if (!cp_tree_leaf(&work->tree, i) || !(work->tiles[i].flow[CP_SHEET_BEST] > 0.0)
@@ -238,7 +256,7 @@ static uint32_t find_rough(const CpSheetWork *work, const CpSheetSpots *spots, d
         }
         const double here = reach_of(work, i);
         *reach = fmax(*reach, here);
-        if (here > highest && !is_covered(work, spots, i)) {
+        if (here > highest && is_doubtful(work, i, here, known) && !is_covered(work, spots, i)) {
             highest = here;
             leaf = i;
         }
@@ -251,7 +269,7 @@ static void find_spots(const CpSheetWork *work, CpSheetPeak *peak, CpSheetSpots 
 {
     double reach = 0.0;
     for (int i = 0; i + 1 < CP_SHEET_SPOTS; ++i) {
-        const uint32_t leaf = find_rough(work, spots, (1.0 + margin) * peak->high, &reach);
+        const uint32_t leaf = find_rough(work, spots, peak->high, &reach);
         if (leaf == CP_TREE_NONE) {
             break;
         }
@@ -346,8 +364,13 @@ void cp_peak_find(CpSheetWork *work, uint32_t layer, CpSheetPeak *peak)
         spots->count = 1U;
     }
     find_spots(work, peak, spots);
-    peak->settled = (bool)(is_fine(work, peak->at) && is_fine(work, spots->top)
-                           && is_known(work, spots));
+    const bool fine = is_fine(work, peak->at);
+    peak->settled = (bool)(fine && is_fine(work, spots->top) && is_known(work, spots));
+    if (!peak->settled && spots->count == 0U) {
+        /* The density does not rise there, but its window needs smaller squares too. */
+        spots->at[0] = fine ? spots->top : peak->at;
+        spots->count = 1U;
+    }
 }
 
 /* Divide the squares that are too large for one place, one time. */

@@ -38,6 +38,10 @@ copperline_part(calc_current
       engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-parts-tests
     FILES engine/tests/test_calc_copper_parts.c
+  PROGRAM copperline-calc-copper-slits-tests
+    FILES
+      engine/tests/test_calc_copper_slits.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-heat-tests
     FILES
       engine/tests/test_calc_heat.c
@@ -69,6 +73,9 @@ copperline_part(calc_current
     TIMEOUT 60
   CASE unit_calc_copper_parts
     RUN copperline-calc-copper-parts-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_slits
+    RUN copperline-calc-copper-slits-tests
     TIMEOUT 60
   CASE unit_calc_heat
     RUN copperline-calc-heat-tests

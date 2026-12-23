@@ -57,7 +57,7 @@ The squares at the start are larger than most gaps in the copper. The first netw
 
 The solver calculates the difference in two ways: from the powers of the full networks, and as a sum over all triangles. If they do not agree, the result is NOT CHECKED. The limit is 1e-6 of the power, or 2e-3 if the drawing has the heat of a current as squares. If the power of the first network is higher than that of the second one, the result is also NOT CHECKED. The solver also stops with NOT CHECKED if a terminal has no copper path, if one of its pads has no copper, if there is copper on a layer without data, or if the only path is thinner than the edge tolerance.
 
-The memory of the solver (`CpSheetWork`, about 130 MB) comes from the caller. It has room for 131072 squares and 262144 nodes. A drawing that fills it takes 10 to 30 seconds. A board with 4 layers and many tracks can fill this memory, and its range is then wide. For the measured board below, the range of the hottest place is 53 % of its temperature rise, and the range of a transistor pad is 60 %.
+The memory of the solver (`CpSheetWork`, about 130 MB) comes from the caller. It has room for 131072 squares and 262144 nodes. A drawing that fills it takes 10 to 30 seconds. A board with 4 layers and many tracks can fill this memory, and its range is then wide. For the measured board below, the range of the hottest place is 50 % of its temperature rise, and the range of a transistor pad is 59 %.
 
 ## The highest current density
 
@@ -74,6 +74,7 @@ The range goes from the highest lower value to the highest upper value of all wi
 - If other copper of the net is in the same window, the result is the mean of both. A thin track with little current can then be hidden by a wide track beside it. Use a window that is smaller than the distance between the tracks.
 - The range includes 7 % for the position, the angle and the size of the squares.
 - A small neck can have less power than the range of the total power. In large squares, the first network then shows a density that is too low, and the neck can stay hidden. Use a smaller `target` if a net has long tracks and also small necks.
+- The first network closes a slit that is narrower than its squares. The upper value then comes from the second network and is right, but the lower value can be much too low. In the drawings with slits below, the upper value is up to 20 times the lower one.
 
 The tests compare the density with values that do not come from this solver:
 
@@ -83,10 +84,16 @@ The tests compare the density with values that do not come from this solver:
 | A neck of half the window, 1/5 of the window wide | 0.660 of the density in the neck, from finite differences |
 | Two necks of 1/10 and 1/8 of the window with wide copper between them, 1/20 of the window wide | 0.305 and 0.350 of the density in the necks, from finite differences |
 | A track with a square bend, for windows of 1/500, 1/10 and 3/10 of its width | 9.525, 2.596 and 1.807 times the density in the track, from a conformal map |
+| Two slits with nearly the same depth in the edge of a track, 0.15 to 0.35 of the window wide | The formula for the end of a crack |
+| A track with a square bend and a neck behind it | The higher one of the two exact values |
 
-At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map.
+At a square bend, the density near the inner corner is 0.7515 (w / r)^(1/3) times the density in a track of the width w, where r is the distance from the corner. The highest mean in a window follows from an integral of this map. At the end of a narrow slit with the depth d in the edge of a track of the width w, the density is the density in the track times sqrt((w / (pi r)) tan(pi d / (2 w))). The highest mean in a window of the side s is 1.992 times this value for r = s.
 
-We also compared the solver with itself in smaller squares. This shows only the effect of the size of the squares. We made 201 random drawings of turned tracks with 2 to 5 bends and calculated them with a target of 20 %, 4 % and 0.4 %. In three of them, the two pads touch, so they have no result. In 394 of the other 396 comparisons, the range contains the middle value of the finest solution. In the last two, the range ends 1.5 % and 2.6 % below that value.
+We also made 800 random drawings with 2 to 5 slits in the edge of a track. The slits are 0.1 to 0.4 windows wide, and the targets are 20 % and 30 %. All 800 ranges contain the value from the formula.
+
+We also compared the solver with itself in smaller squares. This shows only the effect of the size of the squares. We made 201 random drawings of turned tracks with 2 to 5 bends and calculated them with a target of 20 %, 4 % and 0.4 %. In all 402 comparisons, the range contains the middle value of the finest solution. We also made 390 drawings with 3 to 6 steps and slits, 0.08 to 2 mm wide, in the edge of a plane. They have a window of 0.05 mm and targets of 30 %, 20 %, 10 % and 1 %. In all 1170 comparisons, the range contains the middle value of the finest solution.
+
+For the voltage drop, 60 random winding tracks have a comparison with an exact answer: the squares of the straight parts, and 0.5589 squares for each corner. They have 2 to 5 arms, with a distance of 0.08 to 1.5 times the width of the track. All 120 ranges contain this answer. The widest range goes from 0.91 to 1.13 of it.
 
 ## Published examples
 
@@ -128,16 +135,16 @@ Two TI reference designs have layout files and published measurements. Their lic
 
 | Board and quantity | Predicted | Calculated range | Published | Error |
 | --- | --- | --- | --- | --- |
-| [TIDA-020065](https://www.ti.com/tool/TIDA-020065), 30 A, hottest place | 71.4 degC | 59.0 to 83.8 degC | 75.5 degC | -4.1 K |
-| 30 A, marked spot | 56.8 degC | 38.5 to 75.1 degC | 54.6 degC | +2.2 K |
-| 25 A, hottest place | 57.2 degC | 48.6 to 65.8 degC | 57.6 degC | -0.4 K |
-| 25 A, marked spot | 47.6 degC | 35.1 to 60.0 degC | 44.6 degC | +3.0 K |
-| [TIDA-00795](https://www.ti.com/tool/TIDA-00795), 30 A, test point TP2 to T2, with a shunt | 49.3 mV | 47.1 to 51.5 mV | 50 mV, in steps of 10 mV | -0.7 mV |
-| The same as a resistance, from 5 A to 30 A | 1.64 mohm | 1.57 to 1.72 mohm | 1.82 mohm, +-0.09 | -10 % |
+| [TIDA-020065](https://www.ti.com/tool/TIDA-020065), 30 A, hottest place | 71.2 degC | 59.6 to 82.8 degC | 75.5 degC | -4.3 K |
+| 30 A, marked spot | 56.5 degC | 38.6 to 74.5 degC | 54.6 degC | +1.9 K |
+| 25 A, hottest place | 57.1 degC | 49.1 to 65.1 degC | 57.6 degC | -0.5 K |
+| 25 A, marked spot | 47.4 degC | 35.4 to 59.3 degC | 44.6 degC | +2.8 K |
+| [TIDA-00795](https://www.ti.com/tool/TIDA-00795), 30 A, test point TP2 to T2, with a shunt | 49.3 mV | 47.2 to 51.4 mV | 50 mV, in steps of 10 mV | -0.7 mV |
+| The same as a resistance, from 5 A to 30 A | 1.64 mohm | 1.57 to 1.71 mohm | 1.82 mohm, +-0.09 | -10 % |
 | Both boards, voltage drop of the copper alone | 0.41 to 0.64 mohm for TIDA-00795 | - | Not published | NOT CHECKED |
 | TIDA-00795, temperature | - | - | Not published | NOT CHECKED |
 
-The predictions use the middle of each input range. For the temperatures, the range of the solver is for these inputs only. It is much wider than the errors, so an error of 0.4 K does not show an accuracy of 0.4 K. The ranges of the voltage and the resistance include the tolerances of the copper, but not that of the shunt. The published resistance is above this range. TI does not publish some inputs. We assumed them: the coefficient of the lower side (5 to 12 W/(m2 K)), the power of the transistors (from their data sheet) and no heat in the connectors. With all tolerances, the range for the hottest place at 30 A is 41 to 134 degC. It contains the published value, but it shows that the cooling must be known better for a decision.
+The predictions use the middle of each input range. For the temperatures, the range of the solver is for these inputs only. It is much wider than the errors, so an error of 0.5 K does not show an accuracy of 0.5 K. The ranges of the voltage and the resistance include the tolerances of the copper, but not that of the shunt. The published resistance is above this range. TI does not publish some inputs. We assumed them: the coefficient of the lower side (5 to 12 W/(m2 K)), the power of the transistors (from their data sheet) and no heat in the connectors. With all tolerances, the range for the hottest place at 30 A is 43 to 128 degC. It contains the published value, but it shows that the cooling must be known better for a decision.
 
 ## Limits
 
