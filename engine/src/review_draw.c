@@ -1,0 +1,176 @@
+#include <string.h>
+#include "review.h"
+#include "schem_symbol.h"
+#include "text.h"
+
+/* The drawings that KiCad makes, one for each use of a sheet, in black on
+ * white. The review adds the draft mark in the margin and nothing else, so the
+ * drawing is what KiCad has. */
+
+static const char folder[] = "review";
+
+static bool refuse(CpReview *r, const char *reason, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    CpError *error = &r->check.error;
+    if (error->status == CP_STATUS_OK) {
+        cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", reason,
+            message,
+            "Open the project in the selected KiCad and check that it can plot each sheet. Give each sheet its own name.");
+    }
+    return false;
+}
+
+/* KiCad names a drawing after the project and the names of the sheets above. */
+static bool drawing_name(const CpReview *r, size_t instance,
+                         char out[CP_PATH_CAP])
+{
+    const char *place = cp_review_word(r, r->instances[instance].place);
+    CpText text;
+    cp_text_init(&text, out, CP_PATH_CAP);
+    cp_text_add(&text, r->project);
+    for (size_t i = 0U; place[i] != '\0'; ++i) {
+        if (place[i] == '/' && place[i + 1U] == '\0') {
+            break;
+        }
+        const char *next = place[i] == '/' ? "-" : &place[i];
+        cp_text_char(&text, next[0]);
+    }
+    cp_text_add(&text, ".svg");
+    return (bool)!text.failed;
+}
+
+bool cp_review_read_drawing(CpReview *review, size_t instance, size_t *length)
+{
+    CpCheck *c = &review->check;
+    char root[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    char name[CP_PATH_CAP];
+    if (!drawing_name(review, instance, name)
+        || !cp_kicad_path(&c->kicad, folder, root, &c->error)
+        || !cp_path_join(path, root, name)
+        || cp_project_read_bounded(root, path, c->text, sizeof c->text - 1U,
+                                   length) != CP_READ_OK
+        || !cp_kicad_drawing_complete(c->text, *length)) {
+        return refuse(review, "drawings_partial",
+            "KiCad did not write one complete drawing for each sheet.");
+    }
+    *length = cp_kicad_drawing_settle(c->text, *length);
+    return true;
+}
+
+static bool hex_digit(char c, unsigned *value)
+{
+    if (c >= '0' && c <= '9') {
+        *value = (unsigned)(c - '0');
+    } else if (c >= 'A' && c <= 'F') {
+        *value = (unsigned)(c - 'A') + 10U;
+    } else if (c >= 'a' && c <= 'f') {
+        *value = (unsigned)(c - 'a') + 10U;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* Black, white and each grey have three equal parts. */
+static bool is_grey(const char *colour)
+{
+    unsigned digits[6] = {0U};
+    for (size_t i = 0U; i < 6U; ++i) {
+        if (!hex_digit(colour[i], &digits[i])) {
+            return false;
+        }
+    }
+    return (bool)(digits[0] == digits[2] && digits[2] == digits[4]
+                  && digits[1] == digits[3] && digits[3] == digits[5]);
+}
+
+static bool all_grey(const char *text, size_t length, const char *mark)
+{
+    const char *found = strstr(text, mark);
+    while (found != NULL) {
+        const size_t at = (size_t)(found - text) + strlen(mark);
+        if (at + 6U > length || !is_grey(&text[at])) {
+            return false;
+        }
+        found = strstr(&text[at], mark);
+    }
+    return true;
+}
+
+bool cp_review_is_monochrome(const char *text, size_t length)
+{
+    static const char *const marks[] = {"fill:#", "stroke:#"};
+    if (strstr(text, "<image") != NULL) {
+        return false;
+    }
+    bool good = true;
+    for (size_t i = 0U; i < sizeof marks / sizeof marks[0]; ++i) {
+        good = (bool)(good && all_grey(text, length, marks[i]));
+    }
+    return good;
+}
+
+bool cp_review_draw(CpReview *review)
+{
+    CpCheck *c = &review->check;
+    review->drawn = 0U;
+    review->drawn_monochrome = true;
+    for (size_t i = 0U; i < review->instance_count; ++i) {
+        review->instances[i].drawn = false;
+        review->instances[i].monochrome = false;
+    }
+    if (!cp_kicad_draw_review(&c->kicad, c->sides[0].schematic, folder,
+                              &c->error)) {
+        return false;
+    }
+    bool good = true;
+    for (size_t i = 0U; i < review->instance_count; ++i) {
+        CpRvInstance *instance = &review->instances[i];
+        size_t length = 0U;
+        /* KiCad draws an empty page for a sheet without a file. The broken
+         * link is an error already. */
+        if (review->files[instance->file].missing) {
+            continue;
+        }
+        if (!cp_review_read_drawing(review, i, &length)) {
+            good = false;
+            continue;
+        }
+        instance->monochrome = cp_review_is_monochrome(c->text, length);
+        review->drawn_monochrome = (bool)(review->drawn_monochrome
+                                          && instance->monochrome);
+        cp_symbol_hash(c->text, length, instance->hash);
+        instance->drawn = true;
+        review->drawn++;
+    }
+    return good;
+}
+
+/* The draft mark is in the top margin and the digest is in the bottom one. */
+void cp_review_drawing(const CpReview *review, size_t instance,
+                       const char *text, size_t length, CpSink *sink)
+{
+    static const char tail[] = "</svg>";
+    const CpRvFile *file = &review->files[review->instances[instance].file];
+    size_t end = length;
+    while (end >= sizeof tail - 1U
+           && strncmp(&text[end - (sizeof tail - 1U)], tail, sizeof tail - 1U)
+               != 0) {
+        end--;
+    }
+    end = end >= sizeof tail - 1U ? end - (sizeof tail - 1U) : length;
+    char bottom[24];
+    CpText number;
+    cp_text_init(&number, bottom, sizeof bottom);
+    cp_text_uint(&number, (unsigned long long)(file->height / 1000000));
+    cp_sink_bytes(sink, text, end);
+    cp_sink_text(sink, "<g id=\"copperline-draft\" font-family=\"sans-serif\" "
+                       "font-size=\"3\" fill=\"#000000\">\n"
+                       "<text x=\"12\" y=\"7\">DRAFT, NOT APPROVED</text>\n"
+                       "<text x=\"12\" y=\"");
+    cp_sink_text(sink, bottom);
+    cp_sink_text(sink, "\" dy=\"-4\">Copperline review of ");
+    cp_sink_text(sink, review->digest);
+    cp_sink_text(sink, "</text>\n</g>\n</svg>\n");
+}

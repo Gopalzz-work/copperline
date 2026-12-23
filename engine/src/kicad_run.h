@@ -72,6 +72,10 @@ bool cp_kicad_rules(CpKicadRun *run, const char *schematic, const char *name,
 /* Draw each sheet to a new directory. */
 bool cp_kicad_draw(CpKicadRun *run, const char *schematic, const char *name,
                    CpError *error);
+/* Draw each sheet in black on white for a review, with an arc where two wires
+ * cross without a connection. */
+bool cp_kicad_draw_review(CpKicadRun *run, const char *schematic,
+                          const char *name, CpError *error);
 /* Save one sheet file again in the format of this KiCad. */
 bool cp_kicad_resave(CpKicadRun *run, const char *file, CpError *error);
 
