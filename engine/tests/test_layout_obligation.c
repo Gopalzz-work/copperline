@@ -3943,7 +3943,8 @@ static void test_two_parts(void)
 }
 
 /* The flags again, so that a change of the table alone fails. For example, an
- * agent can remove an obligation of a rule that is not mandatory. An M is mandatory, K needs KiCad, B is for the board, N permits none found. */
+ * agent can remove an obligation of a rule that is not mandatory. An M is
+ * mandatory, K needs KiCad, B is for the board, N permits none found. */
 static void test_rule_flags(void)
 {
     static const char *const flags[CP_OBL_RULE_COUNT] = {
