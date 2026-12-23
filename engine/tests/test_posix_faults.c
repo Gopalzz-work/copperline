@@ -29,7 +29,7 @@ void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_miss_group_kills(unsigned count);
-void cp_test_delay_end(unsigned count, unsigned check_ms);
+void cp_test_delay_end(unsigned late_ms, unsigned check_ms);
 void cp_test_fail_limits(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -4685,11 +4685,11 @@ static int run_transaction_files_test(void)
 static int run_late_end_test(void)
 {
     static const struct {
-        unsigned checks;
+        unsigned late_ms;
         unsigned check_ms;
         CpSpawnResult result;
-    } cases[] = {{100U, 0U, CP_SPAWN_TIMEOUT}, {1000U, 0U, CP_SPAWN_TIMEOUT},
-                 {1000000U, 10U, CP_SPAWN_FAILED}};
+    } cases[] = {{200U, 0U, CP_SPAWN_TIMEOUT}, {2100U, 0U, CP_SPAWN_TIMEOUT},
+                 {60000U, 10U, CP_SPAWN_FAILED}};
     const char *const argv[] = {"/bin/sh", "-c", "sleep 30", NULL};
     int failures = 0;
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -4699,7 +4699,7 @@ static int run_late_end_test(void)
         uint64_t start = 0U;
         uint64_t end = 0U;
         failures += check_bool(cp_platform_clock_ms(&start), "late end", "start");
-        cp_test_delay_end(cases[i].checks, cases[i].check_ms);
+        cp_test_delay_end(cases[i].late_ms, cases[i].check_ms);
         const CpSpawnResult result = cp_platform_spawn_capture(argv, 100U, NULL,
             NULL, text, sizeof text, &length, &code);
         cp_test_delay_end(0U, 0U);

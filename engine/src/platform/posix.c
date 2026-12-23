@@ -55,7 +55,7 @@ static unsigned cp_test_file_read_failures; // NOLINT(cppcoreguidelines-avoid-no
 static unsigned cp_test_flush_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_missed_group_kills; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_late_end_ms; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static unsigned cp_test_late_ends; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint64_t cp_test_late_until; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_failed_limits; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static unsigned cp_test_file_close_failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -81,14 +81,16 @@ void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_fail_limits(unsigned count);
 void cp_test_miss_group_kills(unsigned count);
-void cp_test_delay_end(unsigned count, unsigned check_ms);
+void cp_test_delay_end(unsigned late_ms, unsigned check_ms);
 
-/* The next checks find that the child still runs, as on a machine that stalls.
- * Each of them needs this time more. */
-void cp_test_delay_end(unsigned count, unsigned check_ms) // NOLINT(bugprone-easily-swappable-parameters)
+/* For late_ms, each check finds that the child still runs, as on a machine that
+ * stalls, and needs check_ms more. 0 is no delay. */
+void cp_test_delay_end(unsigned late_ms, unsigned check_ms) // NOLINT(bugprone-easily-swappable-parameters)
 {
     cp_test_late_end_ms = check_ms;
-    cp_test_late_ends = count;
+    uint64_t now = 0U;
+    cp_test_late_until = late_ms > 0U && cp_platform_clock_ms(&now)
+        ? now + (uint64_t)late_ms : 0U;
 }
 
 void cp_test_fail_limits(unsigned count)
@@ -227,7 +229,7 @@ void cp_test_reset_faults(void)
     cp_test_missed_group_kills = 0U;
     cp_test_flush_failures = 0U;
     cp_test_failed_limits = 0U;
-    cp_test_late_ends = 0U;
+    cp_test_late_until = 0U;
 }
 
 void cp_test_fail_next_flush(void)
@@ -2574,8 +2576,9 @@ static int child_ended(pid_t pid)
 {
     siginfo_t info = {0};
 #ifdef COPPERLINE_TEST_FAULTS
-    if (cp_test_late_ends > 0U) {
-        cp_test_late_ends--;
+    uint64_t now = 0U;
+    if (cp_test_late_until > 0U && cp_platform_clock_ms(&now)
+        && now < cp_test_late_until) {
         cp_platform_sleep_ms(cp_test_late_end_ms);
         return 0;
     }
