@@ -23,6 +23,8 @@ enum {
     CP_OBL_MAX_DECISIONS = 4096,
     CP_OBL_OBJECTS_EACH = 64,
     CP_OBL_LIMITS_EACH = 8,
+    CP_OBL_MAX_INPUTS = 2048,
+    CP_OBL_INPUTS_EACH = 4,
     CP_OBL_TEXT_CAP = 256,
     CP_OBL_UUID_CAP = 40,
     CP_OBL_PIN_CAP = 32,
@@ -51,11 +53,14 @@ typedef enum {
     CP_OBL_VOLTAGE = 6,     /* V */
     CP_OBL_DENSITY = 7,     /* A/mm2 */
     CP_OBL_TEMPERATURE = 8, /* degC */
-    CP_OBL_QUANTITY_COUNT = 9
+    CP_OBL_CURRENT = 9,     /* A */
+    CP_OBL_POWER = 10,      /* W */
+    CP_OBL_QUANTITY_COUNT = 11
 } CpOblQuantity;
 
 /* A limit in plane heights is a multiple of the distance from the trace to
- * its reference plane. It applies to a length only. The multiple also has the
+ * its reference plane. It is for the
+ * minimum of a length only. The multiple also has the
  * scale, so 20 heights are 20 * CP_OBL_SCALE. A multiple below 0.1 is refused,
  * because it is a mistake in the scale. */
 typedef enum {
@@ -253,8 +258,9 @@ typedef enum {
     /* count, max: Pads, vias and traces of other nets between the two sense
      * lines. */
     CP_OBL_SENSE_PARTS_BETWEEN,
-    /* count, max: Locked parts and holes that are not at their given position. */
-    CP_OBL_MECHANICS_MOVED_LOCKS,
+    /* mm, max: Distance from the given position of a locked part or hole to
+     * its position on the board. */
+    CP_OBL_MECHANICS_LOCK_OFFSET,
     /* mm, max: Height of the highest part in the area. */
     CP_OBL_MECHANICS_HEIGHT,
     /* count, max: Pairs of parts with courtyards that overlap. */
@@ -282,8 +288,19 @@ typedef enum {
     CP_OBL_FIT_BY_PLANE = 3  /* The limit is the plane height itself. */
 } CpOblFitBy;
 
+/* A value that a checker needs in addition to the board. */
+typedef enum {
+    CP_OBL_INPUT_CURRENT = 0,    /* A, through the subject. */
+    CP_OBL_INPUT_POWER = 1,      /* W, of the subject. */
+    CP_OBL_INPUT_AMBIENT = 2,    /* degC */
+    CP_OBL_INPUT_POSITION_X = 3, /* mm, in the coordinates of the board. */
+    CP_OBL_INPUT_POSITION_Y = 4,
+    CP_OBL_INPUT_COUNT = 5
+} CpOblInputKind;
+
 /* mandatory: only an engineer can remove or relax the obligation. kicad: an
- * approval also needs a KiCad proof. board_wide: no object is necessary. */
+ * approval also needs a KiCad proof. board_wide: no object is necessary.
+ * inputs has one bit (1 << CpOblInputKind) for each necessary input. */
 typedef struct {
     CpOblRuleId id;
     CpOblFamily family;
@@ -294,6 +311,7 @@ typedef struct {
     bool mandatory;
     bool kicad;
     bool board_wide;
+    unsigned inputs;
     const char *measures;
 } CpOblRule;
 
@@ -302,13 +320,14 @@ const CpOblRule *cp_obl_rule(CpOblRuleId id);
 const CpOblRule *cp_obl_rule_find(const char *name);
 const char *cp_obl_family_name(CpOblFamily family);
 const char *cp_obl_unit(CpOblQuantity quantity);
+CpOblQuantity cp_obl_input_quantity(CpOblInputKind kind);
 
 /* ---- Obligations ------------------------------------------------------- */
 
-/* Objects have the UUID that KiCad gives them. A net has no UUID in KiCad, so
- * it has its name. uuid of a pin is that of its footprint. The two symbol
- * kinds are for a circuit without a board: the footprint with this symbol in
- * the last part of its "path" is the object. */
+/* Objects have the UUID that KiCad gives them. uuid of a pin is that of its
+ * footprint. A net has no UUID in KiCad, so it has its name. The two symbol
+ * kinds are for a circuit without a board. A sheet that is used two times has
+ * the same symbol UUIDs, so these kinds have the complete path instead. */
 typedef enum {
     CP_OBL_OBJECT_NET = 0,
     CP_OBL_OBJECT_PART = 1,
@@ -330,14 +349,17 @@ typedef enum {
 } CpOblRole;
 
 /* name is the net name, or a label for a person such as "U3.7". The label of
- * an object with a UUID does not identify it. It can be NULL. cp_obl_add
- * copies the text into the set. A net name that is too long is refused. */
+ * an object with a UUID or a path does not identify it, and it can be NULL. A
+ * net name that is too long is refused. path is for the symbol kinds only:
+ * the "path" of the footprint, "/<sheet>/<symbol>" with all sheet UUIDs. It
+ * is NULL for the other kinds. cp_obl_add copies both texts into the set. */
 typedef struct {
     CpOblObjectKind kind;
     CpOblRole role;
     char uuid[CP_OBL_UUID_CAP];
     char pin[CP_OBL_PIN_CAP];
     const char *name;
+    const char *path;
 } CpOblObject;
 
 /* In order of precedence. A limit of the profile is never in an obligation. */
@@ -355,6 +377,16 @@ typedef struct {
     CpOblLimit limit;
     char evidence[CP_OBL_TEXT_CAP];
 } CpOblStated;
+
+/* One value that the checker needs. op_case names the operating case of the
+ * design. Without a source, the obligation stays NOT CHECKED. */
+typedef struct {
+    CpOblInputKind kind;
+    CpOblSourceKind source;
+    int64_t value;
+    char op_case[CP_OBL_ID_CAP];
+    char evidence[CP_OBL_TEXT_CAP];
+} CpOblInput;
 
 typedef enum {
     CP_OBL_ORIGIN_ENGINE = 0,
@@ -378,6 +410,8 @@ typedef struct {
     size_t object_count;
     const CpOblStated *limits;
     size_t limit_count;
+    const CpOblInput *inputs;
+    size_t input_count;
 } CpOblDraft;
 
 typedef struct {
@@ -392,6 +426,8 @@ typedef struct {
     size_t object_count;
     size_t limits[CP_OBL_LIMITS_EACH];
     size_t limit_count;
+    size_t inputs[CP_OBL_INPUTS_EACH];
+    size_t input_count;
     char statement[CP_OBL_TEXT_CAP];
     char match[CP_OBL_TEXT_CAP];
     char dispute[CP_OBL_REASON_CAP];
@@ -452,11 +488,13 @@ typedef struct {
     size_t object_count;
     CpOblStated limits[CP_OBL_MAX_LIMITS];
     size_t limit_count;
+    CpOblInput inputs[CP_OBL_MAX_INPUTS];
+    size_t input_count;
     CpOblDecision decisions[CP_OBL_MAX_DECISIONS];
     size_t decision_count;
     uint32_t next;    /* The next number. A number is never used again. */
     size_t missing;   /* Numbers below next without an obligation. */
-    bool derived;     /* See cp_obl_derived. It is not in the file. */
+    uint64_t derived; /* See cp_obl_derived. It is not in the file. */
     uint32_t change;  /* Changes with each change of the set. */
     uint64_t adopted_hash; /* The hash of the profile with a proof, or 0. */
     char names[CP_OBL_NAMES_CAP];
@@ -478,14 +516,20 @@ void cp_obl_init(CpOblSet *set);
 bool cp_obl_add(CpOblSet *set, const CpOblDraft *draft,
                 uint32_t *number, CpError *error);
 /* Say that the recognition and the import of the handoff added all obligations
- * of the current design to this set. A release needs it, because the file
- * cannot show that somebody deleted its last obligations. */
-void cp_obl_derived(CpOblSet *set);
+ * of one design to this set. design_hash is a hash of the parts, values, pins
+ * and nets that the recognition read, and never 0. A release needs it for the
+ * current design, because the file cannot show that somebody deleted its last
+ * obligations or added a part. */
+void cp_obl_derived(CpOblSet *set, uint64_t design_hash);
 /* Answer an open obligation, or add a source that disagrees. A statement with
  * the same source and evidence as an earlier one replaces it. The result is
  * advisory until an engineer accepts the obligation with this limit. */
 bool cp_obl_state_limit(CpOblSet *set, uint32_t number,
                         const CpOblStated *stated, CpError *error);
+/* Give a value that the checker needs. It replaces one of the same kind. The
+ * result is advisory until an engineer accepts the obligation with it. */
+bool cp_obl_state_input(CpOblSet *set, uint32_t number,
+                        const CpOblInput *input, CpError *error);
 /* Take back a limit with a mistake in it. The result is also advisory until
  * an engineer accepts the obligation without this limit. */
 bool cp_obl_withdraw_limit(CpOblSet *set, uint32_t number,
@@ -508,6 +552,9 @@ bool cp_obl_restore(CpOblSet *set, uint32_t number, CpError *error);
 
 /* Return the position, or the number of obligations if it is not there. */
 size_t cp_obl_find(const CpOblSet *set, uint32_t number);
+/* Return the input, or NULL if no source gave it. */
+const CpOblInput *cp_obl_input(const CpOblSet *set, const CpObligation *item,
+                               CpOblInputKind kind);
 const CpOblObject *cp_obl_object(const CpOblSet *set,
                                  const CpObligation *item,
                                  size_t index);
@@ -614,6 +661,7 @@ typedef enum {
     CP_OBL_REASON_NONE = 0,
     CP_OBL_REASON_NO_MEASUREMENT,
     CP_OBL_REASON_NO_LIMIT,
+    CP_OBL_REASON_NO_INPUT,
     CP_OBL_REASON_LIMIT_CONFLICT,
     CP_OBL_REASON_NO_PLANE_HEIGHT,
     CP_OBL_REASON_VALUE_OVERFLOW,
@@ -622,49 +670,66 @@ typedef enum {
     CP_OBL_REASON_NOTHING_EXAMINED,
     CP_OBL_REASON_INCOMPLETE,
     CP_OBL_REASON_ESTIMATE_ONLY,
+    CP_OBL_REASON_NO_VALUE,
     CP_OBL_REASON_ABOVE_MAX,
     CP_OBL_REASON_BELOW_MIN,
+    CP_OBL_REASON_KICAD_VIOLATION,
     CP_OBL_REASON_NOT_APPLICABLE,
     CP_OBL_REASON_COUNT
 } CpOblReason;
 
+/* The verdict of KiCad about the rules of this obligation. Clean needs the
+ * proof that KiCad loaded the rules and that no list was cut short. */
 typedef enum {
-    CP_OBL_PROOF_NATIVE = 0,
-    CP_OBL_PROOF_KICAD = 1
-} CpOblProof;
+    CP_OBL_KICAD_NOT_RUN = 0,
+    CP_OBL_KICAD_CLEAN = 1,
+    CP_OBL_KICAD_VIOLATED = 2,
+    CP_OBL_KICAD_INCOMPLETE = 3
+} CpOblKicad;
 
-/* Where the worst value is. uuid is an object there, and layer is a KiCad
- * layer name such as "F.Cu". x and y are in nm in the coordinates of the
- * board. */
+/* One place with a violation or the worst value. uuid is an object there, and
+ * other is the second object of a pair. layer is a KiCad layer name such as
+ * "F.Cu". x and y are in nm in the coordinates of the board. */
 typedef struct {
     bool has_point;
     int32_t x;
     int32_t y;
     const char *layer;
     const char *uuid;
+    const char *other;
 } CpOblPlace;
 
-/* What a checker reports for one obligation. A zeroed measurement is a check
- * that did not run. For a rule with a maximum, give the largest value that
- * was found. For a minimum, it is the smallest one. For a range, low and high
- * are the two ends; for the other bounds, set both to the value. Each reason
- * not to trust the value has its own field, so set each one that applies.
+/* What the checkers report for one obligation. A zeroed measurement is a check
+ * that did not run. board_hash is CpBoardWorkspace.hash of the board that the
+ * measurement and the verdict are valid for. After an edit, set the new hash
+ * only if the edit did not touch what the check read. A KiCad proof runs on a
+ * copy, but the hash is that of the board itself.
+ *
+ * With a maximum, give the largest value that was found. With a minimum, give
+ * the smallest one. For a range, low and high are the two ends; for the other
+ * bounds, set both to the value. Each reason not to trust the value has its
+ * own field, so set each one that applies. A violation of KiCad gives FAIL,
+ * also when the native value is good. A clean verdict is no value.
+ *
  * fix is one JSON value: the edit that would help, ready to send, with its
- * predicted value. All texts are of the caller, who keeps them until the
- * result was written. A NULL text is absent. */
+ * predicted value. The caller keeps the texts and the places until the result
+ * was written. A NULL text is absent. */
 typedef struct {
     bool ran;
-    uint64_t board_hash;   /* CpBoardWorkspace.hash of the measured board. */
+    uint64_t board_hash;
     size_t examined;       /* The number of items that were compared. */
     size_t skipped;        /* Items that were not compared. No PASS if > 0. */
     bool object_missing;   /* An object of the obligation is not there. */
     bool incomplete;       /* A list was cut short, or a part did not run. */
     bool estimate;         /* An estimate never gives PASS. */
     bool not_applicable;   /* The rule has no meaning here; give a note. */
+    bool has_value;
     int64_t low;
     int64_t high;
-    CpOblProof proof;
-    CpOblPlace place;
+    CpOblKicad kicad;
+    const CpOblPlace *places;
+    size_t place_count;
+    bool places_cut;       /* There are more places than place_count. */
     const char *note;
     const char *fix;
     bool has_predicted;
@@ -676,6 +741,7 @@ typedef struct {
 typedef struct {
     uint32_t number;
     uint32_t change; /* CpOblSet.change at the time of the result. */
+    uint64_t board_hash;
     CpOblState state;
     CpOblState original;
     CpOblReason reason;
@@ -708,6 +774,7 @@ typedef enum {
     CP_OBL_BLOCK_OBLIGATION_MISSING,
     CP_OBL_BLOCK_OBLIGATION_UNCONFIRMED,
     CP_OBL_BLOCK_NOT_DERIVED,
+    CP_OBL_BLOCK_NOT_APPLICABLE,
     CP_OBL_BLOCK_PROFILE_MISSING,
     CP_OBL_BLOCK_PROFILE_OTHER,
     CP_OBL_BLOCK_PROFILE_UNCONFIRMED,
@@ -718,11 +785,14 @@ typedef enum {
     CP_OBL_BLOCK_COUNT
 } CpOblBlock;
 
-/* blocks has the number of items for each reason. approvable means that this
- * check does not prevent an approval. It is never an approval. */
+/* blocks has the number of items for each reason. A mandatory obligation that
+ * does not apply blocks until an engineer accepts it. approvable means that
+ * this check does not prevent an approval. It is never an approval. */
 typedef struct {
     uint32_t last;    /* The number of the last result. */
     uint32_t change;  /* CpOblSet.change at the start. */
+    uint64_t board_hash;
+    bool derived;     /* The set has the obligations of this design. */
     size_t passed;
     size_t failed;
     size_t not_checked;
@@ -738,11 +808,13 @@ typedef struct {
 /* Collect the results of all obligations. First call cp_obl_release_begin,
  * which proves all decisions again. Then judge each active obligation and call
  * cp_obl_release_add, in the order of the set. Then call cp_obl_release_end.
- * A result that is repeated, out of order or older than a change of the set
- * does not count, and a missing result blocks. */
+ * A result that is repeated, out of order, for another board or older than a
+ * change of the set does not count, and a missing result blocks. design_hash
+ * is that of cp_obl_derived for the current design. */
 void cp_obl_release_begin(CpOblRelease *release, CpOblSet *set,
                           const struct CpLayoutProfile *profile,
-                          const CpOblAuthority *authority);
+                          const CpOblAuthority *authority,
+                          uint64_t design_hash, uint64_t board_hash);
 void cp_obl_release_add(CpOblRelease *release, const CpOblSet *set,
                         const CpOblResult *result);
 void cp_obl_release_end(CpOblRelease *release, const CpOblSet *set,
