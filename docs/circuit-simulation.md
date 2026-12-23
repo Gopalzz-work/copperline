@@ -335,7 +335,7 @@ Copperline is tested with ngspice 42. Another version gives a note. `COPPERLINE_
 | `tolerance_percent` | 0 to 50, with 4 decimals at most |
 | `reason` of an omitted part | 160 bytes |
 
-- **Copperline limits the time and the result of ngspice, but not its memory.** The limits of the elements prevent the usual cause: a few subcircuits that call each other two times made ngspice use 1.8 GB in 8 seconds. Another model can still need much memory.
+- **The limit for the memory of ngspice is high.** It is 4,095 MiB on Linux and Windows, as for KiCad, and macOS has none. The limits of the elements prevent the usual cause: a few subcircuits that call each other two times made ngspice use 1.8 GB in 8 seconds. Another model can still need much memory.
 - A resistor of 0 ohm is simulated as 1 mohm, with a note.
 - A reference with a point cannot be in a bench.
 - A test cannot vary a part that is not fitted.
