@@ -124,13 +124,41 @@ endforeach()
 # the same checkout must change the bytes, or this proof has no value.
 find_program(git_program git REQUIRED)
 file(WRITE "${base}/gitconfig" "")
-function(cp_git repository)
+set(git_trace "${base}/git-trace.json")
+# Git for Windows waits for the disk after it writes each new object. With some
+# hundred files, "git add" can then need more than 30 seconds on a slow disk.
+# These repositories are temporary, so Git must not flush them. The trace of Git
+# counts these waits. More files need more time on a busy machine, so a Git
+# command also has its own time limit.
+function(cp_git repository fsync flushes)
+  file(REMOVE "${git_trace}")
+  set(CP_RUN_TIMEOUT 120)
   cp_run("${repository}" out err res "${CMAKE_COMMAND}" -E env
     --unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE
     GIT_CONFIG_NOSYSTEM=1 "GIT_CONFIG_GLOBAL=${base}/gitconfig"
-    "${git_program}" -c core.autocrlf=true -c core.safecrlf=false ${ARGN})
+    "GIT_TRACE2_EVENT=${git_trace}"
+    "${git_program}" -c core.autocrlf=true -c core.safecrlf=false
+    -c "core.fsync=${fsync}" ${ARGN})
   cp_assert_eq("${res}" "0" "git ${ARGN} (${out}${err})")
+  file(READ "${git_trace}" trace)
+  if(NOT trace MATCHES "\"event\":\"exit\"")
+    message(FATAL_ERROR "git ${ARGN}: the trace is not complete")
+  endif()
+  set(found FALSE)
+  if(trace MATCHES "\"category\":\"fsync\"")
+    set(found TRUE)
+  endif()
+  cp_assert_eq("${found}" "${flushes}" "git ${ARGN} with core.fsync=${fsync} flushes")
 endfunction()
+
+# The trace must show the flushes of the Windows default, or its silence below
+# has no value.
+cp_make_empty("${base}/git-flush")
+file(WRITE "${base}/git-flush/file.txt" "one\n")
+cp_git("${base}/git-flush" none FALSE init -q)
+cp_git("${base}/git-flush" loose-object TRUE add -A)
+file(REMOVE_RECURSE "${base}/git-flush")
+
 set(kept_dirs fixtures engine/fuzz/corpus)
 foreach(mode rules control)
   set(repository "${base}/git-${mode}")
@@ -146,12 +174,12 @@ foreach(mode rules control)
     cp_snapshot("${repository}/${dir}" part)
     string(APPEND before "${dir}\n${part}")
   endforeach()
-  cp_git("${repository}" init -q)
-  cp_git("${repository}" add -A)
+  cp_git("${repository}" none FALSE init -q)
+  cp_git("${repository}" none FALSE add -A)
   foreach(dir IN LISTS kept_dirs)
     file(REMOVE_RECURSE "${repository}/${dir}")
   endforeach()
-  cp_git("${repository}" checkout-index -a -f)
+  cp_git("${repository}" none FALSE checkout-index -a -f)
   set(after "")
   foreach(dir IN LISTS kept_dirs)
     cp_snapshot("${repository}/${dir}" part)
