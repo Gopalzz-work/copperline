@@ -19,6 +19,8 @@ Copperline answers questions about a KiCad 10 board. You find the facts and prep
 | 4. Look at the area of a finding | `view_board` | `copperline inspect view` |
 | 5. Ask for a decision | `request_decision` | `copperline review` |
 | 6. See the open requests | `list_requests` | `copperline review` |
+| 7. Prepare a change | `edit_board` | `copperline eval` |
+| 8. See what changed since step 7 | `compare_board` | `copperline eval` |
 
 The tools and the commands give the same report. Examples with a board that has a part `U1`:
 
@@ -39,6 +41,20 @@ copperline check obligations board.kicad_pcb --from 1
 copperline inspect view board.kicad_pcb --part U1 --output u1.png
 copperline review board.kicad_pcb
 ```
+
+## Change a board
+
+`edit_board` makes a preview in a new directory outside the project. The board does not change. Give the engineer the `digest`: only the engineer applies a preview.
+
+```json
+{"edit": "move", "uuid": "<uuid from inspect_board>", "by_nm": [1000000, 0]}
+{"edit": "create", "type": "zone"}
+```
+
+- The error of an unknown edit names all edits. The error of the second line names the members that a zone needs.
+- One wrong edit refuses the complete batch. `failed_edit` counts from 0.
+- If an object is locked, ask the engineer before you unlock it.
+- After `board_changed`, read your facts again.
 
 ## Read a reply
 

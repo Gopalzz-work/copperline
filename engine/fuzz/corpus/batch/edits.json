@@ -1,0 +1,8 @@
+[
+  {"edit": "move", "uuid": "c0b0a1d0-0000-4000-8000-00000000007a", "by_nm": [1000000, 0]},
+  {"edit": "rotate", "uuid": "c0b0a1d0-0000-4000-8000-000000000047", "by_deg": 22.5, "center_nm": [0, 0]},
+  {"edit": "create", "type": "zone", "points_nm": [[0, 0], [9000000, 0], [0, 9000000]], "layer": "F.Cu", "net": "GND", "priority": 2},
+  {"edit": "create", "type": "rule_area", "points_nm": [[0, 0], [9000000, 0], [0, 9000000]], "layer": "F.Cu", "last_layer": "B.Cu", "forbid": ["tracks", "vias"]},
+  {"edit": "replace_footprint", "uuid": "c0b0a1d0-0000-4000-8000-000000000047", "library": "Own:New"},
+  {"edit": "set_limit", "limit": "min_clearance", "value_nm": 150000}
+]
