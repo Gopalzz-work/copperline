@@ -1,5 +1,5 @@
-/* Change the saved session and result file many times, and give each one to its
- * fuzz function. The changes are the same in each run.
+/* Change each saved input of the router many times, and give each one to its fuzz
+ * function. The changes are the same in each run.
  * Usage: copperline-ses-changes <corpus directory> <changes> */
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,6 +14,8 @@ enum {
 
 CpPartsFuzz cp_fuzz_router_session;
 CpPartsFuzz cp_fuzz_router_result;
+CpPartsFuzz cp_fuzz_router_board;
+CpPartsFuzz cp_fuzz_router_project;
 
 static char seed[INPUT_CAP + 1];
 static char input[INPUT_CAP + 1];
@@ -101,6 +103,10 @@ int main(int argc, char **argv)
                             load(argv[1], "router-session/freerouting.ses"), count);
     good = (bool)(run_changes(cp_fuzz_router_result,
                               load(argv[1], "router-result/complete.json"), count) && good);
+    good = (bool)(run_changes(cp_fuzz_router_board,
+                              load(argv[1], "router-board/objects.kicad_pcb"), count) && good);
+    good = (bool)(run_changes(cp_fuzz_router_project,
+                              load(argv[1], "router-project/classes.kicad_pro"), count) && good);
     printf("%s\n", good ? "PASS" : "FAIL");
     return good ? 0 : 1;
 }

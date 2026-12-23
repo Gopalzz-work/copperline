@@ -2,6 +2,16 @@
 copperline_part(freerouting
   SOURCES
     engine/src/dsn_job.c
+    engine/src/dsn_match.c
+    engine/src/dsn_build.c
+    engine/src/dsn_text.c
+    engine/src/dsn_shape.c
+    engine/src/dsn_edge.c
+    engine/src/dsn_pad.c
+    engine/src/dsn_area.c
+    engine/src/dsn_board.c
+    engine/src/dsn_keep.c
+    engine/src/dsn_rules.c
     engine/src/dsn_write.c
     engine/src/ses_geom.c
     engine/src/ses_read.c
@@ -15,11 +25,22 @@ copperline_part(freerouting
   FUZZ router-result
     FILES engine/tests/fuzz_freerouting.c
     FUNCTION cp_fuzz_router_result
+  FUZZ router-board
+    FILES engine/tests/fuzz_dsn.c
+    FUNCTION cp_fuzz_router_board
+  FUZZ router-project
+    FILES engine/tests/fuzz_dsn.c
+    FUNCTION cp_fuzz_router_project
 
   PROGRAM copperline-ses-tests
     FILES engine/tests/test_ses.c
   PROGRAM copperline-ses-changes
     FILES engine/tests/test_ses_changes.c engine/tests/fuzz_ses.c engine/tests/fuzz_freerouting.c
+      engine/tests/fuzz_dsn.c
+  PROGRAM copperline-dsn-rules-tests
+    FILES engine/tests/test_dsn_rules.c
+  PROGRAM copperline-dsn-board-tests
+    FILES engine/tests/test_dsn_board.c
   PROGRAM copperline-router-stub
     FILES engine/tests/test_freerouting_stub.c
   PROGRAM copperline-router-tests
@@ -28,6 +49,12 @@ copperline_part(freerouting
   CASE unit_ses
     RUN copperline-ses-tests
     ARGS "@SOURCE_DIR@/fixtures/router"
+    TIMEOUT 60
+  CASE unit_dsn_rules
+    RUN copperline-dsn-rules-tests
+    TIMEOUT 60
+  CASE unit_dsn_board
+    RUN copperline-dsn-board-tests
     TIMEOUT 60
   CASE unit_ses_changes
     RUN copperline-ses-changes

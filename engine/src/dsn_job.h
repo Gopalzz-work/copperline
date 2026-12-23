@@ -66,18 +66,29 @@ typedef struct {
     uint32_t pad_count;
 } CpDsnComponent;
 
-/* A pad with copper. net is CP_BOARD_NONE for a pad without a net. */
+/* A pad with copper. All its shapes are one piece for the connections. On each
+ * layer with copper of the pad, the position must be in one of the shapes. net
+ * is CP_BOARD_NONE for a pad without a net. clearance is for a pad that needs more
+ * than its net class, and 0 for all others. A pad with no_zone is not connected by
+ * the zones that it touches. hole is only for a pad that has copper with hole_only,
+ * and point_count is 0 for all others. */
 typedef struct {
     uint32_t net;
     CpBoardPoint position;
     uint32_t first_copper;
     uint32_t copper_count;
+    int32_t clearance;
+    bool no_zone;
+    CpDsnShape hole;
 } CpDsnPad;
 
-/* The copper of a pad on the layers of the set, in its place on the board. */
+/* The copper of a pad on the layers of the set, in its place on the board. With
+ * hole_only, KiCad removes the copper of these layers when nothing touches the hole
+ * there. So only copper that touches the hole is connected. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;
+    bool hole_only;
 } CpDsnCopper;
 
 /* A straight track. The router must keep a locked track. It can keep, change or
@@ -98,12 +109,14 @@ typedef struct {
     bool locked;
 } CpDsnVia;
 
-/* An area without new tracks, vias or both. */
+/* An area without new tracks, vias or both. New copper has the clearance of its
+ * net class to the area, or clearance if that is larger. */
 typedef struct {
     CpBoardLayerSet layers;
     CpDsnShape shape;
     bool tracks;
     bool vias;
+    int32_t clearance;
 } CpDsnKeepout;
 
 /* A closed line of the board outline, or of a hole in the board. */
@@ -159,11 +172,19 @@ typedef struct {
     uint32_t plane_count;
     const CpBoardPoint *points;
     uint32_t point_count;
+    /* What to do with a new track or via that leaves the board. If false, the
+     * complete session is refused. If true, only this copper is not used. */
+    bool drop_outside;
 } CpDsnJob;
 
 /* Check every index, count and length of a job. The other functions need a job
  * that this function accepted. */
 bool cp_dsn_job_check(const CpDsnJob *job, CpError *error);
+
+/* Is the position in the copper of a pad, and not at its edge, on each layer that
+ * the copper has? */
+bool cp_dsn_pad_holds(const CpDsnCopper *copper, uint32_t count,
+                      const CpBoardPoint *points, CpBoardPoint position);
 
 /* Round a length or coordinate to the router grid, in steps of the grid. */
 int32_t cp_dsn_grid(int32_t nm);

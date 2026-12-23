@@ -3,22 +3,31 @@
 ## Added
 
 - Added the part of the Freerouting 2.6.0 adapter that does not need other board tickets: it writes the design file, runs the router in a separate process and checks the session that comes back. No command uses it yet. [Issue #68](https://github.com/Gopalzz-work/copperline/issues/68).
-- Added the fuzz modes `router-session` and `router-result`.
+- Added the routing job from a KiCad board and the net classes of its project. The job names each net that stays with KiCad. [Issue #68](https://github.com/Gopalzz-work/copperline/issues/68).
+- Added the fuzz modes `router-session`, `router-result`, `router-board` and `router-project`.
+
+## Changed
+
+- Copper of one net is connected when it overlaps, as in KiCad. Before, the end of a track had to be in the other copper.
+- For a job from a KiCad board, Copperline does not use a track or via of the router that leaves the board, and counts it. Such a result is never complete. `drop_outside = false` refuses the complete session, as before.
+- Freerouting starts again with the memory limit for child processes. Without this change, Java could not reserve its memory on Linux.
+- A pad or area can have a clearance of its own, and a pad can say that zones do not connect it.
 
 ## Manual C review
 
-This review is for the seven sources in `engine/parts/freerouting.cmake`. No human review is recorded.
+This review is for the 17 sources in `engine/parts/freerouting.cmake`. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |
 | Control flow and size | No `goto` or recursion. Each function has at most 60 lines, and the clang-tidy policy passes. |
 | Fixed bounds | Each loop stops at a number from the job, the session or a constant. The job check refuses more than `CP_DSN_MAX_RECORDS` records and more than `CP_DSN_MAX_SHAPE_POINTS` points in a shape. The loop over the parts of a track stops when a step moves nothing. Each step goes to a different track end, pad or via, so their number is the limit. |
-| Memory | No `malloc`. The caller supplies all arrays with their sizes. A small array gives `limit_exceeded` or `session_limit`. A command must put arrays above 16 MiB in the shared command storage. |
-| Integers and `double` | Coordinates are whole nanometres. Differences are calculated as `int64_t` or `double`. Distances use `double`, which has every whole nanometre in the permitted range. The only function of the math library is `sqrt`, for the direction of an oval pad. |
+| Memory | No `malloc`. The caller supplies all arrays with their sizes. The job from a board counts its records in a first pass and writes them in a second pass. The two counts must be equal. A table with the members of locked groups is in the same memory. A small array gives `limit_exceeded` or `session_limit`. A command must put arrays above 16 MiB in the shared command storage. The largest frame is 8,752 bytes of stack and the longest path in these sources is below 16,000 (GCC 13.3, `-O3 -fstack-usage`). The limits are 16,384 and 32,768. |
+| Integers and `double` | Coordinates are whole nanometres. Differences are calculated as `int64_t` or `double`. Distances use `double`, which has every whole nanometre in the permitted range. The job from a board also uses `sin`, `cos`, `atan2`, `ceil`, `floor`, `sqrt` and `fabs` for arcs and angles, and the result becomes whole nanometres. |
+| Text of the board and project | The board text comes from the board reader and its index. The project file goes through the JSON reader with its limits. Both have a fuzz mode. A net class pattern becomes a list of at most 1,032 states, so the time is at most the number of states for each character of a name. The work of all nets and patterns, of the outline, of the search for pad positions, and of the comparison of tracks with areas has one limit (`CP_DSN_STEPS`). |
 | Text from the router | The session and the result file are untrusted. Both readers have a length, a limit for the depth and a fuzz mode, and they refuse each item that they do not know in the used parts. |
 | Process | The arguments go to the program without a shell. The environment, the temporary directory and the end of child processes have [known gaps](../freerouting.md#the-router-process). |
 | Assertions (rule 5) | No `assert`. Each check stays active in a release build and gives an error with a reason. |
-| Evidence | `unit_ses`, `unit_ses_changes`, `unit_freerouting`, and the runs in [Test with the real router](../freerouting.md#test-with-the-real-router). |
+| Evidence | `unit_ses`, `unit_ses_changes`, `unit_freerouting`, `unit_dsn_board`, `unit_dsn_rules`, and the runs in [Test with the real router](../freerouting.md#test-with-the-real-router). |
 
 ## Documents
 

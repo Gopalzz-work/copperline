@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "board_types.h"
+#include "dsn_job.h"
 
 /* Distances between copper shapes for the check of a router session. All
  * coordinates must be within CP_DSN_MAX_NM of the origin. */
@@ -20,10 +21,24 @@ typedef struct {
 } CpSesShape;
 
 /* Return true when the space between the two shapes is less than gap. gap can
- * be negative: then the shapes must overlap by more than its size. */
+ * be negative: then the shapes must overlap by more than its size. If gap is 0,
+ * shapes that touch give true. */
 bool cp_ses_closer(const CpSesShape *left, const CpSesShape *right, double gap);
 
 /* Return true when the point is in the polygon or on its line. */
 bool cp_ses_inside(const CpBoardPoint *points, uint32_t count, CpBoardPoint point);
+
+typedef enum {
+    CP_SES_FOR_TRACKS = 0,
+    CP_SES_FOR_VIAS = 1
+} CpSesAreaUse;
+
+/* Does the shape overlap an area without tracks, or without vias, on one of these
+ * layers? */
+bool cp_ses_in_area(const CpDsnJob *job, const CpSesShape *shape,
+                    const CpBoardLayerSet *layers, CpSesAreaUse use);
+
+/* Is the shape on the board, and not in a hole of the board? */
+bool cp_ses_on_board(const CpDsnJob *job, const CpSesShape *shape);
 
 #endif

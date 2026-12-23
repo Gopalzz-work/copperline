@@ -1,0 +1,17 @@
+{
+  "name": "copperline-router-trial",
+  "version": "0.0.0",
+  "description": "Developer comparison of the tscircuit autorouter with Freerouting",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@tscircuit/capacity-autorouter": "0.0.1190"
+  }
+}

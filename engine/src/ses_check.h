@@ -26,6 +26,8 @@ typedef struct {
     uint32_t parent;
     uint32_t line;
     bool seen;
+    /* Zones do not connect this pad. */
+    bool no_zone;
 } CpSesItem;
 
 /* Working memory of the check, owned by the caller. items and order need one
@@ -50,7 +52,11 @@ typedef struct {
  * are from the copper, not from the report of the router. The outline of a zone
  * counts as connected copper. by_zones is the number of connections that only a
  * zone makes. A slot, or a zone of a different net, can cut a zone. So KiCad
- * must confirm these connections after it fills the zones again. */
+ * must confirm these connections after it fills the zones again.
+ *
+ * outside is the number of tracks and vias that are not used, because they leave
+ * the board outline or enter a hole. It is always 0 without drop_outside. They have added = false, and the counts are
+ * without them. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
@@ -59,6 +65,7 @@ typedef struct {
     uint32_t by_zones;
     uint32_t nets;
     uint32_t skipped_nets;
+    uint32_t outside;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused
@@ -71,7 +78,6 @@ typedef struct {
  *   - uses a layer without routing (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
  *     session_width), and the net has no unlocked via or track like it,
- *   - leaves the board outline (session_outline),
  *   - goes through an area without tracks or vias (session_keepout).
  * The last rules are not for an unlocked track or via that stays at its place.
  * A locked track that has no length on the grid can be missing: the router
@@ -79,8 +85,9 @@ typedef struct {
  * This is not a check of clearances: KiCad does that.
  *
  * After success the tracks and vias with added = true replace all unlocked
- * tracks and vias of the board. Remove those first: the check looked at the
- * board without them. An unlocked track that the router kept also has added =
+ * tracks and vias of the job. Remove those from the board first: the check looked
+ * at the board without them. CpDsnBoard.kept_tracks and kept_vias name the
+ * tracks and vias that stay on a KiCad board. An unlocked track that the router kept also has added =
  * true. work->open has the missing connections of each net. session->line and
  * session->net say where a refused item is. */
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,

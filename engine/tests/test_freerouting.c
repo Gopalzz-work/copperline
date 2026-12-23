@@ -123,6 +123,11 @@ static void test_success(void)
                  && report.copper.connections == 3U && report.copper.wires == 9U
                  && report.copper.vias == 4U), "the report of a complete route");
     check(only(2U), "no file stays after a route");
+    /* The variables for the router do not stay in this process. */
+    char value[64];
+    check((bool)(cp_platform_env_get("JAVA_TOOL_OPTIONS", value, sizeof value) == CP_ENV_ABSENT
+                 && cp_platform_env_get("MALLOC_ARENA_MAX", value, sizeof value)
+                        == CP_ENV_ABSENT), "the variables after a route");
     save("router-mode.txt", "stopped");
     check((bool)(route(&job) && report.stopped), "the router reached its own time limit");
 }
@@ -145,6 +150,29 @@ static void test_partial(void)
     check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.stopped
                  && report.copper.unrouted == 1U && storage.work.open[1] == 1U),
           "the report of a partial route");
+}
+
+/* A result with copper over the edge is refused, or it is never complete, also
+ * when all connections are there. */
+static void test_outside(void)
+{
+    static const char net[] = "(net n0";
+    CpDsnJob job = test_job();
+    const char *at = strstr(session_text, net);
+    if (at == NULL) {
+        check(false, "the session has the expected net");
+        return;
+    }
+    int written = snprintf(changed, sizeof changed, "%.*s%s (via v0 300000 -100000)%s",
+                           (int)(at - session_text), session_text, net, at + strlen(net));
+    check(written > 0, "make a session with a via at the edge");
+    save("session.ses", changed);
+    expect_failure("complete", CP_STATUS_TOOL, "session_outline");
+    job.drop_outside = true;
+    check(route(&job), "a route with a via at the edge");
+    check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.copper.outside == 1U
+                 && report.copper.unrouted == 0U && report.copper.connections == 3U
+                 && report.copper.vias == 4U), "the report without the via");
 }
 
 static void test_failures(void)
@@ -371,8 +399,8 @@ static void test_real_classes(int32_t width)
             at.x = MM(21);
             at.y = MM(16);
         }
-        CpDsnPad pad = {pad_nets[i], at, i, 1U};
-        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}};
+        CpDsnPad pad = {pad_nets[i], at, i, 1U, 0, false, NO_HOLE};
+        CpDsnCopper shape = {{{1U, 0U}}, {8U + 4U * i, 4U, 0, true}, false};
         CpDsnComponent part = {i, 1U};
         for (uint32_t k = 0U; k < 4U; ++k) {
             CpBoardPoint corner = {at.x + (k == 0U || k == 3U ? -MM(0.175) : MM(0.175)),
@@ -384,11 +412,11 @@ static void test_real_classes(int32_t width)
         parts[i] = part;
         nets[pad.net].net_class = pad.net % 2U;
     }
-    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true};
+    static const CpDsnKeepout area = {{{3U, 0U}}, {4U, 4U, 0, true}, true, true, 0};
     CpDsnJob job = {
         2U, {{3U, 0U}}, {0, 0}, MM(0.3), MM(0.2), MM(0.25), classes, 2U, 0U, nets, FINE_NETS,
         types, 2U, parts, FINE_PADS, pads, FINE_PADS, copper, FINE_PADS, NULL, 0U,
-        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points)
+        NULL, 0U, &area, 1U, &outline, 1U, NULL, 0U, points, COUNT_OF(points), false
     };
     request.timeout_ms = 60000U;
     check(route(&job), "Freerouting routes a board with two net classes");
@@ -428,6 +456,7 @@ int main(int argc, char **argv)
     } else {
         test_success();
         test_partial();
+        test_outside();
         test_failures();
         test_timeout();
         test_existing_stage();
