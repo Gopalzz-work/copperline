@@ -1,5 +1,6 @@
 #include "../src/dsn_match.h"
 #include "../src/dsn_rules.h"
+#include "../src/json_scan.h"
 #include "../src/text.h"
 
 #include <stdio.h>
@@ -48,14 +49,26 @@ static const Match MATCHES[] = {
     {"N\\d+", "N12", YES}, {"N\\d+", "NA", NO}, {"N\\w", "N_", YES}, {"N\\w", "N-", NO},
     {"A\\.B", "A.B", YES}, {"A\\.B", "AXB", NO}, {"A.+?", "AB", YES}, {"A{B", "A{B", YES},
     {"\xC3\x84+", "\xC3\x84\xC3\x84", YES}, {".", "\xC3\x84", YES},
+    {"(A|B)C", "C", NO}, {"A(B)C", "AC", NO}, {"A(B)C", "ABC", YES}, {"(A)(B|C)", "AC", YES},
+    {"(A|B)(C)", "BC", YES}, {"(A|B)(C)", "C", NO}, {"(A|B)(C)", "B", NO},
+    {"[^]A]1", "B1", YES}, {"[^]A]1", "]1", NO}, {"[0.]1", "01", YES}, {"[A-Z]+", "AMZ", YES},
+    {"\\w+", "azAZ09_", YES}, {"\\w", "A", YES}, {"\\w", "1", YES}, {"\\w", "-", NO},
+    {"\\d+", "0189", YES}, {"\\w", "\xC3\x84", NO}, {"A$", "A", YES}, {"^A", "A", YES},
+    {"((A*)*)*B", "AAAB", YES}, {"((A*)*)*B", "AAAC", NO}, {"[AB]1", "[1", NO},
+    {"^A", "AB", NO}, {"A|", "B", UNKNOWN},
     /* These are not expressions, so that only the wildcards count. */
     {"+3V3", "+3V3", YES}, {"+3V3", "3V3", NO}, {"A)", "A)", YES}, {"A)", "A", NO},
     {"(A", "(A", YES}, {"(A", "A", NO}, {"[A", "A", NO}, {"[C-A]", "B", NO}, {"A\\", "A", NO},
     /* A list of names in braces. */
     {"A{slash}B", "slash", YES}, {"A{}", "A", NO},
-    {"~{RESET}", "~{RESET}", YES},
+    {"~{RESET}", "~{RESET}", YES}, {"~{RESET}", "RESET", NO}, {"A{B}", "B", YES},
+    {"A{B}", "A", NO}, {"~{A{B}}", "~{A{B}}", YES}, {"A{B} C", "B", YES}, {"A]{B}", "B", NO},
+    {"[A{B}", "B", NO}, {"A B{C}", "C", NO},
     /* Forms that Copperline does not read. */
-    {"D[0..7]", "D1", UNKNOWN}, {"A{B C}", "B", UNKNOWN}, {"A{2,}", "AA", UNKNOWN},
+    {"D[0..7]", "D1", UNKNOWN}, {"A{B C}", "B", UNKNOWN}, {"A{2,}", "AA", UNKNOWN}, {"A{,2}", "AA", UNKNOWN}, {"A{ 2}", "AA", UNKNOWN},
+    {"A B{2}", "A BB", UNKNOWN}, {"A B{,2}", "A BB", UNKNOWN}, {"A B{ 2}", "A BB", UNKNOWN},
+    {"A{B}\"", "B", UNKNOWN}, {"\\ A{B}", "B", UNKNOWN},
+    {"(*A)", "A", UNKNOWN}, {"A\\\xC3\x84", "A", UNKNOWN},
     {"A|B", "A", UNKNOWN}, {"A\\sB", "A B", UNKNOWN}, {"A\\1", "A", UNKNOWN},
     {"(?:A)", "A", UNKNOWN}, {"A^B", "A", UNKNOWN}, {"A$B", "A", UNKNOWN},
     {"A.++", "AB", UNKNOWN}, {"[\\d]", "1", UNKNOWN}, {"A{\"B\"}", "B", UNKNOWN}
@@ -175,6 +188,31 @@ static void test_classes(void)
                  && cp_text_is(error.reason, "unsupported_net_pattern")), "a counted pattern");
 }
 
+/* An assignment is a complete name, not a pattern. A class without values, or a
+ * class that is not in the project, is a class of the net too. */
+static void test_links(void)
+{
+    check(read_text(PROJECT("4", THREE DEFAULT("9"),
+                            "\"netclass_assignments\":{\"N*\":[\"A\"],\"M\":[]},"
+                            PATTERNS(PATTERN("None", "K*") "," PATTERN("B", "slash")), "")),
+          "assignments");
+    expect_net("N*", 300000, 250000, 800000, 400000);
+    expect_net("N1", 200000, 250000, 800000, 400000);
+    expect_net("L{slash}1", 500000, 600000, 800000, 400000);
+    expect_net("K{slash}1", 200000, 250000, 800000, 400000);
+    /* Without patterns, the form of the name has no effect. */
+    check(read_text(PROJECT("4", THREE DEFAULT("9"), PATTERNS(""), "")), "no patterns");
+    expect_net("N[0..3]", 200000, 250000, 800000, 400000);
+    check(read_text(PROJECT("4", "{\"name\":\"A\",\"clearance\":0.3,\"priority\":-1},"
+                            "{\"name\":\"B\",\"clearance\":0.4,\"priority\":0},"
+                            "{\"name\":\"Default\",\"clearance\":0,\"track_width\":0.25,"
+                            "\"via_diameter\":0.8,\"via_drill\":0.4,\"priority\":9}",
+                            PATTERNS(PATTERN("B", "N") "," PATTERN("A", "N")), "")),
+          "a class before the first one");
+    expect_net("N", 300000, 250000, 800000, 400000);
+    expect_net("M", 0, 250000, 800000, 400000);
+}
+
 static void test_minimums(void)
 {
     const CpDsnMinimums *least = &rules.minimums;
@@ -220,8 +258,20 @@ static void test_bad_files(void)
     expect_reason("{\"net_settings\":{}}", "unsupported_project_file");
     expect_reason(PROJECT("4", DEFAULT("0") "," DEFAULT("0"), PATTERNS(""), ""),
                   "invalid_net_class");
-    expect_reason(PROJECT("4", "{\"name\":\"Default\",\"clearance\":0.2}", PATTERNS(""), ""),
-                  "invalid_net_class");
+    static const char *const parts[] = {
+        PROJECT("4", "{\"name\":\"Default\",\"clearance\":0.2}", PATTERNS(""), ""),
+        PROJECT("4", "{\"name\":\"Default\",\"track_width\":0.2,\"via_diameter\":0.6,"
+                "\"via_drill\":0.3}", PATTERNS(""), ""),
+        PROJECT("4", "{\"name\":\"Default\",\"clearance\":0.2,\"via_diameter\":0.6,"
+                "\"via_drill\":0.3}", PATTERNS(""), ""),
+        PROJECT("4", "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,"
+                "\"via_drill\":0.3}", PATTERNS(""), ""),
+        PROJECT("4", "{\"name\":\"Default\",\"clearance\":0.2,\"track_width\":0.2,"
+                "\"via_diameter\":0.6}", PATTERNS(""), "")
+    };
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        expect_reason(parts[i], "invalid_net_class");
+    }
     expect_reason(PROJECT("4", "{\"name\":\"A\",\"clearance\":-0.2}", PATTERNS(""), ""),
                   "invalid_net_class");
     expect_reason(PROJECT("4", DEFAULT("0.5"), PATTERNS(""), ""), "invalid_net_class");
@@ -264,8 +314,25 @@ static bool read_large(uint32_t classes, uint32_t patterns, uint32_t length) // 
     return (bool)(out.len < sizeof json && cp_dsn_rules_read(&rules, json, out.len, &error));
 }
 
+/* Open this number of arrays in the project. */
+static bool read_deep(uint32_t depth)
+{
+    char json[4U * CP_JSON_SCAN_DEPTH_CAP];
+    CpText out;
+    cp_text_init(&out, json, sizeof json);
+    cp_text_add(&out, "{\"x\":");
+    for (uint32_t i = 1U; i < 2U * depth - 1U; ++i) {
+        cp_text_char(&out, i < depth ? '[' : ']');
+    }
+    cp_text_char(&out, '}');
+    return read_text(json);
+}
+
 static void test_limits(void)
 {
+    check(read_deep(CP_JSON_SCAN_DEPTH_CAP), "the deepest project");
+    check((bool)(!read_deep((uint32_t)CP_JSON_SCAN_DEPTH_CAP + 1U)
+                 && cp_text_is(error.reason, "invalid_project_file")), "a project that is too deep");
     check((bool)(read_large(CP_DSN_RULES_CLASSES, CP_DSN_RULES_LINKS, 1U)
                  && rules.class_count == (uint32_t)CP_DSN_RULES_CLASSES
                  && rules.link_count == (uint32_t)CP_DSN_RULES_LINKS), "the largest project");
@@ -281,6 +348,7 @@ int main(void)
 {
     test_matches();
     test_classes();
+    test_links();
     test_minimums();
     test_bad_files();
     test_limits();

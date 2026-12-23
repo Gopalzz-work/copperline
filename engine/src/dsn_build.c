@@ -27,18 +27,40 @@ void cp_dsn_put(CpDsnBuild *build, CpDsnListKind kind, const void *record)
 {
     CpDsnList *list = &build->lists[kind];
     size_t size = cp_dsn_record_size(kind);
-    if (list->bytes != NULL && list->count < list->capacity) {
-        memcpy(&list->bytes[(size_t)list->count * size], record, size);
+    const unsigned char *from = record;
+    unsigned char *to = list->bytes;
+    if (to != NULL && list->count < list->capacity) {
+        to = &to[(size_t)list->count * size];
+        for (size_t i = 0U; i < size; ++i) {
+            to[i] = from[i];
+        }
     }
     list->count++;
 }
 
 /* ---- Values that the index does not have -------------------------------- */
 
+/* Is the text at this place a clearance value? */
+static bool clearance_at(const char *text, uint32_t at, uint32_t end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static const char word[] = "(clearance ";
+    return (bool)(end - at > sizeof word && memcmp(&text[at], word, sizeof word - 1U) == 0);
+}
+
+/* Read the number up to the closing bracket. */
+static bool read_clearance(const char *text, uint32_t at, uint32_t end, int32_t *clearance) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    uint32_t first = at + (uint32_t)sizeof "(clearance " - 1U;
+    uint32_t last = first;
+    while (last < end && text[last] != ')') {
+        ++last;
+    }
+    return cp_board_length_nm(&text[first], (size_t)last - first, clearance);
+}
+
 bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
                           int32_t *clearance)
 {
-    static const char word[] = "(clearance ";
     const char *text = build->index->text;
     uint32_t depth = 0U;
     bool quoted = false;
@@ -50,14 +72,8 @@ bool cp_dsn_own_clearance(const CpDsnBuild *build, const CpBoardSource *source,
             quoted = true;
         } else if (text[i] == ')') {
             depth -= depth > 0U ? 1U : 0U;
-        } else if (text[i] == '(' && depth == 1U && source->end - i > sizeof word
-                   && memcmp(&text[i], word, sizeof word - 1U) == 0) {
-            uint32_t first = i + (uint32_t)sizeof word - 1U;
-            uint32_t last = first;
-            while (last < source->end && text[last] != ')') {
-                ++last;
-            }
-            return cp_board_length_nm(&text[first], (size_t)last - first, clearance);
+        } else if (depth == 1U && clearance_at(text, i, source->end)) {
+            return read_clearance(text, i, source->end, clearance);
         } else {
             depth += text[i] == '(' ? 1U : 0U;
         }
@@ -161,7 +177,7 @@ CpBoardLayerSet cp_dsn_copper_layers(const CpDsnBuild *build, CpBoardLayerSet la
 
 const CpBoardPoint *cp_dsn_points(const CpDsnBuild *build)
 {
-    return (const CpBoardPoint *)(const void *)build->lists[CP_DSN_LIST_POINTS].bytes;
+    return build->lists[CP_DSN_LIST_POINTS].bytes;
 }
 
 int32_t cp_dsn_whole(double value)

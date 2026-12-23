@@ -29,7 +29,7 @@ typedef enum {
 
 /* bytes is NULL in the first pass. */
 typedef struct {
-    unsigned char *bytes;
+    void *bytes;
     uint32_t capacity;
     uint32_t count;
 } CpDsnList;

@@ -8,6 +8,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The job for the router from small KiCad boards. Each expected value is from the
@@ -71,16 +72,20 @@ static void append(size_t *len, const char *part)
     }
 }
 
-/* Open a board with four copper layers. In2.Cu is a power layer. */
+/* Four copper layers. In2.Cu is a power layer. */
+static const char FOUR_LAYERS[] = "(0 \"F.Cu\" signal) (4 \"In1.Cu\" signal)"
+    " (6 \"In2.Cu\" power) (2 \"B.Cu\" signal)";
+static const char *copper_layers = FOUR_LAYERS;
+
 static bool open_board(const char *body)
 {
     static const char header[] = "(kicad_pcb (version 20260206) (generator \"pcbnew\")"
-        " (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\")"
-        " (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (6 \"In2.Cu\" power)"
-        " (2 \"B.Cu\" signal) (1 \"F.Mask\" user) (3 \"B.Mask\" user)"
-        " (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user))\n";
+        " (generator_version \"10.0\") (general (thickness 1.6)) (paper \"A4\") (layers ";
     size_t len = 0U;
     append(&len, header);
+    append(&len, copper_layers);
+    append(&len, " (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user)"
+                 " (25 \"Edge.Cuts\" user))\n");
     append(&len, body);
     append(&len, ")\n");
     CpBoardWorkspace workspace = {text, sizeof text, len, 0U, index_memory.bytes,
@@ -314,6 +319,56 @@ static void test_holes(void)
           "the hole of the back drill");
 }
 
+/* A pad or via can have a different size on each layer. */
+static void test_padstacks(void)
+{
+    /* The outline of a round corner is outside the corner, at most 0.01 mm. */
+    check(make(OUTLINE PAD("smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0.25)"
+                           " (layers \"F.Cu\") (net \"A\")")), "a pad with round corners");
+    for (int i = 0; i <= 90; ++i) {
+        double angle = (double)i * 0.01745329;
+        check((bool)(pad_has(0U, 0U, 20.5 + 0.4999 * cos(angle), 10.5 + 0.4999 * sin(angle))
+                     && !pad_has(0U, 0U, 20.5 + 0.511 * cos(angle), 10.5 + 0.511 * sin(angle))),
+              "the round corner");
+    }
+    check(make(OUTLINE PAIR PAD("thru_hole circle (at 0 0) (size 2 2) (drill 1)"
+                                " (layers \"*.Cu\") (padstack (mode front_inner_back)"
+                                " (layer \"Inner\" (shape circle) (size 1.05 1.05))"
+                                " (layer \"B.Cu\" (shape rect) (size 1.8 1.8))) (net \"A\")")),
+          "a pad with three sizes");
+    check((bool)(board.job.pad_count == 3U && board.job.pads[2].copper_count == 3U
+                 && pad_has(2U, 0U, 20.99, 10) && !pad_has(2U, 0U, 20.8, 10.8)
+                 && pad_has(2U, 1U, 20.52, 10) && !pad_has(2U, 1U, 20.53, 10)
+                 && !pad_has(2U, 2U, 20.53, 10) && pad_has(2U, 3U, 20.8, 10.8)
+                 && !pad_has(2U, 3U, 20.91, 10)), "the copper on each layer");
+    /* The ring is 0.025 mm on the inner layers. */
+    check(board.job.pads[2].clearance == MM(0.225), "the clearance of the inner layers");
+    check(make(OUTLINE PAIR "(via (at 9 9) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")"
+               " (padstack (mode front_inner_back) (layer \"Inner\" (size 1.1))"
+               " (layer \"B.Cu\" (size 0.9))) (net \"A\"))"
+               "(via (at 12 9) (size 0.8) (drill 0.4) (layers \"F.Cu\" \"B.Cu\") (net \"A\"))"),
+          "a via with three sizes");
+    check((bool)(board.job.via_count == 2U
+                 && board.job.via_types[board.job.vias[0].type].size == MM(1.1)
+                 && board.job.via_types[board.job.vias[1].type].size == MM(0.8)),
+          "the largest size of the via");
+    /* A slot at 30 degrees: the ends are up on the right and down on the left. */
+    check(make(OUTLINE PART("20 10 30", "(pad \"\" np_thru_hole oval (at 0 0 30) (size 3 1)"
+                            " (drill oval 3 1) (layers \"*.Cu\"))")), "a turned slot");
+    check((bool)(areas_at(0U, 21.12, 9.35) == 1U && areas_at(0U, 18.88, 10.65) == 1U
+                 && areas_at(0U, 21.12, 10.65) == 0U && areas_at(0U, 18.88, 9.35) == 0U),
+          "the direction of the slot");
+    /* The copper of this pad is not at the position of the pad. */
+    check((bool)(make(OUTLINE PAD("smd rect (at 0 0) (size 1 1) (drill (offset 2 1))"
+                                  " (layers \"F.Cu\") (net \"A\")"))
+                 && pad_has(0U, 0U, 22.49, 11.49) && !pad_has(0U, 0U, 20, 10)
+                 && board.job.pads[0].position.x == MM(22)
+                 && board.job.pads[0].position.y == MM(11)), "a pad with an offset");
+    check((bool)(make(OUTLINE PAD("thru_hole rect (at 0 0) (size 1 2) (drill 0.6 (offset 0 0.18))"
+                                  " (layers \"*.Cu\")")) && board.job.pads[0].clearance == MM(0.23)),
+          "an offset along the pad");
+}
+
 /* A position for the end of a track: in the copper and with the track on the
  * board. */
 static void test_positions(void)
@@ -342,10 +397,103 @@ static void test_positions(void)
                            " (clearance 0.3)")), "a pad that is too narrow");
     check((bool)(board.job.pad_count == 0U && board.uses[0] == CP_DSN_NET_PAD
                  && board.job.keepout_count == 1U && board.job.keepouts[0].clearance == MM(0.3)
+                 && board.job.keepouts[0].tracks && board.job.keepouts[0].vias
                  && areas_at(0U, 20, 10.4) == 1U), "the pad is an area");
+    check((bool)(make(OUTLINE PAD("smd rect (at 0 0) (size 0.0002 1) (layers \"F.Cu\")")
+                      PART("30 10", "(pad \"1\" smd rect (at 0 0) (size 0.0002 1)"
+                           " (layers \"F.Cu\")) (pad \"2\" smd rect (at 3 0) (size 1 1)"
+                           " (layers \"F.Cu\"))"))
+                 && board.job.pad_count == 1U && board.job.keepout_count == 2U),
+          "two pads that are areas");
+}
+
+/* ---- Arcs -------------------------------------------------------------- */
+
+typedef struct {
+    double start[2];
+    double mid[2];
+    double end[2];
+    double center[2];
+    double radius;
+} Arc;
+
+/* The largest distance of the ends of the tracks from the circle, and the
+ * smallest one from the middle point. */
+static void measure_arc(const Arc *arc, double *from_circle, double *from_mid)
+{
+    *from_circle = 0.0;
+    *from_mid = 1.0e9;
+    for (uint32_t i = 0U; i < 2U * board.job.wire_count; ++i) {
+        CpBoardPoint at = board.job.wires[i / 2U].ends[i % 2U];
+        double x = (double)at.x / 1.0e6 - arc->center[0];
+        double y = (double)at.y / 1.0e6 - arc->center[1];
+        double away = fabs(sqrt(x * x + y * y) - arc->radius);
+        *from_circle = away > *from_circle ? away : *from_circle;
+        x = (double)at.x / 1.0e6 - arc->mid[0];
+        y = (double)at.y / 1.0e6 - arc->mid[1];
+        away = sqrt(x * x + y * y);
+        *from_mid = away < *from_mid ? away : *from_mid;
+    }
+}
+
+/* Each arc goes over its middle point: in both directions, over each side of the
+ * circle, and for more than a half circle. */
+static void test_arcs(void)
+{
+    static const Arc arcs[] = {
+        {{23, 11}, {25, 15}, {23, 19}, {20, 15}, 5}, {{23, 19}, {25, 15}, {23, 11}, {20, 15}, 5},
+        {{17, 11}, {15, 15}, {17, 19}, {20, 15}, 5}, {{17, 19}, {15, 15}, {17, 11}, {20, 15}, 5},
+        {{16, 18}, {20, 20}, {24, 18}, {20, 15}, 5}, {{24, 12}, {20, 10}, {16, 12}, {20, 15}, 5},
+        {{23, 11}, {15, 15}, {23, 19}, {20, 15}, 5}, {{23, 19}, {15, 15}, {23, 11}, {20, 15}, 5},
+        {{17, 11}, {25, 15}, {17, 19}, {20, 15}, 5}, {{17, 19}, {25, 15}, {17, 11}, {20, 15}, 5}
+    };
+    for (size_t i = 0U; i < sizeof arcs / sizeof arcs[0]; ++i) {
+        const Arc *arc = &arcs[i];
+        char body[TEXT_CAP / 8];
+        double from_circle = 0.0;
+        double from_mid = 0.0;
+        (void)snprintf(body, sizeof body, "%s(arc (start %.0f %.0f) (mid %.0f %.0f) (end %.0f %.0f)"
+                       " (width 0.3) (layer \"F.Cu\") (net \"A\"))", OUTLINE, arc->start[0],
+                       arc->start[1], arc->mid[0], arc->mid[1], arc->end[0], arc->end[1]);
+        check(make(body), body);
+        measure_arc(arc, &from_circle, &from_mid);
+        check((bool)(board.job.wire_count > 20U && from_circle < 2.0e-6 && from_mid < 0.2), body);
+        for (uint32_t k = 1U; k < board.job.wire_count; ++k) {
+            CpBoardPoint left = board.job.wires[k - 1U].ends[1];
+            CpBoardPoint right = board.job.wires[k].ends[0];
+            check((bool)(left.x == right.x && left.y == right.y), "the parts of an arc");
+        }
+    }
+    check((bool)(make(OUTLINE "(arc (start 10 10) (mid 15 10) (end 20 10) (width 0.3)"
+                      " (layer \"F.Cu\") (net \"A\"))") && board.job.wire_count == 2U
+                 && board.job.wires[0].ends[1].x == MM(15)), "an arc that is a line");
 }
 
 /* ---- The outline of the board ------------------------------------------ */
+
+/* The area of an outline in square millimetres. */
+static double outline_area(const CpBoardPoint *points, uint32_t count)
+{
+    double sum = 0.0;
+    for (uint32_t i = 0U; i < count; ++i) {
+        CpBoardPoint a = points[i];
+        CpBoardPoint b = points[(i + 1U) % count];
+        sum += (double)a.x / 1.0e6 * ((double)b.y / 1.0e6)
+            - (double)b.x / 1.0e6 * ((double)a.y / 1.0e6);
+    }
+    return fabs(sum) / 2.0;
+}
+
+static void expect_area(double area, const char *label)
+{
+    const CpDsnContour *one = &board.job.contours[0];
+    double found = board.job.contour_count > 0U
+        ? outline_area(&board.job.points[one->first_point], one->point_count) : 0.0;
+    if (fabs(found - area) > 0.04) {
+        (void)printf("FAIL %s: the area is %.4f\n", label, found);
+        ++failures;
+    }
+}
 
 static void test_edges(void)
 {
@@ -356,6 +504,13 @@ static void test_edges(void)
                  && board.job.contours[0].point_count >= 4U
                  && board.job.origin.x == MM(20) && board.job.origin.y == MM(15)
                  && board.job.edge_clearance == MM(0.5)), "the values of the outline");
+    expect_area(1200.0, "the board with four lines");
+    check(make(EDGE_LINE(0, 0, 40, 0) EDGE_LINE(40, 0, 40, 30) EDGE_LINE(40, 30, 0, 30)
+               EDGE_LINE(0, 30, 0, 0.0099)), "a small space at the last line");
+    check(make(EDGE_LINE(0, 0, 40, 0) EDGE_LINE(40, 0, 40, 30) EDGE_LINE(40, 30, 0, 30)
+               "(gr_line (start 0 0) (end 0 30) (layer \"F.SilkS\"))" EDGE_LINE(0, 0, 0, 30)),
+          "a line on a different layer");
+    expect_area(1200.0, "the lines of the other layer");
     check(make(EDGE_LINE(0, 0, 30, 0) EDGE_ARC(30, 0, 37.07106, 2.92893, 40, 10)
                EDGE_LINE(40, 30, 40, 10) EDGE_LINE(0, 0, 0, 30) EDGE_LINE(0, 30, 40, 30)),
           "an outline with an arc");
@@ -369,6 +524,12 @@ static void test_edges(void)
     check((bool)(farthest < 30.0 && board.job.contours[0].point_count > 50U
                  && board.job.edge_clearance == MM(0.5) + CP_DSN_ARC_ERROR_NM),
           "the points of the arc");
+    expect_area(1200.0 - 21.46, "the board with an arc");
+    /* The same arc in the other direction, and two arcs one after the other. */
+    check(make(EDGE_LINE(0, 0, 30, 0) EDGE_ARC(40, 10, 37.07106, 2.92893, 30, 0)
+               EDGE_ARC(30, 30, 37.07106, 27.07107, 40, 20) EDGE_LINE(40, 10, 40, 20)
+               EDGE_LINE(0, 0, 0, 30) EDGE_LINE(0, 30, 30, 30)), "arcs in the other direction");
+    expect_area(1200.0 - 42.92, "the board with two arcs");
     /* Holes, also from a footprint, and the outer line is not the first one. */
     check(make(EDGE_CIRCLE(10, 10, 12) OUTLINE
                PART("30 10", "(fp_rect (start -1 -1) (end 1 1) (stroke (width 0.1)"
@@ -379,13 +540,28 @@ static void test_edges(void)
     check(make("(gr_circle (center 20 15) (end 30 15) (stroke (width 0.1) (type solid))"
                " (fill yes) (layer \"Edge.Cuts\"))"), "a round board");
     check((bool)(board.job.contour_count == 1U && board.job.origin.x == MM(20)), "its middle");
+    expect_area(314.16, "the round board");
+    check(make("(gr_circle (center 20 15) (end 28 21) (stroke (width 0.1) (type solid))"
+               " (fill no) (layer \"Edge.Cuts\"))"), "a circle with a point at an angle");
+    expect_area(314.16, "the circle with a point at an angle");
     check(make("(gr_rect (start 0 0) (end 40 30) (radius 5) (stroke (width 0.1)"
                " (type solid)) (fill no) (layer \"Edge.Cuts\"))"), "a board with round corners");
     check(board.job.contours[0].point_count > 100U, "the round corners");
+    expect_area(1200.0 - 21.46, "the board with round corners");
     check(make("(gr_curve (pts (xy 0 0) (xy 0 -9) (xy 40 -9) (xy 40 0)) (stroke (width 0.1)"
                " (type solid)) (layer \"Edge.Cuts\"))"
                EDGE_LINE(40, 0, 40, 30) EDGE_LINE(40, 30, 0, 30) EDGE_LINE(0, 0, 0, 30)),
           "a board with a curve");
+    expect_area(1416.0, "the board with a curve");
+    check(make("(gr_curve (pts (xy 40 0) (xy 40 -18) (xy 0 -9) (xy 0 0)) (stroke (width 0.1)"
+               " (type solid)) (layer \"Edge.Cuts\"))"
+               EDGE_LINE(0, 0, 0, 30) EDGE_LINE(0, 30, 40, 30) EDGE_LINE(40, 0, 40, 30)),
+          "a curve in the other direction");
+    expect_area(1524.0, "the board with the second curve");
+    check(make(EDGE_LINE(0, 0, 0, 30) "(gr_curve (pts (xy 40 0) (xy 40 -18) (xy 0 -9) (xy 0 0))"
+               " (stroke (width 0.1) (type solid)) (layer \"Edge.Cuts\"))"
+               EDGE_LINE(0, 30, 40, 30) EDGE_LINE(40, 0, 40, 30)), "a curve at the end");
+    expect_area(1524.0, "the board with the curve at the end");
     check(make("(gr_poly (pts (xy 0 0) (xy 40 0) (xy 40 30)) (stroke (width 0.1)"
                " (type solid)) (fill no) (layer \"Edge.Cuts\"))"), "a board from a polygon");
     check(board.job.contours[0].point_count == 3U, "its corners");
@@ -402,7 +578,11 @@ static void test_bad_edges(void)
         OUTLINE EDGE_LINE(5, 5, 6, 6),
         OUTLINE EDGE_CIRCLE(50, 10, 52),
         OUTLINE EDGE_CIRCLE(39, 10, 42),
-        EDGE_CIRCLE(600, 10, 1200)
+        EDGE_CIRCLE(600, 10, 1200),
+        "(gr_rect (start 0 0) (end 40 1200) (stroke (width 0.1) (type solid)) (fill no)"
+            " (layer \"Edge.Cuts\"))",
+        "(gr_rect (start 0 -1200) (end 40 0) (stroke (width 0.1) (type solid)) (fill no)"
+            " (layer \"Edge.Cuts\"))"
     };
     for (size_t i = 0U; i < sizeof outlines / sizeof outlines[0]; ++i) {
         expect_reason(outlines[i], "invalid_route_outline", outlines[i]);
@@ -453,6 +633,32 @@ static void test_zones(void)
                             " (arc (start 20 10) (mid 25 15) (end 20 20)) (xy 10 20)))")),
           "a zone with an arc");
     check(board.job.planes[0].point_count > 50U, "the arc of the zone");
+    check(make(OUTLINE ZONE("(net \"A\")", "\"F.Cu\"", "(polygon (pts"
+                            " (arc (start 20 10) (mid 25 15) (end 20 20))"
+                            " (arc (start 10 20) (mid 5 15) (end 10 10))))")),
+          "a zone with two arcs");
+    const CpDsnPlane *plane = &board.job.planes[0];
+    check(fabs(outline_area(&board.job.points[plane->first_point], plane->point_count) - 178.54)
+          < 0.02, "the zone with two arcs");
+    uint32_t sides = 0U;
+    for (uint32_t i = 0U; i < plane->point_count; ++i) {
+        const CpBoardPoint *points = &board.job.points[plane->first_point];
+        CpBoardPoint next = points[(i + 1U) % plane->point_count];
+        sides += abs(next.x - points[i].x) > MM(1) ? 1U : 0U;
+    }
+    check(sides == 2U, "the straight sides of the zone");
+}
+
+/* Each point of this circle is in an area. */
+static void expect_circle(double x, double y, double radius, const char *label) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    for (int i = 0; i < 1000; ++i) {
+        double angle = (double)i * 0.0062831853;
+        if (areas_at(0U, x + radius * cos(angle), y + radius * sin(angle)) == 0U) {
+            check(false, label);
+            return;
+        }
+    }
 }
 
 static void test_drawings(void)
@@ -463,6 +669,24 @@ static void test_drawings(void)
                  && areas_at(0U, 15, 10.201) == 0U && areas_at(3U, 15, 10) == 0U
                  && !board.job.classes[board.job.nets[0].net_class].routed),
           "the net of the line is not for the router");
+    check((bool)(make(OUTLINE "(gr_circle (center 20 15) (end 23 19) (stroke (width 0.2)"
+                      " (type solid)) (fill yes) (layer \"F.Cu\"))")
+                 && areas_at(0U, 25.09, 15) == 1U && areas_at(0U, 25.12, 15) == 0U
+                 && areas_at(0U, 20, 9.91) == 1U && areas_at(0U, 20, 15) == 1U), "a disc");
+    check((bool)(make(OUTLINE "(gr_circle (center 20 15) (end 23 19) (stroke (width 0.2)"
+                      " (type solid)) (fill no) (layer \"F.Cu\"))")
+                 && areas_at(0U, 25.09, 15) >= 1U && areas_at(0U, 25.12, 15) == 0U
+                 && areas_at(0U, 20, 9.91) >= 1U && areas_at(0U, 20, 15) == 0U), "a ring");
+    expect_circle(20, 15, 5.0999, "the edge of the ring");
+    check((bool)(make(OUTLINE "(gr_rect (start 10 10) (end 20 20) (radius 3) (stroke (width 0.2)"
+                      " (type solid)) (fill no) (layer \"F.Cu\"))")
+                 && areas_at(0U, 10, 10) == 0U && areas_at(0U, 10.88, 10.88) >= 1U
+                 && areas_at(0U, 13, 9.91) >= 1U && areas_at(0U, 15, 15) == 0U),
+          "a rectangle with round corners");
+    check((bool)(make(OUTLINE PAIR "(gr_curve (pts (xy 10 10) (xy 10 20) (xy 20 20) (xy 20 10))"
+                      " (stroke (width 0.2) (type solid)) (layer \"F.Cu\") (net \"A\"))")
+                 && areas_at(0U, 15, 17.5) >= 1U && areas_at(0U, 15, 12) == 0U
+                 && board.uses[0] == CP_DSN_NET_DRAWN), "a curve of copper");
     check(make(OUTLINE PAIR "(gr_rect (start 10 10) (end 20 20) (stroke (width 0)"
                " (type solid)) (fill hatch) (layer \"B.Cu\"))"
                "(gr_line (start 1 1) (end 2 2) (stroke (width 0.4) (type solid))"
@@ -500,6 +724,25 @@ static void test_texts(void)
                  && areas_at(0U, 20, 14.5) == 1U), "a text with three lines");
     check((bool)(make(OUTLINE COPPER_TEXT("", "20 10", "")) && board.job.keepout_count == 0U),
           "an empty text");
+    /* Only a text of a footprint can be hidden. */
+    check((bool)(make(OUTLINE PART("20 10", "(fp_text user \"ABC\" (at 0 0) (layer \"F.Cu\")"
+                                   " (hide yes) (effects (font (size 1 1) (thickness 0.2))))"))
+                 && board.job.keepout_count == 0U), "a hidden text");
+    check((bool)(make(OUTLINE COPPER_TEXT("ABC", "20 10", " (hide yes)"))
+                 && board.job.keepout_count == 1U), "a text of the board");
+    /* The longest line gives the width, and a letter can have two bytes. */
+    static const char *const words[] = {
+        OUTLINE COPPER_TEXT("ABC", "20 10", ""), OUTLINE COPPER_TEXT("A\\nABC", "20 10", ""),
+        OUTLINE COPPER_TEXT("ABC\\nA", "20 10", ""),
+        OUTLINE COPPER_TEXT("\xC3\x84\xC3\x96\xC3\x9C", "20 10", "")
+    };
+    int32_t left = 0;
+    for (size_t i = 0U; i < sizeof words / sizeof words[0]; ++i) {
+        check((bool)(make(words[i]) && board.job.keepout_count == 1U), words[i]);
+        int32_t x = board.job.points[board.job.keepouts[0].shape.first_point].x;
+        check((bool)(i == 0U || x == left), words[i]);
+        left = x;
+    }
     expect_reason(OUTLINE COPPER_TEXT("${REV}", "20 10", ""), "unsupported_board_copper",
                   "a text with a variable");
     expect_reason(OUTLINE "(gr_text_box \"A\" (start 1 1) (end 9 9) (layer \"F.Cu\")"
@@ -552,6 +795,14 @@ static void test_tracks(void)
                       " (layers \"F.Cu\" \"B.Cu\") (net \"A\"))")
                  && job->classes[job->nets[0].net_class].clearance == MM(0.23)),
           "a via with a narrow ring");
+    /* Two vias have one type only when the size, drill and layers are equal. */
+    check((bool)(make(OUTLINE PAIR VIA("9 9", "") VIA("11 9", "")
+                      "(via (at 13 9) (size 0.8) (drill 0.3) (layers \"F.Cu\" \"B.Cu\")"
+                      " (net \"A\"))(via blind (at 15 9) (size 0.8) (drill 0.4)"
+                      " (layers \"F.Cu\" \"In1.Cu\") (net \"A\"))"
+                      "(via (at 17 9) (size 0.7) (drill 0.4) (layers \"F.Cu\" \"B.Cu\")"
+                      " (net \"A\"))") && job->via_type_count == 5U
+                 && job->vias[0].type == job->vias[1].type), "five via types");
 }
 
 /* Freerouting ignores a track that has an end beyond the box of the outline. */
@@ -574,6 +825,10 @@ static void test_far_tracks(void)
                  && board.job.wire_count > 0U), "an arc over the edge");
     check((bool)(make(via) && board.job.via_count == 0U && board.job.keepout_count == 0U),
           "an unlocked via over the edge");
+    static const bool reserved[] = {true};
+    const CpDsnBoardRequest without = {reserved, {{0U, 0U}}, true};
+    check((bool)(make_with(line, &without) && board.uses[0] == CP_DSN_NET_RESERVED),
+          "a track over the edge of a reserved net");
     check((bool)(make_with(via, &keep) && board.job.via_count == 0U
                  && areas_at(1U, 9, 30.61) == 1U && areas_at(1U, 9, 30.59) == 0U
                  && board.uses[0] == CP_DSN_NET_PAD), "a via over the edge that stays");
@@ -588,6 +843,22 @@ static void test_far_tracks(void)
     check((bool)(make_with(OUTLINE PAIR SEGMENT(0, 0, 40, 0, ""), &keep)
                  && board.job.wire_count == 1U && board.uses[0] == CP_DSN_NET_ROUTED),
           "a track on the edge");
+}
+
+/* Use a board with this number of inner layers. */
+static void name_layers(char *out, size_t cap, uint32_t inner)
+{
+    CpText layers;
+    cp_text_init(&layers, out, cap);
+    cp_text_add(&layers, "(0 \"F.Cu\" signal) (2 \"B.Cu\" signal)");
+    for (uint32_t i = 1U; i <= inner; ++i) {
+        cp_text_add(&layers, " (");
+        cp_text_uint(&layers, 2U * i + 2U);
+        cp_text_add(&layers, " \"In");
+        cp_text_uint(&layers, i);
+        cp_text_add(&layers, ".Cu\" signal)");
+    }
+    copper_layers = out;
 }
 
 static void test_requests(void)
@@ -607,10 +878,23 @@ static void test_requests(void)
     request.routed_layers.bits[0] = 16U;
     check((bool)(!make_with(body, &request) && cp_text_is(error.reason, "invalid_route_layers")),
           "a request without a copper layer");
-    check((bool)(make(body) && board.job.origin.x == MM(20) && board.job.hole_clearance == MM(0.25)
+    check((bool)(make(body) && board.routed_nets == 2U && board.job.origin.x == MM(20)
+                 && board.job.hole_clearance == MM(0.25)
                  && board.job.hole_to_hole == MM(0.25)
                  && board.job.classes[board.job.default_class].clearance == MM(0.2)),
           "the values of the job");
+    copper_layers = "(0 \"F.Cu\" power) (2 \"B.Cu\" signal)";
+    check((bool)(make(body) && board.job.layer_count == 2U
+                 && board.job.routed_layers.bits[0] == 2U), "a power layer at the front");
+    copper_layers = "(0 \"F.Cu\" power) (2 \"B.Cu\" power)";
+    expect_reason(body, "invalid_route_layers", "a board with only power layers");
+    char many[2048];
+    name_layers(many, sizeof many, 30U);
+    check((bool)(make(body) && board.job.layer_count == 32U
+                 && board.job.routed_layers.bits[0] == 0xFFFFFFFFU), "32 layers");
+    name_layers(many, sizeof many, 31U);
+    expect_reason(body, "limit_exceeded", "33 layers");
+    copper_layers = FOUR_LAYERS;
 }
 
 /* Every size of the memory gives the complete job or an error. */
@@ -683,6 +967,8 @@ int main(void)
 {
     check(cp_dsn_rules_read(&rules, "", 0U, &error), "the values of a new project");
     test_outlines();
+    test_padstacks();
+    test_arcs();
     test_clearances();
     test_holes();
     test_positions();
