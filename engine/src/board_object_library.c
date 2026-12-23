@@ -420,7 +420,6 @@ static bool read_zone_list(Reader *reader, CpObjectName name)
     CpObjectSpan span;
     CpObjectSpan value;
     switch (name) {
-    case CP_NAME_NET:
     case CP_NAME_NET_NAME:
     case CP_NAME_FILLED_AREAS_THICKNESS:
         return drop_list(reader);
@@ -458,6 +457,10 @@ static bool read_list(Reader *reader)
     }
     if (depth == 1U) {
         return name != CP_NAME_PAD || write_number(reader);
+    }
+    /* KiCad reads no lock and no net from a library. */
+    if (name == CP_NAME_LOCKED || (depth == 2U && name == CP_NAME_NET)) {
+        return drop_list(reader);
     }
     if (depth == 2U && parent == CP_NAME_ZONE) {
         return read_zone_list(reader, name);

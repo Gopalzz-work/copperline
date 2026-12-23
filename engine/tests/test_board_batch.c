@@ -1216,18 +1216,33 @@ static void test_group_edit(void)
     static char body[8192];
     const char *groups = strstr(small_board, "\t(group");
     (void)snprintf(body, sizeof body, "%.*s"
-        "\t(group \"a\" (uuid \"" NEW "40\") (members \"" NEW "30\"))\n"
-        "\t(group \"b\" (uuid \"" NEW "40\") (members \"" NEW "31\"))\n"
-        "\t(group \"c\" (uuid \"" NEW "42\") (members \"" NEW "30\"))\n",
+        "\t(group \"a\" (uuid \"" NEW "40\") (members \"" NEW "30\" \"" NEW "31\"))\n"
+        "\t(group \"b\" (uuid \"" NEW "40\") (members \"" NEW "29\"))\n"
+        "\t(group \"c\" (uuid \"" NEW "42\") (members \"" NEW "30\" \"" NEW "31\"))\n",
         (int)(groups - small_board), small_board);
-    CpBoardOp edits[4] = {move_by(NEW "20", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30"),
-                          move_by(NEW "20", MM, 0), move_by(NEW "20", MM, 0)};
+    CpBoardOp edits[4] = {move_by(NEW "23", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30"),
+                          move_by(NEW "23", MM, 0), move_by(NEW "23", MM, 0)};
     if (open_body("", body)) {
         (void)refused(edits, 3U, "object_ambiguous", 1U);
         /* An earlier edit of the same object. */
         edits[2] = edits[1];
         edits[1] = move_by(NEW "30", MM, 0);
         (void)refused(edits, 4U, "object_ambiguous", 2U);
+        /* Two members of the group. The later deletion counts. */
+        edits[1] = edit_of(CP_EDIT_DELETE, NEW "30");
+        edits[2] = edit_of(CP_EDIT_DELETE, NEW "31");
+        (void)refused(edits, 4U, "object_ambiguous", 2U);
+    }
+    /* The deletion makes the inner group empty, and two outer groups are equal. */
+    (void)snprintf(body, sizeof body, "%.*s"
+        "\t(group \"a\" (uuid \"" NEW "40\") (members \"" NEW "30\"))\n"
+        "\t(group \"b\" (uuid \"" NEW "41\") (members \"" NEW "40\"))\n"
+        "\t(group \"c\" (uuid \"" NEW "41\") (members \"" NEW "31\"))\n"
+        "\t(group \"d\" (uuid \"" NEW "42\") (members \"" NEW "40\"))\n",
+        (int)(groups - small_board), small_board);
+    edits[1] = move_by(NEW "23", MM, 0);
+    if (open_body("", body)) {
+        (void)refused(&edits[1], 3U, "object_ambiguous", 1U);
     }
 }
 
@@ -1272,6 +1287,49 @@ static void test_equal_groups(void)
     }
 }
 
+/* A group with the UUID of a footprint. An edit of a part of the footprint must not
+ * make the footprint take the place of the group. */
+static void test_group_like_footprint(void)
+{
+    static char body[8192];
+    const char *groups = strstr(small_board, "\t(group");
+    CpBoardOp edits[2] = {move_by(NEW "23", MM, 0), edit_of(CP_EDIT_DELETE, NEW "30")};
+    for (size_t i = 0U; i < 4U; ++i) {
+        (void)snprintf(body, sizeof body, "%.*s"
+            "\t(group \"a\"\n\t\t(uuid \"" NEW "20\")\n\t\t%s(members \"" NEW "30\"%s)\n\t)\n",
+            (int)(groups - small_board), small_board, i < 2U ? "" : "(locked yes)\n\t\t",
+            i % 2U == 0U ? "" : " \"" NEW "31\"");
+        if (!open_body("", body)) {
+            return;
+        }
+        edits[1] = edit_of(CP_EDIT_DELETE, NEW "30");
+        (void)refused(edits, 2U, "object_ambiguous", 1U);
+        edits[1] = move_by(NEW "30", MM, 0);
+        (void)refused(edits, 2U, "object_ambiguous", 1U);
+        check(plan(edits, 1U), "the part of the footprint can move");
+    }
+}
+
+/* A lock can change in a tuning pattern, and this does not permit a move. */
+static void test_pattern_lock(const char *boards)
+{
+    CpBoardOp edits[4] = {edit_of(CP_EDIT_UNLOCK, FIX "85"), edit_of(CP_EDIT_LOCK, FIX "04"),
+                          edit_of(CP_EDIT_UNLOCK, FIX "04"), move_by(FIX "04", MM, 0)};
+    if (open_file(boards, "all-objects.kicad_pcb")) {
+        check(plan(edits, 3U), "lock and unlock a member of a tuning pattern");
+        (void)refused(edits, 4U, "object_in_pattern", 3U);
+    }
+}
+
+/* The letters of a UUID in an edit can be large. */
+static void test_large_letters(void)
+{
+    CpBoardOp edit = move_by("ABCDEF00-0000-4000-8000-00000000000A", MM, 0);
+    check(open_body("", "\t(segment (start 1 1) (end 5 1) (width 0.2) (layer \"F.Cu\") (net \"\")"
+                        " (uuid \"abcdef00-0000-4000-8000-00000000000a\"))\n") && plan(&edit, 1U),
+          "a UUID with large letters");
+}
+
 /* The lock of the text of a dimension is the lock of the dimension. */
 static void test_locked_dimension(void)
 {
@@ -1302,6 +1360,39 @@ static void test_pin_names(void)
                   "\t\t\t(pintype \"passive\")\n\t\t\t(solder_mask_margin 0.05)"),
               "a pad without a net keeps the name of its pin");
         undo();
+    }
+}
+
+/* A pad without a number gets no net and no pin. */
+static void test_pad_number(void)
+{
+    static const char old_pad[] = "(pad \"1\" smd rect\n\t\t\t(at -1 0 90)";
+    static const char new_pad[] = "\t(pad \"1\" smd roundrect";
+    static char body[8192];
+    static char text[8192];
+    const char *place = strstr(small_board, old_pad);
+    const char *pad = strstr(library, new_pad);
+    (void)snprintf(text, sizeof text, "%.*s\t(pad \"\"%s", (int)(pad - library), library,
+                   pad + strlen("\t(pad \"1\""));
+    CpBoardOp edit = replace_with(text);
+    for (size_t i = 0U; i < 2U; ++i) {
+        (void)snprintf(body, sizeof body, "%.*s(pad \"\"%s", (int)(place - small_board), small_board,
+                       place + strlen("(pad \"1\""));
+        char *net = strstr(body, i == 0U ? "GND\")\n\t\t\t(pintype" : "no such text");
+        if (net != NULL) {
+            /* Only a pin type, without a net. */
+            (void)memcpy(net, "\")   ", 5U);
+        }
+        if (!open_body("", body)) {
+            return;
+        }
+        if (i == 1U) {
+            (void)refused(&edit, 1U, "pad_missing", 0U);
+        } else if (apply(&edit, 1U, "replace a footprint with a pad without a number")) {
+            check(has("(pad \"\" smd roundrect") && !has("passive"),
+                  "the pad without a number has no pin");
+            undo();
+        }
     }
 }
 
@@ -1796,6 +1887,9 @@ static void test_inner_groups(void)
         check(!has(NEW "27") && !has(NEW "28") && has(NEW "24"), "the outer group is gone too");
         undo();
     }
+    /* A group in a footprint goes with its last member, not at the end. */
+    gone[1] = edit_of(CP_EDIT_LOCK, NEW "25");
+    (void)refused(gone, 2U, "object_not_found", 1U);
     edit = move_by(NEW "30", MM, 0);
     (void)refused(&edit, 1U, "object_ambiguous", 0U);
     CpBoardPoint points[3] = {{0, 0}, {MM, 0}, {MM, MM}};
@@ -1884,15 +1978,19 @@ static void test_refill(void)
         edit_of(CP_EDIT_HIDE, NEW "26"), text_edit(CP_EDIT_SET_LAYER, NEW "23", "F.Cu"),
         size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
         size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
+        size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
+        size_edit(CP_EDIT_SET_LIMIT, NULL, 300000, 0),
         /* These do not touch copper. */
         move_by(NEW "21", MM, 0), edit_of(CP_EDIT_HIDE, NEW "21"),
         edit_of(CP_EDIT_LOCK, NEW "30"), size_edit(CP_EDIT_SET_LIMIT, NULL, 50000, 0),
         size_edit(CP_EDIT_SET_LIMIT, NULL, MM, 0)};
-    const size_t copper = 8U;
+    const size_t copper = 10U;
     edits[6].limit = CP_LIMIT_MIN_CLEARANCE;
     edits[7].limit = CP_LIMIT_MIN_COPPER_EDGE_CLEARANCE;
-    edits[11].limit = CP_LIMIT_MASK_CLEARANCE;
-    edits[12].limit = CP_LIMIT_MIN_SILK_CLEARANCE;
+    edits[8].limit = CP_LIMIT_MIN_CONNECTION;
+    edits[9].limit = CP_LIMIT_MIN_HOLE_CLEARANCE;
+    edits[13].limit = CP_LIMIT_MASK_CLEARANCE;
+    edits[14].limit = CP_LIMIT_MIN_SILK_CLEARANCE;
     project_text = project;
     for (size_t round = 0U; round < 3U; ++round) {
         if (round == 2U ? !open_body("", small_board) : !open_filled(round == 1U)) {
@@ -1905,6 +2003,11 @@ static void test_refill(void)
             check(plan(&edits[i], 1U) && batch.refill_needed == (round < 2U && i < copper),
                   "the zones need a fill only after a change of copper");
         }
+        /* A new track and a new line on silkscreen. */
+        make_specs();
+        check(plan(&creates[0], 1U) && batch.refill_needed == (round < 2U)
+                  && plan(&creates[6], 1U) && !batch.refill_needed,
+              "the zones need a fill after new copper");
     }
     project_text = NULL;
 }
@@ -2404,9 +2507,13 @@ int main(int argc, char **argv)
     test_group_edit();
     test_deep_part();
     test_equal_groups();
+    test_group_like_footprint();
+    test_pattern_lock(boards);
+    test_large_letters();
     test_replace();
     test_library_links();
     test_pin_names();
+    test_pad_number();
     test_new_arc();
     test_library_text();
     test_library_groups();

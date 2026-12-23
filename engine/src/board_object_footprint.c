@@ -204,7 +204,8 @@ static void add_list(Builder *builder, CpObjectSpan span)
     }
 }
 
-/* Give a new pad the net and pin names of the old pads with its number. */
+/* Give a new pad the net and pin names of the old pads with its number. As in
+ * KiCad, a pad without a number has no net. */
 static bool add_nets(Builder *builder, CpObjectText pad)
 {
     CpObjectText old = builder->old;
@@ -213,6 +214,9 @@ static bool add_nets(Builder *builder, CpObjectText pad)
     CpObjectSpan number;
     if (!cp_object_value(pad, 0U, &number)) {
         return refuse(builder->error, "invalid_footprint", "A pad of the library footprint has no number.");
+    }
+    if (cp_object_is(pad, number, "")) {
+        return true;
     }
     for (size_t i = 0U; i < builder->pads->count; ++i) {
         CpObjectPad *item = &builder->pads->items[i];

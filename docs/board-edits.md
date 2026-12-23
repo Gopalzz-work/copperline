@@ -91,15 +91,15 @@ These objects have more limits:
 
 ## Locks and groups
 
-A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If two groups have the same UUID, an edit of their members is refused.
+A locked object does not change. Unlock it in the same batch if the change is intended. The lock of a group also protects its members, and the members of groups in it. This is also true for a group in a footprint. If two groups name an object, the last one in the file has it, as in KiCad. If a group has the UUID of another group or of a footprint, an edit of its members is refused.
 
 Unlock the group before its members. The edit is refused while the group is locked, because a member would stay protected. KiCad also writes a lock on each graphic, track and inner group of a locked group when it saves. After such a save, unlock these members too.
 
 A footprint with a locked text, graphic, zone or group cannot be replaced or deleted, because this would remove the locked part. A locked field prevents only the deletion, because it stays in a replaced footprint.
 
-A member of a tuning pattern does not change. KiCad would draw the pattern again over the edit.
+A member of a tuning pattern does not change, except that you can lock and unlock it. KiCad would draw the pattern again over the edit.
 
-A deleted object leaves its groups at the end of the batch. A group without members is deleted too. The other members keep their lines in the file.
+A deleted object leaves its groups at the end of the batch. A group without members is deleted too. In a footprint, both occur immediately after the deletion, so a later edit of the batch cannot use such a group. The other members keep their lines in the file.
 
 ## Replace a footprint
 
@@ -107,8 +107,8 @@ The edit gets the text of a `.kicad_mod` file and its library name.
 
 - These items stay from the board: position, angle, side, UUID, lock, schematic links, component classes, units of the symbol, variants, fields with their text and place, own clearances, and the marks for "do not populate", the parts list, the position files and "not in schematic".
 - These items come from the library: pads, graphics, models, description and keywords. A clearance or zone connection of the library is used only if the footprint on the board has none of its own.
-- Schematic links, component classes, units and variants of the library are never used. A library that KiCad exported from another board can have them.
-- A new pad gets the net, the pin name and the pin type of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number.
+- Schematic links, component classes, units and variants of the library are never used. A library that KiCad exported from another board can have them. As in KiCad, the nets and locks of library parts are not used.
+- A new pad gets the net, the pin name and the pin type of the old pads with the same number. The edit is refused with `pad_net_unclear` if these old pads have different nets. It is refused with `pad_missing` if an old pad with a net has no new pad with its number. A pad without a number gets no net, so an old pad with a net but no number also gives `pad_missing`.
 - A layer list of a library zone gets the layers of the board, for example for `*.Cu`. It loses the layers that the board does not have, with their copper. A pad stack loses such layers too. A zone without a layer is not used, and leaves its group. The edit is refused if the group would then be empty.
 - A pad that names no copper layer loses its number, as in KiCad. The layers of a pad get the form that KiCad writes, for example `*.Cu` for each plated hole.
 - Copperline writes older lists in the form that KiCad 10 saves, for example `solder_paste_ratio`.
@@ -118,13 +118,13 @@ A library file can come from any source, so Copperline checks it first. It must 
 - Each list must be one that KiCad writes at this place, with the correct number and type of values. The lists must have the order of KiCad, because KiCad stops with an error at some other orders.
 - All lists that KiCad always writes must be there, and none more often than KiCad permits.
 - Texts must have quotes, and layers must be names that KiCad knows.
-- Shapes must be possible. For example, the middle point of an arc must be near its real middle, a hole must fit its type, a table must have all its cells, and a dimension must not be on copper.
+- Shapes must be possible. For example, the middle point of an arc must be near its real middle, a hole must fit its type, a table must have all its cells, a dimension must not be on copper, and a graphic with a mask opening must be on the outer copper and mask of one side. A text box or table cell with letters at an angle between two axes must have four points, because KiCad stops with an error if it has two corners.
 - Of an image, Copperline checks only the start and the characters of the data. KiCad cannot open a board with a damaged image, and this check does not find each one.
 - A footprint can have at most 512 fields. Each field needs a name. If two fields have the same name, only the last one is used, as in KiCad.
 
 Other files are refused with `invalid_footprint` or `footprint_format`. The text of the error has the line. Save the footprint in KiCad 10 if it has an older or different form. A field of the board that does not have the form of KiCad is refused with `object_incomplete`.
 
-KiCad can still correct a value that has the correct form but no sense, for example letters with a height of 1000 mm.
+KiCad can still correct a value that has the correct form but no sense, for example letters with a height of 1000 mm, a corner radius of 0, or a model without a name.
 
 During the development, a script replaced a small footprint with each of the 15,472 footprints of the KiCad 10.0.9 libraries, at random angles and on both sides. KiCad saved the results without a change, except for 1 nm at angles between two axes and the next section. One footprint, `Smolhaj_Scale_0.1`, has dimensions and is refused if it must turn.
 
@@ -132,14 +132,14 @@ During the development, a script replaced a small footprint with each of the 15,
 
 KiCad 10.0.9 saves each result again without a change of the edited objects. The tests check this with `kicad-cli pcb upgrade --force`. These points are different or need care:
 
-- **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm. This is also true when only a part of such a footprint moves.
+- **Turn by an angle between two axes.** KiCad calculates relative coordinates again when it saves. They can differ by 1 nm. This is also true when only a part of such a footprint moves. A text box is a larger exception: if its letters are parallel to an axis of the board, but its footprint is not, KiCad changes the size of the box at each save. KiCad does the same with its own boards.
 - **Flip of a via.** Copperline exchanges the tenting, covering and plugging of the two sides. KiCad leaves them on the old sides.
 - **Flip of a zone.** Copperline mirrors the copper with the zone. KiCad removes it. `refill_needed` is true.
-- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, and when a text box turns by an angle between two axes. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
+- **Letters of an outline font.** KiCad stores their shapes in a cache. The cache is removed when the text, the side of its anchor or the line width of its text box changes, when a text box turns by an angle between two axes, and when a text box with different margins on opposite sides flips. KiCad makes it again. It can also start the outline of a letter at another point when it saves, with corners that differ by a few nanometres.
 - **Middle of an arc.** KiCad moves a graphic arc to the wrong side when its middle point is near an end. Copperline writes the real middle of such an arc. The arc is the same. A track arc keeps its point.
 - **Zone connections of a via.** A flip exchanges the layers in `zone_layer_connections`. KiCad keeps the old names until the next fill.
 - **Flat arcs.** An arc with a radius of 2000 mm or more is refused. KiCad would change it to a line.
-- **Equal graphics.** KiCad removes a graphic that is an exact copy of another one when it saves.
+- **Equal graphics.** KiCad removes a graphic or text of the board when it saves, if another one has the same points or text, layer, line width and line type. The net, the mask opening, the color and the lock can be different. Do not put two such graphics at one place.
 - **Nets.** When KiCad saves, it can give a track, a via or a graphic on copper the net of the copper that it touches.
 - **Files in a footprint.** KiCad moves the data of a file in a replaced footprint to the list of files of the board when it saves. The name of the file stays in the footprint.
 - **Order of parts.** KiCad can write the parts of a footprint, properties and teardrops in another order when it saves.

@@ -1144,6 +1144,79 @@ static const Row rows[] = {
      KEEP(" (duplicate_pad_numbers_are_jumpers no)"
           " (jumper_pad_groups (\"1\" \"2\") ()) (embedded_fonts no)"),
      "", NULL, NO_MOTION},
+    /* The letters of a box with different margins are not at the mirrored place. */
+    {"flip a text box with outlines and margins even", MOVE,
+     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 0.5 1 0.5 1) (layer \"F.SilkS\")"
+         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 0.5 1 0.5 1) (layer \"B.SilkS"
+         "\") (render_cache \"A\" 0 (polygon (pts (xy -1 0)))))", NULL, FLIP},
+    {"flip a text box with outlines and margins left", MOVE,
+     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 0 0.5 2 0.5) (layer \"F.SilkS\")"
+         " (render_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 0 0.5 2 0.5) (layer \"B.SilkS"
+         "\"))", NULL, FLIP},
+    {"flip a text box with outlines and margins top", MOVE,
+     "(gr_text_box \"A\" (start 1 0) (end 3 1) (margins 1 0 1 2) (layer \"F.SilkS\") (re"
+         "nder_cache \"A\" 0 (polygon (pts (xy 1 0)))))",
+     "(gr_text_box \"A\" (start -1 0) (end -3 1) (margins 1 0 1 2) (layer \"B.SilkS\"))", NULL, FLIP},
+    {"library text box with corners and an angle of 90", CHECK,
+     WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 0 0 0 0) (angle 90) (layer \"F."
+         "Fab\") (effects (font (size 1 1) (thickness 0.1))) (border yes) (stroke (width "
+         "0.1) (type solid)) (knockout no))"),
+     "", NULL, NO_MOTION},
+    {"library text box with points and an angle of 20", CHECK,
+     WHOLE("(fp_text_box \"A\" (pts (xy 0 0) (xy 5 0) (xy 5 3) (xy 0 3)) (margins 0 0 0 0) ("
+         "angle 20) (layer \"F.Fab\") (effects (font (size 1 1) (thickness 0.1))) (border "
+         "yes) (stroke (width 0.1) (type solid)) (knockout no))"),
+     "", NULL, NO_MOTION},
+    {"library text box with corners and an angle of 20", CHECK,
+     WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 0 0 0 0) (angle 20) (layer \"F."
+         "Fab\") (effects (font (size 1 1) (thickness 0.1))) (border yes) (stroke (width "
+         "0.1) (type solid)) (knockout no))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library text box with corners and an angle of -45", CHECK,
+     WHOLE("(fp_text_box \"A\" (start 0 0) (end 5 3) (margins 0 0 0 0) (angle -45) (layer \"F"
+         ".Fab\") (effects (font (size 1 1) (thickness 0.1))) (border yes) (stroke (width"
+         " 0.1) (type solid)) (knockout no))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library table cell with corners and an angle of 0", CHECK,
+     WHOLE("(table (column_count 1) (layer \"F.SilkS\") (border (external no) (header no) (s"
+         "troke (width 0.1) (type solid))) (separators (rows no) (cols no) (stroke (widt"
+         "h 0.1) (type solid))) (column_widths 5) (row_heights 3) (cells (table_cell \"a\""
+         " (start 0 0) (end 5 3) (margins 1 1 1 1) (span 1 1) (angle 0) (layer \"F.SilkS\""
+         ") (effects (font (size 1 1) (thickness 0.15))))))"),
+     "", NULL, NO_MOTION},
+    {"library table cell with corners and an angle of 20", CHECK,
+     WHOLE("(table (column_count 1) (layer \"F.SilkS\") (border (external no) (header no) (s"
+         "troke (width 0.1) (type solid))) (separators (rows no) (cols no) (stroke (widt"
+         "h 0.1) (type solid))) (column_widths 5) (row_heights 3) (cells (table_cell \"a\""
+         " (start 0 0) (end 5 3) (margins 1 1 1 1) (span 1 1) (angle 20) (layer \"F.SilkS"
+         "\") (effects (font (size 1 1) (thickness 0.15))))))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library line on F.Cu and F.Mask", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layers \"F.Cu"
+         "\" \"F.Mask\"))"),
+     "", NULL, NO_MOTION},
+    {"library line on B.Cu and B.Mask", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layers \"B.Cu"
+         "\" \"B.Mask\"))"),
+     "", NULL, NO_MOTION},
+    {"library line on F.SilkS and F.Mask", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layers \"F.Si"
+         "lkS\" \"F.Mask\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library line on F.Cu and B.Mask", CHECK,
+     WHOLE("(fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layers \"F.Cu"
+         "\" \"B.Mask\"))"),
+     NULL, "invalid_footprint", NO_MOTION},
+    {"library parts with nets and locks", LIBRARY,
+     KEEP(" (fp_line (start 0 0) (end 1 0) (locked yes) (layer \"F.Cu\") (net \"GND\")) (fp_t"
+         "ext user \"a\" (at 0 0 0) (locked yes) (layer \"F.Fab\")) (pad \"1\" smd rect (at 1 "
+         "2) (locked yes) (size 1 1) (layers \"F.Cu\") (net \"GND\")) (zone (net \"GND\") (loc"
+         "ked yes) (layer \"F.Cu\")) (group \"g\" (locked yes) (members))"),
+     KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"F.Cu\")) (fp_text user \"a\" (at 0 0 0) ("
+         "layer \"F.Fab\")) (pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Cu\")) (zone ("
+         "layer \"F.Cu\")) (group \"g\" (members))"), NULL, NO_MOTION},
     {"library with a second footprint", CHECK, WHOLE("") " (footprint \"B\")", NULL,
      "invalid_footprint", NO_MOTION},
     {"library without an end", CHECK, "(footprint \"P\" (version 20260206)", NULL,

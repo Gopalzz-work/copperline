@@ -274,15 +274,19 @@ endforeach()
 string(APPEND board "\n(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${new}50\") (at 20 120) (attr smd)
 (fp_text_box \"box\" (start 0 0) (end 5 3) (margins 0.5 0.5 0.5 0.5) (layer \"F.SilkS\") (uuid \"${new}51\")
 (effects (font (face \"DejaVu Sans\") (size 1 1) (thickness 0.1)) (justify left top)) (border yes) ${stroke} (knockout no)))")
+# KiCad does not exchange the margins of a box when it flips.
+string(APPEND board "\n(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${new}55\") (at 20 140) (attr smd)
+(fp_text_box \"box\" (start 0 0) (end 5 3) (margins 0 0.5 2 0.5) (layer \"F.SilkS\") (uuid \"${new}56\")
+(effects (font (face \"DejaVu Sans\") (size 1 1) (thickness 0.1)) (justify left top)) (border yes) ${stroke} (knockout no)))")
 foreach(index 52 53 54)
   string(APPEND board "\n(gr_text_box \"box\" (start ${index} 120) (end 60 123) (margins 0.5 0.5 0.5 0.5) (layer \"F.SilkS\")
 (uuid \"${new}${index}\") (effects (font (face \"DejaVu Sans\") (size 1 1) (thickness 0.1)) (justify left top)) (border yes) ${stroke} (knockout no))")
 endforeach()
 list(APPEND edits "width ${new}51 0.6" "rotate ${new}50 30" "width ${new}52 0.6" "rotate ${new}53 30 53 120"
-  "rotate ${new}54 90 54 120")
+  "rotate ${new}54 90 54 120" "flip ${new}55")
 file(WRITE "${base}/boxes-source.kicad_pcb" "${board}\n(embedded_fonts no))\n")
 cp_kicad_save("${base}/boxes-source.kicad_pcb")
-cp_batch("${base}/boxes-source.kicad_pcb" boxes 25 ${edits})
+cp_batch("${base}/boxes-source.kicad_pcb" boxes 26 ${edits})
 
 # Footprints of the KiCad libraries replace small ones at each angle, on both
 # sides of the board. Some have groups, zones, text boxes, shapes of a pad, or a

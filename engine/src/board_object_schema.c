@@ -907,6 +907,24 @@ static bool check_pad(CpObjectText pad)
             == cp_object_child(pad, CP_NAME_CHAMFER_RATIO, 0U, &span));
 }
 
+/* Two layers are the outer copper and the mask of one side. KiCad reads another
+ * pair as copper with a mask opening too. */
+static bool check_mask(CpObjectText shape)
+{
+    CpObjectSpan list;
+    CpObjectSpan copper;
+    CpObjectSpan mask;
+    if (!cp_object_child(shape, CP_NAME_LAYERS, 0U, &list)) {
+        return true;
+    }
+    CpObjectText layers = cp_object_part(shape, list);
+    if (!cp_object_value(layers, 0U, &copper) || !cp_object_value(layers, 1U, &mask)) {
+        return false;
+    }
+    return (bool)((cp_object_is(layers, copper, "F.Cu") && cp_object_is(layers, mask, "F.Mask"))
+                  || (cp_object_is(layers, copper, "B.Cu") && cp_object_is(layers, mask, "B.Mask")));
+}
+
 /* Only a filled shape can have a line without a width. */
 static bool check_line(CpObjectText shape)
 {
@@ -914,7 +932,7 @@ static bool check_line(CpObjectText shape)
     CpObjectSpan width;
     CpObjectSpan fill;
     int32_t nm = 0;
-    if (!cp_object_child(shape, CP_NAME_STROKE, 0U, &stroke)) {
+    if (!check_mask(shape) || !cp_object_child(shape, CP_NAME_STROKE, 0U, &stroke)) {
         return false;
     }
     CpObjectText list = cp_object_part(shape, stroke);
@@ -1184,6 +1202,23 @@ static bool check_outline(CpObjectText outline)
     return true;
 }
 
+/* A box has two corners, or four points if its letters are at an angle between two
+ * axes. KiCad stops with a memory error if such letters have two corners. */
+static bool check_box(CpObjectText box)
+{
+    CpObjectSpan span;
+    int64_t angle = 0;
+    bool corners = cp_object_child(box, CP_NAME_START, 0U, &span);
+    if (corners != cp_object_child(box, CP_NAME_END, 0U, &span)) {
+        return false;
+    }
+    if (!corners || !cp_object_child_value(box, CP_NAME_ANGLE, 0U, &span)) {
+        return true;
+    }
+    return cp_object_angle_parse(box.data + span.start, span.end - span.start, &angle)
+        && angle % (CP_OBJECT_TURN / 4) == 0;
+}
+
 /* The rules between the lists of one object. */
 static bool check_object(Checker *checker, const Frame *frame)
 {
@@ -1213,8 +1248,7 @@ static bool check_object(Checker *checker, const Frame *frame)
         return check_arc(object, false);
     case IN_BOX:
     case IN_CELL:
-        return cp_object_child(object, CP_NAME_START, 0U, &span)
-            == cp_object_child(object, CP_NAME_END, 0U, &span);
+        return check_box(object);
     case IN_ZONE_FILL:
         return check_islands(object);
     case IN_DIMENSION:

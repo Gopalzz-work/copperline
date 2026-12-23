@@ -88,8 +88,13 @@ bool cp_batch_survey_groups(CpBatchPlanner *planner)
     size_t count = batch->key_count;
     for (size_t i = 0U; i <= planner->board.len && next_group(planner, &from, &span); ++i) {
         CpObjectText group = cp_object_part(planner->board, span);
-        if (!cp_object_child_value(group, CP_NAME_UUID, 0U, &uuid)
-            || key_of(planner, group) != NULL) {
+        if (!cp_object_child_value(group, CP_NAME_UUID, 0U, &uuid)) {
+            continue;
+        }
+        CpBatchKey *key = key_of(planner, group);
+        if (key != NULL) {
+            /* The key can be of a footprint whose part changes. */
+            key->matches += key->start != span.start ? 1U : 0U;
             continue;
         }
         if (count >= (size_t)CP_BATCH_MAX_KEYS) {
@@ -117,7 +122,7 @@ bool cp_batch_survey_groups(CpBatchPlanner *planner)
 static bool ambiguous(CpBatchPlanner *planner)
 {
     return cp_batch_refuse(planner->error, "object_ambiguous",
-                           "Two groups on the board have the same UUID.");
+                           "A group has the UUID of another object on the board.");
 }
 
 /* free saves the search for a lock in a group that an earlier edit read. */

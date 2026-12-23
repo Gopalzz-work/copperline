@@ -33,6 +33,9 @@ typedef struct {
     bool centered;
     /* The letters of a text box. KiCad calculates their place from the box. */
     bool box;
+    /* A text box whose opposite margins are different. A flip in KiCad does not
+     * exchange them, so the letters are not at the mirrored place. */
+    bool uneven;
     /* The angle of a text box that had none. */
     int64_t missing_angle;
 } TextState;
@@ -567,6 +570,24 @@ static int64_t box_angle(const Mover *mover, CpObjectName type, int64_t angle)
     return after >= CP_OBJECT_TURN ? after - CP_OBJECT_TURN : after;
 }
 
+/* The left and right margins, or the top and bottom margins, are different. */
+static bool is_uneven(CpObjectText box)
+{
+    CpObjectSpan span;
+    CpObjectSpan values[4];
+    if (!cp_object_child(box, CP_NAME_MARGINS, 0U, &span)) {
+        return false;
+    }
+    CpObjectText margins = cp_object_part(box, span);
+    for (size_t i = 0U; i < 4U; ++i) {
+        if (!cp_object_value(margins, i, &values[i])) {
+            return true;
+        }
+    }
+    return (bool)(!cp_object_same(cp_object_part(margins, values[0]), cp_object_part(margins, values[2]))
+        || !cp_object_same(cp_object_part(margins, values[1]), cp_object_part(margins, values[3])));
+}
+
 /* Find how the letters of a text turn. The walk is after the opening of the
  * text. A text without a position has no render cache. */
 static bool enter_text(Mover *mover)
@@ -589,6 +610,7 @@ static bool enter_text(Mover *mover)
     CpObjectText part = cp_object_part(mover->in, span);
     state->missing_angle = 0;
     state->box = (bool)(name == CP_NAME_FP_TEXT_BOX || name == CP_NAME_GR_TEXT_BOX);
+    state->uneven = (bool)(state->box && is_uneven(part));
     if (state->box) {
         bool angled = cp_object_child_value(part, CP_NAME_ANGLE, 0U, &value);
         if (angled && !cp_object_angle_parse(part.data + value.start,
@@ -627,7 +649,8 @@ static bool enter_text(Mover *mover)
 
 /* Turn the cached outlines of the letters. A cache for another angle is out of
  * date. Only KiCad knows the width of a text that goes to the other side of its
- * anchor, and the place of the letters in a box at an angle between two axes.
+ * anchor, and the place of the letters in a box at an angle between two axes or
+ * after a flip of a box with different margins.
  * Such a cache is removed: KiCad then draws the text again. */
 static bool enter_cache(Mover *mover)
 {
@@ -644,7 +667,8 @@ static bool enter_cache(Mover *mover)
     list.end = ahead.token.start + 1U;
     CpObjectText part = cp_object_part(mover->in, list);
     bool known = (bool)((!mover->text.exchange || mover->text.centered)
-        && (!mover->text.box || mover->motion->angle % (CP_OBJECT_TURN / 4) == 0));
+        && (!mover->text.box || mover->motion->angle % (CP_OBJECT_TURN / 4) == 0)
+        && (!mover->text.uneven || !mover->motion->mirror));
     bool valid = (bool)(known && mover->text.depth > 0U && cp_object_value(part, 1U, &span)
         && cp_object_angle_parse(part.data + span.start, span.end - span.start, &angle)
         && cp_object_angle_turn(angle - mover->text.old_draw) == 0);
@@ -1122,7 +1146,7 @@ static bool use_box_ends(const CpObjectMotion *motion, size_t start, int64_t ang
 static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion *motion,
                         const CpObjectLayers *layers, CpText *out)
 {
-    static const TextState no_text = {0U, {0, 0}, 0, 0, false, false, false, false, 0};
+    static const TextState no_text = {0U, {0, 0}, 0, 0, false, false, false, false, false, 0};
     static const CpBoardPoint zero = {0, 0};
     mover->in = object;
     mover->out = out;
