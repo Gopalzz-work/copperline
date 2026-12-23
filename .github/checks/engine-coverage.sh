@@ -76,17 +76,34 @@ run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profda
 binaries=(
   "$build/copperline"
   "$build/copperline-unit-tests"
-  "$build/copperline-board-tests"
-  "$build/copperline-board-grammar"
   "$build/copperline-posix-fault-tests"
   "$build/copperline-kicad-stub"
   "$build/copperline-discovery-probe"
   "$build/copperline-fuzz-parser"
 )
+parts_programs="$(cmake -DLIST=programs -P .github/checks/parts.cmake)"
+parts_objects=("$build/copperline")
+for name in $parts_programs; do
+  binaries+=("$build/$name")
+  parts_objects+=(-object "$build/$name")
+done
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"
 done
+# The sources of engine/parts have their own thresholds in engine/coverage. The
+# shared baseline and its totals are for the other sources. A source without a
+# command yet is only in the test programs of its part.
 llvm-cov export -summary-only -instr-profile="$out/coverage.profdata" \
+  "${parts_objects[@]}" > "$out/coverage-all.json" 2>> "$log"
+parts_gate="$out/parts-gate.json"
+parts_filter="$out/parts-filter.txt"
+rm -f -- "$parts_gate" "$parts_filter"
+run_logged cmake "-DCOVERAGE_JSON=$out/coverage-all.json" \
+  "-DRESULT=$parts_gate" "-DFILTER=$parts_filter" \
+  -P .github/checks/parts-coverage-gate.cmake
+grep -Fq '"ok":true' "$parts_gate" || fail "parts coverage result is not ok: ${parts_gate}"
+llvm-cov export -summary-only -instr-profile="$out/coverage.profdata" \
+  -ignore-filename-regex="$(cat "$parts_filter")" \
   "${binaries[@]}" > "$out/coverage.json" 2>> "$log"
 if [[ ! -s "$out/coverage.json" ]]; then
   fail "llvm-cov produced no coverage export"
