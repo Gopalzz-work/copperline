@@ -115,6 +115,7 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/command_text.c
   engine/src/eval.c
   engine/src/eval_apply.c
+  engine/src/eval_class.c
   engine/src/eval_cli.c
   engine/src/eval_compare.c
   engine/src/eval_edit.c

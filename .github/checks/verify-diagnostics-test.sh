@@ -145,7 +145,7 @@ write_pass_logs() {
     mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
     mcp_server.c mcp_cli.c \
     sha256.c project_files.c preview_binding.c \
-    preview_files.c command_text.c eval.c eval_apply.c eval_cli.c eval_compare.c eval_edit.c \
+    preview_files.c command_text.c eval.c eval_apply.c eval_class.c eval_cli.c eval_compare.c eval_edit.c \
     eval_explain.c eval_finding.c eval_homes.c eval_merge.c eval_next.c eval_parts.c eval_pins.c eval_report.c eval_scope.c eval_state.c \
     xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \

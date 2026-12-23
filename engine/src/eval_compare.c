@@ -177,8 +177,7 @@ static bool list_links(CpEval *e)
     }
     for (size_t i = 0U; i < e->human.stored; ++i) {
         const CpDifference *item = &e->human.items[i];
-        if (item->level != CP_LEVEL_BLOCKING || (!cp_eval_is_link(item->kind)
-                && cp_eval_is_shown(e, item))) {
+        if (item->level != CP_LEVEL_BLOCKING || cp_eval_is_shown(e, item)) {
             continue;
         }
         CpEvalLink *link = &e->links[e->link_count];

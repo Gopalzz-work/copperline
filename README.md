@@ -45,10 +45,10 @@ From the repository root:
 cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
-CTEST_PARALLEL_LEVEL=3 build/checker/c-cpp local --project .
+CTEST_PARALLEL_LEVEL=4 build/checker/c-cpp local --project .
 ```
 
-The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. With KiCad installed, the tests need more time than that one after the other, so `CTEST_PARALLEL_LEVEL=3` is necessary. Each test has its own work directory, and the tests can run at the same time and in any order. In PowerShell, set `$env:CTEST_PARALLEL_LEVEL = 3` first. A local pass does not check GitHub or establish merge readiness.
+The [root configuration](.c-cpp.json) selects the production CMake project with `.` as its host and keeps `verification: github-hosted`. The local verifier builds the owned engine sources and runs the production functional tests, including the requirements unit tests, fixture oracles and installed CLI cases, then reports that hosted evidence is outstanding. It stops the complete CTest command after 300 seconds. With KiCad installed, the tests need more time than that one after the other, so `CTEST_PARALLEL_LEVEL=4` is necessary. Each test has its own work directory, and the tests can run at the same time and in any order. In PowerShell, set `$env:CTEST_PARALLEL_LEVEL = 4` first. A local pass does not check GitHub or establish merge readiness.
 
 ## Hosted verification
 

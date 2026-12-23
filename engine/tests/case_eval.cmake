@@ -194,8 +194,11 @@ cp_return_file("${library}")
 copperline("apply" 0 eval "${project}" --apply "${second}")
 cp_json_assert_eq("${out}" "applied" "apply" state)
 cp_json_assert_eq("${out}" "0001" "apply" checkpoint)
-cp_json_assert_eq("${out}" "copperline tx ${project} --checkpoint 0001"
-  "apply: undo" undo)
+# A short Windows path has "~", and the command then has the path in quotes.
+string(JSON undo GET "${out}" undo)
+string(REPLACE "\"${project}\"" "${project}" undo "${undo}")
+cp_assert_eq("${undo}" "copperline tx ${project} --checkpoint 0001"
+  "apply: undo")
 cp_schem_same_files("${project}" "${preview}/project" "apply")
 no_apply("apply again" 4 already_applied "${second}")
 
@@ -731,6 +734,63 @@ foreach(kind IN ITEMS directive field)
   cp_json_assert_eq("${out}" "requested_change_missing" "${kind}" blocked_by)
 endforeach()
 
+# A decision about one directive says nothing about the class of another net.
+function(add_directives directory)
+  foreach(pair IN ITEMS "HV=3" "LV=4")
+    string(REPLACE "=" ";" pair "${pair}")
+    list(GET pair 0 name)
+    list(GET pair 1 digit)
+    string(REPLACE "33333333-" "${digit}3333333-" flag
+      "${flag_start}${name}${flag_end}")
+    edit_first("${base}/${directory}/${bias}" "\t(symbol\n\t\t(lib_id"
+      "${flag}\t(symbol\n\t\t(lib_id")
+  endforeach()
+endfunction()
+set(other_from "name=\"/BIAS_B\" class=\"Default\"")
+set(other_to "name=\"/BIAS_B\" class=\"LV\"")
+function(find_directive class out_id)
+  cp_json_length("${out}" count items)
+  foreach(index RANGE ${count})
+    if(index LESS count)
+      string(JSON item GET "${out}" items ${index})
+      if(item MATCHES "Netclass" AND item MATCHES "${class}")
+        string(JSON id GET "${item}" id)
+        set(${out_id} "${id}" PARENT_SCOPE)
+      endif()
+    endif()
+  endforeach()
+endfunction()
+start()
+propose(22k)
+merged_value(22k proposed)
+add_directives(new)
+answer_of(proposed "${class_from}" "${class_to}" "${other_from}" "${other_to}")
+evaluate("two directives lost" 3 blocked ${from_plan} --scope ${bias})
+find_directive(HV high)
+find_directive(LV low)
+foreach(item IN ITEMS ${high} ${low})
+  evaluate("two directives, one decision" 3 blocked ${from_plan}
+    --scope ${bias} --keep "${item}")
+  cp_json_assert_eq("${out}" "requested_change_missing" "directives"
+    blocked_by)
+endforeach()
+evaluate("two directives, two decisions" 0 ready_for_confirmation ${from_plan}
+  --scope ${bias} --keep "${high}" --keep "${low}")
+# The directives of the person: no decision permits that a class is lost.
+start()
+propose(22k)
+merged_value(22k proposed)
+add_directives(project)
+answer_of(current "${class_from}" "${class_to}" "${other_from}" "${other_to}")
+evaluate("two directives of the person" 3 blocked ${from_plan}
+  --scope ${bias})
+cp_json_assert_eq("${out}" "unexpected_change" "directives" blocked_by)
+find_directive(HV high)
+keep_all(keep)
+evaluate("two directives of the person, one taken" 3 blocked ${from_plan}
+  --scope ${bias} --take "${high}" ${keep})
+cp_json_assert_eq("${out}" "unexpected_change" "directives" blocked_by)
+
 # The value of a part is a variable of the project settings, and the person
 # changed the variable. No statement of a sheet shows this change.
 start()
@@ -769,6 +829,30 @@ file(COPY_FILE "${base}/before/dual-follower.kicad_pro"
   "${base}/new/dual-follower.kicad_pro")
 evaluate("value of the settings lost" 3 blocked ${from_plan} --scope ${bias})
 cp_json_assert_eq("${out}" "unexpected_change" "settings" blocked_by)
+
+# Both sides use the same new variable in a value, but their settings give it
+# different texts. The equal statements do not show this.
+foreach(sides IN ITEMS "project;new" "new")
+  start()
+  foreach(directory IN LISTS sides)
+    set_value("${base}/${directory}/${bias}" "\${RVAL}")
+  endforeach()
+  file(APPEND "${project}/dual-follower.kicad_pro" "\n")
+  merged_value(22k proposed)
+  if(sides STREQUAL "new")
+    # The variable of the person was not in use before the proposal.
+    merged_value(33k)
+    evaluate("other variable" 3 blocked ${from_plan} --scope ${bias})
+    cp_json_assert_eq("${out}" "unexpected_change" "variable" blocked_by)
+  else()
+    merged_value(33k current)
+    cp_write_text("${base}/new/copperline-schematic.json" "{}\n")
+    evaluate("same variable" 3 needs_reconciliation ${from_plan}
+      --scope ${bias})
+    cp_json_assert_eq("${out}" "2" "same variable" open_decisions)
+    cp_json_assert_eq("${out}" "33k" "same variable" other_changes 0 current)
+  endif()
+endforeach()
 
 # A new resistor R5 in one revision.
 function(add_part directory digit)

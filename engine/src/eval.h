@@ -113,13 +113,16 @@ typedef struct {
 } CpEvalPins;
 
 /* One pin in each revision. name is 0 without a name that somebody gave. home
- * is true if the net of this side continues the net of the baseline. */
+ * is true if the net of this side continues the net of the baseline, and away
+ * is true if another net of this side does. */
 typedef struct {
     uint64_t id;
     uint64_t net[CP_REV_COUNT];
     uint64_t name[CP_REV_COUNT];
     bool home[CP_REV_COUNT];
-    bool mixed;
+    bool away[CP_REV_COUNT];
+    /* The net has pins of two nets of the baseline. */
+    bool mixed[CP_REV_COUNT];
     bool present[CP_REV_COUNT];
     bool no_connect[CP_REV_COUNT];
     CpEvalPick pick;
@@ -234,6 +237,8 @@ typedef struct {
     size_t missing;
     /* For each item of effect: the request or a decision asks for it. */
     bool asked[CP_COMPARE_STORED];
+    /* For each item: it explains one lost class of a net. */
+    bool used_items[CP_MERGE_MAX_ITEMS];
     bool compared;
     bool findings_read;
     size_t open_decisions;
@@ -304,7 +309,7 @@ void cp_eval_pins(const CpSnapshot *snapshot, const uint64_t *keys,
 /* The identity of one pin of a part with this key. */
 uint64_t cp_eval_pin_id(const CpSnapshot *snapshot, size_t pin, uint64_t key);
 /* The order of the rows by the net in one revision and then in another.
- * CP_REV_COUNT is the expected net. */
+ * CP_REV_COUNT is the expected net. The net of the baseline is the last key. */
 void cp_eval_sort_rows(CpEvalPinWork *work, CpEvalRevisionId first,
                        CpEvalRevisionId second);
 /* Set home for this side, in eval_homes.c. If it is not clear which net
@@ -322,6 +327,15 @@ void cp_eval_check_pins(const CpEvalPins pins[CP_REV_COUNT],
  * component of the snapshot. */
 void cp_eval_pick(const CpEval *e, const CpSnapshot *snapshot,
                   CpEvalPick *picks);
+/* The side that the result follows for this item. */
+CpEvalPick cp_eval_pick_of(const CpMergeItem *item);
+/* True when a directive with another decision is about this class of a net, in
+ * eval_class.c. */
+bool cp_eval_has_directive(const CpMergeList *items, const CpDifference *item,
+                           CpEvalPick pick);
+/* True when a directive that the person did not accept is the reason for this
+ * lost class. Each directive explains one difference. */
+bool cp_eval_use_directive(CpEval *e, const CpDifference *item);
 /* True for a difference of the connections. */
 bool cp_eval_is_link(CpDiffKind kind);
 /* True when an item shows this change of the person, or when the proposal has

@@ -40,7 +40,7 @@ static size_t mark_mixed(CpEvalPinWork *w, CpEvalRevisionId side, size_t start) 
         }
     }
     for (size_t i = start; i < end; ++i) {
-        w->rows[w->order[i]].mixed = mixed;
+        w->rows[w->order[i]].mixed[side] = mixed;
     }
     return end;
 }
@@ -49,7 +49,7 @@ static Fragment read_fragment(const CpEvalPinWork *w, CpEvalRevisionId side, // 
                               size_t start)
 {
     const CpEvalRow *first = &w->rows[w->order[start]];
-    Fragment f = {start, start, 0U, false, (bool)!first->mixed};
+    Fragment f = {start, start, 0U, false, (bool)!first->mixed[side]};
     for (; f.end < w->row_count; ++f.end) {
         const CpEvalRow *row = &w->rows[w->order[f.end]];
         if (row->net[CP_REV_BASELINE] != first->net[CP_REV_BASELINE]
@@ -65,9 +65,9 @@ static Fragment read_fragment(const CpEvalPinWork *w, CpEvalRevisionId side, // 
 
 static void consider(Choice choices[3], const Fragment *f)
 {
-    const bool good[3] = {f->named, f->pure, true};
+    const bool good[3] = {f->named, true, f->pure};
     for (size_t i = 0U; i < 3U; ++i) {
-        const size_t size = i == 2U ? f->size : 1U;
+        const size_t size = i == 1U ? f->size : 1U;
         if (good[i] && size > choices[i].size) {
             choices[i].best = *f;
             choices[i].size = size;
@@ -78,20 +78,16 @@ static void consider(Choice choices[3], const Fragment *f)
     }
 }
 
-/* The name decides. Without a name, a net with no other pins is better than a
- * net of other pins, and a large net is better than a small one. */
-static void set_home(CpEvalPinWork *w, CpEvalRevisionId side,
-                     const Choice choices[3])
+/* The name decides. Without a name, a large net is better than a small one.
+ * With two equal ones, a net without other pins is better. */
+static const Fragment *choose(const Choice choices[3])
 {
     for (size_t i = 0U; i < 3U; ++i) {
-        if (choices[i].count != 1U) {
-            continue;
+        if (choices[i].count == 1U) {
+            return &choices[i].best;
         }
-        for (size_t k = choices[i].best.start; k < choices[i].best.end; ++k) {
-            w->rows[w->order[k]].home[side] = true;
-        }
-        return;
     }
+    return NULL;
 }
 
 /* The net of the baseline that starts at this place. Return the place after
@@ -111,7 +107,14 @@ static size_t find_home(CpEvalPinWork *w, CpEvalRevisionId side, size_t start) /
         }
         at = f.end;
     }
-    set_home(w, side, choices);
+    const Fragment *home = choose(choices);
+    for (size_t i = start; i < at && home != NULL; ++i) {
+        CpEvalRow *row = &w->rows[w->order[i]];
+        const bool known = (bool)(row->present[CP_REV_BASELINE]
+                                  && row->present[side]);
+        row->home[side] = (bool)(known && i >= home->start && i < home->end);
+        row->away[side] = (bool)(known && !row->home[side]);
+    }
     return at;
 }
 
