@@ -8,6 +8,7 @@ The first production slice is the read-only `copperline inspect` command. It ins
 
 ```text
 copperline inspect <project-dir-or-file> [--part REF] [--net NAME]
+copperline inspect --circuit-json <file>
 copperline --version
 copperline --help
 ```
@@ -17,6 +18,8 @@ copperline --help
 A `.kicad_pcb` file is a board. The command then writes [the board report](kicad-board-format.md#commands) and accepts no options.
 
 `--part` and `--net` are optional and mutually exclusive. `--part REF` selects a placed component by reference. `--net NAME` selects a net label name. A query that matches nothing is a successful inspection with `"found": false`.
+
+`--circuit-json <file>` is an exclusive offline mode. It reads one prebuilt Circuit JSON file, imports the documented subset and writes the `copperline.circuit-json.v1` report with operation `inspect_circuit_json`. It does not require KiCad, launch a subprocess, use the network, open a board file or write project, input or temporary files. It cannot be combined with a project path, `--part` or `--net`. See [Circuit JSON](circuit-json.md) for the subset, graph, report schema, limits and error reasons. Argument usage errors keep the existing `copperline.inspect.v1` usage error report.
 
 The command writes one compact JSON document to standard output and writes no progress text to standard error.
 
@@ -28,8 +31,8 @@ The versioned adapter is `kicad`, adapter version `1`, profile ID `kicad-10`.
 | --- | --- |
 | Report schema | `copperline.inspect.v1` |
 | Recorded profile schema | `copperline.toolchain.v1` |
-| Tested KiCad CLI version | `10.0.8` |
-| Tested KiCad builds | `10.0.8+e432beac2668303194ba2040274f9e5efe773fc0` (official build) and `10.0.8+0000000000000000000000000000000000000000` (Ubuntu 24.04 KiCad PPA package build) |
+| Tested KiCad CLI version | `10.0.9`, and `10.0.8` as an older release |
+| Tested KiCad builds | `10.0.9+dbb37d93a26b6d60541c95be4c5ef2bf992c1ab3` and `10.0.8+e432beac2668303194ba2040274f9e5efe773fc0` (official builds), `10.0.9+0000000000000000000000000000000000000000` and `10.0.8+0000000000000000000000000000000000000000` (Ubuntu 24.04 KiCad PPA package builds) |
 | Schematic format identifier | `20260306` |
 | Symbol library format identifier | `20251024` |
 | Footprint format identifier | `20260206` |
@@ -38,7 +41,7 @@ The versioned adapter is `kicad`, adapter version `1`, profile ID `kicad-10`.
 
 The adapter checks these identifiers directly. It never derives a format identifier from a release number. Electrical and layout logic receive no release comparison.
 
-Both listed `10.0.8` builds are `supported`. A `10.0.8` CLI with another source commit is reported as `unverified_build` and is not supported. Another version is `unsupported`. Automatic selection never selects an unsupported or unverified build, and never selects the newest release.
+The four listed builds are `supported`. The hosted checks run the real KiCad tests on `10.0.9` only. A `10.0.9` or `10.0.8` CLI with another source commit is reported as `unverified_build` and is not supported. Another version is `unsupported`. Automatic selection never selects an unsupported or unverified build, and never selects the newest release.
 
 ## Trusted machine settings
 
@@ -93,7 +96,7 @@ Store the portable profile in the project root as `copperline-toolchain.json`. I
 }
 ```
 
-Profile validity requires a well-formed `X.Y.Z` version and a hexadecimal commit, not a tested build. For example, a well-formed profile that records `10.0.9` with a commit is valid input: without an override it reports `recorded_missing`, and with a supported explicit `KICAD_CLI` it can be inspected without changing the profile. The tested-build requirement applies when selecting a build. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys for queried fields, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
+Profile validity requires a well-formed `X.Y.Z` version and a hexadecimal commit, not a tested build. For example, a well-formed profile that records `10.0.10` with a commit is valid input: without an override it reports `recorded_missing`, and with a supported explicit `KICAD_CLI` it can be inspected without changing the profile. The tested-build requirement applies when selecting a build. The profile must be a regular file inside the project root. Unknown extra fields are ignored for forward compatibility. Invalid JSON, missing fields, duplicate keys for queried fields, an unsupported schema or malformed build or fingerprints are invalid input (exit `2`).
 
 ## Library checks and fingerprints
 
@@ -126,15 +129,15 @@ The top-level schema is `copperline.inspect.v1`. Success has `"ok": true`; failu
 | `schema` | `copperline.inspect.v1` |
 | `ok` | `true` |
 | `operation` | `inspect` |
-| `project` | `name`, canonical `directory`, `project_file`, `project_version` from `meta.version`, `schematic_format`, `root_sheet`, `sheet_count`, `parts_count`, `nets_count` |
+| `project` | `name`, canonical `directory`, `project_file`, `project_version` from `meta.version`, `schematic_format`, `root_sheet`, `sheet_count`, `parts_count`, `nets_count`. `sheet_count` and `parts_count` count every instance of a sheet file that is used more than once. `nets_count` counts different label names in the project. It is not the number of electrical nets: the same local label in three sheet instances is one name but three nets |
 | `sheets` | Ordered inventory: `index`, `name`, `file`, `uuid` (instance UUID), `file_uuid`, `page`, instance `path`, `parent_index`, `format_version` |
 | `selection` | `null` without a query; otherwise the part or net object described below |
 | `toolchain` | Toolchain report described below |
 | `summary` | One concise human-readable summary line |
 
-Part selection fields: `kind: "part"`, `query`, `found`. When found: `reference`, `value`, `library_id`, `footprint`, `unit`, `uuid`, `sheet_index`, `sheet`, `sheet_file`.
+Part selection fields: `kind: "part"`, `query`, `found`. When found: `reference`, `value`, `library_id`, `footprint`, `unit`, `uuid`, `sheet_index`, `sheet`, `sheet_file`. `value` is the stored text. KiCad resolves a text variable such as `${NAME}` for each instance; this command does not.
 
-Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `occurrences` with `sheet_index`, `sheet`, `file` and `kind` (`local_label`, `global_label`, `hierarchical_label` or `power`).
+Net selection fields: `kind: "net"`, `query`, `found`, `occurrence_count`, and `occurrences` with `sheet_index`, `sheet`, `file` and `kind` (`local_label`, `global_label`, `hierarchical_label` or `power`). A label in a sheet file that is used more than once has one occurrence for each instance.
 
 ### Toolchain fields
 
@@ -158,7 +161,7 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 | Exit | Category | Meaning |
 | --- | --- | --- |
 | `0` | — | Success |
-| `1` | — | Internal error or output write failure |
+| `1` | — | Internal error or output write failure, including a stdout pipe without a reader |
 | `2` | `invalid_input` | Missing or invalid project, profile, sheet, query, limit or usage |
 | `4` | `unsupported_format` | Schematic format identifier is not in the active adapter profile |
 | `5` | `external_tool_failure` | A discovered or explicit `kicad-cli` probe failed or returned malformed output |
@@ -166,6 +169,8 @@ Candidate fields: `cli`, `library_root`, `source` (`path`, `standard_root` or `m
 | `7` | `environment` | Missing CLI, invalid setting, unsupported version, ambiguous installation, missing/unreadable/mismatched library or recorded build unavailable |
 
 Precedence: usage errors (`2`) are reported before any file or tool access. Missing project or profile errors (`2`) are reported before tool discovery. Toolchain environment errors (`7`, `5`, `6`) are reported before schematic sheet inspection. A project directory that cannot be listed reports invalid input with reason `unreadable_project`; on Windows, an unreadable standard installation directory reports environment error `unreadable_directory`. POSIX discovery checks fixed executable paths and does not set `scan_error`, so it has no `unreadable_directory` outcome. Approximate wording of messages can change; `code`, `category`, `reason` and the schema fields are stable.
+
+For `--circuit-json <file>`, the report schema is `copperline.circuit-json.v1` and `operation` is `inspect_circuit_json`; its graph and error fields are defined in [Circuit JSON](circuit-json.md#machine-readable-report). It uses only exit `0` success, `2` invalid input without a graph, and `1` output write failure. It never consults KiCad settings or discovery.
 
 ## Budgets and validation
 
@@ -175,18 +180,21 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | --- | --- |
 | Canonical path | 1024 bytes |
 | Environment value | 8192 bytes |
-| Name, library ID, footprint, UUID, version, commit | 128, 128, 192, 64, 32, 64 bytes |
+| File name, footprint, UUID, version, commit | 128, 192, 64, 32, 64 bytes |
+| Reference, value, label name, sheet name, title | 512 bytes each. This is 127 characters of any script |
+| Library ID | 256 bytes |
 | Instance path, sheet file path | 512 bytes each |
 | Error message, recovery, summary | 512 bytes each |
 | `.kicad_pro` read | 65536 bytes |
-| Schematic sheet read | 131072 bytes, maximum 32 sheets |
+| Schematic sheet read | 16777216 bytes, maximum 256 sheets |
 | Recorded profile read | 8192 bytes |
 | Library template table read | 262144 bytes |
 | Stock symbol or footprint read | 8388608 bytes |
 | JSON nesting | 32 levels |
 | S-expression nesting | 32 levels; symbol/sheet instance nesting 15 levels |
-| S-expression tokens per document or group loop | 262144 |
-| Inventory | 128 parts, 256 labels, 64 unique nets |
+| S-expression tokens in one sheet | 4194304 |
+| JSON tokens, and S-expression tokens in one library file | 262144 |
+| Inventory | 2048 parts, 16384 labels, 1024 unique nets |
 | Candidate installations | 8 candidates from 16 discovered paths |
 | Directory scan names | 128 entries |
 | `PATH` entries scanned | 64 per platform adapter |
@@ -195,11 +203,27 @@ All budgets are fixed storage limits. Validation stays active in release builds.
 | Subprocess command line (Windows) | 8192 bytes |
 | Subprocess timeout | 100 to 60000 ms; default 10000 ms |
 
-Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. Project file names and directory entry names use the 128-byte name budget. The subprocess argument budget counts `argv[0]`: a NULL-terminated vector of up to 8 arguments is accepted, and a 9th argument fails closed before launch.
+Name budgets are buffer capacities that include the terminating null byte, so the longest accepted name is one byte below the listed value. A text that is too long gives `limit_exceeded`. It is never cut. Project file names and directory entry names use the 128-byte name budget. The buffers are static. They have about 330 MB of address space, and the system gives memory only for the part that a project uses. The subprocess argument budget counts `argv[0]`: a NULL-terminated vector of up to 8 arguments is accepted, and a 9th argument fails closed before launch.
 
-Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8-like bytes, control characters, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
+Sheets must stay inside the canonical project root. Relative sheet names reject `..`, absolute paths, backslashes, drive or colon syntax, and any canonical resolution outside the root. The project file and recorded profile must also resolve inside the project root. The opened file handle is confined to the canonical root, so escaping symlinks or junctions, directories and devices are rejected as unreadable. Invalid UTF-8, control characters in names, malformed S-expressions, missing required fields and duplicate keys for queried JSON fields are rejected.
 
 The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on-close job object, captures stdout in a temporary file and terminates the job on timeout. The POSIX adapter uses `posix_spawn` without a shell, a new process group, a temporary capture file and settles the owned process group before returning a probe result. On Linux, settlement scans `/proc` with an 8192-entry scan cap, a 65536-entry total work budget across retries and a 500 ms retry window; an exhausted or unreliable scan fails closed as a failed probe instead of reporting success. Temporary capture files are outside the project and library trees, and containment compares canonical paths.
+
+On POSIX, every `copperline` command catches SIGPIPE, so an output pipe without a reader gives exit `1`. The engine does not ignore the signal, because `kicad-cli` would inherit that. The child receives the SIGPIPE disposition of the caller.
+
+SIGHUP, SIGINT, SIGQUIT and SIGTERM stop a running `kicad-cli` and its process group, and then the command ends by that signal. The command repeats the kill until no process of the group runs, because a process that starts during a kill can escape it. This takes at most about one second. An ignored signal stays ignored. SIGKILL cannot be caught, so a running `kicad-cli` then continues until it ends by itself.
+
+## Texts
+
+These rules apply to `inspect`, `roundtrip` and the MCP tools.
+
+- **Input.** A text of a project is valid UTF-8. An invalid byte, an overlong form, a surrogate and a value above U+10FFFF are refused with `malformed_sheet` or `invalid_json`. A name must not contain a control character (U+0000 to U+001F, U+007F to U+009F). A `Value` can contain a tab and a line end, because KiCad permits them.
+- **Escapes.** KiCad writes `\"`, `\\`, `\n` and `\r` in a sheet. The reader decodes them, and an edit writes them.
+- **Comparison.** Names are equal only if their bytes are equal after decoding. There is no Unicode normalization: `é` as one character and `e` with a combining accent are two names. KiCad 10 also makes two nets of them. Upper case and lower case are different.
+- **KiCad name escapes.** KiCad writes `/` in a label name as `{slash}`. `inspect` reports the text of the file and does not change `{slash}`. A net in the netlist of KiCad also has the path of its sheet before the name.
+- **Reports.** A report is valid UTF-8 JSON. A character without a visible mark, a blank that is not a space, and a character that changes the direction of the text are written as `\u` escapes, for example `\u202e`. A JSON parser gives the original text. A person who reads the report sees the escape.
+- **Paths.** On Linux and macOS, a path can contain each UTF-8 character except a control character and `"`. On Windows, the command line and the paths use ASCII only. Other characters are refused before the command does anything. Texts in the files have no such limit on Windows.
+- **KiCad.** `kicad-cli` cannot open a file whose name is not ASCII if the locale has no UTF-8. For `roundtrip --convert` with such a sheet, set a UTF-8 locale, for example `LC_ALL=C.UTF-8`.
 
 ## Redistributable fixture
 
@@ -214,17 +238,17 @@ The Windows adapter launches `kicad-cli` without a shell, places it in a kill-on
 
 ## Verification target
 
-The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). The fault unit tests include the subprocess argument boundary cases. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.8 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.8 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
+The root `CMakeLists.txt` builds `copperline_core`, the `copperline` executable, the test stub and platform fault unit tests (`unit_posix_faults` on POSIX and `unit_win32_faults` on Windows). `copperline_core` compiles the shared JSON scanner, Circuit JSON importer, graph, inspection and report writer once. CTest registers the mandatory `json_scan_unit`, `circuit_json_focused`, `circuit_json_inspect`, `circuit_builder_contract` and `installed_circuit_json` cases. `installed_circuit_json` exercises the installed `copperline inspect --circuit-json <file>` command with redistributable fixtures and no KiCad dependency. The fault unit tests include the subprocess argument boundary and Circuit JSON file failure cases. `COPPERLINE_REAL_KICAD_TESTS` defaults to `AUTO`: it enables the installed real-library CTest cases when a tested KiCad 10.0.9 CLI build commit is found, and otherwise configures synthetic-only tests and reports that hosted real-KiCad evidence is still required. Set `ON` to require a tested KiCad 10.0.9 build, as the production job does, or `OFF` for a synthetic-only development build. `COPPERLINE_KICAD_CLI` and `COPPERLINE_KICAD_SHARE` may point at the tested executable and share directory. The real-KiCad test asserts the exact build observed by the CMake probe.
 
-`cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure. The separate round-trip cases, adapter upgrade command and K2/K3 evidence are listed in [the round-trip CLI reference](roundtrip-cli.md#redistributable-fixtures-and-verification-target).
+`cmake --install` installs the CLI to `CMAKE_INSTALL_BINDIR` (default `bin/`). CTest uses a private random fixture directory with setup and cleanup cases to install and remove the CLI outside the build and source trees. Named mandatory cases cover synthetic inspection, offline Circuit JSON inspection, both tested build commits, real KiCad inspection, input preservation, S6 environment failures, K1 recorded and ambiguous selection, malformed input, path escapes, limits, unsupported format, timeout and external tool failure. The separate round-trip cases, adapter upgrade command and K2/K3 evidence are listed in [the round-trip CLI reference](roundtrip-cli.md#redistributable-fixtures-and-verification-target).
 
 `.github/checks/production-evidence.cmake` records the candidate revision, command, installed executable hash, CTest executable binding, test report hash and JUnit report, then requires all mandatory cases to run once and pass for the bound executable. `.github/checks/production-evidence-test.cmake` proves the gate fails for a missing executable, zero tests, a missing or skipped mandatory case, a failed case, stale evidence, absent evidence, an executable binding mismatch and stale gate-result reuse. `verify.sh` runs the production build, install, clean-directory smoke test, CTest cases, evidence gate and failure proofs.
 
 ## Tested build data and verification extensions
 
-- **Tested build profile data:** the default tested build list comes from `profiles/kicad-10-builds.json` (schema `copperline.kicad-builds.v1`). `engine/cmake/CopperlineProfile.cmake` validates the schema, version and 40-hex commits and generates `copperline_build_profile.h`. `COPPERLINE_KICAD_BUILDS_FILE` may point at a reviewed candidate profile. Adding a reviewed commit in profile data joins the tested build list without editing engine code (K2). A successful version probe of an unlisted commit still reports `unverified_build` and cannot select it. `unit_profile_data` covers valid, missing, malformed, duplicate and length-boundary data.
+- **Tested build profile data:** the default tested build list comes from `profiles/kicad-10-builds.json` (schema `copperline.kicad-builds.v1`). `version` and `builds` are the newest tested release, and `earlier` lists the older releases that stay supported. `engine/cmake/CopperlineProfile.cmake` validates the schema, versions and 40-hex commits and generates `copperline_build_profile.h`. `COPPERLINE_KICAD_BUILDS_FILE` may point at a reviewed candidate profile. Adding a reviewed commit in profile data joins the tested build list without editing engine code (K2). A successful version probe of an unlisted commit still reports `unverified_build` and cannot select it. `unit_profile_data` covers valid, missing, malformed, duplicate and length-boundary data.
 - **Mandatory evidence:** `check-junit.cmake` rejects empty reports, zero tests, count mismatches, absent reports, missing, skipped, duplicate or failed mandatory cases. `unit_junit_check` retains failure proofs. `required_cases.cmake` is the shared mandatory list for POSIX and Windows.
-- **Bounded parser fuzzing and replay:** `engine/tests/fuzz_parsers.c` is a bounded 1 MiB harness for JSON project/profile, schematic/header S-expressions, adapter version/commit parsing and the library streaming validator. `engine/fuzz/corpus/` contains the redistributable replay corpus, including past parser failures. `fuzz_replay` runs every saved case and an oversized input; `.github/checks/engine-fuzz.sh` runs bounded AFL++ sessions for all nine modes. On a disposable GitHub-hosted runner with a pipe `core_pattern`, it sets and verifies `kernel.core_pattern=core`, never disables crash detection and refuses to change a local host; `engine-fuzz-test.sh` retains the property proofs.
-- **Coverage baseline and gate:** `engine/coverage-baseline.json` records the measured synthetic-fixture baseline and reviewed total/per-file line and branch thresholds for owned POSIX/common sources. `coverage-gate.cmake` fails on missing thresholds, missing baseline, missing/empty/malformed coverage, missing or zero measurements, unreviewed sources and below-threshold results; `unit_coverage_gate` retains mutation proofs. `.github/checks/engine-coverage.sh` produces and gates the coverage export.
+- **Bounded parser fuzzing and replay:** `engine/tests/fuzz_parsers.c` is a bounded 1 MiB harness. Its original nine modes cover JSON project/profile, schematic/header S-expressions, adapter version/commit parsing and the library streaming validator. The two modes added for ticket #5 cover the shared JSON scanner (`json-scan`) and the Circuit JSON importer (`circuit-json`). The mode added for ticket #6 covers the bounded requirements loader (`requirements-json`, `cp_requirements_load`). `engine/fuzz/corpus/` contains the redistributable replay corpus, including past parser failures, valid and invalid JSON, and Circuit JSON type-classification, unit-mapping and rejection seeds, and requirements documents. Ticket #8 adds five modes: `part-record`, `part-binding`, `klib-table`, `klib-symbol` and `klib-footprint`. Ticket #24 adds `mcp-message`. Ticket #10 adds `stock`. Ticket #11 adds `reference-design` and `reference-binding`. Ticket #9 adds `part-import`. Ticket #12 adds `schematic-plan`, `schematic-manifest` and `schematic-sheet`. Ticket #14 adds `relayout-sheet`. `fuzz_replay` requires all twenty-six modes and a non-empty corpus for each, and runs every saved case and oversized inputs; `.github/checks/engine-fuzz.sh` runs bounded AFL++ sessions for all twenty-six modes. On a disposable GitHub-hosted runner with a pipe `core_pattern`, it sets and verifies `kernel.core_pattern=core`, never disables crash detection and refuses to change a local host; `engine-fuzz-test.sh` retains the property proofs and expects 26 completed modes.
+- **Coverage baseline and gate:** `engine/coverage-baseline.json` records unchanged reviewed total/per-file line and branch thresholds and a compact normalized snapshot of a Clang 18.1.3 synthetic-fixture reference export, measured in a local Ubuntu 24.04 container and not on a hosted runner, with bound provenance: revision, tree, compiler and LLVM versions, fixture set, export schema/version, export SHA-256, profile and test counts, and per-owned-source SHA-256 manifest. Fresh measurements from any toolchain or revision must meet all thresholds, the owned-source manifest, non-zero measurements and internal count/percentage consistency; they need not equal the historical snapshot. `coverage-gate.cmake` also fails on missing thresholds, missing baseline, missing or inconsistent baseline counts or percentages, baseline or source-manifest drift, missing/empty/malformed coverage, missing or zero measurements, unreviewed sources and below-threshold results. When `REFERENCE_EXPORT` and `REFERENCE_LOG` are supplied, it reconciles the baseline snapshot exactly against that reference export's per-file and total counts, rounded percentages, SHA-256 and provenance log. `engine-coverage.sh` passes the repository source root and accepts optional `COVERAGE_REFERENCE_EXPORT` and `COVERAGE_REFERENCE_LOG` together for exact reference reconciliation; `unit_coverage_gate` retains mutation proofs, including the prior `e0320b1` stale-count example, and checks the committed baseline against the owned-source list and the current source hashes.
 - **Qualification foundation (K5 comparison, K2 data-only):** `.github/checks/qualify.cmake` runs the current and candidate profiles in separate workspaces using only files pinned by hash in `fixtures/qualification.json`. It records exact builds, installer hashes, library fingerprints and per-operation results for startup, symbol resolution, `inspect_project`, `inspect_sheets`, `inspect_part`, `inspect_net`, relocation and expected failure cases. It rejects missing required result mappings, unmapped adapter operations, wrong fingerprints, prerelease failures, fixture changes and unsupported claims, and records `promotion: none`. `qualification-gate.cmake` independently recomputes workspace and report hashes and rejects missing required results. `unit_qualification_gate` and `installed_qualification` cover compatible data-only candidate acceptance, wrong fingerprint, failing prerelease, missing results, tampered/unknown fixtures and K2 source-unchanged evidence. `engine-qualify.sh` runs the same redistributable-fixture comparison on GitHub-hosted runners and retains reports. This is comparison foundation evidence; #35 candidate-watch publication and the KiCad 11 API trial are not in this slice.
 - **Hosted verification matrix and diagnostics:** `.github/checks/engine-matrix.sh` and `msvc-engine.ps1` build and test the owned engine on Linux GCC/Clang, macOS Apple Clang and Windows MSVC for Debug and Release with warnings as errors. `.github/checks/engine-static.sh` runs the Safety-critical clang-tidy policy and Cppcheck on owned production sources and retains logs. `engine-sanitize.sh` runs ASan plus UBSan; `engine-tsan.sh` and `engine-tsan-test.sh` record explicit TSan applicability or run TSan for threaded code; `.github/checks/workflow-policy.cmake` and `unit_workflow_policy` enforce hosted runners, read-only permissions, pinned actions, no secrets and retained diagnostic uploads. Script-mode CMake entry scripts set CMP0054 NEW so CMake 3.x and 4.x branch on quoted literals; `unit_script_policy` enforces the rule. The Windows job proves `revision-guard-test.ps1` returns 0 under the GitHub Actions pwsh wrapper while real failures still propagate. The manual Power of Ten, CERT C and MISRA-informed review is recorded in `docs/manual-review-c11.md` without a certification claim; human review remains required.

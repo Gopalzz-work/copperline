@@ -31,7 +31,7 @@ set(CP_PART_SINGLE_FIELDS RUN SCRIPT TIMEOUT PLATFORM FUNCTION HEADER HANDLER AC
 # The build sets these names for each script case.
 set(CP_PART_RESERVED CLI STUB_EXE EXE_SUFFIX FIXTURES WORK SCRIPTS SOURCE_DIR
   DISCOVERY_PROBE FAULT_CLI ENGINE_WRAPPER C_COMPILER REAL_KICAD_CLI
-  REAL_KICAD_SHARE REAL_KICAD_COMMIT)
+  REAL_KICAD_SHARE REAL_KICAD_COMMIT HOST_KICAD_HIDER)
 set(CP_PART_LISTS CP_PARTS CP_PART_SOURCES CP_PART_CONFIGURES CP_PART_PROGRAMS
   CP_PART_CASES CP_PART_FUZZ_MODES CP_PART_COMMANDS CP_PART_HOSTED
   CP_PART_TEST_FILES CP_PART_USED_PROGRAMS)
@@ -154,6 +154,7 @@ cp_part_shared_text(CP_SHARED_BUILD CMakeLists.txt)
 cp_part_shared_text(CP_SHARED_CHECKS CMakeLists.txt .github/checks/verify.sh)
 cp_part_shared_text(CP_SHARED_REPLAY engine/tests/case_fuzz_replay.cmake)
 cp_part_shared_text(CP_SHARED_MAIN engine/src/main.c)
+cp_part_shared_text(CP_SHARED_CASES engine/tests/required_cases.cmake)
 
 # Check one complete record. The function reads record_kind, record_name and the
 # field variables of copperline_part().
@@ -423,6 +424,9 @@ endforeach()
 
 # A source, test or corpus directory that no list names would never be built,
 # analysed or run. Test programs can also be named in the script that builds them.
+# CMakeLists.txt can make a file name from a variable. So a test file is also in
+# use if its case is mandatory: installed_x or unit_x for case_x.cmake, and
+# unit_x for test_x.c. The check of the test results fails without that case.
 file(GLOB _cp_sources ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
   "${CP_PARTS_ROOT}/engine/src/*.c" "${CP_PARTS_ROOT}/engine/src/platform/*.c")
 file(GLOB _cp_scripts ${_cp_glob_mode} RELATIVE "${CP_PARTS_ROOT}"
@@ -433,6 +437,15 @@ file(GLOB _cp_corpora ${_cp_glob_mode} "${CP_PARTS_ROOT}/engine/fuzz/corpus/*")
 string(REGEX MATCHALL "engine/src/[A-Za-z0-9_/-]+[.]c" _cp_known_sources "${CP_SHARED_BUILD}")
 string(REGEX MATCHALL "[A-Za-z0-9_-]+[.](cmake|c)" _cp_known_scripts "${CP_SHARED_CHECKS}")
 set(_cp_known_programs "${_cp_known_scripts}")
+string(REGEX MATCHALL "[A-Za-z0-9_-]+" _cp_words "${CP_SHARED_CASES}")
+foreach(_cp_word IN LISTS _cp_words)
+  if(_cp_word MATCHES "^(installed|unit)_(.+)$")
+    list(APPEND _cp_known_scripts "case_${CMAKE_MATCH_2}.cmake")
+  endif()
+  if(_cp_word MATCHES "^unit_(.+)$")
+    list(APPEND _cp_known_programs "test_${CMAKE_MATCH_1}.c")
+  endif()
+endforeach()
 set(_cp_unregistered "")
 foreach(_cp_kind sources scripts programs)
   foreach(_cp_path IN LISTS _cp_${_cp_kind})

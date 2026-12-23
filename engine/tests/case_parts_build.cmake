@@ -92,6 +92,14 @@ cp_step("the help text" out "${base}/build/copperline${EXE_SUFFIX}" --help)
 if(NOT out MATCHES "\n       copperline zz-sample <number>\r?\n       copperline inspect zz-sample \\[--one \\[--two\\]\\]\r?\nRead-only")
   message(FATAL_ERROR "The help text does not have the new command:\n${out}")
 endif()
+# The usage error of main.c names each new command one time, without the options.
+execute_process(COMMAND "${base}/build/copperline${EXE_SUFFIX}" zz-unknown
+  RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+string(JSON recovery ERROR_VARIABLE err GET "${out}" error recovery)
+if(NOT result EQUAL 2
+   OR NOT recovery MATCHES " [|] copperline mcp --root <directory> [|] copperline zz-sample <number>$")
+  message(FATAL_ERROR "The usage error (exit ${result}) is not complete:\n${out}")
+endif()
 
 # The first part that accepts the arguments runs. main.c gets the other calls.
 foreach(call "aa-sample=aa_sample 3 aa-sample" "zz-sample=zz_sample 3 zz-sample"

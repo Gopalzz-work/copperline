@@ -37,12 +37,15 @@ copperline_part(geom
 - Each `PROGRAM` links `copperline_core`. On Windows it has `COPPERLINE_TEST_WINDOWS=1`. For a stub that the engine starts, add `PROGRAM copperline-geom-stub` with its `FILES`, and give the case `DEFINES "GEOM_STUB=$<TARGET_FILE:copperline-geom-stub>"`. The script then uses `${GEOM_STUB}`.
 - A handler is `int name(int argc, char **argv, FILE *out)`. `argv[1]` is the command, but `argc` can be 2, so the handler checks the arguments. It writes to `out`, flushes it, and returns 1 if a write fails. The other results are the [exit codes](../architecture.md) of the engine. All handler, `ACCEPTS` and fuzz functions start with `cp_`, and all programs start with `copperline-`.
 - Parts can share a command, such as `inspect`, with `main.c` and with other parts. Each of them then needs `ACCEPTS` with a `bool name(int argc, char **argv)`. This function must accept only the words of its own ticket, for example `argv[2]` is `view`, so that the order of the parts never matters. `main.c` gets the calls that no part accepts. See `engine/parts/board.cmake`.
+- The help text shows each `USAGE` line. If `main.c` does not have the command, its usage error also names it, without the options in brackets. `main.c` needs no edit.
 - A fuzz function has the type `CpPartsFuzz` from `engine/tests/parts_fuzz.h`. Its saved inputs are in `engine/fuzz/corpus/<mode>/`.
 - Script cases get `CLI`, `FAULT_CLI`, `FIXTURES`, `WORK`, `SCRIPTS`, `SOURCE_DIR` and `C_COMPILER`. Real KiCad cases get `CLI`, `REAL_KICAD_CLI`, `REAL_KICAD_SHARE` and the four paths. `DEFINES` cannot replace these names.
+- No other test runs at the same time as a real KiCad case, so keep these cases short.
 - Keep a case below 10 seconds without KiCad. Every case gets the labels `board` and `part-<prefix>`.
 - A part cannot register `engine/src/platform/*.c`. If a ticket needs a platform change, ask the owner of the branch.
 - A header needs no registration. It has only declarations, types and macros. Put each function in a `.c` file, also a `static inline` function, because a header cannot have a coverage threshold.
 - A `.c` file in `engine/src` or `engine/tests`, a `case_*.cmake` script or a corpus directory that nothing registers stops the build.
+- The tests of the first release are in `CMakeLists.txt`. A test file there can have a name from a variable. It then counts as registered if its case is in `engine/tests/required_cases.cmake`: `installed_x` or `unit_x` for `case_x.cmake`, and `unit_x` for `test_x.c`. The check of the results fails if such a case does not run. Do not add a board case to that file.
 
 Add these files too:
 
@@ -59,7 +62,7 @@ ctest --test-dir build/geom -L '^part-geom$' --no-tests=error --output-on-failur
 cmake -DLIST=cases -P .github/checks/parts.cmake
 ```
 
-`c-cpp local` leaves out all board tests and its build log says `NOT RUN`. To run all board tests, also those with KiCad 10.0.8, use a separate build:
+`c-cpp local` leaves out all board tests and its build log says `NOT RUN`. To run all board tests, also those with KiCad 10.0.9, use a separate build:
 
 ```sh
 cmake -S . -B build/parts-kicad -G Ninja -DCOPPERLINE_REAL_KICAD_TESTS=ON

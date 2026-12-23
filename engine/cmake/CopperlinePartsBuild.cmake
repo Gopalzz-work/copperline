@@ -18,12 +18,19 @@ set(_cp_headers "")
 set(_cp_functions "")
 set(_cp_next cp_parts_run_none)
 set(_cp_usage "")
+set(_cp_recovery "")
 foreach(_cp_key IN LISTS CP_PART_COMMANDS)
   get_filename_component(_cp_name "${_cp_key}" NAME)
   get_filename_component(_cp_header "${CP_COMMAND_${_cp_key}_HEADER}" NAME)
   list(APPEND _cp_headers "#include \"${_cp_header}\"\n")
   foreach(_cp_line IN LISTS CP_COMMAND_${_cp_key}_USAGE)
     string(APPEND _cp_usage "    \"       copperline ${_cp_line}\\n\",\n")
+    # The usage error of main.c names its own commands. It must also name each
+    # new one, without the options.
+    if(NOT CP_SHARED_MAIN MATCHES "\"${_cp_name}\"")
+      string(REGEX REPLACE " \\[.*" "" _cp_line "${_cp_line}")
+      string(APPEND _cp_recovery " \\\n    \" | copperline ${_cp_line}\"")
+    endif()
   endforeach()
 endforeach()
 # C needs a function before its first call, so the last command comes first.
@@ -68,6 +75,9 @@ file(CONFIGURE OUTPUT "${_cp_generated}/copperline_parts_commands.h" @ONLY CONTE
 static const char *const cp_parts_usage[] = {
 @_cp_usage@    NULL
 };
+
+/* The commands that main.c does not have, for its usage error. */
+#define CP_PARTS_RECOVERY \"\"@_cp_recovery@
 
 /* No part accepts the arguments, so main.c handles them. */
 static bool cp_parts_run_none(int argc, char **argv, FILE *out, int *status)
@@ -250,14 +260,10 @@ foreach(_cp_name IN LISTS CP_PART_CASES)
   set_tests_properties(${_cp_name} PROPERTIES
     FIXTURES_REQUIRED installed_cli
     TIMEOUT ${CP_CASE_${_cp_name}_TIMEOUT} LABELS "${_cp_labels}")
-endforeach()
-
-# KiCad programs share one lock file in the temporary directory. Two at the same
-# time can write a warning that these tests do not accept.
-get_property(_cp_tests DIRECTORY PROPERTY TESTS)
-foreach(_cp_name IN LISTS _cp_tests)
-  get_test_property(${_cp_name} LABELS _cp_labels)
-  if("real-kicad" IN_LIST _cp_labels)
-    set_tests_properties(${_cp_name} PROPERTIES RESOURCE_LOCK kicad_cli)
+  # KiCad programs share one lock file in the temporary directory. Two at the
+  # same time can write a warning that these cases do not accept. No other test
+  # runs at the same time, so the other KiCad tests need no property for this.
+  if(_cp_real)
+    set_tests_properties(${_cp_name} PROPERTIES RUN_SERIAL ON)
   endif()
 endforeach()

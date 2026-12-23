@@ -1,0 +1,21 @@
+{
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  },
+  "meta": {
+    "filename": "kicad9-mini.kicad_pro",
+    "version": 3
+  },
+  "sheets": [
+    [
+      "90000000-0000-4000-8000-000000000001",
+      "Root"
+    ],
+    [
+      "90000000-0000-4000-8000-000000000003",
+      "Second channel"
+    ]
+  ],
+  "text_variables": {}
+}
