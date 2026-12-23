@@ -7,7 +7,7 @@
 #include "../src/review.h"
 #include "../src/text.h"
 
-enum { TEXT_CAP = 262144, LINE_CAP = 1024, WORDS = 8 };
+enum { TEXT_CAP = 524288, LINE_CAP = 1024, WORDS = 8 };
 
 typedef struct {
     const char *label;
@@ -949,7 +949,8 @@ static void test_index_names(void)
 #define GLOBAL(name, place) \
     "X(global_label \"" name "\" (at " place " 0) (uuid \"" name "\"))\n"
 #define PART(path) "R R9 38.1 29.21 " path " 45\n"
-#define INDEX_OF_R9 "T 76.2 25.4 1.27 Pins of R9\nT 76.2 27.94 1.27 Pin\n" \
+#define INDEX_OF_R9 INDEX_OF("R9")
+#define INDEX_OF(part) "T 76.2 25.4 1.27 Pins of " part "\nT 76.2 27.94 1.27 Pin\n" \
     "T 83.82 27.94 1.27 Function\nT 96.52 27.94 1.27 Net\n" \
     "T 114.3 27.94 1.27 Goes to\nT 76.2 30.48 1.27 1\n" \
     "T 96.52 30.48 1.27 %s\nT 114.3 30.48 1.27 power\n"
@@ -980,6 +981,7 @@ static const char power_child[] = PART("/root/A") "X" POWER("V5", "38.1 25.4 0")
 static const char local_root[] = "X" SUPPLY("T:Q", "V5", "139.7 25.4 0") "\nL VIN 139.7 25.4\n" INDEX_OF_R9 SHEET_A;
 static const char local_child[] = PART("/root/A") "X" SUPPLY("T:Q", "V5", "38.1 25.4 0") "\n";
 
+static const char no_port[] = PART("/root/A") "L IN 38.1 25.4\n" GLOBAL("V5", "38.1 25.4");
 static const char own_index[] = PART("/root/A") "P IN 38.1 25.4\n" INDEX_OF_R9;
 static const char other_net[] = PART("/root/A") "L Q 38.1 25.4\n";
 
@@ -994,6 +996,7 @@ static const Hierarchy hierarchies[] = {
     {SHEET_A PIN_NAME("AUX"), own_index, "", "/root/A", "/AUX", "AUX", "stale_index 1"},
     /* The pin of the child sheet is on another net than R9. */
     {SHEET_A PIN_NAME("AUX") INDEX_OF_R9, other_net, "", "/root/A", "/A/Q", "IN", "stale_index 1"},
+    {SHEET_A PIN_NAME("AUX") INDEX_OF_R9, no_port, "", "/root/A", "V5", "AUX", "stale_index 1"},
     {two_nets, other_net, "", "/root/A", "/IN", "AUX", "stale_index 1"},
     /* The sheet of R9 has only the name of the pin of its child sheet. */
     {deep_root, PART("/root/A") "S G g.kicad_sch 38.1 20.32\nI PB 38.1 25.4\nE /root 4\n",
@@ -1029,33 +1032,41 @@ static const Hierarchy hierarchies[] = {
     {two_uses, use_b, "", "/root/B", "/VB", "VA", "stale_index 1"},
     /* The index is on a sheet with two uses, above the sheet of R9. */
     {SHEET_A SHEET_B, SHEET_G PIN_NAME("MID") INDEX_OF_R9, PART("/root/B/G") "P PB 38.1 25.4\n", "/root/B/G", "/B/MID", "MID", ""},
+    /* Two wires of one sheet with one label are one net. */
+    {PART("/root") "L N1 38.1 25.4\nL N1 139.7 25.4\nL N2 139.7 25.4\n" INDEX_OF_R9, "", "", "/root", "V9", "N2", ""},
     /* The drawing does not say which net of a bus a pin has. */
     {SHEET_A OTHER_NAME("D0") INDEX_OF_R9, PART("/root/A") "L D0 38.1 25.4\n", "", "/root/A", "/D0", "D0", ""},
     {SHEET_A OTHER_NAME("D0") INDEX_OF_R9, PART("/root/A") "L D0 38.1 25.4\n", "", "/root/A", "/A/D0", "D0", "stale_index 1"},
-    /* A child that joins two ports joins two nets of the root sheet. */
     /* A global label in both uses joins the nets of both. */
     {two_uses, PART("/root/B") "P IN 38.1 25.4\n" GLOBAL("V5", "38.1 25.4"), "", "/root/B", "V5", "VA", ""},
+    /* A child that joins two ports joins two nets of the root sheet. */
     {SHEET_A PIN_NAME("X1") "S C g.kicad_sch 152.4 101.6\nI P1 152.4 111.76\nI P2 152.4 106.68\nE /root 5\nL X2 152.4 106.68\n" INDEX_OF_R9,
      "", PART("/root/C") "P P1 38.1 25.4\nP P2 38.1 25.4\n", "/root/C", "V9", "X2", ""},
     {SHEET_A PIN_NAME("X1") "S C g.kicad_sch 152.4 101.6\nI P1 152.4 111.76\nI P2 152.4 106.68\nE /root 5\nL X3 152.4 111.76\n" INDEX_OF_R9,
      "", PART("/root/C") "P P1 38.1 25.4\nP P2 38.1 25.4\n", "/root/C", "V9", "X3", ""},
 };
 
-/* Read all sheets in the order of a review, with R9 on the sheet. */
-static bool join_sheets(const char *path)
+/* Read all sheets in the order of a review, with R9 on the sheet. A second pin
+ * of the netlist is the first one of the root sheet, before R9. */
+static bool join_sheets(const char *path, bool two)
 {
     const int instance = cp_review_instance(&review, path);
     size_t net = 0U;
+    size_t second = 0U;
+    const size_t pin = two && instance == 0 ? 1U : 0U;
     cp_review_nets(&review);
     for (size_t k = 0U; k < review.file_count; ++k) {
         if (!cp_review_load(&review, k) || !cp_review_joins(&review, k)) {
             failures++;
         }
         net = instance >= 0 && review.instances[instance].file == k
-            ? cp_review_joined(0U) : net;
+            ? cp_review_joined(pin) : net;
+        second = k == 0U ? cp_review_joined(0U) : second;
     }
     const CpRvSpot spot = {instance, 0, 0, instance >= 0, net};
     review.spots[0] = spot;
+    const CpRvSpot other = {0, 0, 0, true, second};
+    review.spots[1] = other;
     return cp_review_groups(&review);
 }
 
@@ -1072,32 +1083,96 @@ static void write_index_sheet(const char *name, const char *uuid,
     write_sheet(name, uuid, body);
 }
 
-static void test_sheet_names(void)
+static void check_hierarchy(const Hierarchy *h, const char *other,
+                            const char *label)
 {
     static const End pin[] = {{0U, "1", false}};
-    for (size_t i = 0U; i < sizeof hierarchies / sizeof hierarchies[0]; ++i) {
-        const Hierarchy *h = &hierarchies[i];
-        char label[64];
-        (void)snprintf(label, sizeof label, "hierarchy %zu %s", i, h->stated);
-        write_sheet("g.kicad_sch", "g", h->below);
-        write_index_sheet("c.kicad_sch", "c", h->child, h->stated);
-        next_uuid = 0U;
-        write_index_sheet("t.kicad_sch", "root", h->root, h->stated);
-        (void)scan();
-        cp_snap_reset(snapshot());
-        add_part("R9", true);
-        add_net(h->net, pin, 1U);
-        if (!join_sheets(h->path) || !review.spots[0].placed) {
-            failures++;
-        }
-        review.finding_count = 0U;
-        for (size_t k = 0U; k < review.file_count; ++k) {
-            if (cp_review_load(&review, k)) {
-                cp_review_indexes(&review, k);
-            }
-        }
-        check_text(found(), h->found, label);
+    static const End second[] = {{1U, "1", false}};
+    write_sheet("g.kicad_sch", "g", h->below);
+    write_index_sheet("c.kicad_sch", "c", h->child, h->stated);
+    next_uuid = 0U;
+    write_index_sheet("t.kicad_sch", "root", h->root, h->stated);
+    (void)scan();
+    cp_snap_reset(snapshot());
+    add_part("R9", true);
+    add_net(h->net, pin, 1U);
+    if (other != NULL) {
+        add_part("R8", true);
+        add_net(other, second, 1U);
     }
+    if (!join_sheets(h->path, other != NULL) || !review.spots[0].placed) {
+        failures++;
+    }
+    review.finding_count = 0U;
+    for (size_t k = 0U; k < review.file_count; ++k) {
+        if (cp_review_load(&review, k)) {
+            cp_review_indexes(&review, k);
+        }
+    }
+    check_text(found(), h->found, label);
+}
+
+static void test_sheet_names(void)
+{
+    for (size_t i = 0U; i < sizeof hierarchies / sizeof hierarchies[0]; ++i) {
+        char label[64];
+        (void)snprintf(label, sizeof label, "hierarchy %zu %s", i,
+                       hierarchies[i].stated);
+        check_hierarchy(&hierarchies[i], NULL, label);
+    }
+}
+
+/* R8 is on the root sheet and on another net than R9. KiCad does not join all
+ * nets that have one global name: the name of the port or of the other global
+ * label can win. */
+#define PART_8 "R R8 139.7 29.21 /root 145\n"
+#define V3_V5(index) PART_8 "X" POWER("V5", "139.7 25.4 0") "\n" SHEET_A \
+    "X" POWER("V3", "76.2 106.68 0") "\n" index
+
+static void test_two_nets(void)
+{
+    static const char child[] = PART("/root/A") "P IN 38.1 25.4\nX" POWER("V5", "38.1 25.4 0") "\n";
+    static const char variable[] = PART("/root/A") "P IN 38.1 25.4\n" GLOBAL("${SHEETNAME}_V", "38.1 25.4");
+    static const char uses[] = PART_8 "L VB 139.7 25.4\nW 139.7 25.4 139.7 12.7\nW 139.7 12.7 63.5 12.7\n"
+        "W 63.5 12.7 63.5 157.48\nW 63.5 157.48 76.2 157.48\n" SHEET_A SHEET_B PIN_NAME("VA") INDEX_OF_R9;
+    static const struct {
+        Hierarchy h;
+        const char *other;
+    } cases[] = {
+        {{V3_V5(INDEX_OF("R9")), child, "", "/root/A", "V3", "V3", ""}, "V5"},
+        {{V3_V5(INDEX_OF("R9")), child, "", "/root/A", "V3", "V5", "stale_index 1"}, "V5"},
+        {{V3_V5(INDEX_OF("R8")), child, "", "/root/A", "V3", "V5", ""}, "V5"},
+        {{V3_V5(INDEX_OF("R8")), child, "", "/root/A", "V3", "V3", "stale_index 1"}, "V5"},
+        /* KiCad can give two names of one sheet to two nets. */
+        {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R9"), "", "", "/root", "/N1", "N1", ""}, "N3"},
+        {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R8"), "", "", "/root", "/N1", "N3", ""}, "N3"},
+        {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R9"), "", "", "/root", "/N1", "N3", "stale_index 1"}, "N3"},
+        {{PART_8 "L N1 139.7 25.4\n" GLOBAL("N3", "139.7 25.4") "L N1 38.1 25.4\nL N4 38.1 25.4\n" PART("/root") INDEX_OF("R8"), "", "", "/root", "/N1", "N4", "stale_index 1"}, "N3"},
+        /* One text of a global label is another name in each use. */
+        {{uses, variable, "", "/root/A", "A_V", "VA", ""}, "B_V"},
+        {{uses, variable, "", "/root/A", "A_V", "VB", "stale_index 1"}, "B_V"},
+        /* A sheet pin without a port names a net, and a power symbol has the
+         * same name on another net. */
+        {{PART_8 "W 139.7 25.4 139.7 12.7\nW 139.7 12.7 63.5 12.7\nW 63.5 12.7 63.5 106.68\n"
+          "W 63.5 106.68 76.2 106.68\n" SHEET_A "X" POWER("IN", "139.7 50.8 0") "\n" INDEX_OF("R8"),
+          PART("/root/A") "L Q 38.1 25.4\n", "", "/root/A", "/A/Q", "IN", "stale_index 1"}, "/IN"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char label[64];
+        (void)snprintf(label, sizeof label, "two nets %zu %s", i,
+                       cases[i].h.stated);
+        check_hierarchy(&cases[i].h, cases[i].other, label);
+    }
+}
+
+/* The list has a name one time for each net of the sheet. */
+static void test_name_count(void)
+{
+    (void)scan_body("L N1 25.4 25.4\nL N1 50.8 25.4\nL N1 25.4 25.4\nL N1 50.8 25.4\n");
+    cp_review_nets(&review);
+    if (!cp_review_load(&review, 0U) || !cp_review_joins(&review, 0U)) {
+        failures++;
+    }
+    check_count(review.files[0].name_count, 2U, "names of two nets");
 }
 
 /* Many uses of a sheet with many names are more than the list of all sheets. */
@@ -1105,7 +1180,7 @@ static void test_name_limit(void)
 {
     static char body[TEXT_CAP];
     size_t at = 0U;
-    for (unsigned i = 0U; i < 1040U; ++i) {
+    for (unsigned i = 0U; i < 4200U; ++i) {
         at += (size_t)snprintf(&body[at], sizeof body - at,
                                "L N%u 25.4 25.4\n", i);
     }
@@ -1118,7 +1193,7 @@ static void test_name_limit(void)
     (void)scan_body(body);
     check_count(review.instance_count, 256U, "uses of a sheet");
     cp_snap_reset(snapshot());
-    check_count(join_sheets("/root/S1") ? 1U : 0U, 0U, "too many names");
+    check_count(join_sheets("/root/S1", false) ? 1U : 0U, 0U, "too many names");
     check_text(review.error.reason, "limit_exceeded", "too many names");
 }
 
@@ -1381,6 +1456,8 @@ int main(int argc, char **argv)
     test_index();
     test_index_names();
     test_sheet_names();
+    test_two_nets();
+    test_name_count();
     test_name_limit();
     test_long_index();
     test_counts();

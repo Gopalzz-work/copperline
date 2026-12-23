@@ -10,7 +10,7 @@
 enum {
     MAX_NODES = CP_RV_MAX_ITEMS + CP_RV_MAX_PINS,
     MAX_PLACES = (2 * CP_RV_MAX_ITEMS) + CP_RV_MAX_PINS,
-    MAX_USED_NAMES = 262144,
+    MAX_USED_NAMES = 1048576,
     FIRST_GLOBAL = CP_SNAP_MAX_NETS,
     FIRST_USED = FIRST_GLOBAL + CP_RV_MAX_NET_NAMES,
     MAX_GROUP_NODES = FIRST_USED + MAX_USED_NAMES
@@ -34,7 +34,7 @@ typedef struct {
 } Place;
 
 /* A name on the sheet. Labels, ports, global labels and power symbols with one
- * text are one net. A pin of a child sheet names only its own wires. */
+ * text are usually one net. A pin of a child sheet names only its own wires. */
 typedef enum {
     SCOPE_SHEET = 0,
     SCOPE_WIRES = 1
@@ -65,28 +65,30 @@ static struct {
 } joins; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /* A node is a net of the netlist, a global name, or a name of a file in one use
- * of that file. */
+ * of that file. owner of the top node is one more than the net of the group, or
+ * 0. */
 static struct {
-    size_t above[MAX_GROUP_NODES];
+    uint32_t above[MAX_GROUP_NODES];
+    uint32_t owner[MAX_GROUP_NODES];
     size_t used[CP_MAX_SHEETS];
     size_t order[CP_RV_MAX_NET_NAMES];
 } groups; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-static size_t top_of(size_t *above, size_t node)
+static size_t top_of(size_t node)
 {
     size_t at = node;
-    while (above[at] != at) {
-        above[at] = above[above[at]];
-        at = above[at];
+    while (joins.above[at] != at) {
+        joins.above[at] = joins.above[joins.above[at]];
+        at = joins.above[at];
     }
     return at;
 }
 
-static void join(size_t *above, size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
+static void join(size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    const size_t a = top_of(above, left);
-    const size_t b = top_of(above, right);
-    above[a < b ? b : a] = a < b ? a : b;
+    const size_t a = top_of(left);
+    const size_t b = top_of(right);
+    joins.above[a < b ? b : a] = a < b ? a : b;
 }
 
 static bool on_line(const CpRvItem *w, int64_t x, int64_t y) // NOLINT(bugprone-easily-swappable-parameters)
@@ -228,7 +230,7 @@ static void join_middle(const Place *place, const bool has[PLACE_KINDS])
     }
     for (size_t i = 0U; i < joins.wire_count; ++i) {
         if (on_line(&joins.map->items[joins.wires[i]], place->x, place->y)) {
-            join(joins.above, place->node, joins.wires[i]);
+            join(place->node, joins.wires[i]);
         }
     }
 }
@@ -245,7 +247,7 @@ static size_t join_place(size_t at)
             break;
         }
         has[(size_t)place->kind] = true;
-        join(joins.above, first->node, place->node);
+        join(first->node, place->node);
         size++;
     }
     join_middle(first, has);
@@ -262,21 +264,12 @@ static int order_names(const void *context, size_t left, size_t right)
     }
     const int order = cp_string_compare(cp_rv_word(joins.map, a->text),
                                         cp_rv_word(joins.map, b->text));
-    return order != 0 ? order : (left < right ? -1 : (int)(left > right));
-}
-
-static void join_names(void)
-{
-    cp_index_order(joins.name_order, joins.name_count, order_names, NULL);
-    for (size_t i = 1U; i < joins.name_count; ++i) {
-        const Name *a = &joins.names[joins.name_order[i - 1U]];
-        const Name *b = &joins.names[joins.name_order[i]];
-        if (a->scope == b->scope && a->scope != SCOPE_WIRES
-            && cp_text_is(cp_rv_word(joins.map, a->text),
-                          cp_rv_word(joins.map, b->text))) {
-            join(joins.above, a->node, b->node);
-        }
+    const size_t c = top_of(a->node);
+    const size_t d = top_of(b->node);
+    if (order != 0 || c != d) {
+        return order != 0 ? order : (c < d ? -1 : 1);
     }
+    return left < right ? -1 : (int)(left > right);
 }
 
 /* Keep the names */
@@ -300,16 +293,17 @@ static bool is_global(const Name *name)
     return (bool)!joins.map->items[pin->item].power_local;
 }
 
-/* The labels with one text are next to each other and on one net, so the list
- * has that name one time. Each pin of a child sheet has its own entry. */
+/* The labels with one text on one net are next to each other, so the list has
+ * that name one time for the net. Each pin of a child sheet has its own
+ * entry. */
 static bool keep_name(CpReview *r, size_t start, const Name *name)
 {
     const char *text = cp_rv_word(joins.map, name->text);
     const CpRvKind kind = kind_of(name);
-    size_t *net = &joins.nets[top_of(joins.above, name->node)];
+    size_t *net = &joins.nets[top_of(name->node)];
     CpRvNetName *last = r->net_name_count == start ? NULL
         : &r->net_names[r->net_name_count - 1U];
-    if (last != NULL && kind != CP_RV_SHEET_PIN
+    if (last != NULL && kind != CP_RV_SHEET_PIN && last->net == *net
         && cp_text_is(cp_review_word(r, last->name), text)) {
         last->port = (bool)(last->port || kind == CP_RV_PORT);
         last->global = (bool)(last->global || is_global(name));
@@ -341,7 +335,7 @@ bool cp_review_joins(CpReview *review, size_t file)
     for (size_t at = 0U; at < joins.place_count;) {
         at += join_place(at);
     }
-    join_names();
+    cp_index_order(joins.name_order, joins.name_count, order_names, NULL);
     own->name_start = review->net_name_count;
     for (size_t i = 0U; i < joins.name_count; ++i) {
         if (!keep_name(review, own->name_start,
@@ -355,10 +349,34 @@ bool cp_review_joins(CpReview *review, size_t file)
 
 size_t cp_review_joined(size_t pin)
 {
-    return joins.nets[top_of(joins.above, (size_t)CP_RV_MAX_ITEMS + pin)];
+    return joins.nets[top_of((size_t)CP_RV_MAX_ITEMS + pin)];
 }
 
 /* Groups */
+
+static size_t group_of(size_t node)
+{
+    size_t at = node;
+    while (groups.above[at] != at) {
+        groups.above[at] = groups.above[groups.above[at]];
+        at = groups.above[at];
+    }
+    return at;
+}
+
+/* KiCad does not always join the wires that have one name. The netlist decides,
+ * so a group never has two of its nets. */
+static void join_group(size_t left, size_t right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const size_t a = group_of(left);
+    const size_t b = group_of(right);
+    if (a != b && (groups.owner[a] == 0U || groups.owner[b] == 0U)) {
+        const size_t top = a < b ? a : b;
+        groups.owner[top] = groups.owner[a] == 0U ? groups.owner[b]
+                                                  : groups.owner[a];
+        groups.above[a < b ? b : a] = (uint32_t)top;
+    }
+}
 
 /* The node of a net of the list in one use of its file. */
 static size_t node_of(const CpReview *r, size_t instance, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
@@ -379,9 +397,26 @@ static bool number_uses(CpReview *r)
         next += count;
     }
     for (size_t i = 0U; i < next; ++i) {
-        groups.above[i] = i;
+        groups.above[i] = (uint32_t)i;
+        groups.owner[i] = i < (size_t)FIRST_GLOBAL ? (uint32_t)i + 1U : 0U;
     }
     return true;
+}
+
+/* The labels, the ports and the power symbols with one text are next to each
+ * other in the list of the file. */
+static void join_texts(const CpReview *r, size_t instance)
+{
+    const CpRvFile *file = &r->files[r->instances[instance].file];
+    for (size_t i = 1U; i < file->name_count; ++i) {
+        const CpRvNetName *a = &r->net_names[file->name_start + i - 1U];
+        const CpRvNetName *b = &r->net_names[file->name_start + i];
+        if (b->sheet == 0U && cp_text_is(cp_review_word(r, a->name),
+                                         cp_review_word(r, b->name))) {
+            join_group(node_of(r, instance, a->net),
+                       node_of(r, instance, b->net));
+        }
+    }
 }
 
 /* A pin of a child sheet goes to each port with its name on that sheet. */
@@ -394,7 +429,7 @@ static void join_sheet_pin(const CpReview *r, size_t child, // NOLINT(bugprone-e
     for (size_t i = 0U; i < file->name_count; ++i) {
         const CpRvNetName *port = &r->net_names[file->name_start + i];
         if (port->port && cp_text_is(cp_review_word(r, port->name), name)) {
-            join(groups.above, node_of(r, (size_t)own->parent, pin->net),
+            join_group(node_of(r, (size_t)own->parent, pin->net),
                  node_of(r, child, port->net));
         }
     }
@@ -439,7 +474,7 @@ static void join_globals(const CpReview *r)
         if (last < r->net_name_count
             && cp_text_is(cp_review_word(r, r->net_names[last].name),
                           cp_review_word(r, r->net_names[at].name))) {
-            join(groups.above, (size_t)FIRST_GLOBAL + last,
+            join_group((size_t)FIRST_GLOBAL + last,
                  (size_t)FIRST_GLOBAL + at);
         }
         last = at;
@@ -452,7 +487,7 @@ static void join_used_globals(const CpReview *r, size_t instance)
     for (size_t i = 0U; i < file->name_count; ++i) {
         const size_t at = file->name_start + i;
         if (r->net_names[at].global) {
-            join(groups.above, (size_t)FIRST_GLOBAL + at,
+            join_group((size_t)FIRST_GLOBAL + at,
                  node_of(r, instance, r->net_names[at].net));
         }
     }
@@ -480,9 +515,9 @@ static void join_label(const CpReview *r, size_t net, size_t instance) // NOLINT
     const CpRvFile *file = &r->files[r->instances[instance].file];
     for (size_t i = 0U; i < file->name_count && name != NULL; ++i) {
         const CpRvNetName *own = &r->net_names[file->name_start + i];
-        if (own->sheet == 0U
+        if (own->sheet == 0U && !own->global
             && cp_review_same_name(cp_review_word(r, own->name), name)) {
-            join(groups.above, net, node_of(r, instance, own->net));
+            join_group(net, node_of(r, instance, own->net));
         }
     }
 }
@@ -495,34 +530,48 @@ static void join_global_label(const CpReview *r, size_t net)
         if (r->net_names[i].global
             && cp_review_same_name(cp_review_word(r, r->net_names[i].name),
                                    name)) {
-            join(groups.above, net, (size_t)FIRST_GLOBAL + i);
+            join_group(net, (size_t)FIRST_GLOBAL + i);
         }
     }
 }
 
+static void join_pins(const CpReview *r)
+{
+    const CpSnapshot *s = &r->check.sides[0].snapshot;
+    for (size_t i = 0U; i < s->pin_count; ++i) {
+        const CpRvSpot *spot = &r->spots[i];
+        if (spot->placed && spot->net != 0U) {
+            join_group(s->pins[i].net,
+                       node_of(r, (size_t)spot->instance, spot->net));
+        }
+    }
+}
+
+/* The first joins win, so the netlist comes first: the pins, and then the names
+ * that it has. After that, the names of one sheet, the ports and the global
+ * names join what the netlist does not say. */
 bool cp_review_groups(CpReview *review)
 {
     const CpSnapshot *s = &review->check.sides[0].snapshot;
     if (!number_uses(review)) {
         return false;
     }
-    join_globals(review);
+    join_pins(review);
     for (size_t i = 0U; i < s->net_count; ++i) {
         join_global_label(review, i);
+        for (size_t k = 0U; k < review->instance_count; ++k) {
+            join_label(review, i, k);
+        }
+    }
+    for (size_t i = 0U; i < review->instance_count; ++i) {
+        join_texts(review, i);
     }
     for (size_t i = 0U; i < review->instance_count; ++i) {
         join_ports(review, i);
-        join_used_globals(review, i);
-        for (size_t k = 0U; k < s->net_count; ++k) {
-            join_label(review, k, i);
-        }
     }
-    for (size_t i = 0U; i < s->pin_count; ++i) {
-        const CpRvSpot *spot = &review->spots[i];
-        if (spot->placed && spot->net != 0U) {
-            join(groups.above, s->pins[i].net,
-                 node_of(review, (size_t)spot->instance, spot->net));
-        }
+    join_globals(review);
+    for (size_t i = 0U; i < review->instance_count; ++i) {
+        join_used_globals(review, i);
     }
     return true;
 }
@@ -531,14 +580,14 @@ CpRvNameUse cp_review_name_use(const CpReview *review, size_t instance, // NOLIN
                                size_t net, const char *name)
 {
     const CpRvFile *file = &review->files[review->instances[instance].file];
-    const size_t group = top_of(groups.above, net);
+    const size_t group = group_of(net);
     CpRvNameUse use = CP_NAME_NOT_THERE;
     for (size_t i = 0U; i < file->name_count && use != CP_NAME_OF_NET; ++i) {
         const CpRvNetName *own = &review->net_names[file->name_start + i];
         if (!cp_review_same_name(cp_review_word(review, own->name), name)) {
             continue;
         }
-        const bool same = (bool)(top_of(groups.above,
+        const bool same = (bool)(group_of(
             node_of(review, instance, own->net)) == group);
         if (own->sheet == 0U) {
             use = same ? CP_NAME_OF_NET : CP_NAME_OF_OTHER;
