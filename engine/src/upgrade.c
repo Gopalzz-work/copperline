@@ -1,6 +1,7 @@
 #include "upgrade.h"
 #include "library_guard.h"
 #include "platform/platform.h"
+#include "preview_files.h"
 #include "text.h"
 #ifdef COPPERLINE_TEST_FAULTS
 #include <stdlib.h>
@@ -9,10 +10,6 @@
 /* The preview: a staged copy for the new KiCad, the evidence of the old KiCad
  * and the comparison of the two. The binding is the last file, so a stopped
  * command never leaves a directory that can be adopted. */
-
-static const char marker_text[] =
-    "This directory is a preview of 'copperline upgrade'.\n"
-    "The next preview of the same project replaces it. Do not work here.\n";
 
 static const char stored_suffix[] = ".copperline-evidence.json";
 
@@ -160,113 +157,21 @@ void cp_upgrade_request_digest(const CpPreviewTool *target,
     cp_sha256_final(&hash, out);
 }
 
-/* The directory of the preview */
-
-static bool is_known_name(const char *name)
-{
-    static const char project_stage[] = CP_PREVIEW_PROJECT ".copperline-stage";
-    static const char *const known[] = {CP_UPGRADE_MARKER,
-        CP_UPGRADE_EVIDENCE, CP_PREVIEW_FILE, CP_PREVIEW_REPORT,
-        CP_PREVIEW_PROJECT, project_stage, "converted",
-        "converted.copperline-stage"};
-    for (size_t i = 0U; i < sizeof known / sizeof known[0]; ++i) {
-        if (cp_text_is(name, known[i])) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool has_marker(const char *directory)
+/* The directory of the preview. It must also be outside each library. */
+static bool make_directory(CpUpgrade *u)
 {
     char path[CP_PATH_CAP];
-    char text[sizeof marker_text + 1U];
-    size_t length = 0U;
-    return (bool)(cp_path_join(path, directory, CP_UPGRADE_MARKER)
-        && cp_platform_entry_kind(path) == CP_ENTRY_FILE
-        && cp_project_read_bounded(directory, path, text, sizeof marker_text,
-                                   &length) == CP_READ_OK
-        && cp_text_is(text, marker_text));
-}
-
-/* True only for a real directory that this command made and that has no other
- * entry. A stop can come before the first file, so an empty one is also ours. */
-static bool is_our_preview(const char *directory)
-{
-    char names[16][CP_NAME_CAP];
-    size_t count = 0U;
-    if (cp_platform_entry_kind(directory) != CP_ENTRY_DIR
-        || cp_platform_list_names(directory, names, 16U, &count)
-            != CP_SCAN_OK) {
-        return false;
-    }
-    for (size_t i = 0U; i < count; ++i) {
-        if (!is_known_name(names[i])) {
-            return false;
-        }
-    }
-    return (bool)(count == 0U || has_marker(directory));
-}
-
-/* The work of a person in the staged project is not ours. */
-static bool has_foreign_work(CpUpgrade *u, const char *directory)
-{
-    char path[CP_PATH_CAP];
-    CpError ignored;
-    CpPreviewBinding *old = &u->binding;
-    cp_error_clear(&ignored);
-    if (!cp_preview_load(directory, old, &ignored)) {
-        return false;
-    }
-    return (bool)(!cp_path_join(path, directory, CP_PREVIEW_PROJECT)
-                  || !cp_project_files_read(path, &u->staged, &ignored)
-                  || u->staged.lock[0] != '\0'
-                  || !cp_text_is(u->staged.digest, old->output));
-}
-
-static bool remove_old(CpUpgrade *u)
-{
-    CpDirIdentity identity;
-    if (u->request->preview != NULL) {
-        return cp_upgrade_refuse(u, CP_STATUS_INPUT, "destination_exists",
-            "The directory of --preview already exists.",
-            "Give the path of a new directory.");
-    }
-    /* The identity is from before the examination, so another directory at this
-     * path is never removed. */
-    if (!cp_platform_dir_identity(u->preview, &identity)
-        || !is_our_preview(u->preview)) {
-        return cp_upgrade_refuse(u, CP_STATUS_INPUT, "destination_exists",
-            "The place of the preview has files that Copperline did not make.",
-            "Move them, or give another new directory with --preview.");
-    }
-    if (has_foreign_work(u, u->preview)) {
-        return cp_upgrade_refuse(u, CP_STATUS_INPUT, "preview_in_use",
-            "The staged project of the old preview was changed or is open in KiCad, so Copperline does not delete it.",
-            "Move or delete the old preview directory, and run the command again.");
-    }
-    return (bool)(cp_platform_remove_owned_tree(u->preview, &identity)
-                  || io_failed(u, "The old preview cannot be removed."));
-}
-
-static bool make_directory(CpUpgrade *u, CpDirIdentity *identity)
-{
-    char path[CP_PATH_CAP];
-    if (!cp_upgrade_sibling(u, CP_UPGRADE_DIR_SUFFIX, path)
-        || !cp_upgrade_new_path(u, u->request->preview == NULL
-                                    ? path : u->request->preview,
-                                u->preview)) {
+    const CpPreviewPlace place = {u->directory, u->request->preview,
+                                  CP_UPGRADE_DIR_SUFFIX};
+    const bool named = (bool)(u->request->preview != NULL);
+    if (!named && !cp_upgrade_sibling(u, CP_UPGRADE_DIR_SUFFIX, path)) {
         return cp_upgrade_refuse(u, CP_STATUS_INPUT, "limit_exceeded",
             "The path of the preview is too long.",
             "Give a shorter path with --preview.");
     }
-    if (cp_platform_entry_kind(u->preview) != CP_ENTRY_NONE
-        && !remove_old(u)) {
-        return false;
-    }
-    return (bool)((cp_platform_mkdir(u->preview) == CP_DIR_OK
-                   && cp_platform_dir_identity(u->preview, identity))
-                  || io_failed(u, "The preview directory cannot be made."));
+    return (bool)(cp_upgrade_new_path(u, named ? u->request->preview : path,
+                                      u->preview)
+                  && cp_preview_create(&place, u->preview, &u->error));
 }
 
 /* Evidence of the source */
@@ -609,10 +514,6 @@ static bool check_boards(CpUpgrade *u)
 
 static bool fill_preview(CpUpgrade *u)
 {
-    if (!cp_upgrade_write_file(u, u->preview, CP_UPGRADE_MARKER, marker_text,
-                               sizeof marker_text - 1U)) {
-        return false;
-    }
     CP_UPGRADE_STOP("started");
     if (!find_evidence(u)) {
         return false;
@@ -638,7 +539,7 @@ static void set_status(CpUpgrade *u)
 
 bool cp_upgrade_preview(CpUpgrade *u)
 {
-    CpDirIdentity identity;
+    CpError ignored;
     if (!cp_upgrade_find_tools(u, u->directory)
         || !cp_upgrade_choose_target(u) || !read_source(u)) {
         return false;
@@ -647,11 +548,12 @@ bool cp_upgrade_preview(CpUpgrade *u)
         && cp_preview_tool_equal(&u->source_tool, &u->target_tool)) {
         return cp_copy(u->state, sizeof u->state, "up_to_date");
     }
-    if (!check_boards(u) || !make_directory(u, &identity)) {
+    if (!check_boards(u) || !make_directory(u)) {
         return false;
     }
     if (!fill_preview(u)) {
-        (void)cp_platform_remove_owned_tree(u->preview, &identity);
+        cp_error_clear(&ignored);
+        (void)cp_preview_discard(u->preview, &ignored);
         u->preview[0] = '\0';
         u->checked = false;
         u->state[0] = '\0';

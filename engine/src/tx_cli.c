@@ -1,4 +1,5 @@
 #include "tx_cli.h"
+#include "command_text.h"
 #include "json_write.h"
 #include "project_tx.h"
 #include "text.h"
@@ -143,60 +144,15 @@ static bool find_project(const char *input, CpContext *context)
 
 /* Next command */
 
-typedef enum {
-    QUOTE_NONE = 0,
-    QUOTE_DOUBLE = 1,
-    QUOTE_SINGLE = 2
-} Quote;
-
-static Quote quote_for(const char *value)
-{
-    Quote quote = QUOTE_NONE;
-    for (size_t i = 0U; value[i] != '\0'; ++i) {
-        const char c = value[i];
-        const bool plain = (bool)((c >= 'a' && c <= 'z')
-            || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.'
-            || c == '_' || c == '-' || c == '/' || c == ':'
-            || cp_platform_is_path_separator(c));
-        if (c == '$' || c == '`' || c == '!' || (c == '\\' && !plain)) {
-            return QUOTE_SINGLE;
-        }
-        quote = plain ? quote : QUOTE_DOUBLE;
-    }
-    return quote;
-}
-
-/* A POSIX shell reads some characters also between double quotes. */
-static void add_word(CpText *text, const char *value)
-{
-    static const char *const marks[] = {"", "\"", "'"};
-    const Quote quote = quote_for(value);
-    cp_text_add(text, marks[quote]);
-    for (size_t i = 0U; value[i] != '\0'; ++i) {
-        if (quote == QUOTE_SINGLE && value[i] == '\'') {
-            cp_text_add(text, "'\\''");
-        } else {
-            cp_text_char(text, value[i]);
-        }
-    }
-    cp_text_add(text, marks[quote]);
-}
-
 static void set_next(const Arguments *a, const char *checkpoint, // NOLINT(bugprone-easily-swappable-parameters)
                      const char *digest)
 {
     CpText text;
     cp_text_init(&text, report.next, sizeof report.next);
-    cp_text_add(&text, "copperline tx ");
-    add_word(&text, a->input);
-    if (checkpoint != NULL) {
-        cp_text_add(&text, " --checkpoint ");
-        cp_text_add(&text, checkpoint);
-    }
-    if (digest != NULL) {
-        cp_text_add(&text, " --recover ");
-        cp_text_add(&text, digest);
-    }
+    cp_text_add(&text, "copperline tx");
+    cp_command_argument(&text, a->input);
+    cp_command_option(&text, "--checkpoint", checkpoint);
+    cp_command_option(&text, "--recover", digest);
 }
 
 /* Commands */

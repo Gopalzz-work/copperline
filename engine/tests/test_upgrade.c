@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include "../src/command_text.h"
 #include "../src/kicad_adapter.h"
 #include "../src/platform/platform.h"
 #include "../src/text.h"
@@ -71,13 +72,15 @@ static void test_argument(void)
     char out[64];
     CpText text;
     cp_text_init(&text, out, sizeof out);
-    cp_upgrade_add_argument(&text, "/w/amp-1.0_b");
-    check(cp_text_is(out, "/w/amp-1.0_b"), "argument", "plain");
+    cp_command_argument(&text, "/w/amp-1.0_b");
+    cp_command_option(&text, "--to", NULL);
+    check(cp_text_is(out, " /w/amp-1.0_b"), "argument", out);
     cp_text_init(&text, out, sizeof out);
-    cp_upgrade_add_argument(&text, "my amp's $x");
-    check(cp_text_is(out, cp_platform_is_path_separator('\\')
-                              ? "\"my amp's $x\"" : "'my amp'\\''s $x'"),
-          "argument", out);
+    cp_command_option(&text, "--to", "my amp");
+    check(cp_text_is(out, " --to \"my amp\""), "argument", out);
+    cp_text_init(&text, out, sizeof out);
+    cp_command_argument(&text, "my amp's $x");
+    check(cp_text_is(out, " 'my amp'\\''s $x'"), "argument", out);
 }
 
 static void set_tool(CpPreviewTool *tool, const char *version)
@@ -180,6 +183,7 @@ static void test_record(const char *directory)
 
 int main(void)
 {
+    test_argument();
     char root[CP_PATH_CAP];
     char path[CP_PATH_CAP];
     if (!cp_platform_temp_directory(root)
@@ -192,7 +196,6 @@ int main(void)
     }
     test_versions();
     test_relative();
-    test_argument();
     test_record(path);
     check(cp_platform_rmdir(path), "cleanup", path);
     if (failures == 0 && printf("PASS unit_upgrade\n") < 0) {

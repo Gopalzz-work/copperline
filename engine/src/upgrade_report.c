@@ -1,4 +1,5 @@
 #include "upgrade.h"
+#include "command_text.h"
 #include "json_write.h"
 #include "text.h"
 
@@ -23,55 +24,12 @@ static const Approval limits[] = {
 
 /* Commands */
 
-static bool is_plain(char c)
-{
-    return (bool)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-                  || (c >= '0' && c <= '9') || c == '/' || c == '.'
-                  || c == '_' || c == '-' || c == ':' || c == '\\'
-                  || c == '+' || c == ',' || c == '=');
-}
-
-void cp_upgrade_add_argument(CpText *out, const char *text)
-{
-    /* The adapter of Windows does not permit a double quote in a path. */
-    const bool windows = cp_platform_is_path_separator('\\');
-    const char quote = windows ? '"' : '\'';
-    bool plain = (bool)(text[0] != '\0');
-    for (size_t i = 0U; text[i] != '\0'; ++i) {
-        plain = (bool)(plain && is_plain(text[i])
-                       && (windows || text[i] != '\\'));
-    }
-    if (plain) {
-        cp_text_add(out, text);
-        return;
-    }
-    cp_text_char(out, quote);
-    for (size_t i = 0U; text[i] != '\0'; ++i) {
-        if (text[i] == '\'' && !windows) {
-            cp_text_add(out, "'\\''");
-        } else {
-            cp_text_char(out, text[i]);
-        }
-    }
-    cp_text_char(out, quote);
-}
-
-static void add_option(CpText *out, const char *name, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    if (value != NULL) {
-        cp_text_char(out, ' ');
-        cp_text_add(out, name);
-        cp_text_char(out, ' ');
-        cp_upgrade_add_argument(out, value);
-    }
-}
-
 static void add_adoption(const CpUpgrade *u, CpText *out)
 {
-    cp_text_add(out, "copperline upgrade ");
-    cp_upgrade_add_argument(out, u->request->project);
-    add_option(out, "--adopt", u->digest);
-    add_option(out, "--preview", u->request->preview);
+    cp_text_add(out, "copperline upgrade");
+    cp_command_argument(out, u->request->project);
+    cp_command_option(out, "--adopt", u->digest);
+    cp_command_option(out, "--preview", u->request->preview);
     if (cp_text_is(u->state, "needs_review")) {
         cp_text_add(out, " --reviewed");
     }
@@ -83,9 +41,9 @@ static void add_stored_evidence(const CpUpgrade *u, CpText *out)
     char path[CP_PATH_CAP];
     if (cp_upgrade_sibling(u, ".copperline-evidence.json", path)
         && cp_platform_entry_kind(path) == CP_ENTRY_NONE) {
-        cp_text_add(out, "copperline generate expectation --project ");
-        cp_upgrade_add_argument(out, u->request->project);
-        add_option(out, "--output", path);
+        cp_text_add(out, "copperline generate expectation");
+        cp_command_option(out, "--project", u->request->project);
+        cp_command_option(out, "--output", path);
     }
 }
 
@@ -103,14 +61,14 @@ static void write_commands(CpUpgrade *u)
     } else if (cp_text_is(u->state, "up_to_date")) {
         add_stored_evidence(u, &next);
     } else if (cp_text_is(u->state, "adopted")) {
-        cp_text_add(&next, "copperline inspect ");
-        cp_upgrade_add_argument(&next, u->output);
-        cp_text_add(&back, "copperline upgrade ");
-        cp_upgrade_add_argument(&back, u->output);
+        cp_text_add(&next, "copperline inspect");
+        cp_command_argument(&next, u->output);
+        cp_text_add(&back, "copperline upgrade");
+        cp_command_argument(&back, u->output);
         cp_text_add(&back, " --back");
     } else if (cp_text_is(u->state, "original_ready")) {
-        cp_text_add(&next, "copperline inspect ");
-        cp_upgrade_add_argument(&next, u->output);
+        cp_text_add(&next, "copperline inspect");
+        cp_command_argument(&next, u->output);
     }
     if (next.failed || back.failed) {
         u->next[0] = '\0';

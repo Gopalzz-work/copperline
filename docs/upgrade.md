@@ -55,7 +55,7 @@ copperline upgrade <copy> --back
 
 ## The preview
 
-The preview directory has the staged project (`project/`), the evidence of the old KiCad (`evidence.json`), the complete report (`report.json`) and the binding (`preview.json`). The report shows both toolchains, the changes of file formats and libraries, each changed file, the numbers of the comparison, the new and removed findings, and the approvals that do not apply to the copy. `check` in `report.json` is the full result of [`check upgrade`](schematic-check.md).
+The preview directory has a first file that says what it is (`README.txt`), the staged project (`project/`), the evidence of the old KiCad (`evidence.json`), the complete report (`report.json`) and the binding (`preview.json`). The report shows both toolchains, the changes of file formats and libraries, each changed file, the numbers of the comparison, the new and removed findings, and the approvals that do not apply to the copy. `check` in `report.json` is the full result of [`check upgrade`](schematic-check.md).
 
 A new preview replaces an old one at the default place. Copperline replaces only a directory that it made. It refuses other files, a link, and a preview with a changed or open staged project.
 
@@ -80,6 +80,7 @@ The digest is a SHA-256 of: the source files, both toolchains with their library
 | `upgrade_blocked` | The comparison is not complete, or it found a change of the design. |
 | `review_not_confirmed` | A `needs_review` preview without `--reviewed`. |
 | `board_incompatible` | A board has another format than the target, or the schematic needs a conversion. The preview gives this reason. |
+| `preview_exists`, `preview_in_use` | The place of the preview has other files, or somebody changed the old preview or has it open. |
 | `destination_exists`, `staging_exists` | The output exists, or a stopped adoption left its directory. |
 
 The copy gets its name in one step after all checks. A stopped command never leaves a partial project at that name. The copy has `copperline-toolchain.json` for the target, and `copperline-upgrade.json` with the relative path and the digest of the original, both toolchains and the digest of the preview.

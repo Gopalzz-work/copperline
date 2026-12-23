@@ -17,7 +17,6 @@
 #define CP_UPGRADE_RECORD_SCHEMA "copperline.upgrade-record.v1"
 #define CP_UPGRADE_RECORD "copperline-upgrade.json"
 #define CP_UPGRADE_EVIDENCE "evidence.json"
-#define CP_UPGRADE_MARKER "copperline-preview.txt"
 #define CP_UPGRADE_DIR_SUFFIX ".copperline-upgrade"
 
 enum { CP_UPGRADE_COMMAND_CAP = 4 * CP_PATH_CAP };
@@ -139,8 +138,6 @@ bool cp_upgrade_new_path(CpUpgrade *upgrade, const char *path,
                          char out[CP_PATH_CAP]);
 bool cp_upgrade_write_file(CpUpgrade *upgrade, const char *directory,
                            const char *name, const char *text, size_t length);
-/* Add one argument of a command line that a person can copy. */
-void cp_upgrade_add_argument(CpText *out, const char *text);
 /* The request of the preview: the target and the kind of the evidence. */
 void cp_upgrade_request_digest(const CpPreviewTool *target,
                                CpEvidenceKind evidence,

@@ -26,7 +26,6 @@ static bool write_failed(CpError *error)
         "Check the free space and the permissions of the directory of the preview.");
 }
 
-
 /* Place */
 
 bool cp_preview_path(const CpPreviewPlace *place, char out[CP_PATH_CAP],
@@ -86,11 +85,14 @@ static bool has_marker(const char *path)
                   && cp_text_is(text, marker_text));
 }
 
-static bool known_entries(const char *path)
+/* Only entries of a preview, and the first file. A stop can come before the
+ * first file, so an empty directory is also an earlier preview. */
+static bool is_ours(const char *path)
 {
     static const char *const known[] = {CP_PREVIEW_MARKER, CP_PREVIEW_FILE,
         CP_PREVIEW_REPORT, CP_PREVIEW_PROJECT,
-        "project.copperline-stage", "evidence.json"};
+        "project.copperline-stage", "evidence.json", "converted",
+        "converted.copperline-stage"};
     enum { KNOWN = sizeof known / sizeof known[0] };
     char names[KNOWN + 1][CP_NAME_CAP];
     size_t count = 0U;
@@ -107,7 +109,7 @@ static bool known_entries(const char *path)
             return false;
         }
     }
-    return true;
+    return (bool)(count == 0U || has_marker(path));
 }
 
 /* A preview without a binding is one that an interruption left. */
@@ -142,8 +144,7 @@ static bool remove_earlier(const char *path, bool by_default, CpError *error)
         return true;
     }
     if (!by_default || kind != CP_ENTRY_DIR
-        || !cp_platform_dir_identity(path, &identity) || !has_marker(path)
-        || !known_entries(path)) {
+        || !cp_platform_dir_identity(path, &identity) || !is_ours(path)) {
         return refuse(error, CP_STATUS_INPUT, "preview_exists",
             "The place of the preview is in use. Copperline replaces only its own earlier preview at the default place.",
             "Name a new directory with --preview, or move the existing one away.");
