@@ -93,28 +93,6 @@ static Link link_of(CpBoardIndex *index, CpBoardRef ref)
     return link;
 }
 
-static uint32_t kind_count(const CpBoardIndex *index, CpBoardKind kind)
-{
-    switch (kind) {
-    case CP_BOARD_KIND_PAD:
-        return index->counts.pads;
-    case CP_BOARD_KIND_TRACK:
-        return index->counts.tracks;
-    case CP_BOARD_KIND_VIA:
-        return index->counts.vias;
-    case CP_BOARD_KIND_ZONE:
-        return index->counts.zones;
-    case CP_BOARD_KIND_SHAPE:
-        return index->counts.shapes;
-    case CP_BOARD_KIND_NONE:
-    case CP_BOARD_KIND_FOOTPRINT:
-    case CP_BOARD_KIND_LABEL:
-    case CP_BOARD_KIND_OTHER:
-    default:
-        return 0U;
-    }
-}
-
 static uint32_t *kind_total(CpBoardNet *net, CpBoardKind kind)
 {
     if (kind == CP_BOARD_KIND_PAD) {
@@ -133,7 +111,7 @@ static uint32_t *kind_total(CpBoardNet *net, CpBoardKind kind)
  * often have the same net. */
 static bool link_kind(CpBoardIndex *index, CpBoardKind kind)
 {
-    uint32_t count = kind_count(index, kind);
+    uint32_t count = cp_board_kind_count(index, kind);
     uint32_t last = CP_BOARD_NONE;
     for (uint32_t i = 0U; i < count; ++i) {
         CpBoardRef ref = {kind, i};
@@ -169,7 +147,7 @@ static void list_items(CpBoardIndex *index)
     }
     index->net_item_count = next;
     for (size_t i = 0U; i < sizeof linked_kinds / sizeof linked_kinds[0]; ++i) {
-        uint32_t count = kind_count(index, linked_kinds[i]);
+        uint32_t count = cp_board_kind_count(index, linked_kinds[i]);
         for (uint32_t j = 0U; j < count; ++j) {
             CpBoardRef ref = {linked_kinds[i], j};
             uint32_t net = *link_of(index, ref).net;

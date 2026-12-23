@@ -57,7 +57,7 @@ static bool same_uuid(const CpBoardIndex *index, CpBoardText text, const char *u
     return (bool)(i > 0U && i == text.len && uuid[i] == '\0');
 }
 
-static uint32_t record_count(const CpBoardIndex *index, CpBoardKind kind)
+uint32_t cp_board_kind_count(const CpBoardIndex *index, CpBoardKind kind)
 {
     switch (kind) {
     case CP_BOARD_KIND_PAD:
@@ -105,7 +105,7 @@ size_t cp_board_uuid_find(const CpBoardIndex *index, const char *uuid, CpBoardRe
     size_t matches = 0U;
     for (int kind = (int)CP_BOARD_KIND_FOOTPRINT; kind <= (int)CP_BOARD_KIND_OTHER; ++kind) {
         CpBoardRef next = {(CpBoardKind)kind, 0U};
-        uint32_t count = record_count(index, next.kind);
+        uint32_t count = cp_board_kind_count(index, next.kind);
         for (; next.index < count; ++next.index) {
             if (same_uuid(index, source_of(index, next)->uuid, uuid)) {
                 *ref = matches == 0U ? next : *ref;
@@ -161,7 +161,7 @@ static void label_facts(const CpBoardLabel *label, CpBoardFacts *facts)
 bool cp_board_facts(const CpBoardIndex *index, CpBoardRef ref, CpBoardFacts *facts)
 {
     static const CpBoardFacts empty = {0};
-    if (ref.index >= record_count(index, ref.kind)) {
+    if (ref.index >= cp_board_kind_count(index, ref.kind)) {
         return false;
     }
     *facts = empty;
@@ -318,7 +318,7 @@ bool cp_board_search_next(const CpBoardIndex *index, const CpBoardSearch *search
     }
     for (int kind = (int)next.kind; kind <= (int)CP_BOARD_KIND_SHAPE; ++kind) {
         next.kind = (CpBoardKind)kind;
-        uint32_t count = record_count(index, next.kind);
+        uint32_t count = cp_board_kind_count(index, next.kind);
         for (; next.index < count; ++next.index) {
             if (matches(index, search, next)) {
                 *ref = next;

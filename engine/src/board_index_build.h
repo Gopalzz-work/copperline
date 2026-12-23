@@ -141,6 +141,9 @@ CpBoardCursor cp_board_text_open(const CpBoardIndex *index, CpBoardText text);
 /* Read one byte of a text, or return -1 at its end. */
 int cp_board_text_next(CpBoardCursor *cursor);
 
+/* The number of records of a kind. */
+uint32_t cp_board_kind_count(const CpBoardIndex *index, CpBoardKind kind);
+
 /* Make the nets from the records. Return false if there is not enough space. */
 bool cp_board_index_link(CpBoardIndex *index);
 
