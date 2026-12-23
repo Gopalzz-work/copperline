@@ -27,7 +27,8 @@ typedef enum {
     WIDTH,
     VIA,
     POINTS,
-    LEAVE
+    LEAVE,
+    LIBRARY
 } Action;
 
 typedef struct {
@@ -46,14 +47,24 @@ typedef struct {
 
 #define FLIP .motion = {.mirror = true}
 #define TURN(degrees) .motion = {.angle = (degrees) * DEG}
+/* A footprint at 10 0 with this angle and this content, and a library footprint. */
+#define PART(side, at, content) \
+    "(footprint \"L:P\" (layer \"" side "\") " U1 " (at " at ") " content ")"
+#define KEEP(content) \
+    "(footprint \"P\" (version 20260206) (generator \"pcbnew\") (layer \"F.Cu\")" content ")"
+#define NO_MOTION .motion = {.angle = 0}
 #define STEP(x_mm, y_mm) .motion = {.dx = (x_mm) * MM, .dy = (y_mm) * MM}
 
 static int failures = 0;
 static CpObjectLayers layers;
-/* An outline, an arc against its direction, and wrong points. */
-static const CpBoardPoint outline[12] = {{0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM},
+/* An outline, an arc against its direction, and wrong points. From 12: equal
+ * neighbours, from 15: a closed outline, from 19: an arc with a radius of
+ * 50 km, and from 22: a rectangle without a height. */
+static const CpBoardPoint outline[24] = {{0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM},
     {3 * MM, 4 * MM}, {2 * MM, 5 * MM}, {MM, 4 * MM}, {0, 3 * MM}, {4 * MM, 3 * MM},
-    {4 * MM, 0}, {0, 0}, {0, 0}, {CP_BOARD_MAX_NM + 1, 0}};
+    {4 * MM, 0}, {0, 0}, {0, 0}, {CP_BOARD_MAX_NM + 1, 0},
+    {0, 0}, {0, 0}, {MM, MM}, {0, 0}, {4 * MM, 0}, {4 * MM, 3 * MM}, {0, 0}, {0, 0},
+    {10 * MM, 1}, {20 * MM, 0}, {0, MM}, {4 * MM, MM}};
 
 static const char table[] = "(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (2 \"B.Cu\" signal)"
     " (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user \"F.Silkscreen\")"
@@ -299,7 +310,31 @@ static const Row rows[] = {
      NULL, "invalid_points", STEP(0, 0), .points = 3U},
     {"points of a text", POINTS, "(gr_text \"A\" (at 0 0))", NULL, "invalid_points", STEP(0, 0),
      .points = 2U},
+    {"outline with equal neighbours", POINTS,
+     "(gr_poly (pts (xy 9 9) (xy 8 8) (xy 7 7)))", NULL, "invalid_points", NO_MOTION,
+     .points = 3U, .first = 12U},
+    {"polygon that repeats its first point", POINTS,
+     "(gr_poly (pts (xy 9 9) (xy 8 8) (xy 7 7)))",
+     "(gr_poly (pts (xy 0 0) (xy 4 0) (xy 4 3) (xy 0 0)))", NULL, NO_MOTION,
+     .points = 4U, .first = 15U},
+    {"zone that repeats its first point", POINTS,
+     "(zone (polygon (pts (xy 9 9) (xy 8 8) (xy 7 7))))", NULL, "invalid_points", NO_MOTION,
+     .points = 4U, .first = 15U},
+    {"arc that is almost a line", POINTS, "(arc (start 9 9) (mid 8 8) (end 7 7))", NULL,
+     "invalid_points", NO_MOTION, .points = 3U, .first = 19U},
     /* The points of these rows are the outline from another corner. */
+    {"rectangle that is too small for its corners", POINTS,
+     "(gr_rect (start 9 9) (end 5 5) (radius 2) (layer \"F.SilkS\"))",
+     "(gr_rect (start 0 3) (end 1 4) (radius 0.5) (layer \"F.SilkS\"))", NULL, NO_MOTION,
+     .points = 2U, .first = 5U},
+    {"rectangle that has space for its corners", POINTS,
+     "(gr_rect (start 9 9) (end 5 5) (radius 0.5) (layer \"F.SilkS\"))",
+     "(gr_rect (start 0 3) (end 1 4) (radius 0.5) (layer \"F.SilkS\"))", NULL, NO_MOTION,
+     .points = 2U, .first = 5U},
+    {"rectangle without a height", POINTS,
+     "(gr_rect (start 9 9) (end 5 5) (radius 2) (layer \"F.SilkS\"))",
+     "(gr_rect (start 0 1) (end 4 1) (layer \"F.SilkS\"))", NULL, NO_MOTION,
+     .points = 2U, .first = 22U},
     {"rectangle of the board", POINTS, "(gr_rect (start 9 9) (end 8 8))",
      "(gr_rect (start 0 3) (end 1 4))", NULL, STEP(0, 0), .points = 2U, .first = 5U},
     {"rectangle of a footprint", POINTS, "(fp_rect (start 9 9) (end 8 8))",
@@ -316,6 +351,111 @@ static const Row rows[] = {
      "invalid_points", STEP(0, 0), .points = 2U, .first = 9U},
     {"point outside the range", POINTS, "(gr_line (start 9 9) (end 8 8))", NULL,
      "outside_range", STEP(0, 0), .points = 2U, .first = 10U},
+    /* A rectangle without a height is a line after an oblique turn. */
+    {"corners of a rectangle without a height", CORNERS,
+     "(gr_rect (start 0 1) (end 4 1) (radius 1) (stroke (width 0.1) (type solid)) (fill no) (layer \"F.SilkS\") " U1 ")",
+     "(gr_line (start 0 1) (end 4 1) (stroke (width 0.1) (type solid)) (layer \"F.SilkS\") " U1 ")",
+     NULL, NO_MOTION},
+    /* Text boxes of a footprint */
+    {"turn a text box to 90 degrees", MOVE,
+     PART("F.Cu", "0 0", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     PART("F.Cu", "0 0 90", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     NULL, TURN(90)},
+    {"turn a text box to 30 degrees", MOVE,
+     PART("F.Cu", "0 0", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     PART("F.Cu", "0 0 30", "(fp_text_box \"A\" (pts \t(xy 1 2) (xy 5 2) (xy 5 4) (xy 1 4) ) (layer \"F.SilkS\"))"),
+     NULL, TURN(30)},
+    {"turn a text box back to 0 degrees", MOVE,
+     PART("F.Cu", "0 0 30", "(fp_text_box \"A\" (pts (xy 1 2) (xy 5 2) (xy 5 4) (xy 1 4)) (layer \"F.SilkS\"))"),
+     PART("F.Cu", "0 0", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     NULL, TURN(-30)},
+    {"flip a text box at 90 degrees", MOVE,
+     PART("F.Cu", "0 0 90", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     PART("B.Cu", "0 0 90", "(fp_text_box \"A\" (start 5 -2) (end 1 -4) (angle 180) (layer \"B.SilkS\"))"),
+     NULL, FLIP},
+    {"an angle of a text box is less than one turn", MOVE,
+     PART("F.Cu", "0 0 90", "(fp_text_box \"A\" (pts (xy 0 0) (xy 4 0) (xy 4 2)) (angle 225) (layer \"F.SilkS\"))"),
+     PART("F.Cu", "0 0 -90", "(fp_text_box \"A\" (pts (xy 0 0) (xy 4 0) (xy 4 2)) (angle 225) (layer \"F.SilkS\"))"),
+     NULL, TURN(180)},
+    {"a half turn of a text box", MOVE,
+     PART("F.Cu", "0 0 90", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     PART("F.Cu", "0 0 -90", "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))"),
+     NULL, TURN(180)},
+    {"turn one text box in a footprint", CHILD,
+     "(fp_text_box \"A\" (start 1 2) (end 5 4) (layer \"F.SilkS\"))",
+     "(fp_text_box \"A\" (pts \t(xy 13.009619 7.892305) (xy 14.009619 9.624356) (xy 10.545517 11.624356)"
+     " (xy 9.545517 9.892305) ) (angle 30) (layer \"F.SilkS\"))",
+     NULL, TURN(30)},
+    /* Shapes of a pad */
+    {"flip the shapes of a pad", MOVE,
+     PART("F.Cu", "0 0", "(pad \"1\" smd custom (at 0 0) (size 1 1) (layers \"F.Cu\") (primitives"
+     " (gr_rect (start -1 -2) (end 1 3) (width 0) (fill yes)) (gr_bbox (start -1 -2) (end 1 3))))"),
+     PART("B.Cu", "0 0 180", "(pad \"1\" smd custom (at 0 0 180) (size 1 1) (layers \"B.Cu\") (primitives"
+     " (gr_rect (start -1 -3) (end 1 2) (width 0) (fill yes)) (gr_bbox (start -1 -3) (end 1 2))))"),
+     NULL, FLIP},
+    /* The text of a dimension has its lock. */
+    {"lock a dimension with a locked text", LOCK,
+     "(dimension (type aligned) (layer \"F.SilkS\") (gr_text \"1\" (locked yes) (at 0 0)))",
+     "(dimension (type aligned) (locked yes) (layer \"F.SilkS\") (gr_text \"1\" (locked yes) (at 0 0)))",
+     NULL, NO_MOTION},
+    /* Library footprints: KiCad saves these forms on a board. */
+    {"library without old lists", LIBRARY,
+     KEEP(" (descr \"\") (tags \"a\") (solder_paste_ratio -0.1) (pad \"1\" smd rect (at 1 2 -90) (size 1 1) (layers \"F.Cu\" \"F.Mask\"))"),
+     KEEP(" (tags \"a\") (solder_paste_margin_ratio -0.1) (pad \"1\" smd rect (at 1 2 270) (size 1 1) (layers \"F.Cu\" \"F.Mask\"))"),
+     NULL, NO_MOTION},
+    {"library pads without copper", LIBRARY,
+     KEEP(" (pad \"1\" smd rect (at 1 2) (size 1 1) (layers \"F.Mask\")) (pad \"2\" np_thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\")) (pad \"3\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\"))"),
+     KEEP(" (pad \"\" smd rect (at 1 2) (size 1 1) (layers \"F.Mask\")) (pad \"\" np_thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\")) (pad \"3\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\"))"),
+     NULL, NO_MOTION},
+    {"library pad on some copper layers", LIBRARY,
+     KEEP(" (pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes))"),
+     KEEP(" (pad \"1\" thru_hole circle (at 1 2) (size 1 1) (layers \"*.Cu\") (remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections))"),
+     NULL, NO_MOTION},
+    {"library shapes without a fill", LIBRARY,
+     KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0)) (gr_circle (center 0 0) (end 1 0) (width 0.1)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1))))"),
+     KEEP(" (pad \"1\" smd custom (at 1 2) (size 1 1) (layers \"F.Cu\") (primitives (gr_circle (center 0 0) (end 1 0) (width 0) (fill yes)) (gr_circle (center 0 0) (end 1 0) (width 0.1) (fill no)) (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (width 0.1) (fill yes))))"),
+     NULL, NO_MOTION},
+    {"library zone on all copper layers", LIBRARY,
+     KEEP(" (zone (net 0) (net_name \"\") (layers \"*.Cu\") (name \"\") (hatch edge 0.5) (filled_areas_thickness no) (fill (thermal_gap 0.5)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     KEEP(" (zone (layers \"F.Cu\" \"B.Cu\" \"In1.Cu\") (hatch edge 0.5) (fill (thermal_gap 0.5) (island_removal_mode 0)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     NULL, NO_MOTION},
+    {"library zone on the outer layers", LIBRARY,
+     KEEP(" (zone (layers \"F&B.Cu\" \"In7.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     KEEP(" (zone (layers \"F.Cu\" \"B.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     NULL, NO_MOTION},
+    {"library zones on layers that the board does not have", LIBRARY,
+     KEEP(" (zone (layer \"In7.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))) (zone (layers \"In7.Cu\" \"In8.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))"),
+     KEEP(""), NULL, NO_MOTION},
+    {"library text box with an angle of zero", LIBRARY,
+     KEEP(" (fp_text_box \"A\" (start 0 0) (end 1 1) (angle 0) (layer \"F.Fab\"))"),
+     KEEP(" (fp_text_box \"A\" (start 0 0) (end 1 1) (layer \"F.Fab\"))"), NULL, NO_MOTION},
+    {"library with a second list", LIBRARY, KEEP("") " (footprint \"B\")", NULL,
+     "invalid_footprint", NO_MOTION},
+    {"library line without an end", LIBRARY, KEEP(" (fp_line (start 0 0) (layer \"F.Fab\"))"), NULL,
+     "invalid_footprint", NO_MOTION},
+    {"library line without a layer", LIBRARY, KEEP(" (fp_line (start 0 0) (end 1 0))"), NULL,
+     "invalid_footprint", NO_MOTION},
+    {"library point with one number", LIBRARY,
+     KEEP(" (fp_line (start 0) (end 1 0) (layer \"F.Fab\"))"), NULL, "invalid_footprint", NO_MOTION},
+    {"library point with a word", LIBRARY,
+     KEEP(" (fp_poly (pts (xy 0 0) (xy 1 b)) (layer \"F.Fab\"))"), NULL, "invalid_footprint",
+     NO_MOTION},
+    {"library with an unknown layer", LIBRARY,
+     KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"F.Gold\"))"), NULL, "invalid_footprint",
+     NO_MOTION},
+    {"library with a layer number that KiCad does not have", LIBRARY,
+     KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"In31.Cu\"))"), NULL, "invalid_footprint",
+     NO_MOTION},
+    {"library with a user layer", LIBRARY, KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"User.45\"))"),
+     KEEP(" (fp_line (start 0 0) (end 1 0) (layer \"User.45\"))"), NULL, NO_MOTION},
+    {"library pad of an unknown kind", LIBRARY,
+     KEEP(" (pad \"1\" gold rect (at 1 2) (size 1 1) (layers \"F.Cu\"))"), NULL, "invalid_footprint",
+     NO_MOTION},
+    {"library pad with an unknown shape", LIBRARY,
+     KEEP(" (pad \"1\" smd star (at 1 2) (size 1 1) (layers \"F.Cu\"))"), NULL, "invalid_footprint",
+     NO_MOTION},
+    {"library pad without a size", LIBRARY,
+     KEEP(" (pad \"1\" smd rect (at 1 2) (layers \"F.Cu\"))"), NULL, "invalid_footprint", NO_MOTION},
     /* Members of a group */
     {"leave a group", LEAVE, "(group \"\" " U1 " (members \"" "a0000000-0000-4000-8000-000000000001"
      "\" \"" "b0000000-0000-4000-8000-000000000001" "\"))",
@@ -369,6 +509,8 @@ static bool run_row(const Row *row, CpText *out, CpError *error)
         return cp_object_set_via(in, row->width, row->drill, out, error);
     case POINTS:
         return cp_object_set_points(in, &outline[row->first], row->points, out, error);
+    case LIBRARY:
+        return cp_object_library_read(in, &layers, out, error);
     case LEAVE:
         return cp_object_remove_member(in, row->value, &empty, out, error);
     default:
@@ -415,7 +557,7 @@ static void test_angles(void)
 {
     static const Angle angles[] = {{"0", "0"}, {"-90", "-90"}, {"45.5", "45.5"},
         {"0.0000000001", "1e-10"}, {"1e-05", "1e-05"}, {"-0.0000123", "-1.23e-05"}, {"0.0001", "0.0001"}, {"1.5e+02", "150"}, {"-0", "0"},
-        {"3e2", "300"}, {"12.3456789", "12.3456789"}, {"", NULL}, {"-", NULL}, {".", NULL},
+        {"3e2", "300"}, {"359.9999999999", "0"}, {"359.999999", "359.999999"}, {"12.3456789", "12.3456789"}, {"", NULL}, {"-", NULL}, {".", NULL},
         {"1e", NULL}, {"1e+", NULL}, {"1ex", NULL}, {"1e9999", NULL}, {"4000000", NULL},
         {"1x", NULL}, {"1.2.3", NULL}};
     for (size_t i = 0U; i < sizeof angles / sizeof angles[0]; ++i) {
@@ -473,6 +615,30 @@ static void test_layers(void)
     }
 }
 
+/* The table of the UUIDs is in their order, and equal ones are counted. */
+static void test_uuids(void)
+{
+    enum { COUNT = 61, SIZE = CP_OBJECT_UUID_RECORD };
+    static char records[COUNT * SIZE + 1];
+    char wanted[SIZE + 1];
+    for (size_t i = 0U; i < (size_t)COUNT; ++i) {
+        /* Each number from 0 to 59 one time, and 0 a second time. */
+        (void)snprintf(&records[i * (size_t)SIZE], (size_t)SIZE + 1U, " \"%036lu\"",
+                       (unsigned long)((i * 7U) % 60U));
+    }
+    cp_object_uuids_sort(records, (size_t)COUNT);
+    for (size_t i = 0U; i <= 60U; ++i) {
+        size_t count = i == 0U ? 2U : 1U;
+        (void)snprintf(wanted, sizeof wanted, " \"%036lu\"", (unsigned long)i);
+        if (cp_object_uuids_count(records, (size_t)COUNT, wanted) != (i == 60U ? 0U : count)) {
+            fail("count of a UUID", wanted);
+        }
+    }
+    if (cp_object_uuids_count(records, 0U, wanted) != 0U) {
+        fail("count of a UUID", "in an empty table");
+    }
+}
+
 int main(void)
 {
     if (!cp_object_layers_read(text_of(table), &layers)) {
@@ -484,6 +650,7 @@ int main(void)
     test_angles();
     test_lengths();
     test_layers();
+    test_uuids();
     printf("%lu rows, %d failures\n", (unsigned long)(sizeof rows / sizeof rows[0]), failures);
     return failures == 0 ? 0 : 1;
 }

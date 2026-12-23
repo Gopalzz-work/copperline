@@ -41,6 +41,7 @@ typedef enum {
     CP_NAME_EMBEDDED_FONTS,
     CP_NAME_END,
     CP_NAME_FILL,
+    CP_NAME_FILLED_AREAS_THICKNESS,
     CP_NAME_FILLED_POLYGON,
     CP_NAME_FONT,
     CP_NAME_FOOTPRINT,
@@ -59,6 +60,7 @@ typedef enum {
     CP_NAME_GENERATOR,
     CP_NAME_GENERATOR_VERSION,
     CP_NAME_GR_ARC,
+    CP_NAME_GR_BBOX,
     CP_NAME_GR_CIRCLE,
     CP_NAME_GR_CURVE,
     CP_NAME_GR_LINE,
@@ -70,6 +72,7 @@ typedef enum {
     CP_NAME_HATCH,
     CP_NAME_HIDE,
     CP_NAME_IMAGE,
+    CP_NAME_ISLAND_REMOVAL_MODE,
     CP_NAME_JUSTIFY,
     CP_NAME_KEEP_END_LAYERS,
     CP_NAME_KEEPOUT,
@@ -82,6 +85,7 @@ typedef enum {
     CP_NAME_MODULE,
     CP_NAME_NAME,
     CP_NAME_NET,
+    CP_NAME_NET_NAME,
     CP_NAME_OFFSET,
     CP_NAME_PAD,
     CP_NAME_PAD_TO_MASK_CLEARANCE,
@@ -112,6 +116,7 @@ typedef enum {
     CP_NAME_SOLDER_MASK_MIN_WIDTH,
     CP_NAME_SOLDER_PASTE_MARGIN,
     CP_NAME_SOLDER_PASTE_MARGIN_RATIO,
+    CP_NAME_SOLDER_PASTE_RATIO,
     CP_NAME_STACKUP,
     CP_NAME_START,
     CP_NAME_STROKE,
@@ -224,8 +229,12 @@ bool cp_object_length_valid(int32_t nm);
  * library footprint that no reader has checked. */
 bool cp_object_length_parse(CpObjectText text, int32_t *nm);
 bool cp_object_points_valid(const CpBoardPoint *points, size_t count);
-/* The side of b on the way from a to c: -1, 0 or 1. 0 means one line. KiCad writes
- * a graphic arc in the direction 1. */
+/* No two neighbours are equal. With closed, the last and the first point are
+ * neighbours too. KiCad removes such points. */
+bool cp_object_outline_valid(const CpBoardPoint *points, size_t count, bool closed);
+/* The side of b on the way from a to c: -1, 0 or 1. 0 means one line, or an arc
+ * with a radius that KiCad cannot keep. KiCad writes a graphic arc in the
+ * direction 1. */
 int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c);
 /* Add with the limits of a board coordinate. False if the result is outside. */
 bool cp_object_add_nm(int32_t left, int64_t right, int32_t *sum);
@@ -288,6 +297,11 @@ bool cp_object_add_corners(CpObjectText object, CpText *out);
 /* KiCad writes the copper of a zone in the order of the layer numbers. Copy the
  * object, and sort these lists for the layers that they have after a flip. */
 bool cp_object_sort_fills(CpObjectText object, const CpObjectLayers *layers, CpText *out);
+
+/* Write each text box of a footprint with corners, or with a start and an end if
+ * KiCad does. angle is the angle of the footprint. */
+bool cp_object_split_boxes(CpObjectText object, int64_t angle, CpText *out);
+bool cp_object_join_boxes(CpObjectText object, int64_t angle, CpText *out);
 
 /* Move, rotate or mirror a complete object of the board. */
 bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,
@@ -421,6 +435,9 @@ bool cp_project_set_limit(CpObjectText project, CpBoardLimit limit, int32_t nm,
 
 enum {
     CP_OBJECT_UUID_CAP = 37,
+    /* A space and a UUID in quotes. */
+    CP_OBJECT_UUID_RECORD = 39,
+    CP_OBJECT_MAX_FIELDS = 512,
     CP_OBJECT_MAX_PADS = 8192
 };
 
@@ -454,9 +471,18 @@ typedef struct {
     uint64_t seed;
 } CpObjectReplacement;
 
+/* Check the text of a .kicad_mod file, and write it as KiCad 10 saves it on a
+ * board with these layers. */
+bool cp_object_library_read(CpObjectText library, const CpObjectLayers *layers, CpText *out,
+                            CpError *error);
+/* Sort records of CP_OBJECT_UUID_RECORD bytes, and count the records that are equal
+ * to one record: 0, 1 or 2 for more than one. */
+void cp_object_uuids_sort(char *records, size_t count);
+size_t cp_object_uuids_count(const char *records, size_t count, const char *record);
+
 /* Replace the pads, graphics and models of a footprint. The position, side,
  * UUID, fields, schematic links, own clearances and the nets of its pads stay.
- * out needs space for three times the size of the result. */
+ * out needs space for six times the size of the result. */
 bool cp_object_replace_footprint(CpObjectText footprint,
                                  const CpObjectReplacement *replacement,
                                  const CpObjectLayers *layers, CpObjectPads *pads,

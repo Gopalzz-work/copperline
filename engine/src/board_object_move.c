@@ -208,10 +208,14 @@ static bool board_point(const Mover *mover, CpBoardPoint point, CpBoardPoint *ou
 /* KiCad starts a rectangle at its top left corner. */
 static bool corner_point(const Mover *mover, bool start, CpBoardPoint *after)
 {
-    CpBoardPoint first;
-    CpBoardPoint second;
-    if (!board_point(mover, mover->arc_start, &first)
-        || !board_point(mover, mover->arc_end, &second)) {
+    CpBoardPoint first = mover->arc_start;
+    CpBoardPoint second = mover->arc_end;
+    if (mover->arc_depth > 1U) {
+        /* A shape of a pad is relative to the pad. */
+        first.y = -first.y;
+        second.y = -second.y;
+    } else if (!board_point(mover, mover->arc_start, &first)
+               || !board_point(mover, mover->arc_end, &second)) {
         return false;
     }
     after->x = (first.x < second.x) == start ? first.x : second.x;
@@ -546,15 +550,19 @@ static int64_t draw_angle(int64_t angle, bool upright)
     return upright ? center_angle(angle, CP_OBJECT_TURN / 4) : cp_object_angle_turn(angle);
 }
 
-/* The angle of a text box after the movement. In a footprint it is relative to
- * the angle of the footprint. */
+/* The angle of a text box after the movement. In a footprint it is the angle of
+ * the letters without the angle of the footprint. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int64_t box_angle(const Mover *mover, CpObjectName type, int64_t angle)
 {
-    if (type == CP_NAME_GR_TEXT_BOX || mover->child) {
+    if (type == CP_NAME_GR_TEXT_BOX) {
         return turn_angle(mover->motion, angle, TURN_TEXT);
     }
-    return mover->motion->mirror ? cp_object_angle_turn(CP_OBJECT_TURN / 2 - angle) : angle;
+    int64_t footprint = mover->child ? cp_object_angle_turn(mover->old_angle)
+                                     : turn_angle(mover->motion, mover->old_angle, TURN_PART);
+    int64_t after = turn_angle(mover->motion, angle + mover->old_angle, TURN_TEXT)
+        - center_angle(footprint, CP_OBJECT_TURN / 2);
+    return after >= CP_OBJECT_TURN ? after - CP_OBJECT_TURN : after;
 }
 
 /* Find how the letters of a text turn. The walk is after the opening of the
@@ -787,7 +795,9 @@ static bool enter_list(Mover *mover, size_t *text_start)
         && depth == mover->text.depth + 1U) {
         add_box_angle(mover);
     }
-    if (name == CP_NAME_GR_RECT && depth == 1U && turned(mover->motion)) {
+    if ((name == CP_NAME_GR_RECT && depth == 1U && turned(mover->motion))
+        || ((name == CP_NAME_GR_RECT || name == CP_NAME_GR_BBOX) && depth > 2U
+            && mover->motion->mirror)) {
         return enter_arc(mover, true);
     }
     if (is_text(name) && !fixed) {
@@ -1070,6 +1080,40 @@ static bool use_sorted_fills(CpObjectText *object, const CpObjectLayers *layers,
     return true;
 }
 
+/* Text boxes of a footprint need their corners when their sides do not stay on
+ * the same axes. */
+static bool use_box_corners(CpObjectText *object, const CpObjectMotion *motion, int64_t angle,
+                            CpText *out, CpError *error)
+{
+    size_t start = out->len;
+    if (!motion->mirror && !is_oblique(motion->angle)) {
+        return true;
+    }
+    if (!cp_object_split_boxes(*object, angle, out)) {
+        return damaged(error);
+    }
+    object->data = out->data + start;
+    object->len = out->len - start;
+    return true;
+}
+
+/* Write the text boxes of the moved text from start as KiCad does. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool use_box_ends(const CpObjectMotion *motion, size_t start, int64_t angle,
+                         CpText *out, CpError *error)
+{
+    CpObjectText moved = {out->data + start, out->len - start};
+    size_t second = out->len;
+    if (out->failed || (!motion->mirror && !is_oblique(motion->angle))) {
+        return true;
+    }
+    if (!cp_object_join_boxes(moved, angle, out)) {
+        return damaged(error);
+    }
+    cp_object_move_down(out, start, second);
+    return true;
+}
+
 static void start_mover(Mover *mover, CpObjectText object, const CpObjectMotion *motion,
                         const CpObjectLayers *layers, CpText *out)
 {
@@ -1117,6 +1161,10 @@ bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,
         && !use_corners(&source, out, error)) {
         return false;
     }
+    if (!out->failed && type == CP_NAME_FOOTPRINT
+        && !use_box_corners(&source, motion, place.angle, out, error)) {
+        return false;
+    }
     if (!out->failed && motion->mirror && (type == CP_NAME_ZONE || type == CP_NAME_FOOTPRINT)
         && !use_sorted_fills(&source, layers, out, error)) {
         return false;
@@ -1132,7 +1180,9 @@ bool cp_object_move(CpObjectText object, const CpObjectMotion *motion,
         mover.origin = place.origin;
         mover.old_angle = place.angle;
     }
-    if (!move_lists(&mover)) {
+    int64_t angle = type == CP_NAME_FOOTPRINT
+        ? turn_angle(motion, place.angle, TURN_PART) : 0;
+    if (!move_lists(&mover) || !use_box_ends(motion, moved, angle, out, error)) {
         return false;
     }
     cp_object_move_down(out, start, moved);
@@ -1159,7 +1209,8 @@ bool cp_object_move_child(CpObjectText child, const CpObjectPlace *place,
     if (turned(motion) && !check_turn(child, type, motion, error)) {
         return false;
     }
-    if (is_oblique(motion->angle) && !use_corners(&source, out, error)) {
+    if ((is_oblique(motion->angle) && !use_corners(&source, out, error))
+        || (!out->failed && !use_box_corners(&source, motion, place->angle, out, error))) {
         return false;
     }
     size_t moved = out->len;
@@ -1179,7 +1230,7 @@ bool cp_object_move_child(CpObjectText child, const CpObjectPlace *place,
     mover.local.center = center;
     mover.local.dx = delta.x;
     mover.local.dy = delta.y;
-    if (!move_lists(&mover)) {
+    if (!move_lists(&mover) || !use_box_ends(motion, moved, place->angle, out, error)) {
         return false;
     }
     cp_object_move_down(out, start, moved);

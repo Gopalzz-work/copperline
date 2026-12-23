@@ -68,20 +68,26 @@ static CpObjectText text_of(const char *value)
     return text;
 }
 
-static bool same_value(CpObjectText token, const CpBatchKey *key)
+static CpObjectText unquoted(CpObjectText text)
 {
-    if (!key->net) {
-        return cp_object_uuid_is(token, key->value);
-    }
-    CpObjectText value = text_of(key->value);
-    if (token.len > 0U && token.data[0] != '"' && value.len >= 2U) {
-        value.data++;
-        value.len -= 2U;
-    }
-    return cp_object_same(token, value);
+    size_t quote = text.len >= 2U && text.data[0] == '"' ? 1U : 0U;
+    CpObjectText value = {text.data + quote, text.len - 2U * quote};
+    return value;
 }
 
-static CpBatchKey *find_token(CpBoardBatch *batch, CpObjectText token, bool net)
+static bool same_value(CpObjectText token, const CpBatchKey *key)
+{
+    CpObjectText left = unquoted(token);
+    CpObjectText right = unquoted(key->value);
+    bool same = (bool)(left.len == right.len);
+    for (size_t i = 0U; same && i < left.len; ++i) {
+        same = key->net ? (bool)(left.data[i] == right.data[i])
+                        : (bool)(lower(left.data[i]) == lower(right.data[i]));
+    }
+    return same;
+}
+
+CpBatchKey *cp_batch_find_token(CpBoardBatch *batch, CpObjectText token, bool net)
 {
     uint64_t hash = key_hash(token, net);
     size_t low = 0U;
@@ -107,12 +113,12 @@ CpBatchKey *cp_batch_find(CpBoardBatch *batch, const char *value, bool net)
     char quoted[CP_SUMMARY_CAP];
     CpText text;
     if (!net) {
-        return find_token(batch, text_of(value), false);
+        return cp_batch_find_token(batch, text_of(value), false);
     }
     cp_text_init(&text, quoted, sizeof quoted);
     cp_object_quoted_add(&text, value);
     CpObjectText token = {quoted, text.len};
-    return text.failed ? NULL : find_token(batch, token, true);
+    return text.failed ? NULL : cp_batch_find_token(batch, token, true);
 }
 
 /* Move the first key down to its place in the heap of count keys. */
@@ -147,15 +153,43 @@ static void sort_keys(CpBatchKey *keys, size_t count)
     }
 }
 
-static void add_key(CpBoardBatch *batch, const char *value, bool net)
+void cp_batch_sort_keys(CpBoardBatch *batch)
 {
-    CpBatchKey *key = &batch->keys[batch->key_count];
-    key->hash = key_hash(text_of(value), net);
+    CpBatchKey *keys = batch->keys;
+    size_t kept = 0U;
+    sort_keys(keys, batch->key_count);
+    for (size_t i = 0U; i < batch->key_count; ++i) {
+        bool repeated = false;
+        for (size_t j = kept; j > 0U && keys[j - 1U].hash == keys[i].hash && !repeated; --j) {
+            repeated = (bool)(keys[j - 1U].net == keys[i].net
+                              && same_value(keys[i].value, &keys[j - 1U]));
+        }
+        if (!repeated) {
+            keys[kept] = keys[i];
+            kept++;
+        }
+    }
+    batch->key_count = kept;
+}
+
+void cp_batch_key_init(CpBatchKey *key, CpObjectText value, bool net)
+{
+    key->hash = key_hash(value, net);
     key->value = value;
     key->net = net;
     key->matches = 0U;
     key->start = 0U;
     key->patch = 0U;
+    key->group = 0U;
+    key->free_at = 0U;
+    key->changed = false;
+    key->gone = false;
+    key->edit = 0U;
+}
+
+static void add_key(CpBoardBatch *batch, const char *value, bool net)
+{
+    cp_batch_key_init(&batch->keys[batch->key_count], text_of(value), net);
     batch->key_count++;
 }
 
@@ -202,8 +236,37 @@ bool cp_batch_collect(CpBatchPlanner *planner)
             add_key(batch, uuid, false);
         }
     }
-    sort_keys(batch->keys, batch->key_count);
+    cp_batch_sort_keys(batch);
     return true;
+}
+
+/* A text of a footprint has the lock of the groups of the footprint, so the
+ * footprint needs a key too. */
+static void add_owners(CpBatchPlanner *planner)
+{
+    CpBoardBatch *batch = planner->batch;
+    size_t count = batch->key_count;
+    for (size_t i = 0U; i < batch->key_count; ++i) {
+        const CpBatchKey *key = &batch->keys[i];
+        CpObjectSpan span = {key->start, planner->board.len};
+        CpObjectText object = cp_object_part(planner->board, span);
+        CpObjectWalk walk;
+        cp_walk_init(&walk, object);
+        if (key->net || key->matches != 1U || cp_walk_next(&walk) != CP_WALK_OPEN
+            || !cp_walk_skip(&walk)) {
+            continue;
+        }
+        object.len = walk.token.start + 1U;
+        if (cp_object_child_value(object, CP_NAME_UUID, 0U, &span)
+            && cp_batch_find_token(batch, cp_object_part(object, span), false) == NULL) {
+            cp_batch_key_init(&batch->keys[count], cp_object_part(object, span), false);
+            batch->keys[count].matches = 1U;
+            batch->keys[count].start = key->start;
+            count++;
+        }
+    }
+    batch->key_count = count;
+    cp_batch_sort_keys(batch);
 }
 
 /* Record a UUID or a net that an edit uses. The text of a dimension has the UUID
@@ -218,7 +281,7 @@ static void visit_value(CpBoardBatch *batch, const CpObjectWalk *walk, CpObjectT
         return;
     }
     CpObjectText token = {board.data + walk->token.start, walk->token.len};
-    CpBatchKey *key = find_token(batch, token, net);
+    CpBatchKey *key = cp_batch_find_token(batch, token, net);
     if (key != NULL && (net || key->matches == 0U || key->start != object)) {
         key->start = key->matches == 0U ? object : key->start;
         key->matches++;
@@ -263,6 +326,7 @@ bool cp_batch_survey(CpBatchPlanner *planner)
     for (size_t step = 0U; step <= board.len; ++step) {
         CpWalkEvent event = cp_walk_next(&walk);
         if (event == CP_WALK_END) {
+            add_owners(planner);
             return (bool)(survey->layers.end > 0U && survey->setup.end > 0U);
         }
         if (event == CP_WALK_BAD) {

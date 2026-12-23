@@ -130,6 +130,27 @@ static void add_outline(CpObjectText object, const Rectangle *rectangle, CpText 
     cp_text_char(out, ')');
 }
 
+/* A rectangle without a width or height is a line. KiCad would delete a polygon
+ * without an area. */
+static void add_line(CpObjectText object, size_t name_end, const Rectangle *rectangle,
+                     CpText *out)
+{
+    CpObjectSpan end;
+    CpObjectSpan fill;
+    size_t copied = rectangle->span.end;
+    cp_object_add(out, object.data, 0U, name_end - 4U);
+    cp_text_add(out, "line");
+    if (cp_object_child(object, CP_NAME_END, 0U, &end)) {
+        cp_object_add(out, object.data, name_end, end.end);
+    }
+    if (cp_object_child(object, CP_NAME_FILL, 0U, &fill) && fill.start > copied) {
+        fill = cp_object_with_space(object.data, fill);
+        cp_object_add(out, object.data, copied, fill.start);
+        copied = fill.end;
+    }
+    cp_object_add(out, object.data, copied, object.len);
+}
+
 /* Write one rectangle or text box with corners. */
 static void add_shape(CpObjectText object, bool box, CpText *out)
 {
@@ -143,6 +164,9 @@ static void add_shape(CpObjectText object, bool box, CpText *out)
     size_t name_end = walk.name.start + walk.name.len;
     if (box) {
         cp_object_add(out, object.data, 0U, name_end);
+    } else if (rectangle.min.x == rectangle.max.x || rectangle.min.y == rectangle.max.y) {
+        add_line(object, name_end, &rectangle, out);
+        return;
     } else {
         /* "gr_rect" becomes "gr_poly". */
         cp_object_add(out, object.data, 0U, name_end - 4U);
@@ -168,7 +192,7 @@ bool cp_object_add_corners(CpObjectText object, CpText *out)
             return false;
         }
         CpObjectName name = event == CP_WALK_OPEN ? walk.names[walk.depth] : CP_NAME_OTHER;
-        bool box = (bool)(name == CP_NAME_GR_TEXT_BOX || name == CP_NAME_FP_TEXT_BOX);
+        bool box = (bool)(name == CP_NAME_GR_TEXT_BOX);
         /* The primitives of a pad keep their rectangles. */
         if (walk.depth > 2U || (!box && name != CP_NAME_GR_RECT && name != CP_NAME_FP_RECT)) {
             continue;

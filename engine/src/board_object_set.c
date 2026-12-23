@@ -72,7 +72,7 @@ static bool find_word(CpObjectText object, const char *word, CpObjectSpan *span)
     return false;
 }
 
-bool cp_object_is_locked(CpObjectText object)
+static bool has_lock(CpObjectText object)
 {
     CpObjectSpan span;
     if (cp_object_child(object, CP_NAME_LOCKED, 0U, &span)) {
@@ -82,6 +82,16 @@ bool cp_object_is_locked(CpObjectText object)
             && (cp_object_is(list, value, "no") || cp_object_is(list, value, "false")));
     }
     return find_word(object, "locked", &span);
+}
+
+/* KiCad gives a dimension the lock of its text. */
+bool cp_object_is_locked(CpObjectText object)
+{
+    CpObjectSpan label;
+    return has_lock(object)
+        || (cp_object_type(object) == CP_NAME_DIMENSION
+            && cp_object_child(object, CP_NAME_GR_TEXT, 0U, &label)
+            && has_lock(cp_object_part(object, label)));
 }
 
 /* KiCad writes the lock of a via after its layers and the rules for unused
@@ -163,7 +173,7 @@ static bool locked_place(CpObjectText object, CpObjectSpan *place)
 static bool set_lock(CpObjectText object, bool locked, CpText *out, CpError *error)
 {
     CpObjectSpan span;
-    if (cp_object_is_locked(object) == locked) {
+    if (has_lock(object) == locked) {
         copy_object(object, out);
         return true;
     }
@@ -194,7 +204,7 @@ bool cp_object_set_locked(CpObjectText object, bool locked, CpText *out,
         || !cp_object_child(object, CP_NAME_GR_TEXT, 0U, &label)) {
         return set_lock(object, locked, out, error);
     }
-    /* KiCad gives a dimension the lock of its text, so both change. */
+    /* The dimension and its text change together. */
     cp_object_add(out, object.data, 0U, label.start);
     if (!set_lock(cp_object_part(object, label), locked, out, error)) {
         return false;
@@ -695,7 +705,9 @@ static bool set_outline(CpObjectText object, const CpBoardPoint *points, size_t 
                         CpText *out)
 {
     CpObjectSpan span;
-    if (!outline_span(object, &span)) {
+    if (!cp_object_outline_valid(points, count,
+                                 (bool)(cp_object_type(object) == CP_NAME_ZONE))
+        || !outline_span(object, &span)) {
         return false;
     }
     CpObjectSpan none = {span.start, span.start};
@@ -710,6 +722,40 @@ static bool set_outline(CpObjectText object, const CpBoardPoint *points, size_t 
     return true;
 }
 
+/* KiCad makes a corner radius smaller that is more than half of a side. */
+static bool set_rectangle(CpObjectText object, const CpBoardPoint *points, CpText *out)
+{
+    CpObjectSpan span;
+    char number[CP_NAME_CAP];
+    CpText text;
+    int32_t radius = 0;
+    size_t start = out->len;
+    if (!set_ends(object, CP_NAME_START, points, 2U, out)) {
+        return false;
+    }
+    int64_t width = (int64_t)points[0].x - (int64_t)points[1].x;
+    int64_t height = (int64_t)points[0].y - (int64_t)points[1].y;
+    width = width < 0 ? -width : width;
+    height = height < 0 ? -height : height;
+    int64_t most = (width < height ? width : height) / 2;
+    CpObjectText changed = {out->data + start, out->len - start};
+    if (out->failed || !cp_object_child_value(changed, CP_NAME_RADIUS, 0U, &span)
+        || !cp_object_length_parse(cp_object_part(changed, span), &radius)
+        || (int64_t)radius <= most) {
+        return true;
+    }
+    size_t second = out->len;
+    cp_text_init(&text, number, sizeof number);
+    if (most > 0) {
+        cp_object_length_add(&text, (int32_t)most);
+    } else if (cp_object_child(changed, CP_NAME_RADIUS, 0U, &span)) {
+        span = cp_object_with_space(changed.data, span);
+    }
+    cp_object_splice(changed, span, number, out);
+    cp_object_move_down(out, start, second);
+    return true;
+}
+
 bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
                           size_t count, CpText *out, CpError *error)
 {
@@ -720,11 +766,13 @@ bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
             "Use a position within 2147 mm of the origin.");
     }
     switch (cp_object_type(object)) {
+    case CP_NAME_GR_RECT:
+    case CP_NAME_FP_RECT:
+        valid = (bool)(count == 2U && set_rectangle(object, points, out));
+        break;
     case CP_NAME_SEGMENT:
     case CP_NAME_GR_LINE:
-    case CP_NAME_GR_RECT:
     case CP_NAME_FP_LINE:
-    case CP_NAME_FP_RECT:
         valid = (bool)(count == 2U && set_ends(object, CP_NAME_START, points, count, out));
         break;
     case CP_NAME_GR_CIRCLE:
@@ -746,7 +794,7 @@ bool cp_object_set_points(CpObjectText object, const CpBoardPoint *points,
     }
     return valid ? true : cp_object_refuse(error, "invalid_points",
         "The object cannot have these points.",
-        "Give 2 different points for a line, rectangle or circle, 3 that are not on one line for an arc, and 3 or more for a polygon or a zone with one outline.");
+        "Give 2 different points for a line, rectangle or circle, 3 that are not on one line for an arc, and 3 or more without equal neighbours for a polygon or a zone with one outline.");
 }
 
 /* The members are texts in quotes. */

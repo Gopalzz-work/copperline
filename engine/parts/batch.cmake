@@ -5,12 +5,15 @@ copperline_part(batch
     engine/src/board_batch_apply.c
     engine/src/board_batch_digest.c
     engine/src/board_batch_edit.c
+    engine/src/board_batch_group.c
     engine/src/board_batch_survey.c
+    engine/src/board_object_box.c
     engine/src/board_object_corner.c
     engine/src/board_object_create.c
     engine/src/board_object_footprint.c
     engine/src/board_object_geom.c
     engine/src/board_object_layer.c
+    engine/src/board_object_library.c
     engine/src/board_object_limit.c
     engine/src/board_object_move.c
     engine/src/board_object_order.c

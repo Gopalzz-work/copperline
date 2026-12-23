@@ -4,6 +4,7 @@
 
 enum {
     RULE_DEPTH = 4,
+    NM_IN_MM = 1000000,
     MAX_JSON_DEPTH = 64
 };
 
@@ -15,6 +16,11 @@ static const char *const limit_names[CP_LIMIT_COUNT] = {
     "min_through_hole_diameter", "min_track_width", "min_via_annular_width",
     "min_via_diameter"
 };
+
+/* KiCad uses its default instead of a rule above this value in millimetres. The
+ * first three limits are in the board file. */
+static const int32_t largest_mm[CP_LIMIT_COUNT] = {0, 0, 0, 25, 100, 25, 100, 10, 10, 10, 100,
+                                                   100, 25, 25, 25, 25, 25};
 
 const char *cp_board_limit_name(CpBoardLimit limit)
 {
@@ -281,9 +287,10 @@ bool cp_project_set_limit(CpObjectText project, CpBoardLimit limit, int32_t nm,
 {
     RuleSearch search = {"", 0U, 0U, {0U, 0U}, 0U, false, true};
     size_t start = out->len;
-    if (!cp_board_limit_in_project(limit) || limit >= CP_LIMIT_COUNT || nm < 0) {
+    if (!cp_board_limit_in_project(limit) || limit >= CP_LIMIT_COUNT || nm < 0
+        || nm > largest_mm[limit] * (int32_t)NM_IN_MM) {
         return refuse(error, "invalid_limit",
-            "The project cannot have this limit. A rule of the project is 0 or more.");
+            "The project cannot have this limit. A rule of the project is 0 or more, and at most 10, 25 or 100 mm.");
     }
     search.name = limit_names[limit];
     if (!valid_json(project)) {

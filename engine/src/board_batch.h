@@ -78,8 +78,9 @@ typedef struct {
 
 enum {
     CP_BATCH_MAX_EDITS = 16384,
-    /* A key for each object and net name that the edits use. */
-    CP_BATCH_MAX_KEYS = 2 * CP_BATCH_MAX_EDITS,
+    /* A key for each object and net name that the edits use, for the footprint of
+     * a text or graphic, and for the groups of the board. */
+    CP_BATCH_MAX_KEYS = 4 * CP_BATCH_MAX_EDITS,
     CP_BATCH_SLOTS = 4 * CP_BATCH_MAX_EDITS
 };
 
@@ -109,14 +110,23 @@ typedef struct {
 
 /* A text that the plan searches in the board: a UUID or a net name in quotes.
  * start is the position of the top-level object that contains a UUID. patch is
- * the number of the change that makes a new object, from 1. */
+ * the number of the change that makes a new object, from 1. group is the number
+ * of the key of the group that contains the object, from 1. */
 typedef struct {
     uint64_t hash;
-    const char *value;
+    CpObjectText value;
     bool net;
     size_t matches;
     size_t start;
     size_t patch;
+    size_t group;
+    /* For a group: free_at is the count of lock changes for which the group and
+     * the groups around it have no lock. changed and gone tell that some or all
+     * members were deleted, and edit is the number of the last such edit. */
+    size_t free_at;
+    bool changed;
+    bool gone;
+    size_t edit;
 } CpBatchKey;
 
 typedef enum {
@@ -180,7 +190,8 @@ bool cp_board_batch_plan(CpBoardBatch *batch, const CpBatchRequest *request,
 
 /* Apply a planned batch. The board must still have the base revision. The
  * result is read again with the grammar of KiCad. If it is not valid, the old
- * bytes return and the batch stays planned. */
+ * bytes return and the batch stays planned. After a failure, after has no valid
+ * facts: read the board again. */
 bool cp_board_batch_apply(CpBoardBatch *batch, CpBoardWorkspace *workspace,
                           CpBoardInfo *after, CpError *error);
 

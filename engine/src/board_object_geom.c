@@ -158,6 +158,8 @@ void cp_object_angle_add(CpText *out, int64_t angle)
         step *= 10U;
     }
     units = (units + step / 2U) / step * step;
+    /* An angle just below one turn can become one turn. */
+    units = units == (uint64_t)CP_OBJECT_TURN ? 0U : units;
     if (angle < 0 && units > 0U) {
         cp_text_char(out, '-');
     }
@@ -262,11 +264,36 @@ bool cp_object_points_valid(const CpBoardPoint *points, size_t count)
 }
 
 /* Twice the area on the right of the way from a to c through b, as a sign. */
+bool cp_object_outline_valid(const CpBoardPoint *points, size_t count, bool closed)
+{
+    bool valid = (bool)(count > 1U);
+    for (size_t i = 0U; valid && i < count; ++i) {
+        CpBoardPoint next = points[i + 1U < count ? i + 1U : 0U];
+        valid = (bool)(points[i].x != next.x || points[i].y != next.y
+                       || (!closed && i + 1U == count));
+    }
+    return valid;
+}
+
+/* The square of the distance. */
+static double square(CpBoardPoint a, CpBoardPoint b)
+{
+    double x = (double)b.x - (double)a.x;
+    double y = (double)b.y - (double)a.y;
+    return x * x + y * y;
+}
+
 int cp_object_direction(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
 {
     double left = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
     double right = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
-    if (left == right) {
+    double cross = left - right;
+    /* The radius is the product of the three sides divided by twice the cross
+     * product. KiCad makes a line of an arc whose radius is more than its largest
+     * coordinate. This limit is a little smaller. */
+    const double largest = 2.0e9;
+    if (square(a, b) * square(b, c) * square(a, c)
+        >= 4.0 * largest * largest * cross * cross) {
         return 0;
     }
     return left > right ? 1 : -1;

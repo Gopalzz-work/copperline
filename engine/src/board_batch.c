@@ -183,6 +183,9 @@ static bool finish_result(CpBatchPlanner *planner)
 static bool finish(CpBatchPlanner *planner)
 {
     CpBoardBatch *batch = planner->batch;
+    if (planner->deleted && !cp_batch_leave_groups(planner)) {
+        return false;
+    }
     planner->edit = SIZE_MAX;
     drop_unchanged(planner);
     for (size_t i = 0U; i < batch->count; ++i) {
@@ -235,6 +238,9 @@ static bool run(CpBatchPlanner *planner)
         return cp_batch_refuse(planner->error, "object_incomplete",
                                "The board has no complete layer table and setup.");
     }
+    if (!cp_batch_survey_groups(planner)) {
+        return false;
+    }
     for (size_t i = 0U; i < planner->request->edit_count; ++i) {
         planner->edit = i;
         if (!cp_batch_edit(planner, &planner->request->edits[i])) {
@@ -253,6 +259,8 @@ bool cp_board_batch_plan(CpBoardBatch *batch, const CpBatchRequest *request, CpE
     planner.board.data = request->board->data;
     planner.board.len = request->board->len;
     planner.error = error;
+    planner.locks = 1U;
+    planner.deleted = false;
     batch->base = cp_batch_hash(request->board);
     batch->base_len = request->board->len;
     if (!run(&planner)) {

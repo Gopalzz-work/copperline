@@ -942,6 +942,82 @@ static CpBoardOp replace_with(const char *text)
     return edit;
 }
 
+/* A footprint with one locked line, and a locked field. */
+static void test_locked_parts(void)
+{
+    static char body[8192];
+    static const char line[] = "(layer \"F.SilkS\")\n\t\t\t(uuid \"" NEW "23\")";
+    static const char field[] = "(layer \"F.Fab\")";
+    const char *place = strstr(small_board, line);
+    (void)snprintf(body, sizeof body, "%.*s(locked yes)\n\t\t\t%s", (int)(place - small_board),
+                   small_board, place);
+    CpBoardOp edit = replace_with(library);
+    if (open_body("", body)) {
+        check(refused(&edit, 1U, "object_locked", 0U)
+                  && strcmp(batch.conflict, "fp_line " NEW "23") == 0,
+              "the locked part of the old footprint is named");
+        CpBoardOp both[2] = {edit_of(CP_EDIT_UNLOCK, NEW "23"), edit};
+        check(plan(both, 2U), "replace a footprint after its line is unlocked");
+    }
+    place = strstr(small_board, field);
+    (void)snprintf(body, sizeof body, "%.*s(locked yes)\n\t\t\t%s", (int)(place - small_board),
+                   small_board, place);
+    check(open_body("", body) && plan(&edit, 1U), "a locked field stays, so it prevents nothing");
+}
+
+/* Two groups name track 30, and the second one is locked. A third group has the
+ * footprint. */
+static void test_two_groups(void)
+{
+    static char body[8192];
+    const char *groups = strstr(small_board, "\t(group");
+    for (size_t i = 0U; i < 2U; ++i) {
+        (void)snprintf(body, sizeof body, "%.*s"
+            "\t(group \"a\"\n\t\t(uuid \"" NEW "40\")\n\t\t%s(members \"" NEW "30\" \"" NEW "31\")\n\t)\n"
+            "\t(group \"b\"\n\t\t(uuid \"" NEW "41\")\n\t\t%s(members \"" NEW "30\")\n\t)\n"
+            "\t(group \"c\"\n\t\t(uuid \"" NEW "42\")\n\t\t(locked yes)\n\t\t(members \"" NEW "20\")\n\t)\n",
+            (int)(groups - small_board), small_board, i == 0U ? "" : "(locked yes)\n\t\t",
+            i == 0U ? "(locked yes)\n\t\t" : "");
+        if (!open_body("", body)) {
+            return;
+        }
+        CpBoardOp edit = move_by(NEW "30", MM, 0);
+        if (i == 0U) {
+            check(refused(&edit, 1U, "object_locked", 0U)
+                      && strcmp(batch.conflict, "group " NEW "41") == 0,
+                  "the last group has the object");
+            continue;
+        }
+        edit.kind = CP_EDIT_DELETE;
+        if (apply(&edit, 1U, "delete an object that two groups name")) {
+            check(!has(NEW "30") && !has(NEW "41") && has("(members \"" NEW "31\")"),
+                  "both groups lose the object");
+            undo();
+        }
+        edit = move_by(NEW "23", MM, 0);
+        check(refused(&edit, 1U, "object_locked", 0U)
+                  && strcmp(batch.conflict, "group " NEW "42") == 0,
+              "a line of a footprint has the lock of the group of the footprint");
+        CpBoardOp both[3] = {edit_of(CP_EDIT_UNLOCK, NEW "42"), edit, edit};
+        both[2].kind = CP_EDIT_MOVE;
+        check(plan(both, 3U), "the line can move after the group is unlocked");
+        both[1] = edit_of(CP_EDIT_LOCK, NEW "42");
+        (void)refused(both, 3U, "object_locked", 2U);
+    }
+}
+
+/* The lock of the text of a dimension is the lock of the dimension. */
+static void test_locked_dimension(void)
+{
+    CpBoardOp edit = move_by(NEW "50", MM, 0);
+    check(open_body("", "\t(dimension (type aligned) (layer \"F.SilkS\") (uuid \"" NEW "50\")"
+                        " (pts (xy 0 0) (xy 9 0)) (height 1) (gr_text \"9\" (locked yes) (at 0 0)"
+                        " (layer \"F.SilkS\") (uuid \"" NEW "50\")))\n")
+              && refused(&edit, 1U, "object_locked", 0U)
+              && strcmp(batch.conflict, "dimension " NEW "50") == 0,
+          "the dimension with a locked text is named");
+}
+
 static void test_replace(void)
 {
     static char other[8192];
@@ -993,7 +1069,68 @@ static void test_replace(void)
     (void)refused(&edit, 1U, "footprint_format", 0U);
 }
 
-/* KiCad turns an upright text of a footprint, and its anchor changes sides. */
+/* The library footprint with one more list before its fonts. */
+static CpBoardOp replace_plus(char *text, size_t size, const char *list)
+{
+    const char *end = strstr(library, "\t(embedded_fonts");
+    (void)snprintf(text, size, "%.*s%s\n%s", (int)(end - library), library, list, end);
+    return replace_with(text);
+}
+
+static void test_library_text(void)
+{
+#define PART "77777777-0000-4000-8000-00000000000"
+    static char text[65536];
+    static char body[8192];
+    if (!open_body("", small_board)) {
+        return;
+    }
+    /* Two lines with one UUID get two UUIDs. */
+    CpBoardOp edit = replace_plus(text, sizeof text,
+        "\t(fp_line (start 0 0) (end 1 0) (layer \"F.SilkS\") (uuid \"" PART "2\"))\n"
+        "\t(fp_line (start 0 1) (end 1 1) (layer \"F.SilkS\") (uuid \"" PART "2\"))");
+    if (apply(&edit, 1U, "replace with two equal UUIDs")) {
+        const char *first = strstr(board.data, "(fp_line (start 0 0)");
+        const char *second = strstr(board.data, "(fp_line (start 0 1)");
+        first = first == NULL ? NULL : strstr(first, "(uuid \"");
+        second = second == NULL ? NULL : strstr(second, "(uuid \"");
+        check(first != NULL && second != NULL && strncmp(first, second, 44U) != 0,
+              "each line has its own UUID");
+        undo();
+    }
+    edit = replace_plus(text, sizeof text,
+        "\t(property ki_fp_filters \"R_*\")");
+    if (apply(&edit, 1U, "replace with a filter field")) {
+        check(has("(property ki_fp_filters \"R_*\")"), "the filter field has no UUID");
+        undo();
+    }
+    static const char bad[3][24] = {"New:R\n0603", "New:R\x7f", "New:\xc3"};
+    for (size_t i = 0U; i < 3U; ++i) {
+        edit = replace_with(library);
+        edit.text = bad[i];
+        (void)refused(&edit, 1U, "invalid_footprint", 0U);
+    }
+    size_t used = 0U;
+    static char fields[60000];
+    for (size_t i = 0U; i < 520U; ++i) {
+        used += (size_t)snprintf(fields + used, sizeof fields - used,
+            "\t(property \"F%lu\" \"\" (at 0 0) (layer \"F.Fab\"))\n", (unsigned long)i);
+    }
+    edit = replace_plus(text, sizeof text, fields);
+    (void)refused(&edit, 1U, "invalid_footprint", 0U);
+    /* The board has its own paste ratio. */
+    const char *path = strstr(small_board, "\t\t(path");
+    (void)snprintf(body, sizeof body, "%.*s\t\t(solder_paste_margin_ratio -0.2)\n%s",
+                   (int)(path - small_board), small_board, path);
+    edit = replace_plus(text, sizeof text, "\t(solder_paste_ratio -0.1)");
+    if (open_body("", body) && apply(&edit, 1U, "replace with an older name of a list")) {
+        check(has("(solder_paste_margin_ratio -0.2)") && !has("-0.1)"),
+              "the paste ratio of the board stays");
+        undo();
+    }
+#undef PART
+}
+
 /* A group of the library loses the members that the board does not take. */
 static void test_library_groups(void)
 {
@@ -1010,7 +1147,8 @@ static void test_library_groups(void)
         return;
     }
     (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "2\" \"" PART "5\" \"" PART
-                   "3\"))\n)\n", start);
+                   "3\" \"" PART "9\"))\n)\n", start);
+    /* The case of the letters has no meaning, and nothing has the last UUID. */
     CpBoardOp edit = replace_with(text);
     if (apply(&edit, 1U, "replace with a group")) {
         const char *group = strstr(board.data, "(members \"");
@@ -1021,6 +1159,8 @@ static void test_library_groups(void)
             (void)snprintf(uuid, sizeof uuid, "(uuid %.38s)", group + 9U + 39U * i);
             check(has(uuid), "each member is in the footprint");
         }
+        check(len > 0U && memcmp(group + 9U, group + 48U, 38U) < 0,
+              "the members are in the order of their UUIDs");
         undo();
     }
     (void)snprintf(text, sizeof text, "%s\"" PART "1\" \"" PART "5\"))\n)\n", start);
@@ -1049,6 +1189,7 @@ static void test_zone_layers(const char *boards)
     (void)refused(layer, 2U, "edit_unsupported", 1U);
 }
 
+/* KiCad turns an upright text of a footprint, and its anchor changes sides. */
 static void test_upright(void)
 {
     if (!open_body("", small_board)) {
@@ -1130,6 +1271,16 @@ static void test_limits(void)
           "the first rules of a project");
     edits[0].width = -1;
     (void)refused(edits, 1U, "invalid_limit", 0U);
+    /* KiCad uses its default instead of a larger value. */
+    static const int32_t largest[CP_LIMIT_COUNT] = {0, 0, 0, 25, 100, 25, 100, 10, 10, 10, 100,
+                                                    100, 25, 25, 25, 25, 25};
+    for (size_t i = (size_t)CP_LIMIT_MIN_CLEARANCE; i < (size_t)CP_LIMIT_COUNT; ++i) {
+        edits[0].limit = (CpBoardLimit)i;
+        edits[0].width = largest[i] * MM;
+        check(plan(edits, 1U), cp_board_limit_name((CpBoardLimit)i));
+        edits[0].width++;
+        (void)refused(edits, 1U, "invalid_limit", 0U);
+    }
     project_text = NULL;
 }
 
@@ -1460,7 +1611,32 @@ static void test_wrong_new(void)
             printf("  new object %lu\n", (unsigned long)i);
         }
     }
+    static const int32_t letters[2] = {999, 250000001};
+    for (size_t i = 0U; i < 2U; ++i) {
+        make_specs();
+        specs[10].size = letters[i];
+        specs[10].width = 100;
+        (void)refused(&creates[10], 1U, "invalid_text", 0U);
+    }
+    make_specs();
+    specs[3].priority = (uint32_t)INT32_MAX + 1U;
+    (void)refused(&creates[3], 1U, "invalid_zone", 0U);
+    CpBoardPoint loop[4] = {{0, 0}, {MM, 0}, {MM, MM}, {0, 0}};
+    make_specs();
+    specs[3].points = loop;
+    (void)refused(&creates[3], 1U, "invalid_points", 0U);
+    specs[9].points = loop;
+    check(plan(&creates[9], 1U), "KiCad keeps the last point of a graphic polygon");
+    loop[1] = loop[0];
+    (void)refused(&creates[9], 1U, "invalid_points", 0U);
     CpBoardPoint line[3] = {{0, 0}, {MM, MM}, {2 * MM, 2 * MM}};
+    make_specs();
+    /* KiCad writes a UUID in small letters. */
+    specs[0].uuid = "ABCDEF00-0000-4000-8000-0000000000AB";
+    if (apply(creates, 1U, "a new object with large letters in its UUID")) {
+        check(has("(uuid \"abcdef00-0000-4000-8000-0000000000ab\")"), "small letters");
+        undo();
+    }
     make_specs();
     specs[1].points = line;
     (void)refused(&creates[1], 1U, "invalid_points", 0U);
@@ -1516,6 +1692,67 @@ static void test_exchange(void)
     check(!cp_board_batch_undo(&batch, &board, &error)
               && cp_text_is(error.reason, "board_changed"),
           "undo refuses a board that changed after the batch");
+}
+
+/* A zone on another layer than copper needs a fill too. */
+static void test_refill_mask(void)
+{
+    static char body[8192];
+    if (!open_filled(false)) {
+        return;
+    }
+    const char *start = strstr(board.data, "\t(footprint");
+    const char *zone = strstr(board.data, "(layer \"F.Cu\")\n\t\t(uuid \"" NEW "60\")");
+    (void)snprintf(body, sizeof body, "%.*s(layer \"F.Mask\")%.*s", (int)(zone - start), start,
+                   (int)(strrchr(board.data, ')') - zone - 14), zone + 14);
+    CpBoardOp edit = move_by(NEW "60", MM, 0);
+    check(open_body("", body) && plan(&edit, 1U) && batch.refill_needed,
+          "a zone on the mask needs a fill");
+}
+
+/* Many edits of the members of nested groups. The time for the groups does not
+ * grow with the number of edits. */
+static void test_many_members(void)
+{
+    enum { MEMBERS = 12000, EACH = 3 };
+    static char body[BOARD_CAP];
+    static char uuids[MEMBERS][CP_OBJECT_UUID_CAP];
+    static CpBoardOp edits[MEMBERS];
+    size_t len = 0U;
+    for (size_t i = 0U; i < (size_t)MEMBERS; ++i) {
+        (void)snprintf(uuids[i], sizeof uuids[i], "77777777-0000-4000-8000-%012lu",
+                       (unsigned long)i);
+        len += (size_t)snprintf(body + len, sizeof body - len,
+            "\t(segment (start %lu 1) (end 0 2) (width 0.2) (layer \"F.Cu\") (uuid \"%s\"))\n",
+            (unsigned long)(i % 100U), uuids[i]);
+        /* The even objects go, and the odd ones move. */
+        edits[i] = i % 2U == 0U ? edit_of(CP_EDIT_DELETE, uuids[i]) : move_by(uuids[i], MM, 0);
+    }
+    /* The last object of each small group is the only one with an odd number, or
+     * the only one with an even number. */
+    for (size_t i = 0U; i < (size_t)MEMBERS; i += (size_t)EACH) {
+        len += (size_t)snprintf(body + len, sizeof body - len,
+            "\t(group \"\" (uuid \"88888888-0000-4000-8000-%012lu\") (members \"%s\" \"%s\" \"%s\"))\n",
+            (unsigned long)i, uuids[i], uuids[i + 1U], uuids[i + 2U]);
+    }
+    len += (size_t)snprintf(body + len, sizeof body - len, "\t(group \"all\" (uuid \"" NEW "41\") (members");
+    for (size_t i = 0U; i < (size_t)MEMBERS; i += (size_t)EACH) {
+        len += (size_t)snprintf(body + len, sizeof body - len,
+                                " \"88888888-0000-4000-8000-%012lu\"", (unsigned long)i);
+    }
+    (void)snprintf(body + len, sizeof body - len, "))\n");
+    if (!open_body("", body)) {
+        return;
+    }
+    if (apply(edits, (size_t)MEMBERS, "edit each member of many groups")) {
+        check(batch.count == (size_t)MEMBERS + (size_t)MEMBERS / (size_t)EACH,
+              "each object and each small group changes one time");
+        check(!has(uuids[0]) && has(uuids[1]) && has("(members \"77777777-0000-4000-8000-000000000001\")"),
+              "the groups keep the objects that stay");
+        undo();
+    }
+    CpBoardOp lock[2] = {edit_of(CP_EDIT_LOCK, NEW "41"), edits[1]};
+    (void)refused(lock, 2U, "object_locked", 1U);
 }
 
 /* Many edits in one batch, in a mixed order. */
@@ -1631,9 +1868,14 @@ int main(int argc, char **argv)
     test_changed_board();
     test_difference();
     test_refill();
+    test_refill_mask();
     test_no_change();
     test_locks();
+    test_locked_parts();
+    test_locked_dimension();
+    test_two_groups();
     test_replace();
+    test_library_text();
     test_library_groups();
     test_zone_layers(boards);
     test_upright();
@@ -1645,6 +1887,7 @@ int main(int argc, char **argv)
     test_wrong_new();
     test_exchange();
     test_many();
+    test_many_members();
     test_copy(argv[2]);
     printf("%d failures\n", failures);
     return failures == 0 ? 0 : 1;

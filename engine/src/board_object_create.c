@@ -4,6 +4,8 @@
 
 enum {
     ZONE_HATCH_NM = 500000,
+    TEXT_MIN_NM = 1000,
+    TEXT_MAX_NM = 250000000,
     POINTS_IN_LINE = 4
 };
 
@@ -131,9 +133,14 @@ static bool check_points(const CpObjectSpec *spec, CpError *error)
     if (needed == 2U && same_point(spec->points[0], spec->points[1])) {
         return invalid(error, "invalid_points", "The two points of the new object are equal.");
     }
+    if (outline && !cp_object_outline_valid(spec->points, spec->point_count,
+                                            (bool)(spec->type == CP_NAME_ZONE))) {
+        return invalid(error, "invalid_points",
+            "Two points of the outline that follow each other are equal. Do not repeat the first point of a zone.");
+    }
     if (needed == 3U && !outline
         && cp_object_direction(spec->points[0], spec->points[1], spec->points[2]) == 0) {
-        return invalid(error, "invalid_points", "The three points of the arc are on one line.");
+        return invalid(error, "invalid_points", "The three points of the arc are on one line, or almost.");
     }
     return true;
 }
@@ -282,10 +289,10 @@ static bool create_zone(const CpObjectSpec *spec, const CpObjectLayers *layers,
     if (!check_copper(spec, layers, error)) {
         return false;
     }
-    if (spec->min_thickness <= 0 || spec->clearance < 0 || spec->thermal_gap < 0
+    if (spec->priority > (uint32_t)INT32_MAX || spec->min_thickness <= 0 || spec->clearance < 0 || spec->thermal_gap < 0
         || spec->thermal_bridge < 0) {
         return invalid(error, "invalid_zone",
-            "A zone needs a minimum width of more than 0, and no negative clearance or thermal size.");
+            "A zone needs a minimum width of more than 0, no negative clearance or thermal size, and a priority that KiCad can store.");
     }
     cp_text_add(out, "(zone");
     if (spec->net != NULL && spec->net[0] != '\0' && spec->keepout == 0U) {
@@ -395,9 +402,10 @@ static bool create_text(const CpObjectSpec *spec, CpText *out, CpError *error)
         return invalid(error, "invalid_angle", "The angle is more than one turn.");
     }
     if (spec->text == NULL || spec->text[0] == '\0' || spec->size <= 0 || spec->width <= 0
-        || spec->width >= spec->size) {
+        || spec->width >= spec->size || spec->size < (int32_t)TEXT_MIN_NM
+        || spec->size > (int32_t)TEXT_MAX_NM) {
         return invalid(error, "invalid_text",
-            "A text needs content, a letter size, and a line width smaller than the letter size.");
+            "A text needs content, a letter size from 0.001 to 250 mm, and a line width smaller than the letter size.");
     }
     cp_text_add(out, "(gr_text ");
     cp_object_quoted_add(out, spec->text);

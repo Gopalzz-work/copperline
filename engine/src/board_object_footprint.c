@@ -15,6 +15,10 @@ typedef struct {
     CpText *out;
     CpError *error;
     size_t serial;
+    /* The checked text of the library footprint. */
+    CpObjectText library;
+    const char *table;
+    size_t table_count;
 } Builder;
 
 static bool refuse(CpError *error, const char *reason, const char *message)
@@ -52,12 +56,47 @@ static void copy_part(Builder *builder, CpObjectText text, size_t start, size_t 
     }
 }
 
-/* The new UUID of an object of the library. */
+/* The new UUID of an object of the library. The letters of the old UUID can be
+ * large or small. */
 static void add_uuid(Builder *builder, CpObjectText label, size_t number)
 {
     char uuid[CP_OBJECT_UUID_CAP];
-    cp_object_uuid_make(uuid, builder->request->seed, label, number);
+    char small[UUID_TEXT];
+    size_t len = 0U;
+    for (size_t i = 0U; i < label.len && len < sizeof small; ++i) {
+        char c = label.data[i];
+        if (c != '"') {
+            small[len] = (char)(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c);
+            len++;
+        }
+    }
+    CpObjectText text = {small, len};
+    cp_object_uuid_make(uuid, builder->request->seed, text, number);
     cp_object_quoted_add(builder->out, uuid);
+}
+
+/* Some KiCad library footprints use a UUID for two objects. On the board each
+ * object needs its own UUID. */
+static void add_own_uuid(Builder *builder, CpObjectText label)
+{
+    static const CpObjectText none = {"", 0U};
+    CpText *out = builder->out;
+    size_t record = out->len;
+    cp_text_char(out, ' ');
+    add_uuid(builder, label, 0U);
+    if (out->failed) {
+        return;
+    }
+    if (cp_object_uuids_count(builder->table, builder->table_count, out->data + record) > 1U) {
+        out->len = record;
+        builder->serial++;
+        cp_text_char(out, ' ');
+        add_uuid(builder, none, builder->serial);
+    }
+    if (!out->failed) {
+        /* The library text already has the space. */
+        cp_object_move_down(out, record, record + 1U);
+    }
 }
 
 static void add_uuid_list(Builder *builder)
@@ -198,12 +237,23 @@ static bool add_nets(Builder *builder, CpObjectText pad)
     return true;
 }
 
+static bool is_filter(CpObjectText child)
+{
+    CpObjectSpan name;
+    return (bool)(cp_object_value(child, 0U, &name)
+                  && cp_object_is(child, name, "ki_fp_filters"));
+}
+
 /* The place in the child where KiCad writes its UUID. The end of the child is
  * also correct for KiCad. */
 static size_t uuid_place(CpObjectText child, CpObjectName type)
 {
     CpObjectSpan span;
     if (!has_uuid(type) || cp_object_child(child, CP_NAME_UUID, 0U, &span)) {
+        return SIZE_MAX;
+    }
+    /* The filter field has no position and no UUID. */
+    if (type == CP_NAME_PROPERTY && !cp_object_child(child, CP_NAME_AT, 0U, &span)) {
         return SIZE_MAX;
     }
     if (type == CP_NAME_ZONE && (cp_object_child(child, CP_NAME_NAME, 0U, &span)
@@ -279,8 +329,7 @@ static bool copy_pad_list(Builder *builder, CpObjectText pad, CpObjectWalk *walk
     if (is_link(name)) {
         copy_part(builder, pad, *copied, cp_object_with_space(pad.data, span).start);
         if (!cp_walk_skip(walk)) {
-            return refuse(builder->error, "invalid_footprint",
-                          "The library footprint is not a complete KiCad footprint.");
+            return incomplete(builder);
         }
         *copied = walk->token.start + 1U;
     }
@@ -299,59 +348,6 @@ static bool end_child(Builder *builder, CpObjectText child, size_t copied, bool 
     }
     cp_text_add(builder->out, "\n\t\t)");
     return true;
-}
-
-/* Count the layers of a zone that the board has. */
-static size_t count_layers(const Builder *builder, CpObjectText list)
-{
-    CpObjectSpan name;
-    size_t count = 0U;
-    for (size_t i = 0U; i < (size_t)CP_BOARD_MAX_LAYERS && cp_object_value(list, i, &name);
-         ++i) {
-        count += cp_object_layer_known(builder->layers, cp_object_part(list, name)) ? 1U : 0U;
-    }
-    return count;
-}
-
-/* A zone of the library can name layers that the board does not have. KiCad
- * removes them. */
-static bool copy_zone_layers(Builder *builder, CpObjectText zone, CpObjectWalk *walk,
-                             size_t *copied)
-{
-    CpObjectSpan span = {walk->token.start, 0U};
-    CpObjectSpan name;
-    if (!cp_walk_skip(walk)) {
-        return refuse(builder->error, "invalid_footprint",
-                      "The library footprint is not a complete KiCad footprint.");
-    }
-    span.end = walk->token.start + 1U;
-    CpObjectText list = cp_object_part(zone, span);
-    copy_part(builder, zone, *copied, span.start);
-    cp_text_add(builder->out, count_layers(builder, list) == 1U ? "(layer" : "(layers");
-    for (size_t i = 0U; i < (size_t)CP_BOARD_MAX_LAYERS && cp_object_value(list, i, &name);
-         ++i) {
-        CpObjectText text = cp_object_part(list, name);
-        if (cp_object_layer_known(builder->layers, text)) {
-            cp_text_char(builder->out, ' ');
-            cp_object_add(builder->out, text.data, 0U, text.len);
-        }
-    }
-    cp_text_char(builder->out, ')');
-    *copied = span.end;
-    return true;
-}
-
-/* A rule area only for layers that the board does not have has no effect, and
- * KiCad does not write an empty description. */
-static bool is_empty(const Builder *builder, CpObjectText child)
-{
-    CpObjectName type = cp_object_type(child);
-    CpObjectSpan span;
-    if (type == CP_NAME_DESCR || type == CP_NAME_TAGS) {
-        return cp_object_value(child, 0U, &span) && cp_object_is(child, span, "");
-    }
-    return type == CP_NAME_ZONE && cp_object_child(child, CP_NAME_LAYERS, 0U, &span)
-        && count_layers(builder, cp_object_part(child, span)) == 0U;
 }
 
 /* Lists of the footprint that belong to the board and its schematic. */
@@ -376,19 +372,36 @@ static bool board_owns(CpObjectName name)
     }
 }
 
+/* Read the next child of the footprint: a list in its first level. */
+static bool next_child(CpObjectWalk *walk, CpObjectText footprint, CpObjectSpan *span)
+{
+    CpWalkEvent event = cp_walk_next(walk);
+    for (size_t step = 0U; step <= footprint.len && event != CP_WALK_END
+             && event != CP_WALK_BAD && (event != CP_WALK_OPEN || walk->depth != 2U); ++step) {
+        event = cp_walk_next(walk);
+    }
+    span->start = walk->token.start;
+    if (event != CP_WALK_OPEN || walk->depth != 2U || !cp_walk_skip(walk)) {
+        return false;
+    }
+    span->end = walk->token.start + 1U;
+    return true;
+}
+
 /* Find the field of the old footprint with the name of a library field. */
 static bool old_property(const Builder *builder, CpObjectText property)
 {
+    CpObjectWalk walk;
     CpObjectSpan name;
     CpObjectSpan span;
     CpObjectSpan other;
     if (!cp_object_value(property, 0U, &name)) {
         return false;
     }
-    for (size_t i = 0U; i <= builder->old.len
-             && cp_object_child(builder->old, CP_NAME_PROPERTY, i, &span); ++i) {
+    cp_walk_init(&walk, builder->old);
+    for (size_t i = 0U; i <= builder->old.len && next_child(&walk, builder->old, &span); ++i) {
         CpObjectText old = cp_object_part(builder->old, span);
-        if (cp_object_value(old, 0U, &other)
+        if (cp_object_type(old) == CP_NAME_PROPERTY && cp_object_value(old, 0U, &other)
             && cp_object_same(cp_object_part(old, other), cp_object_part(property, name))) {
             return true;
         }
@@ -407,57 +420,66 @@ static bool keeps_old(const Builder *builder, CpObjectText child)
     return (bool)(board_owns(name) && cp_object_child(builder->old, name, 0U, &span));
 }
 
-/* True for a member of a group that is_empty or a field of the board removes. */
-static bool is_dropped(const Builder *builder, CpObjectText member)
+/* Write a sorted table with the new UUIDs of the objects that a group can have. */
+static bool write_table(Builder *builder)
 {
-    CpObjectText library = builder->request->library;
+    CpText *out = builder->out;
     CpObjectWalk walk;
+    CpObjectSpan span;
     CpObjectSpan uuid;
-    cp_walk_init(&walk, library);
-    for (size_t step = 0U; step <= library.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
-        CpObjectSpan span = {walk.token.start, 0U};
-        if (event == CP_WALK_END || event == CP_WALK_BAD) {
-            break;
-        }
-        if (event != CP_WALK_OPEN || walk.depth != 2U || !cp_walk_skip(&walk)) {
-            continue;
-        }
-        span.end = walk.token.start + 1U;
-        CpObjectText child = cp_object_part(library, span);
+    size_t start = out->len;
+    cp_walk_init(&walk, builder->library);
+    for (size_t i = 0U; i <= builder->library.len
+             && next_child(&walk, builder->library, &span); ++i) {
+        CpObjectText child = cp_object_part(builder->library, span);
         if (cp_object_child_value(child, CP_NAME_UUID, 0U, &uuid)
-            && cp_object_same(cp_object_part(child, uuid), member)) {
-            return is_empty(builder, child) || keeps_old(builder, child);
+            && !keeps_old(builder, child)) {
+            cp_text_char(out, ' ');
+            add_uuid(builder, cp_object_part(child, uuid), 0U);
         }
     }
-    return false;
+    if (out->failed) {
+        return false;
+    }
+    builder->table = out->data + start;
+    builder->table_count = (out->len - start) / (size_t)CP_OBJECT_UUID_RECORD;
+    cp_object_uuids_sort(out->data + start, builder->table_count);
+    return true;
 }
 
-/* Copy the members of a group that the new footprint has. */
+/* Copy the members of a group that the new footprint has, in the order of their
+ * new UUIDs. */
 static bool copy_members(Builder *builder, CpObjectText group, CpObjectWalk *walk,
                          size_t *copied)
 {
-    CpObjectSpan span = {walk->token.start, 0U};
-    CpObjectSpan name;
-    size_t kept = 0U;
-    if (!cp_walk_skip(walk)) {
+    CpText *out = builder->out;
+    copy_part(builder, group, *copied, walk->token.start);
+    cp_text_add(out, "(members");
+    size_t start = out->len;
+    CpWalkEvent event = cp_walk_next(walk);
+    for (size_t step = 0U; step <= group.len && event == CP_WALK_VALUE; ++step) {
+        CpObjectSpan name = {walk->token.start, walk->token.start + walk->token.len};
+        size_t record = out->len;
+        cp_text_char(out, ' ');
+        add_uuid(builder, cp_object_part(group, name), 0U);
+        if (!out->failed
+            && cp_object_uuids_count(builder->table, builder->table_count,
+                                     out->data + record) != 1U) {
+            out->len = record;
+        }
+        event = cp_walk_next(walk);
+    }
+    if (event != CP_WALK_CLOSE) {
         return incomplete(builder);
     }
-    span.end = walk->token.start + 1U;
-    CpObjectText list = cp_object_part(group, span);
-    copy_part(builder, group, *copied, span.start);
-    cp_text_add(builder->out, "(members");
-    for (size_t i = 0U; i <= list.len && cp_object_value(list, i, &name); ++i) {
-        CpObjectText member = cp_object_part(list, name);
-        if (!is_dropped(builder, member)) {
-            cp_text_char(builder->out, ' ');
-            add_uuid(builder, member, 0U);
-            kept++;
-        }
+    if (!out->failed) {
+        cp_object_uuids_sort(out->data + start,
+                             (out->len - start) / (size_t)CP_OBJECT_UUID_RECORD);
     }
-    cp_text_char(builder->out, ')');
-    *copied = span.end;
-    return kept > 0U ? true : refuse(builder->error, "invalid_footprint",
+    bool empty = (bool)(out->len == start);
+    cp_text_char(out, ')');
+    *copied = walk->token.start + 1U;
+    return !empty ? true : refuse(builder->error, "invalid_footprint",
         "A group of the library footprint has no member that this board can use.");
 }
 
@@ -470,7 +492,7 @@ static bool copy_child(Builder *builder, CpObjectText child)
     bool linked = (bool)(type != CP_NAME_PAD);
     CpObjectWalk walk;
     cp_text_add(builder->out, "\n\t\t");
-    if (!has_uuid(type)) {
+    if (!has_uuid(type) || is_filter(child)) {
         copy_part(builder, child, 0U, child.len);
         return true;
     }
@@ -495,11 +517,6 @@ static bool copy_child(Builder *builder, CpObjectText child)
             && !copy_pad_list(builder, child, &walk, &copied, &linked)) {
             return false;
         }
-        if (event == CP_WALK_OPEN && walk.depth == 2U && type == CP_NAME_ZONE
-            && walk.names[2] == CP_NAME_LAYERS
-            && !copy_zone_layers(builder, child, &walk, &copied)) {
-            return false;
-        }
         if (event == CP_WALK_OPEN && walk.depth == 2U && type == CP_NAME_GROUP
             && walk.names[2] == CP_NAME_MEMBERS
             && !copy_members(builder, child, &walk, &copied)) {
@@ -508,7 +525,7 @@ static bool copy_child(Builder *builder, CpObjectText child)
         if (event == CP_WALK_VALUE && walk.names[walk.depth] == CP_NAME_UUID) {
             CpObjectSpan value = {start, start + walk.token.len};
             copy_part(builder, child, copied, start);
-            add_uuid(builder, cp_object_part(child, value), 0U);
+            add_own_uuid(builder, cp_object_part(child, value));
             copied = value.end;
         }
     }
@@ -561,7 +578,7 @@ static void add_attributes(Builder *builder)
                                                 true, false, true, false};
     bool found = false;
     for (size_t i = 0U; i < (size_t)ATTRIBUTES; ++i) {
-        if (has_word(from_board[i] ? builder->old : builder->request->library, words[i])) {
+        if (has_word(from_board[i] ? builder->old : builder->library, words[i])) {
             cp_text_add(builder->out, found ? " " : "\n\t\t(attr ");
             cp_text_add(builder->out, words[i]);
             found = true;
@@ -574,7 +591,7 @@ static void add_attributes(Builder *builder)
  * and the nets of the old pads. */
 static bool build(Builder *builder, CpObjectText uuid)
 {
-    CpObjectText library = builder->request->library;
+    CpObjectText library = builder->library;
     CpObjectWalk walk;
     CpObjectSpan span;
     cp_text_add(builder->out, "(footprint ");
@@ -587,32 +604,15 @@ static bool build(Builder *builder, CpObjectText uuid)
     cp_text_add(builder->out, ")\n\t\t(at 0 0)");
     add_attributes(builder);
     cp_walk_init(&walk, library);
-    for (size_t step = 0U; step <= library.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
-        if (event == CP_WALK_END) {
-            cp_text_add(builder->out, "\n\t)");
-            return true;
-        }
-        if (event == CP_WALK_BAD) {
-            break;
-        }
-        if (event != CP_WALK_OPEN || walk.depth != 2U) {
-            continue;
-        }
-        CpObjectName name = walk.names[2];
-        span.start = walk.token.start;
-        if (!cp_walk_skip(&walk)) {
-            break;
-        }
-        span.end = walk.token.start + 1U;
+    for (size_t i = 0U; i <= library.len && next_child(&walk, library, &span); ++i) {
         CpObjectText child = cp_object_part(library, span);
-        if (!is_header(name) && !is_empty(builder, child) && !keeps_old(builder, child)
+        if (!is_header(cp_object_type(child)) && !keeps_old(builder, child)
             && !copy_child(builder, child)) {
             return false;
         }
     }
-    return refuse(builder->error, "invalid_footprint",
-                  "The library footprint is not a complete KiCad footprint.");
+    cp_text_add(builder->out, "\n\t)");
+    return true;
 }
 
 /* KiCad writes these lists in this order after the position. The filter field
@@ -640,36 +640,22 @@ static bool in_header(CpObjectName name)
     return false;
 }
 
-static bool is_filter(CpObjectText child)
+/* Copy all lists of the footprint with this name. filters selects the filter field
+ * or the other fields. */
+static void add_named(const Builder *builder, CpObjectText footprint, CpObjectName name,
+                      bool filters)
 {
-    CpObjectSpan name;
-    return (bool)(cp_object_value(child, 0U, &name)
-                  && cp_object_is(child, name, "ki_fp_filters"));
-}
-
-/* Copy all lists of the footprint for one place in the order of KiCad. */
-static void add_lists(const Builder *builder, CpObjectText footprint, size_t place)
-{
+    CpObjectWalk walk;
     CpObjectSpan span;
-    for (size_t i = 0U; i <= footprint.len
-             && cp_object_child(footprint, header_lists[place], i, &span); ++i) {
+    cp_walk_init(&walk, footprint);
+    for (size_t i = 0U; i <= footprint.len && next_child(&walk, footprint, &span); ++i) {
         CpObjectText child = cp_object_part(footprint, span);
-        if (header_lists[place] == CP_NAME_PROPERTY
-            && is_filter(child) != (place == (size_t)FILTER_FIELD)) {
+        if (cp_object_type(child) != name
+            || (name == CP_NAME_PROPERTY && is_filter(child) != filters)) {
             continue;
         }
         cp_text_add(builder->out, "\n\t\t");
         cp_object_add(builder->out, child.data, 0U, child.len);
-    }
-}
-
-static void add_variants(const Builder *builder)
-{
-    CpObjectSpan span;
-    for (size_t i = 0U; i <= builder->old.len
-             && cp_object_child(builder->old, CP_NAME_VARIANT, i, &span); ++i) {
-        cp_text_add(builder->out, "\n\t\t");
-        cp_object_add(builder->out, builder->old.data, span.start, span.end);
     }
 }
 
@@ -699,7 +685,7 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
         }
         if (!variants && (name == CP_NAME_EMBEDDED_FONTS || name == CP_NAME_EMBEDDED_FILES
                           || name == CP_NAME_MODEL)) {
-            add_variants(builder);
+            add_named(builder, builder->old, CP_NAME_VARIANT, false);
             variants = true;
         }
         cp_text_add(builder->out, "\n\t\t");
@@ -709,7 +695,7 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
         return false;
     }
     if (!variants) {
-        add_variants(builder);
+        add_named(builder, builder->old, CP_NAME_VARIANT, false);
     }
     cp_text_add(builder->out, "\n\t)");
     return true;
@@ -725,9 +711,9 @@ static bool join(const Builder *builder, CpObjectText moved)
     cp_object_add(builder->out, moved.data, 0U, at.end);
     for (size_t i = 0U; i < (size_t)HEADER_LISTS; ++i) {
         if (board_owns(header_lists[i])) {
-            add_lists(builder, builder->old, i);
+            add_named(builder, builder->old, header_lists[i], (bool)(i == (size_t)FILTER_FIELD));
         }
-        add_lists(builder, moved, i);
+        add_named(builder, moved, header_lists[i], (bool)(i == (size_t)FILTER_FIELD));
     }
     return add_content(builder, moved, at.end);
 }
@@ -771,15 +757,19 @@ bool cp_object_replace_footprint(CpObjectText footprint,
                                  const CpObjectLayers *layers, CpObjectPads *pads,
                                  CpText *out, CpError *error)
 {
-    Builder builder = {footprint, replacement, pads, layers, out, error, 0U};
+    Builder builder = {footprint, replacement, pads, layers, out, error, 0U,
+                       {NULL, 0U}, NULL, 0U};
     CpObjectMotion motion = {false, 0, {0, 0}, 0, 0};
     CpObjectPlace place;
     CpObjectSpan layer;
     CpObjectSpan uuid;
     size_t start = out->len;
-    if (!check_library(replacement, error)) {
+    if (!check_library(replacement, error)
+        || !cp_object_library_read(replacement->library, layers, out, error)) {
         return false;
     }
+    builder.library.data = out->data + start;
+    builder.library.len = out->len - start;
     if (cp_object_type(footprint) != CP_NAME_FOOTPRINT || !cp_object_place(footprint, &place)
         || !cp_object_child_value(footprint, CP_NAME_LAYER, 0U, &layer)
         || !cp_object_child_value(footprint, CP_NAME_UUID, 0U, &uuid)
@@ -787,10 +777,14 @@ bool cp_object_replace_footprint(CpObjectText footprint,
         return refuse(error, "object_incomplete",
             "The object is not a complete footprint with a position, a layer and a UUID.");
     }
+    if (out->failed || !write_table(&builder)) {
+        return out->failed;
+    }
+    size_t built_start = out->len;
     if (!build(&builder, cp_object_part(footprint, uuid)) || !check_pads(&builder)) {
         return false;
     }
-    CpObjectText built = {out->data + start, out->len - start};
+    CpObjectText built = {out->data + built_start, out->len - built_start};
     motion.mirror = cp_object_is(footprint, layer, "B.Cu");
     motion.angle = place.angle - (motion.mirror ? CP_OBJECT_TURN / 2 : 0);
     motion.dx = place.origin.x;

@@ -1,6 +1,7 @@
 # Compare the batches of board edits with the real KiCad. KiCad saves each result
 # again, and every object must stay the same (acceptance criteria C4 and B7).
 cmake_policy(SET CMP0054 NEW)
+cmake_policy(SET CMP0057 NEW)
 include("${SCRIPTS}/test_helpers.cmake")
 foreach(required REAL_KICAD_CLI REAL_KICAD_SHARE BATCH_EXE)
   if(NOT DEFINED ${required} OR NOT EXISTS "${${required}}")
@@ -143,6 +144,15 @@ set(part_locks ${parts})
 list(TRANSFORM part_locks REPLACE "^unlock" "lock")
 cp_batch("${source}" part-lock 62 ${locks} ${parts} ${part_locks})
 
+# The footprint 08 has a part of each type. It can turn without its image, table
+# and dimensions.
+set(rest ${locks} ${parts})
+foreach(part 1f 1c 29 2b 2d 2e 30)
+  list(APPEND rest "delete ${prefix}${part}")
+endforeach()
+cp_batch("${source}" whole-turn 40 ${rest} "rotate ${prefix}08 90 10 20")
+cp_batch("${source}" whole-half 40 ${rest} "rotate ${prefix}08 180 10 20")
+
 # KiCad writes the layers and the copper of a zone in the order of the layer
 # numbers. That is not the order from the top to the bottom on 4 copper layers.
 set(new "44444444-0000-4000-8000-0000000000")
@@ -194,34 +204,77 @@ cp_batch("${base}/inner-source.kicad_pcb" inner-set 13
   "limit solder_mask_min_width 0" "limit pad_to_paste_clearance 0"
   "rotate ${new}21 30 0 0" "lock ${new}03")
 
+# Text boxes of footprints at angles that KiCad writes with a start and an end,
+# and at other angles. They turn around the footprint, and between the forms.
+string(REGEX REPLACE "\n\\(footprint.*" "" board "${board}")
+set(edits)
+set(index 10)
+foreach(angle 0 90 180 270)
+  foreach(letters 0 90 180 270 45)
+    math(EXPR x "${index} * 10")
+    math(EXPR own "${letters} - ${angle}")
+    set(uuid "55555555-0000-4000-8000-0000000000${index}")
+    string(APPEND board "\n(footprint \"a:b\" (layer \"F.Cu\") (uuid \"${uuid}\") (at ${x} 60 ${angle}) (attr smd)
+(fp_text_box \"box\" (pts (xy 0 0) (xy 4 0) (xy 4 2) (xy 0 2)) (margins 0.1 0.1 0.1 0.1) (angle ${own})
+(layer \"F.SilkS\") (uuid \"66666666-0000-4000-8000-0000000000${index}\") (effects (font (size 1 1) (thickness 0.1)))
+(border yes) ${stroke} (knockout no)))")
+    math(EXPR way "${index} % 4")
+    if(way EQUAL 0)
+      list(APPEND edits "flip ${uuid}")
+    elseif(way EQUAL 1)
+      list(APPEND edits "rotate ${uuid} 180")
+    elseif(way EQUAL 2)
+      list(APPEND edits "rotate 66666666-0000-4000-8000-0000000000${index} 90 ${x} 60")
+    else()
+      list(APPEND edits "rotate ${uuid} 90" "flip ${uuid}")
+    endif()
+    math(EXPR index "${index} + 1")
+  endforeach()
+endforeach()
+file(WRITE "${base}/boxes-source.kicad_pcb" "${board}\n(embedded_fonts no))\n")
+cp_kicad_save("${base}/boxes-source.kicad_pcb")
+cp_batch("${base}/boxes-source.kicad_pcb" boxes 20 ${edits})
+
 # Footprints of the KiCad libraries replace small ones at each angle, on both
-# sides of the board.
+# sides of the board. Some have groups, zones, text boxes, shapes of a pad, or a
+# list with an older name.
 set(board "(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")
 (general (thickness 1.6)) (paper \"A4\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)
 (9 \"F.Adhes\" user \"F.Adhesive\") (11 \"B.Adhes\" user \"B.Adhesive\") (13 \"F.Paste\" user) (15 \"B.Paste\" user)
 (5 \"F.SilkS\" user) (7 \"B.SilkS\" user) (1 \"F.Mask\" user) (3 \"B.Mask\" user)
 (31 \"F.CrtYd\" user) (29 \"B.CrtYd\" user) (35 \"F.Fab\" user) (33 \"B.Fab\" user)) (setup)\n")
 set(edits)
-set(index 10)
+set(index 100)
 set(library "${REAL_KICAD_SHARE}/footprints")
+set(others RF_Module:Raytac_MDBT42Q Connector_Coaxial:SMA_Amphenol_901-143_Horizontal
+    Symbol:LayerMarker_4_6.35x2.54mm_TextH1mm_P1.27mm_Named_BottomMirrored
+    Connector_Hirose:Hirose_DF57H-2P-1.2V_1x02_P1.2mm_Socket
+    Mounting_Wuerth:Mounting_Wuerth_WA-SMSI-M1.6_H1mm_9774010633
+    Package_DIP:DIP-24_18.0mmx34.29mm_W15.24mm Package_BGA:TFBGA-265_14x14mm_Layout17x17_P0.8mm
+    Connector_Coaxial:LEMO-EPL.00.250.NTN)
 foreach(name Resistor_SMD:R_0603_1608Metric Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal
     Package_SO:SOIC-8_3.9x4.9mm_P1.27mm LED_SMD:LED_0603_1608Metric
     Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical
     Package_DFN_QFN:QFN-16-1EP_3x3mm_P0.5mm_EP1.75x1.75mm
-    Package_SON:Texas_S-PDSO-N12 RF_Module:ESP32-WROOM-32 Fuse:Fuse_1206_3216Metric)
+    Package_SON:Texas_S-PDSO-N12 RF_Module:ESP32-WROOM-32 Fuse:Fuse_1206_3216Metric
+    ${others})
   string(REPLACE ":" ".pretty/" file "${name}")
   if(NOT EXISTS "${library}/${file}.kicad_mod")
     message(FATAL_ERROR "The KiCad library has no ${name}")
   endif()
   foreach(angle 0 90 180 270)
     foreach(side top back)
-      set(uuid "33333333-0000-4000-8000-0000000000${index}")
-      math(EXPR x "${index} * 25")
+      set(uuid "33333333-0000-4000-8000-000000000${index}")
+      math(EXPR x "(${index} - 100) * 14 + 20")
       string(APPEND board "(footprint \"old:R\" (layer \"F.Cu\") (uuid \"${uuid}\") (at ${x} 50)
-(property \"Reference\" \"R${index}\" (at 0 -2 0) (layer \"F.SilkS\") (uuid \"33333333-0001-4000-8000-0000000000${index}\")
- (effects (font (size 1 1) (thickness 0.15)) (justify left)))
-(pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"A${index}\"))
-(pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"B${index}\")))\n")
+(property \"Reference\" \"R${index}\" (at 0 -2 0) (layer \"F.SilkS\") (uuid \"33333333-0001-4000-8000-000000000${index}\")
+ (effects (font (size 1 1) (thickness 0.15)) (justify left)))")
+      # A replacement keeps all nets, and some of the others have no pads.
+      if(NOT name IN_LIST others)
+        string(APPEND board "(pad \"1\" smd rect (at -1 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"A${index}\"))
+(pad \"2\" smd rect (at 1 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net \"B${index}\"))")
+      endif()
+      string(APPEND board ")\n")
       list(APPEND edits "turnto ${uuid} ${angle}")
       if(side STREQUAL "back")
         list(APPEND edits "flip ${uuid}")
@@ -233,9 +286,9 @@ foreach(name Resistor_SMD:R_0603_1608Metric Resistor_THT:R_Axial_DIN0207_L6.3mm_
 endforeach()
 file(WRITE "${base}/parts-source.kicad_pcb" "${board})\n")
 cp_kicad_save("${base}/parts-source.kicad_pcb")
-cp_batch("${base}/parts-source.kicad_pcb" parts 150 ${edits})
+cp_batch("${base}/parts-source.kicad_pcb" parts 255 ${edits})
 file(READ "${base}/parts.kicad_pcb" text)
-foreach(net A10 B10 A73 B73)
+foreach(net A100 B100 A163 B163)
   string(FIND "${text}" "(net \"${net}\")" place)
   if(place EQUAL -1)
     message(FATAL_ERROR "The replacement lost the net ${net}")

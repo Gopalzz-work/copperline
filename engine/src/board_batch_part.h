@@ -35,7 +35,23 @@ typedef struct {
     CpBatchSurvey survey;
     size_t edit;
     CpError *error;
+    /* One more than the number of edits that changed the lock of a group. */
+    size_t locks;
+    bool deleted;
 } CpBatchPlanner;
+
+/* The object of one edit. top is the text of the object on the board. part is
+ * the text or graphic in a footprint that the edit names, or the complete
+ * object. */
+typedef struct {
+    CpBatchPatch *patch;
+    CpObjectText top;
+    CpObjectSpan part;
+    bool nested;
+    size_t old_start;
+    size_t old_len;
+    CpObjectPlace place;
+} CpBatchTarget;
 
 bool cp_batch_refuse(CpError *error, const char *reason, const char *message);
 
@@ -46,6 +62,30 @@ bool cp_batch_collect(CpBatchPlanner *planner);
 /* Read the board one time and find all keys. */
 bool cp_batch_survey(CpBatchPlanner *planner);
 CpBatchKey *cp_batch_find(CpBoardBatch *batch, const char *value, bool net);
+/* token is a value of the board. */
+CpBatchKey *cp_batch_find_token(CpBoardBatch *batch, CpObjectText token, bool net);
+void cp_batch_key_init(CpBatchKey *key, CpObjectText value, bool net);
+/* Sort the keys and remove repeated ones. */
+void cp_batch_sort_keys(CpBoardBatch *batch);
+
+/* Find the groups of all keys. */
+bool cp_batch_survey_groups(CpBatchPlanner *planner);
+/* Refuse an object of the board in a locked group or a tuning pattern. */
+bool cp_batch_check_groups(CpBatchPlanner *planner, CpObjectText object);
+/* After all edits: remove the deleted objects from their groups. A group without
+ * members is deleted too, and leaves its own groups. */
+bool cp_batch_leave_groups(CpBatchPlanner *planner);
+
+/* The change of the object at this position of the board, or NULL. */
+CpBatchPatch *cp_batch_patch_at(CpBoardBatch *batch, size_t start);
+/* The current text of the object at a position of the board. */
+bool cp_batch_current(CpBatchPlanner *planner, size_t start, CpBatchTarget *target);
+/* Start a new text in the memory, and record it as the change of the object. */
+size_t cp_batch_begin(CpBoardBatch *batch);
+bool cp_batch_store(CpBatchPlanner *planner, const CpBatchTarget *target, size_t start);
+/* Refuse the edit and name the object that prevents it. */
+bool cp_batch_conflict(CpBatchPlanner *planner, CpObjectText object, const char *reason,
+                       const char *message);
 
 /* Run one edit and record its changes. */
 bool cp_batch_edit(CpBatchPlanner *planner, const CpBoardOp *edit);
