@@ -2,6 +2,7 @@
 #include "gerber_macro.h"
 #include "status.h"
 #include "text.h"
+#include <math.h>
 
 enum {
     NAME_CAP = 256
@@ -47,8 +48,8 @@ typedef struct {
 /* The coordinates of one operation in nanometres. */
 typedef struct {
     CpGerberPoint to;
-    int32_t i;
-    int32_t j;
+    double i;
+    double j;
     int code;
 } Operation;
 
@@ -609,14 +610,14 @@ static bool add_segment(Reader *r, const Operation *op)
     CpGerberArc arc;
     arc.start = r->at;
     arc.end = op->to;
-    arc.center_x = (double)r->at.x + (double)op->i;
-    arc.center_y = (double)r->at.y + (double)op->j;
+    arc.center_x = (double)r->at.x + op->i;
+    arc.center_y = (double)r->at.y + op->j;
     arc.clockwise = (bool)(r->mode == 2);
     arc.full = (bool)(r->at.x == op->to.x && r->at.y == op->to.y);
     if (!r->multi_quadrant) {
         return unknown(r, "An arc uses the single quadrant mode.");
     }
-    if (op->i == 0 && op->j == 0) {
+    if (!(fabs(op->i) > 0.0) && !(fabs(op->j) > 0.0)) {
         return bad(r, "An arc has no radius.");
     }
     return stored(r, cp_gerber_add_arc(r->store, &arc));
@@ -684,14 +685,14 @@ static bool operate(Reader *r, const Operation *op)
     return r->region ? bad(r, "A region has a flash.") : flash(r, op->to);
 }
 
-/* Convert a coordinate to nanometres. */
-static bool scaled(const Reader *r, int64_t value, int32_t *out)
+/* Convert a number of a coordinate to nanometres or to 0.000001 inch. */
+static double scaled(const Reader *r, int64_t value)
 {
     double unit = 1.0;
     for (unsigned i = r->decimals; i < 6U; ++i) {
         unit *= 10.0;
     }
-    return cp_gerber_to_nm((double)value * unit, r->inches, out);
+    return (double)value * unit;
 }
 
 static bool coordinate(Reader *r, const char *text, size_t len, size_t *pos,
@@ -699,17 +700,19 @@ static bool coordinate(Reader *r, const char *text, size_t len, size_t *pos,
 {
     char axis = text[*pos];
     int64_t value = 0;
-    int32_t *target = NULL;
     (*pos)++;
-    if (axis == 'X') {
-        target = &op->to.x;
-    } else if (axis == 'Y') {
-        target = &op->to.y;
+    bool ok = whole(text, len, pos, &value);
+    double number = scaled(r, value);
+    if (axis == 'X' || axis == 'Y') {
+        ok = (bool)(ok && cp_gerber_to_nm(number, r->inches, axis == 'X' ? &op->to.x : &op->to.y));
     } else {
-        target = axis == 'I' ? &op->i : &op->j;
+        /* The middle of an arc that is almost straight is far away. */
+        double offset = round(r->inches ? number * 25.4 : number);
+        ok = (bool)(ok && fabs(offset) <= CP_GERBER_MAX_RADIUS);
+        op->i = axis == 'I' ? offset : op->i;
+        op->j = axis == 'J' ? offset : op->j;
     }
-    return whole(text, len, pos, &value) && scaled(r, value, target)
-        ? true : bad(r, "A coordinate is not valid or is above 1 m.");
+    return ok ? true : bad(r, "A coordinate is not valid or is above 1 m.");
 }
 
 static bool select_aperture(Reader *r, int64_t number)
@@ -765,7 +768,7 @@ static bool function_code(Reader *r, const Statement *s)
 {
     const char *text = r->text + s->start;
     size_t pos = 0U;
-    Operation op = {r->at, 0, 0, 0};
+    Operation op = {r->at, 0.0, 0.0, 0};
     bool moved = false;
     while (pos < s->len) {
         char c = text[pos];

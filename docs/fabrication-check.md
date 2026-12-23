@@ -113,7 +113,7 @@ Copperline uses only the profile that you give. A limit without a value is NOT C
 
 The JLCPCB profile is for boards with 2, 4 and 6 to 32 layers, and with 1 oz or 2 oz of outer copper. The page has no values for 3 and 5 layers. Copperline does not check boards with one layer, or the 2-layer boards with thicker copper.
 
-The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile.
+The two legend limits of this profile are only advice, because a thin or near legend line does not change the circuit. To make them failures, change `recommended` to `min` in the rows `silk_line_width` and `silk_clearance` of your profile. The maintainer has not decided this choice yet.
 
 A limit can have these members:
 
@@ -134,7 +134,7 @@ A distance between two objects and the ring of a hole can only have `min` and `r
 | --- | --- |
 | `board_length`, `board_width` | The longer and the shorter side of the outline |
 | `board_thickness` | The thickness in the job file |
-| `track_width` | Width of each track and arc. The thin lines that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. |
+| `track_width` | Width of each track and arc. The thin lines and arcs that KiCad writes along the sides of a filled drawing are a part of its area and are not measured. At a filled polygon that crosses itself, a side can be outside of the area. Such a side is thin copper and is measured. |
 | `clearance` | Distance between copper of different nets on one layer |
 | `hole_size`, `npth_hole_size` | Diameter of a hole with and without plating |
 | `slot_width`, `npth_slot_width` | Width of a slot with and without plating |
@@ -248,7 +248,7 @@ For `probe`, a test pad, a plated pad or a via of the net must be at least as la
 | `bom_field_empty` | A necessary field of the BOM is empty. | Complete the field in the schematic, then export the BOM again. |
 | `bom_footprint` | The BOM and the placement file have different footprints for this part. | Export the complete package again from the approved board. |
 | `bom_quantity` | The quantity of the BOM row is not the number of its references. | Export the BOM again. |
-| `no_test_access` | No open test pad, plated pad or via of this net is large enough for a probe. | Add a test point, or record another method that finds the fault. |
+| `no_test_access` | No open test pad, plated pad or via of this net is large enough for a probe, or the package does not have the net. | Add a test point, or record another method that finds the fault. |
 | `below_limit` | The value is below the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
 | `above_limit` | The value is above the limit of the fabrication profile. | Change the board, or use a profile of a process that can make it. |
 | `not_offered` | The fabrication profile does not offer this value. | Change the board, or use a profile of a process that can make it. |
@@ -320,6 +320,7 @@ The check does not find these faults:
 - **Text, filled shapes and target marks on the outline layer:** they give failures, also in a good package. A dashed line does too.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
 - **Curves and round corners of the outline:** a difference of less than 0.0075 mm is not found, and at large curves not one of less than 1/800 of the radius. A straight line is compared with a step of 0.0015 mm. A circle or an arc of the board is compared at some of its points.
+- **Arcs of tracks that are almost straight:** KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than 0.1 degrees, as a straight line. The check accepts the line when it is at most 0.05 mm away from the arc of the board. A line that is farther away gives `track_missing`.
 - **Vias without a setting:** when the board does not say if the mask covers its vias, a via with an opening and a via without one are both correct.
 - **Other fields of the netlist and the job file:** the check does not compare the size, the rotation, the mask code and the name of a pad in the netlist. In the job file, it does not compare the board size, the design rules and the materials.
 - **Free pad shapes with a negative margin:** the opening can be smaller by up to three times the margin, because a corner with a small angle goes back more than the margin.

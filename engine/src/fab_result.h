@@ -50,7 +50,7 @@ typedef enum {
 } CpFabCheckId;
 
 enum {
-    CP_FAB_MAX_FINDINGS = 512,
+    CP_FAB_MAX_FINDINGS = 1024,
     CP_FAB_CHECK_FINDINGS = 8,
     /* A person must examine each unknown rotation, so list more of them. */
     CP_FAB_ROTATION_FINDINGS = 128,
@@ -136,6 +136,8 @@ typedef enum {
 typedef struct {
     CpFabCheckId check;
     CpFabCode code;
+    /* The object is not examined. Without this, the finding is a failure. */
+    bool open;
     char object[CP_FAB_OBJECT_CAP];
     char other[CP_FAB_OBJECT_CAP];
     /* A position in a file is first relative to the origin of the file. */
@@ -157,6 +159,7 @@ typedef struct {
     size_t skipped;
     size_t advised;
     size_t listed;
+    size_t listed_open;
     CpFabCode reason;
     char reason_object[CP_FAB_OBJECT_CAP];
     bool has_least;

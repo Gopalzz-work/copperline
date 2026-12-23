@@ -148,12 +148,13 @@ void cp_fab_text(char out[CP_FAB_OBJECT_CAP], const char *text)
 static void list_finding(CpFabResults *results, const CpFabFinding *finding)
 {
     CpFabCheckResult *check = &results->checks[finding->check];
+    size_t *listed = finding->open ? &check->listed_open : &check->listed;
     size_t most = finding->check == CP_FAB_ROTATION ? (size_t)CP_FAB_ROTATION_FINDINGS
         : (size_t)CP_FAB_CHECK_FINDINGS;
-    if (check->listed < most && results->finding_count < (size_t)CP_FAB_MAX_FINDINGS) {
+    if (*listed < most && results->finding_count < (size_t)CP_FAB_MAX_FINDINGS) {
         results->findings[results->finding_count] = *finding;
         results->finding_count++;
-        check->listed++;
+        (*listed)++;
     }
 }
 
@@ -169,7 +170,9 @@ void cp_fab_skip(CpFabResults *results, const CpFabFinding *finding)
     results->checks[finding->check].run = true;
     results->checks[finding->check].skipped++;
     cp_fab_block(results, finding->check, finding->code, finding->object);
-    list_finding(results, finding);
+    CpFabFinding item = *finding;
+    item.open = true;
+    list_finding(results, &item);
 }
 
 void cp_fab_block(CpFabResults *results, CpFabCheckId check, CpFabCode reason,

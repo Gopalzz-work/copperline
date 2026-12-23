@@ -29,6 +29,8 @@ enum {
 };
 
 #define CP_GERBER_NO_OBJECT UINT32_MAX
+/* The largest part of the distance to the middle of an arc: 1 km. */
+#define CP_GERBER_MAX_RADIUS 1.0e12
 
 typedef struct {
     int32_t x;

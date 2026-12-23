@@ -77,55 +77,41 @@ static double round_radius(const CpBoardCopper *copper)
     return copper->outline == CP_BOARD_OUTLINE_ROUNDRECT ? least * copper->round_ratio : 0.0;
 }
 
-/* One round spot of a pad before the rotation, relative to its middle. */
-typedef struct {
-    double x;
-    double y;
-    double radius;
-} Spot;
-
-typedef struct {
-    double left;
-    double right;
-    double top;
-    double bottom;
-} Reach;
-
-/* Make the box larger by a spot of the turned pad. */
-static void reach_spot(Reach *reach, const Spot *spot, double turn)
+/* How far a pad with cut corners reaches from its middle in one direction before
+ * its rotation. A corner without a cut is a quarter of a circle. It reaches
+ * farther than its two ends only in the directions of its own quarter. */
+static double cut_reach(const CpBoardCopper *copper, CpFabLocal direction)
 {
-    double x = spot->x * cos(turn) + spot->y * sin(turn);
-    double y = spot->y * cos(turn) - spot->x * sin(turn);
-    reach->left = fmin(reach->left, x - spot->radius);
-    reach->right = fmax(reach->right, x + spot->radius);
-    reach->top = fmin(reach->top, y - spot->radius);
-    reach->bottom = fmax(reach->bottom, y + spot->radius);
-}
-
-/* The box of a pad with cut corners. A cut corner has two points, and each other
- * corner is round or has one point. */
-static CpBoardBox cut_box(const CpBoardCopper *copper, double angle)
-{
-    double turn = angle * PI / 180.0;
     double width = (double)copper->size.x / 2.0;
     double height = (double)copper->size.y / 2.0;
     double radius = round_radius(copper);
     double chamfer = copper->chamfer_ratio * 2.0 * fmin(width, height);
-    Reach reach = {0.0, 0.0, 0.0, 0.0};
+    double reach = 0.0;
     for (size_t i = 0U; i < 4U; ++i) {
         bool cut = (bool)((copper->chamfer & corner_cuts[i]) != 0U);
-        double x = corner_signs[i].x;
-        double y = corner_signs[i].y;
-        const Spot round = {x * (width - radius), y * (height - radius), radius};
-        const Spot first = {x * (width - chamfer), y * height, 0.0};
-        const Spot second = {x * width, y * (height - chamfer), 0.0};
-        reach_spot(&reach, cut ? &first : &round, turn);
-        reach_spot(&reach, cut ? &second : &round, turn);
+        double back = cut ? chamfer : radius;
+        double x = direction.x * corner_signs[i].x;
+        double y = direction.y * corner_signs[i].y;
+        reach = fmax(reach, x * (width - back) + y * height);
+        reach = fmax(reach, x * width + y * (height - back));
+        if (!cut && x > 0.0 && y > 0.0) {
+            reach = fmax(reach, x * (width - radius) + y * (height - radius) + radius);
+        }
     }
+    return reach;
+}
+
+static CpBoardBox cut_box(const CpBoardCopper *copper, double angle)
+{
+    double turn = angle * PI / 180.0;
+    const CpFabLocal right = {cos(turn), sin(turn)};
+    const CpFabLocal left = {-right.x, -right.y};
+    const CpFabLocal down = {-right.y, right.x};
+    const CpFabLocal up = {right.y, -right.x};
     double x = (double)copper->center.x;
     double y = (double)copper->center.y;
-    CpBoardBox box = {{cp_fab_nm(x + reach.left), cp_fab_nm(y + reach.top)},
-                      {cp_fab_nm(x + reach.right), cp_fab_nm(y + reach.bottom)}};
+    CpBoardBox box = {{cp_fab_nm(x - cut_reach(copper, left)), cp_fab_nm(y - cut_reach(copper, up))},
+                      {cp_fab_nm(x + cut_reach(copper, right)), cp_fab_nm(y + cut_reach(copper, down))}};
     return box;
 }
 

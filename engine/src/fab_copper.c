@@ -3,8 +3,13 @@
 #include <math.h>
 
 enum {
-    ARC_STEP_NM = 1000
+    ARC_STEP_NM = 1000,
+    STRAIGHT_NM = 50000
 };
+
+/* Eight times a radius of 1 m. The height of an arc is about its chord times its
+ * chord, divided by eight times its radius. */
+#define LARGE_RADIUS_8 8.0e9
 
 /* The comparison of one layer. */
 typedef struct {
@@ -158,10 +163,24 @@ static void check_net(const Compare *c, uint32_t object, CpBoardText net, CpBoar
     }
 }
 
+/* KiCad writes an arc with a radius of more than 1.07 m, or an angle of less than
+ * 0.1 degrees, as a straight line. A line that is far from the arc is a difference. */
+static bool almost_straight(const CpBoardSegment *track)
+{
+    double ax = (double)track->mid.x - (double)track->start.x;
+    double ay = (double)track->mid.y - (double)track->start.y;
+    double bx = (double)track->end.x - (double)track->start.x;
+    double by = (double)track->end.y - (double)track->start.y;
+    double chord = hypot(bx, by);
+    double height = fmin(chord * chord / LARGE_RADIUS_8, (double)STRAIGHT_NM);
+    height = fmax(height, (double)ARC_STEP_NM);
+    return (bool)(hypot(ax, ay) < chord && fabs(ax * by - ay * bx) <= height * chord);
+}
+
 static bool same_track(const Compare *c, const CpBoardSegment *track, uint32_t object)
 {
     const CpGerberObject *drawn = &c->work->store.objects[object];
-    if (!track->arc) {
+    if (!track->arc || drawn->kind == CP_GERBER_LINE) {
         return (bool)(drawn->kind == CP_GERBER_LINE);
     }
     CpGerberPoint mid = to_gerber(c, track->mid);
@@ -173,13 +192,10 @@ static bool same_track(const Compare *c, const CpBoardSegment *track, uint32_t o
                   && gap <= (double)ARC_STEP_NM - (double)track->width / 2.0);
 }
 
-static bool track_in_file(const Compare *c, const CpBoardSegment *track)
+static bool find_track(const Compare *c, const CpBoardSegment *track, const Key *key)
 {
-    CpGerberPoint start = to_gerber(c, track->start);
-    Key key = track->arc ? arc_key(start, track->width)
-        : line_key(start, to_gerber(c, track->end), track->width);
-    size_t slot = hash_key(&key);
-    uint32_t object = next_object(c, &key, &slot);
+    size_t slot = hash_key(key);
+    uint32_t object = next_object(c, key, &slot);
     bool found = false;
     while (object != CP_GERBER_NO_OBJECT) {
         if (same_track(c, track, object)) {
@@ -187,9 +203,20 @@ static bool track_in_file(const Compare *c, const CpBoardSegment *track)
             found = true;
             check_net(c, object, track->net_name, track->start);
         }
-        object = next_object(c, &key, &slot);
+        object = next_object(c, key, &slot);
     }
     return found;
+}
+
+static bool track_in_file(const Compare *c, const CpBoardSegment *track)
+{
+    CpGerberPoint start = to_gerber(c, track->start);
+    Key line = line_key(start, to_gerber(c, track->end), track->width);
+    Key arc = arc_key(start, track->width);
+    if (track->arc && find_track(c, track, &arc)) {
+        return true;
+    }
+    return (bool)((!track->arc || almost_straight(track)) && find_track(c, track, &line));
 }
 
 static void compare_tracks(const Compare *c)

@@ -170,6 +170,20 @@ static void test_draws(void)
           "full circle");
     distance(-3, 0, 0.9, "full circle");
     distance(0, 0, 1.9, "inside of a full circle");
+    /* An arc that is almost straight has a middle at 2 m. Its height is 0.00625 mm. */
+    check(gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX0Y0D02*\nG03*\nX10000000Y0I5000000J2000000000D01*\n"),
+          "almost straight arc");
+    distance(5, -0.5, 0.39375, "almost straight arc");
+    check(!gerber_body("%ADD10C,0.2*%\nD10*\nG75*\nX0Y0D02*\nG03*\nX10000000Y0I5000000J1000000000001D01*\n"),
+          "arc with a middle at more than 1 km");
+    /* The middle of the arc is not exact: 2 mm from one end and 3 mm from the other. */
+    static const char *const uneven[] = {
+        "%ADD10C,0.2*%\nD10*\nG75*\nX2000000Y0D02*\nG03*\nX0Y3000000I-2000000J0D01*\n",
+        "%ADD10C,0.2*%\nD10*\nG75*\nX0Y3000000D02*\nG02*\nX2000000Y0I0J-3000000D01*\n"};
+    for (size_t i = 0U; i < sizeof uneven / sizeof uneven[0]; ++i) {
+        check(gerber_body(uneven[i]), "uneven arc");
+        distance(2.5 * sqrt(0.5), 2.5 * sqrt(0.5), -0.1, "uneven arc");
+    }
     check(gerber_body("G36*\nX0Y0D02*\nX4000000D01*\nY3000000D01*\nX0D01*\nY0D01*\nG37*\n"), "region");
     check(store.objects[0].kind == CP_GERBER_REGION, "kind of a region");
     distance(2, 1, -1, "inside of a region");

@@ -34,7 +34,7 @@ static void write_failures(CpJsonWriter *w, const CpFabResults *results)
     cp_json_write_array(w, "failures");
     for (size_t i = 0U; i < results->finding_count; ++i) {
         const CpFabFinding *finding = &results->findings[i];
-        if (finding->code < CP_FAB_NOT_RUN) {
+        if (!finding->open) {
             write_finding(w, finding);
             listed++;
         }
@@ -52,7 +52,7 @@ static void write_open_items(CpJsonWriter *w, const CpFabResults *results, CpFab
     cp_json_write_array(w, "items");
     for (size_t i = 0U; i < results->finding_count; ++i) {
         const CpFabFinding *finding = &results->findings[i];
-        if (finding->check == check && finding->code >= CP_FAB_NOT_RUN) {
+        if (finding->check == check && finding->open) {
             cp_json_write_object(w, NULL);
             cp_json_write_text(w, "object", finding->object);
             cp_json_write_optional(w, "other", finding->other);

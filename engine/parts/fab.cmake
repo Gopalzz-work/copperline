@@ -111,6 +111,9 @@ copperline_part(fab
   CASE installed_fab_rotation
     SCRIPT engine/tests/case_fab_rotation.cmake
     TIMEOUT 60
+  CASE installed_fab_arcs
+    SCRIPT engine/tests/case_fab_arcs.cmake
+    TIMEOUT 60
   CASE installed_fab_round
     SCRIPT engine/tests/case_fab_round.cmake
     TIMEOUT 60

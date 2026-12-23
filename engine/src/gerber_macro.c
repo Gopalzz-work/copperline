@@ -612,12 +612,13 @@ bool cp_gerber_add_arc(CpGerberStore *store, const CpGerberArc *arc)
     double from_x = (double)arc->start.x - arc->center_x;
     double from_y = (double)arc->start.y - arc->center_y;
     double radius = hypot(from_x, from_y);
-    if (!(radius > 0.0) || !(radius <= (double)CP_GERBER_MAX_NM)) {
+    if (!(radius > 0.0) || !(radius <= 2.0 * CP_GERBER_MAX_RADIUS)) {
         return false;
     }
+    double to_x = (double)arc->end.x - arc->center_x;
+    double to_y = (double)arc->end.y - arc->center_y;
     double begin = atan2(from_y, from_x);
-    double end = atan2((double)arc->end.y - arc->center_y,
-                       (double)arc->end.x - arc->center_x);
+    double end = atan2(to_y, to_x);
     double sweep = arc->clockwise ? begin - end : end - begin;
     if (arc->full) {
         sweep = 2.0 * pi;
@@ -633,11 +634,14 @@ bool cp_gerber_add_arc(CpGerberStore *store, const CpGerberArc *arc)
     size_t count = (size_t)wanted;
     bool ok = true;
     for (size_t i = 1U; i < count && ok; ++i) {
-        double turn = sweep * (double)i / (double)count;
-        double angle = arc->clockwise ? begin - turn : begin + turn;
+        double part = (double)i / (double)count;
+        double angle = arc->clockwise ? begin - sweep * part : begin + sweep * part;
+        /* The ends can have different distances from a rounded middle. This
+         * arc is the same in both directions. */
+        double reach = radius + (hypot(to_x, to_y) - radius) * part;
         CpGerberPoint point = {0, 0};
-        ok = (bool)(cp_gerber_to_nm(arc->center_x + radius * cos(angle), false, &point.x)
-            && cp_gerber_to_nm(arc->center_y + radius * sin(angle), false, &point.y)
+        ok = (bool)(cp_gerber_to_nm(arc->center_x + reach * cos(angle), false, &point.x)
+            && cp_gerber_to_nm(arc->center_y + reach * sin(angle), false, &point.y)
             && cp_gerber_add_point(store, point));
     }
     return (bool)(ok && cp_gerber_add_point(store, arc->end));
