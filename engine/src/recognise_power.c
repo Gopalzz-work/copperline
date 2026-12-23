@@ -1,8 +1,8 @@
 #include "recognise_circuit.h"
 #include "recognise_name.h"
+#include "text.h"
 
 #include <string.h>
-#include "text.h"
 
 /* Converters, gate drivers, sense resistors, thermal pads and decoupling. */
 

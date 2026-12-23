@@ -1026,7 +1026,8 @@ static void test_high_names(void)
         {"DRVHA", "VS", true}, {"DRVHB", "VS", true}, {"DRVHC", "VS", true}, {"DRVHI", "VS", true},
         {"DH", "VS", true}, {"DHA", "VS", true}, {"DHB", "VS", true}, {"DHC", "VS", true},
         {"UG", "VS", true}, {"UGA", "VS", true}, {"UGB", "VS", true}, {"UGC", "VS", true},
-        {"SEL", "SH1", true}, {"SEL", "SH", true}, {"HGATEA", "VS", false},
+        {"SEL", "SH1", true}, {"HVG3", "VS3", true}, {"GATEH2", "VS2", true}, {"VB1", "VS1", true},
+        {"BST2", "TS2", true}, {"BOOT_A", "TS_A", true}, {"SEL", "VS1", false}, {"SEL", "SH", true}, {"HGATEA", "VS", false},
         {"HO", "OUT", true}, {"VBOOT", "BRIDGE", true}, {"SEL", "OUT", false}, {"HO", "VSENSE", false}
     };
     static char source[LINES_CAP];
@@ -1372,7 +1373,8 @@ static void test_pins(void)
         {"V_{IN+}", "1", CP_RC_PIN_SENSE_WEAK, true}, {"+VIN", "1", CP_RC_PIN_POWER_IN, true},
         {"+VIN", "1", CP_RC_PIN_SENSE_WEAK, false}, {"+", "1", CP_RC_PIN_SENSE_WEAK, true},
         {"V_{CC}", "1", CP_RC_PIN_SUPPLY, true}, {"L_{X}", "1", CP_RC_PIN_SWITCH, true},
-        {"SH1", "1", CP_RC_PIN_SWITCH, true}, {"HGA", "1", CP_RC_PIN_DRIVE, true},
+        {"SH1", "1", CP_RC_PIN_SWITCH, true}, {"LXC", "1", CP_RC_PIN_SWITCH, true},
+        {"FB_C", "1", CP_RC_PIN_FEEDBACK, true}, {"VFBB", "1", CP_RC_PIN_FEEDBACK, true}, {"HGA", "1", CP_RC_PIN_DRIVE, true},
         {"LG_B", "1", CP_RC_PIN_DRIVE, true}, {"UGATEC", "1", CP_RC_PIN_DRIVE, true},
         {"DRVLA", "1", CP_RC_PIN_DRIVE, true}, {"D_{L}", "1", CP_RC_PIN_SWITCH, false}, {"L3", "1", CP_RC_PIN_SWITCH, true},
         {"IN1", "1", CP_RC_PIN_SENSE_WEAK, false}, {"MDI[0]+", "1", CP_RC_PIN_SENSE_WEAK, false},
@@ -1383,6 +1385,27 @@ static void test_pins(void)
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         bool has = (cp_rc_name_pin(items[i].name, items[i].number) & items[i].bits) != 0U;
         check(has == items[i].has, "pin name", items[i].name);
+    }
+}
+
+/* Each output of a gate driver can have a number or a letter for its channel. */
+static void test_channels(void)
+{
+    static const char *const outputs[] = {
+        "HO", "LO", "HG", "LG", "UGATE", "LGATE", "HGATE", "DRVH", "DRVL", "TG", "BG", "GH", "GL",
+        "GATE", "HDRV", "LDRV", "GATEH", "GATEL", "DH", "DL", "UG", "GDRV", "GDR", "GD", "NDRV",
+        "PDRV", "NGATE", "PGATE", "DRV", "HIDRV", "LODRV", "HVG", "LVG", "GON", "GOFF", "GOUT",
+        "OUTH", "OUTL"};
+    static const char *const ends[] = {"", "1", "3", "12", "A", "C", "_B", "_2"};
+    static const char *const others[] = {"GATE1X", "GDE", "HOLD", "DRVAB", "TGE"};
+    char name[CP_NAME_CAP];
+    for (size_t i = 0U; i < sizeof outputs / sizeof outputs[0] * (sizeof ends / sizeof ends[0]); ++i) {
+        const size_t count = sizeof ends / sizeof ends[0];
+        (void)snprintf(name, sizeof name, "%s%s", outputs[i / count], ends[i % count]);
+        check((cp_rc_name_pin(name, "99") & (uint32_t)CP_RC_PIN_DRIVE) != 0U, "drive output", name);
+    }
+    for (size_t i = 0U; i < sizeof others / sizeof others[0]; ++i) {
+        check((cp_rc_name_pin(others[i], "99") & (uint32_t)CP_RC_PIN_DRIVE) == 0U, "no drive output", others[i]);
     }
 }
 
@@ -1767,6 +1790,7 @@ int main(int argc, char **argv)
     test_long_names();
     test_limits();
     test_pins();
+    test_channels();
     test_nets();
     test_polarity();
     test_lanes();

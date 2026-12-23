@@ -45,7 +45,7 @@ static bool is_emitter(const CpRcCircuit *c, uint32_t pad)
         return false;
     }
     cp_rc_pad_function(c, pad, name);
-    return cp_rc_name_has(name, " E~ EMITTER~ ");
+    return cp_rc_name_has(name, " E# EMITTER# ");
 }
 
 /* True if the part has a pin with a name from each list, on two different nets. */
@@ -96,10 +96,8 @@ static bool has_high_output(const CpRcCircuit *c, uint32_t part)
     bool high = false;
     for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count && !high; ++pad) {
         cp_rc_pad_function(c, pad, name);
-        high = cp_rc_name_has(name, " HO~ HOA HOB HOC AHO BHO HIDRV~ HDRV~ HDRVA HDRVB HDRVC TG~ TGA TGB TGC"
-                                    " UGATE~ UGATEA UGATEB UGATEC HG~ HGA HGB HGC HVG GH~ GHA GHB GHC GATEH"
-                                    " DRVH~ DRVHA DRVHB DRVHC DRVHI DH~ DHA DHB DHC UG~ UGA UGB UGC"
-                                    " VB~ HB~ AHB BHB BS~ BST~ BSTA BSTB BSTC BOOT~ BOOST~ VBST~ VBOOT~ CBOOT~ ");
+        high = cp_rc_name_has(name, " HO# AHO BHO HIDRV# HDRV# TG# UGATE# HG# HVG# GH# GATEH# DRVH# DRVHI"
+                                    " DH# UG# VB# HB# AHB BHB BS# BST# BOOT# BOOST# VBST# VBOOT# CBOOT# ");
     }
     return (bool)(high && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
 }
@@ -185,7 +183,9 @@ static char word_channel(char word[CP_RC_WORD_CAP], uint32_t bits)
     return last;
 }
 
-/* A pin can have two names, such as "S1/D2". Use the one with the function. */
+/* A pin can have two names, such as "S1/D2". Use the one with the function. If the
+ * other pins of the part show the function, as for "E1" or "OUT1", use the first
+ * name. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits)
 {
@@ -198,7 +198,11 @@ char cp_rc_pin_channel(const CpRcCircuit *c, uint32_t pad, uint32_t bits)
             return word_channel(word, bits);
         }
     }
-    return '\0';
+    at = 0U;
+    if ((cp_rc_pad_bits(c, pad) & bits) == 0U || !cp_rc_name_function(name, &at, word)) {
+        return '\0';
+    }
+    return word_channel(word, UINT32_MAX);
 }
 
 bool cp_rc_pin_other_channel(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery *query)

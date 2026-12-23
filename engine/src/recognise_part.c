@@ -186,7 +186,7 @@ static bool starts_with(const CpRcCircuit *c, CpBoardText text, const char *star
     return cp_rc_name_starts(name, start);
 }
 
-const char cp_rc_high_returns[] = " VS~ HS~ TS~ VSA VSB VSC HSA HSB HSC ";
+const char cp_rc_high_returns[] = " VS# HS# TS# ";
 
 bool cp_rc_drives_high(const CpRcCircuit *c, uint32_t part)
 {

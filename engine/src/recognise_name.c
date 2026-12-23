@@ -14,7 +14,8 @@ typedef struct {
 } PinRule;
 
 /* The words of each pin function. '*' accepts more text and '~' accepts more
- * digits. Text after "_" is part of the word: "OSC_IN" is OSCIN. */
+ * digits. '#' accepts more digits or one letter from A to D, the channel. Text
+ * after "_" is part of the word: "OSC_IN" is OSCIN. */
 static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_GROUND, " GND* VSS* PVSS* AVSS* DVSS* AGND* DGND* PGND* SGND* CGND* EGND* PWRGND 0V GROUND EARTH"
                       " ALS BLS VREGPGND "},
@@ -23,18 +24,14 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN"
                        " VDDSMPS VDDSD VINDCDC* VINBUCK* VINSMPS* VINDC* PMID~ PMIDI PMIDU BVIN VINSW SWVIN "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
-    {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX* LXA LXB"
+    {CP_RC_PIN_SWITCH, " SW~ LX# PH PHASE# SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX*"
                       " L L1 L2 L3 L4 HS~ AHS BHS SH~ SHA SHB SHC SWOUT SWP VREGLX DCDCLX "},
-    {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ FBP FBN FBX FBOUT NFB VOSENSE VOSNS VREGFB"
+    {CP_RC_PIN_FEEDBACK, " FB# VFB# FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ FBP FBN FBX FBOUT NFB VOSENSE VOSNS VREGFB"
                         " VFBSMPS VFBSD INV "},
-    {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
-                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV GDR GD DR"
-                   " EXT VG NDRV PDRV NGATE~ PGATE~ DRV~ DRVHI DRVLO HIDRV~ LODRV~"
-                   " AHO ALO BHO BLO HOA HOB HOC LOA LOB LOC HON HOP LON LOP HVG LVG GON GOFF GOUT VOH VOL"
-                   " HGA HGB HGC LGA LGB LGC TGA TGB TGC BGA BGB BGC DHA DHB DHC DLA DLB DLC"
-                   " UGATEA UGATEB UGATEC LGATEA LGATEB LGATEC HGATEA HGATEB HGATEC DRVHA DRVHB DRVHC"
-                   " DRVLA DRVLB DRVLC HDRVA HDRVB HDRVC LDRVA LDRVB LDRVC UGA UGB UGC"
-                   " OUTH OUTL OUTSRC OUTSNK "},
+    {CP_RC_PIN_DRIVE, " HO# LO# HG# LG# UGATE# LGATE# HGATE# DRVH# DRVL# TG# BG# GH# GL# GATE# HDRV# LDRV#"
+                   " GATEH# GATEL# DH# DL# UG# GDRV# GDR# GD# DR EXT~ VG NDRV# PDRV# NGATE# PGATE# DRV#"
+                   " DRVHI DRVLO HIDRV# LODRV# AHO ALO BHO BLO HON HOP LON LOP HVG# LVG# GON# GOFF# GOUT#"
+                   " VOH VOL OUTH# OUTL# OUTSRC OUTSNK "},
     {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTPUT VO VOUT~ "},
     {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN INPUT "},
     {CP_RC_PIN_GATE, " G~ GN GP GATE~ "},
@@ -198,13 +195,17 @@ bool cp_rc_name_word(const char *name, size_t *at, char word[CP_RC_WORD_CAP])
 static bool entry_matches(const char *word, const char *entry)
 {
     size_t i = 0U;
-    while (entry[i] != ' ' && entry[i] != '*' && entry[i] != '~' && word[i] == entry[i]) {
+    while (entry[i] != ' ' && entry[i] != '*' && entry[i] != '~' && entry[i] != '#'
+           && word[i] == entry[i]) {
         i++;
     }
     if (entry[i] == '*') {
         return true;
     }
-    if (entry[i] == '~') {
+    if (entry[i] == '#' && word[i] >= 'A' && word[i] <= 'D') {
+        return (bool)(word[i + 1U] == '\0');
+    }
+    if (entry[i] == '~' || entry[i] == '#') {
         while (is_digit(word[i])) {
             i++;
         }

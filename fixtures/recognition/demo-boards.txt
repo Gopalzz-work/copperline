@@ -85,7 +85,7 @@ vme-wren converter 8 0
 vme-wren crystal 2 1
 vme-wren decoupling 214 0
 vme-wren memory_lane 4 0
-vme-wren obligations 2688 0
+vme-wren obligations 2694 0
 vme-wren pair 22 2
 vme-wren protection 67 7
 vme-wren reset 7 0

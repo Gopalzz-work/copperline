@@ -335,6 +335,7 @@ typedef struct {
     bool named;       /* The name or class of an isolation part. */
     bool unnamed;     /* Only its ground pins show that it can isolate. */
     bool many;        /* A supply with more than two grounds and no clear sides. */
+    bool line;        /* The rows of its pads do not show its two sides. */
 } Barrier;
 
 /* The names of the common series of optocouplers, digital isolators and
@@ -373,31 +374,50 @@ static bool has_side(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
                   && cp_rc_net_real(c, cp_rc_pad_of(c, pad)->net));
 }
 
+/* The place of a pad in one direction of its part. */
+static int64_t pad_place(const CpRcCircuit *c, uint32_t pad, bool vertical)
+{
+    CpBoardPoint own = cp_rc_pad_own(c, pad);
+    return vertical ? own.y : own.x;
+}
+
+/* The distance from a place to the next pads in one direction, or 0. */
+static int64_t gap_after(const CpRcCircuit *c, const CpBoardFootprint *fp, int64_t from, bool vertical)
+{
+    int64_t next = INT64_MAX;
+    for (uint32_t k = 0U; k < fp->pad_count; ++k) {
+        int64_t at = pad_place(c, fp->first_pad + k, vertical);
+        next = at > from && at < next ? at : next;
+    }
+    return next == INT64_MAX ? 0 : next - from;
+}
+
 /* Find the widest gap between two rows of pads. The side with the first pad is
  * side 0, also if the part is on the back of the board, where KiCad mirrors
- * it. */
+ * it. If all pads are in one line with equal gaps, no gap shows the sides. */
 static bool find_rows(const CpRcCircuit *c, Barrier *b)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
     int64_t widest = 0;
-    int64_t split = 0;
+    int64_t start = 0;
     bool rows = false;
     for (uint32_t i = 0U; i < fp->pad_count * 2U; ++i) {
         bool vertical = (bool)(i >= fp->pad_count);
-        CpBoardPoint own = cp_rc_pad_own(c, fp->first_pad + i % fp->pad_count);
-        int64_t from = vertical ? own.y : own.x;
-        int64_t next = INT64_MAX;
-        for (uint32_t k = 0U; k < fp->pad_count; ++k) {
-            CpBoardPoint other = cp_rc_pad_own(c, fp->first_pad + k);
-            int64_t at = vertical ? other.y : other.x;
-            next = at > from && at < next ? at : next;
-        }
-        if (next != INT64_MAX && next - from > widest) {
-            widest = next - from;
+        int64_t from = pad_place(c, fp->first_pad + i % fp->pad_count, vertical);
+        int64_t gap = gap_after(c, fp, from, vertical);
+        if (gap > widest) {
+            widest = gap;
             rows = vertical;
-            split = from + (next - from) / 2;
+            start = from;
         }
     }
+    b->line = false;
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        int64_t from = pad_place(c, pad, rows);
+        b->line = (bool)(b->line || (from != start && widest >= (int64_t)SIDE_GAP
+                                     && gap_after(c, fp, from, rows) > widest / 4 * 3));
+    }
+    int64_t split = start + widest / 2;
     CpBoardPoint first = cp_rc_pad_own(c, fp->first_pad);
     bool swapped = (bool)((rows ? first.y : first.x) >= split);
     b->second = 0U;
@@ -691,6 +711,64 @@ static bool find_many(const CpRcCircuit *c, Barrier *b)
     return b->many;
 }
 
+/* True if a pin of the part on the net has the name of a ground or a negative pin. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool names_ground(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    static const uint32_t names = (uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SENSE_WEAK;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        if (cp_rc_pad_of(c, pad)->net == net && (cp_rc_pad_bits(c, pad) & names) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if a capacitor connects the two nets. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool has_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t ground)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
+        if (cp_rc_class_of(c, part) == CP_RC_PART_CAPACITOR
+            && cp_rc_part_across(c, part, net) == ground) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* True if a capacitor connects a supply of one side to the ground of the other side.
+ * It shows that the two rows are not the two sides, because each side has its own
+ * capacitors. */
+static bool feeds_across(const CpRcCircuit *c, const Barrier *b)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        uint32_t ground = b->ground[1U - side_of(c, b, pad)];
+        if (has_side(c, b, pad) && ground != CP_BOARD_NONE
+            && cp_rc_net_class(c, net) == CP_RC_NET_SUPPLY && has_capacitor(c, net, ground)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An IC with two ground nets whose pads do not show its sides, such as a supply
+ * module with four pins in one line. Its name does not say that it isolates. */
+static bool find_line(const CpRcCircuit *c, Barrier *b)
+{
+    b->unnamed = (bool)(b->line && cp_rc_class_of(c, b->part) == CP_RC_PART_IC
+                        && cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE
+                        && find_grounds(c, b->part, b->net) == 2U
+                        && names_ground(c, b->part, b->net[0]) && names_ground(c, b->part, b->net[1]));
+    b->rule = b->unnamed ? SIDES_GROUNDS : b->rule;
+    return b->unnamed;
+}
+
 /* True if the two rows have the two ground nets, or if there are no two. */
 static bool grounds_apart(const CpRcCircuit *c, const Barrier *b)
 {
@@ -731,7 +809,7 @@ static bool can_isolate(const CpRcCircuit *c, uint32_t part)
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
     CpRcPartClass type = cp_rc_class_of(c, part);
     Barrier b = {part, SIDES_ROWS, 0U, 0U, {CP_BOARD_NONE, CP_BOARD_NONE},
-                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false, false, false};
+                 {CP_BOARD_NONE, CP_BOARD_NONE}, {0U, 0U}, false, false, false, false};
     if (type == CP_RC_PART_RELAY || many_grounds(c, part)) {
         return true;
     }
@@ -792,7 +870,7 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
     }
     if (!find_rows(c, b) || !look_at_sides(c, b) || !grounds_apart(c, b)) {
         bool module = (bool)(isolated || supply_name(c, b->part));
-        return (bool)(find_supply(c, b, isolated) || (module && find_many(c, b)));
+        return (bool)(find_supply(c, b, isolated) || (module && find_many(c, b)) || find_line(c, b));
     }
     uint32_t anode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_ANODE, 0U);
     uint32_t cathode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_CATHODE, 0U);
@@ -802,6 +880,10 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
     bool grounds = (bool)(b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE);
     b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part)
                       || (type == CP_RC_PART_IC && has_current_path(c, b)));
+    b->line = (bool)(b->line || (!b->named && feeds_across(c, b)));
+    if (!b->named && b->line) {
+        return find_line(c, b);
+    }
     b->unnamed = (bool)(!b->named && (grounds ? type == CP_RC_PART_IC && split_ground(c, b)
                                               : ground_pins_apart(c, b)));
     return (bool)(b->named || b->unnamed || (grounds && type == CP_RC_PART_IC));
@@ -899,7 +981,7 @@ static void join_part(CpRcCircuit *c, uint32_t part)
         return;
     }
     bool split = find_barrier(c, part, &barrier);
-    if (split && barrier.rule == SIDES_GROUNDS) {
+    if (split && barrier.rule == SIDES_GROUNDS && barrier.named) {
         return;
     }
     split = (bool)(split && barrier.rule != SIDES_UNCLEAR && !barrier.unnamed);
@@ -1151,7 +1233,7 @@ static void check_isolation(CpRcCircuit *c, uint32_t part)
     bool clear = (bool)(b.rule != SIDES_UNCLEAR && !b.unnamed);
     bool apart = (bool)(clear && separated(c, c->r->more, &b));
     bool unsure = (bool)(!apart && separated(c, c->r->work, &b));
-    if ((!apart && !unsure && !b.named && !b.unnamed) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
+    if ((!apart && !unsure && !b.named && (!b.unnamed || b.rule == SIDES_GROUNDS)) || !cp_rc_match_begin(c, CP_RECOG_ISOLATION, part, CP_BOARD_NONE)) {
         return;
     }
     if (b.named) {
