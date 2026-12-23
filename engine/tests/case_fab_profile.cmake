@@ -141,4 +141,17 @@ foreach(change
 endforeach()
 cp_fab_expect_error("invalid_document" "package with a bad profile" check package "${p}"
   --profile "${base}/bad.json")
+# The largest tolerances of a profile, and a slot that ends very far from its pad.
+cp_make_empty("${p}")
+file(COPY "${fab_fixture}/mini/" DESTINATION "${p}")
+cp_fab_change("${p}/fab-mini-PTH.drl" "G85X24.0Y-14.5" "G85X999.0Y-14.5")
+file(READ "${fab_fixture}/profile-strict.json" text)
+string(REPLACE "\"plus\": 0.6" "\"plus\": 1000" text "${text}")
+string(REPLACE "\"max\": 0.1," "\"max\": 1000," text "${text}")
+file(WRITE "${base}/largest.json" "${text}")
+cp_fab_run(3 "largest tolerance" check package "${p}" --profile "${base}/largest.json")
+cp_fab_expect_failure("${report}" "plated_hole_tolerance" "below_limit" "" "" "largest tolerance")
+if(NOT "${report}" MATCHES "\"check\":\"plated_hole_tolerance\"[^}]*\"measured\":-1000,")
+  message(FATAL_ERROR "The largest tolerance has another result: ${report}")
+endif()
 message(STATUS "PASS installed_fab_profile")

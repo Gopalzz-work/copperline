@@ -21,6 +21,8 @@ enum {
     /* The text of the macros of all apertures. A macro is calculated again for
      * each aperture. */
     CP_GERBER_MACRO_BYTES = 536870912,
+    /* The names and the apertures that all searches in all files go through. */
+    CP_GERBER_READ_STEPS = 1000000000,
     /* A circle becomes a polygon that differs by at most this distance. */
     CP_GERBER_ARC_ERROR_NM = 250,
     CP_GERBER_ARC_POINTS = 1024
@@ -101,17 +103,23 @@ typedef struct {
     size_t object_count;
     size_t name_bytes;
     size_t macro_bytes;
+    uint64_t read_steps;
     /* A new shape belongs to the last object. */
     bool open;
     /* A budget is exhausted, or a point is outside the largest coordinate. The
      * content is not complete. */
     bool full;
+    /* There was no place for a name. It then has the position 0. */
+    bool names_lost;
 } CpGerberStore;
 
 void cp_gerber_store_init(CpGerberStore *store);
 /* Remove all objects, but keep the names. */
 void cp_gerber_store_clear(CpGerberStore *store);
-/* The position of an equal name. A full store returns 0 and sets full. */
+/* Count the steps of a search in a file. Return false when there are too many. */
+bool cp_gerber_read_step(CpGerberStore *store, uint64_t steps);
+/* The position of an equal name. A full store returns 0 and sets full
+ * and names_lost. */
 uint32_t cp_gerber_name(CpGerberStore *store, const char *text, size_t len);
 /* Each add function returns false when the store is full. A shape gets the
  * points that are added after it, and an object the shapes after it. */

@@ -19,6 +19,25 @@ void cp_gerber_store_init(CpGerberStore *store)
     store->names[0] = '\0';
     store->name_bytes = 1U;
     store->macro_bytes = 0U;
+    store->read_steps = 0U;
+    store->names_lost = false;
+}
+
+bool cp_gerber_read_step(CpGerberStore *store, uint64_t steps)
+{
+    if (steps > (uint64_t)CP_GERBER_READ_STEPS - store->read_steps) {
+        store->read_steps = (uint64_t)CP_GERBER_READ_STEPS;
+        return false;
+    }
+    store->read_steps += steps;
+    return true;
+}
+
+static uint32_t lose_name(CpGerberStore *store)
+{
+    store->full = true;
+    store->names_lost = true;
+    return 0U;
 }
 
 static bool same_name(const char *stored, const char *text, size_t len)
@@ -34,8 +53,7 @@ static bool same_name(const char *stored, const char *text, size_t len)
 static uint32_t keep_name(CpGerberStore *store, const char *text, size_t len)
 {
     if (len + 1U > (size_t)CP_GERBER_NAME_BYTES - store->name_bytes) {
-        store->full = true;
-        return 0U;
+        return lose_name(store);
     }
     uint32_t at = (uint32_t)store->name_bytes;
     for (size_t i = 0U; i < len; ++i) {
@@ -53,12 +71,12 @@ uint32_t cp_gerber_name(CpGerberStore *store, const char *text, size_t len)
         return 0U;
     }
     if (len > (size_t)CP_GERBER_NAME_CAP) {
-        store->full = true;
-        return 0U;
+        return lose_name(store);
     }
     cp_hash_fnv1a_update(&hash, (const unsigned char *)text, len);
     size_t slot = (size_t)(hash % (uint64_t)CP_GERBER_NAME_SLOTS);
-    for (size_t step = 0U; step < (size_t)CP_GERBER_NAME_STEPS; ++step) {
+    for (size_t step = 0U; step < (size_t)CP_GERBER_NAME_STEPS
+         && cp_gerber_read_step(store, 1U); ++step) {
         uint32_t at = store->slots[slot];
         if (at == 0U) {
             store->slots[slot] = keep_name(store, text, len);
@@ -69,8 +87,7 @@ uint32_t cp_gerber_name(CpGerberStore *store, const char *text, size_t len)
         }
         slot = (slot + 1U) % (size_t)CP_GERBER_NAME_SLOTS;
     }
-    store->full = true;
-    return 0U;
+    return lose_name(store);
 }
 
 bool cp_gerber_add_object(CpGerberStore *store, const CpGerberObject *object)

@@ -67,15 +67,28 @@ static void block_copper(CpFabWork *work, CpFabCode reason, const char *object)
     }
 }
 
+static void block_search(CpFabWork *work, const char *object)
+{
+    static const CpFabCheckId checks[] = {
+        CP_FAB_DRILL, CP_FAB_HOLE_TO_HOLE, CP_FAB_VIA_HOLE_TO_HOLE, CP_FAB_SILK_CLEARANCE,
+        CP_FAB_OPENINGS};
+    block_copper(work, CP_FAB_LIMIT_REACHED, object);
+    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+        cp_fab_block(&work->results, checks[i], CP_FAB_LIMIT_REACHED, object);
+    }
+}
+
 void cp_fab_check_search(CpFabWork *work)
 {
     if (work->grid.incomplete) {
-        block_copper(work, CP_FAB_LIMIT_REACHED, "objects near each other");
-        cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_LIMIT_REACHED, "objects near each other");
-        cp_fab_block(&work->results, CP_FAB_HOLE_TO_HOLE, CP_FAB_LIMIT_REACHED, "objects near each other");
-        cp_fab_block(&work->results, CP_FAB_VIA_HOLE_TO_HOLE, CP_FAB_LIMIT_REACHED, "objects near each other");
-        cp_fab_block(&work->results, CP_FAB_SILK_CLEARANCE, CP_FAB_LIMIT_REACHED, "objects near each other");
-        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_LIMIT_REACHED, "objects near each other");
+        block_search(work, "objects near each other");
+    }
+    /* A lost name is the same as no name. */
+    if (work->store.names_lost) {
+        block_search(work, "names");
+        cp_fab_block(&work->results, CP_FAB_PLACEMENT, CP_FAB_LIMIT_REACHED, "names");
+        cp_fab_block(&work->results, CP_FAB_ROTATION, CP_FAB_LIMIT_REACHED, "names");
+        cp_fab_block(&work->results, CP_FAB_BOM, CP_FAB_LIMIT_REACHED, "names");
     }
 }
 
@@ -109,14 +122,9 @@ void cp_fab_read_copper(CpFabWork *work)
     }
 }
 
-/* Two objects touch, so they are one piece of copper, but for a net tie. The
- * nets of all ties are in one list. */
+/* Two objects touch, so they are one piece of copper, but for a net tie. */
 static void touch(CpFabWork *work, uint32_t left, uint32_t right)
 {
-    bool tie = (bool)(work->tied[left] || work->tied[right]);
-    if (tie && !cp_gerber_step(&work->grid, work->tie_count)) {
-        return;
-    }
     CpFabTouch kind = cp_fab_touch(work, left, right);
     if (kind == CP_FAB_TOUCH_JOIN) {
         cp_fab_join(work, left, right);
@@ -135,7 +143,7 @@ static void join_layer(CpFabWork *work, const CpFabLayer *layer)
         uint32_t left = work->store.shapes[work->store.owners[pairs.a]].object;
         uint32_t right = work->store.shapes[work->store.owners[pairs.b]].object;
         if (cp_fab_root(work, left) != cp_fab_root(work, right)
-            && cp_gerber_edge_gap(&work->store, pairs.a, pairs.b)
+            && cp_gerber_pair_gap(&work->grid, &pairs)
                 <= (double)CP_GERBER_TOUCH_NM) {
             touch(work, left, right);
         }

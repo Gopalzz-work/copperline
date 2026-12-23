@@ -8,8 +8,13 @@ static uint32_t tie_of(const CpFabWork *work, uint32_t object)
     return work->tied[object] ? work->store.objects[object].part : 0U;
 }
 
-static bool has_net(const CpFabWork *work, uint32_t part, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
+/* The nets of all ties are in one list, and two near objects can need it, so it
+ * counts its steps. */
+static bool has_net(CpFabWork *work, uint32_t part, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
+    if (!cp_gerber_step(&work->grid, work->tie_count)) {
+        return false;
+    }
     bool found = false;
     for (size_t i = 0U; i < work->tie_count && !found; ++i) {
         found = (bool)(work->ties[i].part == part && work->ties[i].net == net);
@@ -31,9 +36,12 @@ static void add_net(CpFabWork *work, uint32_t part, uint32_t net) // NOLINT(bugp
     work->tie_count++;
 }
 
-static bool is_tie(const CpFabWork *work, uint32_t part)
+static bool is_tie(CpFabWork *work, uint32_t part)
 {
     bool found = false;
+    if (!cp_gerber_step(&work->grid, work->tie_part_count)) {
+        return false;
+    }
     for (size_t i = 0U; i < work->tie_part_count && part != 0U && !found; ++i) {
         found = (bool)(work->tie_parts[i] == part);
     }
@@ -78,7 +86,7 @@ bool cp_fab_tie_drawing(const CpFabWork *work, uint32_t object)
 }
 
 /* Say if the drawing of a net tie can touch this object. */
-static bool can_touch(const CpFabWork *work, uint32_t drawing, uint32_t object) // NOLINT(bugprone-easily-swappable-parameters)
+static bool can_touch(CpFabWork *work, uint32_t drawing, uint32_t object) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpGerberObject *other = &work->store.objects[object];
     bool plain = (bool)(other->net == 0U && other->pin == 0U);
@@ -86,7 +94,7 @@ static bool can_touch(const CpFabWork *work, uint32_t drawing, uint32_t object) 
                   || has_net(work, tie_of(work, drawing), other->net));
 }
 
-CpFabTouch cp_fab_touch(const CpFabWork *work, uint32_t left, uint32_t right)
+CpFabTouch cp_fab_touch(CpFabWork *work, uint32_t left, uint32_t right)
 {
     const CpGerberObject *a = &work->store.objects[left];
     const CpGerberObject *b = &work->store.objects[right];

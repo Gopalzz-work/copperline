@@ -65,7 +65,7 @@ Copperline finds the function of a file from its type and its content. The first
 | File | Found by |
 | --- | --- |
 | Copper, mask, paste, silkscreen and outline | `.g*`, for example `.gtl` or `.gbr`, with the Gerber X2 attribute `TF.FileFunction` |
-| Drill files | `.drl` in the Excellon format, with one file for the holes with plating and one for the holes without it. The header must be complete and the coordinates must have a decimal point. A slot can have the command `G85` or be a route. |
+| Drill files | `.drl` in the Excellon format, with one file for the holes with plating and one for the holes without it. The header must be complete and the coordinates must have a decimal point. A file that defines its function or a tool two times is refused. A slot can have the command `G85` or be a route. |
 | Gerber job file | `.gbrjob` |
 | Netlist | IPC-D-356, `.d356` or `.ipc` |
 | Placement | CSV with the columns for the reference, position, rotation and side |
@@ -279,10 +279,11 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Item | Largest number |
 | --- | --- |
 | Files, and size of one file | 128 files, 64 MiB |
-| Length of a name in a Gerber file | 1,024 bytes |
+| Length of a name in a Gerber file | 255 bytes |
 | Copper layers | 64 |
 | Gerber objects, and points of them, in all layers | 524,288 and 4,194,304 |
-| Selections of an aperture, multiplied by the number of the apertures, in one Gerber file | 1,000,000,000 |
+| Steps of the searches for names and apertures in all files | 1,000,000,000 |
+| Names of nets, parts and pins, together | 4 MiB |
 | Selections of a tool in one drill file | 65,536 |
 | Text of all aperture macros that the apertures use | 512 MiB |
 | Holes, and points of the netlist | 65,536 and 131,072 |
@@ -292,7 +293,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Objects near one place in one search | 65,536 |
 | Steps of all searches of one check | 1,000,000,000 |
 
-Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 17 percent of the steps.
+Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 19 percent of the steps.
 
 The check does not find these faults:
 
@@ -310,12 +311,13 @@ The check does not find these faults:
 - **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
 - **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
+- **Thick boards:** JLCPCB offers a thickness of 2.5 mm and more for 12 and more layers. The profile does not have these values, so such a board gives `not_offered`.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
 - **Back drills:** the check does not support them. KiCad 10.0.9 writes the same back drills in two files, so a board with back drills gives failures such as `duplicate_file` and `copper_extra`. A counterbore or a countersink gives `copper_graphics`.
 - **Special edges:** castellated holes, V-cuts, milled plated edges and panels.
 - **Drawings on copper:** text and lines on a copper layer give `copper_graphics` when the comparison cannot explain copper. The connection and distance checks include them.
-- **Text and filled shapes on the outline layer:** they give failures, also in a good package. A dashed line does too.
+- **Text, filled shapes and target marks on the outline layer:** they give failures, also in a good package. A dashed line does too.
 - **Net ties:** all pads of a net tie count as one group. The check does not read which of them the footprint connects.
 - **Curves and round corners of the outline:** the check compares some points and the box of the shape, not each point.
 - **Electrical faults of the design:** the netlist of the package comes from the board. The proof against the schematic is a later part.

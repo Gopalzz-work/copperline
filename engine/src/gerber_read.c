@@ -4,9 +4,7 @@
 #include "text.h"
 
 enum {
-    NAME_CAP = 256,
-    /* The apertures that all selections of one file go through. */
-    MAX_SEARCHED = 1000000000
+    NAME_CAP = 256
 };
 
 typedef struct {
@@ -30,6 +28,7 @@ typedef struct {
     unsigned decimals;
     bool has_format;
     bool has_unit;
+    bool has_polarity;
     bool inches;
     bool clear;
     bool region;
@@ -43,7 +42,6 @@ typedef struct {
     uint32_t net;
     uint32_t part;
     uint32_t pin;
-    uint64_t searched;
 } Reader;
 
 /* The coordinates of one operation in nanometres. */
@@ -242,6 +240,11 @@ static bool file_attribute(Reader *r, const char *text, size_t len)
     static const char coordinates[] = "TF.SameCoordinates,";
     CpText out;
     size_t skip = 0U;
+    if ((starts(text, len, function) && r->file->function[0] != '\0')
+        || (starts(text, len, coordinates) && r->file->coordinates[0] != '\0')
+        || (starts(text, len, "TF.FilePolarity,") && r->has_polarity)) {
+        return bad(r, "The file defines an attribute two times.");
+    }
     if (starts(text, len, function)) {
         skip = sizeof function - 1U;
         cp_text_init(&out, r->file->function, sizeof r->file->function);
@@ -252,8 +255,9 @@ static bool file_attribute(Reader *r, const char *text, size_t len)
         skip = sizeof coordinates - 1U;
         cp_text_init(&out, r->file->coordinates, sizeof r->file->coordinates);
     } else {
-        if (equals(text, len, "TF.FilePolarity,Negative")) {
-            r->file->negative = true;
+        if (starts(text, len, "TF.FilePolarity,")) {
+            r->has_polarity = true;
+            r->file->negative = equals(text, len, "TF.FilePolarity,Negative");
         }
         return true;
     }
@@ -385,9 +389,8 @@ static bool parameters(const char *text, size_t len, CpGerberParams *out)
 /* The list of the apertures has no order, so each search can go through all. */
 static bool search_apertures(Reader *r)
 {
-    r->searched += r->tables->aperture_count + 1U;
-    return r->searched <= (uint64_t)MAX_SEARCHED ? true
-        : fail(r, CP_GERBER_LIMIT, "The file selects its apertures too often.");
+    return cp_gerber_read_step(r->store, r->tables->aperture_count + 1U) ? true
+        : fail(r, CP_GERBER_LIMIT, "The files select their apertures too often.");
 }
 
 static CpGerberAperture *find_aperture(const Reader *r, uint32_t number)
@@ -802,6 +805,7 @@ static void start_reader(Reader *r)
     r->decimals = 6U;
     r->has_format = false;
     r->has_unit = false;
+    r->has_polarity = false;
     r->inches = false;
     r->clear = false;
     r->region = false;
@@ -816,7 +820,6 @@ static void start_reader(Reader *r)
     r->net = 0U;
     r->part = 0U;
     r->pin = 0U;
-    r->searched = 0U;
     r->tables->aperture_count = 0U;
     r->tables->macro_count = 0U;
     r->file->function[0] = '\0';

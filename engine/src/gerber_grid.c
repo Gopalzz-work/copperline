@@ -3,7 +3,9 @@
 
 enum {
     /* The parts of a long probe between its measured points. */
-    RING_PARTS = 64
+    RING_PARTS = 64,
+    /* The time to measure two edges, in steps of a search. */
+    GAP_STEPS = 8
 };
 
 typedef struct {
@@ -53,7 +55,9 @@ static bool crosses(const Edge *p, const Edge *q)
                   && side(q->a, q->b, p->a) * side(q->a, q->b, p->b) < 0);
 }
 
-static double point_distance(CpGerberPoint point, const Edge *edge)
+/* The square of the distance. The coordinates are at most 1 m, so it is exact
+ * enough in a double. */
+static double point_square(CpGerberPoint point, const Edge *edge)
 {
     double dx = (double)edge->b.x - (double)edge->a.x;
     double dy = (double)edge->b.y - (double)edge->a.y;
@@ -66,7 +70,14 @@ static double point_distance(CpGerberPoint point, const Edge *edge)
     } else if (t > 1.0) {
         t = 1.0;
     }
-    return hypot(px - t * dx, py - t * dy);
+    px -= t * dx;
+    py -= t * dy;
+    return px * px + py * py;
+}
+
+static double least(double left, double right) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return left < right ? left : right;
 }
 
 static double edge_distance(const Edge *p, const Edge *q)
@@ -74,19 +85,9 @@ static double edge_distance(const Edge *p, const Edge *q)
     if (crosses(p, q)) {
         return 0.0;
     }
-    double best = point_distance(p->a, q);
-    best = fmin(best, point_distance(p->b, q));
-    best = fmin(best, point_distance(q->a, p));
-    return fmin(best, point_distance(q->b, p));
-}
-
-double cp_gerber_edge_gap(const CpGerberStore *store, uint32_t a, uint32_t b)
-{
-    Edge p = edge_at(store, a);
-    Edge q = edge_at(store, b);
-    return edge_distance(&p, &q)
-        - (double)store->shapes[store->owners[a]].radius
-        - (double)store->shapes[store->owners[b]].radius;
+    double best = least(point_square(p->a, q), point_square(p->b, q));
+    best = least(best, least(point_square(q->a, p), point_square(q->b, p)));
+    return sqrt(best);
 }
 
 double cp_gerber_probe_distance(const CpGerberProbe *left, const CpGerberProbe *right)
@@ -451,6 +452,21 @@ static void find_in_cell(CpGerberGrid *grid, size_t cell, const CpGerberProbe *p
     }
 }
 
+double cp_gerber_pair_gap(CpGerberGrid *grid, const CpGerberPairs *pairs)
+{
+    const CpGerberStore *store = grid->store;
+    const uint32_t a = pairs->a;
+    const uint32_t b = pairs->b;
+    if (!cp_gerber_step(grid, (uint64_t)GAP_STEPS)) {
+        return (double)CP_GERBER_MAX_NM * 4.0;
+    }
+    Edge p = edge_at(store, a);
+    Edge q = edge_at(store, b);
+    return edge_distance(&p, &q)
+        - (double)store->shapes[store->owners[a]].radius
+        - (double)store->shapes[store->owners[b]].radius;
+}
+
 void cp_gerber_find(CpGerberGrid *grid, const CpGerberProbe *probe,
                     int32_t distance, CpGerberHits *hits)
 {
@@ -488,7 +504,7 @@ static double line_distance(const CpGerberStore *store, const CpGerberShape *sha
     for (uint32_t k = 0U; k < shape->count; ++k) {
         if (has_edge(shape, k)) {
             Edge edge = edge_at(store, shape->first + k);
-            best = fmin(best, edge_distance(probe, &edge));
+            best = least(best, edge_distance(probe, &edge));
         }
     }
     return best;

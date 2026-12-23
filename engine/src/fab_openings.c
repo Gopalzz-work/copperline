@@ -333,7 +333,7 @@ static bool ready(const Side *side)
             && (side->layer == &work->pastes[0] || side->layer == &work->pastes[1])) {
             cp_fab_file_fail(&work->results, CP_FAB_FILES, CP_FAB_MISSING_FILE, side->name, "");
         }
-        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_BLOCKED_BY_FILE, side->name);
+        cp_fab_block_layer(work, CP_FAB_OPENINGS, side->layer, side->name);
         return false;
     }
     if (!cp_gerber_grid_build(&work->grid, &work->store, side->layer->first, side->layer->end,

@@ -98,7 +98,8 @@ void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure)
         return;
     }
     /* The largest hole at the end of its position tolerance. */
-    worst.value -= size->plus.value / 2 + position->max.value;
+    int64_t least = (int64_t)measure->value - size->plus.value / 2 - position->max.value;
+    worst.value = least < -(int64_t)CP_GERBER_MAX_NM ? -(int32_t)CP_GERBER_MAX_NM : (int32_t)least;
     keep_least(&work->results.checks[measure->check], worst.value);
     if ((int64_t)worst.value + CP_FAB_MEASURE_NM < 0) {
         report(work, &worst, CP_FAB_BELOW_LIMIT, 0);

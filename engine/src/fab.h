@@ -30,6 +30,8 @@ typedef struct {
     size_t first;
     size_t end;
     bool complete;
+    /* Why the layer is not complete. */
+    CpFabCode reason;
     unsigned decimals;
 } CpFabLayer;
 
@@ -370,7 +372,7 @@ uint32_t cp_fab_root(CpFabWork *work, uint32_t object);
 void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right);
 /* The drawing of a net tie, not one of its pads. */
 bool cp_fab_tie_drawing(const CpFabWork *work, uint32_t object);
-CpFabTouch cp_fab_touch(const CpFabWork *work, uint32_t left, uint32_t right);
+CpFabTouch cp_fab_touch(CpFabWork *work, uint32_t left, uint32_t right);
 /* Report a net that touches the drawing of a net tie of other nets. */
 void cp_fab_tie_short(CpFabWork *work, uint32_t left, uint32_t right);
 /* Two objects of one layer that need no clearance: they are connected and have
@@ -379,6 +381,9 @@ bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right);
 /* The search for near objects reached its limit. No check of the copper is
  * then complete. */
 void cp_fab_check_search(CpFabWork *work);
+/* A check cannot use a layer that is not complete. name is its function. */
+void cp_fab_block_layer(CpFabWork *work, CpFabCheckId check, const CpFabLayer *layer,
+                        const char *name);
 /* Read one Gerber file of the package behind the objects in the store. */
 bool cp_fab_load_gerber(CpFabWork *work, size_t file, CpGerberFile *facts);
 

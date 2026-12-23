@@ -70,7 +70,7 @@ static bool check_net(CpFabWork *work, const CpFabJson *json, int item, size_t s
         len++;
     }
     uint32_t net = cp_gerber_name(&work->store, name, len);
-    *found = (bool)(*found || (work->copper_ready && side_has(work, side, net, diameter)));
+    *found = (bool)(*found || (net != 0U && work->copper_ready && side_has(work, side, net, diameter)));
     return true;
 }
 
@@ -90,8 +90,7 @@ static bool check_side(CpFabWork *work, const CpFabJson *json, int list, size_t 
 {
     const CpFabLayer *mask = &work->masks[side];
     if (!mask->complete) {
-        cp_fab_block(&work->results, CP_FAB_TEST_ACCESS, CP_FAB_BLOCKED_BY_FILE,
-                     side == 0U ? "mask_top" : "mask_bottom");
+        cp_fab_block_layer(work, CP_FAB_TEST_ACCESS, mask, side == 0U ? "mask_top" : "mask_bottom");
     }
     if (!cp_gerber_grid_build(&work->grid, &work->store, mask->first, mask->end,
                               (int32_t)CP_GERBER_TOUCH_NM)) {

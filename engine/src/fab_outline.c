@@ -138,10 +138,18 @@ static void read_side(CpFabWork *work, CpFabRole role, CpFabLayer *layer)
     layer->file = cp_fab_file_find(&work->files, role, 0U);
     layer->first = work->store.object_count;
     layer->end = layer->first;
-    layer->complete = (bool)(layer->file != (size_t)CP_FAB_MAX_FILES
-        && cp_fab_load_gerber(work, layer->file, &facts) && facts.clear_objects == 0U
-        && facts.negative == mask);
+    bool loaded = (bool)(layer->file != (size_t)CP_FAB_MAX_FILES
+                         && cp_fab_load_gerber(work, layer->file, &facts));
+    layer->complete = (bool)(loaded && facts.clear_objects == 0U && facts.negative == mask);
+    layer->reason = loaded ? CP_FAB_CLEAR_IMAGE : CP_FAB_BLOCKED_BY_FILE;
     layer->end = layer->complete ? work->store.object_count : layer->first;
+}
+
+void cp_fab_block_layer(CpFabWork *work, CpFabCheckId check, const CpFabLayer *layer,
+                        const char *name)
+{
+    cp_fab_block(&work->results, check, layer->reason,
+                 layer->reason == CP_FAB_CLEAR_IMAGE ? work->files.files[layer->file].name : name);
 }
 
 void cp_fab_read_sides(CpFabWork *work)

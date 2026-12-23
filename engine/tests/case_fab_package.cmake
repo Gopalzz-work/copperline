@@ -349,6 +349,31 @@ cp_fab_check(3 "one drill file" "${p}" --board "${fab_board}")
 cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-PTH.drl" "" "one drill file")
 cp_fab_expect_text("${report}" "--excellon-separate-th" "one drill file")
 
+# A drill file that says two times what its holes are, or how large a tool is.
+cp_fab_package("${p}")
+file(REMOVE "${p}/fab-mini-NPTH.drl")
+cp_fab_change("${p}/fab-mini-PTH.drl" "T1C0.400\n" "T1C0.400\nT3C2.200\n")
+cp_fab_change("${p}/fab-mini-PTH.drl" "M30"
+  "; #@! TF.FileFunction,NonPlated,1,4,NPTH\nT3\nX3.5Y-3.5\nM30")
+cp_fab_check(3 "two functions" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-PTH.drl" "" "two functions")
+cp_fab_package("${p}")
+cp_fab_change("${p}/fab-mini-PTH.drl" "T1C0.400\n" "T1C0.900\nT1C0.400\n")
+cp_fab_check(3 "two sizes of a tool" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-PTH.drl" "" "two sizes of a tool")
+
+# A mask, paste or legend file that removes material: the file is good, but its
+# image is not known.
+foreach(change "F_Mask.gts;openings" "F_Paste.gtp;openings" "F_Silkscreen.gto;silk_line_width"
+    "F_Silkscreen.gto;silk_clearance" "F_Mask.gts;silk_clearance" "F_Mask.gts;test_access")
+  list(GET change 0 name)
+  list(GET change 1 limit)
+  cp_fab_package("${p}")
+  cp_fab_draw("${p}/fab-mini-${name}" "%LPC*%\n%ADD99C,0.1*%\nD99*\nX3000000Y-3000000D03*\n")
+  cp_fab_check(3 "clear ${name}" "${p}" --board "${fab_board}" --access "${fab_fixture}/access.json")
+  cp_fab_expect_reason("${report}" "${limit}" "clear_image" "fab-mini-${name}" "clear ${name}")
+endforeach()
+
 # A circle with a zero before its code is copper.
 cp_fab_package("${p}")
 cp_fab_change("${p}/fab-mini-F_Cu.gtl" "%AMRoundRect*\n" "%AMRoundRect*\n01,1,1.6,0,0*\n")

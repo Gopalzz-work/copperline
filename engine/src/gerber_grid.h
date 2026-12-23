@@ -83,9 +83,10 @@ void cp_gerber_pairs_start(CpGerberPairs *pairs);
 /* The same pair can come more than one time, once for each shared cell. After
  * too many steps there are no more pairs, and the grid is incomplete. */
 bool cp_gerber_pairs_next(CpGerberGrid *grid, CpGerberPairs *pairs);
-/* The distance between the thick edges in nanometres. It is negative when they
- * overlap. It does not see that one area is complete inside another. */
-double cp_gerber_edge_gap(const CpGerberStore *store, uint32_t a, uint32_t b);
+/* The distance between the two thick edges in nanometres. It is negative when they
+ * overlap. It does not see that one area is complete inside another. It counts its
+ * steps. After too many of them, the gap is very large. */
+double cp_gerber_pair_gap(CpGerberGrid *grid, const CpGerberPairs *pairs);
 /* Find each object that is not farther than distance from the probe. distance
  * must not be larger than the margin of the grid. The grid is incomplete when
  * an object is missing. */

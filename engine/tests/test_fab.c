@@ -199,7 +199,10 @@ static void test_bad_gerber(void)
         "", "M02*\n", "%MOMM*%\nM02*\n", "%FSLAX46Y46*%\nM02*\n", "%FSLIX46Y46*%\n%MOMM*%\nM02*\n",
         "%FSTAX46Y46*%\n%MOMM*%\nM02*\n", "%FSLAX47Y47*%\n%MOMM*%\nM02*\n", "%FSLAX46Y45*%\n%MOMM*%\nM02*\n",
         "%FSLAX46Y46*%\n%MOMM*%\n", "%FSLAX46Y46*%\n%MOMM*%\nG04 x", "%FSLAX46Y46*\n%MOMM*%\nM02*\n",
-        "X0Y0D02*\n%FSLAX46Y46*%\n%MOMM*%\nM02*\n"};
+        "X0Y0D02*\n%FSLAX46Y46*%\n%MOMM*%\nM02*\n",
+        "%FSLAX46Y46*%\n%MOMM*%\n%TF.FileFunction,Copper,L1,Top*%\n%TF.FileFunction,Copper,L2,Bot*%\nM02*\n",
+        "%FSLAX46Y46*%\n%MOMM*%\n%TF.SameCoordinates,A*%\n%TF.SameCoordinates,B*%\nM02*\n",
+        "%FSLAX46Y46*%\n%MOMM*%\n%TF.FilePolarity,Negative*%\n%TF.FilePolarity,Positive*%\nM02*\n"};
     for (size_t i = 0U; i < sizeof files / sizeof files[0]; ++i) {
         check(!gerber(files[i], strlen(files[i])), files[i]);
     }
@@ -298,7 +301,10 @@ static void test_drill(void)
         {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0Z3\n"}, {"METRIC\nT1C0.3\n", "T1\nR5X1.0\n"},
         {"FURLONG\nT1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1.0.0Y1.0\n"},
         {"METRIC\nT1C0.3\n", "T1\nX9999.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nM30\nX1.0Y1.0\n"},
-        {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"}};
+        {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\nT1C0.9\nT1C0.3\n", "T1\nX1.0Y1.0\n"},
+        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n; #@! TF.FileFunction,NonPlated,1,4,NPTH\n"},
+        {"METRIC\nT1C0.3\n", "T1\nX1.0Y1.0\nINCH\nX1.0Y1.0\n"}};
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check(!drill_body(bad[i].header, bad[i].body) && error.status != CP_GERBER_OK, bad[i].body);
     }
@@ -468,7 +474,7 @@ static void test_grid(void)
         while (cp_gerber_pairs_next(&grid, &pairs)) {
             uint32_t left = store.shapes[store.owners[pairs.a]].object;
             uint32_t right = store.shapes[store.owners[pairs.b]].object;
-            bool close = cp_gerber_edge_gap(&store, pairs.a, pairs.b) <= (double)margin;
+            bool close = cp_gerber_pair_gap(&grid, &pairs) <= (double)margin;
             pair[left][right] = pair[left][right] || close;
             pair[right][left] = pair[right][left] || close;
         }
@@ -479,8 +485,10 @@ static void test_grid(void)
                 }
                 uint32_t left = store.shapes[store.owners[a]].object;
                 uint32_t right = store.shapes[store.owners[b]].object;
+                pairs.a = a;
+                pairs.b = b;
                 if (left != right && !pair[left][right]
-                    && cp_gerber_edge_gap(&store, a, b) <= (double)margin) {
+                    && cp_gerber_pair_gap(&grid, &pairs) <= (double)margin) {
                     pair[left][right] = true;
                     check(false, "pair of near edges");
                 }
@@ -676,6 +684,14 @@ static void test_reader_limits(void)
     cp_gerber_store_init(&store);
     check(cp_gerber_name(&store, name, sizeof name - 1U) != 0U && !store.full, "longest name");
     check(cp_gerber_name(&store, name, sizeof name) == 0U && store.full, "too long name");
+    check(store.names_lost, "lost name");
+    /* Each search of a name counts its steps, also for a name that is there. */
+    cp_gerber_store_init(&store);
+    check(cp_gerber_name(&store, "GND", 3U) != 0U && store.read_steps == 1U, "steps of a new name");
+    check(cp_gerber_name(&store, "GND", 3U) != 0U && store.read_steps == 2U, "steps of a name");
+    store.read_steps = (uint64_t)CP_GERBER_READ_STEPS - 1U;
+    check(cp_gerber_name(&store, "GND", 3U) != 0U && !store.names_lost, "last step");
+    check(cp_gerber_name(&store, "GND", 3U) == 0U && store.names_lost, "too many steps");
     static const char drill[] = "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC\nT1C0.3\n%\n";
     size_t used = sizeof drill - 1U;
     memcpy(input, drill, used);

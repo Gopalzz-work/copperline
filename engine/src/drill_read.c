@@ -117,6 +117,9 @@ static bool comment(Reader *r, const char *text, size_t len)
 {
     size_t pos = 0U;
     if (take(text, len, &pos, "; #@! TF.FileFunction,")) {
+        if (r->has_span) {
+            return bad(r, "The drill file defines its function two times.");
+        }
         char function[CP_GERBER_FUNCTION_CAP];
         size_t used = 0U;
         while (pos < len && used + 1U < sizeof function) {
@@ -165,6 +168,16 @@ static bool length_at(Reader *r, const char *text, size_t len, size_t *pos,
         ? true : bad(r, "A drill coordinate is not valid.");
 }
 
+static const Tool *find_tool(const Reader *r, uint32_t number)
+{
+    for (size_t i = 0U; i < r->tool_count; ++i) {
+        if (r->tools[i].number == number) {
+            return &r->tools[i];
+        }
+    }
+    return NULL;
+}
+
 static bool define_tool(Reader *r, const char *text, size_t len)
 {
     size_t pos = 1U;
@@ -178,6 +191,9 @@ static bool define_tool(Reader *r, const char *text, size_t len)
     }
     if (tool.diameter <= 0 || pos != len) {
         return bad(r, "A drill tool has no valid diameter.");
+    }
+    if (find_tool(r, tool.number) != NULL) {
+        return bad(r, "The drill file defines a tool two times.");
     }
     if (r->tool_count >= (size_t)CP_DRILL_MAX_TOOLS) {
         return fail(r, CP_GERBER_LIMIT, "The drill file has too many tools.");
@@ -199,12 +215,7 @@ static bool select_tool(Reader *r, const char *text, size_t len)
         return fail(r, CP_GERBER_LIMIT, "The drill file selects its tools too often.");
     }
     r->selections++;
-    r->tool = NULL;
-    for (size_t i = 0U; i < r->tool_count; ++i) {
-        if (r->tools[i].number == number) {
-            r->tool = &r->tools[i];
-        }
-    }
+    r->tool = find_tool(r, number);
     return r->tool != NULL || number == 0U ? true
         : bad(r, "The drill file selects a tool that it does not define.");
 }
@@ -300,6 +311,9 @@ static bool route(Reader *r, const char *text, size_t len, bool *known)
 
 static bool set_unit(Reader *r, bool inches)
 {
+    if (r->has_unit && r->inches != inches) {
+        return bad(r, "The drill file has two units.");
+    }
     r->has_unit = true;
     r->inches = inches;
     return true;

@@ -61,7 +61,7 @@ static void layer_clearance(CpFabWork *work, const CpFabLayer *layer)
         if (cp_fab_one_net(work, left, right)) {
             continue;
         }
-        int32_t gap = whole(cp_gerber_edge_gap(&work->store, pairs.a, pairs.b));
+        int32_t gap = whole(cp_gerber_pair_gap(&work->grid, &pairs));
         if (gap <= reach) {
             keep_near(work, left, right, gap, work->store.points[pairs.a]);
             keep_near(work, right, left, gap, work->store.points[pairs.a]);
@@ -375,7 +375,7 @@ static void legend_openings(CpFabWork *work, const CpFabLayer *mask, const CpFab
         if (in_layer(mask, left) == in_layer(mask, right)) {
             continue;
         }
-        int32_t gap = whole(cp_gerber_edge_gap(&work->store, pairs.a, pairs.b));
+        int32_t gap = whole(cp_gerber_pair_gap(&work->grid, &pairs));
         if (gap <= reach) {
             keep_near(work, order ? left : right, order ? right : left, gap,
                       work->store.points[order ? pairs.a : pairs.b]);
@@ -414,13 +414,14 @@ void cp_fab_check_silk(CpFabWork *work)
     for (size_t i = 0U; i < 2U; ++i) {
         const CpFabLayer *mask = &work->masks[i];
         const CpFabLayer *silk = &work->silks[i];
+        const char *name = i == 0U ? "silk_top" : "silk_bottom";
         if (!silk->complete) {
-            cp_fab_block(&work->results, CP_FAB_SILK_LINE_WIDTH, CP_FAB_BLOCKED_BY_FILE,
-                         i == 0U ? "silk_top" : "silk_bottom");
+            cp_fab_block_layer(work, CP_FAB_SILK_LINE_WIDTH, silk, name);
+            cp_fab_block_layer(work, CP_FAB_SILK_CLEARANCE, silk, name);
+            continue;
         }
-        if (!silk->complete || !mask->complete) {
-            cp_fab_block(&work->results, CP_FAB_SILK_CLEARANCE, CP_FAB_BLOCKED_BY_FILE,
-                         i == 0U ? "silk_top or mask_top" : "silk_bottom or mask_bottom");
+        if (!mask->complete) {
+            cp_fab_block_layer(work, CP_FAB_SILK_CLEARANCE, mask, i == 0U ? "mask_top" : "mask_bottom");
             continue;
         }
         legend_lines(work, silk);
