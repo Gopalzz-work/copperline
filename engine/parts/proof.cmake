@@ -8,21 +8,54 @@ copperline_part(proof
     engine/src/board_rules_expression.c
     engine/src/board_rules_write.c
     engine/src/board_proof.c
+    engine/src/board_proof_cli.c
     engine/src/board_proof_collect.c
     engine/src/board_proof_copy.c
+    engine/src/board_proof_env.c
+    engine/src/board_proof_files.c
     engine/src/board_proof_needs.c
     engine/src/board_proof_project.c
     engine/src/board_proof_report.c
+    engine/src/board_proof_run.c
+
+  COMMAND check
+    HEADER engine/src/board_proof_cli.h
+    HANDLER cp_proof_cli_run
+    ACCEPTS cp_proof_cli_accepts
+    USAGE "check board <board.kicad_pcb> [--baseline <earlier.kicad_pcb>]"
 
   PROGRAM copperline-board-proof-tests
     FILES engine/tests/test_board_proof.c
   PROGRAM copperline-board-proof-tool
     FILES engine/tests/board_proof_tool.c
+  PROGRAM copperline-board-proof-stub
+    FILES engine/tests/stub_board_proof.c
+  PROGRAM copperline-board-proof-race
+    FILES engine/tests/board_proof_race.c
 
   CASE unit_board_proof
     RUN copperline-board-proof-tests
     TIMEOUT 60
+  CASE installed_board_proof
+    SCRIPT engine/tests/case_board_proof.cmake
+    DEFINES "PROOF_STUB=$<TARGET_FILE:copperline-board-proof-stub>" "PROOF_RACE=$<TARGET_FILE:copperline-board-proof-race>"
+    TIMEOUT 120
 
+  CASE installed_board_proof_command
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=command"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_texts
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=texts"
+    REAL_KICAD
+    TIMEOUT 120
+  CASE installed_board_proof_variants
+    SCRIPT engine/tests/case_board_proof_real_kicad.cmake
+    DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=variants"
+    REAL_KICAD
+    TIMEOUT 120
   CASE installed_board_proof_rules_loaded
     SCRIPT engine/tests/case_board_proof_real_kicad.cmake
     DEFINES "TOOL=$<TARGET_FILE:copperline-board-proof-tool>" "PART=rules-loaded"

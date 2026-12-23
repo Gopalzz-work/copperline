@@ -61,6 +61,8 @@ typedef struct {
     char history[CP_SHA256_CAP];
     /* The digest that confirms the preview. */
     char digest[CP_SHA256_CAP];
+    /* A failed cleanup does not replace the first error. */
+    CpError ignored;
 } CpBoardSave;
 
 /* Write the complete project with the changed board to the place of the
@@ -103,8 +105,13 @@ bool cp_board_save_difference(const char *project, const char *preview,
                               CpContext *context, CpBoardSaveCheck *check,
                               CpBoardDifference *difference, CpError *error);
 
-/* The report of the preview, in board_batch_report.c. Only the board_batch files
- * use these two functions. */
+/* Only the board_batch files use these functions. cp_board_save_stage copies the
+ * project with the changed files to the preview and checks the copy.
+ * cp_board_save_is_file compares a hash with that of a file in the list. */
+bool cp_board_save_stage(const CpBoardSaveRequest *request, CpBoardSave *save,
+                         CpError *error);
+bool cp_board_save_is_file(const CpProjectFiles *files, const char *name, CpSha256 *hash);
+/* The report of the preview, in board_batch_report.c. */
 bool cp_board_save_report(const CpBoardSaveRequest *request, CpBoardSave *save,
                           CpError *error);
 bool cp_board_save_parse(CpBoardSaveCheck *check, size_t len);
