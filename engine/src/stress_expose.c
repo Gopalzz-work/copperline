@@ -225,8 +225,9 @@ static bool net_level(const Exposure *x, CpStressTrace *trace, int64_t *high,
 
 /* A passive pin needs no port in the rail model, so no statement says what it
  * gives or takes when the supply of its part changes. The current of a load is
- * that of normal operation, so it does not say this. A part between two nets
- * has no supply, and the scope check examines an excluded net. */
+ * that of normal operation, so it does not say this. The output of a source
+ * gives its rail the voltage itself. A part between two nets has no supply, and
+ * the scope check examines an excluded net. */
 static void check_no_port(const Exposure *x)
 {
     const CpStressFault *f = x->fault;
@@ -237,7 +238,6 @@ static void check_no_port(const Exposure *x)
     int driver = CP_STRESS_NONE;
     cp_zero_bytes(&trace, sizeof trace);
     if (pin->type != CP_PIN_PASSIVE || pin->use == CP_RAIL_USE_OUTPUT
-        || pin->use == CP_RAIL_USE_INPUT
         || f->eval->facts->ends[x->component][0] >= 0
         || cp_stress_is_return(f->eval, x->net) || f->nets[x->net].shorted
         || r->nets[x->net].exclusion >= 0) {
