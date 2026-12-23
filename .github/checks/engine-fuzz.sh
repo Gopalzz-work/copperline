@@ -93,6 +93,9 @@ run_logged cmake --build "$build" --target copperline-fuzz-parser
 modes=(
   json-project
   json-profile
+  json-scan
+  circuit-json
+  requirements-json
   sheet
   sheet-header
   adapter
@@ -100,8 +103,24 @@ modes=(
   library-fp-table
   library-symbol
   library-footprint
-  board
+  part-record
+  part-binding
+  klib-table
+  klib-symbol
+  klib-footprint
+  mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
+  schematic-plan
+  schematic-manifest
+  schematic-sheet
+  relayout-sheet
 )
+# The modes of engine/parts have their own number in the result.
+parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"
+for mode in $parts_modes; do modes+=("$mode"); done
 : > "$out/replay.log"
 mode_json=""
 completed=0
@@ -156,7 +175,9 @@ for mode in "${modes[@]}"; do
 done
 
 [[ "$completed" -eq "${#modes[@]}" ]] || fail "not all fuzz modes completed"
+parts_completed="$(wc -w <<< "$parts_modes" | tr -d '[:space:]')"
+completed=$((completed - parts_completed))
 cat > "$out/result.json" <<EOF
-{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"modes_completed":${completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
+{"schema":"copperline.engine-fuzz.v1","ok":true,"revision":"${revision}","tree":"${tree}","worktree":"clean","duration_seconds_per_mode":30,"modes_completed":${completed},"parts_modes_completed":${parts_completed},"modes":[${mode_json}],"log":"${out}/fuzz.log"}
 EOF
 echo "PASS engine fuzz: ${out}/result.json"

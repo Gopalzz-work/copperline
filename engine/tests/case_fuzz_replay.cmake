@@ -25,6 +25,9 @@ file(MAKE_DIRECTORY "${base}")
 set(modes
   json-project
   json-profile
+  json-scan
+  circuit-json
+  requirements-json
   sheet
   sheet-header
   adapter
@@ -32,8 +35,23 @@ set(modes
   library-fp-table
   library-symbol
   library-footprint
-  board
+  part-record
+  part-binding
+  klib-table
+  klib-symbol
+  klib-footprint
+  mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
+  schematic-plan
+  schematic-manifest
+  schematic-sheet
+  relayout-sheet
 )
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")
+list(APPEND modes ${CP_PART_FUZZ_MODES})
 set(case_count 0)
 set(mode_count 0)
 foreach(mode IN LISTS modes)
@@ -81,28 +99,44 @@ foreach(mode IN LISTS modes)
   math(EXPR mode_count "${mode_count}+1")
 endforeach()
 
+# The number at the end of this file is for the modes of the list above. The loop
+# stops at the first mode of engine/parts that does not run.
+list(LENGTH CP_PART_FUZZ_MODES parts_mode_count)
+math(EXPR mode_count "${mode_count} - ${parts_mode_count}")
+
 # The harness must bound input reads larger than its 1 MiB input budget.
 string(REPEAT "{" 1048600 oversized_json)
 file(WRITE "${base}/oversized.json" "${oversized_json}")
-execute_process(
-  COMMAND "${FUZZ_EXE}" json-project "${base}/work-json-project"
-  INPUT_FILE "${base}/oversized.json"
-  WORKING_DIRECTORY "${base}"
-  RESULT_VARIABLE oversized_result
-  OUTPUT_VARIABLE oversized_out
-  ERROR_VARIABLE oversized_err
-  TIMEOUT 20)
-if(NOT "${oversized_result}" STREQUAL "0")
-  message(FATAL_ERROR
-    "Oversized bounded input replay failed: exit=${oversized_result}\n${oversized_err}")
-endif()
-if(NOT "${oversized_err}" STREQUAL "")
-  message(FATAL_ERROR "Oversized bounded input replay wrote diagnostics: ${oversized_err}")
-endif()
-math(EXPR case_count "${case_count}+1")
+foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
+    requirements-json part-record klib-symbol klib-footprint mcp-message
+    stock reference-design reference-binding
+    part-import
+    schematic-plan schematic-manifest schematic-sheet
+    relayout-sheet)
+  set(work_dir "${base}/work-${oversized_mode}")
+  file(MAKE_DIRECTORY "${work_dir}")
+  execute_process(
+    COMMAND "${FUZZ_EXE}" "${oversized_mode}" "${work_dir}"
+    INPUT_FILE "${base}/oversized.json"
+    WORKING_DIRECTORY "${base}"
+    RESULT_VARIABLE oversized_result
+    OUTPUT_VARIABLE oversized_out
+    ERROR_VARIABLE oversized_err
+    TIMEOUT 20)
+  if(NOT "${oversized_result}" STREQUAL "0")
+    message(FATAL_ERROR
+      "Oversized bounded input replay failed: mode=${oversized_mode} exit=${oversized_result}\n${oversized_err}")
+  endif()
+  if(NOT "${oversized_err}" STREQUAL "")
+    message(FATAL_ERROR
+      "Oversized bounded input replay wrote diagnostics: mode=${oversized_mode} ${oversized_err}")
+  endif()
+  math(EXPR case_count "${case_count}+1")
+endforeach()
 
-if(NOT mode_count EQUAL 10 OR case_count LESS 20)
+if(NOT mode_count EQUAL 26 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()
 message(STATUS "PASS fuzz_replay (${case_count} saved cases across ${mode_count} modes)")
+message(STATUS "PASS fuzz_replay of engine/parts (${parts_mode_count} modes: ${CP_PART_FUZZ_MODES})")

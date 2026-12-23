@@ -47,20 +47,115 @@ sources=(
   engine/src/kicad_adapter.c
   engine/src/sexpr.c
   engine/src/json_parse.c
+  engine/src/json_scan.c
+  engine/src/circuit_json.c
+  engine/src/circuit_graph.c
+  engine/src/circuit_values.c
+  engine/src/circuit_inspect.c
+  engine/src/circuit_report.c
   engine/src/report.c
   engine/src/text.c
-  engine/src/board_format.c
-  engine/src/board_lex.c
-  engine/src/board_number.c
-  engine/src/board_read.c
-  engine/src/board_workspace.c
-  engine/src/board_edit.c
-  engine/src/board_copy.c
-  engine/src/board_report.c
-  engine/src/board_cli.c
+  engine/src/requirements.c
+  engine/src/requirements_units.c
+  engine/src/requirements_eval.c
+  engine/src/requirements_trace.c
+  engine/src/requirements_json.c
+  engine/src/requirements_operation.c
+  engine/src/requirements_report.c
+  engine/src/requirements_cli.c
+  engine/src/json_tree.c
+  engine/src/json_write.c
+  engine/src/part_record.c
+  engine/src/part_check.c
+  engine/src/kicad_library.c
+  engine/src/part_match.c
+  engine/src/part_binding.c
+  engine/src/part_search.c
+  engine/src/part_resolve.c
+  engine/src/part_report.c
+  engine/src/part_cli.c
+  engine/src/requirements_input.c
+  engine/src/sink.c
+  engine/src/mcp_message.c
+  engine/src/mcp_path.c
+  engine/src/mcp_tools.c
+  engine/src/mcp_run.c
+  engine/src/mcp_result.c
+  engine/src/mcp_server.c
+  engine/src/mcp_cli.c
+  engine/src/stock_time.c
+  engine/src/stock_record.c
+  engine/src/stock_live.c
+  engine/src/stock_check.c
+  engine/src/stock_report.c
+  engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
+  engine/src/uuid.c
+  engine/src/library_guard.c
+  engine/src/library_convert.c
+  engine/src/schem_text.c
+  engine/src/schem_plan.c
+  engine/src/schem_values.c
+  engine/src/schem_model.c
+  engine/src/symbol_children.c
+  engine/src/schem_define.c
+  engine/src/schem_source.c
+  engine/src/schem_generate.c
+  engine/src/schem_layout.c
+  engine/src/schem_body.c
+  engine/src/schem_arrange.c
+  engine/src/schem_layout_plan.c
+  engine/src/schem_layout_simple.c
+  engine/src/schem_layout_detail.c
+  engine/src/schem_layout_bank.c
+  engine/src/schem_layout_flow.c
+  engine/src/schem_layout_route.c
+  engine/src/schem_layout_side.c
+  engine/src/schem_layout_path.c
+  engine/src/schem_layout_check.c
+  engine/src/schem_write.c
+  engine/src/sheet_read.c
+  engine/src/sheet_nets.c
+  engine/src/schem_verify.c
+  engine/src/schem_run.c
+  engine/src/schem_diff.c
+  engine/src/schem_previous.c
+  engine/src/schem_parts.c
+  engine/src/schem_files.c
+  engine/src/schem_report.c
+  engine/src/schem_cli.c
+  engine/src/relayout_map.c
+  engine/src/relayout_blocks.c
+  engine/src/relayout_groups.c
+  engine/src/relayout_place.c
+  engine/src/relayout_files.c
+  engine/src/relayout_report.c
+  engine/src/relayout_run.c
+  engine/src/relayout_cli.c
+  engine/src/sexpr_walk.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
+  engine/src/platform/interrupt.c
 )
+# main.c includes generated C code from engine/parts, so its headers are checked
+# with the same policy.
+parts_sources="$(cmake -DLIST=sources -P .github/checks/parts.cmake)"
+for src in $parts_sources; do sources+=("$src"); done
 if [[ ${#sources[@]} -eq 0 ]]; then
   echo "no production sources configured for static analysis" | tee -a "$log" >&2
   exit 1
@@ -89,10 +184,11 @@ for src in "${sources[@]}"; do
   {
     echo "file=${src}"
     echo "revision=${revision}"
-    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy ${src}"
+    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy --header-filter=/generated/ ${src}"
   } > "$file_log"
   set +e
-  clang-tidy -p "$build" --config-file=.clang-tidy "$src" >> "$file_log" 2>&1
+  clang-tidy -p "$build" --config-file=.clang-tidy \
+    --header-filter='/generated/' "$src" >> "$file_log" 2>&1
   rc=$?
   set -e
   findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"

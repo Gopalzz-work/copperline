@@ -4,19 +4,29 @@ set(CP_MANDATORY_CASES_COMMON
   production_install
   production_cleanup
   unit_path_join
+  json_scan_unit
+  circuit_json_focused
+  circuit_json_inspect
+  circuit_builder_contract
+  unit_json_scan
+  unit_requirements
+  unit_requirements_json
+  unit_requirements_operation
+  unit_requirements_cli
+  unit_requirements_fixtures
+  unit_requirements_operation_fixtures
   unit_profile_data
-  unit_board
-  unit_board_fixtures
-  unit_board_format_data
   fuzz_replay
   unit_coverage_gate
   unit_junit_check
   unit_qualification_gate
   unit_workflow_policy
   unit_script_policy
+  unit_test_parts
   unit_cmake_config
   installed_qualification
   installed_inspect_synthetic
+  installed_circuit_json
   installed_tested_builds
   installed_input_preservation
   installed_s6_missing_cli
@@ -37,17 +47,49 @@ set(CP_MANDATORY_CASES_COMMON
   installed_settings
   installed_roundtrip_synthetic
   installed_roundtrip_upgrade_synthetic
-  installed_board_inspect
-  installed_board_copy
-  installed_board_edit
-  installed_board_faults
-  installed_board_new_format
+  installed_roundtrip_shared_sheets
+  installed_unicode_texts
+  installed_roundtrip_line_endings
+  installed_roundtrip_integrity
+  installed_requirements_cli
+  unit_part_record
+  unit_part_library
+  installed_part_evidence
+  installed_part_review
+  unit_mcp
+  unit_mcp_server
+  installed_mcp
+  installed_mcp_session
+  unit_stock
+  installed_stock
+  unit_reference
+  installed_reference
+  installed_reference_parts
+  installed_reference_review
+  unit_part_import
+  installed_part_import
+  unit_schematic
+  unit_schematic_read
+  unit_schematic_random
+  unit_schematic_layout
+  unit_schematic_path
+  installed_schematic
+  installed_schematic_review
+  unit_relayout
+  installed_relayout
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
   installed_real_kicad
   installed_roundtrip_real_kicad
-  installed_board_real_kicad
+  installed_roundtrip_connectivity_real_kicad
+  installed_unicode_texts_real_kicad
+  installed_real_part_evidence
+  installed_schematic_real_kicad
+  installed_schematic_real_local
+  installed_schematic_real_numbers
+  installed_schematic_real_detail
+  installed_relayout_real_kicad
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -58,7 +100,21 @@ set(CP_MANDATORY_CASES_WINDOWS
 # Synthetic-only builds (COPPERLINE_REAL_KICAD_TESTS=OFF) do not register the
 # real KiCad cases. Portable, sanitizer, coverage and TSan jobs use this list.
 list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_board_real_kicad)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
+  installed_unicode_texts_real_kicad
+  installed_real_part_evidence
+  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_numbers installed_schematic_real_detail installed_relayout_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
-  installed_roundtrip_real_kicad installed_board_real_kicad)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
+  installed_unicode_texts_real_kicad
+  installed_real_part_evidence
+  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_numbers installed_schematic_real_detail installed_relayout_real_kicad)
+
+# The cases of engine/parts are mandatory too.
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")
+list(APPEND CP_MANDATORY_CASES_POSIX ${CP_PART_CASES_POSIX})
+list(APPEND CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_PART_CASES_POSIX_SYNTHETIC})
+list(APPEND CP_MANDATORY_CASES_WINDOWS ${CP_PART_CASES_WINDOWS})

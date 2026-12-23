@@ -1,8 +1,25 @@
 /* Bounded parser fuzz harness for the owned C11 engine.
  * Usage: copperline-fuzz-parser <mode> [work-directory]
  * The input is read from standard input and bounded to 1 MiB. Modes:
- *   json-project json-profile sheet sheet-header adapter
- *   library-sym-table library-fp-table library-symbol library-footprint board
+ *   json-project json-profile json-scan circuit-json requirements-json
+ *   sheet sheet-header adapter
+ *   library-sym-table library-fp-table library-symbol library-footprint
+ *   part-record part-binding klib-table klib-symbol klib-footprint
+ *   mcp-message stock reference-design reference-binding part-import
+ *   schematic-plan schematic-manifest schematic-sheet
+ * json-scan drives the shared schema-neutral JSON scanner. circuit-json
+ * drives the Circuit JSON importer within the documented 1 MiB limit.
+ * requirements-json calls the bounded requirements JSON loader.
+ * part-record and part-binding call the part evidence loaders. The klib modes
+ * call the readers of the installed symbol and footprint libraries.
+ * mcp-message calls the reader of one MCP message and the argument decoder of
+ * the named tool.
+ * The reference modes call the loaders and the check of the reference circuits.
+ * part-import converts one saved supplier response. A line --- starts the text
+ * of the data sheet. Each draft must be a part record that the loader accepts.
+ * schematic-plan and schematic-manifest call the loaders of the generation.
+ * schematic-sheet reads a project in which each file is the input, and finds
+ * its nets.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -11,17 +28,63 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../src/board.h"
-#include "../src/board_edit.h"
+#include "../src/circuit.h"
 #include "../src/cp_limits.h"
 #include "../src/json_parse.h"
+#include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
+#include "../src/kicad_library.h"
+#include "../src/library_convert.h"
+#include "../src/mcp_message.h"
+#include "../src/mcp_tools.h"
+#include "../src/part_binding.h"
+#include "../src/part_import.h"
+#include "../src/part_import_report.h"
+#include "../src/part_match.h"
+#include "../src/part_record.h"
+#include "../src/relayout.h"
+#include "../src/requirements.h"
+#include "../src/schem_plan.h"
+#include "../src/schem_run.h"
 #include "../src/sexpr.h"
+#include "../src/sheet_read.h"
+#include "copperline_parts_fuzz.h"
+#include "fuzz_reference.h"
+#include "fuzz_stock.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
-/* The harness keeps one bounded input buffer for the lifetime of the process. */
+/* The harness keeps one bounded input buffer and one bounded parsed document
+ * for the lifetime of the process. */
 static char fuzz_input[CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCircuitWorkspace fuzz_circuit_workspace; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCircuitGraph fuzz_circuit_graph; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpRequirementsDocument fuzz_document; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpJsonTree fuzz_tree; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartRecord fuzz_record; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartIssues fuzz_issues; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartBinding fuzz_binding; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpKlibTable fuzz_table; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpKlibReader fuzz_reader; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpKlibSymbol fuzz_symbol; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpConvertWork fuzz_convert; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpKlibFootprint fuzz_footprint; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSymbolMatch fuzz_match; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpImportWork fuzz_import_work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartImport fuzz_import; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpSchemPlan fuzz_plan; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSchemOld fuzz_old; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpRelayout fuzz_relayout; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpContext fuzz_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char fuzz_changed[2U * CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -67,14 +130,92 @@ static void fuzz_json(size_t len, CpJsonSchema schema, unsigned *sink)
     *sink ^= (unsigned)facts.project_version;
 }
 
+static void fuzz_json_scan(size_t len, unsigned *sink)
+{
+    CpJsonScanner scanner;
+    CpJsonScanLimits limits;
+    CpJsonToken token;
+    char decoded[64];
+    clear_bytes(&scanner, sizeof scanner);
+    clear_bytes(&limits, sizeof limits);
+    clear_bytes(&token, sizeof token);
+    clear_bytes(decoded, sizeof decoded);
+    cp_json_scan_limits_default(&limits);
+    CpJsonScanStatus status = cp_json_scan_init(&scanner, fuzz_input, len,
+                                                &limits);
+    *sink ^= (unsigned)status;
+    for (size_t step = 0U;
+         status == CP_JSON_SCAN_OK
+         && step <= (size_t)CP_JSON_SCAN_TOKEN_CAP;
+         ++step) {
+        status = cp_json_scan_next(&scanner, &token, decoded,
+                                   sizeof decoded);
+        *sink ^= (unsigned)status;
+        *sink ^= (unsigned)token.kind;
+        *sink ^= (unsigned)(token.offset & 0xFFU);
+        *sink ^= (unsigned)(token.length & 0xFFU);
+        *sink ^= (unsigned)(token.lexeme_len & 0xFFU);
+        *sink ^= (unsigned)(token.decoded_len & 0xFFU);
+        *sink ^= (unsigned)token.truncated;
+        *sink ^= (unsigned)token.has_nul;
+        *sink ^= (unsigned)(unsigned char)decoded[0];
+    }
+    *sink ^= (unsigned)(scanner.tokens & 0xFFU);
+    *sink ^= (unsigned)scanner.depth;
+    *sink ^= (unsigned)(scanner.pos & 0xFFU);
+}
+
+static void fuzz_circuit_json(size_t len, unsigned *sink)
+{
+    CpError error;
+    clear_bytes(&error, sizeof error);
+    cp_circuit_workspace_init(&fuzz_circuit_workspace);
+    cp_circuit_graph_init(&fuzz_circuit_graph);
+    bool ok = cp_circuit_import_json(fuzz_input, len, &fuzz_circuit_workspace,
+                                     &fuzz_circuit_graph, &error);
+    *sink ^= (unsigned)ok;
+    *sink ^= (unsigned)error.status;
+    *sink ^= (unsigned)(unsigned char)error.category[0];
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(fuzz_circuit_graph.component_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.pin_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.net_count & 0xFFU);
+    *sink ^= (unsigned)(fuzz_circuit_graph.net_pin_count & 0xFFU);
+}
+
+static void fuzz_requirements(size_t len, unsigned *sink)
+{
+    CpRequirementsLoadStatus status = cp_requirements_load(
+        fuzz_input, len, &fuzz_document);
+    *sink ^= (unsigned)status;
+    const char *name = cp_requirements_load_status_name(status);
+    *sink ^= (unsigned char)((name != NULL) ? name[0] : '\0');
+    *sink ^= fuzz_document.has_brief ? 1U : 0U;
+    *sink ^= (unsigned char)fuzz_document.brief[0];
+    *sink ^= (unsigned)fuzz_document.requirements.requirement_count;
+    *sink ^= (unsigned)fuzz_document.resolution_count;
+    for (size_t i = 0U; i < fuzz_document.requirements.requirement_count; ++i) {
+        const CpRequirement *req = &fuzz_document.requirements.requirements[i];
+        *sink ^= (unsigned char)req->id[0];
+        *sink ^= (unsigned)req->source_count;
+        *sink ^= (unsigned)req->case_count;
+        *sink ^= (unsigned)req->verification_count;
+        *sink ^= req->mandatory ? 1U : 0U;
+    }
+    for (size_t i = 0U; i < fuzz_document.resolution_count; ++i) {
+        const CpResolutionTrace *trace = &fuzz_document.resolutions[i];
+        *sink ^= (unsigned char)trace->requirement_id[0];
+        *sink ^= (unsigned char)trace->condition_name[0];
+        *sink ^= (unsigned)trace->resolved_mode;
+    }
+}
+
 static void fuzz_sheet(size_t len, unsigned *sink)
 {
-    ParsedChildSheet children[CP_MAX_SHEETS];
-    ParsedPart parts[CP_MAX_PARTS];
-    ParsedLabel labels[CP_MAX_LABELS];
-    clear_bytes(children, sizeof children);
-    clear_bytes(parts, sizeof parts);
-    clear_bytes(labels, sizeof labels);
+    /* Too large for the stack. The counts of the result limit each read. */
+    static ParsedChildSheet children[CP_MAX_SHEETS];
+    static ParsedPart parts[CP_MAX_PARTS];
+    static ParsedLabel labels[CP_MAX_LABELS];
     SheetParseResult result;
     clear_bytes(&result, sizeof result);
     result.children = children;
@@ -158,36 +299,329 @@ static int fuzz_library(const char *mode, const char *work, size_t len, // NOLIN
     return 0;
 }
 
-/* Read a board and edit the track with the UUID "a". The edit must give a board
- * that the reader accepts again. A crash tells the fuzzer that it does not. */
-static int fuzz_board(size_t len, unsigned *sink)
+/* Return the mode of engine/parts with this name, or NULL. */
+static const CpPartsFuzzMode *parts_mode(const char *mode)
 {
-    static CpBoardInfo info; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    static CpBoardInfo after; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-    CpBoardQuery query = {"a", NULL, 0U};
-    CpBoardTrack track;
-    CpError error;
-    bool ok = cp_board_read(fuzz_input, len, &query, &info, &error);
-    *sink ^= (unsigned)ok;
-    *sink ^= (unsigned)info.unknown.total;
-    if (!ok || !cp_board_track_read(fuzz_input, &info, &track, &error)) {
-        return 0;
-    }
-    CpBoardWorkspace work = {fuzz_input, sizeof fuzz_input, len, 0U};
-    CpBoardEdit edit = {track.width_start, track.width_end, "0.125"};
-    if (!cp_board_edit_apply(&work, &edit, &query, &info, &after, &error)) {
-        if (work.capacity - len >= sizeof "0.125") {
-            abort();
+    const size_t count = sizeof cp_parts_fuzz_modes / sizeof cp_parts_fuzz_modes[0];
+    for (size_t i = 0U; i < count && cp_parts_fuzz_modes[i].name != NULL; i++) {
+        if (mode_is(mode, cp_parts_fuzz_modes[i].name)) {
+            return &cp_parts_fuzz_modes[i];
         }
-        return 0;
     }
-    ok = (bool)(cp_board_read(work.data, work.len, &query, &after, &error)
-                && cp_board_track_read(work.data, &after, &track, &error)
-                && track.width == 125000);
-    if (!ok) {
+    return NULL;
+}
+
+static void fuzz_part_record(size_t len, unsigned *sink)
+{
+    CpPartLoadError error;
+    CpPartLoadStatus status = cp_part_record_load(fuzz_input, len, &fuzz_tree,
+                                                  &fuzz_record, &fuzz_issues,
+                                                  &error);
+    *sink ^= (unsigned)status;
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(fuzz_issues.count & 0xFFU);
+    /* An accepted record also drives both comparisons. */
+    clear_bytes(&fuzz_symbol, sizeof fuzz_symbol);
+    clear_bytes(&fuzz_footprint, sizeof fuzz_footprint);
+    for (size_t i = 0U; i < fuzz_record.pad_count; ++i) {
+        const CpPartPad *pad = &fuzz_record.pads[i];
+        CpKlibPin *pin = &fuzz_symbol.pins[i];
+        CpKlibPad *land = &fuzz_footprint.pads[i];
+        for (size_t k = 0U; k < sizeof pad->number; ++k) {
+            pin->number[k] = pad->number[k];
+            land->number[k] = pad->number[k];
+        }
+        pin->type = fuzz_record.pins[pad->pin].type;
+        pin->unit = fuzz_record.pins[pad->pin].unit;
+        land->x = (int64_t)(i % 7U) * 1000000;
+        land->y = (int64_t)(i % 5U) * 1000000;
+        fuzz_symbol.pin_count++;
+        fuzz_footprint.pad_count++;
+    }
+    cp_part_match_symbol(&fuzz_record, &fuzz_symbol, true, &fuzz_match);
+    cp_part_match_footprint(&fuzz_record, &fuzz_footprint, &fuzz_land);
+    *sink ^= (unsigned)fuzz_match.status;
+    *sink ^= (unsigned)(fuzz_land.findings.count & 0xFFU);
+}
+
+static void fuzz_part_binding(size_t len, unsigned *sink)
+{
+    CpPartLoadError error;
+    char digest[32];
+    bool loaded = cp_part_binding_load(fuzz_input, len, &fuzz_tree,
+                                       &fuzz_binding, &error);
+    *sink ^= (unsigned)loaded;
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)cp_part_binding_digest(&fuzz_binding, digest);
+}
+
+/* Return the offset of the text after a line of three hyphens, or len. */
+static size_t second_part(size_t len, size_t *first_len)
+{
+    for (size_t i = 0U; i + 5U <= len; ++i) {
+        if (memcmp(&fuzz_input[i], "\n---\n", 5U) == 0) {
+            *first_len = i;
+            return i + 5U;
+        }
+    }
+    *first_len = len;
+    return len;
+}
+
+static bool fuzz_import_convert(size_t len)
+{
+    size_t first = 0U;
+    size_t second = second_part(len, &first);
+    CpImportWork *work = &fuzz_import_work;
+    CpPartLoadError error;
+    clear_bytes(&fuzz_import, sizeof fuzz_import);
+    CpImportStatement *statement = &fuzz_import.statement;
+    if (cp_import_filter(fuzz_input, first, "CPR330QN", work->kept,
+                         sizeof work->kept, &work->kept_length) != NULL
+        || cp_json_tree_parse(&work->tree, work->kept, work->kept_length)
+               != CP_JSON_TREE_OK
+        || !cp_import_index(&fuzz_input[second], len - second, &work->index)) {
+        return false;
+    }
+    /* A request has the same fields as the first level of a response. */
+    fuzz_import.has_age = cp_import_statement_read(&work->tree, statement,
+                                                   &error);
+    (void)memcpy(statement->manufacturer, "Copperline Test Parts", 22U);
+    (void)memcpy(statement->part_number, "CPR330QN", 9U);
+    const CpImportSource source = {&work->tree, &fuzz_input[second],
+        len - second, &work->index, &work->other_pins};
+    return (bool)(cp_import_convert(&source, statement, &fuzz_import.part,
+                                    &fuzz_import.findings) == NULL);
+}
+
+static void fuzz_part_import(size_t len, unsigned *sink)
+{
+    CpImportWork *work = &fuzz_import_work;
+    CpPartLoadError error;
+    CpSink out;
+    *sink ^= (unsigned)cp_import_has_credential(fuzz_input, len);
+    if (!fuzz_import_convert(len)) {
+        return;
+    }
+    cp_sink_buffer(&out, work->draft, sizeof work->draft);
+    if (!cp_part_import_draft_write(&fuzz_import, &out)) {
         abort();
     }
-    return 0;
+    if (cp_sink_overflowed(&out)) {
+        return;
+    }
+    fuzz_import.draft_length = out.len;
+    if (cp_part_record_load(work->draft, out.len, &fuzz_tree, &fuzz_record,
+                            &fuzz_issues, &error) != CP_PART_LOAD_OK) {
+        abort();
+    }
+    cp_import_compare(&fuzz_import.statement, &fuzz_import.part, &fuzz_record,
+                      &fuzz_import.comparison, &fuzz_import.findings);
+    fuzz_import.outcome = CP_IMPORT_DRAFT;
+    cp_sink_buffer(&out, work->response, sizeof work->response);
+    if (!cp_part_import_report_write(&fuzz_import, work->draft, &out)) {
+        abort();
+    }
+    *sink ^= (unsigned)(fuzz_import.findings.count & 0xFFU);
+}
+
+static void fuzz_klib_table(size_t len, unsigned *sink)
+{
+    *sink ^= (unsigned)cp_klib_table_parse(fuzz_input, len, true, &fuzz_table);
+    *sink ^= (unsigned)(fuzz_table.count & 0xFFU);
+    *sink ^= (unsigned)cp_klib_table_parse(fuzz_input, len, false,
+                                           &fuzz_table);
+    *sink ^= (unsigned)(cp_klib_table_find(&fuzz_table, "Device") & 0xFFU);
+}
+
+static void fuzz_klib_symbol(size_t len, unsigned *sink)
+{
+    CpKlibStatus status = cp_klib_reader_init(&fuzz_reader, fuzz_input, len);
+    for (size_t i = 0U; i < (size_t)CP_KLIB_MAX_SYMBOLS
+                        && status == CP_KLIB_OK; ++i) {
+        status = cp_klib_reader_next(&fuzz_reader, &fuzz_symbol);
+        *sink ^= (unsigned)(fuzz_symbol.pin_count & 0xFFU);
+    }
+    *sink ^= (unsigned)status;
+    if (fuzz_symbol.start < len) {
+        *sink ^= (unsigned)cp_klib_symbol_at(fuzz_input, len,
+                                             fuzz_symbol.start, &fuzz_symbol);
+    }
+    /* The comparison of a library before and after a conversion. */
+    *sink ^= (unsigned)cp_library_same(fuzz_input, len, fuzz_input, len,
+                                       &fuzz_convert);
+}
+
+static void fuzz_klib_footprint(size_t len, unsigned *sink)
+{
+    *sink ^= (unsigned)cp_klib_footprint_parse(fuzz_input, len,
+                                               &fuzz_footprint);
+    *sink ^= (unsigned)(fuzz_footprint.pad_count & 0xFFU);
+}
+
+/* Read one message. For a request, decode the arguments for each tool. */
+static void fuzz_mcp_message(size_t len, unsigned *sink)
+{
+    cp_mcp_message_read(&fuzz_tree, fuzz_input, len, &fuzz_message);
+    *sink ^= (unsigned)fuzz_message.kind;
+    if (fuzz_message.kind != CP_MCP_REQUEST
+        || fuzz_message.params == CP_JSON_TREE_NONE) {
+        return;
+    }
+    int object = cp_json_tree_member(&fuzz_tree, fuzz_message.params,
+                                     "arguments");
+    for (size_t i = 0U; i < (size_t)CP_MCP_TOOL_COUNT; ++i) {
+        CpError error;
+        clear_bytes(&error, sizeof error);
+        *sink ^= (unsigned)cp_mcp_arguments_read(
+            &fuzz_tree, object, cp_mcp_tool_at(i), &fuzz_arguments, &error);
+    }
+}
+
+static void fuzz_stock(size_t len, unsigned *sink)
+{
+    cp_fuzz_stock(fuzz_input, len, sink);
+}
+
+static void fuzz_schematic_plan(size_t len, unsigned *sink)
+{
+    CpPlanError error;
+    *sink ^= (unsigned)cp_schem_plan_load(fuzz_input, len, &fuzz_tree,
+                                          &fuzz_plan, &error);
+    *sink ^= (unsigned)(unsigned char)error.reason[0];
+    *sink ^= (unsigned)(cp_schem_plan_component(&fuzz_plan, "c") & 0xFFU);
+}
+
+static void fuzz_schematic_manifest(size_t len, unsigned *sink)
+{
+    *sink ^= (unsigned)cp_schem_old_load(fuzz_input, len, &fuzz_tree,
+                                         &fuzz_old);
+    *sink ^= (unsigned)(fuzz_old.count & 0xFFU);
+}
+
+/* context is the length of the input. */
+static bool read_input(void *context, const char *name, char *text, size_t cap,
+                       size_t *length)
+{
+    const size_t *len = context;
+    if (name[0] == '\0' || *len >= cap) {
+        return false;
+    }
+    (void)memcpy(text, fuzz_input, *len);
+    text[*len] = '\0';
+    *length = *len;
+    return true;
+}
+
+static void fuzz_schematic_sheet(size_t len, unsigned *sink)
+{
+    size_t length = len;
+    const CpReadSource source = {read_input, &length};
+    CpSchemError error;
+    clear_bytes(&error, sizeof error);
+    if (cp_read_project(&fuzz_project, "fuzz", &source, &error)
+        && cp_read_connect(&fuzz_project, &error)) {
+        *sink ^= (unsigned)(fuzz_project.set_count & 0xFFU);
+    }
+    *sink ^= (unsigned)(unsigned char)error.error.reason[0];
+}
+
+static bool keep_changed(void *context, const char *data, size_t length)
+{
+    size_t *used = context;
+    if (length >= sizeof fuzz_changed - *used) {
+        return false;
+    }
+    (void)memcpy(&fuzz_changed[*used], data, length);
+    *used += length;
+    fuzz_changed[*used] = '\0';
+    return true;
+}
+
+/* The changed root sheet. A child sheet has the input. */
+typedef struct {
+    size_t input;
+    size_t changed;
+} Lengths;
+
+static bool read_changed(void *context, const char *name, char *text,
+                         size_t cap, size_t *length)
+{
+    Lengths *lengths = context;
+    if (strcmp(name, "fuzz.kicad_sch") != 0) {
+        return read_input(&lengths->input, name, text, cap, length);
+    }
+    if (lengths->changed >= cap) {
+        return false;
+    }
+    (void)memcpy(text, fuzz_changed, lengths->changed + 1U);
+    *length = lengths->changed;
+    return true;
+}
+
+/* Each sheet that passes all rules must have the same connections after the
+ * change. A difference stops the process, so the fuzzer keeps the input. */
+static void fuzz_relayout_sheet(size_t len, unsigned *sink)
+{
+    CpRelayout *r = &fuzz_relayout;
+    Lengths lengths = {len, 0U};
+    const CpReadSource before = {read_input, &lengths.input};
+    const CpReadSource after = {read_changed, &lengths};
+    clear_bytes(&r->error, sizeof r->error);
+    r->context = &fuzz_context;
+    (void)strcpy(fuzz_context.project_name, "fuzz");
+    (void)strcpy(r->sheet, "fuzz.kicad_sch");
+    if (!cp_relayout_read(r, &before, &r->before)
+        || !cp_move_map_read(&r->map, fuzz_input, len, r->sheet, &r->error)) {
+        *sink ^= (unsigned)(unsigned char)r->error.error.reason[0];
+        return;
+    }
+    r->blocks.project = &r->project;
+    r->blocks.file = &r->project.files[0];
+    r->blocks.map = &r->map;
+    r->blocks.error = &r->error;
+    if (!cp_blocks_find(&r->blocks) || !cp_blocks_space(&r->blocks)
+        || !cp_blocks_place(&r->blocks) || !cp_blocks_check(&r->blocks)) {
+        *sink ^= (unsigned)(unsigned char)r->error.error.reason[0];
+        return;
+    }
+    if (!cp_relayout_splice(&r->map, fuzz_input, len, keep_changed,
+                            &lengths.changed)
+        || !cp_relayout_read(r, &after, &r->after)
+        || !cp_relayout_compare(r)) {
+        abort();
+    }
+    *sink ^= (unsigned)(r->blocks.block_count & 0xFFU);
+}
+
+typedef struct {
+    const char *name;
+    void (*run)(size_t len, unsigned *sink);
+} PartMode;
+
+/* Return false when the mode is not one of these modes. */
+static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
+{
+    static const PartMode modes[] = {
+        {"part-record", fuzz_part_record},
+        {"part-binding", fuzz_part_binding},
+        {"klib-table", fuzz_klib_table},
+        {"klib-symbol", fuzz_klib_symbol},
+        {"klib-footprint", fuzz_klib_footprint},
+        {"mcp-message", fuzz_mcp_message},
+        {"stock", fuzz_stock},
+        {"part-import", fuzz_part_import},
+        {"schematic-plan", fuzz_schematic_plan},
+        {"schematic-manifest", fuzz_schematic_manifest},
+        {"schematic-sheet", fuzz_schematic_sheet},
+        {"relayout-sheet", fuzz_relayout_sheet}};
+    for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
+        if (mode_is(mode, modes[i].name)) {
+            modes[i].run(len, sink);
+            return true;
+        }
+    }
+    return false;
 }
 
 int main(int argc, char **argv)
@@ -203,10 +637,21 @@ int main(int argc, char **argv)
     fuzz_input[len] = '\0';
     unsigned sink = 0U;
     int status = 0;
-    if (mode_is(mode, "json-project")) {
+    const CpPartsFuzzMode *parts = parts_mode(mode);
+    if (parts != NULL) {
+        const CpFuzzInput input = {fuzz_input, len, sizeof fuzz_input,
+            argc >= 3 ? argv[2] : NULL};
+        status = parts->run(&input, &sink);
+    } else if (mode_is(mode, "json-project")) {
         fuzz_json(len, CP_JSON_PROJECT, &sink);
     } else if (mode_is(mode, "json-profile")) {
         fuzz_json(len, CP_JSON_PROFILE, &sink);
+    } else if (mode_is(mode, "json-scan")) {
+        fuzz_json_scan(len, &sink);
+    } else if (mode_is(mode, "circuit-json")) {
+        fuzz_circuit_json(len, &sink);
+    } else if (mode_is(mode, "requirements-json")) {
+        fuzz_requirements(len, &sink);
     } else if (mode_is(mode, "sheet")) {
         fuzz_sheet(len, &sink);
     } else if (mode_is(mode, "sheet-header")) {
@@ -218,9 +663,11 @@ int main(int argc, char **argv)
                || mode_is(mode, "library-symbol")
                || mode_is(mode, "library-footprint")) {
         status = fuzz_library(mode, argc >= 3 ? argv[2] : NULL, len, &sink);
-    } else if (mode_is(mode, "board")) {
-        status = fuzz_board(len, &sink);
-    } else {
+    } else if (mode_is(mode, "reference-design")) {
+        fuzz_reference_design(fuzz_input, len, &sink);
+    } else if (mode_is(mode, "reference-binding")) {
+        fuzz_reference_binding(fuzz_input, len, &sink);
+    } else if (!fuzz_part_mode(mode, len, &sink)) {
         return 2;
     }
     if (status != 0) {

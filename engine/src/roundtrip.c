@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include "roundtrip.h"
+#include "library_convert.h"
+#include "library_guard.h"
 #include "platform/platform.h"
 #include "sexpr.h"
 #include "text.h"
@@ -29,7 +31,27 @@ typedef struct {
     size_t edit_sheet_index;
     CpEditSpan edit_span;
     bool edit_has_span;
+    size_t edit_source_len;
+    /* The local symbol libraries in an older format: their place in the tree. */
+    size_t libraries[CP_CONVERT_MAX_LIBRARIES];
+    size_t library_count;
 } RoundtripPlan;
+
+/* The bytes of the edit sheet at planning time. All offsets of the edit refer
+ * to these bytes. Too large for the stack. The engine has one thread, and each
+ * run with an edit writes this buffer before it reads it. */
+static char rt_planned_sheet[CP_MAX_SHEET_BYTES + 1]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* One local symbol library before and after its conversion. */
+typedef struct {
+    char before[CP_CONVERT_MAX_BYTES + 1];
+    char after[CP_CONVERT_MAX_BYTES + 1];
+    size_t before_length;
+    size_t after_length;
+    CpConvertWork work;
+} RtLibraryWork;
+
+static RtLibraryWork rt_library; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 typedef struct {
     const ProjectTree *tree;
@@ -42,12 +64,15 @@ typedef struct {
     bool has_profile_rel;
     bool skip_profile;
     CpEditSpan edit_span;
+    size_t edit_source_len;
     bool edit_enabled;
     unsigned long long total_bytes;
     size_t file_count;
     uint64_t hashes[CP_MAX_TREE_FILES];
     bool hash_valid[CP_MAX_TREE_FILES];
-    bool edit_changed;
+    /* The profile is a new file: it is in the copy but not in the source. */
+    bool profile_added;
+    uint64_t profile_hash;
 } CopyState;
 
 static bool rt_set_input(CpError *error, const char *reason, const char *message)
@@ -95,7 +120,7 @@ static bool rt_set_env(CpError *error, const char *reason, const char *message,
 static bool rt_set_tool(CpError *error, const char *reason, const char *message)
 {
     cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure", reason, message,
-        "Keep the original project and retry the copy with a tested KiCad 10.0.8 build.");
+        "Keep the original project and retry the copy with a tested KiCad 10 build.");
     return false;
 }
 
@@ -104,12 +129,11 @@ void cp_roundtrip_result_init(CpRoundtripResult *result)
     if (result == NULL) {
         return;
     }
-    CpRoundtripResult empty = {0};
-    *result = empty;
+    cp_zero_bytes(result, sizeof *result);
     result->mode = CP_RT_MODE_ROUND_TRIP;
     result->formats_unchanged = true;
     result->libraries_unchanged = true;
-    result->semantic_identity_preserved = true;
+    result->semantic_identity_preserved = false;
     result->format_schematic = cp_adapter_schematic_format();
     result->format_symbol = cp_adapter_symbol_format();
     result->format_footprint = cp_adapter_footprint_format();
@@ -516,7 +540,21 @@ static bool rt_build_stage_name(const char *base, char out[CP_NAME_CAP])
     return (bool)(!text.failed);
 }
 
-static bool prepare_destination(const CpContext *context, const char *copy_path,
+/* The staged copy is read again by path: its sheets and the project file, which
+ * has a name as long as the root sheet. The staging path is longer than the
+ * destination. */
+static bool rt_staging_paths_fit(const RoundtripPlan *plan, const char *staging)
+{
+    char path[CP_PATH_CAP];
+    bool fit = true;
+    for (size_t i = 0U; fit && i < plan->sheet_file_count; ++i) {
+        fit = cp_path_join(path, staging, plan->sheet_files[i]);
+    }
+    return fit;
+}
+
+static bool prepare_destination(const CpContext *context,
+                                const RoundtripPlan *plan, const char *copy_path,
                                 CpDirRef *parent_dir,
                                 char parent_path[CP_PATH_CAP],
                                 char dest_base[CP_NAME_CAP],
@@ -524,7 +562,7 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
                                 char dest[CP_PATH_CAP], CpError *error)
 {
     char raw_parent[CP_PATH_CAP];
-    if (!cp_printable(copy_path)
+    if (!cp_platform_path_ok(copy_path)
         || !rt_split_copy_path(copy_path, raw_parent, dest_base)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must name a new directory below an existing parent.");
@@ -538,26 +576,39 @@ static bool prepare_destination(const CpContext *context, const char *copy_path,
     }
     char staging[CP_PATH_CAP];
     if (!cp_path_join(dest, parent_path, dest_base)
-        || !cp_path_join(staging, parent_path, stage_name)) {
-        return rt_set_limit(error, "The copy destination path exceeds the documented budget.");
+        || !cp_path_join(staging, parent_path, stage_name)
+        || !rt_staging_paths_fit(plan, staging)) {
+        return rt_set_limit(error, "The path of a file in the copy, with the staging suffix, exceeds the documented budget.");
     }
     if (cp_platform_entry_kind(dest) != CP_ENTRY_NONE) {
         return rt_set_input(error, "destination_exists",
             "The copy destination already exists. Copperline never overwrites it.");
     }
-    if (cp_platform_is_within(context->root_dir, dest)
+    if (cp_guard_is_inside(context->root_dir, parent_path)
         || cp_platform_is_within(dest, context->root_dir)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination must be outside the original project directory.");
+    }
+    if (cp_guard_in_libraries(&context->toolchain, parent_path)) {
+        return rt_set_input(error, "invalid_destination",
+            "The copy destination must be outside the installed KiCad libraries. A library directory or table that cannot be read gives the same result.");
     }
     if (cp_platform_entry_kind(staging) != CP_ENTRY_NONE) {
         return rt_set_input(error, "staging_exists",
             "The copy staging directory already exists. Remove it after checking ownership.");
     }
     cp_platform_dir_init(parent_dir);
+#ifdef COPPERLINE_TEST_FAULTS
+    cp_test_stage_env_swap(parent_path, "COPPERLINE_TEST_PARENT_SWAP");
+#endif
     if (!cp_platform_dir_open(parent_dir, parent_path)) {
         return rt_set_input(error, "invalid_destination",
             "The copy destination parent directory does not exist.");
+    }
+    if (!cp_guard_opened(parent_dir)) {
+        (void)cp_platform_dir_close(parent_dir);
+        return rt_set_io(error, "write_failed",
+            "The parent directory of the copy changed after the check of the destination.");
     }
     return true;
 }
@@ -771,6 +822,20 @@ static bool rt_copy_regular(CopyState *state, size_t index, CpError *error)
     return true;
 }
 
+static bool rt_bytes_equal(const char *left, size_t left_len,
+                           const char *right, size_t right_len)
+{
+    if (left_len != right_len) {
+        return false;
+    }
+    for (size_t i = 0U; i < left_len; ++i) {
+        if (left[i] != right[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
 {
     const char *rel = state->tree->files[index];
@@ -786,27 +851,28 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
     }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
-            "A schematic sheet exceeds the documented 128 KiB read budget.");
+            "A schematic sheet exceeds the documented 16 MiB read budget.");
     }
     if (read != CP_READ_OK) {
         return rt_set_input(error, "unreadable_sheet", "The edit sheet cannot be read.");
     }
-    uint64_t before_hash = 14695981039346656037ULL;
-    cp_hash_fnv1a_update(&before_hash,
-        (const unsigned char *)state->context->sheet_buffer, len);
+    if (!rt_bytes_equal(state->context->sheet_buffer, len, rt_planned_sheet,
+                        state->edit_source_len)) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "source_changed",
+            "The edit sheet changed after the edit was planned. No copy was made.",
+            "Finish the save in the other program, inspect the project again and repeat the edit.");
+        return false;
+    }
     size_t new_len = 0U;
     CpEditStatus edited = cp_sheet_replace_value(state->context->sheet_buffer,
         CP_MAX_SHEET_BYTES + 1U, len, &state->edit_span, state->edit_value, &new_len);
     if (edited == CP_EDIT_LIMIT) {
         return rt_set_limit(error,
-            "The edited schematic exceeds the documented 128 KiB sheet budget.");
+            "The edited schematic exceeds the documented 16 MiB sheet budget.");
     }
     if (edited != CP_EDIT_FOUND) {
         return rt_set_input(error, "invalid_target", "The edit cannot be applied to the target field.");
     }
-    uint64_t after_hash = 14695981039346656037ULL;
-    cp_hash_fnv1a_update(&after_hash,
-        (const unsigned char *)state->context->sheet_buffer, new_len);
     if (state->total_bytes + (unsigned long long)new_len
         > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
         return rt_set_limit(error,
@@ -817,11 +883,6 @@ static bool rt_copy_edited(CopyState *state, size_t index, CpError *error)
                            new_len, error)) {
         return false;
     }
-    if (before_hash != after_hash) {
-        state->edit_changed = true;
-    }
-    state->hashes[index] = after_hash;
-    state->hash_valid[index] = true;
     state->file_count++;
     return true;
 }
@@ -899,6 +960,7 @@ static bool rt_init_copy_state(CopyState *state, const ProjectTree *tree,
         state->edit_rel = plan->sheet_files[plan->edit_sheet_index];
         state->edit_value = request->edit_value;
         state->edit_span = plan->edit_span;
+        state->edit_source_len = plan->edit_source_len;
     }
     if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
         state->skip_profile = true;
@@ -940,6 +1002,12 @@ static void rt_hash_uint(uint64_t *hash, unsigned value)
     cp_hash_fnv1a_update(hash, bytes, sizeof bytes);
 }
 
+static void rt_hash_u64(uint64_t *hash, uint64_t value)
+{
+    rt_hash_uint(hash, (unsigned)(value & 0xFFFFFFFFU));
+    rt_hash_uint(hash, (unsigned)(value >> 32U));
+}
+
 static uint64_t rt_initial_hash(void)
 {
     return 14695981039346656037ULL;
@@ -955,17 +1023,20 @@ static uint64_t rt_hash_sheet(const CpContext *context, size_t index)
     rt_hash_text(&hash, sheet->file_uuid);
     rt_hash_text(&hash, sheet->page);
     rt_hash_text(&hash, sheet->path);
+    rt_hash_u64(&hash, sheet->connection_hash);
+    rt_hash_u64(&hash, (uint64_t)sheet->connection_count);
     return hash;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static uint64_t rt_hash_part(const CpContext *context, size_t index, int sheet)
+static uint64_t rt_hash_part(const CpContext *context, size_t index, int sheet,
+                             const char *value)
 {
     const ParsedPart *part = &context->parts[index];
     uint64_t hash = rt_initial_hash();
     rt_hash_uint(&hash, (unsigned)sheet);
     rt_hash_text(&hash, part->reference);
-    rt_hash_text(&hash, part->value);
+    rt_hash_text(&hash, value);
     rt_hash_text(&hash, part->library_id);
     rt_hash_text(&hash, part->footprint);
     rt_hash_text(&hash, part->uuid);
@@ -990,7 +1061,26 @@ static void rt_digest_add(SemanticDigest *digest, uint64_t hash)
     digest->sum_hash += hash;
 }
 
-static SemanticDigest rt_compute_digest(const CpContext *context)
+/* The edited symbol is the one part that has the reported reference of an
+ * edited sheet instance. Return the instance, or the count for another part. */
+static size_t rt_edit_instance_of(const CpContext *context,
+                                  const CpRoundtripResult *result, size_t part)
+{
+    for (size_t i = 0U; i < result->edit_instance_count; ++i) {
+        if (context->part_sheet[part] == (int)result->edit_instance_sheets[i]
+            && cp_text_is(context->parts[part].reference,
+                          result->edit_instance_references[i])
+            && cp_text_is(context->parts[part].uuid, result->edit_uuid)) {
+            return i;
+        }
+    }
+    return result->edit_instance_count;
+}
+
+/* Hash the inventory. edit is NULL, or a planned edit: then the edited symbol
+ * counts with its new Value. */
+static SemanticDigest rt_compute_digest(const CpContext *context,
+                                        const CpRoundtripResult *edit)
 {
     SemanticDigest digest = {0U, 0U, 0U, 0U, 0U};
     for (size_t i = 0U; i < context->sheet_count; ++i) {
@@ -998,7 +1088,13 @@ static SemanticDigest rt_compute_digest(const CpContext *context)
         digest.sheet_items++;
     }
     for (size_t i = 0U; i < context->part_count; ++i) {
-        rt_digest_add(&digest, rt_hash_part(context, i, context->part_sheet[i]));
+        const char *value = context->parts[i].value;
+        if (edit != NULL && rt_edit_instance_of(context, edit, i)
+                < edit->edit_instance_count) {
+            value = edit->edit_new_value;
+        }
+        rt_digest_add(&digest, rt_hash_part(context, i, context->part_sheet[i],
+                                            value));
         digest.part_items++;
     }
     for (size_t i = 0U; i < context->label_count; ++i) {
@@ -1115,7 +1211,7 @@ static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *e
     if (!tc->selected_present || !tc->symbols_ok || !tc->footprints_ok) {
         return rt_set_env(error, "unsupported_version",
             "The selected KiCad toolchain is not compatible with profile kicad-10.",
-            "Use a tested KiCad 10.0.8 build with the official libraries.");
+            "Use a tested KiCad 10 build with the official libraries.");
     }
     if (!tc->recorded_present) {
         return true;
@@ -1140,7 +1236,7 @@ static bool validate_recorded_compat(const CpRoundtripResult *result, CpError *e
 
 static bool rt_add_changed(CpRoundtripResult *result, const char *rel, CpError *error)
 {
-    if (result->changed_count >= CP_MAX_SHEETS + 1U) {
+    if (result->changed_count >= CP_RT_MAX_CHANGED) {
         return rt_set_limit(error, "The changed-file report exceeds the documented budget.");
     }
     if (!cp_copy(result->changed_files[result->changed_count], CP_SHEET_FILE_CAP, rel)) {
@@ -1160,6 +1256,36 @@ static bool rt_add_converted(CpRoundtripResult *result, const char *rel, CpError
         return rt_set_limit(error, "A converted-sheet path exceeds the documented budget.");
     }
     result->converted_sheet_count++;
+    return true;
+}
+
+static bool rt_add_symbol_format(CpRoundtripResult *result, unsigned version)
+{
+    for (size_t i = 0U; i < result->source_symbol_format_count; ++i) {
+        if (result->source_symbol_formats[i] == version) {
+            return true;
+        }
+    }
+    if (result->source_symbol_format_count >= CP_CONVERT_MAX_LIBRARIES) {
+        return false;
+    }
+    result->source_symbol_formats[result->source_symbol_format_count] = version;
+    result->source_symbol_format_count++;
+    return true;
+}
+
+/* Plan the conversion of one local symbol library in an older format. */
+static bool rt_plan_library(RoundtripPlan *plan, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
+                            unsigned version, CpRoundtripResult *result,
+                            CpError *error)
+{
+    if (plan->library_count >= CP_CONVERT_MAX_LIBRARIES
+        || !rt_add_symbol_format(result, version)) {
+        return rt_set_limit(error,
+            "The project has more than 16 local symbol libraries in an older format.");
+    }
+    plan->libraries[plan->library_count] = index;
+    plan->library_count++;
     return true;
 }
 
@@ -1242,10 +1368,12 @@ static unsigned rt_expected_project_format(CpProjectLibKind kind)
     return cp_adapter_table_format();
 }
 
-static bool rt_validate_project_file(const CpContext *context, const char *rel,
-                                     CpProjectLibKind kind,
+static bool rt_validate_project_file(const CpContext *context,
+                                     const ProjectTree *tree, size_t index, // NOLINT(bugprone-easily-swappable-parameters)
+                                     CpProjectLibKind kind, RoundtripPlan *plan,
                                      CpRoundtripResult *result, CpError *error)
 {
+    const char *rel = tree->files[index];
     char path[CP_PATH_CAP];
     unsigned version = 0U;
     if (!cp_path_join(path, context->root_dir, rel)) {
@@ -1265,13 +1393,19 @@ static bool rt_validate_project_file(const CpContext *context, const char *rel,
         return rt_set_input(error, "malformed_library",
             "A project-local library or library table is malformed or lacks a format identifier.");
     }
-    if (version != rt_expected_project_format(kind)) {
+    unsigned expected = rt_expected_project_format(kind);
+    bool older = (bool)(kind == CP_PROJECT_LIB_SYMBOLS && version > 0U
+                        && version < expected);
+    if (version != expected && !older) {
         return rt_set_format(error, "unsupported_format",
             "A project-local library or library table uses an unsupported format identifier.",
-            "Convert the project with a supported KiCad workflow that includes library formats; Copperline does not rewrite library files.");
+            "Copperline converts sheets and local symbol libraries only. Save this footprint or table in KiCad 10 on a separate copy, or use the KiCad version that wrote it.");
+    }
+    if (older && !rt_plan_library(plan, index, version, result, error)) {
+        return false;
     }
     if (kind == CP_PROJECT_LIB_SYMBOLS) {
-        result->format_symbol = version;
+        result->format_symbol = expected;
     } else if (kind == CP_PROJECT_LIB_FOOTPRINTS) {
         result->format_footprint = version;
     } else {
@@ -1282,12 +1416,16 @@ static bool rt_validate_project_file(const CpContext *context, const char *rel,
 
 static bool rt_validate_project_formats(const CpContext *context,
                                         const ProjectTree *tree,
+                                        RoundtripPlan *plan,
                                         CpRoundtripResult *result, CpError *error)
 {
+    plan->library_count = 0U;
+    result->source_symbol_format_count = 0U;
+    result->converted_library_count = 0U;
     for (size_t i = 0U; i < tree->file_count; ++i) {
         CpProjectLibKind kind = CP_PROJECT_LIB_SYMBOLS;
         if (rt_project_lib_kind(tree->files[i], &kind)
-            && !rt_validate_project_file(context, tree->files[i], kind,
+            && !rt_validate_project_file(context, tree, i, kind, plan,
                                          result, error)) {
             return false;
         }
@@ -1322,6 +1460,26 @@ static bool rt_collect_formats(CpContext *context, const ProjectTree *tree,
     return true;
 }
 
+/* Accept one sheet file that matches without regard to letter case. Several
+ * instances of the same file are one match. */
+static bool rt_sheet_lookup_ci(const CpContext *context, const RoundtripPlan *plan,
+                               const char *sheet, size_t *index)
+{
+    bool have = false;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_text_is_ci(context->sheets[i].file, sheet, CP_SHEET_FILE_CAP)
+            && !rt_text_is_ci(plan->sheet_files[i], sheet, CP_SHEET_FILE_CAP)) {
+            continue;
+        }
+        if (have && !cp_text_is(plan->sheet_files[i], plan->sheet_files[*index])) {
+            return false;
+        }
+        *index = i;
+        have = true;
+    }
+    return have;
+}
+
 static bool rt_sheet_lookup(const CpContext *context, const RoundtripPlan *plan,
                             const char *sheet, size_t *index)
 {
@@ -1332,20 +1490,7 @@ static bool rt_sheet_lookup(const CpContext *context, const RoundtripPlan *plan,
             return true;
         }
     }
-    size_t matches = 0U;
-    size_t found = 0U;
-    for (size_t i = 0U; i < context->sheet_count; ++i) {
-        if (rt_text_is_ci(context->sheets[i].file, sheet, CP_SHEET_FILE_CAP)
-            || rt_text_is_ci(plan->sheet_files[i], sheet, CP_SHEET_FILE_CAP)) {
-            matches++;
-            found = i;
-        }
-    }
-    if (matches != 1U) {
-        return false;
-    }
-    *index = found;
-    return true;
+    return rt_sheet_lookup_ci(context, plan, sheet, index);
 }
 
 static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *error)
@@ -1355,17 +1500,18 @@ static bool rt_validate_edit_args(const CpRoundtripRequest *request, CpError *er
         return rt_set_input(error, "usage",
             "Provide --edit-sheet, --edit-ref and --edit-value together.");
     }
-    size_t value_len = rt_text_len(request->edit_value, CP_NAME_CAP);
-    if (value_len >= CP_NAME_CAP) {
-        return rt_set_limit(error, "The edit value exceeds the documented name budget.");
+    size_t value_len = rt_text_len(request->edit_value, CP_TEXT_CAP);
+    if (value_len >= CP_TEXT_CAP) {
+        return rt_set_limit(error, "The edit value exceeds the documented text budget.");
     }
-    if (value_len == 0U || !cp_printable(request->edit_value)) {
+    if (value_len == 0U
+        || !cp_text_clean(request->edit_value, CP_TEXT_CAP, CP_TEXT_FIELD)) {
         return rt_set_input(error, "invalid_value",
-            "The edit value must be nonempty printable ASCII without a double quote.");
+            "The edit value must be nonempty valid UTF-8. A tab and a line break are the only control characters that it can have.");
     }
-    size_t ref_len = rt_text_len(request->edit_reference, CP_NAME_CAP);
-    if (ref_len == 0U || ref_len >= CP_NAME_CAP
-        || !cp_printable(request->edit_reference)
+    size_t ref_len = rt_text_len(request->edit_reference, CP_TEXT_CAP);
+    if (ref_len == 0U || ref_len >= CP_TEXT_CAP
+        || !cp_text_is_name(request->edit_reference)
         || !cp_is_relative_name(request->edit_sheet)) {
         return rt_set_input(error, "invalid_target",
             "The edit sheet or reference is not a valid project-relative target.");
@@ -1387,7 +1533,7 @@ static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
     }
     if (read == CP_READ_LIMIT) {
         return rt_set_limit(error,
-            "A schematic sheet exceeds the documented 128 KiB read budget.");
+            "A schematic sheet exceeds the documented 16 MiB read budget.");
     }
     if (read != CP_READ_OK) {
         return rt_set_input(error, "unreadable_sheet", "The edit sheet cannot be read.");
@@ -1395,13 +1541,9 @@ static bool rt_read_edit_sheet(CpContext *context, const char *sheet_file,
     return true;
 }
 
-static bool rt_check_edit_span(CpContext *context, const CpRoundtripRequest *request,
-                               RoundtripPlan *plan, size_t len, CpError *error)
+static bool rt_set_edit_error(CpEditStatus found, CpSexprStatus sexpr,
+                              CpError *error)
 {
-    CpSexprStatus sexpr = CP_SEXPR_OK;
-    CpEditStatus found = cp_sheet_find_value(context->sheet_buffer, len,
-        context->sheets[plan->edit_sheet_index].path, request->edit_reference,
-        &plan->edit_span, &sexpr);
     if (found == CP_EDIT_LIMIT) {
         return rt_set_limit(error, "The edit target exceeds the documented field budget.");
     }
@@ -1419,18 +1561,191 @@ static bool rt_check_edit_span(CpContext *context, const CpRoundtripRequest *req
     }
     if (found == CP_EDIT_AMBIGUOUS) {
         return rt_set_input(error, "invalid_target",
-            "The reference or its Value field is ambiguous on the edit sheet.");
+            "The edit sheet has more than one symbol or unit with this reference, or the symbol has more than one Value field.");
     }
-    if (found == CP_EDIT_MISSING_FIELD) {
-        return rt_set_input(error, "invalid_target",
-            "The target symbol has no Value property on the edit sheet.");
+    return rt_set_input(error, "invalid_target",
+        "The target symbol has no Value property on the edit sheet.");
+}
+
+static bool rt_is_edit_file(const RoundtripPlan *plan, size_t index)
+{
+    return cp_text_is(plan->sheet_files[index],
+                      plan->sheet_files[plan->edit_sheet_index]);
+}
+
+/* A sheet file can have several instances with different references. Find the
+ * symbol from every instance and refuse a reference that names two symbols. */
+static bool rt_find_edit_span(const CpContext *context,
+                              const CpRoundtripRequest *request,
+                              RoundtripPlan *plan, size_t len, CpError *error)
+{
+    bool have = false;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_is_edit_file(plan, i)) {
+            continue;
+        }
+        CpEditSpan span = {0U, 0U, {0}};
+        CpSexprStatus sexpr = CP_SEXPR_OK;
+        CpEditStatus found = cp_sheet_find_value(context->sheet_buffer, len,
+            context->sheets[i].path, request->edit_reference, &span, &sexpr);
+        if (found == CP_EDIT_NOT_FOUND) {
+            continue;
+        }
+        if (found != CP_EDIT_FOUND) {
+            return rt_set_edit_error(found, sexpr, error);
+        }
+        if (have && span.content_start != plan->edit_span.content_start) {
+            return rt_set_input(error, "invalid_target",
+                "The reference names different symbols in different instances of the edit sheet.");
+        }
+        plan->edit_span = span;
+        have = true;
     }
+    return have ? true : rt_set_edit_error(CP_EDIT_NOT_FOUND, CP_SEXPR_OK, error);
+}
+
+/* Record every sheet instance that shows the edited symbol. */
+static bool rt_list_edit_instances(const CpContext *context,
+                                   const RoundtripPlan *plan, size_t len,
+                                   CpRoundtripResult *result, CpError *error)
+{
+    result->edit_instance_count = 0U;
+    for (size_t i = 0U; i < context->sheet_count; ++i) {
+        if (!rt_is_edit_file(plan, i)) {
+            continue;
+        }
+        size_t slot = result->edit_instance_count;
+        CpSexprStatus sexpr = CP_SEXPR_OK;
+        CpEditStatus found = cp_sheet_value_reference(context->sheet_buffer, len,
+            context->sheets[i].path, plan->edit_span.content_start,
+            result->edit_instance_references[slot], &sexpr);
+        if (found != CP_EDIT_FOUND) {
+            return rt_set_edit_error(found, sexpr, error);
+        }
+        result->edit_instance_sheets[slot] = i;
+        result->edit_instance_count++;
+    }
+    return true;
+}
+
+/* The reference of the request is unique in its instance of the edit sheet, so
+ * it gives the identity of the edited symbol. In another instance the symbol
+ * can have the same reference as a different symbol. */
+static void rt_set_edit_uuid(const CpContext *context,
+                             const CpRoundtripRequest *request,
+                             const RoundtripPlan *plan,
+                             CpRoundtripResult *result)
+{
+    for (size_t i = 0U; i < context->part_count; ++i) {
+        if (rt_is_edit_file(plan, (size_t)context->part_sheet[i])
+            && cp_text_is(context->parts[i].reference,
+                          request->edit_reference)) {
+            rt_copy_field(result->edit_uuid, CP_UUID_CAP,
+                          context->parts[i].uuid);
+            return;
+        }
+    }
+}
+
+/* The inventory of parts has no power symbols. The Value of a power symbol is
+ * the name of a net. KiCad starts the reference of each power symbol with '#',
+ * also if its library definition is changed. */
+static bool rt_refuse_power_symbol(const CpContext *context,
+                                   const CpRoundtripResult *result,
+                                   CpError *error)
+{
+    size_t parts = 0U;
+    bool marked = false;
+    for (size_t i = 0U; i < context->part_count; ++i) {
+        if (rt_edit_instance_of(context, result, i)
+            < result->edit_instance_count) {
+            parts++;
+        }
+    }
+    for (size_t i = 0U; i < result->edit_instance_count; ++i) {
+        marked = (bool)(marked || result->edit_instance_references[i][0] == '#');
+    }
+    if (!marked && parts >= result->edit_instance_count) {
+        return true;
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "power_symbol",
+        "The reference names a power symbol. Its Value is the name of a net, so this edit would change connections.",
+        "Change a power net in KiCad, or select a part. This command changes the Value of parts only.");
+    return false;
+}
+
+static bool rt_is_edit_reference(const CpRoundtripResult *result,
+                                 const char *reference)
+{
+    for (size_t i = 0U; i < result->edit_instance_count; ++i) {
+        if (cp_text_is(result->edit_instance_references[i], reference)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* KiCad ends the reference of a symbol without annotation with '?'. Such a
+ * reference names no part, so equal ones do not show that symbols are one part. */
+static bool rt_is_unannotated(const char *reference)
+{
+    size_t len = rt_text_len(reference, CP_NAME_CAP);
+    return (bool)(len > 0U && len < CP_NAME_CAP && reference[len - 1U] == '?');
+}
+
+/* edited counts the parts that are the edited symbol: one for each instance.
+ * One more is a different symbol with the same identity and reference. A
+ * reference without annotation counts only if the request selects by it. */
+static bool rt_part_conflicts(const CpContext *context,
+                              const CpRoundtripRequest *request,
+                              const CpRoundtripResult *result, size_t part,
+                              size_t *edited)
+{
+    const char *reference = context->parts[part].reference;
+    if (rt_edit_instance_of(context, result, part)
+        < result->edit_instance_count) {
+        *edited += 1U;
+        return (bool)(*edited > result->edit_instance_count);
+    }
+    return (bool)(rt_is_edit_reference(result, reference)
+        && (!rt_is_unannotated(reference)
+            || cp_text_is(reference, request->edit_reference)));
+}
+
+/* The units of one part, and duplicate references, can be on several sheets.
+ * One edit changes one symbol, so the others would keep the old Value. */
+static bool rt_refuse_shared_reference(const CpContext *context,
+                                       const CpRoundtripRequest *request,
+                                       const RoundtripPlan *plan,
+                                       const CpRoundtripResult *result,
+                                       CpError *error)
+{
+    size_t edited = 0U;
+    for (size_t i = 0U; i < context->part_count; ++i) {
+        if (!rt_part_conflicts(context, request, result, i, &edited)) {
+            continue;
+        }
+        bool same_file = rt_is_edit_file(plan, (size_t)context->part_sheet[i]);
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
+            "reference_not_unique",
+            same_file
+                ? "Another symbol in another instance of the edit sheet has the same reference as the edited symbol. The edit would give one reference two Values."
+                : "A symbol or unit in another sheet file has the same reference as the edited symbol. The edit would give one reference two Values.",
+            "Change the Value of all units in KiCad, or give each part its own reference, then repeat the edit.");
+        return false;
+    }
+    return true;
+}
+
+static bool rt_check_edit_size(CpContext *context, const CpRoundtripRequest *request,
+                               const RoundtripPlan *plan, size_t len, CpError *error)
+{
     size_t new_len = 0U;
     CpEditStatus checked = cp_sheet_replace_value(context->sheet_buffer,
         CP_MAX_SHEET_BYTES + 1U, len, &plan->edit_span, request->edit_value, &new_len);
     if (checked == CP_EDIT_LIMIT) {
         return rt_set_limit(error,
-            "The edited schematic exceeds the documented 128 KiB sheet budget.");
+            "The edited schematic exceeds the documented 16 MiB sheet budget.");
     }
     if (checked != CP_EDIT_FOUND) {
         return rt_set_input(error, "invalid_target",
@@ -1458,18 +1773,30 @@ static bool rt_prepare_edit(CpContext *context, const CpRoundtripRequest *reques
     if (!rt_read_edit_sheet(context, plan->sheet_files[sheet_index], &len, error)) {
         return false;
     }
+    for (size_t i = 0U; i < len; ++i) {
+        rt_planned_sheet[i] = context->sheet_buffer[i];
+    }
+    plan->edit_source_len = len;
     plan->edit_sheet_index = sheet_index;
-    if (!rt_check_edit_span(context, request, plan, len, error)) {
+    if (!rt_find_edit_span(context, request, plan, len, error)
+        || !rt_list_edit_instances(context, plan, len, result, error)) {
+        return false;
+    }
+    rt_set_edit_uuid(context, request, plan, result);
+    if (!rt_refuse_power_symbol(context, result, error)
+        || !rt_refuse_shared_reference(context, request, plan, result, error)
+        || !rt_check_edit_size(context, request, plan, len, error)) {
         return false;
     }
     plan->edit_has_span = true;
     result->edit_present = true;
     if (!cp_copy(result->edit_sheet, CP_SHEET_FILE_CAP, plan->sheet_files[sheet_index])
-        || !cp_copy(result->edit_reference, CP_NAME_CAP, request->edit_reference)
-        || !cp_copy(result->edit_old_value, CP_NAME_CAP, plan->edit_span.old_value)
-        || !cp_copy(result->edit_new_value, CP_NAME_CAP, request->edit_value)) {
+        || !cp_copy(result->edit_reference, CP_TEXT_CAP, request->edit_reference)
+        || !cp_copy(result->edit_old_value, CP_TEXT_CAP, plan->edit_span.old_value)
+        || !cp_copy(result->edit_new_value, CP_TEXT_CAP, request->edit_value)) {
         return rt_set_limit(error, "The edit report exceeds the documented name budget.");
     }
+    plan->source_digest = rt_compute_digest(context, result);
     return true;
 }
 
@@ -1484,10 +1811,11 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
     if (!rt_collect_formats(context, tree, result, plan, &has_older, error)) {
         return false;
     }
-    if (!rt_validate_project_formats(context, tree, result, error)) {
+    if (!rt_validate_project_formats(context, tree, plan, result, error)) {
         return false;
     }
-    plan->source_digest = rt_compute_digest(context);
+    has_older = (bool)(has_older || plan->library_count > 0U);
+    plan->source_digest = rt_compute_digest(context, NULL);
     result->formats_unchanged = (bool)(!has_older);
     result->libraries_unchanged = rt_recorded_libraries_match(result);
     result->patch = rt_compute_patch(result);
@@ -1495,7 +1823,7 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
     if (request->mode == CP_RT_MODE_CONVERT) {
         if (!has_older) {
             return rt_set_scope(error, "conversion_not_required",
-                "All schematic sheets already use the profile format identifier.",
+                "All schematic sheets and local symbol libraries already use the profile format identifiers.",
                 "Use the default round trip or --toolchain-only for an unchanged format.");
         }
         if (tree->board_present) {
@@ -1507,8 +1835,8 @@ static bool rt_plan_mode(CpContext *context, const CpRoundtripRequest *request,
     }
     if (has_older) {
         return rt_set_format(error, "format_conversion_required",
-            "An older schematic format needs an explicit conversion copy.",
-            "Use --convert on a separate copy to convert the complete hierarchy with the selected toolchain.");
+            "An older schematic or symbol library format needs an explicit conversion copy.",
+            "Use --convert on a separate copy to convert the complete hierarchy and the local symbol libraries with the selected toolchain.");
     }
     if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
         if (!validate_recorded_compat(result, error)) {
@@ -1540,20 +1868,6 @@ static bool rt_render_profile(const CpRoundtripResult *result,
         return false;
     }
     *len = text.len;
-    return true;
-}
-
-static bool rt_bytes_equal(const char *left, size_t left_len,
-                           const char *right, size_t right_len)
-{
-    if (left_len != right_len) {
-        return false;
-    }
-    for (size_t i = 0U; i < left_len; ++i) {
-        if (left[i] != right[i]) {
-            return false;
-        }
-    }
     return true;
 }
 
@@ -1597,6 +1911,16 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
         return false;
     }
     state->file_count++;
+    uint64_t written = 14695981039346656037ULL;
+    cp_hash_fnv1a_update(&written, (const unsigned char *)profile, profile_len);
+    size_t profile_index = rt_tree_find(state->tree, profile_rel);
+    if (profile_index < state->tree->file_count) {
+        state->hashes[profile_index] = written;
+        state->hash_valid[profile_index] = true;
+    } else {
+        state->profile_added = true;
+        state->profile_hash = written;
+    }
     CpReadStatus existing = rt_profile_unchanged(state, profile_rel, profile,
                                                  profile_len);
     if (existing == CP_READ_CLOSE) {
@@ -1609,24 +1933,25 @@ static bool rt_write_toolchain_copy(CopyState *state, CpRoundtripResult *result,
     return rt_add_changed(result, profile_rel, error);
 }
 
-static bool rt_run_upgrade_sheet(const CpContext *context, const char *stage_root,
-                                 const char *sheet_rel, CpError *error)
+static bool rt_run_upgrade_file(const CpContext *context, const char *stage_root,
+                                const char *rel, // NOLINT(bugprone-easily-swappable-parameters)
+                                bool library, CpError *error)
 {
     const CpCandidate *cand = rt_selected(context);
     if (cand == NULL) {
         return rt_set_env(error, "unsupported_version",
             "No selected KiCad toolchain is available for format conversion.",
-            "Select a tested KiCad 10.0.8 build with the official libraries.");
+            "Select a tested KiCad 10 build with the official libraries.");
     }
     char staged[CP_PATH_CAP];
-    if (!cp_path_join(staged, stage_root, sheet_rel)) {
-        return rt_set_limit(error, "A sheet path exceeds the documented budget.");
+    if (!cp_path_join(staged, stage_root, rel)) {
+        return rt_set_limit(error, "A sheet or library path exceeds the documented budget.");
     }
     const char *argv[5] = {NULL, NULL, NULL, NULL, NULL};
-    if (!cp_adapter_upgrade_argv(cand->launch_path, staged, argv)) {
+    if (!cp_adapter_upgrade_argv(cand->launch_path, staged, library, argv)) {
         return rt_set_env(error, "unsupported_version",
             "The selected adapter does not define a format upgrade command.",
-            "Use a tested KiCad 10.0.8 build with the kicad-10 adapter.");
+            "Use a tested KiCad 10 build with the kicad-10 adapter.");
     }
     char out[256] = {0};
     size_t out_len = 0U;
@@ -1635,13 +1960,14 @@ static bool rt_run_upgrade_sheet(const CpContext *context, const char *stage_roo
         context->root_dir, cand->library_root, out, sizeof out, &out_len, &exit_code);
     if (spawn == CP_SPAWN_TIMEOUT) {
         cp_error_set(error, CP_STATUS_TIMEOUT, "timeout", "timeout",
-            "kicad-cli sch upgrade did not answer within the subprocess time budget.",
+            "The kicad-cli upgrade command did not answer within the subprocess time budget.",
             "Check the selected kicad-cli executable or increase COPPERLINE_KICAD_TIMEOUT_MS within 100..60000 ms.");
         return false;
     }
     if (spawn != CP_SPAWN_OK) {
         return rt_set_tool(error, "conversion_failed",
-            "kicad-cli sch upgrade failed while converting the copy.");
+            library ? "kicad-cli sym upgrade failed while converting the copy."
+                    : "kicad-cli sch upgrade failed while converting the copy.");
     }
     return true;
 }
@@ -1650,7 +1976,8 @@ static bool rt_run_upgrade(CpContext *context, const char *stage_root,
                            const RoundtripPlan *plan, CpError *error)
 {
     for (size_t i = 0U; i < plan->sheet_file_count; ++i) {
-        if (!rt_run_upgrade_sheet(context, stage_root, plan->sheet_files[i], error)) {
+        if (!rt_run_upgrade_file(context, stage_root, plan->sheet_files[i],
+                                 false, error)) {
             return false;
         }
     }
@@ -1774,7 +2101,7 @@ static bool rt_verify_loaded_copy(CpContext *context, const RoundtripPlan *plan,
                 "The converted copy does not use the profile schematic format identifier.");
         }
     }
-    SemanticDigest staged = rt_compute_digest(context);
+    SemanticDigest staged = rt_compute_digest(context, NULL);
     if (!rt_digest_equal(&staged, &plan->source_digest)) {
         return rt_set_tool(error, "conversion_mismatch",
             "The converted copy changed sheet, part or label identities or values.");
@@ -1891,21 +2218,270 @@ typedef struct {
     size_t file_count;
     size_t dir_count;
     unsigned long long total_bytes;
+    /* True after KiCad converted the sheets. Else each file has known bytes. */
+    bool converted;
+    bool edit_changed;
 } StagedVerify;
+
+/* Compare the text of a sheet with the escaped form of a value. */
+static bool rt_escaped_is(const char *text, size_t len, const char *value)
+{
+    size_t used = 0U;
+    for (size_t i = 0U; i < CP_TEXT_CAP && value[i] != '\0'; ++i) {
+        char escaped[3];
+        size_t width = cp_sheet_escape_char(value[i], escaped) ? 2U : 1U;
+        if (len - used < width || !rt_bytes_equal(&text[used], width, escaped, width)) {
+            return false;
+        }
+        used += width;
+    }
+    return (bool)(used == len);
+}
+
+/* The sheet must be the planned bytes with only the new Value in the span. */
+static bool rt_is_planned_edit(const CopyState *state, const char *text,
+                               size_t len)
+{
+    size_t start = state->edit_span.content_start;
+    size_t end = state->edit_span.content_end;
+    if (start > end || end > state->edit_source_len) {
+        return false;
+    }
+    size_t tail = state->edit_source_len - end;
+    if (len < start || len - start < tail) {
+        return false;
+    }
+    return (bool)(rt_bytes_equal(text, start, rt_planned_sheet, start)
+        && rt_escaped_is(&text[start], len - start - tail, state->edit_value)
+        && rt_bytes_equal(&text[len - tail], tail, &rt_planned_sheet[end], tail));
+}
+
+static bool rt_read_open_file(CpPlatformFile *file, char *buffer, size_t cap,
+                              size_t *len)
+{
+    size_t used = 0U;
+    bool complete = false;
+    for (size_t step = 0U; step <= cap && used < cap && !complete; ++step) {
+        size_t got = 0U;
+        if (cp_platform_file_read(file, &buffer[used], cap - used, &got)
+            != CP_FILE_OK) {
+            break;
+        }
+        used += got;
+        complete = (bool)(got == 0U);
+    }
+    *len = used;
+    return complete;
+}
+
+static bool rt_staged_edit_ok(StagedVerify *verify, CpPlatformFile *file)
+{
+    char *buffer = verify->state->context->sheet_buffer;
+    size_t len = 0U;
+    bool complete = rt_read_open_file(file, buffer, CP_MAX_SHEET_BYTES + 1U,
+                                      &len);
+    if (!cp_platform_file_close(file)) {
+        return rt_set_io(verify->error, "write_failed",
+            "Cannot close the edited sheet after reading it back.");
+    }
+    if (!complete || !rt_is_planned_edit(verify->state, buffer, len)) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The edited sheet in the copy differs from the planned edit.");
+    }
+    verify->edit_changed = (bool)!rt_bytes_equal(buffer, len, rt_planned_sheet,
+                                                 verify->state->edit_source_len);
+    return true;
+}
+
+static bool rt_read_library(CpDirRef *stage_dir, const char *rel, char *buffer,
+                            size_t *length, CpError *error)
+{
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    if (rt_open_file_under_raw(stage_dir, rel, &file) != CP_FILE_OK) {
+        return rt_set_tool(error, "conversion_incomplete",
+            "A local symbol library in the copy cannot be read.");
+    }
+    bool complete = rt_read_open_file(&file, buffer,
+                                      (size_t)CP_CONVERT_MAX_BYTES + 1U, length);
+    if (!cp_platform_file_close(&file)) {
+        return rt_set_io(error, "write_failed",
+            "Cannot close a local symbol library after reading it back.");
+    }
+    if (!complete) {
+        return rt_set_limit(error,
+            "A local symbol library is larger than the 4 MiB conversion budget.");
+    }
+    return true;
+}
+
+static uint64_t rt_hash_bytes(const char *text, size_t length)
+{
+    uint64_t hash = rt_initial_hash();
+    cp_hash_fnv1a_update(&hash, (const unsigned char *)text, length);
+    return hash;
+}
+
+static bool rt_library_error(CpError *error, const char *reason, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *before, const char *rel)
+{
+    char message[sizeof error->message];
+    CpText text;
+    cp_text_init(&text, message, sizeof message);
+    cp_text_add(&text, before);
+    cp_text_add(&text, rel);
+    if (rt_library.work.symbol_name[0] != '\0') {
+        cp_text_add(&text, ", symbol ");
+        cp_text_add(&text, rt_library.work.symbol_name);
+    }
+    cp_text_add(&text, ".");
+    return rt_set_tool(error, reason, text.failed
+        ? "The conversion of a local symbol library failed." : message);
+}
+
+/* Compare the library that KiCad wrote with the library of the source. */
+static bool rt_check_library(const char *rel, CpError *error)
+{
+    CpKlibReader *reader = &rt_library.work.reader;
+    bool same = cp_library_same(rt_library.before, rt_library.before_length,
+                                rt_library.after, rt_library.after_length,
+                                &rt_library.work);
+    if (!same) {
+        return rt_library_error(error, "conversion_mismatch",
+            "The conversion changed, or Copperline cannot compare, the local symbol library ",
+            rel);
+    }
+    if (reader->version != cp_adapter_symbol_format()) {
+        return rt_library_error(error, "conversion_incomplete",
+            "KiCad did not write the profile format of the local symbol library ",
+            rel);
+    }
+    return true;
+}
+
+/* Convert one local symbol library in the copy, and read it back. From here on
+ * the copy must have the converted bytes. */
+static bool rt_convert_library(const CpContext *context, const char *stage_root,
+                               size_t index, CopyState *state,
+                               CpRoundtripResult *result, CpError *error)
+{
+    const char *rel = state->tree->files[index];
+    rt_library.work.symbol_name[0] = '\0';
+    if (!rt_read_library(state->stage_dir, rel, rt_library.before,
+                         &rt_library.before_length, error)) {
+        return false;
+    }
+    if (!state->hash_valid[index]
+        || rt_hash_bytes(rt_library.before, rt_library.before_length)
+            != state->hashes[index]) {
+        return rt_library_error(error, "conversion_mismatch",
+            "A tool changed the copy of the local symbol library ", rel);
+    }
+    if (!rt_run_upgrade_file(context, stage_root, rel, true, error)
+        || !rt_read_library(state->stage_dir, rel, rt_library.after,
+                            &rt_library.after_length, error)
+        || !rt_check_library(rel, error)) {
+        return false;
+    }
+    state->hashes[index] = rt_hash_bytes(rt_library.after,
+                                         rt_library.after_length);
+    if (result->converted_library_count >= CP_CONVERT_MAX_LIBRARIES
+        || !cp_copy(result->converted_libraries[result->converted_library_count],
+                    CP_SHEET_FILE_CAP, rel)) {
+        return rt_set_limit(error,
+            "The converted-library report exceeds the documented budget.");
+    }
+    result->converted_library_count++;
+    return rt_add_changed(result, rel, error);
+}
+
+static bool rt_convert_libraries(const CpContext *context, const char *stage_root,
+                                 const RoundtripPlan *plan, CopyState *state,
+                                 CpRoundtripResult *result, CpError *error)
+{
+    for (size_t i = 0U; i < plan->library_count; ++i) {
+        if (!rt_convert_library(context, stage_root, plan->libraries[i], state,
+                                result, error)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Find the hash of the bytes that were written for this file. */
+static bool rt_written_hash(const CopyState *state, const char *rel,
+                            uint64_t *hash)
+{
+    size_t index = rt_tree_find(state->tree, rel);
+    if (index < state->tree->file_count) {
+        *hash = state->hashes[index];
+        return state->hash_valid[index];
+    }
+    *hash = state->profile_hash;
+    return (bool)(state->profile_added
+                  && cp_text_is(rel, "copperline-toolchain.json"));
+}
+
+static bool rt_staged_size_ok(StagedVerify *verify, CpPlatformFile *file,
+                              unsigned long long *size)
+{
+    if (cp_platform_file_size_handle(file, size)
+        && *size <= (unsigned long long)CP_MAX_TREE_FILE_BYTES
+        && verify->total_bytes + *size
+            <= (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
+        return true;
+    }
+    if (!cp_platform_file_close(file)) {
+        return rt_set_io(verify->error, "write_failed",
+            "Cannot close a converted project file after checking its size.");
+    }
+    return rt_set_tool(verify->error, "conversion_mismatch",
+        "A converted project file exceeds the documented size budget.");
+}
+
+/* Check the content through the open handle, and close it. */
+static bool rt_staged_content_ok(StagedVerify *verify, CpPlatformFile *file,
+                                 const char *rel)
+{
+    const CopyState *state = verify->state;
+    if (verify->converted && rt_plan_has_sheet(verify->plan, rel)) {
+        if (!cp_platform_file_close(file)) {
+            return rt_set_io(verify->error, "write_failed",
+                "Cannot close a converted schematic sheet after checking its size.");
+        }
+        return true;
+    }
+    if (state->edit_enabled && cp_text_is(rel, state->edit_rel)) {
+        return rt_staged_edit_ok(verify, file);
+    }
+    uint64_t written = 0ULL;
+    uint64_t staged = 0ULL;
+    unsigned long long hashed = 0ULL;
+    bool known = rt_written_hash(state, rel, &written);
+    if (!rt_hash_open_file(file, &hashed, &staged, "conversion_mismatch",
+                           verify->error)) {
+        return false;
+    }
+    if (!known || staged != written) {
+        return rt_set_tool(verify->error, "conversion_mismatch",
+            "The converted copy changed non-sheet project content.");
+    }
+    return true;
+}
 
 static bool rt_staged_file_ok(StagedVerify *verify, const CpDirRef *dir,
                               const char *name, // NOLINT(bugprone-easily-swappable-parameters)
                               const char *rel)
 {
     const ProjectTree *source = verify->state->tree;
-    size_t source_index = rt_tree_find(source, rel);
-    if (source_index >= source->file_count) {
+    uint64_t ignored = 0ULL;
+    if (rt_tree_find(source, rel) >= source->file_count
+        && !rt_written_hash(verify->state, rel, &ignored)) {
         return rt_set_tool(verify->error, "conversion_mismatch",
             "The converted copy contains unexpected tool files not present in the source.");
     }
-    if (verify->file_count >= (size_t)CP_MAX_TREE_FILES) {
+    if (verify->file_count >= verify->state->file_count) {
         return rt_set_tool(verify->error, "conversion_mismatch",
-            "The converted copy exceeds the documented file count budget.");
+            "The converted copy has more files than were written.");
     }
     CpPlatformFile file = {-1, NULL, false, {0}};
     if (cp_platform_file_open_at(&file, dir, name) != CP_FILE_OK) {
@@ -1913,48 +2489,12 @@ static bool rt_staged_file_ok(StagedVerify *verify, const CpDirRef *dir,
             "A converted project entry is not a readable regular file.");
     }
     unsigned long long size = 0ULL;
-    if (!cp_platform_file_size_handle(&file, &size)
-        || size > (unsigned long long)CP_MAX_TREE_FILE_BYTES
-        || verify->total_bytes + size > (unsigned long long)CP_MAX_TREE_TOTAL_BYTES) {
-        bool closed = cp_platform_file_close(&file);
-        if (!closed) {
-            return rt_set_io(verify->error, "write_failed",
-                "Cannot close a converted project file after checking its size.");
-        }
-        return rt_set_tool(verify->error, "conversion_mismatch",
-            "A converted project file exceeds the documented size budget.");
-    }
-    if (rt_plan_has_sheet(verify->plan, rel)) {
-        bool closed = cp_platform_file_close(&file);
-        if (!closed) {
-            return rt_set_io(verify->error, "write_failed",
-                "Cannot close a converted schematic sheet after checking its size.");
-        }
-        verify->total_bytes += size;
-        verify->file_count++;
-        return true;
-    }
-    if (!verify->state->hash_valid[source_index]) {
-        bool closed = cp_platform_file_close(&file);
-        if (!closed) {
-            return rt_set_io(verify->error, "write_failed",
-                "Cannot close a converted project file after verifying its source.");
-        }
-        return rt_set_tool(verify->error, "conversion_mismatch",
-            "The converted copy changed non-sheet project content.");
-    }
-    uint64_t staged_hash = 0ULL;
-    unsigned long long hashed = 0ULL;
-    if (!rt_hash_open_file(&file, &hashed, &staged_hash, "conversion_mismatch",
-                           verify->error)) {
+    if (!rt_staged_size_ok(verify, &file, &size)
+        || !rt_staged_content_ok(verify, &file, rel)) {
         return false;
     }
     verify->total_bytes += size;
     verify->file_count++;
-    if (staged_hash != verify->state->hashes[source_index]) {
-        return rt_set_tool(verify->error, "conversion_mismatch",
-            "The converted copy changed non-sheet project content.");
-    }
     return true;
 }
 
@@ -2046,7 +2586,11 @@ static bool rt_verify_staged_inventory(const CpDirRef *stage_root,
                                        CpRoundtripResult *result,
                                        CpError *error)
 {
-    StagedVerify verify = {stage_root, plan, state, error, {{0}}, 1U, 0U, 1U, 0ULL};
+    StagedVerify verify = {.stage_root = stage_root, .plan = plan,
+        .state = state, .error = error, .stack = {{0}}, .stack_count = 1U,
+        .file_count = 0U, .dir_count = 1U, .total_bytes = 0ULL,
+        .converted = (bool)(result->mode == CP_RT_MODE_CONVERT),
+        .edit_changed = false};
     verify.stack[0][0] = '\0';
     while (verify.stack_count > 0U) {
         char current[CP_SHEET_FILE_CAP];
@@ -2056,14 +2600,14 @@ static bool rt_verify_staged_inventory(const CpDirRef *stage_root,
             return false;
         }
     }
-    const ProjectTree *source = state->tree;
-    if (verify.file_count != source->file_count
-        || verify.dir_count != source->dir_count) {
+    if (verify.file_count != state->file_count
+        || verify.dir_count != state->tree->dir_count) {
         return rt_set_tool(error, "conversion_mismatch",
             "The converted copy file inventory differs from the source project.");
     }
     result->file_count = verify.file_count;
-    return true;
+    return verify.edit_changed ? rt_add_changed(result, state->edit_rel, error)
+                               : true;
 }
 
 static bool rt_record_converted(CpDirRef *stage_dir, const RoundtripPlan *plan,
@@ -2096,14 +2640,61 @@ static bool rt_stage_anchor_ok(const CpDirRef *parent_dir,
         && cp_platform_dir_matches_at(parent_dir, stage_name, owned));
 }
 
-static bool rt_verify_conversion(CpContext *context,
-                                 const CpDirRef *parent_dir,
-                                 const char *stage_name,
-                                 const CpDirIdentity *owned,
-                                 const char *stage_root,
-                                 CpDirRef *stage_dir, RoundtripPlan *plan,
-                                 const CopyState *state,
-                                 CpRoundtripResult *result, CpError *error)
+#ifdef COPPERLINE_TEST_FAULTS
+/* Replace one file during a test. The variable has the form
+ * "<relative file>|<file with the new bytes>". */
+static void rt_test_replace(CpDirRef *root, const char *variable)
+{
+    static char data[CP_MAX_SHEET_BYTES + 1];
+    char spec[CP_ENV_CAP] = {0};
+    char rel[CP_SHEET_FILE_CAP] = {0};
+    CpPlatformFile file = {-1, NULL, false, {0}};
+    CpError ignored = {0};
+    size_t bar = 0U;
+    size_t len = 0U;
+    if (cp_platform_env_get(variable, spec, sizeof spec) != CP_ENV_OK) {
+        return;
+    }
+    while (bar < sizeof spec - 1U && spec[bar] != '\0' && spec[bar] != '|') {
+        bar++;
+    }
+    if (spec[bar] != '|' || !rt_copy_span(rel, sizeof rel, spec, 0U, bar)
+        || cp_platform_file_open(&file, NULL, &spec[bar + 1U]) != CP_FILE_OK) {
+        return;
+    }
+    for (size_t step = 0U; step < sizeof data && len < sizeof data; ++step) {
+        size_t got = 0U;
+        if (cp_platform_file_read(&file, &data[len], sizeof data - len, &got)
+                != CP_FILE_OK || got == 0U) {
+            break;
+        }
+        len += got;
+    }
+    if (cp_platform_file_close(&file)
+        && rt_unlink_under(root, rel, &ignored)) {
+        (void)rt_write_new_file(root, rel, data, len, &ignored);
+    }
+}
+
+static void rt_test_replace_source(const char *source_root)
+{
+    CpDirRef root;
+    cp_platform_dir_init(&root);
+    if (cp_platform_dir_open(&root, source_root)) {
+        rt_test_replace(&root, "COPPERLINE_TEST_REPLACE_BEFORE_COPY");
+        (void)cp_platform_dir_close(&root);
+    }
+}
+#endif
+
+/* Read the complete staged copy back: first the bytes of each file through the
+ * pinned handle, then the inventory with the project reader. */
+static bool rt_check_staged(CpContext *context, const CpDirRef *parent_dir,
+                            const char *stage_name, // NOLINT(bugprone-easily-swappable-parameters)
+                            const char *stage_root,
+                            const CpDirIdentity *owned,
+                            const RoundtripPlan *plan, const CopyState *state,
+                            CpRoundtripResult *result, CpError *error)
 {
     char project_filename[CP_NAME_CAP];
     char staged_project[CP_PATH_CAP];
@@ -2111,14 +2702,14 @@ static bool rt_verify_conversion(CpContext *context,
                  context->project_filename)) {
         return rt_set_limit(error, "The project file name exceeds the documented budget.");
     }
-    if (!rt_stage_anchor_ok(parent_dir, stage_name, stage_dir, owned)) {
+    if (!rt_stage_anchor_ok(parent_dir, stage_name, state->stage_dir, owned)) {
         return rt_set_io(error, "write_failed",
             "The staging directory identity changed before verification.");
     }
-    if (!rt_verify_staged_inventory(stage_dir, plan, state, result, error)) {
+    if (!rt_verify_staged_inventory(state->stage_dir, plan, state, result, error)) {
         return false;
     }
-    if (!rt_stage_anchor_ok(parent_dir, stage_name, stage_dir, owned)) {
+    if (!rt_stage_anchor_ok(parent_dir, stage_name, state->stage_dir, owned)) {
         return rt_set_io(error, "write_failed",
             "The staging directory identity changed before loading the copy.");
     }
@@ -2131,13 +2722,35 @@ static bool rt_verify_conversion(CpContext *context,
         return rt_set_tool(error, "conversion_incomplete",
             "The converted copy is not readable by profile kicad-10.");
     }
-    if (!rt_verify_loaded_copy(context, plan, error)) {
+    return rt_verify_loaded_copy(context, plan, error);
+}
+
+static bool rt_verify_staged(CpContext *context, const CpDirRef *parent_dir,
+                             const char *stage_name, // NOLINT(bugprone-easily-swappable-parameters)
+                             const char *stage_root,
+                             const CpDirIdentity *owned,
+                             const RoundtripPlan *plan, const CopyState *state,
+                             CpRoundtripResult *result, CpError *error)
+{
+    bool converted = (bool)(result->mode == CP_RT_MODE_CONVERT);
+#ifdef COPPERLINE_TEST_FAULTS
+    rt_test_replace(state->stage_dir, "COPPERLINE_TEST_REPLACE_BEFORE_CHECK");
+#endif
+    bool ok = rt_check_staged(context, parent_dir, stage_name, stage_root,
+                              owned, plan, state, result, error);
+    if (!ok && !converted && error->status == CP_STATUS_TOOL) {
+        /* No tool runs in this mode, so the difference is a failed write. */
+        return rt_set_io(error, "copy_mismatch",
+            "The staged copy differs from the planned copy, or a source file changed during the copy.");
+    }
+    if (!ok) {
         return false;
     }
-    if (!rt_record_converted(stage_dir, plan, state, result, error)) {
+    if (converted
+        && !rt_record_converted(state->stage_dir, plan, state, result, error)) {
         return false;
     }
-    result->conversion_performed = true;
+    result->conversion_performed = converted;
     result->semantic_identity_preserved = true;
     return true;
 }
@@ -2181,6 +2794,11 @@ static void rt_build_summary(CpRoundtripResult *result)
     cp_text_add(&text, " files, ");
     cp_text_uint(&text, (unsigned long long)result->changed_count);
     cp_text_add(&text, " changed.");
+    if (result->edit_present && result->edit_instance_count > 1U) {
+        cp_text_add(&text, " The edited Value is shared by ");
+        cp_text_uint(&text, (unsigned long long)result->edit_instance_count);
+        cp_text_add(&text, " instances of the sheet file.");
+    }
     if (text.failed) {
         result->summary[0] = '\0';
     }
@@ -2200,7 +2818,8 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
             return rt_set_io(error, "write_failed",
                 "The staging directory identity changed before tool invocation.");
         }
-        if (!rt_run_upgrade(context, stage_root, plan, error)) {
+        if (!rt_convert_libraries(context, stage_root, plan, state, result, error)
+            || !rt_run_upgrade(context, stage_root, plan, error)) {
             return false;
         }
         if (!rt_stage_anchor_ok(parent_dir, stage_name, state->stage_dir,
@@ -2209,21 +2828,16 @@ static bool rt_finish_mode(CpContext *context, const CpRoundtripRequest *request
                 "The staging directory identity changed after tool invocation.");
         }
         if (!rt_restore_prl(context, state->stage_dir, result->project_name,
-                            tree, error)
-            || !rt_verify_conversion(context, parent_dir, stage_name, owned,
-                                     stage_root, state->stage_dir, plan, state,
-                                     result, error)) {
+                            tree, error)) {
             return false;
         }
-        return true;
     }
-    if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY) {
-        return rt_write_toolchain_copy(state, result, error);
+    if (request->mode == CP_RT_MODE_TOOLCHAIN_ONLY
+        && !rt_write_toolchain_copy(state, result, error)) {
+        return false;
     }
-    if (plan->edit_has_span && state->edit_changed) {
-        return rt_add_changed(result, result->edit_sheet, error);
-    }
-    return true;
+    return rt_verify_staged(context, parent_dir, stage_name, stage_root, owned,
+                            plan, state, result, error);
 }
 
 static bool rt_create_source_dirs(CopyState *state, CpError *error)
@@ -2255,6 +2869,9 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
     if (!rt_create_source_dirs(&state, error)) {
         return false;
     }
+#ifdef COPPERLINE_TEST_FAULTS
+    rt_test_replace_source(state.source_root);
+#endif
     if (!rt_copy_tree(&state, error)) {
         return false;
     }
@@ -2262,7 +2879,6 @@ static bool rt_execute_copy(CpContext *context, const CpRoundtripRequest *reques
                         stage_name, parent_dir, owned, &state, error)) {
         return false;
     }
-    result->file_count = state.file_count;
     return true;
 }
 
@@ -2352,8 +2968,8 @@ static bool rt_run_copy_stage(CpContext *context,
     char stage_name[CP_NAME_CAP];
     CpDirRef parent_dir;
     cp_platform_dir_init(&parent_dir);
-    if (!prepare_destination(context, request->copy_path, &parent_dir, parent_path,
-                             dest_base, stage_name, dest, error)) {
+    if (!prepare_destination(context, plan, request->copy_path, &parent_dir,
+                             parent_path, dest_base, stage_name, dest, error)) {
         return false;
     }
     rt_copy_field(result->copy_directory, CP_PATH_CAP, dest);
@@ -2395,13 +3011,12 @@ bool cp_roundtrip_run(CpContext *context, const CpRoundtripRequest *request,
     }
     cp_roundtrip_result_init(result);
     result->mode = request->mode;
-    ProjectTree tree = {.files = {{0}}, .file_count = 0U, .dirs = {{0}},
-                        .dir_count = 0U, .total_bytes = 0ULL,
-                        .board_present = false};
-    RoundtripPlan plan = {.sheet_files = {{0}}, .sheet_file_count = 0U,
-        .sheet_formats = {0},
-        .source_digest = {0U, 0U, 0U, 0U, 0U}, .edit_sheet_index = 0U,
-        .edit_span = {0U, 0U, {0}}, .edit_has_span = false};
+    /* Too large for the stack. The engine has one thread, and each run clears
+     * them first. */
+    static ProjectTree tree;
+    static RoundtripPlan plan;
+    cp_zero_bytes(&tree, sizeof tree);
+    cp_zero_bytes(&plan, sizeof plan);
     if (!cp_project_open(context, request->project_path, CP_SHEET_FORMATS_UPGRADE,
                          &context->error)) {
         return false;

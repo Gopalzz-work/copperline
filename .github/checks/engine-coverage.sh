@@ -73,29 +73,80 @@ printf 'profile files: %s\n' "${#profraws[@]}" | tee -a "$log"
 rm -f -- "$out/coverage.profdata" "$out/coverage.json"
 run_logged llvm-profdata merge -sparse "${profraws[@]}" -o "$out/coverage.profdata"
 
+# This list is an existence check. It proves that each instrumented program was
+# built. It does not select what is measured: the export below takes its coverage
+# mapping from the first program, build/coverage/copperline, only. llvm-cov reads
+# a second program only after -object. The merged profile holds the counts of all
+# programs that CTest ran.
 binaries=(
   "$build/copperline"
   "$build/copperline-unit-tests"
-  "$build/copperline-board-tests"
-  "$build/copperline-board-grammar"
   "$build/copperline-posix-fault-tests"
   "$build/copperline-kicad-stub"
   "$build/copperline-discovery-probe"
   "$build/copperline-fuzz-parser"
+  "$build/copperline-json-scan-tests"
+  "$build/copperline-circuit-json-tests"
+  "$build/copperline-circuit-inspect-tests"
+  "$build/copperline-requirements-tests"
+  "$build/copperline-requirements-json-tests"
+  "$build/copperline-requirements-operation-tests"
+  "$build/copperline-requirements-cli-tests"
+  "$build/copperline-part-record-tests"
+  "$build/copperline-part-library-tests"
+  "$build/copperline-part-import-tests"
+  "$build/copperline-mcp-tests"
+  "$build/copperline-mcp-server-tests"
+  "$build/copperline-stock-tests"
+  "$build/copperline-reference-tests"
+  "$build/copperline-schematic-tests"
+  "$build/copperline-schematic-read-tests"
+  "$build/copperline-schematic-random-tests"
+  "$build/copperline-schematic-layout-tests"
+  "$build/copperline-schematic-path-tests"
+  "$build/copperline-relayout-tests"
 )
+parts_programs="$(cmake -DLIST=programs -P .github/checks/parts.cmake)"
+parts_objects=("$build/copperline")
+for name in $parts_programs; do
+  binaries+=("$build/$name")
+  parts_objects+=(-object "$build/$name")
+done
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"
 done
+# The sources of engine/parts have their own thresholds in engine/coverage. The
+# shared baseline and its totals are for the other sources. A source without a
+# command yet is only in the test programs of its part.
 llvm-cov export -summary-only -instr-profile="$out/coverage.profdata" \
+  "${parts_objects[@]}" > "$out/coverage-all.json" 2>> "$log"
+parts_gate="$out/parts-gate.json"
+parts_filter="$out/parts-filter.txt"
+rm -f -- "$parts_gate" "$parts_filter"
+run_logged cmake "-DCOVERAGE_JSON=$out/coverage-all.json" \
+  "-DRESULT=$parts_gate" "-DFILTER=$parts_filter" \
+  -P .github/checks/parts-coverage-gate.cmake
+grep -Fq '"ok":true' "$parts_gate" || fail "parts coverage result is not ok: ${parts_gate}"
+llvm-cov export -summary-only -instr-profile="$out/coverage.profdata" \
+  -ignore-filename-regex="$(cat "$parts_filter")" \
   "${binaries[@]}" > "$out/coverage.json" 2>> "$log"
 if [[ ! -s "$out/coverage.json" ]]; then
   fail "llvm-cov produced no coverage export"
 fi
 gate="$out/gate.json"
 rm -f -- "$gate"
+reference_args=()
+if [[ -n "${COVERAGE_REFERENCE_EXPORT:-}" || -n "${COVERAGE_REFERENCE_LOG:-}" ]]; then
+  if [[ -z "${COVERAGE_REFERENCE_EXPORT:-}" || -z "${COVERAGE_REFERENCE_LOG:-}" ]]; then
+    fail "COVERAGE_REFERENCE_EXPORT and COVERAGE_REFERENCE_LOG must be set together"
+  fi
+  reference_args+=("-DREFERENCE_EXPORT=$COVERAGE_REFERENCE_EXPORT" "-DREFERENCE_LOG=$COVERAGE_REFERENCE_LOG")
+fi
 set +e
 cmake "-DCOVERAGE_JSON=$out/coverage.json" \
   "-DTHRESHOLDS=$repo_root/engine/coverage-baseline.json" \
+  "-DSOURCE_ROOT=$repo_root" \
+  "${reference_args[@]}" \
   "-DRESULT=$gate" -P .github/checks/coverage-gate.cmake 2>&1 | tee -a "$log"
 gate_rc=${PIPESTATUS[0]}
 set -e
