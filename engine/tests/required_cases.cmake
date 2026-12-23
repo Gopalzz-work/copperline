@@ -57,6 +57,10 @@ set(CP_MANDATORY_CASES_COMMON
   installed_mcp_session
   unit_stock
   installed_stock
+  unit_reference
+  installed_reference
+  installed_reference_parts
+  installed_reference_review
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

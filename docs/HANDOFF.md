@@ -13,6 +13,7 @@
 - Read-only `copperline check part` compares a part record with the installed KiCad libraries for ticket #8. See [part evidence](part-evidence.md).
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
 - Read-only `copperline check stock` compares build quantities with one saved stock response for ticket #10. Live JLCPCB lookup is off and nobody verified it. See [stock check](stock-check.md).
+- Read-only `copperline check reference` checks the instances of a reference circuit for ticket #11. See [reference circuits](reference-circuits.md). The shipped LM317 circuit needs the review of an engineer. Hosted checks and human review are pending.
 
 ## In progress
 

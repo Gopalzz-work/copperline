@@ -91,6 +91,16 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/stock_check.c
   engine/src/stock_report.c
   engine/src/stock_cli.c
+  engine/src/reference_math.c
+  engine/src/reference_json.c
+  engine/src/reference_pattern.c
+  engine/src/reference_design.c
+  engine/src/reference_check.c
+  engine/src/reference_binding.c
+  engine/src/reference_run.c
+  engine/src/reference_report.c
+  engine/src/reference_circuit.c
+  engine/src/reference_cli.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -286,7 +296,8 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   add_executable(copperline-fuzz-parser engine/tests/fuzz_parsers.c
-    engine/tests/fuzz_stock.c)
+    engine/tests/fuzz_stock.c
+    engine/tests/fuzz_reference.c)
   target_link_libraries(copperline-fuzz-parser PRIVATE copperline_core)
   target_include_directories(copperline-fuzz-parser PRIVATE engine/src)
   set_target_properties(copperline-fuzz-parser PROPERTIES
@@ -387,6 +398,11 @@ if(BUILD_TESTING)
   set_target_properties(copperline-stock-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-reference-tests engine/tests/test_reference.c)
+  target_link_libraries(copperline-reference-tests PRIVATE copperline_core)
+  set_target_properties(copperline-reference-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
   foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
     string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
     add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
@@ -465,6 +481,11 @@ if(BUILD_TESTING)
   add_test(NAME unit_stock
     COMMAND $<TARGET_FILE:copperline-stock-tests>)
   set_tests_properties(unit_stock PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+  add_test(NAME unit_reference
+    COMMAND $<TARGET_FILE:copperline-reference-tests>)
+  set_tests_properties(unit_reference PROPERTIES
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   add_test(NAME unit_requirements_fixtures
@@ -666,6 +687,9 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_reference case_reference.cmake)
+  copperline_add_installed_case(installed_reference_parts case_reference_parts.cmake)
+  copperline_add_installed_case(installed_reference_review case_reference_review.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   copperline_add_installed_case(installed_stock case_stock.cmake)

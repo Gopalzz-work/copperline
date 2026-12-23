@@ -87,7 +87,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session unit_stock installed_stock)
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -124,7 +126,11 @@ write_pass_logs() {
     part_report.c part_cli.c requirements_input.c sink.c \
     mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
     mcp_server.c mcp_cli.c stock_time.c stock_record.c stock_live.c \
-    stock_check.c stock_report.c stock_cli.c platform/interrupt.c \
+    stock_check.c stock_report.c stock_cli.c \
+    reference_math.c reference_json.c reference_pattern.c \
+    reference_design.c reference_check.c reference_binding.c \
+    reference_run.c reference_report.c reference_circuit.c \
+    reference_cli.c platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
