@@ -1,0 +1,637 @@
+#include "board_index_build.h"
+
+enum {
+    /* One outline for each copper layer. */
+    STACK_CAP = 33
+};
+
+/* The outlines of a pad or via before its position is known. center has the
+ * offset. parts[0] is the outline outside a pad stack. */
+typedef struct {
+    CpBoardCopper parts[STACK_CAP];
+    size_t count;
+    bool remove;
+    bool keep_ends;
+    bool ends_only;
+} Stack;
+
+static CpBoardOutline read_outline(const CpBoardBuilder *builder, CpBoardOutline current)
+{
+    static const char *const names[] = {
+        "circle", "rect", "oval", "trapezoid", "roundrect", "custom"
+    };
+    static const CpBoardOutline outlines[] = {
+        CP_BOARD_OUTLINE_CIRCLE, CP_BOARD_OUTLINE_RECT, CP_BOARD_OUTLINE_OVAL,
+        CP_BOARD_OUTLINE_TRAPEZOID, CP_BOARD_OUTLINE_ROUNDRECT, CP_BOARD_OUTLINE_CUSTOM
+    };
+    size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
+    return name < sizeof names / sizeof names[0] ? outlines[name] : current;
+}
+
+static void init_copper(CpBoardCopper *copper)
+{
+    static const CpBoardCopper empty = {0};
+    *copper = empty;
+    copper->outline = CP_BOARD_OUTLINE_CIRCLE;
+    copper->anchor = CP_BOARD_OUTLINE_RECT;
+    copper->box = cp_board_box_empty();
+}
+
+static void read_chamfer(CpBoardBuilder *builder, uint32_t *chamfer)
+{
+    static const char *const names[] = {
+        "top_left", "top_right", "bottom_left", "bottom_right"
+    };
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
+        if (field == CP_BOARD_FIELD_LIST) {
+            cp_board_field_skip(builder);
+        } else if (name < sizeof names / sizeof names[0]) {
+            *chamfer |= (uint32_t)1U << name;
+        }
+        field = cp_board_field_next(builder);
+    }
+}
+
+static void read_options(CpBoardBuilder *builder, CpBoardCopper *copper)
+{
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "anchor")) {
+            if (cp_board_field_next(builder) != CP_BOARD_FIELD_END) {
+                copper->anchor = read_outline(builder, copper->anchor);
+                cp_board_field_skip(builder);
+            }
+        } else if (field == CP_BOARD_FIELD_LIST) {
+            cp_board_field_skip(builder);
+        }
+        field = cp_board_field_next(builder);
+    }
+}
+
+static void read_primitives(CpBoardBuilder *builder, CpBoardCopper *copper)
+{
+    CpBoardRef parent = {CP_BOARD_KIND_PAD, builder->counts.pads};
+    copper->first_primitive = builder->counts.shapes;
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST) {
+            if (cp_board_read_shape(builder, parent, NULL)) {
+                copper->primitive_count++;
+            } else {
+                cp_board_field_skip(builder);
+            }
+        }
+        field = cp_board_field_next(builder);
+    }
+    if (copper->primitive_count == 0U) {
+        copper->first_primitive = 0U;
+    }
+}
+
+/* Read a field that a pad and a layer of its pad stack both have. */
+static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
+{
+    static const char *const names[] = {
+        "size", "roundrect_rratio", "options", "primitives", "chamfer_ratio",
+        "chamfer", "rect_delta", "offset", "shape"
+    };
+    switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
+    case 0U:
+        cp_board_field_point(builder, &copper->size);
+        break;
+    case 1U:
+        cp_board_field_number(builder, &copper->round_ratio);
+        break;
+    case 2U:
+        read_options(builder, copper);
+        break;
+    case 3U:
+        read_primitives(builder, copper);
+        break;
+    case 4U:
+        cp_board_field_number(builder, &copper->chamfer_ratio);
+        break;
+    case 5U:
+        read_chamfer(builder, &copper->chamfer);
+        break;
+    case 6U:
+        cp_board_field_point(builder, &copper->delta);
+        break;
+    case 7U:
+        cp_board_field_point(builder, &copper->center);
+        break;
+    case 8U:
+        if (cp_board_field_next(builder) != CP_BOARD_FIELD_END) {
+            copper->outline = read_outline(builder, copper->outline);
+            cp_board_field_skip(builder);
+        }
+        break;
+    default:
+        cp_board_field_skip(builder);
+        break;
+    }
+}
+
+/* The mask and paste layers of a side use the outline of its copper layer. */
+static void add_side(const CpBoardIndex *index, CpBoardLayerSet *layers)
+{
+    uint32_t copper = index->copper_count;
+    if (copper > 0U && cp_board_layer_has(*layers, (CpBoardLayer)(copper - 1U))) {
+        for (uint32_t i = copper; i < index->layer_count; ++i) {
+            CpBoardText name = index->layers[i].name;
+            if (name.len > 1U && index->text[name.start] == 'B'
+                && index->text[name.start + 1U] == '.') {
+                cp_board_layer_add(layers, (CpBoardLayer)i);
+            }
+        }
+    }
+}
+
+/* Read one layer of a pad stack: (layer "Inner" (shape rect) (size 1 1)). A via
+ * has only a diameter. */
+static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
+{
+    const CpBoardIndex *index = builder->index;
+    CpBoardCopper copper;
+    init_copper(&copper);
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_VALUE) {
+            CpBoardText name = cp_board_token_text(builder);
+            if (cp_board_text_is(index, name, "Inner")) {
+                copper.layers = cp_board_layer_range(1U,
+                    index->copper_count > 0U ? index->copper_count - 1U : 0U);
+            } else {
+                cp_board_layer_add(&copper.layers, cp_board_layer_row(builder));
+            }
+        } else if (via && cp_board_token_is(builder, "size")) {
+            cp_board_field_length(builder, &copper.size.x);
+            copper.size.y = copper.size.x;
+        } else {
+            read_copper_field(builder, &copper);
+        }
+        field = cp_board_field_next(builder);
+    }
+    add_side(index, &copper.layers);
+    if (stack->count >= (size_t)STACK_CAP) {
+        builder->broken = true;
+        return;
+    }
+    stack->parts[stack->count] = copper;
+    stack->count++;
+}
+
+static void read_stack(CpBoardBuilder *builder, Stack *stack, bool via)
+{
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST && cp_board_token_is(builder, "layer")) {
+            read_stack_layer(builder, stack, via);
+        } else if (field == CP_BOARD_FIELD_LIST) {
+            cp_board_field_skip(builder);
+        }
+        field = cp_board_field_next(builder);
+    }
+}
+
+/* Read a field about unused layers. Return false for another field. */
+static bool read_unused(CpBoardBuilder *builder, Stack *stack, CpBoardLayerSet *zones)
+{
+    static const char *const names[] = {
+        "remove_unused_layers", "keep_end_layers", "start_end_only",
+        "zone_layer_connections"
+    };
+    switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
+    case 0U:
+        cp_board_field_flag(builder, &stack->remove);
+        return true;
+    case 1U:
+        cp_board_field_flag(builder, &stack->keep_ends);
+        return true;
+    case 2U:
+        cp_board_field_flag(builder, &stack->ends_only);
+        return true;
+    case 3U:
+        cp_board_field_layers(builder, zones);
+        return true;
+    default:
+        return false;
+    }
+}
+
+static CpBoardUnused unused_mode(const Stack *stack)
+{
+    if (stack->ends_only) {
+        return CP_BOARD_UNUSED_ENDS_ONLY;
+    }
+    if (!stack->remove) {
+        return CP_BOARD_UNUSED_ALWAYS;
+    }
+    return stack->keep_ends ? CP_BOARD_UNUSED_KEEP_ENDS : CP_BOARD_UNUSED_REMOVE_ALL;
+}
+
+/* Move the primitives from the pad to the board. */
+static void place_primitives(CpBoardIndex *index, CpBoardCopper *copper, double angle)
+{
+    for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
+        CpBoardShape *shape = &index->shapes[copper->first_primitive + i];
+        for (uint32_t j = 0U; j < shape->point_count; ++j) {
+            CpBoardPoint *point = &index->points[shape->first_point + j];
+            *point = cp_board_add(copper->center, cp_board_rotate(*point, angle));
+        }
+        cp_board_shape_box(index, shape);
+        cp_board_box_merge(&copper->box, shape->box);
+    }
+}
+
+/* Find the center and box of an outline and its place in the arrays. */
+static void place_copper(CpBoardBuilder *builder, CpBoardCopper *copper,
+                         CpBoardPoint position, double angle)
+{
+    CpBoardOutline outline = copper->outline == CP_BOARD_OUTLINE_CUSTOM
+        ? copper->anchor : copper->outline;
+    int32_t half_x = copper->size.x / 2 + copper->size.x % 2;
+    int32_t half_y = copper->size.y / 2 + copper->size.y % 2;
+    copper->center = cp_board_add(position, cp_board_rotate(copper->center, angle));
+    cp_board_box_point(&copper->box, copper->center);
+    if (outline == CP_BOARD_OUTLINE_CIRCLE) {
+        cp_board_box_grow(&copper->box, half_x);
+    } else if (outline == CP_BOARD_OUTLINE_OVAL) {
+        int32_t radius = half_x < half_y ? half_x : half_y;
+        CpBoardPoint end = {half_x - radius, half_y - radius};
+        CpBoardPoint start = {-end.x, -end.y};
+        cp_board_box_point(&copper->box,
+            cp_board_add(copper->center, cp_board_rotate(end, angle)));
+        cp_board_box_point(&copper->box,
+            cp_board_add(copper->center, cp_board_rotate(start, angle)));
+        cp_board_box_grow(&copper->box, radius);
+    } else {
+        CpBoardPoint delta = {copper->outline == CP_BOARD_OUTLINE_TRAPEZOID
+            ? copper->delta.x / 2 : 0, copper->outline == CP_BOARD_OUTLINE_TRAPEZOID
+            ? copper->delta.y / 2 : 0};
+        const CpBoardPoint corners[4] = {
+            {-half_x - delta.y, half_y + delta.x}, {half_x + delta.y, half_y - delta.x},
+            {half_x - delta.y, -half_y + delta.x}, {-half_x + delta.y, -half_y - delta.x}
+        };
+        for (size_t i = 0U; i < 4U; ++i) {
+            cp_board_box_point(&copper->box,
+                cp_board_add(copper->center, cp_board_rotate(corners[i], angle)));
+        }
+    }
+    if (cp_board_stored(builder)) {
+        place_primitives(builder->index, copper, angle);
+    }
+}
+
+typedef struct {
+    CpBoardPoint position;
+    double angle;
+    CpBoardLayerSet layers;
+} Place;
+
+/* Give each layer to one outline and add the outlines. The first outline has
+ * the layers that no other one has. */
+static uint32_t put_stack(CpBoardBuilder *builder, Stack *stack, const Place *place,
+                          CpBoardBox *box)
+{
+    uint32_t added = 0U;
+    CpBoardLayerSet left = place->layers;
+    for (size_t i = stack->count; i > 0U; --i) {
+        CpBoardCopper *copper = &stack->parts[i - 1U];
+        if (i == 1U) {
+            copper->layers = left;
+        }
+        for (size_t j = 0U; j < 2U; ++j) {
+            copper->layers.bits[j] &= left.bits[j];
+            left.bits[j] &= ~copper->layers.bits[j];
+        }
+    }
+    for (size_t i = 0U; i < stack->count; ++i) {
+        CpBoardCopper *copper = &stack->parts[i];
+        place_copper(builder, copper, place->position, place->angle);
+        if (cp_board_layer_overlap(copper->layers, place->layers)) {
+            cp_board_box_merge(box, copper->box);
+            cp_board_put_copper(builder, copper);
+            added++;
+        }
+    }
+    return added;
+}
+
+static void init_stack(Stack *stack)
+{
+    init_copper(&stack->parts[0]);
+    stack->count = 1U;
+    stack->remove = false;
+    stack->keep_ends = false;
+    stack->ends_only = false;
+}
+
+/* Read (drill oval 1 2 (offset 0.5 0)). One value is a round hole. */
+static void read_drill(CpBoardBuilder *builder, CpBoardPad *pad, CpBoardCopper *copper)
+{
+    size_t values = 0U;
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST) {
+            read_copper_field(builder, copper);
+        } else if (cp_board_token_is(builder, "oval")) {
+            pad->drill_oval = true;
+        } else {
+            int32_t length = 0;
+            cp_board_token_length(builder, &length);
+            pad->drill.y = length;
+            pad->drill.x = values == 0U ? length : pad->drill.x;
+            values++;
+        }
+        field = cp_board_field_next(builder);
+    }
+}
+
+static void read_pad_field(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stack)
+{
+    static const char *const names[] = {
+        "at", "drill", "layers", "net", "pinfunction", "pintype", "uuid", "tstamp",
+        "padstack"
+    };
+    switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
+    case 0U:
+        cp_board_field_position(builder, &pad->position, &pad->angle);
+        break;
+    case 1U:
+        read_drill(builder, pad, &stack->parts[0]);
+        break;
+    case 2U:
+        cp_board_field_layers(builder, &pad->layers);
+        break;
+    case 3U:
+        cp_board_field_net(builder, &pad->net_name);
+        break;
+    case 4U:
+        cp_board_field_text(builder, &pad->function);
+        break;
+    case 5U:
+        cp_board_field_text(builder, &pad->pin_type);
+        break;
+    case 6U:
+    case 7U:
+        cp_board_field_text(builder, &pad->source.uuid);
+        break;
+    case 8U:
+        read_stack(builder, stack, false);
+        break;
+    default:
+        if (!read_unused(builder, stack, &pad->zone_layers)) {
+            read_copper_field(builder, &stack->parts[0]);
+        }
+        break;
+    }
+}
+
+/* The values of a pad are its number, its type and its outline. */
+static void read_pad_value(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stack,
+                           size_t position)
+{
+    static const char *const names[] = {"thru_hole", "smd", "connect", "np_thru_hole"};
+    static const CpBoardPadType types[] = {
+        CP_BOARD_PAD_THRU_HOLE, CP_BOARD_PAD_SMD, CP_BOARD_PAD_CONNECT,
+        CP_BOARD_PAD_NP_THRU_HOLE
+    };
+    if (position == 0U) {
+        pad->number = cp_board_token_text(builder);
+    } else if (position == 1U) {
+        size_t name = cp_board_field_pick(builder, names, sizeof names / sizeof names[0]);
+        pad->type = name < sizeof names / sizeof names[0] ? types[name] : pad->type;
+    } else if (position == 2U) {
+        stack->parts[0].outline = read_outline(builder, stack->parts[0].outline);
+    }
+}
+
+static void add_hole(CpBoardPad *pad)
+{
+    int32_t half_x = pad->drill.x / 2 + pad->drill.x % 2;
+    int32_t half_y = pad->drill.y / 2 + pad->drill.y % 2;
+    int32_t radius = half_x < half_y ? half_x : half_y;
+    CpBoardPoint end = {half_x - radius, half_y - radius};
+    CpBoardPoint start = {-end.x, -end.y};
+    CpBoardBox hole = cp_board_box_empty();
+    cp_board_box_point(&hole, cp_board_add(pad->position, cp_board_rotate(end, pad->angle)));
+    cp_board_box_point(&hole, cp_board_add(pad->position, cp_board_rotate(start, pad->angle)));
+    cp_board_box_grow(&hole, radius);
+    cp_board_box_merge(&pad->box, hole);
+}
+
+void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
+                       const CpBoardFootprint *parent)
+{
+    static const CpBoardPad empty = {0};
+    CpBoardPad pad = empty;
+    Stack stack;
+    size_t values = 0U;
+    init_stack(&stack);
+    pad.source.start = builder->open;
+    pad.footprint = footprint;
+    pad.net = CP_BOARD_NONE;
+    pad.box = cp_board_box_empty();
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_VALUE) {
+            read_pad_value(builder, &pad, &stack, values);
+            values++;
+        } else {
+            read_pad_field(builder, &pad, &stack);
+        }
+        field = cp_board_field_next(builder);
+    }
+    pad.source.end = (uint32_t)builder->lexer.pos;
+    pad.position = cp_board_place(parent, pad.position);
+    if (pad.type == CP_BOARD_PAD_SMD || pad.type == CP_BOARD_PAD_CONNECT) {
+        pad.drill.x = 0;
+        pad.drill.y = 0;
+    }
+    Place place = {pad.position, pad.angle, pad.layers};
+    pad.unused = unused_mode(&stack);
+    pad.first_copper = builder->counts.copper;
+    pad.copper_count = put_stack(builder, &stack, &place, &pad.box);
+    if (pad.drill.x > 0) {
+        add_hole(&pad);
+    }
+    cp_board_put_pad(builder, &pad);
+}
+
+static void read_via_layers(CpBoardBuilder *builder, CpBoardVia *via)
+{
+    CpBoardLayerSet pair = {{0U, 0U}};
+    uint32_t copper = builder->index->copper_count;
+    cp_board_field_layers(builder, &pair);
+    via->top = (CpBoardLayer)CP_BOARD_NO_LAYER;
+    for (uint32_t i = 0U; i < copper; ++i) {
+        if (cp_board_layer_has(pair, (CpBoardLayer)i)) {
+            via->top = via->top == (CpBoardLayer)CP_BOARD_NO_LAYER
+                ? (CpBoardLayer)i : via->top;
+            via->bottom = (CpBoardLayer)i;
+        }
+    }
+}
+
+static void read_via_field(CpBoardBuilder *builder, CpBoardVia *via, Stack *stack)
+{
+    static const char *const names[] = {
+        "at", "size", "drill", "layers", "net", "uuid", "tstamp", "locked", "padstack"
+    };
+    switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
+    case 0U:
+        cp_board_field_point(builder, &via->position);
+        break;
+    case 1U:
+        cp_board_field_length(builder, &via->size);
+        break;
+    case 2U:
+        cp_board_field_length(builder, &via->drill);
+        break;
+    case 3U:
+        read_via_layers(builder, via);
+        break;
+    case 4U:
+        cp_board_field_net(builder, &via->net_name);
+        break;
+    case 5U:
+    case 6U:
+        cp_board_field_text(builder, &via->source.uuid);
+        break;
+    case 7U:
+        cp_board_field_flag(builder, &via->locked);
+        break;
+    case 8U:
+        read_stack(builder, stack, true);
+        break;
+    default:
+        if (!read_unused(builder, stack, &via->zone_layers)) {
+            cp_board_field_skip(builder);
+        }
+        break;
+    }
+}
+
+static void read_via_word(const CpBoardBuilder *builder, CpBoardVia *via)
+{
+    if (cp_board_token_is(builder, "locked")) {
+        via->locked = true;
+    } else if (cp_board_token_is(builder, "blind")) {
+        via->type = CP_BOARD_VIA_BLIND;
+    } else if (cp_board_token_is(builder, "buried")) {
+        via->type = CP_BOARD_VIA_BURIED;
+    } else if (cp_board_token_is(builder, "micro")) {
+        via->type = CP_BOARD_VIA_MICRO;
+    }
+}
+
+void cp_board_read_via(CpBoardBuilder *builder)
+{
+    static const CpBoardVia empty = {0};
+    uint32_t copper = builder->index->copper_count;
+    CpBoardVia via = empty;
+    Stack stack;
+    init_stack(&stack);
+    via.source.start = builder->open;
+    via.net = CP_BOARD_NONE;
+    via.top = (CpBoardLayer)CP_BOARD_NO_LAYER;
+    via.box = cp_board_box_empty();
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST) {
+            read_via_field(builder, &via, &stack);
+        } else {
+            read_via_word(builder, &via);
+        }
+        field = cp_board_field_next(builder);
+    }
+    via.source.end = (uint32_t)builder->lexer.pos;
+    if (copper > 0U && (via.type == CP_BOARD_VIA_THROUGH
+                        || via.top == (CpBoardLayer)CP_BOARD_NO_LAYER)) {
+        via.top = 0U;
+        via.bottom = (CpBoardLayer)(copper - 1U);
+    }
+    via.layers = cp_board_layer_range(via.top, copper > 0U ? via.bottom + 1U : 0U);
+    stack.parts[0].size.x = via.size;
+    stack.parts[0].size.y = via.size;
+    Place place = {via.position, 0.0, via.layers};
+    via.unused = unused_mode(&stack);
+    via.first_copper = builder->counts.copper;
+    via.copper_count = put_stack(builder, &stack, &place, &via.box);
+    cp_board_put_via(builder, &via);
+}
+
+static void read_track_field(CpBoardBuilder *builder, CpBoardSegment *track)
+{
+    static const char *const names[] = {
+        "start", "end", "width", "layer", "net", "uuid", "tstamp", "mid", "locked",
+        "layers"
+    };
+    switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
+    case 0U:
+        cp_board_field_point(builder, &track->start);
+        break;
+    case 1U:
+        cp_board_field_point(builder, &track->end);
+        break;
+    case 2U:
+        cp_board_field_length(builder, &track->width);
+        break;
+    case 3U:
+        cp_board_field_layer(builder, &track->layer);
+        break;
+    case 4U:
+        cp_board_field_net(builder, &track->net_name);
+        break;
+    case 5U:
+    case 6U:
+        cp_board_field_text(builder, &track->source.uuid);
+        break;
+    case 7U:
+        cp_board_field_point(builder, &track->mid);
+        break;
+    case 8U:
+        cp_board_field_flag(builder, &track->locked);
+        break;
+    case 9U:
+        cp_board_field_mask(builder, &track->layer, &track->mask_open);
+        break;
+    default:
+        cp_board_field_skip(builder);
+        break;
+    }
+}
+
+void cp_board_read_track(CpBoardBuilder *builder, bool arc)
+{
+    static const CpBoardSegment empty = {0};
+    CpBoardSegment track = empty;
+    track.source.start = builder->open;
+    track.net = CP_BOARD_NONE;
+    track.layer = (CpBoardLayer)CP_BOARD_NO_LAYER;
+    track.arc = arc;
+    track.box = cp_board_box_empty();
+    CpBoardField field = cp_board_field_next(builder);
+    while (field != CP_BOARD_FIELD_END) {
+        if (field == CP_BOARD_FIELD_LIST) {
+            read_track_field(builder, &track);
+        } else if (cp_board_token_is(builder, "locked")) {
+            track.locked = true;
+        }
+        field = cp_board_field_next(builder);
+    }
+    track.source.end = (uint32_t)builder->lexer.pos;
+    if (arc) {
+        const CpBoardPoint points[3] = {track.start, track.mid, track.end};
+        cp_board_box_arc(&track.box, points);
+    } else {
+        track.mid = track.start;
+        cp_board_box_point(&track.box, track.start);
+        cp_board_box_point(&track.box, track.end);
+    }
+    cp_board_box_grow(&track.box, ((int64_t)track.width + 1) / 2);
+    cp_board_put_track(builder, &track);
+}

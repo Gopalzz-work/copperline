@@ -125,7 +125,7 @@ typedef struct {
     bool net_tie;
 } CpBoardFootprint;
 
-/* How KiCad removes the copper of a pad or via from inner layers without a
+/* How KiCad removes the copper of a pad or via from layers without a
  * connection. The copper records have the outline for every layer, as if no
  * copper was removed. Use cp_board_copper_state to find the copper that exists.
  *   ALWAYS: copper on every layer.
@@ -355,7 +355,7 @@ typedef struct {
     uint32_t shape_count;
 } CpBoardNet;
 
-/* The number of records in each array that a list of the board makes. */
+/* The number of records in each array. */
 typedef struct {
     uint32_t items;
     uint32_t footprints;
@@ -370,10 +370,15 @@ typedef struct {
     uint32_t others;
     uint32_t points;
     uint32_t arcs;
+    /* Records with a net, without the primitives of pads. */
+    uint32_t connected;
+    /* References to a layer that the layer table does not have. */
+    uint32_t missing_layers;
 } CpBoardCounts;
 
-/* One child list of the board, in file order. before has the number of records
- * that come from earlier lists. */
+/* One child list of the board, in file order. ref is its record. The kind is
+ * NONE for the layer table. before has the number of records that come from
+ * earlier lists. */
 typedef struct {
     CpBoardRef ref;
     uint32_t start;
@@ -490,7 +495,8 @@ const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef re
  *     removes it, or because the drill of an unplated hole removes it.
  *   PRESENT: copper.
  *   IF_CONNECTED: copper only if a track, a via or another pad of the net
- *     touches the outline on this layer. A zone alone does not count. */
+ *     touches the outline on this layer. A zone does not count, because the
+ *     layers with a connection to a zone are in zone_layers and give PRESENT. */
 typedef enum {
     CP_BOARD_COPPER_NONE = 0,
     CP_BOARD_COPPER_PRESENT = 1,
