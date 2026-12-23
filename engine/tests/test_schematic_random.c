@@ -8,11 +8,13 @@
 #include <string.h>
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
+#include "../src/schem_overview.h"
 #include "../src/text.h"
 
 enum {
     MAX_LINES = 2048, LINE_CAP = 256, MAX_NETS = 200, ROOT_NETS = 6,
-    LOCAL_NETS = 5, MAX_ITEMS = 7, MAX_PINS = 11, DEFAULT_ROUNDS = 60
+    LOCAL_NETS = 5, MAX_ITEMS = 7, MAX_PINS = 11, DEFAULT_ROUNDS = 60,
+    ROUTE_KINDS = CP_ROUTE_PAPER + 1
 };
 
 typedef struct {
@@ -42,6 +44,8 @@ static Lines circuit;
 static Lines components;
 static Lines sheets;
 static Lines marks;
+static Lines layouts;
+static Lines blocks;
 static uint32_t seed;
 static char net_names[MAX_NETS][32];
 static int net_count;
@@ -252,11 +256,23 @@ static void add_template(int index, int *number)
         (void)snprintf(&list[length], sizeof list - length, "%s\"/T%d_%d\"",
                        i == 0 ? "" : ",", index, *number);
         add_instance(&t, index, *number);
+        if (pick(4U) == 0U) {
+            LINE(&blocks, "{\"instance\":\"/T%d_%d\",\"role\":\"Block %d\","
+                 "\"order\":%u}", index, *number, *number, 1U + pick(9U));
+        }
         *number += 1;
     }
     if (t.reused) {
         LINE(&sheets, "{\"file\":\"template-%d\",\"instances\":[%s]}", index,
              list);
+        bool parent = false;
+        for (int i = 0; i < t.count; ++i) {
+            parent = (bool)(parent || t.items[i].sub);
+        }
+        if (parent && pick(2U) == 0U) {
+            LINE(&layouts, "{\"sheet\":\"template-%d\",\"style\":\"overview\"}",
+                 index);
+        }
     }
 }
 
@@ -295,7 +311,11 @@ static void write_texts(void)
     join(plan, &sheets);
     append(plan, "],\"no_connects\":[");
     join(plan, &marks);
-    append(plan, "],\"power_flags\":[\"ROOT0\"]}");
+    append(plan, "],\"layouts\":[");
+    join(plan, &layouts);
+    append(plan, "],\"overview\":{\"blocks\":[");
+    join(plan, &blocks);
+    append(plan, "]},\"power_flags\":[\"ROOT0\"]}");
 }
 
 static void make_design(void)
@@ -304,6 +324,8 @@ static void make_design(void)
     components.count = 0U;
     sheets.count = 0U;
     marks.count = 0U;
+    layouts.count = 0U;
+    blocks.count = 0U;
     net_count = 0;
     LINE(&circuit, "{\"type\":\"source_board\",\"source_board_id\":\"b\","
          "\"name\":\"board\"}");
@@ -314,7 +336,13 @@ static void make_design(void)
     for (int i = 0; i < templates; ++i) {
         add_template(i, &number);
     }
-    int count = 1 + (int)pick(6U);
+    if (number > 0 && pick(4U) > 0U) {
+        LINE(&layouts, "{\"sheet\":\"random\",\"style\":\"overview\"}");
+    } else {
+        blocks.count = 0U;
+    }
+    /* A part on the overview makes a label of each net that it has. */
+    int count = 1 + (int)pick(pick(2U) == 0U ? 1U : 6U);
     for (int i = 0; i < count; ++i) {
         Item item;
         char id[24];
@@ -389,6 +417,19 @@ static size_t stacked_groups(void)
     return count;
 }
 
+/* The paths of the overviews by their kind. */
+static void count_routes(size_t routes[ROUTE_KINDS])
+{
+    const CpSchematic *d = &harness.design;
+    for (size_t i = 0U; i < d->sheet_count; ++i) {
+        const CpSchemSheet *sheet = &d->sheets[i];
+        for (size_t n = 0U; sheet->style == CP_STYLE_OVERVIEW
+                 && n < sheet->net_count; ++n) {
+            routes[cp_overview_route(sheet->net_start + n)]++;
+        }
+    }
+}
+
 static bool run_once(uint32_t start)
 {
     seed = start;
@@ -407,6 +448,8 @@ static bool run_once(uint32_t start)
     shuffle(&components);
     shuffle(&sheets);
     shuffle(&marks);
+    shuffle(&layouts);
+    shuffle(&blocks);
     write_texts();
     reason = harness_run();
     if (reason[0] != '\0' || harness.store_used != used
@@ -427,6 +470,7 @@ int main(int argc, char **argv)
         return 2;
     }
     size_t totals[6] = {0U};
+    size_t routes[ROUTE_KINDS] = {0U};
     for (unsigned i = 0U; i < rounds; ++i) {
         if (!run_once((first + i) * 2654435761U)) {
             return 1;
@@ -437,6 +481,7 @@ int main(int argc, char **argv)
         totals[3] += harness.proof.open_pins;
         totals[4] += harness.design.instance_count - harness.design.sheet_count;
         totals[5] += stacked_groups();
+        count_routes(routes);
     }
     /* The run is empty without each kind of object. */
     for (size_t i = 0U; i < 6U; ++i) {
@@ -445,6 +490,14 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    if (routes[CP_ROUTE_POWER] == 0U || routes[CP_ROUTE_FORWARD] == 0U
+        || routes[CP_ROUTE_PART] == 0U) {
+        (void)fprintf(stderr, "FAIL no overview\n");
+        return 1;
+    }
+    (void)printf("Paths: %zu straight, %zu power, %zu forward, %zu feedback, %zu part, %zu rows, %zu lanes, %zu paper\n",
+                 routes[1], routes[2], routes[3], routes[4], routes[5],
+                 routes[6], routes[7], routes[8]);
     (void)printf("PASS %u designs: %zu components, %zu nets, %zu sheets, %zu open pins, %zu reused sheets, %zu parts with stacked pins\n",
                  rounds, totals[0], totals[1], totals[2], totals[3], totals[4],
                  totals[5]);

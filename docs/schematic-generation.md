@@ -35,6 +35,7 @@ The plan joins the circuit to the part records. The Circuit JSON file gives the 
 | `sheets` | Optional. `file` (the name without an extension), `instances`, and optional `title` and `labels` |
 | `no_connects` | Optional. `source_port_id` of each pin that stays open on purpose |
 | `power_flags` | Optional. Each net that gets a `PWR_FLAG` |
+| `overview` | Optional. The roles and the order of the blocks of an [overview](schematic-overview.md) |
 
 Paths are relative to the directory of the plan and stay in it. An unknown or repeated member is an error. Each component of the circuit needs one entry, and each entry must be used. `fitted` is always necessary, because Copperline does not guess it. 
 ### Part numbers and values of the circuit
@@ -268,4 +269,5 @@ The report lists these items in `not_checked`:
 | `installed_schematic_real_kicad` | A stock design with KiCad 10.0.8: netlist, electrical rules, re-save and drawings |
 | `installed_schematic_real_local` | A local symbol with KiCad 10.0.8: move to a clean profile (S8), kept symbol (S9), and the upgrade of a project with KiCad 9 sheets, library and tables (K3) |
 | `installed_schematic_real_numbers` | A stock symbol and a generated symbol with numbers such as `A12`, and stock symbols with stacked pins, with KiCad 10.0.8: netlist, electrical rules and re-save |
+| `unit_schematic_overview`, `installed_schematic_real_overview` | See [Schematic overview](schematic-overview.md#tests) |
 | `fuzz_replay` | The plan, manifest and sheet readers |

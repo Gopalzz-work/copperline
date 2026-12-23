@@ -15,6 +15,9 @@ enum {
 /* Styles. */
 bool cp_layout_simple(const CpSchematic *design, size_t sheet,
                       CpLayout *layout, CpSchemError *error);
+/* A sheet with child sheets as functional blocks. See schem_overview.h. */
+bool cp_layout_overview(const CpSchematic *design, size_t sheet,
+                        CpLayout *layout, CpSchemError *error);
 /* Append the components and the power flags of a sheet below top on the paper of
  * the layout. bottom is the first free place below them, and it can be below
  * the page: false without an error means that a component is too wide for the

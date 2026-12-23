@@ -217,8 +217,9 @@ bool cp_layout_sheet(const CpSchematic *design, size_t sheet, CpLayout *layout,
     switch (design->sheets[sheet].style) {
     case CP_STYLE_SIMPLE:
         return cp_layout_simple(design, sheet, layout, error);
-    /* Ticket #13 adds the overview style and ticket #14 the detail style. */
     case CP_STYLE_OVERVIEW:
+        return cp_layout_overview(design, sheet, layout, error);
+    /* Ticket #14 adds the detail style. */
     case CP_STYLE_DETAIL:
     default:
         return cp_schem_refuse(error, "unsupported_style",

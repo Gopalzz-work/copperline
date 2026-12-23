@@ -1,0 +1,92 @@
+{
+  "schema": "copperline.part.v1",
+  "manufacturer": "Copperline Test Parts",
+  "orderable_id": "CPJ020",
+  "source": {
+    "title": "CPJ020 synthetic data sheet",
+    "locator": "docs/schematic-generation.md",
+    "revision": "A",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "package": {
+    "name": "TerminalBlock-2",
+    "terminal_count": 2,
+    "pitch_mm": 5.0,
+    "body_mm": [
+      10.0,
+      9.0
+    ],
+    "numbering": "other",
+    "evidence": "Page 4, figure 1"
+  },
+  "libraries": {
+    "symbols": "10.0.8",
+    "footprints": "10.0.8"
+  },
+  "symbols": {
+    "names": [],
+    "generic": [
+      "Connector:Screw_Terminal_01x02"
+    ]
+  },
+  "footprint": "TerminalBlock_Phoenix:TerminalBlock_Phoenix_PT-1,5-2-5.0-H_1x02_P5.00mm_Horizontal",
+  "model": {
+    "applicable": false,
+    "reason": "No simulation in this check"
+  },
+  "pin_evidence": "Page 2, table 1",
+  "pins": [
+    {
+      "number": "1",
+      "function": "1",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "1"
+      ],
+      "symbol_names": [
+        "Pin_1"
+      ]
+    },
+    {
+      "number": "2",
+      "function": "2",
+      "type": "passive",
+      "unit": 1,
+      "polarity": "none",
+      "exposed_pad": false,
+      "no_connect": false,
+      "pads": [
+        "2"
+      ],
+      "symbol_names": [
+        "Pin_2"
+      ]
+    }
+  ],
+  "alternate_packages": [],
+  "ratings": {
+    "recommended": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "min": 3,
+        "max": 30,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ],
+    "absolute_maximum": [
+      {
+        "parameter": "supply voltage",
+        "conditions": "25 degC ambient",
+        "max": 32,
+        "unit": "V",
+        "evidence": "Table 1"
+      }
+    ]
+  }
+}

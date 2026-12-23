@@ -500,10 +500,76 @@ static bool read_layout(const Loader *l, int node)
     return true;
 }
 
+/* A whole number from 1 through 999. */
+static bool read_order(const Loader *l, int object, unsigned *out)
+{
+    int node = cp_json_tree_member(l->tree, object, "order");
+    if (node < 0) {
+        return true;
+    }
+    if (of_kind(l, node, CP_JSON_TOKEN_NUMBER) == NULL) {
+        return fail(l, node, "malformed_field");
+    }
+    const char *text = cp_json_tree_text(l->tree, node);
+    unsigned value = 0U;
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] < '0' || text[i] > '9' || i > 2U) {
+            return fail(l, node, "invalid_value");
+        }
+        value = value * 10U + (unsigned)(text[i] - '0');
+    }
+    *out = value;
+    return value > 0U ? true : fail(l, node, "invalid_value");
+}
+
+static bool read_block(const Loader *l, int node)
+{
+    static const char *const keys[] = {"instance", "role", "order"};
+    CpPlanOverview *overview = &l->plan->overview;
+    if (overview->block_count >= (size_t)CP_PLAN_MAX_INSTANCES) {
+        return fail(l, node, "limit_exceeded");
+    }
+    CpPlanBlock *block = &overview->blocks[overview->block_count];
+    const TextField fields[] = {
+        {"instance", block->instance, sizeof block->instance, false},
+        {"role", block->role, sizeof block->role, true}};
+    if (!known(l, node, keys, COUNT_OF(keys))
+        || !read_texts(l, node, fields, COUNT_OF(fields))
+        || !read_order(l, node, &block->order)) {
+        return false;
+    }
+    if (block->role[0] == '\0' && block->order == 0U) {
+        return fail(l, node, "missing_field");
+    }
+    for (size_t i = 0U; i < overview->block_count; ++i) {
+        if (cp_text_is(overview->blocks[i].instance, block->instance)) {
+            return fail(l, node, "duplicate_instance");
+        }
+    }
+    overview->block_count++;
+    return true;
+}
+
+static bool read_overview(const Loader *l)
+{
+    static const char *const keys[] = {"controller", "blocks"};
+    CpPlanOverview *overview = &l->plan->overview;
+    const TextField fields[] = {{"controller", overview->controller,
+                                 sizeof overview->controller, true}};
+    int node = cp_json_tree_member(l->tree, 0, "overview");
+    if (node < 0) {
+        return true;
+    }
+    return (bool)(known(l, node, keys, COUNT_OF(keys))
+                  && read_texts(l, node, fields, COUNT_OF(fields))
+                  && read_items(l, node, "blocks", read_block));
+}
+
 static bool read_document(const Loader *l)
 {
     static const char *const keys[] = {"schema", "project", "circuit", "parts",
-        "components", "sheets", "no_connects", "power_flags", "layouts"};
+        "components", "sheets", "no_connects", "power_flags", "layouts",
+        "overview"};
     CpSchemPlan *plan = l->plan;
     char schema[40] = {0};
     const TextField fields[] = {
@@ -531,7 +597,8 @@ static bool read_document(const Loader *l)
         && read_items(l, 0, "sheets", read_sheet)
         && read_items(l, 0, "no_connects", read_no_connect)
         && read_items(l, 0, "power_flags", read_power_flag)
-        && read_items(l, 0, "layouts", read_layout));
+        && read_items(l, 0, "layouts", read_layout)
+        && read_overview(l));
 }
 
 size_t cp_schem_plan_part(const CpSchemPlan *plan, const char *id)

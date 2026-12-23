@@ -1,3 +1,4 @@
+#include "schem_overview.h"
 #include "schem_run.h"
 #include "schem_symbol.h"
 #include "text.h"
@@ -297,6 +298,57 @@ static void write_sheets(CpJsonWriter *w, const CpSchematic *d)
     cp_json_write_end(w);
 }
 
+static const char *route_name(CpOverviewRoute route)
+{
+    static const char *const names[] = {"none", "straight_wire", "power_lane",
+        "forward_lane", "feedback_lane", "labels", "labels", "labels",
+        "labels"};
+    return names[(size_t)route];
+}
+
+/* Why a path has labels, or an empty text. */
+static const char *route_reason(CpOverviewRoute route)
+{
+    static const char *const names[] = {"", "", "", "", "", "part_on_sheet",
+        "more_than_one_row", "too_many_lanes", "paper_too_small"};
+    return names[(size_t)route];
+}
+
+static void write_overview(CpJsonWriter *w, const CpSchematic *d, size_t sheet)
+{
+    const CpSchemSheet *s = &d->sheets[sheet];
+    cp_json_write_object(w, NULL);
+    cp_json_write_text(w, "file", s->file);
+    cp_json_write_text(w, "order_search", cp_overview_order_complete(sheet)
+                                              ? "complete" : "budget_reached");
+    cp_json_write_array(w, "paths");
+    for (size_t i = 0U; i < s->net_count; ++i) {
+        CpOverviewRoute route = cp_overview_route(s->net_start + i);
+        if (route == CP_ROUTE_NONE) {
+            continue;
+        }
+        cp_json_write_object(w, NULL);
+        cp_json_write_text(w, "net", d->nets[s->net_start + i].name);
+        cp_json_write_text(w, "path", route_name(route));
+        cp_json_write_optional(w, "reason", route_reason(route));
+        cp_json_write_end(w);
+    }
+    cp_json_write_end(w);
+    cp_json_write_end(w);
+}
+
+/* How each overview shows its paths. A path with labels is a long jump. */
+static void write_overviews(CpJsonWriter *w, const CpSchematic *d)
+{
+    cp_json_write_array(w, "overviews");
+    for (size_t i = 0U; i < d->sheet_count; ++i) {
+        if (d->sheets[i].style == CP_STYLE_OVERVIEW) {
+            write_overview(w, d, i);
+        }
+    }
+    cp_json_write_end(w);
+}
+
 /* Pins without a net: the ones with a mark, or the ones that stay visible as
  * open. */
 static void write_open(CpJsonWriter *w, const char *key, const CpSchematic *d,
@@ -480,6 +532,7 @@ static void write_project(CpJsonWriter *w, const CpSchemRun *run)
     write_components(w, &run->design);
     write_overrides(w, run);
     write_sheets(w, &run->design);
+    write_overviews(w, &run->design);
     write_open(w, "no_connects", &run->design, true);
     write_open(w, "open_pins", &run->design, false);
     write_checks(w, &run->proof);
