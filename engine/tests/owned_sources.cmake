@@ -90,6 +90,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/sim_report.c
   engine/src/sim_tool.c
   engine/src/spice_model.c
+  engine/src/spice_syntax.c
+  engine/src/spice_expression.c
+  engine/src/spice_element.c
+  engine/src/spice_source.c
+  engine/src/spice_names.c
+  engine/src/spice_scope.c
   engine/src/spice_raw.c
   engine/src/spice_measure.c
   engine/src/spice_bench.c

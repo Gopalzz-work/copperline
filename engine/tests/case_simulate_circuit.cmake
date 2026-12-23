@@ -302,6 +302,31 @@ endforeach()
 fresh_bench(follower.lib ".subckt" ".param g0=1\n.param g0=100000\n.subckt")
 accept_model("repeated parameter")
 refuse("repeated parameter" 2 repeated_model)
+
+# Regression: a text in one model file silently changed another model, or
+# ngspice used another number than the text shows. The follower alone passes.
+foreach(item IN ITEMS
+    "repeated_model|.param g0=1\n.func f0(x) {x}\n.param f0=2"
+    "repeated_model|.model rm r(r=1k)\n.param rm=1k"
+    "malformed_model|.param g0=1.2\n.param g0.x=1"
+    "malformed_model|.param +g0=1"
+    "malformed_model|.func max(a,b) {a/1.2}"
+    "malformed_model|.func v(a) {1}"
+    "malformed_model|.param g0=1k5"
+    "malformed_model|.param g0={2*-g1+3} g1=2"
+    "malformed_model|.model dd d(rs=5,00)"
+    "malformed_model|.subckt aa a b\nR1 a b 1k5\n.ends"
+    "malformed_model|.subckt aa a b\nR1 a b 1k 5\n.ends"
+    "malformed_model|.subckt aa a b\nC1 a b ic=0\n.ends"
+    "malformed_model|.subckt aa a b\nI1 a b\n.ends"
+    "malformed_model|.subckt aa a b\nX1 a b bb params: kk=0.5\n.ends\n.subckt bb a b params: k=1\nR1 a b {k}\n.ends")
+  string(REPLACE "|" ";" item "${item}")
+  list(GET item 0 reason)
+  list(GET item 1 text)
+  fresh_bench(follower.lib ".subckt" "${text}\n.subckt")
+  accept_model("${text}")
+  refuse("${text}" 2 ${reason})
+endforeach()
 fresh_bench(bench.json "\"file\": \"follower.lib\"" "\"file\": \"../follower.lib\"")
 simulate("model outside" 2 incomplete)
 fresh_bench()

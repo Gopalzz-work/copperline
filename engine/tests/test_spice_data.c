@@ -223,6 +223,443 @@ static void test_refused_levels(void)
     check_refused(cases, sizeof cases / sizeof cases[0]);
 }
 
+/* ngspice 42 gives no message for the refused texts below. It uses another
+ * value, or it drops a part of the text. */
+#define ELEMENT(line) ".subckt s a b\n" line "\n.ends\n"
+#define INNER(model) ".model m " model "\n"
+
+/* A text with a reason is refused, and a text without one is permitted. */
+static void check_texts(const Refusal *cases, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        const bool accepted = add(cases[i].text);
+        const char *reason = accepted ? NULL : error.reason;
+        check((bool)(cases[i].reason == NULL
+                         ? accepted : !accepted && strcmp(reason, cases[i].reason) == 0),
+              cases[i].text, accepted ? "accepted" : error.message);
+    }
+}
+
+static const char bad[] = "malformed_model";
+static const char twice[] = "repeated_model";
+
+static void test_name_forms(void)
+{
+    static const Refusal cases[] = {
+        /* ngspice assigns each of these to g. */
+        {".param g.x=1\n", bad},
+        {".param +g=1\n", bad},
+        {".param -g=1\n", bad},
+        {".param .g=1\n", bad},
+        {".param 1g=1\n", bad},
+        {".param g:x=1\n", bad},
+        {".param g~=1\n", bad},
+        {".param g-1=1\n", bad},
+        {".func f.x(x) {x}\n", bad},
+        {".func +f(x) {x}\n", bad},
+        {".subckt s a b params: g.x=1\n.ends\n", bad},
+        {".subckt s a b g+=1\n.ends\n", bad},
+        {".param _g1=1 G_2 = 2\n", NULL},
+        /* Functions and constants of ngspice. */
+        {".func max(a,b) {a/1.2}\n", bad},
+        {".func ABS(x) {x*2}\n", bad},
+        {".func v(x) {1}\n", bad},
+        {".func i(x) {1}\n", bad},
+        {".func u(x) {1}\n", bad},
+        {".func ddt(x) {1}\n", bad},
+        {".func pwl(x) {1}\n", bad},
+        {".func pwr(x,y) {1}\n", bad},
+        {".func ternary_fcn(x,y,z) {1}\n", bad},
+        {".param sqrt(x)={x}\n", bad},
+        {".param sqrt=1\n", bad},
+        {".param time=1\n", bad},
+        {".param temper=1\n", bad},
+        {".param hertz=1\n", bad},
+        {".param e=1\n", bad},
+        {".param off=1\n", bad},
+        {".param pulse=1\n", bad},
+        {".subckt s a b params: temper=1\n.ends\n", bad},
+        {".param pi=3\n", bad},
+        {".param pi=3.14159\n", NULL},
+        {".param pi={3.1416}\n", NULL},
+        {".func if(a,b,c) {a ? b : c}\n", NULL},
+        /* The form of a function. */
+        {".func f(x,x) {x}\n", bad},
+        {".func f(x,) {x}\n", bad},
+        {".func f(1) {1}\n", bad},
+        {".func f(x) {x*2} 5\n", bad},
+        {".func f(n) {v(n)}\n", bad},
+        {".func f(x) {x==3 ? 1 : 0}\n", bad},
+        {".func f(x) {x<>3}\n", bad},
+        {".func f(x) {x<=3 ? 1 : v(a)>x}\n", NULL},
+        {".func f(x)\n", bad},
+        {".func f() {1}\n.func g(x, y) = {x*y}\n.func h(x) x*2\n.func k(x) 'x*2'\n", NULL}};
+    check_texts(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* One name in two sets, or in two places. */
+static void test_name_clashes(void)
+{
+    static const char model[] = ".model rm r(r=1k)\n";
+    static const Refusal cases[] = {
+        {".model rm r(rsh=100)\n.param rm=1k\n", twice},
+        {".param rm=1k\n.model rm r(rsh=100)\n", twice},
+        {".param s=1\n" SUB("R1 a b 1"), twice},
+        {".param f=1\n" SUB(".func f(x) {x}"), twice},
+        {".param rm=1\n" SUB(".model rm r(rsh=1)"), twice},
+        {".model rm r(rsh=1)\n.subckt s a b params: rm=1\n.ends\n", twice},
+        {SUB(".param rm=1\n.model rm r(rsh=1)"), twice},
+        {".func f(x) {x}\n" SUB(".param f=1"), twice},
+        {SUB(".param rm=1") ".subckt t a b\n.model rm r(rsh=1)\n.ends\n", NULL},
+        {".subckt s a b params: s=1\nR1 a b {s}\n.ends\n", NULL},
+        /* A name of a node or an element is not replaced. */
+        {".param a=1 r1=2\n" SUB("R1 a b 1k"), NULL},
+        /* A parameter of a caller hides a global parameter in the callee. */
+        {".param k=1\n.subckt t a b\nR1 a b {k}\n.ends\n"
+         ".subckt s a b\n.param k=2\nX1 a b t\n.ends\n", twice},
+        {".param k=1\n.subckt s a b params: k=2\nX1 a b t\n.ends\n"
+         ".subckt t a b\nR1 a b {k}\n.ends\n", twice},
+        {".param k=1\n.func f(x) {x*k}\n" SUB(".param k=2\nR1 a b {f(1)}"),
+         twice},
+        {".param k=1\n.func f(k) {k*2}\n" SUB(".param k=2\nR1 a b {f(k)}"),
+         NULL},
+        {".param k=1\n" SUB(".param k=2\nR1 a b {k}"), NULL}};
+    check_texts(cases, sizeof cases / sizeof cases[0]);
+    static const char parameter[] = ".param rm=1k\n";
+    check(add(model), "clashes", "model");
+    check((bool)(!cp_spice_library_add(&library, 1U, parameter,
+                                       sizeof parameter - 1U, &error)
+                 && strcmp(error.reason, twice) == 0
+                 && strncmp(error.message, "Line 1 ", 7U) == 0), "clashes",
+          "a parameter of another file");
+}
+
+#define CALL(header, call) \
+    ".subckt s a b params: q=3\nX1 a b " call "\n.ends\n" \
+    ".subckt t a b " header "\nR1 a b 1k\n.ends\n"
+
+static void test_calls(void)
+{
+    static const Refusal cases[] = {
+        {CALL("params: k=1", "t params: kk=0.5"), bad},
+        {CALL("params: k=1", "t kk=0.5"), bad},
+        {CALL("", "t k=0.5"), bad},
+        {CALL("k=1", "t k=2 m=2"), bad},
+        {CALL("k=1", "t k=2 k=3"), bad},
+        {CALL("k=1\n.param j=2", "t j=3"), bad},
+        {CALL("k=1", "t params: k"), bad},
+        {CALL("k=1", "t k=5 6"), bad},
+        {CALL("k=1", "t k=1k5"), bad},
+        {CALL("k=1", "0 t"), bad},
+        {".subckt t a b c\nR1 a b 1k\nR2 b c 1k\n.ends\n" SUB("X1 a b t"), bad},
+        {SUB("X1"), bad},
+        {SUB("X1 a"), bad},
+        /* The called subcircuit has its own q. */
+        {CALL("k=1 q=9", "t k={q}"), bad},
+        {CALL("k=1\n.param q=9", "t k={q*2}"), bad},
+        {CALL("k=1 q=9", "t k={q+1} q={k}"), bad},
+        {CALL("k=1 q=9", "t k={q+1} q={q}"), NULL},
+        {CALL("k=1 q=9", "t q=q k='q'"), NULL},
+        {CALL("k={j}\n.param j=5", "t"), twice},
+        {CALL("j=1 k={j*2}", "t j=3"), NULL},
+        {CALL("params: k=1", "t PARAMS: K = {2*q}"), NULL},
+        {CALL("params: k=1 m=1", "t m=2, k=1.5"), NULL},
+        {CALL("k=1", "t params:"), NULL},
+        {CALL("k=1", "t k=2*q"), NULL},
+        /* Another file can have this subcircuit, or ngspice reports it. */
+        {SUB("X1 a b c other k=1"), NULL}};
+    check_texts(cases, sizeof cases / sizeof cases[0]);
+    static const char caller[] = "\n" SUB("X1 a b t kk=1");
+    static const char callee[] = "\n\n.subckt t a b params: k=1\n.ends\n";
+    check(add(caller), "calls", "no definition yet");
+    check((bool)(!cp_spice_library_add(&library, 1U, callee, sizeof callee - 1U,
+                                       &error)
+                 && strcmp(error.reason, bad) == 0
+                 && strncmp(error.message, "Line 3 ", 7U) == 0), "calls",
+          error.message);
+}
+
+/* A number: digits, an exponent, and letters as its scale and unit. */
+static void test_numbers(void)
+{
+    static const char *const right[] = {"1", "1.5", ".5", "5.", "1e3", "1e-3",
+        "1.5E+3", "1k", "1kohm", "10uF", "1F", "1mil", "1meg", "1M", "4.7K",
+        "+5", "-5", "1mv", "{1k}", "'1k*2'", "{ 2 * (-3) + 1 }", "1e3k"};
+    static const char *const wrong[] = {"1k5", "0k5", "1,5k", "1k 5", "2k,5",
+        "1_000", "1k+500", "1k-1", "1k*2", "1.5.3k", "5.0.0", "0x10", "0xc", "1k|2",
+        "1k?2", "1k:2", "1k~2", "1k!", "1e 3", "1=2", "--5", "+-5", ".", "+",
+        "1e+", "1e-a", "{1k}5", "{1k}{2}", "{1k}+500", "5{1k}", "(5)",
+        "{}", "{1k 5}", "{1k5}", "'1k'5"};
+    static const char *const frames[] = {".subckt s a b\nR1 a b ",
+        ".subckt s a b\nR1 a b r=", ".subckt s a b\nC1 a b ",
+        ".subckt s a b\nL1 a b 1u rser=", ".subckt s a b\nV1 a b ",
+        ".subckt s a b\nV1 a b dc ", ".subckt s a b\nV1 a b 1 ac ",
+        ".subckt s a b\nI1 a b 0 pulse(0 ", ".subckt s a b\nE1 a 0 b 0 ",
+        ".subckt s a b\nF1 a 0 v1 ", ".subckt s a b\nK1 l1 l2 ",
+        ".subckt s a b\nD1 a b dd ", ".subckt s a b\nD1 a b dd area=",
+        ".subckt s a b\nM1 a b b b mm w=",
+        ".subckt s a b\nJ1 a b b jj ", ".subckt s a b\nT1 a 0 b 0 z0=50 td=",
+        ".subckt s a b\nB1 a b v=1 tc1=", ".subckt s a b\nX1 a b t k=",
+        ".subckt s a b\n.param k=", ".subckt s a b\n.model m d(rs=",
+        ".subckt s a b\n.model m d rs="};
+    for (size_t f = 0U; f < sizeof frames / sizeof frames[0]; ++f) {
+        const size_t count = sizeof right / sizeof right[0];
+        for (size_t i = 0U; i < count + sizeof wrong / sizeof wrong[0]; ++i) {
+            const char *value = i < count ? right[i] : wrong[i - count];
+            const bool closed = (bool)(strchr(frames[f], '(') != NULL);
+            /* A second number is right in the list of a source. A parameter can
+             * have an expression without braces, where mil is not a unit. */
+            const bool list = (bool)(strstr(frames[f], " ac ") != NULL
+                                     || strstr(frames[f], "pulse") != NULL);
+            const bool free = (bool)(strstr(frames[f], " k=") != NULL);
+            if ((list && i >= count && value[0] != '{' && value[1] != 'e'
+                 && strpbrk(value, " ,") != NULL)
+                || (free && (strcmp(value, "1mil") == 0
+                             || (i >= count && strpbrk(value, "+-*?:(") != NULL)))) {
+                continue;
+            }
+            CpText text;
+            cp_text_init(&text, buffer, sizeof buffer);
+            cp_text_add(&text, frames[f]);
+            cp_text_add(&text, value);
+            cp_text_add(&text, closed ? ")\n.ends\n" : "\n.ends\n");
+            const bool accepted = add(buffer);
+            check((bool)(accepted == (i < count)
+                         && (accepted || strcmp(error.reason, bad) == 0)),
+                  buffer, accepted ? "accepted" : error.message);
+        }
+    }
+}
+
+static void test_expressions(void)
+{
+    static const char *const right[] = {"3--2", "2*(-a)", "-a*2", "2*-3",
+        "a ? -1 : 5", "(a>0) ? b : c", "a>0 ? b : a<1 ? c : 5",
+        "a ? (b ? 3 : 4) : 5", "-a**2",
+        "!a", "a && !b", "a==1 || b!=2", "a<>b", "2^3", "max(a, b)",
+        "f(a)", "f()", "ln(2)", "pow(a,2)", "a*(b+c)/2", "1e-3", "10u*a",
+        "if(a>1,2,3)", "f((a==b))", "max(a==b,2)", "-(-a)", "max(-a,-b)"};
+    static const char *const wrong[] = {"2*-a", "2*-(a)", "2*-3**2", "2*-3^2",
+        "a>0 ? -b : 5", "!a^2", "f(a==b)", "2+f(1,a!=b)", "!(a)**2", "a ? b ? 3 : 4 : 5",
+        "2+-a", "2*+3", "- -a", "max(1,5,3)", "sqrt(4,9)",
+        "max(5)", "sqrt 4", "exp+3", "max", "(2,3)", "1e-a", "0x10", "1mil",
+        "a b", "a&b", "a|b", "~a", "a+", "*a", "a?b", "a:b", "(a", "a**",
+        "()", "sqrt()", "a=b", "v(1", "{a}", "a.b", "a..b", "f(1,)"};
+    for (size_t i = 0U; i < sizeof right / sizeof right[0]
+         + sizeof wrong / sizeof wrong[0]; ++i) {
+        const size_t count = sizeof right / sizeof right[0];
+        CpText text;
+        cp_text_init(&text, buffer, sizeof buffer);
+        cp_text_add(&text, ".param r={");
+        cp_text_add(&text, i < count ? right[i] : wrong[i - count]);
+        cp_text_add(&text, "}\n");
+        const bool accepted = add(buffer);
+        check((bool)(accepted == (i < count)
+                     && (accepted || strcmp(error.reason, bad) == 0)), buffer,
+              accepted ? "accepted" : error.message);
+    }
+}
+
+static void test_elements(void)
+{
+    static const Refusal cases[] = {
+        /* No value: ngspice uses 0, or it removes the element. */
+        {ELEMENT("C1 a b ic=0"), bad},
+        {ELEMENT("L1 a b ic=0"), bad},
+        {ELEMENT("R1 a b tc1=0.1"), bad},
+        {ELEMENT("I1 a b"), bad},
+        {ELEMENT("K1 l1 l2"), bad},
+        {ELEMENT("V1 a b dc"), bad},
+        {ELEMENT("E1 a 0 b 0"), bad},
+        {ELEMENT("E1 a 0"), bad},
+        {ELEMENT("F1 a 0 v1"), bad},
+        {ELEMENT("B1 a b"), bad},
+        {ELEMENT("B1 a b v="), bad},
+        {ELEMENT("D1 a b"), bad},
+        /* More than one value: ngspice uses one of them. */
+        {ELEMENT("R1 a b 1k r=2k"), bad},
+        {ELEMENT("C1 a b 1u q={v(a)}"), bad},
+        {ELEMENT("R1 a b 1k resistance=2k"), bad},
+        {ELEMENT("R1 a b 1k tc=0.1 tc1=0.2"), bad},
+        {ELEMENT("K1 l1 l2 0.9 k=0.5"), bad},
+        {ELEMENT("K1 l1 l2 l3 0.9"), bad},
+        {ELEMENT("V1 a b 5 dc 6"), bad},
+        {ELEMENT("V1 a b dc 5 dc 6"), bad},
+        {ELEMENT("V1 a b pulse(0 1) sin(0 1)"), bad},
+        {ELEMENT("V1 a b pulse(0 1) 5"), bad},
+        {ELEMENT("V1 a b sin(0 1 1k 0 0 0 7)"), bad},
+        {ELEMENT("V1 a b pulse(1)"), bad},
+        {ELEMENT("V1 a b pwl(0 0 1)"), bad},
+        {ELEMENT("V1 a b pwl(0 0 1m 1 5)"), bad},
+        {ELEMENT("V1 a b 5 foo=1"), bad},
+        {ELEMENT("Q1 a b b qq 2 area=3"), bad},
+        {ELEMENT("M1 a b b b mm w=1u w=2u"), bad},
+        {ELEMENT("Q1 a b b qq 2_"), bad},
+        {ELEMENT("Q1 a b b qq 2:"), bad},
+        {ELEMENT("Q1 a b b 2n2222 2"), NULL},
+        {ELEMENT("Q1 a b b 0 2n2222"), NULL},
+        {ELEMENT("Z1 a b b zz 5"), bad},
+        /* ngspice ignores the bulk of this transistor. */
+        {ELEMENT("M1 a b b 0 mm\n.model mm vdmos(vto=1)"), bad},
+        {".model mm vdmos(vto=1)\n" ELEMENT("M1 a b b 0 mm"), bad},
+        {ELEMENT("M1 a b b 0 mm") ".model mm vdmos(vto=1)\n", bad},
+        {ELEMENT("M1 a b b b mm") ".model mm vdmos(vto=1)\n", NULL},
+        {ELEMENT("M1 a b b mm") ".model mm vdmos(vto=1)\n", NULL},
+        {ELEMENT("M1 a b b t1 t2 mm thermal") ".model mm vdmos(vto=1)\n", NULL},
+        {ELEMENT("M1 a b b 0 mm") ".model mm nmos(vto=1)\n", NULL},
+        /* ngspice ignores the parameter, and then the model. */
+        {ELEMENT("R1 a b {1k*v(a)} temp=50"), bad},
+        {ELEMENT("R1 a b {1k*v(a)} tc=0.1"), bad},
+        {ELEMENT("R1 a b {1k*v(a)} foo"), bad},
+        {ELEMENT("R1 a b rmod r={1k*v(a)}"), bad},
+        {ELEMENT("C1 a b c={1u*v(a)} ic=1"), bad},
+        {ELEMENT("C1 a b c={1u*v(a)} m=2 tc1=0.1"), NULL},
+        {ELEMENT("S1 a b a b sw 5"), bad},
+        {ELEMENT("D1 a b b dd"), bad},
+        {ELEMENT("E1 a 0 b 0 2 value={v(b)}"), bad},
+        {ELEMENT("E1 a 0 b 0 2 m=2"), bad},
+        /* ngspice does not evaluate k==3 to 1 for k=3. */
+        {ELEMENT("B1 a b v={k==3 ? 1 : 0}"), bad},
+        {ELEMENT("B1 a b v=v(a)*(k<=3)"), bad},
+        {ELEMENT("B1 a b v=k>3 && v(a)>1 ? 1 : 0"), bad},
+        {ELEMENT("B1 a b v=v(a)+floor(k*2)"), bad},
+        {ELEMENT("B1 a b v=sgn(k-3)"), bad},
+        {ELEMENT("B1 a b v=v(a)+(f(k)>3)"), bad},
+        {ELEMENT("B1 a b v=1<v(a)<3"), bad},
+        {ELEMENT("B1 a b v=v(a)==1>0"), bad},
+        {ELEMENT("B1 a b v=v(a)-k>=0 && v(b)<k ? sgn(v(a)-k) : 3==3"), NULL},
+        {ELEMENT("B1 a b v=(temper>k) + (1<2) + (pi>3) + floor(2.5)"), NULL},
+        {ELEMENT("R1 a b {k==3 ? floor(k) : 5}"), NULL},
+        {ELEMENT("B1 a b v=v(a) 5"), bad},
+        {ELEMENT("B1 a b v=v(a) i=1"), bad},
+        {ELEMENT("B1 a b v=pwl(v(a),0,0,1)"), bad},
+        /* ngspice reads this as a charge. */
+        {ELEMENT("C1 a b {1u*v(a)}"), bad},
+        {ELEMENT("C1 a b c={1u*v(a)}"), NULL},
+        {ELEMENT("C1 a b q={1u*v(a)}"), NULL},
+        {ELEMENT("R1 a b {1k+v(a)}"), NULL},
+        {ELEMENT("R1 a b r='1k+v(a)*-2'"), NULL},
+        {ELEMENT("R1 a b rmod 1k"), NULL},
+        {ELEMENT("R1 a b rmod l=1u w=2u"), NULL},
+        {ELEMENT("R1 a b 1k tc=0.1 0.2 m=2"), NULL},
+        {ELEMENT("R1 a b 1k tc1 = 0.1, tc2 = 0.2"), NULL},
+        {ELEMENT("C1 a b 1uF ic=5"), NULL},
+        {ELEMENT("L1 a b l=1u"), NULL},
+        {ELEMENT("K1 l1 l2 k=0.9"), NULL},
+        {ELEMENT("V1 a b"), NULL},
+        {ELEMENT("V1 a b ac"), NULL},
+        {ELEMENT("V1 a b dc 5 ac 1 90"), NULL},
+        {ELEMENT("V1 a b 5 pwl(0,0 1m,{2*2})"), NULL},
+        {ELEMENT("V1 a b pwl((0 0) (1m 5)) td=1"), NULL},
+        {ELEMENT("V1 a b sine(0 1 1k)"), NULL},
+        {ELEMENT("V1 a b pulse 0 1 0 1n 1n 1u 2u"), NULL},
+        {ELEMENT("I1 a b exp(0 1 0 1n 1n 1u) m=2"), NULL},
+        {ELEMENT("D1 a b dd 2 off"), NULL},
+        {ELEMENT("D1 a b dd area=2 temp=50 ic=0.5"), NULL},
+        {ELEMENT("Q1 a b b qq"), NULL},
+        {ELEMENT("Q1 a b b 0 qq 2"), NULL},
+        {ELEMENT("Q1 a b b 0 qq area=2 ic=0.6,5 off"), NULL},
+        {ELEMENT("M1 a b b b mm l=1u w=10u ad=1p ic=1,2,3"), NULL},
+        {ELEMENT("M1 a b b b mm m=2 thermal"), NULL},
+        {ELEMENT("J1 a b b jj 2 off"), NULL},
+        {ELEMENT("S1 a b a b sw on"), NULL},
+        {ELEMENT("W1 a b v1 sw off"), NULL},
+        {ELEMENT("T1 a 0 b 0 z0=50 td=1n"), NULL},
+        {ELEMENT("E1 a 0 b 0 2"), NULL},
+        {ELEMENT("E1 a 0 (b,0) 2"), NULL},
+        {ELEMENT("E1 a 0 vcvs b 0 gain=2"), NULL},
+        {ELEMENT("E1 a 0 value = {v(b)*-2}"), NULL},
+        {ELEMENT("E1 a 0 vol='v(b)*2'"), NULL},
+        {ELEMENT("G1 a 0 value {v(b)*2}"), NULL},
+        {ELEMENT("G1 a 0 cur='v(b)*2'"), NULL},
+        {ELEMENT("G1 a 0 b 0 2m m=2"), NULL},
+        {ELEMENT("F1 a 0 v1 2 m=3"), NULL},
+        {ELEMENT("H1 a 0 v1 {2*3}"), NULL},
+        {ELEMENT("B1 a b v={v(a)>1 ? -v(b) : 0} tc1=0.1"), NULL},
+        {ELEMENT("B1 a b i = v(a)*2 + i(v1)"), NULL},
+        {ELEMENT("B1 a b v=pwl(v(a),0,0,1,{2*3})"), NULL}};
+    check_texts(cases, sizeof cases / sizeof cases[0]);
+}
+
+static void test_models(void)
+{
+    static const Refusal cases[] = {
+        {INNER("d(rs=5,00)"), bad},
+        {INNER("d(rs=5 00)"), bad},
+        {INNER("d(rs)"), bad},
+        {INNER("d(rs= is=1n)"), bad},
+        {INNER("d(5 rs=1)"), bad},
+        {INNER("d(rs=1 rs=2)"), bad},
+        {INNER("d(is=1n js=2n)"), bad},
+        {INNER("d(cjo=1p rs=1 cj0=2p)"), bad},
+        {INNER("npn(vaf=10 va=20)"), bad},
+        {INNER("nmos(vto=1 vt0=2)"), bad},
+        {INNER("nmos(is=1f js=1u mj=0.5 mjsw=0.3)"), NULL},
+        {INNER("d(rs==1)"), bad},
+        {INNER("d(rs=1 1x=2)"), bad},
+        {INNER("d(infx=2)"), bad},
+        {INNER("d(nanx=2)"), bad},
+        {INNER("d(off rs=1)"), bad},
+        {INNER("npn(bf=100 m=2)"), bad},
+        {INNER("vdmos(vto=3) kp=5"), bad},
+        {INNER("vdmos(vto=3, kp=5)"), bad},
+        {INNER("vdmos((vto=3) kp=5)"), bad},
+        {INNER("vdmos(vto=3 rd=(1))"), bad},
+        {INNER("vdmos(vto=3 mfg=pchan1)"), bad},
+        {INNER("nmos(pchan)"), bad},
+        {".model vdmos vdmos(vto=3)\n", bad},
+        {".model a.vdmos vdmos(vto=3)\n", bad},
+        {".model vdmos_1 vdmos(vto=3)\n", NULL},
+        {INNER("d"), NULL},
+        {INNER("d()"), NULL},
+        {INNER("d is=1n rs=0.5"), NULL},
+        {INNER("d(is 1n rs 0.5)"), NULL},
+        {INNER("d(is=1n, rs=0.5) cjo=1p"), NULL},
+        {INNER("d(m=0.5 is={1n*2} tt='1n')"), NULL},
+        {INNER("vdmos(vto=3 kp=5 mfg=maker qg=5n)"), NULL},
+        {INNER("vdmos nchan vto=3 kp=5"), NULL},
+        {INNER("vdmos(pchan vto=-3 kp=5)"), NULL},
+        {INNER("sw(vt=1 vh=0.1 ron=1 roff=1meg)"), NULL}};
+    check_texts(cases, sizeof cases / sizeof cases[0]);
+}
+
+/* Forms of the models of manufacturers. */
+static void test_makers(void)
+{
+    static const char *const texts[] = {
+        "*SRC=1N4148W;DI_1N4148W;Diodes;Si; 75.0V 0.150A 4.00ns\n"
+        ".MODEL DI_1N4148W D ( IS=5.84n RS=0.0600 BV=75.0 IBV=1.00u\n"
+        "+ CJO=2.00p  M=0.333 N=1.86 TT=5.76n )\n",
+        ".SUBCKT DI_BZX84C5V1 1 2\n*        Terminals    A   K\n"
+        "D1 1 2 DF\nDZ 3 1 DR\nVZ 2 3 3.60\n"
+        ".MODEL DF D ( IS=88.1p RS=0.620 N=1.10\n+ CJO=166p VJ=1.00 M=0.330 TT=50.1n )\n"
+        ".MODEL DR D ( IS=17.6f RS=2.55 N=1.30 )\n.ENDS\n",
+        ".MODEL DI_MMBT3904 NPN (IS=20.3f NF=1.00 BF=274 VAF=114\n"
+        "+ IKF=90.0m ISE=6.32p NE=2.00 BR=4.00 NR=1.00 VAR=24.0 IKR=0.225\n"
+        "+ RE=0.127 RB=0.507 RC=50.7m XTB=1.5 CJE=9.99p VJE=1.10 MJE=0.500\n"
+        "+ CJC=3.79p VJC=0.300 MJC=0.300 TF=531p TR=80.0n EG=1.12 )\n",
+        ".SUBCKT 2N7002 10 20 30 \n*     TERMINALS:  D  G  S\n"
+        "M1 1 2 3 3 DMOS L=1U W=1U\nRD 10 1 1.159\nRS 30 3 40.0M\nRG 20 2 5\n"
+        "CGS 2 3 23.5P\nEGD 12 0 2 1 1\nVFB 14 0 0\nFFB 2 1 VFB 1\n"
+        "CGD 13 14 40P\nR1 13 0 1\nD1 12 13 DLIM\nDDG 15 14 DCGD\nR2 12 15 1\n"
+        "D2 15 0 DLIM\nDSD 3 10 DSUB\nLS 30 3 7.5N\n"
+        ".MODEL DMOS NMOS (LEVEL=3 VTO=2.1 KP=0.5 THETA=0.1 VMAX=1.5E5\n"
+        "+ ETA=.005 TOX=100N RS=1M)\n.MODEL DCGD D (CJO=40P VJ=.6 M=.5)\n"
+        ".MODEL DSUB D (IS=1N N=1.2 RS=.1 BV=60 CJO=30P VJ=.8 M=.4 TT=30N)\n"
+        ".MODEL DLIM D (IS=100U)\n.ENDS\n",
+        ".subckt opa 1 2 3 4 5 ; + - v+ v- out\n.param gbw = 1Meg, sr={0.5/1u} $ typical\n"
+        "gin 0 6 1 2 {2*3.14159*gbw*1n} // stage\nrin 1 2 10MEG\nc6 6 0 1n ic=0\n"
+        "bout 7 0 v=min(max(v(6), v(4)+0.1), v(3)-0.1)\nrout 7 5 75ohm\n.ends opa\n",
+        ".model IRF540N VDMOS(Rg=3 Vto=4 Rd=20m Rs=5m Rb=5m Kp=40 lambda=0.01\n"
+        "+ Cgdmax=1n Cgdmin=50p Cgs=1.5n Cjo=0.8n Is=10p mfg=International_Rectifier\n"
+        "+ Vds=100 Ron=44m Qg=71n)\n",
+        (".SUBCKT LED A K PARAMS: VF=2 IF={20m}\nD1 A K DL\n"
+        ".MODEL DL D(IS={IF*EXP(-VF/0.05)} N=1.9 RS=2 EG=2.2)\n.ENDS LED\n")};
+    for (size_t i = 0U; i < sizeof texts / sizeof texts[0]; ++i) {
+        check(add(texts[i]), texts[i], error.message);
+    }
+}
+
 /* A name of a subcircuit hides a global name, as in ngspice. */
 static void test_names(void)
 {
@@ -712,6 +1149,14 @@ int main(void)
     test_refused();
     test_refused_names();
     test_refused_levels();
+    test_name_forms();
+    test_name_clashes();
+    test_calls();
+    test_numbers();
+    test_expressions();
+    test_elements();
+    test_models();
+    test_makers();
     test_names();
     test_files();
     test_limits();
