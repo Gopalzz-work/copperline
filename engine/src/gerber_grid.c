@@ -280,8 +280,9 @@ bool cp_gerber_grid_build(CpGerberGrid *grid, const CpGerberStore *store,
     return written;
 }
 
-void cp_gerber_grid_init(CpGerberGrid *grid)
+void cp_gerber_grid_init(CpGerberGrid *grid, const CpGerberStore *store)
 {
+    grid->store = store;
     for (size_t i = 0U; i < (size_t)CP_GERBER_MAX_OBJECTS; ++i) {
         grid->seen[i] = 0U;
     }
@@ -456,11 +457,11 @@ void cp_gerber_find(CpGerberGrid *grid, const CpGerberProbe *probe,
     Edge edge = {probe->a, probe->b};
     hits->count = 0U;
     grid->query++;
-    if (grid->columns == 0U) {
+    if (grid->columns == 0U || grid->incomplete) {
         return;
     }
     const Cells box = cells_of(grid, &edge, (int64_t)probe->radius + distance + 1);
-    for (size_t row = box.bottom; row <= box.top; ++row) {
+    for (size_t row = box.bottom; row <= box.top && !grid->incomplete; ++row) {
         for (size_t column = box.left; column <= box.right; ++column) {
             find_in_cell(grid, row * grid->columns + column, probe, distance, hits);
         }
@@ -493,14 +494,23 @@ static double line_distance(const CpGerberStore *store, const CpGerberShape *sha
     return best;
 }
 
-double cp_gerber_probe_gap(const CpGerberStore *store, const CpGerberProbe *probe,
-                           uint32_t object)
+/* Each measurement of a shape goes through all of its points. */
+static bool step_shape(CpGerberGrid *grid, const CpGerberShape *shape)
 {
+    return cp_gerber_step(grid, 1U + (shape->area ? 2U : 1U) * (uint64_t)shape->count);
+}
+
+double cp_gerber_probe_gap(CpGerberGrid *grid, const CpGerberProbe *probe, uint32_t object)
+{
+    const CpGerberStore *store = grid->store;
     const CpGerberObject *o = &store->objects[object];
     Edge edge = {probe->a, probe->b};
     double best = (double)CP_GERBER_MAX_NM * 4.0;
     for (uint32_t s = 0U; s < o->shapes; ++s) {
         const CpGerberShape *shape = &store->shapes[o->shape + s];
+        if (!step_shape(grid, shape)) {
+            return (double)CP_GERBER_MAX_NM * 4.0;
+        }
         double gap = line_distance(store, shape, &edge);
         if (inside_area(store, shape, probe->a)) {
             gap = -gap;
@@ -511,26 +521,29 @@ double cp_gerber_probe_gap(const CpGerberStore *store, const CpGerberProbe *prob
 }
 
 /* The width of material of one shape around a point. */
-static double depth(const CpGerberStore *store, const CpGerberShape *shape, CpGerberPoint at)
+static double depth(CpGerberGrid *grid, const CpGerberShape *shape, CpGerberPoint at)
 {
     Edge edge = {at, at};
-    double line = line_distance(store, shape, &edge);
-    return (double)shape->radius + (inside_area(store, shape, at) ? line : -line);
+    if (!step_shape(grid, shape)) {
+        return -(double)CP_GERBER_MAX_NM;
+    }
+    double line = line_distance(grid->store, shape, &edge);
+    return (double)shape->radius + (inside_area(grid->store, shape, at) ? line : -line);
 }
 
 /* The least depth of one shape along the probe, if it is more than least. In a
  * shape without a notch, the least depth is at one of the ends. */
-static double shape_ring(const CpGerberStore *store, const CpGerberShape *shape,
+static double shape_ring(CpGerberGrid *grid, const CpGerberShape *shape,
                          const CpGerberProbe *probe, double least)
 {
     Edge edge = {probe->a, probe->b};
-    double ring = fmin(depth(store, shape, probe->a), depth(store, shape, probe->b));
+    double ring = fmin(depth(grid, shape, probe->a), depth(grid, shape, probe->b));
     bool point = (bool)(probe->a.x == probe->b.x && probe->a.y == probe->b.y);
-    if (point || ring <= least) {
+    if (point || ring <= least || !step_shape(grid, shape)) {
         return ring;
     }
-    double line = line_distance(store, shape, &edge);
-    if (line > 0.0 && inside_area(store, shape, probe->a)) {
+    double line = line_distance(grid->store, shape, &edge);
+    if (line > 0.0 && inside_area(grid->store, shape, probe->a)) {
         return (double)shape->radius + line;
     }
     for (int i = 1; i < (int)RING_PARTS && ring > least; ++i) {
@@ -538,20 +551,20 @@ static double shape_ring(const CpGerberStore *store, const CpGerberShape *shape,
         CpGerberPoint at = {
             (int32_t)((double)probe->a.x + part * ((double)probe->b.x - (double)probe->a.x)),
             (int32_t)((double)probe->a.y + part * ((double)probe->b.y - (double)probe->a.y))};
-        ring = fmin(ring, depth(store, shape, at));
+        ring = fmin(ring, depth(grid, shape, at));
     }
     return ring;
 }
 
-double cp_gerber_probe_ring(const CpGerberStore *store, const CpGerberProbe *probe,
-                            uint32_t object)
+double cp_gerber_probe_ring(CpGerberGrid *grid, const CpGerberProbe *probe, uint32_t object)
 {
+    const CpGerberStore *store = grid->store;
     const CpGerberObject *o = &store->objects[object];
     double radius = (double)probe->radius;
     double best = -(double)CP_GERBER_MAX_NM;
     for (uint32_t s = 0U; s < o->shapes; ++s) {
         const CpGerberShape *shape = &store->shapes[o->shape + s];
-        best = fmax(best, shape_ring(store, shape, probe, fmax(best + radius, 0.0)) - radius);
+        best = fmax(best, shape_ring(grid, shape, probe, fmax(best + radius, 0.0)) - radius);
     }
     return best;
 }

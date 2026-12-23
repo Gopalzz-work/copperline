@@ -58,7 +58,7 @@ static double gap_at(double x, double y, uint32_t object)
 {
     CpGerberPoint at = {(int32_t)lround(x * MM), (int32_t)lround(y * MM)};
     CpGerberProbe probe = {at, at, 0};
-    return cp_gerber_probe_gap(&store, &probe, object) / MM;
+    return cp_gerber_probe_gap(&grid, &probe, object) / MM;
 }
 
 /* The distance from a location to an object, in mm. */
@@ -112,6 +112,13 @@ static void test_macros(void)
     check(gerber_body("%AMM1*0 a comment*$3=$1x2+$2/4-(1)*1,1,$3,0,0*%\n%ADD10M1,1X4*%\nD10*\nX0Y0D03*\n"),
           "calculation in a macro");
     distance(2, 0, 1, "calculation in a macro");
+    check(gerber_body("%AMM1*0*0,1,9,0,0*0Text*1,1,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
+          "comments in a macro");
+    distance(3, 0, 1, "comments in a macro");
+    /* The number 01 is a circle and not a comment, so its copper counts. */
+    check(gerber_body("%AMM1*1,1,2,0,0*01,1,6,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n"),
+          "circle with the code 01");
+    distance(5, 0, 2, "circle with the code 01");
     static const char *const refused[] = {
         "%AMM1*1,0,2,1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*7,0,0,2,1,0.1,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
@@ -120,6 +127,8 @@ static void test_macros(void)
         "%AMM1*1,1,1/0,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*4,1,900,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*20,1,1,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*1,1,2,0,0*00 text*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
+        "%AMM1*1,1,2,0,0*1.5,1,9,0,0*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%AMM1*0 a comment*%\n%ADD10M1*%\nD10*\nX0Y0D03*\n",
         "%ADD10M9*%\nD10*\nX0Y0D03*\n"};
     for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
@@ -270,7 +279,18 @@ static void test_drill(void)
           "holes and slot");
     check(drill_body("INCH\nT1C0.0394\n", "T1\nX1.0Y0.0\n") && drills.holes[0].a.x == 25400000
           && drills.holes[0].diameter == 1000760, "drill file in inches");
+    /* A slot as a route has the same ends as with G85. */
+    check(drill_body("METRIC\nT1C1.0\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\nG05\nX5.0Y1.0\n")
+          && drills.count == 2U && drills.holes[0].a.x == MM && drills.holes[0].b.x == 3 * MM
+          && drills.holes[0].diameter == MM && drills.holes[1].a.x == 5 * MM, "slot as a route");
     static const struct { const char *header; const char *body; } bad[] = {
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nM15\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nM16\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nX3.0Y1.0\nM16\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nG01X3.0Y1.0\nM16\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0\nM15\nG01X3.0Y1.0\n"},
+        {"METRIC\nT1C0.3\n", "T1\nG00X1.0Y1.0Z3\nM15\nG01X3.0Y1.0\nM16\n"},
+        {"METRIC\nT1C0.3\n", "G00X1.0Y1.0\nM15\nG01X3.0Y1.0\nM16\n"},
         {"METRIC\nT1C0.3\n", "X1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T2\nX1.0Y1.0\n"},
         {"T1C0.3\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1C0.3\n", "T1\nX1Y1\n"},
         {"METRIC\nT1C0.0\n", "T1\nX1.0Y1.0\n"}, {"METRIC\nT1\n", "T1\nX1.0Y1.0\n"},
@@ -281,6 +301,16 @@ static void test_drill(void)
         {"; #@! TF.FileFunction,Plated,4,1,PTH\nMETRIC\nT1C0.3\n", "T1\nX1.0Y1.0\n"}};
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
         check(!drill_body(bad[i].header, bad[i].body) && error.status != CP_GERBER_OK, bad[i].body);
+    }
+    static const struct { const char *text; const char *option; } exports[] = {
+        {"M48\n; #@! TF.FileFunction,MixedPlating,1,4\nMETRIC\n", "--excellon-separate-th"},
+        {"M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC,TZ\nT1C0.3\n%\nT1\nX3500Y-3500\nM30\n",
+         "--excellon-zeros-format decimal"},
+        {"M48\nMETRIC\nT1C0.3\n%\nT1\nX3.5Y-3.5\nM30\n", "complete header"}};
+    for (size_t i = 0U; i < sizeof exports / sizeof exports[0]; ++i) {
+        drills.count = 0U;
+        check(!cp_drill_read(exports[i].text, strlen(exports[i].text), 3U, &drills, &error)
+              && strstr(error.message, exports[i].option) != NULL, exports[i].option);
     }
     CpDrillSpan span;
     check(cp_drill_span("NonPlated,1,2,NPTH", &span) && !span.plated && span.to == 2U, "span");
@@ -428,7 +458,7 @@ static void test_grid(void)
             CpGerberProbe probe = {a, i % 2 == 0 ? a : b, random_to(MM)};
             cp_gerber_find(&grid, &probe, margin, &hits);
             for (uint32_t object = 0U; object < store.object_count; ++object) {
-                check(hit(object) == (cp_gerber_probe_gap(&store, &probe, object) <= (double)margin),
+                check(hit(object) == (cp_gerber_probe_gap(&grid, &probe, object) <= (double)margin),
                       "object near a probe");
             }
         }
@@ -472,9 +502,9 @@ static void test_probe(void)
     check(cp_gerber_probe_distance(&slot, &crossed) < 0.0, "slots that cross");
     check(gerber_body("%ADD10C,2*%\nD10*\nX0Y0D03*\n"), "pad");
     CpGerberProbe hole = {{100000, 0}, {100000, 0}, MM / 2};
-    check(near(cp_gerber_probe_ring(&store, &hole, 0U), 400000.0, 600.0), "ring");
+    check(near(cp_gerber_probe_ring(&grid, &hole, 0U), 400000.0, 600.0), "ring");
     CpGerberProbe outside = {{900000, 0}, {900000, 0}, MM / 2};
-    check(cp_gerber_probe_ring(&store, &outside, 0U) < 0.0, "hole outside of its pad");
+    check(cp_gerber_probe_ring(&grid, &outside, 0U) < 0.0, "hole outside of its pad");
 }
 
 /* The least width of material of a rectangle with round corners around a point. */
@@ -507,7 +537,7 @@ static void slot_in_pad(const double pad[3], double x, double y, double radius)
     CpGerberProbe slot = {{(int32_t)lround(-x * MM), (int32_t)lround(-y * MM)},
                           {(int32_t)lround(x * MM), (int32_t)lround(y * MM)},
                           (int32_t)lround(radius * MM)};
-    double ring = cp_gerber_probe_ring(&store, &slot, 0U) / MM;
+    double ring = cp_gerber_probe_ring(&grid, &slot, 0U) / MM;
     if (!near(ring, least, 0.001)) {
         printf("  pad %g %g %g slot %g %g: ring %g, expected %g\n", pad[0], pad[1], pad[2], x, y, ring, least);
         check(false, "ring of a slot");
@@ -532,15 +562,15 @@ static void test_ring(void)
     check(gerber_body("%AMM1*4,1,6,-2,-1,0,-0.4,2,-1,2,1,0,0.4,-2,1,-2,-1,0*%\n"
                       "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a waist");
     CpGerberProbe waist = {{-1200000, 0}, {1200000, 0}, MM / 5};
-    check(near(cp_gerber_probe_ring(&store, &waist, 0U), 200000.0, 1000.0), "ring at a waist");
+    check(near(cp_gerber_probe_ring(&grid, &waist, 0U), 200000.0, 1000.0), "ring at a waist");
     check(gerber_body("%AMM1*4,1,7,-2,-1,2,-1,2,1,0.3,1,0,-0.5,-0.3,1,-2,1,-2,-1,0*%\n"
                       "%ADD10M1*%\nD10*\nX0Y0D03*\n"), "pad with a cut");
-    check(cp_gerber_probe_ring(&store, &waist, 0U) < -200000.0, "slot across a cut");
+    check(cp_gerber_probe_ring(&grid, &waist, 0U) < -200000.0, "slot across a cut");
     /* KiCad writes a turned oval as a line and two circles. */
     check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
                       "%ADD10HorizOval,2X-0.8X-0.6X0.8X0.6X0*%\nD10*\nX0Y0D03*\n"), "turned oval");
     CpGerberProbe slot = {{-MM, -750000}, {MM, 750000}, MM / 2};
-    check(near(cp_gerber_probe_ring(&store, &slot, 0U), 250000.0, 1000.0), "ring of a turned oval");
+    check(near(cp_gerber_probe_ring(&grid, &slot, 0U), 250000.0, 1000.0), "ring of a turned oval");
     /* An oval with two equal sides is a circle, also when it is turned. */
     check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
                       "%ADD10HorizOval,2X0X0X0X0X0*%\nD10*\nX0Y0D03*\n")
@@ -561,7 +591,7 @@ static void test_many_hits(void)
     }
     input[used] = '\0';
     check(gerber_body(input) && store.object_count == (size_t)CP_GERBER_MAX_HITS + 1U, "many flashes");
-    cp_gerber_grid_init(&grid);
+    cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, store.object_count, 1000), "grid of many flashes");
     CpGerberProbe probe = {{0, 0}, {0, 0}, 0};
     cp_gerber_find(&grid, &probe, 0, &hits);
@@ -591,7 +621,7 @@ static void test_steps(void)
     CpGerberPairs pairs;
     size_t count = 0U;
     check(gerber_body("%ADD10C,1*%\nD10*\nX0Y0D03*\nX0Y0D03*\nX0Y0D03*\n"), "equal pads");
-    cp_gerber_grid_init(&grid);
+    cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, 3U, 1000) && !grid.incomplete, "grid of equal pads");
     CpGerberProbe probe = {{0, 0}, {0, 0}, 0};
     cp_gerber_find(&grid, &probe, 0, &hits);
@@ -602,11 +632,60 @@ static void test_steps(void)
         count++;
     }
     check(count <= 3U && grid.incomplete, "pairs after the last step");
-    cp_gerber_grid_init(&grid);
+    cp_gerber_grid_init(&grid, &store);
     check(cp_gerber_grid_build(&grid, &store, 0U, 3U, 1000), "second grid");
     grid.steps = CP_GERBER_MAX_STEPS;
     cp_gerber_find(&grid, &probe, 0, &hits);
     check(hits.count < 3U && grid.incomplete, "search after the last step");
+}
+
+/* A measurement counts each point that it reads, also along a slot. */
+static void test_measured_steps(void)
+{
+    enum { TEETH = 100, POINTS = 2 * TEETH + 5 };
+    int used = snprintf(input, sizeof input, "G36*\nX0Y-10000000D02*\nG01*\n");
+    for (int i = 0; i < (int)TEETH; ++i) {
+        used += snprintf(&input[used], sizeof input - (size_t)used, "X%d00000Y%dD01*\n", 2 * i, 0);
+        used += snprintf(&input[used], sizeof input - (size_t)used, "X%d00000Y%dD01*\n", 2 * i + 1, 1000000);
+    }
+    (void)snprintf(&input[used], sizeof input - (size_t)used,
+                   "X50000000D01*\nY-10000000D01*\nX0D01*\nG37*\n");
+    bool read = gerber_body(input);
+    check(read && store.shapes[0].count >= (uint32_t)POINTS - 2U, "area with teeth");
+    uint64_t points = store.shapes[0].count;
+    cp_gerber_grid_init(&grid, &store);
+    CpGerberProbe slot = {{5 * MM, 500000}, {15 * MM, 500000}, 1000};
+    (void)cp_gerber_probe_gap(&grid, &slot, 0U);
+    check(grid.steps >= 2U * points && grid.steps <= 3U * points, "steps of a gap");
+    /* The slot goes through the teeth, but both of its ends are in the area. */
+    slot.a.x = 5150000;
+    slot.b.x = 15150000;
+    grid.steps = 0U;
+    (void)cp_gerber_probe_ring(&grid, &slot, 0U);
+    check(grid.steps >= 4U * points && !grid.incomplete, "steps of a ring");
+    grid.steps = CP_GERBER_MAX_STEPS;
+    check(cp_gerber_probe_ring(&grid, &slot, 0U) < 0.0 && grid.incomplete, "ring after the last step");
+    check(cp_gerber_probe_gap(&grid, &slot, 0U) > (double)CP_GERBER_MAX_NM, "gap after the last step");
+}
+
+/* A long name, and a file that selects its apertures or tools without an end. */
+static void test_reader_limits(void)
+{
+    static char name[CP_GERBER_NAME_CAP + 1];
+    memset(name, 'N', sizeof name);
+    cp_gerber_store_init(&store);
+    check(cp_gerber_name(&store, name, sizeof name - 1U) != 0U && !store.full, "longest name");
+    check(cp_gerber_name(&store, name, sizeof name) == 0U && store.full, "too long name");
+    static const char drill[] = "M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC\nT1C0.3\n%\n";
+    size_t used = sizeof drill - 1U;
+    memcpy(input, drill, used);
+    for (int i = 0; i <= (int)CP_DRILL_MAX_HOLES; ++i) {
+        memcpy(&input[used], "T1\n", 3U);
+        used += 3U;
+    }
+    drills.count = 0U;
+    check(!cp_drill_read(input, used, 3U, &drills, &error) && error.status == CP_GERBER_LIMIT,
+          "too many tool selections");
 }
 
 int main(int argc, char **argv)
@@ -615,6 +694,7 @@ int main(int argc, char **argv)
         printf("Usage: copperline-fab-tests <fixtures/fab directory>\n");
         return 2;
     }
+    cp_gerber_grid_init(&grid, &store);
     test_apertures();
     test_macros();
     test_draws();
@@ -630,6 +710,8 @@ int main(int argc, char **argv)
     test_many_hits();
     test_steps();
     test_macro_budget();
+    test_measured_steps();
+    test_reader_limits();
     if (failures > 0) {
         printf("%d checks failed\n", failures);
         return 1;

@@ -333,4 +333,25 @@ foreach(change "F_Cu.gtl;%MOMM*%;%MOXX*%" "PTH.drl;METRIC;FURLONG" "job.gbrjob;{
   cp_fab_check(3 "unreadable ${name}" "${p}" --board "${fab_board}")
   cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-${name}" "" "unreadable ${name}")
 endforeach()
+
+# KiCad can write a slot as a route, and one file for all holes.
+cp_fab_package("${p}")
+cp_fab_change("${p}/fab-mini-PTH.drl" "X24.0Y-13.5G85X24.0Y-14.5" "G00X24.0Y-13.5\nM15\nG01X24.0Y-14.5\nM16")
+cp_fab_check(3 "slot as a route" "${p}" --board "${fab_board}")
+cp_fab_expect_state("${report}" "drill" "pass" "slot as a route")
+cp_fab_expect_state("${report}" "files" "pass" "slot as a route")
+cp_fab_change("${p}/fab-mini-PTH.drl" "G01X24.0Y-14.5" "G01X24.0Y-14.3")
+cp_fab_check(3 "shorter route" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "drill" "hole_missing" "" "" "shorter route")
+cp_fab_package("${p}")
+cp_fab_change("${p}/fab-mini-PTH.drl" "Plated,1,4,PTH" "MixedPlating,1,4")
+cp_fab_check(3 "one drill file" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "files" "unreadable_file" "fab-mini-PTH.drl" "" "one drill file")
+cp_fab_expect_text("${report}" "--excellon-separate-th" "one drill file")
+
+# A circle with a zero before its code is copper.
+cp_fab_package("${p}")
+cp_fab_change("${p}/fab-mini-F_Cu.gtl" "%AMRoundRect*\n" "%AMRoundRect*\n01,1,1.6,0,0*\n")
+cp_fab_check(3 "circle in a macro" "${p}" --board "${fab_board}")
+cp_fab_expect_failure("${report}" "copper" "pad_differs" "R1 pin 1" "" "circle in a macro")
 message(STATUS "PASS installed_fab_package")

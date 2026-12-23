@@ -147,6 +147,10 @@ static bool close_to(int64_t left, int64_t right, int64_t step)
 /* Two copper objects can have the right form and be in another net. */
 static void check_net(const Compare *c, uint32_t object, CpBoardText net, CpBoardPoint at)
 {
+    uint64_t letters = net.len < (uint32_t)CP_GERBER_NAME_CAP ? net.len : (uint32_t)CP_GERBER_NAME_CAP;
+    if (!cp_gerber_step(&c->work->grid, letters)) {
+        return;
+    }
     if (!cp_fab_same_net(c->work, object, net)) {
         char name[CP_FAB_OBJECT_CAP];
         cp_fab_board_name(c->work, net, name);
@@ -163,7 +167,7 @@ static bool same_track(const Compare *c, const CpBoardSegment *track, uint32_t o
     CpGerberPoint mid = to_gerber(c, track->mid);
     CpGerberPoint end = to_gerber(c, track->end);
     CpGerberProbe probe = {mid, mid, 0};
-    double gap = cp_gerber_probe_gap(&c->work->store, &probe, object);
+    double gap = cp_gerber_probe_gap(&c->work->grid, &probe, object);
     return (bool)(drawn->kind == CP_GERBER_ARC && close_to(end.x, drawn->b.x, ARC_STEP_NM)
                   && close_to(end.y, drawn->b.y, ARC_STEP_NM)
                   && gap <= (double)ARC_STEP_NM - (double)track->width / 2.0);
@@ -211,6 +215,9 @@ static bool same_points(const Compare *c, const CpBoardPolygon *polygon, uint32_
     const CpGerberStore *store = &c->work->store;
     const CpGerberShape *shape = &store->shapes[store->objects[object].shape];
     if (store->objects[object].kind != CP_GERBER_REGION || shape->count != polygon->point_count) {
+        return false;
+    }
+    if (!cp_gerber_step(&c->work->grid, shape->count)) {
         return false;
     }
     for (uint32_t i = 0U; i < shape->count; ++i) {

@@ -140,3 +140,14 @@ function(cp_fab_expect_error expected_reason label)
   cp_json_assert_eq("${report}" "${expected_reason}" "${label}: reason" "error" "reason")
   set(report "${report}" PARENT_SCOPE)
 endfunction()
+
+# Check a package that needs very many steps. The time limit is much longer than
+# the check needs, also with a slow build, and much shorter than the time without
+# a limit of the steps.
+function(cp_fab_timed label)
+  execute_process(COMMAND "${CLI}" check package ${ARGN} --profile "${fab_jlcpcb}"
+    WORKING_DIRECTORY "${base}/cwd" RESULT_VARIABLE res OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 45)
+  cp_assert_empty_stderr("${err}" "${label}")
+  cp_assert_eq("${res}" "3" "${label}: exit code")
+  set(report "${out}" PARENT_SCOPE)
+endfunction()

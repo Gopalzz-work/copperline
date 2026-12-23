@@ -67,6 +67,19 @@ foreach(name fab-mini-F_Cu.gtl fab-mini-PTH.drl fab-mini-job.gbrjob)
   endif()
 endforeach()
 
+# A slot of KiCad as a route is the same slot.
+cp_make_empty("${base}/route")
+file(COPY "${base}/first/" DESTINATION "${base}/route")
+file(GLOB drills "${base}/route/*.drl")
+file(REMOVE ${drills})
+cp_fab_kicad("${base}/home" pcb export drill --excellon-separate-th --excellon-oval-format route
+  -o "${base}/route/" "${fab_board}")
+file(READ "${base}/route/fab-mini-PTH.drl" text)
+cp_fab_expect_text("${text}" "G01X24.0Y-14.5" "export of a route")
+cp_fab_check(3 "export of a route" "${base}/route" --board "${fab_board}")
+cp_json_assert_on("${report}" "export of a route" "ok")
+cp_fab_expect_state("${report}" "drill" "pass" "export of a route")
+
 cp_fab_check(3 "export of KiCad" "${base}/first" --board "${fab_board}")
 cp_json_assert_on("${report}" "export of KiCad" "ok")
 foreach(check files layers export drill connections copper outline placement bom)

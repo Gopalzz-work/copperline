@@ -90,17 +90,6 @@ typedef struct {
     bool pad;
 } Around;
 
-/* The points of an object, as the steps of a measurement. */
-static uint64_t steps_of(const CpFabWork *work, uint32_t object)
-{
-    const CpGerberObject *o = &work->store.objects[object];
-    uint64_t steps = 0U;
-    for (uint32_t s = 0U; s < o->shapes; ++s) {
-        steps += work->store.shapes[o->shape + s].count;
-    }
-    return steps;
-}
-
 /* The pad of a hole is the copper that it is connected to. For a hole without
  * plating it is a pad around the hole that has no net. */
 static Around look_around(CpFabWork *work, const CpGerberProbe *probe, uint32_t own)
@@ -109,11 +98,8 @@ static Around look_around(CpFabWork *work, const CpGerberProbe *probe, uint32_t 
                      CP_GERBER_NO_OBJECT, false};
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t object = work->hits.objects[i];
-        if (!cp_gerber_step(&work->grid, 4U * steps_of(work, object))) {
-            break;
-        }
-        double gap = cp_gerber_probe_gap(&work->store, probe, object);
-        double ring = cp_gerber_probe_ring(&work->store, probe, object);
+        double gap = cp_gerber_probe_gap(&work->grid, probe, object);
+        double ring = cp_gerber_probe_ring(&work->grid, probe, object);
         bool bare = (bool)(work->store.objects[object].kind == CP_GERBER_FLASH
                            && work->store.objects[object].net == 0U);
         bool mine = own == CP_GERBER_NO_OBJECT ? (bool)(bare && ring >= 0.0)
@@ -178,10 +164,7 @@ static void edge_near(CpFabWork *work, const CpGerberProbe *probe, int32_t reach
     cp_gerber_find(&work->grid, probe, reach, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t hit = work->hits.objects[i];
-        if (!cp_gerber_step(&work->grid, steps_of(work, hit))) {
-            return;
-        }
-        double gap = cp_gerber_probe_gap(&work->store, probe, hit);
+        double gap = cp_gerber_probe_gap(&work->grid, probe, hit);
         keep_near(work, hit, CP_GERBER_NO_OBJECT, whole(gap), probe->a);
     }
 }
@@ -217,6 +200,9 @@ static bool to_the_right(CpGerberPoint at, CpGerberPoint a, CpGerberPoint b)
 static bool outside(CpFabWork *work, CpGerberPoint at)
 {
     bool inside = false;
+    if (!cp_gerber_step(&work->grid, work->outline.end - work->outline.first)) {
+        return false;
+    }
     for (size_t i = work->outline.first; i < work->outline.end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         const CpGerberShape *shape = &work->store.shapes[object->shape];
@@ -351,7 +337,7 @@ static void legend_inside(CpFabWork *work, const CpFabLayer *mask, uint32_t obje
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t hit = work->hits.objects[i];
         if (in_layer(mask, hit)) {
-            keep_near(work, object, hit, whole(cp_gerber_probe_gap(&work->store, &probe, hit)), at);
+            keep_near(work, object, hit, whole(cp_gerber_probe_gap(&work->grid, &probe, hit)), at);
         }
     }
 }
@@ -366,7 +352,7 @@ static void opening_inside(CpFabWork *work, const CpFabLayer *silk, uint32_t obj
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t hit = work->hits.objects[i];
         if (in_layer(silk, hit)) {
-            keep_near(work, hit, object, whole(cp_gerber_probe_gap(&work->store, &probe, hit)), at);
+            keep_near(work, hit, object, whole(cp_gerber_probe_gap(&work->grid, &probe, hit)), at);
         }
     }
 }

@@ -7,6 +7,15 @@ typedef struct {
     bool via;
 } Tool;
 
+/* A slot as a route: a move to its start, the tool goes down, one or more lines,
+ * and the tool goes up. */
+typedef enum {
+    ROUTE_NONE = 0,
+    ROUTE_START,
+    ROUTE_DOWN,
+    ROUTE_DRAWN
+} Route;
+
 typedef struct {
     const char *text;
     size_t len;
@@ -25,6 +34,8 @@ typedef struct {
     bool ended;
     bool via;
     CpGerberPoint at;
+    Route route;
+    size_t selections;
 } Reader;
 
 static bool fail(Reader *r, CpGerberStatus status, const char *message)
@@ -115,6 +126,11 @@ static bool comment(Reader *r, const char *text, size_t len)
         }
         function[used] = '\0';
         r->has_span = cp_drill_span(function, &r->span);
+        size_t mixed = 0U;
+        if (take(function, used, &mixed, "MixedPlating")) {
+            return fail(r, CP_GERBER_UNSUPPORTED,
+                "The file has holes with and without plating. Export one drill file for each, with --excellon-separate-th.");
+        }
         return r->has_span ? true : bad(r, "The file function of the drill file is not valid.");
     }
     if (take(text, len, &pos, "; #@! TA.AperFunction,")) {
@@ -142,7 +158,7 @@ static bool length_at(Reader *r, const char *text, size_t len, size_t *pos,
     }
     if (!point) {
         return fail(r, CP_GERBER_UNSUPPORTED,
-            "A drill coordinate has no decimal point. Export the drill file with decimal coordinates.");
+            "A drill coordinate has no decimal point. Export the drill file with --excellon-zeros-format decimal.");
     }
     return cp_gerber_decimal(text + start, *pos - start, &value)
         && cp_gerber_to_nm((double)value, r->inches, nm)
@@ -179,6 +195,10 @@ static bool select_tool(Reader *r, const char *text, size_t len)
     if (!small_number(text, len, &pos, &number) || pos != len) {
         return bad(r, "A drill tool selection is not valid.");
     }
+    if (r->selections >= (size_t)CP_DRILL_MAX_HOLES) {
+        return fail(r, CP_GERBER_LIMIT, "The drill file selects its tools too often.");
+    }
+    r->selections++;
     r->tool = NULL;
     for (size_t i = 0U; i < r->tool_count; ++i) {
         if (r->tools[i].number == number) {
@@ -207,26 +227,14 @@ static bool point_at(Reader *r, const char *text, size_t len, size_t *pos)
     return moved ? true : bad(r, "A drill position is not valid.");
 }
 
-static bool add_hole(Reader *r, const char *text, size_t len)
+/* Add a hole or a slot that ends at the position of the reader. */
+static bool keep_hole(Reader *r, CpGerberPoint start)
 {
-    size_t pos = 0U;
     CpDrillHole hole;
-    if (r->tool == NULL || !r->has_span) {
-        return bad(r, "A hole comes before its tool or the file function.");
-    }
-    if (!point_at(r, text, len, &pos)) {
-        return false;
-    }
-    hole.a = r->at;
-    if (take(text, len, &pos, "G85") && !point_at(r, text, len, &pos)) {
-        return false;
-    }
-    if (pos != len) {
-        return fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
-    }
     if (r->list->count >= (size_t)CP_DRILL_MAX_HOLES) {
         return fail(r, CP_GERBER_LIMIT, "The package has too many holes.");
     }
+    hole.a = start;
     hole.b = r->at;
     hole.diameter = r->tool->diameter;
     hole.file = 0U;
@@ -237,6 +245,57 @@ static bool add_hole(Reader *r, const char *text, size_t len)
     r->list->holes[r->list->count] = hole;
     r->list->count++;
     return true;
+}
+
+static bool can_drill(Reader *r)
+{
+    if (!r->has_span) {
+        return bad(r, "A hole comes before the file function. Export the drill file with its complete header.");
+    }
+    return r->tool != NULL ? true : bad(r, "A hole comes before its tool.");
+}
+
+static bool add_hole(Reader *r, const char *text, size_t len)
+{
+    size_t pos = 0U;
+    if (!can_drill(r) || !point_at(r, text, len, &pos)) {
+        return false;
+    }
+    CpGerberPoint start = r->at;
+    if (take(text, len, &pos, "G85") && !point_at(r, text, len, &pos)) {
+        return false;
+    }
+    return pos == len ? keep_hole(r, start)
+        : fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
+}
+
+/* One line of a route. *known is false for a line that is another command. */
+static bool route(Reader *r, const char *text, size_t len, bool *known)
+{
+    size_t pos = 0U;
+    CpGerberPoint start = r->at;
+    bool move = take(text, len, &pos, "G00");
+    bool line = (bool)(!move && take(text, len, &pos, "G01"));
+    bool down = is_line(text, len, "M15");
+    bool up = is_line(text, len, "M16");
+    *known = (bool)(move || line || down || up);
+    bool order = (bool)((move && r->route == ROUTE_NONE) || (down && r->route == ROUTE_START)
+        || (line && r->route >= ROUTE_DOWN) || (up && r->route == ROUTE_DRAWN)
+        || (!*known && r->route == ROUTE_NONE));
+    if (!order) {
+        return bad(r, "A slot of the drill file is not complete.");
+    }
+    if (!*known) {
+        return true;
+    }
+    if (!can_drill(r) || ((move || line) && !point_at(r, text, len, &pos))) {
+        return false;
+    }
+    if ((move || line) && pos != len) {
+        return fail(r, CP_GERBER_UNSUPPORTED, "A drill command is not supported.");
+    }
+    r->route = move ? ROUTE_START : (down ? ROUTE_DOWN : (line ? ROUTE_DRAWN : ROUTE_NONE));
+    return line ? keep_hole(r, start) : true;
 }
 
 static bool set_unit(Reader *r, bool inches)
@@ -251,6 +310,10 @@ static bool command(Reader *r, const char *text, size_t len)
     size_t pos = 0U;
     if (text[0] == ';') {
         return comment(r, text, len);
+    }
+    bool routed = false;
+    if (!route(r, text, len, &routed) || routed) {
+        return r->error->status == CP_GERBER_OK;
     }
     if (is_line(text, len, "M48")) {
         r->header = true;
@@ -300,6 +363,8 @@ static void start_reader(Reader *r)
     r->via = false;
     r->at.x = 0;
     r->at.y = 0;
+    r->route = ROUTE_NONE;
+    r->selections = 0U;
     r->error->status = CP_GERBER_OK;
     r->error->line = 0U;
     r->error->message = "";

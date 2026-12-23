@@ -1,6 +1,9 @@
 #include "fab.h"
 #include "text.h"
 
+/* The steps to compare the net names of a pad. */
+#define NAME_STEPS 128U
+
 uint32_t cp_fab_root(CpFabWork *work, uint32_t object)
 {
     uint32_t root = object;
@@ -106,9 +109,14 @@ void cp_fab_read_copper(CpFabWork *work)
     }
 }
 
-/* Two objects touch, so they are one piece of copper, but for a net tie. */
+/* Two objects touch, so they are one piece of copper, but for a net tie. The
+ * nets of all ties are in one list. */
 static void touch(CpFabWork *work, uint32_t left, uint32_t right)
 {
+    bool tie = (bool)(work->tied[left] || work->tied[right]);
+    if (tie && !cp_gerber_step(&work->grid, work->tie_count)) {
+        return;
+    }
     CpFabTouch kind = cp_fab_touch(work, left, right);
     if (kind == CP_FAB_TOUCH_JOIN) {
         cp_fab_join(work, left, right);
@@ -224,6 +232,9 @@ static void find_point(CpFabWork *work, size_t index)
     cp_gerber_find(&work->grid, &probe, 0, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t object = work->hits.objects[i];
+        if (!cp_gerber_step(&work->grid, NAME_STEPS)) {
+            return;
+        }
         if (!other_side(work, point, object)) {
             *first = *first == CP_GERBER_NO_OBJECT ? object : *first;
             work->matched[object] = true;
@@ -282,7 +293,7 @@ static void sort_points(CpFabWork *work)
     for (size_t i = 0U; i < count; ++i) {
         work->order[i] = (uint32_t)i;
     }
-    for (size_t gap = count / 2U; gap > 0U; gap /= 2U) {
+    for (size_t gap = cp_fab_first_gap(count); gap > 0U; gap /= 3U) {
         for (size_t i = gap; i < count; ++i) {
             sink_point(work, i, gap);
         }

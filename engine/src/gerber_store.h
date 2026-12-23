@@ -12,6 +12,8 @@ enum {
     CP_GERBER_MAX_SHAPES = 524288,
     CP_GERBER_MAX_OBJECTS = 524288,
     CP_GERBER_NAME_BYTES = 4194304,
+    /* The longest name. */
+    CP_GERBER_NAME_CAP = 1024,
     CP_GERBER_NAME_SLOTS = 131072,
     /* Names with the same slot are searched one after the other. */
     CP_GERBER_NAME_STEPS = 4096,

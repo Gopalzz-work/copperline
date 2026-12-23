@@ -68,8 +68,9 @@ typedef struct {
     int32_t radius;
 } CpGerberProbe;
 
-/* Start a check. The number of steps continues in each new grid. */
-void cp_gerber_grid_init(CpGerberGrid *grid);
+/* Start a check of the objects in store. The number of steps continues in each
+ * new grid. */
+void cp_gerber_grid_init(CpGerberGrid *grid, const CpGerberStore *store);
 /* Count steps. Return false when there are too many: then the check must stop
  * and must not report what it did not find. */
 bool cp_gerber_step(CpGerberGrid *grid, uint64_t steps);
@@ -92,13 +93,14 @@ void cp_gerber_find(CpGerberGrid *grid, const CpGerberProbe *probe,
                     int32_t distance, CpGerberHits *hits);
 /* The gap between two probes: negative when they overlap. */
 double cp_gerber_probe_distance(const CpGerberProbe *left, const CpGerberProbe *right);
-/* The gap between a probe and one object: negative when they overlap. */
-double cp_gerber_probe_gap(const CpGerberStore *store, const CpGerberProbe *probe,
-                           uint32_t object);
+/* The gap between a probe and one object: negative when they overlap. It counts
+ * its steps. After too many of them, the grid is incomplete and the gap is very
+ * large. */
+double cp_gerber_probe_gap(CpGerberGrid *grid, const CpGerberProbe *probe, uint32_t object);
 /* The least width of material around a probe that is inside one shape of the
  * object. The result is negative when the probe is not inside. A long probe that
- * crosses a shape with a notch is measured at 65 points. */
-double cp_gerber_probe_ring(const CpGerberStore *store, const CpGerberProbe *probe,
-                            uint32_t object);
+ * crosses a shape with a notch is measured at 65 points. It counts its steps in
+ * the same way, and the result is then negative. */
+double cp_gerber_probe_ring(CpGerberGrid *grid, const CpGerberProbe *probe, uint32_t object);
 
 #endif

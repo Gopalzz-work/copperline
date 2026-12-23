@@ -390,7 +390,7 @@ static CpGerberStatus primitive(const Macro *macro, Fields *fields)
     if (fields->failed) {
         return CP_GERBER_MALFORMED;
     }
-    int kind = code >= 1.0 && code <= 30.0 ? (int)code : 0;
+    int kind = code >= 1.0 && code <= 30.0 && code == floor(code) ? (int)code : 0;
     if (!(exposure > 0.0)) {
         return CP_GERBER_UNSUPPORTED;
     }
@@ -428,9 +428,21 @@ static CpGerberStatus define(Macro *macro, const char *text, size_t len)
     return CP_GERBER_OK;
 }
 
+/* A comment has the code 0. The number 01 is the circle and not a comment. */
+static bool is_comment(const char *text, size_t len)
+{
+    char next = ' ';
+    if (len > 1U) {
+        next = text[1];
+    }
+    bool letter = (bool)((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z'));
+    return (bool)(text[0] == '0' && (letter || next == ' ' || next == ',' || next == '\r'
+                                     || next == '\n'));
+}
+
 static CpGerberStatus statement(Macro *macro, const char *text, size_t len)
 {
-    if (len == 0U || text[0] == '0') {
+    if (len == 0U || is_comment(text, len)) {
         return CP_GERBER_OK;
     }
     if (text[0] == '$') {

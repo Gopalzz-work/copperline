@@ -30,7 +30,7 @@ static bool field_at(const char *text, size_t left, const char *name, Field *fie
 }
 
 /* Find a list that is directly in this one, for example (name value). A name in
- * a text or in an inner list is another item. */
+ * a text or in an inner list is another item. The list ends at its last bracket. */
 static bool find_field(const CpFabWork *work, const CpBoardSource *source, const char *name,
                        Field *field)
 {
@@ -49,6 +49,8 @@ static bool find_field(const CpFabWork *work, const CpBoardSource *source, const
             return true;
         } else if (c == '(') {
             depth++;
+        } else if (c == ')' && depth <= 1U) {
+            return false;
         } else if (c == ')') {
             depth--;
         }
@@ -95,12 +97,37 @@ static const char *const part_names[CP_FAB_SETTINGS] = {
 static const char *const board_names[CP_FAB_SETTINGS] = {
     "pad_to_mask_clearance", "pad_to_paste_clearance", "pad_to_paste_clearance_ratio"};
 
+/* KiCad writes (tenting (front yes) (back no)). */
+static CpFabViaMask tenting(const CpFabWork *work, const CpBoardSource *source, bool top)
+{
+    Field field = {"", 0U};
+    if (!find_field(work, source, "tenting", &field)) {
+        return CP_FAB_VIA_UNKNOWN;
+    }
+    /* The list "tenting" starts at the bracket before its name. */
+    CpBoardSource inner = *source;
+    inner.start = (uint32_t)((size_t)(field.text - work->board.text) - sizeof "tenting");
+    if (!find_field(work, &inner, top ? "front" : "back", &field)) {
+        return CP_FAB_VIA_UNKNOWN;
+    }
+    size_t at = 0U;
+    while (at < field.len && field.text[at] == ' ') {
+        at++;
+    }
+    bool yes = (bool)(at < field.len && field.text[at] == 'y');
+    bool no = (bool)(at + 1U < field.len && field.text[at] == 'n' && field.text[at + 1U] == 'o'
+                     && at + 2U < field.len && field.text[at + 2U] == ')');
+    CpFabViaMask open = no ? CP_FAB_VIA_OPEN : CP_FAB_VIA_UNKNOWN;
+    return yes ? CP_FAB_VIA_COVERED : open;
+}
+
 void cp_fab_read_margins(CpFabWork *work)
 {
     CpFabMargins *margins = &work->margins;
     const CpBoardSource *setup = setup_of(work);
     int64_t width = 0;
-    margins->setup = setup;
+    margins->vias[0] = setup == NULL ? CP_FAB_VIA_UNKNOWN : tenting(work, setup, true);
+    margins->vias[1] = setup == NULL ? CP_FAB_VIA_UNKNOWN : tenting(work, setup, false);
     margins->footprint = CP_BOARD_NONE;
     for (size_t i = 0U; i < (size_t)CP_FAB_SETTINGS; ++i) {
         margins->board[i] = 0;
@@ -167,36 +194,8 @@ CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste)
     return margin;
 }
 
-/* KiCad writes (tenting (front yes) (back no)). */
-static CpFabViaMask tenting(const CpFabWork *work, const CpBoardSource *source, bool top)
-{
-    Field field = {"", 0U};
-    if (!find_field(work, source, "tenting", &field)) {
-        return CP_FAB_VIA_UNKNOWN;
-    }
-    /* The list "tenting" starts at the bracket before its name. */
-    CpBoardSource inner = *source;
-    inner.start = (uint32_t)((size_t)(field.text - work->board.text) - sizeof "tenting");
-    if (!find_field(work, &inner, top ? "front" : "back", &field)) {
-        return CP_FAB_VIA_UNKNOWN;
-    }
-    size_t at = 0U;
-    while (at < field.len && field.text[at] == ' ') {
-        at++;
-    }
-    bool yes = (bool)(at < field.len && field.text[at] == 'y');
-    bool no = (bool)(at + 1U < field.len && field.text[at] == 'n' && field.text[at + 1U] == 'o'
-                     && at + 2U < field.len && field.text[at + 2U] == ')');
-    CpFabViaMask open = no ? CP_FAB_VIA_OPEN : CP_FAB_VIA_UNKNOWN;
-    return yes ? CP_FAB_VIA_COVERED : open;
-}
-
 CpFabViaMask cp_fab_via_mask(const CpFabWork *work, uint32_t via, bool top)
 {
-    const CpBoardSource *setup = work->margins.setup;
     CpFabViaMask mask = tenting(work, &work->board.vias[via].source, top);
-    if (mask == CP_FAB_VIA_UNKNOWN && setup != NULL) {
-        mask = tenting(work, setup, top);
-    }
-    return mask;
+    return mask == CP_FAB_VIA_UNKNOWN ? work->margins.vias[top ? 0U : 1U] : mask;
 }

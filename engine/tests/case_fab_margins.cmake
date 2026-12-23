@@ -249,4 +249,10 @@ endforeach()
 cp_fab_margin_board("4k7{slash}2W" "4k7{slash}3W" "other value")
 cp_fab_expect_failure("${report}" "placement" "part_value" "U2" "" "other value")
 cp_fab_expect_failure("${report}" "bom" "part_value" "U2" "" "other value")
+
+# The board does not say if the mask covers the vias on the top. The answer of the
+# next list of the setup, which has the same names, is not the answer.
+cp_fab_margin_board("\t\t(tenting\n\t\t\t(front yes)\n\t\t\t(back yes)" "\t\t(tenting\n\t\t\t(back yes)"
+  "no setting for vias")
+cp_fab_expect_state("${report}" "openings" "pass" "no setting for vias")
 message(STATUS "PASS installed_fab_margins")

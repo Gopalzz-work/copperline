@@ -18,12 +18,12 @@ static bool open_pad(CpFabWork *work, uint32_t object, int32_t diameter)
 {
     CpGerberPoint at = work->store.objects[object].a;
     CpGerberProbe probe = {at, at, diameter / 2};
-    if (cp_gerber_probe_ring(&work->store, &probe, object) + (double)CP_FAB_MEASURE_NM < 0.0) {
+    if (cp_gerber_probe_ring(&work->grid, &probe, object) + (double)CP_FAB_MEASURE_NM < 0.0) {
         return false;
     }
     cp_gerber_find(&work->grid, &probe, 0, &work->hits);
     for (size_t i = 0U; i < work->hits.count; ++i) {
-        if (cp_gerber_probe_ring(&work->store, &probe, work->hits.objects[i])
+        if (cp_gerber_probe_ring(&work->grid, &probe, work->hits.objects[i])
             + (double)CP_FAB_MEASURE_NM >= 0.0) {
             return true;
         }
@@ -35,6 +35,9 @@ static bool open_pad(CpFabWork *work, uint32_t object, int32_t diameter)
 static bool side_has(CpFabWork *work, size_t side, uint32_t net, int32_t diameter)
 {
     const CpFabLayer *layer = &work->layers[side == 0U ? 0U : work->layer_count - 1U];
+    if (!cp_gerber_step(&work->grid, layer->end - layer->first)) {
+        return false;
+    }
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         if (object->net == net && usable(object) && open_pad(work, (uint32_t)i, diameter)) {

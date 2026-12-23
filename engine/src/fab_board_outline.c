@@ -44,13 +44,13 @@ static bool in_box(const CpGerberBox *box, CpGerberPoint at)
 }
 
 /* The middle of a line of the file goes through this point. */
-static bool in_file(const CpFabWork *work, CpGerberPoint at)
+static bool in_file(CpFabWork *work, CpGerberPoint at)
 {
     CpGerberProbe probe = {at, at, 0};
     for (size_t i = work->outline.first; i < work->outline.end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         if (object->shapes > 0U && in_box(&work->store.shapes[object->shape].box, at)
-            && cp_gerber_probe_gap(&work->store, &probe, (uint32_t)i)
+            && cp_gerber_probe_gap(&work->grid, &probe, (uint32_t)i)
                 <= (double)OUTLINE_STEP_NM - ((double)object->width / 2.0)) {
             return true;
         }

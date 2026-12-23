@@ -94,6 +94,12 @@ copperline_part(fab
   CASE installed_fab_faults
     SCRIPT engine/tests/case_fab_faults.cmake
     TIMEOUT 60
+  CASE installed_fab_time
+    SCRIPT engine/tests/case_fab_time.cmake
+    TIMEOUT 300
+  CASE installed_fab_points
+    SCRIPT engine/tests/case_fab_points.cmake
+    TIMEOUT 200
   CASE installed_fab_documents
     SCRIPT engine/tests/case_fab_documents.cmake
     TIMEOUT 60

@@ -28,7 +28,7 @@ static double gap_at(const Pair *pair, CpBoardPoint point)
 {
     CpGerberPoint at = cp_fab_to_gerber(pair->work->origin, point);
     CpGerberProbe probe = {at, at, 0};
-    return cp_gerber_probe_gap(&pair->work->store, &probe, pair->object);
+    return cp_gerber_probe_gap(&pair->work->grid, &probe, pair->object);
 }
 
 /* A point of the pad before its rotation, relative to its middle. */
@@ -256,10 +256,17 @@ bool cp_fab_same_pad(CpFabWork *work, const CpBoardCopper *copper, double angle,
                      uint32_t object)
 {
     Pair pair = {work, copper, angle, object};
-    if (work->store.objects[object].kind != CP_GERBER_FLASH || !same_box(&pair)) {
+    const CpGerberObject *flash = &work->store.objects[object];
+    bool custom = (bool)(copper->outline == CP_BOARD_OUTLINE_CUSTOM);
+    uint64_t steps = custom ? cp_fab_custom_steps(&work->board, copper)
+        : (uint64_t)EDGE_PARTS * (uint64_t)(flash->shapes > 0U ? work->store.shapes[flash->shape].count : 0U);
+    if (!cp_gerber_step(&work->grid, steps + (uint64_t)flash->shapes)) {
         return false;
     }
-    if (copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
+    if (flash->kind != CP_GERBER_FLASH || !same_box(&pair)) {
+        return false;
+    }
+    if (custom) {
         return same_custom(&pair);
     }
     return same_edge(&pair);

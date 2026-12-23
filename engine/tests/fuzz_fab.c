@@ -57,6 +57,8 @@ int cp_fuzz_fab_gerber(const CpFuzzInput *input, unsigned *sink)
     require((bool)(error.status == CP_GERBER_OK && !store.full));
     check_store();
     *sink ^= (unsigned)store.object_count;
+    grid.steps = 0U;
+    grid.incomplete = false;
     if (store.object_count == 0U || store.object_count > 2000U
         || !cp_gerber_grid_build(&grid, &store, 0U, store.object_count, 1000)) {
         return 0;
@@ -70,7 +72,7 @@ int cp_fuzz_fab_gerber(const CpFuzzInput *input, unsigned *sink)
             found = (bool)(found || hits.objects[j] == i);
         }
         require((bool)(found || grid.incomplete
-                       || cp_gerber_probe_gap(&store, &probe, (uint32_t)i) > 0.0));
+                       || cp_gerber_probe_gap(&grid, &probe, (uint32_t)i) > 0.0));
     }
     return 0;
 }

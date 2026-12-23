@@ -65,7 +65,7 @@ Copperline finds the function of a file from its type and its content. The first
 | File | Found by |
 | --- | --- |
 | Copper, mask, paste, silkscreen and outline | `.g*`, for example `.gtl` or `.gbr`, with the Gerber X2 attribute `TF.FileFunction` |
-| Drill files | `.drl` in the Excellon format |
+| Drill files | `.drl` in the Excellon format, with one file for the holes with plating and one for the holes without it. The header must be complete and the coordinates must have a decimal point. A slot can have the command `G85` or be a route. |
 | Gerber job file | `.gbrjob` |
 | Netlist | IPC-D-356, `.d356` or `.ipc` |
 | Placement | CSV with the columns for the reference, position, rotation and side |
@@ -279,8 +279,11 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Item | Largest number |
 | --- | --- |
 | Files, and size of one file | 128 files, 64 MiB |
+| Length of a name in a Gerber file | 1,024 bytes |
 | Copper layers | 64 |
 | Gerber objects, and points of them, in all layers | 524,288 and 4,194,304 |
+| Selections of an aperture, multiplied by the number of the apertures, in one Gerber file | 1,000,000,000 |
+| Selections of a tool in one drill file | 65,536 |
 | Text of all aperture macros that the apertures use | 512 MiB |
 | Holes, and points of the netlist | 65,536 and 131,072 |
 | Lines of the outline | 8,192 |
@@ -289,7 +292,7 @@ The check has these fixed limits. A package that is larger gives `limit_reached`
 | Objects near one place in one search | 65,536 |
 | Steps of all searches of one check | 1,000,000,000 |
 
-Many objects at one place need very many steps. The limit of the steps ends such a check, and the complete command then takes about 10 seconds. The largest demo board of KiCad needs 14 percent of them.
+Many objects at one place need very many steps. The limit of the steps ends such a check. The complete command then takes about 10 seconds, and more when the files are near their largest size. The demo board of KiCad with the most copper needs 17 percent of the steps.
 
 The check does not find these faults:
 
@@ -300,13 +303,13 @@ The check does not find these faults:
 - **Order numbers:** the number of the part at the supplier is only checked for an empty field.
 - **Custom pads with separate parts:** KiCad writes a pad whose shapes do not touch as two pads, and its DRC refuses such a pad. The check gives `pad_differs`.
 - **Unused layers:** when the board removes the copper of a via or pad from layers without a connection, the check does not know which layers have one. Missing copper on such a layer is found only when the connection is open.
-- **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`.
+- **Without the board:** a wrong slot length, a missing hole that has only an opening of the mask, and a pad that is missing on only one layer, are found only with `--board`. When the files of two inner layers have exchanged content, only the check `copper` can find it, so the result has `ok` with the value `true` and `copper` is NOT CHECKED. The netlist does not have a hole that has only an opening of the mask, and it does not say that a plated hole has no copper. Without the board, such a hole gives NOT CHECKED. A net tie gives `short_circuit`.
 - **Small turns:** a record and pin 1 agree when the directions differ by less than 20 degrees.
 - **Long net names:** KiCad 10.0.9 writes only the last 58 characters of a net name to the netlist. For a longer name, the check compares only these characters of the netlist. The Gerber files have the complete name.
 - **Unusual references:** a reference with a space or a comma, or one like `A1-A4`, reads as another reference or as a group in the BOM. Such a part gives a failure.
 - **Two parts with one reference:** two parts with the same reference, for example `REF**`, or a part without a reference, make the placement file unreadable. Give each part its own reference, or exclude it from the placement file.
 - **Drill files in inches:** their steps of 0.00254 mm can give a wrong failure. Export in millimetres.
-- **Values of the JLCPCB page without a check:** the distance between two surface pads, the least size of a pad, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
+- **Values of the JLCPCB page without a check:** the distance between two surface pads, the advice of 0.1 mm between a pad and a track, the distance of 0.09 mm from a mask opening to a track, the least size of a pad, the rules for filled vias, the pad ring of a hole without plating, the length of a slot, the tolerance of a slot without plating, coils and hatched areas, press-fit holes, and the processes for HDI, blind slots and back drills. A blind or buried via is judged with the limits of a normal via.
 - **Mask bridges:** the width of the mask between two openings.
 - **One net:** the distance between two tracks of the same net, and the least width of a filled zone.
 - **Back drills:** the check does not support them. KiCad 10.0.9 writes the same back drills in two files, so a board with back drills gives failures such as `duplicate_file` and `copper_extra`. A counterbore or a countersink gives `copper_graphics`.

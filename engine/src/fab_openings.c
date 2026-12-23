@@ -93,6 +93,9 @@ static Found find_opening(const Side *side, const Opening *opening)
     for (size_t i = 0U; i < work->hits.count; ++i) {
         uint32_t hit = work->hits.objects[i];
         const CpGerberObject *object = &work->store.objects[hit];
+        if (!cp_gerber_step(&work->grid, object->shapes)) {
+            break;
+        }
         if (object->kind == CP_GERBER_REGION && joined) {
             found = OPENING_FOUND;
         } else if (object->kind == CP_GERBER_FLASH && same_place(object->a, point)) {

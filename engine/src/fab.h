@@ -89,15 +89,23 @@ typedef enum {
     CP_FAB_TOUCH_FOREIGN
 } CpFabTouch;
 
+/* The mask at a via, as far as the board says it. */
+typedef enum {
+    CP_FAB_VIA_UNKNOWN = 0,
+    CP_FAB_VIA_COVERED,
+    CP_FAB_VIA_OPEN
+} CpFabViaMask;
+
 /* The margins of the mask and the paste and the ratio of the paste, in nm and
  * 10^-6: the values of the board, and of the last footprint. joined is true when
  * KiCad joins openings that are near each other. */
 enum { CP_FAB_SETTINGS = 3 };
 typedef struct {
-    const CpBoardSource *setup;
     uint32_t footprint;
     int64_t board[CP_FAB_SETTINGS];
     int64_t part[CP_FAB_SETTINGS];
+    /* The setting of the board for its vias, on the top and on the bottom. */
+    CpFabViaMask vias[2];
     bool joined;
 } CpFabMargins;
 
@@ -286,6 +294,8 @@ typedef struct {
 double cp_fab_pad_gap(const CpBoardCopper *copper, CpFabLocal at);
 /* The box of a pad on the board. */
 CpBoardBox cp_fab_pad_box(const CpBoardCopper *copper, double angle);
+/* The steps of one look at all shapes of a custom pad. */
+uint64_t cp_fab_custom_steps(const CpBoardIndex *board, const CpBoardCopper *copper);
 /* The box of a custom pad, or a smaller one. */
 CpBoardBox cp_fab_custom_box(const CpBoardIndex *board, const CpBoardCopper *copper, double angle);
 /* The edge of the flash is on the edge of the shapes of a custom pad, and the
@@ -300,12 +310,7 @@ typedef struct {
 /* Read the settings of the board. Do it before the next two functions. */
 void cp_fab_read_margins(CpFabWork *work);
 CpFabMargin cp_fab_opening_margin(CpFabWork *work, uint32_t pad, bool paste);
-/* The mask at a via, as far as the board says it. */
-typedef enum {
-    CP_FAB_VIA_UNKNOWN = 0,
-    CP_FAB_VIA_COVERED,
-    CP_FAB_VIA_OPEN
-} CpFabViaMask;
+/* The mask at a via. Its own setting has priority over the one of the board. */
 CpFabViaMask cp_fab_via_mask(const CpFabWork *work, uint32_t via, bool top);
 /* Compare the mask and paste openings with the pads and vias of the board. */
 void cp_fab_check_openings(CpFabWork *work);
@@ -353,6 +358,8 @@ void cp_fab_judge_tolerance(CpFabWork *work, const CpFabMeasure *measure);
 /* The largest distance that a check must look at. */
 int32_t cp_fab_reach(const CpFabWork *work, CpFabCheckId first, CpFabCheckId last);
 const char *cp_fab_net_name(const CpFabWork *work, uint32_t object);
+/* The first gap of a sort with the gaps 1, 4, 13, 40 and so on. */
+size_t cp_fab_first_gap(size_t count);
 CpGerberPoint cp_fab_hole_middle(const CpDrillHole *hole);
 CpGerberProbe cp_fab_hole_probe(const CpDrillHole *hole);
 void cp_fab_place(CpFabFinding *finding, CpGerberPoint at);

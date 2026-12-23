@@ -15,6 +15,10 @@ enum {
     /* The measured points of a line. A shape with many lines needs one of them. */
     LINE_POINTS = 4,
     MANY_LINES = 64,
+    /* The lines that one look at a shape keeps. */
+    LINES_PART = 128,
+    /* The time of one line here, in steps of the other searches. */
+    LINE_STEPS = 8,
     CIRCLE_POINTS = 16
 };
 
@@ -23,9 +27,17 @@ typedef struct {
     double y;
 } Point;
 
+/* Some lines of a shape, from the line with the number first. */
+typedef struct {
+    uint32_t first;
+    uint32_t count;
+    Point from[LINES_PART];
+    Point to[LINES_PART];
+} Lines;
+
 /* The lines of a shape, seen from one point: the distance to the nearest one,
- * and if the lines are around the point. low and high are the box of the lines. from
- * and to are the ends of the line with the number wanted. */
+ * and if the lines are around the point. low and high are the box of the lines. keep
+ * can be NULL, or it gets some of the lines. */
 typedef struct {
     Point at;
     double nearest;
@@ -33,9 +45,7 @@ typedef struct {
     Point low;
     Point high;
     uint32_t lines;
-    uint32_t wanted;
-    Point from;
-    Point to;
+    Lines *keep;
 } View;
 
 static Point point_of(const CpBoardIndex *board, const CpBoardShape *shape, uint32_t index)
@@ -64,9 +74,11 @@ static void see_line(View *view, Point a, Point b) // NOLINT(bugprone-easily-swa
     view->low.y = fmin(view->low.y, fmin(a.y, b.y));
     view->high.x = fmax(view->high.x, fmax(a.x, b.x));
     view->high.y = fmax(view->high.y, fmax(a.y, b.y));
-    if (view->lines == view->wanted) {
-        view->from = a;
-        view->to = b;
+    Lines *keep = view->keep;
+    if (keep != NULL && view->lines >= keep->first && keep->count < (uint32_t)LINES_PART) {
+        keep->from[keep->count] = a;
+        keep->to[keep->count] = b;
+        keep->count++;
     }
     view->lines++;
     if ((a.y > view->at.y) != (b.y > view->at.y)
@@ -168,7 +180,7 @@ static void see_polygon(View *view, const CpBoardIndex *board, const CpBoardShap
 static View view_from(Point at)
 {
     double far = (double)CP_GERBER_MAX_NM * 4.0;
-    View view = {at, far, false, {far, far}, {-far, -far}, 0U, UINT32_MAX, {0.0, 0.0}, {0.0, 0.0}};
+    View view = {at, far, false, {far, far}, {-far, -far}, 0U, NULL};
     return view;
 }
 
@@ -255,13 +267,20 @@ static double copper_gap(const CpBoardIndex *board, const CpBoardCopper *copper,
     return gap;
 }
 
+/* The steps of the lines of a shape. */
+static uint64_t shape_steps(const CpBoardShape *shape)
+{
+    uint64_t lines = (uint64_t)shape->point_count
+        + ((uint64_t)shape->arc_count + 1U) * (uint64_t)ROUND_PARTS;
+    return (uint64_t)LINE_STEPS * lines;
+}
+
 /* The steps of the comparison of one point. */
-static uint64_t steps_of(const CpBoardIndex *board, const CpBoardCopper *copper)
+uint64_t cp_fab_custom_steps(const CpBoardIndex *board, const CpBoardCopper *copper)
 {
     uint64_t steps = 1U;
     for (uint32_t i = 0U; i < copper->primitive_count; ++i) {
-        const CpBoardShape *shape = &board->shapes[copper->first_primitive + i];
-        steps += (uint64_t)shape->point_count + ((uint64_t)shape->arc_count + 1U) * (uint64_t)ROUND_PARTS;
+        steps += shape_steps(&board->shapes[copper->first_primitive + i]);
     }
     return steps;
 }
@@ -292,6 +311,13 @@ typedef struct {
     uint64_t steps;
 } Free;
 
+/* How to look at the lines of one shape: the distance to a line, and the number
+ * of the points on it. */
+typedef struct {
+    double away;
+    int points;
+} Look;
+
 /* A point that is outside of all copper of the pad has no copper of the flash. */
 static bool free_at(const Free *pad, Point at)
 {
@@ -306,21 +332,22 @@ static bool free_at(const Free *pad, Point at)
     CpBoardPoint point = {(int32_t)lround(at.x), (int32_t)lround(at.y)};
     CpGerberPoint to = cp_fab_to_gerber(work->origin, point);
     CpGerberProbe probe = {to, to, 0};
-    return (bool)(cp_gerber_probe_gap(&work->store, &probe, pad->object) > 0.0);
+    return (bool)(cp_gerber_probe_gap(&work->grid, &probe, pad->object) > 0.0);
 }
 
 /* Look on both sides of a line of a shape. One of them can be a hole. */
-static bool free_line(const Free *pad, const View *line, double away)
+static bool free_line(const Free *pad, const Lines *lines, uint32_t index, const Look *look)
 {
-    int points = line->lines > (uint32_t)MANY_LINES ? 1 : (int)LINE_POINTS;
-    double x = line->to.x - line->from.x;
-    double y = line->to.y - line->from.y;
+    Point from = lines->from[index];
+    Point to = lines->to[index];
+    double x = to.x - from.x;
+    double y = to.y - from.y;
     double length = hypot(x, y);
     bool same = true;
-    for (int i = 0; i < points && same && length > 0.0; ++i) {
-        Point at = point_at(line->from, line->to, ((double)i + 0.5) / (double)points);
-        Point left = {at.x - y / length * away, at.y + x / length * away};
-        Point right = {at.x + y / length * away, at.y - x / length * away};
+    for (int i = 0; i < look->points && same && length > 0.0; ++i) {
+        Point at = point_at(from, to, ((double)i + 0.5) / (double)look->points);
+        Point left = {at.x - y / length * look->away, at.y + x / length * look->away};
+        Point right = {at.x + y / length * look->away, at.y - x / length * look->away};
         same = (bool)(free_at(pad, left) && free_at(pad, right));
     }
     return same;
@@ -356,15 +383,25 @@ static bool free_shape(const Free *pad, const CpBoardShape *shape)
     if (shape->kind == CP_BOARD_SHAPE_CIRCLE) {
         return free_circle(pad, shape, away);
     }
-    View view = view_from(zero);
-    see_shape(&view, board, shape);
-    uint32_t lines = view.lines;
+    Look look = {away, (int)LINE_POINTS};
+    Lines lines;
+    lines.first = 0U;
+    bool more = true;
     bool same = true;
-    for (uint32_t i = 0U; i < lines && same; ++i) {
-        view = view_from(zero);
-        view.wanted = i;
+    while (more && same) {
+        View view = view_from(zero);
+        lines.count = 0U;
+        view.keep = &lines;
+        if (!cp_gerber_step(&pad->work->grid, shape_steps(shape))) {
+            return false;
+        }
         see_shape(&view, board, shape);
-        same = free_line(pad, &view, away);
+        look.points = view.lines > (uint32_t)MANY_LINES ? 1 : (int)LINE_POINTS;
+        for (uint32_t i = 0U; i < lines.count && same; ++i) {
+            same = free_line(pad, &lines, i, &look);
+        }
+        lines.first += lines.count;
+        more = (bool)(lines.count > 0U && lines.first < view.lines);
     }
     return same;
 }
@@ -376,7 +413,7 @@ bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, doubl
     const CpGerberStore *store = &work->store;
     const CpGerberObject *flash = &store->objects[object];
     const CpGerberShape *shape = &store->shapes[flash->shape];
-    uint64_t steps = 2U * (steps_of(&work->board, copper) + (uint64_t)shape->count);
+    uint64_t steps = 2U * (cp_fab_custom_steps(&work->board, copper) + (uint64_t)shape->count);
     bool same = (bool)(flash->shapes == 1U && shape->radius == 0);
     for (uint32_t i = 0U; same && i < shape->count; ++i) {
         CpGerberPoint a = store->points[shape->first + i];
@@ -392,7 +429,7 @@ bool cp_fab_same_custom_edge(CpFabWork *work, const CpBoardCopper *copper, doubl
             && middle <= (double)EDGE_STEP_NM
             && (middle >= -(double)EDGE_STEP_NM || double_line(store, shape, i)));
     }
-    const Free pad = {work, copper, angle, object, steps};
+    const Free pad = {work, copper, angle, object, cp_fab_custom_steps(&work->board, copper)};
     for (uint32_t i = 0U; same && i < copper->primitive_count; ++i) {
         same = free_shape(&pad, &work->board.shapes[copper->first_primitive + i]);
     }

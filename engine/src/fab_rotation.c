@@ -223,7 +223,7 @@ int32_t cp_fab_correction(const CpFabWork *work, const CpFabPlaced *placed)
 
 /* The pad of the pin in the Gerber file of the side of the part. Two pads with
  * this number at different places give no direction. */
-static bool find_pin(const CpFabWork *work, const CpFabPlaced *placed, const char *pin,
+static bool find_pin(CpFabWork *work, const CpFabPlaced *placed, const char *pin,
                      CpGerberPoint *at)
 {
     if (!work->copper_ready) {
@@ -231,6 +231,9 @@ static bool find_pin(const CpFabWork *work, const CpFabPlaced *placed, const cha
     }
     const CpFabLayer *layer = &work->layers[placed->bottom ? work->layer_count - 1U : 0U];
     size_t found = 0U;
+    if (!cp_gerber_step(&work->grid, layer->end - layer->first)) {
+        return false;
+    }
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         if (object->kind == CP_GERBER_FLASH && object->part == placed->reference
@@ -246,7 +249,7 @@ static bool find_pin(const CpFabWork *work, const CpFabPlaced *placed, const cha
 typedef enum { FITS, WRONG, UNKNOWN } Direction;
 
 /* Compare the pin of the board with the pin of the model of the assembler. */
-static Direction pin_direction(const CpFabWork *work, const CpFabPlaced *placed,
+static Direction pin_direction(CpFabWork *work, const CpFabPlaced *placed,
                                const CpFabRotation *record)
 {
     CpGerberPoint pin = {0, 0};

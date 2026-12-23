@@ -52,6 +52,10 @@ uint32_t cp_gerber_name(CpGerberStore *store, const char *text, size_t len)
     if (len == 0U) {
         return 0U;
     }
+    if (len > (size_t)CP_GERBER_NAME_CAP) {
+        store->full = true;
+        return 0U;
+    }
     cp_hash_fnv1a_update(&hash, (const unsigned char *)text, len);
     size_t slot = (size_t)(hash % (uint64_t)CP_GERBER_NAME_SLOTS);
     for (size_t step = 0U; step < (size_t)CP_GERBER_NAME_STEPS; ++step) {

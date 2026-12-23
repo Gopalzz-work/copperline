@@ -3,7 +3,8 @@
 
 enum {
     ALIGN_SAMPLE = 64,
-    ALIGN_TRIES = 8
+    ALIGN_TRIES = 8,
+    ORDER_STEPS = 16
 };
 
 static int64_t difference_of(int32_t left, int32_t right)
@@ -88,6 +89,17 @@ static void sink_hole(CpFabWork *work, size_t at, size_t gap)
     order[at] = moved;
 }
 
+/* The gaps 1, 4, 13, 40 and so on have a good worst case. The gaps of a half, a
+ * quarter and so on need the square of the count for some orders. */
+size_t cp_fab_first_gap(size_t count)
+{
+    size_t gap = count > 1U ? 1U : 0U;
+    while (gap > 0U && gap < count / 3U) {
+        gap = 3U * gap + 1U;
+    }
+    return gap;
+}
+
 static void sort_holes(CpFabWork *work)
 {
     const CpDrillList *drills = &work->drills;
@@ -95,7 +107,7 @@ static void sort_holes(CpFabWork *work)
     for (size_t i = 0U; i < drills->count; ++i) {
         order[i] = (uint32_t)i;
     }
-    for (size_t gap = drills->count / 2U; gap > 0U; gap /= 2U) {
+    for (size_t gap = cp_fab_first_gap(drills->count); gap > 0U; gap /= 3U) {
         for (size_t i = gap; i < drills->count; ++i) {
             sink_hole(work, i, gap);
         }
@@ -149,7 +161,7 @@ static bool same_hole(const CpFabPoint *point, const CpDrillHole *hole)
 }
 
 /* The hole of the drill files for a point that moves by origin, or
- * CP_DRILL_MAX_HOLES. */
+ * CP_DRILL_MAX_HOLES. The search in the order takes the first steps. */
 static size_t hole_at(CpFabWork *work, const CpFabPoint *point, CpGerberPoint origin)
 {
     CpFabPoint moved = *point;
@@ -161,6 +173,9 @@ static size_t hole_at(CpFabWork *work, const CpFabPoint *point, CpGerberPoint or
     }
     moved.at.x = (int32_t)x;
     moved.at.y = (int32_t)y;
+    if (!cp_gerber_step(&work->grid, ORDER_STEPS)) {
+        return CP_DRILL_MAX_HOLES;
+    }
     size_t i = first_hole(work, moved.at.x - (int32_t)CP_FAB_POSITION_NM);
     while (i < work->drills.count) {
         const CpDrillHole *hole = &work->drills.holes[work->hole_order[i]];
@@ -176,31 +191,53 @@ static size_t hole_at(CpFabWork *work, const CpFabPoint *point, CpGerberPoint or
     return CP_DRILL_MAX_HOLES;
 }
 
-/* The number of matching holes in a sample of the netlist. */
-static size_t matches(CpFabWork *work, CpGerberPoint origin, size_t step)
+/* Some points of the netlist with a hole, from all parts of the list. */
+typedef struct {
+    uint32_t points[ALIGN_SAMPLE];
+    size_t count;
+} Sample;
+
+static Sample take_sample(const CpFabWork *work)
 {
-    size_t count = 0U;
+    Sample sample = {{0U}, 0U};
+    size_t drilled = 0U;
     size_t seen = 0U;
-    for (size_t i = 0U; i < work->netlist.count; ++i) {
-        const CpFabPoint *point = &work->netlist.points[i];
-        if (point->drill == 0) {
+    for (size_t i = 0U; i < work->netlist.count && work->netlist_ready; ++i) {
+        drilled += work->netlist.points[i].drill > 0 ? 1U : 0U;
+    }
+    size_t step = (drilled / (size_t)ALIGN_SAMPLE) + 1U;
+    for (size_t i = 0U; i < work->netlist.count && seen < drilled; ++i) {
+        if (work->netlist.points[i].drill == 0) {
             continue;
         }
-        bool sample = (bool)(seen % step == 0U);
-        seen++;
-        if (sample && hole_at(work, point, origin) < (size_t)CP_DRILL_MAX_HOLES) {
-            count++;
+        if (seen % step == 0U && sample.count < (size_t)ALIGN_SAMPLE) {
+            sample.points[sample.count] = (uint32_t)i;
+            sample.count++;
         }
+        seen++;
+    }
+    return sample;
+}
+
+/* The number of points of the sample with a hole. An origin needs more than half
+ * of them, so stop when that is not possible. */
+static size_t matches(CpFabWork *work, const Sample *sample, CpGerberPoint origin)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < sample->count && 2U * (i - count) < sample->count; ++i) {
+        const CpFabPoint *point = &work->netlist.points[sample->points[i]];
+        count += hole_at(work, point, origin) < (size_t)CP_DRILL_MAX_HOLES ? 1U : 0U;
     }
     return count;
 }
 
 /* Try the origin that puts one point of the netlist on each hole in turn. */
-static size_t best_origin(CpFabWork *work, const CpFabPoint *point, size_t step,
+static size_t best_origin(CpFabWork *work, const CpFabPoint *point, const Sample *sample,
                           CpGerberPoint *origin)
 {
-    size_t best = matches(work, *origin, step);
-    for (size_t i = 0U; i < work->drills.count; ++i) {
+    size_t best = matches(work, sample, *origin);
+    for (size_t i = 0U; i < work->drills.count && best < sample->count
+         && !work->grid.incomplete; ++i) {
         const CpDrillHole *hole = &work->drills.holes[i];
         CpGerberPoint middle = cp_fab_hole_middle(hole);
         int64_t x = (int64_t)middle.x - point->at.x;
@@ -212,7 +249,7 @@ static size_t best_origin(CpFabWork *work, const CpFabPoint *point, size_t step,
             continue;
         }
         CpGerberPoint tried = {(int32_t)x, (int32_t)y};
-        size_t found = matches(work, tried, step);
+        size_t found = matches(work, sample, tried);
         if (found > best) {
             best = found;
             *origin = tried;
@@ -261,25 +298,15 @@ static void move_netlist(CpFabWork *work, CpGerberPoint origin)
 void cp_fab_align_netlist(CpFabWork *work)
 {
     CpGerberPoint origin = {0, 0};
-    size_t drilled = 0U;
-    size_t tries = 0U;
+    const Sample sample = take_sample(work);
     size_t best = 0U;
     work->netlist_origin = origin;
-    for (size_t i = 0U; i < work->netlist.count && work->netlist_ready; ++i) {
-        drilled += work->netlist.points[i].drill > 0 ? 1U : 0U;
-    }
-    size_t step = (drilled / (size_t)ALIGN_SAMPLE) + 1U;
-    size_t sample = (drilled + step - 1U) / step;
     /* One point can be a hole that is missing in the drill files. */
-    for (size_t i = 0U; i < work->netlist.count && drilled > 0U; ++i) {
-        const CpFabPoint *point = &work->netlist.points[i];
-        if (point->drill == 0 || tries >= (size_t)ALIGN_TRIES || best * 2U > sample) {
-            continue;
-        }
-        best = best_origin(work, point, step, &origin);
-        tries++;
+    for (size_t i = 0U; i < sample.count && i < (size_t)ALIGN_TRIES
+         && best * 2U <= sample.count; ++i) {
+        best = best_origin(work, &work->netlist.points[sample.points[i]], &sample, &origin);
     }
-    if (best * 2U <= sample) {
+    if (best * 2U <= sample.count) {
         return;
     }
     origin = mean_origin(work, origin);

@@ -36,7 +36,7 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 | Subject | Review result |
 | --- | --- |
-| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. The text of the macros has a limit of 512 MiB, because each aperture reads its macro again. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
+| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. Each measurement of a shape counts its own steps, and a search stops when the limit is reached. The text of the macros has a limit of 512 MiB, because each aperture reads its macro again. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
 | Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and all differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |

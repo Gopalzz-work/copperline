@@ -4,7 +4,9 @@
 #include "text.h"
 
 enum {
-    NAME_CAP = 256
+    NAME_CAP = 256,
+    /* The apertures that all selections of one file go through. */
+    MAX_SEARCHED = 1000000000
 };
 
 typedef struct {
@@ -41,6 +43,7 @@ typedef struct {
     uint32_t net;
     uint32_t part;
     uint32_t pin;
+    uint64_t searched;
 } Reader;
 
 /* The coordinates of one operation in nanometres. */
@@ -379,6 +382,14 @@ static bool parameters(const char *text, size_t len, CpGerberParams *out)
     return true;
 }
 
+/* The list of the apertures has no order, so each search can go through all. */
+static bool search_apertures(Reader *r)
+{
+    r->searched += r->tables->aperture_count + 1U;
+    return r->searched <= (uint64_t)MAX_SEARCHED ? true
+        : fail(r, CP_GERBER_LIMIT, "The file selects its apertures too often.");
+}
+
 static CpGerberAperture *find_aperture(const Reader *r, uint32_t number)
 {
     for (size_t i = 0U; i < r->tables->aperture_count; ++i) {
@@ -466,7 +477,7 @@ static bool add_macro(Reader *r, const Statement *s)
         r->line += r->text[r->pos] == '\n' ? 1U : 0U;
         r->pos++;
     }
-    if (r->pos >= r->len || s->len < 3U
+    if (r->pos >= r->len || s->len < 3U || s->len > (size_t)NAME_CAP
         || find_macro(r, r->text + s->start + 2U, s->len - 2U) != NULL) {
         return bad(r, "An aperture macro is not valid.");
     }
@@ -700,6 +711,9 @@ static bool coordinate(Reader *r, const char *text, size_t len, size_t *pos,
 
 static bool select_aperture(Reader *r, int64_t number)
 {
+    if (!search_apertures(r)) {
+        return false;
+    }
     r->aperture = number <= INT32_MAX ? find_aperture(r, (uint32_t)number) : NULL;
     return r->aperture != NULL ? true : bad(r, "An aperture is not defined.");
 }
@@ -802,6 +816,7 @@ static void start_reader(Reader *r)
     r->net = 0U;
     r->part = 0U;
     r->pin = 0U;
+    r->searched = 0U;
     r->tables->aperture_count = 0U;
     r->tables->macro_count = 0U;
     r->file->function[0] = '\0';
