@@ -348,6 +348,7 @@ static const CpToolParameter list_parameters[] = {
 
 static const CpToolMember list_members[] = {
     {"board", "object", "The file, its hash and its format."},
+    CP_BOARD_ITEM_MEMBERS,
     {"requests_directory", "string", "The directory with one file for each request."},
     {"requests", "object",
      "A page with total, from, items and next. same_board is false if the board changed after the request."}
@@ -374,6 +375,7 @@ static const CpToolParameter ask_parameters[] = {
 
 static const CpToolMember ask_members[] = {
     {"board", "object", "The file, its hash and its format."},
+    CP_BOARD_ITEM_MEMBERS,
     {"request", "object",
      "The request in the list of the engineer: number, action, target, file and repeated."}
 };

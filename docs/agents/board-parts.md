@@ -63,7 +63,7 @@ Add these files too:
 
 The MCP server offers the tools of all parts after its own eleven tools, sorted by name. It calls the function of the command, so an agent and the command line get the same report. No list needs an edit. Two parts cannot have a tool with the same name. A build without parts has no such tools.
 
-1. Write the command with the function `int name(int argc, char **argv, CpSink *out)`. Let the handler for `FILE` call it with `cp_board_cli_print`. `engine/src/guide_cli.c` is the smallest example, and `obligation_cli.c` has options and pages.
+1. Write the command with the function `int name(int argc, char **argv, CpSink *out)`. Let the handler for `FILE` make a sink with `cp_sink_file` and call this function. `engine/src/guide_cli.c` is the smallest example, and `obligation_cli.c` has options and pages.
 2. Give the table of refusals of the command in `CpBoardResult.table`. Each reason of an error has a rule with the check, the object, the measured value and the limit. Write the complete error with `cp_board_report_heading`. An error without a rule says `internal`: that is a defect. Set `CpRefusalFacts` to the object and the value of this call, and name the next step in `recovery`.
 3. Describe the tool with `CpTool` from `engine/src/tool.h`: the parameters with their options, and each member of the report. The server makes the input and output schema from this. A parameter for a file must have the kind `CP_TOOL_PATH`, because the server then checks that the file is below its root.
 4. Give long lists in pages with `cp_board_json_page_open`, `_take` and `_close`. A reply without a limit from the caller has at most 3,000 bytes, and each reply has at most 16,000 bytes. A longer reply gives the reason `reply_too_large`.

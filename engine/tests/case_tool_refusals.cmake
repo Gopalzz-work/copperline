@@ -56,7 +56,8 @@ function(refused reason object)
     endif()
   endforeach()
   cp_json_assert_eq("${out}" "${object}" "${label}" error object)
-  list(APPEND seen "${reason}")
+  string(JSON limit GET "${out}" error limit)
+  list(APPEND seen "${reason}|${limit}")
   set(seen "${seen}" PARENT_SCOPE)
 endfunction()
 
@@ -93,6 +94,15 @@ refused(read_only_board foreign.kicad_pcb roundtrip foreign.kicad_pcb --copy new
 refused(invalid_destination copy.txt roundtrip b.kicad_pcb --copy copy.txt)
 refused(invalid_destination missing/new-copy.kicad_pcb roundtrip b.kicad_pcb --copy
   missing/new-copy.kicad_pcb)
+string(REPEAT "n" 101 name)
+refused(limit_exceeded ${name}.kicad_pcb roundtrip b.kicad_pcb --copy ${name}.kicad_pcb)
+if(NOT "limit_exceeded|1023 bytes, and 110 for the name" IN_LIST seen)
+  cp_fail("The refusal of a long name does not say the limit")
+endif()
+string(REPEAT "n" 100 name)
+execute_process(COMMAND "${CLI}" roundtrip b.kicad_pcb --copy ${name}.kicad_pcb
+  WORKING_DIRECTORY "${base}" OUTPUT_VARIABLE out)
+cp_json_assert_on("${out}" "a copy with a name of 110 bytes" ok)
 refused(destination_exists used.kicad_pcb roundtrip b.kicad_pcb --copy used.kicad_pcb)
 refused(staging_exists staged.kicad_pcb roundtrip b.kicad_pcb --copy staged.kicad_pcb)
 # The picture
@@ -114,6 +124,8 @@ refused(usage --line inspect view b.kicad_pcb --line 99999)
 refused(usage --area inspect view b.kicad_pcb --area 1,2)
 refused(usage --side inspect view b.kicad_pcb --side left)
 refused(usage --note inspect view b.kicad_pcb --note x)
+string(REPEAT "n" 128 name)
+refused(usage --note inspect view b.kicad_pcb --object nothing --note ${name})
 refused(usage "--part, --net, --area, --object" inspect view b.kicad_pcb --part U1 --net GND)
 refused(usage --part inspect view b.kicad_pcb --part)
 refused(usage extra guide extra)
@@ -238,37 +250,62 @@ cp_assert_eq("${wanted}" "201" "each request one time")
 set(elsewhere
   # Only the MCP server gives these: unit_tool.
   invalid_argument missing_argument arguments_too_long invalid_path path_escape
-  reply_too_large no_report too_many_calls run_time_limit run_cancelled run_not_found
+  "limit_exceeded|1023 bytes, and 127 for each name" reply_too_large no_report too_many_calls run_time_limit run_cancelled run_not_found
   # They need a failure of the disk or a change of the file during the command:
   # installed_board_faults, unit_board_index and unit_view_board.
   source_changed write_failed publish_failed verify_failed cleanup_failed read_close_failed
   edit_refused edit_mismatch unsupported_object stopped
+  # They need a very large board or picture: unit_board, unit_board_index and
+  # unit_view_board.
+  "limit_exceeded|268435456 bytes" "limit_exceeded|268435456 bytes with the board"
+  "limit_exceeded|4000000000 steps"
   # No input is known that causes these. They protect against a defect of the
-  # program: a wrong index, a picture without memory for its file, and an area
-  # that the command line did not refuse before.
-  index_mismatch picture_failed invalid_area)
-set(reasons "")
+  # program: a wrong index, a picture that is too large or has no pixels, and an
+  # area that the command line did not refuse before.
+  index_mismatch picture_failed invalid_area "limit_exceeded|3145728 bytes")
+# One reason can have several rules, so the limit is a part of the key.
+set(rules "")
+set(words "\"[^\"]*\"")
 foreach(name IN ITEMS refusal view_report obligation_check request_cli tool_call guide_cli)
   file(READ "${SOURCE_DIR}/engine/src/${name}.c" text)
-  string(REGEX MATCHALL "{\"[a-z_]+\", (NULL|\"[^\"]*\"),[ \n]+\"[a-z_]+\", CP_REFUSAL_" rows "${text}")
+  # The error without a rule is a defect, and check "internal" fails above.
+  string(REPLACE "{NULL, NULL, \"internal\", CP_REFUSAL_FILE" "" text "${text}")
+  string(REGEX REPLACE "(NONE|MANY)_FOUND" "NULL" text "${text}")
+  string(REPLACE "EXACTLY_ONE}" "\"exactly 1\"}" text "${text}")
+  string(REGEX MATCHALL "{\"[a-z_]+\", (NULL|${words}),[ \n]+\"[a-z_]+\",[ \n]+CP_REFUSAL_[A-Z]+,[ \n]+(NULL|${words}),[ \n]+${words}}" rows "${text}")
+  string(REGEX MATCHALL "CP_REFUSAL_[A-Z]+," all "${text}")
+  list(LENGTH rows count)
+  list(LENGTH all wanted)
+  cp_assert_eq("${count}" "${wanted}" "rules of ${name}.c")
   foreach(row IN LISTS rows)
-    string(REGEX REPLACE "^{\"([a-z_]+)\".*" "\\1" reason "${row}")
-    list(APPEND reasons "${reason}")
+    string(REGEX REPLACE "^{\"([a-z_]+)\".*[ \n]\"([^\"]*)\"}$" "\\1|\\2" rule "${row}")
+    list(APPEND rules "${name}|${rule}")
   endforeach()
 endforeach()
-list(REMOVE_DUPLICATES reasons)
-list(LENGTH reasons count)
-if(count LESS 40)
-  cp_fail("Only ${count} reasons in the tables")
+list(LENGTH rules count)
+if(count LESS 60)
+  cp_fail("Only ${count} rules in the tables")
 endif()
-foreach(reason IN LISTS reasons)
-  if(NOT reason IN_LIST seen AND NOT reason IN_LIST elsewhere)
-    cp_fail("No test triggers the refusal '${reason}'")
+set(used "")
+foreach(rule IN LISTS rules)
+  string(REGEX MATCH "^([^|]*)[|]([^|]*)[|](.*)$" rule "${rule}")
+  set(reason "${CMAKE_MATCH_2}")
+  set(rule "${reason}|${CMAKE_MATCH_3}")
+  if(rule IN_LIST seen)
+    if(reason IN_LIST elsewhere)
+      cp_fail("The list has the refusal '${reason}' without a need")
+    endif()
+  elseif(reason IN_LIST elsewhere)
+    list(APPEND used "${reason}")
+  elseif(rule IN_LIST elsewhere)
+    list(APPEND used "${rule}")
+  else()
+    message(SEND_ERROR "No test triggers the refusal '${rule}'")
   endif()
 endforeach()
-foreach(reason IN LISTS elsewhere)
-  if(reason IN_LIST seen OR NOT reason IN_LIST reasons)
-    cp_fail("The list has the refusal '${reason}' without a need")
+foreach(rule IN LISTS elsewhere)
+  if(NOT rule IN_LIST used)
+    cp_fail("The list has the refusal '${rule}', which no table has")
   endif()
 endforeach()
-message(STATUS "PASS installed_tool_refusals: ${count} reasons")
+message(STATUS "PASS installed_tool_refusals: ${count} rules")

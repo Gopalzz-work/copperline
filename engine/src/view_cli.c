@@ -1,6 +1,7 @@
 #include "view_cli.h"
 #include "board.h"
 #include "board_index.h"
+#include "board_json.h"
 #include "board_number.h"
 #include "platform/platform.h"
 #include "text.h"
@@ -313,6 +314,15 @@ static bool write_picture(const char *path, const CpView *view, CpError *error)
     return false;
 }
 
+/* The size of a path in the report. */
+static size_t path_size(const char *path)
+{
+    CpBoardJson size;
+    cp_board_json_init(&size, NULL);
+    cp_board_json_string(&size, path == NULL ? "" : path);
+    return size.bytes;
+}
+
 /* Draw the picture, write the text and then the file. The file is the last
  * step, so there is no file after an error. */
 static bool make_view(ViewArgs *args, const CpViewRequest *request,
@@ -327,6 +337,7 @@ static bool make_view(ViewArgs *args, const CpViewRequest *request,
         }
         return false;
     }
+    cp_view_facts_room(&facts, path_size(result->path) + path_size(args->output));
     if (!cp_view_facts_write(&facts, &view, index, result->first_line, &result->error)) {
         return false;
     }

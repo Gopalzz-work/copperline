@@ -32,7 +32,7 @@ static const CpRefusalRule rules[] = {
      "the --time-limit-ms value of the server"},
     {"run_cancelled", NULL, "run_state", CP_REFUSAL_QUERY, "cancelled", "completed"},
     {"run_not_found", NULL, "run_exists", CP_REFUSAL_QUERY, "0 found",
-     "a run of this server from the last 10 minutes"}
+     "a run that this server still keeps"}
 };
 
 const CpRefusalTable cp_tool_refusals = {rules, sizeof rules / sizeof rules[0], NULL};
@@ -111,7 +111,7 @@ static bool refuse(const Reader *r, const char *argument, const char *reason, //
 {
     char message[CP_ERROR_CAP] = {0};
     CpText out;
-    show(r->problem->argument, argument);
+    show(r->problem->argument, argument[0] == '\0' ? "an empty name" : argument);
     cp_text_init(&out, message, sizeof message);
     cp_text_add(&out, "The argument ");
     cp_text_add(&out, r->problem->argument);

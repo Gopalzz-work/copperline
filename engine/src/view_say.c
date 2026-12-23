@@ -177,16 +177,30 @@ void cp_say_layers(CpViewWriter *w, CpBoardLayerSet layers)
     cp_say(w, first ? "no layer of the picture" : "");
 }
 
+/* The report has at most 3,000 bytes. All but the paths and the lines needs less
+ * than 400. */
+void cp_view_facts_room(CpViewFacts *facts, size_t paths)
+{
+    const size_t most = 2600U;
+    facts->room = paths < most ? most - paths : 0U;
+    if (facts->room < (size_t)CP_VIEW_PAGE_MIN) {
+        facts->room = (size_t)CP_VIEW_PAGE_MIN;
+    }
+    if (facts->room > (size_t)CP_VIEW_PAGE_BYTES) {
+        facts->room = (size_t)CP_VIEW_PAGE_BYTES;
+    }
+}
+
 /* Add a complete line to the page, or remember that the next page starts with
  * it. */
 static void add_line(CpViewFacts *facts, const char *line, size_t len)
 {
-    size_t weight = len;
+    size_t weight = len + 2U;
     for (size_t i = 0U; i < len; ++i) {
-        weight += (unsigned char)line[i] > 127U ? 1U : 0U;
+        weight += (unsigned char)line[i] > 127U || line[i] == '"' || line[i] == '\\' ? 1U : 0U;
     }
     if (facts->len + len > (size_t)CP_VIEW_PAGE_BYTES
-        || (facts->len > 0U && facts->weight + weight > (size_t)CP_VIEW_PAGE_BYTES)) {
+        || (facts->len > 0U && facts->weight + weight > facts->room)) {
         facts->next = facts->total;
         return;
     }

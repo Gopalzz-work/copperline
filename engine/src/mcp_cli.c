@@ -13,7 +13,7 @@ static CpMcpServer server;
 static const char usage[] =
     "Usage: copperline mcp --root <directory> [--time-limit-ms N]\n"
     "                      [--report-limit-bytes N]\n"
-    "Read-only Model Context Protocol server on standard input and output.\n"
+    "Model Context Protocol server on standard input and output. It changes no design file.\n"
     "--root is the only directory from which the tools read input files.\n"
     "--time-limit-ms bounds one tool call: 100 to 600000, default 120000.\n"
     "--report-limit-bytes bounds one report: 4096 to 4194304, default 1048576.\n"

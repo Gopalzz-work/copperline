@@ -12,10 +12,12 @@
  * first. All positions are in millimetres and exact. */
 
 enum {
-    /* One page is about 1,200 tokens. 1,500 is the limit for a normal reply. A
-     * byte outside ASCII counts as two. A line that is longer than a page has a
-     * page of its own. */
+    /* One page is about 1,200 tokens. 1,500 is the limit for a normal reply.
+     * The weight of a line is its size in the report: a byte outside ASCII
+     * counts as two, and each line has quotes and a comma. A line that is longer
+     * than a page has a page of its own. */
     CP_VIEW_PAGE_BYTES = 2400,
+    CP_VIEW_PAGE_MIN = 500,
     CP_VIEW_LINE_CAP = 2048
 };
 
@@ -27,7 +29,8 @@ typedef struct {
     size_t next;
     size_t total;
     size_t len;
-    size_t weight; /* len, with each byte outside ASCII as two. */
+    size_t weight;
+    size_t room; /* The most weight of the page. */
     char text[CP_VIEW_PAGE_BYTES + 1];
 } CpViewFacts;
 
@@ -37,5 +40,8 @@ typedef struct {
  * limit_exceeded when the sum is above the limit. */
 bool cp_view_facts_write(CpViewFacts *facts, const CpView *view,
                          const CpBoardIndex *index, size_t first, CpError *error);
+/* Find the room of a page in a report with paths of this size. Call it before
+ * cp_view_facts_write. Without it, the room is CP_VIEW_PAGE_BYTES. */
+void cp_view_facts_room(CpViewFacts *facts, size_t paths);
 
 #endif

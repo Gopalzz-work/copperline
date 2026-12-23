@@ -53,6 +53,12 @@ typedef struct {
     const char *description;
 } CpToolMember;
 
+/* cp_board_report_heading writes these members too, if the board has items that
+ * the format does not define. Each tool with that heading needs them. */
+#define CP_BOARD_ITEM_MEMBERS \
+    {"unknown_items", "object", "Items that the format does not define, with their places."}, \
+    {"skipped_items", "object", "Items that KiCad ignores, or that are inside an unknown item."}
+
 /* What the server itself does. */
 typedef enum {
     CP_TOOL_COMMAND = 0,

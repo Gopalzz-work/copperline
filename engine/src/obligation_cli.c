@@ -137,6 +137,7 @@ static const CpToolParameter parameters[] = {
 
 static const CpToolMember members[] = {
     {"board", "object", "The file, its hash and its format."},
+    CP_BOARD_ITEM_MEMBERS,
     {"complete", "boolean", "true if each obligation has a result."},
     {"obligations_file", "string", "The file with the obligations of the board."},
     {"profile", "object", "The layout profile with the default limits, if the board has one."},

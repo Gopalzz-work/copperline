@@ -298,9 +298,10 @@ static uint32_t add_file(const CpBoardRequests *requests, const CpDirRef *dir, s
         if (made) {
             (void)cp_platform_unlink_at(dir, before);
         }
-        /* Another command has this file, or an interrupted one left it. Then use
-         * the next number. */
-        if (!wrote && (made || cp_platform_entry_kind_at(dir, before) == CP_ENTRY_NONE)) {
+        /* Another command has this file or completed it, or an interrupted one
+         * left it. Then use the next number. */
+        if (!wrote && (made || (cp_platform_entry_kind_at(dir, before) == CP_ENTRY_NONE
+                                && cp_platform_entry_kind_at(dir, after) == CP_ENTRY_NONE))) {
             return 0U;
         }
     }

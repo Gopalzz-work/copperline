@@ -59,8 +59,7 @@ static const CpToolParameter inspect_parameters[] = {
 static const CpToolMember inspect_members[] = {
     {"board", "object", "The file with its hash, its format and if Copperline can edit it."},
     {"counts", "object", "Number of each kind of object. Only without a question."},
-    {"unknown_items", "object", "Items that the format does not define, with their places."},
-    {"skipped_items", "object", "Items that KiCad ignores, or that are inside an unknown item."},
+    CP_BOARD_ITEM_MEMBERS,
     {"selection", "object",
      "The answer: kind, query, found and the facts. A list is a page with total, from, items and next."}
 };

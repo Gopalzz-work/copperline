@@ -199,6 +199,28 @@ static bool answer_has(const char *id, const char *needle)
     return (bool)(strstr(other, needle) != NULL);
 }
 
+/* Each triggered refusal has all its members, and none is empty (L6). */
+static bool refused_with(const char *id, const char *reason, const char *object,
+                         const char *measured)
+{
+    static const char *const names[] = {"reason", "object", "measured"};
+    const char *const values[] = {reason, object, measured};
+    static const char *const others[] = {"check", "limit", "message", "recovery"};
+    char text[512];
+    bool good = answer_has(id, "\"isError\":true");
+    for (size_t i = 0U; i < 3U; ++i) {
+        (void)snprintf(text, sizeof text, "\"%s\":\"%s\"", names[i], values[i]);
+        good = good && answer_has(id, text);
+    }
+    for (size_t i = 0U; i < 4U; ++i) {
+        (void)snprintf(text, sizeof text, "\"%s\":\"", others[i]);
+        good = good && answer_has(id, text);
+        (void)snprintf(text, sizeof text, "\"%s\":\"\"", others[i]);
+        good = good && !answer_has(id, text);
+    }
+    return good && !answer_has(id, "\":\"none\"") && !answer_has(id, "\":\"internal\"");
+}
+
 static void test_direct(void)
 {
     begin();
@@ -253,15 +275,14 @@ static void test_cancel(void)
     run("cancel");
     check(answer_has("4", "\"state\":\"stopping\""), "cancel", "the running call");
     check(answer_has("5", "\"state\":\"cancelled\""), "cancel", "the waiting call");
-    check(answer_has("6", "\"reason\":\"run_cancelled\"") && answer_has("6", "\"isError\":true"),
-          "cancel", "a cancelled run has no result");
-    check(answer_has("7", "\"reason\":\"run_cancelled\""), "cancel", "a cancelled waiting run");
+    check(refused_with("6", "run_cancelled", RUN("1"), "cancelled"), "cancel", "a cancelled run has no result");
+    check(refused_with("7", "run_cancelled", RUN("2"), "cancelled"), "cancel", "a cancelled waiting run");
     check(answer_has("5", "\"waited_ms\":2000,\"ran_ms\":0"), "cancel",
           "a run that did not start did not work");
     check(answer_has("8", "copperline.board-inspect.v1"), "cancel", "the next run is complete");
     check(answer_has("9", "\"state\":\"completed\""), "cancel", "a complete run stays complete");
-    check(answer_has("10", "\"reason\":\"run_not_found\"")
-          && answer_has("11", "\"reason\":\"run_not_found\""), "cancel", "an unknown run");
+    check(refused_with("10", "run_not_found", "run-1", "0 found")
+          && refused_with("11", "run_not_found", RUN("4"), "0 found"), "cancel", "an unknown run");
     /* The cancellation of the protocol still works for a call without a run. */
     begin();
     idle(CALL("1", "view_board", PICTURE) CALL("2", "inspect_board", COUNTS));
@@ -301,8 +322,8 @@ static void test_time_limit(void)
     busy("", 8000U);
     idle(CALL("3", "inspect_run", OF_RUN("1")) CALL("4", "inspect_run", OF_RUN("2")));
     run("time limit");
-    check(answer_has("3", "\"reason\":\"run_time_limit\"") && answer_has("3", "\"code\":6")
-          && answer_has("3", "\"measured\":\"10000 ms and not complete\""), "time limit",
+    check(refused_with("3", "run_time_limit", "inspect_board", "10000 ms and not complete")
+          && answer_has("3", "\"code\":6"), "time limit",
           "a run ends at the limit");
     check(answer_has("4", "copperline.board-inspect.v1"), "time limit",
           "the next run has its own limit");
@@ -311,7 +332,8 @@ static void test_time_limit(void)
     idle(CALL("1", "inspect_board", COUNTS));
     busy("", 1000U);
     run("time limit");
-    check(answer_has("1", "\"reason\":\"run_time_limit\"") && !has("run_id"), "time limit",
+    check(refused_with("1", "run_time_limit", "inspect_board", "1000 ms and not complete")
+          && !has("run_id"), "time limit",
           "a limit below two seconds");
 }
 
@@ -379,11 +401,8 @@ static void test_full_queue(void)
     run("full queue");
     check(answer_has("100", "\"isError\":false") && answer_has("115", "\"isError\":false"),
           "full queue", "the others");
-    check(answer_has("116", "\"reason\":\"too_many_calls\"") && answer_has("116", "\"isError\":true")
-          && answer_has("116", "\"measured\":\"17 calls that wait\"")
-          && answer_has("116", "\"limit\":\"16 calls that wait\"")
-          && answer_has("116", "\"object\":\"inspect_board\"")
-          && answer_has("116", "\"recovery\":\"Wait for"), "full queue", "the refusal");
+    check(refused_with("116", "too_many_calls", "inspect_board", "17 calls that wait")
+          && answer_has("116", "\"limit\":\"16 calls that wait\""), "full queue", "the refusal");
 }
 
 /* Commands that break the rules for a report */
@@ -466,20 +485,14 @@ static void test_reports(void)
     run("reports");
     check(answer_has("1", "xxxx") && answer_has("1", "\"isError\":false"), "reports",
           "the largest report");
-    check(answer_has("2", "\"reason\":\"reply_too_large\"")
-          && answer_has("2", "\"measured\":\"16001 bytes\"") && !answer_has("2", "xxxx"),
+    check(refused_with("2", "reply_too_large", "large", "16001 bytes") && !answer_has("2", "xxxx"),
           "reports", "one byte more");
-    check(answer_has("3", "\"reason\":\"reply_too_large\"")
-          && answer_has("3", "\"measured\":\"18009 bytes\""), "reports",
+    check(refused_with("3", "reply_too_large", "wide", "18009 bytes"), "reports",
           "letters outside ASCII count two times");
-    static const char *const bad[] = {"4", "5", "6"};
-    for (size_t i = 0U; i < 3U; ++i) {
-        check(answer_has(bad[i], "\"reason\":\"no_report\"")
-              && answer_has(bad[i], "\"check\":\"report\"")
-              && answer_has(bad[i], "\"measured\":\"no complete JSON report\"")
-              && answer_has(bad[i], "\"limit\":\"1 report\"")
-              && answer_has(bad[i], "\"isError\":true"), "reports", "a wrong report");
-    }
+    check(refused_with("4", "no_report", "broken", "no complete JSON report")
+          && refused_with("5", "no_report", "open", "no complete JSON report")
+          && refused_with("6", "no_report", "silent", "no complete JSON report"), "reports",
+          "a wrong report");
     check(answer_has("7", "\"state\":\"queued\"") && answer_has("7", "\"waited_ms\":0"), "reports",
           "a slow tool has an ID at once");
     check(answer_has("8", "\"code\":-32602"), "reports",
@@ -656,6 +669,9 @@ static void test_revisions(void)
           "calls to a server without parts");
 }
 
+#define FOUR "\"x\",\"x\",\"x\",\"x\","
+#define MANY "[" FOUR FOUR FOUR FOUR "\"x\"]"
+
 static void test_arguments(void)
 {
     static char text[16384]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -679,23 +695,40 @@ static void test_arguments(void)
         CALL("14", "inspect_board", "{" BOARD ",\"net\":\"%s\",\"part\":\"%.900s\"}"), name, name);
     idle(text);
     run("arguments");
-    check(answer_has("1", "\"reason\":\"invalid_argument\"") && answer_has("1", "\"object\":\"approve\""),
-          "arguments", "an unknown argument");
-    check(answer_has("2", "invalid_argument"), "arguments", "a number for a path");
-    check(answer_has("3", "path_escape"), "arguments", "a path outside the root");
-    check(answer_has("4", "invalid_path"), "arguments", "an empty name");
-    check(answer_has("5", "invalid_argument") && answer_has("6", "invalid_argument"), "arguments",
-          "a list");
-    check(answer_has("7", "invalid_argument"), "arguments", "a flag");
+    check(refused_with("1", "invalid_argument", "approve",
+                       "an argument that this tool does not have"), "arguments", "an unknown name");
+    check(refused_with("2", "invalid_argument", "board", "a number"), "arguments",
+          "a number for a path");
+    check(refused_with("3", "path_escape", "board", "../all-objects.kicad_pcb"), "arguments",
+          "a path outside the root");
+    check(refused_with("4", "invalid_path", "board", "a//b.kicad_pcb"), "arguments",
+          "an empty name");
+    check(refused_with("5", "invalid_argument", "objects", "a string")
+          && refused_with("6", "invalid_argument", "objects", "a number"), "arguments", "a list");
+    check(refused_with("7", "invalid_argument", "picture", "a string"), "arguments", "a flag");
     check(answer_has("8", "\"picture\":null"), "arguments", "a flag that is false");
-    check(answer_has("9", "\"measured\":\"1.5\"") && answer_has("9", "\"reason\":\"usage\""),
-          "arguments", "a fraction");
+    check(refused_with("9", "usage", "--limit", "1.5"), "arguments", "a fraction");
     check(answer_has("10", "\"code\":-32602"), "arguments", "arguments that are no object");
     check(answer_has("11", "copperline.agent-guide.v1"), "arguments", "no arguments");
     check(answer_has("12", "copperline.board-view.v1"), "arguments", "an empty list");
     check(answer_has("13", "\"next\":1"), "arguments", "a page");
-    check(answer_has("14", "arguments_too_long"), "arguments",
+    check(refused_with("14", "arguments_too_long", "net", "more than 8191 bytes"), "arguments",
           "too many bytes");
+    begin();
+    (void)snprintf(text, sizeof text, CALL("1", "inspect_board", "{\"board\":\"%.128s\"}"), name);
+    idle(text);
+    idle(CALL("2", "inspect_board", "{}") CALL("3", "inspect_board", "{\"board\":\"\"}")
+         CALL("4", "inspect_board", "{" BOARD ",\"\":1}")
+         CALL("5", "view_board", "{" BOARD ",\"objects\":" MANY "}"));
+    run("arguments");
+    (void)snprintf(text, sizeof text, "%.124s...", name);
+    check(refused_with("1", "limit_exceeded", "board", text), "arguments", "a long name");
+    check(refused_with("2", "missing_argument", "board", "no value"), "arguments", "no board");
+    check(refused_with("3", "invalid_path", "board", "an empty path"), "arguments", "empty path");
+    check(refused_with("4", "invalid_argument", "an empty name",
+                       "an argument that this tool does not have"), "arguments", "no name");
+    check(refused_with("5", "invalid_argument", "objects", "more than 16 entries"), "arguments",
+          "a long list");
 }
 
 /* Each error has all its texts (L6). A command replaces measured only if the

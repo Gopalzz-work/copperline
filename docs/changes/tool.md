@@ -13,6 +13,7 @@
 
 - Each error of a board command names the check, the object, the measured value, the limit and the next step.
 - A page of text about a picture has at most 2,400 bytes. It had 4,096.
+- The lists `unknown_items` and `skipped_items` of a board report stop at the size of a normal reply. `truncated` is then `true`, and `total` still counts all items.
 - A board part registers its tools for agents with a `TOOL` record.
 
 ## Documents

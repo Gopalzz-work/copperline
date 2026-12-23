@@ -176,6 +176,7 @@ These rules apply on each operating system. The engine also examines each opened
 | -32601 | An unknown method |
 | -32602 | An unknown tool, an unsupported operation, incorrect parameters, a cursor or no protocol version. In revision `2025-06-18`, also incorrect tool arguments. |
 | -32603 | An internal error |
+| -32021 | A task method without the extension for tasks in the request |
 | -32022 | An unsupported protocol version |
 | -31000 | Too many pending calls. Send the call again later. |
 | -31001 | The input ended before the call was complete. |
@@ -273,7 +274,7 @@ These tools give an agent the board commands. The list has them after the other 
 
 The text block of a reply has the same bytes as the output of the command with the absolute path of the board. `structuredContent` has the same JSON value. A board, its obligations file and its profile must be below the root directory of the server.
 
-**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. A path of the board with more than 2,000 bytes can make a default reply larger, because a page always has space for one entry. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
+**Size.** A reply has at most 3,000 bytes if the call does not ask for more. This is less than 1,500 tokens. No report has more than 16,000 bytes, which is less than 8,000 tokens. A byte outside ASCII counts as two. The path of the board is in a reply up to three times. So with an absolute path of more than 400 bytes, a default reply can be larger. A reply has the report two times, in `content` for older clients and in `structuredContent`. The limits are for one of them. `read_guide` has about 4,700 bytes. `--report-limit-bytes` does not change these limits, and it stays the only limit for the eleven other tools. A picture is a separate image block.
 
 **Errors.** `error` has the members `check`, `object`, `measured`, `limit`, `message` and `recovery` for each refusal of a command, a run or an argument, and none of them is empty. These errors do not have the members, because the protocol gives their form: a message that is not correct JSON-RPC, an unknown method or tool, a call without an object as `arguments`, a call that was not complete when the server closed, and each wrong argument in the revision 2025-06-18.
 

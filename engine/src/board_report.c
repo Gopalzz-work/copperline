@@ -1,6 +1,10 @@
 #include "board_report.h"
 #include "text.h"
 
+/* The sizes of the parts of a report around its lists of items: the members of
+ * a list, and a second list with one item. */
+enum { ITEMS_REST = 60, OTHER_LIST = 220 };
+
 static const char *read_only_reason(const CpBoardInfo *info)
 {
     if (!info->read_only) {
@@ -66,30 +70,51 @@ static const char *item_kind(CpBoardUnknownKind kind)
     return kind == CP_BOARD_UNKNOWN_WORD ? "word" : "value";
 }
 
-static void put_items(CpBoardJson *json, const CpBoardItemList *list)
+static void put_item(CpBoardJson *json, const CpBoardUnknown *item)
 {
+    cp_board_json_first(json, "kind");
+    cp_board_json_string(json, item_kind(item->kind));
+    cp_board_json_field(json, "path");
+    cp_board_json_string(json, item->path);
+    cp_board_json_field(json, "line");
+    cp_board_json_uint(json, item->line);
+    cp_board_json_field(json, "column");
+    cp_board_json_uint(json, item->column);
+    cp_board_json_field(json, "count");
+    cp_board_json_uint(json, item->count);
+    cp_board_json_raw(json, "}");
+}
+
+/* The number of items that keep the report within the size of a normal reply,
+ * and at least one. rest is the size of all that comes after the items. */
+static size_t items_that_fit(const CpBoardJson *json, const CpBoardItemList *list, size_t rest)
+{
+    CpBoardJson size;
+    cp_board_json_init(&size, NULL);
+    for (size_t i = 0U; i < list->listed; ++i) {
+        put_item(&size, &list->items[i]);
+        cp_board_json_raw(&size, ",");
+        if (i > 0U && json->bytes + size.bytes + rest > (size_t)CP_BOARD_REPORT_SHORT) {
+            return i;
+        }
+    }
+    return list->listed;
+}
+
+static void put_items(CpBoardJson *json, const CpBoardItemList *list, size_t rest)
+{
+    size_t count = items_that_fit(json, list, rest);
     cp_board_json_first(json, "total");
     cp_board_json_uint(json, list->total);
     cp_board_json_field(json, "truncated");
-    cp_board_json_bool(json, list->truncated);
+    cp_board_json_bool(json, (bool)(list->truncated || count < list->listed));
     cp_board_json_field(json, "items");
     cp_board_json_raw(json, "[");
-    for (size_t i = 0U; i < list->listed; ++i) {
-        const CpBoardUnknown *item = &list->items[i];
+    for (size_t i = 0U; i < count; ++i) {
         if (i > 0U) {
             cp_board_json_raw(json, ",");
         }
-        cp_board_json_first(json, "kind");
-        cp_board_json_string(json, item_kind(item->kind));
-        cp_board_json_field(json, "path");
-        cp_board_json_string(json, item->path);
-        cp_board_json_field(json, "line");
-        cp_board_json_uint(json, item->line);
-        cp_board_json_field(json, "column");
-        cp_board_json_uint(json, item->column);
-        cp_board_json_field(json, "count");
-        cp_board_json_uint(json, item->count);
-        cp_board_json_raw(json, "}");
+        put_item(json, &list->items[i]);
     }
     cp_board_json_raw(json, "]}");
 }
@@ -136,9 +161,9 @@ static void put_error(CpBoardJson *json, const CpBoardResult *result)
     cp_board_json_raw(json, "}");
     if (result->info.unknown.total > 0U) {
         cp_board_json_field(json, "unknown_items");
-        put_items(json, &result->info.unknown);
+        put_items(json, &result->info.unknown, (size_t)ITEMS_REST + (size_t)OTHER_LIST);
         cp_board_json_field(json, "skipped_items");
-        put_items(json, &result->info.skipped);
+        put_items(json, &result->info.skipped, (size_t)ITEMS_REST);
     }
 }
 
@@ -171,7 +196,7 @@ bool cp_board_inspect_report(const CpBoardResult *result, CpSink *out)
         cp_board_json_field(&json, "counts");
         put_counts(&json, &result->info);
         cp_board_json_field(&json, "skipped_items");
-        put_items(&json, &result->info.skipped);
+        put_items(&json, &result->info.skipped, (size_t)ITEMS_REST);
     }
     return cp_board_json_finish(&json);
 }
