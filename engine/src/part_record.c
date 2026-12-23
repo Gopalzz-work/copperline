@@ -194,7 +194,7 @@ static bool same_word(const char *value, const char *word)
 }
 
 /* A placeholder is not evidence. */
-static bool is_placeholder(const char *value)
+bool cp_part_placeholder(const char *value)
 {
     static const char *const words[] = {"", "TBD", "TBC", "TODO", "UNKNOWN",
                                         "?"};
@@ -259,7 +259,7 @@ static bool need_text(Loader *l, int object, const TextField *field)
     if (!copy_string(l, node, field->out, field->cap)) {
         return false;
     }
-    if (is_placeholder(field->out)) {
+    if (cp_part_placeholder(field->out)) {
         field->out[0] = '\0';
         return missing(l, object, field->key);
     }
@@ -393,7 +393,7 @@ static bool need_word(Loader *l, int object, const WordField *field, int *out)
     if (!copy_string(l, node, word, sizeof word)) {
         return false;
     }
-    if (is_placeholder(word)) {
+    if (cp_part_placeholder(word)) {
         return missing(l, object, field->key);
     }
     for (int i = 1; i < field->count; ++i) {
@@ -994,7 +994,7 @@ static bool load_ratings(Loader *l)
 }
 
 /* Read YYYY-MM-DD. */
-static bool date_ok(const char *text)
+bool cp_part_date_ok(const char *text)
 {
     static const unsigned days[] = {31U, 29U, 31U, 30U, 31U, 30U, 31U, 31U,
                                     30U, 31U, 30U, 31U};
@@ -1072,7 +1072,8 @@ static bool load_rejection(Loader *l)
     if (!known_members(l, object, keys, KEY_COUNT(keys))
         || !need_texts(l, object, fields, KEY_COUNT(fields))
         || !valid_or_empty(l, object, "date",
-               (bool)(rejection->date[0] == '\0' || date_ok(rejection->date)))
+               (bool)(rejection->date[0] == '\0'
+                      || cp_part_date_ok(rejection->date)))
         || !valid_or_empty(l, object, "digest",
                (bool)(rejection->digest[0] == '\0'
                       || cp_part_hash_ok(rejection->digest)))) {
@@ -1092,33 +1093,50 @@ static bool load_rejection(Loader *l)
     return load_named(l, object, rejection);
 }
 
-/* Hash each member except the statement of the reviewer, which contains a
- * digest of this hash. The nodes are in document order, so the statement is one
- * range. The kind, the key, the text and the number of children of each node
- * describe the document without its spaces. */
-static bool content_hash(const CpJsonTree *tree, char out[32])
+/* The first node after a value and all its members. The nodes are in document
+ * order. */
+static int range_end(const CpJsonTree *tree, int node)
 {
-    int skip = cp_json_tree_member(tree, 0, "reviewed_rejection");
-    int resume = skip < 0 ? 0 : cp_json_tree_node(tree, skip)->next;
-    if (resume < 0) {
-        resume = (int)tree->node_count;
+    int at = node;
+    for (int i = 0; i <= CP_JSON_TREE_MAX_DEPTH && at > 0; ++i) {
+        const CpJsonNode *item = cp_json_tree_node(tree, at);
+        if (item->next >= 0) {
+            return item->next;
+        }
+        at = item->parent;
     }
-    uint64_t hash = 14695981039346656037ULL;
-    for (int i = 0; i < (int)tree->node_count; ++i) {
+    return (int)tree->node_count;
+}
+
+void cp_part_digest_json(uint64_t *hash, const CpJsonTree *tree, int root,
+                         const char *skip_member)
+{
+    int skip = cp_json_tree_member(tree, root, skip_member);
+    int resume = skip < 0 ? 0 : range_end(tree, skip);
+    int end = range_end(tree, root);
+    for (int i = root; i < end; ++i) {
         if (i >= skip && i < resume) {
             continue;
         }
         const CpJsonNode *node = cp_json_tree_node(tree, i);
-        size_t count = node->count - (i == 0 && skip >= 0 ? 1U : 0U);
+        size_t count = node->count - (i == root && skip >= 0 ? 1U : 0U);
         const unsigned char shape[4] = {(unsigned char)node->kind,
             (unsigned char)(count & 0xFFU),
             (unsigned char)((count >> 8U) & 0xFFU),
             (unsigned char)((count >> 16U) & 0xFFU)};
-        cp_hash_fnv1a_update(&hash, shape, sizeof shape);
-        cp_part_digest_text(&hash, i == 0 ? "" : cp_json_tree_key(tree, i));
-        cp_part_digest_text(&hash, node->text_len == 0U
-                                       ? "" : cp_json_tree_text(tree, i));
+        cp_hash_fnv1a_update(hash, shape, sizeof shape);
+        cp_part_digest_text(hash, i == root ? "" : cp_json_tree_key(tree, i));
+        cp_part_digest_text(hash, node->text_len == 0U
+                                      ? "" : cp_json_tree_text(tree, i));
     }
+}
+
+/* Hash each member except the statement of the reviewer, which contains a
+ * digest of this hash. */
+static bool content_hash(const CpJsonTree *tree, char out[32])
+{
+    uint64_t hash = 14695981039346656037ULL;
+    cp_part_digest_json(&hash, tree, 0, "reviewed_rejection");
     return cp_hash_format(out, hash);
 }
 

@@ -58,14 +58,17 @@ cat > "$stub_dir/stub-c-cpp.sh" <<'STUB'
 set -euo pipefail
 
 mode="${VERIFY_PROPERTY_MODE:?}"
+# verify.sh runs the checker one time for each part of the tests.
+part="${COPPERLINE_TEST_PART:?}"
 logdir="${VERIFY_PROPERTY_LOGDIR:?}"
 expected="${logdir}/expected-local.json"
 normal_log="${logdir}/normal.log"
-test_log="${logdir}/test.log"
+test_log="${logdir}/test-${part}.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
   unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
   unit_qualification_gate unit_workflow_policy unit_script_policy \
+  unit_test_parts \
   json_scan_unit circuit_json_focused circuit_json_inspect \
   circuit_builder_contract \
   installed_qualification installed_inspect_synthetic installed_circuit_json \
@@ -91,9 +94,14 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_part_record unit_part_library installed_part_evidence \
   installed_part_review installed_real_part_evidence \
   unit_mcp unit_mcp_server installed_mcp \
-  installed_mcp_session \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
   unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic_layout unit_schematic_path unit_schematic_overview \
   installed_schematic installed_schematic_review \
+  unit_rail installed_rail_check \
   installed_upgrade_check \
   installed_schematic_check \
   unit_sim_result unit_system_sim unit_system_omc unit_system_report \
@@ -102,7 +110,9 @@ required_cases=(production_install production_cleanup unit_path_join \
   unit_expectation \
   unit_kicad_readers \
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_check)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview \
+  unit_relayout installed_relayout installed_relayout_real_kicad \
+  installed_schematic_real_check)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -138,16 +148,26 @@ write_pass_logs() {
     part_match.c part_binding.c part_search.c part_resolve.c \
     part_report.c part_cli.c requirements_input.c sink.c \
     mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
-    mcp_server.c mcp_cli.c \
+    mcp_server.c mcp_cli.c stock_time.c stock_record.c stock_live.c \
+    stock_check.c stock_report.c stock_cli.c \
+    reference_math.c reference_json.c reference_pattern.c \
+    reference_design.c reference_check.c reference_binding.c \
+    reference_run.c reference_report.c reference_circuit.c \
+    reference_cli.c \
+    part_import_input.c part_import_convert.c part_import_compare.c \
+    part_import.c part_import_report.c part_import_cli.c \
+    rail_math.c rail_model.c rail_join.c rail_load.c rail_inputs.c rail_eval.c rail_figures.c \
+    rail_budget.c rail_requirements.c rail_signal.c rail_order.c rail_text.c rail_report.c rail_cli.c \
     xml_read.c json_pull.c index_sort.c snapshot.c snapshot_compare.c finding_compare.c netlist_read.c erc_report.c \
     expectation.c schem_expect.c sheet_marks.c kicad_run.c check.c check_side.c check_files.c check_verdict.c check_report.c check_cli.c \
     sim_result.c sim_report.c sim_tool.c sim_decimal.c system_read.c system_scenario.c system_scenario_tests.c \
     system_bind.c system_source.c system_variables.c system_series.c system_measure.c \
     system_omc.c system_report.c system_inputs.c system_operation.c system_cli.c \
     uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
-    schem_generate.c schem_layout.c schem_write.c sheet_read.c sheet_nets.c \
+    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_layout_overview.c schem_overview.c schem_overview_order.c schem_overview_index.c schem_overview_parts.c schem_overview_plan.c schem_write.c sheet_read.c sheet_nets.c \
     schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
     schem_cli.c sexpr_walk.c \
+    relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
     platform/interrupt.c \
     platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
@@ -157,6 +177,13 @@ write_pass_logs() {
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
+    # Each part has its own cases. The fixture cases are in both parts.
+    case "$name" in
+      production_install|production_cleanup) ;;
+      *_real_*) [[ "$part" == real-kicad ]] || continue ;;
+      *) [[ "$part" == other ]] || continue ;;
+    esac
+    [[ "$name" != "${VERIFY_PROPERTY_LOST_CASE:-}" ]] || continue
     printf 'Test #%d: %s ..........................   Passed 0.01 sec\n' \
       "$i" "$name" >> "$test_log"
     i=$((i + 1))
@@ -453,8 +480,32 @@ CMAKE
   printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
 }
 
+# Each part has a passed run, but a mandatory case is in neither one.
+scenario_lost() {
+  local case="$1" copy="$tmp_root/lost-$1" logdir="$tmp_root/lost-$1-logs"
+  new_copy "$copy"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+    VERIFY_PROPERTY_LOST_CASE="$case"
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "lost $case: exit status"
+  assert_contains "$logdir/verify.stderr" \
+    "TEST logs are missing passed mandatory case: $case" "lost $case"
+  # The output has the results of both parts, not only of the last one.
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-other.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" ": unit_json_scan ." "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-real-kicad.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    ": installed_roundtrip_real_kicad ." "lost $case"
+  assert_exists "$copy/evidence/local-other.json"
+  assert_exists "$copy/evidence/local-real-kicad.json"
+  printf 'PASS verify diagnostics: %s is in no part\n' "$case"
+}
+
 scenario_small
 scenario_large
+scenario_lost unit_path_join
+scenario_lost installed_real_kicad
 scenario_ctest stopped
 scenario_ctest parallel
 scenario_ctest failed

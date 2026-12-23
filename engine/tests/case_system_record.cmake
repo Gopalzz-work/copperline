@@ -3,7 +3,7 @@
 cmake_policy(SET CMP0054 NEW)
 include("${CMAKE_CURRENT_LIST_DIR}/test_helpers.cmake" NO_POLICY_SCOPE)
 set(base "${WORK}/system-record")
-set(cp_run_seconds 180)
+set(CP_RUN_TIMEOUT 180)
 cp_make_empty("${base}")
 file(COPY "${FIXTURES}/system-simulation" DESTINATION "${base}")
 set(copy "${base}/system-simulation")

@@ -4,7 +4,7 @@ set(base "${WORK}/system-simulation-real")
 set(omc "${REAL_OMC}")
 set(timeout "")
 # A compile with a real C compiler and 12 runs are slow on a busy host.
-set(cp_run_seconds 180)
+set(CP_RUN_TIMEOUT 180)
 include("${SCRIPTS}/system_helpers.cmake" NO_POLICY_SCOPE)
 
 foreach(item IN ITEMS "pass|0|pass|12|0" "partial|3|incomplete|12|0"

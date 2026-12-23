@@ -6,6 +6,8 @@ These synthetic, redistributable fixtures exercise the offline Circuit JSON subs
 - `dual-follower-reordered.json`: the same records in reversed and reordered sequence, including reversed field order in some records.
 - `dual-follower-right-r2-pin1.json`: the same records as the base fixture with only `t_right_r2_1` moved from `n_bias_b` to `n_bias_a`.
 
+`motor-control.json` is the circuit of the [overview example](../../docs/schematic-overview.md): a supply, a controller, a guard interlock, a motor driver, a motor and a current sense amplifier. The parts are synthetic. Its nets are written by hand in `engine/tests/case_schematic_real_overview.cmake`.
+
 The independent expected graph is hard-coded in `engine/tests/test_circuit_json.c`. No generator derives the oracle from the importer. The base fixture has five components, sixteen pins, six nets and sixteen connected pins:
 
 - `BIAS_A`: `c_u1` pin 3, `c_left_r1` pin 2, `c_left_r2` pin 1

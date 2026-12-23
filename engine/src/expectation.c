@@ -222,6 +222,14 @@ static void write_content(const Write *x)
         put(x, NULL, x->s->ignored[i]);
     }
     cp_json_write_end(w);
+    cp_json_write_array(w, "rule_settings");
+    for (size_t i = 0U; i < x->s->setting_count; ++i) {
+        cp_json_write_object(w, NULL);
+        put(x, "name", x->s->settings[i].name);
+        put(x, "value", x->s->settings[i].value);
+        end_item(x);
+    }
+    cp_json_write_end(w);
     cp_json_write_array(w, "drawings");
     for (size_t i = 0U; i < x->s->drawing_count; ++i) {
         cp_json_write_object(w, NULL);
@@ -622,6 +630,24 @@ static bool read_ignored(const Read *r, void *target)
     return read_list(r, read_ignored_key, target);
 }
 
+static bool read_setting(const Read *r, void *target)
+{
+    static const Member members[] = {{"name", read_text},
+                                     {"value", read_text}};
+    (void)target;
+    CpSnapText name = 0U;
+    CpSnapText value = 0U;
+    void *const targets[] = {&name, &value};
+    return (bool)(read_members(r, members, 2U, targets)
+                  && cp_snap_add_setting(r->s, cp_snap_text(r->s, name),
+                                         cp_snap_text(r->s, value)));
+}
+
+static bool read_settings(const Read *r, void *target)
+{
+    return read_list(r, read_setting, target);
+}
+
 static bool read_drawing(const Read *r, void *target)
 {
     static const Member members[] = {{"file", read_text}, {"hash", read_text}};
@@ -646,12 +672,12 @@ static bool read_content(const Read *r, void *target)
         {"all_fields", read_flag}, {"sheets", read_sheets},
         {"components", read_components}, {"nets", read_nets},
         {"findings", read_findings}, {"ignored_checks", read_ignored},
-        {"drawings", read_drawings}};
+        {"rule_settings", read_settings}, {"drawings", read_drawings}};
     size_t *const range = target;
     void *const targets[] = {NULL, &r->s->all_fields, NULL, NULL, NULL, NULL,
-                             NULL, NULL};
+                             NULL, NULL, NULL};
     range[0] = r->p->token.offset;
-    const bool good = read_members(r, members, 8U, targets);
+    const bool good = read_members(r, members, 9U, targets);
     range[1] = r->p->scanner.pos;
     return good;
 }
