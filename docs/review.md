@@ -155,8 +155,34 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 - A reopening does not change project files.
 - An interrupted command can leave `0003.new-0`. The history ignores it, and the next record removes it.
 - Git can change the line ends of a record on Windows, and the history is then damaged. Put `*.decisions/** -text` in `.gitattributes`.
-- `copperline tx --recover` first adds a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
+- `copperline tx --recover` and the undo of a checkpoint first add a reopening of each item and waiver of each `*.review.json` next to the project that names it. Thus the old files do not get their old approval back.
 - A review or a history that cannot be read does not stop the recovery of files. The report lists it in `approvals_not_reopened` with its reason, and the summary says that a person must examine it.
+
+## Affected decisions
+
+The previews of [`copperline upgrade`](upgrade.md) and [`copperline eval`](edits.md) list what the change does to each review next to the project, before a person confirms it. Copperline calculates each review two times: with the files of now, and with the staged project. The digests above then show what applies. Thus only `design` and `toolchain` can be different. `affected_approvals` has one object for each review:
+
+| Member | Meaning |
+| --- | --- |
+| `kind` | `review` |
+| `result` | `decisions_obsolete`, `no_decision_obsolete`, or `not_known` |
+| `review` | The name of the file next to the project, or `null` when the directory cannot be searched or has too many reviews |
+| `problem` | Why the decisions are not known, for example `invalid_review` or `history_damaged`, or `null`. A person must then examine the review. |
+| `changed_inputs` | `design`, `toolchain`, both or none |
+| `decisions` | Each item and waiver with a decision: `id`, `effect`, `action`, `record` (its number) and `proved` |
+| `results` | Each result: `id` and `effect` |
+| `omitted` | The entries that have no place in the report. All reviews together can have 2048. |
+
+| `effect` | It applies now | It applies after the change |
+| --- | --- | --- |
+| `obsolete` | yes | no |
+| `unchanged` | yes | yes |
+| `not_current` | no | no |
+| `current_again` | no | yes, for example because the change puts the approved files back |
+
+- `effect` compares the digest and the end of a waiver only. A record with `"proved": false` has no authority, also when it is `unchanged`. At this time, no record has a proof.
+- An item with a reopening as its last record has no decision, so it is not in the list.
+- The list transfers no decision and changes no file.
 
 ## Authority
 
@@ -182,6 +208,6 @@ An SSH signature proves an approval or a waiver. The private key has a password 
 
 | Test | Evidence |
 | --- | --- |
-| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, and a bounded random dependency graph with its own oracle |
+| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, and a bounded random dependency graph with its own oracle. The list of affected decisions before a random change is equal to the state after it. An undo does not give a proved approval back |
 | `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. Each command leaves all files as they were |
 | `fuzz_replay` | The reader of the review file (`review-json`) |

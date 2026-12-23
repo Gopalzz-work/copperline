@@ -6,6 +6,7 @@
 #include "check.h"
 #include "preview_binding.h"
 #include "project_files.h"
+#include "review_affected.h"
 #include "roundtrip.h"
 
 /* copperline upgrade: a preview of a project with a newer KiCad, the separate
@@ -86,6 +87,8 @@ typedef struct {
     CpRoundtripResult copy;
     CpPreviewBinding binding;
     CpUpgradeRecord record;
+    /* What the copy means for the reviews next to the project. */
+    CpAffected affected;
     char digest[CP_SHA256_CAP];
     char preview[CP_PATH_CAP];
     char output[CP_PATH_CAP];
@@ -142,9 +145,10 @@ bool cp_upgrade_new_path(CpUpgrade *upgrade, const char *path,
                          char out[CP_PATH_CAP]);
 bool cp_upgrade_write_file(CpUpgrade *upgrade, const char *directory,
                            const char *name, const char *text, size_t length);
-/* The request of the preview: the target and the kind of the evidence. */
+/* The request of the preview: the target, the kind of the evidence, and the
+ * digest of the reviews that the person sees in the report. */
 void cp_upgrade_request_digest(const CpPreviewTool *target,
-                               CpEvidenceKind evidence,
+                               CpEvidenceKind evidence, const char *reviews,
                                char out[CP_SHA256_CAP]);
 
 /* copperline-upgrade.json */

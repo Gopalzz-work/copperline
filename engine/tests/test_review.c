@@ -2,8 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/platform/platform.h"
+#include "../src/project_tx.h"
 #include "../src/review.h"
+#include "../src/review_affected.h"
 #include "../src/text.h"
+#include "../src/tx_cli.h"
 
 /* The matrix, the staleness and the authority of a review. The test has its own
  * model of the review file, and it states what each change must do. */
@@ -108,14 +111,19 @@ static const char *numbered(const char *prefix, size_t number, // NOLINT(bugpron
     return names[turn];
 }
 
-static void write_toolchain(const char *version)
+static void write_toolchain_to(const char *file, const char *version) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpText out;
     cp_text_init(&out, text_buffer, sizeof text_buffer);
     cp_text_add(&out, "{\"schema\":\"copperline.toolchain.v1\",\"adapter\":\"kicad\",\"profile_id\":\"kicad-10\",\"build\":{\"version\":\"");
     cp_text_add(&out, version);
     cp_text_add(&out, "\",\"commit\":\"e432beac2668303194ba2040274f9e5efe773fc0\"},\"libraries\":{\"symbols\":{\"fingerprint\":\"fnv1a64:017782bc0b8fe57c\"},\"footprints\":{\"fingerprint\":\"fnv1a64:ac4e8c6b11d70a54\"}}}");
-    write_file("amp/copperline-toolchain.json", text_buffer);
+    write_file(file, text_buffer);
+}
+
+static void write_toolchain(const char *version)
+{
+    write_toolchain_to("amp/copperline-toolchain.json", version);
 }
 
 /* One requirement for each limit text: "R0", "R1" and so on. */
@@ -898,11 +906,12 @@ static void test_transaction(void)
 
 static void test_find(void)
 {
-    static char files[CP_REVIEW_MAX_FILES][CP_PATH_CAP];
+    static CpReviewFound files[CP_REVIEW_MAX_FILES];
     char project[CP_PATH_CAP];
     char file[CP_PATH_CAP];
     char directory[CP_PATH_CAP];
     size_t count = 0U;
+    CpReviewReopening reopening;
     CpError error;
     start();
     cp_error_clear(&error);
@@ -912,24 +921,42 @@ static void test_find(void)
     write_file("c.review.json", "{\"project\":7}");
     write_file("d.review.json", "{\"project\":\"amp\"}");
     check((bool)(cp_review_find(project, files, &count, &error) && count == 2U
-                 && cp_text_is(files[0], file)), "find", "two");
-    write_file("b.review.json", "{\"project\":");
-    check((bool)(!cp_review_find(project, files, &count, &error)
-                 && cp_text_is(error.reason, "invalid_review")), "find",
+                 && cp_text_is(files[0].path, file)
+                 && files[0].problem[0] == '\0' && files[1].problem[0] == '\0'),
+          "find", "two");
+    /* A file that can name each project is last, and it hides no other one. */
+    write_file("a.review.json", "{\"project\":");
+    check((bool)(cp_review_find(project, files, &count, &error) && count == 3U
+                 && cp_text_is(files[0].path, file)
+                 && cp_text_is(files[2].problem, "invalid_review")), "find",
           "a file that can name each project");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        write_file(numbered("a", i, ".review.json"), "{");
+    }
+    check((bool)(!cp_review_find(project, files, &count, &error)
+                 && count == (size_t)CP_REVIEW_MAX_FILES
+                 && cp_text_is(error.reason, "limit_exceeded")
+                 && cp_text_is(files[0].path, file)
+                 && files[1].problem[0] == '\0'
+                 && files[2].problem[0] != '\0'), "find", "too many");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        remove_file(numbered("a", i, ".review.json"));
+    }
+    remove_file("a.review.json");
     remove_file("b.review.json");
     remove_file("c.review.json");
     remove_file("d.review.json");
     cp_error_clear(&error);
     /* Without a decision, there is no record. */
-    check((bool)(cp_review_reopen_all(file, "recovery", &error)
+    check((bool)(cp_review_reopen_all(file, "recovery", &reopening, &error)
+                 && reopening.earlier == 0U && reopening.added == 0U
                  && cp_decision_directory(file, directory)
                  && cp_platform_entry_kind(directory) == CP_ENTRY_NONE),
           "reopen", "no decision");
     decide(CP_DECISION_APPROVE, NULL, NULL);
     decide(CP_DECISION_WAIVE, "R1/nominal/sim:a/b", "2999-12-31");
     decide(CP_DECISION_REOPEN, "model", NULL);
-    check(cp_review_reopen_all(file, "recovery", &error), "reopen",
+    check(cp_review_reopen_all(file, "recovery", &reopening, &error), "reopen",
           error.message);
     read_good("reopened");
     const CpDecision *added = &review.log.entries[3].decision;
@@ -940,13 +967,314 @@ static void test_find(void)
         expect_item(review.items[i].id, CP_ITEM_PENDING, "reopen");
     }
     /* Nothing is left to reopen. */
-    check(cp_review_reopen_all(file, "recovery", &error), "reopen", "again");
+    check(cp_review_reopen_all(file, "recovery", &reopening, &error), "reopen", "again");
     read_good("again");
-    check((bool)(review.log.count == 4U), "reopen", "no second record");
+    check((bool)(review.log.count == 4U && reopening.earlier == 4U
+                 && reopening.added == 0U), "reopen", "no second record");
     write_file("amp.decisions/0009.json", "{}");
-    check((bool)(!cp_review_reopen_all(file, "recovery", &error)
+    check((bool)(!cp_review_reopen_all(file, "recovery", &reopening, &error)
                  && cp_text_is(error.reason, "history_damaged")), "reopen",
           "damaged");
+}
+
+/* A change of the project, before it is there. The directory "next" has the
+ * changed files. */
+
+static CpAffected affected; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void write_next(const char *sheet, const char *version) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    write_file("next/amp.kicad_pro", "{}");
+    write_file("next/amp.kicad_sch", sheet);
+    write_toolchain_to("next/copperline-toolchain.json", version);
+}
+
+static void find_affected(bool proved, const char *label)
+{
+    char project[CP_PATH_CAP];
+    char next[CP_PATH_CAP];
+    const CpAuthoritySource source = {answer, &proved};
+    path_of("amp", project);
+    path_of("next", next);
+    cp_review_affected(project, next, &source, &affected);
+    check((bool)(affected.review_count > 0U && affected.digest[0] != '\0'),
+          label, "no review");
+}
+
+static const CpAffectedEntry *entry_of(const char *id, bool decision)
+{
+    for (size_t i = 0U; i < affected.reviews[0].count; ++i) {
+        const CpAffectedEntry *entry =
+            &affected.entries[affected.reviews[0].first + i];
+        if (cp_text_is(entry->id, id)
+            && (entry->sequence > 0U) == decision) {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+/* Each decision of obsolete, and each result, has this effect, and each other
+ * one is unchanged. The names are between spaces. */
+static void expect_effect(const char *decisions, const char *results, // NOLINT(bugprone-easily-swappable-parameters)
+                          CpEffect effect, const char *label)
+{
+    for (size_t i = 0U; i < affected.reviews[0].count; ++i) {
+        const CpAffectedEntry *entry =
+            &affected.entries[affected.reviews[0].first + i];
+        char name[CP_REVIEW_KEY_CAP + 4];
+        CpText out;
+        cp_text_init(&out, name, sizeof name);
+        cp_text_char(&out, ' ');
+        cp_text_add(&out, entry->id);
+        cp_text_char(&out, ' ');
+        const bool named = (bool)(strstr(entry->sequence > 0U
+            ? decisions : results, name) != NULL);
+        check((bool)(entry->effect == (named ? effect : CP_EFFECT_UNCHANGED)),
+              label, entry->id);
+    }
+}
+
+#define KEY(id) " " id "/nominal/sim:a/b "
+
+static void test_affected(void)
+{
+    start();
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    decide(CP_DECISION_WAIVE, "R7/nominal/sim:a/b", "2999-12-31");
+    write_next("(kicad_sch 1)", "10.0.8");
+    find_affected(true, "same");
+    check((bool)(affected.review_count == 1U && affected.entry_count == 14U
+                 && cp_text_is(affected.reviews[0].file, "amp.review.json")
+                 && affected.reviews[0].problem[0] == '\0'
+                 && !affected.reviews[0].design_changed
+                 && !affected.reviews[0].toolchain_changed), "affected",
+          "same");
+    expect_effect("", "", CP_EFFECT_OBSOLETE, "same");
+    /* Another patch: only the decisions that use the toolchain. */
+    write_next("(kicad_sch 1)", "10.0.9");
+    find_affected(true, "patch");
+    expect_effect(" tools schematic ", KEY("R2"), CP_EFFECT_OBSOLETE, "patch");
+    check((bool)(!affected.reviews[0].design_changed
+                 && affected.reviews[0].toolchain_changed
+                 && cp_review_affected_count(&affected, CP_EFFECT_OBSOLETE)
+                    == 2U), "affected", "patch");
+    /* The model item has a row that uses the design. */
+    write_next("x", "10.0.8");
+    find_affected(true, "design");
+    expect_effect(" model schematic ", KEY("R0") KEY("R5"), CP_EFFECT_OBSOLETE,
+                  "design");
+    check((bool)(affected.reviews[0].design_changed
+                 && !affected.reviews[0].toolchain_changed), "affected",
+          "design");
+    /* The calculation is no change: the approval is as it was. */
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("affected");
+    check(review.approved, "affected", "the review itself");
+    /* A waiver for one manifest does not go to another one. */
+    decide(CP_DECISION_WAIVE, "R7/nominal/sim:a/b", "revision");
+    find_affected(true, "revision");
+    expect_effect(" model schematic " KEY("R7"), KEY("R0") KEY("R5"),
+                  CP_EFFECT_OBSOLETE, "revision");
+    /* A record without a proof is in the list, and it says so. */
+    find_affected(false, "no proof");
+    const CpAffectedEntry *entry = entry_of("model", true);
+    check((bool)(entry != NULL && !entry->proved && entry->sequence == 3U
+                 && entry->effect == CP_EFFECT_OBSOLETE), "affected",
+          "no proof");
+    /* An open item has no decision. */
+    decide(CP_DECISION_REOPEN, "model", NULL);
+    find_affected(true, "reopened");
+    entry = entry_of("tools", true);
+    check((bool)(entry_of("model", true) == NULL && entry != NULL
+                 && entry->proved && entry->action == CP_DECISION_APPROVE),
+          "affected", "reopened");
+    find_affected(false, "reopened");
+    check((bool)(entry_of("model", true) == NULL), "affected",
+          "reopened without a proof");
+}
+
+/* The change puts the approved files back. */
+static void test_affected_again(void)
+{
+    start();
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    write_file("amp/amp.kicad_sch", "x");
+    write_next("(kicad_sch 1)", "10.0.8");
+    find_affected(true, "again");
+    expect_effect(" model schematic ", KEY("R0") KEY("R5"),
+                  CP_EFFECT_CURRENT_AGAIN, "again");
+    write_next("y", "10.0.8");
+    find_affected(true, "not current");
+    expect_effect(" model schematic ", KEY("R0") KEY("R5"),
+                  CP_EFFECT_NOT_CURRENT, "not current");
+}
+
+static void digest_changes(char last[CP_SHA256_CAP], bool changes,
+                           const char *label)
+{
+    find_affected(false, label);
+    check((bool)(changes == !cp_text_is(last, affected.digest)), "digest",
+          label);
+    (void)cp_copy(last, CP_SHA256_CAP, affected.digest);
+}
+
+/* The digest covers everything that the list depends on. */
+static void test_affected_digest(void)
+{
+    char last[CP_SHA256_CAP] = {0};
+    start();
+    write_next("x", "10.0.8");
+    digest_changes(last, true, "first");
+    digest_changes(last, false, "same");
+    decide(CP_DECISION_APPROVE, "part", NULL);
+    digest_changes(last, true, "decision");
+    decide(CP_DECISION_REJECT, "part", NULL);
+    digest_changes(last, true, "second decision");
+    write_file("e5.json", "x");
+    digest_changes(last, true, "evidence");
+    write_file("b.review.json", "{\"project\":\"other\"}");
+    digest_changes(last, false, "other project");
+    write_file("b.review.json", "{");
+    digest_changes(last, true, "unreadable");
+    check((bool)(affected.review_count == 2U
+                 && affected.reviews[0].problem[0] == '\0'
+                 && affected.reviews[0].count > 0U
+                 && cp_text_is(affected.reviews[1].problem, "invalid_review")
+                 && affected.reviews[1].count == 0U), "affected",
+          "unreadable");
+    write_file("b.review.json", "{ ");
+    digest_changes(last, true, "unreadable with other bytes");
+    write_file("b.review.json", "{\"project\":\"amp\"}");
+    digest_changes(last, true, "not complete");
+    check(cp_text_is(affected.reviews[1].problem, "invalid_review"), "affected",
+          affected.reviews[1].problem);
+    remove_file("b.review.json");
+    digest_changes(last, true, "removed");
+    write_file("amp.decisions/0009.json", "{}");
+    digest_changes(last, true, "damaged");
+    check((bool)(affected.review_count == 1U && affected.entry_count == 0U
+                 && cp_text_is(affected.reviews[0].problem,
+                               "history_damaged")), "affected", "damaged");
+    remove_file("amp.decisions/0009.json");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        write_file(numbered("a", i, ".review.json"), "{");
+    }
+    digest_changes(last, true, "too many");
+    check((bool)(affected.review_count == (size_t)CP_REVIEW_MAX_FILES + 1U
+                 && affected.reviews[0].problem[0] == '\0'
+                 && affected.reviews[CP_REVIEW_MAX_FILES].file[0] == '\0'
+                 && cp_text_is(affected.reviews[CP_REVIEW_MAX_FILES].problem,
+                               "limit_exceeded")), "affected", "too many");
+    for (size_t i = 0U; i < (size_t)CP_REVIEW_MAX_FILES; ++i) {
+        remove_file(numbered("a", i, ".review.json"));
+    }
+}
+
+static void test_affected_report(void)
+{
+    CpSink sink;
+    CpJsonWriter w;
+    CpText line;
+    char summary[CP_SUMMARY_CAP];
+    start();
+    decide(CP_DECISION_APPROVE, "tools", NULL);
+    write_next("(kicad_sch 1)", "10.0.9");
+    find_affected(false, "report");
+    cp_sink_buffer(&sink, text_buffer, sizeof text_buffer - 1U);
+    cp_json_write_init_sink(&w, &sink);
+    cp_json_write_array(&w, NULL);
+    cp_review_affected_write(&w, &affected);
+    cp_json_write_end(&w);
+    check(cp_json_write_finish(&w), "report", "write");
+    text_buffer[sink.len] = '\0';
+    check((bool)(strstr(text_buffer, "[{\"kind\":\"review\",\"result\":\"decisions_obsolete\",") == text_buffer
+                 && strstr(text_buffer, "\"review\":\"amp.review.json\",\"problem\":null,\"changed_inputs\":[\"toolchain\"],\"decisions\":[{\"id\":\"tools\",\"effect\":\"obsolete\",\"action\":\"approve\",\"record\":1,\"proved\":false}],\"results\":[{\"id\":\"R0/nominal/sim:a/b\",\"effect\":\"unchanged\"},") != NULL),
+          "report", text_buffer);
+    cp_text_init(&line, summary, sizeof summary);
+    cp_review_affected_summary(&affected, &line);
+    check(cp_text_is(summary, " Decisions of reviews that become obsolete: 1."),
+          "report", summary);
+    cp_text_init(&line, summary, sizeof summary);
+    cp_review_affected_summary(NULL, &line);
+    check((bool)(line.len == 0U), "report", "no list");
+}
+
+/* Approve the project, and change it with a transaction. */
+static void apply_next(const char *project, char name[CP_TX_NAME_CAP],
+                       CpTxView *view)
+{
+    static CpProjectFiles before;
+    static CpProjectFiles after;
+    static CpTxPlan plan;
+    char next[CP_PATH_CAP];
+    CpError error;
+    path_of("next", next);
+    decide(CP_DECISION_APPROVE, NULL, NULL);
+    read_good("undo");
+    check(review.approved, "undo", "approved");
+    write_next("x", "10.0.8");
+    cp_error_clear(&error);
+    check((bool)(cp_project_files_read(project, &before, &error)
+        && cp_project_files_read(next, &after, &error)
+        && cp_tx_plan(&before, &after, &plan, &error)
+        && cp_copy(plan.kind, sizeof plan.kind, "edit")
+        && cp_copy(plan.preview, sizeof plan.preview, after.digest)
+        && cp_tx_apply(project, next, &plan, name, &error)
+        && cp_tx_view(project, name, view, &error)), "undo", error.message);
+    read_good("applied");
+    check((bool)!review.approved, "undo", "applied");
+}
+
+static void undo_command(char *project, char *name, char *digest) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static CpContext context;
+    char tool[] = "copperline";
+    char command[] = "tx";
+    char checkpoint[] = "--checkpoint";
+    char recover[] = "--recover";
+    char *arguments[] = {tool, command, project, checkpoint, name, recover,
+                         digest};
+    FILE *out = tmpfile();
+    check((bool)(out != NULL
+                 && cp_tx_cli_run(7, arguments, &context, out) == 0
+                 && fclose(out) == 0), "undo", "command");
+}
+
+/* An undo puts the approved files back. */
+static void test_undo(void)
+{
+    static CpTxView view;
+    char project[CP_PATH_CAP];
+    char name[CP_TX_NAME_CAP];
+    char digest[CP_SHA256_CAP];
+    char state[CP_PATH_CAP];
+    CpDirIdentity identity;
+    CpError error;
+    start();
+    cp_error_clear(&error);
+    path_of("amp", project);
+    path_of("amp.copperline", state);
+    /* The files alone would give the old approval back. */
+    apply_next(project, name, &view);
+    (void)cp_copy(digest, sizeof digest, view.digest);
+    check(cp_tx_recover(project, name, digest, NULL, &view, &error), "undo",
+          error.message);
+    read_good("files");
+    check(review.approved, "undo", "files only");
+    /* The command reopens it first. */
+    apply_next(project, name, &view);
+    undo_command(project, name, view.digest);
+    read_good("undone");
+    const char *reason = review.log.entries[2].decision.reason;
+    check((bool)(!review.approved && review.log.count == 3U
+                 && strstr(reason, "checkpoint 0002") != NULL), "undo", reason);
+    for (size_t i = 0U; i < review.item_count; ++i) {
+        expect_item(review.items[i].id, CP_ITEM_PENDING, "undo");
+    }
+    check((bool)(cp_platform_dir_identity(state, &identity)
+                 && cp_platform_remove_owned_tree(state, &identity)), "undo",
+          "cleanup");
 }
 
 /* Property: a change of one input changes exactly the rows that used it, the
@@ -1041,6 +1369,50 @@ static void test_random(void)
     }
 }
 
+/* Property: the list before a change says exactly what the digests of the
+ * review say after it. */
+static void test_affected_random(void)
+{
+    static Model model;
+    uint32_t seed = 2025U;
+    for (unsigned round = 0U; round < 40U && failures == 0; ++round) {
+        const char *label = numbered("affected ", round, "");
+        const bool design = (bool)(next_random(&seed) % 3U != 0U);
+        const char *version = !design || next_random(&seed) % 2U == 0U
+            ? "10.0.9" : "10.0.8";
+        random_model(&seed, &model);
+        clear_history();
+        write_project();
+        write_requirements(base_requirements, 8U);
+        write_inputs(&model);
+        record_hashes(&model);
+        save_digests();
+        decide(CP_DECISION_APPROVE, NULL, NULL);
+        write_next(design ? "x" : "(kicad_sch 1)", version);
+        find_affected(true, label);
+        write_file("amp/amp.kicad_sch", design ? "x" : "(kicad_sch 1)");
+        write_toolchain(version);
+        read_good(label);
+        for (size_t i = 0U; i < review.item_count; ++i) {
+            const CpAffectedEntry *entry = entry_of(review.items[i].id, true);
+            const bool same = cp_text_is(old_items[i], review.items[i].digest);
+            check((bool)(entry != NULL && entry->effect == (same
+                             ? CP_EFFECT_UNCHANGED : CP_EFFECT_OBSOLETE)
+                         && same == (review.items[i].state
+                                     != CP_ITEM_SUPERSEDED)), label,
+                  review.items[i].id);
+        }
+        for (size_t i = 0U; i < review.row_count; ++i) {
+            const CpAffectedEntry *entry = entry_of(review.rows[i].key, false);
+            check((bool)(entry != NULL
+                         && (entry->effect == CP_EFFECT_UNCHANGED)
+                            == cp_text_is(old_rows[i],
+                                          review.rows[i].digest)), label,
+                  review.rows[i].key);
+        }
+    }
+}
+
 static bool make_root(void)
 {
     char temporary[CP_PATH_CAP];
@@ -1055,8 +1427,12 @@ static bool make_root(void)
         return false;
     }
     path_of("amp", path);
-    return (bool)(cp_platform_mkdir(root) == CP_DIR_OK
-                  && cp_platform_mkdir(path) == CP_DIR_OK);
+    if (cp_platform_mkdir(root) != CP_DIR_OK
+        || cp_platform_mkdir(path) != CP_DIR_OK) {
+        return false;
+    }
+    path_of("next", path);
+    return (bool)(cp_platform_mkdir(path) == CP_DIR_OK);
 }
 
 int main(void)
@@ -1077,7 +1453,13 @@ int main(void)
     test_format();
     test_transaction();
     test_find();
+    test_affected();
+    test_affected_again();
+    test_affected_digest();
+    test_affected_report();
+    test_undo();
     test_random();
+    test_affected_random();
     check((bool)(cp_platform_dir_identity(root, &identity)
                  && cp_platform_remove_owned_tree(root, &identity)), "cleanup",
           root);

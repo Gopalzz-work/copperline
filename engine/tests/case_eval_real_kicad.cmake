@@ -5,6 +5,7 @@ set(real_case "eval-real-kicad")
 # One evaluation starts KiCad for each side, so a busy machine needs longer.
 set(CP_RUN_TIMEOUT 120)
 include("${SCRIPTS}/schematic_real_helpers.cmake" NO_POLICY_SCOPE)
+include("${SCRIPTS}/review_helpers.cmake" NO_POLICY_SCOPE)
 set(before "${base}/before")
 set(new "${base}/new")
 set(project "${base}/project")
@@ -75,7 +76,11 @@ set(from_plan --baseline "${before}" --proposed "${new}")
 
 # H4: only the sheet of the changed channel and the record of the plan change.
 file(COPY "${before}/" DESTINATION "${project}")
+cp_review_place("${base}" amp project)
+cp_review_decide("${base}/amp.review.json" approve part-u1 schematic)
 evaluate("H4" 0 ready_for_confirmation ${from_plan} --scope "${right}:R301")
+cp_review_effects(found "${out}" 0 decisions)
+cp_assert_eq("${found}" "part-u1=unchanged;schematic=obsolete" "H4: review")
 cp_json_length("${out}" count changed_files)
 cp_assert_eq("${count}" "2" "H4: changed files")
 cp_json_assert_eq("${out}" "copperline-schematic.json" "H4" changed_files 0

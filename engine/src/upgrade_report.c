@@ -144,6 +144,7 @@ static void add_preview(const CpUpgrade *u, CpText *out)
         cp_text_add(out, " The project has no recorded KiCad, so the comparison is only with the target.");
     }
     add_missing_evidence(u, out);
+    cp_review_affected_summary(&u->affected, out);
 }
 
 static void add_success(const CpUpgrade *u, CpText *out)
@@ -355,6 +356,7 @@ static void write_approvals(CpJsonWriter *w, const CpUpgrade *u)
         cp_json_write_text(w, "message", approvals[i].message);
         cp_json_write_end(w);
     }
+    cp_review_affected_write(w, &u->affected);
     cp_json_write_end(w);
     cp_json_write_array(w, "not_checked");
     for (size_t i = 0U; i < sizeof limits / sizeof limits[0]; ++i) {

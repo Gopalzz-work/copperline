@@ -8,6 +8,7 @@
 #include "preview_binding.h"
 #include "project_files.h"
 #include "project_tx.h"
+#include "review_affected.h"
 #include "sheet_merge.h"
 
 /* Preview a change of a KiCad project against the accepted baseline and the
@@ -169,6 +170,8 @@ typedef struct {
     bool compared;
     bool findings_read;
     size_t open_decisions;
+    /* What the change means for the reviews next to the project. */
+    CpAffected affected;
     CpEvalState state;
     char block_reason[40];
     char summary[CP_SUMMARY_CAP];

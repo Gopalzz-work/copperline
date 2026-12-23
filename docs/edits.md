@@ -10,7 +10,7 @@ copperline eval <project> --apply <digest>
 
 Each preview command also accepts `--preview <new-directory>`. `--apply` then needs the same option.
 
-**An applied change is a draft.** It is not an approval, and it carries no earlier approval over. The digest does not show who confirmed the preview.
+**An applied change is a draft.** It is not an approval, and it carries no earlier approval over (`approvals_carried_over` is always `false`). The digest does not show who confirmed the preview.
 
 ## Change one part
 
@@ -132,6 +132,14 @@ If you decided about a wire, a symbol or a complete file, a pin can also have th
 
 `findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at different labels in each run. Copperline shows such a pair as one unchanged finding.
 
+### Reviews
+
+`affected_approvals` has one object for each review next to the project, with the decisions and results that the change makes obsolete and those that stay ([format](review.md#affected-decisions)). `summary` has the number of the obsolete decisions. The list is `null` if the command stopped before it.
+
+The apply adds no record to a review, because the changed files have other digests. It does not read the reviews again: `copperline review` shows their state after it. The undo of the checkpoint [reopens each decision](transactions.md#reviews), so the old files do not get their old approval back.
+
+An edit that puts approved files back is different. These are the exact bytes that the person approved, so the approval applies again. The list shows it as `current_again`.
+
 ## What is not checked
 
 `outstanding_checks` lists it. A preview does not examine if texts overlap, and it does not calculate voltages, power or temperatures. Run `copperline check schematic` and `copperline check requirements` on the changed project. If the project has a board, update the board from the schematic in KiCad.
@@ -145,5 +153,5 @@ The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 10
 | Test | Contents |
 | --- | --- |
 | `unit_eval` | The nets that two changes together give, the pairs of findings and the next command |
-| `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, and an apply that stops at each step with its recovery |
+| `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, an apply that stops at each step with its recovery, and the decisions of two reviews before the change, after it and after its undo |
 | `installed_eval_real_kicad` | KiCad 10: a moved channel, a note, a field, a reference and a fitted state stay after a regeneration (H3), and one value in one of two similar channels changes one sheet only (H4) |

@@ -153,7 +153,7 @@ bool cp_upgrade_write_file(CpUpgrade *u, const char *directory,
 }
 
 void cp_upgrade_request_digest(const CpPreviewTool *target,
-                               CpEvidenceKind evidence,
+                               CpEvidenceKind evidence, const char *reviews,
                                char out[CP_SHA256_CAP])
 {
     static const char *const kinds[] = {"no evidence", "recorded toolchain",
@@ -164,6 +164,7 @@ void cp_upgrade_request_digest(const CpPreviewTool *target,
     cp_sha256_line(&hash, target->version);
     cp_sha256_line(&hash, target->commit);
     cp_sha256_line(&hash, kinds[evidence]);
+    cp_sha256_line(&hash, reviews);
     cp_sha256_final(&hash, out);
 }
 
@@ -418,7 +419,8 @@ static bool store_binding(CpUpgrade *u)
             || !cp_project_file_hash(u->preview, path, b->baseline))) {
         return io_failed(u, "The evidence cannot be read again.");
     }
-    cp_upgrade_request_digest(&b->target_tool, u->evidence, b->request);
+    cp_upgrade_request_digest(&b->target_tool, u->evidence,
+                              u->affected.digest, b->request);
     if (!store_report(u)) {
         return false;
     }
@@ -534,6 +536,7 @@ static bool check_boards(CpUpgrade *u)
 
 static bool fill_preview(CpUpgrade *u)
 {
+    char staged[CP_PATH_CAP];
     CP_UPGRADE_STOP("started");
     if (!find_evidence(u)) {
         return false;
@@ -543,7 +546,11 @@ static bool fill_preview(CpUpgrade *u)
     CP_UPGRADE_STOP("staged");
     good = (bool)(good && compare(u) && files_stay(u));
     cp_toolchain_pin(NULL);
-    return (bool)(good && store_binding(u));
+    if (!good || !cp_path_join(staged, u->preview, CP_PREVIEW_PROJECT)) {
+        return false;
+    }
+    cp_review_affected(u->directory, staged, NULL, &u->affected);
+    return store_binding(u);
 }
 
 static void set_status(CpUpgrade *u)

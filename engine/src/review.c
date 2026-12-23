@@ -65,10 +65,10 @@ bool cp_review_resolve(const CpReview *review, const char *path, // NOLINT(bugpr
     return true;
 }
 
-static bool read_text_file(CpReview *review, const char *path, size_t cap,
-                           size_t *length)
+static bool read_text_file(CpReview *review, const char *root, // NOLINT(bugprone-easily-swappable-parameters)
+                           const char *path, size_t cap, size_t *length)
 {
-    const CpReadStatus status = cp_project_read_bounded(review->root, path,
+    const CpReadStatus status = cp_project_read_bounded(root, path,
         file_text, cap, length);
     if (status == CP_READ_OK) {
         return true;
@@ -130,12 +130,11 @@ static bool find_project(CpReview *review, const char *name)
 }
 
 /* The files of the design. The two records of the toolchain are not in it. */
-static bool hash_design(CpReview *review)
+static bool hash_design(CpReview *review, const char *directory)
 {
     CpSha256 hash;
     bool found = false;
-    if (!cp_project_files_read(review->project, &project_files,
-                               &review->error)) {
+    if (!cp_project_files_read(directory, &project_files, &review->error)) {
         return false;
     }
     cp_sha256_init(&hash);
@@ -155,7 +154,7 @@ static bool hash_design(CpReview *review)
 }
 
 /* The path stays empty for a project without a record. */
-static bool hash_toolchain(CpReview *review)
+static bool hash_toolchain(CpReview *review, const char *directory)
 {
     CpReviewInput *input = &review->inputs[CP_REVIEW_IN_TOOLCHAIN];
     RecordedProfile profile;
@@ -167,9 +166,9 @@ static bool hash_toolchain(CpReview *review)
     cp_sha256_init(&hash);
     cp_sha256_line(&hash, recorded ? "toolchain" : "toolchain absent");
     if (recorded) {
-        if (!cp_path_join(path, review->project, RECORD_NAME)
-            || !read_text_file(review, path, (size_t)CP_MAX_PROFILE_BYTES,
-                               &length)
+        if (!cp_path_join(path, directory, RECORD_NAME)
+            || !read_text_file(review, directory, path,
+                               (size_t)CP_MAX_PROFILE_BYTES, &length)
             || !cp_recorded_profile_parse(file_text, length, &profile,
                                           &review->error)
             || !cp_copy(input->path, sizeof input->path,
@@ -202,8 +201,8 @@ static bool read_requirements(CpReview *review)
         return refuse(review, "missing_file",
                       "The requirements file does not exist.", input->path);
     }
-    if (!read_text_file(review, path, (size_t)CP_REQ_JSON_MAX_BYTES,
-                        &length)) {
+    if (!read_text_file(review, review->root, path,
+                        (size_t)CP_REQ_JSON_MAX_BYTES, &length)) {
         return false;
     }
     hash_text(file_text, length, input->hash);
@@ -271,21 +270,24 @@ static bool read_history(CpReview *review, const CpAuthoritySource *source)
                                 &review->error);
 }
 
-static bool read_all(const char *path, const CpAuthoritySource *source,
-                     CpReview *review)
+/* design is NULL for the files of the project itself. */
+static bool read_all(const char *path, const char *design, // NOLINT(bugprone-easily-swappable-parameters)
+                     const CpAuthoritySource *source, CpReview *review)
 {
     size_t length = 0U;
     if (!find_file(review, path)
-        || !read_text_file(review, review->file, (size_t)CP_REVIEW_MAX_BYTES,
-                           &length)) {
+        || !read_text_file(review, review->root, review->file,
+                           (size_t)CP_REVIEW_MAX_BYTES, &length)) {
         return false;
     }
     hash_text(file_text, length, review->file_hash);
     if (!cp_review_parse(file_text, length, review, &review_file,
                          &review->error)
         || !find_project(review, review_file.project)
-        || !read_requirements(review) || !hash_design(review)
-        || !hash_toolchain(review) || !hash_inputs(review)
+        || !read_requirements(review)
+        || !hash_design(review, design != NULL ? design : review->project)
+        || !hash_toolchain(review, design != NULL ? design : review->project)
+        || !hash_inputs(review)
         || !cp_review_make_rows(review, &review_file)
         || !read_history(review, source)) {
         return false;
@@ -295,14 +297,14 @@ static bool read_all(const char *path, const CpAuthoritySource *source,
     return true;
 }
 
-bool cp_review_read(const char *path, const CpAuthoritySource *source,
-                    CpReview *review)
+bool cp_review_read_with(const char *path, const char *design, // NOLINT(bugprone-easily-swappable-parameters)
+                         const CpAuthoritySource *source, CpReview *review)
 {
     if (review == NULL) {
         return false;
     }
     reset(review);
-    if (path != NULL && read_all(path, source, review)) {
+    if (path != NULL && read_all(path, design, source, review)) {
         return true;
     }
     if (review->error.status == CP_STATUS_OK) {
@@ -316,4 +318,10 @@ bool cp_review_read(const char *path, const CpAuthoritySource *source,
     review->manifest[0] = '\0';
     review->approved = false;
     return false;
+}
+
+bool cp_review_read(const char *path, const CpAuthoritySource *source,
+                    CpReview *review)
+{
+    return cp_review_read_with(path, NULL, source, review);
 }

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include "../src/eval.h"
 #include "../src/text.h"
 
@@ -196,12 +197,34 @@ static void test_members(void)
     check((bool)(cp_eval_plan_member(&item) == NULL), "member", "position");
 }
 
+/* A list that was not calculated is null, and not empty. */
+static void test_reviews(void)
+{
+    static char text[262144];
+    CpSink sink;
+    cp_error_clear(&eval.error);
+    (void)cp_copy(eval.project, sizeof eval.project, "amp");
+    for (unsigned round = 0U; round < 2U; ++round) {
+        cp_sink_buffer(&sink, text, sizeof text - 1U);
+        check(cp_eval_report(&eval, true, &sink), "reviews", "write");
+        text[sink.len] = '\0';
+        check((bool)(strstr(text, "\"approvals_carried_over\":false") != NULL
+                     && strstr(text, round == 0U
+                               ? "\"affected_approvals\":null"
+                               : "\"affected_approvals\":[]") != NULL),
+              "reviews", text);
+        (void)cp_copy(eval.affected.digest, sizeof eval.affected.digest, "0");
+    }
+    eval.affected.digest[0] = '\0';
+}
+
 int main(void)
 {
     test_nets();
     test_findings();
     test_next();
     test_members();
+    test_reviews();
     if (failures > 0) {
         return 1;
     }
