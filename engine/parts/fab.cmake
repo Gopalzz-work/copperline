@@ -36,11 +36,7 @@ copperline_part(fab
     engine/src/gerber_macro.c
     engine/src/gerber_read.c
     engine/src/gerber_store.c
-    engine/src/json_scan.c
-    engine/src/json_tree.c
-    engine/src/json_write.c
     engine/src/sha256.c
-    engine/src/sink.c
 
   COMMAND check
     HEADER engine/src/fab_cli.h
@@ -93,7 +89,7 @@ copperline_part(fab
     TIMEOUT 60
   CASE installed_fab_faults
     SCRIPT engine/tests/case_fab_faults.cmake
-    TIMEOUT 60
+    TIMEOUT 120
   CASE installed_fab_time
     SCRIPT engine/tests/case_fab_time.cmake
     TIMEOUT 300

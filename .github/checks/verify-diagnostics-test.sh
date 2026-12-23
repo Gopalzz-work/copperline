@@ -58,16 +58,21 @@ cat > "$stub_dir/stub-c-cpp.sh" <<'STUB'
 set -euo pipefail
 
 mode="${VERIFY_PROPERTY_MODE:?}"
+# verify.sh runs the checker one time for each part of the tests.
+part="${COPPERLINE_TEST_PART:?}"
 logdir="${VERIFY_PROPERTY_LOGDIR:?}"
 expected="${logdir}/expected-local.json"
 normal_log="${logdir}/normal.log"
-test_log="${logdir}/test.log"
+test_log="${logdir}/test-${part}.log"
 test_detail="${VERIFY_PROPERTY_TEST_DETAIL:-Check tool, log or timeout: ctest}"
 required_cases=(production_install production_cleanup unit_path_join \
-  installed_inspect_synthetic installed_tested_builds \
   unit_profile_data fuzz_replay unit_coverage_gate unit_junit_check \
   unit_qualification_gate unit_workflow_policy unit_script_policy \
-  installed_qualification installed_input_preservation \
+  unit_test_parts \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract \
+  installed_qualification installed_inspect_synthetic installed_circuit_json \
+  installed_tested_builds installed_input_preservation \
   installed_s6_missing_cli installed_s6_unsupported_version \
   installed_s6_missing_symbols installed_s6_missing_footprints \
   installed_s6_unreadable_libraries installed_k1_recorded_selection \
@@ -76,8 +81,29 @@ required_cases=(production_install production_cleanup unit_path_join \
   installed_external_tool_failure installed_subprocess_capture \
   installed_temp_confinement installed_settings installed_real_kicad \
   installed_roundtrip_synthetic installed_roundtrip_upgrade_synthetic \
-  installed_roundtrip_real_kicad unit_cmake_config \
-  installed_posix_descriptors unit_posix_faults)
+  installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_unicode_texts installed_unicode_texts_real_kicad \
+  installed_roundtrip_integrity \
+  unit_cmake_config \
+  installed_posix_descriptors unit_posix_faults \
+  installed_requirements_cli unit_json_scan unit_requirements \
+  unit_requirements_json unit_requirements_operation \
+  unit_requirements_cli unit_requirements_fixtures \
+  unit_requirements_operation_fixtures \
+  unit_part_record unit_part_library installed_part_evidence \
+  installed_part_review installed_real_part_evidence \
+  unit_mcp unit_mcp_server installed_mcp \
+  installed_mcp_session unit_stock installed_stock \
+  unit_reference installed_reference installed_reference_parts \
+  installed_reference_review \
+  unit_part_import installed_part_import \
+  unit_schematic unit_schematic_read unit_schematic_random \
+  unit_schematic_layout unit_schematic_path \
+  installed_schematic installed_schematic_review \
+  installed_schematic_real_kicad installed_schematic_real_local
+  installed_schematic_real_numbers installed_schematic_real_detail \
+  unit_relayout installed_relayout installed_relayout_real_kicad)
 
 write_report() {
   local ok="$1" test_status="$2" detail="$3" test_path="$4" normal_path="$5"
@@ -91,7 +117,7 @@ write_report() {
       ok: $ok,
       results: [
         {name: "normal", status: "PASS", required: true,
-         detail: "17 source entries", log: $normal_path},
+         detail: "22 source entries", log: $normal_path},
         {name: "TEST", status: $status, required: true,
          detail: $detail, log: $test_path},
         {name: "GITHUB-HOSTED", status: "SKIPPED", required: false,
@@ -104,7 +130,30 @@ write_pass_logs() {
   : > "$normal_log"
   local src
   for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-    json_parse.c report.c text.c platform/win32.c platform/posix.c \
+    json_parse.c json_scan.c circuit_json.c circuit_graph.c circuit_values.c \
+    circuit_inspect.c circuit_report.c report.c text.c roundtrip.c \
+    requirements.c requirements_units.c requirements_eval.c \
+    requirements_trace.c requirements_json.c requirements_operation.c \
+    requirements_report.c requirements_cli.c \
+    json_tree.c json_write.c part_record.c part_check.c kicad_library.c \
+    part_match.c part_binding.c part_search.c part_resolve.c \
+    part_report.c part_cli.c requirements_input.c sink.c \
+    mcp_message.c mcp_path.c mcp_tools.c mcp_run.c mcp_result.c \
+    mcp_server.c mcp_cli.c stock_time.c stock_record.c stock_live.c \
+    stock_check.c stock_report.c stock_cli.c \
+    reference_math.c reference_json.c reference_pattern.c \
+    reference_design.c reference_check.c reference_binding.c \
+    reference_run.c reference_report.c reference_circuit.c \
+    reference_cli.c \
+    part_import_input.c part_import_convert.c part_import_compare.c \
+    part_import.c part_import_report.c part_import_cli.c \
+    uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c schem_model.c symbol_children.c schem_define.c schem_source.c \
+    schem_generate.c schem_body.c schem_arrange.c schem_layout.c schem_layout_plan.c schem_layout_simple.c schem_layout_detail.c schem_layout_bank.c schem_layout_flow.c schem_layout_route.c schem_layout_side.c schem_layout_path.c schem_layout_check.c schem_write.c sheet_read.c sheet_nets.c \
+    schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c schem_files.c schem_report.c \
+    schem_cli.c sexpr_walk.c \
+    relayout_map.c relayout_blocks.c relayout_groups.c relayout_place.c relayout_files.c relayout_report.c relayout_run.c relayout_cli.c \
+    platform/interrupt.c \
+    platform/list_common.c platform/win32.c platform/posix.c \
     extra_01.c extra_02.c extra_03.c extra_04.c extra_05.c extra_06.c \
     extra_07.c; do
     printf 'engine/src/%s\n' "$src" >> "$normal_log"
@@ -115,6 +164,13 @@ write_pass_logs() {
   : > "$test_log"
   local i=1 name
   for name in "${required_cases[@]}"; do
+    # Each part has its own cases. The fixture cases are in both parts.
+    case "$name" in
+      production_install|production_cleanup) ;;
+      *_real_*) [[ "$part" == real-kicad ]] || continue ;;
+      *) [[ "$part" == other ]] || continue ;;
+    esac
+    [[ "$name" != "${VERIFY_PROPERTY_LOST_CASE:-}" ]] || continue
     printf 'Test #%d: %s ..........................   Passed 0.01 sec\n' \
       "$i" "$name" >> "$test_log"
     i=$((i + 1))
@@ -131,7 +187,7 @@ case "$mode" in
     ;;
   pass)
     write_pass_logs
-    write_report true "PASS" "17 tests" "$test_log" "$normal_log"
+    write_report true "PASS" "39 tests" "$test_log" "$normal_log"
     cat "$expected"
     exit 0
     ;;
@@ -153,16 +209,22 @@ verify_cases="$tmp_root/verify-required-cases.txt"
 stub_cases="$tmp_root/stub-required-cases.txt"
 sed -n '/^required_cases=(/,/^done/p' "$base/.github/checks/verify.sh" \
   | tr ' ()\t' '\n\n\n\n' \
-  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$verify_cases" || true
+  | grep -E '^(production|installed|unit|circuit|json|fuzz)_[a-z0-9_]+$' | sort -u > "$verify_cases" || true
 sed -n '/^required_cases=(/,/^)/p' "$stub_dir/stub-c-cpp.sh" \
   | tr ' ()\t' '\n\n\n\n' \
-  | grep -E '^(production|installed|unit)_[a-z0-9_]+$' | sort -u > "$stub_cases" || true
+  | grep -E '^(production|installed|unit|circuit|json|fuzz)_[a-z0-9_]+$' | sort -u > "$stub_cases" || true
 if ! cmp -s "$verify_cases" "$stub_cases"; then
   diff -u "$verify_cases" "$stub_cases" >&2 || true
   fail "verify diagnostics stub required cases drifted from verify.sh"
 fi
 for case in installed_roundtrip_synthetic \
-  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad; do
+  installed_roundtrip_upgrade_synthetic installed_roundtrip_real_kicad \
+  installed_roundtrip_connectivity_real_kicad \
+  installed_roundtrip_shared_sheets installed_roundtrip_line_endings \
+  installed_unicode_texts installed_unicode_texts_real_kicad \
+  installed_roundtrip_integrity \
+  json_scan_unit circuit_json_focused circuit_json_inspect \
+  circuit_builder_contract installed_circuit_json; do
   grep -qx -- "$case" "$stub_cases" \
     || fail "verify diagnostics stub is missing mandatory case: $case"
 done
@@ -283,6 +345,70 @@ scenario_large() {
     "$size" "$diag_size"
 }
 
+# A large CTest log. The failure is far from both ends of the log, or the
+# checker stopped CTest during one test or during several tests that ran at the
+# same time. The diagnostics must name each of them.
+scenario_ctest() {
+  local kind="$1" copy="$tmp_root/ctest-$1" logdir="$tmp_root/ctest-$1-logs"
+  local log="$logdir/test.log" diag="$copy/evidence/local-diagnostics.log"
+  local diag_size
+  new_copy "$copy"
+  mkdir -p "$logdir"
+  awk -v kind="$kind" 'BEGIN {
+    s = "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+    for (i = 1; i <= 9; i++) {
+      printf "test %d\n      Start  %d: injected_case_%d\n\n", i, i, i
+      for (k = 1; k <= 60; k++) printf "%d: line %02d %s\n", i, k, s
+      if (kind == "stopped" && i == 9) exit
+      if (kind == "parallel" && (i == 3 || i == 7)) continue
+      if (kind == "parallel" && i == 9) exit
+      if (kind == "failed" && i == 5) {
+        printf "5: CI6-CAUSE-MARKER got 1\n"
+        printf "5/9 Test  #5: injected_case_5 ....***Failed   41.50 sec\n"
+      } else {
+        printf "%d/9 Test  #%d: injected_case_%d ....   Passed    %d.25 sec\n", \
+          i, i, i, i
+      }
+    }
+    printf "\n89%% tests passed, 1 tests failed out of 9\n"
+  }' > "$log"
+  [[ "$(file_size "$log")" -gt 32768 ]] || fail "ctest $kind: log is small"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=fail \
+    VERIFY_PROPERTY_LOG="$log" VERIFY_PROPERTY_CAUSE="injected-$kind"
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "ctest $kind: exit status"
+  assert_exists "$diag"
+  diag_size="$(file_size "$diag")"
+  [[ "$diag_size" -le 32768 ]] || fail "ctest $kind: not bounded: $diag_size"
+  if [[ "$kind" == stopped ]]; then
+    assert_contains "$logdir/verify.stderr" \
+      "completed tests: 8 in 38.0 seconds" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" \
+      "CTest stopped without a summary" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" \
+      "running at the end: Start  9: injected_case_9" "ctest stopped"
+    assert_contains "$logdir/verify.stderr" "8.25 injected_case_8" "ctest stopped"
+  elif [[ "$kind" == parallel ]]; then
+    local number
+    assert_contains "$logdir/verify.stderr" "completed tests: 6 in" "ctest parallel"
+    for number in 3 7 9; do
+      assert_contains "$logdir/verify.stderr" \
+        "running at the end: Start  $number: injected_case_$number" \
+        "ctest parallel"
+    done
+    assert_not_contains "$logdir/verify.stderr" \
+      "running at the end: Start  8: injected_case_8" "ctest parallel"
+  else
+    assert_contains "$logdir/verify.stderr" \
+      "failed: 5/9 Test  #5: injected_case_5" "ctest failed"
+    assert_contains "$logdir/verify.stderr" "5: CI6-CAUSE-MARKER got 1" "ctest failed"
+    assert_contains "$logdir/verify.stderr" "1 tests failed out of 9" "ctest failed"
+    assert_not_contains "$logdir/verify.stderr" "running at the end" "ctest failed"
+    assert_not_contains "$logdir/verify.stderr" "without a summary" "ctest failed"
+  fi
+  printf 'PASS verify diagnostics: ctest %s (%s byte diagnostics)\n' \
+    "$kind" "$diag_size"
+}
+
 scenario_empty() {
   local copy="$tmp_root/empty" logdir="$tmp_root/empty-logs"
   local diag="$copy/evidence/local-diagnostics.log" status
@@ -342,7 +468,34 @@ CMAKE
   printf 'PASS verify diagnostics: stale diagnostics removed on local success\n'
 }
 
+# Each part has a passed run, but a mandatory case is in neither one.
+scenario_lost() {
+  local case="$1" copy="$tmp_root/lost-$1" logdir="$tmp_root/lost-$1-logs"
+  new_copy "$copy"
+  run_verify "$copy" "$logdir" VERIFY_PROPERTY_MODE=pass \
+    VERIFY_PROPERTY_LOST_CASE="$case"
+  [[ "$(cat "$logdir/verify.exit")" -eq 1 ]] || fail "lost $case: exit status"
+  assert_contains "$logdir/verify.stderr" \
+    "TEST logs are missing passed mandatory case: $case" "lost $case"
+  # The output has the results of both parts, not only of the last one.
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-other.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" ": unit_json_scan ." "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    "--- test results: $logdir/test-real-kicad.log ---" "lost $case"
+  assert_contains "$logdir/verify.stderr" \
+    ": installed_roundtrip_real_kicad ." "lost $case"
+  assert_exists "$copy/evidence/local-other.json"
+  assert_exists "$copy/evidence/local-real-kicad.json"
+  printf 'PASS verify diagnostics: %s is in no part\n' "$case"
+}
+
 scenario_small
 scenario_large
+scenario_lost unit_path_join
+scenario_lost installed_real_kicad
+scenario_ctest stopped
+scenario_ctest parallel
+scenario_ctest failed
 scenario_empty
 scenario_stale

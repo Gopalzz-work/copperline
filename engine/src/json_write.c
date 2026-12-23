@@ -17,61 +17,16 @@ static void raw(CpJsonWriter *w, const char *text)
     }
 }
 
-/* Return the length of the valid UTF-8 sequence at text, or 0. */
-static size_t sequence_length(const char *text)
-{
-    unsigned char lead = (unsigned char)text[0];
-    size_t length = 1U;
-    if (lead >= 0xF0U) {
-        length = 4U;
-    } else if (lead >= 0xE0U) {
-        length = 3U;
-    } else if (lead >= 0xC0U) {
-        length = 2U;
-    }
-    for (size_t i = 1U; i < length; ++i) {
-        if (text[i] == '\0') {
-            return 0U;
-        }
-    }
-    return cp_utf8_valid(text, length) ? length : 0U;
-}
-
-static void escape(CpJsonWriter *w, unsigned char c)
-{
-    static const char hex[] = "0123456789abcdef";
-    if (c == (unsigned char)'"' || c == (unsigned char)'\\') {
-        raw_char(w, '\\');
-        raw_char(w, (char)c);
-        return;
-    }
-    raw(w, "\\u00");
-    raw_char(w, hex[((unsigned)c >> 4U) & 0x0FU]);
-    raw_char(w, hex[(unsigned)c & 0x0FU]);
-}
-
 static void quoted(CpJsonWriter *w, const char *text)
 {
+    char out[CP_JSON_CHAR_CAP];
     raw_char(w, '"');
     size_t i = 0U;
-    while (text[i] != '\0' && !w->failed) {
-        unsigned char c = (unsigned char)text[i];
-        if (c == (unsigned char)'"' || c == (unsigned char)'\\' || c < 32U
-            || c == 127U) {
-            escape(w, c);
-            i++;
-            continue;
-        }
-        size_t length = sequence_length(&text[i]);
-        if (length == 0U) {
-            raw(w, "\\ufffd");
-            i++;
-            continue;
-        }
-        for (size_t k = 0U; k < length; ++k) {
-            raw_char(w, text[i + k]);
-        }
-        i += length;
+    size_t used = 1U;
+    while (used > 0U && !w->failed) {
+        used = cp_json_char(&text[i], 4U, out);
+        raw(w, out);
+        i += used;
     }
     raw_char(w, '"');
 }

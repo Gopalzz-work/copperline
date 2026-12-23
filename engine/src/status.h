@@ -22,7 +22,7 @@ typedef struct {
     char category[24];
     char reason[40];
     char message[CP_ERROR_CAP];
-    char recovery[CP_ERROR_CAP];
+    char recovery[CP_RECOVERY_CAP];
 } CpError;
 
 /* Append-only text builder with an explicit full-buffer state. */

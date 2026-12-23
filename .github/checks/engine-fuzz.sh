@@ -93,6 +93,9 @@ run_logged cmake --build "$build" --target copperline-fuzz-parser
 modes=(
   json-project
   json-profile
+  json-scan
+  circuit-json
+  requirements-json
   sheet
   sheet-header
   adapter
@@ -100,6 +103,20 @@ modes=(
   library-fp-table
   library-symbol
   library-footprint
+  part-record
+  part-binding
+  klib-table
+  klib-symbol
+  klib-footprint
+  mcp-message
+  stock
+  reference-design
+  reference-binding
+  part-import
+  schematic-plan
+  schematic-manifest
+  schematic-sheet
+  relayout-sheet
 )
 # The modes of engine/parts have their own number in the result.
 parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"

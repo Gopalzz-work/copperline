@@ -168,26 +168,38 @@ cp_write_manifest("${case_dir}/manifest.json" "${real_revision}" "${real_command
 cp_record_case("zero_tests" "zero_tests" "${case_dir}/manifest.json"
   "${case_dir}/junit.xml" "${case_dir}")
 
-# Missing mandatory case.
-set(case_dir "${OUT_DIR}/missing_mandatory_case")
-file(MAKE_DIRECTORY "${case_dir}")
-string(REPLACE "name=\"installed_k1_recorded_missing\""
-  "name=\"removed_mandatory_case\"" missing_xml "${real_xml}")
-if(missing_xml STREQUAL real_xml)
-  message(FATAL_ERROR "Cannot create missing-mandatory-case mutation")
-endif()
-file(WRITE "${case_dir}/junit.xml" "${missing_xml}")
-file(SHA256 "${case_dir}/junit.xml" missing_sha)
-cp_write_manifest("${case_dir}/manifest.json" "${real_revision}" "${real_command}"
-  "${real_exe}" "${real_exe_sha}" "${real_tested_sha}" "${real_binding}"
-  "${real_binding_sha}" "${case_dir}/junit.xml" "${missing_sha}")
-cp_record_case("missing_mandatory_case" "missing_mandatory_case"
-  "${case_dir}/manifest.json" "${case_dir}/junit.xml" "${case_dir}")
+# Missing mandatory case, once for each merged ticket's own case.
+foreach(missing_pair IN ITEMS
+    "missing_mandatory_case|circuit_builder_contract"
+    "missing_requirements_case|installed_requirements_cli"
+    "missing_part_case|installed_part_review"
+    "missing_mcp_case|installed_mcp_session"
+    "missing_stock_case|installed_stock"
+    "missing_reference_case|installed_reference_review"
+    "missing_import_case|installed_part_import")
+  string(REPLACE "|" ";" missing_pair "${missing_pair}")
+  list(GET missing_pair 0 missing_name)
+  list(GET missing_pair 1 missing_test)
+  set(case_dir "${OUT_DIR}/${missing_name}")
+  file(MAKE_DIRECTORY "${case_dir}")
+  string(REPLACE "name=\"${missing_test}\""
+    "name=\"removed_mandatory_case\"" missing_xml "${real_xml}")
+  if(missing_xml STREQUAL real_xml)
+    message(FATAL_ERROR "Cannot create missing-mandatory-case mutation: ${missing_test}")
+  endif()
+  file(WRITE "${case_dir}/junit.xml" "${missing_xml}")
+  file(SHA256 "${case_dir}/junit.xml" missing_sha)
+  cp_write_manifest("${case_dir}/manifest.json" "${real_revision}" "${real_command}"
+    "${real_exe}" "${real_exe_sha}" "${real_tested_sha}" "${real_binding}"
+    "${real_binding_sha}" "${case_dir}/junit.xml" "${missing_sha}")
+  cp_record_case("${missing_name}" "missing_mandatory_case"
+    "${case_dir}/manifest.json" "${case_dir}/junit.xml" "${case_dir}")
+endforeach()
 
 # Skipped mandatory case.
 set(case_dir "${OUT_DIR}/skipped_mandatory_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REGEX REPLACE "(<testcase name=\"installed_s6_missing_cli\"[^>]*)status=\"run\""
+string(REGEX REPLACE "(<testcase name=\"unit_requirements_json\"[^>]*)status=\"run\""
   "\\1status=\"disabled\"" skipped_xml "${real_xml}")
 if(skipped_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create skipped-mandatory-case mutation")
@@ -203,7 +215,7 @@ cp_record_case("skipped_mandatory_case" "skipped_mandatory_case"
 # Failed case.
 set(case_dir "${OUT_DIR}/failed_case")
 file(MAKE_DIRECTORY "${case_dir}")
-string(REGEX REPLACE "(<testcase name=\"installed_input_preservation\"[^>]*)status=\"run\""
+string(REGEX REPLACE "(<testcase name=\"unit_requirements_cli\"[^>]*)status=\"run\""
   "\\1status=\"fail\"" failed_xml "${real_xml}")
 if(failed_xml STREQUAL real_xml)
   message(FATAL_ERROR "Cannot create failed-case mutation")

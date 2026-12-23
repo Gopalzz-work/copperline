@@ -240,7 +240,7 @@ static bool load_cli_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_cli, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_CLI must be a trusted absolute executable path.",
@@ -263,7 +263,7 @@ static bool load_share_setting(CpToolchain *tc, CpError *error)
     if (env != CP_ENV_OK) {
         return true;
     }
-    if (!cp_printable(value) || !cp_platform_is_absolute(value)
+    if (!cp_platform_path_ok(value) || !cp_platform_is_absolute(value)
         || !cp_copy(tc->explicit_share, CP_PATH_CAP, value)) {
         set_env_error(error, "invalid_setting",
             "KICAD_SHARE must be a trusted absolute library directory.",
@@ -397,7 +397,7 @@ static void collect_candidates(CpToolchain *tc, bool *scan_failed)
     if (tc->has_explicit_cli && !tc->explicit_missing) {
         add_candidate(tc, tc->explicit_cli, tc->explicit_cli, false, true);
     }
-    CpDiscoveredCli found[CP_MAX_DISCOVERY];
+    CpDiscoveredCli *found = tc->found;
     bool env_limit = false;
     size_t count = cp_platform_discover_kicad(found, CP_MAX_DISCOVERY, &env_limit,
                                               scan_failed);
@@ -586,9 +586,14 @@ static void set_library_error(const CpCandidate *candidate, CpError *error)
         message[0] = '\0';
     }
     char recovery[CP_ERROR_CAP];
-    format_tested_version(recovery,
-        "Install the official KiCad ",
-        " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    CpText rec;
+    cp_text_init(&rec, recovery, sizeof recovery);
+    cp_text_add(&rec, "Install the official KiCad ");
+    cp_text_add(&rec, candidate->version);
+    cp_text_add(&rec, " symbol and footprint libraries, or set KICAD_SHARE to a trusted directory. Copperline does not write libraries or generate symbols.");
+    if (rec.failed) {
+        recovery[0] = '\0';
+    }
     set_env_error(error, library_reason(primary), message, recovery);
 }
 
@@ -766,9 +771,7 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     char recovery[CP_ERROR_CAP];
     CpText rec;
     cp_text_init(&rec, recovery, sizeof recovery);
-    cp_text_add(&rec, "Install a tested KiCad ");
-    cp_text_add(&rec, cp_adapter_tested_version());
-    cp_text_add(&rec, " build (");
+    cp_text_add(&rec, "Install a tested KiCad build (");
     append_tested_builds(&rec);
     cp_text_add(&rec, ") or use a qualified profile.");
     if (rec.failed) {

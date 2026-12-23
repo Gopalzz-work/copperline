@@ -51,6 +51,6 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 | `bugprone-easily-swappable-parameters` at functions with two neighbouring numbers, such as a layer and an object | The names and the callers show the order. A structure for two numbers makes the code longer and does not help the reader. |
 | `cppcoreguidelines-avoid-non-const-global-variables` for the one static object | See above. |
 
-### Shared sources
+### Shared source
 
-`json_scan.c`, `json_tree.c`, `json_write.c`, `sink.c` and `sha256.c` with their headers are byte copies of the Phase 1 files: `json_scan` from commit 986ae52, `json_tree` from 7063e2f, `json_write` and `sink` from c20b9b2, and `sha256` from aad4e4b. `status.h`, `text.c` and `text.h` have the Phase 1 additions `CP_STATUS_GATE` and `cp_zero_bytes`. When Phase 1 is merged into this branch, keep the Phase 1 files and remove the five sources from `engine/parts/fab.cmake` and `engine/coverage/fab.json`.
+`sha256.c` and `sha256.h` are byte copies of the Phase 1 files from commit aad4e4b. When Phase 1 with these files is merged into this branch, keep the Phase 1 files and remove `sha256.c` from `engine/parts/fab.cmake` and `engine/coverage/fab.json`.
