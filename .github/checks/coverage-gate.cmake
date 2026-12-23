@@ -546,9 +546,21 @@ if(NOT manifest_count EQUAL threshold_count)
   cp_fail("invalid_thresholds"
     "The recorded source manifest must list each owned source exactly once.")
 endif()
+# Read one row as text. GET takes the quotes off a string, so a string with JSON
+# text would look like a row. A row that is no object is empty, and then each
+# value of it is an error.
+function(cp_get_row out_var rows key)
+  set(row "")
+  cp_get_type(row_type "${rows}" "${key}")
+  if(row_type STREQUAL "OBJECT")
+    string(JSON row ERROR_VARIABLE row_error GET "${rows}" "${key}")
+  endif()
+  set(${out_var} "${row}" PARENT_SCOPE)
+endfunction()
+
 # CMake parses the complete text for each value. So take the parts out first: with
-# 308 sources, the time was 12 seconds, and more than 30 on a slow runner. A part
-# that is missing is empty, and then each value of it is an error.
+# 308 sources, the time was 12 seconds, and more than 30 on a slow runner. The
+# checks above found that each part is an object.
 string(JSON threshold_rows ERROR_VARIABLE row_error
   GET "${thresholds}" "thresholds" "files")
 string(JSON baseline_rows ERROR_VARIABLE row_error
@@ -556,8 +568,8 @@ string(JSON baseline_rows ERROR_VARIABLE row_error
 string(JSON manifest_rows ERROR_VARIABLE row_error
   GET "${thresholds}" "baseline" "provenance" "source_sha256")
 foreach(key IN LISTS OWNED_SOURCES)
-  string(JSON threshold_row ERROR_VARIABLE row_error GET "${threshold_rows}" "${key}")
-  string(JSON baseline_row ERROR_VARIABLE row_error GET "${baseline_rows}" "${key}")
+  cp_get_row(threshold_row "${threshold_rows}" "${key}")
+  cp_get_row(baseline_row "${baseline_rows}" "${key}")
   cp_get_number(line_threshold "${threshold_row}" "line_percent")
   cp_get_number(branch_threshold "${threshold_row}" "branch_percent")
   if(line_threshold STREQUAL "__ERROR__" OR branch_threshold STREQUAL "__ERROR__")
