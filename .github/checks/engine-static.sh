@@ -49,18 +49,13 @@ sources=(
   engine/src/json_parse.c
   engine/src/report.c
   engine/src/text.c
-  engine/src/board_format.c
-  engine/src/board_lex.c
-  engine/src/board_number.c
-  engine/src/board_read.c
-  engine/src/board_workspace.c
-  engine/src/board_edit.c
-  engine/src/board_copy.c
-  engine/src/board_report.c
-  engine/src/board_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
 )
+# main.c includes generated C code from engine/parts, so its headers are checked
+# with the same policy.
+parts_sources="$(cmake -DLIST=sources -P .github/checks/parts.cmake)"
+for src in $parts_sources; do sources+=("$src"); done
 if [[ ${#sources[@]} -eq 0 ]]; then
   echo "no production sources configured for static analysis" | tee -a "$log" >&2
   exit 1
@@ -89,10 +84,11 @@ for src in "${sources[@]}"; do
   {
     echo "file=${src}"
     echo "revision=${revision}"
-    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy ${src}"
+    echo "command=clang-tidy -p ${build} --config-file=.clang-tidy --header-filter=/generated/ ${src}"
   } > "$file_log"
   set +e
-  clang-tidy -p "$build" --config-file=.clang-tidy "$src" >> "$file_log" 2>&1
+  clang-tidy -p "$build" --config-file=.clang-tidy \
+    --header-filter='/generated/' "$src" >> "$file_log" 2>&1
   rc=$?
   set -e
   findings="$(grep -cE '(^|: )(warning|error):' "$file_log" || true)"

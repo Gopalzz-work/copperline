@@ -53,7 +53,8 @@ static bool divide(CpBoardIndex *index, const CpBoardCounts *capacity)
     index->nets = reserve(&arena, capacity->connected, sizeof *index->nets);
     index->net_items = reserve(&arena, capacity->connected, sizeof *index->net_items);
     index->net_capacity = capacity->connected;
-    while (!arena.full && table / 2U < capacity->connected) {
+    /* The table has the numbers of the net lists first, and they are others. */
+    while (!arena.full && (table / 2U < capacity->connected || table / 2U < capacity->others)) {
         table *= 2U;
     }
     index->net_table = reserve(&arena, table, sizeof *index->net_table);
@@ -75,14 +76,24 @@ static bool arrange(CpBoardIndex *index, const CpBoardCounts *counts)
     return divide(index, &spare) ? true : divide(index, &exact);
 }
 
-static bool fail(CpBoardIndex *index, CpError *error, bool full)
+typedef enum {
+    FAIL_MEMORY,
+    FAIL_OBJECT,
+    FAIL_RECORDS
+} Failure;
+
+static bool fail(CpBoardIndex *index, CpError *error, Failure failure)
 {
     static const CpBoardIndex empty = {0};
     *index = empty;
-    if (full) {
+    if (failure == FAIL_MEMORY) {
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
             "The index of this board does not fit in the memory limit.",
             "Use a smaller board, or remove fill polygons and graphics that you do not need from a copy.");
+    } else if (failure == FAIL_OBJECT) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "unsupported_object",
+            "An object of this board has a form that the board index does not support.",
+            "Open the board in KiCad, save a copy and use the copy.");
     } else {
         cp_error_set(error, CP_STATUS_INTERNAL, "internal_error", "index_mismatch",
             "The board text does not agree with the board reader.", "Report this problem.");
@@ -115,7 +126,7 @@ bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace
     *index = empty;
     if (workspace->data == NULL || workspace->index == NULL
         || workspace->len > (size_t)INT32_MAX) {
-        return fail(index, error, true);
+        return fail(index, error, FAIL_MEMORY);
     }
     index->text = workspace->data;
     index->len = workspace->len;
@@ -124,17 +135,18 @@ bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace
     start_board(&builder, index, true);
     cp_board_read_items(&builder, index->len);
     if (builder.broken) {
-        return fail(index, error, false);
+        return fail(index, error, FAIL_OBJECT);
     }
     if (!arrange(index, &builder.counts)) {
-        return fail(index, error, true);
+        return fail(index, error, FAIL_MEMORY);
     }
+    cp_board_clear_nets(index);
     start_board(&builder, index, false);
     cp_board_read_items(&builder, index->len);
     index->counts = builder.counts;
     index->missing_layers = builder.counts.missing_layers;
     if (builder.broken || builder.full || !cp_board_index_link(index)) {
-        return fail(index, error, false);
+        return fail(index, error, FAIL_RECORDS);
     }
     return true;
 }

@@ -1,4 +1,5 @@
 {
   "host": ".",
+  "preset": "local",
   "verification": "github-hosted"
 }

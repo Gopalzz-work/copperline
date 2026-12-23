@@ -121,7 +121,7 @@ jobs:
             exit 1
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
-            json_parse.c report.c text.c board_read.c; do
+            json_parse.c report.c text.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -144,11 +144,7 @@ jobs:
             installed_subprocess_capture installed_temp_confinement \
             installed_settings installed_roundtrip_synthetic \
             installed_roundtrip_upgrade_synthetic installed_posix_descriptors \
-            unit_cmake_config unit_posix_faults \
-            unit_board unit_board_fixtures unit_board_format_data \
-            installed_board_inspect installed_board_copy \
-            installed_board_edit installed_board_faults \
-            installed_board_new_format; do
+            unit_cmake_config unit_posix_faults; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then
@@ -157,6 +153,10 @@ jobs:
               exit 1
             fi
           done
+          if ! bash .github/checks/parts.sh not-run "$normal_log" "$test_log"; then
+            print_failure_context "c-cpp local does not report the board tests"
+            exit 1
+          fi
           if ! bash .github/checks/verifier-properties.sh; then
             echo "::error::verifier host properties failed" >&2
             exit 1
@@ -441,9 +441,9 @@ jobs:
           sudo apt-get install -y ninja-build jq libjq-dev
       - name: Build, install and verify the production inspection CLI
         run: bash .github/checks/verify.sh
-      - name: Read the KiCad demonstration boards
-        timeout-minutes: 10
-        run: bash .github/checks/board-demos.sh build/verify/copperline
+      - name: Run the hosted scripts of engine/parts
+        timeout-minutes: 15
+        run: bash .github/checks/parts.sh hosted build/verify/copperline
       - name: Confirm production evidence names the candidate revision
         run: |
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
@@ -461,7 +461,7 @@ jobs:
             evidence/local.err
             evidence/local-diagnostics.log
             evidence/production/
-            evidence/board-demos/
+            evidence/parts/
           if-no-files-found: error
 
   required:

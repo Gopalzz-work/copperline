@@ -22,9 +22,11 @@ typedef struct {
     bool counting;
     /* An array is too small. */
     bool full;
-    /* The text is not a board that cp_board_read accepts. */
+    /* The text is not a board that cp_board_read accepts, or an object has a
+     * form that the index cannot store. */
     bool broken;
-    /* The reader found the layer table or a net list. Other lists use them. */
+    /* The reader found the layer table, a net list or a net without its name. An
+     * update needs a new build then. */
     bool shared;
 } CpBoardBuilder;
 
@@ -80,6 +82,13 @@ void cp_board_field_layers(CpBoardBuilder *builder, CpBoardLayerSet *layers);
 void cp_board_field_mask(CpBoardBuilder *builder, CpBoardLayer *layer, bool *mask);
 /* Read a net. An old board can name it by its number. */
 void cp_board_field_net(CpBoardBuilder *builder, CpBoardText *name);
+/* Find the name of a net by its number. Without a declaration, name keeps its
+ * content. */
+void cp_board_declared_net(const CpBoardBuilder *builder, const CpBoardToken *number,
+                           CpBoardText *name);
+/* Add the last record, which is a net list, to the numbers. */
+void cp_board_declare_net(CpBoardBuilder *builder);
+void cp_board_clear_nets(CpBoardIndex *index);
 void cp_board_read_layer_table(CpBoardBuilder *builder);
 
 /* Read one list whose name is the current token, to its end. */

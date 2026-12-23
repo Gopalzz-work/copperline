@@ -139,6 +139,17 @@ typedef enum {
     CP_BOARD_UNUSED_ENDS_ONLY = 3
 } CpBoardUnused;
 
+/* The drills that remove copper from a pad or via after the board has its holes.
+ * layers has the copper layers that a back drill goes through: they have no
+ * copper, but a hole with the diameter size. machined is true for a counterbore
+ * or a countersink. Its depth is not in the index, so its layers and its larger
+ * hole are not known, and the object is in unmeasured_copper. */
+typedef struct {
+    CpBoardLayerSet layers;
+    int32_t size;
+    bool machined;
+} CpBoardDrills;
+
 /* position is the position of the pad and its hole on the board. angle is the
  * angle of the pad on the board. A footprint can have more than one pad with
  * the same number, and a pad can have no number. layers contains all layers,
@@ -163,6 +174,7 @@ typedef struct {
     CpBoardUnused unused;
     CpBoardLayerSet zone_layers;
     bool drill_oval;
+    CpBoardDrills drills;
     CpBoardBox box;
 } CpBoardPad;
 
@@ -209,6 +221,7 @@ typedef struct {
     bool locked;
     CpBoardUnused unused;
     CpBoardLayerSet zone_layers;
+    CpBoardDrills drills;
     CpBoardBox box;
 } CpBoardVia;
 
@@ -221,7 +234,8 @@ enum {
     CP_BOARD_KEEPOUT_FOOTPRINTS = 16
 };
 
-/* A copper zone, a rule area or a teardrop. The first outlines records of its
+/* A copper zone, a rule area or a teardrop. A rule area and a zone
+ * without a copper layer have no net. The first outlines records of its
  * polygons are the outline and then its holes. The other polygons are the
  * filled copper. A zone without filled polygons has no copper: fill the zones
  * in KiCad first. */
@@ -416,9 +430,9 @@ typedef struct {
     uint32_t copper_count;
     /* References to a layer that the layer table does not have. */
     uint32_t missing_layers;
-    /* Labels, other objects and hatched shapes on a copper layer. They have
-     * copper without an outline in the index, so a measurement of the copper is
-     * not complete. */
+    /* Labels, other objects and hatched shapes on a copper layer, and pads and
+     * vias with a counterbore or a countersink. The index does not have the
+     * outline of their copper, so a measurement of the copper is not complete. */
     uint32_t unmeasured_copper;
     unsigned char *memory;
     size_t memory_size;
@@ -427,7 +441,11 @@ typedef struct {
 
 /* Build the index of a board that cp_board_read accepted. The workspace must
  * be open with cp_board_workspace_open_indexed. Return false with the reason
- * limit_exceeded when the memory for the index is too small. */
+ * limit_exceeded when the memory for the index is too small, or with
+ * unsupported_object when an object has a form that KiCad does not write: more
+ * than 128 layers, a curve without 4 points, more than 33 outlines in a pad, or
+ * two lists of primitives with another list between them. A text that
+ * cp_board_read refuses has no useful result, but it is safe. */
 bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace,
                           CpError *error);
 
@@ -492,11 +510,16 @@ const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef re
 
 /* The copper of a pad or via on one copper layer:
  *   NONE: no copper, because the layer is not in its set, because KiCad always
- *     removes it, or because the drill of an unplated hole removes it.
+ *     removes it, or because a back drill or the drill of an unplated hole
+ *     removes it.
  *   PRESENT: copper.
- *   IF_CONNECTED: copper only if a track, a via or another pad of the net
- *     touches the outline on this layer. A zone does not count, because the
- *     layers with a connection to a zone are in zone_layers and give PRESENT. */
+ *   IF_CONNECTED: copper only with a connection. A track on this layer counts
+ *     when it touches the hole. A via or another pad that has this layer counts
+ *     when the two touch on at least one copper layer. For this test, use the
+ *     hole and not the outline of an object on each layer where it can lose its
+ *     copper. These never count: a pad of the same part, a pad that can also
+ *     lose its copper (for a pad), and a shape. A zone does not count here,
+ *     because zone_layers has its layers and gives PRESENT. */
 typedef enum {
     CP_BOARD_COPPER_NONE = 0,
     CP_BOARD_COPPER_PRESENT = 1,
@@ -518,6 +541,10 @@ typedef struct {
 
 bool cp_board_search_next(const CpBoardIndex *index, const CpBoardSearch *search,
                           CpBoardRef *ref);
+
+/* The number of objects with copper on these layers that the index cannot
+ * measure. unmeasured_copper is the number for all copper layers. */
+uint32_t cp_board_unmeasured(const CpBoardIndex *index, CpBoardLayerSet layers);
 
 /* Rotate a point around the origin in the same way as KiCad. */
 CpBoardPoint cp_board_rotate(CpBoardPoint point, double angle);

@@ -13,6 +13,9 @@ static void open_object(CpBoardReply *reply, const char *kind)
 
 static void close_object(CpBoardReply *reply)
 {
+    if (reply->brief) {
+        cp_board_out_bool(reply, "shortened", true);
+    }
     cp_board_json_raw(&reply->json, "}");
 }
 
@@ -57,6 +60,10 @@ static void out_copper_layers(CpBoardReply *reply, CpBoardRef ref)
 /* Write the outlines of a pad. Most pads have one for all layers. */
 static void out_outlines(CpBoardReply *reply, const CpBoardPad *pad)
 {
+    if (reply->brief) {
+        cp_board_out_uint(reply, "outlines_count", pad->copper_count);
+        return;
+    }
     cp_board_json_field(&reply->json, "outlines");
     cp_board_json_raw(&reply->json, "[");
     for (uint32_t i = 0U; i < pad->copper_count; ++i) {
@@ -75,6 +82,18 @@ static void out_outlines(CpBoardReply *reply, const CpBoardPad *pad)
     cp_board_json_raw(&reply->json, "]");
 }
 
+/* Write the drills that remove copper, if there are any. */
+static void out_drills(CpBoardReply *reply, const CpBoardDrills *drills)
+{
+    if (drills->size > 0) {
+        cp_board_out_int(reply, "back_drill_nm", drills->size);
+        cp_board_out_layers(reply, "back_drill_layers", drills->layers);
+    }
+    if (drills->machined) {
+        cp_board_out_bool(reply, "countersunk", true);
+    }
+}
+
 static void out_pad(CpBoardReply *reply, CpBoardRef ref)
 {
     static const char *const types[] = {
@@ -83,6 +102,7 @@ static void out_pad(CpBoardReply *reply, CpBoardRef ref)
     const CpBoardPad *pad = &reply->index->pads[ref.index];
     open_object(reply, "pad");
     cp_board_out_pad_name(reply, pad);
+    cp_board_out_part(reply, pad->footprint);
     cp_board_out_text(reply, "uuid", pad->source.uuid);
     cp_board_out_net(reply, pad->net);
     if (pad->function.len > 0U) {
@@ -99,6 +119,7 @@ static void out_pad(CpBoardReply *reply, CpBoardRef ref)
         cp_board_out_int(reply, "drill_x_nm", pad->drill.x);
         cp_board_out_int(reply, "drill_y_nm", pad->drill.y);
     }
+    out_drills(reply, &pad->drills);
     out_outlines(reply, pad);
     out_copper_layers(reply, ref);
     cp_board_out_box(reply, pad->box);
@@ -134,6 +155,7 @@ static void out_via(CpBoardReply *reply, CpBoardRef ref)
     cp_board_out_position(reply, via->position);
     cp_board_out_int(reply, "diameter_nm", via->size);
     cp_board_out_int(reply, "drill_nm", via->drill);
+    out_drills(reply, &via->drills);
     cp_board_out_layer(reply, "top", via->top);
     cp_board_out_layer(reply, "bottom", via->bottom);
     out_copper_layers(reply, ref);

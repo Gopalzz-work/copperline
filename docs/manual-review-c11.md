@@ -10,8 +10,6 @@ Reviewed owned production C11 sources:
 - `engine/src/main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c` and `text.c`.
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
 - `engine/src/board_*.c` for ticket #53. See [the board reader](#board-reader-ticket-53).
-- `engine/src/board_index*.c`, `board_inspect*.c` and `board_json.c` for ticket #54. See [the board index](#board-index-ticket-54).
-- `engine/src/recognise*.c` for ticket #57. See [circuit recognition](#circuit-recognition-ticket-57).
 - Public headers under `engine/include` and internal headers under `engine/src`.
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
@@ -67,6 +65,7 @@ Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c
 - **Bounds:** the size comes from the open file handle. It is checked against the limit before the allocation. The allocation has 128 additional bytes for one edit. An indexed open (#54) uses the same allocation for more free bytes and for the board index. Both shrink near the limit, so no allocation is larger than 256 MiB and 128 bytes. The pointer never moves, so no pointer into the board becomes invalid.
 - **Failure:** the command returns exit `7` with the reason `out_of_memory`. A file that grows or shrinks during the read is refused.
 - **Risk:** a system can promise memory that it does not have and stop the process later. The original board and existing files stay unchanged, but a staging directory can remain.
+- **Status:** accepted. On 23 December 2026 the maintainer accepted one allocation for each board, sized from the file, at most 256 MiB.
 - **Tests:** `unit_board` (size limit), `installed_board_faults` (no memory, close failure), and the ASan run with leak detection.
 
 ### Other findings
@@ -84,40 +83,6 @@ Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c
 | Test hooks | `COPPERLINE_TEST_BOARD_ALLOC_FAIL` and `COPPERLINE_TEST_BOARD_EDIT_TEXT` exist only with `COPPERLINE_TEST_FAULTS`. The installed program does not have them. |
 | Assertions | The board files have no `assert`. The desktop exception for rule 5 applies. |
 
-## Board index (ticket #54)
-
-Reviewed files: `board_index*.c`, `board_inspect*.c`, `board_json.c`, the changes in `board_workspace.c`, `board_report.c` and `board_cli.c`, and their headers.
-
-| Subject | Review result |
-| --- | --- |
-| Memory | The index uses the one allocation of the board. `cp_board_index_build` first counts all records, then it checks that their arrays fit, and then it stores them. A store function checks its capacity again. If the space is too small, the result is `limit_exceeded`. |
-| Alignment and object types | The start of the index memory is a multiple of 16 bytes, and each array starts at a multiple of 16 bytes. The memory comes from `malloc`, so it takes the type of the stored records. Each array keeps one record type until the next build. |
-| Recursion and loops | A field reader calls the reader of its child list. The depth is fixed by the functions, not by the board. Each loop reads at least one token or visits a counted record. `cp_board_field_skip` counts the open lists and the bytes. |
-| Integer safety | Offsets and record numbers use `uint32_t`. A board has at most 256 MiB, and each record needs at least two bytes of it, so no count can wrap. Sums of coordinates use `int64_t` and are limited to `int32_t`. |
-| Update | The old records after a change move inside their arrays, and their offsets and record numbers change by the same amount. The tests compare the result with a new index, field by field. A change outside the known cases builds a new index. |
-| Floating point | Angles, ratios and the boxes of rotated objects use `double` with `sin`, `cos`, `sqrt` and `ceil` from the C library. Results round to whole nanometres and are checked for the range before the conversion. |
-| Accepted boards only | The index reader expects a board that `cp_board_read` accepted. For other text it stops with an error, and it never reads outside the text. The fuzz mode `board-index` checks this. |
-| Output | Texts from the board are escaped in JSON and cut after 128 bytes, at a character boundary. Pages limit a reply to 3,000 or 16,000 bytes. |
-| Unmeasured copper | Copper without an outline is counted. A later clearance check must refuse a complete result if this count is not 0. |
-
-## Circuit recognition (ticket #57)
-
-Reviewed files: `recognise*.c` and their headers. The tests and fixtures are not part of the review.
-
-| Subject | Review result |
-| --- | --- |
-| Memory | No allocation. The caller has the result, about 14 MB, as a static object. Each array has a fixed size in `recognise.h`. A full array gives `limit_exceeded`, and the caller must not save the obligations. |
-| Recursion and loops | No recursion, `goto` or function pointers. Each loop visits the pads of a part, the pads of a net, the parts, or the entries of a table with a fixed size. A search in a hash table stops after one pass. |
-| Integer safety | Record numbers and counts use `uint32_t` and are checked against the size of the array. Areas and sums of coordinates use `uint64_t`, `int64_t` or `double`. The hashes use unsigned arithmetic, which wraps by definition. |
-| Text from the board | Names go into buffers of a fixed size. A longer name is cut. The value of a part keeps a hash of the whole value then, so another long value changes the text. The rules compare parts and nets by their record numbers, not by a cut name. The names are data: they are never a format string, a path or a command. |
-| Format strings | Each text comes from a constant in the source. Only `$1`, `$2` and `$3` in these constants are replaced. |
-| Analyzer exceptions | `bugprone-easily-swappable-parameters` has `NOLINTNEXTLINE` comments directly above static or internal functions with adjacent record numbers, such as a part and a net. All are `uint32_t` in the board index. The tests compare the resulting objects, which a wrong order changes. |
-| Hash collisions | An identity has 64 bits and is not cryptographic. A person who edits a board on purpose could make two equal values. The identity finds accidental changes only. |
-| Incomplete results | A match with incomplete evidence is `possible` and proposes nothing. The result counts parts and pins that the rules could not read, so an empty list never means that a board has no such circuit. |
-
-- **Tests:** `copperline-recognise-tests` with the address and undefined-behaviour sanitizers; circuits, look-alikes, limits, ten equal runs and texts with special characters; `board-recognition.sh` for the KiCad demonstration boards.
-- **Risk:** the rules read names that people wrote. Unknown names give missed circuits, and an engineer must confirm each obligation. No engineer has examined the matches on the demonstration boards.
-
 ## Tools and evidence
 
 - `.clang-tidy` applies the Safety-critical policy (`clang-analyzer-*`, `bugprone-*`, `cert-*`, `concurrency-*`, selected `cppcoreguidelines-*`, `readability-*` and `misc-no-recursion`) with warnings as errors.
@@ -131,4 +96,4 @@ Reviewed files: `recognise*.c` and their headers. The tests and fixtures are not
 | Revision | Reviewer | Decision | Date | Notes |
 | --- | --- | --- | --- | --- |
 | Pending candidate | Pending human reviewer | Pending | Pending | No human review or waiver recorded for ticket #3. |
-| Pending candidate | Pending human reviewer | Pending | Pending | No human review or waiver recorded for ticket #53, which includes the allocation exception. |
+| Pending candidate | Pending human reviewer | Pending | Pending | No human review recorded for ticket #53. The maintainer accepted only the [allocation exception](#one-allocation-for-an-open-board). |
