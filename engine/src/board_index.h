@@ -513,9 +513,12 @@ const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef re
  *     removes it, or because a back drill or the drill of an unplated hole
  *     removes it.
  *   PRESENT: copper.
- *   IF_CONNECTED: copper only if a track, a via or another pad of the net
- *     touches the outline on this layer. A zone does not count, because the
- *     layers with a connection to a zone are in zone_layers and give PRESENT. */
+ *   IF_CONNECTED: copper only with a connection on this layer. A track counts
+ *     when it touches the hole. A via or another pad with this layer counts when
+ *     the two touch on any copper layer; use the hole of one that can lose its
+ *     copper on that layer. Two pads of one part, and two pads that can both
+ *     lose copper, never count. A shape does not count. A zone does not count
+ *     here, because zone_layers has its layers and gives PRESENT. */
 typedef enum {
     CP_BOARD_COPPER_NONE = 0,
     CP_BOARD_COPPER_PRESENT = 1,
