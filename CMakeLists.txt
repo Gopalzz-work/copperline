@@ -138,7 +138,10 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/vary_stats.c
   engine/src/vary_samples.c
   engine/src/vary_study.c
+  engine/src/vary_check.c
   engine/src/vary_run.c
+  engine/src/vary_judge.c
+  engine/src/vary_notes.c
   engine/src/vary_report.c
   engine/src/vary_cli.c
   engine/src/sink.c
