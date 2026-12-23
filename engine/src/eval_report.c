@@ -43,7 +43,16 @@ const char *cp_eval_plan_member(const CpMergeItem *item)
 
 const char *cp_eval_link_member(CpDiffKind kind)
 {
-    return kind == CP_DIFF_NO_CONNECT ? "no_connects" : "circuit";
+    if (cp_eval_is_link(kind)) {
+        return kind == CP_DIFF_NO_CONNECT ? "no_connects" : "circuit";
+    }
+    if (kind == CP_DIFF_VALUE) {
+        return "components.value";
+    }
+    if (kind == CP_DIFF_FOOTPRINT) {
+        return "components.part";
+    }
+    return kind == CP_DIFF_FITTED ? "components.fitted" : NULL;
 }
 
 static void write_member(CpJsonWriter *w, const char *member)
@@ -144,12 +153,17 @@ static void write_pins(CpJsonWriter *w, const CpDifference *item)
     cp_json_write_end(w);
 }
 
-static void write_links(CpJsonWriter *w, const CpEval *e)
+/* The changed connections, or the other changes that no item shows. */
+static void write_links(CpJsonWriter *w, const CpEval *e, bool connections)
 {
-    cp_json_write_array(w, "changed_connections");
+    cp_json_write_array(w, connections ? "changed_connections"
+                                       : "other_changes");
     for (size_t i = 0U; i < e->link_count; ++i) {
         const CpEvalLink *link = &e->links[i];
         const CpDifference *item = &e->human.items[link->difference];
+        if (cp_eval_is_link(item->kind) != connections) {
+            continue;
+        }
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "id", link->id);
         cp_json_write_text(w, "kind", cp_diff_name(item->kind));
@@ -165,14 +179,18 @@ static void write_links(CpJsonWriter *w, const CpEval *e)
     cp_json_write_end(w);
 }
 
-/* "decided" says that a side lost a connection because of a decision. */
+/* "decided" says that a side lost a connection because of a decision, and
+ * "open" that this decision is not made yet. */
 static const char *connection_result(const CpEval *e)
 {
     if (e->pin_result.wrong > 0U) {
         return e->person_connections && e->proposed_connections
             ? "connection_conflict" : "merge_breaks_connections";
     }
-    return e->pin_result.decided > 0U ? "decided" : "correct";
+    if (e->pin_result.decided == 0U) {
+        return "correct";
+    }
+    return e->open_decisions > 0U ? "open" : "decided";
 }
 
 static void write_connections(CpJsonWriter *w, const CpEval *e)
@@ -412,7 +430,8 @@ static void write_body(CpJsonWriter *w, const CpEval *e)
         cp_json_write_uint(w, "open_decisions", e->open_decisions);
         cp_json_write_optional(w, "blocked_by", e->block_reason);
         write_items(w, e);
-        write_links(w, e);
+        write_links(w, e, true);
+        write_links(w, e, false);
         write_connections(w, e);
         write_effect(w, e);
     }

@@ -4,7 +4,9 @@
 
 /* The connections that two changes together give, and the next command. */
 static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static CpSnapshot snapshot; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSnapshot snapshots[CP_REV_COUNT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalPick picks[CP_REV_COUNT][64]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpEvalParts parts; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEvalPins pins[CP_REV_COUNT]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEvalPinWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpEval eval; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -19,43 +21,87 @@ static void check(bool condition, const char *label, const char *detail)
     }
 }
 
-static void add_pin(char name, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
+static const CpSnapshot *const sides[CP_REV_COUNT] = {&snapshots[0],
+    &snapshots[1], &snapshots[2], &snapshots[3]};
+
+static void add_unit(CpSnapshot *s, char name, unsigned number)
 {
     const char text[2] = {name, '\0'};
-    CpSnapComponent *item = cp_snap_add_component(&snapshot);
-    CpSnapUnit *unit = cp_snap_add_unit(&snapshot);
-    CpSnapPin *pin = cp_snap_add_pin(&snapshot);
-    if (item == NULL || unit == NULL || pin == NULL) {
+    CpSnapUnit *unit = cp_snap_add_unit(s);
+    if (unit == NULL) {
         check(false, "fixture", text);
         return;
     }
-    unit->path = cp_snap_store(&snapshot, text);
-    pin->component = snapshot.component_count - 1U;
-    pin->net = net;
-    pin->number = cp_snap_store(&snapshot, "1");
+    unit->path = cp_snap_store(s, text);
+    unit->number = number;
 }
 
-/* One letter is one pin. A space starts the next net. A mark after the letter
- * is a no-connect mark, and < or > is a decision for the part: the current
- * project or the proposal. */
+static void add_part(CpSnapshot *s, const char *reference)
+{
+    CpSnapComponent *item = cp_snap_add_component(s);
+    if (item == NULL) {
+        check(false, "fixture", reference);
+        return;
+    }
+    item->reference = cp_snap_store(s, reference);
+}
+
+static void add_pin(CpSnapshot *s, char number, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const char text[2] = {number, '\0'};
+    CpSnapPin *pin = cp_snap_add_pin(s);
+    if (pin == NULL) {
+        check(false, "fixture", text);
+        return;
+    }
+    pin->component = s->component_count - 1U;
+    pin->net = net;
+    pin->number = cp_snap_store(s, text);
+}
+
+/* One small letter is one part with one pin. A space starts the next net. A
+ * capital letter is the name of the net. A mark after the letter is a
+ * no-connect mark, and < or > is a decision for the part: the current project
+ * or the proposal. */
 static void read_nets(CpEvalRevisionId id, const char *nets)
 {
-    cp_snap_reset(&snapshot);
-    cp_zero_bytes(work.picks, sizeof work.picks);
-    (void)cp_snap_add_net(&snapshot);
+    CpSnapshot *s = &snapshots[id];
+    cp_snap_reset(s);
+    cp_zero_bytes(picks[id], sizeof picks[id]);
+    (void)cp_snap_add_net(s);
     for (size_t i = 0U; nets[i] != '\0'; ++i) {
+        const char text[2] = {nets[i], '\0'};
         if (nets[i] == '<' || nets[i] == '>') {
-            work.picks[snapshot.component_count - 1U] =
+            picks[id][s->component_count - 1U] =
                 nets[i] == '<' ? CP_PICK_CURRENT : CP_PICK_PROPOSED;
         } else if (nets[i] == ' ') {
-            (void)cp_snap_add_net(&snapshot);
+            (void)cp_snap_add_net(s);
         } else if (nets[i] == '!') {
-            snapshot.pins[snapshot.pin_count - 1U].no_connect = true;
+            s->pins[s->pin_count - 1U].no_connect = true;
+        } else if (nets[i] >= 'A' && nets[i] <= 'Z') {
+            s->nets[s->net_count - 1U].name = cp_snap_store(s, text);
         } else {
-            add_pin(nets[i], snapshot.net_count - 1U);
+            add_part(s, text);
+            add_unit(s, nets[i], 1U);
+            add_pin(s, '1', s->net_count - 1U);
         }
     }
-    cp_eval_pins(&snapshot, &work, &pins[id]);
+}
+
+static bool check_pins(CpEvalPinResult *result)
+{
+    if (!cp_eval_identify(sides, &work, &parts)) {
+        return false;
+    }
+    for (size_t i = 0U; i < (size_t)CP_REV_COUNT; ++i) {
+        for (size_t k = 0U; k < sizeof picks[i] / sizeof picks[i][0]; ++k) {
+            work.picks[k] = picks[i][k];
+        }
+        cp_eval_pins(sides[i], cp_eval_keys(&parts, (CpEvalRevisionId)i),
+                     &work, &pins[i]);
+    }
+    cp_eval_check_pins(pins, &work, result);
+    return true;
 }
 
 typedef struct {
@@ -106,17 +152,144 @@ static void test_nets(void)
         {"one of both beside a decision",
          {"ab c d", "abc d x>", "abd c", "abc d"}, 2U, 2U, 1U},
         {"no-connect mark kept", {"a< b", "a<! b", "a< b", "a<! b"},
-         0U, 0U, 0U}};
+         0U, 0U, 0U},
+        /* One side adds x to a net, and the other side moves a pin away. */
+        {"added and moved", {"Vab Gcde", "Vabx Gcdey", "Vabe Gcd",
+                             "Vabxe Gcdy"}, 0U, 0U, 0U},
+        {"added and moved, other sides", {"Vab Gcde", "Vabe Gcd",
+                                          "Vabx Gcdey", "Vabxe Gcdy"},
+         0U, 0U, 0U},
+        {"added pin lost", {"Vab Gcde", "Vabx Gcdey", "Vabe Gcd",
+                            "Vabxe Gcd y"}, 2U, 0U, 0U},
+        {"added pin on the moved one", {"Vab Gcde", "Vab Gcdey", "Vab Gcd Se",
+                                        "Vab Gcd Sey"}, 3U, 1U, 0U},
+        {"moved pin held", {"Vab Gcde", "Vabx Gcdey", "Vabe Gcd",
+                            "Vabx Gcdey"}, 3U, 2U, 0U},
+        {"moved from a net without a name", {"Va bcd", "Va bcdx", "Vad bc",
+                                             "Vad bcx"}, 0U, 0U, 0U},
+        {"moved from a net of two pins", {"Va bc", "Va bcx", "Vac b",
+                                          "Vac bx"}, 0U, 0U, 0U},
+        {"moved by both sides", {"Va Gbcd S", "Vad Gbc S", "Va Gbc Sd",
+                                 "Va Gbc Sd"}, 2U, 0U, 0U},
+        {"each pin moved away", {"Va Gbc S", "Vab Gcx S", "Va Gb Sc",
+                                 "Vab Sc x"}, 2U, 0U, 0U}};
     CpEvalPinResult result;
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
             read_nets((CpEvalRevisionId)k, cases[i].nets[k]);
         }
-        cp_eval_check_pins(pins, &work, &result);
-        check((bool)(result.wrong == cases[i].wrong
+        check((bool)(check_pins(&result) && result.wrong == cases[i].wrong
                      && result.lost == cases[i].lost
                      && result.decided == cases[i].decided), "nets",
               cases[i].label);
+    }
+}
+
+/* Parts with more than one unit. A part is its reference, its units and the
+ * net of each pin, for example "U1 .bc xyz". The first unit has the number 1,
+ * and a dot is a unit that is not placed. The first pin has the number 1, and
+ * a dot is a pin that is not there. A semicolon ends the part. */
+static void read_part(CpEvalRevisionId id, const char *text, size_t *at)
+{
+    CpSnapshot *s = &snapshots[id];
+    size_t field = 0U;
+    size_t start = 0U;
+    char reference[3] = {text[*at], text[*at + 1U], '\0'};
+    add_part(s, reference);
+    for (*at += 2U; text[*at] != '\0' && text[*at] != ';'; ++*at) {
+        const char next = text[*at];
+        if (next == ' ') {
+            field++;
+            start = *at + 1U;
+        } else if (next != '.' && field == 1U) {
+            add_unit(s, next, (unsigned)(*at - start) + 1U);
+        } else if (next != '.') {
+            add_pin(s, (char)('1' + (int)(*at - start)),
+                    (size_t)(next - 'a'));
+        }
+    }
+    *at += text[*at] == ';' ? 1U : 0U;
+}
+
+static void read_parts(CpEvalRevisionId id, const char *text)
+{
+    CpSnapshot *s = &snapshots[id];
+    size_t at = 0U;
+    cp_snap_reset(s);
+    cp_zero_bytes(picks[id], sizeof picks[id]);
+    for (char net = 'a'; net <= 'z'; ++net) {
+        const char name[2] = {net, '\0'};
+        CpSnapNet *item = cp_snap_add_net(s);
+        if (item != NULL) {
+            item->name = cp_snap_store(s, name);
+        }
+    }
+    while (text[at] != '\0') {
+        read_part(id, text, &at);
+    }
+}
+
+typedef struct {
+    const char *label;
+    const char *parts[CP_REV_COUNT];
+    const char *unclear;
+    size_t wrong;
+} PartCase;
+
+/* Each case also runs with the current project and the proposal exchanged, and
+ * with other UUIDs, so that each unit is the first one in one of the runs. */
+static void test_parts(void)
+{
+    static const PartCase cases[] = {
+        {"added unit", {"U1 k.m a.b;R1 r a", "U1 k.m a.b;R1 r a",
+                        "U1 klm acb;R1 r a", "U1 klm acb;R1 r a"}, NULL, 0U},
+        {"added unit and lost connection",
+         {"U1 k.m a.b;R1 r c", "U1 k.m a.b;R1 r a", "U1 klm adb;R1 r c",
+          "U1 klm adb;R1 r c"}, NULL, 2U},
+        {"added unit and kept connection",
+         {"U1 k.m a.b;R1 r c", "U1 k.m a.b;R1 r a", "U1 klm adb;R1 r c",
+          "U1 klm adb;R1 r a"}, NULL, 0U},
+        {"removed unit and lost connection",
+         {"U1 klm adb;R1 r c", "U1 klm adb;R1 r a", "U1 k.m a.b;R1 r c",
+          "U1 k.m a.b;R1 r c"}, NULL, 2U},
+        {"different units removed",
+         {"U1 klm aab;R1 r c", "U1 .lm .ab;R1 r c", "U1 k.m a.b;R1 r c",
+          "U1 ..m ..b;R1 r c"}, NULL, 0U},
+        {"unit moved to another part",
+         {"U1 klm adb;R1 r c", "U1 k.m a.b;U2 .l. .d.;R1 r c",
+          "U1 klm adb;R1 r d", "U1 k.m a.b;U2 .l. .d.;R1 r c"}, NULL, 2U},
+        {"exchanged units",
+         {"U1 kl aceg;U2 mn bdfh;R1 r a", "U1 kn adeg;U2 ml bcfh;R1 r a",
+          "U1 kl aceg;U2 mn bdfh;R1 r b", "U1 kn adeg;U2 ml bcfh;R1 r a"},
+         NULL, 3U},
+        {"no clear part",
+         {"U1 kl aceg;U2 mn bdfh", "U1 kn adeg;U2 ml bcfh",
+          "U1 kl aceg;U2 .n bdfh", "U1 kn adeg;U2 .l bcfh"}, "U", 0U}};
+    static const char letters[] = "klmnr";
+    CpEvalPinResult result;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t turn = 0U; turn < 10U; ++turn) {
+            const PartCase *c = &cases[i];
+            for (size_t k = 0U; k < (size_t)CP_REV_COUNT; ++k) {
+                char text[128];
+                const size_t from = turn < 5U || k == 0U || k == 3U
+                    ? k : 3U - k;
+                (void)cp_copy(text, sizeof text, c->parts[from]);
+                for (size_t n = 0U; text[n] != '\0'; ++n) {
+                    for (size_t m = 0U; m + 1U < sizeof letters; ++m) {
+                        if (c->parts[from][n] == letters[m]) {
+                            text[n] = letters[(m + turn) % 5U];
+                        }
+                    }
+                }
+                read_parts((CpEvalRevisionId)k, text);
+            }
+            const bool clear = check_pins(&result);
+            check((bool)(clear == (c->unclear == NULL)), "clear", c->label);
+            check((bool)(clear ? result.wrong == c->wrong
+                         : cp_eval_unclear(sides, &parts)[0] == 'U'),
+                  "parts", c->label);
+        }
     }
 }
 
@@ -223,6 +396,7 @@ static void test_members(void)
 int main(void)
 {
     test_nets();
+    test_parts();
     test_findings();
     test_next();
     test_members();

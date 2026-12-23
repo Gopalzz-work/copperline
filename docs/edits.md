@@ -26,7 +26,7 @@ Use this after a person worked in the project, and you made a new design from th
 
 1. Generate the new design in a new directory with [`generate schematic`](schematic-generation.md).
 2. Run the second form. `--scope` names each file that the new design can change, for example `--scope power.kicad_sch`.
-3. If the state is `needs_reconciliation`, read each item with `"result": "needs_decision"`, and each item in `changed_connections`. Decide it with a person.
+3. If the state is `needs_reconciliation`, read each item with `"result": "needs_decision"`, and each item in `changed_connections` and `other_changes`. Decide it with a person.
 4. Run the command in `next`. It has `--keep` for each open item. Replace `--keep` with `--take` where the new design is correct.
 5. If the state is `ready_for_confirmation` or `needs_review`, read the report and look at the staged project in KiCad. Then run the command in `next`.
 6. Keep the new design as the baseline of the next change. State the decisions of the person in the plan if `plan_member` has a name.
@@ -116,19 +116,22 @@ An item needs a decision if it is a conflict, or if the person changed something
 
 ### Connections
 
-The files do not show if a wire still has a connection. Therefore KiCad reads the baseline, the current project, the proposal and the result, and Copperline compares the nets. It uses the identity of each pin, so another reference or another net name is not a change.
+The files do not show if a wire still has a connection. Therefore KiCad reads the baseline, the current project, the proposal and the result, and Copperline compares the nets. It uses the identity of each pin, so another reference or another net name is not a change. The identity of a part with more than one unit does not change if one side adds or removes a unit.
 
 - If only one side changed connections, the result must have exactly the nets of this side.
 - If both sides changed connections, the result must have both changes. Two pins that a side joined must be on one net, and two pins that a side separated must not be.
+- If one side adds a pin to a net, or joins two nets, and the other side moves a pin away from this net, the moved pin follows the other side. The added pin stays with the rest of the net: the part that has the name of the net, or else the part that is not on another net, or else the largest part. If this is not clear, the state is `blocked`.
 - If not, the state is `blocked`, with `merge_breaks_connections` or `connection_conflict`, also if other items are open. `connections.first_wrong_pins` names pins. A usual cause is that the person moved a block, and the proposal has a new wire at the earlier place. Correct the wires in KiCad, and make a new preview.
 
 `changed_connections` lists what the person connected differently from the baseline. Each entry needs `--keep`. It does not accept `--take` (`invalid_decision`), because old wires cannot be put into a changed drawing. To remove such a change, correct it in KiCad.
 
+`other_changes` lists the other electrical changes of the person that no single item shows. An example is a value `${RVAL}`: the person changed the variable in the project settings, and no sheet changed. Each entry has the same members, and it needs `--keep` too. If the settings are a conflict, the decision about this file is enough.
+
 Only a decision about a part, a sheet or a complete sheet file permits that a pin does not have both changes, and only for the pins of this part or of this sheet. The pin must then have the net of the side that the decision selected. An open conflict counts as the side of the person.
 
-- `connections.result` is `decided` if a change of a connection was lost because of such a decision. `decided_pins` is the number of these pins, and `first_decided_pins` names them.
+- `connections.result` is `decided` if a change of a connection was lost because of such a decision, and `open` while decisions are missing. `decided_pins` is the number of these pins, and `first_decided_pins` names them.
 - `lost_requested_pins` is the number of the pins that do not have a change of the proposal, and no decision is the reason. The preview is then blocked.
-- A decision about a wire, a label or a symbol definition never permits another net, because the files do not show which pins it changes.
+- A decision about a wire, a label or a symbol definition never permits another net, because the files do not show which pins it changes. A decision about a net class directive, or about the field `Netclass` of a label, permits another class.
 - If a part has more than one unit, the same decision is necessary for each unit.
 
 ### Design changes and findings
@@ -143,7 +146,7 @@ Only a decision about a part, a sheet or a complete sheet file permits that a pi
 
 ## Limits
 
-The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 4096 items, 512 changed connections, 256 decisions, 64 scopes and 256 files. If the list of differences between the baseline and the current project is longer, the command stops (`limit_exceeded`), because a person must be able to decide about each one. A difference that is only a note, for example a new reference, does not count.
+The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 4096 items, 512 changed connections, 256 decisions, 64 scopes and 256 files. If two parts have exchanged units and the revisions have no common unit for each part, the command stops (`units_exchanged`). If the person and the proposal each add a part with the same reference, it stops too (`duplicate_reference`), and one of them must get another reference. An error of one revision names this revision. If the list of differences between the baseline and the current project is longer, the command stops (`limit_exceeded`), because a person must be able to decide about each one. A difference that is only a note, for example a new reference, does not count.
 
 ## Tests
 

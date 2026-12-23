@@ -120,8 +120,10 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/eval_edit.c
   engine/src/eval_explain.c
   engine/src/eval_finding.c
+  engine/src/eval_homes.c
   engine/src/eval_merge.c
   engine/src/eval_next.c
+  engine/src/eval_parts.c
   engine/src/eval_pins.c
   engine/src/eval_report.c
   engine/src/eval_scope.c
