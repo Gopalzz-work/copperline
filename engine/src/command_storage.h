@@ -2,6 +2,7 @@
 #define CP_COMMAND_STORAGE_H
 
 #include "board_batch_cli.h"
+#include "board_proof_run.h"
 #include "board_request.h"
 #include "check.h"
 #include "circuit_inspect.h"
@@ -124,6 +125,8 @@ typedef union {
     CpSystemWork system;
     /* review. */
     CpReview review;
+    /* check board. */
+    CpProofRun proof;
     /* mcp. The commands lookup and preview use only mcp.native, check obligations
      * and review of a board only mcp.operation.obligation, and eval of a board only
      * mcp.operation.board_batch. */
