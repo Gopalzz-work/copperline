@@ -141,7 +141,7 @@ This section records the additions of ticket #10. It does not claim approval.
 | Owned static and coverage sources | 51 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Reuse:** the new sources use the shared JSON tree, JSON writer, bounded file reader and FNV-1a hash. The member checks of `part_record.c` are private, so `stock_record.c` has its own.
-- **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 416 bytes, in `cp_stock_response_load` (GCC 13.3.0, `-O2` and `-O3`).
+- **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 576 bytes, in `cp_stock_response_load` (GCC 13.3.0, `-O2` and `-O3`).
 - **Safe default:** the value 0 of the verdict, the freshness and the status is not a pass.
 - **Arithmetic:** the product of the quantities is checked before the multiplication. The calendar uses 64-bit integers and a bounded range of years.
 - **Time:** the only call is ISO C `time()`. The code assumes that `time_t` counts seconds after 1970-01-01, as on each supported platform.

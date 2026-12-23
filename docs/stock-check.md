@@ -152,7 +152,34 @@ These have no member in the formats. A file that has them is invalid.
 
 ## Live lookup
 
-TODO-COORDINATOR
+Live lookup is off. Copperline contains no network code for it, no credentials and no JLCPCB field names. Nobody has verified a live lookup.
+
+The public JLCPCB pages were read on 2026-12-23:
+
+| Subject | What the public pages say |
+| --- | --- |
+| Access | You need a JLCPCB account and an application at [api.jlcpcb.com](https://api.jlcpcb.com/). That page says "apply for free API access". The [help article](https://jlcpcb.com/help/article/jlcpcb-online-api-available-now) says that "not all applications will be approved" and that the review uses previous orders and the business situation. |
+| Content | "specifications, availability, and pricing" of the parts library, without field names |
+| Endpoints, authentication, error codes, rate limits | Not found. The [public documentation page](https://api.jlcpcb.com/docs/start) has no content without an account. |
+| Data use | No API terms found. The [general terms](https://jlcpcb.com/help/article/Terms-%26-Conditions) limit copying of site information and permit "personal, informational, and noncommercial purposes only". They do not name stock or price data. Ask JLCPCB before you store or share it. |
+| Accuracy | The general terms do not guarantee "the currency or accuracy" of site information. |
+
+Third-party client code exists. It is not a contract, so Copperline does not use its endpoints or field names.
+
+### Authorized live verification
+
+Do these steps before the live adapter is enabled. A person with an approved account must do steps 1 to 3.
+
+1. Get approved API access. Read the API documentation and terms behind the account.
+2. Confirm in writing that the terms permit this use, and whether a response can be stored. Do not commit real JLCPCB responses to this repository.
+3. Record the endpoint, authentication method, field names, units, currency, error codes and rate limits, with the date and the document version.
+4. Map each documented field to `copperline.stock-response.v1`. Leave out each field that the documentation does not define.
+5. Keep the credentials outside the project, prompts, logs and CI. Use only a read operation. Do not request a permission to order.
+6. Query one part that is in stock, one with zero stock and one unknown part number. Compare each result with the JLCPCB website at the same time.
+7. Cause a rate limit and a timeout only as the terms permit. Confirm that both give `unknown`.
+8. A reviewer checks the evidence. Only then change the adapter.
+
+Until then, a person or an agent with authorized access can write the response file. State its `origin`.
 
 ## Verification
 
