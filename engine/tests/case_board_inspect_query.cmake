@@ -57,11 +57,14 @@ foreach(index RANGE 1 3)
   endforeach()
   string(APPEND text "))\n")
 endforeach()
-string(APPEND text ")\n(gr_text_box x (start 0 0) (end 9 9) (layer In1.Cu)) (gr_text_box x (start 0 0) (end 9 9) (layer F.SilkS))
-(gr_text x (at 0 0) (layer In1.Cu)) (image (at 0 0) (layer In1.Cu)) (gr_line (start 0 0) (end 1 1) (layer In1.Cu))
+string(APPEND text ")\n(gr_text_box x (start 0 0) (end 9 9) (layer In1.Cu)) (gr_text_box x (start 0 0) (end 9 9) (layer F.SilkS) (uuid box))
+(gr_text x (at 0 0 -337.5) (layer In1.Cu) (uuid text)) (image (at 0 0) (layer In1.Cu)) (gr_line (start 0 0) (end 1 1) (layer In1.Cu) (uuid line))
 (segment (start 0 0) (end 1 1) (width 0.2) (layer In1.Cu)) (segment (start 0 0) (end 1 1) (width 0.2) (layer In1.Cu))
 (via (at 0 0) (size 1) (drill 0.5) (layers F.Cu B.Cu) (backdrill (size 0.7) (layers B.Cu In3.Cu)) (uuid drilled))
-(zone (net A) (layers F.Cu In1.Cu) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))\n")
+(zone (net A) (layers F.Cu In1.Cu) (uuid zone) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+(zone (layer B.Cu) (uuid area) (keepout (tracks not_allowed) (vias allowed) (pads not_allowed)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+(arc (start 0 0) (mid 1 1) (end 2 0) (width 0.2) (layer B.Cu) (locked yes) (uuid arc))
+(via (at 3 3) (size 1) (drill 0.5) (layers F.Cu B.Cu) (back_post_machining counterbore (size 0.8) (depth 0.1)) (uuid sunk)))\n")
 file(WRITE "${base}/in/odd.kicad_pcb" "${text}")
 set(odd "${base}/in/odd.kicad_pcb")
 cp_snapshot("${base}/in" before)
@@ -212,8 +215,8 @@ cp_json_assert_eq("${out}" "5000000" "a long reference" ${pad} "x_nm")
 
 # Each kind of object on a layer is counted.
 cp_answer("${odd}" --layer In1.Cu)
-foreach(expected "pads;3" "tracks;2" "vias;1" "zones;1" "shapes;1" "texts;1" "others;2"
-    "unmeasured_copper;3")
+foreach(expected "pads;3" "tracks;2" "vias;2" "zones;1" "shapes;1" "texts;1" "others;2"
+    "unmeasured_copper;4")
   list(GET expected 0 name)
   list(GET expected 1 count)
   cp_json_assert_eq("${out}" "${count}" "${name} on the layer" "selection" "${name}")
@@ -224,6 +227,23 @@ cp_answer("${odd}" --object drilled)
 cp_json_assert_eq("${out}" "700000" "the size of a back drill" "selection" "object" "back_drill_nm")
 cp_json_length("${out}" count "selection" "object" "copper_on")
 cp_assert_eq("${count}" "3" "a back drill removes copper")
+
+# Each kind of object has its own facts.
+foreach(expected "text;text;angle;22.5" "box;other;type;gr_text_box" "line;shape;points;2"
+    "zone;zone;net;A" "area;rule_area;not_allowed.1;pads" "arc;arc;mid.x_nm;1000000"
+    "sunk;via;countersunk;ON")
+  list(GET expected 0 uuid)
+  list(GET expected 1 kind)
+  list(GET expected 2 member)
+  list(GET expected 3 value)
+  string(REPLACE "." ";" member "${member}")
+  cp_answer("${odd}" --object ${uuid})
+  cp_json_assert_eq("${out}" "${kind}" "kind of ${uuid}" "selection" "object" "kind")
+  cp_json_assert_eq("${out}" "${value}" "${member} of ${uuid}" "selection" "object" ${member})
+endforeach()
+cp_answer("${board}" --object c0b0a1d0-0000-4000-8000-000000000008)
+cp_json_assert_eq("${out}" "U1" "a part by its UUID" "selection" "object" "part")
+cp_json_assert_eq("${out}" "13" "pads of a part by its UUID" "selection" "object" "pads")
 
 # An entry that is too long has a short form in a default reply. The control
 # characters need six bytes each in JSON.

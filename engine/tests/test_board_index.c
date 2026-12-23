@@ -911,6 +911,53 @@ static void test_numbered_nets(void)
     cp_board_workspace_release(&board);
 }
 
+/* The reader accepts each of these forms, although KiCad writes only one. */
+static void test_number_forms(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd roundrect (at 0 0 -90) (size 1 1) (layers F.Cu) (roundrect_rratio 2.5e-1))\n"
+        "(pad 2 smd roundrect (at 0 0 -1e12) (size 1 1) (layers F.Cu) (roundrect_rratio 0.125000000000000000001))\n"
+        "(pad 3 smd roundrect (at 0 0 810.5) (size 1 1) (layers F.Cu) (roundrect_rratio 100000000000000000e-18)))\n"
+        "(zone (layer F.Cu) (priority 7) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9))))\n";
+    if (!open_body(body)) {
+        check(false, "open the board with number forms");
+        return;
+    }
+    const CpBoardPad *pads = board_index.pads;
+    const CpBoardCopper *copper = board_index.copper;
+    check((bool)(pads[0].angle == 270.0 && pads[1].angle == 0.0 && pads[2].angle == 90.5),
+          "the forms of an angle");
+    check((bool)(copper[0].round_ratio == 0.25 && copper[1].round_ratio == 0.125
+                 && fabs(copper[2].round_ratio - 0.1) < 1e-15), "the forms of a ratio");
+    check(board_index.zones[0].priority == 7U, "a whole number");
+    cp_board_workspace_release(&board);
+}
+
+/* The index refuses a text that ends too early, at each position. */
+static void test_cut_text(void)
+{
+    if (!open_path(fixture_path, 0U)) {
+        check(false, "open the fixture for the cut text");
+        return;
+    }
+    size_t complete = board.len;
+    uint32_t built = 0U;
+    while (complete > 0U && board.data[complete - 1U] != ')') {
+        complete--;
+    }
+    for (size_t len = 0U; len < complete; len += 101U) {
+        board.len = len;
+        built += cp_board_index_build(&board_index, &board, &error) ? 1U : 0U;
+    }
+    board.len = complete - 1U;
+    check((bool)(built == 0U && !cp_board_index_build(&board_index, &board, &error)
+                 && error.status == CP_STATUS_INPUT), "a text that ends too early");
+    board.len = complete;
+    check(cp_board_index_build(&board_index, &board, &error), "the complete text");
+    cp_board_workspace_release(&board);
+}
+
 static void test_panel(void)
 {
     size_t len = panel_write(panel, sizeof panel);
@@ -952,6 +999,8 @@ int main(int argc, char **argv)
     test_unsupported();
     test_corrections();
     test_unmeasured();
+    test_number_forms();
+    test_cut_text();
     test_numbered_nets();
     test_panel();
     random_updates(fixture_path, (uint32_t)EDITS, 1U);

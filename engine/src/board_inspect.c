@@ -71,8 +71,8 @@ static void answer_part(CpBoardReply *reply)
 }
 
 /* A search for all pads with a reference and a number. A reference or a number
- * can have a dot too, so the text can name different pads: "U3.1.2" is the pad
- * "1.2" of "U3" and the pad "2" of "U3.1". next is the text after the last dot
+ * can have a dot too, so the text can name different pads: "J3.A.B" is the pad
+ * "A.B" of "J3" and the pad "B" of "J3.A". next is the text after the last dot
  * that was a separator. */
 typedef struct {
     char reference[CP_PATH_CAP];
