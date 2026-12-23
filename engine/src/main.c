@@ -48,7 +48,7 @@ static size_t text_len(const char *text, size_t cap)
     return len;
 }
 
-const char *usage =
+static const char usage[] =
     "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
     "       copperline inspect --circuit-json <file>\n"
     "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"

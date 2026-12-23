@@ -459,6 +459,7 @@ This section records the additions of ticket #25. It does not claim approval.
 This section records the additions of ticket #26. It does not claim approval.
 
 | Item | Inventory after ticket #26 | Notes |
+| --- | ---: | --- |
 | Owned production C sources | 212 | 202 with ticket #25 and 10 new: `session.c`, `sheet_reuse.c`, `toolchain_cache.c`, `relayout_select.c`, `native_lookup.c`, `native_compare.c`, `native_preview.c`, `native_run.c`, `native_report.c` and `native_cli.c`. |
 | Headers | 128 | 125 with ticket #25 and 3 new: `session.h`, `toolchain_cache.h` and `native.h`. |
 | Owned static and coverage sources | 211 | `platform/win32.c` stays in the Windows MSVC job. |
@@ -467,6 +468,7 @@ This section records the additions of ticket #26. It does not claim approval.
 - **Late results:** the session compares all files again after the result. If one differs, the report has no result.
 - **Separate proof:** `native_compare.c` compares the edited project with the project before the edit. The tests compare each warm report with the report of an empty session, and all nets of the benchmark project with the netlist of KiCad.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The session keeps two project models and the bytes of the files (306 MiB), and the KiCad files (64 MiB). The session is in `command_storage.h`, beside the union of the MCP operations, because another operation can run between two calls. With the tickets #13 to #18, #25 and #26, the program needs 933 MiB. The system gives memory only for the pages that a run uses: a server with the project of 5,000 parts had 85 MiB on Linux. Windows was not measured. It can count the zero storage as committed memory at the start of a process.
+- **OS calls:** the new sources contain no OS call.
 - **Shared storage of `relayout`:** its object of 85 MiB is now also a member of `CpCommandStorage`.
 - **Test hooks:** `COPPERLINE_TEST_FAULTS` adds one function that the session calls before the last comparison. The installed program does not have it.
 - **Accepted risk:** the libraries that `kicad-cli` loads are not compared, so no operation that runs KiCad uses the session. A person can change a file after the last comparison.
