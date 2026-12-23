@@ -116,6 +116,7 @@ CpBatchKey *cp_batch_find(CpBoardBatch *batch, const char *value, bool net)
 }
 
 /* Move the first key down to its place in the heap of count keys. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void sift(CpBatchKey *keys, size_t root, size_t count)
 {
     size_t parent = root;

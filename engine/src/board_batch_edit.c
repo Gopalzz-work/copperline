@@ -33,7 +33,8 @@ typedef struct {
 
 static bool refuse(CpBatchPlanner *planner, const char *reason, const char *message)
 {
-    return cp_batch_refuse(planner->error, reason, message);
+    (void)cp_batch_refuse(planner->error, reason, message);
+    return false;
 }
 
 static uint32_t *slot_of(CpBoardBatch *batch, size_t start)
@@ -299,6 +300,13 @@ static bool conflict(CpBatchPlanner *planner, CpObjectText object, const char *r
     return refuse(planner, reason, message);
 }
 
+static bool is_member(CpObjectText text, const CpObjectWalk *walk, const char *uuid)
+{
+    CpObjectSpan value = {walk->token.start, walk->token.start + walk->token.len};
+    return (bool)(walk->names[walk->depth] == CP_NAME_MEMBERS
+                  && cp_object_uuid_is(cp_object_part(text, value), uuid));
+}
+
 /* Find the group or tuning pattern that has the UUID as a member. from is the
  * position to start at, and becomes the position after it. */
 static bool next_container(const CpBatchPlanner *planner, const char *uuid, size_t *from,
@@ -307,34 +315,34 @@ static bool next_container(const CpBatchPlanner *planner, const char *uuid, size
     CpObjectSpan range = {*from, planner->survey.groups.end};
     CpObjectWalk walk;
     size_t object = 0U;
+    bool found = false;
     if (range.start >= range.end) {
         return false;
     }
     CpObjectText text = cp_object_part(planner->board, range);
     cp_walk_init(&walk, text);
-    for (size_t step = 0U; step <= text.len; ++step) {
+    for (size_t step = 0U; step <= text.len && !found; ++step) {
         CpWalkEvent event = cp_walk_next(&walk);
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             return false;
         }
-        if (event == CP_WALK_OPEN && walk.depth == 1U) {
-            object = walk.token.start;
-            if (cp_batch_class(walk.names[1]) != CP_CLASS_GROUP && !cp_walk_skip(&walk)) {
-                return false;
-            }
-        } else if (event == CP_WALK_VALUE && walk.names[walk.depth] == CP_NAME_MEMBERS
-                   && cp_object_uuid_is(cp_object_part(text,
-                          (CpObjectSpan){walk.token.start, walk.token.start + walk.token.len}),
-                                        uuid)) {
-            *start = range.start + object;
-            if (!original_object(planner, *start, &text)) {
-                return false;
-            }
-            *from = *start + text.len;
-            return true;
+        if (event == CP_WALK_VALUE) {
+            found = is_member(text, &walk, uuid);
+        }
+        if (event != CP_WALK_OPEN || walk.depth != 1U) {
+            continue;
+        }
+        object = walk.token.start;
+        if (cp_batch_class(walk.names[1]) != CP_CLASS_GROUP && !cp_walk_skip(&walk)) {
+            return false;
         }
     }
-    return false;
+    *start = range.start + object;
+    if (!found || !original_object(planner, *start, &text)) {
+        return false;
+    }
+    *from = *start + text.len;
+    return true;
 }
 
 /* A part of a footprint can be in a locked group of the footprint. */
@@ -541,11 +549,10 @@ static bool set_layer(CpBatchPlanner *planner, const CpBoardOp *edit, CpObjectTe
 
 static bool check_net(CpBatchPlanner *planner, const char *net)
 {
-    const CpBatchKey *key;
     if (net == NULL || net[0] == '\0') {
         return true;
     }
-    key = cp_batch_find(planner->batch, net, true);
+    const CpBatchKey *key = cp_batch_find(planner->batch, net, true);
     return key != NULL && key->matches > 0U ? true : refuse(planner, "net_not_found",
         "No pad, track, via or zone of the board has this net.");
 }

@@ -70,6 +70,7 @@ static bool same_identity(const CpDigestItem *left, const CpDigestItem *right)
                   && left->identity[1] == right->identity[1]);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void sift(CpDigestItem *items, size_t root, size_t count)
 {
     size_t parent = root;
@@ -169,6 +170,15 @@ static void list_change(CpBoardDifference *difference, const CpDigestItem *item,
     }
 }
 
+/* Compare two objects with the same identity. */
+static void compare_content(CpBoardDifference *difference, const CpDigestItem *old,
+                            const CpDigestItem *new)
+{
+    if (old->content != new->content) {
+        list_change(difference, new, CP_BATCH_CHANGED);
+    }
+}
+
 void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *now,
                              CpBoardDifference *difference)
 {
@@ -183,9 +193,7 @@ void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *n
         const CpDigestItem *old = &before->items[left];
         const CpDigestItem *new = &now->items[right];
         if (left < before->count && right < now->count && same_identity(old, new)) {
-            if (old->content != new->content) {
-                list_change(difference, new, CP_BATCH_CHANGED);
-            }
+            compare_content(difference, old, new);
             left++;
             right++;
         } else if (right >= now->count

@@ -66,15 +66,16 @@ bool cp_object_layers_read(CpObjectText table, CpObjectLayers *layers)
         if (event == CP_WALK_BAD) {
             return false;
         }
-        if (event == CP_WALK_OPEN && walk.depth == 2U) {
-            CpObjectSpan row = {walk.token.start, 0U};
-            if (!cp_walk_skip(&walk)) {
-                return false;
-            }
-            row.end = walk.token.start + 1U;
-            if (!add_layer(cp_object_part(table, row), layers)) {
-                return false;
-            }
+        if (event != CP_WALK_OPEN || walk.depth != 2U) {
+            continue;
+        }
+        CpObjectSpan row = {walk.token.start, 0U};
+        if (!cp_walk_skip(&walk)) {
+            return false;
+        }
+        row.end = walk.token.start + 1U;
+        if (!add_layer(cp_object_part(table, row), layers)) {
+            return false;
         }
     }
     return (bool)(layers->copper_count >= 1U);

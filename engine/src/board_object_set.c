@@ -286,6 +286,17 @@ bool cp_object_set_hidden(CpObjectText object, bool hidden, CpText *out,
     return true;
 }
 
+/* Copy the bytes of a zone to a place nearer to the start of the same text. */
+static size_t keep_bytes(char *to, CpObjectText zone, CpObjectSpan span)
+{
+    size_t kept = 0U;
+    for (size_t i = span.start; i < span.end; ++i) {
+        to[kept] = zone.data[i];
+        kept++;
+    }
+    return kept;
+}
+
 /* Remove the copper of the zone at the end of the output: from start to the
  * end. A changed zone must be filled again. The bytes only move to the front,
  * behind the position of the walk. */
@@ -314,10 +325,8 @@ static void drop_copper(CpText *out, size_t start)
         if (last || copper || filled) {
             span.start = last ? zone.len : span.start;
             span = last ? span : cp_object_with_space(zone.data, span);
-            for (size_t i = copied; i < span.start; ++i) {
-                out->data[start + used] = zone.data[i];
-                used++;
-            }
+            CpObjectSpan kept = {copied, span.start};
+            used += keep_bytes(out->data + start + used, zone, kept);
             copied = span.end;
         }
         if (last) {
@@ -670,13 +679,14 @@ static bool find_member(CpObjectText members, const char *uuid, CpObjectSpan *sp
         if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
-        if (event == CP_WALK_VALUE) {
-            CpObjectSpan value = {walk.token.start, walk.token.start + walk.token.len};
-            (*count)++;
-            if (cp_object_uuid_is(cp_object_part(members, value), uuid)) {
-                *span = value;
-                found = true;
-            }
+        if (event != CP_WALK_VALUE) {
+            continue;
+        }
+        CpObjectSpan value = {walk.token.start, walk.token.start + walk.token.len};
+        (*count)++;
+        if (cp_object_uuid_is(cp_object_part(members, value), uuid)) {
+            *span = value;
+            found = true;
         }
     }
     return found;

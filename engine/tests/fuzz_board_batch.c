@@ -47,6 +47,13 @@ static int fuzz_project(const CpFuzzInput *input, unsigned *sink)
     return 0;
 }
 
+static void copy_bytes(char *to, const char *from, size_t len)
+{
+    for (size_t i = 0U; i < len; ++i) {
+        to[i] = from[i];
+    }
+}
+
 /* Collect the UUIDs of the board and of its footprints. */
 static size_t collect(CpObjectText board)
 {
@@ -62,7 +69,7 @@ static size_t collect(CpObjectText board)
             && walk.names[walk.depth] == CP_NAME_UUID
             && walk.token.len == (size_t)CP_OBJECT_UUID_CAP + 1U
             && memchr(board.data + walk.token.start, '\0', walk.token.len) == NULL) {
-            memcpy(uuids[count], board.data + walk.token.start + 1U, CP_OBJECT_UUID_CAP - 1U);
+            copy_bytes(uuids[count], board.data + walk.token.start + 1U, CP_OBJECT_UUID_CAP - 1U);
             uuids[count][CP_OBJECT_UUID_CAP - 1U] = '\0';
             count++;
         }
@@ -72,11 +79,10 @@ static size_t collect(CpObjectText board)
 
 static CpBoardOp make_edit(uint64_t *state, const char *uuid)
 {
-    CpBoardOp edit;
+    CpBoardOp edit = {.kind = CP_EDIT_MOVE};
     /* A linear congruential step. The same input gives the same edits. */
     *state = *state * UINT64_C(6364136223846793005) + UINT64_C(1442695040888963407);
     uint64_t value = *state >> 33U;
-    memset(&edit, 0, sizeof edit);
     edit.kind = (CpBoardEditKind)(value % (uint64_t)CP_EDIT_CREATE);
     edit.uuid = uuid;
     edit.absolute = (bool)((value >> 8U) % 4U == 0U);
@@ -116,7 +122,7 @@ int cp_fuzz_board_batch(const CpFuzzInput *input, unsigned *sink)
         || !cp_board_read(input->data, input->len, NULL, &info, &error)) {
         return 0;
     }
-    memcpy(before, input->data, input->len);
+    copy_bytes(before, input->data, input->len);
     CpObjectText text = {input->data, input->len};
     board.hash = cp_board_hash_start();
     cp_hash_fnv1a_update(&board.hash, (const unsigned char *)input->data, input->len);

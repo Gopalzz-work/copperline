@@ -52,6 +52,7 @@ static void add_length(CpText *out, size_t depth, const char *name, int32_t valu
     cp_text_char(out, ')');
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void add_quoted(CpText *out, const char *name, const char *value)
 {
     line(out, 2U, "(");
@@ -162,6 +163,7 @@ static bool create_track(const CpObjectSpec *spec, const CpObjectLayers *layers,
 
 /* Find the first and last copper layer from the top of the board. */
 static void layer_range(const CpObjectSpec *spec, const CpObjectLayers *layers,
+                        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
                         size_t *top, size_t *bottom)
 {
     size_t first = cp_object_layer_copper(layers, text_of(spec->layer));

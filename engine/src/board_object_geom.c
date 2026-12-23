@@ -18,8 +18,18 @@ typedef struct {
     bool digits;
 } AngleDigits;
 
-/* Read the digits before an exponent. More than 10 decimals are cut. KiCad
- * writes at most 10 digits. */
+/* More than 10 decimals are cut. KiCad writes at most 10 digits. */
+static void add_digit(AngleDigits *digits, char c)
+{
+    digits->digits = true;
+    if (!digits->point || digits->decimals < ANGLE_DECIMALS) {
+        digits->value = digits->value * 10U + (uint64_t)(unsigned char)(c - '0');
+        digits->decimals += digits->point ? 1 : 0;
+    }
+}
+
+/* Read the digits before an exponent. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static size_t read_digits(const char *text, size_t start, size_t len,
                           AngleDigits *digits)
 {
@@ -29,11 +39,7 @@ static size_t read_digits(const char *text, size_t start, size_t len,
         if (c == '.' && !digits->point) {
             digits->point = true;
         } else if (c >= '0' && c <= '9') {
-            digits->digits = true;
-            if (!digits->point || digits->decimals < ANGLE_DECIMALS) {
-                digits->value = digits->value * 10U + (uint64_t)(unsigned char)(c - '0');
-                digits->decimals += digits->point ? 1 : 0;
-            }
+            add_digit(digits, c);
         } else {
             break;
         }
@@ -46,6 +52,7 @@ static size_t read_digits(const char *text, size_t start, size_t len,
 }
 
 /* Read an exponent such as "e-05". */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static bool read_exponent(const char *text, size_t start, size_t len, int *exponent)
 {
     size_t i = start + 1U;

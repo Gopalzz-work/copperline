@@ -67,6 +67,7 @@ static bool read_rectangle(CpObjectText object, Rectangle *rectangle)
 }
 
 /* The point in a corner with these distances from the two sides. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void add_corner(const Rectangle *rectangle, size_t corner, int32_t from_side,
                        int32_t from_top, CpText *out)
 {

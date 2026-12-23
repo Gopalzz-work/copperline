@@ -112,6 +112,7 @@ static int64_t turn_angle(const CpObjectMotion *motion, int64_t angle, Turn turn
 }
 
 /* The angle from more than -limit to limit, in half turns or full turns. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int64_t center_angle(int64_t angle, int64_t limit)
 {
     int64_t value = cp_object_angle_turn(angle);
@@ -503,6 +504,7 @@ static int64_t draw_angle(int64_t angle, bool upright)
 
 /* The angle of a text box after the movement. In a footprint it is relative to
  * the angle of the footprint. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int64_t box_angle(const Mover *mover, CpObjectName type, int64_t angle)
 {
     if (type == CP_NAME_GR_TEXT_BOX || mover->child) {
@@ -868,7 +870,6 @@ static bool check_turn(CpObjectText object, CpObjectName type,
     case CP_NAME_FP_POLY:
     case CP_NAME_FP_TEXT:
     case CP_NAME_PROPERTY:
-        return true;
     case CP_NAME_ZONE:
         return true;
     case CP_NAME_VIA:

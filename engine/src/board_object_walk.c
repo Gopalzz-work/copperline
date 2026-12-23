@@ -140,6 +140,7 @@ CpObjectName cp_object_type(CpObjectText object)
     return cp_walk_next(&walk) == CP_WALK_OPEN ? walk.names[1] : CP_NAME_OTHER;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool cp_object_child(CpObjectText object, CpObjectName name, size_t nth,
                      CpObjectSpan *span)
 {

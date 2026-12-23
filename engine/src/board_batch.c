@@ -60,6 +60,7 @@ static bool comes_after(const CpBatchPatch *left, const CpBatchPatch *right)
     return (bool)(left->edit > right->edit);
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void sift(CpBatchPatch *patches, size_t root, size_t count)
 {
     size_t parent = root;

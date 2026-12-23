@@ -615,18 +615,12 @@ static void add_variants(const Builder *builder)
 static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
 {
     CpObjectWalk walk;
+    CpWalkEvent event = CP_WALK_BAD;
     bool variants = false;
     cp_walk_init(&walk, moved);
     for (size_t step = 0U; step <= moved.len; ++step) {
-        CpWalkEvent event = cp_walk_next(&walk);
-        if (event == CP_WALK_END) {
-            if (!variants) {
-                add_variants(builder);
-            }
-            cp_text_add(builder->out, "\n\t)");
-            return true;
-        }
-        if (event == CP_WALK_BAD) {
+        event = cp_walk_next(&walk);
+        if (event == CP_WALK_END || event == CP_WALK_BAD) {
             break;
         }
         if (event != CP_WALK_OPEN || walk.depth != 2U) {
@@ -635,7 +629,7 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
         CpObjectName name = walk.names[2];
         size_t start = walk.token.start;
         if (!cp_walk_skip(&walk)) {
-            break;
+            return false;
         }
         if (start < from || in_header(name)) {
             continue;
@@ -648,7 +642,14 @@ static bool add_content(const Builder *builder, CpObjectText moved, size_t from)
         cp_text_add(builder->out, "\n\t\t");
         cp_object_add(builder->out, moved.data, start, walk.token.start + 1U);
     }
-    return false;
+    if (event != CP_WALK_END) {
+        return false;
+    }
+    if (!variants) {
+        add_variants(builder);
+    }
+    cp_text_add(builder->out, "\n\t)");
+    return true;
 }
 
 /* Put the moved footprint and the items of the board in the order of KiCad. */

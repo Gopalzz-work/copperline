@@ -24,6 +24,7 @@ static Exchange exchange_of(const CpBatchPatch *patch, bool undo)
     return change;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void move_bytes(char *data, size_t from, size_t to, size_t len)
 {
     if (to < from) {
