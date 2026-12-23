@@ -118,6 +118,10 @@ modes=(
   schematic-sheet
   relayout-sheet
   rail-model
+  netlist-xml
+  rules-json
+  expectation
+  sheet-marks
 )
 : > "$out/replay.log"
 mode_json=""

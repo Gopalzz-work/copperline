@@ -175,8 +175,8 @@ grep -Fq "sysctl -w kernel.core_pattern=core" "$state_root/sudo.log" ||
   fail "hosted success did not write fuzz result evidence"
 grep -Fq '"ok":true' "$case_root/evidence/fuzz/result.json" ||
   fail "hosted fuzz result is not ok"
-grep -Fq '"modes_completed":27' "$case_root/evidence/fuzz/result.json" ||
-  fail "hosted fuzz result did not complete 27 modes"
+grep -Fq '"modes_completed":31' "$case_root/evidence/fuzz/result.json" ||
+  fail "hosted fuzz result did not complete 31 modes"
 printf 'PASS engine fuzz hosted prerequisite sets core_pattern and clears bypass\n'
 
 # 2. Pipe core_pattern outside a disposable GitHub-hosted runner must fail

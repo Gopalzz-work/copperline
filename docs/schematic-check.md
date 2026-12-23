@@ -1,0 +1,233 @@
+# Schematic check and upgrade check
+
+`copperline check schematic` compares what KiCad reads from a project with a reviewed expectation. `copperline check upgrade` compares a project with its copy after a KiCad upgrade. Both run the selected, verified `kicad-cli` on private copies. They do not change the project.
+
+**A pass is not an approval.** It says that the parts, the connections and the findings of KiCad are as expected. It does not say that the circuit works.
+
+```sh
+copperline generate expectation <plan.json> --output <new-file> [--findings-from <project>]
+copperline generate expectation --project <project> --output <new-file>
+copperline check schematic <project> --expect <expectation.json>
+copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]
+```
+
+The commands use the toolchain discovery and the machine settings of [the inspection CLI](inspect-cli.md). An agent can use `check schematic` through [MCP](mcp-server.md) as `check_schematic`.
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | `pass` or `no_design_change`: each item in scope was compared, and there is no difference that blocks or needs a review. |
+| 1 | Internal error or output error. |
+| 2 | Invalid input, for example an expectation with another digest. |
+| 3 | A complete check that failed or needs a review, or a check that is not complete. |
+| 4 | An unsupported scope, for example an older format without a conversion. |
+| 5, 6, 7 | Failure of `kicad-cli`, timeout, or missing or unsupported installation. |
+
+An exit of 0 from `kicad-cli` alone never gives a pass.
+
+## Upgrade a project
+
+1. Run `copperline check upgrade <project>`. Copperline makes the upgraded copy itself. If the project has an older format, it converts the copy.
+2. Read `summary` and `adoption.state`. If the verdict is `inspection_only`, both `summary` and `adoption.next_step` have the one command to do next.
+3. If the state is `ready_for_confirmation`, a person can confirm the upgrade. If not, `differences.items` has the reasons.
+
+| `verdict` | `adoption.state` | Exit | Meaning |
+| --- | --- | ---: | --- |
+| `no_design_change` | `ready_for_confirmation` | 0 | No electrical, field or placement change. |
+| `review_required` | `needs_review` | 3 | No electrical change, but a person must look at the list, for example at a changed drawing. |
+| `design_changed` | `blocked` | 3 | The upgrade changes the design. |
+| `inspection_only` | `blocked` | 3 | There is no accepted result of the KiCad that wrote the source. The comparison is information only. |
+| `incomplete` | `blocked` | 3 to 7 | A part of the comparison has no result. |
+
+The command does not adopt the upgrade. That is [issue #17](https://github.com/Gopalzz-work/copperline/issues/17). To get the upgraded files, use [`roundtrip`](roundtrip-cli.md), and give that copy as `--target`.
+
+**KiCad saves the private copy of the target one time before the comparison.** `resave_differences` compares the files that you gave with the files after that save. It has these items only:
+
+- The UUIDs of the files.
+- The symbols, labels, directive labels, child sheets and their pins, junctions, no-connect marks, bus entries, wires, buses, texts and rule areas: text, position, fields and the five statements `dnp`, `in_bom`, `on_board`, `exclude_from_sim` and `in_pos_files`. For a wire, a bus and a rule area, the position is the first two points.
+
+It does not have a change of another object, for example an image, a text box, a table, a graphic line, a group or a definition in `lib_symbols`. It also does not have the font or the color of an object. The netlist, the rules report and the drawings are those after the save.
+
+### Which source results are accepted
+
+The upgrade needs a correct result for the source. `adoption.source_basis` names it.
+
+| `source_basis` | Condition |
+| --- | --- |
+| `stored_evidence` | `--evidence` is an expectation of this project. It has the same hash for each input file, the KiCad build of `copperline-toolchain.json`, and the same library fingerprints. |
+| `recorded_toolchain` | No evidence was given. The selected KiCad is the recorded one and the libraries are the same. |
+| `none` | None of these. The verdict is `inspection_only`. |
+
+If the basis is `none`, `evidence_problem` has the cause and `next_step` has the command. Evidence that does not agree is never ignored.
+
+| `evidence_problem` | Cause | Next step |
+| --- | --- | --- |
+| `no_recorded_toolchain` | The project does not record its KiCad. Files with current formats do not say which build and which libraries wrote them. | `copperline roundtrip <project> --copy <new-directory> --toolchain-only`, then check that copy |
+| `no_evidence`, older format | Copperline cannot run the KiCad that wrote the source. | `copperline roundtrip <project> --copy <new-directory> --convert`, then a person compares the two projects |
+| `no_evidence`, another recorded KiCad 10 | There is no result of the recorded KiCad. | `copperline generate expectation --project <project> --output <file>` with the recorded KiCad, then `--evidence <file>` |
+| `not_a_project_baseline`, `other_inputs`, `other_toolchain`, `other_libraries` | The file is not evidence for these files, this KiCad or these libraries. | The same command |
+
+**Limit:** Copperline supports KiCad 10 and later, so it cannot make evidence with an older KiCad. A project in an older format is always `inspection_only`. Before you upgrade from one KiCad 10 build to the next, make evidence with the current build:
+
+```sh
+copperline generate expectation --project <project> --output <project>-evidence.json
+```
+
+## Expectation
+
+An expectation is one JSON file with the schema `copperline.expectation.v1`. It says what KiCad must read from the project. There are two sources.
+
+| Source | Content |
+| --- | --- |
+| A [schematic plan](schematic-generation.md#input) | Parts, fields `Manufacturer` and `MPN`, fitted states, sheets and nets from the plan, the circuit and the part records. No generated project is read. It has no accepted finding. |
+| An accepted project (`--project`) | What the selected KiCad reads now: also all fields, the findings, the settings of the rules check, the drawings and the hashes of the input files. **It repeats each error of that project.** Use it only for a project that a person accepted. |
+
+`--findings-from <project>` adds the findings of an accepted project to the expectation of a plan. Its digest is then in the list of inputs.
+
+- The file has one line for each sheet, part and pin, so a version control system shows each change.
+- `digest` is the FNV-1a hash of `content`. A changed file gives `expectation_changed`. The digest finds accidents. It is not a signature, and it does not show who reviewed the file.
+- A command never replaces an expectation, and a check never writes one. After an intended change of the design, make a new file and compare the two.
+- Keep the file outside the project directory. In it, it is one more input file of the project.
+
+## What the check compares
+
+`checks` has one entry for each row, with `result`, `compared` and `differences`. `complete` is `true` only if each of them, without `board_parity`, has a result, and at least one part and one pin were compared.
+
+| `id` | Comparison |
+| --- | --- |
+| `hierarchy` | Each sheet by its path of UUIDs, with its file |
+| `components` | Each part by the paths of its symbols: units, value, footprint, library symbol |
+| `fields` | The other fields. An upgrade also compares the fields of each symbol, label and sheet in the files |
+| `fitted` | Do not populate, in the bill of materials, on the board. Each unit of a part must have the same [effective state](#parts-with-more-units). An upgrade also compares each symbol in the files, with `exclude_from_sim` and `in_pos_files` |
+| `connectivity` | Each net as a set of physical pins |
+| `electrical_rules` | Each finding of KiCad by identity, and each setting of the rules check |
+| `drawings` | One SVG file for each sheet |
+| `identifiers` | Each UUID is valid and unique, and stays after a save |
+| `placement` | Position, rotation and text of symbols, labels, sheet pins, marks and lines, before and after a save |
+| `files` | Upgrade only: each file, and if only its format changed. That is true only if the selected KiCad writes the same bytes from the source and from the target |
+| `resave` | The project after `sch upgrade --force`: connections, identifiers and placement |
+| `board_parity` | `not_applicable` without a board. With a board, `not_checked`: Copperline does not compare the board with the schematic yet. |
+
+`not_checked` lists what the check does not cover.
+
+### Nets
+
+The identity of a pin is the path of its symbol and its physical number. A reference is only a name. Thus a new annotation is not a rewiring, and a label on a wrong net is found also if KiCad reports nothing.
+
+| `kind` | Meaning | Design | Upgrade |
+| --- | --- | --- | --- |
+| `net_split`, `net_joined` | One net became more nets, or more nets became one | blocks | blocks |
+| `pin_moved` | A pin is on another net | blocks | blocks |
+| `pin_missing`, `pin_extra` | A pin is only on one side | blocks | blocks |
+| `no_connect_changed` | A no-connect mark | blocks | blocks |
+| `net_name_moved` | A name of one net is now on another net | blocks | blocks |
+| `net_renamed`, `reference_changed`, `sheet_renamed` | Only a name | note | blocks |
+
+KiCad makes the name of a net without a label from one of its pins, for example `Net-(R1-Pad1)`. The comparison ignores such a name only if the net has that pin. A label with the same form is a name of the design.
+
+### Parts with more units
+
+The netlist of KiCad has the statements of one unit only, and it joins the fields of all units. Thus these differences come from the files:
+
+| `kind` | Meaning | Design | Upgrade |
+| --- | --- | --- | --- |
+| `unit_attributes_differ` | Units of one part have other effective states for do not populate, in the bill of materials or on the board | blocks | not used |
+| `object_field_changed` | A field of one symbol, label or sheet | blocks after a save | blocks |
+| `object_attribute_changed` | A statement of one symbol, sheet or area, for example do not populate | blocks after a save | blocks |
+
+The effective state of a unit in KiCad has three sources: the symbol, each sheet symbol above it, and each rule area around the symbol. One source is sufficient, for example for do not populate. A rule area around a sheet symbol has no effect on the parts in that sheet. The check uses the symbol and the sheets, for each use of a sheet file.
+
+**A rule area can stop the check.** KiCad finds with the drawn body of a symbol if it is in an area, and Copperline does not have that shape. If an area sets one of the three statements, and its sheet has a unit of a part with more units that does not have that state already, the check is not complete. The reason is `rule_area_units`. Set the attributes on the symbols and not on the area.
+
+Each other difference of a part, field, fitted state, sheet or file blocks. In an upgrade, a changed drawing, a removed finding and a rule that became active need a review. `file_format_only` is a note: the file has another format and the same content. `file_not_confirmed` needs a review: KiCad gave a random UUID to an object without one, so two saves of the source are not equal.
+
+### Findings of KiCad
+
+`findings` sorts each finding into `new`, `fixed`, `unchanged` or `excluded`. The identity is the rule, the severity, the sheet path and the items with their UUIDs and positions. It is never the number of findings or the text, because KiCad translates the text. A new finding blocks, also if another one disappeared. A new exclusion and a new ignored rule also block.
+
+#### Settings of the rules check
+
+The project file has settings that can hide a finding, and the report of KiCad does not show them: the severities of the rules, the map of the pin conflicts and the connection grid. Copperline reads them from the project file. Each setting that is not the default of KiCad 10 is in the expectation, for example `rule_severities.pin_not_driven` or `pin_map.output.output`. A difference gives `rule_setting_changed`, and it blocks. The expectation of a plan has the defaults. A form that Copperline does not know gives `rule_settings_malformed`.
+
+A finding that a person excluded in KiCad stays in the report as `excluded`, so it needs no such setting.
+
+KiCad runs with `LC_ALL=C` and a private configuration in English. It also has a private directory for temporary files, so two checks can run at one time.
+
+## Failures of a tool
+
+Each call has a time limit and a limit for its captured output. Linux and Windows also have a limit for its memory, and Linux for the size of each file. macOS has neither.
+
+| `error.reason` | Cause |
+| --- | --- |
+| `kicad_timeout` | The time limit of `COPPERLINE_KICAD_TIMEOUT_MS` ended |
+| `kicad_start_failed` | The program did not start |
+| `kicad_exit`, `kicad_signal` | Another exit status, or a signal |
+| `kicad_output_limit` | Too much output |
+| `kicad_no_output` | The program ended without its file, or the file is empty |
+| `erc_malformed`, `netlist_malformed`, `drawing_malformed` | A cut or damaged file |
+| `erc_partial`, `netlist_partial` | A part of the report is absent, for example a severity |
+| `erc_other_source`, `netlist_other_source` | A report of another file |
+| `erc_other_release`, `netlist_other_release`, `erc_schema` | A report of another KiCad or another report format |
+| `erc_sheets_differ`, `netlist_sheets_differ`, `netlist_parts_differ` | The report does not have the sheets or parts of the files |
+| `drawings_partial` | Not one drawing for each sheet |
+| `missing_cli`, `unreadable_libraries` | No tested KiCad is selected, or its library tables cannot be read |
+| `toolchain_changed` | The source and the target select different KiCad installations. Set `KICAD_CLI` to the new KiCad. Copperline reads the installation one time, so it does not find a change of the installation during a check. |
+| `nothing_to_compare` | The project has no part or pin of the expectation |
+
+These errors are about the input or the computer:
+
+| `error.reason` | Cause |
+| --- | --- |
+| `unreadable_expectation`, `invalid_expectation`, `expectation_changed` | The expectation cannot be read, has another form, or has another digest |
+| `unreadable_project`, `unreadable_sheet`, `malformed_sheet` | A file of the project cannot be read |
+| `rule_settings_malformed` | A setting of the rules check that Copperline cannot compare |
+| `duplicate_reference`, `unannotated_reference` | Two parts have one reference, or a part has none. Annotate the schematic in KiCad. |
+| `rule_area_units` | The check cannot find [which units a rule area contains](#parts-with-more-units) |
+| `unit_not_found` | The files do not have the symbol of a unit, or a sheet above it, with its UUID |
+| `temporary_in_project` | `TMPDIR`, or `TEMP` and `TMP` on Windows, names a directory in the project. Copperline makes no directory there. |
+| `pin_on_two_nets` | KiCad gives one pin on two nets |
+| `limit_exceeded` | More than a [limit](#limits) |
+| `destination_exists`, `write_failed` | The output file exists or cannot be written |
+| `copy_failed`, `design_failed`, `check_failed` | A private copy, the design of a plan or the check stopped with an internal error |
+| `cleanup_failed` | The private directory cannot be removed |
+
+Each of these gives `complete: false` and the verdict `incomplete`.
+
+If SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the command while KiCad runs, Copperline stops KiCad and removes its private directory. SIGKILL, a signal between two runs of KiCad, and the end of the process on Windows can leave a directory `copperline-check-*` in the directory for temporary files. It has a copy of the project. Remove it after you check who owns it.
+
+## Notes about KiCad 10
+
+These notes come from tests with KiCad 10.0.8. The tests below use 10.0.9.
+
+- KiCad exits with 0 if a sheet file is missing. Copperline refuses the project.
+- KiCad gives a random UUID to each object without one, at each read. Then a finding can name another pin of the same part. The report has the note `identifier_added`. Save the project with KiCad one time to give each object a UUID.
+- KiCad makes one net for the pads of one graphic pin. It gives each pin of the type `no_connect` its own net, also for pins at one point.
+- KiCad ignores four rules by default: `footprint_filter`, `four_way_junction`, `simulation_model_issue` and `single_global_label`. The expectation of a plan lists them.
+- There is no limit for the number of findings of one rule. A test had 4,000.
+- The check uses only the library tables of the installation and the project. KiCad reports a part of a library in the tables of the user as `lib_symbol_issues`.
+
+## Limits
+
+| Item | Limit |
+| --- | ---: |
+| Sheets, parts | 256 and 2,048 |
+| Pins, nets | 65,536 each |
+| Fields | 32,768. In one sheet file: 262,144 |
+| Settings of the rules check that are not defaults | 512 |
+| Findings, and items in them | 8,192 and 16,384 |
+| Differences in the report | 512. `count` is the full number, and `omitted` says how many are not in the list. |
+| Memory of KiCad (Linux and Windows), one file that it writes (Linux) | 4,095 MiB and 256 MiB |
+| Length of the name of a drawing | 127 bytes. KiCad makes it from the names of the sheets. A longer name stops the check. |
+
+## Tests
+
+| Test | Evidence |
+| --- | --- |
+| `unit_kicad_readers` | The readers of the netlist and the rules report, with a change of each part of a report, and the settings of the rules check |
+| `unit_snapshot_compare` | Each kind of difference, and a new annotation without one |
+| `unit_expectation` | The file, its digest and its limits |
+| `unit_schematic_random` | The expectation of random designs has the nets of the circuit, in each order of the input |
+| `installed_schematic_check` | The command with recorded answers: each failure of a tool, each kind of incomplete result, a German report, settings that hide a finding, units that differ by a symbol, a sheet or a rule area, a directory for temporary files in the project, and a signal |
+| `installed_upgrade_check` | The verdicts of an upgrade and the rules for evidence |
+| `installed_schematic_real_check` | KiCad 10.0.9: labels on wrong nets that KiCad accepts, a new annotation, parts that are not fitted, an absent sheet, a project of ten sheets, settings that hide a finding, a change of a second unit, units that differ by a sheet or a rule area, and an upgrade from an older format |
+| `installed_schematic_real_kicad`, `_local`, `_numbers`, `_detail` | KiCad 10.0.9 reads from a generated project what the plan says |
+| `fuzz_replay` | The four new readers |

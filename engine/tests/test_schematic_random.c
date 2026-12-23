@@ -5,9 +5,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "schem_harness.h"
 #include "../src/schem_layout_parts.h"
+#include "../src/schem_expect.h"
+#include "../src/snapshot_compare.h"
 #include "../src/text.h"
 
 enum {
@@ -51,6 +54,11 @@ static size_t links;
 static size_t joints;
 static size_t loops;
 static char first_store[HARNESS_STORE_CAP];
+/* What the design says that KiCad must read, for both orders of the input. */
+static CpSnapshot expected;
+static CpSnapshot again;
+static CpCompareWork work;
+static CpComparison comparison;
 
 static unsigned pick(unsigned count)
 {
@@ -467,6 +475,67 @@ static size_t stacked_groups(void)
     return count;
 }
 
+/* Two open pins are on one net only if one graphic pin of the part has both
+ * numbers ([2,3] and [6,7]), or if they are its stacked pins 8 and 9. The pins 4
+ * and 5 are also at one point, but KiCad gives each pin of the type no_connect
+ * its own net. */
+static bool same_open_net(const CpSchematic *d, size_t left, size_t right)
+{
+    const CpCircuitPin *a = &d->graph.pins[left];
+    const CpCircuitPin *b = &d->graph.pins[right];
+    int low = atoi(a->number);
+    int high = atoi(b->number);
+    if (low > high) {
+        const int swap = low;
+        low = high;
+        high = swap;
+    }
+    return (bool)(a->component_index == b->component_index
+        && strcmp(d->parts[d->components[a->component_index].part].id,
+                  "stack") == 0
+        && high == low + 1 && (low == 2 || low == 6 || low == 8));
+}
+
+/* The expectation has the nets of the circuit, pin by pin. */
+static bool expectation_holds(CpSnapshot *s)
+{
+    const CpSchematic *d = &harness.design;
+    if (!cp_schem_expect(d, s) || s->pin_count != d->graph.pin_count
+        || s->component_count != d->graph.component_count
+        || s->sheet_count != d->instance_count) {
+        return false;
+    }
+    for (size_t i = 0U; i < s->pin_count; ++i) {
+        const int net = d->graph.pins[i].net_index;
+        for (size_t k = 0U; k < i; ++k) {
+            const int other = d->graph.pins[k].net_index;
+            bool same = net >= 0 && other >= 0 ? net == other
+                : net < 0 && other < 0 && same_open_net(d, i, k);
+            if ((s->pins[i].net == s->pins[k].net) != same) {
+                return false;
+            }
+        }
+        if (cp_snap_text(s, s->nets[s->pins[i].net].name)[0] == '\0'
+            || (d->no_connect[i] && !s->pins[i].no_connect)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Another order of the input gives the same expectation. */
+static bool expectation_is_same(void)
+{
+    if (!expectation_holds(&again)) {
+        return false;
+    }
+    cp_compare_reset(&comparison, CP_COMPARE_DESIGN);
+    cp_compare_design(&expected, &again, &work, &comparison);
+    return (bool)(comparison.count == 0U
+                  && comparison.compared[CP_PART_CONNECTIVITY]
+                      == expected.pin_count);
+}
+
 static bool run_once(uint32_t start)
 {
     seed = start;
@@ -478,6 +547,10 @@ static bool run_once(uint32_t start)
                       harness_vertical ? " detail" : "", reason,
                       harness.error.error.reason,
                       harness.error.subject, harness.error.error.message);
+        return false;
+    }
+    if (!expectation_holds(&expected)) {
+        (void)fprintf(stderr, "FAIL seed %u: the expectation\n", start);
         return false;
     }
     size_t used = harness.store_used;
@@ -493,6 +566,13 @@ static bool run_once(uint32_t start)
         || memcmp(first_store, harness.store, used) != 0) {
         (void)fprintf(stderr, "FAIL seed %u: the order changes the files (%s)\n",
                       start, reason);
+        return false;
+    }
+    if (!expectation_is_same()) {
+        (void)fprintf(stderr,
+                      "FAIL seed %u: the order changes the expectation: %s %s\n",
+                      start, cp_diff_name(comparison.items[0].kind),
+                      comparison.items[0].subject);
         return false;
     }
     return true;

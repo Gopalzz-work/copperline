@@ -21,9 +21,14 @@ endfunction()
 
 # Write exactly these bytes. file(WRITE) changes the line ends on Windows, and
 # then a test compares other bytes than it states. STYLE is LF or CRLF. The text
-# has line feeds, and the file ends with one line end.
+# has line feeds, and the file ends with one line end. file(CONFIGURE) replaces
+# @NAME@, and a recorded answer has such a text, so each @ goes in as a variable.
 function(cp_schem_write file text style)
-  file(CONFIGURE OUTPUT "${file}" CONTENT "${text}" @ONLY NEWLINE_STYLE
+  set(cp_schem_at "@")
+  # The parts are separate, so that the old rules for this file keep them.
+  string(CONCAT variable "@" "cp_schem_at" "@")
+  string(REPLACE "@" "${variable}" content "${text}")
+  file(CONFIGURE OUTPUT "${file}" CONTENT "${content}" @ONLY NEWLINE_STYLE
     "${style}")
   if(style STREQUAL "CRLF")
     string(ASCII 13 return)

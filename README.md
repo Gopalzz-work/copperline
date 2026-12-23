@@ -33,6 +33,8 @@ The `generate schematic` command writes a draft KiCad 10 project from a Circuit 
 
 The `relayout` command gives one existing sheet a new layout in a copy of the project: `copperline relayout <project> --sheet <file> --output <new-directory>`. It moves connected blocks and compares all connections, symbols and texts with the source before it publishes the copy. See [the layout change](docs/relayout-cli.md).
 
+The `check schematic` and `check upgrade` commands run KiCad on private copies: `copperline check schematic <project> --expect <expectation.json>` compares the parts, the connected pins and the findings of KiCad with a reviewed file from `copperline generate expectation`, and `copperline check upgrade <project>` compares a project with its upgrade and gives one verdict. They do not change the project. See [schematic check](docs/schematic-check.md).
+
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
 The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).

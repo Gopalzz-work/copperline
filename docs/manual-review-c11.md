@@ -201,7 +201,7 @@ This section records the additions of ticket #12. It does not claim approval.
 - **Separate proof:** `schem_verify.c` compares the design with the result of `sheet_read.c` and `sheet_nets.c`. They read only the staged files and use no position of the writer. They share the S-expression tokenizer, the text functions and the library reader with it. `schem_source.c` compares each embedded definition with the installed library file.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. Nets are sets in a fixed array. The operation object is static, because one process runs one command.
 - **Stack:** the largest frame of the new sources is 8792 bytes, in `cp_schem_publish` with Clang 18 and `-O3`, and 8032 bytes with GCC 13.3.0. Before the reduction it had 15960 bytes with Clang. The deepest path of `generate schematic` has 28424 bytes, and the deepest path of the MCP server has 26184 bytes (GCC, `-O3 -fcallgraph-info=su`, without the C library). The budgets are less than 16384 bytes for one function and less than 32768 bytes for one path. MSVC was not measured.
-- **Stack of `roundtrip` that stays open:** `cp_roundtrip_run` has 256 bytes with GCC (before: 178256), because its tree and plan are static. These frames are above the budget: `rt_run_copy_stage` (42320 bytes with GCC `-O3`, 33528 bytes with Clang), `rt_verify_staged_inventory` (26672 bytes with GCC `-O2`), `rt_tree_scan_dir` (20144 bytes), and `rt_stream_copy` and `rt_hash_open_file` (16512 bytes). The deepest path has 62936 bytes. They are older than ticket #12. The command runs in the main thread only, and it is not part of the server.
+- **Stack of `roundtrip` at ticket #12** (ticket #16 [corrected it](#ticket-16-inventory-and-evidence))**:** `cp_roundtrip_run` has 256 bytes with GCC (before: 178256), because its tree and plan are static. These frames are above the budget: `rt_run_copy_stage` (42320 bytes with GCC `-O3`, 33528 bytes with Clang), `rt_verify_staged_inventory` (26672 bytes with GCC `-O2`), `rt_tree_scan_dir` (20144 bytes), and `rt_stream_copy` and `rt_hash_open_file` (16512 bytes). The deepest path has 62936 bytes. They are older than ticket #12. The command runs in the main thread only, and it is not part of the server.
 - **Static storage:** the operation objects of the command have about 392 MB, mostly for the generator (184 MB) and for the limits of `inspect` (62 MB). With tickets #9, #10 and #11, the complete command has about 414 MB. It is zero storage, so the system gives memory only for the pages that a run uses.
 - **Texts:** `text.c` has one UTF-8 decoder and one JSON escape function, and each reader and each report writer uses them. A buffer for a text has 512 bytes, which is 127 characters of four bytes. A text that does not fit is refused, and no function cuts one. `cp_platform_arguments_ok` refuses a Windows command line with characters outside ASCII, because the C runtime changes them to the ANSI code page without an error. This function was not compiled locally.
 - **Physical pin numbers:** the importer keeps each entry of `copperline_pin_numbers` in the workspace and counts it only when the record is complete. The search by `pin_number` needs its order, so the order by physical number comes after it. The sort has at most 2048 pins.
@@ -250,6 +250,46 @@ This section records the additions of ticket #18. It does not claim approval.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation object.
 - **Accepted risk:** a digest finds accidental changes. It does not resist a person who makes a collision on purpose, and it does not prove who wrote a review.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the 22-mode `fuzz_replay` and a libFuzzer run of the new mode. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
+## Ticket #16 inventory and evidence
+
+This section records the additions of ticket #16. It does not claim approval.
+
+| Item | Inventory after ticket #16 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 89 | 71 before ticket #16 plus 18: `engine/src/check.c`, `check_cli.c`, `check_files.c`, `check_report.c`, `check_side.c`, `check_verdict.c`, `erc_report.c`, `expectation.c`, `finding_compare.c`, `index_sort.c`, `json_pull.c`, `kicad_run.c`, `netlist_read.c`, `schem_expect.c`, `sheet_marks.c`, `snapshot.c`, `snapshot_compare.c` and `xml_read.c`. |
+| Headers | 68 | 55 before ticket #16 plus 13: `check.h`, `check_cli.h`, `erc_report.h`, `expectation.h`, `index_sort.h`, `json_pull.h`, `kicad_run.h`, `netlist_read.h`, `schem_expect.h`, `sheet_marks.h`, `snapshot.h`, `snapshot_compare.h` and `xml_read.h`. |
+| Owned static and coverage sources | 88 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy and the re-save are those of `roundtrip`. The staging directory, the spawn adapter, the toolchain discovery, the S-expression walk, the JSON writer and the plan reader are the existing ones. `json_pull.c` reads a report of KiCad as a stream, because it can be larger than the JSON tree permits.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The XML reader has 16 levels and a budget of events. The sort in `index_sort.c` is a heap sort with a fixed number of steps. The operation objects are static, and the program has about 830 MB of zero storage. The system gives memory only for the pages that a run uses.
+- **Stack:** the check calls the round trip, so the large buffers of the round trip and of the spawn adapter are now static. The deepest path of the command line has 29672 bytes (before: 46456), and the largest frame has 13312 bytes, in `circuit_json.c` (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). No frame of the engine is above 16384 bytes. MSVC was not measured.
+- **Function pointers (rule 9):** the comparison function of `index_sort.c`, the readers of the settings in `erc_report.c` and the cleanup in `platform/interrupt.c` are pointers with one level.
+- **Signals (CERT SIG30-C):** the handler only records the signal, as before. `cp_platform_run_cleanup` runs later, in the normal code of `guard_stop`, after the end of the process group and before the default action of the signal.
+- **OS calls:** they are only in `platform/`. The spawn adapter got a limit for the memory and for the size of each output file, and a result for a signal. A child that cannot get its limits on Linux is stopped and reaped, and the call fails. macOS has no memory limit.
+- **Child process:** the private configuration, the private directory for temporary files and nine environment variables go to `kicad-cli`. `cp_kicad_close` restores the variables. The process has one thread (CERT CON and ENV02-C).
+- **Integer safety:** a position is an integer in nanometres. The comparison of findings uses steps of 100 nm, because the report rounds a position.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static operation objects, the known installations in `toolchain.c`, and the buffers in `platform/posix.c`.
+- **Accepted risk:** the hashes find accidental changes. They do not resist a person who makes a collision on purpose, and they do not show who reviewed an expectation.
+- Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with both, clang-tidy and Cppcheck with zero findings, the 25-mode `fuzz_replay`, a libFuzzer run of one minute for each of the four new modes, and 23 deliberate errors in the guards of the check, each found by a test.
+- **Correction 1:** the settings of the rules check, the fields and statements of the files, the comparison of the bytes of two saves, and the source without a record are in [the regression properties](agents/regression-properties.md). The readers got one more run of libFuzzer of one minute for each of the modes `rules-json`, `expectation` and `sheet-marks`. There is no new source file.
+- **Correction 2:** the state of a unit is that of its symbol and of the sheets above it, and a rule area that can change it stops the check. KiCad 10.0.8 showed that an area around a sheet symbol has no effect on the parts in the sheet. The loops over the sheets above a unit and over the fields of an object have the number of sheets and of fields as their limit. There is no new source file.
+- `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
+
+## Tickets #14, #16 and #18 together
+
+The sections above count each ticket alone. This section has the numbers after the merge. It does not claim approval.
+
+| Item | Inventory | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 144 | 112 with ticket #14, 14 of ticket #18 and 18 of ticket #16 |
+| Headers | 98 | 81 with ticket #14, 4 of ticket #18 and 13 of ticket #16 |
+| Owned static and coverage sources | 143 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Static storage:** the operation objects of the command have about 1,045 MB (`size`, GCC 13.3.0, `-O3`), because each command has its own object. It is zero storage, so Linux and macOS give memory only for the pages that a run uses. Windows can reserve all of it when a process starts. Nobody measured this.
+- **Stack:** the deepest path of the command line has 30,168 bytes. It is the tool `check_schematic` of the server. The largest frame has 13,312 bytes (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library).
+- **MCP:** `check_rails` has the operation number 6 and `check_schematic` has 7. The server has eight tools.
+- **Fuzzing:** `fuzz_replay` has 31 modes.
 
 ## Human review record
 

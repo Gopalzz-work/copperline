@@ -47,5 +47,7 @@ if(stock STREQUAL "")
 endif()
 resave("${base}/follower-1" dual-follower "${nets}" "${components}" follower)
 
+intent_check("${base}/follower" "${base}/follower-1")
+
 check_installation()
 message(STATUS "PASS installed_schematic_real_kicad")

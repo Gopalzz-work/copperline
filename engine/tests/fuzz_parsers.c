@@ -7,6 +7,7 @@
  *   part-record part-binding klib-table klib-symbol klib-footprint
  *   mcp-message stock reference-design reference-binding part-import
  *   schematic-plan schematic-manifest schematic-sheet relayout-sheet rail-model
+ *   netlist-xml rules-json expectation sheet-marks
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -23,6 +24,10 @@
  * rail-model loads a rail model, joins it to the fixed board of
  * fuzz_rail_board.h, evaluates all rules and writes the report. It accepts each
  * review, because a changed number would make each review stale.
+ * netlist-xml and rules-json read an export and a rules report of KiCad for a
+ * fixed small project. rules-json also reads the settings of the rules check
+ * from the same text. expectation and sheet-marks read those files and compare
+ * them with themselves.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
@@ -33,6 +38,8 @@
 #include <string.h>
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
+#include "../src/erc_report.h"
+#include "../src/expectation.h"
 #include "../src/json_parse.h"
 #include "../src/json_scan.h"
 #include "../src/kicad_adapter.h"
@@ -40,6 +47,7 @@
 #include "../src/library_convert.h"
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
+#include "../src/netlist_read.h"
 #include "../src/part_binding.h"
 #include "../src/part_import.h"
 #include "../src/part_import_report.h"
@@ -51,11 +59,13 @@
 #include "../src/schem_plan.h"
 #include "../src/schem_run.h"
 #include "../src/sexpr.h"
+#include "../src/sheet_marks.h"
 #include "../src/sheet_read.h"
 #include "../src/sink.h"
 #include "fuzz_rail_board.h"
 #include "fuzz_reference.h"
 #include "fuzz_stock.h"
+#include "../src/text.h"
 
 enum { CP_FUZZ_INPUT_CAP = 1048576 };
 
@@ -92,6 +102,14 @@ static CpReadProject fuzz_project; // NOLINT(cppcoreguidelines-avoid-non-const-g
 static CpRelayout fuzz_relayout; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpContext fuzz_context; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char fuzz_changed[2U * CP_FUZZ_INPUT_CAP + 1U]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSnapshot fuzz_snapshot; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpNetlistWork fuzz_netlist; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpErcWork fuzz_erc; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpExpectation fuzz_origin; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpExpectWork fuzz_expect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCompareWork fuzz_compare; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpComparison fuzz_result; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMarks fuzz_marks; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static bool mode_is(const char *mode, const char *expected)
 {
@@ -639,6 +657,118 @@ typedef struct {
 } PartMode;
 
 /* Return false when the mode is not one of these modes. */
+/* The project of the saved cases: one sheet used two times, and four symbols. */
+static bool fuzz_hierarchy(void)
+{
+    static const char *const sheets[][3] = {
+        {"/10000000-0000-4000-8000-000000000000", "", "dual.kicad_sch"},
+        {"/10000000-0000-4000-8000-000000000000/20000000-0000-4000-8000-00000000000a",
+         "A", "channel.kicad_sch"},
+        {"/10000000-0000-4000-8000-000000000000/20000000-0000-4000-8000-00000000000b",
+         "B", "channel.kicad_sch"}};
+    static const struct {
+        const char *reference;
+        const char *library;
+        const char *uuid;
+        int sheet;
+        unsigned unit;
+    } parts[] = {
+        {"U1", "Amplifier:LM358", "30000000-0000-4000-8000-000000000001", 0, 1U},
+        {"U1", "Amplifier:LM358", "30000000-0000-4000-8000-000000000002", 1, 2U},
+        {"R101", "Device:R", "30000000-0000-4000-8000-000000000003", 1, 1U},
+        {"R201", "Device:R", "30000000-0000-4000-8000-000000000003", 2, 1U}};
+    CpError error = {0};
+    cp_context_init(&fuzz_context);
+    for (size_t i = 0U; i < 3U; ++i) {
+        CpSheetRecord *sheet = &fuzz_context.sheets[i];
+        (void)cp_copy(sheet->path, sizeof sheet->path, sheets[i][0]);
+        (void)cp_copy(sheet->name, sizeof sheet->name, sheets[i][1]);
+        (void)cp_copy(sheet->file, sizeof sheet->file, sheets[i][2]);
+    }
+    fuzz_context.sheet_count = 3U;
+    for (size_t i = 0U; i < 4U; ++i) {
+        ParsedPart *part = &fuzz_context.parts[i];
+        (void)cp_copy(part->reference, sizeof part->reference,
+                      parts[i].reference);
+        (void)cp_copy(part->library_id, sizeof part->library_id,
+                      parts[i].library);
+        (void)cp_copy(part->uuid, sizeof part->uuid, parts[i].uuid);
+        part->unit = parts[i].unit;
+        fuzz_context.part_sheet[i] = parts[i].sheet;
+    }
+    fuzz_context.part_count = 4U;
+    return cp_netlist_hierarchy(&fuzz_context, &fuzz_snapshot, &fuzz_netlist,
+                                &error);
+}
+
+static void fuzz_netlist_xml(size_t len, unsigned *sink)
+{
+    CpError error = {0};
+    if (!fuzz_hierarchy()) {
+        *sink = 0xFFFFFFFFU;
+        return;
+    }
+    const bool good = cp_netlist_read(fuzz_input, len, "10.0.8", &fuzz_snapshot,
+                                      &fuzz_netlist, &error);
+    *sink ^= (unsigned)good ^ (unsigned)fuzz_snapshot.pin_count;
+}
+
+static void fuzz_rules_json(size_t len, unsigned *sink)
+{
+    CpError error = {0};
+    if (!fuzz_hierarchy()) {
+        *sink = 0xFFFFFFFFU;
+        return;
+    }
+    const bool good = cp_erc_read(fuzz_input, len, "10.0.8", &fuzz_snapshot,
+                                  &fuzz_erc, &error);
+    *sink ^= (unsigned)good ^ (unsigned)fuzz_snapshot.item_count;
+    CpError other = {0};
+    const bool known = cp_erc_settings(fuzz_input, len, &fuzz_snapshot,
+                                       &fuzz_erc, &other);
+    *sink ^= (unsigned)known ^ (unsigned)fuzz_snapshot.setting_count;
+}
+
+/* An accepted file is equal to itself. */
+static void fuzz_expectation(size_t len, unsigned *sink)
+{
+    CpError error = {0};
+    const bool good = cp_expect_read(fuzz_input, len, &fuzz_snapshot,
+                                     &fuzz_origin, &fuzz_expect, &error);
+    if (good || fuzz_snapshot.component_count > 0U) {
+        cp_compare_reset(&fuzz_result, CP_COMPARE_UPGRADE);
+        cp_compare_findings(&fuzz_snapshot, &fuzz_snapshot, &fuzz_compare,
+                            &fuzz_result);
+        cp_compare_drawings(&fuzz_snapshot, &fuzz_snapshot, &fuzz_compare,
+                            &fuzz_result);
+    }
+    if (good) {
+        cp_compare_design(&fuzz_snapshot, &fuzz_snapshot, &fuzz_compare,
+                          &fuzz_result);
+        if (fuzz_result.count > 0U) {
+            *sink = 0xFFFFFFFFU;
+            return;
+        }
+    }
+    *sink ^= (unsigned)good;
+}
+
+static void fuzz_sheet_marks(size_t len, unsigned *sink)
+{
+    const CpKlibStatus status = cp_marks_read(&fuzz_marks, fuzz_input, len);
+    if (status == CP_KLIB_OK) {
+        cp_compare_reset(&fuzz_result, CP_COMPARE_UPGRADE);
+        cp_marks_check(&fuzz_marks, "a", &fuzz_result);
+        fuzz_result.count = 0U;
+        cp_marks_compare(&fuzz_marks, &fuzz_marks, "a", &fuzz_result);
+        if (fuzz_result.count > 0U) {
+            *sink = 0xFFFFFFFFU;
+            return;
+        }
+    }
+    *sink ^= (unsigned)status;
+}
+
 static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
 {
     static const PartMode modes[] = {
@@ -654,7 +784,11 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"schematic-manifest", fuzz_schematic_manifest},
         {"schematic-sheet", fuzz_schematic_sheet},
         {"relayout-sheet", fuzz_relayout_sheet},
-        {"rail-model", fuzz_rail_model}};
+        {"rail-model", fuzz_rail_model},
+        {"netlist-xml", fuzz_netlist_xml},
+        {"rules-json", fuzz_rules_json},
+        {"expectation", fuzz_expectation},
+        {"sheet-marks", fuzz_sheet_marks}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

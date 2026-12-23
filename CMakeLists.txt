@@ -135,6 +135,24 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/relayout_report.c
   engine/src/relayout_run.c
   engine/src/relayout_cli.c
+  engine/src/index_sort.c
+  engine/src/snapshot.c
+  engine/src/xml_read.c
+  engine/src/netlist_read.c
+  engine/src/json_pull.c
+  engine/src/erc_report.c
+  engine/src/snapshot_compare.c
+  engine/src/finding_compare.c
+  engine/src/sheet_marks.c
+  engine/src/expectation.c
+  engine/src/schem_expect.c
+  engine/src/kicad_run.c
+  engine/src/check_side.c
+  engine/src/check_files.c
+  engine/src/check.c
+  engine/src/check_verdict.c
+  engine/src/check_report.c
+  engine/src/check_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -519,15 +537,16 @@ if(BUILD_TESTING)
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   endforeach()
 
-  foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
-    string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
-    add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
-    target_link_libraries(${_cp_mcp_target} PRIVATE copperline_core)
-    set_target_properties(${_cp_mcp_target} PROPERTIES
+  foreach(_cp_unit_test IN ITEMS mcp mcp_server kicad_readers
+      snapshot_compare expectation)
+    string(REPLACE "_" "-" _cp_unit_target "copperline-${_cp_unit_test}-tests")
+    add_executable(${_cp_unit_target} engine/tests/test_${_cp_unit_test}.c)
+    target_link_libraries(${_cp_unit_target} PRIVATE copperline_core)
+    set_target_properties(${_cp_unit_target} PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-    add_test(NAME unit_${_cp_mcp_test}
-      COMMAND $<TARGET_FILE:${_cp_mcp_target}>)
-    set_tests_properties(unit_${_cp_mcp_test} PROPERTIES
+    add_test(NAME unit_${_cp_unit_test}
+      COMMAND $<TARGET_FILE:${_cp_unit_target}>)
+    set_tests_properties(unit_${_cp_unit_test} PROPERTIES
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
@@ -712,6 +731,13 @@ if(BUILD_TESTING)
     FIXTURES_REQUIRED installed_cli TIMEOUT 180
     LABELS "production;installed;mandatory")
 
+  # A stub with a sanitizer needs more address space than the engine gives to a
+  # child, unless the engine also has the sanitizer. The candidate engine of the
+  # qualification case is a separate build, so it gets the same flags.
+  set(_cp_sanitizer_flags "")
+  if("${CMAKE_C_FLAGS}" MATCHES "-fsanitize=")
+    set(_cp_sanitizer_flags "${CMAKE_C_FLAGS}")
+  endif()
   # A case that is registered here does not see a KiCad of the host. A case that
   # needs the real KiCad uses add_test and gets REAL_KICAD_CLI instead.
   function(copperline_add_installed_case name script)
@@ -728,6 +754,8 @@ if(BUILD_TESTING)
         "-DFAULT_CLI=$<TARGET_FILE:copperline-fault-cli>"
         "-DENGINE_WRAPPER=${_cp_engine_wrapper}"
         "-DHOST_KICAD_HIDER=${_cp_host_kicad_hider}"
+        "-DSANITIZER_FLAGS=${_cp_sanitizer_flags}"
+        "-DSANITIZER_COMPILER=${CMAKE_C_COMPILER}"
         -P "${CMAKE_SOURCE_DIR}/engine/tests/${script}")
     set_tests_properties(${name} PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 180
@@ -836,6 +864,9 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_relayout case_relayout.cmake)
   copperline_add_installed_case(installed_rail_check case_rail_check.cmake)
+  copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
+  set_tests_properties(installed_schematic_check PROPERTIES TIMEOUT 300)
+  copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   copperline_add_installed_case(installed_stock case_stock.cmake)
@@ -913,7 +944,7 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 600
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers detail)
+    foreach(_real_case IN ITEMS kicad local numbers detail check)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
@@ -944,4 +975,18 @@ if(BUILD_TESTING)
       FIXTURES_REQUIRED installed_cli TIMEOUT 240
       LABELS "production;installed;mandatory;real-kicad")
   endif()
+
+  # The long cases start first, so that no processor waits for one of them at
+  # the end. This changes only the order.
+  foreach(_long_case IN ITEMS installed_schematic_real_numbers
+      unit_cmake_config installed_qualification installed_real_part_evidence
+      installed_schematic_real_local installed_schematic_real_check
+      installed_schematic_real_detail installed_relayout_real_kicad
+      installed_roundtrip_connectivity_real_kicad installed_inspect_synthetic
+      installed_schematic_real_kicad installed_part_evidence
+      installed_schematic installed_mcp installed_schematic_review)
+    if(TEST ${_long_case})
+      set_tests_properties(${_long_case} PROPERTIES COST 100)
+    endif()
+  endforeach()
 endif()
