@@ -341,7 +341,7 @@ static bool use_points(CpMeasure *m, const CpIsoGap *nearest)
 static bool search_nearest(CpMeasure *m, const Search *search)
 {
     const CpIsoSurface *surface = search->surface;
-    CpIsoPair pair = {{surface->layers[0], surface->layers[1]}, INT64_MAX, false};
+    CpIsoPair pair = {{surface->layers[0], surface->layers[1]}, INT64_MAX, false, true};
     pair.reach = surface->way.found ? cp_geom_round(surface->way.length) + 1 : pair.reach;
     if (surface->thickness <= 0.0) {
         const int64_t bound = cp_iso_bound(m, surface->layers[0]);
@@ -370,7 +370,7 @@ bool cp_iso_search_way(CpMeasure *m, CpIsoSurface *surface)
     if (search_nearest(m, &search)) {
         const CpIsoPair pair = {{surface->layers[0], surface->layers[1]},
                                 surface->way.found ? cp_geom_round(surface->way.length) + 1
-                                                   : INT64_MAX, true};
+                                                   : INT64_MAX, true, true};
         if (cp_iso_read_pair(m, &pair)) {
             search_both(m, &search);
         }

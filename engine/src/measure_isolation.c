@@ -24,7 +24,7 @@ static CpBoardLayer common_layer(const CpMeasure *m, CpBoardRef one, CpBoardRef 
 static bool read_both(CpMeasure *m, int64_t distance)
 {
     const uint32_t layers = cp_measure_all_layers(m);
-    const CpIsoPair pair = {{layers, layers}, distance, false};
+    const CpIsoPair pair = {{layers, layers}, distance, false, false};
     return cp_iso_read_pair(m, &pair);
 }
 
@@ -85,32 +85,71 @@ static void without_part(CpMeasure *m, CpMeasureCounted *list, uint32_t part)
     list->list.shape_count = count;
 }
 
+/* The copper of the other side that can be near the part at its new place goes to CpMeasure.shapes.
+ * The new place is not farther away than the distance and the size of the part. */
+static bool read_other(CpMeasure *m, unsigned other, CpBoardRef part, int64_t least)
+{
+    CpBoardFacts facts;
+    if (!cp_board_facts(m->index, part, &facts)) {
+        return false;
+    }
+    const int64_t size = (int64_t)facts.box.max.x - facts.box.min.x + facts.box.max.y
+        - facts.box.min.y;
+    cp_geom_shapes_clear(&m->shapes);
+    return cp_iso_add_near(m, other, cp_iso_reach(facts.box, 2 * least + size), &m->shapes);
+}
+
+/* Compare a pad at its new place with the other side. Its holes count too, and also an area of the
+ * other side around it. */
+static bool compare_moved(CpMeasure *m, unsigned other, CpBoardRef pad, CpBoardPoint by,
+                          CpIsoGap *nearest)
+{
+    const CpIsoRange all = {other, 0U, m->counted[other].list.shape_count};
+    cp_geom_shapes_clear(&m->shapes);
+    cp_geom_shapes_clear(&m->others);
+    bool good = cp_iso_shapes(m, pad, cp_measure_all_layers(m), &m->shapes, NULL);
+    for (uint32_t i = 0U; good && i < m->shapes.shape_count; ++i) {
+        CpBoardBox box = {{0, 0}, {0, 0}};
+        const uint32_t first = m->others.point_count;
+        good = cp_measure_add_shape(&m->others, &m->shapes.shapes[i]);
+        for (uint32_t k = first; k < m->others.point_count; ++k) {
+            m->others.points[k] = cp_measure_moved(m->others.points[k], by);
+        }
+        if (good && cp_geom_box(&m->others.shapes[i], &box) == CP_GEOM_OK) {
+            const CpIsoOutline one = cp_iso_outline(m, &m->others.shapes[i], box);
+            good = cp_iso_nearest_in(m, &one, all, nearest);
+        }
+    }
+    return good;
+}
+
 /* Move the part of one side so far that only the other copper of this side gives the distance. */
 static bool push_part(CpMeasure *m, unsigned side, uint32_t part, int64_t least)
 {
     enum { MORE = 10000000 };
     const CpMeasurePush push = {least, part, false};
+    const CpBoardFootprint *record = &m->index->footprints[part];
+    const CpBoardRef ref = {CP_BOARD_KIND_FOOTPRINT, part};
     CpIsoGap nearest = {.gap = {.distance = least + MORE}};
     int64_t moved = 0;
     if (cp_measure_is_subject_part(m, part) || !read_both(m, least + MORE)) {
         return false;
     }
     without_part(m, &m->counted[side], part);
-    if (!cp_iso_nearest(m, &nearest) || nearest.gap.distance < least) {
+    if (!cp_iso_nearest(m, &nearest) || nearest.gap.distance < least
+        || !read_other(m, 1U - side, ref, least) || !cp_measure_fix_push(m, &push, &moved)) {
         return false;
     }
-    cp_geom_shapes_clear(&m->shapes);
-    for (uint32_t i = 0U; i < m->counted[1U - side].list.shape_count; ++i) {
-        if (!cp_measure_add_shape(&m->shapes, &m->counted[1U - side].shapes[i])) {
+    const CpBoardPoint by = cp_measure_apart(record->position, m->fix.edits[0].at);
+    for (uint32_t i = 0U; i < record->pad_count; ++i) {
+        const CpBoardRef pad = {CP_BOARD_KIND_PAD, record->first_pad + i};
+        if (!compare_moved(m, 1U - side, pad, by, &nearest)) {
             return false;
         }
     }
-    if (!cp_measure_fix_push(m, &push, &moved) || moved < least) {
-        return false;
-    }
-    m->fix.predicted = nearest.gap.distance < moved ? nearest.gap.distance : moved;
+    m->fix.predicted = nearest.gap.distance;
     /* Farther copper is not in the lists. */
-    return (bool)(m->fix.predicted < least + MORE);
+    return (bool)(nearest.gap.distance >= least && nearest.gap.distance < least + MORE);
 }
 
 /* The nearest copper is a pad of a part that is on one side only. */

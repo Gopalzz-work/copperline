@@ -7,6 +7,7 @@ enum {
     ROUND_WIDTH = 2000, /* A circle of lines is narrower by up to this. */
     LARGE_LOOP = 2048,  /* The width of a loop with more corners is that of its box. */
     CROSSINGS = 16,
+    GROUP = 64, /* Walls with a common box. */
     MILLIMETRE = 1000000
 };
 
@@ -295,11 +296,62 @@ static bool read_edge(CpMeasure *m)
             return false;
         }
     }
-    bool good = (bool)(cp_yard_join(m) == CP_YARD_FOUND);
+    bool good = (bool)(cp_yard_join(m, false) == CP_YARD_FOUND);
     for (uint32_t i = 0U; good && i < m->counted[0].list.shape_count; ++i) {
         good = add_loop(&m->walls, m->counted[0].shapes[i].points, m->counted[0].shapes[i].count);
     }
     return good;
+}
+
+/* The two walls have a point in common. Walls beside each other in one loop always have one. */
+static bool are_crossed(const CpMeasureWalls *walls, uint32_t one, uint32_t two)
+{
+    const CpGeomSide first = cp_wall_side(walls, one);
+    const CpGeomSide second = cp_wall_side(walls, two);
+    if (!cp_measure_boxes_touch(cp_measure_line_box(first), cp_measure_line_box(second))
+        || two == cp_wall_after(walls, one) || two == cp_wall_before(walls, one)) {
+        return false;
+    }
+    const int64_t from = cp_geom_side_of(first, second.from);
+    const int64_t to = cp_geom_side_of(first, second.to);
+    const int64_t start = cp_geom_side_of(second, first.from);
+    const int64_t end = cp_geom_side_of(second, first.to);
+    return (bool)(!((from > 0 && to > 0) || (from < 0 && to < 0))
+                  && !((start > 0 && end > 0) || (start < 0 && end < 0)));
+}
+
+/* A later wall has a point in common with this one. The walls are in groups with a box, so that a
+ * long edge does not need much time. */
+static bool is_wall_crossed(const CpMeasureWalls *walls, uint32_t wall, const CpBoardBox *groups)
+{
+    const CpBoardBox box = cp_measure_line_box(cp_wall_side(walls, wall));
+    bool crossed = false;
+    for (uint32_t i = wall + 1U; !crossed && i < walls->count; ++i) {
+        if (i % (uint32_t)GROUP == 0U
+            && !cp_measure_boxes_touch(box, groups[i / (uint32_t)GROUP])) {
+            i += (uint32_t)GROUP - 1U;
+        } else {
+            crossed = are_crossed(walls, wall, i);
+        }
+    }
+    return crossed;
+}
+
+/* The lines of the edge cross or touch, so a place is on the board and in a cutout, or the board
+ * has no width there. KiCad refuses such an edge. */
+static bool is_edge_crossed(const CpMeasureWalls *walls)
+{
+    CpBoardBox groups[CP_MEASURE_WALL_CORNERS / GROUP] = {{{0, 0}, {0, 0}}};
+    bool crossed = false;
+    for (uint32_t i = 0U; i < walls->count; ++i) {
+        const CpBoardBox box = cp_measure_line_box(cp_wall_side(walls, i));
+        CpBoardBox *group = &groups[i / (uint32_t)GROUP];
+        *group = i % (uint32_t)GROUP == 0U ? box : cp_yard_both_boxes(*group, box);
+    }
+    for (uint32_t i = 0U; !crossed && i < walls->count; ++i) {
+        crossed = is_wall_crossed(walls, i, groups);
+    }
+    return crossed;
 }
 
 /* Half of a circle around the end of the line from the other one. */
@@ -442,6 +494,10 @@ bool cp_wall_read(CpMeasure *m, int64_t groove)
     }
     bool good = read_edge(m);
     const uint32_t edges = walls->loop_count;
+    if (good && is_edge_crossed(walls)) {
+        cp_measure_incomplete(m, "The lines of the board edge cross or touch each other.");
+        return false;
+    }
     for (uint32_t i = 0U; good && i < m->index->counts.pads; ++i) {
         good = add_hole(m, i);
     }

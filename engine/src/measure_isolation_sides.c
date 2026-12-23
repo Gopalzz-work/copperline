@@ -1,5 +1,6 @@
 #include "geom_math.h"
 #include "measure_isolation.h"
+#include "measure_piece.h"
 
 /* The nets on the two sides of an isolation, and their copper. */
 
@@ -264,25 +265,88 @@ void cp_iso_clear(CpMeasureCounted *list)
     list->list = empty;
 }
 
-/* The layer above has the same outline of this pad or via. */
-static bool same_as_above(const CpMeasure *m, CpBoardRef ref, CpBoardLayer layer)
+static bool same_shape(const CpGeomShape *one, const CpGeomShape *two)
 {
-    const CpBoardCopper *copper = cp_board_copper_at(m->index, ref, layer);
-    return (bool)(copper != NULL && layer > 0U
-                  && cp_board_copper_at(m->index, ref, (CpBoardLayer)(layer - 1U)) == copper);
+    bool same = (bool)(one->count == two->count && one->radius == two->radius
+                       && one->filled == two->filled);
+    for (uint32_t i = 0U; same && one->points != two->points && i < one->count; ++i) {
+        same = cp_measure_same_point(one->points[i], two->points[i]);
+    }
+    return same;
 }
 
-/* Add the shapes of an object on one layer. */
-static bool add_layer(CpMeasure *m, CpMeasureCounted *kept, CpBoardRef ref, CpBoardLayer layer)
+/* The shapes from place are the same as those from before to place. */
+static bool is_repeated(const CpGeomShapes *list, uint32_t before, uint32_t place)
+{
+    bool same = (bool)(list->shape_count - place == place - before);
+    for (uint32_t i = place; same && i < list->shape_count; ++i) {
+        same = same_shape(&list->shapes[i], &list->shapes[i - (place - before)]);
+    }
+    return same;
+}
+
+bool cp_iso_shapes(CpMeasure *m, CpBoardRef ref, uint32_t layers, CpGeomShapes *list,
+                   CpBoardLayer *of)
+{
+    uint32_t before = list->shape_count;
+    for (uint32_t i = 0U; i < m->index->copper_count; ++i) {
+        const CpBoardLayer layer = (CpBoardLayer)i;
+        const CpGeomShapes mark = *list;
+        if ((layers >> i & 1U) == 0U) {
+            continue;
+        }
+        if (!cp_piece_shapes(m, ref, layer, list)) {
+            return false;
+        }
+        if (is_repeated(list, before, mark.shape_count)) {
+            *list = mark;
+            continue;
+        }
+        before = mark.shape_count;
+        for (uint32_t k = before; of != NULL && k < list->shape_count; ++k) {
+            of[k] = layer;
+        }
+    }
+    return true;
+}
+
+/* The largest ring of a via, on each of these layers from end to end. */
+static bool add_ring(CpMeasure *m, CpBoardRef via, uint32_t layers, CpMeasureCounted *kept)
+{
+    CpBoardLayer layer = (CpBoardLayer)CP_BOARD_NO_LAYER;
+    int32_t size = 0;
+    for (uint32_t i = m->index->copper_count; i > 0U; --i) {
+        const CpBoardCopper *copper = cp_board_copper_at(m->index, via, (CpBoardLayer)(i - 1U));
+        if (copper != NULL) {
+            size = copper->size.x > size ? copper->size.x : size;
+            layer = (layers >> (i - 1U) & 1U) != 0U ? (CpBoardLayer)(i - 1U) : layer;
+        }
+    }
+    const CpGeomShape ring = {&m->index->vias[via.index].position, 1U, size / 2, false};
+    if (layer == (CpBoardLayer)CP_BOARD_NO_LAYER) {
+        return true;
+    }
+    if (!cp_measure_add_shape(&kept->list, &ring)) {
+        cp_measure_geom_failed(m, CP_GEOM_FULL);
+        return false;
+    }
+    kept->layers[kept->list.shape_count - 1U] = layer;
+    return true;
+}
+
+/* Add the copper of an object with its boxes. */
+static bool add_copper(CpMeasure *m, CpMeasureCounted *kept, const CpIsoSearch *search,
+                       CpBoardRef ref)
 {
     const uint32_t first = kept->list.shape_count;
     CpGeomStatus status = CP_GEOM_OK;
-    if (!cp_measure_shapes(m, ref, layer, &kept->list)) {
+    if (search->surface && ref.kind == CP_BOARD_KIND_VIA
+        ? !add_ring(m, ref, search->layers, kept)
+        : !cp_iso_shapes(m, ref, search->layers, &kept->list, kept->layers)) {
         return false;
     }
     for (uint32_t i = first; status == CP_GEOM_OK && i < kept->list.shape_count; ++i) {
         kept->refs[i] = ref;
-        kept->layers[i] = layer;
         status = cp_geom_box(&kept->shapes[i], &kept->boxes[i]);
     }
     if (status != CP_GEOM_OK) {
@@ -355,20 +419,12 @@ static bool divide(CpMeasure *m, CpMeasureCounted *kept, const CpIsoSearch *sear
     return good;
 }
 
-/* An outline that is the same on more layers is added one time. */
 static bool add_object(CpMeasure *m, CpMeasureCounted *kept, const CpIsoSearch *search,
                        CpBoardRef ref)
 {
     const uint32_t start = kept->list.shape_count;
-    bool good = true;
-    for (uint32_t i = 0U; good && i < m->index->copper_count; ++i) {
-        const CpBoardLayer layer = (CpBoardLayer)i;
-        if ((search->layers >> i & 1U) != 0U
-            && (kept->list.shape_count == start || !same_as_above(m, ref, layer))) {
-            good = add_layer(m, kept, ref, layer);
-        }
-    }
-    return (bool)(good && (!search->lines || divide(m, kept, search, start)));
+    return (bool)(add_copper(m, kept, search, ref)
+                  && (!search->lines || divide(m, kept, search, start)));
 }
 
 bool cp_iso_read_copper(CpMeasure *m, CpMeasureCounted *list, const CpIsoSearch *search)
@@ -416,76 +472,9 @@ bool cp_iso_read_pair(CpMeasure *m, const CpIsoPair *pair)
     bool good = true;
     for (unsigned i = 0U; good && i < 2U; ++i) {
         const CpIsoSearch search = {cp_iso_reach(boxes[1U - i], pair->reach), pair->layers[i],
-                                    i + 1U, pair->lines};
+                                    i + 1U, pair->lines, pair->surface};
         cp_iso_clear(&m->counted[i]);
         good = cp_iso_read_copper(m, &m->counted[i], &search);
-    }
-    return good;
-}
-
-/* ---- The nearest copper -------------------------------------------------------------- */
-
-/* Keep the pair if it is nearer. */
-static bool compare(CpIsoGap *nearest, const CpGeomShape *one, const CpGeomShape *two,
-                    CpIsoGap pair)
-{
-    CpGeomGap gap = {0, {0, 0}, {0, 0}};
-    if (cp_geom_distance(one, two, &gap) != CP_GEOM_OK) {
-        return false;
-    }
-    if (gap.distance < nearest->gap.distance) {
-        pair.found = true;
-        pair.gap = gap;
-        *nearest = pair;
-    }
-    return true;
-}
-
-/* Two large outlines, such as the filled copper of two zones: compare only the lines of the
- * first one that are near the second one. */
-static bool compare_large(CpMeasure *m, CpIsoGap *nearest, CpIsoGap pair)
-{
-    const CpGeomShape *one = &m->counted[0].shapes[pair.one];
-    const CpGeomShape *two = &m->counted[1].shapes[pair.two];
-    const CpGeomShape start = {two->points, 1U, 0, false};
-    bool good = compare(nearest, one, &start, pair);
-    for (uint32_t i = 0U; good && i < one->count; ++i) {
-        const CpBoardPoint ends[2] = {one->points[i], one->points[(i + 1U) % one->count]};
-        const CpGeomShape line = {ends, 2U, one->radius, false};
-        const CpBoardBox near = cp_iso_reach(m->counted[1].boxes[pair.two], nearest->gap.distance);
-        CpBoardBox box = {{0, 0}, {0, 0}};
-        good = (bool)(cp_geom_box(&line, &box) == CP_GEOM_OK
-                      && (!cp_measure_boxes_touch(box, near)
-                          || compare(nearest, &line, two, pair)));
-    }
-    return good;
-}
-
-/* Compare two outlines if their boxes are near. */
-static bool compare_pair(CpMeasure *m, CpIsoGap *nearest, CpIsoGap pair)
-{
-    enum { LARGE = 64 };
-    const CpGeomShape *one = &m->counted[0].shapes[pair.one];
-    const CpGeomShape *two = &m->counted[1].shapes[pair.two];
-    if (!cp_measure_boxes_touch(cp_iso_reach(m->counted[0].boxes[pair.one], nearest->gap.distance),
-                     m->counted[1].boxes[pair.two])) {
-        return true;
-    }
-    return one->filled && one->count > (uint32_t)LARGE && two->count > (uint32_t)LARGE
-        ? compare_large(m, nearest, pair) : compare(nearest, one, two, pair);
-}
-
-bool cp_iso_nearest(CpMeasure *m, CpIsoGap *nearest)
-{
-    bool good = true;
-    for (uint32_t i = 0U; good && i < m->counted[0].list.shape_count; ++i) {
-        for (uint32_t k = 0U; good && k < m->counted[1].list.shape_count; ++k) {
-            const CpIsoGap pair = {false, {0, {0, 0}, {0, 0}}, i, k};
-            good = compare_pair(m, nearest, pair);
-        }
-    }
-    if (!good) {
-        cp_measure_geom_failed(m, CP_GEOM_BAD_INPUT);
     }
     return good;
 }

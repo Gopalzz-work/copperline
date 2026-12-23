@@ -18,11 +18,29 @@ static CpMeasureGap gap_of(const CpIsoWay *way)
     return gap;
 }
 
-/* The thickness of the board between its two outer copper layers. */
+/* The thickness of the board between its two outer copper layers, or 0 if it is not known: some
+ * insulation has then no thickness. */
 static int64_t thickness_of(const CpMeasure *m)
 {
     const uint32_t count = m->index->copper_count;
-    return count > 1U ? cp_measure_stack_between(&m->stack, 0U, count - 1U) : 0;
+    bool known = (bool)(count > 1U);
+    for (uint32_t i = 0U; i < m->stack.sheet_count; ++i) {
+        known = (bool)(known && m->stack.sheets[i].thickness > 0);
+    }
+    return known ? cp_measure_stack_between(&m->stack, 0U, count - 1U) : 0;
+}
+
+/* The two sides have copper on different faces, but the length between the faces is not known. */
+static bool is_thickness_missing(CpMeasure *m)
+{
+    const uint32_t faces[2] = {1U, 1U << (m->index->copper_count - 1U)};
+    bool opposite = false;
+    for (unsigned i = 0U; faces[0] != faces[1] && !opposite && i < 2U; ++i) {
+        CpBoardBox box = {{0, 0}, {0, 0}};
+        opposite = (bool)(cp_iso_box(m, faces[i], &box, (unsigned)CP_ISO_FIRST)
+                          && cp_iso_box(m, faces[1U - i], &box, (unsigned)CP_ISO_SECOND));
+    }
+    return (bool)(opposite && thickness_of(m) <= 0);
 }
 
 /* Compare the ways on each face. */
@@ -159,7 +177,7 @@ static void check_edge(CpMeasure *m, const CpIsoSurface *surface)
 {
     const uint32_t faces = 1U | 1U << (m->index->copper_count - 1U);
     const CpIsoPair pair = {{faces, faces}, surface->way.found
-                            ? cp_geom_round(surface->way.length) : INT64_MAX, false};
+                            ? cp_geom_round(surface->way.length) : INT64_MAX, false, true};
     if (!cp_iso_read_pair(m, &pair)) {
         return;
     }
@@ -208,6 +226,10 @@ void cp_iso_creepage(CpMeasure *m)
         answer(m, &surface);
     } else {
         cp_measure_incomplete(m, "No way along the surface connects the two sides.");
+    }
+    if (is_thickness_missing(m)) {
+        cp_measure_incomplete(m, " The thickness of the board is not known, so the check does not"
+                                 " compare the ways over the edge.");
     }
     check_edge(m, &surface);
 }

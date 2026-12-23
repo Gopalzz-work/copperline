@@ -67,6 +67,7 @@ static void test_slot(void)
     const uint32_t item = rule(8 * MM);
     mt_expect(item, CP_OBL_FAIL, 7 * MM, 0);
     CHECK(mt_note_has(item, "7 mm apart along the surface."), "the note");
+    const int64_t straight = mt_judge(item)->measured.error;
     with_slot(0);
     /* The groove width is not known: a failure is sure, and a PASS is not. */
     mt_expect(item, CP_OBL_NOT_CHECKED, AROUND_SLOT, 1);
@@ -76,6 +77,7 @@ static void test_slot(void)
     with_slot(1 * MM);
     mt_expect(rule(8 * MM), CP_OBL_PASS, AROUND_SLOT, 1);
     CHECK(mt_note_has(item, "The smallest groove width of the project is 1 mm."), "the width");
+    CHECK(mt_judge(item)->measured.error == straight + 2, "each of the two corners is rounded");
     with_slot(1 * MM + 1);
     mt_expect(item, CP_OBL_FAIL, 7 * MM, 0);
     CHECK(mt_note_has(item, "The narrowest slot between them is 1 mm wide."), "the slot");
@@ -138,6 +140,7 @@ static void test_hole(void)
      * angle of the pad above the horizontal line is atan(1 / 4.5) = 0.21867. The rest of the
      * half circle is pi - 2 * 1.23937 - 2 * 0.21867 = 0.22552, times 1.5 mm = 0.33828. */
     mt_expect(item, CP_OBL_PASS, 9056082, 100);
+    CHECK(mt_judge(item)->measured.error >= 5 * UM, "the error of a curve");
 }
 
 /* Three slots with their upper ends at y = 30, 33 and 38. The way touches the first and the last
@@ -215,6 +218,88 @@ static void test_slanted_notch(void)
     mt_groove(1200 * UM);
     CHECK(mt_open(), "a notch with a slanted wall");
     mt_expect(rule(8 * MM), CP_OBL_FAIL, 4 * MM, 1);
+}
+
+/* The edge of the board from the other corner and in the other direction, and the same for a slot.
+ * The way goes around the slot in each case. */
+static void test_directions(void)
+{
+    static const double edge[4][2] = {{0.0, 0.0}, {100.0, 0.0}, {100.0, 80.0}, {0.0, 80.0}};
+    static const double cut[4][2] = {{49.5, 35.0}, {50.5, 35.0}, {50.5, 45.0}, {49.5, 45.0}};
+    mt_board();
+    ti_parts();
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = rule(8 * MM);
+    for (size_t i = 0U; i < 8U; ++i) {
+        const size_t outer = i % 2U != 0U ? 3U : 1U;
+        const size_t inner = i / 2U % 2U != 0U ? 3U : 1U;
+        mt_again_without_edge();
+        ti_parts();
+        for (size_t k = 0U; k < 4U; ++k) {
+            const size_t one = (i / 4U * 2U + k * outer) % 4U;
+            const size_t two = (one + outer) % 4U;
+            wall(edge[one][0], edge[one][1], edge[two][0], edge[two][1]);
+        }
+        for (size_t k = 0U; k < 4U; ++k) {
+            const size_t one = (i / 4U + k * inner) % 4U;
+            const size_t two = (one + inner) % 4U;
+            wall(cut[one][0], cut[one][1], cut[two][0], cut[two][1]);
+        }
+        mt_groove(1 * MM);
+        open_again("an edge and a slot in two directions");
+        mt_expect(item, CP_OBL_PASS, AROUND_SLOT, 1);
+    }
+}
+
+/* Lines of the edge that cross or touch. KiCad 10.0.9 says for each of them that the edge is not
+ * valid. */
+static void test_crossed_edge(void)
+{
+    static const struct {
+        double x1;
+        double y1;
+        double x2;
+        double y2;
+        bool crossed;
+    } slots[] = {
+        {49.5, -2.0, 50.5, 45.0, true},  {49.5, 45.0, 50.5, -2.0, true},
+        {49.5, 0.0, 50.5, 45.0, true},   {50.5, 45.0, 49.5, 0.0, true},
+        {49.5, -2.0, 50.5, 82.0, true},  {-1.0, 35.0, 1.0, 45.0, true},
+        {0.0, 0.0, 100.0, 80.0, true},   {49.5, 0.001, 50.5, 45.0, false}
+    };
+    mt_board();
+    ti_parts();
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = rule(8 * MM);
+    for (size_t i = 0U; i < sizeof slots / sizeof slots[0]; ++i) {
+        mt_again();
+        ti_parts();
+        slot(slots[i].x1, slots[i].y1, slots[i].x2, slots[i].y2);
+        mt_groove(1 * MM);
+        open_again("a slot at the edge");
+        if (slots[i].crossed) {
+            CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "a slot over the edge");
+            CHECK(mt_note_has(item, "The lines of the board edge cross or touch each other."),
+                  "the reason");
+        } else {
+            mt_expect(item, CP_OBL_PASS, AROUND_SLOT, 1);
+        }
+    }
+    /* One line that crosses itself, far from the first corner. */
+    mt_again_without_edge();
+    ti_parts();
+    const CpBoardPoint knot[6] = {ti_at(0.0, 0.0), ti_at(100.0, 0.0), ti_at(100.0, 80.0),
+                                  ti_at(60.0, 80.0), ti_at(50.0, 70.0), ti_at(60.0, 70.0)};
+    const CpBoardPoint rest[3] = {ti_at(50.0, 80.0), ti_at(0.0, 80.0), ti_at(0.0, 0.0)};
+    for (size_t i = 0U; i < 8U; ++i) {
+        const CpBoardPoint from = i < 6U ? knot[i] : rest[i - 6U];
+        const CpBoardPoint to = i < 5U ? knot[i + 1U] : rest[i - 5U];
+        wall((double)from.x / (double)MM, (double)from.y / (double)MM,
+             (double)to.x / (double)MM, (double)to.y / (double)MM);
+    }
+    open_again("an edge that crosses itself");
+    CHECK(mt_judge(item)->state == CP_OBL_NOT_CHECKED, "an edge that crosses itself");
+    CHECK(mt_note_has(item, "cross or touch"), "the reason");
 }
 
 /* ---- Slots with more than one width --------------------------------------------------------- */
@@ -368,6 +453,39 @@ static void test_other_edges(void)
     CHECK(value->low - value->error <= 7607426, "the error of the way");
 }
 
+/* Tracks on two faces of a board without a known thickness. */
+static void thin_board(const char *layers, const char *back)
+{
+    mt_again_empty();
+    mt_add("(kicad_pcb (version 20260206) (generator \"pcbnew\") (generator_version \"10.0\")\n"
+           "(general (thickness 0))\n(layers (0 \"F.Cu\" signal) %s (2 \"B.Cu\" signal)"
+           " (1 \"F.Mask\" user) (3 \"B.Mask\" user) (5 \"F.SilkS\" user) (25 \"Edge.Cuts\" user)"
+           " (31 \"F.CrtYd\" user))\n(gr_rect (start 0 0) (end 100 80) (stroke (width 0.1)"
+           " (type solid)) (fill no) (layer \"Edge.Cuts\") (uuid edge))\n", layers);
+    (void)far_parts(8 * MM);
+    mt_track("F.Cu", ti_at(10.0, 10.0), ti_at(2.1, 10.0), 200 * UM, "GND");
+    mt_track(back, ti_at(10.0, 24.0), ti_at(3.1, 24.0), 200 * UM, "GND_ISO");
+}
+
+static void test_no_thickness(void)
+{
+    static const char *const layers[2] = {"", "(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal)"};
+    mt_board();
+    const uint32_t item = far_parts(8 * MM);
+    for (size_t i = 0U; i < 2U; ++i) {
+        thin_board(layers[i], "B.Cu");
+        open_again("a board with a thickness of 0");
+        mt_expect(item, CP_OBL_NOT_CHECKED, 14 * MM, 2);
+        CHECK(mt_note_has(item, "The thickness of the board is not known"), "the reason");
+        /* The way on the top face is too short in all cases. */
+        mt_expect(far_parts(15 * MM), CP_OBL_FAIL, 14 * MM, 2);
+        /* Without copper on the other face, the thickness has no effect. */
+        thin_board(layers[i], "F.Cu");
+        open_again("copper on one face");
+        mt_expect(item, CP_OBL_PASS, 13800 * UM, 2);
+    }
+}
+
 /* ---- Copper that is hidden ------------------------------------------------------------------- */
 
 /* A zone with two arms. The slot is between the upper arm and the track of the other side. */
@@ -440,10 +558,13 @@ void test_measure_isolation_creepage(void)
     test_more_slots();
     test_round_notch();
     test_slanted_notch();
+    test_directions();
+    test_crossed_edge();
     test_forms();
     test_over_edge();
     test_over_more_walls();
     test_other_edges();
+    test_no_thickness();
     test_hidden();
     test_no_way();
 }

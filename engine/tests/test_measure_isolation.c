@@ -1,4 +1,5 @@
 #include "test_measure_isolation.h"
+#include "../src/measure_isolation.h"
 #include <math.h>
 #include <string.h>
 
@@ -155,6 +156,121 @@ static void test_planes(void)
     mt_fills_old(false);
 }
 
+/* ---- The search with boxes ------------------------------------------------------------------ */
+
+enum {
+    CORNERS_MAX = 20000
+};
+
+/* The same numbers on each computer. */
+static uint32_t next_random(uint32_t *state)
+{
+    *state = *state * 1664525U + 1013904223U;
+    return *state >> 8U;
+}
+
+/* A closed line around a point, from 0.4 mm to 1 mm away from it or nearer, or a line without an
+ * area. */
+static CpGeomShape star(uint32_t *state, CpBoardPoint middle, uint32_t count, CpBoardPoint *points)
+{
+    const double turn = 2.0 * acos(-1.0) / (double)count;
+    const double size = next_random(state) % 2U == 0U ? 0.2 : 1.0;
+    for (uint32_t i = 0U; i < count; ++i) {
+        const double radius = size * (0.4 + 0.6 * (double)(next_random(state) % 1000U) / 1000.0);
+        const CpBoardPoint by = ti_at(radius * cos(turn * i), radius * sin(turn * i));
+        points[i].x = middle.x + by.x;
+        points[i].y = middle.y + by.y;
+    }
+    const uint32_t kind = next_random(state) % 4U;
+    const CpGeomShape shape = {points, count, kind == 0U ? 50 * UM : 0, (bool)(kind < 3U)};
+    return shape;
+}
+
+static bool same_gap(const CpMeasure *m, const CpIsoOutline *one, const CpIsoOutline *two)
+{
+    const CpGeomGap none = {INT64_MAX, {0, 0}, {0, 0}};
+    CpGeomGap slow = none;
+    CpGeomGap fast = none;
+    CpGeomGap limited = none;
+    const bool good = (bool)(cp_geom_distance(one->shape, two->shape, &slow) == CP_GEOM_OK
+                             && cp_iso_compare(m, one, two, &fast));
+    /* A best distance that is not larger stays, and one that is larger by 1 nm does not. */
+    limited.distance = slow.distance;
+    const bool kept = (bool)(cp_iso_compare(m, one, two, &limited)
+                             && limited.distance == slow.distance && limited.to.x == 0);
+    limited.distance = slow.distance + 1;
+    return (bool)(good && kept && fast.distance == slow.distance
+                  && cp_iso_compare(m, one, two, &limited) && limited.distance == slow.distance);
+}
+
+/* The search in groups gives the same distance as a comparison of all lines. */
+static void test_groups(void)
+{
+    static const uint32_t counts[] = {1, 2, 5, 64, 65, 66, 128, 129, 130, 700, 6000, CORNERS_MAX};
+    static CpBoardPoint points[2][CORNERS_MAX];
+    enum { COUNTS = sizeof counts / sizeof counts[0], ROUNDS = 4 };
+    uint32_t state = 7U;
+    mt_board();
+    ti_parts();
+    CHECK(mt_open(), "open the board");
+    CpMeasure *m = mt_work(clearance_rule());
+    for (uint32_t i = 0U; i < (uint32_t)(COUNTS * COUNTS * ROUNDS); ++i) {
+        const uint32_t one = counts[i % COUNTS];
+        const uint32_t two = counts[i / COUNTS % COUNTS];
+        /* From one in the other one to 2 mm apart. */
+        const double away = (double)(next_random(&state) % 4000U) / 1000.0;
+        CpBoardBox boxes[2] = {{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}};
+        if (one * two > 2000000U) {
+            continue;
+        }
+        CpGeomShape shapes[2] = {star(&state, ti_at(20.0, 20.0), one, points[0]),
+                                 star(&state, ti_at(20.0 + away, 20.3), two, points[1])};
+        for (uint32_t k = 0U; k < 2U; ++k) {
+            shapes[k].filled = (bool)(shapes[k].filled && shapes[k].count > 2U);
+            CHECK(cp_geom_box(&shapes[k], &boxes[k]) == CP_GEOM_OK, "the box");
+        }
+        m->blocks.count = 0U;
+        const CpIsoOutline first = cp_iso_outline(m, &shapes[0], boxes[0]);
+        m->blocks.count = 1000U;
+        const CpIsoOutline second = cp_iso_outline(m, &shapes[1], boxes[1]);
+        CHECK(same_gap(m, &first, &second), "the distance of two outlines");
+    }
+}
+
+/* Filled copper with 36,000 corners, and 400 tracks between the two sides. */
+static void large_zone(const char *net, double x, double tooth)
+{
+    enum { TEETH = 36000 };
+    mt_add("(zone (net \"%s\") (layer \"In1.Cu\") (uuid z%s) (hatch edge 0.5)\n"
+           "(connect_pads (clearance 0.2)) (min_thickness 0.2) (fill yes (thermal_gap 0.3)"
+           " (thermal_bridge_width 0.3))\n(polygon (pts (xy 1 1) (xy 99 1) (xy 99 79) (xy 1 79)))\n"
+           "(filled_polygon (layer \"In1.Cu\") (pts\n", net, net);
+    for (int i = 0; i <= (int)TEETH; ++i) {
+        mt_add("(xy %.2f %.4f)", i % 2 == 0 ? x : x + tooth, 1.0 + 0.002 * i);
+    }
+    mt_add(" (xy %.0f 79) (xy %.0f 1))))\n", tooth > 0.0 ? 1.0 : 99.0, tooth > 0.0 ? 1.0 : 99.0);
+}
+
+static void test_large_zones(void)
+{
+    mt_board();
+    ti_parts();
+    large_zone("GND", 38.0, 2.0);
+    large_zone("GND_ISO", 61.0, -2.0);
+    for (int i = 0; i < 400; ++i) {
+        const double x = 41.5 + 0.8 * (i % 10) + (i % 20 < 10 ? 0.0 : 9.5);
+        const double y = 5.0 + 0.17 * i;
+        mt_track("In1.Cu", ti_at(x, y), ti_at(x + 0.3, y), 100 * UM, "LOOSE");
+    }
+    mt_track("B.Cu", ti_at(50.0, 60.0), ti_at(50.0, 61.0), 100 * UM, "BETWEEN");
+    CHECK(mt_open(), "two zones with 36,000 corners");
+    const uint32_t item = mt_obligation(CP_OBL_ISOLATION_BRIDGES, ti_objects, -1, 0);
+    (void)clearance_rule();
+    /* Before the search with boxes, this needed 2.5 s. */
+    CHECK(mt_time_all() < 1.5, "the time for large zones");
+    mt_expect(item, CP_OBL_FAIL, 269 * MM, 0);
+}
+
 /* A resistor near the barrier moves away from it. */
 static void test_clearance_fix(void)
 {
@@ -197,6 +313,88 @@ static void test_clearance_fix(void)
     open_again("tracks at both parts");
     mt_expect(item, CP_OBL_FAIL, 4 * MM, 0);
     CHECK(mt_fix(item)[0] == '\0', "no fix");
+}
+
+/* ---- Holes without a ring ------------------------------------------------------------------- */
+
+static const char *const NO_RINGS = "(remove_unused_layers yes) (keep_end_layers no)";
+
+typedef struct {
+    const char *start;  /* A via or a part at (30, 60), without its settings for the rings. */
+    const char *end;
+    int64_t creepage;   /* KiCad 10.0.9 gives these values. */
+    int64_t clearance;
+} Bare;
+
+static void bare_board(const Bare *hole, const char *layer)
+{
+    mt_again();
+    ti_parts();
+    mt_add("%s%s%s", hole->start, NO_RINGS, hole->end);
+    mt_track(layer, ti_at(35.0, 60.0), ti_at(45.0, 60.0), 200 * UM, "GND_ISO");
+}
+
+/* A plated hole is copper at each face, also where the pad or via has no ring. */
+static void test_bare_holes(void)
+{
+    static const Bare holes[] = {
+        {"(via (at 30 60) (size 1.2) (drill 0.6) (layers \"F.Cu\" \"B.Cu\")", " (net \"GND\")"
+         " (uuid V1))\n", 4300 * UM, 4600 * UM},
+        /* The ring on the back is larger. KiCad uses the largest one for the creepage. */
+        {"(via (at 30 60) (size 1.2) (drill 0.6) (layers \"F.Cu\" \"B.Cu\")",
+         " (padstack (mode front_inner_back) (layer \"Inner\" (size 0.8)) (layer \"B.Cu\""
+         " (size 2)))\n(net \"GND\") (uuid V1))\n", 3900 * UM, 4600 * UM},
+        {"(footprint \"T:P\" (layer \"F.Cu\") (uuid P1) (at 30 60)\n(pad \"1\" thru_hole circle"
+         " (at 0 0) (size 3 3) (drill 2) (layers \"*.Cu\")", " (net \"GND\") (uuid P1_1)))\n",
+         3900 * UM, 3900 * UM},
+        {"(footprint \"T:P\" (layer \"F.Cu\") (uuid P1) (at 30 60)\n(pad \"1\" thru_hole circle"
+         " (at 0 0) (size 3 3) (drill oval 1.4 2.4) (layers \"*.Cu\")", " (net \"GND\")"
+         " (uuid P1_1)))\n", 4200 * UM, 4200 * UM},
+        /* A blind via does not come to the front. */
+        {"(via blind (at 30 60) (size 1.2) (drill 0.6) (layers \"In1.Cu\" \"B.Cu\")",
+         " (net \"GND\") (uuid V1))\n", 7 * MM, 4600 * UM}
+    };
+    mt_board();
+    ti_parts();
+    CHECK(mt_open(), "open the board");
+    const uint32_t clearance = clearance_rule();
+    const uint32_t creepage = mt_obligation(CP_OBL_ISOLATION_CREEPAGE, ti_objects, 6 * MM, -1);
+    for (size_t i = 0U; i < sizeof holes / sizeof holes[0]; ++i) {
+        bare_board(&holes[i], "F.Cu");
+        open_again("a hole without a ring");
+        mt_expect(clearance, CP_OBL_FAIL, holes[i].clearance, 0);
+        mt_expect(creepage, holes[i].creepage < 6 * MM ? CP_OBL_FAIL : CP_OBL_PASS,
+                  holes[i].creepage, 0);
+    }
+    /* A pin that is connected on the front, and a trace of the other side on the back. */
+    bare_board(&holes[2], "B.Cu");
+    mt_track("F.Cu", ti_at(30.0, 60.0), ti_at(20.0, 60.0), 200 * UM, "GND");
+    open_again("a pin with a ring on the front");
+    mt_expect(creepage, CP_OBL_FAIL, 3900 * UM, 0);
+    /* The ring on the front and the trace on the back. */
+    mt_expect(clearance, CP_OBL_FAIL, 3400 * UM, 0);
+}
+
+/* A part with a hole without a ring keeps its distance with the wall of the hole. */
+static void test_bare_fix(void)
+{
+    uint32_t item = 0U;
+    mt_board();
+    for (int i = 0; i < 2; ++i) {
+        mt_again();
+        ti_parts();
+        mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid U2) (at 42 60)\n(property \"Reference\""
+               " \"U2\" (at 0 0) (layer \"F.SilkS\"))\n(pad \"1\" smd rect (at -6 0) (size 1 1)"
+               " (layers \"F.Cu\") (net \"GND\") (uuid U2_1))\n(pad \"2\" thru_hole circle (at 0 0)"
+               " (size 3 3) (drill 2) (layers \"*.Cu\") %s (net \"GND\") (uuid U2_2)))\n",
+               i == 0 ? "" : NO_RINGS);
+        mt_track("F.Cu", ti_at(45.0, 60.0), ti_at(55.0, 60.0), 200 * UM, "GND_ISO");
+        open_again("a pin near the other side");
+        item = i == 0 ? clearance_rule() : item;
+        mt_expect(item, CP_OBL_FAIL, i == 0 ? 1400 * UM : 1900 * UM, 0);
+        CHECK(mt_fix(item)[0] != '\0' && mt_open_fixed(item), "a move of the part");
+        CHECK(mt_judge(item)->state == CP_OBL_PASS, "the part is far enough away");
+    }
 }
 
 /* ---- The sides ------------------------------------------------------------------------------ */
@@ -427,6 +625,31 @@ static void test_pieces(void)
     mt_expect(item, CP_OBL_FAIL, 1 * MM, 0);
 }
 
+/* The wall of a plated hole between the sides is copper also without a ring. */
+static void test_bridge_of_hole(void)
+{
+    mt_board();
+    ti_parts();
+    two_planes();
+    CHECK(mt_open(), "open the board");
+    const uint32_t item = bridge_rule();
+    mt_expect(item, CP_OBL_PASS, 0, 0);
+    mt_again();
+    ti_parts();
+    two_planes();
+    mt_add("(via (at 50 60) (size 1.2) (drill 0.6) (layers \"F.Cu\" \"B.Cu\") %s (net \"LOOSE\")"
+           " (uuid V1))\n", NO_RINGS);
+    mt_add("(footprint \"T:P\" (layer \"F.Cu\") (uuid P1) (at 50 20)\n(pad \"1\" thru_hole circle"
+           " (at 0 0) (size 3 3) (drill 2) (layers \"*.Cu\") %s (net \"ALONE\") (uuid P1_1)))\n",
+           NO_RINGS);
+    /* An unplated hole is no copper. */
+    mt_add("(footprint \"T:H\" (layer \"F.Cu\") (uuid H1) (at 50 65)\n(pad \"\" np_thru_hole"
+           " circle (at 0 0) (size 2 2) (drill 2) (layers \"*.Cu\") (uuid H1_1)))\n");
+    open_again("holes without a ring");
+    mt_expect(item, CP_OBL_FAIL, 2 * MM, 0);
+    CHECK(mt_place_near(item, ti_at(51.0, 20.0), 1100 * UM), "the place");
+}
+
 /* A pad without a net in the middle of the coupler, and a text on copper. */
 static void test_bridge_kinds(void)
 {
@@ -464,13 +687,18 @@ void test_measure_isolation(void)
 {
     test_clearance();
     test_planes();
+    test_groups();
+    test_large_zones();
     test_clearance_fix();
+    test_bare_holes();
+    test_bare_fix();
     test_sides();
     test_pin_without_net();
     test_sides_not_known();
     test_empty_side();
     test_bridges();
     test_pieces();
+    test_bridge_of_hole();
     test_bridge_kinds();
     test_measure_isolation_creepage();
 }

@@ -27,28 +27,16 @@ typedef struct {
 /* ---- One shape ----------------------------------------------------------------------- */
 
 /* The nearest copper of one side. */
-static bool nearest(const CpMeasure *m, const Barrier *barrier, const CpGeomShape *shape,
+static bool nearest(const CpMeasure *m, const Barrier *barrier, const CpIsoOutline *outline,
                     unsigned side, CpGeomGap *gap)
 {
-    const CpMeasureCounted *kept = &m->counted[1];
     const bool first = (bool)(side == (unsigned)CP_ISO_FIRST);
-    const uint32_t start = first ? 0U : barrier->second;
-    const uint32_t end = first ? barrier->second : kept->list.shape_count;
-    const CpGeomGap none = {INT64_MAX, {0, 0}, {0, 0}};
-    CpBoardBox box = {{0, 0}, {0, 0}};
-    *gap = none;
-    if (cp_geom_box(shape, &box) != CP_GEOM_OK) {
-        return false;
-    }
-    for (uint32_t i = start; i < end; ++i) {
-        CpGeomGap next = none;
-        if (cp_measure_boxes_touch(cp_iso_reach(box, gap->distance), kept->boxes[i])
-            && cp_geom_distance(shape, &kept->shapes[i], &next) == CP_GEOM_OK
-            && next.distance < gap->distance) {
-            *gap = next;
-        }
-    }
-    return (bool)(gap->distance < INT64_MAX);
+    const CpIsoRange range = {1U, first ? 0U : barrier->second,
+                              first ? barrier->second : m->counted[1].list.shape_count};
+    CpIsoGap best = {.gap = {.distance = INT64_MAX}};
+    const bool good = cp_iso_nearest_in(m, outline, range, &best);
+    *gap = best.gap;
+    return (bool)(good && best.found);
 }
 
 /* The width of the barrier at the nearest copper of a side is larger than the distance. */
@@ -56,20 +44,26 @@ static bool is_nearer(const CpMeasure *m, const Barrier *barrier, const CpGeomGa
                       unsigned other)
 {
     const CpGeomShape point = {&gap->to, 1U, 0, false};
+    const CpIsoOutline outline = {&point, {gap->to, gap->to}, CP_BOARD_NONE};
     CpGeomGap width = {0, {0, 0}, {0, 0}};
-    return (bool)(nearest(m, barrier, &point, other, &width)
+    return (bool)(nearest(m, barrier, &outline, other, &width)
                   && gap->distance + (int64_t)SAME <= width.distance);
 }
 
 /* at is the point of the shape that is nearest to the second side. */
-static bool is_between(const CpMeasure *m, const Barrier *barrier, const CpGeomShape *shape,
+static bool is_between(CpMeasure *m, const Barrier *barrier, const CpGeomShape *shape,
                        CpBoardPoint *at)
 {
     CpGeomGap one = {0, {0, 0}, {0, 0}};
     CpGeomGap two = {0, {0, 0}, {0, 0}};
-    if (!nearest(m, barrier, shape, (unsigned)CP_ISO_SECOND, &two)
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    if (cp_geom_box(shape, &box) != CP_GEOM_OK) {
+        return false;
+    }
+    const CpIsoOutline outline = cp_iso_outline(m, shape, box);
+    if (!nearest(m, barrier, &outline, (unsigned)CP_ISO_SECOND, &two)
         || !is_nearer(m, barrier, &two, (unsigned)CP_ISO_FIRST)
-        || !nearest(m, barrier, shape, (unsigned)CP_ISO_FIRST, &one)
+        || !nearest(m, barrier, &outline, (unsigned)CP_ISO_FIRST, &one)
         || !is_nearer(m, barrier, &one, (unsigned)CP_ISO_SECOND)) {
         return false;
     }
@@ -91,7 +85,7 @@ static bool object_between(CpMeasure *m, Barrier *barrier, CpBoardRef ref)
     CpBoardPoint at = {0, 0};
     bool between = false;
     cp_geom_shapes_clear(&m->shapes);
-    if (!cp_measure_all_shapes(m, ref, &m->shapes)) {
+    if (!cp_iso_shapes(m, ref, cp_measure_all_layers(m), &m->shapes, NULL)) {
         return false;
     }
     for (uint32_t i = 0U; !between && i < m->shapes.shape_count; ++i) {
@@ -157,7 +151,7 @@ static void read_pieces(CpMeasure *m, Barrier *barrier)
 
 /* A text on copper that is possibly between the sides. Its letters have no outline in the
  * index. */
-static bool text_between(const CpMeasure *m, const Barrier *barrier)
+static bool text_between(CpMeasure *m, const Barrier *barrier)
 {
     const CpBoardLayerSet layers = cp_measure_layer_set(cp_measure_all_layers(m));
     static const CpBoardBox nowhere = {{INT32_MAX, INT32_MAX}, {INT32_MAX, INT32_MAX}};
@@ -183,7 +177,7 @@ static bool text_between(const CpMeasure *m, const Barrier *barrier)
 static bool read_sides(CpMeasure *m, Barrier *barrier)
 {
     static const CpBoardBox all = {{INT32_MIN, INT32_MIN}, {INT32_MAX, INT32_MAX}};
-    CpIsoSearch search = {all, cp_measure_all_layers(m), (unsigned)CP_ISO_FIRST, false};
+    CpIsoSearch search = {all, cp_measure_all_layers(m), (unsigned)CP_ISO_FIRST, false, false};
     CpMeasureCounted *list = &m->counted[1];
     cp_iso_clear(list);
     if (!cp_iso_read_copper(m, list, &search)) {
@@ -198,6 +192,8 @@ static bool read_sides(CpMeasure *m, Barrier *barrier)
         cp_measure_incomplete(m, "One side has no copper.");
         return false;
     }
+    m->blocks.count = 0U;
+    cp_iso_group(m, 1U);
     return true;
 }
 
