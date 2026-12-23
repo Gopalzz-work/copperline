@@ -287,13 +287,18 @@ bool cp_rc_part_before(const CpRcCircuit *c, uint32_t left, uint32_t right)
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    uint32_t found = CP_BOARD_NONE; /* A source pin for the driver, if no other pad is there. */
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
-        uint32_t net = cp_rc_pad_of(c, fp->first_pad + i)->net;
-        if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
-            return cp_rc_part_pad_on(c, part, net);
+        uint32_t pad = fp->first_pad + i;
+        if (cp_rc_net_class(c, cp_rc_pad_of(c, pad)->net) != CP_RC_NET_GROUND) {
+            continue;
         }
+        if ((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) == 0U) {
+            return pad;
+        }
+        found = found == CP_BOARD_NONE ? pad : found;
     }
-    return CP_BOARD_NONE;
+    return found;
 }
 
 /* The number of pads of the part on the net. */

@@ -1042,9 +1042,9 @@ static void test_high_names(void)
     }
 }
 
-/* No limit removes an object without a text. */
 /* The gate loop of a transistor with a source pin only for its driver has this pin.
- * The names of the two source pins and the order of the pads change. */
+ * The names of the two source pins and the order of the pads change. A package can
+ * have pads without a number, and many pads for one pin. */
 static void test_driver_sources(void)
 {
     static const struct {
@@ -1052,34 +1052,94 @@ static void test_driver_sources(void)
         const char *driver;
     } items[] = {
         {"S", "DS"}, {"S", "KS"}, {"S", "SS"}, {"S", "SK"}, {"E", "KE"}, {"E", "EK"},
-        {"PS", "DS"}, {"PS", "KS"}, {"S1", "DS1"}, {"SOURCE", "SK"}
+        {"PS", "DS"}, {"PS", "KS"}, {"S1", "DS1"}, {"SOURCE", "SK"}, {"S", "KELVIN SOURCE"},
+        {"S", "S_K"}, {"E", "E_K"}, {"S", "SENSE"}, {"S", "S"}, {"SOURCE", "DRIVER"}
     };
     /* The driver connects to the driver source, or to the power source. */
-    static const char *const nets[] = {"KS", "", "SENSE"};
-    static const char *const backs[] = {"KS", "SW", "SW"};
+    static const char *const nets[] = {"KS", "", "SENSE", "SW"};
+    static const char *const backs[] = {"KS", "SW", "SW", "SW"};
+    const size_t named = 13U; /* The names after these do not show the driver source. */
+    static const char paste[] = ".|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n";
+    static const char drains[] =
+        ".5|D|passive|+48V\n.6|D|passive|+48V\n.7|D|passive|+48V\n.8|D|passive|+48V\n.9|D|passive|+48V\n"
+        ".10|D|passive|+48V\n.11|D|passive|+48V\n.12|D|passive|+48V\n.13|D|passive|+48V\n";
+    static const char *const more[] = {"", paste, drains};
     static char source[LINES_CAP];
     for (size_t i = 0U; i < 2U * (sizeof items / sizeof items[0]); ++i) {
         const char *power = items[i / 2U].power;
         const char *driver = items[i / 2U].driver;
         bool first = (bool)(i % 2U == 0U);
-        for (unsigned open = 0U; open < 3U; ++open) {
+        for (unsigned step = 0U; step < 12U; ++step) {
+            const unsigned open = step % 4U;
+            if (open == 3U && strcmp(power, driver) == 0) {
+                continue; /* Each of the two pins is correct. */
+            }
             (void)snprintf(source, sizeof source,
                            "U1|SOIC-8|DRIVER\n.1|HO|output|G\n.2|VS|passive|%s\n.3|VB|passive|B\n"
                            ".4|GND|power_in|GND\nQ1|TO-247-4|NMOS\n.1|D|passive|+48V\n.2|%s|passive|%s\n"
-                           ".3|%s|passive|%s\n.4|G|input|G\nR1|R|1k\n.1||passive|SENSE\n.2||passive|AD\n",
+                           ".3|%s|passive|%s\n.4|G|input|G\n%sR1|R|1k\n.1||passive|SENSE\n.2||passive|AD\n",
                            backs[open], first ? power : driver,
                            first ? "SW" : nets[open], first ? driver : power,
-                           first ? nets[open] : "SW");
+                           first ? nets[open] : "SW", more[step / 4U]);
             cp_obl_init(&set);
             check(run(source, &set) && has_kind(CP_RECOG_GATE_DRIVER), "source for the driver", driver);
             /* Without this connection, the power source is the return. */
             check_objects(driver, CP_OBL_SWITCHING_LOOP_LENGTH,
-                          first == (bool)(open == 0U) ? "S:U1.1 S:Q1.4 S:Q1.3 S:U1.2"
+                          first == (bool)(open == 0U || (open == 3U && i / 2U < named)) ? "S:U1.1 S:Q1.4 S:Q1.3 S:U1.2"
                                                       : "S:U1.1 S:Q1.4 S:Q1.2 S:U1.2");
         }
     }
+    /* An IC with a pin "G" has more names. */
+    check(run("U1|TSSOP|IC\n.1|G|output|G\n.2|SS|passive|SS\n.3|A1|input|a\n.4|A2|input|b\n.5|A3|input|c\n"
+              ".6|A4|input|d\n.7|A5|input|e\n.8|A6|input|f\n.9|A7|input|g\n.10|A8|input|h\n"
+              ".11|A9|input|i\n.12|VCC|power_in|+5V\n.13|GND|power_in|GND\n", NULL)
+          && !result.parts[0].gated, "source for the driver", "an IC with 13 names");
 }
 
+/* A supply module with an unknown name has its input at the ends of the two rows, and a
+ * diode before it. No names of its pins give the two rows as its two sides. A pin that
+ * switches the module on can also have a capacitor. */
+static void test_module_names(void)
+{
+    static const struct {
+        const char *names[4];
+        const char *input; /* The net of the input capacitor. */
+        bool on;
+    } items[] = {
+        {{"-VIN", "+VIN", "+VOUT", "-VOUT"}, "+24V", false}, {{"-INPUT", "+INPUT", "+OUTPUT", "-OUTPUT"}, "+24V", false},
+        {{"VI-", "VI+", "VO1+", "VO1-"}, "+24V", false}, {{"GND", "VCC", "+VO", "0V"}, "+24V", false},
+        {{"GND1", "VDD", "VISO", "GND2"}, "+24V", false}, {{"", "", "", ""}, "+24V", false},
+        {{"GNDI", "VDC", "VS", "GNDO"}, "+24V", false}, {{"-VIN", "+VIN", "+VOUT", "-VOUT"}, "+24V", true},
+        {{"-IN", "+IN", "+OUT", "-OUT"}, "+24V", true}, {{"-VI", "+VI", "+VO", "-VO"}, "+24V", true},
+        {{"GND1", "VDD", "VISO", "GND2"}, "Net-(D1-K)", true}
+    };
+    static char source[LINES_CAP];
+    char found[LIST_CAP];
+    for (size_t i = 0U; i < 2U * (sizeof items / sizeof items[0]); ++i) {
+        const char *const *names = items[i / 2U].names;
+        char rows[2][LINES_CAP / 8];
+        (void)snprintf(rows[0], sizeof rows[0],
+                       ".2|%s|unspecified|GND|0|2540\n.3|%s|unspecified|GND|0|5080\n.9|ON|passive|%s|0|20320\n",
+                       names[0], names[0], items[i / 2U].on ? "EN" : "");
+        (void)snprintf(rows[1], sizeof rows[1],
+                       ".14|%s|unspecified|+5V_ISO|15240|25400\n.16|%s|unspecified|GND_ISO|15240|20320\n"
+                       ".22|%s|unspecified|Net-(D1-K)|15240|5080\n.23|%s|unspecified|Net-(D1-K)|15240|2540\n",
+                       names[2], names[3], names[1], names[1]);
+        (void)snprintf(source, sizeof source,
+                       "U1|DIP-24|PWM2411\n%s%sD1|D_SMA|SS34\n.1|K|passive|Net-(D1-K)\n.2|A|passive|+24V\n"
+                       "C1|C|10u\n.1||passive|%s\n.2||passive|GND\nC2|C|10u\n.1||passive|+5V_ISO\n"
+                       ".2||passive|GND_ISO\nC3|C|10n\n.1||passive|EN\n.2||passive|GND\n"
+                       "J1|Conn|IN\n.1|1|passive|+24V\n.2|2|passive|GND\n",
+                       rows[i % 2U], rows[1U - i % 2U], items[i / 2U].input);
+        cp_obl_init(&set);
+        check(run(source, &set), "module names", error.message);
+        list_matches(&result, found);
+        check(strstr(found, "?isolation U1;") != NULL, "module names", names[1]);
+        check_objects(names[1], CP_OBL_ISOLATION_CLEARANCE, NULL);
+    }
+}
+
+/* No limit removes an object without a text. */
 static void test_crowded(void)
 {
     large_used = 0U;
@@ -1816,6 +1876,7 @@ int main(int argc, char **argv)
     test_diode_names();
     test_high_names();
     test_driver_sources();
+    test_module_names();
     test_voltage_names();
     test_changed_pads();
     test_crowded();

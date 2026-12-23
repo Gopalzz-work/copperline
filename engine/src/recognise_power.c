@@ -130,7 +130,8 @@ static bool add_far_net(const CpRcCircuit *c, SwitchNode *node, uint32_t pad)
     if (cp_rc_net_class(c, net) == CP_RC_NET_GROUND) {
         return true;
     }
-    if (cp_rc_net_capacitors(c, net) > 0U) {
+    /* A shunt to ground can have a capacitor beside it. */
+    if (cp_rc_net_capacitors(c, net) > 0U && ground_shunt(c, net) == CP_BOARD_NONE) {
         add_rail(node, net);
         return false;
     }
@@ -389,6 +390,22 @@ static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
     return (bool)(feedback || has_loop_pin(c, chip));
 }
 
+/* True if the pins with one of the bits are on more than one net. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool several_nets(const CpRcCircuit *c, uint32_t part, uint32_t bits)
+{
+    uint32_t first = cp_rc_part_pin(c, part, bits, 0U);
+    uint32_t pad = first;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t step = 0U; step < fp->pad_count && pad != CP_BOARD_NONE; ++step) {
+        if (cp_rc_pad_of(c, pad)->net != cp_rc_pad_of(c, first)->net) {
+            return true;
+        }
+        pad = cp_rc_part_pin(c, part, bits, pad + 1U);
+    }
+    return false;
+}
+
 /* True if a gate driver has the return of its high output on the net. A pin such as
  * "SW" or "AHS" is only a return. "VS" can also be a supply pin. */
 static bool has_return(const CpRcCircuit *c, uint32_t net)
@@ -410,6 +427,42 @@ static bool has_return(const CpRcCircuit *c, uint32_t net)
     return false;
 }
 
+/* True if the pad can be the source pin for the driver beside this source pad. Its
+ * name can show it. A transistor with one gate can also have a pin with another name,
+ * such as "SENSE", or a second pin "S". */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool is_beside(const CpRcCircuit *c, uint32_t source, uint32_t pad)
+{
+    static const uint32_t others = (uint32_t)CP_RC_PIN_GATE | (uint32_t)CP_RC_PIN_DRAIN;
+    uint32_t net = cp_rc_pad_of(c, pad)->net;
+    uint32_t bits = cp_rc_pad_bits(c, pad);
+    if (net == cp_rc_pad_of(c, source)->net || !cp_rc_net_real(c, net)) {
+        return false;
+    }
+    if (!several_nets(c, cp_rc_pad_of(c, pad)->footprint, (uint32_t)CP_RC_PIN_GATE)) {
+        return (bool)((bits & others) == 0U);
+    }
+    return (bool)((bits & (uint32_t)CP_RC_PIN_DRIVER_SOURCE) != 0U
+                  && cp_rc_pin_channel(c, pad, (uint32_t)CP_RC_PIN_DRIVER_SOURCE)
+                      == cp_rc_pin_channel(c, source, (uint32_t)CP_RC_PIN_SOURCE));
+}
+
+/* True if a driver has the return of its high output at another source pin of the
+ * transistor. */
+static bool returns_beside(const CpRcCircuit *c, uint32_t source)
+{
+    uint32_t part = cp_rc_pad_of(c, source)->footprint;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    bool found = false;
+    for (uint32_t i = 0U; i < fp->pad_count && fp->pad_count <= (uint32_t)LINE_PADS && !found; ++i) {
+        uint32_t pad = fp->first_pad + i;
+        found = (bool)(is_beside(c, source, pad)
+                       && cp_rc_net_pads(c, cp_rc_pad_of(c, pad)->net) <= (uint32_t)LINE_PADS
+                       && has_return(c, cp_rc_pad_of(c, pad)->net));
+    }
+    return found;
+}
+
 /* True if a gate driver has the return of its high output on the net, or on the
  * source pin for the driver of a transistor with its source on the net. So the net
  * switches, also if a small capacitor to ground slows its edges. */
@@ -420,16 +473,8 @@ static bool driver_returns(const CpRcCircuit *c, uint32_t net)
     for (uint32_t i = 0U; i < pads && pads <= (uint32_t)LINE_PADS && !found; ++i) {
         uint32_t pad = cp_rc_net_pad(c, net, i);
         uint32_t part = cp_rc_pad_of(c, pad)->footprint;
-        uint32_t own = (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SOURCE) == 0U ? CP_BOARD_NONE
-            : cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVER_SOURCE, 0U);
-        while (own != CP_BOARD_NONE && !found) {
-            uint32_t other = cp_rc_pad_of(c, own)->net;
-            found = (bool)(cp_rc_net_real(c, other) && cp_rc_net_pads(c, other) <= (uint32_t)LINE_PADS
-                           && cp_rc_pin_channel(c, own, (uint32_t)CP_RC_PIN_DRIVER_SOURCE)
-                               == cp_rc_pin_channel(c, pad, (uint32_t)CP_RC_PIN_SOURCE)
-                           && has_return(c, other));
-            own = cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVER_SOURCE, own + 1U);
-        }
+        found = (bool)((cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_SOURCE) != 0U
+                       && c->r->parts[part].gated && returns_beside(c, pad));
     }
     return found;
 }
@@ -736,22 +781,6 @@ static void find_controller(const CpRcCircuit *c, SwitchNode *node)
             node->control = cp_rc_chip_pin(c, net, drive_pins, CP_BOARD_NONE, &series);
         }
     }
-}
-
-/* True if the pins with one of the bits are on more than one net. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static bool several_nets(const CpRcCircuit *c, uint32_t part, uint32_t bits)
-{
-    uint32_t first = cp_rc_part_pin(c, part, bits, 0U);
-    uint32_t pad = first;
-    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
-    for (uint32_t step = 0U; step < fp->pad_count && pad != CP_BOARD_NONE; ++step) {
-        if (cp_rc_pad_of(c, pad)->net != cp_rc_pad_of(c, first)->net) {
-            return true;
-        }
-        pad = cp_rc_part_pin(c, part, bits, pad + 1U);
-    }
-    return false;
 }
 
 /* A pin of the transistor with this gate. A dual transistor has two sources.
@@ -1757,6 +1786,31 @@ static uint32_t high_return(const CpRcCircuit *c, const GateDrive *drive, uint32
     return CP_BOARD_NONE;
 }
 
+/* A source pin for the driver whose name does not show it: the driver has its return
+ * there, and it has no pin on the net of the power source. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t return_pad(const CpRcCircuit *c, uint32_t chip, uint32_t power)
+{
+    uint32_t part = cp_rc_pad_of(c, power)->footprint;
+    const CpBoardFootprint *driver = cp_rc_part_of(c, chip);
+    uint32_t source = cp_rc_pad_of(c, power)->net;
+    if (!c->r->parts[part].gated || cp_rc_part_pad_on(c, chip, source) != CP_BOARD_NONE
+        || cp_rc_net_class(c, source) == CP_RC_NET_SUPPLY) {
+        return CP_BOARD_NONE;
+    }
+    for (uint32_t i = 0U; i < driver->pad_count; ++i) {
+        uint32_t back = driver->first_pad + i;
+        uint32_t pad = cp_rc_part_pad_on(c, part, cp_rc_pad_of(c, back)->net);
+        bool returns = (bool)((cp_rc_pad_bits(c, back)
+                               & ((uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH)) != 0U
+                              || cp_rc_is_high_return(c, back));
+        if (returns && pad != CP_BOARD_NONE && is_beside(c, power, pad)) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
 /* The pad of the transistor where the gate current returns: the source pin for the
  * driver, if the transistor has one with a connection. If the driver connects only
  * to the other source pin, this is the return. */
@@ -1766,7 +1820,8 @@ static uint32_t gate_source(const CpRcCircuit *c, const GateDrive *drive)
     uint32_t own = gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_DRIVER_SOURCE);
     uint32_t power = gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_SOURCE);
     if (own == CP_BOARD_NONE || !cp_rc_net_real(c, cp_rc_pad_of(c, own)->net)) {
-        return power;
+        own = power == CP_BOARD_NONE ? CP_BOARD_NONE : return_pad(c, chip, power);
+        return own == CP_BOARD_NONE ? power : own;
     }
     bool other = (bool)(power != CP_BOARD_NONE
                         && cp_rc_part_pad_on(c, chip, cp_rc_pad_of(c, own)->net) == CP_BOARD_NONE

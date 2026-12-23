@@ -342,19 +342,21 @@ typedef struct {
  * solid-state relays. Many symbols of such parts have no pin names. */
 static bool isolator_name(const CpRcCircuit *c, uint32_t part)
 {
-    return cp_rc_part_has(c, part,
+    char value[CP_NAME_CAP];
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
+    return (bool)(strncmp(value, "CA-IS", 5U) == 0 || cp_rc_part_has(c, part,
         " OPTO* ISOLAT* ISO* PHOTOCOUPLER* 1EDB* 1EDC* 1EDI* 2EDB* 2EDF* 2EDR* 2EDS* 4N2* 4N3* "
         "6N13* ACNT* ACNW* ACPL* ADN465* ADUM* AMC110* AMC120* AMC13*"
         " AMC33* AQH* AQV* AQY* ASSR* CNY17* CPC1* CPC2* EL302* EL306* EL81* EL82* EL84* FOD* FODM*"
         " H11A* H11L* HCNR* HCNW* HCPL* IL300* ILD1* ILD2* ILD5* ILD6* ILD7* ILQ* LAA1* LBB1* LCA1* LCC1*"
         " LOC11* LTV* MID400* MOC3* MOC8* MOCD* NCD57000* NCD57001* NCD5708* NCD5709* NCD572* "
-        "NCD573* NCD575* NCP515* NCV515* NSI66* NSI68* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* "
+        "NCD573* NCD575* NCP515* NCV515* NSI66* NSI68* NSI81* NSI82* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* "
         "PS2501*"
         " PS2505* PS2561* PS2701* PS2801* PS2805* PS2811* PS88* S102S* S112S* S116S* S202S* S212S*"
         " S216S* SFH6* SI82* SI84* SI86* SI87* STGAP* TCET* TCLT* TCMT* TIL11* TLP* UCC2022* "
         "UCC2052* UCC215* UCC217* UCC2122* UCC2152* UCC2154* UCC2175* UCC2331* UCC2351* UCC53* "
         "UCC58* VO06* VO26* VO46* VO61*"
-        " VOA3* VOS6* VTL5* ");
+        " VOA3* VOS6* VTL5* "));
 }
 
 static uint64_t pad_bit(const CpRcCircuit *c, const Barrier *b, uint32_t pad)
@@ -688,11 +690,12 @@ static bool supply_name(const CpRcCircuit *c, uint32_t part)
     char value[CP_NAME_CAP];
     CpRcPartClass type = cp_rc_class_of(c, part);
     cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
+    bool spaced = (bool)(strncmp(value, "TEN ", 4U) == 0 || strncmp(value, "TMA ", 4U) == 0);
     return (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
                   && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_SWITCH, 0U) == CP_BOARD_NONE
                   && (cp_rc_part_has(c, part, " CONVERTER* DCDC* ")
                       || cp_rc_part_has(c, part, supply_series)
-                      || cp_rc_name_contains(value, "DC-DC")
+                      || spaced || cp_rc_name_contains(value, "DC-DC")
                       || cp_rc_name_contains(value, "DC/DC")));
 }
 
@@ -767,6 +770,24 @@ static bool feeds_across(const CpRcCircuit *c, const Barrier *b)
         }
     }
     return false;
+}
+
+/* True if each row has its own supply: a capacitor connects a net of the row to the
+ * ground of the same row. This shows that the rows are the two sides of a part whose
+ * name does not say that it isolates. */
+static bool feeds_each(const CpRcCircuit *c, const Barrier *b)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    bool feeds[2] = {false, false};
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t net = cp_rc_pad_of(c, pad)->net;
+        size_t side = side_of(c, b, pad);
+        if (!feeds[side] && has_side(c, b, pad) && b->ground[side] != CP_BOARD_NONE
+            && cp_rc_net_class(c, net) != CP_RC_NET_GROUND) {
+            feeds[side] = has_capacitor(c, net, b->ground[side]);
+        }
+    }
+    return (bool)(feeds[0] && feeds[1]);
 }
 
 /* True if the names of the pins show that the two rows are not the two sides: a row has
@@ -917,7 +938,7 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
     if (!b->named && b->line) {
         return find_line(c, b);
     }
-    b->unnamed = (bool)(!b->named && (grounds ? type == CP_RC_PART_IC && split_ground(c, b)
+    b->unnamed = (bool)(!b->named && (grounds ? type == CP_RC_PART_IC && (split_ground(c, b) || !feeds_each(c, b))
                                               : ground_pins_apart(c, b)));
     return (bool)(b->named || b->unnamed || (grounds && type == CP_RC_PART_IC));
 }

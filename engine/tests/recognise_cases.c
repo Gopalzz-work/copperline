@@ -2176,7 +2176,82 @@ const RecogniseCase recognise_circuits[] = {
      ".6|IN+|input|PWM\nQ1|TO-247-4|NMOS\n.1|D|passive|SW\n.2|S|passive|SHN\n"
      ".3|KS|passive|unconnected-(Q1-KS-Pad3)\n.4|G|input|G\nR1|R_2512|10m\n"
      ".1||passive|SHN\n.2||passive|GND\nC1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
-     "gate_driver U1;?sense_resistor R1;decoupling U1;"}
+     "gate_driver U1;?sense_resistor R1;decoupling U1;"},
+    {"half bridge of transistors with pads for the paste",
+     "U1|SOIC-8|UCC27211\n.1|VDD|power_in|+12V\n.2|HB|passive|HB\n.3|HO|output|HO\n"
+     ".4|HS|passive|SWK\n.5|HI|input|H\n.6|LI|input|L\n.7|VSS|power_in|GND\n"
+     ".8|LO|output|LO\nR1|R|5\n.1||passive|HO\n.2||passive|G1\nR2|R|5\n.1||passive|LO\n"
+     ".2||passive|G2\nQ1|Transistor_Power:GaN_Systems_GaNPX-4_7x8.4mm|GS66508B\n"
+     ".1|D|passive|+400V\n.2|S|passive|SW\n.3|SS|passive|SWK\n.4|G|input|G1\n.|||\n.|||\n"
+     ".|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n.|||\n"
+     "Q2|Transistor_Power:GaN_Systems_GaNPX-4_7x8.4mm|GS66508B\n.1|D|passive|SW\n"
+     ".2|S|passive|PGND\n.3|SS|passive|GND\n.4|G|input|G2\n.|||\n.|||\n.|||\n.|||\n.|||\n"
+     ".|||\n.|||\n.|||\n.|||\n.|||\n.|||\nC1|C|1u\n.1||passive|+400V\n.2||passive|PGND\n"
+     "C2|C|1u\n.1||passive|+48V\n.2||passive|PGND\nC3|C|1u\n.1||passive|+12V\n"
+     ".2||passive|GND\nR3|R|0\n.1||passive|PGND\n.2||passive|GND\nC9|C|1n\n"
+     ".1||passive|SW\n.2||passive|PGND\nJ1|Conn|M\n.1||passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"step-up converter whose driver source has another ground net",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|GL\n"
+     ".6|IN+|input|PWM\n.8|OUTH|output|GH\nR1|R|5\n.1||passive|GH\n.2||passive|G\nR2|R|2\n"
+     ".1||passive|GL\n.2||passive|G\nQ1|TO-263-7|IMBG65\n.1|G|input|G\n.2|KS|passive|GND\n"
+     ".3|S|passive|PGND\n.4|S|passive|PGND\n.8|D|passive|DR\nD1|D_SMC|C3D\n"
+     ".1|K|passive|+400V\n.2|A|passive|DR\nL1|L|100u\n.1||passive|+100V\n.2||passive|DR\n"
+     "C1|C|1u\n.1||passive|+400V\n.2||passive|PGND\nC3|C|1u\n.1||passive|+12V\n"
+     ".2||passive|GND\nC4|C|1u\n.1||passive|+100V\n.2||passive|PGND\nR3|R|0\n"
+     ".1||passive|PGND\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;decoupling U1;"},
+    {"supply module of a known series with a space in its name",
+     "U1|DIP-24|TEN 5-2411\n.2|-VIN|unspecified|GND|0|2540|1600|1600\n"
+     ".3|-VIN|unspecified|GND|0|5080|1600|1600\n.9|NC|unspecified||0|20320|1600|1600\n"
+     ".11|NC|unspecified||0|25400|1600|1600\n"
+     ".14|+VOUT|unspecified|+5V_ISO|15240|25400|1600|1600\n"
+     ".16|-VOUT|unspecified|GND_ISO|15240|20320|1600|1600\n"
+     ".22|+VIN|unspecified|Net-(D1-K)|15240|5080|1600|1600\n"
+     ".23|+VIN|unspecified|Net-(D1-K)|15240|2540|1600|1600\nD1|D_SMA|SS34\n"
+     ".1|K|unspecified|Net-(D1-K)\n.2|A|unspecified|+24V\nC1|C|10u\n.1||unspecified|+24V\n"
+     ".2||unspecified|GND\nC2|C|10u\n.1||unspecified|+5V_ISO\n.2||unspecified|GND_ISO\n"
+     "U2|SOIC-8|MCP2551\n.1|VDD|power_in|+5V_ISO\n.2|VSS|power_in|GND_ISO\nJ1|Conn|IN\n"
+     ".1|1|unspecified|+24V\n.2|2|unspecified|GND\n",
+     "isolation U1;decoupling U2;"},
+    {"transistor at a supply with another pin at ground",
+     "U1|SOIC-8|UCC27511\n.1|VDD|power_in|+12V\n.4|GND|power_in|GND\n.5|OUTL|output|G\n"
+     ".6|IN+|input|PWM\nQ1|TO-252-5|PMOS\n.1|G|input|G\n.2|D|passive|LOAD\n"
+     ".3|S|passive|+24V\n.4|TEMP|passive|GND\nC1|C|1u\n.1||passive|+12V\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+24V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"transistor with a pin that measures its current",
+     "U1|SOIC-8|NCP1034\n.1|VCC|power_in|+12V\n.4|GND|power_in|GND\n.5|DRV|output|G\n"
+     ".6|CS|input|CSN\nQ1|TO-263-5|SENSEFET\n.1|G|input|G\n.2|SENSE|passive|CSN\n"
+     ".3|D|passive|LOAD\n.4|S|passive|SHN\nR1|R_2512|5m\n.1||passive|SHN\n"
+     ".2||passive|GND\nR2|R|100\n.1||passive|CSN\n.2||passive|SHN\nC1|C|1u\n"
+     ".1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;sense_resistor R1;decoupling U1;"},
+    {"transistor module with two source pins for the driver",
+     "U1|SOIC-14|IR2110\n.7|HO|output|HO\n.5|VS|passive|KH\n.6|VB|passive|VB\n"
+     ".1|LO|output|LO\n.2|COM|power_in|KL\n.3|VCC|power_in|+15V\n.10|HIN|input|HIN\n"
+     ".12|LIN|input|LIN\nQ1|MODULE|SIC_HB\n.1|D1|passive|HVDC|0|0\n.2|G1|input|HO|3000|0\n"
+     ".3|DS1|passive|KH|6000|0\n.4|S1/D2|passive|SW|9000|0\n.5|G2|input|LO|12000|0\n"
+     ".6|DS2|passive|KL|15000|0\n.7|S2|passive|SHN|18000|0\nR1|R_2512|5m\n"
+     ".1||passive|SHN\n.2||passive|GND\nC1|C|10u\n.1||passive|HVDC\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|KL\nC3|C|1n\n.1||passive|SW\n"
+     ".2||passive|GND\nC4|C|1n\n.1||passive|SHN\n.2||passive|GND\nR2|R|0\n.1||passive|KL\n"
+     ".2||passive|GND\nJ1|Conn|M\n.1|P|passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;?sense_resistor R1;?decoupling U1;"},
+    {"digital isolator CA-IS3721 without capacitors",
+     "U1|SOIC-8|CA-IS3721HS\n.1|VDDA|power_in|+3V3|0|0\n.2|VI1|input|TX|0|1270\n.3|VO2|output|RX|0|2540\n"
+     ".4|GNDA|power_in|GND|0|3810\n.5|GNDB|power_in|GND_ISO|6000|3810\n.6|VI2|input|RXI|6000|2540\n"
+     ".7|VO1|output|TXI|6000|1270\n.8|VDDB|power_in|+3V3_ISO|6000|0\n"
+     "J1|Conn|A\n.1|1|passive|+3V3\n.2|2|passive|GND\nJ2|Conn|B\n.1|1|passive|+3V3_ISO\n"
+     ".2|2|passive|GND_ISO\n",
+     "isolation U1;?decoupling U1;?decoupling U1;"},
+    {"digital isolator NSI8221 without capacitors",
+     "U1|SOIC-8|NSI8221N0\n.1|VDDA|power_in|+3V3|0|0\n.2|VI1|input|TX|0|1270\n.3|VO2|output|RX|0|2540\n"
+     ".4|GNDA|power_in|GND|0|3810\n.5|GNDB|power_in|GND_ISO|6000|3810\n.6|VI2|input|RXI|6000|2540\n"
+     ".7|VO1|output|TXI|6000|1270\n.8|VDDB|power_in|+3V3_ISO|6000|0\n"
+     "J1|Conn|A\n.1|1|passive|+3V3\n.2|2|passive|GND\nJ2|Conn|B\n.1|1|passive|+3V3_ISO\n"
+     ".2|2|passive|GND_ISO\n",
+     "isolation U1;?decoupling U1;?decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -3155,6 +3230,8 @@ const RecogniseObjects recognise_objects[] = {
      "S:C1.1 S:Q1.1 S:Q1.2 S:Q2.5 S:Q2.3 S:C1.2 V:SW"},
     {"dual transistor with one pin for an emitter and a collector", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:U1.7 S:R1.1 S:R1.2 S:Q1.2 S:Q1.3 S:U1.5"},
+    {"step-up converter whose driver source has another ground net", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:D1.1 S:D1.2 S:Q1.8 S:Q1.3 S:C1.2 V:DR"},
     {"supply module of a known series with a bead at its input", CP_OBL_ISOLATION_CLEARANCE,
      "S:U1 R:GND R:GND_ISO"}
 };
