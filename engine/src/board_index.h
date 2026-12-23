@@ -127,7 +127,7 @@ typedef struct {
 
 /* How KiCad removes the copper of a pad or via from inner layers without a
  * connection. The copper records have the outline for every layer, as if no
- * copper was removed. Compare the connections to find the copper that exists.
+ * copper was removed. Use cp_board_copper_state to find the copper that exists.
  *   ALWAYS: copper on every layer.
  *   REMOVE_ALL: remove it from each layer without a connection.
  *   KEEP_ENDS: the same, but keep the first and the last layer.
@@ -144,7 +144,7 @@ typedef enum {
  * the same number, and a pad can have no number. layers contains all layers,
  * also mask and paste. A pad can have no copper layer, for example an opening
  * for paste. drill is 0 for a pad without a hole. zone_layers has the layers
- * where a zone connects to the pad, so its copper stays there. */
+ * where a zone connects to the pad. */
 typedef struct {
     CpBoardSource source;
     CpBoardText number;
@@ -411,8 +411,9 @@ typedef struct {
     uint32_t copper_count;
     /* References to a layer that the layer table does not have. */
     uint32_t missing_layers;
-    /* Labels and other objects on a copper layer. They are copper without an
-     * outline in the index, so a measurement of the copper is not complete. */
+    /* Labels, other objects and hatched shapes on a copper layer. They have
+     * copper without an outline in the index, so a measurement of the copper is
+     * not complete. */
     uint32_t unmeasured_copper;
     unsigned char *memory;
     size_t memory_size;
@@ -420,7 +421,8 @@ typedef struct {
 } CpBoardIndex;
 
 /* Build the index of a board that cp_board_read accepted. The workspace must
- * be open with cp_board_workspace_open_indexed. */
+ * be open with cp_board_workspace_open_indexed. Return false with the reason
+ * limit_exceeded when the memory for the index is too small. */
 bool cp_board_index_build(CpBoardIndex *index, const CpBoardWorkspace *workspace,
                           CpError *error);
 
@@ -482,6 +484,21 @@ bool cp_board_facts(const CpBoardIndex *index, CpBoardRef ref, CpBoardFacts *fac
 /* The outline of a pad or via on one layer, or NULL. */
 const CpBoardCopper *cp_board_copper_at(const CpBoardIndex *index, CpBoardRef ref,
                                         CpBoardLayer layer);
+
+/* The copper of a pad or via on one copper layer:
+ *   NONE: no copper, because the layer is not in its set, because KiCad always
+ *     removes it, or because the drill of an unplated hole removes it.
+ *   PRESENT: copper.
+ *   IF_CONNECTED: copper only if a track, a via or another pad of the net
+ *     touches the outline on this layer. A zone alone does not count. */
+typedef enum {
+    CP_BOARD_COPPER_NONE = 0,
+    CP_BOARD_COPPER_PRESENT = 1,
+    CP_BOARD_COPPER_IF_CONNECTED = 2
+} CpBoardCopperState;
+
+CpBoardCopperState cp_board_copper_state(const CpBoardIndex *index, CpBoardRef ref,
+                                         CpBoardLayer layer);
 
 /* Step through the pads, tracks, vias, zones and shapes that have a layer of
  * the set and a box that touches the area. Start with *ref = {0}. Return false

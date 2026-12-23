@@ -62,7 +62,7 @@ Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c
 - **Rule:** no dynamic memory (Power of Ten rule 3, `cppcoreguidelines-no-malloc`).
 - **Exception:** `board_workspace.c` calls `malloc` one time when it opens a board and `free` one time when it releases it. No other file allocates memory. Both calls have a `NOLINTNEXTLINE` comment.
 - **Reason:** boards have a size from some kilobytes to more than 80 MB. A fixed buffer for the 256 MiB limit would use that memory for each small command.
-- **Bounds:** the size comes from the open file handle. It is checked against the limit before the allocation. The allocation has 128 additional bytes for one edit. The pointer never moves, so no pointer into the board becomes invalid.
+- **Bounds:** the size comes from the open file handle. It is checked against the limit before the allocation. The allocation has 128 additional bytes for one edit. An indexed open (#54) uses the same allocation for more free bytes and for the board index. Both shrink near the limit, so no allocation is larger than 256 MiB and 128 bytes. The pointer never moves, so no pointer into the board becomes invalid.
 - **Failure:** the command returns exit `7` with the reason `out_of_memory`. A file that grows or shrinks during the read is refused.
 - **Risk:** a system can promise memory that it does not have and stop the process later. The original board and existing files stay unchanged, but a staging directory can remain.
 - **Tests:** `unit_board` (size limit), `installed_board_faults` (no memory, close failure), and the ASan run with leak detection.
