@@ -226,7 +226,7 @@ write_pass_logs() {
     case "$name" in
       production_install|production_cleanup) ;;
       installed_schematic_real_*) [[ "$part" == real-schematic ]] || continue ;;
-      *_real_*) [[ "$part" == real-kicad ]] || continue ;;
+      *_real|*_real_*) [[ "$part" == real-kicad ]] || continue ;;
       *) [[ "$part" == other ]] || continue ;;
     esac
     [[ "$name" != "${VERIFY_PROPERTY_LOST_CASE:-}" ]] || continue

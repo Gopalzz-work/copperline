@@ -1,5 +1,6 @@
 # K1 to K4 on fixtures/panel, for case_handoff_real.cmake: nested sheets, a part
 # with several units, and symbols of the project. Both builds are installed.
+cmake_policy(SET CMP0054 NEW)
 get_filename_component(new_bin "${REAL_KICAD_CLI}" DIRECTORY)
 get_filename_component(old_bin "${EARLIER_KICAD_CLI}" DIRECTORY)
 set(both "${CMAKE_COMMAND}" -E env ${no_network} "KICAD_CLI=" "KICAD_SHARE="

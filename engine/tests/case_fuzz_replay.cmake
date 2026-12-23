@@ -158,7 +158,7 @@ foreach(oversized_mode IN ITEMS json-project json-scan circuit-json
   math(EXPR case_count "${case_count}+1")
 endforeach()
 
-if(NOT mode_count EQUAL 47 OR case_count LESS 20)
+if(NOT mode_count EQUAL 48 OR case_count LESS 20)
   message(FATAL_ERROR
     "Fuzz replay did not run the required coverage: modes=${mode_count} cases=${case_count}")
 endif()
