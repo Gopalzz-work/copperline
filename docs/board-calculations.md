@@ -81,7 +81,7 @@ The model connects all ground copper. The real board needs vias for this:
 
 Without these vias the impedance at a high frequency is incorrect, and the error range does not include it. For example, the impedance of a trace with ground copper changes by 5 % at 10 GHz if the vias are 5 mm away, and by much more at 7 mm.
 
-Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance has a step at that gap. For copper of 35 µm the step is usually 2 % to 6 %, and the largest one that we found is 8 %. It is smaller for thin copper, and can be 16 % for copper of 70 µm. The error range does not include this step.
+Solder mask fills a gap that is less than two times its thickness. If the sides of the trace are inclined, the impedance has a step at that gap. With gaps of 20 µm to 80 µm and a mask permittivity of 3.8, the step for copper of 35 µm is usually 2 % to 6 %, and the largest one that we found is 10 %. It is smaller for thin copper. For copper of 70 µm the largest one that we found is 16 %. The error range does not include this step.
 
 ## Width for an impedance
 
