@@ -1,0 +1,15 @@
+U1|easyeda2kicad:PWRM-TH_B0505S-1WR3|B0505S-1WR3|s1|50000|50000|90
+.1|GND|power_in|GND|-3810|0|1500|1500|t
+.2|VIN|power_in|+5V|-1270|0|1500|1500|t
+.3|0V|power_in|GND_ISO|1270|0|1500|1500|t
+.4|+VO|power_out|+5V_ISO|3810|0|1500|1500|t
+C1|Capacitor_SMD:C_0805|4.7u
+.1||passive|+5V
+.2||passive|GND
+C2|Capacitor_SMD:C_0805|10u
+.1||passive|+5V_ISO
+.2||passive|GND_ISO
+U5|SOT-223|AMS1117-3.3
+.1|GND|power_in|GND
+.2|VO|power_out|+3V3
+.3|VI|power_in|+5V

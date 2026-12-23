@@ -1,0 +1,18 @@
+J1|TerminalBlock|MAINS
+.1||passive|LIVE
+.2||passive|NEUT
+.3||passive|PE
+PS1|Converter_ACDC_MeanWell_IRM-10|IRM-10-5
+.1|AC/N|power_in|NEUT|0|0
+.2|AC/L|power_in|LIVE|0|5000
+.3|-V|power_out|GND|40000|5000
+.4|+V|power_out|+5V|40000|0
+C1|C_0603|4n7 Y1
+.1||passive|PE
+.2||passive|GND
+C2|C_0603|100n X2
+.1||passive|LIVE
+.2||passive|NEUT
+C50|C_0603|100n
+.1||passive|+5V
+.2||passive|GND

@@ -1,0 +1,16 @@
+J1|TerminalBlock|MAINS
+.1|L|passive|LIVE
+.2|N|passive|NEUT
+U2|DIP-6|MOC3041
+.1|A|passive|+3V3|0|0
+.2|K|passive|TK|0|2540
+.3|NC|no_connect||0|5080
+.4|MT1|passive|GT|7620|5080
+.5|NC|no_connect||7620|2540
+.6|MT2|passive|M2|7620|0
+R2|R_0603|360
+.1||passive|M2
+.2||passive|LIVE
+R3|R_0603|330
+.1||passive|TK
+.2||passive|GPIO

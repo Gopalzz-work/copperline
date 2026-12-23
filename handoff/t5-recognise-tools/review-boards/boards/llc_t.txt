@@ -1,0 +1,17 @@
+T1|Transformer|LLC
+.1||passive|RES|0|0
+.2||passive|GND|0|2540
+.3||passive|S1|7620|2540
+.4||passive|SCT|7620|0
+C2|C_0603|22n
+.1||passive|HB
+.2||passive|RES
+D1|D_SMB|SS34
+.1|K|passive|VO
+.2|A|passive|S1
+C8|C_0603|1n Y1
+.1||passive|GND
+.2||passive|GNDS
+R1|R_0603|1
+.1||passive|SCT
+.2||passive|GNDS

@@ -1,0 +1,8 @@
+U1|QFN-32|TMA180X
+.1|VIN|power_in|+5V|0|0
+.2|AGND|power_in|AGND|0|1000
+.3|GND|power_in|GND|4000|0
+.4|OUT|output|X|4000|1000
+C1|C|1u
+.1||passive|+5V
+.2||passive|AGND

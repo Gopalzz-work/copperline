@@ -1,0 +1,17 @@
+430 boards
+## sw/LF2190N_P.txt
+  - ?converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. || MISSING The names do not show that the IC of a converter drives Q1, so Q1 can switch a load.
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.1 S:Q1.5 S:D1.1 S:D1.2 S:C1.2 V:PH
+## sw/LTC4440EMS8_P.txt
+  - ?converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. || MISSING The name of U1.8 does not say that it is a switch pin.
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.1 S:Q1.5 S:D1.1 S:D1.2 S:C1.2 V:PH
+## sw/LTC4440ES6_P.txt
+  - ?converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. || MISSING The name of U1.4 does not say that it is a switch pin.
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.1 S:Q1.5 S:D1.1 S:D1.2 S:C1.2 V:PH
+## sw/SM72295MA_P.txt
+  - ?converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. || MISSING The name of U1.28 does not say that it is a switch pin.
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.1 S:Q1.5 S:D1.1 S:D1.2 S:C1.2 V:PH

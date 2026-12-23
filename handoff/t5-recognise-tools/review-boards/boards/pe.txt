@@ -1,0 +1,14 @@
+J1|TerminalBlock|MAINS
+.1||passive|LIVE
+.2||passive|NEUT
+.3||passive|PE
+U1|Converter_ACDC:HLK|HLK-PM01
+.1|AC/L|power_in|LIVE|0|0
+.2|AC/N|power_in|NEUT|0|5000
+.3|-Vout|power_out|GND|29000|0
+.4|+Vout|power_out|+5V|29000|15000
+C3|C|10u
+.1||passive|+5V
+.2||passive|GND
+H1|MountingHole|M3
+.1||passive|PE

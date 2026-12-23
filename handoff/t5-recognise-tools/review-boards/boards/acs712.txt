@@ -1,0 +1,15 @@
+U1|SOIC-8|ACS712
+.1|IP+|passive|LIVE|0|0
+.2|IP+|passive|LIVE|0|2540
+.3|IP-|passive|LOAD|0|5080
+.4|IP-|passive|LOAD|0|7620
+.5|GND|power_in|GND|7620|7620
+.6|FILTER|passive|FI|7620|5080
+.7|VIOUT|output|AO|7620|2540
+.8|VCC|power_in|+5V|7620|0
+C50|C_0603|100n
+.1||passive|+5V
+.2||passive|GND
+C51|C_0603|100n
+.1||passive|FI
+.2||passive|GND

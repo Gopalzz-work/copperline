@@ -1,0 +1,52 @@
+Power_Management None SW | GaN Half-Bridge Power-Stage with Integrated Gate-Drivers, 80 V, 35 A,  | HSIN LSIN SD VDD VDRV RDRV AGND PGND SW VIN VPHASE RBOOT VBOOT
+Power_Management None SW | TVS Less Automotive Reverse Battery Protection Ideal Diode Controller, | GATE ANODE VCAP SW GND EN N.C. CATHODE
+Power_Management None SW1 | Low Noise, 0.5A, spread spectrum 36V Push-Pull-Transformer Drivers for | EN/UVLO DC SR SS/ILIM GND GND SW1 GND VCC CLK SW2
+Power_Management None SW2 | Low Noise, 0.5A, spread spectrum 36V Push-Pull-Transformer Drivers for | EN/UVLO DC SR SS/ILIM GND GND SW1 GND VCC CLK SW2
+Driver_Motor None VSW | Brushless DC motor controller, closed loop, hall sensor inputs, curren | UHP UHN VHP VHN WHP WHN VSW FGFB FGINN_TACH FGINP SCLK SCS SMODE SDATAI SDATAO FGOUT ~{FAULTn} ~{LOCKn} CLKIN BRAKE DIR ENABLE RESET VREG VINT GND VM VCP CP2 CP
+Driver_Motor None SW2 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Driver_Motor None SW2 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Driver_Motor None SW1 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Driver_Motor None SW1 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Driver_Motor None SW3 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Driver_Motor None SW3 | 3-Channel Half-Bridge Driver, 5..26V power supply, 5.5A peak current o | SW2 SW2 SW1 SW1 LS1 LS1 PWM1 PWM2 ~{FAULTB} ~{SHDNB} PWM3 ~{STBYB} ~{FLT3B} ~{FLT2B} SW3 SW3 LS3 LS3 LS2 LS2 VSP VSP VSP BST1 NC AGND NC PGND PGND NC NC VSP VSP
+Regulator_Linear None OUT | 4V to 72V Input LDOs with Boost Preregulator, 250mA Output, 3.3V Prese | IN EN SGND ~{HOLD} PGND_LDO SET OUT_SENSE OUT BSOUT LX LX PGND_BST BSFB VL CT ~{RESET} SGND/PAD
+Driver_LED None SW | 40V 1.5A Constant Current Buck LED Driver IC, MSOP-8 | SET GND GND CTRL SW SW NC VIN GND
+Driver_LED None SW | 40V 1.5A Constant Current Buck LED Driver IC, MSOP-8 | SET GND GND CTRL SW SW NC VIN GND
+Driver_LED None SW | 40V 1.5A Constant Current Buck LED Driver IC, TSOT-23-5 | SW GND CTRL SET VIN
+Driver_LED None LX | 37V Step-up LED driver with PWM, 2.7-5.5Vin, 1.3A Iout max, DFN-6 | FB  GND LX EN VIN GND
+Driver_LED None LX | 37V Step-up LED driver with PWM, 2.7-5.5Vin, 1.3A Iout max, SOT23-6 | LX GND FB EN  VIN
+Driver_LED None SW | Buck LED Lamp Driver Average-Mode Constant Current, DFN8 (3x3mm) | SW Rs GND PWMD RT GND VDD GND
+Driver_LED None SW | Buck LED Lamp Driver Average-Mode Constant Current, MSOP8 | SW Rs GND PWMD RT GND VDD
+Driver_LED None LX | Constant current  LED driver, internal switch, up to 40V/1.2A, SOT-89- | LX GND ADJ ISENSE VIN
+Driver_LED None SW | 3A monolithic step-down current source with dimming, HSOP-8 | BOOT DIM INH COMP FB GND VIN SW GND
+Driver_LED None SW | LED Driver Boost , Input 4.5-65V, with PWM Dimming, Automotive, VSON-1 | PGND AGND VIN VCC ADIM/HD PWM/EN FAULT TEMP FSET COMP OVP CSN CSP SW PGND
+Driver_LED None SW | 1.2MHz White LED Drivers with Built-in Schottky, ThinSOT-23-6 | VOUT GND FB CTRL VIN SW
+Driver_LED None SW | Step-Up LED Driver w/ UVLO and Open Load Protection, 500kHz, SOT-23-5 | SW GND V_{FB} EN V_{IN}
+Driver_LED None SW | 55V, 2.5A Programmable Frequency LED Driver, DFN-10 | VDD VSS OVP FB COMP RSET EN/DIM INGND BST SW VSS
+Driver_LED None SW | Boost WLED Driver, Vo = 40V maximum, Ilim = 1.5A, PWM dimming, OCP, OV | PGND VIN ENA Comp GND FB OVP SW GND
+Driver_LED None SW | Boost WLED Driver, Vo = 40V maximum, Ilim = 1.5A, PWM dimming, OCP, OV | PGND VIN ENA Comp GND FB OVP SW
+Driver_LED None SW | 3A monolithic step-down current source with synchronous rectification, | SW PGND VINA INH FB AGND GND VINSW
+Driver_LED None SW | 3A monolithic step-down current source with synchronous rectification, | VINA INH FB AGND NC VINSW SW PGND PAD
+Driver_LED None SW | High-Brightness, White LED Driver, 3V to 18V input voltage range, inte | VIN CTRL SW GND COMP FB
+Driver_LED None SW | High-Brightness, White LED Driver, 3V to 18V input voltage range, inte | FB COMP GND SW CTRL VIN GND
+Driver_LED None SW | 1.5A Synchronous Buck LED Driver, PWM dimming, 4V to 30V supply, SOT-2 | FB DIM GND VIN SW BOOT
+Driver_LED None LX | 500mA, 65V Constant Current Buck LED Driver, SOIC-8 / SOP-8 (Texas DDA | GND VCC PGND IADJ GND FS DIM LX VIN
+Battery_Management None SW | USB-OTG switch-mode lithium battery charger, WLCSP-20 | VBUS VBUS BOOT SCL PMID PMID PMID SDA SW SW SW STAT PGND PGND PGND OTG CSIN CD REGN CSOUT
+Battery_Management None SW | Synchronous switched mode Li-Ion and Li-Polymer battery charger, integ | SW PVCC PVCC AVCC ACN ACP CMSRC ACDRV STAT TS TTC VREF ISET CELL SRN SRP ACSET OVPSET ~{BATDRV} REGN BTST PGND PGND SW AGND
+Battery_Management None SW | 500mA Li-Ion Charger w/Integrated 150mA Synchronous Buck Converter, QF | NC FB GND EN AC USB STAT1 STAT2 GND NC NC ISET1 ISET2 ~{PG} ~{CE} BAT/OUT BAT/OUT GND SW FPWM GND
+Battery_Management None SW2 | I2C controlled, 5A Buck-Boost battery charger (1-4 cell, Li-Ion / Li-P | STAT VBUS VBUS BTST1 REGN D+ D- VAC2 VAC1 ACDRV2 ACDRV1 ~{QON} ~{CE} SCL SDA TS ILIM_HIZ BATP BTST2 PROG ~{INT} BAT BAT SDRV SYS SW2 GND SW1 PMID
+Battery_Management None SW1 | I2C controlled, 5A Buck-Boost battery charger (1-4 cell, Li-Ion / Li-P | STAT VBUS VBUS BTST1 REGN D+ D- VAC2 VAC1 ACDRV2 ACDRV1 ~{QON} ~{CE} SCL SDA TS ILIM_HIZ BATP BTST2 PROG ~{INT} BAT BAT SDRV SYS SW2 GND SW1 PMID
+Battery_Management None SW | I2C Controlled 2-Cell (Li-Ion / Li-Polymer), 2A boost-mode battery cha | ~{PG} STAT CD SDA SCL ~{INT} TS ILIM MID CBSET REGN BTST BAT BAT SNS SNS SW SW GND GND PMID PMID VBUS PSEL GND
+Battery_Management None SW | I2C Controlled Single Cell (Li-Ion / Li-Polymer) 5A Fast Charger with  | VBUS D+ D- STAT SCL SDA ~{INT} OTG ~{CE} ILIM TS ~{QON} BAT BAT SYS SYS PGND PGND SW SW BTST REGN PMID DSEL PGND
+Battery_Management None SW | Step-down battery charger for solar power, Lithium Phosphate (LiFePO4) | V_{IN} V_{IN_REG} ~{SHDN} ~{CHRG} ~{FAULT} TIMER V_{FB} NTC BAT SENSE BOOST SW GND
+Battery_Management None SW | Micropower USB Power Manager With Li-Ion Charger, LDO and Buck Regulat | HPWR SEQ PBSTAT ~{ON} LDO_ON STBY BUCK_ON BUCK_FB LDO_FB LDO VINLDO BVIN SW ~{CHRG} NTC PROG BAT VOUT SUSP VBUS GND
+Battery_Management None SW2 | High Efficiency USB Power Manager + Triple Step-Down DC/DC, 4.2V float | LDO3V3 CLPROG NTC FB2 V_{IN2} SW2 EN2 DV_{CC} SCL SDA V_{IN3} SW3 EN3 FB3 ~{RST3} EN1 SW1 V_{IN1} FB1 PROG ~{CHRG} GATE BAT V_{OUT} VBUS SW I_{LIM0} I_{LIM1} GN
+Battery_Management None SW3 | High Efficiency USB Power Manager + Triple Step-Down DC/DC, 4.2V float | LDO3V3 CLPROG NTC FB2 V_{IN2} SW2 EN2 DV_{CC} SCL SDA V_{IN3} SW3 EN3 FB3 ~{RST3} EN1 SW1 V_{IN1} FB1 PROG ~{CHRG} GATE BAT V_{OUT} VBUS SW I_{LIM0} I_{LIM1} GN
+Battery_Management None SW1 | High Efficiency USB Power Manager + Triple Step-Down DC/DC, 4.2V float | LDO3V3 CLPROG NTC FB2 V_{IN2} SW2 EN2 DV_{CC} SCL SDA V_{IN3} SW3 EN3 FB3 ~{RST3} EN1 SW1 V_{IN1} FB1 PROG ~{CHRG} GATE BAT V_{OUT} VBUS SW I_{LIM0} I_{LIM1} GN
+Battery_Management None SW | High Efficiency USB Power Manager + Triple Step-Down DC/DC, 4.2V float | LDO3V3 CLPROG NTC FB2 V_{IN2} SW2 EN2 DV_{CC} SCL SDA V_{IN3} SW3 EN3 FB3 ~{RST3} EN1 SW1 V_{IN1} FB1 PROG ~{CHRG} GATE BAT V_{OUT} VBUS SW I_{LIM0} I_{LIM1} GN
+Battery_Management None SW | Single cell (4.2V) programmable synchronous buck Li-Ion charger, 2A, 5 | BAT SENSE PGND GNDSENS SW ~{EN} ~{CHRG} P_{VIN} V_{INSENSE} FAULT NTC PROG IDET SS TIMER BATSENS PAD
+Battery_Management None SW | 5.1μA Multi-Cell Fuel Gauge with ModelGauge m5 EZ, TDFN-14 | TH NC SW NC NC BATT CSN GND CSPL CELLX REG ALRT SDA SCL GND
+Battery_Management None LX | 1.5A, 2-Cell 8.4V, standalone switch-mode Li-Ion Charger, 5Vin, 750kHz | ~{CHRG} ~{STBY} NTC VIN BST PGND LX LX VSYS VSYS BAT ILIM ISET TM SGND EN PGND
+Driver None LX2 | Power Driver for Peltier TEC Modules, ±3A, HTSSOP-28 | VDD GND CTLI REF PGND LX2 PGND LX2 PVDD2 LX2 PVDD2 FREQ ITEC OS2 OS1 CS ~{SHDN} PVDD1 LX1 PVDD1 LX1 PGND LX1 PGND COMP MAXIN MAXIP MAXV GND
+Driver None LX1 | Power Driver for Peltier TEC Modules, ±3A, HTSSOP-28 | VDD GND CTLI REF PGND LX2 PGND LX2 PVDD2 LX2 PVDD2 FREQ ITEC OS2 OS1 CS ~{SHDN} PVDD1 LX1 PVDD1 LX1 PGND LX1 PGND COMP MAXIN MAXIP MAXV GND
+Counter({('Driver_LED', 'possible'): 807, ('Driver_Motor', 'possible'): 364, ('Regulator_Linear', 'possible'): 248, ('Battery_Management', 'possible'): 223, ('Power_Management', 'possible'): 211, ('Amplifier_Audio', 'possible'): 190, ('Amplifier_Operational', 'possible'): 167, ('Driver_Motor', 'none'): 89, ('Timer', 'possible'): 71, ('Driver_LED', 'none'): 68, ('Power_Management', 'none'): 61, ('Driver', 'possible'): 56, ('Comparator', 'possible'): 51, ('Amplifier_Audio', 'none'): 41, ('Battery_Management', 'none'): 37, ('Driver_LED', 'CERTAIN'): 21, ('Battery_Management', 'CERTAIN'): 16, ('Amplifier_Operational', 'none'): 15, ('Timer', 'none'): 11, ('Regulator_Linear', 'none'): 10, ('Power_Protection', 'possible'): 9, ('Driver_Motor', 'CERTAIN'): 7, ('Power_Management', 'CERTAIN'): 4, ('Power_Protection', 'none'): 2, ('Driver', 'CERTAIN'): 2, ('Driver', 'none'): 2, ('Regulator_Linear', 'CERTAIN'): 1})

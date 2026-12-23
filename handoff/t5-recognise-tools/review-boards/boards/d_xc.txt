@@ -1,0 +1,93 @@
+430 boards
+## sw/L6598_xc.txt
+  - decoupling U1 | U1.12 takes power from PH. | C6 serves U1.12 and connects to GND.
+  -      decoupling.pin_distance: S:C6.1 V:U1.12 R:GND
+  + gate_driver U1 | U1.15 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.15 S:Q1.4 S:Q1.1 S:U1.12
+## sw/LTC1624CS8_xc.txt
+  + gate_driver U1 | U1.6 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.6 S:Q1.4 S:Q1.1 S:U1.5
+## sw/LTC3890_xc.txt
+  + gate_driver U1 | U1.26 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.26 S:Q1.4 S:Q1.1 S:U1.25
+  + gate_driver U1 | U1.15 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.15 S:Q12.4 S:Q12.1 S:U1.16
+## sw/LTC3890_1_xc.txt
+  + gate_driver U1 | U1.26 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.26 S:Q1.4 S:Q1.1 S:U1.25
+  + gate_driver U1 | U1.15 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.15 S:Q12.4 S:Q12.1 S:U1.16
+## sw/LTC3892_xc.txt
+  + gate_driver U1 | U1.26 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.26 S:Q1.4 S:Q1.1 S:U1.25
+  + gate_driver U1 | U1.16 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.16 S:Q12.4 S:Q12.1 S:U1.17
+## sw/LTC3892_1_xc.txt
+  + gate_driver U1 | U1.27 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.27 S:Q1.4 S:Q1.1 S:U1.26
+  + gate_driver U1 | U1.17 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.17 S:Q12.4 S:Q12.1 S:U1.18
+## sw/LTC7810_xc.txt
+  + gate_driver U1 | U1.10 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.10 S:Q1.4 S:Q1.1 S:U1.41
+  + gate_driver U1 | U1.19 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.19 S:Q12.4 S:Q12.1 S:U1.20
+## sw/LT8705AxFE_xc.txt
+  + gate_driver U1 | U1.26 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.26 S:Q1.4 S:Q1.1 S:U1.24
+  + gate_driver U1 | U1.21 has the pin name of a gate drive output. | It connects to the gate Q12.4.
+  +      switching.loop_length: S:U1.21 S:Q12.4 S:Q12.1 S:U1.22
+## sw/LTC3886_xc.txt
+  + gate_driver U1 | U1.38 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.38 S:Q1.4 S:Q1.1 S:U1.39
+## sw/HIP4080A_xc.txt
+  + gate_driver U1 | U1.11 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.11 S:Q1.4 S:Q1.1 S:U1.12
+## sw/HIP4081A_xc.txt
+  + gate_driver U1 | U1.11 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.11 S:Q1.4 S:Q1.1 S:U1.12
+## sw/HIP4082xB_xc.txt
+  + gate_driver U1 | U1.10 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.10 S:Q1.4 S:Q1.1 S:U1.11
+## sw/LF2190N_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | Q1 switches PH. | Q2 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+  + gate_driver U1 | U1.7 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+## sw/LM2105D_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | Q1 switches PH. | Q2 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+  + gate_driver U1 | U1.7 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+## sw/LM2105DSG_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | Q1 switches PH. | Q2 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+  + gate_driver U1 | U1.7 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+## sw/LTC4440EMS8_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:D1.1 S:D1.2 S:C1.2 V:PH
+  + gate_driver U1 | U1.7 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.7 S:Q1.4 S:Q1.1 S:U1.8
+## sw/LTC4440ES6_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | D1 switches PH. | Q1 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:D1.1 S:D1.2 S:C1.2 V:PH
+  + gate_driver U1 | U1.5 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.5 S:Q1.4 S:Q1.1 S:U1.4
+## sw/SM72295MA_xc.txt
+  + converter L1 | L1 connects PH and VOUT. | Q1 switches PH. | Q2 switches PH. | VOUT has a capacitor to ground. | C1 connects VIN to ground beside the switch. || MISSING No pin of U1 has the name of a feedback pin.
+  +      switching.loop_length: S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:PH
+  + gate_driver U1 | U1.19 has the pin name of a gate drive output. | It connects to the gate Q1.4. || MISSING The return pin of the driver for Q1.4 was not found, so its loop does not name one.
+  +      switching.loop_length: S:U1.19 S:Q1.4 S:Q1.1
+## sw/BQ24610_xc.txt
+  -      switching.loop_length: S:U1.21 S:Q1.4 S:Q1.1 S:U1.20
+  +      switching.loop_length: S:U1.21 S:Q1.4 S:Q1.1 S:U1.6
+## sw/BQ24650_xc.txt
+  -      switching.loop_length: S:U1.15 S:Q1.4 S:Q1.1 S:U1.14
+  +      switching.loop_length: S:U1.15 S:Q1.4 S:Q1.1 S:U1.4
+## sw/LTC3555_xc.txt
+  + gate_driver U1 | U1.22 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.22 S:Q1.4 S:Q1.1 S:U1.26
+## sw/LM74701_Q1_xc.txt
+  + gate_driver U1 | U1.1 has the pin name of a gate drive output. | It connects to the gate Q1.4.
+  +      switching.loop_length: S:U1.1 S:Q1.4 S:Q1.1 S:U1.4

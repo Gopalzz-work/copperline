@@ -1,0 +1,24 @@
+J1|TerminalBlock|MAINS
+.1||passive|LIVE
+.2||passive|NEUT
+.3||passive|EARTH
+F1|Fuse|1A
+.1||passive|LIVE
+.2||passive|L_F
+C1|C_Rect_Y|2n2 Y2
+.1||passive|L_F
+.2||passive|EARTH
+C2|C_Rect_Y|2n2 Y2
+.1||passive|NEUT
+.2||passive|EARTH
+L1|L_Radial|1mH
+.1||passive|L_F
+.2||passive|L_M
+PS1|Converter_ACDC:Converter_ACDC_HiLink_HLK-PMxx|HLK-PM01
+.1|AC/N|power_in|NEUT|0|0
+.2|AC/L|power_in|L_M|0|5000
+.3|-Vo|power_out|GND|29000|0
+.4|+Vo|power_out|+5V|29000|15000
+C3|C|10u
+.1||passive|+5V
+.2||passive|GND
