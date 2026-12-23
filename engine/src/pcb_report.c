@@ -232,7 +232,7 @@ static void write_class(const Report *r, size_t index)
     const CpPcbClass *c = &r->run->model.classes[index];
     cp_json_write_object(r->w, NULL);
     cp_json_write_text(r->w, "id", item_id(r, (int)index));
-    cp_json_write_optional(r->w, "role", c->role);
+    cp_json_write_text(r->w, "role", c->role);
     cp_json_write_optional(r->w, "voltage_reference", c->reference);
     cp_json_write_array(r->w, "layers");
     for (size_t i = 0U; i < (size_t)CP_PCB_LAYER_COUNT; ++i) {
@@ -495,7 +495,9 @@ static void write_not_checked(CpJsonWriter *w)
         {"zones", "The width of zones, necks and thermal spokes. The width rule of KiCad examines tracks only."},
         {"local_clearances", "A pad or a footprint with its own clearance. KiCad uses that value in place of the clearance rule, and it shows no violation. The creepage rule still applies."},
         {"pads_without_class", "The distance to a pad without a net or with a net outside the circuit, such as an unused pin. Only the limits of the process apply there."},
-        {"copper_graphics", "The width of copper lines and shapes that are not tracks."},
+        {"copper_graphics", "Copper lines, shapes and text that are not tracks or zones. Their width is not examined. Without a net they have the clearance of the process only, and they can make a creepage path shorter."},
+        {"creepage_between_sides", "The creepage distance between copper on one side of the board and copper on the other side, around an edge or through a slot. KiCad shows no violation there."},
+        {"pulsed_current", "The current pulses at the input and the output of a switching converter. Their heating effect can be larger than that of the stated current. Examine the conductors between the converter and its capacitors."},
         {"via_current", "The current, the resistance and the number of vias that share a current."},
         {"routed_length", "The routed length and the voltage drop of the finished copper."},
         {"board_temperature", "The temperature of the board material and the heat of adjacent conductors and parts."},
@@ -503,6 +505,7 @@ static void write_not_checked(CpJsonWriter *w)
         {"transients", "A voltage or a current that the models do not state, such as surge and ringing."},
         {"component_pins", "The distance between the pads of one component where the part sets it."},
         {"obligations", "Each open obligation. A rule for one of its limits does not close it."},
+        {"missing_obligations", "Obligations that the model does not state. An empty list is not a proof that the layout has none."},
         {"source_documents", "Copperline did not read the documents that the evidence names."},
         {"reviewers", "Copperline did not verify who wrote a review. A digest is not a signature or an approval."}};
     cp_json_write_array(w, "not_checked");

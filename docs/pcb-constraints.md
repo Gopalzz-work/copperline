@@ -33,13 +33,13 @@ copperline generate constraints fixtures/constraints/nominal.constraints.json \
 | `<project>.kicad_dru` | The custom rules. |
 | `copperline-constraints.json` | The report. |
 
-Copy the first two files into the project directory, and then open the project in KiCad 10. Do this before you change the project settings. The command refuses a project file that changed after its generation, because the new file would remove those changes. It also refuses a project that has a custom rule file.
+Copy the first two files into the project directory, and then open the project in KiCad 10. Do this before you change the project settings. Draw the outline of a new board before the first design rule check. KiCad 10.0.8 stops without a report if a board has creepage rules and no outline. The command refuses a project file that changed after its generation, because the new file would remove those changes. It also refuses a project that has a custom rule file.
 
 Copperline does not merge the result with settings or rules that a person wrote.
 
 ### Generate again
 
-Do the generation again after a change of the circuit, the rail model, the constraint model or the process profile. The command refuses the project with the copied files (`edited_project` or `existing_rules`), because it cannot know who changed them. Use one of these directories as `--project`:
+Do the generation again after a change of the circuit, the rail model, the constraint model or the process profile. The project must come from the same circuit file and the same plan as the rail model. Otherwise the reason is `stale_project`. The command refuses the project with the copied files (`edited_project` or `existing_rules`), because it cannot know who changed them. Use one of these directories as `--project`:
 
 - **The sheets are as generated:** an unchanged copy of the generated project. Keep one. `copperline generate schematic` with the same inputs makes the same project again.
 - **A person changed the sheets:** a copy of the project with the changed sheets, the first `.kicad_pro` and no `.kicad_dru`.
@@ -85,6 +85,7 @@ Each item has `evidence`, which names the document, the page or the calculation,
 | Member | Content |
 | --- | --- |
 | `id` | The name of the class in KiCad: letters, digits, `-` and `_`, at most 31 characters. `Default` is reserved. Names that differ only in the case of the letters are equal. |
+| `role` | The role of the nets in the circuit, for example `power`, `return`, `signal` or `pair`. |
 | `nets` | The names of the nets in the circuit. A net is in one class only. |
 | `layers` | `outer`, `inner` or both. |
 | `current` | For a net that is not a rail or a return. It must be absent if all nets of the class are rails or returns. |
@@ -94,15 +95,18 @@ Each item has `evidence`, which names the document, the page or the calculation,
 | `length` | `max`, the longest path. |
 | `voltage_drop` | `max`, or `not_applicable` with a reason. |
 | `width`, `clearance` | Optional `max`, a hard bound, and `preferred`, the default of the router. The `max` of `clearance` has no KiCad rule. It only shows a conflict with the minimum. |
-| `role` | An optional word for the reader. |
 
 A net without a class gives `unclassified_net`. In KiCad it is in the class `Default`, and a rule reports its tracks, vias and zones.
 
 ### More than one return
 
-One return is the 0 V of the board, and its class has no `voltage`. If the rail model has two returns or more, for example on the two sides of an isolated converter, the check does not assume that they have the same voltage:
+One return is the 0 V of the board, and its class has no `voltage`.
 
-- The class of each return states `voltage`, the range of this return to a common 0 V. For the barrier of a converter this is its working voltage. For the return that is the common 0 V, and for a return that is connected to it, state 0 V with the evidence.
+**Returns that are connected on the board are one return.** Declare them as one return of the [rail model](rail-check.md) with the member `joined`, also if a net tie, a resistor or a ferrite bead connects them. The current of one side goes through the connection to the other side, and only then the check includes it in the width. Two returns with 0 V between them give `connected_returns`.
+
+Declare a second return only if it is isolated, for example on the other side of an isolated converter. The check then does not assume that both have the same voltage:
+
+- The class of each return states `voltage`, the range of this return to a common 0 V. For the barrier of a converter this is its working voltage. The return that is the common 0 V states 0 V with the evidence.
 - The class of each signal states `voltage_reference`.
 - A class cannot have a return and a signal.
 
@@ -222,7 +226,7 @@ These properties of KiCad 10.0.8 give the form of the files:
 - The class of a net comes from a pattern of its name. The pattern has an escape for each special character, so it applies to one name.
 - A rule for one net (`track_length`, `skew`, `via_count`) compares names without the case of the letters, and `*` and `?` are wildcards. The command refuses names that are not clear there.
 
-Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${` or `@{`. KiCad reads the last two as the start of a variable, and an incomplete variable disables all rules.
+Copperline finds the KiCad name of a net from the labels of the sheets and compares the pins with the circuit. It refuses a net that the sheets divide or join, a net without one clear label, and a name with a quotation mark, a backslash, `${`, `@{` or a word in brackets such as `{lt}`. KiCad replaces these words and variables, and an incomplete variable disables all rules.
 
 ## Reviews
 
@@ -282,6 +286,7 @@ A result has these members:
 | `missing_current` | The class of a signal has no current. |
 | `missing_voltage` | The class of a signal, or of a return on a board with more returns, does not have both ends of the voltage. |
 | `missing_reference` | The board has more than one return, and the class of a signal does not name its return. |
+| `connected_returns` | Two returns have 0 V between them. Make them one return with `joined`. |
 | `missing_temperature_rise` | The class has no temperature rise. |
 | `missing_length` | The class has a voltage drop but no length. |
 | `missing_voltage_drop` | The class has no voltage drop and no reason. |
@@ -300,7 +305,7 @@ A result has these members:
 | Code | Meaning |
 | --- | --- |
 | `one_track` | One track takes the full current of the net. |
-| `largest_current` | The largest current flows all the time. |
+| `largest_current` | The largest of the continuous, startup and peak currents flows all the time. The pulses of a switching converter are not in it. |
 | `stated_length` | The path is not longer than `length`. |
 | `own_drop_budget` | The voltage drop is for this conductor only. The return has its own. |
 | `return_at_zero` | All nets of one return have the same voltage. |
@@ -308,6 +313,7 @@ A result has these members:
 | `stated_condition` | The board stays in the stated condition. |
 | `creepage_not_applicable` | No creepage distance applies, as stated. |
 | `voltage_drop_not_applicable` | No voltage drop budget applies, as stated. |
+| `isolated_returns` | No conductor or part connects the returns to each other. |
 | `converter_current` | The output current of each switching converter flows in its return, in addition to the current from the supply. |
 
 ## Limits
@@ -319,7 +325,10 @@ A result has these members:
 - `copperline no net class` applies to tracks, vias and zones. It does not apply to pads.
 - A pad without a net, or with a net that KiCad gives to an unused pin, has no class. Only the limits of the process apply to its distances. Near a net with a high voltage, examine these pads. A pad without a net can also make a creepage path shorter.
 - A clearance of a pad or a footprint hides the clearance rule. Look for such values before you trust a check without violations.
-- The width rules examine tracks only. A copper line or shape with a net has no minimum width.
+- Copper lines, shapes and text that are not tracks have no minimum width. Without a net they have no class. Only the clearance of the process applies to them, and KiCad does not include them in a creepage path. Two short gaps with such a shape between them can be less than the necessary distance.
+- KiCad finds no creepage violation between copper on one side of the board and copper on the other side, around an edge or through a slot. Measure this path at each isolation barrier.
+- A switching converter has current pulses at its input and output. The widths come from the stated currents, and the heating effect of the pulses can be larger. Examine the conductors between the converter and its capacitors, and use a calculation or a measurement of the RMS current there.
+- Copperline does not know which obligations are missing. An empty list gives no message.
 - The current of a return does not include a current that comes in through a signal or from another board.
 - A `skew` limit of two obligations cannot share a net.
 - The limits of the input are 16 classes, 8 tables with 128 rows in total, 128 obligations and 256 reviewed items.

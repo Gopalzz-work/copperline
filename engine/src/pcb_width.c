@@ -69,13 +69,19 @@ static int64_t demand_of(Width *w, const Supply *s, char id[CP_PCB_ID_CAP])
     return found->value;
 }
 
-/* The net that a switching converter supplies, if the converter takes its
+static bool is_fitted(const CpRailFacts *f, const CpRailDeclaration *d)
+{
+    int at = cp_rail_component(f, cp_rail_name(f, &d->components, 0U));
+    return (bool)(at >= 0 && f->components[at].fitted);
+}
+
+/* The net that a fitted switching converter supplies, if the converter takes its
  * power from a rail of the same return. */
 static int converter_output(const CpRailFacts *f, int source, int ret) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpRailDeclaration *d = &f->model.items[source];
     if (d->kind != CP_RAIL_DECL_SOURCE
-        || d->choice != (unsigned)CP_RAIL_SWITCHING) {
+        || d->choice != (unsigned)CP_RAIL_SWITCHING || !is_fitted(f, d)) {
         return CP_PCB_NONE;
     }
     int in = cp_rail_of_pin(f, cp_rail_first_pin(f, source, &d->inputs, 0U));
@@ -138,6 +144,11 @@ static void supply_current(Width *w, Supply *s)
 static void net_current(Width *w, int net)
 {
     const CpRailNet *item = &w->eval->rail->facts.nets[net];
+    int position = cp_pcb_return_position(&w->eval->rail->facts, item->ret);
+    if (position >= 0) {
+        cp_pcb_merge(&w->result->trace,
+                     &w->eval->check->returns[position].trace);
+    }
     if (item->rail >= 0 || item->ret >= 0) {
         Supply s = {net, item->rail >= 0 ? "rail" : "return", 0, 0};
         supply_current(w, &s);

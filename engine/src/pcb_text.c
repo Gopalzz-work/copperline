@@ -33,6 +33,8 @@ static const Word codes[CP_PCB_CODE_COUNT] = {
      "The class does not state both ends of the voltage. A class of signals needs it, and with more than one return also each class of a return."},
     {"missing_reference",
      "The board has more than one return, and the class does not name the return that its voltage is relative to."},
+    {"connected_returns",
+     "Two returns have 0 V between them. Returns that are connected must be one return of the rail model, with the member joined. Otherwise the current through the connection is not known."},
     {"missing_temperature_rise",
      "The class does not state the permitted temperature rise."},
     {"missing_length", "The class does not state the longest path."},
@@ -57,7 +59,7 @@ static const Word codes[CP_PCB_CODE_COUNT] = {
 static const Word assumptions[CP_PCB_ASSUME_COUNT] = {
     {"one_track", "One track takes the full current of the net."},
     {"largest_current",
-     "The largest of the continuous, startup and peak currents flows all the time."},
+     "The largest of the continuous, startup and peak currents flows all the time. The pulses of a switching converter are not in it."},
     {"stated_length",
      "The path is not longer than the stated length. The routed length was not measured."},
     {"own_drop_budget",
@@ -72,7 +74,9 @@ static const Word assumptions[CP_PCB_ASSUME_COUNT] = {
     {"voltage_drop_not_applicable",
      "No voltage drop budget applies, as stated for the class."},
     {"converter_current",
-     "The output current of each switching converter flows in its return, in addition to the current that comes in from the supply."}};
+     "The output current of each switching converter flows in its return, in addition to the current that comes in from the supply."},
+    {"isolated_returns",
+     "No conductor or part connects the returns to each other. Connected returns are one return of the rail model."}};
 
 const char *cp_pcb_code_name(CpPcbCode code)
 {

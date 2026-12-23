@@ -314,6 +314,39 @@ check_pad(rule "/GND" "" "copperline clearance POWER RETURN"
 check_pad(local "/GND" 0.1 "copperline creepage POWER RETURN")
 check_pad(no-net "" "")
 
+# A shape without a net next to V24, and a shape that divides the creepage path
+# to GND in two gaps of 0.22 mm.
+board_begin()
+track("/V24" 5 10 1 "F.Cu")
+string(APPEND board "(gr_rect (start 5 10.72) (end 25 11) (stroke (width 0)"
+  " (type solid)) (fill yes) (layer \"F.Cu\"))\n")
+track("/GND" 5 11.72 1 "F.Cu")
+track("/V24" 5 30 1 "F.Cu")
+string(APPEND board "(gr_line (start 5 30.67) (end 25 30.67)"
+  " (stroke (width 0.1) (type solid)) (layer \"F.Cu\"))\n")
+check_board(shape-without-net found)
+cp_assert_eq("${found}" "" "a shape without a net")
+
+# Creepage around the edge. The path is 2.1 mm, and the rule has 8 mm here.
+file(READ "${base}/rules/${name}.kicad_dru" text)
+file(WRITE "${base}/kept.kicad_dru" "${text}")
+string(REPLACE "(constraint creepage (min 0.6mm))"
+  "(constraint creepage (min 8mm))" text "${text}")
+file(WRITE "${base}/rules/${name}.kicad_dru" "${text}")
+board_begin()
+track("/V24" 5 0.75 0.7 "F.Cu")
+track("/GND" 5 0.75 0.7 "B.Cu")
+check_board(two-sides found)
+cp_assert_eq("${found}" "" "creepage between the sides of the board")
+board_begin()
+track("/V24" 5 10 1 "F.Cu")
+track("/GND" 5 15 1 "F.Cu")
+check_board(one-side found)
+rules_of(found rules)
+cp_assert_eq("${rules}" "copperline creepage POWER RETURN"
+  "creepage on one side of the board")
+file(COPY_FILE "${base}/kept.kicad_dru" "${base}/rules/${name}.kicad_dru")
+
 # A copper line with a net on a layer that its class does not use.
 board_begin()
 string(APPEND board "(gr_line (start 5 10) (end 25 10) (stroke (width 1)"

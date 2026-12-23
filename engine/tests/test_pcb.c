@@ -362,12 +362,14 @@ typedef struct {
 #define ISOLATED_CLASS(voltage) \
     {MODEL, "\"id\": \"PAIR\"", ",\n        \"DATA-\"", ""}, \
     {MODEL, "\"classes\": [", "\"classes\": [", \
-     "\"classes\": [{\"id\": \"ISO\", \"nets\": [\"DATA-\"], " \
+     "\"classes\": [{\"id\": \"ISO\", \"role\": \"return\", \"nets\": [\"DATA-\"], " \
      "\"layers\": [\"outer\"], \"evidence\": \"x\", " voltage \
      "\"temperature_rise\": {\"max\": 16, \"unit\": \"K\", \"evidence\": \"x\"}, " \
      "\"voltage_drop\": {\"not_applicable\": \"x\"}},"}
 #define BARRIER \
     "\"voltage\": {\"min\": -40, \"max\": 40, \"unit\": \"V\", \"evidence\": \"x\"}, "
+#define NO_BARRIER \
+    "\"voltage\": {\"min\": 0, \"max\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, "
 #define COMMON \
     {MODEL, "\"id\": \"RETURN\"", "\"role\"", \
      "\"voltage\": {\"min\": 0, \"max\": 0, \"unit\": \"V\", \"evidence\": \"x\"}, \"role\""}
@@ -403,6 +405,16 @@ static const Rule g_rules_table[] = {
      {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), SIGNAL_TO("GND")},
      "clearance:ISO/RETURN", OPEN, "missing_voltage", "class:RETURN/voltage",
      NONE},
+    {"width of a return without a voltage",
+     {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), SIGNAL_TO("GND")},
+     "width:RETURN/outer", OPEN, "missing_voltage", "class:RETURN/voltage",
+     NONE},
+    {"connected returns, main side",
+     {ISOLATED_RAILS, ISOLATED_CLASS(NO_BARRIER), COMMON, SIGNAL_TO("GND")},
+     "width:RETURN/outer", OPEN, "connected_returns", "DATA-", NONE},
+    {"connected returns, other side",
+     {ISOLATED_RAILS, ISOLATED_CLASS(NO_BARRIER), COMMON, SIGNAL_TO("GND")},
+     "clearance:ISO/RETURN", OPEN, "connected_returns", "GND", NONE},
     {"signal without a reference",
      {ISOLATED_RAILS, ISOLATED_CLASS(BARRIER), COMMON},
      "clearance:ISO/SIGNAL", OPEN, "missing_reference",
@@ -692,6 +704,7 @@ static const Refusal g_refusals[] = {
     {{{MODEL, "\"id\": \"POWER\"", "\"role\"",
        "\"current\": {\"max\": 1, \"unit\": \"A\", \"evidence\": \"x\"}, \"role\""}},
      "conflicting_fields", "class:POWER"},
+    {{{MODEL, "\"id\": \"POWER\"", "\"role\": \"power\",", ""}}, "missing_field", "classes[0]"},
     {{COMMON}, "conflicting_fields", "class:RETURN"},
     {{{MODEL, "\"id\": \"POWER\"", "\"role\"", "\"voltage_reference\": \"GND\", \"role\""}},
      "conflicting_fields", "class:POWER"},
@@ -986,6 +999,10 @@ static void test_converter(TestState *state)
          {SOURCE_EDITS, LOAD_EDITS("10"),
           {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}},
          true},
+        {"converter that is not fitted",
+         {SOURCE_EDITS, LOAD_EDITS("3000"),
+          {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}},
+         false},
         {"large load",
          {SOURCE_EDITS, LOAD_EDITS("8000"),
           {RAILS, "\"kind\": \"linear\"", "\"kind\": \"linear\"", SWITCHING}},
@@ -994,6 +1011,11 @@ static void test_converter(TestState *state)
         check_cond(state, load_edited(state, items[i].label, items[i].edits),
                    items[i].label, g_run.error.reason);
         accept_reviews();
+        /* Without its converter the rail check fails, so change it after. */
+        int part = cp_rail_component(&g_run.rail.facts, "c_u1");
+        if (!items[i].converter && part >= 0) {
+            g_run.rail.facts.components[part].fitted = false;
+        }
         cp_pcb_evaluate(&g_run);
         const CpPcbResult *r = find_in(&g_run.check, "width:RETURN/outer");
         const CpRailResult *in = rail_value("return:GND/worst_case/startup");

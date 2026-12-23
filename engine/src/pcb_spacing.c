@@ -17,20 +17,20 @@ int cp_pcb_return_of(const CpRailFacts *facts, int rail)
 }
 
 /* The position of a declaration in the returns of the rail model. */
-static int return_position(const CpRailFacts *f, int item)
+int cp_pcb_return_position(const CpRailFacts *facts, int item)
 {
     int position = 0;
     for (int i = 0; i < item; ++i) {
-        position += f->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1 : 0;
+        position += facts->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1 : 0;
     }
     return item < 0 || position >= CP_RAIL_MAX_RETURNS ? CP_PCB_NONE : position;
 }
 
-static bool one_return(const CpRailFacts *f)
+bool cp_pcb_one_return(const CpRailFacts *facts)
 {
     size_t count = 0U;
-    for (size_t i = 0U; i < f->model.count; ++i) {
-        count += f->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1U : 0U;
+    for (size_t i = 0U; i < facts->model.count; ++i) {
+        count += facts->model.items[i].kind == CP_RAIL_DECL_RETURN ? 1U : 0U;
     }
     return (bool)(count < 2U);
 }
@@ -109,8 +109,8 @@ static void signal_voltage(const CpPcbEval *e, const CpPcbClass *c,
     stated_voltage(e, c, v);
     if (c->reference[0] != '\0') {
         int net = cp_circuit_find_net(&f->graph, c->reference);
-        v->ret = net < 0 ? CP_PCB_NONE : return_position(f, f->nets[net].ret);
-    } else if (one_return(f)) {
+        v->ret = net < 0 ? CP_PCB_NONE : cp_pcb_return_position(f, f->nets[net].ret);
+    } else if (cp_pcb_one_return(f)) {
         v->ret = 0;
     }
     if (v->ret < 0) {
@@ -128,13 +128,13 @@ static void find_voltage(const CpPcbEval *e, size_t net, size_t owner) // NOLINT
     v->ret = CP_PCB_NONE;
     if (item->rail >= 0) {
         rail_voltage(e, name, v);
-        v->ret = return_position(f, cp_pcb_return_of(f, item->rail));
+        v->ret = cp_pcb_return_position(f, cp_pcb_return_of(f, item->rail));
         if (v->ret < 0) {
             block_rail(v, "rail", name, CP_PCB_NONE);
         }
     } else if (item->ret >= 0) {
         return_voltage(e, item->ret, v);
-        v->ret = return_position(f, item->ret);
+        v->ret = cp_pcb_return_position(f, item->ret);
     } else {
         signal_voltage(e, &e->model->classes[owner], v);
     }
@@ -146,13 +146,14 @@ static void find_voltage(const CpPcbEval *e, size_t net, size_t owner) // NOLINT
 static void find_return(const CpPcbEval *e, int item)
 {
     const CpRailFacts *f = &e->rail->facts;
-    int position = return_position(f, item);
+    int position = cp_pcb_return_position(f, item);
     size_t count = 0U;
     if (position < 0) {
         return;
     }
     CpPcbVoltage *v = &e->check->returns[position];
     v->ret = position;
+    v->trace.assumptions |= (unsigned)CP_PCB_ASSUME_ISOLATED;
     for (size_t i = 0U; i < f->graph.net_count; ++i) {
         int owner = e->check->class_of[i];
         if (f->nets[i].ret == item && owner >= 0) {
@@ -169,6 +170,46 @@ static void find_return(const CpPcbEval *e, int item)
     v->known = (bool)(v->trace.blocker_count == 0U);
 }
 
+static bool at_zero(const CpPcbVoltage *v)
+{
+    return (bool)(v->known && v->low == 0 && v->high == 0);
+}
+
+static CpPcbVoltage *return_at(const CpPcbEval *e, size_t item)
+{
+    int position = e->rail->facts.model.items[item].kind == CP_RAIL_DECL_RETURN
+        ? cp_pcb_return_position(&e->rail->facts, (int)item) : CP_PCB_NONE;
+    return position < 0 ? NULL : &e->check->returns[position];
+}
+
+/* Two returns with 0 V between them are connected in practice. The current
+ * through the connection would be missing in the width of a return. */
+static void find_connected(const CpPcbEval *e)
+{
+    const CpRailModel *model = &e->rail->facts.model;
+    CpPcbVoltage *first = NULL;
+    size_t first_item = 0U;
+    for (size_t i = 0U; i < model->count; ++i) {
+        CpPcbVoltage *v = return_at(e, i);
+        if (v == NULL || !at_zero(v)) {
+            continue;
+        }
+        if (first == NULL) {
+            first = v;
+            first_item = i;
+            continue;
+        }
+        cp_pcb_block(&v->trace, CP_PCB_CODE_CONNECTED_RETURNS,
+                     model->items[first_item].id);
+        cp_pcb_block(&first->trace, CP_PCB_CODE_CONNECTED_RETURNS,
+                     model->items[i].id);
+        v->known = false;
+    }
+    if (first != NULL) {
+        first->known = (bool)(first->trace.blocker_count == 0U);
+    }
+}
+
 /* Each range starts with 0 V, because each net can be without power. */
 void cp_pcb_find_voltages(const CpPcbEval *e)
 {
@@ -181,11 +222,15 @@ void cp_pcb_find_voltages(const CpPcbEval *e)
         }
     }
     cp_zero_bytes(e->check->returns, sizeof e->check->returns);
-    for (size_t i = 0U; i < f->model.count && !one_return(f); ++i) {
+    if (cp_pcb_one_return(f)) {
+        return;
+    }
+    for (size_t i = 0U; i < f->model.count; ++i) {
         if (f->model.items[i].kind == CP_RAIL_DECL_RETURN) {
             find_return(e, (int)i);
         }
     }
+    find_connected(e);
 }
 
 /* Pairs */

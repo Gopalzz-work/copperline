@@ -39,6 +39,9 @@ CpPcbCode cp_pcb_compare(const CpPcbResult *result);
 
 /* The return of a rail, or CP_PCB_NONE. */
 int cp_pcb_return_of(const CpRailFacts *facts, int rail);
+/* The position of a return in the rail model, or CP_PCB_NONE. */
+int cp_pcb_return_position(const CpRailFacts *facts, int item);
+bool cp_pcb_one_return(const CpRailFacts *facts);
 /* The voltage of each net of a class. */
 void cp_pcb_find_voltages(const CpPcbEval *e);
 void cp_pcb_check_widths(const CpPcbEval *e);

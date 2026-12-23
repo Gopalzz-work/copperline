@@ -161,7 +161,7 @@ static bool read_class(const CpPcbLoader *l, int node, void *context)
     static const char *const keys[] = {"id", "nets", "layers", "role",
         "voltage_reference", "current", "voltage", "temperature_rise", "length", "voltage_drop",
         "width", "clearance", "evidence", "review"};
-    const CpPcbShape shape = {keys, COUNT_OF(keys), 3U};
+    const CpPcbShape shape = {keys, COUNT_OF(keys), 4U};
     CpPcbModel *m = l->model;
     (void)context;
     if (m->class_count >= (size_t)CP_PCB_MAX_CLASSES) {
@@ -179,7 +179,7 @@ static bool read_class(const CpPcbLoader *l, int node, void *context)
         || !read_class_numbers(l, node, c)) {
         return false;
     }
-    if (!c->layers[0] && !c->layers[1]) {
+    if (c->role[0] == '\0' || (!c->layers[0] && !c->layers[1])) {
         return cp_pcb_fail(l, node, "missing_field");
     }
     m->class_count++;

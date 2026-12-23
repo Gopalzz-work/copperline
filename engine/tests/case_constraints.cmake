@@ -122,7 +122,7 @@ while(index LESS count)
   math(EXPR index "${index}+1")
 endwhile()
 foreach(code IN ITEMS operating_cases zones local_clearances pads_without_class
-    copper_graphics)
+    copper_graphics creepage_between_sides pulsed_current missing_obligations)
   if(NOT code IN_LIST open)
     cp_fail("the report does not name ${code}: ${open}")
   endif()
@@ -260,6 +260,10 @@ refuse_project("open variable" unsupported_net_name ${sheet} "(label \"FB\""
   "(label \"A\${B\"")
 refuse_project("expression" unsupported_net_name ${sheet} "(label \"FB\""
   "(label \"@{1+1}\"")
+refuse_project("replaced word" unsupported_net_name ${sheet} "(label \"FB\""
+  "(label \"{lt}\"")
+refuse_project("replaced word in a name" unsupported_net_name ${sheet}
+  "(label \"FB\"" "(label \"{slash}A{space}B\"")
 refuse_project("letter case" unsupported_net_name ${sheet} "(label \"DATA+\""
   "(label \"fb\"")
 refuse_project("damaged sheet" - ${sheet} "(kicad_sch" "(kicad_pcb")
@@ -343,6 +347,7 @@ function(refuse_input label status reason name from to)
 endfunction()
 
 refuse_input("another circuit file" 2 stale_project board.circuit.json "[" "[ ")
+refuse_input("another plan" 2 stale_project board.plan.json "{" "{ ")
 refuse_input("conflict" 3 - nominal.constraints.json "\"max\": 5," "\"max\": 0.5,")
 cp_json_assert_off("${report}" "conflict: the changed class needs a review"
   complete)
@@ -443,7 +448,7 @@ endforeach()
 
 cp_snapshot("${input}" after)
 cp_assert_eq("${after}" "${before}" "the command changed its input")
-if(command_count LESS 46)
+if(command_count LESS 49)
   cp_fail("only ${command_count} commands ran")
 endif()
 message(STATUS "PASS installed_constraints (${command_count} commands)")

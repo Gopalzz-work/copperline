@@ -93,10 +93,10 @@ static bool take_references(const Finder *f, const CpJsonTree *tree)
             "The manifest does not have each component of the circuit.");
 }
 
-static const char *circuit_hash(const CpRailFacts *facts)
+static const char *file_hash(const CpRailFacts *facts, const char *role)
 {
     for (size_t i = 0U; i < facts->file_count; ++i) {
-        if (cp_text_is(facts->files[i].role, "circuit")) {
+        if (cp_text_is(facts->files[i].role, role)) {
             return facts->files[i].hash;
         }
     }
@@ -172,10 +172,13 @@ static bool load_manifest(Finder *f)
         return refuse(f, "invalid_manifest", name,
                       "The manifest does not have a valid project name.");
     }
+    /* The plan tells which parts are fitted, and thus the currents. */
     if (!cp_text_is(string_of(tree, input, "circuit_hash"),
-                    circuit_hash(&run->rail.facts))) {
+                    file_hash(&run->rail.facts, "circuit"))
+        || !cp_text_is(string_of(tree, input, "plan_hash"),
+                       file_hash(&run->rail.facts, "plan"))) {
         return refuse(f, "stale_project", name,
-            "The project comes from another circuit file than the rail model.");
+            "The project comes from another circuit file or plan than the rail model.");
     }
     return (bool)(take_references(f, tree) && project_unchanged(f, tree)
                   && no_rules(f));
@@ -474,6 +477,24 @@ static bool instance_names(Finder *f, size_t instance)
     return true;
 }
 
+/* KiCad replaces words such as {lt} in a label. After ~, ^ and _ the bracket
+ * is a text style, and {slash} is the form that KiCad uses for a slash. */
+static bool replaced_word(const char *name, size_t at)
+{
+    static const char slash[] = "{slash}";
+    if (name[at] != '{'
+        || (at > 0U && (name[at - 1U] == '~' || name[at - 1U] == '^'
+                        || name[at - 1U] == '_'))) {
+        return false;
+    }
+    for (size_t i = 0U; slash[i] != '\0'; ++i) {
+        if (name[at + i] != slash[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool name_clear(const Finder *f, size_t net)
 {
     const CpPcbFound *found = &f->nets[net];
@@ -492,6 +513,10 @@ static bool name_clear(const Finder *f, size_t net)
         if ((name[i] == '$' || name[i] == '@') && name[i + 1U] == '{') {
             return refuse(f, "unsupported_net_name", net_name(f, net),
                 "KiCad reads ${ and @{ in a net name as the start of a variable.");
+        }
+        if (replaced_word(name, i)) {
+            return refuse(f, "unsupported_net_name", net_name(f, net),
+                "KiCad replaces a word in brackets, such as {lt}, in a net name.");
         }
     }
     for (size_t i = 0U; i < net; ++i) {
