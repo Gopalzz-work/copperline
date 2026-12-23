@@ -1,0 +1,270 @@
+#include "dsn_job.h"
+
+enum {
+    LAYER_WORD_BITS = 64
+};
+
+static bool fail(CpError *error, const char *reason, const char *message)
+{
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", reason, message,
+        "Correct the board, or route this board without the external router.");
+    return false;
+}
+
+int32_t cp_dsn_grid(int32_t nm)
+{
+    int32_t half = (int32_t)CP_DSN_GRID_NM / 2;
+    int64_t moved = (int64_t)nm + (nm < 0 ? -(int64_t)half : (int64_t)half);
+    return (int32_t)(moved / (int64_t)CP_DSN_GRID_NM);
+}
+
+bool cp_dsn_layer_has(const CpBoardLayerSet *set, uint32_t layer)
+{
+    if (layer >= (uint32_t)CP_BOARD_MAX_LAYERS) {
+        return false;
+    }
+    return (bool)(((set->bits[layer / LAYER_WORD_BITS]
+                    >> (layer % LAYER_WORD_BITS)) & 1U) != 0U);
+}
+
+bool cp_dsn_layers_overlap(const CpBoardLayerSet *left,
+                           const CpBoardLayerSet *right)
+{
+    return (bool)((left->bits[0] & right->bits[0]) != 0U
+                  || (left->bits[1] & right->bits[1]) != 0U);
+}
+
+CpBoardLayerSet cp_dsn_layer_only(uint32_t layer)
+{
+    CpBoardLayerSet set = {{0U, 0U}};
+    if (layer < (uint32_t)CP_BOARD_MAX_LAYERS) {
+        set.bits[layer / LAYER_WORD_BITS] = (uint64_t)1U << (layer % LAYER_WORD_BITS);
+    }
+    return set;
+}
+
+/* A set must have a layer, and only copper layers of the job. */
+static bool layers_ok(const CpDsnJob *job, const CpBoardLayerSet *set)
+{
+    uint64_t known = ((uint64_t)1U << job->layer_count) - 1U;
+    return (bool)(set->bits[1] == 0U && set->bits[0] != 0U
+                  && (set->bits[0] & ~known) == 0U);
+}
+
+static bool range_ok(uint32_t first, uint32_t count, uint32_t total) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(first <= total && count <= total - first);
+}
+
+static bool length_ok(int32_t length)
+{
+    return (bool)(length > 0 && length <= CP_DSN_MAX_NM);
+}
+
+static bool point_ok(CpBoardPoint point)
+{
+    return (bool)(point.x >= -CP_DSN_MAX_NM && point.x <= CP_DSN_MAX_NM
+                  && point.y >= -CP_DSN_MAX_NM && point.y <= CP_DSN_MAX_NM);
+}
+
+static bool net_ok(const CpDsnJob *job, uint32_t net)
+{
+    return (bool)(net < job->net_count);
+}
+
+static bool shape_ok(const CpDsnJob *job, const CpDsnShape *shape)
+{
+    if (!range_ok(shape->first_point, shape->point_count, job->point_count)
+        || shape->point_count > (uint32_t)CP_DSN_MAX_SHAPE_POINTS) {
+        return false;
+    }
+    return shape->filled ? (bool)(shape->point_count >= 3U && shape->width == 0)
+                         : (bool)(shape->point_count >= 1U && length_ok(shape->width));
+}
+
+static bool counts_ok(const CpDsnJob *job)
+{
+    const uint32_t counts[] = {
+        job->class_count, job->net_count, job->via_type_count,
+        job->component_count, job->pad_count, job->copper_count,
+        job->wire_count, job->via_count, job->keepout_count,
+        job->contour_count, job->plane_count, job->point_count
+    };
+    const void *const arrays[] = {
+        job->classes, job->nets, job->via_types, job->components, job->pads,
+        job->copper, job->wires, job->vias, job->keepouts, job->contours,
+        job->planes, job->points
+    };
+    for (size_t i = 0U; i < sizeof counts / sizeof counts[0]; ++i) {
+        if (counts[i] > (uint32_t)CP_DSN_MAX_RECORDS
+            || (counts[i] > 0U && arrays[i] == NULL)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool rules_ok(const CpDsnJob *job)
+{
+    for (uint32_t i = 0U; i < job->via_type_count; ++i) {
+        if (!length_ok(job->via_types[i].size)
+            || !layers_ok(job, &job->via_types[i].layers)) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0U; i < job->class_count; ++i) {
+        const CpDsnClass *item = &job->classes[i];
+        if (!length_ok(item->width) || item->clearance < 0
+            || item->clearance > CP_DSN_MAX_NM
+            || (item->via != CP_BOARD_NONE && item->via >= job->via_type_count)) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0U; i < job->net_count; ++i) {
+        if (job->nets[i].net_class >= job->class_count) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool pad_ok(const CpDsnJob *job, const CpDsnPad *pad)
+{
+    if ((pad->net != CP_BOARD_NONE && !net_ok(job, pad->net))
+        || !point_ok(pad->position) || pad->copper_count == 0U
+        || !range_ok(pad->first_copper, pad->copper_count, job->copper_count)) {
+        return false;
+    }
+    /* The router can have only one shape of a pad on each layer. */
+    uint64_t seen = 0U;
+    for (uint32_t i = 0U; i < pad->copper_count; ++i) {
+        const CpBoardLayerSet *layers = &job->copper[pad->first_copper + i].layers;
+        if ((seen & layers->bits[0]) != 0U) {
+            return false;
+        }
+        seen |= layers->bits[0];
+    }
+    return true;
+}
+
+/* Each pad must be in one component, in the order of the records. */
+static bool pads_ok(const CpDsnJob *job)
+{
+    uint32_t next = 0U;
+    for (uint32_t i = 0U; i < job->component_count; ++i) {
+        const CpDsnComponent *item = &job->components[i];
+        if (item->first_pad != next || item->pad_count == 0U
+            || !range_ok(item->first_pad, item->pad_count, job->pad_count)) {
+            return false;
+        }
+        next += item->pad_count;
+    }
+    if (next != job->pad_count) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < job->copper_count; ++i) {
+        if (!layers_ok(job, &job->copper[i].layers)
+            || !shape_ok(job, &job->copper[i].shape)) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        if (!pad_ok(job, &job->pads[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The router returns every unlocked track, and it must not touch a net that is
+ * not for it. So all copper of such a net must be locked. */
+static bool lock_ok(const CpDsnJob *job, uint32_t net, bool locked)
+{
+    return (bool)(net_ok(job, net)
+                  && (locked || job->classes[job->nets[net].net_class].routed));
+}
+
+static bool tracks_ok(const CpDsnJob *job)
+{
+    for (uint32_t i = 0U; i < job->wire_count; ++i) {
+        const CpDsnWire *wire = &job->wires[i];
+        if (!lock_ok(job, wire->net, wire->locked) || !length_ok(wire->width)
+            || wire->layer >= job->layer_count
+            || !point_ok(wire->ends[0]) || !point_ok(wire->ends[1])) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0U; i < job->via_count; ++i) {
+        const CpDsnVia *via = &job->vias[i];
+        if (!lock_ok(job, via->net, via->locked) || via->type >= job->via_type_count
+            || !point_ok(via->position)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool areas_ok(const CpDsnJob *job)
+{
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        if (!layers_ok(job, &area->layers) || !shape_ok(job, &area->shape)
+            || (!area->tracks && !area->vias)) {
+            return false;
+        }
+    }
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        const CpDsnPlane *plane = &job->planes[i];
+        CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
+        if (!net_ok(job, plane->net) || plane->layer >= job->layer_count
+            || !shape_ok(job, &shape)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool outline_ok(const CpDsnJob *job)
+{
+    uint32_t outer = 0U;
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        const CpDsnContour *contour = &job->contours[i];
+        CpDsnShape shape = {contour->first_point, contour->point_count, 0, true};
+        if (!shape_ok(job, &shape)) {
+            return false;
+        }
+        outer += contour->hole ? 0U : 1U;
+    }
+    return (bool)(outer == 1U);
+}
+
+bool cp_dsn_job_check(const CpDsnJob *job, CpError *error)
+{
+    if (job == NULL || !counts_ok(job) || job->layer_count == 0U
+        || job->layer_count > (uint32_t)CP_DSN_MAX_LAYERS
+        || !layers_ok(job, &job->routed_layers)) {
+        return fail(error, "invalid_route_job",
+            "The router job has a wrong number of layers or records.");
+    }
+    for (uint32_t i = 0U; i < job->point_count; ++i) {
+        if (!point_ok(job->points[i])) {
+            return fail(error, "limit_exceeded",
+                "The router job has a point more than 1 metre from the origin.");
+        }
+    }
+    if (job->edge_clearance < 0 || job->hole_clearance < 0 || job->hole_to_hole < 0
+        || job->edge_clearance > CP_DSN_MAX_NM || job->hole_clearance > CP_DSN_MAX_NM
+        || job->hole_to_hole > CP_DSN_MAX_NM || !rules_ok(job)) {
+        return fail(error, "invalid_route_rules",
+            "The router job has an incomplete net class, via or clearance.");
+    }
+    if (!outline_ok(job)) {
+        return fail(error, "invalid_route_outline",
+            "The router needs a board with one closed outline.");
+    }
+    if (!pads_ok(job) || !tracks_ok(job) || !areas_ok(job)) {
+        return fail(error, "invalid_route_job",
+            "A pad, track, via or area of the router job is not valid.");
+    }
+    return true;
+}

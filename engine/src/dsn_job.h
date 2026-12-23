@@ -1,0 +1,165 @@
+#ifndef COPPERLINE_DSN_JOB_H
+#define COPPERLINE_DSN_JOB_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "board_types.h"
+#include "status.h"
+
+/* The part of a board that an external router gets, and that its session is
+ * checked against. All arrays are owned by the caller. Coordinates are board
+ * coordinates in whole nanometres, y down.
+ *
+ * The router never gets a name of the board. It gets a letter and the index of
+ * the record: net n3, layer l0. Thus no character of a name can change the
+ * meaning of the file, and a name cannot start a special treatment. */
+
+enum {
+    /* One step of the router grid: 0.1 micrometre. */
+    CP_DSN_GRID_NM = 100,
+    /* A session can move a point by the rounding of the router. */
+    CP_DSN_TOLERANCE_NM = 200,
+    /* The square of a distance must fit in 64 bits. */
+    CP_DSN_MAX_NM = 1000000000,
+    CP_DSN_MAX_LAYERS = 32,
+    CP_DSN_MAX_RECORDS = 1000000,
+    CP_DSN_MAX_SHAPE_POINTS = 65536
+};
+
+/* One point is a disc of this width. More points are a line of this width.
+ * A filled shape is a polygon of at least 3 points without a width. */
+typedef struct {
+    uint32_t first_point;
+    uint32_t point_count;
+    int32_t width;
+    bool filled;
+} CpDsnShape;
+
+/* via is the via of the class, or CP_BOARD_NONE for tracks on one layer only.
+ * The router must not add or change copper of a class with routed = false. */
+typedef struct {
+    int32_t width;
+    int32_t clearance;
+    uint32_t via;
+    bool routed;
+} CpDsnClass;
+
+typedef struct {
+    uint32_t net_class;
+} CpDsnNet;
+
+/* A kind of via, round on every layer of the set. */
+typedef struct {
+    int32_t size;
+    CpBoardLayerSet layers;
+} CpDsnViaType;
+
+/* The pads of one footprint are the records from first_pad. */
+typedef struct {
+    uint32_t first_pad;
+    uint32_t pad_count;
+} CpDsnComponent;
+
+/* A pad with copper. net is CP_BOARD_NONE for a pad without a net. */
+typedef struct {
+    uint32_t net;
+    CpBoardPoint position;
+    uint32_t first_copper;
+    uint32_t copper_count;
+} CpDsnPad;
+
+/* The copper of a pad on the layers of the set, in its place on the board. */
+typedef struct {
+    CpBoardLayerSet layers;
+    CpDsnShape shape;
+} CpDsnCopper;
+
+/* A straight track. The router must keep a locked track. It can replace any
+ * other track. All tracks and vias of a class with routed = false must be
+ * locked. An arc is a number of straight tracks. */
+typedef struct {
+    CpBoardPoint ends[2];
+    uint32_t net;
+    int32_t width;
+    CpBoardLayer layer;
+    bool locked;
+} CpDsnWire;
+
+typedef struct {
+    CpBoardPoint position;
+    uint32_t net;
+    uint32_t type;
+    bool locked;
+} CpDsnVia;
+
+/* An area without new tracks, vias or both. */
+typedef struct {
+    CpBoardLayerSet layers;
+    CpDsnShape shape;
+    bool tracks;
+    bool vias;
+} CpDsnKeepout;
+
+/* A closed line of the board outline, or of a hole in the board. */
+typedef struct {
+    uint32_t first_point;
+    uint32_t point_count;
+    bool hole;
+} CpDsnContour;
+
+/* The outline of a copper zone that connects the pads of its net. */
+typedef struct {
+    uint32_t net;
+    CpBoardLayer layer;
+    uint32_t first_point;
+    uint32_t point_count;
+} CpDsnPlane;
+
+typedef struct {
+    uint32_t layer_count;
+    /* The copper layers on which the router can add tracks. */
+    CpBoardLayerSet routed_layers;
+    int32_t edge_clearance;
+    int32_t hole_clearance;
+    int32_t hole_to_hole;
+    const CpDsnClass *classes;
+    uint32_t class_count;
+    const CpDsnNet *nets;
+    uint32_t net_count;
+    const CpDsnViaType *via_types;
+    uint32_t via_type_count;
+    const CpDsnComponent *components;
+    uint32_t component_count;
+    const CpDsnPad *pads;
+    uint32_t pad_count;
+    const CpDsnCopper *copper;
+    uint32_t copper_count;
+    const CpDsnWire *wires;
+    uint32_t wire_count;
+    const CpDsnVia *vias;
+    uint32_t via_count;
+    const CpDsnKeepout *keepouts;
+    uint32_t keepout_count;
+    const CpDsnContour *contours;
+    uint32_t contour_count;
+    const CpDsnPlane *planes;
+    uint32_t plane_count;
+    const CpBoardPoint *points;
+    uint32_t point_count;
+} CpDsnJob;
+
+/* Check every index, count and length of a job. The other functions need a job
+ * that this function accepted. */
+bool cp_dsn_job_check(const CpDsnJob *job, CpError *error);
+
+/* Round a length or coordinate to the router grid, in steps of the grid. */
+int32_t cp_dsn_grid(int32_t nm);
+
+bool cp_dsn_layer_has(const CpBoardLayerSet *set, uint32_t layer);
+bool cp_dsn_layers_overlap(const CpBoardLayerSet *left,
+                           const CpBoardLayerSet *right);
+/* The set with one layer. */
+CpBoardLayerSet cp_dsn_layer_only(uint32_t layer);
+
+#endif

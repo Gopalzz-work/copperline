@@ -1,0 +1,334 @@
+/* Tests of the router process (R2).
+ * Usage: copperline-router-tests <router> <router-fixtures> <work-directory>
+ *        [real|environment]
+ * With "real" the router is Freerouting itself, and only the complete route of
+ * the test board is tested. With "environment" one of the variables that change
+ * the network settings of the router must be set, and no router can start. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/freerouting_result.h"
+#include "../src/freerouting_run.h"
+#include "../src/platform/platform.h"
+#include "../src/text.h"
+#include "test_ses_job.h"
+
+enum {
+    TEXT_CAP = 262144,
+    SES_CAP = 256,
+    ITEM_CAP = 1024,
+    NAMES = 16
+};
+
+static int failures = 0;
+static char text[TEXT_CAP];
+static char log_text[65536];
+static char session_text[65536];
+static char changed[65536];
+static CpSesWire wires[SES_CAP];
+static CpSesVia vias[SES_CAP];
+static unsigned char components[SES_CAP];
+static CpSesItem items[ITEM_CAP];
+static uint32_t order[ITEM_CAP];
+static uint32_t open_nets[SES_CAP];
+static uint32_t links[ITEM_CAP];
+static CpRouterStorage storage;
+static CpRouterReport report;
+static CpError error;
+static const char *work_dir;
+static CpRouterRequest request;
+
+static void check(bool ok, const char *label)
+{
+    if (!ok) {
+        failures++;
+        printf("FAIL %s (reason %s: %s)\n%.400s\n", label, error.reason, error.message,
+               log_text);
+    }
+}
+
+static bool path_of(char *out, const char *dir, const char *name)
+{
+    int written = snprintf(out, CP_PATH_CAP, "%s/%s", dir, name);
+    return (bool)(written > 0 && written < CP_PATH_CAP);
+}
+
+static size_t load(const char *dir, const char *name, char *out, size_t cap)
+{
+    char path[CP_PATH_CAP];
+    FILE *file = path_of(path, dir, name) ? fopen(path, "rb") : NULL;
+    size_t len = file == NULL ? 0U : fread(out, 1U, cap - 1U, file);
+    out[len] = '\0';
+    return file != NULL && fclose(file) == 0 ? len : 0U;
+}
+
+static void save(const char *name, const char *value)
+{
+    char path[CP_PATH_CAP];
+    FILE *file = path_of(path, work_dir, name) ? fopen(path, "wb") : NULL;
+    if (file == NULL || fputs(value, file) < 0 || fclose(file) != 0) {
+        printf("FAIL cannot write %s\n", name);
+        exit(1);
+    }
+}
+
+static bool route(const CpDsnJob *job)
+{
+    const CpRouterStorage fresh = {
+        text, sizeof text, log_text, sizeof log_text, {links, ITEM_CAP},
+        {items, order, ITEM_CAP, open_nets, SES_CAP},
+        {wires, SES_CAP, 0U, vias, SES_CAP, 0U, components, SES_CAP, 0U, 0U}
+    };
+    storage = fresh;
+    log_text[0] = '\0';
+    cp_error_clear(&error);
+    return cp_freerouting_route(job, &request, &storage, &report, &error);
+}
+
+/* Nothing of the router stays: only the files that the test made. */
+static bool only(size_t expected)
+{
+    char names[NAMES][CP_NAME_CAP];
+    size_t count = 0U;
+    return (bool)(cp_platform_list_names(work_dir, names, NAMES, &count) == CP_SCAN_OK
+                  && count == expected);
+}
+
+static void expect_failure(const char *mode, CpStatus status, const char *reason)
+{
+    CpDsnJob job = test_job();
+    save("router-mode.txt", mode);
+    bool routed = route(&job);
+    check((bool)(!routed && error.status == status && cp_text_is(error.reason, reason)), mode);
+    check((bool)(report.outcome == CP_ROUTER_FAILED && storage.session.wire_count == 0U
+                 && storage.session.via_count == 0U), "no tracks after a failure");
+    check(only(2U), "no file stays after a failure");
+}
+
+static void test_success(void)
+{
+    CpDsnJob job = test_job();
+    save("session.ses", session_text);
+    save("router-mode.txt", "complete");
+    check(route(&job), "a complete route");
+    check((bool)(report.outcome == CP_ROUTER_COMPLETE && !report.stopped
+                 && report.copper.connections == 3U && report.copper.wires == 9U
+                 && report.copper.vias == 4U), "the report of a complete route");
+    check(only(2U), "no file stays after a route");
+    save("router-mode.txt", "stopped");
+    check((bool)(route(&job) && report.stopped), "the router reached its own time limit");
+}
+
+static void test_partial(void)
+{
+    static const char via[] = "(via v0 258267 -100000\n        )";
+    CpDsnJob job = test_job();
+    const char *at = strstr(session_text, via);
+    if (at == NULL) {
+        check(false, "the session has the expected via");
+        return;
+    }
+    int written = snprintf(changed, sizeof changed, "%.*s%s", (int)(at - session_text),
+                           session_text, at + strlen(via));
+    check(written > 0, "make a partial session");
+    save("session.ses", changed);
+    save("router-mode.txt", "stopped");
+    check(route(&job), "a partial route");
+    check((bool)(report.outcome == CP_ROUTER_PARTIAL && report.stopped
+                 && report.copper.unrouted == 1U && storage.work.open[1] == 1U),
+          "the report of a partial route");
+}
+
+static void test_failures(void)
+{
+    char *moved = strstr(session_text, "130001 -130001");
+    save("session.ses", session_text);
+    expect_failure("crash", CP_STATUS_TOOL, "router_crashed");
+    expect_failure("error", CP_STATUS_TOOL, "router_error");
+    expect_failure("flood", CP_STATUS_TOOL, "router_output");
+    expect_failure("no-session", CP_STATUS_TOOL, "router_no_result");
+    expect_failure("no-result", CP_STATUS_TOOL, "router_no_result");
+    expect_failure("version", CP_STATUS_TOOL, "router_version");
+    expect_failure("broken", CP_STATUS_TOOL, "router_result");
+    expect_failure("long", CP_STATUS_TOOL, "router_result_unreadable");
+    expect_failure("cancelled", CP_STATUS_TOOL, "router_result");
+    if (moved != NULL) {
+        moved[3] = '9';
+        save("session.ses", session_text);
+        moved[3] = '0';
+    }
+    expect_failure("complete", CP_STATUS_TOOL, "session_locked");
+    save("session.ses", "(session copperline (base_design copperline)");
+    expect_failure("complete", CP_STATUS_TOOL, "session_syntax");
+}
+
+static size_t alive_size(void)
+{
+    static char marks[4096];
+    return load(work_dir, "alive.txt", marks, sizeof marks);
+}
+
+/* R2: after the time limit, the router and its child process are gone. */
+static void test_timeout(void)
+{
+    CpDsnJob job = test_job();
+    char path[CP_PATH_CAP];
+    save("router-mode.txt", "hang");
+    request.timeout_ms = 1500U;
+    bool routed = route(&job);
+    size_t before = alive_size();
+    check((bool)(!routed && error.status == CP_STATUS_TIMEOUT
+                 && cp_text_is(error.reason, "router_timeout")), "time limit");
+    check((bool)(before > 0U && report.router_ms >= 1500U), "the child process was alive");
+    cp_platform_sleep_ms(400U);
+    check(alive_size() == before, "the child process ended");
+    check(only(3U), "no file stays after the time limit");
+    check((bool)(path_of(path, work_dir, "alive.txt") && remove(path) == 0), "remove the mark");
+    request.timeout_ms = 20000U;
+}
+
+/* A directory of a different run stays as it is. */
+static void test_existing_stage(void)
+{
+    CpDsnJob job = test_job();
+    char path[CP_PATH_CAP];
+    save("router-mode.txt", "complete");
+    if (!path_of(path, work_dir, "copperline-route.stage")
+        || cp_platform_mkdir(path) != CP_DIR_OK) {
+        check(false, "make the directory of a different run");
+        return;
+    }
+    check((bool)(!route(&job) && cp_text_is(error.reason, "staging_exists")
+                 && report.outcome == CP_ROUTER_FAILED), "the directory of a different run");
+    check((bool)(only(3U) && cp_platform_rmdir(path)), "that directory is unchanged");
+}
+
+static void test_settings(void)
+{
+    static char small[64];
+    CpDsnJob job = test_job();
+    CpText out;
+    cp_text_init(&out, text, sizeof text);
+    check((bool)(cp_freerouting_settings(&job, "C:\\a\"b\\result.json", 60000U, &out)
+                 && strstr(text, "\"C:\\\\a\\\"b\\\\result.json\"") != NULL
+                 && strstr(text, "\"job_timeout\":\"00:00:45\"") != NULL), "settings");
+    cp_text_init(&out, text, sizeof text);
+    check((bool)!cp_freerouting_settings(&job, "/a\nb", 60000U, &out), "a control character");
+    cp_text_init(&out, small, sizeof small);
+    check((bool)!cp_freerouting_settings(&job, "/a", 60000U, &out), "small settings memory");
+}
+
+static CpDsnNet closed_nets[JOB_NETS];
+
+static void test_requests(void)
+{
+    CpDsnJob job = test_job();
+    CpRouterRequest good = request;
+    save("router-mode.txt", "complete");
+    request.program = "freerouting";
+    check((bool)(!route(&job) && cp_text_is(error.reason, "router_missing")), "relative path");
+    request = good;
+    request.program = work_dir;
+    check((bool)(!route(&job) && cp_text_is(error.reason, "router_missing")), "no program");
+    request = good;
+    request.timeout_ms = 60001U;
+    check((bool)(!route(&job) && cp_text_is(error.reason, "invalid_timeout")), "long time");
+    request = good;
+    request.directory = request.program;
+    check((bool)(!route(&job) && cp_text_is(error.reason, "invalid_directory")), "no directory");
+    request = good;
+    job.layer_count = 0U;
+    check((bool)(!route(&job) && error.status == CP_STATUS_INPUT), "a bad job");
+    /* Nothing to route is not a complete route, and it needs no router. */
+    job = test_job();
+    for (size_t i = 0U; i < (size_t)JOB_NETS; ++i) {
+        closed_nets[i].net_class = 1U;
+    }
+    job.nets = closed_nets;
+    job.wire_count--;
+    request.program = "freerouting";
+    check((bool)(route(&job) && report.outcome == CP_ROUTER_NOTHING
+                 && report.copper.connections == 0U), "nothing to route");
+    request = good;
+    check(only(2U), "no file stays after a refused request");
+}
+
+static bool result_ok(const char *value)
+{
+    CpRouterResult result;
+    return cp_router_result_read(value, strlen(value), &result);
+}
+
+static void test_result_file(void)
+{
+    static const char good[] = "{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\","
+                               "\"output_written\":true}";
+    static const char *const bad[] = {
+        "", "[]", "{}", "{\"app_version\":\"2.6.0\"}",
+        "[{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true}]",
+        "{\"a\":{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true}}",
+        "{\"app_version\":2.6,\"final_state\":\"COMPLETED\",\"output_written\":true}",
+        ("{\"app_version\":\"2.6.0\",\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\","
+         "\"output_written\":true}"),
+        "{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true} x"
+    };
+    check(result_ok(good), "a good result file");
+    for (size_t i = 0U; i + 1U < sizeof good; ++i) {
+        CpRouterResult result;
+        check((bool)!cp_router_result_read(good, i, &result), "a cut result file");
+    }
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check((bool)!result_ok(bad[i]), bad[i]);
+    }
+}
+
+static void test_real(void)
+{
+    CpDsnJob job = test_job();
+    request.timeout_ms = 60000U;
+    check(route(&job), "Freerouting routes the test board");
+    check((bool)(report.outcome == CP_ROUTER_COMPLETE && report.copper.connections == 3U
+                 && !report.stopped && report.copper.vias >= 1U), "the board is complete");
+    check(only(0U), "no file stays after Freerouting");
+    printf("Freerouting: %lu ms, engine: %lu ms, %lu tracks, %lu vias\n",
+           (unsigned long)report.router_ms, (unsigned long)report.engine_ms,
+           (unsigned long)report.copper.wires, (unsigned long)report.copper.vias);
+}
+
+static void test_environment(void)
+{
+    CpDsnJob job = test_job();
+    check((bool)(!route(&job) && error.status == CP_STATUS_ENV
+                 && cp_text_is(error.reason, "router_environment")
+                 && report.router_ms == 0U), "a variable that changes the network");
+    check(only(0U), "no file stays after the refusal");
+}
+
+int main(int argc, char **argv)
+{
+    static char program[CP_PATH_CAP];
+    if (argc < 4 || !cp_platform_canonical(program, argv[1])
+        || load(argv[2], "freerouting-2.6.0.ses", session_text, sizeof session_text) == 0U) {
+        printf("FAIL the router or its fixtures cannot be read\n");
+        return 1;
+    }
+    work_dir = argv[3];
+    CpRouterRequest good = {program, work_dir, 20000U};
+    request = good;
+    if (argc == 5 && strcmp(argv[4], "real") == 0) {
+        test_real();
+    } else if (argc == 5) {
+        test_environment();
+    } else {
+        test_success();
+        test_partial();
+        test_failures();
+        test_timeout();
+        test_existing_stage();
+        test_settings();
+        test_requests();
+        test_result_file();
+    }
+    printf("%s: %d failures\n", failures == 0 ? "PASS" : "FAIL", failures);
+    return failures == 0 ? 0 : 1;
+}

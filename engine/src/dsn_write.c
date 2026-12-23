@@ -1,0 +1,357 @@
+#include "dsn_write.h"
+
+enum {
+    STEPS_PER_UM = 1000 / CP_DSN_GRID_NM
+};
+
+static const char wire_type[] = " (type protect)";
+
+/* Write a number of grid steps in micrometres. */
+static void add_steps(CpText *out, int64_t steps)
+{
+    uint64_t size = steps < 0 ? (uint64_t)-steps : (uint64_t)steps;
+    cp_text_add(out, steps < 0 ? " -" : " ");
+    cp_text_uint(out, size / (uint64_t)STEPS_PER_UM);
+    if (size % (uint64_t)STEPS_PER_UM != 0U) {
+        cp_text_char(out, '.');
+        cp_text_uint(out, size % (uint64_t)STEPS_PER_UM);
+    }
+}
+
+static void add_length(CpText *out, int32_t nm)
+{
+    add_steps(out, (int64_t)cp_dsn_grid(nm));
+}
+
+/* Specctra has y up. Both points are rounded first, so that a pad and a track
+ * at the same place stay at the same place. */
+static void add_point(CpText *out, CpBoardPoint point, CpBoardPoint origin)
+{
+    add_steps(out, (int64_t)cp_dsn_grid(point.x) - (int64_t)cp_dsn_grid(origin.x));
+    add_steps(out, (int64_t)cp_dsn_grid(origin.y) - (int64_t)cp_dsn_grid(point.y));
+}
+
+static void add_id(CpText *out, const char *prefix, uint32_t index)
+{
+    cp_text_add(out, prefix);
+    cp_text_uint(out, index);
+}
+
+static void add_layer(CpText *out, uint32_t layer)
+{
+    add_id(out, "l", layer);
+}
+
+static void add_shape(CpText *out, const CpDsnJob *job, const CpDsnShape *shape,
+                      uint32_t layer, CpBoardPoint origin)
+{
+    const CpBoardPoint *points = &job->points[shape->first_point];
+    bool disc = (bool)(shape->point_count == 1U);
+    if (shape->filled) {
+        cp_text_add(out, "(polygon ");
+    } else {
+        cp_text_add(out, disc ? "(circle " : "(path ");
+    }
+    add_layer(out, layer);
+    add_length(out, shape->width);
+    for (uint32_t i = 0U; i < shape->point_count; ++i) {
+        add_point(out, points[i], origin);
+    }
+    if (shape->filled) {
+        add_point(out, points[0], origin);
+    }
+    cp_text_char(out, ')');
+}
+
+static void write_layers(const CpDsnJob *job, CpText *out)
+{
+    for (uint32_t i = 0U; i < job->layer_count; ++i) {
+        cp_text_add(out, "    (layer ");
+        add_layer(out, i);
+        cp_text_add(out, cp_dsn_layer_has(&job->routed_layers, i)
+            ? " (type signal))\n" : " (type power))\n");
+    }
+}
+
+static void write_outline(const CpDsnJob *job, CpText *out)
+{
+    const CpBoardPoint origin = {0, 0};
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        const CpDsnContour *contour = &job->contours[i];
+        const CpBoardPoint *points = &job->points[contour->first_point];
+        cp_text_add(out, contour->hole ? "    (keepout (polygon signal 0"
+                                       : "    (boundary (path pcb 0");
+        for (uint32_t k = 0U; k <= contour->point_count; ++k) {
+            add_point(out, points[k % contour->point_count], origin);
+        }
+        cp_text_add(out, "))\n");
+    }
+}
+
+static void write_keepout(const CpDsnJob *job, const CpDsnKeepout *area, CpText *out)
+{
+    const CpBoardPoint origin = {0, 0};
+    const char *name = area->tracks ? "    (wire_keepout " : "    (via_keepout ";
+    name = area->tracks && area->vias ? "    (keepout " : name;
+    for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
+        if (cp_dsn_layer_has(&area->layers, layer)) {
+            cp_text_add(out, name);
+            add_shape(out, job, &area->shape, layer, origin);
+            cp_text_add(out, ")\n");
+        }
+    }
+}
+
+static void write_areas(const CpDsnJob *job, CpText *out)
+{
+    const CpBoardPoint origin = {0, 0};
+    for (uint32_t i = 0U; i < job->plane_count; ++i) {
+        const CpDsnPlane *plane = &job->planes[i];
+        CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
+        cp_text_add(out, "    (plane ");
+        add_id(out, "n", plane->net);
+        cp_text_char(out, ' ');
+        add_shape(out, job, &shape, plane->layer, origin);
+        cp_text_add(out, ")\n");
+    }
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        write_keepout(job, &job->keepouts[i], out);
+    }
+}
+
+/* The width and clearance here are only for items without a class. Each net
+ * has a class. */
+static void write_structure(const CpDsnJob *job, CpText *out)
+{
+    cp_text_add(out, "  (structure\n");
+    write_layers(job, out);
+    write_outline(job, out);
+    write_areas(job, out);
+    if (job->via_type_count > 0U) {
+        cp_text_add(out, "    (via");
+        for (uint32_t i = 0U; i < job->via_type_count; ++i) {
+            add_id(out, " v", i);
+        }
+        cp_text_add(out, ")\n");
+    }
+    if (job->class_count > 0U) {
+        int32_t width = job->classes[0].width;
+        int32_t clearance = job->classes[0].clearance;
+        for (uint32_t i = 1U; i < job->class_count; ++i) {
+            width = job->classes[i].width < width ? job->classes[i].width : width;
+            clearance = job->classes[i].clearance > clearance
+                ? job->classes[i].clearance : clearance;
+        }
+        cp_text_add(out, "    (rule (width");
+        add_length(out, width);
+        cp_text_add(out, ") (clearance");
+        add_length(out, clearance);
+        cp_text_add(out, "))\n");
+    }
+    cp_text_add(out, "  )\n");
+}
+
+static void write_placement(const CpDsnJob *job, CpText *out)
+{
+    cp_text_add(out, "  (placement\n");
+    for (uint32_t i = 0U; i < job->component_count; ++i) {
+        add_id(out, "    (component i", i);
+        add_id(out, " (place c", i);
+        cp_text_add(out, " 0 0 front 0))\n");
+    }
+    cp_text_add(out, "  )\n");
+}
+
+static void write_padstack(const CpDsnJob *job, uint32_t index, CpText *out)
+{
+    const CpDsnPad *pad = &job->pads[index];
+    add_id(out, "    (padstack p", index);
+    for (uint32_t k = 0U; k < pad->copper_count * job->layer_count; ++k) {
+        const CpDsnCopper *copper = &job->copper[pad->first_copper
+                                                 + k / job->layer_count];
+        if (cp_dsn_layer_has(&copper->layers, k % job->layer_count)) {
+            cp_text_add(out, " (shape ");
+            add_shape(out, job, &copper->shape, k % job->layer_count, pad->position);
+            cp_text_char(out, ')');
+        }
+    }
+    cp_text_add(out, " (attach off))\n");
+}
+
+static void write_via_type(const CpDsnJob *job, uint32_t index, CpText *out)
+{
+    add_id(out, "    (padstack v", index);
+    for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
+        if (cp_dsn_layer_has(&job->via_types[index].layers, layer)) {
+            cp_text_add(out, " (shape (circle ");
+            add_layer(out, layer);
+            add_length(out, job->via_types[index].size);
+            cp_text_add(out, "))");
+        }
+    }
+    cp_text_add(out, " (attach off))\n");
+}
+
+/* Each pad has its own shape, because the pads are already rotated. */
+static void write_library(const CpDsnJob *job, CpText *out)
+{
+    const CpBoardPoint origin = {0, 0};
+    cp_text_add(out, "  (library\n");
+    for (uint32_t i = 0U; i < job->component_count; ++i) {
+        const CpDsnComponent *item = &job->components[i];
+        add_id(out, "    (image i", i);
+        for (uint32_t k = item->first_pad; k < item->first_pad + item->pad_count; ++k) {
+            add_id(out, "\n      (pin p", k);
+            add_id(out, " ", k);
+            add_point(out, job->pads[k].position, origin);
+            cp_text_char(out, ')');
+        }
+        cp_text_add(out, ")\n");
+    }
+    for (uint32_t i = 0U; i < job->pad_count; ++i) {
+        write_padstack(job, i, out);
+    }
+    for (uint32_t i = 0U; i < job->via_type_count; ++i) {
+        write_via_type(job, i, out);
+    }
+    cp_text_add(out, "  )\n");
+}
+
+/* links has the first pad of each net, then the next pad of each pad, then the
+ * component of each pad. */
+static void link_pads(const CpDsnJob *job, uint32_t *links)
+{
+    uint32_t *next = links + job->net_count;
+    uint32_t *owner = next + job->pad_count;
+    for (uint32_t i = 0U; i < job->net_count; ++i) {
+        links[i] = CP_BOARD_NONE;
+    }
+    for (uint32_t i = 0U; i < job->component_count; ++i) {
+        const CpDsnComponent *item = &job->components[i];
+        for (uint32_t k = item->first_pad; k < item->first_pad + item->pad_count; ++k) {
+            owner[k] = i;
+        }
+    }
+    for (uint32_t i = job->pad_count; i > 0U; --i) {
+        uint32_t net = job->pads[i - 1U].net;
+        next[i - 1U] = CP_BOARD_NONE;
+        if (net != CP_BOARD_NONE) {
+            next[i - 1U] = links[net];
+            links[net] = i - 1U;
+        }
+    }
+}
+
+static void write_pins(const CpDsnJob *job, const uint32_t *links, uint32_t first,
+                       CpText *out)
+{
+    const uint32_t *next = links + job->net_count;
+    const uint32_t *owner = next + job->pad_count;
+    uint32_t pad = first;
+    cp_text_add(out, " (pins");
+    for (uint32_t k = 0U; k < job->pad_count && pad != CP_BOARD_NONE; ++k) {
+        add_id(out, " c", owner[pad]);
+        add_id(out, "-", pad);
+        pad = next[pad];
+    }
+    cp_text_char(out, ')');
+}
+
+static void write_nets(const CpDsnJob *job, const uint32_t *links, CpText *out)
+{
+    for (uint32_t i = 0U; i < job->net_count; ++i) {
+        add_id(out, "    (net n", i);
+        if (links[i] != CP_BOARD_NONE) {
+            write_pins(job, links, links[i], out);
+        }
+        cp_text_add(out, ")\n");
+    }
+}
+
+static void write_class_nets(const CpDsnJob *job, uint32_t net_class, CpText *out)
+{
+    for (uint32_t net = 0U; net < job->net_count; ++net) {
+        if (job->nets[net].net_class == net_class) {
+            add_id(out, " n", net);
+        }
+    }
+}
+
+static void write_classes(const CpDsnJob *job, CpText *out)
+{
+    for (uint32_t i = 0U; i < job->class_count; ++i) {
+        const CpDsnClass *item = &job->classes[i];
+        add_id(out, "    (class k", i);
+        write_class_nets(job, i, out);
+        if (item->via != CP_BOARD_NONE) {
+            add_id(out, " (circuit (use_via v", item->via);
+            cp_text_add(out, "))");
+        }
+        cp_text_add(out, " (rule (width");
+        add_length(out, item->width);
+        cp_text_add(out, ") (clearance");
+        add_length(out, item->clearance);
+        cp_text_add(out, ")))\n");
+    }
+}
+
+static void write_wiring(const CpDsnJob *job, CpText *out)
+{
+    const CpBoardPoint origin = {0, 0};
+    cp_text_add(out, "  (wiring\n");
+    for (uint32_t i = 0U; i < job->wire_count; ++i) {
+        const CpDsnWire *wire = &job->wires[i];
+        cp_text_add(out, "    (wire (path ");
+        add_layer(out, wire->layer);
+        add_length(out, wire->width);
+        add_point(out, wire->ends[0], origin);
+        add_point(out, wire->ends[1], origin);
+        add_id(out, ") (net n", wire->net);
+        cp_text_char(out, ')');
+        cp_text_add(out, wire->locked ? wire_type : "");
+        cp_text_add(out, ")\n");
+    }
+    for (uint32_t i = 0U; i < job->via_count; ++i) {
+        const CpDsnVia *via = &job->vias[i];
+        add_id(out, "    (via v", via->type);
+        add_point(out, via->position, origin);
+        add_id(out, " (net n", via->net);
+        cp_text_char(out, ')');
+        cp_text_add(out, via->locked ? wire_type : "");
+        cp_text_add(out, ")\n");
+    }
+    cp_text_add(out, "  )\n");
+}
+
+bool cp_dsn_write(const CpDsnJob *job, const CpDsnWork *work, CpText *out,
+                  CpError *error)
+{
+    size_t needed = (size_t)job->net_count + 2U * (size_t)job->pad_count;
+    if (needed > work->capacity) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "The board has more nets and pads than the router adapter can hold.",
+            "Route this board without the external router.");
+        return false;
+    }
+    link_pads(job, work->links);
+    cp_text_add(out, "(pcb copperline\n"
+        "  (parser (string_quote \") (space_in_quoted_tokens on)"
+        " (host_cad copperline) (host_version 1))\n"
+        "  (resolution um 10)\n  (unit um)\n");
+    write_structure(job, out);
+    write_placement(job, out);
+    write_library(job, out);
+    cp_text_add(out, "  (network\n");
+    write_nets(job, work->links, out);
+    write_classes(job, out);
+    cp_text_add(out, "  )\n");
+    write_wiring(job, out);
+    cp_text_add(out, ")\n");
+    if (out->failed) {
+        cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+            "The design file for the router is larger than the documented limit.",
+            "Route this board without the external router.");
+        return false;
+    }
+    return true;
+}
