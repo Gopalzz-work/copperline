@@ -1,12 +1,13 @@
 /* Fuzz mode "batch" of copperline-fuzz-parser. The input is a board, the text of
- * a project file when it starts with "{", or a library footprint when it starts
- * with "(footprint". */
+ * a project file when it starts with "{", a list of edits when it starts with "[",
+ * or a library footprint when it starts with "(footprint". */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../src/board_batch.h"
+#include "../src/board_batch_input.h"
 #include "../src/text.h"
 #include "parts_fuzz.h"
 
@@ -29,6 +30,32 @@ static char target[TARGET]; // NOLINT(cppcoreguidelines-avoid-non-const-global-v
 static CpObjectSpec specs[MAX_EDITS]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpBoardPoint points[MAX_EDITS][3]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static char uuids[MAX_EDITS][CP_OBJECT_UUID_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpEditInput edit_input; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/* Read a list of edits. Each accepted edit has the values that its kind needs. */
+static int fuzz_edits(const CpFuzzInput *input, unsigned *sink)
+{
+    CpError error;
+    cp_edit_input_init(&edit_input);
+    if (!cp_edit_input_add(&edit_input, input->data, input->len, &error)) {
+        if (error.reason[0] == '\0'
+            || (edit_input.failed != edit_input.count && edit_input.failed != SIZE_MAX)) {
+            abort();
+        }
+        return 0;
+    }
+    for (size_t i = 0U; i < edit_input.count; ++i) {
+        const CpBoardOp *edit = &edit_input.edits[i];
+        bool create = (bool)(edit->kind == CP_EDIT_CREATE);
+        if (create != (bool)(edit->create != NULL)
+            || (!create && edit->kind != CP_EDIT_SET_LIMIT && edit->uuid == NULL)) {
+            abort();
+        }
+        *sink ^= (unsigned)edit->kind;
+    }
+    return 0;
+}
 
 /* Set two rules of a project. A second time changes nothing. */
 static int fuzz_project(const CpFuzzInput *input, unsigned *sink)
@@ -191,6 +218,9 @@ int cp_fuzz_board_batch(const CpFuzzInput *input, unsigned *sink)
     CpBoardWorkspace board = {input->data, input->capacity, input->len, 0U, NULL, 0U};
     if (input->len > 0U && input->data[0] == '{') {
         return fuzz_project(input, sink);
+    }
+    if (input->len > 0U && input->data[0] == '[') {
+        return fuzz_edits(input, sink);
     }
     if (input->len > 10U && strncmp(input->data, "(footprint", 10U) == 0) {
         return fuzz_library(input, sink);
