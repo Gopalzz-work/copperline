@@ -159,8 +159,11 @@ static void gerber_role(CpFabFile *file)
         file->role = CP_FAB_ROLE_COPPER;
         return;
     }
-    file->role = file->function[0] == '\0' || begins(file->function, "Copper")
-        ? CP_FAB_ROLE_UNKNOWN : CP_FAB_ROLE_DRAWING;
+    /* The holes come from the Excellon files. A second set of holes that no
+     * check reads is not a drawing. */
+    bool unknown = (bool)(file->function[0] == '\0' || begins(file->function, "Copper")
+        || begins(file->function, "Plated") || begins(file->function, "NonPlated"));
+    file->role = unknown ? CP_FAB_ROLE_UNKNOWN : CP_FAB_ROLE_DRAWING;
     for (size_t i = 0U; i < sizeof functions / sizeof functions[0]; ++i) {
         if (begins(file->function, functions[i].function)) {
             file->role = functions[i].role;
@@ -204,6 +207,27 @@ static const ExtensionRole extensions[] = {
     {"png", CP_FAB_ROLE_PICTURE}, {"jpg", CP_FAB_ROLE_PICTURE}, {"jpeg", CP_FAB_ROLE_PICTURE},
     {"svg", CP_FAB_ROLE_PICTURE}};
 
+/* A STEP file, a PDF file and a picture have a known start. */
+static bool right_start(const CpFabFile *file, const char *head, size_t len)
+{
+    static const ExtensionRole starts[] = {
+        {"ISO-10303-21;", CP_FAB_ROLE_STEP}, {"%PDF-", CP_FAB_ROLE_ASSEMBLY},
+        {"\x89PNG\r\n", CP_FAB_ROLE_PICTURE}, {"\xFF\xD8\xFF", CP_FAB_ROLE_PICTURE},
+        {"<?xml", CP_FAB_ROLE_PICTURE}, {"<svg", CP_FAB_ROLE_PICTURE}};
+    bool known = false;
+    bool right = false;
+    for (size_t i = 0U; i < sizeof starts / sizeof starts[0]; ++i) {
+        size_t same = 0U;
+        const char *start = starts[i].extension;
+        while (same < len && start[same] != '\0' && head[same] == start[same]) {
+            same++;
+        }
+        known = (bool)(known || file->role == starts[i].role);
+        right = (bool)(right || (file->role == starts[i].role && start[same] == '\0'));
+    }
+    return (bool)(right || (!known && len > 0U));
+}
+
 static void classify(CpFabFile *file, const char *head, size_t len)
 {
     char suffix[EXTENSION_CAP];
@@ -228,14 +252,19 @@ static void classify(CpFabFile *file, const char *head, size_t len)
     if (!drill && suffix[0] != 'g') {
         return;
     }
-    attribute(head, len, "TF.FileFunction,", file->function, sizeof file->function);
-    attribute(head, len, "TF.ProjectId,", file->project, sizeof file->project);
-    attribute(head, len, "TF.SameCoordinates,", file->coordinates, sizeof file->coordinates);
     if (drill) {
+        attribute(head, len, "TF.FileFunction,", file->function, sizeof file->function);
+        attribute(head, len, "TF.ProjectId,", file->project, sizeof file->project);
+        attribute(head, len, "TF.SameCoordinates,", file->coordinates, sizeof file->coordinates);
         file->role = CP_FAB_ROLE_DRILL;
-    } else {
-        gerber_role(file);
+        return;
     }
+    /* A file without X2 has its attributes in comments, and then it does not
+     * have the nets and pads that the checks need. */
+    attribute(head, len, "%TF.FileFunction,", file->function, sizeof file->function);
+    attribute(head, len, "%TF.ProjectId,", file->project, sizeof file->project);
+    attribute(head, len, "%TF.SameCoordinates,", file->coordinates, sizeof file->coordinates);
+    gerber_role(file);
 }
 
 static bool open_file(const CpFabFiles *files, size_t file, CpPlatformFile *handle)
@@ -263,14 +292,16 @@ static bool hash_file(CpFabFiles *files, size_t index, char *buffer)
     }
     cp_sha256_init(&hash);
     bool ok = read_part(&handle, buffer, (size_t)CP_FAB_TEXT_BYTES, &got);
-    classify(file, buffer, got < (size_t)HEAD_BYTES ? got : (size_t)HEAD_BYTES);
+    size_t head = got < (size_t)HEAD_BYTES ? got : (size_t)HEAD_BYTES;
+    classify(file, buffer, head);
+    bool right = right_start(file, buffer, head);
     while (ok && got > 0U) {
         cp_sha256_update(&hash, buffer, got);
         file->bytes += got;
         ok = read_part(&handle, buffer, (size_t)CP_FAB_TEXT_BYTES, &got);
     }
     cp_sha256_final(&hash, file->sha256);
-    return (bool)(cp_platform_file_close(&handle) && ok);
+    return (bool)(cp_platform_file_close(&handle) && ok && right);
 }
 
 bool cp_fab_files_scan(CpFabFiles *files, const char *directory, char *buffer,
@@ -292,7 +323,7 @@ bool cp_fab_files_scan(CpFabFiles *files, const char *directory, char *buffer,
         if (!hash_file(files, i, buffer)) {
             file->unreadable = true;
             cp_fab_file_fail(results, CP_FAB_FILES, CP_FAB_UNREADABLE_FILE, file->name,
-                             "It is not a normal file, or it cannot be read.");
+                             "It is empty or not a file of its type, or it cannot be read.");
         }
     }
     return true;

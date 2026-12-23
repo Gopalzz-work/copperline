@@ -710,6 +710,9 @@ static bool set_mode(Reader *r, int64_t code)
         r->mode = (int)code;
         return true;
     case 36:
+        if (r->region) {
+            return bad(r, "A region starts inside another region.");
+        }
         r->region = true;
         r->contour = false;
         return true;

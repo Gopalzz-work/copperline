@@ -4,7 +4,9 @@
 enum {
     STACK_CAP = 16,
     FIELD_CAP = 4200,
-    VARIABLE_CAP = 64
+    VARIABLE_CAP = 64,
+    /* The rounding of a corner to whole nanometres. */
+    CORNER_STEP_NM = 3
 };
 
 static const double pi = 3.14159265358979323846;
@@ -187,7 +189,7 @@ static double operand(const Macro *macro, const char *text, size_t len,
 }
 
 /* Calculate one expression. Values are in 10^-6 units, so a product and a
- * quotient need a correction. */
+ * quotient need a correction. KiCad writes line breaks between the fields. */
 static bool calculate(const Macro *macro, const char *text, size_t len,
                       double *value)
 {
@@ -199,6 +201,10 @@ static bool calculate(const Macro *macro, const char *text, size_t len,
         char c = text[pos];
         bool sign = (bool)(c == '+' || c == '-');
         bool times = (bool)(c == 'x' || c == 'X' || c == '/');
+        if (c == '\n' || c == '\r') {
+            pos++;
+            continue;
+        }
         if (need && (c == '$' || c == '.' || is_digit(c))) {
             push_number(&stack, operand(macro, text, len, &pos, &ok) / micro);
             need = false;
@@ -434,41 +440,84 @@ static CpGerberStatus statement(Macro *macro, const char *text, size_t len)
     return primitive(macro, &fields);
 }
 
-/* True when a corner of the area is at this distance from the point. */
-static bool has_corner(const CpGerberStore *store, const CpGerberShape *area,
-                       CpGerberPoint point, int32_t distance)
+static double point_gap(CpGerberPoint left, CpGerberPoint right)
 {
-    for (uint32_t i = 0U; i < area->count; ++i) {
-        const CpGerberPoint *corner = &store->points[area->first + i];
-        double gap = hypot((double)corner->x - (double)point.x,
-                           (double)corner->y - (double)point.y);
-        if (fabs(gap - (double)distance) <= 2.0) {
-            return true;
+    return hypot((double)left.x - (double)right.x, (double)left.y - (double)right.y);
+}
+
+/* The two ends of a rectangle that is along one edge are at the corners of the
+ * edge, and its width is two times the radius. */
+static bool along_edge(const CpGerberStore *store, const CpGerberShape *side,
+                       CpGerberPoint from, CpGerberPoint to, double radius) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (!side->area || side->count != 4U) {
+        return false;
+    }
+    const CpGerberPoint *p = &store->points[side->first];
+    const CpGerberPoint ends[4] = {from, to, to, from};
+    double off = 0.0;
+    for (size_t i = 0U; i < 4U; ++i) {
+        off = fmax(off, fabs(point_gap(p[i], ends[i]) - radius));
+    }
+    off = fmax(off, fabs(point_gap(p[0], p[3]) - 2.0 * radius));
+    off = fmax(off, fabs(point_gap(p[1], p[2]) - 2.0 * radius));
+    return (bool)(off <= (double)CORNER_STEP_NM);
+}
+
+static bool one_circle(const CpGerberShape *shape, int32_t radius)
+{
+    return (bool)(!shape->area && shape->count == 1U && shape->radius == radius);
+}
+
+/* The shapes after the outline are one circle for each corner, and then one
+ * rectangle for each edge with a length, all in the order of the outline. */
+static bool round_corners(const CpGerberStore *store, size_t first, int32_t radius)
+{
+    const CpGerberShape *body = &store->shapes[first];
+    const CpGerberPoint *corners = &store->points[body->first];
+    size_t next = first + 1U + body->count;
+    bool ok = true;
+    for (uint32_t i = 0U; i < body->count && ok; ++i) {
+        const CpGerberShape *round = &store->shapes[first + 1U + i];
+        ok = (bool)(one_circle(round, radius)
+                    && point_gap(store->points[round->first], corners[i]) <= (double)CORNER_STEP_NM);
+    }
+    for (uint32_t i = 0U; i < body->count && ok; ++i) {
+        CpGerberPoint from = corners[i];
+        CpGerberPoint to = corners[(i + 1U) % body->count];
+        if (point_gap(from, to) > 0.0) {
+            ok = (bool)(next < store->shape_count
+                        && along_edge(store, &store->shapes[next], from, to, (double)radius));
+            next++;
         }
     }
-    return false;
+    return (bool)(ok && next == store->shape_count);
 }
 
-static size_t edge_count(const CpGerberStore *store, const CpGerberShape *area)
+/* KiCad writes a turned oval as a rectangle and a circle at each end. Together
+ * they are one thick line. */
+static void join_oval(CpGerberStore *store, size_t first)
 {
-    size_t edges = 0U;
-    for (uint32_t i = 0U; i < area->count; ++i) {
-        const CpGerberPoint *from = &store->points[area->first + i];
-        const CpGerberPoint *to = &store->points[area->first + (i + 1U) % area->count];
-        edges += from->x != to->x || from->y != to->y ? 1U : 0U;
+    if (store->shape_count - first != 3U) {
+        return;
     }
-    return edges;
-}
-
-/* A rectangle along an edge has all corners at the distance of the radius. */
-static bool along_edge(const CpGerberStore *store, const CpGerberShape *body,
-                       const CpGerberShape *side, int32_t radius)
-{
-    bool ok = (bool)(side->count == 4U);
-    for (uint32_t i = 0U; i < side->count && ok; ++i) {
-        ok = has_corner(store, body, store->points[side->first + i], radius);
+    CpGerberShape *body = &store->shapes[first];
+    const CpGerberShape *start = &store->shapes[first + 1U];
+    const CpGerberShape *stop = &store->shapes[first + 2U];
+    int32_t radius = start->radius;
+    if (!one_circle(start, radius) || !one_circle(stop, radius)) {
+        return;
     }
-    return ok;
+    CpGerberPoint from = store->points[start->first];
+    CpGerberPoint to = store->points[stop->first];
+    if (!along_edge(store, body, from, to, (double)radius)) {
+        return;
+    }
+    store->shape_count = first;
+    store->point_count = body->first;
+    /* The two points use the place of the rectangle, so there is room. */
+    (void)(cp_gerber_add_shape(store, false, radius) && cp_gerber_add_point(store, from)
+        && cp_gerber_add_point(store, to));
 }
 
 /* KiCad writes a pad with round corners as an outline, a circle on each corner
@@ -481,24 +530,12 @@ static void join_round_corners(CpGerberStore *store, size_t first)
     if (count < 4U || !body->area || count <= (size_t)body->count) {
         return;
     }
-    size_t rounds = body->count;
-    if (count != 1U + rounds + edge_count(store, body)) {
+    int32_t radius = store->shapes[first + 1U].radius;
+    if (!round_corners(store, first, radius)) {
         return;
     }
-    int32_t radius = store->shapes[first + 1U].radius;
-    for (size_t i = first + 1U; i < store->shape_count; ++i) {
-        const CpGerberShape *shape = &store->shapes[i];
-        bool round = (bool)(i <= first + rounds);
-        bool ok = round
-            ? (bool)(!shape->area && shape->count == 1U && shape->radius == radius
-                && has_corner(store, body, store->points[shape->first], 0))
-            : (bool)(shape->area && along_edge(store, body, shape, radius));
-        if (!ok) {
-            return;
-        }
-    }
     store->shape_count = first + 1U;
-    store->point_count = (size_t)body->first + rounds;
+    store->point_count = (size_t)body->first + body->count;
     store->shapes[first].radius = radius;
 }
 
@@ -530,6 +567,7 @@ CpGerberStatus cp_gerber_macro_shapes(CpGerberStore *store, const char *body,
         start = i + 1U;
     }
     join_round_corners(store, first);
+    join_oval(store, first);
     return CP_GERBER_OK;
 }
 

@@ -180,6 +180,7 @@ static void test_bad_gerber(void)
         "%ADD10C,1*%\nD10*\nG74*\nG02*\nX0Y0D02*\nX1000000I1J0D01*\n",
         "%ADD10C,1*%\nD10*\nG75*\nG02*\nX0Y0D02*\nX1000000I0J0D01*\n",
         "G36*\nX0Y0D02*\nX1000000D01*\nY1000000D01*\nG37*\n", "G36*\nX0Y0D03*\nG37*\n", "G36*\n",
+        "G36*\nX0Y0D02*\nX1000000D01*\nY1000000D01*\nG36*\nG37*\n",
         "%ADD10C,1*%\nD10*\nX9999999999Y0D03*\n", "%ADD10C,1*%\nD10*\nX1.5Y0D03*\n",
         "G55*\n", "Q1*\n", "%ADD10C,1*%\n%ADD10C,1*%\nD10*\nX0Y0D05*\n", "M02*\nX0Y0D02*\n"};
     for (size_t i = 0U; i < sizeof bodies / sizeof bodies[0]; ++i) {
@@ -464,6 +465,88 @@ static void test_probe(void)
     check(cp_gerber_probe_ring(&store, &outside, 0U) < 0.0, "hole outside of its pad");
 }
 
+/* The least width of material of a rectangle with round corners around a point. */
+static double pad_depth(double half_x, double half_y, double corner, double x, double y)
+{
+    double over_x = fabs(x) - (half_x - corner);
+    double over_y = fabs(y) - (half_y - corner);
+    double outside = hypot(fmax(over_x, 0.0), fmax(over_y, 0.0));
+    return corner - outside - fmin(fmax(over_x, over_y), 0.0);
+}
+
+/* A slot from -x -y to x y in a pad, compared with 2000 points of the slot. */
+static void slot_in_pad(const double pad[3], double x, double y, double radius)
+{
+    static const char macro[] =
+        "%%AMRoundRect*4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*1,1,$1+$1,$2,$3*1,1,$1+$1,$4,$5*"
+        "1,1,$1+$1,$6,$7*1,1,$1+$1,$8,$9*20,1,$1+$1,$2,$3,$4,$5,0*20,1,$1+$1,$4,$5,$6,$7,0*"
+        "20,1,$1+$1,$6,$7,$8,$9,0*20,1,$1+$1,$8,$9,$2,$3,0*%%\n"
+        "%%ADD10RoundRect,%.6fX%.6fX%.6fX%.6fX%.6fX%.6fX%.6fX%.6fX%.6fX0*%%\nD10*\nX0Y0D03*\n";
+    char body[1024];
+    double a = pad[0] - pad[2];
+    double b = pad[1] - pad[2];
+    double least = 1.0e9;
+    int written = snprintf(body, sizeof body, macro, pad[2], -a, b, -a, -b, a, -b, a, b);
+    check(written > 0 && (size_t)written < sizeof body && gerber_body(body), "pad with round corners");
+    for (int i = -1000; i <= 1000; ++i) {
+        double part = (double)i / 1000.0;
+        least = fmin(least, pad_depth(pad[0], pad[1], pad[2], part * x, part * y) - radius);
+    }
+    CpGerberProbe slot = {{(int32_t)lround(-x * MM), (int32_t)lround(-y * MM)},
+                          {(int32_t)lround(x * MM), (int32_t)lround(y * MM)},
+                          (int32_t)lround(radius * MM)};
+    double ring = cp_gerber_probe_ring(&store, &slot, 0U) / MM;
+    if (!near(ring, least, 0.001)) {
+        printf("  pad %g %g %g slot %g %g: ring %g, expected %g\n", pad[0], pad[1], pad[2], x, y, ring, least);
+        check(false, "ring of a slot");
+    }
+}
+
+static void test_ring(void)
+{
+    static const double pads[4][3] = {{1.1, 1.6, 0.9}, {1.1, 1.6, 0.3}, {1.5, 0.8, 0.79}, {1.0, 1.0, 0.25}};
+    for (size_t i = 0U; i < sizeof pads / sizeof pads[0]; ++i) {
+        for (int step = 0; step < 24; ++step) {
+            double angle = 3.14159265358979 * step / 24.0;
+            double reach = 0.05 * (step % 7 + 1);
+            slot_in_pad(pads[i], pads[i][0] * reach * cos(angle), pads[i][1] * reach * sin(angle), 0.2);
+        }
+        slot_in_pad(pads[i], 0.0, pads[i][1] - 0.3, 0.2);
+        slot_in_pad(pads[i], pads[i][0] - 0.3, 0.0, 0.2);
+    }
+    static const double tall[3] = {1.1, 1.6, 0.9};
+    slot_in_pad(tall, 0.0, 1.0, 0.5);
+    /* KiCad writes a turned oval as a line and two circles. */
+    check(gerber_body("%AMHorizOval*20,1,$1,$2,$3,$4,$5,0*1,1,$1,$2,$3*1,1,$1,$4,$5*%\n"
+                      "%ADD10HorizOval,2X-0.8X-0.6X0.8X0.6X0*%\nD10*\nX0Y0D03*\n"), "turned oval");
+    CpGerberProbe slot = {{-MM, -750000}, {MM, 750000}, MM / 2};
+    check(near(cp_gerber_probe_ring(&store, &slot, 0U), 250000.0, 1000.0), "ring of a turned oval");
+}
+
+/* Too many steps end each search, and the grid says so. */
+static void test_steps(void)
+{
+    CpGerberPairs pairs;
+    size_t count = 0U;
+    check(gerber_body("%ADD10C,1*%\nD10*\nX0Y0D03*\nX0Y0D03*\nX0Y0D03*\n"), "equal pads");
+    cp_gerber_grid_init(&grid);
+    check(cp_gerber_grid_build(&grid, &store, 0U, 3U, 1000) && !grid.incomplete, "grid of equal pads");
+    CpGerberProbe probe = {{0, 0}, {0, 0}, 0};
+    cp_gerber_find(&grid, &probe, 0, &hits);
+    check(hits.count == 3U && !grid.incomplete, "all equal pads");
+    grid.steps = CP_GERBER_MAX_STEPS;
+    cp_gerber_pairs_start(&pairs);
+    while (cp_gerber_pairs_next(&grid, &pairs)) {
+        count++;
+    }
+    check(count <= 3U && grid.incomplete, "pairs after the last step");
+    cp_gerber_grid_init(&grid);
+    check(cp_gerber_grid_build(&grid, &store, 0U, 3U, 1000), "second grid");
+    grid.steps = CP_GERBER_MAX_STEPS;
+    cp_gerber_find(&grid, &probe, 0, &hits);
+    check(hits.count < 3U && grid.incomplete, "search after the last step");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -481,6 +564,8 @@ int main(int argc, char **argv)
     test_table();
     test_grid();
     test_probe();
+    test_ring();
+    test_steps();
     if (failures > 0) {
         printf("%d checks failed\n", failures);
         return 1;

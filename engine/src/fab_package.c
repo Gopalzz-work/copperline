@@ -145,19 +145,37 @@ static void job_files(CpFabWork *work, int list)
     }
 }
 
+static void job_differs(CpFabWork *work, const char *difference)
+{
+    cp_fab_file_fail(&work->results, CP_FAB_LAYERS, CP_FAB_JOB_MISMATCH, "gerber_job", difference);
+}
+
+/* The first and the last copper layer are the outer layers. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void copper_row(CpFabWork *work, uint32_t row, int32_t thickness)
+{
+    bool outer = (bool)(row == 1U || row == work->stack.layers);
+    int32_t *known = outer ? &work->stack.outer : &work->stack.inner;
+    *known = row == 1U || (!outer && row == 2U) ? thickness : *known;
+    work->stack.mixed = (bool)(work->stack.mixed || *known != thickness);
+}
+
 static void job_stack(CpFabWork *work, int list)
 {
     const CpJsonTree *tree = &work->tree;
     const CpJsonNode *node = cp_json_tree_node(tree, list);
     int item = node == NULL ? CP_JSON_TREE_NONE : node->first;
+    uint32_t row = 0U;
     while (item != CP_JSON_TREE_NONE) {
         if (cp_text_is(member_text(tree, item, "Type"), "Copper")) {
-            int32_t thickness = member_length(tree, item, "Thickness");
-            bool outer = (bool)(work->stack.outer == 0);
-            work->stack.outer = outer ? thickness : work->stack.outer;
-            work->stack.inner = !outer && work->stack.inner == 0 ? thickness : work->stack.inner;
+            row++;
+            copper_row(work, row, member_length(tree, item, "Thickness"));
         }
         item = cp_json_tree_node(tree, item)->next;
+    }
+    /* A job file without a stack-up has no row. */
+    if (row > 0U && row != work->stack.layers) {
+        job_differs(work, "LayerNumber and MaterialStackup have different copper layers.");
     }
 }
 
@@ -224,6 +242,24 @@ static void one_export(CpFabWork *work)
     }
 }
 
+/* A drill file for another number of copper layers. A hole without plating
+ * always goes through the complete board. */
+static void drill_layers(CpFabWork *work)
+{
+    for (size_t i = 0U; i < work->files.count; ++i) {
+        const CpFabFile *file = &work->files.files[i];
+        CpDrillSpan span = {true, 0U, 0U};
+        if (file->role != CP_FAB_ROLE_DRILL || !cp_drill_span(file->function, &span)) {
+            continue;
+        }
+        bool complete = (bool)(span.from == 1U && (size_t)span.to == work->layer_count);
+        if ((size_t)span.to > work->layer_count || (!span.plated && !complete)) {
+            cp_fab_file_fail(&work->results, CP_FAB_LAYERS, CP_FAB_LAYER_ORDER, file->name,
+                             file->function);
+        }
+    }
+}
+
 void cp_fab_check_files(CpFabWork *work)
 {
     CpFabResults *results = &work->results;
@@ -236,7 +272,15 @@ void cp_fab_check_files(CpFabWork *work)
         duplicates(work, i);
     }
     read_job(work);
+    uint32_t layers = work->stack.layers;
     layer_sequence(work);
+    if (layers > 0U && layers < (uint32_t)work->layer_count) {
+        job_differs(work, "The package has more copper layers than LayerNumber.");
+    }
+    if (work->has_board && work->thickness > 0 && !cp_fab_board_thickness(work)) {
+        job_differs(work, "The board has another thickness.");
+    }
+    drill_layers(work);
     one_export(work);
 }
 
@@ -245,8 +289,10 @@ static bool record_file(CpFabWork *work, const CpFabJson *json, int item, bool *
 {
     char path[CP_NAME_CAP];
     char hash[CP_SHA256_CAP];
+    char role[CP_FAB_ID_CAP];
     if (!cp_fab_json_known(json, item, "path role sha256")
         || !cp_fab_json_text(json, item, "path", path, sizeof path)
+        || !cp_fab_json_text(json, item, "role", role, sizeof role)
         || !cp_fab_json_text(json, item, "sha256", hash, sizeof hash)) {
         return false;
     }
@@ -256,9 +302,14 @@ static bool record_file(CpFabWork *work, const CpFabJson *json, int item, bool *
         cp_fab_file_fail(&work->results, CP_FAB_FILES, CP_FAB_MISSING_FILE, path, "");
         return true;
     }
+    if (listed[file]) {
+        return cp_fab_json_fail(json, item, "The record lists a file two times.");
+    }
     listed[file] = true;
     if (!cp_text_is(work->files.files[file].sha256, hash)) {
         cp_fab_file_fail(&work->results, CP_FAB_RECORD, CP_FAB_HASH_MISMATCH, path, "");
+    } else if (!cp_text_is(cp_fab_role_name(work->files.files[file].role), role)) {
+        return cp_fab_json_fail(json, item, "The role of a file is not the function of its content.");
     }
     return true;
 }
@@ -279,6 +330,15 @@ static bool record_files(CpFabWork *work, const CpFabJson *json, bool *listed)
     return true;
 }
 
+static bool known_check(const char *name)
+{
+    bool known = false;
+    for (size_t i = 0U; i < (size_t)CP_FAB_CHECK_COUNT; ++i) {
+        known = (bool)(known || cp_text_is(cp_fab_check_name((CpFabCheckId)i), name));
+    }
+    return known;
+}
+
 /* Each exception names a check, a reason and its evidence. It changes no
  * result: the report counts it, and a person decides. */
 static bool record_exceptions(CpFabWork *work, const CpFabJson *json)
@@ -295,6 +355,9 @@ static bool record_exceptions(CpFabWork *work, const CpFabJson *json)
             || !cp_fab_json_text(json, item, "reason", value, sizeof value)
             || !cp_fab_json_text(json, item, "evidence", value, sizeof value)) {
             return false;
+        }
+        if (!known_check(member_text(json->tree, item, "check"))) {
+            return cp_fab_json_fail(json, item, "An exception names a check that does not exist.");
         }
         work->exceptions++;
         item = cp_json_tree_node(json->tree, item)->next;
@@ -315,7 +378,12 @@ static bool record_board(CpFabWork *work, const CpFabJson *json)
         || !cp_fab_json_text(json, board, "sha256", hash, sizeof hash)) {
         return false;
     }
-    if (work->board_sha256[0] != '\0' && !cp_text_is(work->board_sha256, hash)) {
+    if (!cp_is_hex(hash, 64U, 64U)) {
+        return cp_fab_json_fail(json, board, "sha256 must have 64 hexadecimal digits.");
+    }
+    if (!work->has_board) {
+        cp_fab_block(&work->results, CP_FAB_RECORD, CP_FAB_MISSING_INPUT, "--board");
+    } else if (!cp_text_is(work->board_sha256, hash)) {
         cp_fab_file_fail(&work->results, CP_FAB_RECORD, CP_FAB_BOARD_CHANGED, name, "");
     }
     return true;
@@ -333,8 +401,8 @@ static bool record_tools(const CpFabJson *json)
         && cp_fab_json_text(json, tools, "copperline", value, sizeof value));
 }
 
-/* A file that the record does not list is unexpected. Without a record, the
- * type of the file decides. */
+/* A file that the record does not list, and a file that no check knows. A record
+ * does not make an unknown file acceptable. */
 static void unexpected(CpFabWork *work, const bool *listed)
 {
     for (size_t i = 0U; i < work->files.count; ++i) {
@@ -342,7 +410,7 @@ static void unexpected(CpFabWork *work, const bool *listed)
         if (listed != NULL && !listed[i] && file->role != CP_FAB_ROLE_RECORD) {
             cp_fab_file_fail(&work->results, CP_FAB_RECORD, CP_FAB_NOT_IN_RECORD, file->name, "");
         }
-        if (listed == NULL && file->role == CP_FAB_ROLE_UNKNOWN && !file->unreadable) {
+        if (file->role == CP_FAB_ROLE_UNKNOWN && !file->unreadable) {
             cp_fab_file_fail(&work->results, CP_FAB_FILES, CP_FAB_UNEXPECTED_FILE, file->name, "");
         }
     }

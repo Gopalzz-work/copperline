@@ -355,9 +355,9 @@ bool cp_fab_profile_select(CpFabProfile *profile, const CpFabStack *stack)
     profile->selected = (size_t)CP_FAB_MAX_BOARDS;
     for (size_t i = 0U; i < profile->board_count; ++i) {
         const CpFabBoardClass *board = &profile->boards[i];
-        bool inner = (bool)(stack->layers <= 2U);
+        bool inner = (bool)(stack->layers <= 2U && !stack->mixed);
         for (size_t j = 0U; j < board->inner_count; ++j) {
-            inner = (bool)(inner || same_copper(board->inner[j], stack->inner));
+            inner = (bool)(inner || (!stack->mixed && same_copper(board->inner[j], stack->inner)));
         }
         if (inner && stack->layers >= board->layers_min && stack->layers <= board->layers_max
             && same_copper(board->outer, stack->outer)) {

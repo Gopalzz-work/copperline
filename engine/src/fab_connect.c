@@ -24,6 +24,26 @@ void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right)
     }
 }
 
+static bool tie_part(const CpFabWork *work, uint32_t part)
+{
+    bool found = false;
+    for (size_t i = 0U; i < work->tie_part_count && part != 0U; ++i) {
+        found = (bool)(found || work->tie_parts[i] == part);
+    }
+    return found;
+}
+
+bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right)
+{
+    const CpGerberObject *a = &work->store.objects[left];
+    const CpGerberObject *b = &work->store.objects[right];
+    if (cp_fab_root(work, left) != cp_fab_root(work, right)) {
+        return false;
+    }
+    return (bool)(a->net == b->net || a->net == 0U || b->net == 0U
+                  || tie_part(work, a->part) || tie_part(work, b->part));
+}
+
 bool cp_fab_load_gerber(CpFabWork *work, size_t file, CpGerberFile *facts)
 {
     CpGerberError error = {CP_GERBER_OK, 0U,
@@ -51,6 +71,18 @@ static void block_copper(CpFabWork *work, CpFabCode reason, const char *object)
         CP_FAB_PLATED_HOLE_TOLERANCE, CP_FAB_NPTH_HOLE_TOLERANCE};
     for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
         cp_fab_block(&work->results, checks[i], reason, object);
+    }
+}
+
+void cp_fab_check_search(CpFabWork *work)
+{
+    if (work->grid.incomplete) {
+        block_copper(work, CP_FAB_LIMIT_REACHED, "objects near each other");
+        cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_LIMIT_REACHED, "objects near each other");
+        cp_fab_block(&work->results, CP_FAB_HOLE_TO_HOLE, CP_FAB_LIMIT_REACHED, "objects near each other");
+        cp_fab_block(&work->results, CP_FAB_VIA_HOLE_TO_HOLE, CP_FAB_LIMIT_REACHED, "objects near each other");
+        cp_fab_block(&work->results, CP_FAB_SILK_CLEARANCE, CP_FAB_LIMIT_REACHED, "objects near each other");
+        cp_fab_block(&work->results, CP_FAB_OPENINGS, CP_FAB_LIMIT_REACHED, "objects near each other");
     }
 }
 
@@ -113,18 +145,16 @@ static void join_layer(CpFabWork *work, const CpFabLayer *layer)
     }
 }
 
-/* Join the objects at a probe. Return the first of them, or known when there
- * is none. */
+/* Join the objects at a probe. Return the first of them with a net, or known. */
 static uint32_t join_at(CpFabWork *work, const CpGerberProbe *probe, uint32_t known)
 {
     uint32_t first = known;
     cp_gerber_find(&work->grid, probe, (int32_t)CP_GERBER_TOUCH_NM, &work->hits);
-    if (work->hits.full) {
-        cp_fab_block(&work->results, CP_FAB_CONNECTIONS, CP_FAB_LIMIT_REACHED, "");
-    }
     for (size_t i = 0U; i < work->hits.count; ++i) {
-        first = first == CP_GERBER_NO_OBJECT ? work->hits.objects[i] : first;
-        cp_fab_join(work, first, work->hits.objects[i]);
+        uint32_t object = work->hits.objects[i];
+        first = first == CP_GERBER_NO_OBJECT ? object : first;
+        cp_fab_join(work, first, object);
+        first = work->store.objects[first].net == 0U ? object : first;
     }
     return first;
 }
@@ -151,20 +181,42 @@ static bool on_layer(const CpFabWork *work, const CpFabPoint *point, size_t laye
                   || (side > work->layer_count && layer + 1U == work->layer_count));
 }
 
+/* The netlist and the flash of a pad must have the same net. */
+static void check_point_net(CpFabWork *work, const CpFabPoint *point, uint32_t object)
+{
+    const CpGerberObject *pad = &work->store.objects[object];
+    const char *net = &work->store.names[pad->net];
+    bool none = (bool)(pad->net == 0U || cp_text_is(net, "N/C"));
+    if (pad->kind != CP_GERBER_FLASH || pad->pin == 0U
+        || (none ? point->net == 0U : cp_fab_short_net(&work->store.names[point->net], net))) {
+        return;
+    }
+    CpFabFinding finding;
+    cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_NET_DIFFERS);
+    cp_fab_point_name(work, point, finding.object);
+    cp_fab_text(finding.other, none ? "no net" : net);
+    cp_fab_place(&finding, point->at);
+    cp_fab_fail(&work->results, &finding);
+}
+
 /* Find the copper of each pad. Only a hole connects the layers of a pad, so
- * keep the first object only. */
+ * keep the first object only. Mark all of them for missing_points. */
 static void find_points(CpFabWork *work, size_t layer)
 {
     for (size_t i = 0U; i < work->netlist.count; ++i) {
         const CpFabPoint *point = &work->netlist.points[i];
-        if (work->point_objects[i] != CP_GERBER_NO_OBJECT || !on_layer(work, point, layer)) {
+        if (!on_layer(work, point, layer)) {
             continue;
         }
         CpGerberProbe probe = {point->at, point->at, (int32_t)CP_FAB_NETLIST_STEP_NM / 2};
         probe.radius = point->drill > 0 ? point->drill / 2 : probe.radius;
         cp_gerber_find(&work->grid, &probe, 0, &work->hits);
-        if (work->hits.count > 0U) {
+        if (work->hits.count > 0U && work->point_objects[i] == CP_GERBER_NO_OBJECT) {
             work->point_objects[i] = work->hits.objects[0];
+        }
+        for (size_t j = 0U; j < work->hits.count; ++j) {
+            work->matched[work->hits.objects[j]] = true;
+            check_point_net(work, point, work->hits.objects[j]);
         }
     }
 }
@@ -372,6 +424,27 @@ static void missing_copper(CpFabWork *work)
     }
 }
 
+/* A pad of a part that the netlist does not have. The connection check looks
+ * only at the pads of the netlist, so it would not see its faults. */
+static void missing_points(CpFabWork *work, const CpFabLayer *layer)
+{
+    for (size_t i = layer->first; i < layer->end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        if (object->kind == CP_GERBER_FLASH && object->pin != 0U && !work->matched[i]) {
+            CpFabFinding finding;
+            CpText text;
+            cp_fab_finding_init(&finding, CP_FAB_CONNECTIONS, CP_FAB_POINT_MISSING);
+            cp_text_init(&text, finding.object, sizeof finding.object);
+            cp_text_add(&text, &work->store.names[object->part]);
+            cp_text_add(&text, " pin ");
+            cp_text_add(&text, &work->store.names[object->pin]);
+            cp_fab_text(finding.other, cp_fab_net_name(work, (uint32_t)i));
+            cp_fab_place(&finding, object->a);
+            cp_fab_fail(&work->results, &finding);
+        }
+    }
+}
+
 static bool connect_layers(CpFabWork *work)
 {
     for (size_t i = 0U; i < work->layer_count; ++i) {
@@ -393,6 +466,7 @@ void cp_fab_connect(CpFabWork *work)
     CpFabResults *results = &work->results;
     for (size_t i = 0U; i < work->store.object_count; ++i) {
         work->parents[i] = (uint32_t)i;
+        work->matched[i] = false;
     }
     for (size_t i = 0U; i < work->drills.count; ++i) {
         work->hole_objects[i] = CP_GERBER_NO_OBJECT;
@@ -403,7 +477,8 @@ void cp_fab_connect(CpFabWork *work)
     if (!work->copper_ready) {
         return;
     }
-    work->copper_ready = connect_layers(work);
+    work->copper_ready = (bool)(connect_layers(work) && !work->grid.incomplete);
+    cp_fab_check_search(work);
     if (!work->copper_ready || !work->netlist_ready || !work->drills_ready) {
         cp_fab_block(results, CP_FAB_CONNECTIONS, CP_FAB_BLOCKED_BY_FILE,
                      work->netlist_ready ? "drill" : "netlist");
@@ -411,6 +486,10 @@ void cp_fab_connect(CpFabWork *work)
     }
     results->checks[CP_FAB_CONNECTIONS].run = true;
     missing_copper(work);
+    missing_points(work, &work->layers[0]);
+    if (work->layer_count > 1U) {
+        missing_points(work, &work->layers[work->layer_count - 1U]);
+    }
     sort_points(work);
     find_shorts(work);
     size_t pos = 0U;

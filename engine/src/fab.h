@@ -42,11 +42,14 @@ typedef struct {
     CpGerberPoint at;
     int32_t angle;
     bool bottom;
+    /* The rotation record of the part, or UINT32_MAX. */
+    uint32_t record;
 } CpFabPlaced;
 
 /* One part of the BOM. */
 typedef struct {
     uint32_t reference;
+    uint32_t value;
     uint32_t footprint;
 } CpFabBought;
 
@@ -60,6 +63,7 @@ typedef struct {
     char pin[CP_FAB_ID_CAP];
     char source[CP_FAB_TEXT_CAP];
     char evidence[CP_FAB_TEXT_CAP];
+    char reviewer[CP_FAB_TEXT_CAP];
     int32_t correction;
     int32_t pin_angle;
     bool top;
@@ -125,11 +129,17 @@ typedef struct {
     uint32_t outline_shapes[CP_FAB_MAX_OUTLINE];
     size_t outline_shape_count;
     uint64_t outline_work;
+    /* The points of all shapes and lines on both sides of the comparison. */
+    uint64_t outline_sides;
     bool outline_closed;
     CpFabLayer masks[2];
     CpFabLayer silks[2];
+    CpFabLayer pastes[2];
     CpFabTie ties[CP_FAB_MAX_TIES];
     size_t tie_count;
+    /* The names of the net ties of the board. */
+    uint32_t tie_parts[CP_FAB_MAX_TIES];
+    size_t tie_part_count;
     CpFabPlaced placed[CP_FAB_MAX_PLACED];
     size_t placed_count;
     bool placed_ready;
@@ -137,6 +147,7 @@ typedef struct {
     size_t bought_count;
     bool bought_ready;
     CpFabRotation rotations[CP_FAB_MAX_ROTATIONS];
+    char assembler[CP_FAB_TEXT_CAP];
     size_t rotation_count;
     bool has_rotations;
     CpFabProfile profile;
@@ -219,9 +230,25 @@ void cp_fab_find_ties(CpFabWork *work);
 /* Compare the parts of the board with the BOM. */
 void cp_fab_check_board_bom(CpFabWork *work);
 void cp_fab_board_name(const CpFabWork *work, CpBoardText text, char out[CP_FAB_OBJECT_CAP]);
+/* Write the name of a pad of the board, such as "U1 pin 3". */
+void cp_fab_pad_name(const CpFabWork *work, uint32_t pad, char out[CP_FAB_OBJECT_CAP]);
+/* The name of the reference in the store. A new name is not in a file. */
+uint32_t cp_fab_reference(CpFabWork *work, const CpBoardFootprint *part,
+                          char name[CP_FAB_OBJECT_CAP]);
 /* A position of the board in the Gerber and drill files. */
 CpGerberPoint cp_fab_to_gerber(CpBoardPoint origin, CpBoardPoint point);
 void cp_fab_check_copper(CpFabWork *work);
+/* The board has the same thickness as the job file, or it does not give one. */
+bool cp_fab_board_thickness(const CpFabWork *work);
+/* A name of the netlist is this complete name of a net. */
+bool cp_fab_short_net(const char *netlist, const char *board);
+/* The net of an object in a Gerber file is this net of the board. */
+bool cp_fab_same_net(const CpFabWork *work, uint32_t object, CpBoardText net);
+/* Compare the outline of a pad with a flash of a Gerber file. */
+bool cp_fab_same_pad(const CpFabWork *work, const CpBoardCopper *copper, double angle,
+                     uint32_t object);
+/* Compare the mask and paste openings with the pads and vias of the board. */
+void cp_fab_check_openings(CpFabWork *work);
 /* Compare the holes of the pads and vias with the drill files. */
 void cp_fab_check_board_holes(CpFabWork *work);
 /* Compare the outline of the board with the outline file. */
@@ -243,6 +270,8 @@ bool cp_fab_placement_file(CpFabWork *work, const char *path, CpError *error);
 /* Write the parts with their reviewed corrections to a new CSV file. */
 bool cp_fab_placement_write(CpFabWork *work, const char *path, CpError *error);
 void cp_fab_check_bom(CpFabWork *work);
+/* Compare a footprint name with a name that has no library. */
+bool cp_fab_same_footprint(const char *bom, const char *placement);
 
 /* Helpers of the steps. */
 size_t cp_fab_placed_find(const CpFabWork *work, uint32_t reference);
@@ -272,6 +301,12 @@ void cp_fab_point_name(const CpFabWork *work, const CpFabPoint *point,
                        char out[CP_FAB_OBJECT_CAP]);
 uint32_t cp_fab_root(CpFabWork *work, uint32_t object);
 void cp_fab_join(CpFabWork *work, uint32_t left, uint32_t right);
+/* Two objects of one layer that need no clearance: they are connected and have
+ * one net, or one of them belongs to a net tie. */
+bool cp_fab_one_net(CpFabWork *work, uint32_t left, uint32_t right);
+/* The search for near objects reached its limit. No check of the copper is
+ * then complete. */
+void cp_fab_check_search(CpFabWork *work);
 /* Read one Gerber file of the package behind the objects in the store. */
 bool cp_fab_load_gerber(CpFabWork *work, size_t file, CpGerberFile *facts);
 

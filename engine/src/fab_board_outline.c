@@ -11,8 +11,8 @@ enum {
     MAX_SAMPLES = 5000
 };
 
-/* The most comparisons of a point with a line. It is about two seconds. */
-#define MAX_WORK 1000000000ULL
+/* The most comparisons of a point with a side of a shape. It is a few seconds. */
+#define MAX_WORK 500000000ULL
 
 /* The two sides of the comparison. */
 typedef enum {
@@ -162,7 +162,7 @@ static bool follow(CpFabWork *work, const Line *line, Side side)
         double x = (double)line->a.x + part * ((double)line->b.x - (double)line->a.x);
         double y = (double)line->a.y + part * ((double)line->b.y - (double)line->a.y);
         CpGerberPoint at = {(int32_t)lround(x), (int32_t)lround(y)};
-        work->outline_work += work->outline_shape_count + (work->outline.end - work->outline.first);
+        work->outline_work += work->outline_sides;
         if (work->outline_work > MAX_WORK) {
             cp_fab_block(&work->results, CP_FAB_OUTLINE, CP_FAB_LIMIT_REACHED, "outline");
             return false;
@@ -253,6 +253,7 @@ static bool find_shapes(CpFabWork *work, CpBoardLayer edge)
 {
     work->outline_shape_count = 0U;
     work->outline_work = 0U;
+    work->outline_sides = 0U;
     for (uint32_t i = 0U; i < work->board.counts.shapes; ++i) {
         if (work->board.shapes[i].layer != edge) {
             continue;
@@ -262,6 +263,11 @@ static bool find_shapes(CpFabWork *work, CpBoardLayer edge)
         }
         work->outline_shapes[work->outline_shape_count] = i;
         work->outline_shape_count++;
+        work->outline_sides += (uint64_t)work->board.shapes[i].point_count + 1U;
+    }
+    for (size_t i = work->outline.first; i < work->outline.end; ++i) {
+        const CpGerberObject *object = &work->store.objects[i];
+        work->outline_sides += object->shapes == 0U ? 1U : work->store.shapes[object->shape].count;
     }
     return true;
 }

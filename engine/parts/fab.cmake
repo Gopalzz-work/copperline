@@ -16,7 +16,9 @@ copperline_part(fab
     engine/src/fab_limits.c
     engine/src/fab_netlist.c
     engine/src/fab_outline.c
+    engine/src/fab_openings.c
     engine/src/fab_package.c
+    engine/src/fab_pads.c
     engine/src/fab_parts.c
     engine/src/fab_place.c
     engine/src/fab_placement.c
@@ -77,6 +79,15 @@ copperline_part(fab
   CASE installed_fab_package
     SCRIPT engine/tests/case_fab_package.cmake
     TIMEOUT 120
+  CASE installed_fab_board
+    SCRIPT engine/tests/case_fab_board.cmake
+    TIMEOUT 60
+  CASE installed_fab_pads
+    SCRIPT engine/tests/case_fab_pads.cmake
+    TIMEOUT 60
+  CASE installed_fab_faults
+    SCRIPT engine/tests/case_fab_faults.cmake
+    TIMEOUT 60
   CASE installed_fab_documents
     SCRIPT engine/tests/case_fab_documents.cmake
     TIMEOUT 60

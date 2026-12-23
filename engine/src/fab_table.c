@@ -85,6 +85,13 @@ CpFabRowStatus cp_fab_table_next(CpFabTable *table, CpFabRow *row)
     return CP_FAB_ROW_BAD;
 }
 
+const char *cp_fab_row_problem(const CpFabTable *table)
+{
+    return table->pos > 0U && table->text[table->pos - 1U] == '"'
+        ? "A cell has text after its quote. KiCad does not double a quote in a value, so remove the quote from the value of the part."
+        : "A row of the table is not valid.";
+}
+
 size_t cp_fab_column(const CpFabRow *header, const char *name, const char *other)
 {
     for (size_t i = 0U; i < header->count; ++i) {

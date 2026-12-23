@@ -32,6 +32,8 @@ void cp_fab_table_init(CpFabTable *table, const char *text, size_t len);
 /* Read the next row that is not empty. A quote that is not closed, a cell that
  * is too long and too many columns give CP_FAB_ROW_BAD. */
 CpFabRowStatus cp_fab_table_next(CpFabTable *table, CpFabRow *row);
+/* The reason of CP_FAB_ROW_BAD. */
+const char *cp_fab_row_problem(const CpFabTable *table);
 /* The column with one of two names, or CP_FAB_MAX_COLUMNS. */
 size_t cp_fab_column(const CpFabRow *header, const char *name, const char *other);
 

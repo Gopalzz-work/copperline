@@ -3,8 +3,6 @@
 #include <math.h>
 
 enum {
-    /* A pad of a macro can have rounded points. */
-    PAD_STEP_NM = 2000,
     ARC_STEP_NM = 1000
 };
 
@@ -82,27 +80,38 @@ static bool same_key(const Key *left, const Key *right)
     return same;
 }
 
-static void fill_table(const Compare *c)
+static bool insert_object(CpFabWork *work, uint32_t object)
+{
+    Key key = object_key(work, &work->store.objects[object]);
+    size_t slot = hash_key(&key);
+    while (work->slots[slot] != CP_GERBER_NO_OBJECT) {
+        slot = (slot + 1U) % (size_t)CP_FAB_SLOTS;
+        if (!cp_gerber_step(&work->grid, 1U)) {
+            return false;
+        }
+    }
+    work->slots[slot] = object;
+    return true;
+}
+
+static bool fill_table(const Compare *c)
 {
     CpFabWork *work = c->work;
+    bool ok = true;
     for (size_t i = 0U; i < (size_t)CP_FAB_SLOTS; ++i) {
         work->slots[i] = CP_GERBER_NO_OBJECT;
     }
-    for (size_t i = c->layer->first; i < c->layer->end; ++i) {
-        Key key = object_key(work, &work->store.objects[i]);
-        size_t slot = hash_key(&key);
+    for (size_t i = c->layer->first; i < c->layer->end && ok; ++i) {
         work->matched[i] = false;
-        while (work->slots[slot] != CP_GERBER_NO_OBJECT) {
-            slot = (slot + 1U) % (size_t)CP_FAB_SLOTS;
-        }
-        work->slots[slot] = (uint32_t)i;
+        ok = insert_object(work, (uint32_t)i);
     }
+    return ok;
 }
 
 /* The next object with this key. The table is at most half full. */
 static uint32_t next_object(const Compare *c, const Key *key, size_t *slot)
 {
-    while (c->work->slots[*slot] != CP_GERBER_NO_OBJECT) {
+    while (c->work->slots[*slot] != CP_GERBER_NO_OBJECT && cp_gerber_step(&c->work->grid, 1U)) {
         uint32_t object = c->work->slots[*slot];
         Key other = object_key(c->work, &c->work->store.objects[object]);
         *slot = (*slot + 1U) % (size_t)CP_FAB_SLOTS;
@@ -116,6 +125,9 @@ static uint32_t next_object(const Compare *c, const Key *key, size_t *slot)
 static void differs(const Compare *c, CpFabCode code, CpBoardPoint at, const char *object)
 {
     CpFabFinding finding;
+    if (c->work->grid.incomplete) {
+        return;
+    }
     cp_fab_finding_init(&finding, CP_FAB_COPPER, code);
     cp_fab_text(finding.object, object[0] == '\0' ? "no net" : object);
     cp_fab_text(finding.other, c->work->files.files[c->layer->file].name);
@@ -130,6 +142,16 @@ static bool close_to(int64_t left, int64_t right, int64_t step)
 {
     int64_t difference = left - right;
     return (bool)(difference <= step && difference >= -step);
+}
+
+/* Two copper objects can have the right form and be in another net. */
+static void check_net(const Compare *c, uint32_t object, CpBoardText net, CpBoardPoint at)
+{
+    if (!cp_fab_same_net(c->work, object, net)) {
+        char name[CP_FAB_OBJECT_CAP];
+        cp_fab_board_name(c->work, net, name);
+        differs(c, CP_FAB_NET_DIFFERS, at, name);
+    }
 }
 
 static bool same_track(const Compare *c, const CpBoardSegment *track, uint32_t object)
@@ -159,6 +181,7 @@ static bool track_in_file(const Compare *c, const CpBoardSegment *track)
         if (same_track(c, track, object)) {
             c->work->matched[object] = true;
             found = true;
+            check_net(c, object, track->net_name, track->start);
         }
         object = next_object(c, &key, &slot);
     }
@@ -216,6 +239,7 @@ static void compare_fill(const Compare *c, const CpBoardZone *zone, const CpBoar
         if (same_points(c, polygon, object)) {
             work->matched[object] = true;
             found = true;
+            check_net(c, object, zone->net_name, first);
         }
         object = next_object(c, &key, &slot);
     }
@@ -244,74 +268,13 @@ static void compare_zones(const Compare *c)
     }
 }
 
-/* Half the width and height of a rotated pad. exact is false for an outline
- * where the result is only a limit. */
-typedef struct {
-    int64_t x;
-    int64_t y;
-    bool exact;
-} Extent;
-
-static Extent pad_extent(const CpBoardCopper *copper, double angle)
-{
-    double turn = angle * 3.14159265358979323846 / 180.0;
-    double across = fabs(cos(turn));
-    double along = fabs(sin(turn));
-    double width = (double)copper->size.x / 2.0;
-    double height = (double)copper->size.y / 2.0;
-    double least = fmin(width, height);
-    double radius = 0.0;
-    if (copper->outline == CP_BOARD_OUTLINE_CIRCLE || copper->outline == CP_BOARD_OUTLINE_OVAL) {
-        radius = least;
-    } else if (copper->outline == CP_BOARD_OUTLINE_ROUNDRECT) {
-        radius = 2.0 * least * copper->round_ratio;
-    }
-    if (copper->outline == CP_BOARD_OUTLINE_TRAPEZOID || copper->outline == CP_BOARD_OUTLINE_CUSTOM) {
-        const CpBoardBox *box = &copper->box;
-        int64_t left = (int64_t)copper->center.x - box->min.x;
-        int64_t right = (int64_t)box->max.x - copper->center.x;
-        int64_t top = (int64_t)copper->center.y - box->min.y;
-        int64_t bottom = (int64_t)box->max.y - copper->center.y;
-        Extent limit = {left > right ? left : right, top > bottom ? top : bottom, false};
-        return limit;
-    }
-    Extent extent = {
-        llround((width - radius) * across + (height - radius) * along + radius),
-        llround((width - radius) * along + (height - radius) * across + radius),
-        (bool)(copper->chamfer == 0U)};
-    return extent;
-}
-
-/* Compare the size of a flash with a pad of the board. */
-static bool same_size(const Compare *c, const Extent *extent, uint32_t object)
-{
-    const CpGerberStore *store = &c->work->store;
-    const CpGerberObject *flash = &store->objects[object];
-    int64_t x = 0;
-    int64_t y = 0;
-    for (uint32_t s = 0U; s < flash->shapes; ++s) {
-        const CpGerberShape *shape = &store->shapes[flash->shape + s];
-        int64_t left = (int64_t)flash->a.x - shape->box.left + shape->radius;
-        int64_t right = (int64_t)shape->box.right - flash->a.x + shape->radius;
-        int64_t bottom = (int64_t)flash->a.y - shape->box.bottom + shape->radius;
-        int64_t top = (int64_t)shape->box.top - flash->a.y + shape->radius;
-        x = left > x ? left : x;
-        x = right > x ? right : x;
-        y = bottom > y ? bottom : y;
-        y = top > y ? top : y;
-    }
-    if (!extent->exact) {
-        return (bool)(x > 0 && y > 0 && x <= extent->x + PAD_STEP_NM && y <= extent->y + PAD_STEP_NM);
-    }
-    return (bool)(close_to(x, extent->x, PAD_STEP_NM) && close_to(y, extent->y, PAD_STEP_NM));
-}
-
 /* A pad or via of the board, and its name and position for the report. */
 typedef struct {
     CpBoardRef ref;
     CpBoardPoint position;
     double angle;
     const char *name;
+    CpBoardText net;
 } Pad;
 
 static void compare_pad(const Compare *c, const Pad *pad)
@@ -322,16 +285,16 @@ static void compare_pad(const Compare *c, const Pad *pad)
     if (state == CP_BOARD_COPPER_NONE || copper == NULL) {
         return;
     }
-    Extent extent = pad_extent(copper, pad->angle);
     CpGerberPoint at = to_gerber(c, copper->center);
     Key key = {{at.x, at.y, 0, 0, -1}};
     size_t slot = hash_key(&key);
     uint32_t object = next_object(c, &key, &slot);
     bool found = false;
     while (object != CP_GERBER_NO_OBJECT) {
-        if (same_size(c, &extent, object)) {
+        if (cp_fab_same_pad(work, copper, pad->angle, object)) {
             work->matched[object] = true;
             found = true;
+            check_net(c, object, pad->net, pad->position);
         }
         object = next_object(c, &key, &slot);
     }
@@ -349,25 +312,15 @@ static void compare_pads(const Compare *c)
     char name[CP_FAB_OBJECT_CAP];
     for (uint32_t i = 0U; i < board->counts.vias; ++i) {
         CpBoardRef ref = {CP_BOARD_KIND_VIA, i};
-        Pad pad = {ref, board->vias[i].position, 0.0, name};
+        Pad pad = {ref, board->vias[i].position, 0.0, name, board->vias[i].net_name};
         cp_fab_board_name(work, board->vias[i].net_name, name);
         compare_pad(c, &pad);
     }
     for (uint32_t i = 0U; i < board->counts.pads; ++i) {
         const CpBoardPad *record = &board->pads[i];
         CpBoardRef ref = {CP_BOARD_KIND_PAD, i};
-        Pad pad = {ref, record->position, record->angle, name};
-        char part[CP_FAB_OBJECT_CAP] = {0};
-        char number[CP_FAB_OBJECT_CAP];
-        CpText text;
-        if (record->footprint != CP_BOARD_NONE) {
-            cp_fab_board_name(work, board->footprints[record->footprint].reference, part);
-        }
-        cp_fab_board_name(work, record->number, number);
-        cp_text_init(&text, name, sizeof name);
-        cp_text_add(&text, part);
-        cp_text_add(&text, " pin ");
-        cp_text_add(&text, number);
+        Pad pad = {ref, record->position, record->angle, name, record->net_name};
+        cp_fab_pad_name(work, i, name);
         compare_pad(c, &pad);
     }
 }
@@ -390,6 +343,10 @@ static bool has_drawings(const CpFabWork *work, CpBoardLayer row)
 static void compare_rest(const Compare *c)
 {
     CpFabWork *work = c->work;
+    if (c->drawings) {
+        cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_COPPER_GRAPHICS,
+                     work->files.files[c->layer->file].name);
+    }
     for (size_t i = c->layer->first; i < c->layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         cp_fab_count(work, CP_FAB_COPPER, 1U);
@@ -397,8 +354,6 @@ static void compare_rest(const Compare *c)
             continue;
         }
         if (c->drawings) {
-            cp_fab_block(&work->results, CP_FAB_COPPER, CP_FAB_COPPER_GRAPHICS,
-                         work->files.files[c->layer->file].name);
             return;
         }
         CpBoardPoint at = {object->a.x + work->origin.x, work->origin.y - object->a.y};
@@ -478,10 +433,11 @@ static void find_origin(CpFabWork *work)
 {
     Compare c = {work, NULL, 0U, false};
     size_t best = 0U;
-    for (size_t i = 0U; i < work->layer_count && best == 0U; ++i) {
+    bool filled = true;
+    for (size_t i = 0U; i < work->layer_count && best == 0U && filled; ++i) {
         c.layer = &work->layers[i];
         c.row = (CpBoardLayer)i;
-        fill_table(&c);
+        filled = fill_table(&c);
         CpBoardPoint zero = {0, 0};
         CpBoardPoint corner = corner_origin(&c);
         size_t score = origin_score(&c, corner);
@@ -513,7 +469,9 @@ static void compare_layers(CpFabWork *work)
         c.layer = &work->layers[i];
         c.row = (CpBoardLayer)i;
         c.drawings = has_drawings(work, c.row);
-        fill_table(&c);
+        if (!fill_table(&c)) {
+            return;
+        }
         compare_tracks(&c);
         compare_zones(&c);
         compare_pads(&c);
@@ -557,6 +515,11 @@ void cp_fab_check_copper(CpFabWork *work)
     cp_fab_count(work, CP_FAB_COPPER, 0U);
     find_origin(work);
     compare_layers(work);
+    if (work->grid.incomplete) {
+        cp_fab_check_search(work);
+        block(work, CP_FAB_LIMIT_REACHED, "copper");
+        return;
+    }
     cp_fab_check_board_holes(work);
     cp_fab_check_board_outline(work);
 }

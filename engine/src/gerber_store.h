@@ -13,6 +13,8 @@ enum {
     CP_GERBER_MAX_OBJECTS = 524288,
     CP_GERBER_NAME_BYTES = 4194304,
     CP_GERBER_NAME_SLOTS = 131072,
+    /* Names with the same slot are searched one after the other. */
+    CP_GERBER_NAME_STEPS = 4096,
     CP_GERBER_MAX_NM = 1000000000,
     /* A circle becomes a polygon that differs by at most this distance. */
     CP_GERBER_ARC_ERROR_NM = 250,

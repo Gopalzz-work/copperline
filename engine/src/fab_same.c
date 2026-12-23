@@ -1,11 +1,12 @@
 #include "fab.h"
 #include "text.h"
 
-/* Parts of lines that KiCad writes with the time of the export. Such a line is
- * left out of the comparison. */
+/* The starts of the lines where KiCad writes the time of the export. Only the
+ * time in such a line is left out of the comparison. */
 static const char *const dates[] = {
-    "TF.CreationDate,", "G04 Created by KiCad", "; DRILL file", "\"CreationDate\"",
-    "/CreationDate", "/ModDate", "FILE_NAME("};
+    "%TF.CreationDate,", "; #@! TF.CreationDate,", "G04 #@! TF.CreationDate,",
+    "G04 Created by KiCad", "; DRILL file", "\"CreationDate\"", "/CreationDate", "/ModDate",
+    "FILE_NAME("};
 
 static bool starts_with(const char *line, size_t len, const char *word)
 {
@@ -16,24 +17,77 @@ static bool starts_with(const char *line, size_t len, const char *word)
     return (bool)(word[i] == '\0');
 }
 
-static bool date_at(const char *line, size_t len)
+static bool has_date(const char *line, size_t len)
 {
+    size_t start = 0U;
+    while (start < len && (line[start] == ' ' || line[start] == '\t')) {
+        start++;
+    }
     for (size_t i = 0U; i < sizeof dates / sizeof dates[0]; ++i) {
-        if (starts_with(line, len, dates[i])) {
+        if (starts_with(line + start, len - start, dates[i])) {
             return true;
         }
     }
     return false;
 }
 
-static bool has_date(const char *line, size_t len)
+static bool is_one_of(char c, const char *letters)
+{
+    size_t i = 0U;
+    while (letters[i] != '\0' && letters[i] != c) {
+        i++;
+    }
+    return (bool)(letters[i] != '\0');
+}
+
+/* Go over count digits. Return false when there are fewer. */
+static bool digits(const char *text, size_t len, size_t *pos, size_t count)
+{
+    size_t i = 0U;
+    while (i < count && *pos < len && is_one_of(text[*pos], "0123456789")) {
+        (*pos)++;
+        i++;
+    }
+    return (bool)(i == count);
+}
+
+/* The length of a time such as 2026-12-23T09:08:49+00:00, or 0. The PDF format
+ * has other characters between the numbers, or none. */
+static size_t time_length(const char *text, size_t len)
+{
+    size_t pos = 0U;
+    bool ok = digits(text, len, &pos, 4U);
+    for (size_t i = 0U; i < 5U && ok; ++i) {
+        pos += pos < len && is_one_of(text[pos], "-:T ") ? 1U : 0U;
+        ok = digits(text, len, &pos, 2U);
+    }
+    if (!ok) {
+        return 0U;
+    }
+    if (pos < len && is_one_of(text[pos], "+-")) {
+        size_t zone = pos + 1U;
+        bool hours = digits(text, len, &zone, 2U);
+        zone += hours && zone < len && is_one_of(text[zone], ":'") ? 1U : 0U;
+        pos = hours && digits(text, len, &zone, 2U) ? zone : pos;
+    } else {
+        pos += pos < len && text[pos] == 'Z' ? 1U : 0U;
+    }
+    return pos;
+}
+
+/* Add a line to the hash without its first time. */
+static void hash_dated(CpSha256 *hash, const char *line, size_t len)
 {
     for (size_t i = 0U; i < len; ++i) {
-        if (date_at(line + i, len - i)) {
-            return true;
+        size_t time = time_length(line + i, len - i);
+        if (time > 0U) {
+            cp_sha256_update(hash, line, i);
+            cp_sha256_update(hash, "<time>", 6U);
+            cp_sha256_update(hash, line + i + time, len - i - time);
+            return;
         }
     }
-    return false;
+    cp_sha256_update(hash, line, len);
 }
 
 static bool content_hash(CpFabWork *work, size_t file, char out[CP_SHA256_CAP])
@@ -51,7 +105,9 @@ static bool content_hash(CpFabWork *work, size_t file, char out[CP_SHA256_CAP])
             pos++;
         }
         pos += pos < len ? 1U : 0U;
-        if (!has_date(&work->text[start], pos - start)) {
+        if (has_date(&work->text[start], pos - start)) {
+            hash_dated(&hash, &work->text[start], pos - start);
+        } else {
             cp_sha256_update(&hash, &work->text[start], pos - start);
         }
     }

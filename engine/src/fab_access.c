@@ -137,6 +137,7 @@ bool cp_fab_check_access(CpFabWork *work, const char *path, CpError *error)
         || !check_side(work, &json, list, 1U, diameter.value, found)) {
         return false;
     }
+    cp_fab_check_search(work);
     /* Without one of the files, a net can have access that is not known. */
     bool known = (bool)(work->copper_ready
         && work->results.checks[CP_FAB_TEST_ACCESS].reason == CP_FAB_CODE_NONE);

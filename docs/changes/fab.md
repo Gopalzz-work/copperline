@@ -2,7 +2,7 @@
 
 ## Added
 
-- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
+- Added `copperline check package`. It reads the Gerber X2, drill, netlist, placement and BOM files of a board again and compares them with each other, with the board and with the limits of the fabricator. It also compares the openings of the mask and the paste, the nets, and the parts that are not fitted. It finds a missing, old, exchanged or changed file by name. [Issue #71](https://github.com/Gopalzz-work/copperline/issues/71).
 - Added the profile `profiles/fab-jlcpcb.json` for JLCPCB FR-4 boards, and custom profiles for other fabricators. A limit without a value is NOT CHECKED. No value comes from another profile.
 - Added rotation records with a review by a person, and `copperline export placement`, which corrects only the parts with a reviewed record.
 - Added `copperline check same-package`, `check fab-profile` and `check rotations`.
@@ -25,7 +25,7 @@ The export of the package with its record, and the proof of the ERC, DRC, unrout
 
 Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the Power of Ten rules and the CERT C and MISRA C guidance of the project. It is a review by an agent and does not establish compliance.
 
-### One static object of 205 MiB
+### One static object of 208 MiB
 
 - **Rule:** no dynamic memory (Power of Ten rule 3).
 - **Decision:** `CpFabWork` in `fab_cli.c` is one static object. A demo board of KiCad has 26,000 copper objects, and the limits permit 524,288 objects with 4,194,304 points.
@@ -36,10 +36,11 @@ Reviewed files: `gerber_*.c`, `drill_read.c` and `fab_*.c`. The review used the 
 
 | Subject | Review result |
 | --- | --- |
-| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. The search for connected copper and the hash table are bounded by the number of objects. The outline comparison has a budget and then gives `limit_reached`. |
+| Recursion and loops | No recursion. Macro expressions use a stack of fixed size. Many objects at one place can need the square of their number, so all searches of one check share a limit of 1,000,000,000 steps. The outline comparison has its own limit. After a limit, the checks give `limit_reached` and never a pass. |
+| Assertions | The code has no assertions (Power of Ten rule 5). Each function returns an error for wrong input instead, and the tests give these errors. |
 | Integer safety | Coordinates are at most 1 m, and all differences and products use 64 bits or `double`. A number with too many digits is refused. |
 | Floating point | Distances use `double`. A value fails only when it is more than 0.001 mm out of a limit, which is much more than the rounding error. |
-| Pointers and strings | Readers use offsets into one buffer with a known length. Fuzzing and all truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
+| Pointers and strings | Readers use offsets into one buffer with a known length. The readers of the Gerber, drill, netlist, CSV and profile files were fuzzed. The comparison of a package was not fuzzed. All truncated lengths of the fixtures ran with the address and undefined behaviour sanitizers. |
 | Files | The check only reads. `export placement` creates a new file through the existing directory-handle functions and never replaces one. |
 | Untrusted input | A package can come from another person. Each fixed limit gives a failure or NOT CHECKED, never a pass. |
 

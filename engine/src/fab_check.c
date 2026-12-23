@@ -55,7 +55,7 @@ static void select_board(CpFabWork *work)
     cp_text_uint(&text, (unsigned long long)(work->stack.outer / 1000));
     cp_text_add(&text, " um, inner ");
     cp_text_uint(&text, (unsigned long long)(work->stack.inner / 1000));
-    cp_text_add(&text, " um");
+    cp_text_add(&text, work->stack.mixed ? " um, and other copper" : " um");
     for (size_t i = (size_t)CP_FAB_BOARD_LENGTH; i < (size_t)CP_FAB_CHECK_COUNT; ++i) {
         cp_fab_block(&work->results, (CpFabCheckId)i, CP_FAB_MISSING_LIMIT, stack);
     }
@@ -82,9 +82,11 @@ static bool run(CpFabWork *work, const CpFabInputs *inputs, CpError *error)
 {
     cp_fab_results_init(&work->results);
     cp_gerber_store_init(&work->store);
+    cp_gerber_grid_init(&work->grid);
     work->stack.layers = 0U;
     work->stack.outer = 0;
     work->stack.inner = 0;
+    work->stack.mixed = false;
     work->thickness = 0;
     work->job_project[0] = '\0';
     work->exceptions = 0U;
@@ -101,6 +103,7 @@ static bool run(CpFabWork *work, const CpFabInputs *inputs, CpError *error)
     select_board(work);
     check_copper(work);
     cp_fab_check_copper(work);
+    cp_fab_check_openings(work);
     cp_fab_read_placement(work);
     cp_fab_read_bom(work);
     cp_fab_check_placement(work);
@@ -108,7 +111,9 @@ static bool run(CpFabWork *work, const CpFabInputs *inputs, CpError *error)
     cp_fab_check_board_bom(work);
     cp_fab_check_rotation(work);
     cp_fab_block(&work->results, CP_FAB_KICAD, CP_FAB_NO_KICAD_PROOF, "");
-    return cp_fab_check_access(work, inputs->access, error);
+    bool ok = cp_fab_check_access(work, inputs->access, error);
+    cp_fab_check_search(work);
+    return ok;
 }
 
 /* Give each position in the coordinates of the board. */

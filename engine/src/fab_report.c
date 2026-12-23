@@ -269,6 +269,7 @@ bool cp_fab_rotation_report(const CpFabWork *work, CpSink *sink)
     cp_json_write_object(&w, NULL);
     cp_json_write_text(&w, "schema", "copperline.rotation-check.v1");
     cp_json_write_bool(&w, "ok", cp_fab_rotations_reviewed(work));
+    cp_json_write_text(&w, "assembler", work->assembler);
     cp_json_write_array(&w, "records");
     for (size_t i = 0U; i < work->rotation_count; ++i) {
         const CpFabRotation *record = &work->rotations[i];
@@ -277,6 +278,7 @@ bool cp_fab_rotation_report(const CpFabWork *work, CpSink *sink)
         cp_json_write_optional(&w, "value", record->value);
         cp_json_write_text(&w, "side", record->top ? "top" : "bottom");
         cp_json_write_bool(&w, "reviewed", record->reviewed);
+        cp_json_write_optional(&w, "reviewer", record->reviewer);
         /* A person who agrees with the record puts this digest in its review. */
         cp_json_write_text(&w, "digest", record->digest);
         cp_json_write_end(&w);

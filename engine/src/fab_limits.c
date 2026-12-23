@@ -4,7 +4,7 @@
 
 enum {
     /* A stack-up of KiCad has the sum of its layers, for example 1.6003 mm. */
-    THICKNESS_STEP_NM = 50000
+    THICKNESS_STEP_NM = 10000
 };
 
 void cp_fab_count(CpFabWork *work, CpFabCheckId check, size_t count)
@@ -176,6 +176,12 @@ void cp_fab_check_sizes(CpFabWork *work)
     for (size_t i = 0U; i < work->layer_count; ++i) {
         copper_sizes(work, &work->layers[i]);
     }
+    /* A file can have vias but not say which pads they have. */
+    for (size_t i = 0U; i < work->drills.count; ++i) {
+        if (work->drills.holes[i].via && work->results.checks[CP_FAB_VIA_DIAMETER].examined == 0U) {
+            cp_fab_block(&work->results, CP_FAB_VIA_DIAMETER, CP_FAB_NOTHING_EXAMINED, "via pads");
+        }
+    }
     if (work->thickness > 0) {
         CpFabMeasure measure = {CP_FAB_BOARD_THICKNESS, work->thickness, {0, 0}, "board", ""};
         cp_fab_count(work, CP_FAB_BOARD_THICKNESS, 1U);
@@ -221,7 +227,8 @@ static void hole_pairs(CpFabWork *work, size_t index, int64_t window)
     int64_t x = cp_fab_hole_middle(hole).x;
     for (size_t i = index + 1U; i < work->drills.count; ++i) {
         const CpDrillHole *other = &work->drills.holes[work->hole_order[i]];
-        if ((int64_t)cp_fab_hole_middle(other).x - x > window) {
+        if ((int64_t)cp_fab_hole_middle(other).x - x > window
+            || !cp_gerber_step(&work->grid, 1U)) {
             return;
         }
         hole_pair(work, hole, other);
@@ -238,6 +245,7 @@ void cp_fab_check_hole_pairs(CpFabWork *work)
         hole_pairs(work, i, window);
     }
     size_t holes = work->drills.count - vias;
+    cp_fab_check_search(work);
     bool one = (bool)(work->drills.count < 2U);
     cp_fab_count(work, CP_FAB_VIA_HOLE_TO_HOLE, one ? 0U : vias);
     cp_fab_count(work, CP_FAB_HOLE_TO_HOLE, holes < 2U ? 0U : holes);

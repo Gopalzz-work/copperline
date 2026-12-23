@@ -32,6 +32,26 @@ function(cp_fab_change path old new)
   file(WRITE "${path}" "${text}")
 endfunction()
 
+# Add the text to the end of a Gerber file, before M02.
+function(cp_fab_draw path text)
+  cp_fab_change("${path}" "M02*" "${text}M02*")
+endfunction()
+
+# Write a record that agrees with the changed files and the board.
+function(cp_fab_new_record path board)
+  file(READ "${fab_fixture}/mini/copperline-package.json" record)
+  file(SHA256 "${board}" hash)
+  string(JSON record SET "${record}" "board" "sha256" "\"${hash}\"")
+  string(JSON count LENGTH "${record}" "files")
+  math(EXPR last "${count}-1")
+  foreach(i RANGE ${last})
+    string(JSON name GET "${record}" "files" ${i} "path")
+    file(SHA256 "${path}/${name}" hash)
+    string(JSON record SET "${record}" "files" ${i} "sha256" "\"${hash}\"")
+  endforeach()
+  file(WRITE "${path}/copperline-package.json" "${record}")
+endfunction()
+
 # Run a command and compare its exit code. The report goes to report.
 function(cp_fab_run expected label)
   cp_run_no_cli("${base}/empty" "${base}/cwd" out err res ${ARGN})

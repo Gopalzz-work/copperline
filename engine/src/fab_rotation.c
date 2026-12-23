@@ -27,10 +27,12 @@ static void hash_line(uint64_t *hash, const char *text)
     cp_hash_fnv1a_text(hash, "\n");
 }
 
-/* The digest of the content that a person reviews. */
-static bool rotation_digest(CpFabRotation *record)
+/* The digest of the content that a person reviews. The zero position of a part
+ * is a choice of the assembler. */
+static bool rotation_digest(const char *assembler, CpFabRotation *record)
 {
     uint64_t hash = 14695981039346656037ULL;
+    hash_line(&hash, assembler);
     hash_line(&hash, record->footprint);
     hash_line(&hash, record->value);
     hash_line(&hash, record->top ? "top" : "");
@@ -77,16 +79,16 @@ static bool read_choice(const CpFabJson *json, int item, const char *key, const 
 /* A record without a review is valid, but it is not used. */
 static bool read_review(const CpFabJson *json, int item, CpFabRotation *record)
 {
-    char reviewer[CP_FAB_TEXT_CAP];
     char date[CP_FAB_DATE_CAP];
     char digest[CP_FAB_ID_CAP];
     int review = cp_json_tree_member(json->tree, item, "review");
     record->reviewed = false;
+    record->reviewer[0] = '\0';
     if (review == CP_JSON_TREE_NONE) {
         return true;
     }
     if (!cp_fab_json_known(json, review, "reviewer date digest")
-        || !cp_fab_json_text(json, review, "reviewer", reviewer, sizeof reviewer)
+        || !cp_fab_json_text(json, review, "reviewer", record->reviewer, sizeof record->reviewer)
         || !cp_fab_json_text(json, review, "date", date, sizeof date)
         || !cp_fab_json_text(json, review, "digest", digest, sizeof digest)) {
         return false;
@@ -117,7 +119,8 @@ static bool read_angles(const CpFabJson *json, int item, CpFabRotation *record)
     return true;
 }
 
-static bool read_rotation(const CpFabJson *json, int item, CpFabRotation *record)
+static bool read_rotation(const CpFabJson *json, int item, const char *assembler,
+                          CpFabRotation *record)
 {
     char side[CP_FAB_ID_CAP];
     char turns[CP_FAB_ID_CAP];
@@ -138,7 +141,7 @@ static bool read_rotation(const CpFabJson *json, int item, CpFabRotation *record
     record->top = cp_text_is(side, "top");
     record->bottom = (bool)!record->top;
     record->clockwise = cp_text_is(turns, "clockwise");
-    return (bool)(rotation_digest(record) && read_review(json, item, record));
+    return (bool)(rotation_digest(assembler, record) && read_review(json, item, record));
 }
 
 static bool same_part(const CpFabRotation *left, const CpFabRotation *right)
@@ -171,10 +174,9 @@ bool cp_fab_load_rotations(CpFabWork *work, const char *path, CpError *error)
         || !cp_fab_json_known(&json, 0, "schema assembler records")) {
         return false;
     }
-    char assembler[CP_FAB_TEXT_CAP];
     int list = cp_fab_json_list(&json, 0, "records");
     if (list == CP_JSON_TREE_NONE
-        || !cp_fab_json_text(&json, 0, "assembler", assembler, sizeof assembler)) {
+        || !cp_fab_json_text(&json, 0, "assembler", work->assembler, sizeof work->assembler)) {
         return false;
     }
     int item = cp_json_tree_node(&work->tree, list)->first;
@@ -183,7 +185,7 @@ bool cp_fab_load_rotations(CpFabWork *work, const char *path, CpError *error)
             return cp_fab_json_fail(&json, item, "The document has too many records.");
         }
         CpFabRotation *record = &work->rotations[work->rotation_count];
-        if (!read_rotation(&json, item, record)) {
+        if (!read_rotation(&json, item, work->assembler, record)) {
             return false;
         }
         if (!new_rotation(work, record)) {
@@ -219,7 +221,8 @@ int32_t cp_fab_correction(const CpFabWork *work, const CpFabPlaced *placed)
     return record != NULL && record->reviewed ? record->correction : 0;
 }
 
-/* The pad of the pin in the Gerber file of the side of the part. */
+/* The pad of the pin in the Gerber file of the side of the part. Two pads with
+ * this number at different places give no direction. */
 static bool find_pin(const CpFabWork *work, const CpFabPlaced *placed, const char *pin,
                      CpGerberPoint *at)
 {
@@ -227,15 +230,17 @@ static bool find_pin(const CpFabWork *work, const CpFabPlaced *placed, const cha
         return false;
     }
     const CpFabLayer *layer = &work->layers[placed->bottom ? work->layer_count - 1U : 0U];
+    size_t found = 0U;
     for (size_t i = layer->first; i < layer->end; ++i) {
         const CpGerberObject *object = &work->store.objects[i];
         if (object->kind == CP_GERBER_FLASH && object->part == placed->reference
             && cp_text_is(&work->store.names[object->pin], pin)) {
+            bool same = (bool)(at->x == object->a.x && at->y == object->a.y);
+            found += found == 0U || !same ? 1U : 0U;
             *at = object->a;
-            return true;
         }
     }
-    return false;
+    return (bool)(found == 1U);
 }
 
 typedef enum { FITS, WRONG, UNKNOWN } Direction;
@@ -262,10 +267,10 @@ static Direction pin_direction(const CpFabWork *work, const CpFabPlaced *placed,
         ? FITS : WRONG;
 }
 
-static bool same_kind(const CpFabWork *work, const CpFabPlaced *left, const CpFabPlaced *right)
+static bool same_kind(const CpFabPlaced *left, const CpFabPlaced *right)
 {
     return (bool)(left->footprint == right->footprint && left->bottom == right->bottom
-                  && cp_fab_rotation_find(work, left) == cp_fab_rotation_find(work, right));
+                  && left->record == right->record);
 }
 
 /* List a footprint without a usable record one time, with its parts. */
@@ -277,7 +282,7 @@ static void skip_kind(CpFabWork *work, size_t index, CpFabCode code)
     CpFabFinding finding;
     CpText text;
     for (size_t i = 0U; i < index; ++i) {
-        if (same_kind(work, &work->placed[i], placed)) {
+        if (same_kind(&work->placed[i], placed)) {
             return;
         }
     }
@@ -287,7 +292,7 @@ static void skip_kind(CpFabWork *work, size_t index, CpFabCode code)
     cp_text_add(&text, placed->bottom ? " on the bottom" : " on the top");
     cp_text_init(&text, finding.other, sizeof finding.other);
     for (size_t i = index; i < work->placed_count; ++i) {
-        if (!same_kind(work, &work->placed[i], placed)) {
+        if (!same_kind(&work->placed[i], placed)) {
             continue;
         }
         if (text.len + 40U < sizeof finding.other) {
@@ -337,6 +342,10 @@ void cp_fab_check_rotation(CpFabWork *work)
         return;
     }
     cp_fab_count(work, CP_FAB_ROTATION, work->placed_count);
+    for (size_t i = 0U; i < work->placed_count; ++i) {
+        const CpFabRotation *record = cp_fab_rotation_find(work, &work->placed[i]);
+        work->placed[i].record = record == NULL ? UINT32_MAX : (uint32_t)(record - work->rotations);
+    }
     for (size_t i = 0U; i < work->placed_count; ++i) {
         check_part(work, i);
     }

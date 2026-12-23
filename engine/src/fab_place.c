@@ -20,18 +20,6 @@ static bool in_bom(const CpBoardFootprint *part)
         | (uint32_t)CP_BOARD_FOOTPRINT_DNP | (uint32_t)CP_BOARD_FOOTPRINT_BOARD_ONLY)) == 0U);
 }
 
-/* The name of the reference in the store. A new name is not in a file. */
-static uint32_t reference_of(CpFabWork *work, const CpBoardFootprint *part,
-                             char name[CP_FAB_OBJECT_CAP])
-{
-    size_t len = 0U;
-    cp_fab_board_name(work, part->reference, name);
-    while (name[len] != '\0') {
-        len++;
-    }
-    return cp_gerber_name(&work->store, name, len);
-}
-
 static void part_finding(CpFabWork *work, CpFabCheckId check, CpFabCode code,
                          const char *name, const CpBoardFootprint *part)
 {
@@ -44,6 +32,19 @@ static void part_finding(CpFabWork *work, CpFabCheckId check, CpFabCode code,
         finding.y = part->position.y;
     }
     cp_fab_fail(&work->results, &finding);
+}
+
+/* The placement file has the footprint without its library. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool same_values(CpFabWork *work, const CpBoardFootprint *part, uint32_t value,
+                        uint32_t footprint)
+{
+    char board[CP_FAB_OBJECT_CAP];
+    cp_fab_board_name(work, part->value, board);
+    bool same = cp_text_is(board, &work->store.names[value]);
+    cp_fab_board_name(work, part->library_id, board);
+    const char *name = &work->store.names[footprint];
+    return (bool)(same && (cp_text_is(board, name) || cp_fab_same_footprint(board, name)));
 }
 
 static bool same_length(int64_t left, int64_t right)
@@ -67,6 +68,12 @@ static void compare_part(CpFabWork *work, const CpFabPlaced *placed,
     if (!same_length((int64_t)part->position.x - origin.x, placed->at.x)
         || !same_length((int64_t)origin.y - part->position.y, placed->at.y)) {
         part_finding(work, CP_FAB_PLACEMENT, CP_FAB_PART_POSITION, name, part);
+    }
+    if (!in_file(part)) {
+        part_finding(work, CP_FAB_PLACEMENT, CP_FAB_PART_NOT_FITTED, name, part);
+    }
+    if (!same_values(work, part, placed->value, placed->footprint)) {
+        part_finding(work, CP_FAB_PLACEMENT, CP_FAB_PART_VALUE, name, part);
     }
     if (placed->bottom != part->bottom) {
         part_finding(work, CP_FAB_PLACEMENT, CP_FAB_PART_SIDE, name, part);
@@ -99,7 +106,7 @@ void cp_fab_check_placement(CpFabWork *work)
     for (uint32_t i = 0U; i < work->board.counts.footprints; ++i) {
         const CpBoardFootprint *part = &work->board.footprints[i];
         char name[CP_FAB_OBJECT_CAP];
-        size_t row = cp_fab_placed_find(work, reference_of(work, part, name));
+        size_t row = cp_fab_placed_find(work, cp_fab_reference(work, part, name));
         if (row < work->placed_count) {
             compare_part(work, &work->placed[row], part, name);
         } else if (in_file(part)) {
@@ -115,20 +122,33 @@ void cp_fab_check_placement(CpFabWork *work)
     }
 }
 
+static void compare_bought(CpFabWork *work, const CpBoardFootprint *part)
+{
+    char name[CP_FAB_OBJECT_CAP];
+    uint32_t reference = cp_fab_reference(work, part, name);
+    size_t row = cp_fab_bought_find(work, reference);
+    bool wanted = in_bom(part);
+    if (row < work->bought_count && !wanted) {
+        part_finding(work, CP_FAB_BOM, CP_FAB_PART_NOT_FITTED, name, part);
+    }
+    if (row < work->bought_count && wanted
+        && !same_values(work, part, work->bought[row].value, work->bought[row].footprint)) {
+        part_finding(work, CP_FAB_BOM, CP_FAB_PART_VALUE, name, part);
+    }
+    /* cp_fab_check_bom already reports a placed part. */
+    if (wanted && row == work->bought_count
+        && cp_fab_placed_find(work, reference) == work->placed_count) {
+        part_finding(work, CP_FAB_BOM, CP_FAB_BOM_PART_MISSING, name, part);
+    }
+}
+
 void cp_fab_check_board_bom(CpFabWork *work)
 {
     if (!work->has_board || !work->bought_ready) {
         return;
     }
     for (uint32_t i = 0U; i < work->board.counts.footprints; ++i) {
-        const CpBoardFootprint *part = &work->board.footprints[i];
-        char name[CP_FAB_OBJECT_CAP];
-        uint32_t reference = reference_of(work, part, name);
-        /* cp_fab_check_bom already reports a placed part. */
-        if (in_bom(part) && cp_fab_bought_find(work, reference) == work->bought_count
-            && cp_fab_placed_find(work, reference) == work->placed_count) {
-            part_finding(work, CP_FAB_BOM, CP_FAB_BOM_PART_MISSING, name, part);
-        }
+        compare_bought(work, &work->board.footprints[i]);
     }
     for (size_t i = 0U; i < work->bought_count; ++i) {
         if (!on_board(work, work->bought[i].reference)) {

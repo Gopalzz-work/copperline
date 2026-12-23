@@ -61,7 +61,7 @@ static bool has_columns(const PlacementColumns *columns)
 
 static const char *add_placed(CpFabWork *work, const PlacementColumns *columns)
 {
-    CpFabPlaced placed = {0U, 0U, 0U, {0, 0}, 0, false};
+    CpFabPlaced placed = {0U, 0U, 0U, {0, 0}, 0, false, UINT32_MAX};
     if (work->row.count != work->header.count) {
         return "A row does not have a cell for each column.";
     }
@@ -149,7 +149,7 @@ static const char *placement_rows(CpFabWork *work, CpFabTable *table)
         if (status == CP_FAB_ROW_OK) {
             problem = add_placed(work, &columns);
         } else if (status == CP_FAB_ROW_BAD) {
-            problem = "A row of the table is not valid.";
+            problem = cp_fab_row_problem(table);
         }
     }
     return problem;
@@ -181,8 +181,13 @@ bool cp_fab_placement_file(CpFabWork *work, const char *path, CpError *error)
         return false;
     }
     cp_fab_table_init(&table, work->text, len);
-    const char *problem = cp_fab_table_next(&table, &work->header) == CP_FAB_ROW_OK
-        ? placement_rows(work, &table) : "The header of the table is not valid.";
+    const char *problem = "The header of the table is not valid.";
+    if (cp_fab_table_next(&table, &work->header) == CP_FAB_ROW_OK) {
+        /* Copperline writes this name for a corrected file. */
+        problem = cp_fab_column(&work->header, "Designator", "Designator") < work->header.count
+            ? "The file is not from KiCad. Its rotations can already have a correction."
+            : placement_rows(work, &table);
+    }
     if (problem != NULL) {
         char message[CP_ERROR_CAP];
         CpText text;
@@ -205,9 +210,10 @@ typedef struct {
     size_t dnp;
 } BomColumns;
 
-static const char *add_bought(CpFabWork *work, const char *name, size_t len, uint32_t footprint)
+static const char *add_bought(CpFabWork *work, const char *name, size_t len, const CpFabBought *row)
 {
-    CpFabBought bought = {cp_gerber_name(&work->store, name, len), footprint};
+    CpFabBought bought = *row;
+    bought.reference = cp_gerber_name(&work->store, name, len);
     if (cp_fab_bought_find(work, bought.reference) < work->bought_count) {
         return "Two rows have the same reference.";
     }
@@ -236,7 +242,7 @@ static size_t split_number(const char *text, size_t len, uint32_t *number)
 
 /* KiCad writes "R1-R4" for R1, R2, R3 and R4. */
 static const char *add_range(CpFabWork *work, const char *text, size_t dash, size_t len, // NOLINT(bugprone-easily-swappable-parameters)
-                             uint32_t footprint)
+                             const CpFabBought *row)
 {
     uint32_t first = 0U;
     uint32_t last = 0U;
@@ -249,7 +255,7 @@ static const char *add_range(CpFabWork *work, const char *text, size_t dash, siz
         same = (bool)(text[i] == right[i]);
     }
     if (!same) {
-        return add_bought(work, text, len, footprint);
+        return add_bought(work, text, len, row);
     }
     if (last <= first || last - first > (uint32_t)CP_FAB_MAX_PLACED) {
         return "A range of references is not valid.";
@@ -262,7 +268,7 @@ static const char *add_range(CpFabWork *work, const char *text, size_t dash, siz
         }
         cp_text_init(&builder, &name[prefix], sizeof name - prefix);
         cp_text_uint(&builder, number);
-        const char *problem = add_bought(work, name, prefix + builder.len, footprint);
+        const char *problem = add_bought(work, name, prefix + builder.len, row);
         if (problem != NULL) {
             return problem;
         }
@@ -271,7 +277,7 @@ static const char *add_range(CpFabWork *work, const char *text, size_t dash, siz
 }
 
 /* "C1,C4-C6 C9" */
-static const char *add_references(CpFabWork *work, const char *text, uint32_t footprint)
+static const char *add_references(CpFabWork *work, const char *text, const CpFabBought *row)
 {
     size_t pos = 0U;
     while (text[pos] != '\0') {
@@ -284,9 +290,9 @@ static const char *add_references(CpFabWork *work, const char *text, uint32_t fo
         size_t len = pos - start;
         const char *problem = NULL;
         if (len > 0U && dash > 0U && dash + 1U < len) {
-            problem = add_range(work, &text[start], dash, len, footprint);
+            problem = add_range(work, &text[start], dash, len, row);
         } else if (len > 0U) {
-            problem = add_bought(work, &text[start], len, footprint);
+            problem = add_bought(work, &text[start], len, row);
         }
         if (problem != NULL) {
             return problem;
@@ -341,7 +347,8 @@ static const char *bom_row(CpFabWork *work, const BomColumns *columns)
             empty_field(work, parts, field);
         }
     }
-    return add_references(work, parts, cell_name(work, columns->footprint));
+    CpFabBought bought = {0U, cell_name(work, columns->value), cell_name(work, columns->footprint)};
+    return add_references(work, parts, &bought);
 }
 
 void cp_fab_read_bom(CpFabWork *work)
@@ -377,7 +384,7 @@ void cp_fab_read_bom(CpFabWork *work)
         if (status == CP_FAB_ROW_OK) {
             problem = bom_row(work, &columns);
         } else if (status == CP_FAB_ROW_BAD) {
-            problem = "A row of the table is not valid.";
+            problem = cp_fab_row_problem(&table);
         }
     }
     if (problem != NULL) {
@@ -388,7 +395,7 @@ void cp_fab_read_bom(CpFabWork *work)
 }
 
 /* The placement file has the footprint name without its library. */
-static bool same_footprint(const char *bom, const char *placement)
+bool cp_fab_same_footprint(const char *bom, const char *placement)
 {
     size_t start = 0U;
     for (size_t i = 0U; bom[i] != '\0'; ++i) {
@@ -422,7 +429,7 @@ void cp_fab_check_bom(CpFabWork *work)
             continue;
         }
         const char *bought = &work->store.names[work->bought[found].footprint];
-        if (bought[0] != '\0' && !same_footprint(bought, package)) {
+        if (bought[0] != '\0' && !cp_fab_same_footprint(bought, package)) {
             finding.code = CP_FAB_BOM_FOOTPRINT;
             cp_fab_text(finding.other, bought);
             cp_fab_fail(&work->results, &finding);

@@ -10,6 +10,8 @@ cp_fab_package("${p}")
 
 cp_fab_run(3 "records" check rotations "${records}")
 cp_json_assert_eq("${report}" "copperline.rotation-check.v1" "records" "schema")
+cp_json_assert_eq("${report}" "Fixture assembly house" "records" "assembler")
+cp_json_assert_eq("${report}" "Test fixture, not a person" "records" "records" 0 "reviewer")
 foreach(i 0 1 2)
   cp_json_assert_on("${report}" "reviewed record ${i}" "records" ${i} "reviewed")
 endforeach()
@@ -39,6 +41,9 @@ cp_fab_expect_error("invalid_output" "no directory" export placement "${p}/fab-m
   --rotations "${records}" --output "${base}/none/new.csv")
 cp_fab_expect_error("invalid_placement" "not a placement file" export placement
   "${p}/fab-mini-bom.csv" --rotations "${records}" --output "${base}/other.csv")
+# The corrected file has the columns of the assembler. Do not correct it again.
+cp_fab_expect_error("invalid_placement" "second correction" export placement
+  "${base}/new.csv" --rotations "${records}" --output "${base}/other.csv")
 if(EXISTS "${base}/other.csv")
   message(FATAL_ERROR "A refused export has an output file")
 endif()
@@ -94,6 +99,24 @@ file(WRITE "${base}/records.json" "${text}")
 cp_fab_run(3 "changed record" check rotations "${base}/records.json")
 cp_json_assert_off("${report}" "changed record" "records" 0 "reviewed")
 
+# A review is for one assembler.
+file(COPY_FILE "${records}" "${base}/records.json")
+cp_fab_change("${base}/records.json" "Fixture assembly house" "Another assembly house")
+cp_fab_run(3 "other assembler" check rotations "${base}/records.json")
+foreach(i 0 1 2)
+  cp_json_assert_off("${report}" "review of another assembler" "records" ${i} "reviewed")
+endforeach()
+
+# Two pads with the number of the pin give no direction.
+cp_fab_package("${p}")
+file(COPY_FILE "${base}/new.csv" "${p}/fab-mini-pos.csv")
+cp_fab_change("${p}/fab-mini-F_Cu.gtl" "%TO.P,D1,2*%" "%TO.P,D1,1*%")
+cp_fab_check(3 "two pads with pin 1" "${p}" --rotations "${records}")
+string(FIND "${report}" "\"object\":\"D1\",\"other\":\"LED_0805\",\"reason\":\"no_pin_direction\"" found)
+if(found EQUAL -1)
+  message(FATAL_ERROR "Two pads with one number give a direction: ${report}")
+endif()
+
 foreach(change
     "\"side\": \"top\"|\"side\": \"left\""
     "\"turns\": \"clockwise\"|\"turns\": \"both\""
@@ -122,6 +145,8 @@ foreach(name IN LISTS names)
   string(REPLACE "323032362d31322d3233" "323032372d30312d3031" changed "${hex}")
   if(NOT "${changed}" STREQUAL "${hex}" AND NOT name MATCHES "[.](png|pdf)$")
     file(READ "${q}/${name}" text)
+    # Write both files, because Windows changes the ends of the lines.
+    file(WRITE "${p}/${name}" "${text}")
     string(REPLACE "2026-12-23" "2027-01-01" text "${text}")
     file(WRITE "${q}/${name}" "${text}")
     math(EXPR dated "${dated}+1")
@@ -142,11 +167,42 @@ cp_json_assert_eq("${report}" "content_differs" "changed file" "differences" 0 "
 cp_json_assert_eq("${report}" "fab-mini.d356" "missing file" "differences" 1 "file")
 cp_json_assert_eq("${report}" "missing_file" "missing file" "differences" 1 "code")
 cp_json_assert_eq("${report}" "extra.txt" "added file" "differences" 2 "file")
+# Only the date of a line is ignored, not the rest of the line or other lines.
+function(cp_fab_one_change name old new label)
+  cp_fab_package("${p}")
+  cp_fab_package("${q}")
+  cp_fab_change("${q}/${name}" "${old}" "${new}")
+  cp_fab_run(3 "${label}" check same-package "${p}" "${q}")
+  cp_json_assert_eq("${report}" "${name}" "${label}" "differences" 0 "file")
+endfunction()
+cp_fab_one_change("fab-mini-F_Cu.gtl" "G04 Created by KiCad (PCBNEW" "G04 Created by KiCad (PCBNEW 9" "version")
+cp_fab_one_change("fab-mini-F_Cu.gtl" "M02*" "X1000000Y-1000000D03*G04 TF.CreationDate,*\nM02*" "copper before a comment")
+cp_fab_one_change("fab-mini.step" "FILE_NAME('fab-mini.step'" "FILE_NAME('other.step'" "name of the model")
+foreach(name p q)
+  cp_fab_package("${${name}}")
+endforeach()
+file(READ "${p}/fab-mini-job.gbrjob" text)
+string(REGEX REPLACE "[\n ]+" " " text "${text}")
+file(WRITE "${p}/fab-mini-job.gbrjob" "${text}")
+string(REPLACE "\"BoardThickness\": 1.6" "\"BoardThickness\": 0.8" text "${text}")
+file(WRITE "${q}/fab-mini-job.gbrjob" "${text}")
+cp_fab_run(3 "job file in one line" check same-package "${p}" "${q}")
+cp_json_assert_eq("${report}" "fab-mini-job.gbrjob" "one line" "differences" 0 "file")
+cp_fab_package("${p}")
+cp_fab_package("${q}")
+file(READ "${p}/fab-mini-F_Cu.gtl" text)
+string(REPLACE "\n" "\r" text "${text}")
+file(WRITE "${p}/fab-mini-F_Cu.gtl" "${text}")
+string(REPLACE "D03*" "D02*" text "${text}")
+file(WRITE "${q}/fab-mini-F_Cu.gtl" "${text}")
+cp_fab_run(3 "other line ends" check same-package "${p}" "${q}")
+cp_json_assert_eq("${report}" "fab-mini-F_Cu.gtl" "other line ends" "differences" 0 "file")
 cp_make_empty("${base}/none1")
 cp_make_empty("${base}/none2")
 cp_fab_run(3 "nothing to compare" check same-package "${base}/none1" "${base}/none2")
 cp_json_assert_off("${report}" "nothing to compare" "ok")
 
+cp_fab_package("${p}")
 # Test access: a net with a test pad, a net that no probe can reach, and a net
 # with another method.
 cp_fab_check(3 "access" "${p}" --access "${fab_fixture}/access.json")

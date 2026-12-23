@@ -72,6 +72,8 @@ typedef struct {
     uint32_t layers;
     int32_t outer;
     int32_t inner;
+    /* Two outer or two inner layers have different copper. */
+    bool mixed;
 } CpFabStack;
 
 /* Read and check a complete fabrication profile. */

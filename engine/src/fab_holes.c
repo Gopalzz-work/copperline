@@ -150,7 +150,7 @@ static bool same_hole(const CpFabPoint *point, const CpDrillHole *hole)
 
 /* The hole of the drill files for a point that moves by origin, or
  * CP_DRILL_MAX_HOLES. */
-static size_t hole_at(const CpFabWork *work, const CpFabPoint *point, CpGerberPoint origin)
+static size_t hole_at(CpFabWork *work, const CpFabPoint *point, CpGerberPoint origin)
 {
     CpFabPoint moved = *point;
     int64_t x = (int64_t)point->at.x + origin.x;
@@ -164,7 +164,8 @@ static size_t hole_at(const CpFabWork *work, const CpFabPoint *point, CpGerberPo
     size_t i = first_hole(work, moved.at.x - (int32_t)CP_FAB_POSITION_NM);
     while (i < work->drills.count) {
         const CpDrillHole *hole = &work->drills.holes[work->hole_order[i]];
-        if (cp_fab_hole_middle(hole).x > moved.at.x + (int32_t)CP_FAB_POSITION_NM) {
+        if (cp_fab_hole_middle(hole).x > moved.at.x + (int32_t)CP_FAB_POSITION_NM
+            || !cp_gerber_step(&work->grid, 1U)) {
             break;
         }
         if (same_hole(&moved, hole)) {
@@ -176,7 +177,7 @@ static size_t hole_at(const CpFabWork *work, const CpFabPoint *point, CpGerberPo
 }
 
 /* The number of matching holes in a sample of the netlist. */
-static size_t matches(const CpFabWork *work, CpGerberPoint origin, size_t step)
+static size_t matches(CpFabWork *work, CpGerberPoint origin, size_t step)
 {
     size_t count = 0U;
     size_t seen = 0U;
@@ -195,7 +196,7 @@ static size_t matches(const CpFabWork *work, CpGerberPoint origin, size_t step)
 }
 
 /* Try the origin that puts one point of the netlist on each hole in turn. */
-static size_t best_origin(const CpFabWork *work, const CpFabPoint *point, size_t step,
+static size_t best_origin(CpFabWork *work, const CpFabPoint *point, size_t step,
                           CpGerberPoint *origin)
 {
     size_t best = matches(work, *origin, step);
@@ -221,7 +222,7 @@ static size_t best_origin(const CpFabWork *work, const CpFabPoint *point, size_t
 }
 
 /* Each position of the netlist is rounded, so use the mean of all pairs. */
-static CpGerberPoint mean_origin(const CpFabWork *work, CpGerberPoint origin)
+static CpGerberPoint mean_origin(CpFabWork *work, CpGerberPoint origin)
 {
     int64_t x = 0;
     int64_t y = 0;
@@ -295,7 +296,8 @@ static bool find_hole(CpFabWork *work, const CpFabPoint *point)
     while (i < work->drills.count) {
         uint32_t index = work->hole_order[i];
         const CpDrillHole *hole = &work->drills.holes[index];
-        if (cp_fab_hole_middle(hole).x > point->at.x + (int32_t)CP_FAB_POSITION_NM) {
+        if (cp_fab_hole_middle(hole).x > point->at.x + (int32_t)CP_FAB_POSITION_NM
+            || !cp_gerber_step(&work->grid, 1U)) {
             return false;
         }
         if (!work->hole_found[index] && same_hole(point, hole)) {
@@ -341,7 +343,7 @@ void cp_fab_check_holes(CpFabWork *work)
             continue;
         }
         check->examined++;
-        if (!find_hole(work, point)) {
+        if (!find_hole(work, point) && !work->grid.incomplete) {
             char name[CP_FAB_OBJECT_CAP];
             cp_fab_point_name(work, point, name);
             hole_finding(work, CP_FAB_HOLE_MISSING, point->at, name, point->plated);
@@ -350,11 +352,12 @@ void cp_fab_check_holes(CpFabWork *work)
     for (size_t i = 0U; i < work->drills.count; ++i) {
         const CpDrillHole *hole = &work->drills.holes[i];
         check->examined++;
-        if (!work->hole_found[i] && !buried(work, hole)) {
+        if (!work->hole_found[i] && !buried(work, hole) && !work->grid.incomplete) {
             hole_finding(work, CP_FAB_HOLE_EXTRA, cp_fab_hole_middle(hole),
                          work->files.files[hole->file].name, hole->plated);
         }
     }
+    cp_fab_check_search(work);
     if (!work->drills_ready) {
         cp_fab_block(&work->results, CP_FAB_DRILL, CP_FAB_BLOCKED_BY_FILE, "drill");
     }

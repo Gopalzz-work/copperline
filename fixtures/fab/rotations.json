@@ -14,7 +14,7 @@
       "review": {
         "reviewer": "Test fixture, not a person",
         "date": "2026-12-23",
-        "digest": "fnv1a64:309621ae59e39b80"
+        "digest": "fnv1a64:21524f6559fffba3"
       }
     },
     {
@@ -29,7 +29,7 @@
       "review": {
         "reviewer": "Test fixture, not a person",
         "date": "2026-12-23",
-        "digest": "fnv1a64:b2bbaf03f10e1506"
+        "digest": "fnv1a64:62d70e38a85caa09"
       }
     },
     {
@@ -44,7 +44,7 @@
       "review": {
         "reviewer": "Test fixture, not a person",
         "date": "2026-12-23",
-        "digest": "fnv1a64:2ee6e3c1fef64026"
+        "digest": "fnv1a64:c6ebe9c4551b9d39"
       }
     },
     {

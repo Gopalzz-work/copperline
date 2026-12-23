@@ -69,7 +69,7 @@ int cp_fuzz_fab_gerber(const CpFuzzInput *input, unsigned *sink)
         for (size_t j = 0U; j < hits.count; ++j) {
             found = (bool)(found || hits.objects[j] == i);
         }
-        require((bool)(found || hits.full
+        require((bool)(found || grid.incomplete
                        || cp_gerber_probe_gap(&store, &probe, (uint32_t)i) > 0.0));
     }
     return 0;
