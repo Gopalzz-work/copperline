@@ -665,6 +665,12 @@ static void test_limits(TestState *state)
 
 /* Verdicts */
 
+#define ENTRY_START "{\"provider_part_id\":\"C\",\"manufacturer\":\"M\",\"orderable_id\":\"P\",\"package\":\"K\",\"stock\":"
+#define ENTRY_START_Q "{\"provider_part_id\":\"E\",\"manufacturer\":\"M\",\"orderable_id\":\"Q\",\"package\":\"K\",\"stock\":"
+#define PARTS_START "{" QUERY ",\"status\":\"ok\",\"parts\":["
+#define PARTS_OF_Q(parts) "{\"query\":{\"manufacturer\":\"M\",\"orderable_id\":\"Q\",\"package\":\"K\"},\"status\":\"ok\",\"parts\":[" parts "]}"
+#define RESPONSE_START "{\"schema\":\"copperline.stock-response.v1\",\"provider\":\"jlcpcb\",\"origin\":\"synthetic\",\"observed_at\":\"2026-12-01T12:00:00Z\",\"results\":["
+
 /* 2026-12-01T12:00:00Z */
 #define OBSERVED_AT INT64_C(1796126400)
 
@@ -861,6 +867,162 @@ static void test_two_items(TestState *state)
                "a result that was not requested is counted");
 }
 
+static bool report_has(const char *text)
+{
+    return (bool)(strstr(g_report, text) != NULL);
+}
+
+static bool write_report(void)
+{
+    CpSink sink;
+    cp_sink_buffer(&sink, g_report, sizeof g_report - 1U);
+    bool ok = cp_stock_report_write_sink(&g_check, &sink);
+    if (!ok || cp_sink_overflowed(&sink)) {
+        return false;
+    }
+    g_report[sink.len] = '\0';
+    return true;
+}
+
+/* A second entry in the response. at is its place: 0 the result of the item, 1 a
+ * result that was not requested, 2 the result of the other item. */
+#define ENTRY(id, p, k, stock) "{\"provider_part_id\":\"" id "\",\"manufacturer\":\"M\",\"orderable_id\":\"" p "\",\"package\":\"" k "\",\"stock\":" stock "}"
+
+static const CpStockFinding *with_second_entry(const char *entry, size_t at,
+                                               bool first, bool stated)
+{
+    const char *main_entry = ENTRY("C", "P", "K", "5000");
+    bool swap = (bool)(first && at == 0U);
+    char own[512] = {0};
+    char extra[512] = {0};
+    char other[512] = {0};
+    (void)snprintf(own, sizeof own, "{" QUERY ",\"status\":\"ok\",\"parts\":[%s%s%s]}",
+                   swap ? entry : main_entry, at == 0U ? "," : "",
+                   swap ? main_entry : (at == 0U ? entry : ""));
+    (void)snprintf(extra, sizeof extra, "{\"query\":{\"manufacturer\":\"M\",\"orderable_id\":\"P-T\",\"package\":\"K\"},\"status\":\"ok\",\"parts\":[%s]}",
+                   at == 1U ? entry : "");
+    (void)snprintf(other, sizeof other, "{\"query\":{\"manufacturer\":\"M\",\"orderable_id\":\"Q\",\"package\":\"K\"},\"status\":\"ok\",\"parts\":[%s%s" ENTRY("E", "Q", "K", "9000") "]}",
+                   at == 2U ? entry : "", at == 2U ? "," : "");
+    (void)snprintf(g_other, sizeof g_other, RESPONSE("%s,%s,%s"),
+                   first ? extra : own, first ? other : extra,
+                   first ? own : other);
+    return evaluate(stated ? REQUEST("50", ITEM_WITH("\"provider_part_id\":\"C\"") "," SECOND)
+                           : REQUEST("50", ITEM "," SECOND), g_other, 60);
+}
+
+/* A response that contradicts itself about the matched part never passes. Vary
+ * the place and the order of the second entry, what differs, and whether the
+ * request states the provider part. */
+static void test_conflicting_parts(TestState *state)
+{
+    static const char conflict[] = "conflicting_parts";
+    static const char ambiguous[] = "ambiguous_match";
+    /* The reason in the same result, then in another one. The last two columns
+     * are for a request with provider_part_id. */
+    static const struct {
+        const char *label;
+        const char *entry;
+        const char *reasons[4];
+    } cases[] = {
+        {"other stock", ENTRY("C", "P", "K", "0"),
+         {ambiguous, conflict, ambiguous, conflict}},
+        {"one more in stock", ENTRY("C", "P", "K", "5001"),
+         {ambiguous, conflict, ambiguous, conflict}},
+        {"null stock", ENTRY("C", "P", "K", "null"),
+         {ambiguous, conflict, ambiguous, conflict}},
+        {"other package", ENTRY("C", "P", "K1", "0"),
+         {conflict, conflict, conflict, conflict}},
+        {"other package, same stock", ENTRY("C", "P", "K1", "5000"),
+         {conflict, conflict, conflict, conflict}},
+        {"other orderable ID", ENTRY("C", "P-T", "K", "5000"),
+         {conflict, conflict, conflict, conflict}},
+        {"second provider part", ENTRY("D", "P", "K", "5000"),
+         {ambiguous, conflict, "", ""}},
+        {"second provider part without stock", ENTRY("D", "P", "K", "0"),
+         {ambiguous, conflict, "", ""}},
+        {"the same entry again", ENTRY("C", "P", "K", "5000"),
+         {ambiguous, "", ambiguous, ""}},
+        {"another part", ENTRY("D", "P-T", "K", "0"), {"", "", "", ""}}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (size_t at = 0U; at < 12U; ++at) {
+            size_t place = at % 3U;
+            bool first = (bool)(at / 3U % 2U == 1U);
+            bool stated = at >= 6U;
+            const char *reason = cases[i].reasons[(stated ? 2U : 0U)
+                                                  + (place == 0U ? 0U : 1U)];
+            const CpStockFinding *f = with_second_entry(cases[i].entry, place,
+                                                        first, stated);
+            bool pass = (bool)(reason[0] == '\0');
+            char label[96];
+            (void)snprintf(label, sizeof label, "%s, place %u%s%s",
+                           cases[i].label, (unsigned)place,
+                           first ? ", first" : "", stated ? ", stated" : "");
+            check_cond(state, f != NULL
+                           && strcmp(cp_stock_reason_name(f[0].reason), reason)
+                               == 0
+                           && f[0].verdict == (pass ? CP_STOCK_SUFFICIENT
+                                                    : CP_STOCK_UNKNOWN)
+                           && f[1].verdict == CP_STOCK_SUFFICIENT
+                           && cp_stock_passed(&g_check) == pass, label);
+        }
+    }
+    const CpStockFinding *f = evaluate(NEED,
+        RESPONSE(PARTS(ENTRY("C", "P", "K", "null") ","
+                       ENTRY("C", "P", "K1", "null"))), 86401);
+    check_cond(state, f != NULL
+                   && strcmp(cp_stock_reason_name(f->reason), conflict) == 0,
+               "a conflict comes before the stock and the time");
+    static const char *const unstated[] = {
+        RESPONSE(PARTS(ENTRY("C", "P", "K", "null")) ","
+                 PARTS_OF_Q(ENTRY("C", "P", "K", "0"))),
+        RESPONSE(PARTS(ENTRY("C", "P", "K", "0")) ","
+                 PARTS_OF_Q(ENTRY("C", "P", "K", "null")))};
+    for (size_t i = 0U; i < 2U; ++i) {
+        f = evaluate(NEED, unstated[i], 60);
+        check_cond(state, f != NULL
+                       && strcmp(cp_stock_reason_name(f->reason), conflict)
+                           == 0, "no number and zero are different");
+    }
+    f = evaluate(NEED,
+        RESPONSE(PARTS(ENTRY("C", "P", "K", "null")) ","
+                 PARTS_OF_Q(ENTRY("C", "P", "K", "null"))), 60);
+    check_cond(state, f != NULL
+                   && f->reason == CP_STOCK_REASON_STOCK_NOT_REPORTED,
+               "two equal entries without a number do not conflict");
+}
+
+/* A known shortage stays the outcome if another item is unknown. */
+static void test_shortage_with_unknown(TestState *state)
+{
+    static const char *const stocks[] = {"0", "49"};
+    static const char *const statuses[] = {"timeout", "rate_limited",
+        "unavailable", "unauthorized", "not_found"};
+    for (size_t at = 0U; at < 2U * 5U * 2U; ++at) {
+        const char *stock = stocks[at % 2U];
+        bool last = at >= 10U;
+        (void)snprintf(g_other, sizeof g_other,
+            RESPONSE("{" QUERY ",\"status\":\"%s\"%s%s%s},{\"query\":{\"manufacturer\":\"M\",\"orderable_id\":\"Q\",\"package\":\"K\"},\"status\":\"%s\"%s%s%s}"),
+            last ? statuses[at / 2U % 5U] : "ok",
+            last ? "" : ",\"parts\":[" ENTRY_START, last ? "" : stock,
+            last ? "" : "}]",
+            last ? "ok" : statuses[at / 2U % 5U],
+            last ? ",\"parts\":[" ENTRY_START_Q : "", last ? stock : "",
+            last ? "}]" : "");
+        const CpStockFinding *f = evaluate(REQUEST("50", ITEM "," SECOND),
+                                           g_other, 60);
+        CpStockVerdict known = at % 2U == 0U ? CP_STOCK_ZERO
+                                             : CP_STOCK_INSUFFICIENT;
+        check_cond(state, f != NULL && f[last ? 1 : 0].verdict == known
+                       && f[last ? 0 : 1].verdict == CP_STOCK_UNKNOWN
+                       && !cp_stock_passed(&g_check) && write_report()
+                       && report_has("\"outcome\":\"insufficient\"")
+                       && report_has("\"ok\":false")
+                       && report_has("\"complete\":false")
+                       && report_has("less stock than requested"),
+                   "a shortage with an unknown item");
+    }
+}
+
 static void test_price_breaks(TestState *state)
 {
     static const char response[] = BREAKS("{\"min_quantity\":10,\"unit_price\":\"3\"},{\"min_quantity\":100,\"unit_price\":\"2\"},{\"min_quantity\":102,\"unit_price\":\"1\"}");
@@ -883,23 +1045,6 @@ static void test_price_breaks(TestState *state)
 }
 
 /* Report and run */
-
-static bool report_has(const char *text)
-{
-    return (bool)(strstr(g_report, text) != NULL);
-}
-
-static bool write_report(void)
-{
-    CpSink sink;
-    cp_sink_buffer(&sink, g_report, sizeof g_report - 1U);
-    bool ok = cp_stock_report_write_sink(&g_check, &sink);
-    if (!ok || cp_sink_overflowed(&sink)) {
-        return false;
-    }
-    g_report[sink.len] = '\0';
-    return true;
-}
 
 static void test_report(TestState *state)
 {
@@ -1007,6 +1152,8 @@ int main(void)
     test_verdicts(&state);
     test_no_false_pass(&state);
     test_two_items(&state);
+    test_conflicting_parts(&state);
+    test_shortage_with_unknown(&state);
     test_price_breaks(&state);
     test_report(&state);
     test_run(&state);

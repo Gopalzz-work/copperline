@@ -144,6 +144,7 @@ This section records the additions of ticket #10. It does not claim approval.
 - **Loops and storage:** no recursion, `goto`, dynamic allocation, function pointer or variable-length array. Each loop has a fixed budget or the length of a bounded input. The CLI storage is static and has about 2.5 MiB. The largest stack frame is 576 bytes, in `cp_stock_response_load` (GCC 13.3.0, `-O2` and `-O3`).
 - **Safe default:** the value 0 of the verdict, the freshness and the status is not a pass.
 - **Arithmetic:** the product of the quantities is checked before the multiplication. The calendar uses 64-bit integers and a bounded range of years.
+- **Search costs:** the search for a contradiction reads at most 512 parts for each of 128 items. For a part that contradicts, it can also read the 128 items. The search for a repeated reference makes at most 2048 x 2047 / 2 comparisons.
 - **Time:** the only call is ISO C `time()`. The code assumes that `time_t` counts seconds after 1970-01-01, as on each supported platform.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in `stock_record.c`, `stock_check.c` and `stock_report.c`, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static objects in `stock_cli.c`.
 - Hosted checks and human review are pending. MSVC and macOS did not compile this code locally.

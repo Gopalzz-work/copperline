@@ -10,8 +10,8 @@ static const char *const verdict_names[CP_STOCK_VERDICT_COUNT] = {
 static const char *const reason_names[CP_STOCK_REASON_COUNT] = {
     "", "live_lookup_disabled", "not_in_response", "rate_limited", "timeout",
     "unavailable", "unauthorized", "not_listed", "no_exact_match",
-    "ambiguous_match", "shared_provider_part_id", "stock_not_reported",
-    "clock_unavailable", "observed_in_future", "stale"
+    "ambiguous_match", "conflicting_parts", "shared_provider_part_id",
+    "stock_not_reported", "clock_unavailable", "observed_in_future", "stale"
 };
 
 static const char *const freshness_names[CP_STOCK_TIME_COUNT] = {
@@ -128,6 +128,49 @@ static bool shares_part(const CpStockCheck *check, size_t index)
     return false;
 }
 
+static bool same_stock(const CpStockPart *a, const CpStockPart *b)
+{
+    return (bool)(a->has_stock == b->has_stock
+                  && (!a->has_stock || a->stock == b->stock));
+}
+
+/* True if the two entries cannot both be right about the matched part. If the
+ * request states the provider part, another provider part is another offer. */
+static bool contradicts(const CpStockItem *item, const CpStockPart *part,
+                        const CpStockPart *other)
+{
+    bool same = same_identity(&part->identity, &other->identity);
+    if (cp_text_is(part->provider_part_id, other->provider_part_id)) {
+        return (bool)(!same || !same_stock(part, other));
+    }
+    return (bool)(same && item->provider_part_id[0] == '\0');
+}
+
+static bool matched_part(const CpStockCheck *check, const CpStockPart *part)
+{
+    for (size_t i = 0U; i < check->request.item_count; ++i) {
+        if (check->findings[i].part == part) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Read each part of the whole response, also in a result that was not
+ * requested. shares_part finds the matched part of another item. */
+static bool has_conflict(const CpStockCheck *check, size_t index)
+{
+    const CpStockItem *item = &check->request.items[index];
+    const CpStockPart *part = check->findings[index].part;
+    for (size_t i = 0U; i < check->response.part_count; ++i) {
+        const CpStockPart *other = &check->response.parts[i];
+        if (contradicts(item, part, other) && !matched_part(check, other)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static CpStockReason time_reason(CpStockFreshness freshness)
 {
     switch (freshness) {
@@ -167,6 +210,9 @@ static CpStockReason find_reason(const CpStockCheck *check, size_t index)
     }
     if (finding->part == NULL) {
         return CP_STOCK_REASON_AMBIGUOUS_MATCH;
+    }
+    if (has_conflict(check, index)) {
+        return CP_STOCK_REASON_CONFLICTING_PARTS;
     }
     if (shares_part(check, index)) {
         return CP_STOCK_REASON_SHARED_PROVIDER_PART;

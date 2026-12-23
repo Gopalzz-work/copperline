@@ -1,6 +1,7 @@
 #include "fuzz_stock.h"
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../src/sink.h"
 #include "../src/stock.h"
 #include "../src/stock_report.h"
@@ -27,6 +28,34 @@ static size_t find_separator(const char *text, size_t len)
     return len;
 }
 
+static bool equal(const char *a, const char *b)
+{
+    return (bool)(strcmp(a, b) == 0);
+}
+
+/* The independent rule for a known verdict: no other entry of the response has
+ * the same provider part with other data. If the request does not state the
+ * provider part, no other provider part has the same identity. */
+static void require_agreement(const CpStockCheck *check, size_t index)
+{
+    const CpStockPart *part = check->findings[index].part;
+    bool open = check->request.items[index].provider_part_id[0] == '\0';
+    for (size_t i = 0U; i < check->response.part_count; ++i) {
+        const CpStockPart *other = &check->response.parts[i];
+        bool provider = equal(other->provider_part_id, part->provider_part_id);
+        bool identity = (bool)(
+            equal(other->identity.manufacturer, part->identity.manufacturer)
+            && equal(other->identity.orderable_id, part->identity.orderable_id)
+            && equal(other->identity.package, part->identity.package));
+        bool stock = (bool)(other->has_stock == part->has_stock
+                            && other->stock == part->stock);
+        if ((provider && !(identity && stock))
+            || (!provider && identity && open)) {
+            abort();
+        }
+    }
+}
+
 /* The independent rule: a known verdict needs one result with one exact part,
  * a stated number and a fresh response. */
 static void require_evidence(const CpStockCheck *check)
@@ -47,6 +76,7 @@ static void require_evidence(const CpStockCheck *check)
             || check->freshness != CP_STOCK_TIME_FRESH) {
             abort();
         }
+        require_agreement(check, i);
         if ((finding->part->stock >= requested)
             != (finding->verdict == CP_STOCK_SUFFICIENT)) {
             abort();

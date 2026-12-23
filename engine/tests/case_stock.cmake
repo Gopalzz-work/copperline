@@ -55,11 +55,14 @@ function(cp_stock_expect label verdict reason verdict2)
   else()
     cp_assert_eq("${result}" "3" "${label}: exit status")
     cp_json_assert_off("${out}" "${label}: ok" ok)
-    if(verdict STREQUAL "unknown")
+    if("${verdict};${verdict2}" MATCHES "insufficient|zero")
+      cp_json_assert_eq("${out}" "insufficient" "${label}" outcome)
+    else()
       cp_json_assert_eq("${out}" "unknown" "${label}" outcome)
+    endif()
+    if("${verdict};${verdict2}" MATCHES "unknown")
       cp_json_assert_off("${out}" "${label}: complete" complete)
     else()
-      cp_json_assert_eq("${out}" "insufficient" "${label}" outcome)
       cp_json_assert_on("${out}" "${label}: complete" complete)
     endif()
   endif()
@@ -139,6 +142,10 @@ foreach(line IN ITEMS
     "no-exact-match|unknown|no_exact_match|sufficient"
     "ambiguous-parts|unknown|ambiguous_match|sufficient"
     "ambiguous-results|unknown|ambiguous_match|sufficient"
+    "conflicting-stock|unknown|conflicting_parts|sufficient"
+    "conflicting-package|unknown|conflicting_parts|sufficient"
+    "repeated-part|sufficient|-|sufficient"
+    "zero-and-timeout|zero|-|unknown"
     "shared-provider-part|unknown|shared_provider_part_id|unknown")
   string(REPLACE "|" ";" line "${line}")
   list(GET line 0 name)
@@ -185,6 +192,21 @@ cp_json_assert_eq("${out_ambiguous-parts}" "2" "exact parts"
   items 0 exact_match_count)
 cp_json_assert_eq("${out_ambiguous-results}" "2" "results"
   items 0 result_count)
+
+# A known shortage stays the outcome beside an unknown item, whichever is first.
+file(READ "${stock}/zero-and-timeout.json" text)
+string(REPLACE "\"stock\": 0" "\"stock\": 399" text "${text}")
+file(WRITE "${stock}/insufficient-and-timeout.json" "${text}")
+cp_stock_run("insufficient and timeout" "${request}"
+  --response "${stock}/insufficient-and-timeout.json" ${as_of})
+cp_stock_expect("insufficient and timeout" insufficient "" unknown)
+cp_json_assert_eq("${out}" "timeout" "second reason" items 1 reason)
+file(READ "${stock}/timeout.json" text)
+string(REPLACE "\"stock\": 5000" "\"stock\": 0" text "${text}")
+file(WRITE "${stock}/timeout-and-zero.json" "${text}")
+cp_stock_run("timeout and zero" "${request}"
+  --response "${stock}/timeout-and-zero.json" ${as_of})
+cp_stock_expect("timeout and zero" unknown timeout zero)
 
 # The report gives only the number of the other parts, so that nothing reads as
 # a suggested replacement.

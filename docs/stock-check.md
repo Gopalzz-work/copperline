@@ -93,6 +93,13 @@ Leave out an optional member if the provider does not state it. The report then 
 
 The manufacturer, the orderable ID and the package must be the same, byte for byte. If the request states `provider_part_id`, it must be the same too. Copperline does not change letter case, use a prefix or translate a package name.
 
+The response must also agree with itself. For the matched part, Copperline reads each other part entry of the response, also in the results of other items and in results that were not requested. The item is `unknown` with the reason `conflicting_parts` if another entry has:
+
+- the same `provider_part_id`, but a different manufacturer, orderable ID, package or `stock`. A `null` and a number are different.
+- the same manufacturer, orderable ID and package, but a different `provider_part_id`, and the request does not state `provider_part_id`.
+
+An entry that repeats the part number, the identity and the stock in another result is not a conflict. If the other entry is the matched part of another item, the reason is `shared_provider_part_id`.
+
 If no part agrees, the report gives only the number of the other parts in `other_part_count`. It does not name them, so nothing reads as a suggested replacement.
 
 ## Verdicts
@@ -115,13 +122,16 @@ Copperline tests the reasons in this order and reports the first one:
 | 5 | `not_listed` | The status is `not_found`, or `ok` without a part. This is not zero stock. |
 | 6 | `no_exact_match` | There are parts, but none agrees. |
 | 7 | `ambiguous_match` | More than one part agrees. |
-| 8 | `shared_provider_part_id` | The matched part of another item has the same provider part number. One stock number cannot count for two items. |
-| 9 | `stock_not_reported` | `stock` is `null`. |
-| 10 | `clock_unavailable` | The system clock failed, so the age is not known. |
-| 11 | `observed_in_future` | The observation is more than 300 seconds after the time of the check. |
-| 12 | `stale` | The response is older than the limit. An age equal to the limit is fresh. |
+| 8 | `conflicting_parts` | Another entry of the response contradicts the matched part. See [the match](#match). |
+| 9 | `shared_provider_part_id` | The matched part of another item has the same provider part number. One stock number cannot count for two items. |
+| 10 | `stock_not_reported` | `stock` is `null`. |
+| 11 | `clock_unavailable` | The system clock failed, so the age is not known. |
+| 12 | `observed_in_future` | The observation is more than 300 seconds after the time of the check. |
+| 13 | `stale` | The response is older than the limit. An age equal to the limit is fresh. |
 
 The time is the last test. So a reason of the time says that all else is known, and the report still shows the observed stock. `response.freshness` gives the state of the time for each response, also if another reason applies.
+
+For `conflicting_parts` and `shared_provider_part_id`, `available_stock` repeats the entry that matched. It is not a confirmed number.
 
 `retry_after_s` is only a statement of the provider. Copperline does not wait and does not try again.
 
