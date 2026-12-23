@@ -198,6 +198,8 @@ CpWalkEvent cp_object_next(CpObjectWalk *walk);
 /* After CP_WALK_OPEN: go to the end of this list. */
 bool cp_object_skip(CpObjectWalk *walk);
 CpObjectName cp_object_name(const char *text, size_t len);
+/* The name of the list in a board file, or an empty text for CP_NAME_OTHER. */
+const char *cp_object_name_text(CpObjectName name);
 
 /* The type of the object: the name of its list. */
 CpObjectName cp_object_type(CpObjectText object);
