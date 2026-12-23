@@ -17,7 +17,7 @@
 
 ## Manual C review
 
-This review covers `board_drc*.c`, `board_rules*.c` and `board_proof*.c`. `json_scan`, `json_pull`, `sink` and `index_sort` are exact copies of the Phase 1 files. No human review is recorded.
+This review covers `board_drc*.c`, `board_rules*.c` and `board_proof*.c`. It does not cover the shared files `json_scan` and `sink`. `json_pull` and `index_sort` are exact copies of Phase 1 files that are not on this branch yet. No human review is recorded.
 
 | Subject | Review result |
 | --- | --- |
