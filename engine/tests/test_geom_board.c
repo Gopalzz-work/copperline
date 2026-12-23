@@ -885,6 +885,67 @@ static void test_no_contact(void)
     cp_board_workspace_release(&board);
 }
 
+/* An array that is too small gives a status, and never a part of the exits. count is
+ * then not more than the capacity. */
+static void test_small_lists(void)
+{
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd roundrect (at 0 0) (size 1 1) (layers F.Cu) (roundrect_rratio 0.25) (net A)\n"
+        " (uuid soft)))\n"
+        "(segment (start 0 0) (end 9 0) (width 0.4) (layer F.Cu) (net A))\n";
+    static CpGeomPort ports[PORTS];
+    const uint32_t complete = list.point_capacity;
+    CpGeomStatus status = CP_GEOM_FULL;
+    uint32_t count = 0U;
+    if (!open_body(body) || net_meshes("A") != CP_GEOM_OK) {
+        check(false, "open the board for small lists");
+        return;
+    }
+    for (uint32_t i = 0U; status == CP_GEOM_FULL && i < 1000U; ++i) {
+        list.point_capacity = i;
+        status = cp_geom_board_exits(&board_index, object("soft"), meshes, &list, ports, PORTS,
+                                     &count);
+        check((bool)(status == CP_GEOM_OK || (status == CP_GEOM_FULL && count <= 1U)),
+              "a list that is too small");
+    }
+    check((bool)(status == CP_GEOM_OK && count > 1U && list.point_capacity > 20U),
+          "a list that is sufficient");
+    list.point_capacity = complete;
+    cp_board_workspace_release(&board);
+}
+
+/* A pad in the middle of many tracks, with two contacts for each one. */
+static CpGeomStatus exits_to_many(int tracks, uint32_t *count)
+{
+    static char body[TEXT_CAP / 2];
+    static CpGeomPort ports[PORTS];
+    int used = snprintf(body, sizeof body,
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd rect (at 0 0) (size 50 1) (layers F.Cu) (net A) (uuid comb)))\n");
+    for (int i = 0; i < tracks && used > 0 && (size_t)used < sizeof body; ++i) {
+        const double x = 0.5 * (double)(i - tracks / 2);
+        used += snprintf(body + used, sizeof body - (size_t)used,
+            "(segment (start %.1f -5) (end %.1f 5) (width 0.1) (layer F.Cu) (net A))\n", x, x);
+    }
+    if (used <= 0 || (size_t)used >= sizeof body || !open_body(body)
+        || net_meshes("A") != CP_GEOM_OK) {
+        return CP_GEOM_NOT_READY;
+    }
+    const CpGeomStatus status = cp_geom_board_exits(&board_index, object("comb"), meshes, &list,
+                                                    ports, PORTS, count);
+    cp_board_workspace_release(&board);
+    return status;
+}
+
+static void test_many_contacts(void)
+{
+    uint32_t count = 0U;
+    check((bool)(exits_to_many(64, &count) == CP_GEOM_OK && count == 1U + 2U * 64U),
+          "each track has its positions");
+    check((bool)(exits_to_many(65, &count) == CP_GEOM_FULL), "too many contacts");
+}
+
 /* ---- Limits ------------------------------------------------------------------ */
 
 /* Objects outside of the range of the geometry must give a status and no overflow. */
@@ -1011,6 +1072,8 @@ int main(int argc, char **argv)
     test_no_contact();
     test_large_round_pad();
     test_contact_around_corners();
+    test_small_lists();
+    test_many_contacts();
     test_range();
     test_full();
     test_fixture();

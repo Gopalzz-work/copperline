@@ -82,7 +82,8 @@ CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
  * with 3 * CP_GEOM_ROUND_ERROR_NM in place of E.
  *
  * The distance between two positions of a contact is not larger than the width of the
- * pad, or 1/64 of the length of its edge. */
+ * pad, or 1/64 of the length of its edge. Around one shape of the pad, 128 contacts are
+ * possible. More give CP_GEOM_FULL. */
 CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
                                  const CpGeomMesh *meshes, CpGeomShapes *list,
                                  CpGeomPort *ports, uint32_t capacity, uint32_t *count);

@@ -17,8 +17,8 @@ static const double smallest = 4.0;
 enum {
     POSITIONS_MIN = 8,
     POSITIONS_MAX = 64,
-    CONTACTS_MAX = 64,
-    OPENINGS_MAX = 64,
+    CONTACTS_MAX = 128,
+    OPENINGS_MAX = 128,
     HALF_STEPS = 40
 };
 
@@ -36,11 +36,13 @@ typedef struct {
     double y;
 } Vector;
 
-/* The line around a shape. The last point is connected to the first one. */
+/* The line around a shape, with the distance out from its edge. The last point is
+ * connected to the first one. */
 typedef struct {
     CpBoardPoint *points;
     uint32_t capacity;
     uint32_t count;
+    double out;
     double length;
 } Line;
 
@@ -119,16 +121,16 @@ static bool add_point(Line *line, CpBoardPoint point)
 }
 
 /* A part of a circle around a point, from the direction way. */
-static bool add_arc(Line *line, CpBoardPoint middle, Vector way, double angle, double out)
+static bool add_arc(Line *line, CpBoardPoint middle, Vector way, double angle)
 {
-    const double sides = (double)cp_geom_round_sides(out);
+    const double sides = (double)cp_geom_round_sides(line->out);
     const uint32_t steps = (uint32_t)ceil(sides * angle / (2.0 * pi));
     bool done = true;
     for (uint32_t i = 1U; done && i <= steps; ++i) {
         const double turn = angle * (double)i / (double)steps;
         const Vector next = {
             way.x * cos(turn) - way.y * sin(turn), way.x * sin(turn) + way.y * cos(turn)};
-        done = add_point(line, point_out(middle, next, out));
+        done = add_point(line, point_out(middle, next, line->out));
     }
     return done;
 }
@@ -140,7 +142,8 @@ static bool draw_line(Line *line, const Edge *edge)
     const Vector right = {1.0, 0.0};
     Vector before = right;
     line->count = 0U;
-    bool done = edge->count > 1U || add_arc(line, edge->points[0], right, 2.0 * pi, edge->out);
+    line->out = edge->out;
+    bool done = edge->count > 1U || add_arc(line, edge->points[0], right, 2.0 * pi);
     for (uint32_t i = 0U; i < edge->count; ++i) {
         const CpGeomSide side = side_at(edge, i);
         before = cp_geom_is_point(side) ? before : normal_of(side);
@@ -150,9 +153,9 @@ static bool draw_line(Line *line, const Edge *edge)
         if (!cp_geom_is_point(side)) {
             const Vector normal = normal_of(side);
             const double angle = bend_between(before, normal);
-            done = add_arc(line, side.from, before, angle, edge->out)
-                && add_point(line, point_out(side.from, normal, edge->out))
-                && add_point(line, point_out(side.to, normal, edge->out));
+            done = add_arc(line, side.from, before, angle)
+                && add_point(line, point_out(side.from, normal, line->out))
+                && add_point(line, point_out(side.to, normal, line->out));
             before = normal;
         }
     }
@@ -212,7 +215,7 @@ static void add_contact(Contacts *contacts, double start, double end)
 /* The parts of one side with copper. before is the length of the line before it. */
 static CpGeomStatus cover_side(Exits *exits, CpGeomSide side, double before, Contacts *contacts)
 {
-    CpGeomOpening openings[OPENINGS_MAX];
+    CpGeomOpening openings[OPENINGS_MAX] = {{{0, 0}, {0, 0}, 0, 0}};
     CpGeomCover cover = {.openings = openings, .capacity = (uint32_t)OPENINGS_MAX};
     const CpBoardPoint points[2] = {side.from, side.to};
     double low = 0.0;
@@ -356,8 +359,8 @@ static CpGeomStatus divide_contact(Exits *exits, Contact contact)
     const double length = contact.end - contact.start;
     const uint32_t count = (uint32_t)fmax(1.0, ceil(length / exits->spacing));
     CpGeomStatus status = CP_GEOM_OK;
-    double last = contact.start;
     double start = contact.start;
+    double last = start;
     bool in_pad = is_in_pad(exits, last);
     for (uint32_t i = 1U; status == CP_GEOM_OK && i <= count; ++i) {
         const double next = contact.start + length * (double)i / (double)count;
@@ -430,7 +433,8 @@ CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
         status = cp_geom_board_shapes(index, ref, (CpBoardLayer)layer, list);
         /* The line uses the free points of the list. */
         const Line line = {
-            list->points + list->point_count, list->point_capacity - list->point_count, 0U, 0.0};
+            list->points + list->point_count, list->point_capacity - list->point_count, 0U, 0.0,
+            0.0};
         Exits exits = {meshes[layer], list, line, 0.0, ports, capacity, *count, layer};
         for (uint32_t j = 0U; status == CP_GEOM_OK && j < list->shape_count; ++j) {
             status = add_exits(&exits, &list->shapes[j]);

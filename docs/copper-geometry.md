@@ -93,7 +93,7 @@ A change needs new meshes only for the nets and layers that it touches. On the p
 - **Second calculation**: the tests compare random copper with a simple calculation on samples and on a grid. They also have cases with values that a person can calculate.
 - **KiCad 10.0.9**: on 19 demonstration boards, pieces, holes and areas of all 43,320 net layers agree with the filled copper of KiCad. The largest mean distance between the edges was 0.41 um. On 17 boards, the connections of 4,974 of 4,975 pad pairs agree. In the other pair, one pad is on a separate island of a zone. The KiCad interface gives only the zone and not the island.
 - **Removed copper**: 41,878 pads and vias at random positions have copper on the same layers as in KiCad. They have all kinds of holes, back drills and settings for unused copper.
-- **Deliberate faults**: about 65 changes were put into the code, one at a time. The tests find all except five. Two of these change only the time, one changes a tolerance below 12 nm, and two remove a protection that no input could reach.
+- **Deliberate faults**: about 90 changes were put into the code, one at a time. The tests find all except eight. Two of these change only the time, one the direction of a search, two a tolerance below 12 nm, and three remove a protection that no input could reach or that only a sanitizer sees.
 
 The comparisons with KiCad and with the Python library Shapely ran by hand. They are not in the repository.
 
