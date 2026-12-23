@@ -2,11 +2,12 @@
 
 Copperline changes a KiCad 10 board with a batch of edits. A batch changes all its objects or none. This page is for people who write tools on the engine and for reviewers. The interface is in [`board_batch.h`](../engine/src/board_batch.h).
 
-The batch works on a board in memory. It writes no file and has no command yet. The confirmation by a person and the save to disk come with the [project transactions](#open-points).
+The batch works on a board in memory. [Save to the project](#save-to-the-project) writes the result to the files, after a confirmation and with an undo. The edits have no command yet.
 
 | Question | Section |
 | --- | --- |
 | What happens between a request and the changed board? | [Steps](#steps) |
+| How does the result get into the board file? | [Save to the project](#save-to-the-project) |
 | Which objects can I change, and how? | [Edits](#edits) |
 | Which changes does Copperline refuse? | [Refusals](#refusals) |
 | How are locked objects protected? | [Locks and groups](#locks-and-groups) |
@@ -27,6 +28,31 @@ If the board changed after the preview, the batch is refused with `board_changed
 The same edits of the same board give the same bytes. The UUID of a new object comes from the revision and the number of the edit, unless the caller gives one.
 
 `refill_needed` is true when filled zones are on the board and a change can affect them. Fill the zones in KiCad before a check or an export.
+
+## Save to the project
+
+The interface is in [`board_batch_save.h`](../engine/src/board_batch_save.h).
+
+1. **Preview.** `cp_board_save_preview` writes the complete project with the changed board to `<project>.copperline-preview`, next to the project. The project does not change. KiCad can open the preview. `report.json` lists each changed object with the number of its first and last edit. `digest` confirms exactly this preview.
+2. **Apply.** `copperline eval <project> --apply <digest>` or `cp_eval_run` applies the preview. The board file and the project file change together in one [transaction](transactions.md). An interruption leaves the old files, or files that `copperline tx` puts back.
+3. **Undo.** `copperline tx <project>` lists the checkpoint and puts the old bytes back after a confirmation.
+
+The state is `needs_review` if `refill_needed` is true, and else `ready_for_confirmation`.
+
+The preview is refused if a file on the disk is not the file that the batch was made for:
+
+| Reason | Cause |
+| --- | --- |
+| `board_changed`, `project_changed` | The board file or the project file has other bytes than those in memory. |
+| `source_changed` | A file changed while Copperline copied the project. |
+| `board_not_found` | The project has no board with the name of the project. Copperline saves only this board. |
+| `board_too_large` | The board has more than 16 MiB (16,777,216 bytes), before or after the edits. The project transactions permit no larger file. |
+| `limit_exceeded` | The project has more than 64 MiB, or another limit of the project files. |
+| `batch_not_applied`, `no_change` | The board in memory is not the result of the batch, or the batch changes nothing. |
+
+The apply has the refusals of [`eval`](edits.md#what-can-be-refused-at-the-apply). If a file changed after the preview, the reason is `stale_preview` and no byte changes. `cp_board_save_difference` then compares the board file with the board that the preview started from. It names the objects that somebody else created, changed or deleted, but not the changes of the preview.
+
+Copperline and KiCad can save the same board in turns. Close the board in KiCad before an apply, because KiCad keeps the old board in its window. An apply is refused with `project_open` while KiCad has its lock file.
 
 ## Edits
 
@@ -152,10 +178,9 @@ These parts of [issue #62](https://github.com/Gopalzz-work/copperline/issues/62)
 
 | Part | Waits for |
 | --- | --- |
-| Save to disk with a confirmation, one writer and declared files (criterion L9) | Project transactions of #17 |
-| A check that the project file did not change after the preview. A batch compares only the revision of the board. | Project transactions of #17 |
-| Alternating saves by Copperline and a person in KiCad on Windows, macOS and Linux (criteria C8 and L9) | Save to disk, and possibly a person |
-| Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the save to disk |
+| Alternating saves with the window of the KiCad board editor on Windows, macOS and Linux (criteria C8 and L9). The test uses `kicad-cli` and changes of the text. | Possibly a person |
+| Boards of more than 16 MiB | A higher limit in the project files |
+| Only the tasks that a change affects open again (criterion L12) | Layout obligations (#56) and the command ticket (#60) |
 | Measurements in each reply | Copper geometry (#58) |
 | A conflict of space, for example a part that would overlap a locked part | Placement (#65) |
 | Commands and MCP tools | Command ticket (#60) |

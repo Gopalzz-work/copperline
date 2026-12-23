@@ -259,4 +259,20 @@ void cp_board_digest(CpBoardDigest *digest, const CpBoardWorkspace *board);
 void cp_board_digest_compare(const CpBoardDigest *before, const CpBoardDigest *now,
                              CpBoardDifference *difference);
 
+/* One object that a batch changed. item has the content after the batch, or
+ * the old content of a deleted object. before is the old content of a changed
+ * object. at is work storage. */
+typedef struct {
+    CpBatchAction action;
+    CpDigestItem item;
+    uint64_t before;
+    size_t at;
+} CpDigestUndo;
+
+/* Make the digest of the board before a batch from the digest after it. base is
+ * the revision before the batch. Return false when the digest does not have an
+ * object of the list. The digest is then not valid. */
+bool cp_board_digest_undo(CpBoardDigest *digest, CpDigestUndo *changes, size_t count,
+                          uint64_t base);
+
 #endif

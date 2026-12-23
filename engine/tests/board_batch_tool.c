@@ -1,6 +1,8 @@
 /* Apply a list of edits to a board for the tests with a real KiCad.
  * Usage: copperline-board-batch <board> <edits> <output> [<project> <output>]
  *        copperline-board-batch compare <board> <board>
+ *        copperline-board-batch save <project directory> <name> <edits> kicad|stub
+ *        copperline-board-batch difference <project directory>
  *
  * Each line of the edits is one edit with values between spaces, in millimetres
  * and degrees. "-" means an empty value. A text is the rest of its line.
@@ -8,12 +10,17 @@
  * compare prints each object that only one of the boards has. The order of the
  * objects on the board and in a footprint has no meaning, because KiCad sorts
  * them. KiCad draws the outlines of the letters again, and they can differ by a
- * few nanometres. A text without outlines gets them from KiCad, and is equal. */
+ * few nanometres. A text without outlines gets them from KiCad, and is equal.
+ *
+ * save makes the preview that "copperline eval --apply" applies, and prints its
+ * digest. With "stub" it needs no KiCad. difference prints what changed on the
+ * board since the preview. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../src/board_batch.h"
+#include "../src/board_batch_save.h"
 #include "../src/text.h"
 
 enum {
@@ -57,6 +64,10 @@ static const ObjectName object_names[] = {
 };
 
 static CpBoardBatch batch;
+static CpContext context;
+static CpToolchain toolchain;
+static CpBoardSave save;
+static CpBoardSaveCheck check;
 static CpBoardInfo info;
 static char memory[MEMORY_CAP];
 static char script[FILE_CAP];
@@ -556,6 +567,66 @@ static int compare(const char *left_path, const char *right_path)
     return different == 0U ? 0 : 1;
 }
 
+static int refused(const CpError *error)
+{
+    printf("refused %s: %s\n", error->reason, error->message);
+    return 1;
+}
+
+/* The preview of a batch. The project file gives the limits. */
+static int save_batch(char **argv)
+{
+    char path[2][CP_PATH_CAP];
+    CpError error;
+    CpBoardWorkspace board;
+    CpBatchRequest request = {&board, 0U, &info, edits, 0U, {project, 0U}};
+    CpBoardSaveRequest place = {argv[2], NULL, &toolchain, &board, &batch, {project, 0U}};
+    cp_error_clear(&error);
+    (void)snprintf(path[0], CP_PATH_CAP, "%s/%s.kicad_pcb", argv[2], argv[3]);
+    (void)snprintf(path[1], CP_PATH_CAP, "%s/%s.kicad_pro", argv[2], argv[3]);
+    toolchain.candidate_count = 1U;
+    if (strcmp(argv[5], "kicad") == 0
+        && !cp_toolchain_resolve(&toolchain, argv[2], &error)) {
+        return refused(&error);
+    }
+    if (!cp_board_workspace_open_indexed(&board, path[0], EDIT_BYTES, &error)
+        || !cp_board_read(board.data, board.len, NULL, &info, &error)) {
+        return refused(&error);
+    }
+    request.base = board.hash;
+    request.edit_count = read_script(argv[4]);
+    request.project.len = read_file(path[1], project, sizeof project);
+    place.project_text = request.project;
+    cp_board_batch_init(&batch, memory, sizeof memory);
+    if (!cp_board_batch_plan(&batch, &request, &error)
+        || !cp_board_batch_apply(&batch, &board, &info, &error)
+        || !cp_board_save_preview(&place, &context, &save, &error)) {
+        cp_board_workspace_release(&board);
+        return refused(&error);
+    }
+    cp_board_workspace_release(&board);
+    printf("%s\n", save.digest);
+    return 0;
+}
+
+static int print_difference(const char *directory)
+{
+    static const char *const actions[] = {"changed", "created", "deleted"};
+    CpBoardDifference difference;
+    CpError error;
+    cp_error_clear(&error);
+    if (!cp_board_save_difference(directory, NULL, &context, &check, &difference, &error)) {
+        return refused(&error);
+    }
+    for (size_t i = 0U; i < difference.listed; ++i) {
+        const CpDigestChange *change = &difference.items[i];
+        printf("%s %s %s\n", actions[change->action], cp_object_name_text(change->type),
+               change->uuid);
+    }
+    printf("layout %d\n", (int)difference.only_layout);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     CpError error;
@@ -563,6 +634,12 @@ int main(int argc, char **argv)
     CpBatchRequest request;
     if (argc == 4 && strcmp(argv[1], "compare") == 0) {
         return compare(argv[2], argv[3]);
+    }
+    if (argc == 6 && strcmp(argv[1], "save") == 0) {
+        return save_batch(argv);
+    }
+    if (argc == 3 && strcmp(argv[1], "difference") == 0) {
+        return print_difference(argv[2]);
     }
     if (argc != 4 && argc != 6) {
         fprintf(stderr, "usage: copperline-board-batch <board> <edits> <output> [<project> <output>]\n"

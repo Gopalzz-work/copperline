@@ -96,4 +96,10 @@ bool cp_batch_edit(CpBatchPlanner *planner, const CpBoardOp *edit);
 
 uint64_t cp_batch_hash(const CpBoardWorkspace *board);
 
+/* The digest of one object on the board. */
+void cp_batch_digest_item(CpObjectText object, CpDigestItem *item);
+/* Only the identity: the UUID, or without a UUID the name of the list. */
+bool cp_batch_digest_identity(const char *type, const char *uuid, CpDigestItem *item);
+void cp_batch_digest_uuid(const CpDigestItem *item, char out[CP_OBJECT_UUID_CAP]);
+
 #endif
