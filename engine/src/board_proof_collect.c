@@ -85,20 +85,23 @@ static bool is_self(const CpDrcReport *report, const CpDrcFinding *finding)
 }
 
 /* A few checks only use this search, and each has a short list. */
-static bool report_has(const CpDrcReport *report, const CpDrcReport *other,
-                       const CpDrcFinding *finding)
+static size_t count_same(const CpDrcReport *report, const CpDrcReport *other,
+                         const CpDrcFinding *finding)
 {
+    size_t count = 0U;
     for (size_t i = 0U; i < report->count; ++i) {
         if (cp_drc_order(report, &report->findings[i], other, finding) == 0) {
-            return true;
+            count++;
         }
     }
-    return false;
+    return count;
 }
 
 /* A rule with only a severity use hides nothing by its limit. The second and
  * the third check have the same board, so the difference between their reports
- * is the effect of the severities, not of the copied areas. */
+ * is the effect of the severities, not of the copied areas. A zone and its copy
+ * have the same UUID, and an object can break two assertions, so the number of
+ * the findings counts. */
 static bool is_hidden(const CpProofReports *reports, const CpDrcReport *report,
                       const CpDrcFinding *finding)
 {
@@ -108,7 +111,8 @@ static bool is_hidden(const CpProofReports *reports, const CpDrcReport *report,
     }
     if (check->rule == CP_DRC_RULE_SEVERITY) {
         return (bool)(report == reports->strictest && reports->limits != NULL
-                      && !report_has(reports->limits, report, finding));
+                      && count_same(reports->limits, report, finding)
+                             < count_same(report, report, finding));
     }
     return (bool)(check->rule == CP_DRC_RULE_LIMIT);
 }

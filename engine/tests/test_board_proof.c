@@ -152,6 +152,17 @@ static void one_level(Sample *s, const char *type, const char *severity, // NOLI
     check(read(s), type);
 }
 
+/* Two findings of one check for the same objects. */
+static void two_pairs(Sample *s, const char *type)
+{
+    begin(s);
+    add_rule_canary(s);
+    add_pair(s, type, "", 1U, 2U);
+    add_pair(s, type, "", 1U, 2U);
+    finish(s, "", true);
+    check(read(s), type);
+}
+
 /* Judge */
 
 static void set_rules(const char *text)
@@ -635,6 +646,14 @@ static void test_hidden(void)
     one_pair(&limits, "items_not_allowed", "", 1U, 2U);
     cp_proof_judge(&input, &result);
     check(result.verdict == CP_PROOF_PASS, "a finding of the copied areas");
+    /* The copy breaks a rule, and the hidden violation is of its zone. */
+    two_pairs(&strictest, "items_not_allowed");
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "items_not_allowed",
+           "a hidden rule and a finding of the copied area");
+    check_count(result.findings.count, 1U, "one finding for each zone");
+    one_pair(&limits, "assertion_failure", "", 1U, 2U);
+    two_pairs(&strictest, "assertion_failure");
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "assertion_failure", "a hidden assertion");
     clean(&strictest);
     begin(&limits);
     finish(&limits, "", true);

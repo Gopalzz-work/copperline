@@ -475,6 +475,17 @@ elseif(PART STREQUAL "changed-board")
   compare(net "A.Type == 'Zone' && B.Type == 'Zone'" "A.NetName == 'IN' && B.NetName == 'IN'"
     "(constraint physical_clearance (min 2mm))" ""
     "zone_rules|proof.kicad_dru|||" "hidden|clearance|1||")
+  # A zone that is partly in a rule area, and a rule that hides this. The copy
+  # breaks the first rule only if the rule is for graphics too.
+  zone(partly 1 IN "\"F.Cu\"" "2,20;20,20;20,30;2,30")
+  set(area "\t(zone (net 0) (net_name \"\") (layers \"F.Cu\") (uuid \"66666666-0000-4000-8000-000000000009\") (name \"ANT\") (hatch edge 0.5) (connect_pads (clearance 0)) (min_thickness 0.25) (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (placement (enabled no) (sheetname \"\")) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 15 18) (xy 25 18) (xy 25 32) (xy 15 32))))\n")
+  foreach(kinds "zone" "zone graphic")
+    string(MAKE_C_IDENTIFIER "ignored-${kinds}" name)
+    make_project(${name} BOARD "${partly}${area}" RULES
+      "${rule_start}(rule \"area\" (condition \"A.intersectsArea('ANT')\") (constraint disallow ${kinds}))\n(rule \"hide\" (severity ignore) (condition \"A.NetName == 'IN' && A.intersectsArea('ANT')\") (constraint disallow zone))\n")
+    prove(${name})
+    expect(${name} fail "hidden|items_not_allowed|1||")
+  endforeach()
 elseif(PART STREQUAL "hidden-shorts")
   # L1: two tracks of different nets cross, and a clearance rule hides it.
   # KiCad reports no violation of the saved board.
