@@ -70,6 +70,7 @@ The result of a tool has the member `session`. It says what the request did, and
 
 - The shared libraries that `kicad-cli` loads are not compared. So a session is used only by operations that do not run KiCad. Each check, apply and upgrade asks the installation again.
 - An installation is never kept if its `kicad-cli` is a script or is larger than 32 MiB, if its version call failed or stopped, or if a library table or a sample library is missing. Each request then starts it again. Set `KICAD_CLI` to a good installation: these operations then do not start the other ones.
+- The session has space for 32 MiB of KiCad files. If several installations need more together and `KICAD_CLI` is not set, a request can start some of them again.
 - The comparison does not include file permissions and shared libraries. If a changed one stops `kicad-cli`, a warm request still answers with the earlier version, and only a full run or a KiCad check finds the problem.
 - A person can change a file after the last comparison. Use `revision` in the next request to find this.
 
