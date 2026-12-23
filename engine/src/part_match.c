@@ -777,6 +777,23 @@ static CpMatchStatus match_styles(Matcher *m, bool detail)
     return result;
 }
 
+/* Each search compares thousands of symbols, so items is not cleared: only the
+ * first stored items are valid, and add_finding clears an item first. */
+static void clear_match(CpSymbolMatch *match)
+{
+    match->status = CP_MATCH_INCOMPATIBLE;
+    match->numbers = 0U;
+    cp_zero_bytes(match->sym_unit, sizeof match->sym_unit);
+    match->type_or_unit = false;
+    match->alternate[0] = '\0';
+    match->findings.stored = 0U;
+    match->findings.count = 0U;
+    match->findings.style = 0U;
+    match->findings.mismatch = false;
+    match->findings.open = false;
+    match->findings.type_or_unit = false;
+}
+
 void cp_part_match_symbol(const CpPartRecord *record,
                           const CpKlibSymbol *symbol, bool detail,
                           CpSymbolMatch *match)
@@ -784,13 +801,11 @@ void cp_part_match_symbol(const CpPartRecord *record,
     if (record == NULL || symbol == NULL || match == NULL) {
         return;
     }
-    cp_zero_bytes(match, sizeof *match);
-    match->status = CP_MATCH_INCOMPATIBLE;
+    clear_match(match);
     if (!detail && symbol->power) {
         return;
     }
-    Matcher m;
-    cp_zero_bytes(&m, sizeof m);
+    Matcher m = {0};
     m.record = record;
     m.symbol = symbol;
     m.match = match;

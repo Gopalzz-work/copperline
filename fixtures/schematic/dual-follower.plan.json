@@ -1,0 +1,25 @@
+{
+  "schema": "copperline.schematic-plan.v1",
+  "project": "dual-follower",
+  "circuit": "dual-follower.json",
+  "parts": [
+    { "id": "bias-resistor", "record": "resistor.json" },
+    { "id": "amplifier", "record": "amplifier.json" }
+  ],
+  "components": [
+    { "component": "c_left_r1", "part": "bias-resistor", "value": "10k", "fitted": true },
+    { "component": "c_left_r2", "part": "bias-resistor", "fitted": true },
+    { "component": "c_right_r1", "part": "bias-resistor", "value": "10k", "fitted": true },
+    { "component": "c_right_r2", "part": "bias-resistor", "fitted": true },
+    { "component": "c_u1", "part": "amplifier", "fitted": true }
+  ],
+  "sheets": [
+    {
+      "file": "bias",
+      "title": "Bias divider",
+      "instances": ["/LEFT", "/RIGHT"],
+      "labels": [{ "name": "BIAS", "component": "R1", "pin": 2 }]
+    }
+  ],
+  "power_flags": ["V5", "GND"]
+}

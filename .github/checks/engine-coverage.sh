@@ -99,6 +99,9 @@ binaries=(
   "$build/copperline-mcp-server-tests"
   "$build/copperline-stock-tests"
   "$build/copperline-reference-tests"
+  "$build/copperline-schematic-tests"
+  "$build/copperline-schematic-read-tests"
+  "$build/copperline-schematic-random-tests"
 )
 for binary in "${binaries[@]}"; do
   [[ -x "$binary" ]] || fail "instrumented executable is missing: ${binary}"

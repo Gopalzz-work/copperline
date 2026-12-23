@@ -930,7 +930,7 @@ static int run_standard_discovery_test(void)
     char link_bad[CP_PATH_CAP];
     bool paths_ok = (bool)(cp_path_join(target_dir, work_root, "target")
         && cp_path_join(bin_dir, target_dir, "bin")
-        && cp_path_join(bad_dir, work_root, "bad\xC3\xA9")
+        && cp_path_join(bad_dir, work_root, "bad\xC2\x85")
         && cp_path_join(target_cli, bin_dir, "kicad-cli")
         && cp_path_join(bad_cli, bad_dir, "kicad-cli")
         && cp_path_join(link_a, work_root, "standard-a")

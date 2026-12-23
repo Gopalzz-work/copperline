@@ -94,7 +94,7 @@ bool cp_adapter_footprint_paths(const char *share, char table[CP_PATH_CAP],
 void cp_adapter_check_library(const char *share, bool symbols, CpLibReport *report);
 CpLibStatus cp_adapter_project_format(const char *root, const char *path,
                                       CpProjectLibKind kind, unsigned *version);
-bool cp_adapter_upgrade_argv(const char *cli, const char *sheet_path,
+bool cp_adapter_upgrade_argv(const char *cli, const char *path, bool library,
                              const char *argv[5]);
 
 #endif

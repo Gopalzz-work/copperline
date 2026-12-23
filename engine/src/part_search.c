@@ -175,6 +175,11 @@ static bool read_entries(const Search *s)
         parse_problem(s, status);
         return false;
     }
+    /* No official library is empty. A damaged installation is not a miss. */
+    if (work->entry_count == 0U) {
+        problem(s, "library_empty", "The library has no symbols.");
+        return false;
+    }
     return true;
 }
 
@@ -184,21 +189,16 @@ typedef struct {
     size_t base;
     const char *footprint;
     const char *filters;
-    char hash[32];
 } Definition;
 
 static bool resolve(const Search *s, size_t index, Definition *definition)
 {
     const CpPartWork *work = s->work;
-    uint64_t hash = hash_start;
     size_t at = index;
     definition->footprint = "";
     definition->filters = "";
     for (size_t depth = 0U; depth <= (size_t)CP_KLIB_MAX_ALIAS_DEPTH; ++depth) {
         const CpPartEntry *entry = &work->entries[at];
-        cp_hash_fnv1a_update(&hash,
-            (const unsigned char *)&work->text[entry->start],
-            entry->end - entry->start);
         if (definition->footprint[0] == '\0') {
             definition->footprint = entry->footprint;
         }
@@ -207,7 +207,7 @@ static bool resolve(const Search *s, size_t index, Definition *definition)
         }
         if (entry->extends[0] == '\0') {
             definition->base = at;
-            return cp_hash_format(definition->hash, hash);
+            return true;
         }
         at = find_entry(work, entry->extends);
         if (at >= work->entry_count) {
@@ -215,6 +215,27 @@ static bool resolve(const Search *s, size_t index, Definition *definition)
         }
     }
     return false;
+}
+
+/* The hash of the symbol and of each symbol that it extends, down to the base.
+ * Only a kept symbol needs it, and resolve was successful before. */
+static void definition_hash(const Search *s, size_t index, char out[32])
+{
+    const CpPartWork *work = s->work;
+    uint64_t hash = hash_start;
+    size_t at = index;
+    for (size_t depth = 0U; depth <= (size_t)CP_KLIB_MAX_ALIAS_DEPTH
+                            && at < work->entry_count; ++depth) {
+        const CpPartEntry *entry = &work->entries[at];
+        cp_hash_fnv1a_update(&hash,
+            (const unsigned char *)&work->text[entry->start],
+            entry->end - entry->start);
+        at = entry->extends[0] == '\0' ? work->entry_count
+                                        : find_entry(work, entry->extends);
+    }
+    if (!cp_hash_format(out, hash)) {
+        out[0] = '\0';
+    }
 }
 
 typedef struct {
@@ -308,7 +329,7 @@ static bool fill(const Search *s, size_t index, const Definition *definition,
         put(c->base, sizeof c->base, base->name);
     }
     put(c->library_hash, sizeof c->library_hash, s->hash);
-    put(c->definition_hash, sizeof c->definition_hash, definition->hash);
+    definition_hash(s, index, c->definition_hash);
     c->fit = cp_part_package_fit(s->record->footprint, definition->footprint,
                                  definition->filters);
     cp_part_match_symbol(s->record, &work->symbol, true, &c->match);
@@ -347,8 +368,7 @@ static void add_open(const Search *s, size_t index,
     if (open->count < (size_t)CP_PART_MAX_OPEN) {
         CpPartOpen *item = &open->items[open->count];
         library_id(item->library_id, s->row->name, name);
-        put(item->definition_hash, sizeof item->definition_hash,
-            definition->hash);
+        definition_hash(s, index, item->definition_hash);
         item->reason = reason;
         item->basis = basis->name;
         item->fit = fit;

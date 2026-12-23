@@ -122,7 +122,7 @@ jobs:
           fi
           for src in main.c inspect.c toolchain.c kicad_adapter.c sexpr.c \
             json_parse.c json_scan.c circuit_json.c circuit_graph.c \
-            circuit_inspect.c circuit_report.c report.c text.c \
+            circuit_values.c circuit_inspect.c circuit_report.c report.c text.c \
             roundtrip.c requirements.c requirements_units.c requirements_eval.c \
             requirements_trace.c requirements_json.c \
             requirements_operation.c requirements_report.c \
@@ -140,7 +140,12 @@ jobs:
             reference_cli.c \
             part_import_input.c part_import_convert.c \
             part_import_compare.c part_import.c part_import_report.c \
-            part_import_cli.c; do
+            part_import_cli.c \
+            uuid.c library_guard.c library_convert.c schem_text.c schem_plan.c schem_values.c \
+            schem_model.c symbol_children.c schem_define.c schem_source.c \
+            schem_generate.c schem_layout.c schem_write.c sheet_read.c \
+            sheet_nets.c schem_verify.c schem_run.c schem_diff.c schem_previous.c schem_parts.c \
+            schem_files.c schem_report.c schem_cli.c sexpr_walk.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -166,6 +171,7 @@ jobs:
             installed_settings installed_roundtrip_synthetic \
             installed_roundtrip_upgrade_synthetic \
             installed_roundtrip_shared_sheets \
+            installed_unicode_texts \
             installed_roundtrip_line_endings \
             installed_roundtrip_integrity installed_posix_descriptors \
             unit_cmake_config unit_posix_faults \
@@ -180,7 +186,9 @@ jobs:
             unit_reference installed_reference installed_reference_parts \
             installed_reference_review \
             unit_part_import \
-            installed_part_import; do
+            installed_part_import \
+            unit_schematic unit_schematic_read unit_schematic_random \
+            installed_schematic installed_schematic_review; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

@@ -47,7 +47,7 @@ The record is JSON with the schema `copperline.part.v1`. One record describes on
 | `ratings` | `recommended` and `absolute_maximum`, as two separate lists |
 | `reviewed_rejection` | Optional. The statement of a reviewer about the open symbols. See [Reviewed rejection](#reviewed-rejection). |
 
-`pitch_mm` and `body_mm` can be `null`, but one of them is necessary. `numbering` is `counterclockwise`, `two_terminal` or `other`.
+`pitch_mm` and `body_mm` can be `null`, but one of them is necessary. `numbering` is `counterclockwise`, `two_terminal` or `other`. Use `other` for a grid (BGA) and for a connector with numbers such as `A1`. A number has 1 to 15 printable ASCII characters without a space, `"`, `,`, `[` and `]`.
 
 Each entry of `pins` has these members:
 
@@ -81,7 +81,7 @@ A recommended limit outside the absolute maximum rating of the same parameter is
 
 The installed `sym-lib-table` gives the list of libraries. The command reads each listed library, each symbol and each `extends` alias. An alias uses the pins of its base symbol, and its own footprint and filter statements replace those of the base.
 
-A search is complete only if every row was read. A missing, unreadable, malformed or too large library, a duplicate symbol, a broken alias or an unsupported row makes it `incomplete`. An incomplete search always blocks the result, also when a compatible symbol was found.
+A search is complete only if every row was read. A missing, unreadable, malformed, too large or empty library (`library_empty`), a duplicate symbol, a broken alias or an unsupported row makes it `incomplete`. An incomplete search always blocks the result, also when a compatible symbol was found.
 
 The command selects a symbol in this order:
 
@@ -214,7 +214,7 @@ The footprint property and the footprint filters of the symbol give `package_fit
 | Check | Rule |
 | --- | --- |
 | `pads` | The pad numbers of the footprint and the record are the same. |
-| `pitch` | The smallest distance between two terminals in one row or column agrees within 0.01 mm. |
+| `pitch` | The smallest distance between two terminals in one row or column agrees within 0.01 mm. Two pads at one position give the distance 0, for example `A1` and `B12` of some USB connectors. For such a footprint, state `body_mm` and set `pitch_mm` to `null`. |
 | `body` | The fabrication outline agrees within 0.15 mm on each side. |
 | `pad_order` | For `counterclockwise`, the pads go around the package in number order. For `two_terminal`, pad 1 is on the left. For `other`, the order is not checked. |
 | `exposed_pad` | A heat sink pad must be an exposed pad in the record. A stated exposed pad must be the largest pad. An exposed pad must have a number. If the record states no exposed pad and a numbered pad between the terminals is larger than each terminal at the edge, the state is `not_checked`. |

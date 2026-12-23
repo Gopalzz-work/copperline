@@ -170,6 +170,27 @@ static void test_symbols(TestState *state)
                && g_symbol.pins[5].unit == 0U, "symbol content");
     check_cond(state, cp_klib_reader_next(&g_reader, &g_symbol) == CP_KLIB_END,
                "end of library");
+    static const struct {
+        const char *place;
+        unsigned angle;
+        CpKlibStatus status;
+    } places[] = {{"0 0 90", 90U, CP_KLIB_OK}, {"0 0 270", 270U, CP_KLIB_OK},
+                  {"0 0", 0U, CP_KLIB_OK},
+                  {"0 0 45", CP_KLIB_BAD_ANGLE, CP_KLIB_OK},
+                  {"0 0 (x)", CP_KLIB_BAD_ANGLE, CP_KLIB_OK},
+                  {"0", 0U, CP_KLIB_MALFORMED}};
+    for (size_t i = 0U; i < sizeof places / sizeof places[0]; ++i) {
+        char text[256];
+        (void)snprintf(text, sizeof text, LIB("(symbol \"S\" (power %s)"
+            "(symbol \"S_1_1\" (pin input line (at %s) (name \"A\")"
+            " (number \"1\"))))"), i == 0U ? "local" : "global",
+            places[i].place);
+        check_cond(state, first_symbol(text) == places[i].status
+                   && (places[i].status != CP_KLIB_OK
+                       || (g_symbol.pins[0].angle == places[i].angle
+                           && g_symbol.power
+                           && g_symbol.power_local == (i == 0U))), text);
+    }
     static const char *const bad[] = {
         "", "(kicad_symbol_lib", LIB("(symbol)"), LIB("(symbol \"S\"") ,
         LIB("(symbol \"S\" (symbol \"S\"))"),
@@ -953,7 +974,7 @@ static bool stock_footprint(const char *directory, const char *id)
 static bool sheet_record(void)
 {
     CpPartRecord *r = &g_record;
-    cp_zero_bytes(r, sizeof *r);
+    (void)memset(r, 0, sizeof *r);
     for (size_t i = 0U; i < g_footprint.pad_count; ++i) {
         const CpKlibPad *land = &g_footprint.pads[i];
         if (cp_part_find_pad(r, land->number) < (size_t)CP_PART_MAX_PADS) {
@@ -1592,7 +1613,8 @@ static void test_review_result(TestState *state)
     static const char *const versions[] = {"", "copperline.part-checker.1",
                                           "copperline.part-checker.2",
                                           "copperline.part-checker.3",
-                                          "copperline.part-checker.4"};
+                                          "copperline.part-checker.4",
+                                          "copperline.part-checker.5"};
     for (size_t i = 0U; i < sizeof versions / sizeof versions[0]; ++i) {
         g_reviewed = g_first;
         (void)strcpy(g_reviewed.checker, versions[i]);

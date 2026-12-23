@@ -32,7 +32,7 @@ static void put(char *out, size_t cap, const char *text)
 
 const char *cp_part_checker_id(void)
 {
-    return "copperline.part-checker.5";
+    return "copperline.part-checker.6";
 }
 
 bool cp_part_binding_digest(const CpPartBinding *binding, char out[32])

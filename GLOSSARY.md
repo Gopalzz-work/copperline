@@ -60,6 +60,20 @@ Each stock symbol has a proved difference, or a reviewed rejection covers the op
 **Open symbol**:
 A stock symbol that no proved difference rules out for a part record. It blocks a confirmed miss.
 
+**Schematic plan**:
+The input that joins a circuit to part records. It gives the part, value and fitted state of each component, the reused sheets, and the pins that stay open on purpose.
+_Avoid_: Netlist, layout
+
+**Stock symbol placement**:
+The use of an official symbol without a change and without a copy in the project library.
+
+**Kept symbol**:
+A local symbol of an earlier revision that a new revision uses without a change, also after an edit by hand.
+
+**Readback comparison**:
+The check that finds the parts, pins and nets again from the staged files and compares them with the input before publication.
+_Avoid_: Electrical rules check
+
 **Reviewed rejection**:
 The statement of a named reviewer in a part record that no open symbol is correct. It is bound to one complete list of open symbols.
 _Avoid_: Approval, signature

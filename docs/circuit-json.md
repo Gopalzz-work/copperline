@@ -8,7 +8,7 @@ The importer and inspection operation are offline. They do not execute TSX or an
 
 The input is one UTF-8 JSON document. The root value is an array of record objects. A record object must have a string `type` field. Surrogate escape sequences in strings must be valid pairs; an unpaired surrogate returns `invalid_json`. For valid input, object field order and record order do not change the normalized result.
 
-The importer fails closed on fields. An accepted record type accepts only `type`, the fields listed in its table row and the fields listed for it in [Ignored fields](#ignored-fields). A `units` entry accepts only `unit` and `pins`. Each other field returns `unsupported_construct` with an empty graph, because the graph could lose a connection or an identity. This includes a misspelled name such as `source_groupid`. The position and the JSON type of the field make no difference. A field from the table row of another record type returns `malformed_field`, unless the lists permit it. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
+The importer fails closed on fields. An accepted record type accepts only `type`, the fields listed in its table row, the fields in [Part numbers and values](#part-numbers-and-values) and the fields listed for it in [Ignored fields](#ignored-fields). A `units` entry accepts only `unit` and `pins`. A `numbers` entry accepts only `pin_number` and `number`. Each other field returns `unsupported_construct` with an empty graph, because the graph could lose a connection or an identity. This includes a misspelled name such as `source_groupid`. The position and the JSON type of the field make no difference. A field from the table row of another record type returns `malformed_field`, unless the lists permit it. For fields valid for the record type, wrong JSON types, missing required fields and duplicate known fields are rejected. Floating-point and exponent forms are not accepted for integer fields.
 
 ### Accepted records
 
@@ -24,6 +24,7 @@ A required identifier field does not accept `null`; a `null`, missing, empty or 
 | `source_net` | `source_net_id`, `name` | `member_source_group_ids`, `subcircuit_id` | One named net. Both the ID and the name must be unique. `member_source_group_ids` must be absent or an empty array. |
 | `source_trace` | `source_trace_id`, `connected_source_port_ids`, `connected_source_net_ids` | `name`, `subcircuit_id` | Connects one port to one net. Each connection array must contain exactly one identifier. A port can have at most one trace. A port without a trace is an open pin. |
 | `copperline_unit_mapping` | `source_component_id`, `units` | none | Explicit graphical-unit mapping for one component. See below. |
+| `copperline_pin_numbers` | `source_component_id`, `numbers` | none | The physical pin numbers of one component, for example `A1`. See [Physical pin numbers](#physical-pin-numbers). |
 
 `name` on a port or a trace is an ignored label, but it must be a valid name token.
 
@@ -46,6 +47,18 @@ The *nearest subcircuit* of a group is the first `subcircuit_id` on the path fro
 - The root group can have a `subcircuit_id`. It cannot have a `parent_subcircuit_id`.
 - `is_subcircuit` is ignored and is not compared with the IDs. A group with `is_subcircuit` and no `subcircuit_id` is treated as a plain group in these rules.
 
+### Part numbers and values
+
+A `source_component` can also have these fields. They do not change the components, pins, nets or identities. The graph keeps the exact text of each one, and [schematic generation](schematic-generation.md#part-numbers-and-values-of-the-circuit) compares or lists them. The inspection report does not show them.
+
+| Type | Fields |
+| --- | --- |
+| Text | `manufacturer_part_number`, `display_resistance`, `display_capacitance`, `display_inductance`, `display_frequency`, `display_value`, `display_max_resistance`, `display_load_capacitance` |
+| Number | `resistance`, `capacitance`, `inductance`, `frequency`, `voltage`, `current`, `capacity`, `voltage_rating_volts`, `current_rating_amps`, `max_voltage_rating`, `max_current_rating`, `max_resistance`, `load_capacitance`, `equivalent_series_resistance` |
+| Object of arrays of text | `supplier_part_numbers`: the key is the supplier |
+
+`null` states nothing. Another type, an empty text, control characters, more than 127 bytes or a repeated field returns `malformed_field`. More than 64 statements for one component or 4,096 for one document return `limit_exceeded`. The numbers have the units ohm, farad, henry, hertz, volt and ampere of the source format.
+
 ### Ignored fields
 
 The importer accepts these fields and ignores their values, whatever the JSON type is. It accepts a repeated ignored field, because no value of it is used; only `internally_connected_source_port_ids` must be an empty array each time. They do not change the components, pins, nets or identities in the graph. The lists come from the types of the npm package `circuit-json` version 0.0.574 (`SourceComponentBase` and all of its `ftype` variants, `SourcePort` with `SourcePinAttributes`, `SourceTrace`, `SourceNet` and `SourceGroup`). A later package version can add a field. The importer rejects that field until it is reviewed and added here, to `permitted_keys` in `engine/src/circuit_json.c` and to the test.
@@ -53,11 +66,11 @@ The importer accepts these fields and ignores their values, whatever the JSON ty
 | Record | Ignored fields |
 | --- | --- |
 | `source_group` | `is_subcircuit`, `default_schematic_length_unit`, `show_as_schematic_box`, `was_automatically_named` |
-| `source_component` | `display_name`, `ftype`, `manufacturer_part_number`, `supplier_part_numbers`, `display_value`, `are_pins_interchangeable`, `capacitance`, `capacity`, `channel_type`, `color`, `current`, `current_rating_amps`, `display_capacitance`, `display_frequency`, `display_inductance`, `display_load_capacitance`, `display_max_resistance`, `display_resistance`, `duty_cycle`, `equivalent_series_resistance`, `fall_time`, `footprint_variant`, `frequency`, `gender`, `height`, `hole_diameter`, `inductance`, `load_capacitance`, `material`, `max_current_rating`, `max_decoupling_trace_length`, `max_resistance`, `max_voltage_rating`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `resistance`, `rise_time`, `standard`, `transistor_type`, `voltage`, `voltage_rating_volts`, `wave_shape`, `wavelength`, `width` |
+| `source_component` | `display_name`, `ftype`, `are_pins_interchangeable`, `channel_type`, `color`, `duty_cycle`, `fall_time`, `footprint_variant`, `gender`, `height`, `hole_diameter`, `material`, `max_decoupling_trace_length`, `mosfet_mode`, `pad_diameter`, `pad_shape`, `peak_to_peak_current`, `peak_to_peak_voltage`, `period`, `phase`, `pin_count`, `pin_variant`, `pulse_delay`, `pulse_width`, `rise_time`, `standard`, `transistor_type`, `wave_shape`, `wavelength`, `width` |
 | `source_port` | `subcircuit_connectivity_map_key`, `port_hints`, `most_frequently_referenced_by_name`, `is_input`, `is_output`, `is_bidirectional`, `is_passive`, `can_use_tri_state`, `is_using_tri_state`, `can_use_open_collector`, `is_using_open_collector`, `can_use_open_emitter`, `is_using_open_emitter`, `is_gpio`, `highlight_color`, `must_be_connected`, `provides_power`, `requires_power`, `provides_ground`, `requires_ground`, `provides_voltage`, `requires_voltage`, `required_voltage_tolerance`, `do_not_connect`, `include_in_board_pinout`, `can_use_internal_pullup`, `is_using_internal_pullup`, `needs_external_pullup`, `can_use_internal_pulldown`, `is_using_internal_pulldown`, `needs_external_pulldown`, `can_use_open_drain`, `is_using_open_drain`, `can_use_push_pull`, `is_using_push_pull`, `should_have_decoupling_capacitor`, `recommended_decoupling_capacitor_capacitance`, `is_configured_for_i2c_sda`, `is_configured_for_i2c_scl`, `is_configured_for_spi_mosi`, `is_configured_for_spi_miso`, `is_configured_for_spi_sck`, `is_configured_for_spi_cs`, `is_configured_for_uart_tx`, `is_configured_for_uart_rx`, `supports_i2c_sda`, `supports_i2c_scl`, `supports_spi_mosi`, `supports_spi_miso`, `supports_spi_sck`, `supports_spi_cs`, `supports_uart_tx`, `supports_uart_rx` |
 | `source_net` | `subcircuit_connectivity_map_key`, `is_power`, `is_ground`, `is_digital_signal`, `is_analog_signal`, `is_positive_voltage_source`, `trace_width`, `min_trace_clearance` |
 | `source_trace` | `subcircuit_connectivity_map_key`, `display_name`, `max_length`, `max_via_count`, `min_trace_thickness` |
-| `copperline_unit_mapping` | none |
+| `copperline_unit_mapping`, `copperline_pin_numbers` | none |
 | Entry in `units` | none |
 
 These ignored fields can carry design intent that the importer **does not check**:
@@ -88,11 +101,12 @@ The subset rejects these constructs without emitting a graph:
 - a `source_trace` with zero or multiple entries in either connection array;
 - a `source_net` with nonempty `member_source_group_ids`;
 - any electrical record type outside the accepted table;
-- a field that is not used and not listed in [Ignored fields](#ignored-fields), in an accepted record or a `units` entry;
+- a field that is not used and not listed in [Part numbers and values](#part-numbers-and-values) or [Ignored fields](#ignored-fields), in an accepted record, a `units` entry or a `numbers` entry;
 - an `internally_connected_source_port_ids` value other than an empty array;
 - a subcircuit ID that the group hierarchy cannot resolve (see [Subcircuit ownership](#subcircuit-ownership));
 - more than one trace for a port;
-- more than one port with the same `pin_number` on a component.
+- more than one port with the same `pin_number` on a component;
+- a text in `pin_number`, for example `"A1"`. Use a [`copperline_pin_numbers`](#physical-pin-numbers) record.
 
 A `source_trace` that omits a required connection array returns `malformed_field`. A connection that references an unknown port or net returns `missing_port` or `missing_net`.
 
@@ -118,6 +132,33 @@ The `units` array must not be empty. Each entry needs a unique `unit` integer an
 
 The component remains one physical part in the graph. Only its pins carry a graphical unit number.
 
+### Physical pin numbers
+
+The source format permits only a number in `source_port.pin_number` (`circuit-json` 0.0.574). A ball or a contact such as `A1` has no typed field. A builder can write it in `port_hints` or `name`, but these fields are labels with no rules, so the importer does not use them. A text in `pin_number` is not valid Circuit JSON and returns `malformed_field`.
+
+A `copperline_pin_numbers` record states the physical number of each pin:
+
+```json
+{
+  "type": "copperline_pin_numbers",
+  "source_component_id": "c_u1",
+  "numbers": [
+    { "pin_number": 1, "number": "A1" },
+    { "pin_number": 2, "number": "A2" },
+    { "pin_number": 3, "number": "A10" }
+  ]
+}
+```
+
+- `pin_number` selects the port of the component. `number` is the number in the part record, in the KiCad symbol and on the footprint.
+- `number` has 1 to 15 printable ASCII characters. A space, `"`, `,`, `[` and `]` are refused, because KiCad uses them for lists of pins. The part record has the same rule. Upper case and lower case are different.
+- The record must name each pin of the component one time. A pin without a number returns `missing_pin_number`. A repeated pin, or a pin that the component does not have, returns `ambiguous_pin_number`.
+- Two pins with the same `number` return `ambiguous_port`. A second record for the component returns `duplicate_identity`.
+- Without this record, the physical number is the decimal text of `pin_number`.
+- `copperline_unit_mapping` always uses `pin_number`.
+
+Other readers of Circuit JSON do not know this record. The other records do not change.
+
 ## Normalized connectivity graph
 
 The graph is keyed by stable identity, not by display references:
@@ -131,7 +172,7 @@ The graph is keyed by stable identity, not by display references:
 The normalized arrays have this deterministic order:
 
 1. `components` sorted by `(instance_path, source_component_id)` using byte order.
-2. `pins` sorted by `(component order, pin_number)` which is `(instance_path, source_component_id, pin_number)`.
+2. `pins` sorted by component and then by the physical number. Groups of digits compare as numbers, so `2` is before `10` and `A2` is before `A10`. Without a `copperline_pin_numbers` record, this is the order of `pin_number`.
 3. `nets` sorted by `(name, source_net_id)` using byte order.
 4. `net_pins` grouped by net order; each net contains its connected pins in pin order. `net.pin_start` and `net.pin_count` select its slice. Open pins have `net_index = -1` and are not in any net slice.
 
@@ -150,11 +191,11 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 3. A record with duplicate `type` fields whose decoded types resolve to different classifications returns `malformed_field`.
 4. If the record has a missing, empty or non-string `type`: return the first recorded field error when one exists, otherwise `malformed_record`.
 5. Ignored record types are skipped. Unknown nonempty string record types return `unsupported_construct`.
-6. For accepted record types, an unlisted field in the record or in a `units` entry, or an `internally_connected_source_port_ids` value other than an empty array, returns `unsupported_construct`.
+6. For accepted record types, an unlisted field in the record, in a `units` entry or in a `numbers` entry, or an `internally_connected_source_port_ids` value other than an empty array, returns `unsupported_construct`.
 7. A known field that is not valid for the record type returns `malformed_field`.
 8. Recorded field errors for known fields: wrong JSON types, invalid tokens, duplicate known fields, malformed numbers and field limit overflows.
 9. Missing required fields and record commit checks: empty or `null` required group identity, a subcircuit ID without a group reference in the same record, duplicate identities, record counts, unsupported trace or net shapes and unit mapping validation.
-10. Graph build checks: hierarchy paths, subcircuit ownership, missing references, ports, unit mapping coverage and trace resolution.
+10. Graph build checks: hierarchy paths, subcircuit ownership, missing references, ports, unit mapping coverage, physical pin numbers and trace resolution.
 
 | Reason | Meaning |
 | --- | --- |
@@ -164,14 +205,16 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | `malformed_record` | A top-level array element is not an object, a record lacks `type`, or a scalar appears where a record is required. |
 | `malformed_field` | A required field is missing or `null`, a field has the wrong JSON type, a known field is duplicated, duplicate `type` fields conflict, a known field is not valid for the record type, a token is invalid or a mapping entry is structurally incomplete. |
 | `malformed_number` | An integer field is negative, fractional, in exponent form, overflows or is outside its documented range. |
-| `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID or unit mapping owner. |
+| `duplicate_identity` | Duplicate group ID, component ID, port ID, net ID, net name, trace ID, unit mapping owner or `copperline_pin_numbers` owner. |
 | `ambiguous_group` | Multiple root groups, two groups that resolve to the same instance path, a stated subcircuit ID that conflicts with the group hierarchy, or two separate groups with the same `subcircuit_id`. |
 | `invalid_hierarchy` | A group parent cycle or a chain that does not reach the root group. |
 | `missing_group` | A referenced `source_group_id` does not exist. |
 | `missing_component` | A component has no records, a port references a missing component, or a mapping references a missing component. |
 | `missing_port` | A component has no ports, a trace references a missing port, a component has no pins or a mapping cannot be applied. |
 | `missing_net` | A trace references a missing net ID. |
-| `ambiguous_port` | A component repeats a `pin_number` or a port is connected by more than one trace. |
+| `ambiguous_port` | A component repeats a `pin_number` or a physical number, or a port is connected by more than one trace. |
+| `missing_pin_number` | A `copperline_pin_numbers` record does not name each pin of its component. |
+| `ambiguous_pin_number` | A `copperline_pin_numbers` record names a pin twice, or a pin that is not on the component. |
 | `missing_unit_mapping` | A multi-unit component has no mapping, a mapping has an empty `units` array, or the mapping misses a unit or physical pin. |
 | `ambiguous_unit_mapping` | A mapping repeats a pin or unit, uses an out-of-range unit or references a pin outside the component. Empty `units` arrays use `missing_unit_mapping`. |
 | `unsupported_construct` | An unsupported record type (including an unknown nonempty string `type` with invalid-token, non-ASCII or overlong text), trace connection shape, nonempty net group scoping, an unlisted field, a stated internal connection, or a stated subcircuit ID that the group hierarchy cannot resolve. |
@@ -195,6 +238,8 @@ Checks run in this order. The first failure sets the error. The decoded `type` i
 | Unit mapping entries | 2048 |
 | Units per component | 32 |
 | `pin_number` | 1 to 9999 |
+| Entries of all `copperline_pin_numbers` records | 2048 |
+| Physical `number` | 15 characters |
 | Identifier field capacity | 64 bytes including the null byte (63 characters) |
 | Name capacity | 128 bytes including the null byte (127 characters) |
 | Type storage capacity | 128 bytes including the null byte (127 stored characters); classification uses the decoded text without this cap |
@@ -239,12 +284,14 @@ Exit codes follow the inspection CLI convention: `0` success, `2` invalid input 
 | Array | Object fields | Order |
 | --- | --- | --- |
 | `components` | `instance_path`, `source_component_id`, `display_reference`, `unit_count` | `(instance_path, source_component_id)` in byte order |
-| `pins` | `instance_path`, `source_component_id`, `pin_number`, `source_port_id`, `unit`, `net` | component order, then `pin_number` |
+| `pins` | `instance_path`, `source_component_id`, `pin_number`, `source_port_id`, `unit`, `net` | component order, then the physical number |
 | `nets` | `source_net_id`, `name`, `pins` | `(name, source_net_id)` in byte order; each `pins` entry is an object with `instance_path`, `source_component_id` and `pin_number` in pin order |
+
+For a component with a `copperline_pin_numbers` record, each pin in `pins` and `nets[].pins` also has `number`, the physical number. Without the record there is no `number`, and the report has the same bytes as before.
 
 `pins[].net` is the connected net name or `null` for an open pin. `components[].unit_count` and `pins[].unit` carry the validated physical-unit mapping. The serialized graph depends only on the normalized graph, not record order, field order or input file size: reordered fixtures produce byte-identical reports. The summary line has the fixed form `Circuit JSON: <components> components, <pins> pins, <nets> nets, <connected pins> connected pins.`
 
-Error reports have `ok: false`, `operation` `inspect_circuit_json` and an `error` object with `category`, `code`, `reason`, `message` and `recovery`. They omit `graph` entirely so no partial graph is emitted. Report strings are JSON-escaped: `"`, `\` and control bytes below 32 are escaped (`\u00xx` for controls), while other bytes pass through.
+Error reports have `ok: false`, `operation` `inspect_circuit_json` and an `error` object with `category`, `code`, `reason`, `message` and `recovery`. They omit `graph` entirely so no partial graph is emitted. Report strings are JSON-escaped, in the same way as in [each report](inspect-cli.md#texts).
 
 ## Public C API
 
@@ -290,8 +337,8 @@ bool cp_circuit_report_write(const CpCircuitInspect *inspect, FILE *out);
 
 The graph structures are:
 
-- `CpCircuitComponent`: `source_component_id`, `instance_path`, `display_reference`, `unit_count`.
-- `CpCircuitPin`: `source_port_id`, `pin_number`, `unit`, `component_index`, `net_index`.
+- `CpCircuitComponent`: `source_component_id`, `instance_path`, `display_reference`, `unit_count`, `stated_numbers`.
+- `CpCircuitPin`: `source_port_id`, `pin_number`, `number`, `unit`, `component_index`, `net_index`.
 - `CpCircuitNet`: `source_net_id`, `name`, `pin_start`, `pin_count`.
 - `CpCircuitGraph`: sorted component, pin and net arrays plus `net_pins` slice storage.
 
@@ -304,6 +351,8 @@ The graph structures are:
 | `dual-follower.json` | Two repeated divider instances with local references `R1` and `R2`, one multi-unit `U1`, ignored PCB/schematic/board records and permitted ignored fields. |
 | `dual-follower-reordered.json` | Same records in reversed and reordered sequence, including some reversed field order. |
 | `dual-follower-right-r2-pin1.json` | Same as the base fixture with only `RIGHT/R2` pin 1 moved from `BIAS_B` to `BIAS_A`. |
+
+`grid-numbers.json` has two USB connectors with the physical numbers `A1` to `B12` and `SH`. The schematic tests use it.
 
 The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the reviewed design, not generated from the fixture. The base fixture has five components, sixteen pins, six nets and these connected pin sets in canonical pin order:
 
@@ -318,7 +367,7 @@ The expected graph in `engine/tests/test_circuit_json.c` is hard-coded from the 
 
 `U1` has unit 1 on pins 1, 2, 3; unit 2 on pins 5, 6, 7; and unit 3 on pins 4, 8. The changed fixture differs at only `/RIGHT c_right_r2 pin 1`, which moves from `BIAS_B` to `BIAS_A`. All other pin identities and connections are unchanged.
 
-The focused importer test also covers open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, subcircuit ownership in both record orders, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
+The focused importer test also covers the type, the limits and the text of each part number and value, open pins, a valid single-unit control, all rejection categories, the complete ignored-field list in each record type, unlisted and near-miss fields, internal connections, subcircuit ownership in both record orders, resource limits at and over boundaries, and clearing a previously populated graph on failure. The inspection test checks the serialized report against an independent hard-coded oracle for the same fixtures, including reordered equality, one changed pin, repeated references, multi-unit mapping, invalid and capacity cases, JSON escaping and output failure.
 
 ## Local verification
 
@@ -328,7 +377,8 @@ The importer uses the shared schema-neutral JSON scanner in `engine/src/json_sca
 gcc -std=c11 -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion \
   -Wshadow -Wformat=2 -Werror -Wstrict-prototypes -Wvla -Iengine/src \
   -D_XOPEN_SOURCE=700 -D_GNU_SOURCE -DCOPPERLINE_PLATFORM_LINUX=1 \
-  engine/src/circuit_json.c engine/src/circuit_graph.c engine/src/text.c \
+  engine/src/circuit_json.c engine/src/circuit_graph.c \
+  engine/src/circuit_values.c engine/src/text.c \
   engine/src/json_scan.c engine/src/platform/posix.c \
   engine/src/platform/list_common.c engine/tests/test_circuit_json.c -o test_circuit_json
 ./test_circuit_json fixtures/circuit-json

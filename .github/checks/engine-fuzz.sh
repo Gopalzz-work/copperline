@@ -113,6 +113,9 @@ modes=(
   reference-design
   reference-binding
   part-import
+  schematic-plan
+  schematic-manifest
+  schematic-sheet
 )
 : > "$out/replay.log"
 mode_json=""
