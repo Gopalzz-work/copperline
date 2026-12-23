@@ -411,9 +411,10 @@ static void name_object(CpMergeSide *s, CpMergeObject *object,
         object->id = cp_merge_mix(kind, s->nodes[object->first].hash);
         object->named = true;
     } else {
-        object->id = cp_merge_mix(kind, object->unique);
+        object->id = cp_merge_mix(object->unique, 8U);
     }
-    object->bind = object->id;
+    object->kind = kind;
+    object->bind = cp_merge_mix(object->id, kind);
 }
 
 static void sort_nodes(CpMergeSide *s, const CpMergeObject *object);
@@ -429,6 +430,9 @@ static CpKlibStatus read_object(CpMergeSide *s, const CpSexprToken *word,
     p.levels[0].node = CP_MERGE_NO_NODE;
     if (p.object == NULL) {
         return CP_KLIB_LIMIT;
+    }
+    if (word->kind != CP_SEXPR_TOKEN_ATOM) {
+        return CP_KLIB_MALFORMED;
     }
     const CpKlibStatus status = read_nodes(&p);
     p.object->span.end = (uint32_t)s->reader.pos;
@@ -614,18 +618,16 @@ static int order_id(const void *context, size_t left, size_t right)
     return order != 0 ? order : compare_index(left, right);
 }
 
-static uint64_t content_of(const CpMergeSide *s, const CpMergeObject *object)
+static uint64_t content_of(const CpMergeObject *object)
 {
-    CpSexprToken word = {CP_SEXPR_TOKEN_ATOM, object->word.start,
-                         object->word.end - object->word.start};
-    return cp_merge_mix(cp_merge_hash_word(s->text, &word), object->hash);
+    return cp_merge_mix(object->kind, object->hash);
 }
 
 static int order_content(const void *context, size_t left, size_t right)
 {
     const CpMergeSide *s = context;
-    const int order = compare_hash(content_of(s, &s->objects[left]),
-                                   content_of(s, &s->objects[right]));
+    const int order = compare_hash(content_of(&s->objects[left]),
+                                   content_of(&s->objects[right]));
     return order != 0 ? order : compare_index(left, right);
 }
 
@@ -637,7 +639,7 @@ static void name_alike(CpMergeSide *s)
     cp_index_order(s->alike, s->object_count, order_content, s);
     for (size_t i = 0U; i < s->object_count; ++i) {
         CpMergeObject *object = &s->objects[s->alike[i]];
-        const uint64_t content = content_of(s, object);
+        const uint64_t content = content_of(object);
         if (object->named) {
             continue;
         }
@@ -680,24 +682,24 @@ void cp_merge_adopt(CpMergeSide *s, const CpMergeSide *current)
     size_t k = 0U;
     for (size_t i = 0U; i < s->object_count; ++i) {
         CpMergeObject *object = &s->objects[s->alike[i]];
-        const uint64_t content = content_of(s, object);
+        const uint64_t content = content_of(object);
         if (object->named || cp_merge_find(current, object->id) >= 0) {
             continue;
         }
         while (k < current->object_count
-               && content_of(current, &current->objects[current->alike[k]])
+               && content_of(&current->objects[current->alike[k]])
                    < content) {
             k++;
         }
         while (k < current->object_count
-               && content_of(current, &current->objects[current->alike[k]])
+               && content_of(&current->objects[current->alike[k]])
                    == content
                && cp_merge_find(s, current->objects[current->alike[k]].id)
                    >= 0) {
             k++;
         }
         if (k < current->object_count
-            && content_of(current, &current->objects[current->alike[k]])
+            && content_of(&current->objects[current->alike[k]])
                 == content) {
             object->id = current->objects[current->alike[k]].id;
             k++;

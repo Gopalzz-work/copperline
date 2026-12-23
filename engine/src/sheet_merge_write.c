@@ -103,11 +103,17 @@ void cp_merge_insert_node(CpMergeWork *work, const CpMergeTriple *at)
         const CpMergeNode *other = &p->nodes[i - 1U];
         const int index = other->parent != node->parent ? CP_MERGE_NO_NODE
             : cp_merge_find_node(c, object, other->key);
+        if (other == work->inserted && other->parent == node->parent) {
+            place = work->inserted_at;
+            break;
+        }
         if (index >= 0) {
             place = c->nodes[index].span.end;
             break;
         }
     }
+    work->inserted = node;
+    work->inserted_at = place;
     expect_node(work, at);
     insert_at(work, place, node->span);
 }
@@ -127,6 +133,14 @@ void cp_merge_insert_object(CpMergeWork *work, const CpMergeObject *object)
     insert_at(work, work->anchor[object - p->objects], object->span);
 }
 
+void cp_merge_replace_object(CpMergeWork *work, const CpMergeObject *current,
+                             const CpMergeObject *proposed)
+{
+    work->expected -= cp_merge_object_weight(&work->current, current);
+    work->expected += cp_merge_object_weight(&work->proposed, proposed);
+    add_splice(work, current->span, proposed->span);
+}
+
 /* The end of the last object with each keyword in the current file. */
 typedef struct {
     uint64_t word[CP_MERGE_KINDS];
@@ -134,12 +148,9 @@ typedef struct {
     size_t count;
 } KindTable;
 
-static uint64_t kind_of(const CpMergeSide *s, const CpMergeObject *object)
+static uint64_t kind_of(const CpMergeObject *object)
 {
-    const CpSexprToken word = {CP_SEXPR_TOKEN_ATOM, object->word.start,
-                               object->word.end - object->word.start};
-    return cp_merge_mix(cp_merge_hash_word(s->text, &word),
-                        object->definition ? 1U : 0U);
+    return cp_merge_mix(object->kind, object->definition ? 1U : 0U);
 }
 
 static size_t find_kind(const KindTable *table, uint64_t word)
@@ -155,7 +166,7 @@ static void list_kinds(const CpMergeSide *s, KindTable *table)
 {
     table->count = 0U;
     for (size_t i = 0U; i < s->object_count; ++i) {
-        const uint64_t word = kind_of(s, &s->objects[i]);
+        const uint64_t word = kind_of(&s->objects[i]);
         const size_t at = find_kind(table, word);
         if (at == table->count && at < (size_t)CP_MERGE_KINDS) {
             table->word[at] = word;
@@ -189,7 +200,7 @@ void cp_merge_place_objects(CpMergeWork *work)
     for (size_t i = 0U; i < p->object_count; ++i) {
         const CpMergeObject *object = &p->objects[i];
         const int index = cp_merge_find(c, object->id);
-        const size_t at = find_kind(&table, kind_of(p, object));
+        const size_t at = find_kind(&table, kind_of(object));
         if (index >= 0 && !object->definition) {
             running = c->objects[index].span.end;
         }

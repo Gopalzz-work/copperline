@@ -64,6 +64,9 @@ typedef struct {
      * same one. */
     uint64_t bind;
     uint64_t unique;
+    /* The keyword. The tool of KiCad that changes the kind of a label can keep
+     * the UUID. */
+    uint64_t kind;
     uint64_t hash;
     uint64_t essence;
     /* The sum of all positions and text styles. */
@@ -120,6 +123,14 @@ typedef struct {
     uint32_t sequence;
 } CpMergeSplice;
 
+/* One statement in the three revisions. A missing one is NULL. whole is true
+ * for a complete object and for a symbol definition. */
+typedef struct {
+    const CpMergeObject *object[3];
+    const CpMergeNode *node[3];
+    bool whole;
+} CpMergeTriple;
+
 struct CpMergeWork {
     CpMergeSide baseline;
     CpMergeSide current;
@@ -137,6 +148,11 @@ struct CpMergeWork {
     uint8_t taken[CP_MERGE_MAX_OBJECTS];
     /* The place in the current file for a new object of the proposal. */
     size_t anchor[CP_MERGE_MAX_OBJECTS];
+    /* The last new statement and its place. The next one can go there too. */
+    const CpMergeNode *inserted;
+    size_t inserted_at;
+    /* The reference field of one object. */
+    CpMergeTriple silent;
     /* The items of the positions of one object, by their source. */
     size_t places[4];
     uint64_t expected;
@@ -183,15 +199,13 @@ uint64_t cp_merge_object_weight(const CpMergeSide *side,
 uint64_t cp_merge_node_weight(const CpMergeSide *side,
                               const CpMergeObject *object, size_t index);
 
-/* One statement in the three revisions. A missing one is NULL. whole is true
- * for a complete object and for a symbol definition. */
-typedef struct {
-    const CpMergeObject *object[3];
-    const CpMergeNode *node[3];
-    bool whole;
-} CpMergeTriple;
 enum { CP_SIDE_BASELINE = 0, CP_SIDE_CURRENT = 1, CP_SIDE_PROPOSED = 2 };
-enum { CP_TAKEN_LIBRARY = 1, CP_TAKEN_NAME = 2, CP_TAKEN_OBJECT = 4 };
+enum {
+    CP_TAKEN_LIBRARY = 1,
+    CP_TAKEN_NAME = 2,
+    CP_TAKEN_OBJECT = 4,
+    CP_TAKEN_REFERENCE = 8
+};
 
 typedef struct {
     CpMergeSource source;
@@ -204,6 +218,8 @@ typedef struct {
  * sheet_merge_item.c. */
 CpMergeDecision cp_merge_record(CpMergeWork *work, const CpMergeTriple *at,
                                 const CpMergeFinding *finding);
+/* Mark the last item: the result does not follow its decision. */
+void cp_merge_overrule(CpMergeWork *work);
 
 /* The changes of the text, in sheet_merge_write.c. The nodes and objects are
  * indexes. Each change also updates the expected sum. */
@@ -212,6 +228,8 @@ void cp_merge_remove_node(CpMergeWork *work, const CpMergeTriple *at);
 void cp_merge_insert_node(CpMergeWork *work, const CpMergeTriple *at);
 void cp_merge_remove_object(CpMergeWork *work, const CpMergeObject *object);
 void cp_merge_insert_object(CpMergeWork *work, const CpMergeObject *object);
+void cp_merge_replace_object(CpMergeWork *work, const CpMergeObject *current,
+                             const CpMergeObject *proposed);
 /* Find the place for each object that only the proposal has. */
 void cp_merge_place_objects(CpMergeWork *work);
 /* Write the current text with all changes. False means that out is full. */
