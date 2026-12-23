@@ -5,14 +5,22 @@ enum {
     STACK_CAP = 33
 };
 
+/* A back drill as it is in the file: its first and last layer, in any order. */
+typedef struct {
+    CpBoardLayerSet ends;
+    int32_t size;
+} BackDrill;
+
 /* The outlines of a pad or via before its position is known. center has the
  * offset. parts[0] is the outline outside a pad stack. */
 typedef struct {
     CpBoardCopper parts[STACK_CAP];
     size_t count;
-    bool remove;
-    bool keep_ends;
-    bool ends_only;
+    CpBoardUnused unused;
+    /* The back drills. A pad or via can have two of them. */
+    BackDrill second;
+    BackDrill third;
+    bool machined;
 } Stack;
 
 static CpBoardOutline read_outline(const CpBoardBuilder *builder, CpBoardOutline current)
@@ -70,10 +78,16 @@ static void read_options(CpBoardBuilder *builder, CpBoardCopper *copper)
     }
 }
 
+/* A pad can have more than one list of primitives. They are one range of records
+ * only if no other outline of the pad has its primitives between them. */
 static void read_primitives(CpBoardBuilder *builder, CpBoardCopper *copper)
 {
     CpBoardRef parent = {CP_BOARD_KIND_PAD, builder->counts.pads};
-    copper->first_primitive = builder->counts.shapes;
+    if (copper->primitive_count == 0U) {
+        copper->first_primitive = builder->counts.shapes;
+    } else if (copper->first_primitive + copper->primitive_count != builder->counts.shapes) {
+        builder->broken = true;
+    }
     while (cp_board_next_list(builder)) {
         if (cp_board_read_shape(builder, parent, NULL)) {
             copper->primitive_count++;
@@ -84,6 +98,15 @@ static void read_primitives(CpBoardBuilder *builder, CpBoardCopper *copper)
     if (copper->primitive_count == 0U) {
         copper->first_primitive = 0U;
     }
+}
+
+/* The radius of a corner is at most half of the smaller side. */
+static double ratio_limit(double ratio)
+{
+    if (ratio > 0.5) {
+        return 0.5;
+    }
+    return ratio > 0.0 ? ratio : 0.0;
 }
 
 /* Read a field that a pad and a layer of its pad stack both have. */
@@ -99,6 +122,7 @@ static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
         break;
     case 1U:
         cp_board_field_number(builder, &copper->round_ratio);
+        copper->round_ratio = ratio_limit(copper->round_ratio);
         break;
     case 2U:
         read_options(builder, copper);
@@ -168,6 +192,8 @@ static void read_stack_layer(CpBoardBuilder *builder, Stack *stack, bool via)
         } else if (via && cp_board_token_is(builder, "size")) {
             cp_board_field_length(builder, &copper.size.x);
             copper.size.y = copper.size.x;
+        } else if (via) {
+            cp_board_field_skip(builder);
         } else {
             read_copper_field(builder, &copper);
         }
@@ -193,40 +219,135 @@ static void read_stack(CpBoardBuilder *builder, Stack *stack, bool via)
     }
 }
 
-/* Read a field about unused layers. Return false for another field. */
-static bool read_unused(CpBoardBuilder *builder, Stack *stack, CpBoardLayerSet *zones)
+typedef struct {
+    CpBoardLayer top;
+    CpBoardLayer bottom;
+} Pair;
+
+/* The first and the last copper layer of a set, or no layer. */
+static Pair copper_pair(const CpBoardIndex *index, CpBoardLayerSet layers)
+{
+    Pair pair = {(CpBoardLayer)CP_BOARD_NO_LAYER, (CpBoardLayer)CP_BOARD_NO_LAYER};
+    for (uint32_t i = 0U; i < index->copper_count; ++i) {
+        if (cp_board_layer_has(layers, (CpBoardLayer)i)) {
+            pair.top = pair.top == (CpBoardLayer)CP_BOARD_NO_LAYER ? (CpBoardLayer)i : pair.top;
+            pair.bottom = (CpBoardLayer)i;
+        }
+    }
+    return pair;
+}
+
+/* Read a drill that removes the copper of some layers:
+ * (backdrill (size 0.5) (layers "B.Cu" "In2.Cu")). A field of a second list
+ * replaces the same field of the first one. */
+static void read_back_drill(CpBoardBuilder *builder, BackDrill *drill)
+{
+    static const CpBoardLayerSet none = {{0U, 0U}};
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "size")) {
+            cp_board_field_length(builder, &drill->size);
+        } else if (cp_board_token_is(builder, "layers")) {
+            drill->ends = none;
+            cp_board_field_layers(builder, &drill->ends);
+        } else {
+            cp_board_field_skip(builder);
+        }
+    }
+}
+
+/* The drill goes through each layer between its two ends. */
+static void add_drill(const CpBoardIndex *index, const BackDrill *drill,
+                      CpBoardDrills *drills)
+{
+    Pair pair = copper_pair(index, drill->ends);
+    if (drill->size > 0 && pair.top != (CpBoardLayer)CP_BOARD_NO_LAYER) {
+        CpBoardLayerSet removed = cp_board_layer_range(pair.top, pair.bottom + 1U);
+        drills->layers.bits[0] |= removed.bits[0];
+        drills->layers.bits[1] |= removed.bits[1];
+        drills->size = drill->size > drills->size ? drill->size : drills->size;
+    }
+}
+
+static CpBoardDrills all_drills(const CpBoardIndex *index, const Stack *stack)
+{
+    CpBoardDrills drills = {{{0U, 0U}}, 0, stack->machined};
+    add_drill(index, &stack->second, &drills);
+    add_drill(index, &stack->third, &drills);
+    return drills;
+}
+
+/* Read (front_post_machining counterbore (size 1) (depth 0.5)). */
+static void read_machining(CpBoardBuilder *builder, Stack *stack)
+{
+    int32_t size = 0;
+    while (cp_board_next_list(builder)) {
+        if (cp_board_token_is(builder, "size")) {
+            cp_board_field_length(builder, &size);
+        } else {
+            cp_board_field_skip(builder);
+        }
+    }
+    stack->machined = (bool)(stack->machined || size > 0);
+}
+
+/* Set how KiCad removes unused copper. Each field replaces the earlier ones. A
+ * via ignores a field with the value "no". */
+static void read_unused(CpBoardBuilder *builder, Stack *stack, const CpBoardUnused modes[2],
+                        bool via)
+{
+    bool flag = false;
+    cp_board_field_flag(builder, &flag);
+    if (flag) {
+        stack->unused = modes[1];
+    } else if (!via) {
+        stack->unused = modes[0];
+    }
+}
+
+/* Read a field about the layers with copper. Return false for another field. */
+static bool read_layer_field(CpBoardBuilder *builder, Stack *stack,
+                             CpBoardLayerSet *zones, bool via)
 {
     static const char *const names[] = {
         "remove_unused_layers", "keep_end_layers", "start_end_only",
-        "zone_layer_connections"
+        "zone_layer_connections", "backdrill", "tertiary_drill",
+        "front_post_machining", "back_post_machining"
+    };
+    static const CpBoardUnused remove[2] = {
+        CP_BOARD_UNUSED_ALWAYS, CP_BOARD_UNUSED_REMOVE_ALL
+    };
+    static const CpBoardUnused keep[2] = {
+        CP_BOARD_UNUSED_REMOVE_ALL, CP_BOARD_UNUSED_KEEP_ENDS
+    };
+    static const CpBoardUnused ends[2] = {
+        CP_BOARD_UNUSED_ALWAYS, CP_BOARD_UNUSED_ENDS_ONLY
     };
     switch (cp_board_field_pick(builder, names, sizeof names / sizeof names[0])) {
     case 0U:
-        cp_board_field_flag(builder, &stack->remove);
+        read_unused(builder, stack, remove, via);
         return true;
     case 1U:
-        cp_board_field_flag(builder, &stack->keep_ends);
+        read_unused(builder, stack, keep, via);
         return true;
     case 2U:
-        cp_board_field_flag(builder, &stack->ends_only);
+        read_unused(builder, stack, ends, via);
         return true;
     case 3U:
         cp_board_field_layers(builder, zones);
         return true;
+    case 4U:
+        read_back_drill(builder, &stack->second);
+        return true;
+    case 5U:
+        read_back_drill(builder, &stack->third);
+        return true;
+    case 6U:
+    case 7U:
+        read_machining(builder, stack);
+        return true;
     default:
         return false;
     }
-}
-
-static CpBoardUnused unused_mode(const Stack *stack)
-{
-    if (stack->ends_only) {
-        return CP_BOARD_UNUSED_ENDS_ONLY;
-    }
-    if (!stack->remove) {
-        return CP_BOARD_UNUSED_ALWAYS;
-    }
-    return stack->keep_ends ? CP_BOARD_UNUSED_KEEP_ENDS : CP_BOARD_UNUSED_REMOVE_ALL;
 }
 
 /* Move the primitives from the pad to the board. */
@@ -319,11 +440,13 @@ static uint32_t put_stack(CpBoardBuilder *builder, Stack *stack, const Place *pl
 
 static void init_stack(Stack *stack)
 {
+    static const BackDrill no_drill = {{{0U, 0U}}, 0};
     init_copper(&stack->parts[0]);
     stack->count = 1U;
-    stack->remove = false;
-    stack->keep_ends = false;
-    stack->ends_only = false;
+    stack->unused = CP_BOARD_UNUSED_ALWAYS;
+    stack->second = no_drill;
+    stack->third = no_drill;
+    stack->machined = false;
 }
 
 /* Read (drill oval 1 2 (offset 0.5 0)). One value is a round hole. */
@@ -380,7 +503,7 @@ static void read_pad_field(CpBoardBuilder *builder, CpBoardPad *pad, Stack *stac
         read_stack(builder, stack, false);
         break;
     default:
-        if (!read_unused(builder, stack, &pad->zone_layers)) {
+        if (!read_layer_field(builder, stack, &pad->zone_layers, false)) {
             read_copper_field(builder, &stack->parts[0]);
         }
         break;
@@ -420,14 +543,31 @@ static void add_hole(CpBoardPad *pad)
     cp_board_box_merge(&pad->box, hole);
 }
 
+/* A back drill can be larger than the outline. */
+static void add_back_drill(CpBoardBox *box, CpBoardPoint position, int32_t size)
+{
+    CpBoardBox hole = cp_board_box_empty();
+    if (size > 0) {
+        cp_board_box_point(&hole, position);
+        cp_board_box_grow(&hole, size / 2 + size % 2);
+        cp_board_box_merge(box, hole);
+    }
+}
+
 void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
                        const CpBoardFootprint *parent)
 {
     static const CpBoardPad empty = {0};
+    /* KiCad gives a pad without a size this size. */
+    static const CpBoardPoint smallest = {1000, 1000};
     CpBoardPad pad = empty;
     Stack stack;
     size_t values = 0U;
     init_stack(&stack);
+    /* KiCad has these values for a pad without the fields. */
+    stack.parts[0].anchor = CP_BOARD_OUTLINE_CIRCLE;
+    stack.parts[0].round_ratio = 0.25;
+    stack.parts[0].chamfer_ratio = 0.2;
     pad.source.start = builder->open;
     pad.footprint = footprint;
     pad.net = CP_BOARD_NONE;
@@ -448,28 +588,29 @@ void cp_board_read_pad(CpBoardBuilder *builder, uint32_t footprint,
         pad.drill.x = 0;
         pad.drill.y = 0;
     }
+    if (stack.parts[0].size.x <= 0 || stack.parts[0].size.y <= 0) {
+        stack.parts[0].size = smallest;
+    }
     Place place = {pad.position, pad.angle, pad.layers};
-    pad.unused = unused_mode(&stack);
+    pad.unused = stack.unused;
+    pad.drills = all_drills(builder->index, &stack);
     pad.first_copper = builder->counts.copper;
     pad.copper_count = put_stack(builder, &stack, &place, &pad.box);
     if (pad.drill.x > 0) {
         add_hole(&pad);
     }
+    add_back_drill(&pad.box, pad.position, pad.drills.size);
     cp_board_put_pad(builder, &pad);
 }
 
 static void read_via_layers(CpBoardBuilder *builder, CpBoardVia *via)
 {
-    CpBoardLayerSet pair = {{0U, 0U}};
-    uint32_t copper = builder->index->copper_count;
-    cp_board_field_layers(builder, &pair);
-    via->top = (CpBoardLayer)CP_BOARD_NO_LAYER;
-    for (uint32_t i = 0U; i < copper; ++i) {
-        if (cp_board_layer_has(pair, (CpBoardLayer)i)) {
-            via->top = via->top == (CpBoardLayer)CP_BOARD_NO_LAYER
-                ? (CpBoardLayer)i : via->top;
-            via->bottom = (CpBoardLayer)i;
-        }
+    CpBoardLayerSet layers = {{0U, 0U}};
+    cp_board_field_layers(builder, &layers);
+    Pair pair = copper_pair(builder->index, layers);
+    via->top = pair.top;
+    if (pair.top != (CpBoardLayer)CP_BOARD_NO_LAYER) {
+        via->bottom = pair.bottom;
     }
 }
 
@@ -505,7 +646,7 @@ static void read_via_field(CpBoardBuilder *builder, CpBoardVia *via, Stack *stac
         read_stack(builder, stack, true);
         break;
     default:
-        if (!read_unused(builder, stack, &via->zone_layers)) {
+        if (!read_layer_field(builder, stack, &via->zone_layers, true)) {
             cp_board_field_skip(builder);
         }
         break;
@@ -555,9 +696,11 @@ void cp_board_read_via(CpBoardBuilder *builder)
     stack.parts[0].size.x = via.size;
     stack.parts[0].size.y = via.size;
     Place place = {via.position, 0.0, via.layers};
-    via.unused = unused_mode(&stack);
+    via.unused = stack.unused;
+    via.drills = all_drills(builder->index, &stack);
     via.first_copper = builder->counts.copper;
     via.copper_count = put_stack(builder, &stack, &place, &via.box);
+    add_back_drill(&via.box, via.position, via.drills.size);
     cp_board_put_via(builder, &via);
 }
 

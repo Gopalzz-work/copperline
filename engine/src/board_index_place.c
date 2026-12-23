@@ -23,6 +23,15 @@ static int32_t round_nm(double value)
     return moved > -2147483648.0 ? (int32_t)moved : INT32_MIN;
 }
 
+/* Multiply and round. In one expression, a compiler can join a product and a
+ * sum to one step with another rounding. The result would then depend on the
+ * processor, so no expression in this file has both. */
+static double times(double left, double right)
+{
+    double product = left * right;
+    return product;
+}
+
 CpBoardPoint cp_board_add(CpBoardPoint left, CpBoardPoint right)
 {
     CpBoardPoint sum = {limit((int64_t)left.x + right.x), limit((int64_t)left.y + right.y)};
@@ -69,8 +78,8 @@ CpBoardPoint cp_board_rotate(CpBoardPoint point, double angle)
         result.y = limit(x);
     } else {
         Turn turn = turn_of(angle);
-        result.x = round_nm((double)y * turn.sine + (double)x * turn.cosine);
-        result.y = round_nm((double)y * turn.cosine - (double)x * turn.sine);
+        result.x = round_nm(times((double)y, turn.sine) + times((double)x, turn.cosine));
+        result.y = round_nm(times((double)y, turn.cosine) - times((double)x, turn.sine));
     }
     return result;
 }
@@ -84,7 +93,7 @@ int64_t cp_board_distance(CpBoardPoint left, CpBoardPoint right)
 {
     double x = (double)left.x - (double)right.x;
     double y = (double)left.y - (double)right.y;
-    return (int64_t)ceil(sqrt(x * x + y * y));
+    return (int64_t)ceil(sqrt(times(x, x) + times(y, y)));
 }
 
 CpBoardBox cp_board_box_empty(void)
@@ -132,7 +141,7 @@ static Vector vector_from(CpBoardPoint origin, CpBoardPoint point)
 
 static double cross(Vector left, Vector right)
 {
-    return left.x * right.y - left.y * right.x;
+    return times(left.x, right.y) - times(left.y, right.x);
 }
 
 /* Add the outermost points of the circle that are on the arc: those on the
@@ -143,8 +152,8 @@ void cp_board_box_arc(CpBoardBox *box, const CpBoardPoint points[3])
     Vector middle = vector_from(points[0], points[1]);
     Vector end = vector_from(points[0], points[2]);
     double side = cross(end, middle);
-    double middle_square = middle.x * middle.x + middle.y * middle.y;
-    double end_square = end.x * end.x + end.y * end.y;
+    double middle_square = times(middle.x, middle.x) + times(middle.y, middle.y);
+    double end_square = times(end.x, end.x) + times(end.y, end.y);
     bool circle = (bool)(end_square == 0.0);
     Vector center = {middle.x / 2.0, middle.y / 2.0};
     for (size_t i = 0U; i < 3U; ++i) {
@@ -154,15 +163,18 @@ void cp_board_box_arc(CpBoardBox *box, const CpBoardPoint points[3])
         return;
     }
     if (!circle) {
-        center.x = (end_square * middle.y - middle_square * end.y) / (2.0 * side);
-        center.y = (middle_square * end.x - end_square * middle.x) / (2.0 * side);
+        center.x = (times(end_square, middle.y) - times(middle_square, end.y))
+            / times(2.0, side);
+        center.y = (times(middle_square, end.x) - times(end_square, middle.x))
+            / times(2.0, side);
     }
-    double radius = sqrt(center.x * center.x + center.y * center.y);
+    double radius = sqrt(times(center.x, center.x) + times(center.y, center.y));
     if (!(radius < max_radius)) {
         return;
     }
     for (size_t i = 0U; i < 4U; ++i) {
-        Vector outer = {center.x + sides[i].x * radius, center.y + sides[i].y * radius};
+        Vector outer = {center.x + times(sides[i].x, radius),
+                        center.y + times(sides[i].y, radius)};
         if (circle || cross(end, outer) * side >= 0.0) {
             CpBoardPoint offset = {round_nm(outer.x + sides[i].x),
                                    round_nm(outer.y + sides[i].y)};

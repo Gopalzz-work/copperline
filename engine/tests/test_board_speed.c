@@ -3,7 +3,9 @@
  *        copperline-board-speed open <board>         open the board one time
  *        copperline-board-speed ask <board> <reply>  ask about each object
  *        copperline-board-speed check <directory>    do all three with limits
- * The times are in microseconds. The limits are those of the Phase 2
+ * The times are in microseconds. The check uses the processor time, so that the
+ * other work of a test machine does not change the result. The C library of
+ * Windows gives the elapsed time instead. The limits are those of the Phase 2
  * specification: 1 s to open the panel, and 10 ms for an answer. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,10 +38,14 @@ static double times[MAX_SAMPLES];
 static CpBoardWorkspace board;
 static CpBoardIndex board_index;
 static CpBoardResult result;
+static bool processor_time = false;
 
 static double now_us(void)
 {
     struct timespec t = {0};
+    if (processor_time) {
+        return (double)clock() * 1e6 / (double)CLOCKS_PER_SEC;
+    }
     if (timespec_get(&t, TIME_UTC) != TIME_UTC) {
         return -1.0;
     }
@@ -182,6 +188,7 @@ static int check_all(const char *directory)
     char path[CP_PATH_CAP];
     char reply[CP_PATH_CAP];
     Samples samples = {"open the panel", 0U, 0L};
+    processor_time = true;
     if (snprintf(path, sizeof path, "%s/board-speed.kicad_pcb", directory) <= 0
         || snprintf(reply, sizeof reply, "%s/board-speed.json", directory) <= 0
         || write_panel(path) != 0) {
