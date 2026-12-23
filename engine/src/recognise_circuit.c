@@ -551,12 +551,29 @@ void cp_rc_draft_begin(CpRcCircuit *c)
 {
     c->r->draft.count = 0U;
     c->r->draft.unusable = false;
+    c->r->draft.repeated = false;
     c->drawn_count = 0U;
 }
 
 static bool copy_whole(const CpRcCircuit *c, CpBoardText text, char *out, size_t cap)
 {
     return (bool)(text.len > 0U && cp_board_text_copy(c->board, text, out, cap));
+}
+
+/* True if the last object of the draft is also at another place of it. Such an
+ * obligation is not valid. */
+static bool last_repeats(const CpRecogDraft *draft)
+{
+    const CpOblObject *last = &draft->objects[draft->count - 1U];
+    for (size_t i = 0U; i + 1U < draft->count; ++i) {
+        const CpOblObject *item = &draft->objects[i];
+        if (item->kind == last->kind && item->role == last->role
+            && cp_text_is(item->uuid, last->uuid) && cp_text_is(item->pin, last->pin)
+            && (item->kind != CP_OBL_OBJECT_NET || cp_text_is(item->name, last->name))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
@@ -582,6 +599,7 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
         if (!copy_whole(c, c->board->nets[item.index].name, name, (size_t)CP_OBL_NET_CAP)) {
             draft->unusable = true;
         }
+        draft->repeated = (bool)(draft->repeated || last_repeats(draft));
         return;
     }
     bool pin = (bool)(item.kind == CP_BOARD_KIND_PAD);
@@ -595,6 +613,7 @@ void cp_rc_draft_add(CpRcCircuit *c, CpOblRole role, CpRcItem item)
                                sizeof object->pin))) {
         draft->unusable = true;
     }
+    draft->repeated = (bool)(draft->repeated || last_repeats(draft));
 }
 
 static void record_number(CpRcCircuit *c, uint32_t number)
@@ -781,6 +800,11 @@ void cp_rc_draft_propose(CpRcCircuit *c, CpOblRuleId rule, const char *text)
         return;
     }
     if (!has_roles(c, rule)) {
+        return;
+    }
+    if (draft->repeated) {
+        cp_rc_match_missing(c, "An obligation has the same pad, part or net two times, so it is not proposed.",
+                            cp_rc_item_none());
         return;
     }
     CpRecogSeen *place = seen_place(c, rule);

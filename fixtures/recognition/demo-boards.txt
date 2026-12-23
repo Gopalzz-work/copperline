@@ -62,7 +62,8 @@ multichannel_mixer-unrouted decoupling 5 0
 multichannel_mixer-unrouted obligations 20 0
 pic_programmer converter 1 0
 pic_programmer decoupling 5 0
-pic_programmer obligations 26 0
+pic_programmer obligations 28 0
+pic_programmer reset 1 0
 sonde_xilinx clock 2 0
 sonde_xilinx decoupling 2 0
 sonde_xilinx obligations 18 0

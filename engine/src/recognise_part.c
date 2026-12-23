@@ -190,11 +190,54 @@ static bool supply_by_pins(const CpRcCircuit *c, uint32_t net)
         const CpBoardPad *item = cp_rc_pad_of(c, pad);
         if (cp_rc_class_of(c, item->footprint) == CP_RC_PART_IC
             && starts_with(c, item->pin_type, "POWER_")
-            && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GROUND) == 0U) {
+            && (cp_rc_pad_bits(c, pad)
+                & ((uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH)) == 0U) {
             return (bool)(cp_rc_net_capacitors(c, net) > 0U);
         }
     }
     return false;
+}
+
+/* True for a pin that takes or gives the power of its net, and not for the switch
+ * pin of a converter or the return of a high-side gate driver. filtered: the net
+ * has a capacitor to ground. */
+static bool power_pin(const CpRcCircuit *c, uint32_t pad, bool filtered)
+{
+    static const uint32_t ends = (uint32_t)CP_RC_PIN_POWER_IN | (uint32_t)CP_RC_PIN_POWER_OUT;
+    uint32_t bits = cp_rc_pad_bits(c, pad);
+    char name[CP_NAME_CAP];
+    cp_rc_pad_function(c, pad, name);
+    if ((bits & (uint32_t)CP_RC_PIN_SWITCH) != 0U) {
+        return false;
+    }
+    if (filtered) {
+        return (bool)((bits & (ends | (uint32_t)CP_RC_PIN_SUPPLY)) != 0U
+                      || starts_with(c, cp_rc_pad_of(c, pad)->pin_type, "POWER_"));
+    }
+    return (bool)((bits & (uint32_t)CP_RC_PIN_SUPPLY) != 0U && !cp_rc_name_has(name, " VS~ "));
+}
+
+/* A net name can have a voltage and another word: "3V3_LCD" is a supply, but
+ * "LCD_D7_3V3" is a signal. The parts on the net show which one it is. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool supply_by_use(const CpRcCircuit *c, uint32_t net, CpRcSupplyName named)
+{
+    uint32_t pads = cp_rc_net_pads(c, net);
+    bool filtered = (bool)(cp_rc_net_capacitors(c, net) > 0U);
+    bool signal = (bool)(named == CP_RC_SUPPLY_SIGNAL);
+    for (uint32_t i = 0U; i < pads; ++i) {
+        uint32_t pad = cp_rc_net_pad(c, net, i);
+        const CpBoardPad *item = cp_rc_pad_of(c, pad);
+        CpRcPartClass type = cp_rc_class_of(c, item->footprint);
+        if (type == CP_RC_PART_IC && power_pin(c, pad, filtered)) {
+            return true;
+        }
+        signal = (bool)(signal || type == CP_RC_PART_CRYSTAL
+                        || (type == CP_RC_PART_IC && item->function.len > 0U)
+                        || (type == CP_RC_PART_TRANSISTOR
+                            && (cp_rc_pad_bits(c, pad) & (uint32_t)CP_RC_PIN_GATE) != 0U));
+    }
+    return (bool)(filtered && !signal);
 }
 
 static bool ground_by_pins(const CpRcCircuit *c, uint32_t net)
@@ -262,7 +305,9 @@ static void classify_nets(CpRcCircuit *c)
             continue;
         }
         net_name(c, net, name);
-        if (cp_rc_name_supply(name) || supply_by_pins(c, net)) {
+        CpRcSupplyName named = cp_rc_name_supply(name);
+        if (named == CP_RC_SUPPLY_YES || supply_by_pins(c, net)
+            || (named != CP_RC_SUPPLY_NO && supply_by_use(c, net, named))) {
             c->r->nets[net] = (unsigned char)CP_RC_NET_SUPPLY;
         }
     }

@@ -2,6 +2,8 @@
 #include "recognise_name.h"
 #include "text.h"
 
+enum { TRANSISTOR_PADS = 12 };
+
 /* The pins of the parts: what each pin does, and which pin of a part is the
  * correct one if several pins have the same function. */
 
@@ -18,10 +20,46 @@ static uint32_t read_bits(const CpRcCircuit *c, uint32_t pad)
     return cp_rc_name_pin(function, number);
 }
 
+/* "COM" is the power return of a gate driver. An analog switch and a relay can
+ * also have a pin with this name, but they have no gate drive output. */
+static bool is_power_return(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+    if (part == CP_BOARD_NONE) {
+        return false;
+    }
+    cp_rc_pad_function(c, pad, name);
+    return (bool)(cp_rc_name_has(name, " COM ")
+                  && cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_DRIVE, 0U) != CP_BOARD_NONE);
+}
+
+/* The emitter of a transistor with the pins "G", "C" and "E" is the return of its
+ * gate, as a source. */
+static bool is_emitter(const CpRcCircuit *c, uint32_t pad)
+{
+    char name[CP_NAME_CAP];
+    uint32_t part = cp_rc_pad_of(c, pad)->footprint;
+    if (part == CP_BOARD_NONE || cp_rc_part_of(c, part)->pad_count > (uint32_t)TRANSISTOR_PADS
+        || cp_rc_part_pin(c, part, (uint32_t)CP_RC_PIN_GATE, 0U) == CP_BOARD_NONE) {
+        return false;
+    }
+    cp_rc_pad_function(c, pad, name);
+    return cp_rc_name_has(name, " E~ EMITTER~ ");
+}
+
 void cp_rc_circuit_read_pins(CpRcCircuit *c)
 {
     for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
         c->r->pins[pad] = read_bits(c, pad);
+    }
+    for (uint32_t pad = 0U; pad < c->board->counts.pads; ++pad) {
+        if (is_power_return(c, pad)) {
+            c->r->pins[pad] |= (uint32_t)CP_RC_PIN_GROUND;
+        }
+        if (is_emitter(c, pad)) {
+            c->r->pins[pad] |= (uint32_t)CP_RC_PIN_SOURCE;
+        }
     }
 }
 
@@ -102,7 +140,7 @@ unsigned cp_rc_pin_score(const CpRcCircuit *c, uint32_t pad, const CpRcPinQuery 
     } else if (own == '\0') {
         score += 8U;
     }
-    if (name[0] == 'P') {
+    if (name[0] == 'P' || cp_rc_name_has(name, " COM ")) {
         score += 4U;
     } else if ((name[0] != 'A' && name[0] != 'D' && name[0] != 'S')
                || cp_rc_name_has(name, " AHS ALS ")) {
@@ -122,6 +160,19 @@ static double pads_apart(const CpRcCircuit *c, uint32_t pad, uint32_t other)
     return (x * x) + (y * y);
 }
 
+/* True if two pads have the same name. Without a name, nothing shows it. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static bool same_function(const CpRcCircuit *c, uint32_t pad, uint32_t other)
+{
+    char name[CP_NAME_CAP];
+    char second[CP_NAME_CAP];
+    cp_rc_pad_function(c, pad, name);
+    cp_rc_pad_function(c, other, second);
+    return (bool)(name[0] != '\0' && cp_text_is(name, second));
+}
+
+/* The best pin, or CP_BOARD_NONE. If only pins with another function are on the
+ * net and their names differ, nothing shows which one is correct. */
 uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, query->part);
@@ -130,6 +181,7 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
     bool placed = (bool)(query->ground || query->net != CP_BOARD_NONE);
     uint32_t best = CP_BOARD_NONE;
     unsigned best_score = 0U;
+    bool unclear = false;
     for (uint32_t i = 0U; i < fp->pad_count; ++i) {
         uint32_t pad = fp->first_pad + i;
         uint32_t net = cp_rc_pad_of(c, pad)->net;
@@ -142,6 +194,7 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
          * measures there does not carry the current. */
         unsigned score = cp_rc_pin_score(c, pad, query);
         score = placed && score == 0U && (cp_rc_pad_bits(c, pad) & measures) == 0U ? 1U : score;
+        unclear = (bool)(unclear || (score == 1U && best_score == 1U && !same_function(c, pad, best)));
         bool nearer = (bool)(score > 0U && score == best_score && query->beside != CP_BOARD_NONE
                              && pads_apart(c, pad, query->beside)
                                  < pads_apart(c, best, query->beside));
@@ -150,7 +203,7 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
             best_score = score;
         }
     }
-    return best;
+    return unclear && best_score == 1U ? CP_BOARD_NONE : best;
 }
 
 /* ---- Lines through one series resistor --------------------------------- */

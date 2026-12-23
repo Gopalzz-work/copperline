@@ -576,8 +576,25 @@ static void propose_lane(CpRcCircuit *c, const Lane *lane)
                         "Each ground via is close to the layer change of the lane.");
 }
 
+/* True if one net has the names of two lines at the pins, as at a short circuit. */
+static bool lane_shares_net(const Lane *lane)
+{
+    uint32_t nets[LANE_BITS + LANE_EXTRA];
+    bool shared = false;
+    for (size_t i = 0U; i < (size_t)LANE_BITS + (size_t)LANE_EXTRA; ++i) {
+        nets[i] = i < (size_t)LANE_BITS ? lane->data[i] : lane->extra[i - (size_t)LANE_BITS];
+        for (size_t k = 0U; k < i; ++k) {
+            shared = (bool)(shared || (nets[i] != CP_BOARD_NONE && nets[i] == nets[k]));
+        }
+    }
+    return shared;
+}
+
 static const char *lane_missing(const Lane *lane, uint32_t partner)
 {
+    if (lane_shares_net(lane)) {
+        return "One net connects to two lines of the lane at $1.";
+    }
     if (partner == CP_BOARD_NONE) {
         return "The data lines of $1 do not go directly to one other part.";
     }
@@ -595,7 +612,8 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane, bool las
         }
     }
     uint32_t partner = lane_partner(c, part, lane);
-    bool complete = (bool)(partner != CP_BOARD_NONE && lane->strobes > 0U && !lane->crowded);
+    bool complete = (bool)(partner != CP_BOARD_NONE && lane->strobes > 0U && !lane->crowded
+                           && !lane_shares_net(lane));
     if ((!complete && !last) || !cp_rc_match_begin(c, CP_RECOG_MEMORY_LANE, part, lane->data[0])) {
         return;
     }

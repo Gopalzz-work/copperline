@@ -76,7 +76,15 @@ bool cp_rc_name_clock(const char *name);
 /* The part of a net name after the name of its bus: "SCK" for "SPI1.SCK". */
 const char *cp_rc_name_member(const char *name);
 bool cp_rc_name_ground(const char *net);
-bool cp_rc_name_supply(const char *net);
+/* What a net name with the name of a supply or a voltage says. */
+typedef enum {
+    CP_RC_SUPPLY_NO = 0,
+    CP_RC_SUPPLY_SIGNAL, /* It also has the name of a signal: "SW_3V3". */
+    CP_RC_SUPPLY_MAYBE,  /* It also has another word: "3V3_LCD". */
+    CP_RC_SUPPLY_YES     /* It has no other word: "+3V3". */
+} CpRcSupplyName;
+
+CpRcSupplyName cp_rc_name_supply(const char *net);
 
 /* The position of the polarity letter of a name such as "USB_D+", "TX0_P" or
  * "DQS1_N", and the letters that the other name can have at that place.

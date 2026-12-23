@@ -708,6 +708,27 @@ static bool split_ground(const CpRcCircuit *c, const Barrier *b)
     return false;
 }
 
+/* True for a current sensor with an isolated path for the current: all pads of
+ * the first or the second side have the names "IP+" and "IP-". */
+static bool has_current_path(const CpRcCircuit *c, const Barrier *b)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, b->part);
+    size_t path[2] = {0U, 0U};
+    size_t others[2] = {0U, 0U};
+    char name[CP_NAME_CAP];
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        cp_rc_pad_function(c, pad, name);
+        size_t side = side_of(c, b, pad);
+        if (cp_rc_name_has(name, " IP+ IP- ")) {
+            path[side]++;
+        } else {
+            others[side]++;
+        }
+    }
+    return (bool)((path[0] >= 2U && others[0] == 0U && path[1] == 0U)
+                  || (path[1] >= 2U && others[1] == 0U && path[0] == 0U));
+}
+
 /* The two rows of an optocoupler, a transformer or another isolation part. */
 static bool find_isolator(const CpRcCircuit *c, Barrier *b)
 {
@@ -726,7 +747,8 @@ static bool find_isolator(const CpRcCircuit *c, Barrier *b)
                           && cathode != CP_BOARD_NONE
                           && side_of(c, b, anode) == side_of(c, b, cathode));
     bool grounds = (bool)(b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE);
-    b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part));
+    b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part)
+                      || (type == CP_RC_PART_IC && has_current_path(c, b)));
     b->unnamed = (bool)(!b->named && (grounds ? type == CP_RC_PART_IC && split_ground(c, b)
                                               : ground_pins_apart(c, b)));
     return (bool)(b->named || b->unnamed || (grounds && type == CP_RC_PART_IC));

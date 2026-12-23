@@ -978,7 +978,7 @@ switching.loop_length switching.loop_layers | S:U1.19 S:Q1.4 S:Q1.1 S:U1.20
 current.copper_width current.density | S:HO
 switching.loop_length switching.loop_layers | S:U1.15 S:Q2.4 S:Q2.1 S:R9.1 S:R9.2 S:U1.14
 current.copper_width current.density | S:LO
-sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R9.1 S:R9.2 V:U1.12
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R9.1 S:R9.2 V:U1.12 V:U1.13
 current.copper_width current.density current.via_count | S:CS
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
@@ -1152,7 +1152,7 @@ switching.loop_length switching.loop_layers | S:U1.19 S:Q1.4 S:Q1.1 S:U1.20
 current.copper_width current.density | S:HO
 switching.loop_length switching.loop_layers | S:U1.15 S:Q2.4 S:Q2.1 S:R9.1 S:R9.2 S:U1.14
 current.copper_width current.density | S:LO
-sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R9.1 S:R9.2 V:U1.12
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R9.1 S:R9.2 V:U1.12 V:U1.13
 current.copper_width current.density current.via_count | S:CS
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
@@ -1194,6 +1194,162 @@ current.copper_width current.density | S:DRV
 decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.15 R:GND
 decoupling.own_ground_via | S:C1.2 R:GND
 decoupling.thin_connection | S:C1.1 S:C1.2
+## tab of the low transistor on a switch net with a voltage in its name
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW_3V3
+switching.node_area | S:SW_3V3
+switching.feedback_distance | S:FB A:SW_3V3 A:L1
+current.copper_width current.density current.via_count | S:VIN
+current.copper_width current.density current.via_count | S:SW_3V3
+current.copper_width current.density current.via_count | S:+3V3
+switching.loop_length switching.loop_layers | S:U1.13 S:Q1.4 S:Q1.1 S:U1.12
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.10 S:Q2.4 S:Q2.3 S:U1.9
+current.copper_width current.density | S:LG
+heat.copper_area | S:Q2.5
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.15 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## gate driver with a logic ground and a power return
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+48V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.1 S:Q1.3 S:U1.5
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.1 S:R2.1 S:R2.2 S:Q2.1 S:Q2.3 S:U1.2
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## gate driver with a power return and a shunt
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:R9.1 S:R9.2 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+48V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:R1.1 S:R1.2 S:Q1.1 S:Q1.3 S:U1.5
+current.copper_width current.density | S:GH
+switching.loop_length switching.loop_layers | S:U1.1 S:R2.1 S:R2.2 S:Q2.1 S:Q2.3 S:R9.1 S:R9.2 S:U1.13
+current.copper_width current.density | S:GL
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## gate driver with an unused input and an unused return at ground
+switching.loop_length switching.loop_layers | S:U1.5 S:Q1.1 S:Q1.3 S:U1.4
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## high-side output that drives a transistor at ground
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.1 S:Q1.3 S:U1.6
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## gate driver with one ground pin for each output
+switching.loop_length switching.loop_layers | S:U1.15 S:Q1.1 S:Q1.3 S:U1.14
+current.copper_width current.density | S:G1
+switching.loop_length switching.loop_layers | S:U1.10 S:Q2.1 S:Q2.3 S:U1.9
+current.copper_width current.density | S:G2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.11 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.16 R:GND
+## gate driver whose return pin has an unknown name
+switching.loop_length switching.loop_layers | S:U1.5 S:Q1.1 S:Q1.3
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## half bridge with insulated-gate bipolar transistors
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.2 S:Q1.3 S:Q2.2 S:Q2.3 S:C1.2 V:U
+switching.node_area | S:U
+current.copper_width current.density current.via_count | S:HV
+current.copper_width current.density current.via_count | S:U
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.1 S:Q1.3 S:U1.6
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.5 S:Q2.1 S:Q2.3 S:U1.4
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## controller with a capacitor at the switch net
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
+switching.node_area | S:SW
+switching.feedback_distance | S:FB A:SW A:L1
+current.copper_width current.density current.via_count | S:VIN
+current.copper_width current.density current.via_count | S:SW
+current.copper_width current.density current.via_count | S:+3V3
+switching.loop_length switching.loop_layers | S:U1.13 S:Q1.4 S:Q1.1 S:U1.12
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.10 S:Q2.4 S:Q2.1 S:U1.9
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.15 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## current sensor with an isolated current path
+isolation.clearance isolation.creepage isolation.bridges | S:U2 R:GND R:IA
+decoupling.pin_distance decoupling.loop_inductance | S:C4.1 V:U2.8 R:GND
+decoupling.own_ground_via | S:C4.2 R:GND
+decoupling.thin_connection | S:C4.1 S:C4.2
+## supply pins on nets with a voltage and another word
+critical.clock_edge_distance critical.layers return.plane_crossings | S:SPI_CLK_3V3
+critical.spacing return.missing_ground_via return.ground_via_distance | S:SPI_CLK_3V3 R:GND
+critical.reset_edge_distance return.plane_crossings | S:LCD_RESET_3V3
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## converter from analog to digital with its own ground net
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND_ADC
+decoupling.own_ground_via | S:C1.2 R:GND_ADC
+decoupling.thin_connection | S:C1.1 S:C1.2
+## gate driver with a capacitor at the gate
+switching.loop_length switching.loop_layers | S:U1.5 S:R1.1 S:R1.2 S:Q1.1 S:Q1.3 S:U1.4
+current.copper_width current.density | S:SLOWED
+decoupling.pin_distance decoupling.loop_inductance | S:C1.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C1.2 R:GND
+decoupling.thin_connection | S:C1.1 S:C1.2
+## reset with a capacitor and a button
+critical.reset_edge_distance return.plane_crossings | S:KEY
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## half bridge with a shunt between two ground nets
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.5 S:Q2.4 S:Q2.1 S:R9.1 S:R9.2 S:U1.4
+current.copper_width current.density | S:LG
+sense.off_pad_starts sense.unpaired_length sense.parts_between | S:R9.1 S:R9.2 V:U2.3 V:U2.4
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U2.5 R:GND
+## half bridge with two ground nets and a net tie
+switching.loop_length switching.loop_layers | S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:C1.2 V:SW
+switching.node_area | S:SW
+current.copper_width current.density current.via_count | S:+24V
+current.copper_width current.density current.via_count | S:SW
+switching.loop_length switching.loop_layers | S:U1.7 S:Q1.4 S:Q1.1 S:U1.6
+current.copper_width current.density | S:HG
+switching.loop_length switching.loop_layers | S:U1.5 S:Q2.4 S:Q2.1
+current.copper_width current.density | S:LG
+decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.1 R:GND
+decoupling.own_ground_via | S:C2.2 R:GND
+decoupling.thin_connection | S:C2.1 S:C2.2
+## memory lane with a short circuit
+pair.width pair.gap pair.uncoupled_length pair.unpaired_vias matching.pair_skew impedance.differential | S:DDR3_DQS0_P S:DDR3_DQS0_N
+pair.spacing | S:DDR3_DQS0_P S:DDR3_DQS0_N R:GND
+return.plane_crossings | S:DDR3_DQS0_P S:DDR3_DQS0_N
+return.missing_ground_via return.ground_via_distance | S:DDR3_DQS0_P S:DDR3_DQS0_N R:GND
 ## a dual transistor without channel names does not show the source of a gate
 ## a large pad at the limit of the coordinates is not between the other pads
 ## a pin without a name and an inductor is only a possible converter
@@ -1304,3 +1460,4 @@ protection.ground_via_distance | S:D1.2 R:GND
 decoupling.pin_distance decoupling.loop_inductance | S:C2.1 V:U1.3 R:GND
 decoupling.own_ground_via | S:C2.2 R:GND
 decoupling.thin_connection | S:C2.1 S:C2.2
+## a filter before a switch with a clamp diode is not a converter

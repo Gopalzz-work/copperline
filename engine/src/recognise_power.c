@@ -75,6 +75,21 @@ static uint32_t ground_shunt(const CpRcCircuit *c, uint32_t net)
     return CP_BOARD_NONE;
 }
 
+/* The ground pad of a part that is not on this net. A shunt can connect two
+ * ground nets, such as "PGND" and "GND". */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static uint32_t other_ground_pad(const CpRcCircuit *c, uint32_t part, uint32_t net)
+{
+    const CpBoardFootprint *fp = cp_rc_part_of(c, part);
+    for (uint32_t pad = fp->first_pad; pad < fp->first_pad + fp->pad_count; ++pad) {
+        uint32_t ground = cp_rc_pad_of(c, pad)->net;
+        if (ground != net && cp_rc_net_class(c, ground) == CP_RC_NET_GROUND) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
 /* Find a sense resistor from the net to a net with a capacitor to ground. */
 static uint32_t supply_shunt(const CpRcCircuit *c, uint32_t net, uint32_t *supply)
 {
@@ -276,12 +291,12 @@ static bool diode_switches(const CpRcCircuit *c, const SwitchNode *node)
 }
 
 /* Look at all pads of the switch net. Return false if the net cannot be a
- * switch node: ground, a net with a capacitor to ground, or a connector. */
+ * switch node: ground, a net with a capacitor to ground but without a switch pin,
+ * or a connector. */
 static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
 {
     uint32_t pads = cp_rc_net_pads(c, node->sw);
-    if (cp_rc_net_class(c, node->sw) == CP_RC_NET_GROUND
-        || cp_rc_net_capacitors(c, node->sw) > 0U) {
+    if (cp_rc_net_class(c, node->sw) == CP_RC_NET_GROUND) {
         return false;
     }
     for (uint32_t i = 0U; i < pads; ++i) {
@@ -296,6 +311,10 @@ static bool look_at_node(const CpRcCircuit *c, SwitchNode *node)
         } else if (type == CP_RC_PART_IC) {
             add_chip_pin(c, node, pad);
         }
+    }
+    /* A capacitor that slows the edges is possible only at a known switch pin. */
+    if (cp_rc_net_capacitors(c, node->sw) > 0U && node->pin == CP_BOARD_NONE) {
+        return false;
     }
     if (node->pin == CP_BOARD_NONE && node->output != CP_BOARD_NONE && diode_switches(c, node)) {
         node->pin = node->output;
@@ -554,6 +573,32 @@ static uint32_t low_pad(const CpRcCircuit *c, const SwitchNode *node)
 }
 
 /* The loop is: capacitor, high element, switch node, low element, capacitor. */
+/* The end of the loop: the shunt, if there is one, and the ground pad of the
+ * capacitor. The low element and the capacitor can be on two ground nets. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void add_loop_end(CpRcCircuit *c, uint32_t low, uint32_t shunt, uint32_t cap)
+{
+    uint32_t from = cp_rc_pad_of(c, low)->net;
+    uint32_t end = cp_rc_ground_pad(c, cap);
+    uint32_t to = cp_rc_pad_of(c, end)->net;
+    uint32_t part = shunt;
+    if (part == CP_BOARD_NONE && from != to) {
+        part = ground_shunt(c, from);
+        part = part != CP_BOARD_NONE && cp_rc_part_across(c, part, from) == to ? part : CP_BOARD_NONE;
+    }
+    if (part != CP_BOARD_NONE) {
+        uint32_t far = other_ground_pad(c, part, from);
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, part, from)));
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(far));
+        from = far == CP_BOARD_NONE ? to : cp_rc_pad_of(c, far)->net;
+    }
+    if (from != to) {
+        cp_rc_match_missing(c, "The loop goes from one ground net to another at $1. It does not name their connection.",
+                            cp_rc_item_pad(end));
+    }
+    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(end));
+}
+
 static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
 {
     static const char length_text[] = "The loop with the switched current is short.";
@@ -599,12 +644,7 @@ static void propose_loop(CpRcCircuit *c, const SwitchNode *node)
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(pad_or_none(c, low_part, node->sw)));
     }
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(low));
-    if (shunt) {
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT,
-                        cp_rc_item_pad(cp_rc_part_pad_on(c, node->shunt, node->foot)));
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_ground_pad(c, node->shunt)));
-    }
-    cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_ground_pad(c, cap)));
+    add_loop_end(c, low, shunt ? node->shunt : CP_BOARD_NONE, cap);
     cp_rc_draft_add(c, CP_OBL_ROLE_SERVES, sw);
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LENGTH, length_text);
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LAYERS, layer_text);
@@ -1269,6 +1309,28 @@ static bool find_other_output(const CpRcCircuit *c, const GateDrive *drive, Gate
     return false;
 }
 
+/* The return pin "VS" or "HS" of a high-side output, also if its transistor is at
+ * ground: "COM" is then the return of the other output. */
+static uint32_t high_return(const CpRcCircuit *c, const GateDrive *drive, uint32_t net)
+{
+    char name[CP_NAME_CAP];
+    uint32_t chip = cp_rc_pad_of(c, drive->output)->footprint;
+    const CpBoardFootprint *fp = cp_rc_part_of(c, chip);
+    char channel = cp_rc_pin_channel(c, drive->output, drive_pins);
+    cp_rc_pad_function(c, drive->output, name);
+    bool high = cp_rc_name_has(name, " HO~ HOA HOB HOC HIDRV~ HDRV~ ");
+    for (uint32_t i = 0U; high && i < fp->pad_count; ++i) {
+        uint32_t pad = fp->first_pad + i;
+        cp_rc_pad_function(c, pad, name);
+        if (cp_rc_pad_of(c, pad)->net == net && cp_rc_name_has(name, " VS~ HS~ VSA VSB VSC ")
+            && cp_rc_pin_channel(c, pad, (uint32_t)CP_RC_PIN_SUPPLY | (uint32_t)CP_RC_PIN_SWITCH)
+                == channel) {
+            return pad;
+        }
+    }
+    return CP_BOARD_NONE;
+}
+
 static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
 {
     uint32_t source = gate_partner(c, drive->gate, (uint32_t)CP_RC_PIN_SOURCE);
@@ -1279,15 +1341,17 @@ static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
     }
     uint32_t net = cp_rc_pad_of(c, source)->net;
     CpRcPinQuery query = {cp_rc_pad_of(c, drive->output)->footprint, net, false,
-                          (uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH, '\0',
-                          drive->output};
-    uint32_t back = net == CP_BOARD_NONE ? CP_BOARD_NONE : cp_rc_best_pin(c, &query);
+                          (uint32_t)CP_RC_PIN_GROUND | (uint32_t)CP_RC_PIN_SWITCH,
+                          cp_rc_pin_channel(c, drive->output, drive_pins), drive->output};
+    uint32_t back = cp_rc_net_real(c, net) ? high_return(c, drive, net) : CP_BOARD_NONE;
+    if (back == CP_BOARD_NONE && net != CP_BOARD_NONE) {
+        back = cp_rc_best_pin(c, &query);
+    }
     /* The gate current can return through a sense resistor and ground. */
     uint32_t shunt = back == CP_BOARD_NONE && cp_rc_net_real(c, net) ? ground_shunt(c, net)
         : CP_BOARD_NONE;
     if (shunt != CP_BOARD_NONE) {
-        query.net = CP_BOARD_NONE;
-        query.ground = true;
+        query.net = cp_rc_part_across(c, shunt, net);
         query.bits = (uint32_t)CP_RC_PIN_GROUND;
         back = cp_rc_best_pin(c, &query);
     }
@@ -1307,7 +1371,7 @@ static void propose_gate(CpRcCircuit *c, const GateDrive *drive)
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(source));
     if (shunt != CP_BOARD_NONE) {
         cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_part_pad_on(c, shunt, net)));
-        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(cp_rc_ground_pad(c, shunt)));
+        cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(other_ground_pad(c, shunt, net)));
     }
     cp_rc_draft_add(c, CP_OBL_ROLE_SUBJECT, cp_rc_item_pad(back));
     cp_rc_draft_propose(c, CP_OBL_SWITCHING_LOOP_LENGTH,
@@ -1693,8 +1757,7 @@ static bool between_pads(const CpRcCircuit *c, uint32_t part, uint32_t pad)
 /* True for the switch net of a converter: a plane there radiates. */
 static bool on_switch_node(const CpRcCircuit *c, uint32_t net)
 {
-    return (bool)(cp_rc_net_real(c, net) && cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL
-                  && (c->r->chips[net] & CP_RC_SWITCHED) != 0U);
+    return (bool)(cp_rc_net_real(c, net) && (c->r->chips[net] & CP_RC_SWITCHED) != 0U);
 }
 
 static void check_thermal(CpRcCircuit *c, uint32_t part)

@@ -657,38 +657,151 @@ static bool a_match_shows(const char *fact)
     return false;
 }
 
-/* Copy a circuit without the net of one pad: a pad has the line
- * ".number|name|type|net|...". Return false if the circuit has fewer pads. */
-static bool disconnect(const char *source, unsigned pad, char out[LINES_CAP])
+/* How one pad is changed. */
+typedef enum {
+    PAD_OPEN,   /* It has no net. */
+    PAD_SHORT,  /* It has the net of the pad before it. */
+    PAD_GROUND  /* It has another ground net, as the other ground pads of its part. */
+} PadChange;
+
+/* True if the pad on this line is to be changed. */
+static bool changes(PadChange change, bool this_pad, bool this_part, const char *net, size_t len)
 {
+    if (change == PAD_GROUND) {
+        return (bool)(this_part && len == 3U && strncmp(net, "GND", 3U) == 0);
+    }
+    return (bool)(this_pad && len > 0U);
+}
+
+/* Copy a board and change one pad. Return false after the last pad. */
+static bool change_pad(const char *source, unsigned pad, PadChange change, char out[LINES_CAP])
+{
+    char before[128] = "";
     size_t used = 0U;
     unsigned pads = 0U;
-    unsigned fields = 0U;
-    for (size_t i = 0U; source[i] != '\0' && used + 1U < (size_t)LINES_CAP; ++i) {
-        bool start = (bool)(i == 0U || source[i - 1U] == '\n');
-        fields = start ? 0U : fields;
-        pads += start && source[i] == '.' ? 1U : 0U;
-        bool net = (bool)(fields == 3U && source[i] != '\n' && source[i] != '|');
-        fields += source[i] == '|' ? 1U : 0U;
-        if (!net || pads != pad + 1U) {
-            out[used] = source[i];
-            used++;
+    const char *part = source;
+    const char *changed_part = NULL;
+    for (unsigned pass = 0U; pass < 2U; ++pass) {
+        used = 0U;
+        pads = 0U;
+        for (const char *line = source; *line != '\0'; line = strchr(line, '\n') + 1) {
+            const char *net = line;
+            part = line[0] == '.' ? part : line;
+            pads += line[0] == '.' ? 1U : 0U;
+            changed_part = line[0] == '.' && pads == pad + 1U ? part : changed_part;
+            for (unsigned i = 0U; line[0] == '.' && i < 3U; ++i) {
+                net = strchr(net, '|') + 1;
+            }
+            size_t len = line[0] == '.' ? strcspn(net, "|\n") : 0U;
+            bool now = changes(change, (bool)(pads == pad + 1U), (bool)(part == changed_part), net, len);
+            const char *name = change == PAD_GROUND ? "PGND" : change == PAD_SHORT ? before : "";
+            size_t rest = strcspn(net + len, "\n") + 1U;
+            used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, "%.*s%.*s%.*s",
+                                     (int)(net - line), line, now ? (int)strlen(name) : (int)len,
+                                     now ? name : net, (int)rest, net + len);
+            if (used + 1U >= (size_t)LINES_CAP) {
+                return false;
+            }
+            (void)snprintf(before, sizeof before, "%.*s", (int)len, net);
         }
     }
-    out[used] = '\0';
     return pads > pad;
 }
 
-/* A pad without a net is usual on a board that is not complete. It must not stop
- * the search. Half of the pads of all circuits is sufficient. */
-static void test_unconnected(void)
+/* A pad without a net, a short circuit and two ground nets are usual on a board
+ * that is not complete. They must not stop the search. A third of the changes is
+ * sufficient. */
+static void test_changed_pads(void)
 {
+    static const char *const labels[] = {"a pad without a net stops the search",
+                                         "a short circuit stops the search",
+                                         "a second ground net stops the search"};
     static char source[LINES_CAP];
     for (unsigned i = 0U; i < recognise_circuit_count + recognise_decoy_count; ++i) {
         const RecogniseCase *item = i < recognise_circuit_count ? &recognise_circuits[i]
             : &recognise_decoys[i - recognise_circuit_count];
-        for (unsigned pad = i % 2U; disconnect(item->board, pad, source); pad += 2U) {
-            check(run(source, NULL), item->name, "a pad without a net stops the search");
+        for (unsigned pad = 0U; change_pad(item->board, pad, (PadChange)((pad + i) % 3U), source);
+             ++pad) {
+            cp_obl_init(&set);
+            check(run(source, &set), item->name, labels[(pad + i) % 3U]);
+        }
+    }
+}
+
+/* The voltage that test_voltage_names adds to the name of each signal. */
+#define ADDED "_3V3"
+
+/* Copy a board and add the voltage to the names of its signals. KiCad's own
+ * names, such as "Net-(U1-SW)", and names of supplies, such as "VINA", do not
+ * change. */
+static bool add_voltage(const char *source, char out[LINES_CAP])
+{
+    size_t used = 0U;
+    for (const char *line = source; *line != '\0';) {
+        const char *end = strchr(line, '\n');
+        const char *net = line;
+        char name[128];
+        for (unsigned i = 0U; net != NULL && line[0] == '.' && i < 3U; ++i) {
+            net = strchr(net, '|');
+            net = net != NULL && net < end ? net + 1 : NULL;
+        }
+        size_t len = net == NULL || line[0] != '.' ? 0U : strcspn(net, "|\n");
+        size_t before = len == 0U ? 0U : (size_t)(net - line) + len;
+        (void)snprintf(name, sizeof name, "%.*s", (int)len, len == 0U ? "" : net);
+        bool signal = (bool)(len > 0U && name[0] != 'V' && strchr(name, '(') == NULL && !cp_rc_name_ground(name)
+                             && cp_rc_name_supply(name) == CP_RC_SUPPLY_NO);
+        used += (size_t)snprintf(out + used, (size_t)LINES_CAP - used, "%.*s%s%.*s\n", (int)before,
+                                 line, signal ? ADDED : "", (int)((size_t)(end - line) - before),
+                                 line + before);
+        if (used + 1U >= (size_t)LINES_CAP) {
+            return false;
+        }
+        line = end + 1;
+    }
+    return true;
+}
+
+static void remove_voltage(char *text)
+{
+    size_t used = 0U;
+    for (size_t i = 0U; text[i] != '\0';) {
+        if (strncmp(text + i, ADDED, strlen(ADDED)) == 0) {
+            i += strlen(ADDED);
+        } else {
+            text[used] = text[i];
+            used++;
+            i++;
+        }
+    }
+    text[used] = '\0';
+}
+
+/* "SW_3V3" is a switch net and not a supply. A voltage in the names of the
+ * signals changes no match, no fact and no obligation. */
+static void test_voltage_names(void)
+{
+    static char source[LINES_CAP];
+    static char expected[LINES_CAP];
+    static char found[LINES_CAP];
+    for (unsigned i = 0U; i < recognise_circuit_count + recognise_decoy_count; ++i) {
+        const RecogniseCase *item = i < recognise_circuit_count ? &recognise_circuits[i]
+            : &recognise_decoys[i - recognise_circuit_count];
+        for (unsigned part = 0U; part < 2U; ++part) {
+            cp_obl_init(&set);
+            check(run(item->board, &set), item->name, "the board failed");
+            bool made = part == 0U ? list_facts(&result, expected)
+                : test_list_obligations(&set, false, expected);
+            cp_obl_init(&set);
+            made = made && add_voltage(item->board, source) && run(source, &set);
+            made = made && (part == 0U ? list_facts(&result, found)
+                                       : test_list_obligations(&set, false, found));
+            check(made, item->name, "the board with voltages in its names failed");
+            remove_voltage(found);
+            remove_voltage(expected);
+            if (made && !test_same_lines(expected, found)) {
+                printf("%s: expected\n%sfound\n%s", item->name, expected, found);
+                check(false, item->name, "a voltage in the name of a signal changes the result");
+            }
         }
     }
 }
@@ -706,7 +819,12 @@ static void test_sentences(void)
          "The parts of the switched loop at SW were not found", "The return pin of the driver for Q2.4 was not found"},
         {"memory lane without a mask", "No mask line was found for the data lines of U1.", ""},
         {"buck-boost controller with four transistors and one shunt", "Q2.5 is on a switch net", ""},
-        {"buck-boost controller with four transistors and one shunt", "Q3.5 is on a switch net", ""}
+        {"buck-boost controller with four transistors and one shunt", "Q3.5 is on a switch net", ""},
+        {"tab of the low transistor on a switch net with a voltage in its name", "Q2.5 is on a switch net", ""},
+        {"gate driver whose return pin has an unknown name", "The return pin of the driver for Q1.1 was not found", ""},
+        {"half bridge with two ground nets and a net tie", "The loop goes from one ground net to another at C1.2.",
+         "The return pin of the driver for Q2.4 was not found"},
+        {"memory lane with a short circuit", "One net connects to two lines of the lane at U2.", ""}
     };
     for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
         check(run(find_case(items[i][0])->board, NULL) && a_match_says(items[i][1])
@@ -1068,17 +1186,22 @@ static void test_pins(void)
 static void test_nets(void)
 {
     static const char *const supplies[] = {"+3V3", "+12V", "-5V", "1.8V", "VCC", "VDD_IO", "VBAT"};
-    static const char *const signals[] = {"3V3_EN", "VBUS_DET", "PG_3V3", "VREF", "SDA", "PWM1", ""};
+    static const char *const signals[] = {"3V3_EN", "VBUS_DET", "PG_3V3", "VREF", "SDA", "PWM1", "", "SW_3V3",
+                                          "5V_SW", "PH_12V", "HG_3V3", "SPI_CLK_3V3", "USB_DP_3V3",
+                                          "XI_1V8", "LX_VOUT"};
     for (size_t i = 0U; i < sizeof supplies / sizeof supplies[0]; ++i) {
-        check(cp_rc_name_supply(supplies[i]) && !cp_rc_name_ground(supplies[i]), "supply", supplies[i]);
+        check(cp_rc_name_supply(supplies[i]) >= CP_RC_SUPPLY_MAYBE && !cp_rc_name_ground(supplies[i]), "supply", supplies[i]);
     }
     for (size_t i = 0U; i < sizeof signals / sizeof signals[0]; ++i) {
-        check(!cp_rc_name_supply(signals[i]) && !cp_rc_name_ground(signals[i]), "signal", signals[i]);
+        check(cp_rc_name_supply(signals[i]) <= CP_RC_SUPPLY_SIGNAL && !cp_rc_name_ground(signals[i]), "signal", signals[i]);
     }
     check(cp_rc_name_ground("HVGND") && cp_rc_name_ground("/HVGND") && !cp_rc_name_ground("HVGNDX"),
           "ground", "HVGND");
     check(cp_rc_name_ground("GND") && cp_rc_name_ground("AGND") && !cp_rc_name_ground("GND_DET"),
           "ground", "GND");
+    check(cp_rc_name_ground("GND_ADC") && cp_rc_name_ground("GND_REF"), "ground", "GND_ADC");
+    check(cp_rc_name_supply("3V3_LCD") == CP_RC_SUPPLY_MAYBE
+              && cp_rc_name_supply("+3V3") == CP_RC_SUPPLY_YES, "supply", "3V3_LCD");
 }
 
 static void test_polarity(void)
@@ -1422,7 +1545,8 @@ int main(int argc, char **argv)
     test_incomplete();
     test_facts();
     test_sentences();
-    test_unconnected();
+    test_voltage_names();
+    test_changed_pads();
     test_crowded();
     test_not_fitted();
     test_identity();

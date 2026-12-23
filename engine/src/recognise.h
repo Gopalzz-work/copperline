@@ -121,6 +121,7 @@ typedef struct {
     char names[CP_OBL_OBJECTS_EACH][CP_OBL_NET_CAP];
     size_t count;
     bool unusable;
+    bool repeated; /* It has an object two times. */
 } CpRecogDraft;
 
 /* An obligation of this run. number is 0 for a free place. */

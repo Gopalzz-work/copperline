@@ -1186,7 +1186,160 @@ const RecogniseCase recognise_circuits[] = {
      ".1||passive|+12V\n.2||passive|GND\nC2|C_1210|10u\n.1||passive|+48V\n"
      ".2||passive|GND\nR1|R_0402|180k\n.1||passive|+48V\n.2||passive|FB\nR2|R_0402|10k\n"
      ".1||passive|FB\n.2||passive|GND\n",
-     "converter L1;gate_driver U1;decoupling U1;"}
+     "converter L1;gate_driver U1;decoupling U1;"},
+    {"tab of the low transistor on a switch net with a voltage in its name",
+     "U1|QFN|PWM0057\n.1|KFF|passive|KFF\n.2|RT|passive|RT\n.3|BP5|power_out|BP5\n"
+     ".4|SYNC|input|GND\n.5|SGND|power_in|GND\n.6|SS|passive|SS\n.7|VFB|input|FB\n"
+     ".8|COMP|passive|COMP\n.9|PGND|power_in|GND\n.10|LDRV|output|LG\n"
+     ".11|BP10|power_out|BP10\n.12|SW|passive|SW_3V3\n.13|HDRV|output|HG\n"
+     ".14|BOOST|passive|BST\n.15|VIN|power_in|VIN\n.16|ILIM|input|ILIM\nQ1|SO8|N\n"
+     ".4|G|input|HG\n.5|D|passive|VIN\n.1|S|passive|SW_3V3\nQ2|TDSON-8-1EP|N|s1|0|0|0\n"
+     ".1|S|passive|GND|-1900|-2700|600|600\n.2|S|passive|GND|-630|-2700|600|600\n"
+     ".3|S|passive|GND|630|-2700|600|600\n.4|G|input|LG|1900|-2700|600|600\n"
+     ".5|D|passive|SW_3V3|0|600|4400|4200\nL1|L|1u\n.1||passive|SW_3V3\n.2||passive|+3V3\n"
+     "C1|C|1u\n.1||passive|VIN\n.2||passive|GND\nC2|C|1u\n.1||passive|+3V3\n"
+     ".2||passive|GND\nC3|C|1u\n.1||passive|BP5\n.2||passive|GND\nR3|R|100k\n"
+     ".1||passive|+3V3\n.2||passive|FB\nR4|R|10k\n.1||passive|FB\n.2||passive|GND\n"
+     "C7|C|1n\n.1||passive|SW_3V3\n.2||passive|SNB\nR7|R|2.2\n.1||passive|SNB\n"
+     ".2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;thermal_pad Q2;decoupling U1;"},
+    {"gate driver with a logic ground and a power return",
+     "U1|SOIC-16|DRV0110\n.1|LO|output|LO1\n.2|COM|power_in|GND\n.3|VCC|power_in|+12V\n"
+     ".5|VS|passive|SW\n.6|VB|passive|VB\n.7|HO|output|HO1\n.9|VDD|power_in|+5V\n"
+     ".10|HIN|input|HIN\n.11|SD|input|GND\n.12|LIN|input|LIN\n.13|VSS|power_in|GND\n"
+     "R1|R_0603|10\n.1||passive|HO1\n.2||passive|GH\nR2|R_0603|10\n.1||passive|LO1\n"
+     ".2||passive|GL\nQ1|TO-247|NMOS\n.1|G|input|GH\n.2|D|passive|+48V\n.3|S|passive|SW\n"
+     "Q2|TO-247|NMOS\n.1|G|input|GL\n.2|D|passive|SW\n.3|S|passive|GND\nC1|C|1u\n"
+     ".1||passive|+48V\n.2||passive|GND\nC2|C|1u\n.1||passive|+12V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n.2|P|passive|GND\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;?decoupling U1;"},
+    {"gate driver with a power return and a shunt",
+     "U1|SOIC-16|DRV0110\n.1|LO|output|LO1\n.2|VSS|power_in|GND\n.3|VCC|power_in|+12V\n"
+     ".5|VS|passive|SW\n.6|VB|passive|VB\n.7|HO|output|HO1\n.9|VDD|power_in|+5V\n"
+     ".10|HIN|input|HIN\n.11|SD|input|GND\n.12|LIN|input|LIN\n.13|COM|power_in|GND\n"
+     "R1|R_0603|10\n.1||passive|HO1\n.2||passive|GH\nR2|R_0603|10\n.1||passive|LO1\n"
+     ".2||passive|GL\nQ1|TO-247|NMOS\n.1|G|input|GH\n.2|D|passive|+48V\n.3|S|passive|SW\n"
+     "Q2|TO-247|NMOS\n.1|G|input|GL\n.2|D|passive|SW\n.3|S|passive|CSN1\nC1|C|1u\n"
+     ".1||passive|+48V\n.2||passive|GND\nC2|C|1u\n.1||passive|+12V\n.2||passive|GND\n"
+     "J1|Conn|M\n.1|P|passive|SW\n.2|P|passive|GND\nR9|R_2512|0.001\n.1||passive|CSN1\n"
+     ".2||passive|GND\n",
+     "converter SW;gate_driver U1;gate_driver U1;?sense_resistor R9;decoupling U1;"
+     "?decoupling U1;"},
+    {"gate driver with an unused input and an unused return at ground",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+12V\n.2|HIN|input|GND\n.3|LIN|input|LIN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|GND\n.7|HO|output|HO\n"
+     ".8|VB|passive|+12V\nQ1|TO|N\n.1|G|input|LG\n.2|D|passive|DR\n.3|S|passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"high-side output that drives a transistor at ground",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+12V\n.2|HIN|input|GND\n.3|LIN|input|LIN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|N5\n.6|VS|passive|GND\n.7|HO|output|LG\n"
+     ".8|VB|passive|+12V\nQ1|TO|N\n.1|G|input|LG\n.2|D|passive|DR\n.3|S|passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"gate driver with one ground pin for each output",
+     "U1|DFN-16|DRV0520\n.1|INA|input|PA\n.2|INB|input|PB\n.3|VCCI|power_in|+3V3\n"
+     ".4|GND|power_in|GND\n.9|VSSB|power_in|GND\n.10|OUTB|output|G2\n"
+     ".11|VDDB|power_in|+12V\n.14|VSSA|power_in|GND\n.15|OUTA|output|G1\n"
+     ".16|VDDA|power_in|+12V\nQ1|TO|NMOS\n.1|G|input|G1\n.2|D|passive|DR1\n"
+     ".3|S|passive|GND\nQ2|TO|NMOS\n.1|G|input|G2\n.2|D|passive|DR2\n.3|S|passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\nC2|C|1u\n.1||passive|+3V3\n"
+     ".2||passive|GND\n",
+     "gate_driver U1;gate_driver U1;decoupling U1;decoupling U1;"},
+    {"gate driver whose return pin has an unknown name",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+12V\n.2|HIN|input|GND\n.3|LIN|input|LIN\n"
+     ".4|XRET|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|GND\n.7|HO|output|HO\n"
+     ".8|VB|passive|+12V\nQ1|TO|N\n.1|G|input|LG\n.2|D|passive|DR\n.3|S|passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"half bridge with insulated-gate bipolar transistors",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+15V\n.2|HIN|input|H\n.3|LIN|input|L\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|U\n.7|HO|output|HG\n"
+     ".8|VB|passive|VB\nQ1|TO-247|IGBT\n.1|G|input|HG\n.2|C|passive|HV\n.3|E|passive|U\n"
+     "Q2|TO-247|IGBT\n.1|G|input|LG\n.2|C|passive|U\n.3|E|passive|GND\nC1|C|1u\n"
+     ".1||passive|HV\n.2||passive|GND\nC2|C|1u\n.1||passive|+15V\n.2||passive|GND\n"
+     "J1|CONN|M\n.1||passive|U\n",
+     "converter U;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"controller with a capacitor at the switch net",
+     "U1|QFN|PWM0057\n.1|KFF|passive|KFF\n.2|RT|passive|RT\n.3|BP5|power_out|BP5\n"
+     ".4|SYNC|input|GND\n.5|SGND|power_in|GND\n.6|SS|passive|SS\n.7|VFB|input|FB\n"
+     ".8|COMP|passive|COMP\n.9|PGND|power_in|GND\n.10|LDRV|output|LG\n"
+     ".11|BP10|power_out|BP10\n.12|SW|power_out|SW\n.13|HDRV|output|HG\n"
+     ".14|BOOST|passive|BST\n.15|VIN|power_in|VIN\n.16|ILIM|input|ILIM\nQ1|SO8|N\n"
+     ".4|G|input|HG\n.5|D|passive|VIN\n.1|S|passive|SW\nQ2|SO8|N\n.4|G|input|LG\n"
+     ".5|D|passive|SW\n.1|S|passive|GND\nL1|L|1u\n.1||passive|SW\n.2||passive|+3V3\n"
+     "C1|C|1u\n.1||passive|VIN\n.2||passive|GND\nC2|C|1u\n.1||passive|+3V3\n"
+     ".2||passive|GND\nC3|C|1u\n.1||passive|BP5\n.2||passive|GND\nR3|R|100k\n"
+     ".1||passive|+3V3\n.2||passive|FB\nR4|R|10k\n.1||passive|FB\n.2||passive|GND\n"
+     "C7|C|1n\n.1||passive|SW\n.2||passive|GND\nR7|R|2.2\n.1||passive|SNBX\n"
+     ".2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"current sensor with an isolated current path",
+     "U2|SOIC-8|SENSE0012\n.1|IP+|passive|IA|-2700|0\n.2|IP+|passive|IA|-2700|1270\n"
+     ".3|IP-|passive|IB|-2700|2540\n.4|IP-|passive|IB|-2700|3810\n"
+     ".5|GND|power_in|GND|2700|3810\n.6|FILTER|passive|FL|2700|2540\n"
+     ".7|VIOUT|output|VI|2700|1270\n.8|VCC|power_in|+3V3|2700|0\nJ1|CONN|C\n"
+     ".1||passive|IA\n.2||passive|IB\nC3|C|1n\n.1||passive|FL\n.2||passive|GND\nC4|C|1u\n"
+     ".1||passive|+3V3\n.2||passive|GND\n",
+     "isolation U2;decoupling U2;"},
+    {"supply pins on nets with a voltage and another word",
+     "U1|QFN-16|LCD_CTRL\n.1|VDD|power_in|3V3_LCD\n.2|GND|power_in|GND\n"
+     ".3|D7|bidirectional|LCD_D7_3V3\n.4|CLK|input|SPI_CLK_3V3\n"
+     ".5|RESET#|input|LCD_RESET_3V3\nU2|QFN-48|MCU\n.1|VDD|power_in|+3V3\n"
+     ".2|GND|power_in|GND\n.3|PB7|bidirectional|LCD_D7_3V3\n.4|PA5|output|SPI_CLK_3V3\n"
+     ".5|PA6|output|LCD_RESET_3V3\nC1|C|100n\n.1||passive|3V3_LCD\n.2||passive|GND\n"
+     "C2|C|100n\n.1||passive|+3V3\n.2||passive|GND\n",
+     "clock SPI_CLK_3V3;reset LCD_RESET_3V3;decoupling U1;decoupling U2;"},
+    {"converter from analog to digital with its own ground net",
+     "U1|QFN-24|ADC\n.1|AVDD|power_in|+3V3A\n.2|AGND|power_in|GND_ADC\n.3|AIN|input|AI\n"
+     "C1|C|1u\n.1||passive|+3V3A\n.2||passive|GND_ADC\n",
+     "decoupling U1;"},
+    {"gate driver with a capacitor at the gate",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+12V\n.2|HIN|input|GND\n.3|LIN|input|LIN\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|GND\n.7|HO|output|HO\n"
+     ".8|VB|passive|+12V\nQ1|TO|N\n.1|G|input|SLOWED\n.2|D|passive|DR\n.3|S|passive|GND\n"
+     "C1|C|1u\n.1||passive|+12V\n.2||passive|GND\nR1|R_0603|10\n.1||passive|LG\n"
+     ".2||passive|SLOWED\nC5|C|1n\n.1||passive|SLOWED\n.2||passive|GND\n",
+     "gate_driver U1;decoupling U1;"},
+    {"reset with a capacitor and a button",
+     "U1|QFN-48|MCU\n.1|VDD|power_in|+3V3\n.2|GND|power_in|GND\n.3|NRST|input|KEY\n"
+     "SW1|SW_Push|BUTTON\n.1||passive|KEY\n.2||passive|GND\nC1|C|100n\n.1||passive|KEY\n"
+     ".2||passive|GND\nC2|C|100n\n.1||passive|+3V3\n.2||passive|GND\n",
+     "reset KEY;decoupling U1;"},
+    {"half bridge with a shunt between two ground nets",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+15V\n.2|HIN|input|H\n.3|LIN|input|L\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|SW\n.7|HO|output|HG\n"
+     ".8|VB|passive|VB\nQ1|SO8|N\n.4|G|input|HG\n.5|D|passive|+24V\n.1|S|passive|SW\n"
+     "Q2|SO8|N\n.4|G|input|LG\n.5|D|passive|SW\n.1|S|passive|PGND\nR9|R_2512|5m\n"
+     ".1||passive|PGND\n.2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|CONN|M\n.1||passive|SW\n"
+     "U2|SOT-23-5|AMP0012\n.1|OUT|output|AO\n.2|GND|power_in|GND\n.3|IN+|input|PGND\n"
+     ".4|IN-|input|GND\n.5|VS|power_in|+15V\n",
+     "converter SW;gate_driver U1;gate_driver U1;sense_resistor R9;?isolation U2;"
+     "decoupling U1;decoupling U2;"},
+    {"half bridge with two ground nets and a net tie",
+     "U1|SOIC-8|DRV0101\n.1|VCC|power_in|+15V\n.2|HIN|input|H\n.3|LIN|input|L\n"
+     ".4|COM|power_in|GND\n.5|LO|output|LG\n.6|VS|passive|SW\n.7|HO|output|HG\n"
+     ".8|VB|passive|VB\nQ1|SO8|N\n.4|G|input|HG\n.5|D|passive|+24V\n.1|S|passive|SW\n"
+     "Q2|SO8|N\n.4|G|input|LG\n.5|D|passive|SW\n.1|S|passive|PGND\nR9|NT|0R\n"
+     ".1||passive|PGND\n.2||passive|GND\nC1|C|10u\n.1||passive|+24V\n.2||passive|GND\n"
+     "C2|C|1u\n.1||passive|+15V\n.2||passive|GND\nJ1|CONN|M\n.1||passive|SW\n",
+     "converter SW;gate_driver U1;gate_driver U1;decoupling U1;"},
+    {"memory lane with a short circuit",
+     "U1|BGA|SOC\n.A1|DRAM_D00|bidirectional|DDR3_DQ0\n"
+     ".A2|DRAM_D01|bidirectional|DDR3_DQ1\n.A3|DRAM_D02|bidirectional|DDR3_DQ2\n"
+     ".A4|DRAM_D03|bidirectional|DDR3_DQ2\n.A5|DRAM_D04|bidirectional|DDR3_DQ4\n"
+     ".A6|DRAM_D05|bidirectional|DDR3_DQ5\n.A7|DRAM_D06|bidirectional|DDR3_DQ6\n"
+     ".A8|DRAM_D07|bidirectional|DDR3_DQ7\n.B1|DRAM_SDQS0|bidirectional|DDR3_DQS0_P\n"
+     ".B2|DRAM_SDQS0_B|bidirectional|DDR3_DQS0_N\n.B3|NC|no_connect|\n"
+     ".B4|GND|power_in|GND\n.B5|X1|passive|X1\n.B6|X2|passive|X2\n.B7|X3|passive|X3\n"
+     "U2|FBGA-96|DDR3\n.E3|DQL0|bidirectional|DDR3_DQ0\n.F7|DQL1|bidirectional|DDR3_DQ1\n"
+     ".F2|DQL2|bidirectional|DDR3_DQ2\n.F8|DQL3|bidirectional|DDR3_DQ2\n"
+     ".H3|DQL4|bidirectional|DDR3_DQ4\n.H8|DQL5|bidirectional|DDR3_DQ5\n"
+     ".G2|DQL6|bidirectional|DDR3_DQ6\n.H7|DQL7|bidirectional|DDR3_DQ7\n"
+     ".F3|DQSL|bidirectional|DDR3_DQS0_P\n.G3|~{DQSL}|bidirectional|DDR3_DQS0_N\n"
+     ".A9|VSS|power_in|GND\n",
+     "?memory_lane U2;pair DDR3_DQS0_P;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -1482,7 +1635,13 @@ const RecogniseCase recognise_decoys[] = {
      ".2|A|passive|GND\nU1|SOT-223|LDO\n.1|GND|power_in|GND\n.2|VO|power_out|+5V\n"
      ".3|VI|power_in|+24V\nC3|C_0603|10u\n.1||passive|+5V\n.2||passive|GND\n"
      "C4|C_1210|10u\n.1||passive|+24V_IN\n.2||passive|GND\n",
-     "protection D1;decoupling U1;"}
+     "protection D1;decoupling U1;"},
+    {"a filter before a switch with a clamp diode is not a converter",
+     "L1|L_1210|10u\n.1||passive|+24V\n.2||passive|BUSF\nC1|C_1210|10u\n.1||passive|+24V\n"
+     ".2||passive|GND\nC2|C_1210|10u\n.1||passive|BUSF\n.2||passive|GND\nD1|D_SMB|ZENER\n"
+     ".1|K|passive|BUSF\n.2|A|passive|GND\nQ1|SO-8|PMOS\n.1|S|passive|BUSF\n"
+     ".4|G|input|GX\n.5|D|passive|LAMP\nJ1|Conn|LAMP\n.1||passive|LAMP\n.2||passive|GND\n",
+     ""}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
@@ -1758,7 +1917,29 @@ const RecogniseObjects recognise_objects[] = {
      "S:U1 S:U9 R:GND R:GNDISO"},
     {"memory lane with another text before the pin names", CP_OBL_IMPEDANCE_SINGLE,
      "S:DDR3_DQ0 S:DDR3_DQ1 S:DDR3_DQ2 S:DDR3_DQ3 S:DDR3_DQ4 S:DDR3_DQ5 S:DDR3_DQ6 "
-     "S:DDR3_DQ7 S:DDR3_DM0"}
+     "S:DDR3_DQ7 S:DDR3_DM0"},
+    {"tab of the low transistor on a switch net with a voltage in its name", CP_OBL_HEAT_PLANE_CONTACT,
+     NULL},
+    {"tab of the low transistor on a switch net with a voltage in its name", CP_OBL_HEAT_PAD_VIAS,
+     NULL},
+    {"gate driver with a logic ground and a power return", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.1 S:R2.1 S:R2.2 S:Q2.1 S:Q2.3 S:U1.2"},
+    {"gate driver with a power return and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.1 S:R2.1 S:R2.2 S:Q2.1 S:Q2.3 S:R9.1 S:R9.2 S:U1.13"},
+    {"gate driver with an unused input and an unused return at ground", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.5 S:Q1.1 S:Q1.3 S:U1.4"},
+    {"high-side output that drives a transistor at ground", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.7 S:Q1.1 S:Q1.3 S:U1.6"},
+    {"gate driver with one ground pin for each output", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.10 S:Q2.1 S:Q2.3 S:U1.9"},
+    {"gate driver whose return pin has an unknown name", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.5 S:Q1.1 S:Q1.3"},
+    {"current sensor with an isolated current path", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U2 R:GND R:IA"},
+    {"half bridge with a shunt between two ground nets", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW"},
+    {"half bridge with a shunt between two ground nets", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.5 S:Q2.4 S:Q2.1 S:R9.1 S:R9.2 S:U1.4"}
 };
 
 const unsigned recognise_objects_count =

@@ -16,7 +16,8 @@ typedef struct {
 /* The words of each pin function. '*' accepts more text and '~' accepts more
  * digits. Text after "_" is part of the word: "OSC_IN" is OSCIN. */
 static const PinRule pin_rules[PIN_RULES] = {
-    {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH ALS BLS VREGPGND "},
+    {CP_RC_PIN_GROUND, " GND* VSS* PVSS* AVSS* DVSS* AGND* DGND* PGND* SGND* CGND* EGND* PWRGND 0V GROUND EARTH"
+                      " ALS BLS VREGPGND "},
     {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
     {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN"
@@ -34,9 +35,9 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTPUT VO VOUT~ "},
     {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN INPUT "},
     {CP_RC_PIN_GATE, " G~ GN GP GATE~ "},
-    {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ SENS~ LSS* RS RSA RSB ISEN* SENP SENN SEN+ SEN-"
+    {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ SENS~ LSS* CSG RS RSA RSB ISEN* SENP SENN SEN+ SEN-"
                    " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN AISEN BISEN SPA SNA SPB SNB SPC SNC ACP ACN "},
-    {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN + - CS~ "},
+    {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN VINP VINN + - CS~ "},
     {CP_RC_PIN_OSCILLATOR, " XTAL* XT~ XTI XTO OSC* XI~ XO~ XIN* XOUT* X1 X2 EXTAL* HSE* LSE* HFXT* LFXT*"
                         " XTA XTB XC1 XC2 XL1 XL2 RTCX* "},
     {CP_RC_PIN_RESET, " RST* NRST* RESET* NRESET* MCLR* PERST* XRST* SRST* "},
@@ -398,45 +399,73 @@ static bool ends_with_gnd(const char *net)
     return false;
 }
 
+/* Names such as "GND_DET" are signals. "GND_ADC" is a ground. */
+static bool about_ground(const char *net)
+{
+    return cp_rc_name_has(net, " EN* PG~ PGOOD* GOOD OK SENSE* SNS* FB~ DET* DETECT* SEL* FAULT* FLT*"
+                            " MON* ALERT* ");
+}
+
 bool cp_rc_name_ground(const char *net)
 {
-    return (bool)(!about_power(net)
+    return (bool)(!about_ground(net)
                   && (ends_with_gnd(net) || cp_rc_name_has(net, " GND* AGND* DGND* PGND* SGND* CGND* EGND* VSS* AVSS* DVSS*"
                                       " 0V GROUND EARTH CHASSIS* SHIELD* ")));
 }
 
 /* A voltage such as "3V3", "+12V", "1.8V" or "-5V". */
-static bool is_voltage(const char *net)
+static bool is_voltage(const char *word)
+{
+    size_t i = word[0] == '+' || word[0] == '-' ? 1U : 0U;
+    size_t first = i;
+    while (is_digit(word[i])) {
+        i++;
+    }
+    bool volts = (bool)(i > first && i <= first + 3U && word[i] == 'V');
+    i++;
+    while (volts && is_digit(word[i])) {
+        i++;
+    }
+    return (bool)(volts && (word[i] == '\0' || word[i + 1U] == '\0'));
+}
+
+/* Names of a signal that can have its voltage in the name, such as "SW_3V3" or
+ * "SPI_CLK_3V3". */
+static bool names_signal(const char *net)
+{
+    return cp_rc_name_has(net, " SW~ SWN SWA SWB SWNODE LX~ PH PHASE~ GATE~ G GH~ GL~ HG~ LG~ UG~ HO~ LO~"
+                            " DRV~ BST~ BOOT~ SNB SNUB* CLK* SCLK* SCK* MCLK* BCLK* LRCK* RST* RESET*"
+                            " NRST* NRESET* DP~ DM~ DN~ D+ D- DQ* TX* RX* SDA* SCL* MOSI* MISO* SDI~ SDO~"
+                            " CS~ SS~ NSS XI~ XO~ XIN* XOUT* XTAL* OSC* GPIO* PWM* CANH CANL IRQ* ");
+}
+
+CpRcSupplyName cp_rc_name_supply(const char *net)
 {
     char word[CP_RC_WORD_CAP];
     size_t at = 0U;
     size_t len = cp_rc_name_length(net);
-    for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
-        size_t i = word[0] == '+' || word[0] == '-' ? 1U : 0U;
-        size_t first = i;
-        while (is_digit(word[i])) {
-            i++;
-        }
-        bool volts = (bool)(i > first && i <= first + 3U && word[i] == 'V');
-        i++;
-        while (volts && is_digit(word[i])) {
-            i++;
-        }
-        if (volts && (word[i] == '\0' || word[i + 1U] == '\0')) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool cp_rc_name_supply(const char *net)
-{
+    size_t supplies = 0U;
+    size_t others = 0U;
     if (about_power(net) || cp_rc_name_ground(net)) {
-        return false;
+        return CP_RC_SUPPLY_NO;
     }
-    return (bool)(is_voltage(net)
-                  || cp_rc_name_has(net, " VCC* VDD* VBUS* VBAT* VIN~ VOUT~ VSYS* AVDD* AVCC* DVDD* DVCC* PVDD*"
-                                      " PVCC* PVIN* VPP VEE* VMOT* VM VSUP* VIO VDDIO* VCORE* BATT* V+ VPWR* "));
+    for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
+        if (is_voltage(word)
+            || word_in(word, " VCC* VDD* VBUS* VBAT* VIN~ VOUT~ VSYS* AVDD* AVCC* DVDD* DVCC* PVDD*"
+                             " PVCC* PVIN* VPP VEE* VMOT* VM VSUP* VIO VDDIO* VCORE* BATT* V+ VPWR*"
+                             " HV~ HV+ HVDC* VDC~ DC+ DCBUS* VBB ")) {
+            supplies++;
+        } else if (!is_digit(word[0])) {
+            others++;
+        }
+    }
+    if (supplies == 0U) {
+        return CP_RC_SUPPLY_NO;
+    }
+    if (names_signal(net)) {
+        return CP_RC_SUPPLY_SIGNAL;
+    }
+    return others == 0U ? CP_RC_SUPPLY_YES : CP_RC_SUPPLY_MAYBE;
 }
 
 static const char *polarity_others(const char *name, size_t at, size_t start, bool alone)
