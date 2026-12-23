@@ -573,6 +573,7 @@ jobs:
             evidence/local.json
             evidence/local-other.json
             evidence/local-real-kicad.json
+            evidence/local-real-schematic.json
             evidence/local.err
             evidence/local-diagnostics.log
             evidence/production/

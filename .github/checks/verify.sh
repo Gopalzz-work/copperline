@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Only the two runs of the local verifier use a part of the tests.
+# Only the three runs of the local verifier use a part of the tests.
 unset COPPERLINE_TEST_PART
 
 if ! bash .github/checks/revision-guard.sh "$PWD" "${CANDIDATE_REVISION:-}"; then
@@ -269,8 +269,9 @@ cmake -S .agents/skills/c-cpp-project/tools -B build/checker -G Ninja \
 cmake --build build/checker
 ctest --test-dir build/checker --no-tests=error --output-on-failure
 rm -f -- evidence/local.err evidence/local-diagnostics.log \
-  evidence/local-other.json evidence/local-real-kicad.json
-# The checker stops CTest after 300 seconds. So it runs two times, each time
+  evidence/local-other.json evidence/local-real-kicad.json \
+  evidence/local-real-schematic.json
+# The checker stops CTest after 300 seconds. So it runs three times, each time
 # with one part of the tests, and four tests run at the same time: a hosted Linux
 # runner has four processors. Each test has its own work directory.
 parallel_level="${CTEST_PARALLEL_LEVEL:-4}"
@@ -280,7 +281,7 @@ run_local_part() {
   COPPERLINE_TEST_PART="$part" CTEST_PARALLEL_LEVEL="$parallel_level" ./build/checker/c-cpp local --project . --json > evidence/local.json 2> evidence/local.err
   local_status=$?
   set -e
-  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds; the limit of the CTest command is 300 seconds"
+  echo "c-cpp local, tests '${part}': $((SECONDS - local_start)) seconds with the build"
   if [[ $local_status -ne 0 ]]; then
     show_local_failure "c-cpp local exited with status ${local_status} (tests '${part}')"
     exit 1
@@ -300,10 +301,11 @@ run_local_part() {
     show_local_failure "c-cpp local did not produce normal or TEST logs"
     exit 1
   fi
+  echo "tests '${part}': $(grep -m 1 'Total Test time' -- "$test_log" || echo 'no test time'); the limit is 300 seconds"
   cp evidence/local.json "evidence/local-${part}.json"
 }
 test_logs=()
-for test_part in other real-kicad; do
+for test_part in other real-kicad real-schematic; do
   run_local_part "$test_part"
   test_logs+=("$test_log")
 done
