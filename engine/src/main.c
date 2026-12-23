@@ -1,11 +1,12 @@
 #include <stdio.h>
 #include "copperline/copperline.h"
-#include "board_cli.h"
 #include "inspect.h"
 #include "report.h"
 #include "roundtrip.h"
 #include "status.h"
 #include "text.h"
+#include "copperline_parts_commands.h"
+#include <string.h>
 
 static size_t text_len(const char *text, size_t cap)
 {
@@ -19,19 +20,53 @@ static size_t text_len(const char *text, size_t cap)
     return len;
 }
 
+/* Write the command lines of the help text and add those of engine/parts. Leave
+ * the rest of the text for the caller. */
+static bool write_parts_usage(const char **usage, FILE *out)
+{
+    const char *rest = strstr(*usage, "Read-only ");
+    if (rest == NULL) {
+        return false;
+    }
+    size_t len = (size_t)(rest - *usage);
+    if (fwrite(*usage, 1U, len, out) != len) {
+        return false;
+    }
+    const size_t count = sizeof cp_parts_usage / sizeof cp_parts_usage[0];
+    for (size_t i = 0U; i < count && cp_parts_usage[i] != NULL; i++) {
+        if (fputs(cp_parts_usage[i], out) == EOF) {
+            return false;
+        }
+    }
+    *usage = rest;
+    return true;
+}
+
+static bool run_parts_command(int argc, char **argv, int *status)
+{
+    const size_t count = sizeof cp_parts_commands / sizeof cp_parts_commands[0];
+    for (size_t i = 0U; i < count && cp_parts_commands[i].name != NULL; i++) {
+        const CpPartsCommand *command = &cp_parts_commands[i];
+        if (argc >= 2 && cp_text_is(argv[1], command->name)
+            && (command->accepts == NULL || command->accepts(argc, argv))) {
+            *status = command->run(argc, argv, stdout);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool write_usage(FILE *out)
 {
     const char *usage =
         "Usage: copperline inspect <project-dir-or-file> [--part REF] [--net NAME]\n"
         "       copperline roundtrip <project-dir-or-file> --copy <new-directory> [options]\n"
-        "       copperline inspect <board.kicad_pcb>\n"
-        "       copperline roundtrip <board.kicad_pcb> --copy <new.kicad_pcb> [--edit-track UUID --edit-width MM]\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
         "Exits: 0 success, 1 internal error, 2 invalid input, 4 unsupported format or scope, 5 external tool failure, 6 timeout, 7 environment.\n";
-    if (fputs(usage, out) == EOF) {
+    if (!write_parts_usage(&usage, out) || fputs(usage, out) == EOF) {
         return false;
     }
     return true;
@@ -293,8 +328,9 @@ int copperline_main(int argc, char **argv)
         }
         return 0;
     }
-    if (cp_board_cli_accepts(argc, argv)) {
-        return cp_board_cli_run(argc, argv, stdout);
+    int parts_status = 0;
+    if (run_parts_command(argc, argv, &parts_status)) {
+        return parts_status;
     }
     if (argc >= 2 && cp_text_is(argv[1], "roundtrip")) {
         return roundtrip_cli(argc, argv);
