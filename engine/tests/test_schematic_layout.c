@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "schem_harness.h"
+#include "../src/schem_arrange.h"
 #include "../src/schem_layout_parts.h"
 #include "../src/text.h"
 
@@ -283,6 +284,57 @@ static void test_parts(TestState *state)
     check_text(state, check_saved(sheet), "", "parts obey the rules");
 }
 
+static bool apart(const CpSchemBox *a, const CpSchemBox *b)
+{
+    return (bool)(a->right <= b->left || b->right <= a->left
+                  || a->bottom <= b->top || b->bottom <= a->top);
+}
+
+/* Three equal channels, a wide block and an obstacle at the start. */
+static void test_arrange(TestState *state)
+{
+    const int64_t mm = 1000000;
+    CpArrangeBlock blocks[4] = {
+        {{0, 0, 30 * mm, 20 * mm}, 1U, 5 * mm, 0, 0},
+        {{50 * mm, 3 * mm, 90 * mm, 30 * mm}, 1U, 10 * mm, 0, 0},
+        {{0, 0, 30 * mm, 20 * mm}, 1U, 5 * mm, 0, 0},
+        {{-10 * mm, -10 * mm, 60 * mm, 10 * mm}, 2U, 0, 0, 0}};
+    CpArrangeSection sections[2] = {{0U, 3U, 40 * mm, 5080000, {0, 0, 0, 0}},
+                                    {3U, 1U, 0, 0, {0, 0, 0, 0}}};
+    const CpSchemBox obstacle = {10 * mm, 10 * mm, 40 * mm, 40 * mm};
+    CpArrangePage page = {{10 * mm, 10 * mm, 170 * mm, 200 * mm}, 5080000,
+                          &obstacle, 1U};
+    check_cond(state, cp_arrange(&page, sections, 2U, blocks), "arrange");
+    CpSchemBox out[4];
+    for (size_t i = 0U; i < 4U; ++i) {
+        out[i] = blocks[i].box;
+        out[i].left += blocks[i].dx;
+        out[i].right += blocks[i].dx;
+        out[i].top += blocks[i].dy;
+        out[i].bottom += blocks[i].dy;
+        const CpSchemBox *own = &sections[i / 3U].box;
+        check_cond(state, (bool)(blocks[i].dx % CP_ARRANGE_STEP == 0
+            && blocks[i].dy % CP_ARRANGE_STEP == 0), "arrange step");
+        check_cond(state, (bool)(out[i].left >= own->left
+            && out[i].right <= own->right && out[i].top >= own->top
+            && out[i].bottom <= own->bottom && apart(&out[i], &obstacle)),
+            "block in its section");
+        for (size_t k = 0U; k < i; ++k) {
+            check_cond(state, apart(&out[i], &out[k]), "blocks apart");
+        }
+    }
+    int64_t line = blocks[0].reference_y + blocks[0].dy;
+    int64_t second = blocks[1].reference_y + blocks[1].dy;
+    check_cond(state, (bool)(second - line < CP_ARRANGE_STEP
+                             && line - second < CP_ARRANGE_STEP),
+               "one line for equal channels");
+    check_cond(state, apart(&sections[0].box, &sections[1].box),
+               "sections apart");
+    page.region.bottom = 60 * mm;
+    check_cond(state, (bool)!cp_arrange(&page, sections, 2U, blocks),
+               "a page that is too small");
+}
+
 int main(void)
 {
     TestState state = {0, 0};
@@ -292,6 +344,7 @@ int main(void)
     test_crossings(&state);
     test_writer(&state);
     test_parts(&state);
+    test_arrange(&state);
     if (state.failures != 0) {
         (void)fprintf(stderr, "%d of %d checks failed\n", state.failures,
                       state.checks);

@@ -95,6 +95,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_parts.c
   engine/src/schem_layout.c
   engine/src/schem_body.c
+  engine/src/schem_arrange.c
   engine/src/schem_layout_plan.c
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_check.c
