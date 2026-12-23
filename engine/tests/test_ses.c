@@ -119,6 +119,16 @@ static void test_design(void)
     CpDsnWork space = {links, ITEM_CAP};
     CpText out;
     check(cp_dsn_job_check(&job, &error), "the test job is valid");
+    CpDsnPad free_pad = job_pads[0];
+    CpDsnComponent part = {0U, 1U};
+    CpDsnJob empty = job;
+    free_pad.net = CP_BOARD_NONE;
+    empty.pads = &free_pad;
+    empty.components = &part;
+    empty.pad_count = empty.component_count = 1U;
+    empty.class_count = empty.net_count = empty.wire_count = 0U;
+    empty.via_count = empty.plane_count = 0U;
+    check(cp_dsn_job_check(&empty, &error), "a job without nets and classes is valid");
     cp_text_init(&out, changed, sizeof changed);
     check(cp_dsn_write(&job, &space, &out, &error), "write the design file");
     check(strcmp(changed, design) == 0, "the design file is equal to the fixture");
@@ -706,6 +716,14 @@ static void test_no_net(void)
                  && strstr(changed, "    (class k2 u3 u6 u7 (circuit (use_layer l0 l2)) (rule"
                                     " (width 400.3) (clearance 300)))\n") != NULL),
           "the class with the clearance of the pads without a net");
+    /* The smallest values, also when they are not in the first class. */
+    CpDsnClass classes[2] = {job_classes[1], job_classes[0]};
+    job.classes = classes;
+    cp_text_init(&out, changed, sizeof changed);
+    check((bool)(cp_dsn_write(&job, &space, &out, &error)
+                 && strstr(changed, "\n    (rule (width 250) (clearance 200)"
+                                    " (clearance 500 (type default_edge)))\n") != NULL),
+          "the rule for areas when the first class has the largest clearance");
     job.class_count = 0U;
     cp_text_init(&out, changed, sizeof changed);
     check((bool)(cp_dsn_write(&job, &space, &out, &error)

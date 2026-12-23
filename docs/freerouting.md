@@ -23,7 +23,7 @@ The caller supplies all memory. A job, a session and the result use whole nanome
 - The layers for new tracks, as a list in each class. The layer type alone is not sufficient: Freerouting makes a `power` layer without a zone a routing layer again.
 - The board outline, holes in the board, keepouts and copper zones. Each keepout has a name (`a0`), because Freerouting removes an area without a name when the centre of a surface pad with a net is in it. Do not add an area for the hole of a plated pad: the check then refuses a track to its centre.
 - A net of its own (`u5`) for each pad without a net, in a class without routing. If not, Freerouting gives such a pad the net of a pad that it overlaps, and connects tracks to it. The clearance of these pads is that of `default_class` in the job. In KiCad that is the class `Default`.
-- The clearance of the net class for areas without tracks or vias, and the larger of that and the edge clearance for holes in the board. KiCad has no clearance for such an area.
+- The clearance of the net class for areas without tracks or vias, and the larger of that and the edge clearance for holes in the board. KiCad has no clearance for such an area. A connection stays open when its pad is nearer to a hole than the edge clearance permits for a track.
 - Coordinates in steps of 0.1 micrometres. The check permits a difference of 0.2 micrometres, also for an overlap of two nets.
 - An origin near the board. Each point must be at most 600 mm from it in each direction. In our tests Freerouting lost the 0.1 micrometre step at about 700 mm.
 - Unlocked tracks and vias. Freerouting can keep, change or remove them.
@@ -86,6 +86,8 @@ The router itself uses the temporary directory of the computer. It puts a copy o
 
 A failure has one of these reasons: `router_missing`, `router_environment`, `router_start`, `router_error`, `router_crashed`, `router_timeout`, `router_output`, `router_no_result`, `router_result`, `router_result_unreadable`, `router_version`, or a session reason. After the time limit Copperline stops the router and its child processes. A child process that leaves the process group of the router can continue on Linux and macOS. Freerouting starts no such process.
 
+Freerouting 2.6.0 can stop with an error on a valid board (`router_error`). We saw this on one random board, where an unlocked track starts in the middle of a diagonal locked track and inside a via.
+
 The router gets three quarters of the time as its own limit. Then it can save a part of the result. On a large board it can need more than the remaining quarter, and the outcome is `router_timeout`.
 
 The report gives the time of the router process and the time of Copperline separately.
@@ -137,6 +139,7 @@ On 2026-12-23 we ran the Java build of 2.6.0 from Maven Central on Linux. The na
 We also routed 54 variants of the test board, for example with locked arcs, T-junctions, two locked tracks to one pad, old narrow tracks, blind vias, layers without routing and an origin 950 mm away. Two of these jobs have an error and were refused before the start, as intended. All 52 sessions were accepted.
 We also routed 24 boards with random locked tracks. All sessions were accepted: 23 complete, and one partial with one missing connection. A separate calculation gave the same number of missing connections. The limit was 30 s. On a busier computer, two of these boards reached it (`router_timeout`).
 We also routed 67 boards with random pad shapes, ovals at each angle, keepouts, holes, zones, power layers and origins, with a limit of 60 s. All sessions were accepted: 63 complete and 4 partial. The test with `real` also routes a board of 40 fine-pitch pads with two net classes, once with normal tracks and once with tracks that are too wide for its pads. One pad is alone in an area without tracks. With the default settings of Freerouting, or with an area without a name, Copperline refused these sessions.
+Later changes of the design file were tested again with 24 of the 67 boards, 12 special boards and the test with `real`.
 
 The check needs more time when many locked tracks are on one net and layer: 0.2 s for 5,000 and 3 to 5 s for 20,000 (GCC, `-O2`, on a cloud computer with other work). A net with 5,000 pads, where each pad has a short track to its centre, needs 5 to 8 s. The slowest case that we found is one track in the session for 20,000 short locked tracks in line: 5 to 6 s. The time limit of the router does not include this.
 
