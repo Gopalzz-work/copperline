@@ -9,7 +9,7 @@
 
 /* The directory, the environment and the program of a simulator. */
 enum {
-    CP_SIM_MAX_ENV = 12,
+    CP_SIM_MAX_ENV = 16,
     CP_SIM_DEFAULT_TIMEOUT_MS = 10000,
     CP_SIM_TOTAL_MS = 600000,
     CP_SIM_PRINT_CAP = 65536
@@ -54,6 +54,9 @@ CpSimRead cp_sim_stage_read(const CpSimStage *stage, const char *name,
 /* Name a file of the stage and its hash. */
 bool cp_sim_file_make(CpSimFile *file, const char *role, const char *name,
                       const char *text, size_t length);
+/* Give the stage its final name. False means that the final name does not
+ * exist. A directory that cannot be closed after the change of the name is not
+ * a failure, because the complete evidence already has its final name. */
 bool cp_sim_stage_publish(CpSimStage *stage, CpError *error);
 bool cp_sim_stage_close(CpSimStage *stage, CpError *error);
 
@@ -86,8 +89,9 @@ typedef struct {
 bool cp_sim_tool_find(CpSimTool *tool, const char *variable,
                       const char *program, CpError *error);
 /* Run argv, whose first item is tool->path. print has what the program wrote
- * to its standard output. After CP_SIM_TOTAL_MS for all calls, the result is a
- * timeout without a start of the program. */
+ * to its standard output. The time limit is the smaller of timeout_ms and the
+ * rest of CP_SIM_TOTAL_MS for all calls. With a rest of less than
+ * CP_MIN_TIMEOUT_MS, the result is a timeout without a start of the program. */
 CpSpawnResult cp_sim_tool_run(CpSimTool *tool, const char *const *argv,
                               const char *protected_root);
 
