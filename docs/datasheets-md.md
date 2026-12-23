@@ -68,7 +68,7 @@ The service also has tools that write to a workspace. They are not in the list, 
 - Remove the signature from a temporary download address. State the address of the manufacturer in `document.locator` instead.
 - If a credential was in a file that other people or tools could read, revoke it at the service.
 
-The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, token parameters, secret JSON members, signed download addresses and cookies. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
+The import examines each input file for texts that look like a credential: tokens of the service, bearer and basic headers, signed web tokens, secret JSON members, API key headers and parameters, a cookie with a value, an address with a user name and a password, and addresses with a token or a signature of a signed download (`token`, `Signature`, `sig`, `Key-Pair-Id`, and the Amazon and Google forms). A word such as "token" or "signature" in a normal text is permitted. If it finds one, it stops with `credential_present` and names only the kind of the input. This is a second barrier. It cannot find each possible secret.
 
 ### Without an account
 
@@ -128,7 +128,9 @@ The request is JSON with exactly these members. An unknown member is an error.
 | `outcome` | `ok`, `authorization_denied`, `timeout`, `not_found`, `rate_limited` or `unavailable` |
 | `document` | Optional: `title`, `locator`, `revision` and `sha256` of the manufacturer PDF |
 
-State `document` only from the PDF itself. Copperline copies these values to the draft. It does not open the PDF, so it cannot confirm the hash. The report says this in `not_checked`.
+`document.locator` must not contain `@`, `?` or `#`. An address with user information, a query or a fragment can carry a secret, so it is an error. Each absent item of `title`, `revision` and `sha256` is a finding with the code `document_not_stated`.
+
+State `document` only from the PDF itself. Copperline copies these values to the draft. It does not open the PDF, so it cannot confirm the hash. The report says this in `not_checked`, and it also says if the hash or the revision was not stated.
 
 ### Outcomes and exit status
 
@@ -147,7 +149,7 @@ An error response of the service that was saved as a file is `unavailable_eviden
 
 - The import writes only the file of `--output`, and only for the outcome `draft`.
 - It creates this file. If the path exists, also as a link, the import stops with `output_exists`.
-- After a failed write, it removes the partial file that it created.
+- After a failed write, it removes the partial file that it created. It removes the file by its path. If another program replaces the file at this moment, that file is removed. If the removal fails, the error says that the file stays.
 - `--reviewed` only reads. A difference is a conflict in the report.
 
 ## What the draft contains
@@ -165,16 +167,20 @@ An error response of the service that was saved as a file is `unavailable_eviden
 
 These rules apply to each value:
 
-- A value that is not usable stays absent, and the report names the row and the reason. The part check then reports the member as missing. Nothing is guessed.
+- A value that is absent or not usable stays absent, and `missing_information` names the row or the member and the reason. The part check then reports the member as missing. Nothing is guessed. This is also true for the lead count, the pitch, each side of the body, the condition of a rating and the revision of the component.
+- A member with another JSON form than the documented one is a gap with the code `member_unusable`. It is not ignored.
 - A typical value is not a limit. The service sometimes has a limit only as a typical value. The row stays in the draft without a limit.
 - If one limit of a row is not one plain number, both limits stay absent. One limit alone would hide the problem.
 - The two groups of ratings stay separate. Electrical characteristics are not operating limits, so the import does not read them.
 - Rows without a value are only counted, in `counts.empty_rows`.
-- A pin table that differs from the pinout of the same response is a conflict.
+- A pin table that differs from the pinout of the same response is a conflict. A pin that is in one of them more than one time is also a conflict.
+- An item of the package with two different values is a conflict. The package name of the part and the name in the package data must agree. They agree when one name has all words of the other, for example `SOIC-8` and `8-SOIC (0.154", 3.90mm Width)`, or when one is in the list of the other, for example `TO-236-3, SC-59, SOT-23-3`. Another form of the same package can thus be a conflict that a person must resolve.
+- A pin number has letters and at most one group of digits, for example `12`, `A1` or `EP`. A list or a range such as `5-8` is not one pin.
 - A package with one lead less than the pin table can have an exposed pad. The import does not decide this.
 - Text with control characters, invisible characters or characters that change the writing direction is not used.
-- An identifier that is on two pages gives no page.
-- A difference to a distributor and a warning of the service about its own extraction are in `notices`. Read them before the review.
+- An identifier that is on two pages gives no page. Only the heading `## Page N` gives a page. After another heading that begins with the word page, for example `## Page 3 of 40`, the page is unknown.
+- These marks are in `notices`: a difference to a distributor (`distributor_mismatch`), a warning of the service about its own extraction (`supplier_warning`), a pin or rating row that the service did not map to its scheme (`row_not_canonical`), and a dimension that the service does not mark as checked (`dimension_unchecked`). They do not stop the import. Read them before the review.
+- Conflicts that the check of a part record finds in the draft, for example a repeated pin or crossed limits, are in `record_conflicts`. They stop the draft in the same way as `conflicts`.
 
 A reviewer must add the members in `needs_review`: the libraries, the symbols, the footprint, the model, the numbering, other packages and the unit, polarity, exposed pad and pads of each pin. The service also gives symbols and footprints. They are not manufacturer evidence, so the import does not read them.
 
@@ -184,9 +190,11 @@ A reviewer must add the members in `needs_review`: the libraries, the symbols, t
 
 | Status | Meaning |
 | --- | --- |
-| `agrees` | Each reviewed pin, at least one rating, and the revision and hash of the document agree. No value differs. `not_compared` counts values that only one side has. |
+| `agrees` | Each pin, each rating with its condition and limits, the package name, the terminal count, the stated pitch and body, and the revision and hash of the document were compared with a usable value, and they agree. `not_compared` is 0. |
 | `differs` | At least one value differs. The conflicts name it. |
-| `partial` | Nothing differs, but the comparison is not complete. |
+| `partial` | No value differs, but at least one statement of the record or one row of the response was not compared, or the response is in conflict with itself. |
+
+`not_compared` counts the statements of the record without a usable value in the response, and the unusable rows of the response. A row without a condition cannot confirm a limit. The lead count agrees with the terminal count also when it leaves out the exposed pads of the record. The comparison does not cover the evidence texts, the title and the members that only a reviewer states.
 
 `agrees` does not renew an approval. It says only that the new response gives no reason to change the record.
 
@@ -200,7 +208,8 @@ A reviewer must add the members in `needs_review`: the libraries, the symbols, t
 | Pins | 512 |
 | Ratings in one group | 64 |
 | Anchors in the data sheet text | 65,536 |
-| Findings in the report | 256. `findings_truncated` is `true` if there are more. |
+| Findings in the report | 256. `findings_truncated` is `true` if there are more. Conflicts have priority over gaps and notices. |
+| `record_conflicts` in the report | 64. `counts.conflicts` has the full number. |
 
 ## Terms
 
@@ -220,6 +229,8 @@ Repository tests use only [synthetic responses](../fixtures/datasheets-md/README
 | Response to draft with source, revision, hash, page and table | `unit_part_import`, `installed_part_import` |
 | The completed draft gives the same symbol, footprint, pin map and rating checks as the written record | `installed_part_import` |
 | Missing, conflicting and expired evidence stay visible | `unit_part_import`, `installed_part_import` |
+| A conflict stays visible in a full report, for 8 to 200 pins | `unit_part_import`, `installed_part_import` |
+| `agrees` only when each statement was compared and each row is usable | `unit_part_import`, `installed_part_import` |
 | Denial, timeout and cache miss write nothing and keep the reviewed record | `installed_part_import` |
 | A planted credential is never in an output or a file | `unit_part_import`, `installed_part_import` |
 | A text that looks like an instruction stays data | `installed_part_import` |

@@ -160,22 +160,32 @@ static const Note review_notes[] = {
 
 static const Note not_checked_notes[] = {
     {"manufacturer_document", "No value was compared with the manufacturer document. The service extracts values automatically."},
-    {"document_hash", "The caller states the hash and the revision of the document. Copperline did not read the document."},
     {"retrieval", "The caller states the retrieval date and the import date. Copperline did not use the network or the clock."},
     {"body_orientation", "The response does not say which side of the body is horizontal in the footprint."},
     {"electrical_characteristics", "Characteristics are not operating limits, so the import does not read them."},
     {"availability", "Stock, price and lifecycle are not part evidence."}};
 
-static void write_notes(CpJsonWriter *w, const char *key, const Note *notes,
-                        size_t count)
+static void write_notes(CpJsonWriter *w, const Note *notes, size_t count)
 {
-    cp_json_write_array(w, key);
     for (size_t i = 0U; i < count; ++i) {
         cp_json_write_object(w, NULL);
         cp_json_write_text(w, "code", notes[i].code);
         cp_json_write_text(w, "message", notes[i].message);
         cp_json_write_end(w);
     }
+}
+
+static void write_not_checked(CpJsonWriter *w, const CpImportStatement *s)
+{
+    bool stated = (bool)(s->revision[0] != '\0' && s->sha256[0] != '\0');
+    const Note document = {"document_hash",
+        stated
+            ? "The caller states the hash and the revision of the document. Copperline did not read the document."
+            : "The caller does not state both the hash and the revision of the document. Copperline did not read the document."};
+    cp_json_write_array(w, "not_checked");
+    write_notes(w, not_checked_notes,
+                sizeof not_checked_notes / sizeof not_checked_notes[0]);
+    write_notes(w, &document, 1U);
     cp_json_write_end(w);
 }
 
@@ -395,10 +405,11 @@ bool cp_part_import_report_write(const CpPartImport *import, const char *draft,
         } else {
             cp_json_write_null(&w, "record");
         }
-        write_notes(&w, "needs_review", review_notes,
+        cp_json_write_array(&w, "needs_review");
+        write_notes(&w, review_notes,
                     sizeof review_notes / sizeof review_notes[0]);
-        write_notes(&w, "not_checked", not_checked_notes,
-                    sizeof not_checked_notes / sizeof not_checked_notes[0]);
+        cp_json_write_end(&w);
+        write_not_checked(&w, &import->statement);
     }
     write_error(&w, import);
     cp_json_write_end(&w);

@@ -282,6 +282,11 @@ static bool load_reviewed(const CpImportRequest *request, CpImportWork *work,
     }
     cp_import_compare(&import->statement, &import->part, &work->record,
                       &import->comparison, &import->findings);
+    /* A response that is in conflict with itself agrees with no record. */
+    if (import->comparison.status == CP_COMPARE_AGREES
+        && import->findings.conflicts + import->issues.conflicts > 0U) {
+        import->comparison.status = CP_COMPARE_PARTIAL;
+    }
     return true;
 }
 
@@ -307,6 +312,12 @@ static bool load_draft(CpImportWork *work, CpPartImport *import)
         return fail_internal(import, "draft_invalid",
                              "The draft is not a valid part record.");
     }
+    /* A draft always has many omissions. They fill the list of the loader, so
+     * the conflicts get their own list. */
+    size_t omissions = import->issues.missing;
+    cp_zero_bytes(&import->issues, sizeof import->issues);
+    cp_part_record_check(&work->record, &import->issues);
+    import->issues.missing = omissions;
     return no_credential(import, "response", work->draft, sink.len);
 }
 
@@ -330,6 +341,21 @@ static void decide(const CpImportRequest *request, CpPartImport *import)
     cp_text_add(&text, reason);
 }
 
+void cp_import_output_error(CpPartImport *import, bool removed)
+{
+    if (import == NULL) {
+        return;
+    }
+    cp_error_set(&import->error, CP_STATUS_INTERNAL, "internal",
+        "output_failed",
+        removed
+            ? "The output could not be written. The partial file was removed."
+            : "The output could not be written, and the partial file stays at the output path.",
+        removed
+            ? "Examine the disk and run the import again. No draft record was kept."
+            : "Delete the file at the output path. It is not a draft. Then run the import again.");
+}
+
 /* The platform creates only a new file. An existing record stays untouched. */
 static bool write_output(const char *path, const CpImportWork *work,
                          CpPartImport *import)
@@ -344,10 +370,8 @@ static bool write_output(const char *path, const CpImportWork *work,
                      == CP_FILE_OK);
     ok = (bool)(cp_platform_file_close(&file) && ok);
     if (!ok) {
-        return fail_internal(import, "output_failed",
-            cp_platform_unlink(path)
-                ? "The output could not be written. The partial file was removed."
-                : "The output could not be written. Remove the partial file.");
+        cp_import_output_error(import, cp_platform_unlink(path));
+        return false;
     }
     import->written = true;
     return true;
@@ -378,6 +402,21 @@ static bool load_statement(const CpImportRequest *request, CpImportWork *work,
     return check_age(request, import);
 }
 
+/* The response does not state the data of the manufacturer document. */
+static void check_document(CpPartImport *import)
+{
+    const CpImportStatement *s = &import->statement;
+    const char *const names[] = {"title", "revision", "sha256"};
+    const char *const values[] = {s->title, s->revision, s->sha256};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (values[i][0] == '\0') {
+            cp_import_note(&import->findings, CP_IMPORT_FINDING_MISSING,
+                "document_not_stated", names[i],
+                "The request does not state this item of the manufacturer document.");
+        }
+    }
+}
+
 static bool convert(const CpImportRequest *request, CpImportWork *work,
                     CpPartImport *import)
 {
@@ -398,6 +437,7 @@ static bool convert(const CpImportRequest *request, CpImportWork *work,
         unavailable(import, "no_part_data");
         return true;
     }
+    check_document(import);
     if (!load_draft(work, import) || !load_reviewed(request, work, import)) {
         return false;
     }

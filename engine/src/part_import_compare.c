@@ -2,7 +2,8 @@
 #include "text.h"
 
 /* Comparison of the converted part with a completed record. The record is
- * never changed. Each difference is a conflict for a reviewer. */
+ * never changed. Each difference is a conflict for a reviewer. The record agrees
+ * only when nothing in it stays without a comparison. */
 
 static void differs(CpImportFindings *findings, const char *code,
                     const char *subject, const char *message) // NOLINT(bugprone-easily-swappable-parameters)
@@ -31,31 +32,44 @@ static bool part_has_pin(const CpImportPins *pins, const char *number) // NOLINT
     return false;
 }
 
+/* Return true when the row of the response is usable. */
+static bool compare_pin(const CpImportPin *pin, const CpPartRecord *record,
+                        CpImportComparison *out, CpImportFindings *findings)
+{
+    const CpPartPin *known = record_pin(record, pin->number);
+    if (pin->number[0] == '\0' || pin->function[0] == '\0'
+        || pin->type == CP_PIN_TYPE_NONE) {
+        return false;
+    }
+    if (known == NULL) {
+        differs(findings, "reviewed_pin_differs", pin->number,
+                "The reviewed record does not have this pin.");
+    } else if (!cp_part_pin_accepts(known, pin->function)) {
+        differs(findings, "reviewed_pin_differs", pin->number,
+                "The reviewed record gives this pin another function.");
+    } else if (known->type != pin->type) {
+        differs(findings, "reviewed_pin_differs", pin->number,
+                "The reviewed record gives this pin another electrical type.");
+    } else {
+        out->pins++;
+    }
+    return true;
+}
+
 static void compare_pins(const CpImportPins *pins, const CpPartRecord *record,
                          CpImportComparison *out, CpImportFindings *findings)
 {
     for (size_t i = 0U; i < pins->count; ++i) {
-        const CpImportPin *pin = &pins->items[i];
-        const CpPartPin *known = record_pin(record, pin->number);
-        if (pin->number[0] == '\0' || pin->function[0] == '\0'
-            || pin->type == CP_PIN_TYPE_NONE) {
-            out->not_compared++;
-        } else if (known == NULL) {
-            differs(findings, "reviewed_pin_differs", pin->number,
-                    "The reviewed record does not have this pin.");
-        } else if (!cp_part_pin_accepts(known, pin->function)) {
-            differs(findings, "reviewed_pin_differs", pin->number,
-                    "The reviewed record gives this pin another function.");
-        } else if (known->type != pin->type) {
-            differs(findings, "reviewed_pin_differs", pin->number,
-                    "The reviewed record gives this pin another electrical type.");
-        } else {
-            out->pins++;
-        }
+        out->not_compared += compare_pin(&pins->items[i], record, out, findings)
+            ? 0U : 1U;
+    }
+    if (pins->count == 0U) {
+        out->not_compared += record->pin_count;
+        return;
     }
     for (size_t i = 0U; i < record->pin_count; ++i) {
         const char *number = record->pins[i].number;
-        if (pins->count > 0U && !part_has_pin(pins, number)) {
+        if (!part_has_pin(pins, number)) {
             differs(findings, "reviewed_pin_differs", number,
                     "Only the reviewed record has this pin.");
         }
@@ -97,45 +111,87 @@ static bool same_rating(const CpImportRating *stated, const CpPartRating *known)
                                 known->has_max, &known->max));
 }
 
-/* A supplier row without a condition agrees with each condition of the same
- * parameter that has the same limits. */
-static void compare_rating(const CpImportRating *stated,
-                           const CpPartRatings *known, CpImportComparison *out,
-                           CpImportFindings *findings)
+typedef enum {
+    MATCH_NONE = 0,
+    MATCH_PARAMETER = 1,
+    MATCH_CONDITION = 2
+} RatingMatch;
+
+static RatingMatch rating_match(const CpImportRating *stated,
+                                const CpPartRating *known)
 {
-    bool named = false;
     if (stated->parameter[0] == '\0'
-        || (!stated->has_min && !stated->has_max)) {
-        out->not_compared++;
-        return;
+        || !same_words(stated->parameter, known->parameter)) {
+        return MATCH_NONE;
     }
-    for (size_t i = 0U; i < known->count; ++i) {
-        const CpPartRating *item = &known->items[i];
-        if (!same_words(stated->parameter, item->parameter)
-            || (stated->conditions[0] != '\0'
-                && !same_words(stated->conditions, item->conditions))) {
-            continue;
-        }
-        named = true;
-        if (same_rating(stated, item)) {
-            out->ratings++;
-            return;
-        }
-    }
-    differs(findings, "reviewed_rating_differs", stated->parameter,
-            named ? "The reviewed record gives other limits for this parameter."
-                  : "The reviewed record does not have this parameter and condition.");
+    return stated->conditions[0] != '\0'
+            && same_words(stated->conditions, known->conditions)
+        ? MATCH_CONDITION : MATCH_PARAMETER;
 }
 
-static bool names_rating(const CpImportRatings *stated,
-                         const CpPartRating *known)
+static bool has_limit(const CpImportRating *stated)
+{
+    return (bool)(stated->has_min || stated->has_max);
+}
+
+/* True when a usable row has the parameter and the condition of the record. */
+static bool rating_compared(const CpImportRatings *stated,
+                            const CpPartRating *known)
 {
     for (size_t i = 0U; i < stated->count; ++i) {
-        if (same_words(stated->items[i].parameter, known->parameter)) {
+        const CpImportRating *row = &stated->items[i];
+        if (has_limit(row) && rating_match(row, known) == MATCH_CONDITION) {
             return true;
         }
     }
     return false;
+}
+
+typedef struct {
+    bool named; /* The record has the parameter and the condition. */
+    bool equal; /* One of these statements has the same limits. */
+    bool open;  /* One of these statements has no other usable row. */
+} RatingResult;
+
+/* A row without a condition can belong to each statement of its parameter. */
+static RatingResult find_rating(const CpImportRatings *rows,
+                                const CpImportRating *row,
+                                const CpPartRatings *known)
+{
+    RatingResult result = {false, false, false};
+    bool any = (bool)(row->conditions[0] == '\0');
+    for (size_t i = 0U; i < known->count; ++i) {
+        const CpPartRating *item = &known->items[i];
+        RatingMatch match = rating_match(row, item);
+        if (match == MATCH_CONDITION || (any && match != MATCH_NONE)) {
+            result.named = true;
+            result.equal = (bool)(result.equal || same_rating(row, item));
+            result.open = (bool)(result.open || !rating_compared(rows, item));
+        }
+    }
+    return result;
+}
+
+/* A row without a condition cannot confirm a limit, because the limit can
+ * belong to another condition. It can only show that no limit agrees. */
+static void compare_rating(const CpImportRatings *rows,
+                           const CpImportRating *row,
+                           const CpPartRatings *known, CpImportComparison *out,
+                           CpImportFindings *findings)
+{
+    const RatingResult result = find_rating(rows, row, known);
+    bool usable = (bool)(row->parameter[0] != '\0' && has_limit(row));
+    if (usable && !result.equal) {
+        differs(findings, "reviewed_rating_differs", row->parameter,
+                result.named
+                    ? "The reviewed record gives other limits for this parameter."
+                    : "The reviewed record does not have this parameter and condition.");
+    } else if (usable && row->conditions[0] != '\0') {
+        out->ratings++;
+    } else {
+        /* An open statement of the record is counted there. */
+        out->not_compared += result.open ? 0U : 1U;
+    }
 }
 
 static void compare_ratings(const CpImportRatings *stated,
@@ -143,10 +199,10 @@ static void compare_ratings(const CpImportRatings *stated,
                             CpImportFindings *findings)
 {
     for (size_t i = 0U; i < stated->count; ++i) {
-        compare_rating(&stated->items[i], known, out, findings);
+        compare_rating(stated, &stated->items[i], known, out, findings);
     }
     for (size_t i = 0U; i < known->count; ++i) {
-        out->not_compared += names_rating(stated, &known->items[i]) ? 0U : 1U;
+        out->not_compared += rating_compared(stated, &known->items[i]) ? 0U : 1U;
     }
 }
 
@@ -157,22 +213,52 @@ static bool same_body(const int64_t left[2], const int64_t right[2])
                   || (left[0] == right[1] && left[1] == right[0]));
 }
 
-static void compare_package(const CpImportPackage *stated,
-                            const CpPartPackage *known, CpImportFindings *findings)
+/* A package can count its leads without the exposed pads. */
+static bool same_leads(unsigned leads, const CpPartRecord *record)
 {
-    if (stated->has_terminals && stated->terminals != known->terminals) {
-        differs(findings, "reviewed_package_differs", "terminal_count",
-                "The reviewed record gives another terminal count.");
+    unsigned pads = 0U;
+    for (size_t i = 0U; i < record->pin_count; ++i) {
+        pads += record->pins[i].exposed_pad ? 1U : 0U;
     }
-    if (stated->has_pitch && known->has_pitch
-        && stated->pitch != known->pitch) {
-        differs(findings, "reviewed_package_differs", "pitch_mm",
-                "The reviewed record gives another pitch.");
-    }
-    if (stated->has_body && known->has_body
-        && !same_body(stated->body, known->body)) {
-        differs(findings, "reviewed_package_differs", "body_mm",
-                "The reviewed record gives another body size.");
+    return (bool)(leads == record->package.terminals
+                  || leads + pads == record->package.terminals);
+}
+
+typedef struct {
+    const char *name;
+    const char *message;
+    bool known;
+    bool stated;
+    bool same;
+} PackageItem;
+
+static void compare_package(const CpImportPackage *stated,
+                            const CpPartRecord *record,
+                            CpImportComparison *out, CpImportFindings *findings)
+{
+    const CpPartPackage *known = &record->package;
+    const PackageItem items[] = {
+        {"name", "The reviewed record gives another package name.", true,
+         (bool)(stated->name[0] != '\0'),
+         cp_import_same_package(stated->name, known->name)},
+        {"terminal_count", "The reviewed record gives another terminal count.",
+         true, stated->has_leads, same_leads(stated->leads, record)},
+        {"pitch_mm", "The reviewed record gives another pitch.",
+         known->has_pitch, stated->has_pitch,
+         (bool)(stated->pitch == known->pitch)},
+        {"body_mm", "The reviewed record gives another body size.",
+         known->has_body, stated->has_body,
+         same_body(stated->body, known->body)}};
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        if (!items[i].known) {
+            continue;
+        }
+        if (!items[i].stated) {
+            out->not_compared++;
+        } else if (!items[i].same) {
+            differs(findings, "reviewed_package_differs", items[i].name,
+                    items[i].message);
+        }
     }
 }
 
@@ -183,11 +269,7 @@ static void compare_document(const CpImportStatement *statement,
     bool revision = (bool)(statement->revision[0] != '\0');
     bool hash = (bool)(statement->sha256[0] != '\0');
     out->document = (bool)(revision && hash);
-    if (!out->document) {
-        cp_import_note(findings, CP_IMPORT_FINDING_MISSING, "document_not_stated",
-            "document",
-            "The request does not state the revision and the hash of the manufacturer document.");
-    }
+    out->not_compared += (revision ? 0U : 1U) + (hash ? 0U : 1U);
     if (revision && !cp_text_is(statement->revision, record->source_revision)) {
         differs(findings, "reviewed_document_differs", "revision",
                 "The reviewed record uses another revision of the document.");
@@ -221,11 +303,9 @@ void cp_import_compare(const CpImportStatement *statement,
                     findings);
     compare_ratings(&part->absolute_maximum, &record->absolute_maximum,
                     comparison, findings);
-    compare_package(&part->package, &record->package, findings);
-    /* Agreement needs each reviewed pin, a rating and the document. */
+    compare_package(&part->package, record, comparison, findings);
     bool content = (bool)(comparison->pins > 0U
-                          && comparison->pins == record->pin_count
-                          && comparison->ratings > 0U && comparison->document);
+                          && comparison->not_compared == 0U);
     if (findings->conflicts > before) {
         comparison->status = CP_COMPARE_DIFFERS;
     } else {

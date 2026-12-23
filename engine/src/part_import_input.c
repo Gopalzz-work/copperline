@@ -110,7 +110,36 @@ static bool token_char(char c, bool wide)
                                      || c == '/' || c == '=')));
 }
 
-static bool marked(const char *data, size_t len)
+typedef struct {
+    const char *data;
+    size_t len;
+} Bytes;
+
+/* True for a new parameter of an address: after ? & or ;. JSON can write the
+ * first two as an escape. */
+static bool parameter_start(const Bytes *b, size_t at)
+{
+    if (at > 0U && (b->data[at - 1U] == '?' || b->data[at - 1U] == '&'
+                    || b->data[at - 1U] == ';')) {
+        return true;
+    }
+    return (bool)(at >= 6U
+                  && (starts(&b->data[at - 6U], 6U, "\\u0026") > 0U
+                      || starts(&b->data[at - 6U], 6U, "\\u003f") > 0U));
+}
+
+static bool mark_at(const Bytes *b, size_t at, const Mark *mark)
+{
+    size_t run = 0U;
+    size_t used = starts(&b->data[at], b->len - at, mark->text);
+    while (used > 0U && run < mark->token && at + used + run < b->len
+           && token_char(b->data[at + used + run], mark->wide)) {
+        run++;
+    }
+    return (bool)(used > 0U && run == mark->token);
+}
+
+static bool marked(const Bytes *b, size_t at)
 {
     static const Mark marks[] = {
         {"dsh_", 8U, false},
@@ -120,23 +149,67 @@ static bool marked(const char *data, size_t len)
         {"access_token=", 8U, true},
         {"refresh_token=", 8U, true},
         {"client_secret=", 8U, true},
+        {"api_key=", 8U, true},
+        {"apikey=", 8U, true},
+        {"api-key=", 8U, true},
+        {"x-api-key: ", 4U, true},
         {"x-amz-signature", 0U, false},
         {"x-amz-credential", 0U, false},
         {"x-amz-security-token", 0U, false},
+        {"x-goog-signature", 0U, false},
+        {"x-goog-credential", 0U, false},
         {"set-cookie:", 0U, false}};
+    /* In a text these words are not a secret. In an address they are. */
+    static const Mark parameters[] = {
+        {"signature=", 4U, true},
+        {"sig=", 4U, true},
+        {"token=", 4U, true},
+        {"key-pair-id=", 4U, true}};
     for (size_t i = 0U; i < sizeof marks / sizeof marks[0]; ++i) {
-        size_t at = starts(data, len, marks[i].text);
-        if (at == 0U) {
-            continue;
-        }
-        size_t run = 0U;
-        while (run < marks[i].token && at + run < len
-               && token_char(data[at + run], marks[i].wide)) {
-            run++;
-        }
-        if (run == marks[i].token) {
+        if (mark_at(b, at, &marks[i])) {
             return true;
         }
+    }
+    for (size_t i = 0U; i < sizeof parameters / sizeof parameters[0]
+                        && parameter_start(b, at); ++i) {
+        if (mark_at(b, at, &parameters[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Read "Cookie: name=value". */
+static bool cookie(const char *data, size_t len)
+{
+    size_t at = starts(data, len, "cookie:");
+    size_t name = 0U;
+    while (at > 0U && at < len && data[at] == ' ') {
+        at++;
+    }
+    while (at > 0U && at + name < len && token_char(data[at + name], false)) {
+        name++;
+    }
+    return (bool)(name > 0U && at + name + 1U < len && data[at + name] == '='
+                  && token_char(data[at + name + 1U], true));
+}
+
+/* Read "://user:password@" of an address. */
+static bool password_address(const char *data, size_t len)
+{
+    size_t at = starts(data, len, "://");
+    bool colon = false;
+    size_t secret = 0U;
+    for (size_t i = at; at > 0U && i < len && i < (size_t)CP_PATH_CAP; ++i) {
+        char c = data[i];
+        if (c == '@') {
+            return (bool)(secret > 0U);
+        }
+        if (c <= ' ' || c == '/' || c == '"' || c == '?' || c == '#') {
+            return false;
+        }
+        secret += colon ? 1U : 0U;
+        colon = (bool)(colon || c == ':');
     }
     return false;
 }
@@ -192,17 +265,19 @@ static bool secret_member(const char *data, size_t len)
 
 bool cp_import_has_credential(const char *data, size_t len)
 {
+    const Bytes bytes = {data, len};
     for (size_t i = 0U; data != NULL && i < len; ++i) {
         char c = lower(data[i]);
-        if (c == '"' && secret_member(&data[i], len - i)) {
-            return true;
+        bool found = false;
+        if (c == '"') {
+            found = secret_member(&data[i], len - i);
+        } else if (c == ':') {
+            found = password_address(&data[i], len - i);
+        } else if (is_letter(c)) {
+            found = (bool)(marked(&bytes, i) || web_token(data, len, i)
+                           || cookie(&data[i], len - i));
         }
-        if (c == 'e' && web_token(data, len, i)) {
-            return true;
-        }
-        if ((c == 'd' || c == 'b' || c == 'a' || c == 'r' || c == 'c'
-             || c == 'x' || c == 's')
-            && marked(&data[i], len - i)) {
+        if (found) {
             return true;
         }
     }
@@ -404,6 +479,17 @@ static bool outcome_ok(const char *text)
     return false;
 }
 
+/* An address can carry a secret as user information, a query or a fragment. */
+static bool locator_ok(const char *text)
+{
+    for (size_t i = 0U; text[i] != '\0'; ++i) {
+        if (text[i] == '@' || text[i] == '?' || text[i] == '#') {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool read_document(const Reader *r, CpImportStatement *out)
 {
     static const char *const keys[] = {"title", "locator", "revision",
@@ -421,6 +507,9 @@ static bool read_document(const Reader *r, CpImportStatement *out)
     if (!only_members(r, object, keys, sizeof keys / sizeof keys[0])
         || !read_fields(r, object, fields, sizeof fields / sizeof fields[0])) {
         return false;
+    }
+    if (!locator_ok(out->locator)) {
+        return refuse_member(r, "document.locator", "invalid_value");
     }
     return sha256_ok(out->sha256)
         ? true : refuse_member(r, "document.sha256", "invalid_value");
@@ -666,10 +755,32 @@ const char *cp_import_filter(const char *text, size_t len, char *out,
 
 /* Anchors */
 
-/* Read "## Page N" at the start of a line. */
-static bool page_heading(const char *text, size_t len, unsigned long *page)
+static bool blank(char c)
 {
-    size_t at = starts(text, len, "## page ");
+    return (bool)(c == ' ' || c == '\t' || c == '\r');
+}
+
+/* Read a heading at the start of a line. "## Page N" gives the page. Each
+ * other heading that begins with the word page makes the page unknown. */
+static void page_heading(const char *text, size_t len, unsigned long *page)
+{
+    size_t level = 0U;
+    while (level < len && blank(text[level])) {
+        level++;
+    }
+    size_t at = level;
+    while (at < len && text[at] == '#') {
+        at++;
+    }
+    size_t word = at;
+    while (word < len && blank(text[word])) {
+        word++;
+    }
+    if (at == level || starts(&text[word], len - word, "page") == 0U) {
+        return;
+    }
+    *page = 0UL;
+    at = starts(text, len, "## page ");
     unsigned long value = 0UL;
     size_t digits = 0U;
     while (at > 0U && at + digits < len && digits < 6U
@@ -678,12 +789,12 @@ static bool page_heading(const char *text, size_t len, unsigned long *page)
         digits++;
     }
     size_t end = at + digits;
-    if (digits == 0U || value == 0UL
-        || (end < len && text[end] != '\n' && text[end] != '\r')) {
-        return false;
+    while (digits > 0U && end < len && blank(text[end])) {
+        end++;
     }
-    *page = value;
-    return true;
+    if (digits > 0U && (end >= len || text[end] == '\n')) {
+        *page = value;
+    }
 }
 
 static bool id_char(char c)
@@ -746,9 +857,8 @@ bool cp_import_index(const char *markdown, size_t len, CpImportIndex *index)
     }
     index->count = 0U;
     for (size_t i = 0U; i < len; ++i) {
-        if (markdown[i] == '#' && (i == 0U || markdown[i - 1U] == '\n')
-            && page_heading(&markdown[i], len - i, &page)) {
-            continue;
+        if (i == 0U || markdown[i - 1U] == '\n') {
+            page_heading(&markdown[i], len - i, &page);
         }
         CpImportPlace seen;
         if (markdown[i] != '{' || i + 2U >= len || markdown[i + 1U] != '{'

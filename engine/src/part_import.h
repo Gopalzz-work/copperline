@@ -21,7 +21,7 @@ enum {
     CP_IMPORT_MAX_AGE_DAYS = 3650,
     CP_IMPORT_LOCATOR_CAP = 80,
     CP_IMPORT_UUID_CAP = 40,
-    CP_IMPORT_REVISION_CAP = 16,
+    CP_IMPORT_REVISION_CAP = 33,
     CP_IMPORT_MAX_TABLES = 4,
     CP_IMPORT_MAX_ANCHORS = 65536
 };
@@ -60,6 +60,8 @@ typedef struct {
     char subject[CP_PART_NAME_CAP];
 } CpImportFinding;
 
+/* The counts include the findings that items does not hold. When items is full,
+ * a conflict takes the place of another kind of finding. */
 typedef struct {
     CpImportFinding items[CP_IMPORT_MAX_FINDINGS];
     size_t stored;
@@ -129,6 +131,8 @@ typedef enum {
     CP_COMPARE_PARTIAL = 3
 } CpCompareStatus;
 
+/* not_compared counts the statements of the record without a usable value in
+ * the response, and the unusable rows of the response. */
 typedef struct {
     CpCompareStatus status;
     size_t pins;
@@ -151,7 +155,8 @@ typedef struct {
     CpImportPart part;
     CpImportFindings findings;
     CpImportComparison comparison;
-    /* Issues of the draft from the loader of the part record. */
+    /* The conflicts of the draft from the check of the part record. missing
+     * counts the members that the draft does not state. */
     CpPartIssues issues;
     size_t draft_length;
     bool written;
@@ -201,6 +206,9 @@ typedef struct {
 CpStatus cp_part_import_run(const CpImportRequest *request, CpImportWork *work,
                             CpPartImport *import);
 
+/* Set the error of a failed write. removed tells if the partial file is gone. */
+void cp_import_output_error(CpPartImport *import, bool removed);
+
 void cp_import_add(CpImportFindings *findings, const CpImportFinding *finding);
 /* Add one finding. subject is a checked text. */
 void cp_import_note(CpImportFindings *findings, CpImportFindingKind kind,
@@ -222,6 +230,10 @@ const char *cp_import_filter(const char *text, size_t len, char *out,
  * character, or a text that does not fit. An absent or null member and an
  * empty text give an empty text and true. */
 bool cp_import_text(const CpJsonTree *tree, int node, char *out, size_t cap);
+
+/* True when one text has the package name of the other text. A text can be a
+ * list with commas, and a name can be less exact than the other name. */
+bool cp_import_same_package(const char *left, const char *right);
 
 /* The place of one element of the data sheet. */
 typedef struct {

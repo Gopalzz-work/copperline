@@ -14,6 +14,21 @@ typedef struct {
     const char *refused;
 } Convert;
 
+/* Return the place for a finding when all places are used: the last finding
+ * that is not a conflict. Only a conflict takes such a place. */
+static size_t replaced(const CpImportFindings *findings,
+                       CpImportFindingKind kind)
+{
+    size_t at = findings->stored;
+    while (kind == CP_IMPORT_FINDING_CONFLICT && at > 0U) {
+        at--;
+        if (findings->items[at].kind != CP_IMPORT_FINDING_CONFLICT) {
+            return at;
+        }
+    }
+    return findings->stored;
+}
+
 void cp_import_add(CpImportFindings *findings, const CpImportFinding *finding)
 {
     findings->count++;
@@ -22,6 +37,11 @@ void cp_import_add(CpImportFindings *findings, const CpImportFinding *finding)
     if (findings->stored < (size_t)CP_IMPORT_MAX_FINDINGS) {
         findings->items[findings->stored] = *finding;
         findings->stored++;
+        return;
+    }
+    size_t at = replaced(findings, finding->kind);
+    if (at < findings->stored) {
+        findings->items[at] = *finding;
     }
 }
 
@@ -66,6 +86,38 @@ static int next_of(const CpJsonTree *tree, int node)
 {
     const CpJsonNode *found = cp_json_tree_node(tree, node);
     return found == NULL ? CP_JSON_TREE_NONE : found->next;
+}
+
+static void note_member(const Convert *c, const char *key)
+{
+    cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "member_unusable",
+        key, "The member of the response does not have the documented form, so it was not read or not fully read.");
+}
+
+/* Return the array member of object. rows tells that each item must be an
+ * object. An absent or null member is not a wrong form. */
+static const CpJsonNode *array_of(const Convert *c, int object,
+                                  const char *key, bool rows)
+{
+    const CpJsonTree *tree = c->source->tree;
+    int node = cp_json_tree_member(tree, object, key);
+    const CpJsonNode *found = cp_json_tree_node(tree, node);
+    if (found == NULL || found->kind == CP_JSON_TOKEN_NULL) {
+        return NULL;
+    }
+    if (found->kind != CP_JSON_TOKEN_ARRAY_BEGIN) {
+        note_member(c, key);
+        return NULL;
+    }
+    int row = found->first;
+    for (size_t i = 0U; rows && i < found->count; ++i) {
+        if (typed(tree, row, CP_JSON_TOKEN_OBJECT_BEGIN) == NULL) {
+            note_member(c, key);
+            break;
+        }
+        row = next_of(tree, row);
+    }
+    return found;
 }
 
 /* Evidence */
@@ -119,9 +171,7 @@ static bool locate_source(const Convert *c, int source, CpImportPlace *place)
 /* The first element of an array member of object. */
 static int first_of(const Convert *c, int object, const char *key)
 {
-    const CpJsonTree *tree = c->source->tree;
-    const CpJsonNode *array = typed(tree,
-        cp_json_tree_member(tree, object, key), CP_JSON_TOKEN_ARRAY_BEGIN);
+    const CpJsonNode *array = array_of(c, object, key, false);
     return array == NULL ? CP_JSON_TREE_NONE : array->first;
 }
 
@@ -134,16 +184,48 @@ typedef struct {
     const char *type;
 } PinKeys;
 
+static bool is_digit(char c)
+{
+    return (bool)(c >= '0' && c <= '9');
+}
+
+static bool is_letter(char c)
+{
+    return (bool)((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+}
+
+static char lower(char c)
+{
+    return (char)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+}
+
+/* One number such as 12, A1 or EP: letters and at most one group of digits. A
+ * list or a range such as 5-8 or 1to4 is not one pin. */
 static bool pin_number_ok(const char *text)
 {
+    size_t groups = 0U;
     for (size_t i = 0U; text[i] != '\0'; ++i) {
-        unsigned char c = (unsigned char)text[i];
-        if (c <= 32U || c > 126U || text[i] == '"' || text[i] == '['
-            || text[i] == ']' || text[i] == ',') {
+        if (is_digit(text[i])) {
+            groups += i == 0U || !is_digit(text[i - 1U]) ? 1U : 0U;
+        } else if (!is_letter(text[i])) {
             return false;
         }
     }
-    return (bool)(text[0] != '\0');
+    return (bool)(text[0] != '\0' && groups <= 1U);
+}
+
+/* The service marks a row that its scheme does not declare. */
+static void note_status(const Convert *c, int row, // NOLINT(bugprone-easily-swappable-parameters)
+                        size_t index)
+{
+    const CpJsonTree *tree = c->source->tree;
+    int node = cp_json_tree_member(tree, row, "_status");
+    char status[CP_PART_NAME_CAP];
+    if (!cp_import_text(tree, node, status, sizeof status)
+        || (status[0] != '\0' && !cp_text_is(status, "canonical"))) {
+        note_row(c, CP_IMPORT_FINDING_NOTICE, "row_not_canonical", index,
+                 "The service did not map this row to its own scheme. Compare the row with the manufacturer document.");
+    }
 }
 
 static void read_pin(const Convert *c, const PinKeys *keys, int row,
@@ -178,13 +260,14 @@ static void read_pin(const Convert *c, const PinKeys *keys, int row,
         note_row(c, CP_IMPORT_FINDING_MISSING, "pin_type_unknown", index,
                  "The row has no known electrical type.");
     }
+    note_status(c, row, index);
 }
 
-static void read_pins(Convert *c, const PinKeys *keys, int array,
+static void read_pins(Convert *c, const PinKeys *keys, int object,
                       CpImportPins *pins)
 {
     const CpJsonTree *tree = c->source->tree;
-    const CpJsonNode *node = typed(tree, array, CP_JSON_TOKEN_ARRAY_BEGIN);
+    const CpJsonNode *node = array_of(c, object, keys->section, false);
     pins->count = 0U;
     c->section = keys->section;
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
@@ -217,6 +300,18 @@ static void pin_conflict(CpImportFindings *findings, const CpImportPin *pin,
 {
     cp_import_note(findings, CP_IMPORT_FINDING_CONFLICT, "pin_table_conflict",
                     pin->number, message);
+}
+
+/* The record check finds a repeated number only in the pins of the draft. */
+static void repeated_pins(CpImportFindings *findings, const CpImportPins *pins)
+{
+    for (size_t i = 0U; i < pins->count; ++i) {
+        if (find_pin(pins, pins->items[i].number) != &pins->items[i]
+            && pins->items[i].number[0] != '\0') {
+            pin_conflict(findings, &pins->items[i],
+                         "The pinout has this pin more than one time.");
+        }
+    }
 }
 
 /* Compare the pin table with the pinout of the same response. */
@@ -327,20 +422,26 @@ static void convert_pins(Convert *c, int params, CpImportPart *part)
     static const PinKeys pinout_keys = {"pinout", "number", "name", "etype"};
     const CpJsonTree *tree = c->source->tree;
     int table = cp_json_tree_member(tree, params, "pin_table");
-    int pinout = cp_json_tree_member(tree,
-        cp_json_tree_member(tree, 0, "cad_config"), "pinout");
+    int config = cp_json_tree_member(tree, 0, "cad_config");
+    const CpJsonNode *kind = cp_json_tree_node(tree, config);
+    int pinout = cp_json_tree_member(tree, config, "pinout");
     CpImportPins *other = c->source->other_pins;
-    read_pins(c, &table_keys, table, &part->pins);
+    if (kind != NULL && kind->kind != CP_JSON_TOKEN_NULL
+        && kind->kind != CP_JSON_TOKEN_OBJECT_BEGIN) {
+        note_member(c, "cad_config");
+    }
+    read_pins(c, &table_keys, params, &part->pins);
     if (part->pins.count > 0U && c->refused == NULL) {
         pin_evidence(c, table, first_of(c, params, "_pin_table_sources"), part);
-        read_pins(c, &pinout_keys, pinout, other);
+        read_pins(c, &pinout_keys, config, other);
         if (other->count > 0U && c->refused == NULL) {
+            repeated_pins(c->findings, other);
             compare_tables(c->findings, &part->pins, other);
         }
         return;
     }
     if (c->refused == NULL) {
-        read_pins(c, &pinout_keys, pinout, &part->pins);
+        read_pins(c, &pinout_keys, config, &part->pins);
     }
     if (part->pins.count > 0U && c->refused == NULL) {
         pin_evidence(c, pinout, CP_JSON_TREE_NONE, part);
@@ -492,6 +593,9 @@ static void read_rating(const Convert *c, int row, CpImportRating *rating,
                         rating->conditions, sizeof rating->conditions)) {
         note_row(c, CP_IMPORT_FINDING_MISSING, "condition_unusable", index,
                  "The condition of the row is not usable.");
+    } else if (rating->conditions[0] == '\0') {
+        note_row(c, CP_IMPORT_FINDING_MISSING, "condition_missing", index,
+                 "The row does not state the condition of its limits.");
     }
     read_limits(c, row, rating, index);
     CpImportPlace place;
@@ -511,14 +615,14 @@ static void read_rating(const Convert *c, int row, CpImportRating *rating,
         note_row(c, CP_IMPORT_FINDING_NOTICE, "distributor_mismatch", index,
                  "A distributor gives another value. Compare the row with the manufacturer document.");
     }
+    note_status(c, row, index);
 }
 
 static void convert_ratings(Convert *c, int params, const char *key,
                             CpImportRatings *ratings)
 {
     const CpJsonTree *tree = c->source->tree;
-    const CpJsonNode *node = typed(tree, cp_json_tree_member(tree, params, key),
-                                   CP_JSON_TOKEN_ARRAY_BEGIN);
+    const CpJsonNode *node = array_of(c, params, key, true);
     c->section = key;
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
     for (size_t i = 0U; node != NULL && i < node->count
@@ -545,34 +649,205 @@ static void convert_ratings(Convert *c, int params, const char *key,
 
 /* Package */
 
-/* Return the row whose member key has the given text. */
-static int find_row(const CpJsonTree *tree, int array, const char *key, // NOLINT(bugprone-easily-swappable-parameters)
-                    const char *value)
+/* A group of letters or of digits in a package name. */
+static size_t word_length(const char *text, size_t len)
 {
-    const CpJsonNode *node = typed(tree, array, CP_JSON_TOKEN_ARRAY_BEGIN);
+    size_t i = 0U;
+    while (i < len
+           && (is_digit(text[0]) ? is_digit(text[i]) : is_letter(text[i]))) {
+        i++;
+    }
+    return i;
+}
+
+typedef struct {
+    const char *text;
+    size_t len;
+} Name;
+
+static bool has_word(const Name *name, const char *word, size_t len)
+{
+    for (size_t i = 0U; i < name->len;) {
+        size_t used = word_length(&name->text[i], name->len - i);
+        size_t same = 0U;
+        while (used == len && same < len
+               && lower(name->text[i + same]) == lower(word[same])) {
+            same++;
+        }
+        if (used > 0U && same == len) {
+            return true;
+        }
+        i += used > 0U ? used : 1U;
+    }
+    return false;
+}
+
+/* True when each word of part is also in name. */
+static bool has_words(const Name *name, const Name *part)
+{
+    size_t words = 0U;
+    for (size_t i = 0U; i < part->len;) {
+        size_t used = word_length(&part->text[i], part->len - i);
+        if (used > 0U && !has_word(name, &part->text[i], used)) {
+            return false;
+        }
+        words += used > 0U ? 1U : 0U;
+        i += used > 0U ? used : 1U;
+    }
+    return (bool)(words > 0U);
+}
+
+/* A part of a list is a name when it has digits and two letters together. A
+ * part such as 3 x 3 mm is a size. */
+static bool names_package(const Name *part)
+{
+    static const char unit[] = "mm";
+    bool digits = false;
+    bool letters = false;
+    for (size_t i = 0U; i < part->len; ++i) {
+        digits = (bool)(digits || is_digit(part->text[i]));
+        letters = (bool)(letters || (i > 0U && is_letter(part->text[i])
+                                     && is_letter(part->text[i - 1U])));
+    }
+    return (bool)(digits && letters && !has_word(part, unit, 2U));
+}
+
+/* Take the next part of a list. The full text is one part when it has no
+ * comma. Return false at the end. */
+static bool next_name(const char *text, size_t *at, Name *part)
+{
+    bool found = false;
+    while (!found && text[*at] != '\0') {
+        size_t start = *at;
+        while (text[*at] != '\0' && text[*at] != ',') {
+            *at += 1U;
+        }
+        part->text = &text[start];
+        part->len = *at - start;
+        found = (bool)(names_package(part)
+                       || (start == 0U && text[*at] == '\0'));
+        *at += text[*at] == ',' ? 1U : 0U;
+    }
+    return found;
+}
+
+static bool in_list(const Name *name, const char *list)
+{
+    size_t at = 0U;
+    Name part;
+    while (next_name(list, &at, &part)) {
+        if (has_words(name, &part) || has_words(&part, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_import_same_package(const char *left, const char *right)
+{
+    size_t at = 0U;
+    Name part;
+    if (left == NULL || right == NULL) {
+        return false;
+    }
+    while (next_name(left, &at, &part)) {
+        if (in_list(&part, right)) {
+            return true;
+        }
+    }
+    return cp_text_is(left, right);
+}
+
+static bool same_member(const CpJsonTree *tree, int left, int right, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *key)
+{
+    char one[CP_PART_NAME_CAP];
+    char two[CP_PART_NAME_CAP];
+    bool usable = cp_import_text(tree, cp_json_tree_member(tree, left, key),
+                                 one, sizeof one);
+    bool other = cp_import_text(tree, cp_json_tree_member(tree, right, key),
+                                two, sizeof two);
+    return (bool)(usable == other && cp_text_is(one, two));
+}
+
+/* Two rows with one name must state the same value. */
+static void compare_rows(const Convert *c, int first, int row, // NOLINT(bugprone-easily-swappable-parameters)
+                         const char *name)
+{
+    static const char *const keys[] = {"value", "nom", "unit"};
+    const CpJsonTree *tree = c->source->tree;
+    for (size_t i = 0U; i < sizeof keys / sizeof keys[0]; ++i) {
+        if (!same_member(tree, first, row, keys[i])) {
+            cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
+                "package_conflict", name,
+                "The response gives this item of the package more than one time with different values.");
+            return;
+        }
+    }
+}
+
+typedef struct {
+    const CpJsonNode *rows;
+    const char *key;
+} Table;
+
+static bool row_named(const CpJsonTree *tree, int row, const char *key, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *name)
+{
+    char text[CP_PART_NAME_CAP];
+    return (bool)(cp_import_text(tree, cp_json_tree_member(tree, row, key),
+                                 text, sizeof text)
+                  && cp_text_is(text, name));
+}
+
+/* Return the first row whose member key has the given name. */
+static int find_row(const Convert *c, const Table *table, const char *name)
+{
+    const CpJsonTree *tree = c->source->tree;
+    const CpJsonNode *node = table->rows;
+    int first = CP_JSON_TREE_NONE;
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
     for (size_t i = 0U; node != NULL && i < node->count; ++i) {
-        char text[CP_PART_NAME_CAP];
-        if (cp_import_text(tree, cp_json_tree_member(tree, row, key), text,
-                           sizeof text)
-            && cp_text_is(text, value)) {
-            return row;
+        bool named = row_named(tree, row, table->key, name);
+        if (named && first >= 0) {
+            compare_rows(c, first, row, name);
+        } else if (named) {
+            first = row;
         }
         row = next_of(tree, row);
     }
-    return CP_JSON_TREE_NONE;
+    return first;
+}
+
+/* The service states if a person checked a dimension. */
+static void note_review(const Convert *c, int row, const char *name)
+{
+    const CpJsonTree *tree = c->source->tree;
+    char review[CP_PART_NAME_CAP];
+    if (!cp_import_text(tree, cp_json_tree_member(tree, row, "review"), review,
+                        sizeof review)
+        || (review[0] != '\0' && !cp_text_is(review, "checked")
+            && !cp_text_is(review, "confirmed"))) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_NOTICE,
+            "dimension_unchecked", name,
+            "The service does not mark this dimension as checked. Compare it with the package drawing.");
+    }
 }
 
 /* Read a positive dimension in millimetres: the value or the nominal size. */
-static bool read_size(const Convert *c, const char *name, int64_t *out)
+static bool read_size(const Convert *c, const Table *table, const char *name,
+                      int64_t *out)
 {
     const CpJsonTree *tree = c->source->tree;
-    int row = find_row(tree, cp_json_tree_member(tree, 0, "package_dimensions"),
-                       "k", name);
+    int row = find_row(c, table, name);
     char unit[8];
     if (row < 0) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING,
+            "dimension_missing", name,
+            "The response does not have this dimension of the package.");
         return false;
     }
+    note_review(c, row, name);
     Number number = read_number(tree, row, "value");
     if (!number.stated) {
         number = read_number(tree, row, "nom");
@@ -586,6 +861,25 @@ static bool read_size(const Convert *c, const char *name, int64_t *out)
     }
     *out = number.micro;
     return true;
+}
+
+static void read_leads(const Convert *c, const Table *table,
+                       CpImportPackage *package)
+{
+    static const char name[] = "package:leadCount";
+    int row = find_row(c, table, name);
+    const Number leads = read_number(c->source->tree, row, "value");
+    if (row >= 0) {
+        note_review(c, row, name);
+    }
+    if (leads.usable && leads.micro > 0 && leads.micro % MICRO == 0
+        && leads.micro / MICRO <= (int64_t)CP_PART_MAX_PINS) {
+        package->has_leads = true;
+        package->leads = (unsigned)(leads.micro / MICRO);
+        return;
+    }
+    cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "lead_count_missing",
+        name, "The response has no usable lead count of the package.");
 }
 
 /* The lead count of a package can leave out the exposed pad. */
@@ -608,44 +902,56 @@ static void check_leads(const Convert *c, const CpImportPart *part,
     }
 }
 
-static void convert_package(const Convert *c, int params, CpImportPart *part)
+/* Compare the package of the part with the package of its data. */
+static void package_name(const Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
+                         CpImportPackage *package)
 {
     const CpJsonTree *tree = c->source->tree;
-    CpImportPackage *package = &part->package;
-    int row = find_row(tree,
-        cp_json_tree_member(tree, params, "package_information"), "name",
-        "Package / Case");
+    const Table table = {array_of(c, params, "package_information", true),
+                         "name"};
+    int row = find_row(c, &table, "Package / Case");
+    char other[CP_PART_TEXT_CAP];
     if (!cp_import_text(tree, cp_json_tree_member(tree, row, "value"),
                         package->name, sizeof package->name)
         || package->name[0] == '\0') {
+        package->name[0] = '\0';
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "package_name_missing",
             "package_information", "The response gives no package name.");
+        return;
     }
+    if (!cp_import_text(tree, cp_json_tree_member(tree, metadata, "package"),
+                        other, sizeof other)
+        || (other[0] != '\0'
+            && !cp_import_same_package(package->name, other))) {
+        cp_import_note(c->findings, CP_IMPORT_FINDING_CONFLICT,
+            "package_conflict", "metadata.package",
+            "The response gives this part two different package names.");
+    }
+}
+
+static void convert_package(const Convert *c, int params, int metadata, // NOLINT(bugprone-easily-swappable-parameters)
+                            CpImportPart *part)
+{
+    CpImportPackage *package = &part->package;
+    package_name(c, params, metadata, package);
     CpImportPlace place;
     CpText text;
     cp_text_init(&text, package->evidence, sizeof package->evidence);
-    if (locate_node(c, first_of(c, params, "_package_information_figures"),
-                    &place)
-        || locate_source(c, first_of(c, params, "_package_information_sources"),
-                         &place)) {
+    int figure = first_of(c, params, "_package_information_figures");
+    int source = first_of(c, params, "_package_information_sources");
+    if (locate_node(c, figure, &place) || locate_source(c, source, &place)) {
         place_text(&place, &text);
     } else {
         cp_import_note(c->findings, CP_IMPORT_FINDING_MISSING, "evidence_unresolved",
             "package_information",
             "The data sheet text does not give the page of the package drawing.");
     }
-    package->has_pitch = read_size(c, "package:pitch", &package->pitch);
-    package->has_body = (bool)(
-        read_size(c, "package:bodyLength", &package->body[0])
-        && read_size(c, "package:bodyWidth", &package->body[1]));
-    row = find_row(tree, cp_json_tree_member(tree, 0, "package_dimensions"),
-                   "k", "package:leadCount");
-    const Number leads = read_number(tree, row, "value");
-    if (leads.usable && leads.micro > 0 && leads.micro % MICRO == 0
-        && leads.micro / MICRO <= (int64_t)CP_PART_MAX_PINS) {
-        package->has_leads = true;
-        package->leads = (unsigned)(leads.micro / MICRO);
-    }
+    const Table table = {array_of(c, 0, "package_dimensions", true), "k"};
+    package->has_pitch = read_size(c, &table, "package:pitch", &package->pitch);
+    bool length = read_size(c, &table, "package:bodyLength", &package->body[0]);
+    bool width = read_size(c, &table, "package:bodyWidth", &package->body[1]);
+    package->has_body = (bool)(length && width);
+    read_leads(c, &table, package);
     check_leads(c, part, package);
 }
 
@@ -667,9 +973,7 @@ static void same_identity(const Convert *c, int object, const char *key, // NOLI
 static void read_warnings(const Convert *c, int params)
 {
     const CpJsonTree *tree = c->source->tree;
-    const CpJsonNode *node = typed(tree,
-        cp_json_tree_member(tree, params, "_warnings"),
-        CP_JSON_TOKEN_ARRAY_BEGIN);
+    const CpJsonNode *node = array_of(c, params, "_warnings", false);
     int row = node == NULL ? CP_JSON_TREE_NONE : node->first;
     for (size_t i = 0U; node != NULL && i < node->count; ++i) {
         char code[CP_PART_NAME_CAP];
@@ -686,7 +990,7 @@ static void read_warnings(const Convert *c, int params)
     }
 }
 
-/* Keep letters, digits and hyphens only. */
+/* Keep an identifier, a number or a time: letters, digits and . : + - only. */
 static void copy_mark(const CpJsonTree *tree, const char *key, char *out,
                       size_t cap)
 {
@@ -695,8 +999,8 @@ static void copy_mark(const CpJsonTree *tree, const char *key, char *out,
     }
     for (size_t i = 0U; out[i] != '\0'; ++i) {
         char c = out[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-              || (c >= '0' && c <= '9') || c == '-')) {
+        if (!is_letter(c) && !is_digit(c) && c != '-' && c != '.' && c != ':'
+            && c != '+') {
             out[0] = '\0';
             return;
         }
@@ -731,13 +1035,18 @@ const char *cp_import_convert(const CpImportSource *source,
         cp_import_note(findings, CP_IMPORT_FINDING_MISSING, "component_id_missing",
             "uuid", "The response has no usable component identifier.");
     }
+    if (part->revision[0] == '\0') {
+        cp_import_note(findings, CP_IMPORT_FINDING_MISSING,
+            "component_revision_missing", "revision",
+            "The response has no usable component revision.");
+    }
     convert_pins(&c, params, part);
     convert_ratings(&c, params, "recommended_operating_conditions",
                     &part->recommended);
     convert_ratings(&c, params, "absolute_maximum_ratings",
                     &part->absolute_maximum);
     if (c.refused == NULL) {
-        convert_package(&c, params, part);
+        convert_package(&c, params, metadata, part);
         read_warnings(&c, params);
     }
     return c.refused;

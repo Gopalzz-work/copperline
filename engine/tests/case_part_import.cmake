@@ -256,6 +256,99 @@ import_expect("other part number" unresolved_evidence conflicting_evidence
   ${request} ${markdown} --response "${changed}")
 cp_part_find("${out}" "other part number" conflicts -- code identity_conflict)
 
+# Each conflict has a name, also when the draft has more gaps than the list of
+# the record check can hold. A pin of a draft always has four gaps.
+file(WRITE "${base}/many-request.json" "{
+  \"schema\": \"copperline.datasheets-md-request.v1\",
+  \"manufacturer\": \"Copperline Test Parts\", \"part_number\": \"CPX1\",
+  \"retrieved\": \"2026-12-01\", \"outcome\": \"ok\"}")
+foreach(pins IN ITEMS 8 14 15 16 64 200)
+  foreach(defect IN ITEMS none pin rating)
+    set(rows "")
+    foreach(number RANGE 1 ${pins})
+      string(APPEND rows "{\"Pin Number\":${number},\"Pin Name\":\"F${number}\",\"Pin Type\":\"input\"},")
+    endforeach()
+    set(low 1)
+    if(defect STREQUAL "pin")
+      string(APPEND rows "{\"Pin Number\":7,\"Pin Name\":\"G\",\"Pin Type\":\"input\"},")
+    elseif(defect STREQUAL "rating")
+      set(low 9)
+    endif()
+    string(REGEX REPLACE ",$" "" rows "${rows}")
+    file(WRITE "${changed}" "{\"metadata\":{\"manufacturer\":\"Copperline Test Parts\",\"part_number\":\"CPX1\"},\"param_data\":{\"pin_table\":[${rows}],\"absolute_maximum_ratings\":[{\"name\":\"Input Voltage\",\"min\":\"${low}\",\"max\":\"6\",\"unit\":\"V\",\"condition\":\"any\"}]}}")
+    set(label "${pins} pins, ${defect}")
+    set(many "${base}/many-request.json" --as-of "${day}"
+      --response "${changed}")
+    if(defect STREQUAL "none")
+      import_expect("${label}" draft missing_evidence ${many})
+      cp_json_assert_eq("${out}" "0" "${label}" counts conflicts)
+      continue()
+    endif()
+    import_expect("${label}" unresolved_evidence conflicting_evidence ${many})
+    cp_json_assert_eq("${out}" "1" "${label}" counts conflicts)
+    if(defect STREQUAL "pin")
+      cp_part_find("${out}" "${label}" record_conflicts -- code duplicate_pin
+        pin 7)
+    else()
+      cp_part_find("${out}" "${label}" record_conflicts -- code
+        rating_conflict)
+    endif()
+  endforeach()
+endforeach()
+
+# A complete response has no gap of its own. Each gap changes the reason and
+# has a name. The request states the document.
+import_edit(regulator-response.json "${changed}" "\"value\": 8"
+  "\"value\": 9")
+set(full ${markdown} --response "${changed}")
+import_expect("no gap" draft review_required ${request} ${full})
+cp_json_assert_eq("${out}" "0" "no gap" counts missing)
+cp_part_find("${out}" "document stated" not_checked -- code document_hash
+  message "The caller states the hash and the revision of the document. Copperline did not read the document.")
+foreach(item IN ITEMS title revision sha256)
+  file(READ "${source}/regulator-request.json" text)
+  string(REGEX REPLACE "\"${item}\": \"[^\"]*\"" "\"${item}\": null" text
+    "${text}")
+  file(WRITE "${base}/request.json" "${text}")
+  import_expect("no document ${item}" draft missing_evidence
+    "${base}/request.json" --as-of "${day}" ${full})
+  cp_part_find("${out}" "no document ${item}" missing_information -- code
+    document_not_stated subject "${item}")
+  if(NOT item STREQUAL "title")
+    cp_part_find("${out}" "no document ${item}" not_checked -- code
+      document_hash message "The caller does not state both the hash and the revision of the document. Copperline did not read the document.")
+    import_expect("partial without ${item}" unresolved_evidence
+      missing_evidence "${base}/request.json" --as-of "${day}" ${full}
+      --reviewed "${reviewed}")
+    cp_json_assert_eq("${out}" "partial" "partial without ${item}" reviewed
+      status)
+  endif()
+endforeach()
+foreach(gap IN ITEMS "lead_count_missing|\"package:leadCount\"|\"x\""
+    "dimension_missing|\"package:pitch\"|\"x\""
+    "condition_missing|\"condition\": \"25 degC ambient\"|\"condition\": \"\""
+    "component_revision_missing|\"revision\": 3|\"revision\": \"\"")
+  string(REPLACE "|" ";" parts "${gap}")
+  list(GET parts 0 code)
+  list(GET parts 1 from)
+  list(GET parts 2 to)
+  file(READ "${changed}" text)
+  string(REPLACE "${from}" "${to}" text "${text}")
+  file(WRITE "${base}/gap.json" "${text}")
+  import_expect("gap ${code}" draft missing_evidence ${request} ${markdown}
+    --response "${base}/gap.json")
+  cp_part_find("${out}" "gap ${code}" missing_information -- code "${code}")
+endforeach()
+
+# A response with an unusable limit does not agree with the reviewed record.
+import_edit(regulator-response.json "${base}/gap.json" "\"max\": \"5.5\""
+  "\"max\": \"5.5 (note 1)\"")
+import_expect("a limit is not compared" unresolved_evidence missing_evidence
+  ${request} ${markdown} --response "${base}/gap.json"
+  --reviewed "${reviewed}")
+cp_json_assert_eq("${out}" "partial" "a limit is not compared" reviewed status)
+cp_json_assert_eq("${out}" "1" "a limit is not compared" reviewed not_compared)
+
 # Missing evidence stays visible in the draft and in the report.
 import_expect("no data sheet text" draft missing_evidence ${request}
   --response "${source}/regulator-response.json")
@@ -367,6 +460,29 @@ import_edit(regulator-request.json "${base}/secret.json" "\"outcome\""
   "\"api_key\": \"${shape}\", \"outcome\"")
 import_refuse("key in the request" credential_present request
   "${base}/secret.json" --as-of "${day}" ${replay})
+foreach(text IN ITEMS "https://example.invalid/a.pdf?X-Goog-Signature=${shape}"
+    "https://example.invalid/a.pdf?Signature=${shape}"
+    "https://example.invalid/a.pdf?a=1&Key-Pair-Id=${shape}"
+    "https://example.invalid/a.pdf?token=${shape}"
+    "https://example.invalid/a.pdf?api_key=${shape}"
+    "https://user:${shape}@example.invalid/a.pdf" "Cookie: session=${shape}")
+  foreach(member IN ITEMS "docs/part-evidence.md"
+      "CPR330QN synthetic data sheet")
+    import_edit(regulator-request.json "${base}/secret.json" "${member}"
+      "${text}")
+    import_refuse("shape in the request" credential_present request
+      "${base}/secret.json" --as-of "${day}" ${replay})
+  endforeach()
+endforeach()
+# An address with user information, a query or a fragment is never copied.
+foreach(text IN ITEMS "https://${shape}@example.invalid/a.pdf"
+    "https://example.invalid/a.pdf?x=${shape}"
+    "https://example.invalid/a.pdf#${shape}")
+  import_edit(regulator-request.json "${base}/secret.json"
+    "docs/part-evidence.md" "${text}")
+  import_refuse("unsafe locator" invalid_value document.locator
+    "${base}/secret.json" --as-of "${day}" ${replay})
+endforeach()
 import_run("credential option" 2 ${regulator} --token "${shape}")
 cp_expect_error(2 "${out}" 2 invalid_input usage "credential option")
 file(REMOVE "${base}/secret.json" "${base}/secret.md")

@@ -13,6 +13,8 @@ enum { TEXT_CAP = 65536 };
 static CpImportWork g_work;
 static CpPartImport g_import;
 static CpImportStatement g_statement;
+static CpPartRecord g_record;
+static CpPartIssues g_issues;
 static char g_response[TEXT_CAP];
 static char g_markdown[TEXT_CAP];
 static char g_text[TEXT_CAP];
@@ -137,11 +139,21 @@ static void test_credentials(TestState *state)
         "authorization: basic ZXhhbXBsZQ==", "?access_token=EXAMPLE0000",
         "{\"refresh_token\" : \"EXAMPLE\"}", "{\"API_KEY\":\"EXAMPLE\"}",
         "https://example.invalid/a?X-Amz-Signature=00", "Set-Cookie: a=b",
+        "a.pdf?X-Goog-Signature=EXAMPLE0", "a.pdf?Signature=EXAMPLE0",
+        "a.pdf?a=1&Key-Pair-Id=EXAMPLE0", "a.pdf?token=EXAMPLE0",
+        "a.pdf?a=1\\u0026sig=EXAMPLE0", "a.pdf?a=1&amp;TOKEN=EXAMPLE0",
+        "a.pdf?api_key=EXAMPLE0", "apikey=EXAMPLE0", "api-key=EXAMPLE0",
+        "X-Api-Key: EXAMPLE0", "Cookie: session=EXAMPLE",
+        "https://user:EXAMPLE@example.invalid/a.pdf",
         "\"eyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0.EXAMPLE\""};
     static const char *const plain[] = {
         "", "the bearer of this part", "dsh_", "\"api_key\": null",
         "\"password\": \"\"", "\"authorization\" is required",
-        "AAAAeyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0", "eyJ", "\"password\""};
+        "AAAAeyJhbGciOiJFWEFNUExFIiwidHlwIjoiSldUIn0", "eyJ", "\"password\"",
+        "The device signature = 0x1E950F and the token are in table 4.",
+        "Device signature=0x1E950F00", "?signature=", "one token=8 bytes",
+        "Cookie: a small cake", "api key", "https://example.invalid:80/a",
+        "https://example.invalid/a:b@c", "ratio 1:2 @ 25 degC"};
     for (size_t i = 0U; i < sizeof secrets / sizeof secrets[0]; ++i) {
         check_cond(state, cp_import_has_credential(secrets[i],
                    strlen(secrets[i])), secrets[i]);
@@ -193,8 +205,8 @@ static void test_anchors(TestState *state)
     check_cond(state, cp_import_locate(text, len, &g_work.index, "f1", &place)
                && place.page == 2UL && strcmp(place.kind, "figure") == 0,
                "figure");
-    check_cond(state, cp_import_locate(text, len, &g_work.index, "p1", &place)
-               && place.page == 2UL, "a wrong heading is not a page");
+    check_cond(state, !cp_import_locate(text, len, &g_work.index, "p1",
+               &place), "a wrong page heading ends the page before it");
     check_cond(state, cp_import_locate(text, len, &g_work.index, "b1", &place)
                && place.page == 3UL && place.table[0] == '\0', "no table");
     check_cond(state, !cp_import_locate(text, len, &g_work.index, "a1", &place),
@@ -205,6 +217,42 @@ static void test_anchors(TestState *state)
                && !cp_import_locate(text, len, &g_work.index, "zz", &place)
                && !cp_import_locate(text, len, &g_work.index, "", &place),
                "unknown identifiers");
+}
+
+/* Return the page of an element below "## Page 2" and one more line. */
+static unsigned long page_after(const char *line)
+{
+    CpImportPlace place;
+    int length = snprintf(g_text, sizeof g_text,
+                          "## Page 2\n%s\n{{row:x1 table=t1}}\n", line);
+    bool found = (bool)(length > 0
+        && cp_import_index(g_text, (size_t)length, &g_work.index)
+        && cp_import_locate(g_text, (size_t)length, &g_work.index, "x1",
+                            &place));
+    return found ? place.page : 0UL;
+}
+
+/* A heading that names a page in another form makes the page unknown. The page
+ * before it is never used for the elements after it. */
+static void test_page_headings(TestState *state)
+{
+    static const char *const unknown[] = {"## Page 3 of 40", "## Page 3b",
+        "## Page", "## Page three", "## Page 0", "## Page 1234567",
+        "##  Page 3", "## Page  3", "## PAGE: 3", "### Page 3", "# Page 3",
+        "## Page 3-4", " ## Page 3 of 40"};
+    static const char *const exact[] = {"## Page 3", "## Page 3 ",
+        "## Page 3 \t ", "## Page 3\r", "## page 3"};
+    static const char *const other[] = {"## Overview", "Page 3 of 40", "#",
+        "| ## Page 3 |"};
+    for (size_t i = 0U; i < sizeof unknown / sizeof unknown[0]; ++i) {
+        check_cond(state, page_after(unknown[i]) == 0UL, unknown[i]);
+    }
+    for (size_t i = 0U; i < sizeof exact / sizeof exact[0]; ++i) {
+        check_cond(state, page_after(exact[i]) == 3UL, exact[i]);
+    }
+    for (size_t i = 0U; i < sizeof other / sizeof other[0]; ++i) {
+        check_cond(state, page_after(other[i]) == 2UL, other[i]);
+    }
 }
 
 static void test_regulator(TestState *state)
@@ -225,7 +273,9 @@ static void test_regulator(TestState *state)
     check_cond(state, !part->package.has_terminals
                && count_code("lead_count_differs", NULL) == 1U,
                "the exposed pad is a gap");
-    check_cond(state, g_import.findings.count == 1U, "no other finding");
+    check_cond(state, count_code("dimension_unchecked", NULL) == 4U,
+               "the quality mark of each dimension is visible");
+    check_cond(state, g_import.findings.count == 5U, "no other finding");
 }
 
 typedef struct {
@@ -304,7 +354,7 @@ static void test_findings(TestState *state)
         check_cond(state, ok, e->with);
         if (e->code == NULL) {
             /* The other identifier of the source still gives the page. */
-            check_cond(state, g_import.findings.count == 1U
+            check_cond(state, g_import.findings.missing == 1U
                        && g_import.part.pin_evidence[0] != '\0', e->with);
             continue;
         }
@@ -316,6 +366,311 @@ static void test_findings(TestState *state)
     check_cond(state, edited && convert(g_text) == NULL
                && !g_import.part.absolute_maximum.items[0].has_min,
                "one unusable limit removes both limits");
+}
+
+/* Two statements of one response that do not agree give a named conflict. A
+ * member of a wrong kind gives a named gap. NULL is a valid near case. */
+static const Edit contradictions[] = {
+    {"\n    ]\n  }\n}", ",{\"number\":\"1\",\"name\":\"GND\"}\n    ]\n  }\n}",
+     "pin_table_conflict", "1", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package_dimensions\": [", "\"package_dimensions\": ["
+     "{\"k\":\"package:pitch\",\"nom\":0.65,\"unit\":\"mm\"},",
+     "package_conflict", "package:pitch", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package_dimensions\": [", "\"package_dimensions\": ["
+     "{\"k\":\"package:leadCount\",\"value\":10},",
+     "package_conflict", "package:leadCount", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package_dimensions\": [", "\"package_dimensions\": ["
+     "{\"k\":\"package:pitch\",\"nom\":0.5,\"unit\":\"mm\"},",
+     NULL, NULL, CP_IMPORT_FINDING_NOTICE},
+    {"\"package_information\": [", "\"package_information\": ["
+     "{\"name\":\"Package / Case\",\"value\":\"SOIC-8\"},",
+     "package_conflict", "Package / Case", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package\": \"QFN8\"", "\"package\": \"SOIC-8\"",
+     "package_conflict", "metadata.package", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package\": \"QFN8\"", "\"package\": \"QFN-10, 3 x 3 mm\"",
+     "package_conflict", "metadata.package", CP_IMPORT_FINDING_CONFLICT},
+    {"\"package\": \"QFN8\"", "\"package\": \"QFN-8\"", NULL, NULL,
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"package\": \"QFN8\"", "\"package\": \"8-QFN (3x3)\"", NULL, NULL,
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"package\": \"QFN8\"", "\"package\": \"MO-220, SC-59, qfn8\"", NULL,
+     NULL, CP_IMPORT_FINDING_NOTICE},
+    {"\"package\": \"QFN8\"", "\"package\": null", NULL, NULL,
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"pin_table\": [", "\"pin_table\": {\"a\": 1}, \"other\": [",
+     "member_unusable", "pin_table", CP_IMPORT_FINDING_MISSING},
+    {"\"pinout\": [", "\"pinout\": \"text\", \"other\": [",
+     "member_unusable", "pinout", CP_IMPORT_FINDING_MISSING},
+    {"\"cad_config\": {", "\"cad_config\": \"text\", \"other\": {",
+     "member_unusable", "cad_config", CP_IMPORT_FINDING_MISSING},
+    {"\"_warnings\": []", "\"_warnings\": {\"code\": \"x\"}",
+     "member_unusable", "_warnings", CP_IMPORT_FINDING_MISSING},
+    {"\"package_information\": [",
+     "\"package_information\": 1, \"other\": [",
+     "member_unusable", "package_information", CP_IMPORT_FINDING_MISSING},
+    {"\"package_dimensions\": [",
+     "\"package_dimensions\": {}, \"other\": [",
+     "member_unusable", "package_dimensions", CP_IMPORT_FINDING_MISSING},
+    {"\"absolute_maximum_ratings\": [",
+     "\"absolute_maximum_ratings\": {}, \"other\": [",
+     "member_unusable", "absolute_maximum_ratings", CP_IMPORT_FINDING_MISSING},
+    {"\"absolute_maximum_ratings\": [",
+     "\"absolute_maximum_ratings\": [\"6 V\",",
+     "member_unusable", "absolute_maximum_ratings", CP_IMPORT_FINDING_MISSING},
+    {"\"_package_information_figures\": [",
+     "\"_package_information_figures\": {}, \"other\": [",
+     "member_unusable", "_package_information_figures",
+     CP_IMPORT_FINDING_MISSING}};
+
+/* Each absent or unusable member of the draft has a named finding. */
+static const Edit gaps[] = {
+    {"\"value\": 8", "\"value\": \"8+1\"", "lead_count_missing",
+     "package:leadCount", CP_IMPORT_FINDING_MISSING},
+    {"\"k\": \"package:leadCount\"", "\"k\": \"x\"", "lead_count_missing",
+     "package:leadCount", CP_IMPORT_FINDING_MISSING},
+    {"\"k\": \"package:pitch\"", "\"k\": \"x\"", "dimension_missing",
+     "package:pitch", CP_IMPORT_FINDING_MISSING},
+    {"\"k\": \"package:bodyLength\"", "\"k\": \"x\"", "dimension_missing",
+     "package:bodyLength", CP_IMPORT_FINDING_MISSING},
+    {"\"k\": \"package:bodyWidth\"", "\"k\": \"x\"", "dimension_missing",
+     "package:bodyWidth", CP_IMPORT_FINDING_MISSING},
+    {"\"condition\": \"25 degC ambient\"", "\"condition\": \" \"",
+     "condition_missing", "recommended_operating_conditions[0]",
+     CP_IMPORT_FINDING_MISSING},
+    {"\"condition\": \"25 degC ambient\"", "\"x\": 1", "condition_missing",
+     "recommended_operating_conditions[0]", CP_IMPORT_FINDING_MISSING},
+    {"\"revision\": 3", "\"revision\": null", "component_revision_missing",
+     "revision", CP_IMPORT_FINDING_MISSING},
+    {"\"revision\": 3", "\"revision\": \"3; approved\"",
+     "component_revision_missing", "revision", CP_IMPORT_FINDING_MISSING},
+    {"\"_status\": \"canonical\"", "\"_status\": \"overflow\"",
+     "row_not_canonical", "recommended_operating_conditions[0]",
+     CP_IMPORT_FINDING_NOTICE},
+    {"\"_status\": \"canonical\"", "\"_status\": {}",
+     "row_not_canonical", "recommended_operating_conditions[0]",
+     CP_IMPORT_FINDING_NOTICE}};
+
+static void check_edits(TestState *state, const Edit *edits, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        const Edit *e = &edits[i];
+        bool ok = (bool)(replace_text(g_response, e->find, e->with)
+                         && convert(g_text) == NULL);
+        check_cond(state, ok, e->with);
+        /* The lead count of the fixture is always one known gap. */
+        if (e->code == NULL) {
+            check_cond(state, g_import.findings.missing == 1U
+                       && g_import.findings.conflicts == 0U, e->with);
+            continue;
+        }
+        check_cond(state, count_code(e->code, e->subject) == 1U, e->with);
+        check_cond(state, (e->kind == CP_IMPORT_FINDING_CONFLICT)
+                   == (g_import.findings.conflicts > 0U), e->with);
+    }
+}
+
+static void test_visible_gaps(TestState *state)
+{
+    const char *time = "2026-10-11T10:53:51.925558+00:00";
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    check_edits(state, contradictions,
+                sizeof contradictions / sizeof contradictions[0]);
+    check_edits(state, gaps, sizeof gaps / sizeof gaps[0]);
+    bool edited = replace_text(g_response, "\"revision\": 3",
+        "\"revision\": \"2026-10-11T10:53:51.925558+00:00\"");
+    check_cond(state, edited && convert(g_text) == NULL
+               && strcmp(g_import.part.revision, time) == 0,
+               "a time is a component revision");
+}
+
+/* A number of a pin is one number. A ball number is also one number. */
+static void test_pin_numbers(TestState *state)
+{
+    static const char *const bad[] = {"5-8", "1/2", "7;8", "3&4", "1,2", "1+2",
+        "1 2", "[1]", "1~4", "1..4", "1:4", "1to4", "(1)", "-"};
+    static const char *const good[] = {"A1", "12", "EP", "AA10", "1A"};
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]
+                                + sizeof good / sizeof good[0]; ++i) {
+        bool refused = (bool)(i < sizeof bad / sizeof bad[0]);
+        const char *number = refused ? bad[i]
+                                     : good[i - sizeof bad / sizeof bad[0]];
+        char member[64];
+        (void)snprintf(member, sizeof member, "\"Pin Number\": \"%s\",",
+                       number);
+        bool ok = (bool)(replace_text(g_response, "\"Pin Number\": 1,", member)
+                         && convert(g_text) == NULL);
+        check_cond(state, ok && count_code("pin_number_unusable",
+                   "pin_table[0]") == (refused ? 1U : 0U), number);
+        check_cond(state, strcmp(g_import.part.pins.items[0].number,
+                   refused ? "" : number) == 0, number);
+    }
+}
+
+/* More gaps than the report can hold never hide a conflict. */
+static void test_conflict_store(TestState *state)
+{
+    static const size_t sizes[] = {8U, 255U, 256U, 257U, 300U, 512U};
+    for (size_t k = 0U; k < sizeof sizes / sizeof sizes[0]; ++k) {
+        size_t pins = sizes[k];
+        size_t at = (size_t)snprintf(g_text, sizeof g_text, "%s",
+            "{\"metadata\":{},\"param_data\":{\"pin_table\":[");
+        for (size_t i = 1U; i <= pins; ++i) {
+            at += (size_t)snprintf(&g_text[at], sizeof g_text - at,
+                "%s{\"Pin Number\":%zu,\"Pin Name\":\"A\"}",
+                i == 1U ? "" : ",", i);
+        }
+        at += (size_t)snprintf(&g_text[at], sizeof g_text - at, "%s",
+            "]},\"cad_config\":{\"pinout\":[");
+        for (size_t i = 1U; i <= pins; ++i) {
+            at += (size_t)snprintf(&g_text[at], sizeof g_text - at,
+                "%s{\"number\":\"%zu\",\"name\":\"%s\"}",
+                i == 1U ? "" : ",", i, i == pins ? "B" : "A");
+        }
+        (void)snprintf(&g_text[at], sizeof g_text - at, "%s", "]}}");
+        char last[24];
+        (void)snprintf(last, sizeof last, "%zu", pins);
+        const CpImportFindings *f = &g_import.findings;
+        check_cond(state, convert(g_text) == NULL, last);
+        check_cond(state, count_code("pin_table_conflict", last) == 1U, last);
+        check_cond(state, f->missing >= pins * 2U && f->conflicts == 3U
+                   && f->count == f->missing + f->conflicts, last);
+        check_cond(state, f->stored == (f->count < 256U ? f->count : 256U),
+                   last);
+    }
+}
+
+typedef struct {
+    const char *find;
+    const char *with;
+    CpCompareStatus status;
+    size_t not_compared;
+} Compared;
+
+/* One change of the response at a time against the written record. */
+static const Compared comparisons[] = {
+    {NULL, NULL, CP_COMPARE_AGREES, 0U},
+    {"\"value\": 8", "\"value\": 9", CP_COMPARE_AGREES, 0U},
+    {"\"value\": \"QFN8\"", "\"value\": \"QFN-8\"", CP_COMPARE_AGREES, 0U},
+    {"\"max\": \"5.5\"", "\"max\": \"5.5 (note 1)\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"condition\": \"25 degC ambient\"", "\"condition\": \"\"",
+     CP_COMPARE_PARTIAL, 1U},
+    {"\"recommended_operating_conditions\": [",
+     "\"recommended_operating_conditions\": [{\"name\":\"Extra\","
+     "\"max\":\"1 x\",\"unit\":\"V\",\"condition\":\"c\"},",
+     CP_COMPARE_PARTIAL, 1U},
+    {"\"absolute_maximum_ratings\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"Pin Type\": \"input\"", "\"Pin Type\": \"I\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"Package / Case\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"package:pitch\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"package:bodyWidth\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"package:leadCount\"", "\"x\"", CP_COMPARE_PARTIAL, 1U},
+    {"\"value\": \"QFN8\"", "\"value\": \"VSSOP-8\"", CP_COMPARE_DIFFERS, 0U},
+    {"\"value\": 8", "\"value\": 7", CP_COMPARE_DIFFERS, 0U},
+    {"\"max\": \"5.5\"", "\"max\": \"5.6\"", CP_COMPARE_DIFFERS, 0U}};
+
+static void compare_one(TestState *state, const Compared *item,
+                        const char *label)
+{
+    CpImportComparison result;
+    cp_import_compare(&g_statement, &g_import.part, &g_record, &result,
+                      &g_import.findings);
+    check_cond(state, result.status == item->status, label);
+    check_cond(state, result.not_compared == item->not_compared, label);
+}
+
+static void test_comparison(TestState *state)
+{
+    CpPartLoadError error;
+    static const Compared agrees = {"", "", CP_COMPARE_AGREES, 0U};
+    static const Compared partial = {"", "", CP_COMPARE_PARTIAL, 1U};
+    check_cond(state, read_file("fixtures/part-evidence/records/regulator.json",
+               g_text) && cp_part_record_load(g_text, strlen(g_text),
+               &g_work.tree, &g_record, &g_issues, &error) == CP_PART_LOAD_OK
+               && g_issues.count == 0U, "written record");
+    check_cond(state, load_fixture("regulator", "CPR330QN"), "read fixture");
+    (void)snprintf(g_statement.revision, sizeof g_statement.revision, "%s",
+                   g_record.source_revision);
+    (void)snprintf(g_statement.sha256, sizeof g_statement.sha256, "%s",
+                   g_record.source_sha256);
+    for (size_t i = 0U; i < sizeof comparisons / sizeof comparisons[0]; ++i) {
+        const Compared *item = &comparisons[i];
+        const char *label = item->with == NULL ? "no change" : item->with;
+        bool ok = (bool)(item->with == NULL
+            ? convert(g_response) == NULL
+            : replace_text(g_response, item->find, item->with)
+                && convert(g_text) == NULL);
+        check_cond(state, ok, label);
+        compare_one(state, item, label);
+    }
+    /* The same parameter at another condition is another limit. */
+    check_cond(state, convert(g_response) == NULL, "regulator converts");
+    CpPartRatings *known = &g_record.recommended;
+    known->items[known->count] = known->items[known->count - 1U];
+    (void)snprintf(known->items[known->count].conditions,
+                   sizeof known->items[0].conditions, "%s", "85 degC ambient");
+    known->count++;
+    compare_one(state, &partial, "a limit at another condition");
+    known->count--;
+    g_statement.revision[0] = '\0';
+    compare_one(state, &partial, "no document revision");
+    (void)snprintf(g_statement.revision, sizeof g_statement.revision, "%s",
+                   g_record.source_revision);
+    g_statement.sha256[0] = '\0';
+    compare_one(state, &partial, "no document hash");
+    (void)snprintf(g_statement.sha256, sizeof g_statement.sha256, "%s",
+                   g_record.source_sha256);
+    compare_one(state, &agrees, "the full comparison again");
+}
+
+/* An unusable row stays visible also when another row confirms the statement. */
+static void test_unusable_ratings(TestState *state)
+{
+    static const Compared partial = {"", "", CP_COMPARE_PARTIAL, 1U};
+    CpImportRatings *rows = &g_import.part.recommended;
+    for (size_t i = 0U; i < 4U; ++i) {
+        static const char *const labels[] = {
+            "a second row without a limit", "a second row without a condition",
+            "a second row at another condition without a limit",
+            "a second row without a parameter"};
+        check_cond(state, convert(g_response) == NULL && rows->count > 0U,
+                   labels[i]);
+        CpImportRating *row = &rows->items[rows->count];
+        *row = rows->items[rows->count - 1U];
+        rows->count++;
+        if (i == 0U || i == 2U) {
+            row->has_min = false;
+            row->has_max = false;
+        }
+        if (i == 1U) {
+            row->conditions[0] = '\0';
+        }
+        if (i == 2U) {
+            (void)snprintf(row->conditions, sizeof row->conditions, "%s",
+                           "85 degC ambient");
+        }
+        if (i == 3U) {
+            row->parameter[0] = '\0';
+        }
+        compare_one(state, &partial, labels[i]);
+    }
+}
+
+/* A partial file that stays must not be called removed. */
+static void test_output_error(TestState *state)
+{
+    memset(&g_import, 0, sizeof g_import);
+    cp_import_output_error(&g_import, true);
+    check_cond(state, g_import.error.status == CP_STATUS_INTERNAL
+               && strstr(g_import.error.message, "was removed") != NULL
+               && strstr(g_import.error.recovery, "No draft") != NULL,
+               "a removed partial file");
+    cp_import_output_error(&g_import, false);
+    check_cond(state, g_import.error.status == CP_STATUS_INTERNAL
+               && strstr(g_import.error.message, "stays") != NULL
+               && strstr(g_import.error.recovery, "Delete") != NULL
+               && strstr(g_import.error.recovery, "No draft") == NULL,
+               "a partial file that stays");
 }
 
 static void test_refusals(TestState *state)
@@ -441,8 +796,15 @@ int main(void)
     test_credentials(&state);
     test_filter(&state);
     test_anchors(&state);
+    test_page_headings(&state);
     test_regulator(&state);
     test_findings(&state);
+    test_visible_gaps(&state);
+    test_pin_numbers(&state);
+    test_conflict_store(&state);
+    test_comparison(&state);
+    test_unusable_ratings(&state);
+    test_output_error(&state);
     test_refusals(&state);
     test_amplifier(&state);
     test_spellings(&state);
