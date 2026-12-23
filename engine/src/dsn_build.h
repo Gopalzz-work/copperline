@@ -179,7 +179,7 @@ void cp_dsn_outline(CpDsnBuild *build, const CpBoardCopper *copper, double angle
  * as a filled circle. That circle is then a shape already. */
 bool cp_dsn_graphic_path(CpDsnBuild *build, const CpBoardShape *shape);
 /* Add a graphic shape. */
-void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *shape);
+void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *drawn);
 
 /* Add the outline of the board and its holes from the layer "Edge.Cuts". Return
  * false when the lines do not make one closed outline. */

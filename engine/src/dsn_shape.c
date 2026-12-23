@@ -236,12 +236,30 @@ static bool add_path(CpDsnBuild *build, const CpBoardShape *shape)
     }
 }
 
+/* KiCad gives no rectangle a corner radius of more than half of its short side. The
+ * outline of such a rectangle in a changed file is not known. */
+static bool has_bad_corners(const CpDsnBuild *build, const CpBoardShape *shape)
+{
+    const CpBoardPoint *points = &build->index->points[shape->first_point];
+    if (shape->kind != CP_BOARD_SHAPE_RECT || shape->corner_radius <= 0
+        || shape->point_count < (uint32_t)CORNERS) {
+        return false;
+    }
+    double twice = 2.0 * (double)shape->corner_radius;
+    double first = hypot((double)points[1].x - (double)points[0].x,
+                         (double)points[1].y - (double)points[0].y);
+    double second = hypot((double)points[2].x - (double)points[1].x,
+                          (double)points[2].y - (double)points[1].y);
+    /* The corners are rounded to whole nanometres. */
+    return (bool)(twice > (first < second ? first : second) + 4.0);
+}
+
 bool cp_dsn_graphic_path(CpDsnBuild *build, const CpBoardShape *shape)
 {
     static const uint32_t needed[] = {2U, 3U, 2U, 4U, 4U, 2U};
     return (bool)((size_t)shape->kind < sizeof needed / sizeof needed[0]
                   && shape->point_count >= needed[shape->kind]
-                  && add_path(build, shape));
+                  && !has_bad_corners(build, shape) && add_path(build, shape));
 }
 
 static bool has_arc(const CpBoardShape *shape)
@@ -253,20 +271,25 @@ static bool has_arc(const CpBoardShape *shape)
                   && (shape->kind != CP_BOARD_SHAPE_POLYGON || shape->arc_count > 0U));
 }
 
-void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *shape)
+void cp_dsn_graphic(CpDsnBuild *build, const CpBoardShape *drawn)
 {
-    bool area = (bool)(shape->fill == CP_BOARD_FILL_SOLID
-                       && (shape->kind == CP_BOARD_SHAPE_RECT
-                           || shape->kind == CP_BOARD_SHAPE_POLYGON));
-    if (!cp_dsn_graphic_path(build, shape)) {
+    CpBoardShape shape = *drawn;
+    if (has_bad_corners(build, drawn)) {
+        /* Sharp corners contain every round corner. */
+        shape.corner_radius = 0;
+    }
+    bool area = (bool)(shape.fill == CP_BOARD_FILL_SOLID
+                       && (shape.kind == CP_BOARD_SHAPE_RECT
+                           || shape.kind == CP_BOARD_SHAPE_POLYGON));
+    if (!cp_dsn_graphic_path(build, &shape)) {
         return;
     }
     if (area) {
         cp_dsn_path_area(build);
     }
-    if (!area || shape->width > 0) {
+    if (!area || shape.width > 0) {
         /* The straight parts of an arc are inside the arc. */
-        double wider = has_arc(shape) ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : 0.0;
-        cp_dsn_path_lines(build, cp_dsn_whole((double)shape->width + wider));
+        double wider = has_arc(&shape) ? 2.0 * (double)CP_DSN_ARC_ERROR_NM : 0.0;
+        cp_dsn_path_lines(build, cp_dsn_whole((double)shape.width + wider));
     }
 }

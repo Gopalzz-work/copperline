@@ -6,6 +6,7 @@
     "engine/src/dsn_match.c": {"line_percent": 98.0, "branch_percent": 96.0, "measured_line_percent": 99.35, "measured_branch_percent": 97.50},
     "engine/src/dsn_rules.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 98.48, "measured_branch_percent": 93.55},
     "engine/src/dsn_build.c": {"line_percent": 98.0, "branch_percent": 89.0, "measured_line_percent": 99.04, "measured_branch_percent": 91.49},
+    "engine/src/dsn_text.c": {"line_percent": 95.0, "branch_percent": 88.0, "measured_line_percent": 97.40, "measured_branch_percent": 91.33},
     "engine/src/dsn_shape.c": {"line_percent": 98.0, "branch_percent": 91.0, "measured_line_percent": 99.02, "measured_branch_percent": 93.14},
     "engine/src/dsn_edge.c": {"line_percent": 97.0, "branch_percent": 92.0, "measured_line_percent": 98.77, "measured_branch_percent": 93.88},
     "engine/src/dsn_pad.c": {"line_percent": 98.0, "branch_percent": 93.0, "measured_line_percent": 99.16, "measured_branch_percent": 95.36},

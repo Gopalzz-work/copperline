@@ -68,15 +68,23 @@ static bool word_is(const Words *words, CpBoardText word, const char *value)
 
 /* ---- Fields ------------------------------------------------------------ */
 
+/* The word is a value of the open list. */
+static void keep_value(const Words *words, CpDsnField *fields, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (word_is(words, words->list, fields[i].name)) {
+            fields[i].value = words->word;
+        }
+    }
+}
+
 void cp_dsn_fields(const CpDsnBuild *build, const CpBoardSource *source,
                    CpDsnField *fields, size_t count)
 {
     Words words = words_of(build, source);
     while (next_word(&words)) {
-        for (size_t i = 0U; words.depth == 2U && !words.first && i < count; ++i) {
-            if (word_is(&words, words.list, fields[i].name)) {
-                fields[i].value = words.word;
-            }
+        if (words.depth == 2U && !words.first) {
+            keep_value(&words, fields, count);
         }
     }
 }

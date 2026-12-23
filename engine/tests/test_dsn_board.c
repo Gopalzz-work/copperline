@@ -604,6 +604,8 @@ static void test_bad_edges(void)
         EDGE_LINE(0, 0, 40, 0) EDGE_LINE(40, 0.02, 40, 30) EDGE_LINE(40, 30, 0, 0),
         EDGE_LINE(0, 0, 40, 0) EDGE_LINE(40, 0, 0, 0),
         OUTLINE EDGE_LINE(5, 5, 6, 6),
+        "(gr_rect (start 0 0) (end 40 30) (radius 15.1) (stroke (width 0.1) (type solid))"
+            " (fill no) (layer \"Edge.Cuts\"))",
         OUTLINE EDGE_CIRCLE(50, 10, 52),
         OUTLINE EDGE_CIRCLE(39, 10, 42),
         EDGE_CIRCLE(600, 10, 1200),
@@ -657,6 +659,10 @@ static void test_zones(void)
           "a zone with a hole");
     check((bool)(board.job.plane_count == 0U && board.left_out_zones == 1U),
           "the zone is not in the job");
+    check((bool)(make(OUTLINE ZONE("(net \"A\")", "\"F.Cu\"",
+                                   "(polygon (pts (xy 10 10) (xy 20 10)))"))
+                 && board.job.plane_count == 0U && board.left_out_zones == 1U),
+          "a zone with two corners");
     check(make(OUTLINE ZONE("(net \"A\")", "\"F.Cu\"", "(polygon (pts (xy 10 10)"
                             " (arc (start 20 10) (mid 25 15) (end 20 20)) (xy 10 20)))")),
           "a zone with an arc");
@@ -711,6 +717,16 @@ static void test_drawings(void)
                  && areas_at(0U, 10, 10) == 0U && areas_at(0U, 10.88, 10.88) >= 1U
                  && areas_at(0U, 13, 9.91) >= 1U && areas_at(0U, 15, 15) == 0U),
           "a rectangle with round corners");
+    /* A radius that KiCad does not permit gives sharp corners. */
+    check((bool)(make(OUTLINE "(gr_rect (start 10 10) (end 20 12) (radius 3) (stroke (width 0)"
+                      " (type solid)) (fill yes) (layer \"F.Cu\"))")
+                 && areas_at(0U, 10.01, 10.01) == 1U && areas_at(0U, 19.99, 11.99) == 1U
+                 && areas_at(0U, 9.99, 11) == 0U && areas_at(0U, 15, 12.01) == 0U),
+          "a radius that is too large");
+    check((bool)(make(OUTLINE "(gr_rect (start 10 10) (end 20 12) (radius 1) (stroke (width 0)"
+                      " (type solid)) (fill yes) (layer \"F.Cu\"))")
+                 && areas_at(0U, 10.01, 10.01) == 0U && areas_at(0U, 10.01, 11) == 1U),
+          "the largest radius");
     check((bool)(make(OUTLINE PAIR "(gr_curve (pts (xy 10 10) (xy 10 20) (xy 20 20) (xy 20 10))"
                       " (stroke (width 0.2) (type solid)) (layer \"F.Cu\") (net \"A\"))")
                  && areas_at(0U, 15, 17.5) >= 1U && areas_at(0U, 15, 12) == 0U
@@ -1077,6 +1093,19 @@ static void test_limits(void)
     check((bool)(make(OUTLINE PAD("np_thru_hole oval (at 0 0) (size 1 1) (drill oval"
                                   " -2147.483648 1.427) (layers \"*.Cu\")"))
                  && board.job.keepout_count == 0U), "a negative drill");
+    /* The search for the next line of the outline uses the work that is left. */
+    uint32_t edges[8] = {0U};
+    CpDsnBuild build = {0};
+    check(open_board(EDGE_LINE(0, 0, 40, 0) EDGE_LINE(40, 0, 40, 30) EDGE_LINE(40, 30, 0, 0)),
+          "a board with three lines");
+    build.index = &board_index;
+    build.error = &error;
+    build.edges = edges;
+    build.steps = 7U;
+    check((bool)(!cp_dsn_edges(&build) && build.steps == 0U
+                 && cp_text_is(error.reason, "limit_exceeded")), "too much work for the lines");
+    build.steps = 10U;
+    check((bool)(cp_dsn_edges(&build) && build.steps == 1U), "sufficient work for the lines");
     test_nested_groups(63U, true);
     test_nested_groups(70U, false);
 }
