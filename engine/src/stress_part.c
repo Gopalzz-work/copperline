@@ -484,13 +484,15 @@ static CpDimension dimension_of(CpStressQuantityKind quantity)
 }
 
 /* A rating with a lowest value has a sign, so the direction of the voltage
- * between the two pins counts. */
+ * between the two pins counts. One number is a highest value. */
 static bool has_direction(const CpStressItem *item, const CpStressResult *r)
 {
     const CpStressModel *m = &item->eval->facts->model;
     return (bool)(declaration(item)->quantities[CP_STRESS_VOLTAGE].method
                       == CP_STRESS_FROM_PINS
-                  && r->number >= 0 && m->numbers[r->number].has_low);
+                  && r->number >= 0 && m->numbers[r->number].has_low
+                  && m->numbers[r->number].low
+                      < m->numbers[r->number].high);
 }
 
 static void compare_direction(const CpStressItem *item, CpStressResult *r,
