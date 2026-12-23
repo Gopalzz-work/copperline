@@ -48,6 +48,12 @@ All paths are relative to the directory of the review file and stay in it. Links
 - A result has `measured`, or `outcome` (`pass`, `fail`, `not_applicable`) with `reason`. Copperline calculates PASS and FAIL of a measured value from the limits of the requirement. An `outcome` is a claim of the author of the file, and the report shows it as `"claimed": true`.
 - The hashes in `inputs` of a result are those at the time of the evidence.
 - `after` names earlier items only.
+- `project` is a directory next to the review file, not a link, with a KiCad project file. `copperline tx --recover` finds the review there.
+- The names `requirements`, `design`, `toolchain` and `schematic` are reserved. The name of an input or item has letters, digits, `.`, `_` and `-` only.
+- A number is a text, for example `"5.01"`, with 6 digits or less after the point. A measured result needs `tool`.
+- Each result and each item needs 1 to 16 inputs. Without an input, a change cannot make it obsolete.
+- `title` and `risk` cannot be empty. A result that no requirement, case and method has is an error (`unknown_result`).
+- The file of an input must exist (`missing_input`). The limits are 125 inputs, 768 results, 63 items, 256 KiB for the review file and 16 MiB for each other file.
 
 ## Rows
 
@@ -60,28 +66,65 @@ There is one row for each requirement, case and method.
 | `not_applicable` | A claim with a reason |
 | `waived` | A valid waiver. The original state, values and reason stay in the row. |
 
+The first reason that applies is in the report:
+
+1. An open question of the requirement, for example `ambiguous_load_mode`, or `incompatible_unit`. This applies also to an `outcome`.
+2. `duplicate_result`: two results for one row prove nothing. `missing_result`: there is none.
+3. `evidence_missing`: the result has no `evidence`, or the file does not exist. Only `not_applicable` can be without evidence. `evidence_changed`: the file has another hash.
+4. `toolchain_not_recorded`: the result used `toolchain`, but the project has no `copperline-toolchain.json`.
+5. `stale_input`.
+
+A failure is `not_checked` when its evidence is not current. The measured value stays in the report.
+Requirements that are not valid give an error and no rows. Without a mandatory requirement for the schematic stage, nothing is checked, and the revision is a draft.
+
 A row of a mandatory requirement with a method for the schematic stage blocks the approval while it is `fail` or `not_checked`. Rows for a later stage are in the report with `"due": "production"` and do not block.
 
 ## Digests
 
 SHA-256 with one line for each value (`cp_sha256_line`).
 
-- **Row:** key, original state, reason, measured value, evidence hash, and the name and current hash of each input of the result.
-- **Item:** name, title, risk, each input with its current hash, each row that depends on one of these inputs, and the digest of each item in `after`.
-- **Manifest:** the hash of the review file, each input, each evidence file and each row digest.
+- **Row:** `row`, key, requirement digest, original state, reason, `reason` of the outcome, measured value, current evidence hash, and the name and current hash of each input of the result.
+- **Requirement digest:** subject, measurement, minimum, maximum, and for each condition of the case its name, minimum, maximum and load mode. Thus a waiver for old limits or conditions does not accept a result for new ones.
+- **Item:** `item`, name, title, risk, `inputs`, each input with its current hash, `rows`, the digest of each row that depends on one of these inputs, `after`, and the digest of each item in `after`.
+- **Manifest:** `copperline.review.v1`, the hash of the review file, `inputs`, each input with its hash, `evidence`, each evidence path with its current hash, `rows`, and each row digest.
+- **`design`:** the hash and the name of each file, sorted by name. **`toolchain`:** `toolchain`, version, commit, and the fingerprints of the symbols and footprints. Without a record it is one line, `toolchain absent`.
 
+A value that does not exist is an empty line. A quantity has the form `4.75 V`. A row digest does not depend on a waiver.
 A changed input changes only the digests that use it. The item `schematic` always changes.
 
 ## Items
 
 | State | Condition |
 | --- | --- |
-| `pending` | No decision for this item, or a reopening is the last record |
+| `pending` | No decision for this item, a reopening is the last record, or an approved item is after an item that is not approved |
 | `approved` | The last valid record approves this exact digest, and each item in `after` is approved |
 | `rejected` | The last valid record rejects this exact digest |
 | `superseded` | The last valid record is for another digest |
 
+The item `schematic` is after each other item.
+
 `authority` is `approved` only if each item is approved, no row blocks, and the history is complete. In each other case it is `draft`. No option and no member of a file can set it.
+
+## Command
+
+`copperline review <name.review.json> [--require approved]` writes one JSON report (`copperline.review-report.v1`). It changes no file and does not need KiCad.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The report is complete, also for a draft |
+| 2 | An input is not valid |
+| 3 | With `--require approved`: the revision is a draft (`not_approved`). Always: an interrupted change of the project is open (`transaction_pending`) |
+| 1, 7 | An internal error, or an error of the environment |
+
+- `complete` is false when there is no manifest. Then there are no items and rows, and `error` has the reason.
+- `blocking` has each item and each row that prevents the approval. `later` has the checks for the production stage.
+- An item has its `decision`. `person` and `key` are there only with a proof. `claimed_reviewer` is the name in the record.
+- `changed_inputs` of a `superseded` item has each input with another hash than a result recorded. A record has no hashes of inputs, so this is `null` when no result shows the change.
+- A `waiver` that does not apply has `"valid": false` and a `problem`: `result_changed`, `waiver_expired` or `not_necessary`.
+- `refused` has each approval and waiver without a proof.
+- `next` is a command that helps now, or `null`.
+
+The commands that record a decision are not available. Until the method in [Authority](#authority) is there, no record has a proof, and each revision is a draft.
 
 ## History
 
@@ -112,3 +155,11 @@ The records are in `<name>.decisions/`, next to the review file: `0001.json`, `0
 ## Authority
 
 To be completed with the decision of the user.
+
+## Tests
+
+| Test | Evidence |
+| --- | --- |
+| `unit_review` | Each state and reason, the limits, each kind of changed input, waivers, refused forms, reopening, and a bounded random dependency graph with its own oracle |
+| `installed_review` | The installed command without KiCad. The script calculates each digest again from this document. Each command leaves all files as they were |
+| `fuzz_replay` | The reader of the review file (`review-json`) |

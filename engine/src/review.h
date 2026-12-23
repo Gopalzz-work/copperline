@@ -60,6 +60,8 @@ typedef struct {
     char tool[CP_NAME_CAP];
     char evidence[CP_SHEET_FILE_CAP];
     char evidence_hash[CP_SHA256_CAP];
+    /* The hash of the evidence file now, or empty when there is no file. */
+    char evidence_current[CP_SHA256_CAP];
     CpReviewUse uses[CP_REVIEW_MAX_USES];
     size_t use_count;
     char digest[CP_SHA256_CAP];
