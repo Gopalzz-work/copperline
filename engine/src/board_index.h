@@ -161,8 +161,9 @@ typedef struct {
 /* position is the position of the pad and its hole on the board. angle is the
  * angle of the pad on the board. A footprint can have more than one pad with
  * the same number, and a pad can have no number. layers contains all layers,
- * also mask and paste. A pad can have no copper layer, for example an opening
- * for paste. drill is 0 for a pad without a hole. zone_layers has the layers
+ * also mask and paste. A pad with a plated hole has all copper layers, as in
+ * KiCad, also when the file has only some of them. Another pad can have no
+ * copper layer, for example an opening for paste. drill is 0 for a pad without a hole. zone_layers has the layers
  * where a zone connects to the pad. */
 typedef struct {
     CpBoardSource source;

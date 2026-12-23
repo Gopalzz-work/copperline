@@ -89,14 +89,15 @@ Two pads of one part never connect, and two pads that can both lose copper never
 
 The rule was compared with the Gerber files of KiCad 10.0.9. All 39,407 pad and via layers of this type on the demonstration boards agree. On boards with random positions about 1 of 4,000 differs. Almost all of these agree when the other nets are not on the board. The known differences below explain the others. A layer without copper shows the hole as a thin outline.
 
-There are six known differences:
+There are seven known differences:
 
 - Objects without a net connect to each other. If objects of different nets touch, KiCad gives some of them another net while it opens the board. Then its Gerber files can have more copper. Copperline uses only the nets in the file.
 - For a pad with a special shape, Copperline uses the box around the shape. A pad or via near a corner of this box can keep copper that KiCad removes.
+- For a pad with round and cut corners, Copperline uses straight lines for the round ones. It can miss an overlap of a few micrometres at such a corner.
 - If only the round end of an arc overlaps a hole, KiCad does not always count it. For most of these arcs it does when the same arc is drawn in the other direction. Copperline always counts it.
 - If a pad or via has drills from both sides and the `tertiary_drill` is the larger one, Copperline uses the normal hole. KiCad uses the size of the `backdrill` on all drilled layers, so it can keep more copper.
 - KiCad uses the diameter of a counterbore or countersink as the hole. Copperline uses the normal hole, so KiCad can keep more copper.
-- If a back drill is larger than the copper of its pad or via, Copperline can keep copper that KiCad removes. The same is possible beside a slot that is longer than its pad, and beside an oval pad that its round hole removes.
+- If a back drill is larger than the copper of its pad or via, Copperline can keep copper that KiCad removes. The same is possible beside a slot at an angle, and beside an oval pad that its round hole removes.
 
 ## The same picture each time
 
