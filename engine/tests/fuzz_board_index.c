@@ -1,9 +1,9 @@
-#include "fuzz_board_index.h"
 #include <stdlib.h>
 #include <string.h>
 #include "../src/board.h"
 #include "../src/board_index.h"
 #include "board_index_helpers.h"
+#include "parts_fuzz.h"
 
 enum {
     INDEX_CAP = 4194304,
@@ -42,23 +42,29 @@ static CpBoardChange select_change(const CpBoardIndex *index, uint32_t *seed)
     return change;
 }
 
-void cp_fuzz_board_index(char *data, size_t cap, size_t len)
+/* Build the index of a board, remove, copy or replace one item, and compare the
+ * updated index with a new one. A difference stops the process, so that the
+ * fuzzer finds it. */
+CpPartsFuzz cp_fuzz_board_index;
+
+int cp_fuzz_board_index(const CpFuzzInput *input, unsigned *sink)
 {
     static CpBoardInfo info;
     static CpBoardIndex index;
     static CpBoardIndex fresh;
     CpError error;
-    CpBoardWorkspace board = {data, cap, len, 0U, first_memory, sizeof first_memory};
+    CpBoardWorkspace board = {input->data, input->capacity, input->len, 0U,
+                              first_memory, sizeof first_memory};
     if (!cp_board_read(board.data, board.len, NULL, &info, &error)
         || !cp_board_index_build(&index, &board, &error)) {
-        return;
+        return 0;
     }
-    uint32_t seed = seed_of(data, len);
+    uint32_t seed = seed_of(input->data, input->len);
     for (int i = 0; i < (int)CHANGES && index.counts.items > 0U; ++i) {
         CpBoardChange change = select_change(&index, &seed);
         if (!board_replace(&board, &change, copied)
             || !cp_board_read(board.data, board.len, NULL, &info, &error)) {
-            return;
+            return 0;
         }
         CpBoardWorkspace other = board;
         other.index = second_memory;
@@ -68,7 +74,9 @@ void cp_fuzz_board_index(char *data, size_t cap, size_t len)
             abort();
         }
         if (!built) {
-            return;
+            return 0;
         }
     }
+    *sink ^= index.counts.items;
+    return 0;
 }

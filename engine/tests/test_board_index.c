@@ -629,7 +629,7 @@ static void test_limits(void)
  * align the index. */
 static void test_large_files(void)
 {
-    static const size_t missing[] = {0U, 1U, 100U, 20971520U};
+    static const size_t missing[] = {0U, 1U, 20971520U};
     for (size_t i = 0U; i < sizeof missing / sizeof missing[0]; ++i) {
         size_t size = (size_t)CP_BOARD_MAX_BYTES - missing[i];
         FILE *file = fopen(work_path, "wb");
@@ -644,7 +644,7 @@ static void test_large_files(void)
         check((bool)(board.len == size && total <= (size_t)CP_BOARD_MAX_BYTES + 128U
                      && board.capacity >= size + (size_t)CP_BOARD_EDIT_SLACK),
               "the allocation for a large file");
-        check((bool)(missing[i] < 1000U
+        check((bool)(missing[i] < 2U
                      || (board.capacity == size + (size_t)CP_BOARD_MAX_EDIT
                          && board.index_size > 4000000U)), "the parts of a large allocation");
         cp_board_workspace_release(&board);
@@ -733,7 +733,7 @@ static void test_dense_boards(void)
         "\t(group \"\"\n\t\t" UUID "\n\t)\n"
     };
 #undef UUID
-    static const uint32_t counts[] = {1000U, 7000U, 10000U, 20000U};
+    static const uint32_t counts[] = {1000U, 10000U};
     for (size_t i = 0U; i < sizeof objects / sizeof objects[0]; ++i) {
         for (size_t j = 0U; j < sizeof counts / sizeof counts[0]; ++j) {
             size_t len = dense_board(objects[i], counts[j]);

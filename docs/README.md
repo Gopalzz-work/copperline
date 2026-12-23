@@ -10,11 +10,10 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | --- | --- |
 | How do I inspect a KiCad project and read the result? | [Inspection CLI](inspect-cli.md) |
 | How do I copy or edit a KiCad project without losing bytes? | [Round-trip CLI](roundtrip-cli.md) |
-| How do I read, copy or edit a KiCad board file? | [KiCad board format](kicad-board-format.md#commands) |
-| How do I find a part, pad or net on a board? | [Questions about a board](kicad-board-format.md#questions-about-a-board) |
-| How do I add a KiCad board format to Copperline? | [Add a KiCad version](kicad-board-format.md#add-a-kicad-version) |
 | How do I change KiCad versions without risking a project? | [Upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |
+| What does the board (PCB) work change, and where are its documents? | [Changes of each part](changes/) |
+| How do I register board sources, tests and commands? | [Board parts](agents/board-parts.md) |
 | How does `/implement-spec` select agents? | [Implementation and independent review](specs/2026-12-17-copperline.md#implementation-and-independent-review) and [ticket workflow](../.agents/skills/copperline-spec/SKILL.md) |
 | What must Copperline deliver? | [Product specification and acceptance tests](specs/2026-12-17-copperline.md) |
 | How will Copperline place, route and check a board? | [Phase 2 specification](specs/2026-12-22-phase-2-pcb.md) |
