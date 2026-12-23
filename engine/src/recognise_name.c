@@ -19,20 +19,22 @@ static const PinRule pin_rules[PIN_RULES] = {
     {CP_RC_PIN_GROUND, " GND* VSS* AGND* DGND* PGND* SGND* CGND* EGND* 0V GROUND EARTH ALS BLS VREGPGND "},
     {CP_RC_PIN_SUPPLY, " VDD* VCC* VIN~ PVDD* AVDD* DVDD* AVCC* DVCC* PVCC* PVIN~ AVIN~ VBAT* VBUS* VS~ V+"
                     " VSUP* VM VMOT VPP VSYS* VIO~ IOVDD* VDDIO* 3V3* 5V~ 1V8* "},
-    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN VDDSMPS PMID~ PMIDI PMIDU BVIN VINSW SWVIN "},
+    {CP_RC_PIN_POWER_IN, " VIN~ PVIN~ IN~ VI~ VINA VINB VINC VIND INPUT VREGVIN"
+                       " VDDSMPS VDDSD VINDCDC* VINBUCK* VINSMPS* VINDC* PMID~ PMIDI PMIDU BVIN VINSW SWVIN "},
     {CP_RC_PIN_POWER_OUT, " VOUT~ OUT~ VO~ PVOUT~ OUTPUT "},
     {CP_RC_PIN_SWITCH, " SW~ LX~ PH PHASE~ PHASEA PHASEB PHASEC PHASED SWITCH SWA SWB SWD SWN SWNODE VSW~ VLX* LXA LXB"
                       " L L1 L2 HS~ AHS BHS SWOUT SWP VREGLX DCDCLX "},
     {CP_RC_PIN_FEEDBACK, " FB~ VFB~ FBK FEEDBACK VSENSE VSNS VOS ADJ VADJ FBP FBN FBX FBOUT NFB VOSENSE VOSNS VREGFB"
-                        " VFBSMPS "},
+                        " VFBSMPS VFBSD INV "},
     {CP_RC_PIN_DRIVE, " HO~ LO~ HG~ LG~ UGATE~ LGATE~ HGATE~ DRVH~ DRVL~ TG~ BG~ GH~ GL~ GATE~ HDRV~ LDRV~"
-                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV DRV~ HIDRV~ LODRV~"
+                   " GATEH GATEL DH~ DL~ UG~ GHA GHB GHC GLA GLB GLC GDRV GDR GD DR"
+                   " EXT VG NDRV PDRV NGATE~ PGATE~ DRV~ HIDRV~ LODRV~"
                    " AHO ALO BHO BLO HOA HOB HOC LOA LOB LOC HON HOP LON LOP HVG LVG GON GOFF GOUT VOH VOL"
                    " OUTH OUTL OUTSRC OUTSNK "},
     {CP_RC_PIN_DRIVE_WEAK, " OUT~ OUTA OUTB OUTC OUTD OUTPUT VO VOUT~ "},
     {CP_RC_PIN_DRIVE_IN, " IN~ INA INB INC IND HIN~ LIN~ HI~ LI~ PWM* INH~ INL~ INP INN INPUT "},
     {CP_RC_PIN_GATE, " G~ GN GP GATE~ "},
-    {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ ISEN* SENP SENN SEN+ SEN-"
+    {CP_RC_PIN_SENSE, " ISENSE* ISNS* CSP* CSN* CS+ CS- SENSE* SNS* SEN~ SENS~ LSS* RS RSA RSB ISEN* SENP SENN SEN+ SEN-"
                    " RS+ RS- RSENSE* SRP SRN IS+ IS- ISP ISN AISEN BISEN SPA SNA SPB SNB SPC SNC ACP ACN "},
     {CP_RC_PIN_SENSE_WEAK, " IN+ IN- VIN+ VIN- INP INN + - CS~ "},
     {CP_RC_PIN_OSCILLATOR, " XTAL* XT~ XTI XTO OSC* XI~ XO~ XIN* XOUT* X1 X2 EXTAL* HSE* LSE* HFXT* LFXT*"
@@ -81,7 +83,7 @@ static void put_letter(char word[CP_RC_WORD_CAP], size_t *used, char c)
     }
 }
 
-static size_t length(const char *text)
+size_t cp_rc_name_length(const char *text)
 {
     size_t len = 0U;
     while (len < (size_t)CP_PATH_CAP && text[len] != '\0') {
@@ -112,7 +114,7 @@ bool cp_rc_name_contains(const char *name, const char *part)
 bool cp_rc_name_upper(char *out, size_t cap, const char *name)
 {
     size_t used = 0U;
-    size_t len = length(name);
+    size_t len = cp_rc_name_length(name);
     out[0] = '\0';
     for (size_t i = 0U; i < len; ++i) {
         char c = name[i];
@@ -138,7 +140,7 @@ bool cp_rc_name_upper(char *out, size_t cap, const char *name)
 bool cp_rc_name_net(char *out, size_t cap, const char *name)
 {
     size_t start = 0U;
-    size_t len = length(name);
+    size_t len = cp_rc_name_length(name);
     for (size_t i = 0U; i < len; ++i) {
         if (name[i] == '/') {
             start = i + 1U;
@@ -221,7 +223,7 @@ bool cp_rc_name_has(const char *name, const char *list)
 {
     char word[CP_RC_WORD_CAP];
     size_t at = 0U;
-    size_t len = length(name);
+    size_t len = cp_rc_name_length(name);
     for (size_t step = 0U; step <= len && cp_rc_name_word(name, &at, word); ++step) {
         if (word_in(word, list)) {
             return true;
@@ -255,8 +257,8 @@ bool cp_rc_name_function(const char *name, size_t *at, char word[CP_RC_WORD_CAP]
 /* KiCad can add "_" and the pad number to the name of a pin. */
 void cp_rc_name_remove_number(char *name, const char *number)
 {
-    size_t len = length(name);
-    size_t digits = length(number);
+    size_t len = cp_rc_name_length(name);
+    size_t digits = cp_rc_name_length(number);
     if (digits > 0U && len > digits + 1U && name[len - digits - 1U] == '_'
         && cp_text_is(name + (len - digits), number)) {
         name[len - digits - 1U] = '\0';
@@ -386,9 +388,9 @@ static bool ends_with_gnd(const char *net)
 {
     char word[CP_RC_WORD_CAP];
     size_t at = 0U;
-    size_t len = length(net);
+    size_t len = cp_rc_name_length(net);
     for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
-        size_t end = length(word);
+        size_t end = cp_rc_name_length(word);
         if (end > 3U && cp_rc_name_starts(&word[end - 3U], "GND")) {
             return true;
         }
@@ -408,7 +410,7 @@ static bool is_voltage(const char *net)
 {
     char word[CP_RC_WORD_CAP];
     size_t at = 0U;
-    size_t len = length(net);
+    size_t len = cp_rc_name_length(net);
     for (size_t step = 0U; step <= len && cp_rc_name_word(net, &at, word); ++step) {
         size_t i = word[0] == '+' || word[0] == '-' ? 1U : 0U;
         size_t first = i;
@@ -489,7 +491,7 @@ static bool word_polarity(const char *name, size_t start, size_t end, CpRcPolari
 
 bool cp_rc_name_polarity(const char *name, CpRcPolarity *polarity)
 {
-    size_t end = length(name);
+    size_t end = cp_rc_name_length(name);
     /* The polarity is in one of the last three words: "USB_D+", "TX_P_0" or
      * "DQS0_T_A". */
     for (size_t step = 0U; step < 3U && end > 0U; ++step) {
@@ -543,7 +545,7 @@ static int read_number(const char *text, size_t *at)
 /* A second channel of the same memory: "DQ3_B". */
 static bool second_channel(const char *name)
 {
-    size_t len = length(name);
+    size_t len = cp_rc_name_length(name);
     return (bool)(len > 2U && name[len - 1U] == 'B' && name[len - 2U] == '_');
 }
 
@@ -601,7 +603,7 @@ static size_t lane_word(const char *name)
     static const char *const starts[] = {"DQS", "DQM", "DMI", "DBI", "DM"};
     for (size_t k = 0U; k < sizeof starts / sizeof starts[0]; ++k) {
         if (cp_rc_name_starts(name, starts[k])) {
-            return length(starts[k]);
+            return cp_rc_name_length(starts[k]);
         }
     }
     return 0U;

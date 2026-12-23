@@ -54,6 +54,7 @@ bool cp_rc_name_word(const char *name, size_t *at, char word[CP_RC_WORD_CAP]);
  * spaces, for example " GND VSS ". '*' at the end of a word accepts all
  * words with this start. */
 bool cp_rc_name_has(const char *name, const char *list);
+size_t cp_rc_name_length(const char *text);
 bool cp_rc_name_starts(const char *name, const char *start);
 bool cp_rc_name_contains(const char *name, const char *part);
 

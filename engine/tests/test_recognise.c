@@ -435,18 +435,23 @@ static void test_flipped(void)
     static const char *const names[] = {"digital isolator with two grounds", "optocoupler",
                                         "isolator with an isolated supply module", "thermal pad",
                                         "isolator with its rows above each other",
+                                        "a driver with two grounds and an unknown name is only possible",
                                         "converter with three channels"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         for (size_t turned = 0U; turned < 2U; ++turned) {
             char source[LIST_CAP];
             (void)snprintf(source, sizeof source, "%s", find_case(names[i])->board);
-            char *angle = strstr(source, "|0\n");
+            const char *angle = strstr(source, "|0\n");
             check(angle != NULL, "flipped", names[i]);
             if (angle != NULL && turned == 1U) {
-                angle[1] = '9'; /* 9 degrees. */
+                size_t before = (size_t)(angle - source);
+                (void)snprintf(source + before, sizeof source - before, "|45%s",
+                               find_case(names[i])->board + before + 2U);
             }
             cp_obl_init(&set);
             check(run(source, &set) && set.count > 0U, "flipped", names[i]);
+            list_matches(&result, source);
+            check(strcmp(source, find_case(names[i])->expected) == 0, "flipped", source);
             size_t count = set.count;
             keep_texts();
             test_board_flip(&board);
@@ -650,6 +655,63 @@ static bool a_match_shows(const char *fact)
         }
     }
     return false;
+}
+
+/* Copy a circuit without the net of one pad: a pad has the line
+ * ".number|name|type|net|...". Return false if the circuit has fewer pads. */
+static bool disconnect(const char *source, unsigned pad, char out[LINES_CAP])
+{
+    size_t used = 0U;
+    unsigned pads = 0U;
+    unsigned fields = 0U;
+    for (size_t i = 0U; source[i] != '\0' && used + 1U < (size_t)LINES_CAP; ++i) {
+        bool start = (bool)(i == 0U || source[i - 1U] == '\n');
+        fields = start ? 0U : fields;
+        pads += start && source[i] == '.' ? 1U : 0U;
+        bool net = (bool)(fields == 3U && source[i] != '\n' && source[i] != '|');
+        fields += source[i] == '|' ? 1U : 0U;
+        if (!net || pads != pad + 1U) {
+            out[used] = source[i];
+            used++;
+        }
+    }
+    out[used] = '\0';
+    return pads > pad;
+}
+
+/* A pad without a net is usual on a board that is not complete. It must not stop
+ * the search. Half of the pads of all circuits is sufficient. */
+static void test_unconnected(void)
+{
+    static char source[LINES_CAP];
+    for (unsigned i = 0U; i < recognise_circuit_count + recognise_decoy_count; ++i) {
+        const RecogniseCase *item = i < recognise_circuit_count ? &recognise_circuits[i]
+            : &recognise_decoys[i - recognise_circuit_count];
+        for (unsigned pad = i % 2U; disconnect(item->board, pad, source); pad += 2U) {
+            check(run(source, NULL), item->name, "a pad without a net stops the search");
+        }
+    }
+}
+
+/* An obligation that a complete match does not have needs a sentence. A second
+ * sentence does not replace the first one. */
+static void test_sentences(void)
+{
+    static const char *const items[][3] = {
+        {"converter with a known supply only for the logic", "The names do not show the supply of the switches at L1",
+         "No pin of U1 has the name of a feedback pin."},
+        {"two converters beside a supply for the logic", "No pin of U1 has the name of a feedback pin.", ""},
+        {"half bridge with a gate driver and a shunt", "No pin of U1 has the name of a feedback pin.", ""},
+        {"buck controller with a part without a value at the low transistor",
+         "The parts of the switched loop at SW were not found", "The return pin of the driver for Q2.4 was not found"},
+        {"memory lane without a mask", "No mask line was found for the data lines of U1.", ""},
+        {"buck-boost controller with four transistors and one shunt", "Q2.5 is on a switch net", ""},
+        {"buck-boost controller with four transistors and one shunt", "Q3.5 is on a switch net", ""}
+    };
+    for (size_t i = 0U; i < sizeof items / sizeof items[0]; ++i) {
+        check(run(find_case(items[i][0])->board, NULL) && a_match_says(items[i][1])
+                  && a_match_says(items[i][2]), items[i][0], "a sentence is missing");
+    }
 }
 
 /* The facts name each part of a loop, also those of a second loop. */
@@ -1359,6 +1421,8 @@ int main(int argc, char **argv)
     test_other_value();
     test_incomplete();
     test_facts();
+    test_sentences();
+    test_unconnected();
     test_crowded();
     test_not_fitted();
     test_identity();

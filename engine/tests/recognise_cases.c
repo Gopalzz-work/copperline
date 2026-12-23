@@ -953,7 +953,240 @@ const RecogniseCase recognise_circuits[] = {
      "U1|QFN|SOC|s1|0|0|0\n.1|PCIE_RX_P|input|/PCIE_RX_P\n.2|PCIE_RX_N|input|/PCIE_RX_N\n"
      ".3|GND|power_in|GND\nJ1|M2_Socket|M2\n.41|PETn0|output|/PCIE_RX_P\n"
      ".43|PETp0|output|/PCIE_RX_N\n.44|GND|passive|GND\n",
-     "pair /PCIE_RX_P;"}
+     "pair /PCIE_RX_P;"},
+    {"dual motor driver with a shunt for each bridge",
+     "U1|HTSSOP-16-1EP|DRV0033\n.1|~{SLEEP}|input|+3V3\n.2|AOUT1|output|A1\n"
+     ".3|AISEN|power_in|Net-(U1-AISEN)\n.4|AOUT2|output|A2\n.5|BOUT2|output|B2\n"
+     ".6|BISEN|power_in|Net-(U1-BISEN)\n.7|BOUT1|output|B1\n.12|VM|power_in|VMOT\n"
+     ".13|GND|power_in|GND\n.14|VINT|power_out|VINT\nR3|R_1206|0.2\n"
+     ".1||passive|Net-(U1-AISEN)\n.2||passive|GND\nR4|R_1206|0.2\n"
+     ".1||passive|Net-(U1-BISEN)\n.2||passive|GND\nC1|C_0805|10u\n.1||passive|VMOT\n"
+     ".2||passive|GND\n",
+     "sense_resistor R3;sense_resistor R4;decoupling U1;"},
+    {"motor driver with low-side pins for two shunts",
+     "U1|HTSSOP-16-1EP|DRV0054\n.1|IN1|input|M1\n.2|IN2|input|M2\n"
+     ".8|LSS_12|passive|Net-(U1-LSS_12)\n.10|OUT1|output|MA\n.11|OUT2|output|MB\n"
+     ".12|VBB|power_in|+24V\n.14|LSS_34|passive|Net-(U1-LSS_34)\n.15|OUT3|output|MC\n"
+     ".16|OUT4|output|MD\n.17|GND|power_in|GND\nR1|R_2512|0.2\n"
+     ".1||passive|Net-(U1-LSS_12)\n.2||passive|GND\nR2|R_2512|0.2\n"
+     ".1||passive|Net-(U1-LSS_34)\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;?decoupling U1;"},
+    {"buck controller with a shunt at the low transistor",
+     "U1|HTSSOP-20-1EP|LM0016\n.1|VIN|power_in|+48V\n.2|UVLO|input|UVLO\n"
+     ".3|RT/SYNC|input|RT\n.4|EN|input|EN\n.5|RAMP|passive|RAMP\n.6|AGND|power_in|GND\n"
+     ".7|SS|passive|SS\n.8|FB|input|FB\n.9|COMP|output|COMP\n.10|VOUT|input|+5V\n"
+     ".11|DEMB|input|GND\n.12|CS|input|CS\n.13|CSG|input|GND\n.14|PGND|power_in|GND\n"
+     ".15|LO|output|LO\n.16|VCC|power_out|VCC\n.17|VCCX|power_in|+5V\n.18|HB|power_in|HB\n"
+     ".19|HO|output|HO\n.20|SW|power_in|SW\nQ1|SO-8|NMOS\n.1|S|passive|SW\n.4|G|input|HO\n"
+     ".5|D|passive|+48V\nQ2|SO-8|NMOS\n.1|S|passive|CS\n.4|G|input|LO\n.5|D|passive|SW\n"
+     "R9|R_2512|10m\n.1||passive|CS\n.2||passive|GND\nL1|L_10x10|6u\n.1||passive|SW\n"
+     ".2||passive|+5V\nC1|C_1210|2.2u\n.1||passive|+48V\n.2||passive|GND\nC2|C_1210|100u\n"
+     ".1||passive|+5V\n.2||passive|GND\nC3|C_0603|1u\n.1||passive|VCC\n.2||passive|GND\n"
+     "C4|C_0603|1u\n.1||passive|HB\n.2||passive|SW\nR1|R_0402|3.74k\n.1||passive|+5V\n"
+     ".2||passive|FB\nR2|R_0402|1.21k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;sense_resistor R9;decoupling U1;"
+     "decoupling U1;decoupling U1;"},
+    {"buck-boost controller with four transistors and one shunt",
+     "U1|SSOP-24|LTC0080\n.1|SW1|input|SW1\n.2|SW2|input|SW2\n.3|TG1|output|TG1\n"
+     ".4|TG2|output|TG2\n.5|BG1|output|BG1\n.6|BG2|output|BG2\n.7|VIN|power_in|+24V\n"
+     ".8|INTVCC|power_out|INTVCC\n.9|VOSENSE|input|FB\n.10|PGND|power_in|GND\n"
+     ".11|SGND|power_in|GND\n.12|SENSE+|input|CSP\n.13|SENSE-|input|CSN\n"
+     "Q1|PowerPAK_SO-8_EP|FETA\n.1|S|passive|SW1|-1000|2000|600|600\n"
+     ".2|S|passive|SW1|0|2000|600|600\n.4|G|input|TG1|1000|2000|600|600\n"
+     ".5|D|passive|+24V|0|-1000|4000|3500\nQ2|PowerPAK_SO-8_EP|FETB\n"
+     ".1|S|passive|CSP|-1000|2000|600|600\n.2|S|passive|CSP|0|2000|600|600\n"
+     ".4|G|input|BG1|1000|2000|600|600\n.5|D|passive|SW1|0|-1000|4000|3500\n"
+     "Q3|PowerPAK_SO-8_EP|FETC\n.1|S|passive|CSP|-1000|2000|600|600\n"
+     ".2|S|passive|CSP|0|2000|600|600\n.4|G|input|BG2|1000|2000|600|600\n"
+     ".5|D|passive|SW2|0|-1000|4000|3500\nQ4|PowerPAK_SO-8_EP|FETD\n"
+     ".1|S|passive|SW2|-1000|2000|600|600\n.2|S|passive|SW2|0|2000|600|600\n"
+     ".4|G|input|TG2|1000|2000|600|600\n.5|D|passive|+12V|0|-1000|4000|3500\n"
+     "R9|R_2512|10m\n.1||passive|CSP\n.2||passive|GND\nR8|R_0402|100\n.1||passive|CSN\n"
+     ".2||passive|GND\nL1|L_10x10|4.7u\n.1||passive|SW1\n.2||passive|SW2\nC1|C_1210|22u\n"
+     ".1||passive|+24V\n.2||passive|GND\nC2|C_1210|22u\n.1||passive|+12V\n"
+     ".2||passive|GND\nC3|C_0603|4.7u\n.1||passive|INTVCC\n.2||passive|GND\n"
+     "R1|R_0402|105k\n.1||passive|+12V\n.2||passive|FB\nR2|R_0402|7.5k\n.1||passive|FB\n"
+     ".2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;gate_driver U1;gate_driver U1;"
+     "sense_resistor R9;thermal_pad Q1;thermal_pad Q2;thermal_pad Q3;thermal_pad Q4;"
+     "decoupling U1;"},
+    {"step-up controller without a pin on the switch net",
+     "U1|MSOP-8|LM0078\n.1|ISEN|input|ISEN\n.2|COMP|passive|COMP\n.3|FB|input|FB\n"
+     ".4|AGND|power_in|GND\n.5|PGND|power_in|GND\n.6|DR|output|GATE\n.7|FA/SD|input|FA\n"
+     ".8|VIN|power_in|+5V\nQ1|SOIC-8|NMOS\n.1|S|passive|ISEN\n.4|G|input|GATE\n"
+     ".5|D|passive|SW\nR3|R_2512|20m\n.1||passive|ISEN\n.2||passive|GND\nL1|L_10x10|10u\n"
+     ".1||passive|+5V\n.2||passive|SW\nD1|D_SMB|SCHOTTKY\n.1|K|passive|+12V\n"
+     ".2|A|passive|SW\nC1|C_1206|100u\n.1||passive|+5V\n.2||passive|GND\nC2|C_1206|100u\n"
+     ".1||passive|+12V\n.2||passive|GND\nR1|R_0402|60k\n.1||passive|+12V\n.2||passive|FB\n"
+     "R2|R_0402|7k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;sense_resistor R3;decoupling U1;"},
+    {"step-up controller with an output pin OUTPUT",
+     "U1|SOIC-8|PWM0043\n.1|COMP|passive|COMP\n.2|VFB|input|FB\n.3|ISENSE|input|CS\n"
+     ".4|RT/CT|passive|RTCT\n.5|GND|power_in|GND\n.6|OUTPUT|output|DRV\n"
+     ".7|VCC|power_in|+12V\n.8|VREF|power_out|VREF\nR5|R_0603|10\n.1||passive|DRV\n"
+     ".2||passive|G1\nQ1|SO-8|NMOS\n.1|S|passive|SRC\n.4|G|input|G1\n.5|D|passive|SW\n"
+     "R3|R_2512|50m\n.1||passive|SRC\n.2||passive|GND\nR6|R_0402|1k\n.1||passive|SRC\n"
+     ".2||passive|CS\nL1|L_10x10|47u\n.1||passive|+12V\n.2||passive|SW\n"
+     "D1|D_SMB|SCHOTTKY\n.1|K|passive|+48V\n.2|A|passive|SW\nC1|C_1210|22u\n"
+     ".1||passive|+12V\n.2||passive|GND\nC2|C_1210|10u\n.1||passive|+48V\n"
+     ".2||passive|GND\nR1|R_0402|180k\n.1||passive|+48V\n.2||passive|FB\nR2|R_0402|10k\n"
+     ".1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;sense_resistor R3;decoupling U1;"},
+    {"two converters beside a supply for the logic",
+     "U1|VQFN-48-1EP|TPS0017\n.10|SYS|power_out|SYS\n.4|BAT|power_in|VBATT\n"
+     ".18|VIO|power_in|+3V3\n.21|VIN_DCDC1|power_in|SYS\n.20|L1|power_out|L1\n"
+     ".19|VDCDC1|input|+1V5\n.22|VIN_DCDC2|power_in|SYS\n.23|L2|power_out|L2\n"
+     ".24|VDCDC2|input|+1V1\n.41|AGND|power_in|GND\n.30|PGND|power_in|GND\n"
+     "L1|L_2520|2.2u\n.1||passive|L1\n.2||passive|+1V5\nL2|L_2520|2.2u\n.1||passive|L2\n"
+     ".2||passive|+1V1\nC1|C_0805|10u\n.1||passive|SYS\n.2||passive|GND\nC2|C_0805|10u\n"
+     ".1||passive|+1V5\n.2||passive|GND\nC3|C_0805|10u\n.1||passive|+1V1\n"
+     ".2||passive|GND\nC4|C_0402|100n\n.1||passive|+3V3\n.2||passive|GND\nC5|C_0805|10u\n"
+     ".1||passive|VBATT\n.2||passive|GND\n",
+     "converter U1;converter U1;decoupling U1;decoupling U1;decoupling U1;"},
+    {"converter with a known supply only for the logic",
+     "U1|VQFN-48-1EP|PMU0017\n.10|MAIN|passive|SYS\n.4|CELL|passive|VBATT\n"
+     ".18|VIO|power_in|+3V3\n.21|SUPA|passive|SYS\n.20|L1|power_out|L1\n"
+     ".19|VDCDC1|input|+1V5\n.22|SUPB|passive|SYS\n.23|L2|power_out|L2\n"
+     ".24|VDCDC2|input|+1V1\n.41|AGND|power_in|GND\n.30|PGND|power_in|GND\n"
+     "L1|L_2520|2.2u\n.1||passive|L1\n.2||passive|+1V5\nL2|L_2520|2.2u\n.1||passive|L2\n"
+     ".2||passive|+1V1\nC1|C_0805|10u\n.1||passive|SYS\n.2||passive|GND\nC2|C_0805|10u\n"
+     ".1||passive|+1V5\n.2||passive|GND\nC3|C_0805|10u\n.1||passive|+1V1\n"
+     ".2||passive|GND\nC4|C_0402|100n\n.1||passive|+3V3\n.2||passive|GND\nC5|C_0805|10u\n"
+     ".1||passive|VBATT\n.2||passive|GND\n",
+     "converter U1;converter U1;decoupling U1;"},
+    {"converter in a radio with its own supply pin",
+     "U1|QFN-32-1EP|MCU\n.13|VDD|power_in|+3V3|-1750|2400|250|800\n"
+     ".15|VDDRF|power_in|+3V3|1250|2400|250|800\n"
+     ".24|VDDSD|power_in|+3V3|2400|-1750|800|250\n"
+     ".25|VLXSD|power_in|VLX|1750|-2400|250|800\n"
+     ".26|VSSSD|power_in|GND|1250|-2400|250|800\n.27|VFBSD|input|+1V4|750|-2400|250|800\n"
+     ".28|VDDA_VCAP|power_in|VCAP|250|-2400|250|800\n"
+     ".32|VDD|power_in|+3V3|-1750|-2400|250|800\n.33|VSS|power_in|GND|0|0|3400|3400\n"
+     "L1|L_0805|10u\n.1||passive|VLX\n.2||passive|+1V4\nC1|C_0402|4.7u\n.1||passive|+1V4\n"
+     ".2||passive|GND\nC2|C_0402|4.7u\n.1||passive|+3V3\n.2||passive|GND\nC3|C_0402|100n\n"
+     ".1||passive|VCAP\n.2||passive|GND\n",
+     "converter U1;thermal_pad U1;decoupling U1;decoupling U1;"},
+    {"isolated supply with four pins in one line",
+     "PS1|Converter_DCDC_SIP4|DC0505\n.1|-VIN|power_in|GND|0|0|1500|1500\n"
+     ".2|+VIN|power_in|+5V|0|2540|1500|1500\n.3|-VOUT|power_out|GNDISO|0|5080|1500|1500\n"
+     ".4|+VOUT|power_out|+5V_ISO|0|7620|1500|1500\nU1|SOIC-8_3.9x4.9mm|ADuM1201\n"
+     ".1|VDD1|power_in|+3V3|-2475|-1905|1500|600\n.2|VOA|output|RX|-2475|-635|1500|600\n"
+     ".3|VIB|input|TX|-2475|635|1500|600\n.4|GND1|power_in|GND|-2475|1905|1500|600\n"
+     ".5|GND2|power_in|GNDISO|2475|1905|1500|600\n.6|VOB|output|TXI|2475|635|1500|600\n"
+     ".7|VIA|input|RXI|2475|-635|1500|600\n.8|VDD2|power_in|+5V_ISO|2475|-1905|1500|600\n"
+     "U2|LQFP-48|MCU\n.1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n.3|PA9|bidirectional|TX\n"
+     ".4|PA10|bidirectional|RX\nU3|SOT-223|LDO\n.1|GND|power_in|GND\n"
+     ".2|VO|power_out|+3V3\n.3|VI|power_in|+5V\nU4|SOIC-8|XCVR\n.1|RO|output|RXI\n"
+     ".2|RE|input|DE\n.3|DE|input|DE\n.4|DI|input|TXI\n.5|GND|power_in|GNDISO\n"
+     ".6|A|bidirectional|A\n.7|B|bidirectional|B\n.8|VCC|power_in|+5V_ISO\n"
+     "J1|Conn_3|Conn\n.1|Pin_1|passive|A\n.2|Pin_2|passive|B\n.3|Pin_3|passive|GNDISO\n"
+     "C1|C_0402|100n\n.1||passive|+3V3\n.2||passive|GND\nC2|C_0402|100n\n"
+     ".1||passive|+5V_ISO\n.2||passive|GNDISO\nC3|C_0402|10u\n.1||passive|+5V\n"
+     ".2||passive|GND\n",
+     "isolation PS1;isolation U1;decoupling U1;decoupling U1;decoupling U2;decoupling U3;"
+     "decoupling U4;"},
+    {"isolated supply with its input at one end of the two rows",
+     "U9|DIP-14|DC-DC 5V\n.1|VIN-|power_in|GND|0|0|1500|1500\n"
+     ".7|NC|no_connect||0|15240|1500|1500\n.8|0V|power_out|GNDISO|7620|15240|1500|1500\n"
+     ".9|VOUT+|power_out|+5V_ISO|7620|12700|1500|1500\n"
+     ".11|VOUT-|power_out|VISO_N|7620|7620|1500|1500\n"
+     ".14|VIN+|power_in|+5V|7620|0|1500|1500\nU1|SOIC-8_3.9x4.9mm|ADuM1201\n"
+     ".1|VDD1|power_in|+3V3|-2475|-1905|1500|600\n.2|VOA|output|RX|-2475|-635|1500|600\n"
+     ".3|VIB|input|TX|-2475|635|1500|600\n.4|GND1|power_in|GND|-2475|1905|1500|600\n"
+     ".5|GND2|power_in|GNDISO|2475|1905|1500|600\n.6|VOB|output|TXI|2475|635|1500|600\n"
+     ".7|VIA|input|RXI|2475|-635|1500|600\n.8|VDD2|power_in|+5V_ISO|2475|-1905|1500|600\n"
+     "U2|LQFP-48|MCU\n.1|VDD|power_in|+3V3\n.2|VSS|power_in|GND\n.3|PA9|bidirectional|TX\n"
+     ".4|PA10|bidirectional|RX\nU3|SOT-223|LDO\n.1|GND|power_in|GND\n"
+     ".2|VO|power_out|+3V3\n.3|VI|power_in|+5V\nU4|SOIC-8|XCVR\n.1|RO|output|RXI\n"
+     ".2|RE|input|DE\n.3|DE|input|DE\n.4|DI|input|TXI\n.5|GND|power_in|GNDISO\n"
+     ".6|A|bidirectional|A\n.7|B|bidirectional|B\n.8|VCC|power_in|+5V_ISO\n"
+     "J1|Conn_3|Conn\n.1|Pin_1|passive|A\n.2|Pin_2|passive|B\n.3|Pin_3|passive|GNDISO\n"
+     "C1|C_0402|100n\n.1||passive|+3V3\n.2||passive|GND\nC2|C_0402|100n\n"
+     ".1||passive|+5V_ISO\n.2||passive|GNDISO\nC3|C_0402|10u\n.1||passive|+5V\n"
+     ".2||passive|GND\n",
+     "isolation U1;isolation U9;decoupling U1;decoupling U1;decoupling U2;decoupling U3;"
+     "decoupling U4;decoupling U9;"},
+    {"memory lane with another text before the pin names",
+     "U1|BGA|SOC\n.A1|DRAM_D00|bidirectional|DDR3_DQ0\n"
+     ".A2|DRAM_D01|bidirectional|DDR3_DQ1\n.A3|DRAM_D02|bidirectional|DDR3_DQ2\n"
+     ".A4|DRAM_D03|bidirectional|DDR3_DQ3\n.A5|DRAM_D04|bidirectional|DDR3_DQ4\n"
+     ".A6|DRAM_D05|bidirectional|DDR3_DQ5\n.A7|DRAM_D06|bidirectional|DDR3_DQ6\n"
+     ".A8|DRAM_D07|bidirectional|DDR3_DQ7\n.B1|DRAM_SDQS0|bidirectional|DDR3_DQS0_P\n"
+     ".B2|DRAM_SDQS0_B|bidirectional|DDR3_DQS0_N\n.B3|DRAM_DQM0|output|DDR3_DM0\n"
+     ".B4|GND|power_in|GND\n.B5|X1|passive|X1\n.B6|X2|passive|X2\n.B7|X3|passive|X3\n"
+     "U2|FBGA-96|DDR3\n.E3|DQL0|bidirectional|DDR3_DQ0\n.F7|DQL1|bidirectional|DDR3_DQ1\n"
+     ".F2|DQL2|bidirectional|DDR3_DQ2\n.F8|DQL3|bidirectional|DDR3_DQ3\n"
+     ".H3|DQL4|bidirectional|DDR3_DQ4\n.H8|DQL5|bidirectional|DDR3_DQ5\n"
+     ".G2|DQL6|bidirectional|DDR3_DQ6\n.H7|DQL7|bidirectional|DDR3_DQ7\n"
+     ".F3|DQSL|bidirectional|DDR3_DQS0_P\n.G3|~{DQSL}|bidirectional|DDR3_DQS0_N\n"
+     ".E7|DML|input|DDR3_DM0\n.A9|VSS|power_in|GND\n",
+     "memory_lane U1;pair DDR3_DQS0_P;"},
+    {"memory lane without a mask",
+     "U1|BGA|SOC\n.A1|DRAM_D00|bidirectional|DDR3_DQ0\n"
+     ".A2|DRAM_D01|bidirectional|DDR3_DQ1\n.A3|DRAM_D02|bidirectional|DDR3_DQ2\n"
+     ".A4|DRAM_D03|bidirectional|DDR3_DQ3\n.A5|DRAM_D04|bidirectional|DDR3_DQ4\n"
+     ".A6|DRAM_D05|bidirectional|DDR3_DQ5\n.A7|DRAM_D06|bidirectional|DDR3_DQ6\n"
+     ".A8|DRAM_D07|bidirectional|DDR3_DQ7\n.B1|DRAM_SDQS0|bidirectional|DDR3_DQS0_P\n"
+     ".B2|DRAM_SDQS0_B|bidirectional|DDR3_DQS0_N\n.B3|NC|no_connect|\n"
+     ".B4|GND|power_in|GND\n.B5|X1|passive|X1\n.B6|X2|passive|X2\n.B7|X3|passive|X3\n"
+     "U2|FBGA-96|DDR3\n.E3|DQL0|bidirectional|DDR3_DQ0\n.F7|DQL1|bidirectional|DDR3_DQ1\n"
+     ".F2|DQL2|bidirectional|DDR3_DQ2\n.F8|DQL3|bidirectional|DDR3_DQ3\n"
+     ".H3|DQL4|bidirectional|DDR3_DQ4\n.H8|DQL5|bidirectional|DDR3_DQ5\n"
+     ".G2|DQL6|bidirectional|DDR3_DQ6\n.H7|DQL7|bidirectional|DDR3_DQ7\n"
+     ".F3|DQSL|bidirectional|DDR3_DQS0_P\n.G3|~{DQSL}|bidirectional|DDR3_DQS0_N\n"
+     ".A9|VSS|power_in|GND\n",
+     "memory_lane U1;pair DDR3_DQS0_P;"},
+    {"three-phase driver with a sense pin at ground",
+     "U1|QFN-40|DRV0062\n.1|ISEN_U|input|SU\n.2|ISEN_V|input|SV\n.3|ISEN_W|input|GND\n"
+     ".4|VM|power_in|+24V\n.5|GND|power_in|GND\nR1|R_2512|20m\n.1||passive|SU\n"
+     ".2||passive|GND\nR2|R_2512|20m\n.1||passive|SV\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;?decoupling U1;"},
+    {"two shunts at pins with different names",
+     "U1|QFN-24|MON0063\n.1|ISENSE|input|S1\n.2|SEN|input|S2\n.4|VM|power_in|+24V\n"
+     ".5|GND|power_in|GND\nR1|R_2512|20m\n.1||passive|S1\n.2||passive|GND\nR2|R_2512|20m\n"
+     ".1||passive|S2\n.2||passive|GND\n",
+     "sense_resistor R1;sense_resistor R2;?decoupling U1;"},
+    {"buck controller with a shunt and a diode at the low transistor",
+     "U1|HTSSOP-20-1EP|LM0016\n.1|VIN|power_in|+48V\n.2|UVLO|input|UVLO\n"
+     ".3|RT/SYNC|input|RT\n.4|EN|input|EN\n.5|RAMP|passive|RAMP\n.6|AGND|power_in|GND\n"
+     ".7|SS|passive|SS\n.8|FB|input|FB\n.9|COMP|output|COMP\n.10|VOUT|input|+5V\n"
+     ".11|DEMB|input|GND\n.12|CS|input|CS\n.13|CSG|input|GND\n.14|PGND|power_in|GND\n"
+     ".15|LO|output|LO\n.16|VCC|power_out|VCC\n.17|VCCX|power_in|+5V\n.18|HB|power_in|HB\n"
+     ".19|HO|output|HO\n.20|SW|power_in|SW\nQ1|SO-8|NMOS\n.1|S|passive|SW\n.4|G|input|HO\n"
+     ".5|D|passive|+48V\nQ2|SO-8|NMOS\n.1|S|passive|CS\n.4|G|input|LO\n.5|D|passive|SW\n"
+     "R9|R_2512|10m\n.1||passive|CS\n.2||passive|GND\nL1|L_10x10|6u\n.1||passive|SW\n"
+     ".2||passive|+5V\nC1|C_1210|2.2u\n.1||passive|+48V\n.2||passive|GND\nC2|C_1210|100u\n"
+     ".1||passive|+5V\n.2||passive|GND\nC3|C_0603|1u\n.1||passive|VCC\n.2||passive|GND\n"
+     "C4|C_0603|1u\n.1||passive|HB\n.2||passive|SW\nR1|R_0402|3.74k\n.1||passive|+5V\n"
+     ".2||passive|FB\nR2|R_0402|1.21k\n.1||passive|FB\n.2||passive|GND\n"
+     "D1|D_SMB|SCHOTTKY\n.1|K|passive|SW\n.2|A|passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;sense_resistor R9;decoupling U1;"
+     "decoupling U1;decoupling U1;"},
+    {"buck controller with a part without a value at the low transistor",
+     "U1|HTSSOP-20-1EP|LM0016\n.1|VIN|power_in|+48V\n.2|UVLO|input|UVLO\n"
+     ".3|RT/SYNC|input|RT\n.4|EN|input|EN\n.5|RAMP|passive|RAMP\n.6|AGND|power_in|GND\n"
+     ".7|SS|passive|SS\n.8|FB|input|FB\n.9|COMP|output|COMP\n.10|VOUT|input|+5V\n"
+     ".11|DEMB|input|GND\n.12|CS|input|CS\n.13|CSG|input|GND\n.14|PGND|power_in|GND\n"
+     ".15|LO|output|LO\n.16|VCC|power_out|VCC\n.17|VCCX|power_in|+5V\n.18|HB|power_in|HB\n"
+     ".19|HO|output|HO\n.20|SW|power_in|SW\nQ1|SO-8|NMOS\n.1|S|passive|SW\n.4|G|input|HO\n"
+     ".5|D|passive|+48V\nQ2|SO-8|NMOS\n.1|S|passive|CS\n.4|G|input|LO\n.5|D|passive|SW\n"
+     "R9|R_2512|R\n.1||passive|CS\n.2||passive|GND\nL1|L_10x10|6u\n.1||passive|SW\n"
+     ".2||passive|+5V\nC1|C_1210|2.2u\n.1||passive|+48V\n.2||passive|GND\nC2|C_1210|100u\n"
+     ".1||passive|+5V\n.2||passive|GND\nC3|C_0603|1u\n.1||passive|VCC\n.2||passive|GND\n"
+     "C4|C_0603|1u\n.1||passive|HB\n.2||passive|SW\nR1|R_0402|3.74k\n.1||passive|+5V\n"
+     ".2||passive|FB\nR2|R_0402|1.21k\n.1||passive|FB\n.2||passive|GND\n",
+     "converter U1;gate_driver U1;gate_driver U1;decoupling U1;decoupling U1;"
+     "decoupling U1;"},
+    {"step-up controller for the voltage only",
+     "U1|SOIC-16|PWM0025\n.1|INV|input|FB\n.2|NI|input|REF5\n.5|CT|passive|CT\n"
+     ".6|RT|passive|RT\n.9|COMP|passive|COMP\n.11|OUTA|output|DRV\n.12|GND|power_in|GND\n"
+     ".15|VIN|power_in|+12V\n.16|VREF|power_out|REF5\nQ1|SO-8|NMOS\n.1|S|passive|GND\n"
+     ".4|G|input|DRV\n.5|D|passive|SW\nL1|L_10x10|47u\n.1||passive|+12V\n.2||passive|SW\n"
+     "D1|D_SMB|SCHOTTKY\n.1|K|passive|+48V\n.2|A|passive|SW\nC1|C_1210|22u\n"
+     ".1||passive|+12V\n.2||passive|GND\nC2|C_1210|10u\n.1||passive|+48V\n"
+     ".2||passive|GND\nR1|R_0402|180k\n.1||passive|+48V\n.2||passive|FB\nR2|R_0402|10k\n"
+     ".1||passive|FB\n.2||passive|GND\n",
+     "converter L1;gate_driver U1;decoupling U1;"}
 };
 const unsigned recognise_circuit_count = sizeof recognise_circuits / sizeof recognise_circuits[0];
 
@@ -1187,7 +1420,69 @@ const RecogniseCase recognise_decoys[] = {
      ".8|VDD|power_in|+12V|5400|0\nC1|C_0402|1u\n.1||passive|+12V\n.2||passive|GND\n"
      "C2|C_0402|1u\n.1||passive|+3V3\n.2||passive|GND\nC3|C_0402|1u\n.1||passive|+5V\n"
      ".2||passive|PGND\n",
-     "?isolation U1;decoupling U1;decoupling U1;decoupling U2;"}
+     "?isolation U1;decoupling U1;decoupling U1;decoupling U2;"},
+    {"a transistor against the wrong polarity before a filter is not a converter",
+     "J1|Conn_2|DC_IN\n.1|Pin_1|passive|+24V_IN\n.2|Pin_2|passive|GND\nQ1|SOIC-8|PMOS\n"
+     ".1|S|passive|+24V_F\n.4|G|input|Net-(D2-A)\n.5|D|passive|+24V_IN\n"
+     "D2|D_SOD-123|ZENER\n.1|K|passive|+24V_F\n.2|A|passive|Net-(D2-A)\nR1|R_0402|100k\n"
+     ".1||passive|Net-(D2-A)\n.2||passive|GND\nL1|L_10x10|4.7u\n.1||passive|+24V_F\n"
+     ".2||passive|+24V\nC1|C_1210|22u\n.1||passive|+24V\n.2||passive|GND\nC2|C_1210|22u\n"
+     ".1||passive|+24V\n.2||passive|GND\nD1|D_SMB|TVS\n.1|K|passive|+24V_IN\n"
+     ".2|A|passive|GND\nU1|SOT-223|LDO\n.1|GND|power_in|GND\n.2|VO|power_out|+5V\n"
+     ".3|VI|power_in|+24V\nC3|C_0603|10u\n.1||passive|+5V\n.2||passive|GND\n",
+     "protection D1;decoupling U1;"},
+    {"a valve with a diode across its coil is not a converter",
+     "J1|Conn_2|DC\n.1|Pin_1|passive|+12V\n.2|Pin_2|passive|GND\nU1|SOT-23-5|BUF\n"
+     ".1|A|input|EN\n.2|Y|output|GATE\n.3|VCC|power_in|+12V\n.4|GND|power_in|GND\n"
+     "Q1|SOT-23|NMOS\n.1|G|input|GATE\n.2|S|passive|GND\n.3|D|passive|COIL\n"
+     "L1|L_Coil|Solenoid\n.1||passive|+12V\n.2||passive|COIL\nD1|D_SMA|DIODE\n"
+     ".1|K|passive|+12V\n.2|A|passive|COIL\nC1|CP_1|100u\n.1||passive|+12V\n"
+     ".2||passive|GND\n",
+     "decoupling U1;"},
+    {"a coil between two pins of a radio is not a converter",
+     "U1|TSSOP-28|RF0010\n.1|AVDD|power_in|+3V0\n.2|AGND|power_in|GND\n"
+     ".3|RF_IN|input|RFIN\n.4|RF_OUT|output|RFOUT\n.5|AVDD|power_in|+3V0\n"
+     ".10|L1|input|Net-(U1-L1)\n.11|L2|input|Net-(U1-L2)\n.21|DVDD|power_in|+3V0\n"
+     ".22|DGND|power_in|GND\nL4|L_0603|33n\n.1||passive|Net-(U1-L1)\n"
+     ".2||passive|Net-(U1-L2)\nC1|C_0402|1u\n.1||passive|+3V0\n.2||passive|GND\n",
+     "decoupling U1;"},
+    {"a converter from analog to digital with two grounds is only possible",
+     "U1|TSSOP-20|ADC0008\n.1|VREF|passive|VREF|-2900|-2000|1500|400\n"
+     ".2|AGND|power_in|AGND|-2900|-1300|1500|400\n"
+     ".3|VCC|power_in|+5VA|-2900|-600|1500|400\n.4|VINL|input|INL|-2900|0|1500|400\n"
+     ".5|VINR|input|INR|-2900|600|1500|400\n.10|DGND|power_in|DGND|2900|2000|1500|400\n"
+     ".11|VDD|power_in|+3V3|2900|1300|1500|400\n.12|BCK|input|BCK|2900|600|1500|400\n"
+     ".13|DOUT|output|DOUT|2900|0|1500|400\nC1|C_0402|1u\n.1||passive|VREF\n"
+     ".2||passive|AGND\nC2|C_0402|1u\n.1||passive|+5VA\n.2||passive|AGND\nC3|C_0402|1u\n"
+     ".1||passive|+3V3\n.2||passive|DGND\nJ1|Conn|main\n.1|P|passive|AGND\n"
+     ".2|P|passive|DGND\n.3|P|passive|+5VA\n.4|P|passive|+3V3\n.5|P|passive|BCK\n"
+     ".6|P|passive|DOUT\n.7|P|passive|INL\n.8|P|passive|INR\n",
+     "?isolation U1;decoupling U1;decoupling U1;"},
+    {"a controller that replaces a diode is not a gate driver",
+     "J1|Conn_2|DC\n.1|Pin_1|passive|Net-(J1-Pin_1)\n.2|Pin_2|passive|GND\nD1|D_SMB|TVS\n"
+     ".1||passive|Net-(J1-Pin_1)\n.2||passive|GND\nU1|SOT-23-6|LM0070\n"
+     ".1|VCAP|passive|VCAP\n.2|GND|power_in|GND\n.3|EN|input|Net-(J1-Pin_1)\n"
+     ".4|CATHODE|input|+12V\n.5|GATE|output|GATE\n.6|ANODE|power_in|Net-(J1-Pin_1)\n"
+     "C1|C_0402|100n\n.1||passive|VCAP\n.2||passive|Net-(J1-Pin_1)\nQ1|PowerPAK|NMOS\n"
+     ".1|S|passive|Net-(J1-Pin_1)\n.4|G|input|GATE\n.5|D|passive|+12V\nC2|C_1210|47u\n"
+     ".1||passive|+12V\n.2||passive|GND\n",
+     "protection D1;"},
+    {"an amplifier that controls a transistor is not a gate driver",
+     "U1|SOT-23-5|AMP0061\n.1|OUT|output|G1\n.2|VSS|power_in|GND\n.3|IN+|input|REFV\n"
+     ".4|IN-|input|FB\n.5|VDD|power_in|+5V\nQ1|SOT-223|NMOS\n.1|G|input|G1\n"
+     ".2|D|passive|+5V\n.3|S|passive|LOAD\nR1|R_0402|10k\n.1||passive|LOAD\n"
+     ".2||passive|FB\nR2|R_0402|10k\n.1||passive|FB\n.2||passive|GND\n",
+     "?decoupling U1;"},
+    {"a transistor against the wrong polarity with its gate on ground is not a converter",
+     "J1|Conn_2|DC_IN\n.1|Pin_1|passive|+24V_IN\n.2|Pin_2|passive|GND\nQ1|SOIC-8|PMOS\n"
+     ".1|S|passive|Net-(D2-K)\n.4|G|input|GND\n.5|D|passive|+24V_IN\nD2|D_SOD-123|ZENER\n"
+     ".1|K|passive|Net-(D2-K)\n.2|A|passive|GND\nL1|L_10x10|4.7u\n.1||passive|Net-(D2-K)\n"
+     ".2||passive|+24V\nC1|C_1210|22u\n.1||passive|+24V\n.2||passive|GND\nC2|C_1210|22u\n"
+     ".1||passive|+24V\n.2||passive|GND\nD1|D_SMB|TVS\n.1|K|passive|+24V_IN\n"
+     ".2|A|passive|GND\nU1|SOT-223|LDO\n.1|GND|power_in|GND\n.2|VO|power_out|+5V\n"
+     ".3|VI|power_in|+24V\nC3|C_0603|10u\n.1||passive|+5V\n.2||passive|GND\n"
+     "C4|C_1210|10u\n.1||passive|+24V_IN\n.2||passive|GND\n",
+     "protection D1;decoupling U1;"}
 };
 const unsigned recognise_decoy_count = sizeof recognise_decoys / sizeof recognise_decoys[0];
 
@@ -1218,7 +1513,7 @@ const RecogniseObjects recognise_objects[] = {
     {"half bridge with a gate driver and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
      "S:U1.6 S:R1.1 S:R1.2 S:Q1.4 S:Q1.1 S:U1.5"},
     {"half bridge with a gate driver and a shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
-     "S:U1.4 S:R2.1 S:R2.2 S:Q2.4 S:Q2.1"},
+     "S:U1.4 S:R2.1 S:R2.2 S:Q2.4 S:Q2.1 S:R3.1 S:R3.2 S:U1.3"},
     {"half bridge with a gate driver and a shunt", CP_OBL_SENSE_OFF_PAD_STARTS,
      "S:R3.1 S:R3.2 V:U2.3 V:U2.4"},
     {"half bridge for a motor", CP_OBL_SWITCHING_LOOP_LENGTH,
@@ -1434,7 +1729,36 @@ const RecogniseObjects recognise_objects[] = {
     {"two optocouplers and a capacitor across one barrier", CP_OBL_ISOLATION_BRIDGES,
      "S:C1 S:U1 S:U2 R:EARTH R:GND"},
     {"two optocouplers with their inputs on one connector", CP_OBL_ISOLATION_CLEARANCE,
-     "S:U1 S:U2 R:GND R:IN1"}
+     "S:U1 S:U2 R:GND R:IN1"},
+    {"buck controller with a shunt at the low transistor", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:Q1.5 S:Q1.1 S:Q2.5 S:Q2.1 S:R9.1 S:R9.2 S:C1.2 V:SW"},
+    {"buck controller with a shunt at the low transistor", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.15 S:Q2.4 S:Q2.1 S:R9.1 S:R9.2 S:U1.14"},
+    {"buck-boost controller with four transistors and one shunt", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C2.1 S:Q4.5 S:Q4.1 S:Q3.5 S:Q3.1 S:R9.1 S:R9.2 S:C2.2 V:SW2"},
+    {"dual motor driver with a shunt for each bridge", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R3.1 S:R3.2 V:U1.3"},
+    {"dual motor driver with a shunt for each bridge", CP_OBL_SENSE_OFF_PAD_STARTS,
+     "S:R4.1 S:R4.2 V:U1.6"},
+    {"step-up controller without a pin on the switch net", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB A:SW A:L1"},
+    {"step-up controller with an output pin OUTPUT", CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
+     "S:FB A:SW A:L1"},
+    {"step-up controller with an output pin OUTPUT", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:U1.6 S:R5.1 S:R5.2 S:Q1.4 S:Q1.1 S:R3.1 S:R3.2 S:U1.5"},
+    {"two converters beside a supply for the logic", CP_OBL_SWITCHING_LOOP_LENGTH,
+     "S:C1.1 S:U1.21 S:U1.30 S:C1.2 V:L1"},
+    {"converter with a known supply only for the logic", CP_OBL_SWITCHING_LOOP_LENGTH,
+     NULL},
+    {"converter in a radio with its own supply pin", CP_OBL_GENERAL_PERSON_CHECK,
+     "S:U1.27 A:VLX A:L1"},
+    {"isolated supply with four pins in one line", CP_OBL_ISOLATION_CLEARANCE,
+     "S:PS1 S:U1 R:GND R:GNDISO"},
+    {"isolated supply with its input at one end of the two rows", CP_OBL_ISOLATION_CLEARANCE,
+     "S:U1 S:U9 R:GND R:GNDISO"},
+    {"memory lane with another text before the pin names", CP_OBL_IMPEDANCE_SINGLE,
+     "S:DDR3_DQ0 S:DDR3_DQ1 S:DDR3_DQ2 S:DDR3_DQ3 S:DDR3_DQ4 S:DDR3_DQ5 S:DDR3_DQ6 "
+     "S:DDR3_DQ7 S:DDR3_DM0"}
 };
 
 const unsigned recognise_objects_count =

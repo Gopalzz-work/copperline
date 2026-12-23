@@ -309,12 +309,17 @@ typedef struct {
 static bool isolator_name(const CpRcCircuit *c, uint32_t part)
 {
     return cp_rc_part_has(c, part,
-        " OPTO* ISOLAT* ISO* PHOTOCOUPLER* 1EDB* 1EDC* 1EDI* 2EDB* 2EDF* 2EDR* 2EDS* 4N2* 4N3* 6N13* ACNT* ACNW* ACPL* ADN465* ADUM* AMC110* AMC120* AMC13*"
+        " OPTO* ISOLAT* ISO* PHOTOCOUPLER* 1EDB* 1EDC* 1EDI* 2EDB* 2EDF* 2EDR* 2EDS* 4N2* 4N3* "
+        "6N13* ACNT* ACNW* ACPL* ADN465* ADUM* AMC110* AMC120* AMC13*"
         " AMC33* AQH* AQV* AQY* ASSR* CNY17* CPC1* CPC2* EL302* EL306* EL81* EL82* EL84* FOD* FODM*"
         " H11A* H11L* HCNR* HCNW* HCPL* IL300* ILD1* ILD2* ILD5* ILD6* ILD7* ILQ* LAA1* LBB1* LCA1* LCC1*"
-        " LOC11* LTV* MID400* MOC3* MOC8* MOCD* NCD57000* NCD57001* NCD5708* NCD5709* NCD572* NCD573* NCD575* NCP515* NCV515* NSI66* NSI68* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* PS2501*"
+        " LOC11* LTV* MID400* MOC3* MOC8* MOCD* NCD57000* NCD57001* NCD5708* NCD5709* NCD572* "
+        "NCD573* NCD575* NCP515* NCV515* NSI66* NSI68* NSL* PC35* PC3H* PC81* PC82* PC83* PC84* "
+        "PS2501*"
         " PS2505* PS2561* PS2701* PS2801* PS2805* PS2811* PS88* S102S* S112S* S116S* S202S* S212S*"
-        " S216S* SFH6* SI82* SI84* SI86* SI87* STGAP* TCET* TCLT* TCMT* TIL11* TLP* UCC2022* UCC2052* UCC215* UCC217* UCC2122* UCC2152* UCC2154* UCC2175* UCC2331* UCC2351* UCC53* UCC58* VO06* VO26* VO46* VO61*"
+        " S216S* SFH6* SI82* SI84* SI86* SI87* STGAP* TCET* TCLT* TCMT* TIL11* TLP* UCC2022* "
+        "UCC2052* UCC215* UCC217* UCC2122* UCC2152* UCC2154* UCC2175* UCC2331* UCC2351* UCC53* "
+        "UCC58* VO06* VO26* VO46* VO61*"
         " VOA3* VOS6* VTL5* ");
 }
 
@@ -611,17 +616,24 @@ static bool many_grounds(const CpRcCircuit *c, uint32_t part)
                   && find_grounds(c, part, grounds) > 1U);
 }
 
-/* A supply module with two ground nets, such as an isolated DC/DC converter. */
-static bool find_supply(const CpRcCircuit *c, Barrier *b)
+/* The part has the name of a supply module. */
+static bool supply_name(const CpRcCircuit *c, uint32_t part)
 {
-    CpRcPartClass type = cp_rc_class_of(c, b->part);
     char value[CP_NAME_CAP];
-    cp_rc_circuit_upper(c, cp_rc_part_of(c, b->part)->value, value);
-    bool named = (bool)(cp_rc_part_has(c, b->part, " CONVERTER* DCDC* ISOLAT* ISO* ")
-                        || cp_rc_name_contains(value, "DC-DC")
-                        || cp_rc_name_contains(value, "DC/DC"));
-    bool supply = (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER) && named
-                       && find_grounds(c, b->part, b->net) == 2U);
+    CpRcPartClass type = cp_rc_class_of(c, part);
+    cp_rc_circuit_upper(c, cp_rc_part_of(c, part)->value, value);
+    return (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
+                  && (cp_rc_part_has(c, part, " CONVERTER* DCDC* ")
+                      || cp_rc_name_contains(value, "DC-DC")
+                      || cp_rc_name_contains(value, "DC/DC")));
+}
+
+/* A supply module with two ground nets, such as an isolated DC/DC converter. Its
+ * two rows of pads do not show the two sides: all pads can be in one line, or the
+ * input can be at one end of the two rows. */
+static bool find_supply(const CpRcCircuit *c, Barrier *b, bool named)
+{
+    bool supply = (bool)(named && find_grounds(c, b->part, b->net) == 2U);
     b->named = supply;
     b->rule = supply ? SIDES_GROUNDS : b->rule;
     return supply;
@@ -682,21 +694,41 @@ static bool can_isolate(const CpRcCircuit *c, uint32_t part)
     return (bool)(find_rows(c, &b) && look_at_sides(c, &b) && (!names || ground_pins_apart(c, &b)));
 }
 
+/* True for two grounds of one circuit, such as "AGND" and "DGND" at a converter
+ * from analog to digital. They are usually connected at another place. */
+static bool split_ground(const CpRcCircuit *c, const Barrier *b)
+{
+    char name[CP_NAME_CAP];
+    for (size_t side = 0U; side < 2U; ++side) {
+        cp_rc_net_label(c, b->ground[side], name);
+        if (cp_rc_name_has(name, " AGND* DGND* SGND* PGND* GNDA* GNDD* GNDS GNDP* ")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The two rows of an optocoupler, a transformer or another isolation part. */
 static bool find_isolator(const CpRcCircuit *c, Barrier *b)
 {
     CpRcPartClass type = cp_rc_class_of(c, b->part);
+    bool isolated = (bool)((type == CP_RC_PART_IC || type == CP_RC_PART_OTHER)
+                           && cp_rc_part_has(c, b->part, " ISOLAT* ISO* "));
+    if (find_supply(c, b, supply_name(c, b->part))) {
+        return true;
+    }
     if (!find_rows(c, b) || !look_at_sides(c, b) || !grounds_apart(c, b)) {
-        return find_supply(c, b);
+        return find_supply(c, b, isolated);
     }
     uint32_t anode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_ANODE, 0U);
     uint32_t cathode = cp_rc_part_pin(c, b->part, (uint32_t)CP_RC_PIN_CATHODE, 0U);
     bool coupler = (bool)(type == CP_RC_PART_IC && anode != CP_BOARD_NONE
                           && cathode != CP_BOARD_NONE
                           && side_of(c, b, anode) == side_of(c, b, cathode));
-    b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part));
     bool grounds = (bool)(b->ground[0] != CP_BOARD_NONE && b->ground[1] != CP_BOARD_NONE);
-    b->unnamed = (bool)(!b->named && !grounds && ground_pins_apart(c, b));
+    b->named = (bool)(coupler || type == CP_RC_PART_TRANSFORMER || isolator_name(c, b->part));
+    b->unnamed = (bool)(!b->named && (grounds ? type == CP_RC_PART_IC && split_ground(c, b)
+                                              : ground_pins_apart(c, b)));
     return (bool)(b->named || b->unnamed || (grounds && type == CP_RC_PART_IC));
 }
 

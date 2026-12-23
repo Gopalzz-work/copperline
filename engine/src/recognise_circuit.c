@@ -519,8 +519,25 @@ void cp_rc_match_fact(CpRcCircuit *c, const char *text, CpRcItem a, CpRcItem b, 
 
 void cp_rc_match_missing(CpRcCircuit *c, const char *text, CpRcItem a)
 {
+    static const char more[] = "There is more that the result cannot record.";
     const CpRcItem items[3] = {a, cp_rc_item_none(), cp_rc_item_none()};
-    write_text(c, text, items, c->match->missing, (size_t)CP_RECOG_FACT_CAP);
+    char *missing = c->match->missing;
+    char line[CP_RECOG_FACT_CAP];
+    size_t used = cp_rc_name_length(missing);
+    write_text(c, text, items, line, sizeof line);
+    if (cp_rc_name_contains(missing, line)) {
+        return;
+    }
+    const char *next = used + cp_rc_name_length(line) + sizeof more + 2U < (size_t)CP_RECOG_MISSING_CAP
+        ? line : more;
+    if (used + sizeof more + 1U >= (size_t)CP_RECOG_MISSING_CAP || cp_rc_name_contains(missing, more)) {
+        return;
+    }
+    if (used > 0U) {
+        missing[used] = ' ';
+        used++;
+    }
+    (void)cp_copy(missing + used, (size_t)CP_RECOG_MISSING_CAP - used, next);
 }
 
 void cp_rc_match_possible(CpRcCircuit *c)
@@ -736,10 +753,8 @@ static bool has_roles(CpRcCircuit *c, CpOblRuleId id)
     if (rule == NULL || (roles & rule->roles) == rule->roles) {
         return true;
     }
-    if (c->match->missing[0] == '\0') {
-        cp_rc_match_missing(c, "The board has no ground net, so some obligations are not proposed.",
-                            cp_rc_item_none());
-    }
+    cp_rc_match_missing(c, "The board has no ground net, so some obligations are not proposed.",
+                        cp_rc_item_none());
     return false;
 }
 

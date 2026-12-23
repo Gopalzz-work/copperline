@@ -27,7 +27,8 @@ enum {
     CP_RECOG_SEEN = 32768, /* A power of 2, above CP_OBL_MAX_OBLIGATIONS. */
     CP_RECOG_PART_TABLE = 32768, /* Twice CP_RECOG_MAX_PARTS. */
     CP_RECOG_FACTS = 12,
-    CP_RECOG_FACT_CAP = 224
+    CP_RECOG_FACT_CAP = 224,
+    CP_RECOG_MISSING_CAP = 640 /* Several sentences. */
 };
 
 /* The order is also the order of the matches in the result. A converter is each
@@ -92,7 +93,7 @@ typedef struct {
     size_t fact_count;
     char name[CP_NAME_CAP];
     char facts[CP_RECOG_FACTS][CP_RECOG_FACT_CAP];
-    char missing[CP_RECOG_FACT_CAP];
+    char missing[CP_RECOG_MISSING_CAP];
 } CpRecogMatch;
 
 /* One part. ends are the two nets of a part with exactly two nets, or
@@ -129,7 +130,7 @@ typedef struct {
     uint32_t number;
 } CpRecogSeen;
 
-/* All results of one board: about 25 MB, so keep it in static storage. The part
+/* All results of one board: about 28 MB, so keep it in static storage. The part
  * and net tables use the record numbers of the index. */
 typedef struct {
     CpRecogMatch matches[CP_RECOG_MAX_MATCHES];

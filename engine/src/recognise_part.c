@@ -14,6 +14,9 @@ enum {
 /* 1000 ohm: the largest series resistor in a gate, sense or oscillator line. */
 #define SERIES_MAX_MICRO UINT64_C(1000000000)
 
+/* 1 ohm: the largest sense resistor. */
+#define SENSE_MAX_MICRO UINT64_C(1000000)
+
 typedef struct {
     const char *letters;
     CpRcPartClass type;
@@ -347,4 +350,12 @@ const char *cp_rc_part_class_name(CpRcPartClass type)
     };
     size_t at = (size_t)type;
     return at < sizeof names / sizeof names[0] ? names[at] : "other";
+}
+
+bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part)
+{
+    char value[CP_NAME_CAP];
+    uint64_t micro = 0U;
+    return (bool)(cp_rc_part_value(c, part, value) && cp_rc_value_ohms(value, &micro)
+                  && micro > 0U && micro <= SENSE_MAX_MICRO);
 }

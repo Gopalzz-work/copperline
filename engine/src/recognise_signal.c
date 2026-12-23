@@ -504,12 +504,12 @@ static void sort_pad(const CpRcCircuit *c, uint32_t pad, LaneTable *table)
     }
 }
 
-/* The strobe can have another text before its name than the data. Use it only if
- * no other strobe and no other data have the same number. */
-static void join_strobe(LaneTable *table, Lane *lane)
+/* The strobe or the mask can have another text before its name than the data. Use
+ * it only if no other one and no other data have the same number. */
+static void join_lines(LaneTable *table, Lane *lane, bool mask)
 {
-    Lane *found = NULL;
-    size_t strobes = 0U;
+    const Lane *found = NULL;
+    size_t count = 0U;
     size_t others = 0U;
     for (size_t i = 0U; i < table->count; ++i) {
         Lane *item = &table->lanes[i];
@@ -517,18 +517,21 @@ static void join_strobe(LaneTable *table, Lane *lane)
             continue;
         }
         others += item->bits > 0U ? 1U : 0U;
-        if (item->strobes > 0U) {
-            strobes++;
+        if (mask ? item->extra[2] != CP_BOARD_NONE : item->strobes > 0U) {
+            count++;
             found = item;
         }
     }
-    if (strobes != 1U || others != 0U || found == NULL) {
+    if (count != 1U || others != 0U || found == NULL) {
         return;
     }
-    for (size_t i = 0U; i < (size_t)LANE_EXTRA; ++i) {
-        lane->extra[i] = found->extra[i] == CP_BOARD_NONE ? lane->extra[i] : found->extra[i];
+    if (mask) {
+        lane->extra[2] = found->extra[2];
+    } else {
+        lane->extra[0] = found->extra[0];
+        lane->extra[1] = found->extra[1];
+        lane->strobes = found->strobes;
     }
-    lane->strobes = found->strobes;
     lane->crowded = (bool)(lane->crowded || found->crowded);
 }
 
@@ -608,6 +611,10 @@ static void check_lane(CpRcCircuit *c, uint32_t part, const Lane *lane, bool las
     }
     if (complete) {
         propose_lane(c, lane);
+        if (lane->extra[2] == CP_BOARD_NONE) {
+            cp_rc_match_missing(c, "No mask line was found for the data lines of $1.",
+                                cp_rc_item_part(part));
+        }
     } else {
         cp_rc_match_possible(c);
         cp_rc_match_missing(c, lane_missing(lane, partner), cp_rc_item_part(part));
@@ -626,10 +633,14 @@ static void find_lanes(CpRcCircuit *c, uint32_t part, bool last)
         sort_pad(c, fp->first_pad + i, &table);
     }
     for (size_t i = 0U; i < table.count; ++i) {
-        if (table.lanes[i].bits == (size_t)LANE_BITS && table.lanes[i].strobes == 0U) {
-            join_strobe(&table, &table.lanes[i]);
+        Lane *lane = &table.lanes[i];
+        if (lane->bits == (size_t)LANE_BITS && lane->strobes == 0U) {
+            join_lines(&table, lane, false);
         }
-        check_lane(c, part, &table.lanes[i], last);
+        if (lane->bits == (size_t)LANE_BITS && lane->extra[2] == CP_BOARD_NONE) {
+            join_lines(&table, lane, true);
+        }
+        check_lane(c, part, lane, last);
     }
 }
 

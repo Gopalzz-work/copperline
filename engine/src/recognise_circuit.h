@@ -15,6 +15,8 @@ enum {
 
 /* A net with an IC pin has this bit in the table of the pin bits. */
 #define CP_RC_CHIP UINT32_C(0x80000000)
+/* The net is a switch node of a converter. */
+#define CP_RC_SWITCHED UINT32_C(0x40000000)
 
 typedef struct {
     CpRecognition *r;
@@ -101,6 +103,8 @@ uint64_t cp_rc_pad_area(const CpRcCircuit *c, uint32_t pad);
  * none. */
 uint32_t cp_rc_nearest_capacitor(const CpRcCircuit *c, uint32_t net, uint32_t pad);
 
+/* True if the value of a resistor is above zero and at most 1 ohm. */
+bool cp_rc_low_value(const CpRcCircuit *c, uint32_t part);
 /* The first pad of the part on a ground net, or CP_BOARD_NONE. */
 uint32_t cp_rc_ground_pad(const CpRcCircuit *c, uint32_t part);
 /* True if the reference is that of a connector for each check: J1, P1, CN1,

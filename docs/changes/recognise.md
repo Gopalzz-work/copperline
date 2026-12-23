@@ -21,7 +21,7 @@ Reviewed files: `recognise*.c` and their headers. The tests and fixtures are not
 
 | Subject | Review result |
 | --- | --- |
-| Memory | No allocation. The caller has the result, about 25 MB, as a static object. Each array has a fixed size in `recognise.h`. A full array gives `limit_exceeded`, and the caller must not save the obligations. |
+| Memory | No allocation. The caller has the result, about 28 MB, as a static object. Each array has a fixed size in `recognise.h`. A full array gives `limit_exceeded`, and the caller must not save the obligations. |
 | Recursion and loops | No recursion, `goto` or function pointers. Each loop visits the pads of a part, the pads of a net, the parts, or the entries of a table with a fixed size. A search in a hash table stops after one pass. |
 | Integer safety | Record numbers and counts use `uint32_t` and are checked against the size of the array. Areas and sums of coordinates use `uint64_t`, `int64_t` or `double`. The hashes use unsigned arithmetic, which wraps by definition. |
 | Order | The merge sort of the parts and nets uses two tables of a fixed size and no recursion. Its comparison has no equal records: equal names are in the order of their record numbers. |

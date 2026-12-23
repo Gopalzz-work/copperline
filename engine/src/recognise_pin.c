@@ -125,6 +125,8 @@ static double pads_apart(const CpRcCircuit *c, uint32_t pad, uint32_t other)
 uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
 {
     const CpBoardFootprint *fp = cp_rc_part_of(c, query->part);
+    static const uint32_t measures = (uint32_t)CP_RC_PIN_SENSE | (uint32_t)CP_RC_PIN_SENSE_WEAK
+        | (uint32_t)CP_RC_PIN_FEEDBACK;
     bool placed = (bool)(query->ground || query->net != CP_BOARD_NONE);
     uint32_t best = CP_BOARD_NONE;
     unsigned best_score = 0U;
@@ -136,9 +138,10 @@ uint32_t cp_rc_best_pin(const CpRcCircuit *c, const CpRcPinQuery *query)
         if (placed && !there) {
             continue;
         }
-        /* A pin with another function can be tied to the same net. */
+        /* A pin with another function can be tied to the same net, but a pin that
+         * measures there does not carry the current. */
         unsigned score = cp_rc_pin_score(c, pad, query);
-        score = placed && score == 0U ? 1U : score;
+        score = placed && score == 0U && (cp_rc_pad_bits(c, pad) & measures) == 0U ? 1U : score;
         bool nearer = (bool)(score > 0U && score == best_score && query->beside != CP_BOARD_NONE
                              && pads_apart(c, pad, query->beside)
                                  < pads_apart(c, best, query->beside));
@@ -211,13 +214,15 @@ typedef struct {
     bool unclear; /* Two pins of the IC have the same name. */
 } Measured;
 
-/* True if a series resistor connects the net of an IC pin to the far end. */
+/* True if a series resistor connects the net of an IC pin to the far end. A
+ * second sense resistor is not such a resistor: the pin at it measures another
+ * current. */
 static bool leads_to(const CpRcCircuit *c, uint32_t net, const Measured *m)
 {
     uint32_t pads = cp_rc_net_class(c, net) == CP_RC_NET_SIGNAL ? cp_rc_net_pads(c, net) : 0U;
     for (uint32_t i = 0U; i < pads; ++i) {
         uint32_t part = cp_rc_pad_of(c, cp_rc_net_pad(c, net, i))->footprint;
-        if (part != m->part && c->r->parts[part].series
+        if (part != m->part && c->r->parts[part].series && !cp_rc_low_value(c, part)
             && cp_rc_part_across(c, part, net) == m->far) {
             return true;
         }
@@ -259,6 +264,28 @@ static bool are_pair(const char *a, const char *b)
     return (bool)(a[i] == b[i] && signs == 1U);
 }
 
+static bool is_channel_letter(char c)
+{
+    return (bool)((c >= 'A' && c <= 'D') || (c >= 'U' && c <= 'W'));
+}
+
+/* True for two names that differ in the letter of the channel, such as "AISEN"
+ * and "BISEN". They can also differ in the sign. */
+static bool other_letter(const char *a, const char *b)
+{
+    size_t letters = 0U;
+    size_t i = 0U;
+    while (a[i] != '\0' && b[i] != '\0') {
+        bool letter = (bool)(a[i] != b[i] && is_channel_letter(a[i]) && is_channel_letter(b[i]));
+        if (a[i] != b[i] && !letter && !opposite(a[i], b[i])) {
+            return false;
+        }
+        letters += letter ? 1U : 0U;
+        i++;
+    }
+    return (bool)(a[i] == b[i] && letters == 1U);
+}
+
 /* How well a pin at the far end fits the pin at the near end. 3: the inputs of
  * one channel, 2: the same number, 1: one of them has no number, 0: another
  * channel. A supply pin belongs to all channels. */
@@ -268,6 +295,9 @@ static unsigned pin_fit(const char *near, const char *far, bool sense)
     uint32_t b = name_number(far);
     if (sense && are_pair(near, far)) {
         return 3U;
+    }
+    if (sense && other_letter(near, far)) {
+        return 0U;
     }
     if (a == b) {
         return 2U;
