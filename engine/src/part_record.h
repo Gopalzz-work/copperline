@@ -244,6 +244,16 @@ bool cp_part_interchangeable(const CpPartRecord *record);
 /* Add the length and the bytes of one text. The length keeps two neighbour
  * texts apart. */
 void cp_part_digest_text(uint64_t *hash, const char *text);
+/* Add one JSON value without the member skip_member of it. The kind, the key,
+ * the text and the number of children of each node describe the value without
+ * its spaces. */
+void cp_part_digest_json(uint64_t *hash, const CpJsonTree *tree, int root,
+                         const char *skip_member);
+/* True for an empty text and for a placeholder such as TBD. It is not
+ * evidence. */
+bool cp_part_placeholder(const char *value);
+/* True for YYYY-MM-DD with a month and a day in range. */
+bool cp_part_date_ok(const char *text);
 /* True for fnv1a64: and 16 small hexadecimal digits. */
 bool cp_part_hash_ok(const char *text);
 /* Return the pad index, or CP_PART_MAX_PADS. */

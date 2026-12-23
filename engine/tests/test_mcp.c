@@ -8,6 +8,7 @@
 #include "../src/mcp_tools.h"
 #include "../src/part_resolve.h"
 #include "../src/platform/platform.h"
+#include "../src/rail.h"
 #include "../src/requirements_input.h"
 #include "../src/sink.h"
 #include "../src/text.h"
@@ -274,11 +275,29 @@ static void test_arguments(void)
         {"inspect_part", "{\"project\":\"p\",\"reference\":4}", "must be a string"},
         {"inspect_part", "{\"project\":\"p\",\"reference\":\"R1\",\"force\":true}", "no such argument"},
         {"inspect_net", "{\"project\":\"p\",\"reference\":\"R1\"}", "no such argument"},
+        {"lookup_net", "{\"project\":\"p\",\"name\":\"GND\"}", NULL},
+        {"lookup_net", "{\"project\":\"p\",\"name\":\"GND\",\"full\":true}", NULL},
+        {"lookup_net", "{\"project\":\"p\",\"name\":\"GND\",\"full\":1}", "true or false"},
+        {"lookup_net", "{\"project\":\"p\",\"name\":\"GND\",\"revision\":\"12\"}", "revision"},
+        {"lookup_net", "{\"project\":\"p\"}", "argument name is missing"},
+        {"preview_value", "{\"project\":\"p\",\"sheet\":\"s\",\"reference\":\"R1\",\"value\":\"1k\"}", NULL},
+        {"preview_value", "{\"project\":\"p\",\"sheet\":\"s\",\"reference\":\"R1\"}", "argument value is missing"},
+        {"preview_value", "{\"project\":\"p\",\"sheet\":\"../s\",\"reference\":\"R1\",\"value\":\"1k\"}", "sheet"},
+        {"preview_value", "{\"project\":\"p\",\"sheet\":\"s\",\"reference\":\"R1\",\"value\":\"1k\",\"apply\":true}", "no such argument"},
+        {"preview_block", "{\"project\":\"p\",\"sheet\":\"s\",\"reference\":\"R1\"}", NULL},
+        {"preview_block", "{\"project\":\"p\",\"reference\":\"R1\"}", "argument sheet is missing"},
         {"check_part", "{\"record\":\"r\",\"reviewed\":\"b\",\"open_symbols\":true}", NULL},
         {"check_part", "{\"record\":\"r\",\"open_symbols\":\"true\"}", "true or false"},
         {"check_part", "{\"record\":\"r\",\"reviewer\":\"me\"}", "no such argument"},
         {"check_part", "{\"record\":\"r\",\"approve\":true}", "no such argument"},
         {"check_part", "{\"record\":\"r\",\"reviewed\":\"\"}", "reviewed: it is empty"},
+        {"check_rails", "{\"model\":\"m\"}", NULL},
+        {"check_rails", "{}", "argument model is missing"},
+        {"check_rails", "{\"model\":\"m\",\"file\":\"f\"}", "no such argument"},
+        {"check_rails", "{\"model\":\"m\",\"reviewer\":\"me\"}", "no such argument"},
+        {"check_schematic", "{\"project\":\"p\",\"expectation\":\"e.json\"}", NULL},
+        {"check_schematic", "{\"project\":\"p\"}", "expectation"},
+        {"check_schematic", "{\"project\":\"p\",\"expectation\":\"e\",\"output\":\"x\"}", "no such argument"},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[{" POINT ",\"value\":5.25,\"unit\":\"V\"}]}", NULL},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[{" POINT ",\"value\":\"5\",\"unit\":\"V\"}]}", NULL},
         {"check_requirements", "{\"file\":\"f\",\"measurements\":[]}", NULL},
@@ -337,8 +356,8 @@ static void test_measurement_limit(void)
 
 static void test_tool_names(void)
 {
-    static const char *const refused[] = {"approve", "waive", "sign_off",
-        "shell", "tsx", "upgrade_preview", "install", "switch_version",
+    static const char *const refused[] = {"approve", "waive", "reject",
+        "reopen", "sign", "sign_off", "review", "shell", "tsx", "upgrade_preview", "install", "switch_version",
         "roundtrip"};
     for (size_t i = 0U; i < sizeof refused / sizeof refused[0]; ++i) {
         check(cp_mcp_tool_find(refused[i]) == NULL
@@ -348,10 +367,19 @@ static void test_tool_names(void)
         const CpMcpTool *tool = cp_mcp_tool_at(i);
         check(cp_mcp_tool_find(tool->name) == tool
               && !cp_mcp_tool_unsupported(tool->name), "tool name", tool->name);
+        /* A tool reads only. No tool adds a decision to a history. A lookup
+         * and a preview answer from memory and write no file. */
+        check(strncmp(tool->name, "inspect_", 8U) == 0
+              || strncmp(tool->name, "check_", 6U) == 0
+              || strncmp(tool->name, "lookup_", 7U) == 0
+              || strncmp(tool->name, "preview_", 8U) == 0, "tool only reads",
+              tool->name);
         for (size_t k = 0U; k < tool->parameter_count; ++k) {
             const char *name = tool->parameters[k].name;
             check(strstr(name, "approv") == NULL
                   && strstr(name, "reviewer") == NULL
+                  && strstr(name, "person") == NULL
+                  && strstr(name, "decision") == NULL
                   && strstr(name, "command") == NULL, "parameter name", name);
         }
     }
@@ -369,6 +397,7 @@ typedef union {
         CpPartWork work;
         CpPartCheck check;
     } part;
+    CpRailRun rail;
 } Storage;
 
 static Storage storage; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -400,6 +429,10 @@ static void test_operation_roots(void)
           == CP_STATUS_INPUT
           && strcmp(storage.part.check.error.reason, "unreadable_file") == 0,
           "record outside the root", "reason");
+    check(cp_rail_check_run("fixtures/rails/nominal.rails.json", inside,
+                            &storage.rail) == CP_STATUS_INPUT
+          && strcmp(storage.rail.error.error.reason, "unreadable_input") == 0,
+          "rail model outside the root", "reason");
     const CpInspectRequest project = {"fixtures/inspect-mini", NULL, NULL,
                                       inside};
     cp_context_init(&storage.inspect);
@@ -436,6 +469,8 @@ static void test_descriptions(void)
           "no input has the report schema");
     check(listed(list, "\"record\":", COPPERLINE_PART_SCHEMA "."), "description",
           "part record");
+    check(listed(list, "\"model\":", COPPERLINE_RAIL_MODEL_SCHEMA "."),
+          "description", "rail model");
     check(listed(list, "\"ok\":", "also when the result omits the report"),
           "description", "ok of an omitted report");
     check(cp_requirements_load(wrong, strlen(wrong), &document)

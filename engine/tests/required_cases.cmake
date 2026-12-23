@@ -39,6 +39,7 @@ set(CP_MANDATORY_CASES_COMMON
   installed_k1_ambiguous
   installed_invalid_input
   installed_limits
+  installed_image_size
   installed_unsupported_format
   installed_timeout
   installed_external_tool_failure
@@ -72,11 +73,36 @@ set(CP_MANDATORY_CASES_COMMON
   unit_schematic_read
   unit_schematic_random
   unit_schematic_layout
+  unit_schematic_overview
   unit_schematic_path
   installed_schematic
   installed_schematic_review
   unit_relayout
   installed_relayout
+  unit_rail
+  installed_rail_check
+  installed_upgrade_check
+  installed_schematic_check
+  installed_eval
+  unit_eval
+  unit_snapshot_compare
+  unit_expectation
+  unit_preview
+  unit_project_tx
+  unit_tx_faults
+  installed_tx
+  unit_kicad_readers
+  unit_sheet_merge
+  unit_upgrade
+  installed_upgrade
+  unit_decision
+  unit_decision_faults
+  unit_review
+  installed_review
+  unit_authority
+  unit_authority_faults
+  installed_native
+  installed_session
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}
@@ -89,7 +115,12 @@ set(CP_MANDATORY_CASES_POSIX
   installed_schematic_real_local
   installed_schematic_real_numbers
   installed_schematic_real_detail
+  installed_schematic_real_overview
   installed_relayout_real_kicad
+  installed_schematic_real_check
+  installed_eval_real_kicad
+  installed_upgrade_real_kicad
+  installed_native_real_kicad
   installed_posix_descriptors
   unit_posix_faults
 )
@@ -104,14 +135,18 @@ list(REMOVE_ITEM CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_detail installed_relayout_real_kicad)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
+  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_native_real_kicad)
 set(CP_MANDATORY_CASES_POSIX_SYNTHETIC ${CP_MANDATORY_CASES_POSIX})
 list(APPEND CP_MANDATORY_CASES_POSIX installed_real_kicad
   installed_roundtrip_real_kicad installed_roundtrip_connectivity_real_kicad
   installed_unicode_texts_real_kicad
   installed_real_part_evidence
   installed_schematic_real_kicad installed_schematic_real_local
-  installed_schematic_real_numbers installed_schematic_real_detail installed_relayout_real_kicad)
+  installed_schematic_real_numbers installed_schematic_real_detail installed_schematic_real_overview installed_relayout_real_kicad installed_schematic_real_check
+  installed_eval_real_kicad installed_upgrade_real_kicad
+  installed_native_real_kicad)
 
 # The cases of engine/parts are mandatory too.
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/CopperlineParts.cmake")

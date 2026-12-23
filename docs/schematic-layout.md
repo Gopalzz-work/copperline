@@ -6,7 +6,7 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 
 ## Plan
 
-`layouts` is optional. A sheet without an entry has the style `simple`.
+`layouts` is optional. A sheet without an entry has the style `simple`. If an entry of the plan has the style `overview`, a sheet without an entry has the style `detail`.
 
 ```json
 "layouts": [
@@ -24,9 +24,9 @@ The plan of [`copperline generate schematic`](schematic-generation.md) selects t
 | Member | Content |
 | --- | --- |
 | `sheet` | The file of the sheet without the extension |
-| `style` | `simple` or `detail`. `overview` is reserved for ticket #13 and gives `unsupported_style`. |
+| `style` | `simple`, `detail` or `overview`. For `overview`, see [schematic overview](schematic-overview.md). |
 | `paper` | Optional. The only paper that the layout can use: `A4`, `A3`, `A2`, `A1` or `A0`. Without it, Copperline uses the smallest paper that fits. The style `simple` ignores it. |
-| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The style `simple` ignores the groups. |
+| `groups` | Optional. Functional groups with a `heading`. `components` has the names of the first instance of the sheet, as in the circuit. The styles `simple` and `overview` do not draw the groups. |
 
 The plan has at most 64 layouts and 256 groups. The page is the limit for the number of components on a sheet.
 
@@ -43,6 +43,8 @@ The plan has at most 64 layouts and 256 groups. The page is the limit for the nu
 - **Repeated channels.** Equal signal paths are below each other, at most four in one column. Equal banks are next to each other. All have the same drawing and the same distance. The longest text of all channels gives the distance.
 - **Devices.** Each unit outside a signal path has a short wire and a label at each connected pin.
 - **Fields.** The reference and the value of a part in a bank are at the right of its body. The space is sufficient for the longest reference of all instances of the sheet.
+
+`overview` shows the child sheets of a sheet as functional blocks with traceable paths. It has its own rules for sections and paper. See [schematic overview](schematic-overview.md).
 
 A symbol is never turned, mirrored or made larger or smaller, so the pins and the polarity stay as in the library. The first pin of a stock resistor or capacitor is above. A bypass capacitor with pin 1 on the return net thus has the return net above. All items are on the 1.27 mm grid. A line with two sides gets two T junctions at different heights, never four wires at one point.
 
@@ -91,7 +93,7 @@ A supply net has a pin of the type `power_in` or `power_out` on any sheet, or a 
 
 ## Rules and refusals
 
-Copperline compares each detail sheet with these rules before it writes a file. No text gets smaller than 1.27 mm. A refusal has exit 2, and nothing is published.
+Copperline compares each sheet in the style `detail` or `overview` with these rules before it writes a file. No text gets smaller than 1.27 mm. A refusal has exit 2, and nothing is published.
 
 | Reason | Meaning |
 | --- | --- |

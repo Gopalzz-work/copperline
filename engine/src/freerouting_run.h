@@ -47,7 +47,7 @@ typedef struct {
     size_t log_capacity;
     CpDsnWork links;
     CpSesWork work;
-    CpSession session;
+    CpRouterSession session;
 } CpRouterStorage;
 
 /* router_ms is the time of the router process. engine_ms is all other time.

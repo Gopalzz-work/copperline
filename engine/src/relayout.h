@@ -17,6 +17,8 @@ typedef struct {
     const char *project;
     const char *sheet;
     const char *output;
+    /* NULL, or the reference of a part: only its group of blocks moves. */
+    const char *block;
     const char *locks[CP_RELAYOUT_MAX_LOCKS];
     size_t lock_count;
 } CpRelayoutRequest;
@@ -110,6 +112,9 @@ bool cp_relayout_splice(const CpMoveMap *map, const char *text, size_t length,
 /* Read a project and take its facts. */
 bool cp_relayout_read(CpRelayout *run, const CpReadSource *source,
                       CpRelayoutFacts *facts);
+/* True when the reader finds the element at its new place. */
+bool cp_relayout_placed(const CpReadProject *p, const CpReadSheet *file,
+                        const CpMoveElement *e);
 /* Compare the project that was read last with the source and the shifts. */
 bool cp_relayout_compare(CpRelayout *run);
 

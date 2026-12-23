@@ -117,6 +117,14 @@ modes=(
   schematic-manifest
   schematic-sheet
   relayout-sheet
+  rail-model
+  netlist-xml
+  rules-json
+  expectation
+  sheet-marks
+  sheet-merge
+  review-json
+  decision-json
 )
 # The modes of engine/parts have their own number in the result.
 parts_modes="$(cmake -DLIST=fuzz-modes -P .github/checks/parts.cmake)"

@@ -6,7 +6,7 @@
 - Parts can share a command, such as `inspect`, if each of them states which arguments it accepts.
 - Each registered test starts with an empty work directory that no other test uses.
 - `engine/coverage/<part>.json` has the coverage thresholds of a part.
-- The usage error of `main.c` also names each new command of a part. For this, the recovery text of an error can have 4,095 bytes and not 511.
+- The usage error of `main.c` also names each new command of a part, in the short form of the other commands. For this, the recovery text of an error can have 4,095 bytes and not 511.
 - All programs link the math library on Linux and macOS.
 
 ## Changed

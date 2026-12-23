@@ -38,7 +38,7 @@ static double distance(CpBoardPoint left, CpBoardPoint right)
 
 /* A second, simple look at the sensitive net: each locked track must be in the
  * session, whole or in parts, and nothing else of that net. */
-static void check_accepted(const CpDsnJob *job, const CpSession *session)
+static void check_accepted(const CpDsnJob *job, const CpRouterSession *session)
 {
     double limit = 4.0 * (double)CP_DSN_TOLERANCE_NM * (double)CP_DSN_TOLERANCE_NM;
     for (uint32_t i = 0U; i < session->wire_count; ++i) {
@@ -72,7 +72,7 @@ static void check_accepted(const CpDsnJob *job, const CpSession *session)
 int cp_fuzz_router_session(const CpFuzzInput *input, unsigned *sink)
 {
     CpDsnJob job = test_job();
-    CpSession session = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
+    CpRouterSession session = {wires, SES_CAP, 0U, vias, SES_CAP, 0U,
                          components, SES_CAP, 0U, 0U};
     CpSesWork work = {items, order, ITEM_CAP, open_nets, SES_CAP};
     CpSesResult result;
