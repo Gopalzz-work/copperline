@@ -1,5 +1,5 @@
 #include "schem_arrange.h"
-#include "schem_layout_path.h"
+#include "schem_layout_flow.h"
 #include "text.h"
 
 /* The detail style. The sheet has functional sections with a heading in the
@@ -352,7 +352,7 @@ static void add_units(Detail *t, size_t component)
     const size_t part = t->design->components[component].part;
     for (unsigned u = 1U; u <= t->design->parts[part].unit_count; ++u) {
         if (!t->unit_done[component][u]) {
-            cp_path_add_unit(&t->paths, component, u);
+            cp_flow_add_unit(&t->paths, component, u);
         }
     }
 }
@@ -370,7 +370,7 @@ static void find_paths(Detail *t)
         }
     }
     load_parts(t);
-    cp_path_mark_feedback(paths, &t->bank);
+    cp_flow_entries(paths);
     cp_bank_columns(&t->bank, t->design, t->rails);
     for (size_t column = 0U; column < t->bank.column_count;
          column += cp_bank_set_size(&t->bank, column)) {
@@ -845,7 +845,7 @@ static bool put_detail(Detail *t, const CpSchematic *design, size_t sheet, // NO
     t->paths.max_stages = max_stages;
     cp_layout_start(layout, 0U);
     find_rails(t);
-    cp_path_start(&t->paths);
+    cp_flow_start(&t->paths);
     find_order(t);
     find_roles(t);
     return (bool)(put_title(t) && put_sections(t)

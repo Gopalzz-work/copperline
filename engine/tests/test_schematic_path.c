@@ -430,6 +430,108 @@ static void test_wide_banks(void)
                       && wires_of(JOINT) == 1U), "path of the output");
 }
 
+/* An output with a filter and a load that are not next to each other. The port is
+ * at the first name of the net, and the other column keeps its name. */
+static void test_split_output(void)
+{
+    static const char *const ends[] = {"F1 V5", "F1 GND"};
+    for (size_t i = 0U; i < 2U; ++i) {
+        const Part parts[] = {
+            {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+            {"R1", "r", "OUT1 F1"}, {"C1", "c", ends[i]},
+            {"R2", "r", "F1 GND"}, {"R3", "r", "OUT1 GND"},
+            {"U1", "amp", "OUT1 OUT1 IN1 GND GND X X V5"},
+            {NULL, NULL, NULL}};
+        (void)draw("output with a filter and a load", parts, "");
+        check_cond((bool)(comes_in("IN1") && goes_out("OUT1")
+                          && wires_of(JOINT) == 1U), "path of the output");
+    }
+}
+
+/* The pin numbers of a resistor do not give the direction. */
+static void test_turned_parts(void)
+{
+    static const char *const input[] = {"IN1 F1", "F1 IN1"};
+    static const char *const upper[] = {"OUT1 FB1", "FB1 OUT1"};
+    static const char *const lower[] = {"FB1 GND", "GND FB1"};
+    for (size_t i = 0U; i < 8U; ++i) {
+        const Part parts[] = {
+            {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+            {"R1", "r", input[i % 2U]}, {"C1", "c", "F1 GND"},
+            {"R2", "r", upper[i / 2U % 2U]}, {"R3", "r", lower[i / 4U]},
+            {"U1", "amp", "OUT1 FB1 F1 GND GND X X V5"},
+            {NULL, NULL, NULL}};
+        (void)draw("turned parts", parts, "");
+        check_cond((bool)(comes_in("IN1") && goes_out("OUT1")
+                          && wires_of(JOINT) == 2U), "one path");
+        check_cond((bool)(unit_of("R1", 1U)->x < unit_of("U1", 1U)->x
+            && unit_of("R2", 1U)->x > unit_of("U1", 1U)->x), "order");
+    }
+}
+
+/* The capacitors share the return net, but the signal joins the columns. */
+static void test_two_poles(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+        {"R1", "r", "IN1 F"}, {"C1", "c", "F GND"},
+        {"R2", "r", "F G"}, {"C2", "c", "G GND"},
+        {"U1", "amp", "OUT1 OUT1 G GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("filter with two poles", parts, "");
+    size_t names = 0U;
+    for (size_t i = 0U; i < harness.layout.label_count; ++i) {
+        names += same_net(harness.layout.labels[i].net, "F") ? 1U : 0U;
+    }
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT1") && names == 1U
+                      && wires_of(JOINT) == 1U), "one connected path");
+}
+
+/* A feedback over two amplifiers, and a network with a bridge. */
+static void test_long_feedback(void)
+{
+    static const Part loop[] = {
+        {"J1", "h", "IN1 OUT2 REF V5 GND - - -"},
+        {"R1", "r", "OUT2 N1"}, {"R2", "r", "IN1 N1"},
+        {"R3", "r", "O1 N2"}, {"C1", "c", "N2 GND"},
+        {"U1", "amp", "O1 N1 REF GND N2 OUT2 OUT2 V5"},
+        {NULL, NULL, NULL}};
+    static const Part bridge[] = {
+        {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+        {"R1", "r", "OUT1 A"}, {"C1", "c", "A GND"}, {"R2", "r", "A B"},
+        {"C2", "c", "B GND"}, {"R3", "r", "OUT1 B"},
+        {"U1", "amp", "OUT1 B IN1 GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("feedback over two amplifiers", loop, "");
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT2")
+        && wires_of(JOINT) == 3U
+        && unit_of("U1", 1U)->x < unit_of("U1", 2U)->x), "input first");
+    (void)draw("feedback with a bridge", bridge, "");
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT1")), "network last");
+}
+
+/* The input goes through its pull resistor and capacitor to the unit. A divider
+ * is not an input. */
+static void test_shunt(void)
+{
+    static const Part shunt[] = {
+        {"J1", "h", "IN1 OUT1 V5 GND - - - -"},
+        {"R1", "r", "IN1 GND"}, {"C1", "c", "IN1 GND"},
+        {"U1", "amp", "OUT1 OUT1 IN1 GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    static const Part divider[] = {
+        {"J1", "h", "VR OUT1 V5 GND - - - -"},
+        {"R1", "r", "VR V5"}, {"R2", "r", "VR GND"}, {"C1", "c", "VR GND"},
+        {"U1", "amp", "OUT1 OUT1 VR GND GND X X V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("parts from an input to a supply", shunt, "");
+    check_cond((bool)(comes_in("IN1") && goes_out("OUT1")
+                      && wires_of(JOINT) == 1U), "input through the parts");
+    (void)draw("divider before an amplifier", divider, "");
+    check_cond((bool)(port_at("VR", LEFT).x == 0 && goes_out("OUT1")
+                      && wires_of(JOINT) == 1U), "divider as the source");
+}
+
 /* The ports of two adjacent pins have names of different length. */
 static void test_name_length(void)
 {
@@ -472,6 +574,24 @@ static void test_rows(void)
         && unit_of("R4", 1U)->y == unit_of("R3", 1U)->y + step),
         "four channels below each other");
     check_cond((bool)(unit_of("R5", 1U)->x != x), "a new column for the fifth");
+}
+
+/* Followers and comparators have the same parts, but not the same function. */
+static void test_functions(void)
+{
+    static const Part parts[] = {
+        {"J1", "h", "IN1 IN2 IN3 REF V5 GND - -"},
+        {"J2", "h", "O1 O2 O3 P1 P2 P3 V5 GND"},
+        {"U1", "amp", "O1 O1 IN1 GND REF P1 X1 V5"},
+        {"U2", "amp", "O2 O2 IN2 GND REF P2 X2 V5"},
+        {"U3", "amp", "O3 O3 IN3 GND REF P3 X3 V5"},
+        {NULL, NULL, NULL}};
+    (void)draw("followers and comparators", parts, "");
+    for (unsigned u = 1U; u <= 2U; ++u) {
+        check_cond((bool)(unit_of("U1", u)->x == unit_of("U2", u)->x
+                          && unit_of("U1", u)->x == unit_of("U3", u)->x),
+                   "one column for each function");
+    }
 }
 
 /* A path stays in its group of the plan. */
@@ -538,6 +658,127 @@ static void test_small_paper(void)
                       && !has_text("Signal paths")), "no paths");
 }
 
+/* Random circuits */
+
+enum { RANDOM_PARTS = 14, RANDOM_NETS = 9, RANDOM_PORTS = 6, ROUNDS = 400 };
+
+static unsigned seed;
+
+static unsigned pick(unsigned count)
+{
+    seed = seed * 1103515245U + 12345U;
+    return (seed >> 16U) % count;
+}
+
+/* A supply, or one of the nets. */
+static const char *pick_net(void)
+{
+    static const char *const nets[RANDOM_NETS + 2] = {"N0", "N1", "NET_2",
+        "N3", "NET_NUMBER_4", "N5", "N6", "N7", "N8", "GND", "V5"};
+    const unsigned at = pick((unsigned)RANDOM_NETS + 4U);
+    return nets[at < (unsigned)RANDOM_NETS + 2U ? at
+                                                : (unsigned)RANDOM_NETS];
+}
+
+static void make_amplifier(char *nets, size_t cap)
+{
+    const char *const out[2] = {pick_net(), pick_net()};
+    const bool follows[2] = {(bool)(pick(3U) == 0U), (bool)(pick(3U) == 0U)};
+    (void)snprintf(nets, cap, "%s %s %s GND %s %s %s V5", out[0],
+                   follows[0] ? out[0] : pick_net(), pick_net(), pick_net(),
+                   follows[1] ? out[1] : pick_net(), out[1]);
+}
+
+static void make_passive(char *nets, size_t cap)
+{
+    const char *const first = pick_net();
+    const char *second = pick_net();
+    while (strcmp(first, second) == 0) {
+        second = pick_net();
+    }
+    (void)snprintf(nets, cap, "%s %s", first, second);
+}
+
+/* The first nets can be ports. */
+static void make_ports(char *nets, size_t cap)
+{
+    static const char *const names[RANDOM_PORTS] = {"N0", "N1", "NET_2", "N3",
+                                                    "NET_NUMBER_4", "N5"};
+    (void)snprintf(nets, cap, "V5 GND");
+    for (size_t i = 0U; i < (size_t)RANDOM_PORTS; ++i) {
+        (void)snprintf(&nets[strlen(nets)], cap - strlen(nets), " %s",
+                       pick(2U) == 0U ? "-" : names[i]);
+    }
+}
+
+static bool on_output(const Part *parts, const char *net)
+{
+    bool found = false;
+    for (size_t i = 0U; parts[i].name != NULL; ++i) {
+        char nets[8][32];
+        if (strcmp(parts[i].part, "amp") == 0
+            && sscanf(parts[i].nets, "%31s %31s %31s %31s %31s %31s %31s",
+                      nets[0], nets[1], nets[2], nets[3], nets[4], nets[5],
+                      nets[6]) == 7) {
+            found = (bool)(found || strcmp(nets[0], net) == 0
+                           || strcmp(nets[6], net) == 0);
+        }
+    }
+    return found;
+}
+
+/* No output comes in at the left end of a path. */
+static bool outputs_leave(const Part *parts)
+{
+    const CpLayout *l = &harness.layout;
+    for (size_t i = 0U; i < l->label_count; ++i) {
+        const char *net = harness.design.nets[l->labels[i].net].name;
+        if (l->labels[i].port && on_output(parts, net)
+            && port_at(net, LEFT).x > 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Each circuit gives a drawing that keeps its nets, for each order of the pins
+ * and each place of the ports. */
+static void test_random(unsigned first, unsigned rounds) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    static char texts[RANDOM_PARTS][2][160];
+    size_t joints = 0U;
+    for (unsigned round = first; round - first < rounds; ++round) {
+        Part parts[RANDOM_PARTS + 1];
+        (void)memset(parts, 0, sizeof parts);
+        seed = round * 7919U + 1U;
+        const size_t amplifiers = 1U + pick(3U);
+        const size_t count = 1U + amplifiers + 2U
+            + pick((unsigned)RANDOM_PARTS - 2U - (unsigned)amplifiers);
+        for (size_t i = 0U; i < count; ++i) {
+            const char *kind = i == 0U ? "h" : i <= amplifiers ? "amp"
+                : pick(3U) == 0U ? "c" : "r";
+            (void)snprintf(texts[i][0], sizeof texts[i][0], "%s%zu",
+                i == 0U ? "J" : i <= amplifiers ? "U" : "R", i + 1U);
+            if (i == 0U) {
+                make_ports(texts[i][1], sizeof texts[i][1]);
+            } else if (i <= amplifiers) {
+                make_amplifier(texts[i][1], sizeof texts[i][1]);
+            } else {
+                make_passive(texts[i][1], sizeof texts[i][1]);
+            }
+            const Part part = {texts[i][0], kind, texts[i][1]};
+            parts[i] = part;
+        }
+        char name[32];
+        (void)snprintf(name, sizeof name, "random circuit %u", round);
+        (void)draw(name, parts, "");
+        check_cond(outputs_leave(parts), "output at the left end");
+        joints += wires_of(JOINT);
+    }
+    circuit_name = "random circuits";
+    check_cond((bool)(joints > (size_t)rounds / 2U), "joints");
+}
+
 /* The heading names the supply pins only if they are there. */
 static void test_supply_heading(void)
 {
@@ -559,8 +800,15 @@ static void test_supply_heading(void)
                "heading without supply pins");
 }
 
-int main(void)
+/* The arguments are the first random circuit and the number of circuits. */
+int main(int argc, char **argv)
 {
+    unsigned first = 0U;
+    unsigned rounds = (unsigned)ROUNDS;
+    if (argc == 3 && (sscanf(argv[1], "%u", &first) != 1
+                      || sscanf(argv[2], "%u", &rounds) != 1)) {
+        return 2;
+    }
     harness_vertical = true;
     test_shared_port();
     test_gain();
@@ -568,11 +816,18 @@ int main(void)
     test_inputs();
     test_driven_port();
     test_wide_banks();
+    test_split_output();
+    test_turned_parts();
+    test_two_poles();
+    test_long_feedback();
+    test_shunt();
     test_name_length();
     test_rows();
+    test_functions();
     test_group();
     test_small_paper();
     test_supply_heading();
+    test_random(first, rounds);
     (void)printf("schematic path: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

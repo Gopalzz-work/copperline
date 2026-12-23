@@ -100,6 +100,7 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_detail.c
   engine/src/schem_layout_bank.c
+  engine/src/schem_layout_flow.c
   engine/src/schem_layout_path.c
   engine/src/schem_layout_check.c
   engine/src/schem_write.c

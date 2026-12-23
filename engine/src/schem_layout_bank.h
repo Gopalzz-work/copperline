@@ -8,6 +8,10 @@
  * Columns next to each other join their equal nets with a wire. Symbols are
  * never turned, so the pin order of the circuit gives the direction. */
 
+/* The owner part of the label at the left side, and of the label at the right side
+ * of a net that goes through the bank. */
+enum { CP_BANK_LABEL_LEFT = 1, CP_BANK_LABEL_THROUGH = 2 };
+
 /* top and bottom are local nets, or CP_SCHEM_NONE for an open pin. */
 typedef struct {
     size_t component;
@@ -33,13 +37,14 @@ typedef struct {
     int64_t right;
 } CpBankColumn;
 
-/* late is true for a part that does not start a bank if another part can, for
- * example a feedback part. The caller sets it after cp_bank_join. */
+/* entries has the net where the signal comes into each set, or CP_SCHEM_NONE. Its
+ * index is the set. The caller changes it after cp_bank_join, and the bank then
+ * starts with a column that has this net. */
 typedef struct {
     size_t sheet;
     CpBankPart parts[CP_CIRCUIT_MAX_COMPONENTS];
     size_t part_count;
-    bool late[CP_CIRCUIT_MAX_COMPONENTS];
+    int entries[CP_CIRCUIT_MAX_COMPONENTS];
     size_t order[CP_CIRCUIT_MAX_COMPONENTS];
     CpBankColumn columns[CP_CIRCUIT_MAX_COMPONENTS];
     size_t column_count;
@@ -47,16 +52,16 @@ typedef struct {
 
 /* The columns from first are one bank. equal is true for a row of single equal
  * columns. shape is that of the first column, and signature that of the bank.
- * entry puts the label of the upper net of the first column at the left side,
- * where the signal comes in. through gives this net a label at the right side
- * too, where it goes out again. */
+ * entry is the net with a label at the left side of the first column, where the
+ * signal comes in, or CP_SCHEM_NONE. through gives this net a label at the right
+ * side too, where it goes out again. */
 typedef struct {
     size_t first;
     size_t count;
     uint64_t signature;
     uint64_t shape;
     bool equal;
-    bool entry;
+    int entry;
     bool through;
 } CpBankRange;
 
@@ -79,14 +84,10 @@ CpBankRange cp_bank_whole(const CpBankSet *set, const CpSchematic *design,
                           const bool *rails, size_t column);
 /* The columns of the set that starts at this column. */
 size_t cp_bank_set_size(const CpBankSet *set, size_t column);
-/* The signal at the upper left end of a bank, or CP_SCHEM_NONE. */
-int cp_bank_entry(const CpBankSet *set, const CpBankRange *range,
-                  const CpSchematic *design, const bool *rails);
 /* True if the bank has this net. */
 bool cp_bank_has(const CpBankSet *set, const CpBankRange *range, int net);
-/* True if this net is below a part of the bank, so the signal comes out there.
- * A net that is only at upper ends goes in. */
-bool cp_bank_gives(const CpBankSet *set, const CpBankRange *range, int net);
+/* True if the first column has this net, so that it can be the entry. */
+bool cp_bank_starts(const CpBankSet *set, const CpBankRange *range, int net);
 /* Find the space for the texts of each column. Equal banks get equal space, so
  * that all channels have the same drawing. */
 void cp_bank_measure(CpBankSet *set, const CpBankRange *ranges, size_t count,

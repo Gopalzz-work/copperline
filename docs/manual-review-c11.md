@@ -164,9 +164,9 @@ This section records the additions of ticket #14. It does not claim approval.
 
 | Item | Inventory after ticket #14 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 87 | 71 before ticket #14 plus 16: `engine/src/schem_arrange.c`, `schem_body.c`, `schem_layout_bank.c`, `schem_layout_check.c`, `schem_layout_detail.c`, `schem_layout_path.c`, `schem_layout_plan.c`, `schem_layout_simple.c`, `relayout_blocks.c`, `relayout_cli.c`, `relayout_files.c`, `relayout_groups.c`, `relayout_map.c`, `relayout_place.c`, `relayout_report.c` and `relayout_run.c`. |
-| Headers | 61 | 54 before ticket #14 plus 7: `schem_arrange.h`, `schem_layout_bank.h`, `schem_layout_parts.h`, `schem_layout_path.h`, `relayout.h`, `relayout_blocks.h` and `relayout_map.h`. |
-| Owned static and coverage sources | 86 | `platform/win32.c` stays in the Windows MSVC job. |
+| Owned production C sources | 88 | 71 before ticket #14 plus 17: `engine/src/schem_arrange.c`, `schem_body.c`, `schem_layout_bank.c`, `schem_layout_check.c`, `schem_layout_detail.c`, `schem_layout_flow.c`, `schem_layout_path.c`, `schem_layout_plan.c`, `schem_layout_simple.c`, `relayout_blocks.c`, `relayout_cli.c`, `relayout_files.c`, `relayout_groups.c`, `relayout_map.c`, `relayout_place.c`, `relayout_report.c` and `relayout_run.c`. |
+| Headers | 62 | 54 before ticket #14 plus 8: `schem_arrange.h`, `schem_layout_bank.h`, `schem_layout_flow.h`, `schem_layout_parts.h`, `schem_layout_path.h`, `relayout.h`, `relayout_blocks.h` and `relayout_map.h`. |
+| Owned static and coverage sources | 87 | `platform/win32.c` stays in the Windows MSVC job. |
 
 - **Separate proof:** `schem_layout_check.c` compares the finished drawing with the rules and uses no rule of the placement. For a layout change, the sheet reader of ticket #12 finds the nets of the source and of the copy again. `relayout_map.c` finds the bytes of the coordinates, and each other byte must be equal.
 - **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The search for groups compares each block with each other block and with at most 256 headings.

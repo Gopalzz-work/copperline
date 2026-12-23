@@ -65,8 +65,11 @@ typedef struct {
     size_t unit_count;
     CpPathPin pins[CP_SCHEM_MAX_SYMBOL_PINS];
     size_t pin_count;
-    /* For each local net: true if an output pin on the sheet gives it. */
+    /* For each local net: true if an output pin on the sheet gives it, or if an
+     * input pin takes it. reached is for the search of a feedback. */
     bool driven[CP_SCHEM_MAX_LOCAL_NETS];
+    bool taken[CP_SCHEM_MAX_LOCAL_NETS];
+    bool reached[CP_SCHEM_MAX_LOCAL_NETS];
     /* The result. A range or a unit of a path is used. */
     bool range_used[CP_CIRCUIT_MAX_COMPONENTS];
     CpPath paths[CP_LAYOUT_MAX_ITEMS];
@@ -78,13 +81,6 @@ typedef struct {
     CpLayout trial;
 } CpPathSet;
 
-/* Give design, sheet and rails first. This finds the nets with an output. */
-void cp_path_start(CpPathSet *set);
-/* Add one unit. A unit without space in the lists stays free. */
-void cp_path_add_unit(CpPathSet *set, size_t component, unsigned unit);
-/* A part from an output of a unit back to an input of the same unit does not
- * start a bank. Use this after cp_bank_join and before cp_bank_columns. */
-void cp_path_mark_feedback(const CpPathSet *set, CpBankSet *bank);
 /* Find the paths of the ranges and units. A drawing that does not obey the
  * rules is not a path, and its parts stay free. Equal paths come one after the
  * other. */
