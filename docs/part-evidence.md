@@ -215,7 +215,7 @@ The footprint property and the footprint filters of the symbol give `package_fit
 | --- | --- |
 | `pads` | The pad numbers of the footprint and the record are the same. |
 | `pitch` | The smallest distance between two terminals in one row or column agrees within 0.01 mm. |
-| `body` | The fabrication outline agrees within 0.15 mm on each side. Some KiCad outlines, for example SOT-223, are the maximum body and not the nominal body. If the package drawing gives limits, `body_mm` can be the maximum. Say so in `evidence`. Then a [comparison with an import](datasheets-md.md) reports the body as a difference, because the import reads the nominal body. |
+| `body` | The fabrication outline agrees within 0.15 mm on each side. Some KiCad outlines, for example SOT-223, are the maximum body and not the nominal body. If the package drawing gives limits, `body_mm` can be the maximum. Say so in `evidence`. Then a [comparison with an import](datasheets-md.md) does not confirm the body, because the import reads only the nominal body. |
 | `pad_order` | For `counterclockwise`, the pads go around the package in number order. For `two_terminal`, pad 1 is on the left. For `other`, the order is not checked. |
 | `exposed_pad` | A heat sink pad must be an exposed pad in the record. A stated exposed pad must be the largest pad. An exposed pad must have a number. If the record states no exposed pad and a numbered pad between the terminals is larger than each terminal at the edge, the state is `not_checked`. |
 
