@@ -1547,6 +1547,31 @@ bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name)
         && faccessat(parent->fd, name, W_OK, 0) == 0);
 }
 
+CpDirResult cp_platform_lock_at(const CpDirRef *dir, const char *name,
+                                CpPlatformFile *lock)
+{
+    if (dir == NULL || dir->fd < 0 || lock == NULL || !posix_name_ok(name)) {
+        return CP_DIR_ERROR;
+    }
+    const int fd = openat(dir->fd, name,
+        O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC,
+        S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
+    if (fd < 0) {
+        return CP_DIR_ERROR;
+    }
+    struct flock range = {0};
+    range.l_type = F_WRLCK;
+    range.l_whence = SEEK_SET;
+    if (fcntl(fd, F_SETLK, &range) == -1) {
+        const int reason = errno;
+        close_quiet(fd);
+        return reason == EACCES || reason == EAGAIN ? CP_DIR_EXISTS
+                                                    : CP_DIR_ERROR;
+    }
+    *lock = (CpPlatformFile){fd, NULL, false, {0}};
+    return CP_DIR_OK;
+}
+
 bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)
 {
     return (bool)(parent != NULL && parent->fd >= 0 && posix_name_ok(name)

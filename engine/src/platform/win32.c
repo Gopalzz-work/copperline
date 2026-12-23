@@ -1649,6 +1649,7 @@ static const NTSTATUS WinStatusCollision = (NTSTATUS)0xC0000035L;
 static const NTSTATUS WinStatusNameNotFound = (NTSTATUS)0xC0000034L;
 static const NTSTATUS WinStatusPathNotFound = (NTSTATUS)0xC000003AL;
 static const NTSTATUS WinStatusNameInvalid = (NTSTATUS)0xC0000033L;
+static const NTSTATUS WinStatusSharingViolation = (NTSTATUS)0xC0000043L;
 
 static bool win_name_ok(const char *name)
 {
@@ -1910,9 +1911,12 @@ typedef union {
     BYTE bytes[WIN_LIST_BUF];
 } WinListBuffer;
 
-static int win_list_fetch(HANDLE dir, WinListBuffer *buffer)
+/* The position of a list stays in the handle, so the first call starts the list
+ * again. Without this, a second list of one handle has no entry. */
+static int win_list_fetch(HANDLE dir, WinListBuffer *buffer, bool first)
 {
-    if (GetFileInformationByHandleEx(dir, FileIdBothDirectoryInfo,
+    if (GetFileInformationByHandleEx(dir,
+            first ? FileIdBothDirectoryRestartInfo : FileIdBothDirectoryInfo,
             buffer->bytes, (DWORD)sizeof buffer->bytes) != 0) {
         return 1;
     }
@@ -1977,7 +1981,7 @@ static CpScanStatus win_collect_names_at(HANDLE dir,
     WinListBuffer buffer;
     for (unsigned batch = 0U; batch < (unsigned)CP_MAX_SCAN_ENTRIES + 2U;
          ++batch) {
-        int fetched = win_list_fetch(dir, &buffer);
+        int fetched = win_list_fetch(dir, &buffer, (bool)(batch == 0U));
         if (fetched < 0) {
             cp_name_scan_fail(scan);
             return CP_SCAN_ERROR;
@@ -2392,6 +2396,29 @@ bool cp_platform_file_writable_at(const CpDirRef *parent, const char *name)
         return false;
     }
     return (bool)(CloseHandle(handle) != 0);
+}
+
+/* No other process can open the file while this handle is open. */
+CpDirResult cp_platform_lock_at(const CpDirRef *dir, const char *name,
+                                CpPlatformFile *lock)
+{
+    wchar_t wname[CP_NAME_CAP];
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    if (dir == NULL || dir->handle == NULL || lock == NULL
+        || !win_wide_name(name, wname)) {
+        return CP_DIR_ERROR;
+    }
+    const NTSTATUS status = win_relative_open_ex(dir->handle, wname,
+        FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+        (ULONG)FILE_ATTRIBUTE_NORMAL, 0U, FILE_OPEN_IF,
+        FILE_OPEN_REPARSE_POINT | FILE_NON_DIRECTORY_FILE
+            | FILE_SYNCHRONOUS_IO_NONALERT, &handle);
+    if (!NT_SUCCESS(status)) {
+        return status == WinStatusSharingViolation ? CP_DIR_EXISTS
+                                                   : CP_DIR_ERROR;
+    }
+    *lock = (CpPlatformFile){-1, handle, false, {0}};
+    return CP_DIR_OK;
 }
 
 bool cp_platform_rmdir_at(const CpDirRef *parent, const char *name)

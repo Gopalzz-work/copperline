@@ -6,7 +6,7 @@
 
 #define STATE_SUFFIX ".copperline"
 #define PREPARE_PREFIX "prepare-"
-#define RETIRED_NAME PREPARE_PREFIX "old"
+#define LOCK_NAME "lock"
 
 enum {
     /* Checkpoints, prepared directories and the open transaction. */
@@ -22,6 +22,7 @@ static char state_names[STATE_ENTRIES][CP_NAME_CAP]; // NOLINT(cppcoreguidelines
 typedef struct {
     unsigned stop;
     unsigned fail;
+    unsigned wait;
     unsigned count;
     bool ready;
     bool ends_process;
@@ -44,7 +45,23 @@ static unsigned fault_number(const char *key)
 
 void cp_tx_test_faults(unsigned stop, unsigned fail) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    faults = (TxFaults){stop, fail, 0U, true, false};
+    faults = (TxFaults){stop, fail, 0U, 0U, true, false};
+}
+
+/* Wait at a step until a file appears, so that a test can run a second process
+ * at that moment. */
+static void wait_at_step(void)
+{
+    char path[CP_PATH_CAP];
+    if (faults.wait == 0U || faults.count != faults.wait
+        || cp_platform_env_get("COPPERLINE_TEST_TX_GO", path, sizeof path)
+           != CP_ENV_OK) {
+        return;
+    }
+    for (unsigned i = 0U; i < 6000U
+         && cp_platform_entry_kind(path) != CP_ENTRY_FILE; ++i) {
+        cp_platform_sleep_ms(10U);
+    }
 }
 
 unsigned cp_tx_test_steps(void)
@@ -62,12 +79,14 @@ bool cp_tx_step(void)
     if (!faults.ready) {
         cp_tx_test_faults(fault_number("COPPERLINE_TEST_TX_STOP"),
                           fault_number("COPPERLINE_TEST_TX_FAIL"));
+        faults.wait = fault_number("COPPERLINE_TEST_TX_WAIT");
         faults.ends_process = true;
     }
     if (cp_tx_stopped()) {
         return false;
     }
     faults.count++;
+    wait_at_step();
     if (cp_tx_stopped()) {
         if (faults.ends_process) {
             _Exit(TEST_EXIT);
@@ -193,6 +212,8 @@ bool cp_tx_run_open(CpTxRun *run, const char *project)
         cp_platform_dir_init(dirs[i]);
     }
     run->name[0] = '\0';
+    run->lock = (CpPlatformFile){-1, NULL, false, {0}};
+    run->locked = false;
     return (bool)(find_paths(run, project, parent)
         && cp_platform_dir_open(&run->parent, parent)
         && cp_platform_dir_open_at(&run->parent, run->project_name,
@@ -213,6 +234,15 @@ bool cp_tx_run_make_state(CpTxRun *run)
             && cp_platform_dir_make_at(&run->parent, run->state_name)
                != CP_DIR_ERROR
             && cp_platform_dir_flush(&run->parent) && open_state(run)));
+}
+
+CpDirResult cp_tx_run_lock(CpTxRun *run)
+{
+    const CpDirResult result = cp_tx_step()
+        ? cp_platform_lock_at(&run->state, LOCK_NAME, &run->lock)
+        : CP_DIR_ERROR;
+    run->locked = (bool)(result == CP_DIR_OK);
+    return result;
 }
 
 /* Windows does not rename a directory with an open child. */
@@ -239,10 +269,13 @@ void cp_tx_run_leave(CpTxRun *run)
 bool cp_tx_run_close(CpTxRun *run)
 {
     cp_tx_run_leave(run);
+    const bool lock = (bool)(!run->locked
+                             || cp_platform_file_close(&run->lock));
+    run->locked = false;
     const bool state = cp_platform_dir_close(&run->state);
     const bool project = cp_platform_dir_close(&run->project);
     const bool parent = cp_platform_dir_close(&run->parent);
-    return (bool)(state && project && parent);
+    return (bool)(lock && state && project && parent);
 }
 
 bool cp_tx_run_enter(CpTxRun *run, const char *name)
@@ -295,9 +328,8 @@ static bool has_only_copies(const CpDirRef *dir)
     return (bool)(cp_platform_dir_close(&before) && empty);
 }
 
-/* Take the name away first. Then no process can start this preparation, and one
- * that started before keeps its directory, because the rename fails. */
-static bool retire_prepared(const CpTxRun *run, const char *name)
+/* This process has the lock, so no other one prepares or starts a transaction. */
+static bool remove_prepared(const CpTxRun *run, const char *name)
 {
     CpDirRef old;
     CpDirIdentity owned = {0U, 0U};
@@ -307,19 +339,11 @@ static bool retire_prepared(const CpTxRun *run, const char *name)
         && cp_platform_dir_open_at(&run->state, name, &old)
         && cp_platform_dir_identity_ref(&old, &owned)
         && has_only_copies(&old)
-        && (cp_text_is(name, RETIRED_NAME)
-            || (cp_tx_step()
-                && cp_platform_publish(&run->state, name, &old, &owned,
-                                       RETIRED_NAME)))
-        && cp_tx_step()
-        && cp_path_join(path, run->state_path, RETIRED_NAME)
-        && cp_platform_remove_owned_at(&run->state, RETIRED_NAME, path, &old,
-                                       &owned));
+        && cp_path_join(path, run->state_path, name)
+        && cp_platform_remove_owned_at(&run->state, name, path, &old, &owned));
     return (bool)(cp_platform_dir_close(&old) && good);
 }
 
-/* The retired name is after the numbers. An old one must go first, so the order
- * is from the end. */
 size_t cp_tx_run_discard_prepared(const CpTxRun *run)
 {
     size_t count = 0U;
@@ -327,9 +351,9 @@ size_t cp_tx_run_discard_prepared(const CpTxRun *run)
     if (!list_state(run, &count)) {
         return 0U;
     }
-    for (size_t i = count; i > 0U; --i) {
-        if (is_prepared(state_names[i - 1U])
-            && retire_prepared(run, state_names[i - 1U])) {
+    for (size_t i = 0U; i < count; ++i) {
+        if (is_prepared(state_names[i])
+            && remove_prepared(run, state_names[i])) {
             removed++;
         }
     }
