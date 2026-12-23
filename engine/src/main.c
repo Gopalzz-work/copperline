@@ -1,12 +1,16 @@
 #include <stdio.h>
+#include "check_cli.h"
 #include "circuit_inspect.h"
 #include "circuit_report.h"
 #include "copperline/copperline.h"
+#include "eval_cli.h"
 #include "inspect.h"
 #include "mcp_cli.h"
 #include "part_cli.h"
 #include "part_import_cli.h"
 #include "platform/platform.h"
+#include "native.h"
+#include "rail.h"
 #include "reference_cli.h"
 #include "relayout.h"
 #include "report.h"
@@ -16,6 +20,9 @@
 #include "status.h"
 #include "stock_cli.h"
 #include "text.h"
+#include "tx_cli.h"
+#include "upgrade_cli.h"
+#include "review_cli.h"
 #include "copperline_parts_commands.h"
 #include <string.h>
 
@@ -70,20 +77,41 @@ static bool write_usage(FILE *out)
         "       copperline check part <record.json> [--reviewed <binding.json>]\n"
         "       copperline check stock <request.json> [--response <response.json>] [options]\n"
         "       copperline check reference <file.json> [--reviewed <binding.json>] [--circuit-json]\n"
+        "       copperline check rails <model.json>\n"
+        "       copperline check schematic <project> --expect <expectation.json>\n"
+        "       copperline check upgrade <project> [--target <upgraded-project>] [--evidence <expectation.json>]\n"
         "       copperline import part <request.json> --as-of <YYYY-MM-DD> [options]\n"
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
+        "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
+        "       copperline eval <project> (--edit-sheet SHEET --edit-ref REF --edit-value VALUE | --baseline DIR --proposed DIR --scope SCOPE | --apply DIGEST)\n"
+        "       copperline upgrade <project> [--to VERSION] | --adopt DIGEST | --back\n"
+        "       copperline lookup <project-dir-or-file> --net <name>\n"
+        "       copperline preview <project-dir-or-file> --sheet <file> --reference <ref>\n"
+        "           (--value <value> | --place)\n"
         "       copperline mcp --root <directory>\n"
+        "       copperline tx <project> [--checkpoint <name>] [--recover <digest>]\n"
+        "       copperline review <name.review.json> [--require approved]\n"
+        "       copperline review <name.review.json> (--approve | --waive | --reject | --reopen | --sign) ..., see 'copperline review --help'\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Read-only comparison of build quantities with one saved stock response with check stock.\n"
         "Read-only check of reference circuits and their instances with check reference.\n"
+        "Read-only check of rail budgets, supply sequences and interfaces with check rails.\n"
         "Offline conversion of a saved datasheets.md response to a draft record with import part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
         "New layout for one existing sheet, in a copy of the project, with relayout.\n"
+        "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
+        "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
+        "Preview of a design change and apply of exactly this preview with eval.\n"
+        "Preview, adoption and way back of a newer KiCad for one project with upgrade.\n"
+        "Pins of a net with lookup, and the result of one edit without a change to a file\n"
+        "with preview. KiCad does not check these answers.\n"
         "Read-only Model Context Protocol server for AI agents with mcp.\n"
+        "Recovery of an interrupted change and undo of a finished change with tx.\n"
+        "Requirements matrix, open decisions and decision records of a design with review.\n"
         "Round-trip options: --edit-sheet SHEET --edit-ref REF --edit-value VALUE,\n"
         "       --toolchain-only, --convert.\n"
         "Trusted machine settings: KICAD_CLI, KICAD_SHARE, COPPERLINE_KICAD_TIMEOUT_MS.\n"
@@ -96,22 +124,18 @@ static bool write_usage(FILE *out)
 
 static int usage_error(CpContext *context, const char *reason, const char *message)
 {
-    /* The name of a missing command here fails installed_part_import. A text that
-     * is too long fails the build. */
     static const char recovery[] =
-        "Usage: copperline inspect <project> [--part REF] [--net NAME] | "
-        "copperline inspect --circuit-json <file> | "
-        "copperline check requirements <file> | "
-        "copperline check part <record.json> | "
-        "copperline check stock <request.json> | "
-        "copperline check reference <file.json> | "
-        "copperline import part <request.json> --as-of <YYYY-MM-DD> | "
-        "copperline generate schematic <plan.json> --output <new-directory> | "
-        "copperline relayout <project> --sheet <file> --output <new-directory> | "
-        "copperline mcp --root <directory>" CP_PARTS_RECOVERY;
-    _Static_assert(sizeof recovery <= CP_RECOVERY_CAP, "usage error");
-    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason, message,
-        recovery);
+        "Usage: copperline inspect (<project> | --circuit-json <file>) | "
+        "check requirements | check part | check stock | check reference | "
+        "check rails | check schematic | check upgrade | import part | "
+        "generate schematic | generate expectation | relayout | lookup | "
+        "preview | eval | upgrade | review | tx | mcp --root <dir>"
+        CP_PARTS_RECOVERY ". Options: --help.";
+    /* A text that does not fit in the error would be empty in the report. */
+    _Static_assert(sizeof recovery <= (size_t)CP_RECOVERY_CAP,
+                   "The list of the commands is too long for an error.");
+    cp_error_set(&context->error, CP_STATUS_INPUT, "invalid_input", reason,
+                 message, recovery);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }
@@ -259,7 +283,8 @@ static int roundtrip_cli(int argc, char **argv)
     cp_context_init(context);
     RoundtripArgs args;
     CpRoundtripRequest request = {NULL, NULL, NULL, NULL, NULL, false,
-                                  CP_RT_MODE_ROUND_TRIP};
+                                  CP_RT_MODE_ROUND_TRIP, false, false,
+                                  NULL};
     int parsed = roundtrip_parse(context, argc, argv, &args, &request);
     if (parsed >= 0) {
         return parsed;
@@ -400,7 +425,63 @@ static int check_cli(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[2], "reference")) {
         return cp_ref_cli_run(argc, argv, stdout);
     }
+    if (argc >= 3 && cp_text_is(argv[2], "rails")) {
+        return cp_rail_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && (cp_text_is(argv[2], "schematic")
+                      || cp_text_is(argv[2], "upgrade"))) {
+        return cp_check_cli_run(argc, argv, &g_context, stdout);
+    }
     return cp_requirements_cli_run(argc, argv, stdout);
+}
+
+/* Commands that change a project, their previews, and fast lookups. Return -1
+ * for another command. */
+static int change_cli(CpContext *context, int argc, char **argv)
+{
+    if (cp_text_is(argv[1], "lookup") || cp_text_is(argv[1], "preview")) {
+        return cp_native_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[1], "eval")) {
+        return cp_eval_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[1], "upgrade")) {
+        return cp_upgrade_cli_run(argc, argv, context, stdout);
+    }
+    if (cp_text_is(argv[1], "tx")) {
+        return cp_tx_cli_run(argc, argv, context, stdout);
+    }
+    if (argc >= 2 && cp_text_is(argv[1], "review")) {
+        return cp_review_cli_run(argc, argv, stdout);
+    }
+#ifdef COPPERLINE_TEST_FAULTS
+    if (cp_text_is(argv[1], "tx-test-apply")) {
+        return cp_tx_cli_test_apply(argc, argv, stdout);
+    }
+#endif
+    return -1;
+}
+
+/* Commands that write new files and change no project. Return -1 for another
+ * command. */
+static int new_file_cli(CpContext *context, int argc, char **argv)
+{
+    if (cp_text_is(argv[1], "import")) {
+        return cp_part_import_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[1], "relayout")) {
+        return cp_relayout_cli_run(context, argc, argv, stdout);
+    }
+    if (argc < 3 || !cp_text_is(argv[1], "generate")) {
+        return -1;
+    }
+    if (cp_text_is(argv[2], "schematic")) {
+        return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (cp_text_is(argv[2], "expectation")) {
+        return cp_check_cli_run(argc, argv, context, stdout);
+    }
+    return -1;
 }
 
 int copperline_main(int argc, char **argv)
@@ -430,15 +511,12 @@ int copperline_main(int argc, char **argv)
     if (argc >= 2 && cp_text_is(argv[1], "check")) {
         return check_cli(argc, argv);
     }
-    if (argc >= 2 && cp_text_is(argv[1], "import")) {
-        return cp_part_import_cli_run(argc, argv, stdout);
+    int written = argc >= 2 ? new_file_cli(context, argc, argv) : -1;
+    if (written < 0 && argc >= 2) {
+        written = change_cli(context, argc, argv);
     }
-    if (argc >= 3 && cp_text_is(argv[1], "generate")
-        && cp_text_is(argv[2], "schematic")) {
-        return cp_schem_cli_run(argc, argv, stdout);
-    }
-    if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
-        return cp_relayout_cli_run(context, argc, argv, stdout);
+    if (written >= 0) {
+        return written;
     }
     if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
         return cp_mcp_cli_run(argc, argv);

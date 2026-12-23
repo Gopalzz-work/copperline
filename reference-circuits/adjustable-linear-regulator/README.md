@@ -28,6 +28,6 @@ Both commands return exit status 3. The review is the only open item of the exam
 ## Limits of this example
 
 - The records of the resistors, the capacitor and the diode are **synthetic**. The manufacturer `Copperline Test Parts` does not exist, and their `sha256` is a placeholder. Replace them with records of real parts.
-- The record of the LM317 has the pins, ratings and package of the data sheet. Its symbol and footprint names come from the KiCad 10 libraries. No `check part` run with the installed libraries is recorded.
+- The record of the LM317 has the pins, ratings and package of the data sheet. Its body size is the maximum of the package outline, because the KiCad footprint has that outline. `check part` finds a verified match with the KiCad 10.0.9 libraries for each record in `parts/`. The test `installed_real_part_evidence` repeats this check.
 - The thermal resistance is a data sheet value for a copper area. It does not apply to another board without an examination.
 - The data sheet does not give a minimum for the current of the adjustment pin. The circuit uses 0.

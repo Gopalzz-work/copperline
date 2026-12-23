@@ -59,5 +59,7 @@ int cp_natural_compare(const char *left, const char *right);
  * comma or a square bracket. KiCad uses these characters for pin lists. */
 bool cp_text_is_pin_number(const char *text);
 void cp_zero_bytes(void *object, size_t size);
+/* The two areas must have at least size bytes, and they must not overlap. */
+void cp_copy_bytes(void *restrict to, const void *restrict from, size_t size);
 
 #endif

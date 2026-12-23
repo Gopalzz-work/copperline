@@ -29,6 +29,7 @@ void cp_test_set_rename_unsupported(bool unavailable);
 void cp_test_fail_next_file_read(void);
 void cp_test_fail_next_file_close(void);
 void cp_test_miss_group_kills(unsigned count);
+void cp_test_fail_limits(unsigned count);
 
 static CpCircuitInspect g_circuit_inspect; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -645,6 +646,20 @@ static int run_collector_fault_test(void)
         || cp_name_scan_add(&scan, "b.kicad_pro", names, 1U)
         || cp_name_scan_status(&scan) != CP_SCAN_TRUNCATED) {
         return fail_text(label, "truncation was not distinct");
+    }
+    /* Names with another ending do not count, but the search has an end. */
+    cp_name_scan_init(&scan);
+    scan.suffix = ".b";
+    size_t visited = 0U;
+    while (visited < (size_t)CP_MAX_MATCH_ENTRIES
+           && cp_name_scan_add(&scan, visited == 7U ? "x.b" : "x.c", names, 1U)) {
+        visited++;
+    }
+    if (visited != (size_t)CP_MAX_MATCH_ENTRIES || scan.count != 1U
+        || cp_name_scan_status(&scan) != CP_SCAN_OK
+        || cp_name_scan_add(&scan, "x.c", names, 1U)
+        || cp_name_scan_status(&scan) != CP_SCAN_TRUNCATED) {
+        return fail_text(label, "an ending with a limit");
     }
     return 0;
 }
@@ -4169,6 +4184,15 @@ typedef struct {
 
 #define FORK_LOOP "i=0; while [ $i -lt 40 ]; do sleep 30 & i=$((i+1)); done; wait"
 
+/* One byte for each call. The test counts them. */
+static void mark_cleanup(void *context)
+{
+    const int *fd = (const int *)context;
+    if (write(*fd, "c", 1U) != 1) {
+        _exit(4);
+    }
+}
+
 static void signal_runner(const SignalCase *item, unsigned timeout_ms,
                           const char *root)
 {
@@ -4176,7 +4200,9 @@ static void signal_runner(const SignalCase *item, unsigned timeout_ms,
     char text[16] = {0};
     size_t length = 0U;
     int code = 0;
+    int mark = SIGNAL_MARK;
     cp_test_miss_group_kills(item->missed);
+    cp_platform_set_cleanup(mark_cleanup, &mark);
     CpSpawnResult result = cp_platform_spawn_capture(argv, timeout_ms, root,
         root, text, sizeof text, &length, &code);
     _exit(result == CP_SPAWN_OK ? 0 : result == CP_SPAWN_TIMEOUT ? 3 : 1);
@@ -4200,8 +4226,9 @@ static bool read_group(int fd, long *group)
 
 /* Read to the end without poll, so that a defect of poll cannot look like a
  * process that is left. */
-static bool pipe_ends(int fd)
+static bool pipe_ends(int fd, unsigned *cleanups)
 {
+    *cleanups = 0U;
     char part[64];
     int flags = fcntl(fd, F_GETFL);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
@@ -4211,6 +4238,9 @@ static bool pipe_ends(int fd)
         ssize_t got = read(fd, part, sizeof part);
         if (got == 0) {
             return true;
+        }
+        for (ssize_t k = 0; k < got; ++k) {
+            *cleanups += part[k] == 'c' ? 1U : 0U;
         }
         if (got < 0) {
             cp_platform_sleep_ms(2U);
@@ -4286,10 +4316,13 @@ static int signal_case(const SignalCase *item, int number, bool ignored, // NOLI
         ? (bool)(WIFEXITED(status) && WEXITSTATUS(status) == expected)
         : (bool)(WIFSIGNALED(status) && WTERMSIG(status) == number), label,
         "status of the process");
-    if (!pipe_ends(ends[0])) {
+    unsigned cleanups = 0U;
+    if (!pipe_ends(ends[0], &cleanups)) {
         failures += fail_text(label, "no process is left");
         show_survivors(ends[0], group);
     }
+    failures += check_bool(cleanups == (number == 0 || ignored ? 0U : 1U),
+                           label, "one cleanup before the end by a signal");
     return failures + check_bool(close(ends[0]) == 0, label, "close");
 }
 
@@ -4327,6 +4360,67 @@ static int run_settlement_test(void)
     static const SignalCase late = {"timeout", "sleep 30 & echo $$ >&9; wait",
         0U, 3U};
     return signal_case(&left, 0, false, 0) + signal_case(&late, 0, false, 3);
+}
+
+#ifdef COPPERLINE_PLATFORM_LINUX
+/* The limits apply to a child that runs already, so it waits first. */
+static CpSpawnResult read_limits(char *text, size_t cap)
+{
+    const char *const argv[] = {"/bin/sh", "-c",
+        "sleep 0.3; grep 'Max file size' /proc/self/limits", NULL};
+    size_t length = 0U;
+    int code = 0;
+    return cp_platform_spawn_capture(argv, 10000U, "/usr", "/usr", text, cap,
+                                     &length, &code);
+}
+
+static int run_limit_test(void)
+{
+    const char *label = "limits of a child";
+    char text[256] = {0};
+    int failures = check_bool(read_limits(text, sizeof text) == CP_SPAWN_OK
+        && strstr(text, " 268435456 ") != NULL, label, "the documented limit");
+    cp_test_fail_limits(1U);
+    failures += check_bool(read_limits(text, sizeof text) == CP_SPAWN_FAILED,
+                           label, "no child runs without its limit");
+    cp_test_fail_limits(0U);
+    errno = 0;
+    failures += check_bool(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD,
+                           label, "the child is reaped");
+    pid_t runner = fork();
+    if (runner == 0) {
+        const struct rlimit lower = {1000000U, 2000000U};
+        const bool good = (bool)(setrlimit(RLIMIT_FSIZE, &lower) == 0
+            && read_limits(text, sizeof text) == CP_SPAWN_OK
+            && strstr(text, " 1000000 ") != NULL
+            && strstr(text, " 2000000 ") != NULL);
+        _exit(good ? 0 : 1);
+    }
+    int status = -1;
+    return failures + check_bool(runner > 0
+        && waitpid(runner, &status, 0) == runner && WIFEXITED(status)
+        && WEXITSTATUS(status) == 0, label, "a lower limit stays");
+}
+#endif
+
+static void count_cleanup(void *context)
+{
+    unsigned *calls = (unsigned *)context;
+    (*calls)++;
+}
+
+static int run_cleanup_test(void)
+{
+    const char *label = "cleanup before the end";
+    unsigned calls = 0U;
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_run_cleanup();
+    cp_platform_run_cleanup();
+    int failures = check_bool(calls == 1U, label, "one call");
+    cp_platform_set_cleanup(count_cleanup, &calls);
+    cp_platform_set_cleanup(NULL, NULL);
+    cp_platform_run_cleanup();
+    return failures + check_bool(calls == 1U, label, "removed");
 }
 
 static int run_signal_test(void)
@@ -4407,6 +4501,183 @@ static int run_interrupt_test(void)
     return failures;
 }
 
+/* The moves of a transaction. No call replaces a file or follows a link. */
+static int check_moves(const CpDirRef *left, const CpDirRef *right,
+                       const char *root)
+{
+    const char *label = "transaction moves";
+    char path[CP_PATH_CAP];
+    int failures = 0;
+    failures += check_bool(cp_platform_file_move_at(left, "a", right, "b"),
+                           label, "move failed");
+    failures += check_bool((bool)(cp_platform_entry_kind_at(left, "a")
+                                  == CP_ENTRY_NONE
+        && cp_path_join(path, root, "right/b") && file_text_is(path, "text")),
+        label, "moved file differs");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "b"),
+                           label, "move replaced a file");
+    failures += check_bool(file_text_is(path, "text"), label,
+                           "destination changed");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "a", right,
+                                                           "c"),
+                           label, "missing file moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "link", right,
+                                                           "c"),
+                           label, "link moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "dir", right,
+                                                           "c"),
+                           label, "directory moved");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "../c"),
+                           label, "path accepted");
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", NULL,
+                                                           "c"),
+                           label, "missing directory accepted");
+    cp_test_set_rename_unsupported(true);
+    failures += check_bool((bool)!cp_platform_file_move_at(left, "keep", right,
+                                                           "c"),
+                           label, "plain rename ran");
+    cp_test_reset_faults();
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "keep"), label,
+                           "rmdir removed a file");
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "link"), label,
+                           "rmdir removed a link");
+    failures += check_bool((bool)!cp_platform_rmdir_at(left, "none"), label,
+                           "rmdir of a missing directory");
+    failures += check_bool(cp_platform_rmdir_at(left, "dir"), label, "rmdir");
+    return failures;
+}
+
+static int check_modes(const CpDirRef *left, const char *root)
+{
+    const char *label = "transaction modes";
+    char path[CP_PATH_CAP];
+    struct stat info = {0};
+    CpPlatformFile from = {-1, NULL, false, {0}};
+    CpPlatformFile to = {-1, NULL, false, {0}};
+    int failures = 0;
+    failures += check_bool((bool)(cp_path_join(path, root, "left/keep")
+        && chmod(path, S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP) == 0
+        && cp_platform_file_open_at(&from, left, "keep") == CP_FILE_OK
+        && cp_platform_file_create_at(&to, left, "copy") == CP_FILE_OK
+        && cp_platform_file_mode_copy(&from, &to)
+        && cp_platform_file_flush(&to)), label, "copy failed");
+    cp_test_fail_next_flush();
+    failures += check_bool((bool)!cp_platform_file_flush(&to), label,
+                           "flush fault");
+    cp_test_fail_next_flush();
+    failures += check_bool((bool)!cp_platform_dir_flush(left), label,
+                           "directory flush fault");
+    failures += check_bool(cp_platform_dir_flush(left), label,
+                           "directory flush");
+    failures += check_bool((bool)(cp_platform_file_close(&from)
+                                  && cp_platform_file_close(&to)),
+                           label, "close");
+    failures += check_bool((bool)(!cp_platform_file_flush(&to)
+        && !cp_platform_file_mode_copy(&from, &to)
+        && !cp_platform_dir_flush(NULL)), label, "closed file accepted");
+    failures += check_bool((bool)(cp_path_join(path, root, "left/copy")
+        && stat(path, &info) == 0
+        && (info.st_mode & (mode_t)(S_IRWXU | S_IRWXG | S_IRWXO))
+           == (mode_t)(S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP)),
+        label, "mode differs");
+    failures += check_bool(cp_platform_file_writable_at(left, "copy"), label,
+                           "writable file");
+    failures += check_bool((bool)(chmod(path, S_IRUSR | S_IRGRP) == 0
+        && !cp_platform_file_writable_at(left, "copy")), label,
+        "read-only file");
+    failures += check_bool((bool)(!cp_platform_file_writable_at(left, "link")
+        && !cp_platform_file_writable_at(left, "none")), label,
+        "link is writable");
+    cleanup_quiet(path, false);
+    return failures;
+}
+
+/* Another process gets the lock only after this one closed it. */
+static CpDirResult lock_in_child(const CpDirRef *dir)
+{
+    int status = 0;
+    const pid_t child = fork();
+    if (child == 0) {
+        CpPlatformFile lock = {-1, NULL, false, {0}};
+        _exit((int)cp_platform_lock_at(dir, "lock", &lock));
+    }
+    return child > 0 && waitpid(child, &status, 0) == child
+        && WIFEXITED(status) ? (CpDirResult)WEXITSTATUS(status)
+                             : CP_DIR_UNCERTAIN;
+}
+
+/* Each list of one handle has all names, also after a change of the directory.
+ * A file has one owner at a time, and a link is no lock. */
+static int check_list_and_lock(const CpDirRef *dir)
+{
+    const char *label = "list and lock";
+    static char names[2][8][CP_NAME_CAP];
+    size_t counts[2] = {0U, 0U};
+    CpPlatformFile lock = {-1, NULL, false, {0}};
+    int failures = 0;
+    failures += check_bool((bool)(cp_platform_list_names_at(dir, names[0], 8U,
+            &counts[0]) == CP_SCAN_OK
+        && lock_in_child(dir) == CP_DIR_OK
+        && cp_platform_lock_at(dir, "lock", &lock) == CP_DIR_OK
+        && cp_platform_list_names_at(dir, names[1], 8U, &counts[1])
+           == CP_SCAN_OK
+        && counts[0] == 4U && counts[1] == 5U), label, "second list");
+    failures += check_bool((bool)(lock_in_child(dir) == CP_DIR_EXISTS), label,
+                           "locked by this process");
+    failures += check_bool((bool)(cp_platform_file_close(&lock)
+        && lock_in_child(dir) == CP_DIR_OK), label, "free again");
+    failures += check_bool((bool)(
+        cp_platform_lock_at(dir, "link", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(dir, "dir", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(dir, "../lock", &lock) == CP_DIR_ERROR
+        && cp_platform_lock_at(NULL, "lock", &lock) == CP_DIR_ERROR
+        && cp_platform_unlink_at(dir, "lock")), label, "bad name");
+    return failures;
+}
+
+static int run_transaction_files_test(void)
+{
+    const char *label = "transaction files";
+    static const char *const names[] = {"left/a", "left/keep", "left/link",
+        "right/b", "right/c", "left/dir", "left", "right"};
+    char root[CP_PATH_CAP] = "/tmp/copperline-move-XXXXXX";
+    char paths[8][CP_PATH_CAP];
+    CpDirRef left;
+    CpDirRef right;
+    int failures = 0;
+    if (mkdtemp(root) == NULL || !canonicalize_fixture_root(root)) {
+        return fail_text(label, "mkdtemp failed");
+    }
+    for (size_t i = 0U; i < 8U; ++i) {
+        failures += check_bool(cp_path_join(paths[i], root, names[i]), label,
+                               "path");
+    }
+    cp_platform_dir_init(&left);
+    cp_platform_dir_init(&right);
+    failures += check_bool((bool)(mkdir(paths[6], S_IRWXU) == 0
+        && mkdir(paths[7], S_IRWXU) == 0 && mkdir(paths[5], S_IRWXU) == 0
+        && write_test_file(paths[0], "text", label) == 0
+        && write_test_file(paths[1], "keep", label) == 0
+        && symlink("keep", paths[2]) == 0
+        && cp_platform_dir_open(&left, paths[6])
+        && cp_platform_dir_open(&right, paths[7])), label, "setup");
+    if (failures == 0) {
+        failures += check_list_and_lock(&left);
+        failures += check_moves(&left, &right, root);
+        failures += check_modes(&left, root);
+    }
+    failures += check_bool((bool)(cp_platform_dir_close(&left)
+                                  && cp_platform_dir_close(&right)),
+                           label, "close");
+    for (size_t i = 0U; i < 8U; ++i) {
+        cleanup_quiet(paths[i], (bool)(i >= 5U));
+    }
+    cleanup_quiet(root, true);
+    return failures;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef COPPERLINE_PLATFORM_LINUX
@@ -4422,6 +4693,10 @@ int main(int argc, char **argv)
     int failures = 0;
     failures += run_interrupt_test();
     failures += run_signal_test();
+    failures += run_cleanup_test();
+#ifdef COPPERLINE_PLATFORM_LINUX
+    failures += run_limit_test();
+#endif
     failures += run_capture_cleanup_test();
     failures += run_eintr_read_test();
     failures += run_open_confinement_test();
@@ -4439,6 +4714,7 @@ int main(int argc, char **argv)
     failures += run_cleanup_final_swap_test();
     failures += run_stage_handle_isolation_test();
     failures += run_stage_publish_ref_test();
+    failures += run_transaction_files_test();
     failures += run_collector_fault_test();
     failures += run_standard_discovery_test();
     failures += run_spawn_args_test(argc > 0 ? argv[0] : NULL);

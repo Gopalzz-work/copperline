@@ -2,6 +2,7 @@
 #include "json_parse.h"
 #include "platform/platform.h"
 #include "text.h"
+#include "toolchain_cache.h"
 
 typedef struct {
     char out[256];
@@ -508,13 +509,75 @@ static void check_candidate_libraries(CpCandidate *candidate)
     cp_adapter_check_library(candidate->library_root, false, &candidate->footprints);
 }
 
+typedef struct {
+    CpCandidate items[CP_MAX_CANDIDATES];
+    size_t count;
+    bool on;
+} KnownCandidates;
+
+static KnownCandidates known; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+/* Empty, or the installation of the upgrade that is in progress. */
+static char pinned[CP_PATH_CAP]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void cp_toolchain_pin(const char *path)
+{
+    copy_text(pinned, sizeof pinned, path == NULL ? "" : path);
+}
+
+void cp_toolchain_reuse(bool on)
+{
+    known.count = 0U;
+    known.on = on;
+}
+
+static bool take_known(CpCandidate *candidate)
+{
+    for (size_t i = 0U; i < known.count; ++i) {
+        const CpCandidate *item = &known.items[i];
+        if (cp_text_is(item->launch_path, candidate->launch_path)
+            && cp_text_is(item->path, candidate->path)
+            && cp_text_is(item->library_root, candidate->library_root)
+            && cp_text_is(item->source, candidate->source)
+            && item->exists == candidate->exists) {
+            *candidate = *item;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The operation cannot select this installation and does not show it. */
+static bool not_used(const CpToolchain *tc, const CpCandidate *candidate)
+{
+    return (bool)((pinned[0] != '\0' && !cp_text_is(candidate->path, pinned))
+        || (cp_toolchain_cache_on() && tc->has_explicit_cli
+            && !candidate->explicit_setting));
+}
+
 static void probe_all(CpToolchain *tc, const char *project_root)
 {
     for (size_t i = 0U; i < tc->candidate_count; ++i) {
         CpCandidate *candidate = &tc->candidates[i];
+        if (not_used(tc, candidate)) {
+            copy_text(candidate->compatibility,
+                      sizeof candidate->compatibility, "not_checked");
+            continue;
+        }
+        const bool shown_only = (bool)(known.on && tc->has_explicit_cli
+                                       && !candidate->explicit_setting);
+        if ((shown_only && take_known(candidate))
+            || cp_toolchain_cache_take(candidate)) {
+            continue;
+        }
+        cp_toolchain_cache_watch(candidate);
         probe_candidate(candidate, tc->timeout_ms, project_root);
         if (candidate->supported) {
             check_candidate_libraries(candidate);
+        }
+        cp_toolchain_cache_keep(candidate);
+        if (shown_only && known.count < (size_t)CP_MAX_CANDIDATES) {
+            known.items[known.count] = *candidate;
+            known.count++;
         }
     }
 }
@@ -780,23 +843,9 @@ static void set_unsupported_explicit_error(const CpCandidate *candidate, CpError
     set_env_error(error, "unsupported_version", message, recovery);
 }
 
-static bool select_explicit(CpToolchain *tc, CpError *error)
+static bool select_checked(CpToolchain *tc, size_t index, const char *reason,
+                           CpError *error)
 {
-    size_t index = 0U;
-    bool found = false;
-    for (size_t i = 0U; i < tc->candidate_count; ++i) {
-        if (tc->candidates[i].explicit_setting) {
-            index = i;
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
-        set_env_error(error, "missing_cli",
-            "KICAD_CLI did not resolve to a readable executable.",
-            "Set KICAD_CLI to a trusted absolute kicad-cli path.");
-        return false;
-    }
     CpCandidate *candidate = &tc->candidates[index];
     if (candidate->timed_out) {
         set_timeout_error(error);
@@ -830,8 +879,34 @@ static bool select_explicit(CpToolchain *tc, CpError *error)
         set_library_error(candidate, error);
         return false;
     }
-    selected(tc, index, "machine_setting");
+    selected(tc, index, reason);
     return true;
+}
+
+static bool select_explicit(CpToolchain *tc, CpError *error)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (tc->candidates[i].explicit_setting) {
+            return select_checked(tc, i, "machine_setting", error);
+        }
+    }
+    set_env_error(error, "missing_cli",
+        "KICAD_CLI did not resolve to a readable executable.",
+        "Set KICAD_CLI to a trusted absolute kicad-cli path.");
+    return false;
+}
+
+static bool select_pinned(CpToolchain *tc, CpError *error)
+{
+    for (size_t i = 0U; i < tc->candidate_count; ++i) {
+        if (cp_text_is(tc->candidates[i].path, pinned)) {
+            return select_checked(tc, i, "upgrade", error);
+        }
+    }
+    set_env_error(error, "toolchain_changed",
+        "The KiCad installation of this upgrade is no longer available.",
+        "Install it again, or make a new preview.");
+    return false;
 }
 
 static bool has_any_timeout(const CpToolchain *tc)
@@ -955,11 +1030,9 @@ static void set_explicit_missing_error(const CpToolchain *tc, CpError *error)
     set_env_error(error, "missing_cli", message, recovery);
 }
 
-bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
+static bool find_candidates(CpToolchain *tc, const char *project_root,
+                            CpError *error)
 {
-    if (tc == NULL || error == NULL) {
-        return false;
-    }
     cp_error_clear(error);
     if (!load_settings(tc, error)) {
         return false;
@@ -982,6 +1055,25 @@ bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *er
     if (tc->explicit_missing) {
         set_explicit_missing_error(tc, error);
         return false;
+    }
+    return true;
+}
+
+bool cp_toolchain_list(CpToolchain *tc, const char *project_root,
+                       CpError *error)
+{
+    return (bool)(tc != NULL && error != NULL
+                  && find_candidates(tc, project_root, error));
+}
+
+bool cp_toolchain_resolve(CpToolchain *tc, const char *project_root, CpError *error)
+{
+    if (tc == NULL || error == NULL
+        || !find_candidates(tc, project_root, error)) {
+        return false;
+    }
+    if (pinned[0] != '\0') {
+        return select_pinned(tc, error);
     }
     if (tc->has_explicit_cli) {
         return select_explicit(tc, error);

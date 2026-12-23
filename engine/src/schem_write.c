@@ -55,11 +55,10 @@ static void uuid_line(const Writer *w, const char *indent, const char *uuid) // 
 /* Identifiers */
 
 /* The number of a symbol pin and its position among pins with that number. */
-static bool pin_key(const Writer *w, const CpSchemPart *part, size_t index,
+static bool pin_key(const CpSchematic *d, const CpSchemPart *part, size_t index,
                     char out[CP_NAME_CAP])
 {
-    const CpSchemSymbolPin *pins =
-        &w->design->symbol_pins[part->symbol_pin_start];
+    const CpSchemSymbolPin *pins = &d->symbol_pins[part->symbol_pin_start];
     unsigned long long same = 0ULL;
     for (size_t i = 0U; i < index; ++i) {
         same += cp_text_is(pins[i].number, pins[index].number) ? 1ULL : 0ULL;
@@ -70,6 +69,38 @@ static bool pin_key(const Writer *w, const CpSchemPart *part, size_t index,
     cp_text_char(&text, '/');
     cp_text_uint(&text, same);
     return (bool)!text.failed;
+}
+
+/* An element of one placed unit. component is a component of the first instance
+ * of the sheet. */
+static bool unit_uuid(const CpSchematic *d, const char *kind,
+                      size_t component, unsigned unit, // NOLINT(bugprone-easily-swappable-parameters)
+                      const CpLayoutOwner *owner, char out[CP_UUID_CAP])
+{
+    const CpSchemPart *part = &d->parts[d->components[component].part];
+    char group[24];
+    char pin[CP_NAME_CAP] = {0};
+    CpText text;
+    cp_text_init(&text, group, sizeof group);
+    cp_text_add(&text, "unit/");
+    cp_text_uint(&text, (unsigned long long)unit);
+    cp_text_char(&text, '/');
+    cp_text_uint(&text, (unsigned long long)owner->part);
+    if (text.failed || (part->symbol_pin_count > 0U
+                        && !pin_key(d, part, owner->pin, pin))) {
+        return false;
+    }
+    const CpCircuitComponent *source = &d->graph.components[component];
+    const char *const identity[] = {source->instance_path, group,
+                                    source->source_component_id, pin};
+    return cp_schem_uuid(d, kind, identity, 4U, out);
+}
+
+bool cp_write_unit_uuid(const CpSchematic *design, size_t component,
+                        unsigned unit, char out[CP_UUID_CAP])
+{
+    const CpLayoutOwner owner = {0U, 0U, 0U};
+    return unit_uuid(design, "symbol", component, unit, &owner, out);
 }
 
 /* The stable name of the element: the sheet, the object that owns it and the
@@ -85,15 +116,9 @@ static bool element_uuid(const Writer *w, const char *kind,
     CpText text;
     cp_text_init(&text, group, sizeof group);
     if (item->kind == CP_ITEM_UNIT) {
-        const CpSchemPart *part = &d->parts[d->components[item->index].part];
-        cp_text_add(&text, "unit/");
-        cp_text_uint(&text, (unsigned long long)item->unit);
-        name = d->graph.components[item->index].source_component_id;
-        if (part->symbol_pin_count > 0U
-            && !pin_key(w, part, owner->pin, pin)) {
-            return false;
-        }
-    } else if (item->kind == CP_ITEM_SHEET) {
+        return unit_uuid(d, kind, item->index, item->unit, owner, out);
+    }
+    if (item->kind == CP_ITEM_SHEET) {
         size_t port = 0U;
         cp_text_add(&text, "sheet");
         name = cp_schem_instance_name(d, &d->instances[item->index]);

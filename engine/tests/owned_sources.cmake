@@ -69,6 +69,20 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/uuid.c
   engine/src/library_guard.c
   engine/src/library_convert.c
+  engine/src/rail_math.c
+  engine/src/rail_model.c
+  engine/src/rail_join.c
+  engine/src/rail_load.c
+  engine/src/rail_inputs.c
+  engine/src/rail_eval.c
+  engine/src/rail_figures.c
+  engine/src/rail_budget.c
+  engine/src/rail_requirements.c
+  engine/src/rail_signal.c
+  engine/src/rail_order.c
+  engine/src/rail_text.c
+  engine/src/rail_report.c
+  engine/src/rail_cli.c
   engine/src/schem_text.c
   engine/src/schem_plan.c
   engine/src/schem_values.c
@@ -89,6 +103,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_layout_side.c
   engine/src/schem_layout_path.c
   engine/src/schem_layout_check.c
+  engine/src/schem_layout_overview.c
+  engine/src/schem_overview.c
+  engine/src/schem_overview_order.c
+  engine/src/schem_overview_index.c
+  engine/src/schem_overview_parts.c
+  engine/src/schem_overview_plan.c
   engine/src/schem_write.c
   engine/src/sheet_read.c
   engine/src/sheet_nets.c
@@ -102,6 +122,16 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/schem_cli.c
   engine/src/relayout_map.c
   engine/src/relayout_blocks.c
+  engine/src/toolchain_cache.c
+  engine/src/sheet_reuse.c
+  engine/src/relayout_select.c
+  engine/src/session.c
+  engine/src/native_lookup.c
+  engine/src/native_compare.c
+  engine/src/native_preview.c
+  engine/src/native_run.c
+  engine/src/native_report.c
+  engine/src/native_cli.c
   engine/src/relayout_groups.c
   engine/src/relayout_place.c
   engine/src/relayout_files.c
@@ -109,6 +139,76 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/relayout_run.c
   engine/src/relayout_cli.c
   engine/src/sexpr_walk.c
+  engine/src/check_cli.c
+  engine/src/check_report.c
+  engine/src/check_verdict.c
+  engine/src/check.c
+  engine/src/check_files.c
+  engine/src/check_side.c
+  engine/src/kicad_run.c
+  engine/src/schem_expect.c
+  engine/src/expectation.c
+  engine/src/sheet_marks.c
+  engine/src/finding_compare.c
+  engine/src/snapshot_compare.c
+  engine/src/erc_report.c
+  engine/src/json_pull.c
+  engine/src/netlist_read.c
+  engine/src/sha256.c
+  engine/src/project_files.c
+  engine/src/preview_binding.c
+  engine/src/preview_files.c
+  engine/src/command_text.c
+  engine/src/eval.c
+  engine/src/eval_apply.c
+  engine/src/eval_class.c
+  engine/src/eval_cli.c
+  engine/src/eval_compare.c
+  engine/src/eval_edit.c
+  engine/src/eval_explain.c
+  engine/src/eval_finding.c
+  engine/src/eval_homes.c
+  engine/src/eval_merge.c
+  engine/src/eval_next.c
+  engine/src/eval_parts.c
+  engine/src/eval_pins.c
+  engine/src/eval_report.c
+  engine/src/eval_scope.c
+  engine/src/eval_state.c
+  engine/src/xml_read.c
+  engine/src/snapshot.c
+  engine/src/index_sort.c
+  engine/src/project_tx.c
+  engine/src/tx_run.c
+  engine/src/tx_files.c
+  engine/src/tx_journal.c
+  engine/src/tx_cli.c
+  engine/src/sheet_merge.c
+  engine/src/sheet_merge_class.c
+  engine/src/sheet_merge_hash.c
+  engine/src/sheet_merge_item.c
+  engine/src/sheet_merge_read.c
+  engine/src/sheet_merge_write.c
+  engine/src/upgrade_tools.c
+  engine/src/upgrade.c
+  engine/src/upgrade_record.c
+  engine/src/upgrade_adopt.c
+  engine/src/upgrade_report.c
+  engine/src/upgrade_cli.c
+  engine/src/decision_record.c
+  engine/src/decision_log.c
+  engine/src/review.c
+  engine/src/review_input.c
+  engine/src/review_rows.c
+  engine/src/review_items.c
+  engine/src/review_find.c
+  engine/src/review_affected.c
+  engine/src/review_report.c
+  engine/src/review_decide.c
+  engine/src/review_show.c
+  engine/src/review_sign.c
+  engine/src/review_cli.c
+  engine/src/authority_ssh.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c
