@@ -121,9 +121,11 @@ typedef enum {
  * - The edge of a plane is its outer edge and the edge of a split or a slot.
  *   The clearance hole of one via or pin is no edge and no gap, and the via or
  *   pin in it is above the plane. Clearance holes that overlap are a slot.
- * - A plane is the filled copper of one net on one layer, if all its areas
- *   there together cover at least a quarter of the board. The reference plane
- *   of a trace is the nearest plane on another layer.
+ * - A plane layer has filled copper of all nets together on at least a quarter
+ *   of the board. The copper of each net on it is a plane. The reference plane
+ *   at a point of a trace is the copper there on the nearest plane layer other
+ *   than its own. If two are equally near, both count. The trace leaves it
+ *   where this area ends, also if the area of another net starts there.
  * - The ground net is the net with CP_OBL_ROLE_REFERENCE. A ground plane is a
  *   plane of this net, so a board can have more than one. The ground plane of
  *   an oscillator is the nearest one on another layer.
@@ -132,13 +134,23 @@ typedef enum {
  *   capacitor to the ground net, and no capacitor to a different net. The pin
  *   type alone is not sufficient, because a switch node or a motor output can
  *   also have a power pin type. Such a net is a signal. A capacitor is a part
- *   with two pads and a reference such as "C12". Without a ground net,
- *   no net is a supply net.
+ *   with two pads and a reference such as "C12". Without a ground
+ *   net, no net is a supply net.
  * - A ground via is a via or a plated hole that connects to a ground plane on
  *   another layer. A distance from a pad to it is along the copper of the layer
  *   of the pad, and never through another via. A part uses the ground via that
  *   is the nearest one to its ground pad in this way. If a ground pad has such
  *   a hole itself, or is on the only ground plane, the distance is 0.
+ * - In a thermal pad and at a layer change, a plated hole of a pad counts as a
+ *   via, because a footprint can have its thermal vias as pads.
+ * - A connector is a part with a reference such as J1, P1, X1, CN1 or CON1, or
+ *   a part with CP_OBL_ROLE_AWAY_FROM.
+ * - An isolation has two ground or supply nets with CP_OBL_ROLE_REFERENCE, one
+ *   for each side. A part with a pad on one of these nets, but not on the
+ *   other, adds all its nets to this side. Then each part with a net on one
+ *   side only does the same, until nothing changes. A net of an isolating part
+ *   that goes nowhere has the side of the nearest pad of this part with a side.
+ *   If a net is then on both sides or on none, the check is incomplete.
  * - The fan-out of a part does not count for a distance between two nets that
  *   both connect to the part: its pads, and a trace from such a pad as long as
  *   its distance to the other net grows.
@@ -182,7 +194,7 @@ typedef enum {
     /* count, max: Oscillator parts that are not on the side of the chip. */
     CP_OBL_OSCILLATOR_OTHER_SIDE,
     /* mm, min: Smallest distance from the oscillator copper to the board
-     * edge. */
+     * edge. A cutout also has a board edge, here and below. */
     CP_OBL_OSCILLATOR_BOARD_EDGE_DISTANCE,
     /* mm, min: Smallest distance from the oscillator copper to the edge of its
      * ground plane. It is 0 if a part of that copper is not above the plane.
@@ -258,14 +270,17 @@ typedef enum {
     /* count, max: Zone areas and tracks that connect to no pad. A pad or a
      * fiducial without a net does not count. */
     CP_OBL_RETURN_UNCONNECTED_COPPER,
-    /* count, max: Areas of a ground plane that do not connect to each other on
-     * its layer, minus 1, but not less than 0. An area does not count if a
-     * ground via connects it to a ground plane of one area on another layer: a
-     * trace that crosses the gap then belongs to CP_OBL_RETURN_PLANE_CROSSINGS.
-     * With more than one ground plane, the largest count. Without one, set
-     * absent. */
+    /* count, max: Areas of the ground planes on one layer that do not connect
+     * to each other there, minus 1, but not less than 0. The obligation names
+     * each ground net that is not isolated, such as GND and AGND, and a net tie
+     * does not connect their areas. An area does not count if a ground via
+     * connects it to another layer on which all ground nets together are one
+     * area. A trace that crosses the gap then belongs to
+     * CP_OBL_RETURN_PLANE_CROSSINGS. If more than one layer has a ground plane,
+     * give the largest count. Without one, set absent. */
     CP_OBL_RETURN_GROUND_SPLITS,
-    /* mm, max: Largest distance from a signal layer to the nearest plane.
+    /* mm, max: Largest distance from a layer that has a trace of a signal to
+     * the nearest plane layer other than itself.
      * Without a plane, set absent. */
     CP_OBL_STACKUP_PLANE_DISTANCE,
     /* count, max: Layers without an equal layer at the same distance from the
@@ -304,8 +319,9 @@ typedef enum {
     CP_OBL_HEAT_PLANE_CONTACT,
     /* mm2, min: Copper area that connects to the hot part on its own layer. */
     CP_OBL_HEAT_COPPER_AREA,
-    /* mm, min: Smallest distance from the hot part to an electrolytic
-     * capacitor or a precision part. If there is none, set none_found. */
+    /* mm, min: Smallest distance from the hot part to the parts with
+     * CP_OBL_ROLE_AWAY_FROM: electrolytic capacitors and precision parts. The
+     * obligation lists them, because a board does not show what they are. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
     /* degC, max: Highest calculated temperature of the part. */
     CP_OBL_HEAT_TEMPERATURE,
@@ -348,8 +364,8 @@ typedef enum {
     CP_OBL_MECHANICS_HEIGHT,
     /* count, max: Pairs of parts with courtyards that overlap. */
     CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
-    /* count, max: Parts with a polarity but without a mark for it on the
-     * board. */
+    /* count, max: Subjects without a mark for their polarity on the board. The
+     * obligation lists the parts with a polarity. */
     CP_OBL_MECHANICS_POLARITY,
     /* count, max: Nodes that need a test point and that the test equipment
      * cannot reach. */
@@ -395,7 +411,9 @@ typedef enum {
 
 /* mandatory: only an engineer can remove or relax the obligation. kicad: an
  * approval also needs a KiCad proof. board_wide: no object is necessary.
- * none_passes: none_found gives PASS. inputs has one bit (1 << CpOblInputKind)
+ * none_passes: none_found gives PASS. roles has one bit (1 << CpOblRole) for
+ * each role that an object must have; cp_obl_add refuses a draft without it.
+ * An isolation needs two references. inputs has one bit (1 << CpOblInputKind)
  * for each necessary input. */
 typedef struct {
     CpOblRuleId id;
@@ -408,6 +426,7 @@ typedef struct {
     bool kicad;
     bool board_wide;
     bool none_passes;
+    unsigned roles;
     unsigned inputs;
     const char *measures;
 } CpOblRule;
