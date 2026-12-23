@@ -218,7 +218,8 @@ enum {
 };
 
 /* identity is the UUID. The objects without a UUID, for example the setup
- * and teardrops, have one identity for each name. */
+ * and teardrops, have one identity for each name. content is the hash of the
+ * object with LF line endings. */
 typedef struct {
     uint64_t identity[2];
     uint64_t content;
@@ -252,7 +253,8 @@ typedef struct {
     /* False when a board has more objects than the digest can hold. The changes
      * are correct then, but there can be more. */
     bool complete;
-    /* The boards differ only in the order of objects or the space between them. */
+    /* The boards differ only in the order of objects, the space between them or the
+     * line endings. */
     bool only_layout;
 } CpBoardDifference;
 
