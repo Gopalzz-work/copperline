@@ -1,0 +1,18 @@
+{
+  "schema": "copperline.parts-coverage.v1",
+  "measured_with": "Ubuntu clang 18.1.3 llvm-cov, synthetic fixture CTest set",
+  "measured_utc": "2026-12-23",
+  "files": {
+    "engine/src/geom_board.c": {"line_percent": 95.0, "branch_percent": 81.0, "measured_line_percent": 96.24, "measured_branch_percent": 82.88},
+    "engine/src/geom_cover.c": {"line_percent": 95.0, "branch_percent": 89.0, "measured_line_percent": 96.03, "measured_branch_percent": 90.12},
+    "engine/src/geom_exits.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 98.55, "measured_branch_percent": 90.32},
+    "engine/src/geom_join.c": {"line_percent": 97.0, "branch_percent": 86.0, "measured_line_percent": 98.67, "measured_branch_percent": 87.31},
+    "engine/src/geom_math.c": {"line_percent": 99.0, "branch_percent": 87.0, "measured_line_percent": 100.00, "measured_branch_percent": 88.88},
+    "engine/src/geom_mesh.c": {"line_percent": 93.0, "branch_percent": 78.0, "measured_line_percent": 94.63, "measured_branch_percent": 79.82},
+    "engine/src/geom_neck.c": {"line_percent": 98.0, "branch_percent": 81.0, "measured_line_percent": 99.58, "measured_branch_percent": 82.14},
+    "engine/src/geom_net.c": {"line_percent": 97.0, "branch_percent": 88.0, "measured_line_percent": 98.78, "measured_branch_percent": 89.21},
+    "engine/src/geom_path.c": {"line_percent": 97.0, "branch_percent": 89.0, "measured_line_percent": 98.94, "measured_branch_percent": 90.68},
+    "engine/src/geom_room.c": {"line_percent": 92.0, "branch_percent": 86.0, "measured_line_percent": 93.47, "measured_branch_percent": 87.01},
+    "engine/src/geom_shape.c": {"line_percent": 99.0, "branch_percent": 86.0, "measured_line_percent": 100.00, "measured_branch_percent": 87.90}
+  }
+}

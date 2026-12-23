@@ -1,0 +1,82 @@
+#ifndef COPPERLINE_GEOM_BOARD_H
+#define COPPERLINE_GEOM_BOARD_H
+
+#include "board_index.h"
+#include "geom.h"
+
+/* The real copper of a board for the measurements in geom.h.
+ *
+ * One mesh has all copper of one net on one layer. Mesh number i is copper layer
+ * number i of the board, so that a link and a port can name a layer directly:
+ *
+ *     cp_geom_memory_reset(&memory)
+ *     cp_geom_board_mesh(index, net, layer, &list, &meshes[layer])
+ *     cp_geom_board_links(index, net, links, capacity, &link_count)
+ *     cp_geom_net_init(&net)
+ *     cp_geom_board_ports for cp_geom_path
+ *     cp_geom_board_exits for cp_geom_neck
+ *
+ * The holes in pads and vias are not cut out: their copper goes around the hole
+ * and is counted as if the hole was filled.
+ *
+ * The board can have copper without an outline in the index, for example a text.
+ * cp_board_unmeasured gives the number of such objects on a layer. When it is not
+ * 0, a measurement of the copper on this layer is not complete. The same is true
+ * when hatched or unfilled of the list is not 0. */
+
+/* Shapes with their points, in arrays of the caller. */
+typedef struct {
+    CpGeomShape *shapes;
+    uint32_t shape_capacity;
+    uint32_t shape_count;
+    CpBoardPoint *points;
+    uint32_t point_capacity;
+    uint32_t point_count;
+    /* Shapes with a hatch. The list has only their lines, not the hatch. */
+    uint32_t hatched;
+    /* Zones on the layer without any filled copper. KiCad must fill them before
+     * a measurement of their copper can pass. */
+    uint32_t unfilled;
+} CpGeomShapes;
+
+/* Remove all shapes from the list. */
+void cp_geom_shapes_clear(CpGeomShapes *list);
+
+/* Add the copper of one pad, track, via, zone or shape on one copper layer to
+ * the list. An object without copper on this layer adds nothing. The copper of
+ * a pad or via that KiCad keeps only with a connection is added only when a
+ * track, a via or another pad of its net touches it. The points of a zone stay
+ * in the index, so the list is valid only until the next change of the index. */
+CpGeomStatus cp_geom_board_shapes(const CpBoardIndex *index, CpBoardRef ref,
+                                  CpBoardLayer layer, CpGeomShapes *list);
+
+/* Build the mesh with all copper of a net on one copper layer. The function uses
+ * the list as work space for one object at a time. At the end, hatched and
+ * unfilled are for this mesh. */
+CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
+                                CpBoardLayer layer, CpGeomShapes *list,
+                                CpGeomMemory *memory, CpGeomMesh *mesh);
+
+/* The links of a net: each via and each pad with a plated hole. width is the
+ * circumference of the hole. With CP_GEOM_CUT count is correct, but the array
+ * has only the first capacity links. */
+CpGeomStatus cp_geom_board_links(const CpBoardIndex *index, uint32_t net,
+                                 CpGeomLink *links, uint32_t capacity, uint32_t *count);
+
+/* The ports of a pad or via: the middle of its copper on each copper layer. The
+ * list is work space. */
+CpGeomStatus cp_geom_board_ports(const CpBoardIndex *index, CpBoardRef ref,
+                                 CpGeomShapes *list, CpGeomPort *ports,
+                                 uint32_t capacity, uint32_t *count);
+
+/* The ports of a pad or via for cp_geom_neck: the same ports, and positions
+ * 2,000 nm outside the edge where other copper continues. So the copper of the pad
+ * itself does not limit a way that leaves it. It limits only a way through its
+ * hole. meshes has the mesh of the net for each copper layer. The distance between
+ * two positions is not larger than the width of the pad, or 1/64 of the length of
+ * its edge. When the copper leaves the pad between two positions, the pad counts. */
+CpGeomStatus cp_geom_board_exits(const CpBoardIndex *index, CpBoardRef ref,
+                                 const CpGeomMesh *meshes, CpGeomShapes *list,
+                                 CpGeomPort *ports, uint32_t capacity, uint32_t *count);
+
+#endif

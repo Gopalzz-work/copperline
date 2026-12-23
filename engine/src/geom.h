@@ -21,8 +21,10 @@
  * real copper is less.
  *
  * All coordinates and lengths are whole nanometres. Every decision about left,
- * right, inside and outside uses exact integers, and the results do not depend
- * on the machine. There is no allocation: the caller supplies CpGeomMemory.
+ * right, inside and outside uses exact integers. A length, a width and the points
+ * of a curve use floating point: where another machine rounds in another way, they
+ * can differ inside the errors below. There is no allocation: the caller supplies
+ * CpGeomMemory.
  *
  * Each measurement returns a status. The outputs have a meaning only with
  * CP_GEOM_OK, and with another status where the function says so.
@@ -214,15 +216,19 @@ typedef struct {
     int16_t queued;
     int32_t part;
     int32_t port;
-    int32_t wide;
+    int32_t circle;
     int32_t back;
     double cost;
 } CpGeomTriangle;
 
+/* A line that is not in the triangles yet. vertex and next belong to a side that
+ * waits for a triangle. */
 typedef struct {
     CpBoardPoint from;
     CpBoardPoint to;
     int32_t turn;
+    int32_t vertex;
+    int32_t next;
 } CpGeomLine;
 
 /* One entry of the search queue. */
@@ -250,7 +256,7 @@ typedef struct {
  *              outlines cross. A finished mesh has only the corners of its
  *              edge, and up to about two more for each of them.
  *   triangles  2 for each vertex
- *   lines      1 for each vertex of the largest mesh
+ *   lines      2 for each vertex of the largest mesh
  *   steps      for the search: 4 for each triangle of the net */
 typedef struct {
     CpGeomVertex *vertices;
@@ -375,25 +381,30 @@ typedef struct {
     int32_t width;
 } CpGeomLink;
 
-/* The search uses one entry for each link and layer. near and wide are the
- * diameters of two circles in the copper that cover the link. near is -1 when
- * they are not measured. */
+/* A circle in the copper, with its diameter. triangle has its center. next is the
+ * next circle in the list of this triangle. */
+typedef struct {
+    double width;
+    CpBoardPoint center;
+    int32_t triangle;
+    int32_t next;
+} CpGeomCircle;
+
+/* The search uses one entry for each link and layer. The circle covers the link. */
 typedef struct {
     double cost;
-    double near;
-    double wide;
     int32_t back;
     int32_t triangle;
     int32_t next;
-    int32_t wide_triangle;
-    int32_t wide_next;
+    CpGeomCircle circle;
 } CpGeomLinkState;
 
 /* depth is the position of each layer in the board, in nanometres. A path
  * through a link gets the difference as length. The caller sets all fields up
  * to state_capacity. cp_geom_net_init sets the others: joints is the number of
  * places where a link touches a layer, and joints_skipped is the number of
- * places without copper, which connect nothing.
+ * places without copper, which connect nothing. measured is true after the first
+ * cp_geom_neck, which measures the copper at each link for all later ones.
  *
  * cp_geom_net_init puts the links into the meshes. So a mesh serves only the
  * last net that was initialised with it. A search returns CP_GEOM_NOT_READY
@@ -412,6 +423,7 @@ typedef struct {
     uint32_t stamp;
     uint32_t joints;
     uint32_t joints_skipped;
+    bool measured;
 } CpGeomNet;
 
 /* Check the net and find the copper of each link. All layers must be finished
@@ -483,9 +495,9 @@ CpGeomStatus cp_geom_path(CpGeomNet *net, const CpGeomEnds *ends, CpGeomPath *pa
  *     less than the error of the neck. width is then larger by less than this
  *     error.
  *   - When a position is beside a neck, a larger circle on the other side of the
- *     neck can cover it. The function does not always find this circle. width is
- *     then smaller, but not smaller than the neck or than the largest circle with
- *     its center at the position.
+ *     neck can cover it. The function does not always find the best circle. width
+ *     is then smaller, but not smaller than 0.86 times the width for a circle that
+ *     starts and ends with its center at the positions.
  *
  * Several ways next to each other do not add up: four spokes of 0.5 mm give
  * 0.5 mm. The thickness of the copper is not compared. ports_skipped is the same
