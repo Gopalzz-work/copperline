@@ -234,9 +234,9 @@ static void sort_files(CpProjectFiles *files)
     }
 }
 
-static char lower(char c)
+static int lower(char c)
 {
-    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 }
 
 /* A file system can ignore the case of letters. */
