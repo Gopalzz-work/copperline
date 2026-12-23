@@ -23,7 +23,7 @@ typedef struct {
 #define CP_COPPER_RESISTIVITY 1.7241e-8
 
 /* The room for the losses when they heat the board. Each place then has at most
- * 0.2 % of the power, or it is one square of the solution. */
+ * 0.4 % of the power, or it is one square of the solution with less than 0.2 % more. */
 enum { CP_COPPER_MIN_LOSSES = 1024 };
 
 /* One copper layer. */

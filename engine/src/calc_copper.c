@@ -38,7 +38,8 @@ static const CpCalcLimit current_limit = {
 };
 
 static const char source_text[] =
-    "Ohm's law in thin sheets. Limits of the power by the principles of Dirichlet and Thomson.";
+    "Ohm's law in thin sheets. Limits of the power by the principles of Dirichlet and Thomson. "
+    "The resistivity is linear in the temperature: 0.00393 for each K from 20 degC.";
 
 static const CpCalcModel trace_model = {
     "copper.trace.v1", "resistivity * length / (width * thickness)",
@@ -93,6 +94,9 @@ static const double sum_tolerance = 1e-6;
 /* The squares in a layer can be too large if its density is lower than this part of
  * the highest one. */
 static const double quiet_part = 0.25;
+/* Copper that is narrower than its squares can have a much higher density than in the
+ * first network, so only a lower part than this one is not important. */
+static const double thin_part = 0.1;
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
 {
@@ -441,6 +445,7 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
 {
     double low = 0.0;
     double high = 0.0;
+    double thin = 0.0;
     bool found = false;
     bool settled = true;
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
@@ -449,6 +454,7 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
         if (!peak->found) {
             continue;
         }
+        thin = fmax(thin, peak->thin / thickness->low);
         low = fmax(low, peak->low / thickness->high);
         if (!found || peak->high / thickness->low > high) {
             high = peak->high / thickness->low;
@@ -461,6 +467,11 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
         const CpSheetPeak *peak = &answer->sheet.density[i];
         settled = (bool)(settled && (peak->settled || !peak->found
             || peak->high / net->sheets[i].thickness.low < quiet_part * high));
+    }
+    if (thin > thin_part * high) {
+        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
+                       "squares for narrow copper");
+        return;
     }
     if (!settled) {
         cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,

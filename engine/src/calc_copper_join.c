@@ -1,5 +1,6 @@
 #include "calc_copper_join.h"
 
+#include <float.h>
 #include <math.h>
 #include "calc_copper_mesh.h"
 
@@ -9,37 +10,39 @@ enum { MAX_LINES = 1 << 20 };
 /* A smaller part of the highest potential has only a small effect. */
 static const double small_step = 0.05;
 
-/* The squares can be too large to show if a hole touches copper, so the shapes
+/* The squares can be too large to show if a pad or a hole touches copper, so the shapes
  * themselves are compared. */
 static bool is_bare(const CpSheetWork *work, const CpSheetProblem *problem,
-                    const CpSheetContact *hole)
+                    const CpSheetContact *contact)
 {
     const CpCopperDrawing *drawing = &problem->drawing;
+    const CpCopperShape *area = &contact->area;
     const uint64_t layers = problem->board ? UINT64_C(1) << CP_COPPER_BOARD_LAYER
-        : (UINT64_C(2) << hole->bottom) - (UINT64_C(1) << hole->top);
-    const uint32_t cell = cp_tree_find(&work->tree, hole->area.start.x, hole->area.start.y);
+        : (UINT64_C(2) << contact->bottom) - (UINT64_C(1) << contact->top);
+    const CpBoardPoint at =
+        area->form == CP_COPPER_POLYGON ? drawing->points[area->first_point] : area->start;
+    const uint32_t cell = cp_tree_find(&work->tree, at.x, at.y);
     if (cell != CP_TREE_NONE && (work->tree.cells[cell].inside & layers) != 0U) {
         return false;
     }
     for (uint32_t i = 0U; i < drawing->shape_count; ++i) {
         const CpCopperShape *shape = &drawing->shapes[i];
         if (((layers >> shape->layer) & 1U) != 0U
-            && cp_shape_meets(drawing, &hole->area, shape, (double)problem->edge_nm)) {
+            && cp_shape_meets(drawing, area, shape, (double)problem->edge_nm)) {
             return false;
         }
     }
     return true;
 }
 
-bool cp_join_has_bare_hole(const CpSheetWork *work, const CpSheetProblem *problem)
+uint32_t cp_join_find_bare(const CpSheetWork *work, const CpSheetProblem *problem)
 {
     for (uint32_t i = 0U; i < problem->contact_count; ++i) {
-        if (problem->contacts[i].terminal == CP_SHEET_NO_TERMINAL
-            && is_bare(work, problem, &problem->contacts[i])) {
-            return true;
+        if (is_bare(work, problem, &problem->contacts[i])) {
+            return i;
         }
     }
-    return false;
+    return problem->contact_count;
 }
 
 /* True if two contacts are one piece of metal. */
@@ -63,17 +66,17 @@ static void widen(CpSheetSpan *span, const CpSheetSpan *other)
     span->high = fmaxf(span->high, other->high);
 }
 
-/* The mean potential of a square in the worst solution. It is empty if the square has
- * no path to the ground. */
+/* The mean potential of a square in the worst solution. If the square has no path to the
+ * ground, only high has a value: beside other copper, the span is then very large. */
 static CpSheetSpan mean_potential(const CpSheetWork *work, const CpMeshTriangle *triangles,
                                   uint32_t count, const uint32_t *slots)
 {
-    const CpSheetSpan none = {INFINITY, -INFINITY};
+    const CpSheetSpan loose = {INFINITY, FLT_MAX};
     double sum = 0.0;
     for (uint32_t i = 0U; i < count; ++i) {
         const uint32_t node = slots[triangles[i].node];
         if (node != CP_NET_GROUND && !cp_net_connected(&work->net, node)) {
-            return none;
+            return loose;
         }
         sum += cp_mesh_potential(work, CP_SHEET_WORST, node);
     }
@@ -162,19 +165,21 @@ static double step_between(const CpSheetWork *work, const uint32_t joints[2])
 }
 
 void cp_join_divide(CpSheetWork *work, const CpSheetProblem *problem, bool bounded,
-                    uint32_t max_cells)
+                    bool loose, uint32_t max_cells)
 {
     CpTree *tree = &work->tree;
     const uint32_t count = tree->count;
     const double least = bounded ? small_step * highest_potential(work, problem) : -1.0;
+    const double large = 0.5 * (double)FLT_MAX; /* One side has no path to the ground. */
     uint32_t last[2] = {0U, 0U}; /* The next squares often have the same contacts. */
     bool one = true;
-    for (uint32_t i = 0U; i < count && tree->count < max_cells / 2U; ++i) {
+    for (uint32_t i = 0U; i < count && tree->count < max_cells; ++i) {
         const uint32_t *joints = work->meeting[i];
         if (!cp_tree_leaf(tree, i) || cp_tree_size(tree, i) <= problem->edge_nm) {
             continue;
         }
-        if (bounded && (double)work->apart[i] > least) {
+        if ((loose && (double)work->apart[i] > large)
+            || (bounded && (double)work->apart[i] > least && (double)work->apart[i] < large)) {
             (void)cp_tree_split(tree, i);
             continue;
         }

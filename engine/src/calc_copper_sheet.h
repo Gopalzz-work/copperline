@@ -108,6 +108,8 @@ typedef struct {
     bool found;
     bool settled; /* Of a density: the squares are small enough at each place that
                      can have it. */
+    double thin;  /* The highest density in copper that only CP_SHEET_BEST has, because
+                     it is narrower than its squares. 0 if it is much lower than high. */
 } CpSheetPeak;
 
 typedef struct {
@@ -148,7 +150,6 @@ typedef struct {
     double most;       /* The highest sum of both networks in a window. */
     double upper;      /* The highest upper limit in a window, within a margin. */
     CpBoardPoint top;  /* The place of that window. */
-    bool thin;         /* CP_SHEET_WORST has no flow there. */
     bool moved;        /* The first of them is the highest place. */
     CpBoardPoint last; /* The last highest place that got small squares. */
     bool settled;      /* There is such a place. */
@@ -166,7 +167,9 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
-    bool thin[CP_TREE_MAX_CELLS]; /* Narrow copper that needs smaller squares. */
+    float thin[CP_TREE_MAX_CELLS]; /* The field in copper that is narrower than its
+                                      squares, or 0. */
+    double strongest;              /* The highest field in all layers. */
     CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
     int32_t window_nm;
     double current[CP_NET_MAX_NODES];

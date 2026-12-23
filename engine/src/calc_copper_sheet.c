@@ -5,6 +5,7 @@
 #include "calc_copper_join.h"
 #include "calc_copper_mesh.h"
 #include "calc_copper_peak.h"
+#include "calc_copper_thin.h"
 
 enum {
     START_LEVEL = 5,       /* Larger cells could reach the side of the tree. */
@@ -13,7 +14,10 @@ enum {
     ERROR_BINS = 64,
     CONTACT_PASSES = 2 * CP_TREE_MAX_LEVEL,
     IDLE_ROUNDS = 4,
-    EXTRA_ROUNDS = 8
+    EXTRA_ROUNDS = 8,
+    /* A round with few squares needs little time. So narrow copper can have more rounds,
+     * until this sum of their squares. */
+    EXTRA_CELLS = EXTRA_ROUNDS * CP_TREE_MAX_CELLS
 };
 
 /* Divide the cells with this part of the error, far from the target and near. */
@@ -382,22 +386,6 @@ static void settle_terminals(Run *run)
     }
 }
 
-/* The first terminal with a pad that has no copper, or CP_SHEET_NO_TERMINAL. */
-static uint32_t find_bare(const CpSheetWork *work, const CpSheetProblem *problem)
-{
-    for (uint32_t i = 0U; i < problem->contact_count; ++i) {
-        const CpSheetContact *contact = &problem->contacts[i];
-        bool used = false;
-        for (uint32_t k = 0U; k <= (uint32_t)contact->bottom - contact->top; ++k) {
-            used = (bool)(used || work->joint_used[CP_SHEET_BEST][work->joint[i] + k]);
-        }
-        if (!used && contact->terminal != CP_SHEET_NO_TERMINAL) {
-            return contact->terminal;
-        }
-    }
-    return CP_SHEET_NO_TERMINAL;
-}
-
 /* The first terminal without a path to the ground. */
 static uint32_t find_open(const CpSheetWork *work, const CpSheetProblem *problem,
                           CpSheetKind kind)
@@ -429,9 +417,7 @@ static CpSheetStatus solve_kind(Run *run, CpSheetKind kind)
     if (status != CP_SHEET_SOLVED) {
         return status;
     }
-    const uint32_t bare = find_bare(work, run->problem);
-    const uint32_t open = bare != CP_SHEET_NO_TERMINAL ? bare
-                                                       : find_open(work, run->problem, kind);
+    const uint32_t open = find_open(work, run->problem, kind);
     if (open != CP_SHEET_NO_TERMINAL) {
         run->result->terminal = open;
         return kind == CP_SHEET_BEST ? CP_SHEET_OPEN : CP_SHEET_UNBOUNDED;
@@ -569,14 +555,11 @@ static double find_threshold(const Run *run, double part, uint32_t count) // NOL
 
 /* Divide the cells with the most error. solved is the number of cells that have a
  * solution. */
-static void refine(Run *run, bool rough, uint32_t solved)
+static void refine(Run *run, bool rough, uint32_t solved, uint32_t most) // NOLINT(bugprone-easily-swappable-parameters)
 {
     CpSheetWork *work = run->work;
     const uint32_t count = work->tree.count;
     const double threshold = find_threshold(run, rough ? part_far : part_near, solved);
-    /* The search for the highest density needs a part of the room. */
-    const uint32_t most = run->problem->board ? run->max_cells
-                                              : run->max_cells - run->max_cells / 8U;
     for (uint32_t i = 0U; i < solved && run->highest > 0.0; ++i) {
         if (work->error[i] >= threshold && work->error[i] > 0.0
             && cp_tree_leaf(&work->tree, i) && work->tree.count < most) {
@@ -619,13 +602,30 @@ static void split_edges(Run *run)
 static void divide_cells(Run *run, bool rough)
 {
     const uint32_t solved = run->work->tree.count;
-    cp_join_divide(run->work, run->problem, run->bounded, run->max_cells);
+    /* The search for the highest density needs a part of the room. */
+    uint32_t most = run->problem->board ? run->max_cells : run->max_cells - run->max_cells / 8U;
+    cp_join_divide(run->work, run->problem, run->bounded, !run->bounded, run->max_cells / 2U);
     if (!run->bounded) {
         split_edges(run);
-    } else if (!run->problem->board) {
-        cp_peak_divide_thin(run->work, run->problem, run->max_cells / 2U);
+    } else if (!run->problem->board
+               && cp_thin_divide(run->work, run->problem, solved, false, most)) {
+        most = run->max_cells / 2U; /* Keep room for the next squares of this copper. */
     }
-    refine(run, rough, solved);
+    refine(run, rough, solved, most);
+}
+
+/* Prepare a round only for the highest density. Heat has none. True if there is copper
+ * that is narrower than its squares. */
+static bool divide_places(Run *run)
+{
+    const uint32_t solved = run->work->tree.count;
+    if (run->problem->board) {
+        return false;
+    }
+    cp_join_divide(run->work, run->problem, true, true, run->max_cells);
+    const bool thin = cp_thin_divide(run->work, run->problem, solved, true, run->max_cells);
+    cp_peak_divide(run->work, run->problem, run->max_cells);
+    return thin;
 }
 
 /* A hole that carries flow needs a cell that is fully inside it. */
@@ -655,7 +655,7 @@ static CpSheetStatus solve_rounds(Run *run)
     CpSheetStatus status = CP_SHEET_SOLVED;
     double lowest = INFINITY;
     uint32_t idle = 0U;
-    uint32_t extra = 0U; /* Rounds only for the highest density. */
+    uint32_t extra = 0U; /* For the rounds that are only for the highest density. */
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_ROUNDS; ++i) {
         run->result->rounds = i + 1U;
         status = solve_round(run);
@@ -680,14 +680,14 @@ static CpSheetStatus solve_rounds(Run *run)
         /* The solutions must belong to the last cells. A few more cells do not
          * help. */
         if (i + 1U == (uint32_t)CP_SHEET_MAX_ROUNDS || run->max_cells < before + before / 16U
-            || extra >= (uint32_t)EXTRA_ROUNDS) {
+            || extra >= (uint32_t)EXTRA_CELLS) {
             break;
         }
-        if (enough) {
-            extra++;
-            cp_peak_divide(run->work, run->problem, run->max_cells);
-        } else {
+        if (!enough) {
             divide_cells(run, (bool)(part > 4.0 * run->problem->target));
+        }
+        if (enough || (run->bounded && run->work->tree.count == before)) {
+            extra += divide_places(run) ? before : (uint32_t)CP_TREE_MAX_CELLS;
         }
         settle_holes(run);
         if (run->work->tree.count == before) {
@@ -822,14 +822,17 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
     work->smallest = false;
     work->window_nm = result->window_nm;
     for (uint32_t i = 0U; i < (uint32_t)CP_COPPER_MAX_LAYERS; ++i) {
-        const CpSheetSpots none = {{{0, 0}}, 0U, 0.0, 0.0, {0, 0}, false, false, {0, 0}, false};
+        const CpSheetSpots none = {{{0, 0}}, 0U, 0.0, 0.0, {0, 0}, false, {0, 0}, false};
         work->spots[i] = none;
     }
     Run run = {work, problem, result, {0.0, 0.0, 0.0}, 0.0, 0.0, 0.0, 0U, 0U, 0U, false};
     limit_cells(&run);
     start_cells(&run);
-    if (cp_join_has_bare_hole(work, problem)) {
-        result->status = CP_SHEET_BESIDE;
+    const uint32_t bare = cp_join_find_bare(work, problem);
+    if (bare < problem->contact_count) {
+        result->terminal = problem->contacts[bare].terminal;
+        result->status =
+            result->terminal == CP_SHEET_NO_TERMINAL ? CP_SHEET_BESIDE : CP_SHEET_OPEN;
         return;
     }
     settle_terminals(&run);

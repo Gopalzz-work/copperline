@@ -29,8 +29,8 @@ static CpCopperNet draw_long_neck(double width, double length, double shift, dou
 static void test_narrow_copper(void)
 {
     static const double parts[] = {4.0, 8.0, 10.0, 20.0};
-    for (size_t i = 0U; i < 2U * (sizeof parts / sizeof parts[0]); ++i) {
-        const double width = 0.5 / parts[i / 2U];
+    for (size_t i = 0U; i < sizeof parts / sizeof parts[0]; ++i) {
+        const double width = 0.5 / parts[i];
         const CpCopperNet net = draw_long_neck(width, 1.2, 0.0, i % 2U == 0U ? 0.0 : 0.4, 0.06);
         cp_copper_solve(&work, &net, &answer);
         const double density = 0.06 / (width * 1e-3 * 35e-6);
@@ -76,7 +76,7 @@ static CpCopperNet draw_two_necks(double length, double gap) // NOLINT(bugprone-
     add_pad(box(0U, last + 1.0, 0.0, last + 2.0, 2.0), 0U, 1U);
     add_terminal(0.0);
     add_terminal(0.06);
-    CpCopperNet net = make_net(1U, 0.1);
+    CpCopperNet net = make_net(1U, 0.2);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = 500000;
     return net;

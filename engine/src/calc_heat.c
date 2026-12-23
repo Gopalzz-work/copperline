@@ -683,8 +683,9 @@ void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard 
     heated.loss_count = 1U; /* There is heat of a current, also before it is known. */
     cp_copper_start(&warm, &answer->copper);
     start_heat(&heated, &answer->heat);
-    if (board->loss_count > 0U) {
-        cp_calc_refuse(&answer->heat.peak, CP_CALC_REASON_INVALID_INPUT, "losses of the board");
+    if (board->loss_count > 0U || net->sheet_count != board->sheet_count) {
+        cp_calc_refuse(&answer->heat.peak, CP_CALC_REASON_INVALID_INPUT,
+                       board->loss_count > 0U ? "losses of the board" : "layers of the net");
         withdraw_all(answer, &answer->heat.peak);
         return;
     }
