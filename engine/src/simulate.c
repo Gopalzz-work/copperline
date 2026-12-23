@@ -253,6 +253,10 @@ static bool add_tests(CpSimulation *s)
             return false;
         }
     }
+    if (!cp_deck_note_requirements(&s->bench, &s->circuit,
+                                   &s->document.requirements, &s->report)) {
+        return refuse(s, "invalid_test", "The report has too many notes.");
+    }
     return (bool)(cp_sim_add_missing(&s->report, &s->document.requirements,
                                      prefix, &s->report.error)
                   || refuse(s, "invalid_test",

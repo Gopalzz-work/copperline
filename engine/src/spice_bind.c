@@ -159,13 +159,13 @@ static bool same_function(const char *stated, const char *found, // NOLINT(bugpr
                   || (i == 0U && cp_text_is(found, "~")));
 }
 
-/* The function in the form that a bench states it. */
-static const char *plain_function(const char *found, const char *number, // NOLINT(bugprone-easily-swappable-parameters)
-                                  char out[CP_ERROR_CAP])
+const char *cp_deck_function(const char *found, const char *number, // NOLINT(bugprone-easily-swappable-parameters)
+                             char out[CP_ERROR_CAP])
 {
     size_t length = 0U;
     size_t tail = 0U;
-    if (!cp_copy(out, (size_t)CP_ERROR_CAP, found)) {
+    if (!cp_copy(out, (size_t)CP_ERROR_CAP, cp_text_is(found, "~") ? ""
+                                                                   : found)) {
         return found;
     }
     while (out[length] != '\0') {
@@ -191,6 +191,7 @@ static bool add_net(const Binder *b, CpDeckPart *part, size_t net,
     c->nets[c->net_count] = net;
     c->net_count++;
     part->net_count++;
+    c->simulated[net] = true;
     c->touched[net] = (bool)(net != c->ground);
     return true;
 }
@@ -207,19 +208,32 @@ static void put_node(CpText *text, const CpDeckCircuit *c, size_t net)
     cp_text_uint(text, (unsigned long long)net + 1ULL);
 }
 
+/* The kind and the nominal value of a part, as Copperline read it. */
+static void put_kind(const Binder *b, size_t index, CpText *text)
+{
+    static const char *const kinds[] = {"resistor", "capacitor", "inductor"};
+    char value[NAMES_CAP];
+    cp_text_add(text, kinds[b->bench->parts[index].kind]);
+    if (b->circuit->parts[index].has_value
+        && cp_quantity_format(&b->circuit->parts[index].value, value,
+                              sizeof value)) {
+        cp_text_char(text, ' ');
+        cp_text_add(text, value);
+    }
+}
+
 /* One pin of a part, with the element and the node of the ngspice input. */
 static bool add_port(const Binder *b, size_t index, const CpSnapPin *pin,
                      const char *terminal)
 {
     static const char *const elements[] = {"r", "c", "l", "d", "q", "x"};
-    static const char *const kinds[] = {"resistor", "capacitor", "inductor"};
     const CpBenchPart *p = &b->bench->parts[index];
     CpSimPort port;
     CpText text;
     cp_zero_bytes(&port, sizeof port);
     cp_text_init(&text, port.model, sizeof port.model);
     if (p->kind <= CP_BENCH_INDUCTOR) {
-        cp_text_add(&text, kinds[p->kind]);
+        put_kind(b, index, &text);
     } else {
         cp_text_add(&text, b->bench->models[p->model].id);
         cp_text_char(&text, ':');
@@ -301,24 +315,64 @@ static bool amount_quantity(const CpAmount *a, const CpUnit *units,
     return found;
 }
 
-static bool read_value(const CpBenchPart *p, const char *text, CpQuantity *out)
+static bool is_digit(char c)
 {
-    CpAmount a;
-    if (!cp_amount_from_text(text, &a)) {
-        return false;
+    return (bool)(c >= '0' && c <= '9');
+}
+
+/* The character after the first number. */
+static const char *after_number(const char *text)
+{
+    while (is_digit(text[0]) || text[0] == '.') {
+        text++;
     }
+    return text;
+}
+
+/* A capacitor of 100 is more probably one of 100 nF than one of 100 F. So the
+ * value must have a prefix or a unit, and a value of 1 F or more a unit. The
+ * same is true for an inductor. */
+static bool is_certain(const char *text, const CpAmount *a)
+{
+    const char *next = after_number(text);
+    if (next[0] == ' ') {
+        next++;
+    }
+    return (bool)(a->unit != CP_AMOUNT_ANY
+                  || (next[0] != '\0' && next[0] != ' ' && next[0] != '/'
+                      && (int)a->count + a->exponent <= 0));
+}
+
+static bool take_amount(const CpBenchPart *p, const CpAmount *a,
+                        CpQuantity *out)
+{
     if (p->kind == CP_BENCH_RESISTOR) {
-        return (bool)((a.unit == CP_AMOUNT_ANY || a.unit == CP_AMOUNT_OHM)
-                      && amount_quantity(&a, resistor_units, 5U, 6, out));
+        return (bool)((a->unit == CP_AMOUNT_ANY || a->unit == CP_AMOUNT_OHM)
+                      && amount_quantity(a, resistor_units, 5U, 6, out));
     }
     if (p->kind == CP_BENCH_CAPACITOR) {
-        return (bool)((a.unit == CP_AMOUNT_ANY || a.unit == CP_AMOUNT_FARAD)
-                      && a.count > 0U
-                      && amount_quantity(&a, capacitor_units, 5U, 0, out));
+        return (bool)((a->unit == CP_AMOUNT_ANY || a->unit == CP_AMOUNT_FARAD)
+                      && a->count > 0U
+                      && amount_quantity(a, capacitor_units, 5U, 0, out));
     }
-    return (bool)((a.unit == CP_AMOUNT_ANY || a.unit == CP_AMOUNT_HENRY)
-                  && a.count > 0U
-                  && amount_quantity(&a, inductor_units, 3U, 0, out));
+    return (bool)((a->unit == CP_AMOUNT_ANY || a->unit == CP_AMOUNT_HENRY)
+                  && a->count > 0U
+                  && amount_quantity(a, inductor_units, 3U, 0, out));
+}
+
+/* Read the value of the symbol. Return NULL, or the problem. A second number
+ * can be a part of the first one: 1 000 is not 1. */
+static const char *read_value(const CpBenchPart *p, const char *text,
+                              CpQuantity *out)
+{
+    CpAmount a;
+    const char *next = after_number(text);
+    if ((next[0] == ' ' && is_digit(next[1])) || !cp_amount_from_text(text, &a)
+        || !take_amount(p, &a, out)) {
+        return " has a value that is not a value of this kind of part: ";
+    }
+    return p->kind == CP_BENCH_RESISTOR || is_certain(text, &a) ? NULL
+        : " has a value without a sufficient unit. Write it with its unit, for example 100nF. The value is: ";
 }
 
 /* Parts */
@@ -328,7 +382,11 @@ static bool bind_passive(const Binder *b, size_t index)
     CpDeckPart *part = &b->circuit->parts[index];
     const CpBenchPart *p = &b->bench->parts[index];
     const size_t start = first_pin(b, part->component);
+    const char *text = cp_snap_text(b->s,
+                                    b->s->components[part->component].value);
+    const char *problem = read_value(p, text, &part->value);
     size_t count = 0U;
+    part->has_value = (bool)(problem == NULL);
     for (const CpSnapPin *pin = pin_at(b, part->component, start); pin != NULL;
          pin = pin_at(b, part->component, start + count)) {
         if (!add_net(b, part, pin->net, p->reference)
@@ -341,12 +399,10 @@ static bool bind_passive(const Binder *b, size_t index)
         block(b, CP_SIM_REASON_UNSUPPORTED, p->reference, &(Words){
             " does not have two pins. Use a subcircuit for it.", "", "", ""});
     }
-    const char *text = cp_snap_text(b->s,
-                                    b->s->components[part->component].value);
-    if (!read_value(p, text, &part->value)) {
-        block(b, CP_SIM_REASON_MISSING_MODEL, p->reference, &(Words){
-            " has a value that is not a value of this kind of part: ", text,
-            "", ""});
+    if (problem != NULL) {
+        block(b, CP_SIM_REASON_UNSUPPORTED, p->reference,
+              &(Words){problem, text, "", ""});
+        return true;
     }
     if (p->kind == CP_BENCH_RESISTOR && part->value.value_micro == 0) {
         return (bool)(cp_sim_add_note(b->report, "zero_resistance",
@@ -361,7 +417,7 @@ static int lower(char c)
     return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
 }
 
-static bool same_name(const char *left, const char *right)
+bool cp_deck_same_name(const char *left, const char *right)
 {
     size_t i = 0U;
     while (left[i] != '\0' && lower(left[i]) == lower(right[i])) {
@@ -424,7 +480,7 @@ static bool find_terminals(const Binder *b, const CpBenchPart *p,
 }
 
 /* Each physical pin of the part is in the bench, with the function that KiCad
- * gives. Two swapped pins thus have wrong functions. */
+ * gives. This finds two exchanged pins only if their functions differ. */
 static bool check_pins(const Binder *b, const CpBenchPart *p, size_t component)
 {
     char shown[CP_ERROR_CAP];
@@ -441,7 +497,7 @@ static bool check_pins(const Binder *b, const CpBenchPart *p, size_t component)
         if (!same_function(t->function, function, t->pin)) {
             return fail(b, "other_function", p->reference, &(Words){
                 ": KiCad gives another function for the pin ", t->pin, ": ",
-                plain_function(function, t->pin, shown)});
+                cp_deck_function(function, t->pin, shown)});
         }
     }
     const size_t start = first_pin(b, component);
@@ -469,7 +525,7 @@ static bool check_names(const Binder *b, const CpBenchPart *p,
         const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
         bool known = (bool)(t->terminal[0] == '\0');
         for (size_t k = 0U; k < terminals->count && !known; ++k) {
-            known = same_name(t->terminal, terminal_name(terminals, k));
+            known = cp_deck_same_name(t->terminal, terminal_name(terminals, k));
         }
         if (!known) {
             return fail(b, "unknown_terminal", p->reference, &(Words){
@@ -477,6 +533,61 @@ static bool check_names(const Binder *b, const CpBenchPart *p,
         }
     }
     return true;
+}
+
+/* The terminal of the model with this name, if it is not the stated one. */
+static const char *other_terminal(const Terminals *terminals, // NOLINT(bugprone-easily-swappable-parameters)
+                                  const char *name, const char *stated)
+{
+    for (size_t i = 0U; i < terminals->count; ++i) {
+        const char *other = terminal_name(terminals, i);
+        if (cp_deck_same_name(name, other)
+            && !cp_deck_same_name(stated, other)) {
+            return other;
+        }
+    }
+    return NULL;
+}
+
+/* A pin with the function K must not have the terminal A of a diode. */
+static bool check_functions(const Binder *b, const CpBenchPart *p,
+                            size_t component, const Terminals *terminals)
+{
+    char function[CP_ERROR_CAP];
+    for (size_t i = 0U; i < p->terminal_count; ++i) {
+        const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
+        const int found = cp_snap_find_pin(b->s, b->circuit->pin_order,
+                                           component, t->pin);
+        if (found < 0 || t->terminal[0] == '\0') {
+            continue;
+        }
+        const char *name = cp_deck_function(
+            cp_snap_text(b->s, b->s->pins[found].function), t->pin, function);
+        const char *other = other_terminal(terminals, name, t->terminal);
+        if (other != NULL) {
+            return fail(b, "wrong_terminal", p->reference, &(Words){
+                ": The function of the pin ", t->pin,
+                " is the name of another terminal of the model: ", other});
+        }
+    }
+    return true;
+}
+
+/* A pin without a terminal has no net in the simulation. The other parts on
+ * its net are a part of the design, so the bench must state them. */
+static void touch_open_pins(const Binder *b, const CpBenchPart *p,
+                            size_t component)
+{
+    CpDeckCircuit *c = b->circuit;
+    for (size_t i = 0U; i < p->terminal_count; ++i) {
+        const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
+        const int found = cp_snap_find_pin(b->s, c->pin_order, component,
+                                           t->pin);
+        if (found >= 0 && t->terminal[0] == '\0') {
+            const size_t net = b->s->pins[found].net;
+            c->touched[net] = (bool)(net != c->ground);
+        }
+    }
 }
 
 /* All pins of one terminal of the model must be on one net. */
@@ -487,7 +598,7 @@ static bool bind_terminal(const Binder *b, size_t index, const char *name)
     const CpSnapPin *first = NULL;
     for (size_t i = 0U; i < p->terminal_count; ++i) {
         const CpBenchTerminal *t = &b->bench->terminals[p->first_terminal + i];
-        if (!same_name(t->terminal, name)) {
+        if (!cp_deck_same_name(t->terminal, name)) {
             continue;
         }
         const int found = cp_snap_find_pin(b->s, b->circuit->pin_order,
@@ -524,9 +635,11 @@ static bool bind_model(const Binder *b, size_t index)
     if (!find_terminals(b, p, &terminals)) {
         return (bool)(b->error->status == CP_STATUS_OK);
     }
-    if (!check_names(b, p, &terminals)) {
+    if (!check_names(b, p, &terminals)
+        || !check_functions(b, p, part->component, &terminals)) {
         return false;
     }
+    touch_open_pins(b, p, part->component);
     for (size_t i = 0U; i < terminals.count; ++i) {
         if (!bind_terminal(b, index, terminal_name(&terminals, i))) {
             return false;
@@ -574,15 +687,30 @@ typedef struct {
     size_t *minus;
 } Ends;
 
+/* A stimulus or a measurement on another net says nothing about the circuit.
+ * With a part without a model, no test runs, and the nets are not complete. */
+static bool is_connected(const Binder *b, size_t net)
+{
+    return (bool)(net == b->circuit->ground || b->circuit->simulated[net]
+                  || b->circuit->problem[0] != '\0');
+}
+
 static bool take_ends(const Binder *b, const char *owner, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *reason,
                       const CpBenchPoint *plus, const CpBenchPoint *minus,
                       const Ends *out)
 {
     if (!point_net(b, plus, out->plus) || !point_net(b, minus, out->minus)) {
         return false;
     }
-    return *out->plus != *out->minus ? true : fail(b, "same_net", owner, &(Words){
-        ": Both ends of this connection are on one net.", "", "", ""});
+    if (*out->plus == *out->minus) {
+        return fail(b, "same_net", owner, &(Words){
+            ": Both ends of this connection are on one net.", "", "", ""});
+    }
+    const size_t net = is_connected(b, *out->plus) ? *out->minus : *out->plus;
+    return is_connected(b, net) ? true : fail(b, reason, owner, &(Words){
+        ": No terminal of a simulated part is on this net: ",
+        cp_snap_text(b->s, b->s->nets[net].name), "", ""});
 }
 
 static bool bind_measure(const Binder *b, const CpBenchTest *t,
@@ -594,7 +722,7 @@ static bool bind_measure(const Binder *b, const CpBenchTest *t,
         ends->measure_minus = ends->minus[m->source];
         return true;
     }
-    if (!take_ends(b, t->id, &m->plus, &m->minus,
+    if (!take_ends(b, t->id, "unconnected_measurement", &m->plus, &m->minus,
                    &(Ends){&ends->measure_plus, &ends->measure_minus})) {
         return false;
     }
@@ -616,7 +744,7 @@ static bool bind_test(const Binder *b, size_t index)
     }
     for (size_t i = 0U; i < t->element_count; ++i) {
         const CpBenchElement *e = &t->elements[i];
-        if (!take_ends(b, e->name, &e->plus, &e->minus,
+        if (!take_ends(b, e->name, "unconnected_stimulus", &e->plus, &e->minus,
                        &(Ends){&ends->plus[i], &ends->minus[i]})) {
             return false;
         }
@@ -817,7 +945,9 @@ bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
         }
     }
     find_unlisted(&b);
-    return state_all(&b);
+    return (bool)(state_all(&b)
+                  && (cp_deck_note_pins(bench, snapshot, circuit, report)
+                      || limit(&b, "The list of notes")));
 }
 
 /* Tolerance */

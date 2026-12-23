@@ -13,9 +13,11 @@ typedef enum {
     SIGN_POSITIVE = 2
 } Sign;
 
-/* A value of a test with what it must be. */
+/* A value of a test with what it must be. applied is false for a level of the
+ * measurement: it changes nothing in the circuit. */
 typedef struct {
     const CpBenchValue *value;
+    bool applied;
     CpDimension dimension;
     Sign sign;
     const char *owner;
@@ -74,7 +76,7 @@ static void use(Uses *uses, const CpBenchValue *value, CpDimension dimension, //
                 Sign sign, const char *owner)
 {
     if (value->present && uses->count < (size_t)MAX_USES) {
-        const Use item = {value, dimension, sign, owner};
+        const Use item = {value, true, dimension, sign, owner};
         uses->items[uses->count] = item;
         uses->count++;
     }
@@ -103,8 +105,12 @@ static void collect(Uses *uses, const CpBenchTest *t)
         use_element(uses, &t->elements[i]);
     }
     use(uses, &t->temperature, CP_DIM_TEMPERATURE, SIGN_ANY, "temperature");
+    const size_t applied = uses->count;
     use(uses, &m->level, measured, SIGN_ANY, "level");
     use(uses, &m->to_level, measured, SIGN_ANY, "to_level");
+    for (size_t i = applied; i < uses->count; ++i) {
+        uses->items[i].applied = false;
+    }
 }
 
 static bool sign_ok(const CpQuantity *quantity, Sign sign)
@@ -142,10 +148,11 @@ static const CpCondition *find_condition(const CpOperatingCase *item,
     return NULL;
 }
 
-static bool is_used(const Uses *uses, const char *condition)
+static bool is_applied(const Uses *uses, const char *condition)
 {
     for (size_t i = 0U; i < uses->count; ++i) {
-        if (cp_text_is(uses->items[i].value->condition, condition)) {
+        if (uses->items[i].applied
+            && cp_text_is(uses->items[i].value->condition, condition)) {
             return true;
         }
     }
@@ -178,9 +185,9 @@ static bool check_point(const CpBenchTest *t, const Uses *uses,
     }
     for (size_t i = 0U; i < point->condition_count; ++i) {
         const CpCondition *c = &point->conditions[i];
-        if (c->kind == CP_CONDITION_QUANTITY && !is_used(uses, c->name)) {
+        if (c->kind == CP_CONDITION_QUANTITY && !is_applied(uses, c->name)) {
             return fail(t, "unbound_condition",
-                "No stimulus uses this condition of the requirement: ",
+                "No stimulus and no temperature applies this condition of the requirement: ",
                 c->name, error);
         }
     }
@@ -217,13 +224,43 @@ static bool levels_ok(const CpBenchTest *t, CpError *error)
                "The levels do not have the order of the edge", ".", error);
 }
 
+bool cp_bench_covers(const CpBenchTest *test, const CpOperatingCase *point)
+{
+    return (bool)(test != NULL && point != NULL
+                  && (test->points == 0U
+                      || (test->points & (1U << (unsigned)point->point))
+                          != 0U));
+}
+
+/* Check each operating point of the test. The nominal one has no corners. */
+static bool check_points(const CpBenchTest *t, const CpRequirement *r,
+                         CpError *error)
+{
+    bool corners = false;
+    Uses uses;
+    collect(&uses, t);
+    for (size_t i = 0U; i < r->case_count; ++i) {
+        if (!cp_bench_covers(t, &r->cases[i])) {
+            continue;
+        }
+        if (!check_point(t, &uses, &r->cases[i], error)) {
+            return false;
+        }
+        corners = (bool)(corners
+                         || r->cases[i].point != CP_OPERATING_NOMINAL);
+    }
+    return corners || t->tolerance_count == 0U ? true
+        : fail(t, "unused_tolerance",
+            "The operating point nominal uses the nominal value of each part, so vary has no effect",
+            ".", error);
+}
+
 static bool check_test(const CpBenchTest *t, const CpRequirementSet *set,
                        CpError *error)
 {
     static const char prefix[] = "ngspice:";
     const CpRequirement *r = cp_bench_requirement(set, t->requirement);
     CpDimension wanted = CP_DIM_NONE;
-    Uses uses;
     if (r == NULL) {
         return fail(t, "unknown_requirement",
                     "The requirements have no item with this ID: ",
@@ -242,15 +279,7 @@ static bool check_test(const CpBenchTest *t, const CpRequirementSet *set,
             "The measurement does not have the dimension of the requirement: ",
             cp_measurement_name(r->measurement), error);
     }
-    collect(&uses, t);
-    for (size_t i = 0U; i < r->case_count; ++i) {
-        const unsigned bit = 1U << (unsigned)r->cases[i].point;
-        if ((t->points == 0U || (t->points & bit) != 0U)
-            && !check_point(t, &uses, &r->cases[i], error)) {
-            return false;
-        }
-    }
-    return levels_ok(t, error);
+    return (bool)(check_points(t, r, error) && levels_ok(t, error));
 }
 
 bool cp_bench_check(const CpBench *bench, const CpRequirementSet *set,

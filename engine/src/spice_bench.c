@@ -1,4 +1,5 @@
 #include "spice_bench.h"
+#include <math.h>
 #include "platform/platform.h"
 #include "requirements_input.h"
 #include "text.h"
@@ -407,6 +408,7 @@ static bool read_tolerance(const Reader *r, int node, CpBenchPart *p)
             "A tolerance is from 0 to 50 percent, with at most 4 digits after the point.");
     }
     p->tolerance = (unsigned)(percent.value_micro / 100);
+    p->has_tolerance = true;
     return true;
 }
 
@@ -649,6 +651,13 @@ static bool read_transient(const Reader *r, int node, CpBenchTest *t)
         ? true : too_many_points(r, node);
 }
 
+/* ngspice rounds the number of steps down. Without a step, its loop never
+ * ends. */
+static bool has_step(double start, double stop, double per_decade) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(per_decade * log10(stop / start) >= 1.0);
+}
+
 /* The number of decades, rounded up. */
 static unsigned decades(double start, double stop) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -689,7 +698,10 @@ static bool read_ac(const Reader *r, int node, CpBenchTest *t)
         return too_many_points(r, node);
     }
     t->per_decade = (unsigned)(count.value_micro / CP_QUANTITY_SCALE);
-    return true;
+    return has_step(fixed_si(&t->start), fixed_si(&t->stop),
+                    (double)t->per_decade) ? true
+        : fail(r, node, "invalid_value",
+               "The analysis has less than one step between start and stop. Use more points_per_decade.");
 }
 
 static bool read_analysis(const Reader *r, int node, CpBenchTest *t)

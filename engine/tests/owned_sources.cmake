@@ -95,6 +95,7 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/spice_bench.c
   engine/src/spice_bench_check.c
   engine/src/spice_bind.c
+  engine/src/spice_notes.c
   engine/src/spice_deck.c
   engine/src/simulate.c
   engine/src/simulate_run.c

@@ -66,7 +66,8 @@ typedef struct {
 
 /* path is the path of one placed symbol of the part: the UUID of the root
  * sheet, of each sheet symbol and of the symbol. It is the identity. A part
- * whose reference has another path is refused. tolerance is in millionths. */
+ * whose reference has another path is refused. tolerance is in millionths, and
+ * has_tolerance is true if the bench states it, also as 0. */
 typedef struct {
     char reference[CP_BENCH_REFERENCE_CAP];
     char path[CP_INSTANCE_CAP];
@@ -74,6 +75,7 @@ typedef struct {
     int model;
     char model_name[CP_BENCH_MODEL_NAME_CAP];
     unsigned tolerance;
+    bool has_tolerance;
     size_t first_terminal;
     size_t terminal_count;
     char reason[CP_SIM_DETAIL_CAP];
@@ -184,11 +186,14 @@ typedef struct {
 bool cp_bench_read(const char *text, size_t length, CpJsonTree *tree,
                    CpBench *bench, CpError *error);
 /* Check the bench against the requirements: each test names a requirement,
- * each condition with a quantity has a stimulus or the temperature, each
+ * a stimulus or the temperature applies each condition with a quantity, vary is
+ * only in a test with an operating point other than nominal, each
  * dimension agrees, and the measurement has the dimension of the requirement.
  * The bench must have a test for no other method than "ngspice:<name>". */
 bool cp_bench_check(const CpBench *bench, const CpRequirementSet *set,
                     CpError *error);
+/* True if the test covers this operating point of its requirement. */
+bool cp_bench_covers(const CpBenchTest *test, const CpOperatingCase *point);
 /* The requirement of a test, or NULL. */
 const CpRequirement *cp_bench_requirement(const CpRequirementSet *set,
                                           const char *id);

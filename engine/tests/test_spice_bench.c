@@ -444,6 +444,8 @@ static void test_values(void)
         {"\"points_per_decade\":20", "\"points_per_decade\":20001", "limit_exceeded"},
         {"\"points_per_decade\":20", "\"points_per_decade\":9000000000000", "limit_exceeded"},
         {"\"value\":100,\"unit\":\"kHz\"", "\"value\":1,\"unit\":\"Hz\"", "invalid_value"},
+        {"\"value\":100,\"unit\":\"kHz\"},\"points_per_decade\":20", "\"value\":9,\"unit\":\"Hz\"},\"points_per_decade\":1", "invalid_value"},
+        {"\"value\":100,\"unit\":\"kHz\"},\"points_per_decade\":20", "\"value\":1.05,\"unit\":\"Hz\"},\"points_per_decade\":20", "invalid_value"},
         {"\"start\":{\"value\":1,\"unit\":\"ms\"}", "\"start\":{\"value\":10,\"unit\":\"ms\"}", "invalid_value"},
         {"\"function\":\"time_to\"", "\"function\":\"value\"", "unsupported_measurement"},
         {"\"function\":\"time_to\"", "\"function\":\"thd\"", "unsupported_measurement"},
@@ -462,6 +464,9 @@ static void test_values(void)
     check((bool)(read_changed("\"value\":10,\"unit\":\"us\"",
                               "\"value\":100,\"unit\":\"ns\"")), "values",
           "exactly 100000 points");
+    check((bool)(read_changed("\"value\":100,\"unit\":\"kHz\"},\"points_per_decade\":20",
+                              "\"value\":10,\"unit\":\"Hz\"},\"points_per_decade\":1")),
+          "values", "exactly one step");
 }
 
 static void test_requirements(void)
@@ -485,7 +490,15 @@ static void test_requirements(void)
          "\"kind\":\"resistor\",\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":0,\"unit\":\"ohm\"}", "invalid_value"},
         {"\"level\":{\"value\":2,\"unit\":\"V\"}", "\"level\":{\"value\":2,\"unit\":\"A\"}", "incompatible_unit"},
         {"\"function\":\"time_to\",\"level\":{\"value\":2,\"unit\":\"V\"}",
-         "\"function\":\"time_between\",\"level\":{\"value\":2,\"unit\":\"V\"},\"to_level\":{\"value\":1,\"unit\":\"V\"}", "invalid_value"}};
+         "\"function\":\"time_between\",\"level\":{\"value\":2,\"unit\":\"V\"},\"to_level\":{\"value\":1,\"unit\":\"V\"}", "invalid_value"},
+        /* A level of the measurement does not apply the condition. */
+        {"\"minus\":\"J1.2\",\"value\":{\"condition\":\"input\"},\"step\":{\"from\":{\"value\":0,\"unit\":\"V\"},\"delay\":{\"value\":1,\"unit\":\"ms\"},\"rise\":{\"value\":1,\"unit\":\"us\"}}}],"
+         "\"measure\":{\"function\":\"time_to\",\"level\":{\"value\":2,\"unit\":\"V\"}",
+         "\"minus\":\"J1.2\",\"value\":{\"value\":5,\"unit\":\"V\"},\"step\":{\"from\":{\"value\":0,\"unit\":\"V\"},\"delay\":{\"value\":1,\"unit\":\"ms\"},\"rise\":{\"value\":1,\"unit\":\"us\"}}}],"
+         "\"measure\":{\"function\":\"time_to\",\"level\":{\"condition\":\"input\"}", "unbound_condition"},
+        /* A tolerance has no effect at the nominal operating point. */
+        {"\"measure\":{\"function\":\"time_to\"", "\"vary\":[\"R1\"],\"measure\":{\"function\":\"time_to\"", "unused_tolerance"},
+        {"\"measure\":{\"function\":\"crossing_frequency\"", "\"vary\":[\"R1\"],\"measure\":{\"function\":\"crossing_frequency\"", "unused_tolerance"}};
     make_requirements();
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
         check(read_changed(cases[i].from, cases[i].to), cases[i].to,
@@ -628,8 +641,154 @@ static void test_unlisted(void)
     check((bool)(bind() && circuit.problem[0] == '\0'), "unlisted",
           "not fitted");
     /* A part that has only the ground in common has no effect. */
-    two_pins("R8", "/a/8", "1k", NET_GROUND, NET_OPEN);
+    two_pins("R8", "/a/8", "1k", NET_GROUND, add_net("/OTHER"));
     check((bool)(bind() && circuit.problem[0] == '\0'), "unlisted", "ground");
+    /* A pin without a terminal of the model still connects its net. */
+    two_pins("R7", "/a/7", "1k", NET_GROUND, NET_OPEN);
+    check((bool)(bind() && circuit.reason == CP_SIM_REASON_MISSING_MODEL
+                 && strstr(circuit.problem, "R7 is on the simulated net")
+                     != NULL), "unlisted", "pin without a terminal");
+}
+
+/* The text of a note, or an empty text. */
+static const char *note(const char *code)
+{
+    for (size_t i = 0U; i < report.note_count; ++i) {
+        if (strcmp(report.notes[i].code, code) == 0) {
+            return report.notes[i].text;
+        }
+    }
+    return "";
+}
+
+/* The limits of the evidence that the netlist shows. */
+static void test_notes(void)
+{
+    start();
+    check((bool)(note("ambiguous_pins")[0] == '\0'
+                 && note("open_pins")[0] == '\0'
+                 && note("not_fitted")[0] == '\0'), "notes", "valid bench");
+    check((bool)(bind_changed(",{\"reference\":\"R9\",\"path\":\"/a/9\",\"kind\":\"resistor\"}", "")
+                 && circuit.problem[0] == '\0'
+                 && strstr(note("not_fitted"), "R9") != NULL), "notes",
+          "a part that is not fitted and not in the bench");
+    /* The pin 3 of J1 is on the net of the pin 8 of U1. */
+    make_design();
+    snapshot.pins[14].net = NET_OPEN;
+    check((bool)(bind_changed(
+        "\"plus\":\"J1.3\",\"minus\":\"ground\",\"value\":{\"value\":1.5,\"unit\":\"mA\"}}],\"vary\":[\"R1\",\"R2\"],\"measure\":{\"function\":\"value\",\"voltage\":{\"plus\":\"J1.3\"",
+        "\"plus\":\"R1.2\",\"minus\":\"ground\",\"value\":{\"value\":1.5,\"unit\":\"mA\"}}],\"vary\":[\"R1\",\"R2\"],\"measure\":{\"function\":\"value\",\"voltage\":{\"plus\":\"R1.2\"")
+                 && strstr(note("open_pins"), "U1.8") != NULL), "notes",
+          "a pin without a terminal and another part");
+    /* KiCad gives two pins of U1 the same function. */
+    make_design();
+    snapshot.pins[7].function = cp_snap_store(&snapshot, "+_2");
+    check((bool)(bind_changed("\"function\":\"-\"", "\"function\":\"+\"")
+                 && strstr(note("ambiguous_pins"), "U1") != NULL), "notes",
+          "equal functions");
+    make_design();
+    snapshot.pins[7].function = cp_snap_store(&snapshot, "");
+    snapshot.pins[8].function = cp_snap_store(&snapshot, "~");
+    check((bool)(bind_changed("\"pin\":\"2\",\"function\":\"-\",\"terminal\":\"INN\"},{\"pin\":\"3\",\"function\":\"+\",",
+                              "\"pin\":\"2\",\"terminal\":\"INN\"},{\"pin\":\"3\",")
+                 && strstr(note("ambiguous_pins"), "U1") != NULL), "notes",
+          "no functions");
+}
+
+static bool note_requirements(void)
+{
+    cp_sim_report_reset(&report, "simulate_circuit", "ngspice");
+    return cp_deck_note_requirements(&bench, &circuit, &set, &report);
+}
+
+/* The limits of the evidence that the operating points show. */
+static void test_requirement_notes(void)
+{
+    start();
+    check((bool)(note_requirements() && note("load_mode_not_simulated")[0] == '\0'
+                 && strstr(note("tolerance_not_stated"), ": C1.") != NULL),
+          "requirement notes", note("tolerance_not_stated"));
+    /* The test rise does not use the worst case of its requirement. */
+    CpOperatingCase *point = &set.requirements[1].cases[1];
+    point->conditions[1].kind = CP_CONDITION_LOAD_MODE;
+    check((bool)(note_requirements()
+                 && note("load_mode_not_simulated")[0] == '\0'),
+          "requirement notes", "point of another test");
+    point = &set.requirements[1].cases[0];
+    add_condition(point, "mode", 0, 0, CP_UNIT_V);
+    point->conditions[1].kind = CP_CONDITION_LOAD_MODE;
+    check((bool)(cp_bench_check(&bench, &set, &error) && note_requirements()
+                 && strstr(note("load_mode_not_simulated"), "rise") != NULL),
+          "requirement notes", "load mode");
+    /* A stated tolerance of 0 is a statement. */
+    check((bool)(bind_changed("\"kind\":\"capacitor\"",
+                              "\"kind\":\"capacitor\",\"tolerance_percent\":0")
+                 && note_requirements()
+                 && note("tolerance_not_stated")[0] == '\0'),
+          "requirement notes", "0 percent");
+    /* At the nominal point, no tolerance has an effect. */
+    start();
+    set.requirements[0].case_count = 1U;
+    check((bool)(note_requirements()
+                 && note("tolerance_not_stated")[0] == '\0'),
+          "requirement notes", "nominal");
+    check((bool)(!cp_deck_note_requirements(&bench, &circuit, NULL, &report)
+                 && !cp_deck_note_pins(&bench, &snapshot, NULL, &report)
+                 && !cp_bench_covers(NULL, point)), "requirement notes",
+          "no input");
+}
+
+/* A note stays short, also with many parts. */
+static void test_long_note(void)
+{
+    start();
+    for (size_t i = 0U; i < 60U; ++i) {
+        char name[16];
+        CpText text;
+        cp_text_init(&text, name, sizeof name);
+        cp_text_add(&text, "M");
+        cp_text_uint(&text, i);
+        two_pins(name, "/b/1", "1k", NET_OUT, NET_IN);
+        snapshot.components[snapshot.component_count - 1U].fitted = false;
+    }
+    check((bool)(bind() && strstr(note("not_fitted"), "M0, M1, ") != NULL
+                 && strstr(note("not_fitted"), ", and others.") != NULL),
+          "long note", note("not_fitted"));
+}
+
+/* A stimulus or a measurement on a net without a simulated part has no effect
+ * on the circuit. The net of a pin without a terminal is such a net. */
+static void test_connected(void)
+{
+    static const char load[] =
+        "\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.3\",\"minus\":\"ground\"";
+    start();
+    snapshot.pins[14].net = NET_OPEN;
+    check((bool)(!bind_changed("", "")
+                 && cp_text_is(error.reason, "unconnected_stimulus")
+                 && strstr(error.message, "load") != NULL), "connected",
+          error.reason);
+    check((bool)(!bind_changed(load,
+        "\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.1\",\"minus\":\"J1.3\"")
+                 && cp_text_is(error.reason, "unconnected_stimulus")),
+          "connected", error.reason);
+    check((bool)(!bind_changed(load,
+        "\"name\":\"load\",\"kind\":\"current_load\",\"plus\":\"J1.1\",\"minus\":\"ground\"")
+                 && cp_text_is(error.reason, "unconnected_measurement")
+                 && strstr(error.message, "dc") != NULL), "connected",
+          error.reason);
+}
+
+/* A function that is the name of another terminal shows exchanged pins. */
+static void test_terminal_names(void)
+{
+    start();
+    check((bool)(!bind_changed(
+        "\"function\":\"OUT\",\"terminal\":\"OUT\"},{\"pin\":\"2\",\"function\":\"-\",\"terminal\":\"INN\"",
+        "\"function\":\"OUT\",\"terminal\":\"INN\"},{\"pin\":\"2\",\"function\":\"-\",\"terminal\":\"OUT\"")
+                 && cp_text_is(error.reason, "wrong_terminal")
+                 && strstr(error.message, "pin 1") != NULL), "terminal names",
+          error.reason);
 }
 
 static void check_problem(const char *value, CpSimReason reason)
@@ -643,10 +802,13 @@ static void check_problem(const char *value, CpSimReason reason)
 static void test_problems(void)
 {
     static const char *const bad[] = {"", "DNP", "10kF", "100nF", "10 mystery",
-                                      "NTC"};
+                                      "NTC", "10k\302\2611%", "1 000",
+                                      "10 1%"};
     start();
     for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
-        check_problem(bad[i], CP_SIM_REASON_MISSING_MODEL);
+        check_problem(bad[i], CP_SIM_REASON_UNSUPPORTED);
+        check((bool)(note("zero_resistance")[0] == '\0'), "problem",
+              "a value that cannot be read is not 0 ohm");
     }
     make_design();
     check((bool)(bind_changed("\"name\":\"Follower\"", "\"name\":\"gone\"")
@@ -759,6 +921,40 @@ static void test_decks(void)
           "names", names.plus);
 }
 
+/* The report shows the value that Copperline read. */
+static void test_shown_values(void)
+{
+    start();
+    check((bool)(strcmp(report.ports[0].model, "resistor 10 kohm (r_p0)") == 0
+                 && strcmp(report.ports[4].model, "capacitor 100 nF (c_p2)")
+                     == 0), "shown values", report.ports[0].model);
+}
+
+/* Without a prefix or a unit, 100 is more probably 100 nF than 100 F. */
+static void check_bare(bool inductor, const char *value) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    make_design();
+    snapshot.components[2].value = cp_snap_store(&snapshot, value);
+    check((bool)((inductor ? bind_changed("\"kind\":\"capacitor\"",
+                                          "\"kind\":\"inductor\"")
+                           : bind_changed("", ""))
+                 && circuit.reason == CP_SIM_REASON_UNSUPPORTED
+                 && strstr(circuit.problem, "unit") != NULL), value,
+          circuit.problem);
+}
+
+static void test_bare_values(void)
+{
+    static const char *const values[] = {"100", "10 /50V", "0.1", "1.5", "1M"};
+    start();
+    for (size_t i = 0U; i < sizeof values / sizeof values[0]; ++i) {
+        check_bare(false, values[i]);
+    }
+    check_bare(true, "10");
+    check_quantity("10k 1%", INT64_C(10000000), CP_UNIT_KOHM);
+    check_quantity("10k/0402", INT64_C(10000000), CP_UNIT_KOHM);
+}
+
 /* The value of C1, or of an inductor in its place, in the input for ngspice. */
 static void check_part_line(bool inductor, const char *value, const char *line) // NOLINT(bugprone-easily-swappable-parameters)
 {
@@ -779,7 +975,8 @@ static void test_powers(void)
     check_part_line(false, "22p", "c_p2 n3 0 22000000e-18");
     check_part_line(false, "10u", "c_p2 n3 0 10000000e-12");
     check_part_line(false, "10m", "c_p2 n3 0 10000000e-9");
-    check_part_line(false, "1.5", "c_p2 n3 0 1500000e-6");
+    check_part_line(false, "1.5F", "c_p2 n3 0 1500000e-6");
+    check_part_line(false, "100n 50V", "c_p2 n3 0 100000000e-15");
     check_part_line(true, "10n", "l_p2 n3 0 10000e-12");
     check_part_line(true, "4u7", "l_p2 n3 0 4700000e-12");
     check_part_line(true, "2.2mH", "l_p2 n3 0 2200000e-9");
@@ -845,11 +1042,20 @@ static void test_semiconductors(void)
                  && add_all() && write_deck(3U, report.tests[3].first_run)),
           "diode", error.message);
     check_line("d_p5 0 n3 dio");
+    /* The anode of the model on the pin that KiCad names K. */
+    check((bool)(!bind_changed("{\"reference\":\"R9\",\"path\":\"/a/9\",\"kind\":\"resistor\"}",
+        "{\"reference\":\"R9\",\"path\":\"/a/9\",\"kind\":\"diode\",\"model\":\"amp\",\"name\":\"DIO\",\"terminals\":["
+        "{\"pin\":\"1\",\"function\":\"K\",\"terminal\":\"A\"},"
+        "{\"pin\":\"2\",\"function\":\"A\",\"terminal\":\"K\"}]}")
+                 && cp_text_is(error.reason, "wrong_terminal")), "diode",
+          error.reason);
     make_design();
     check((bool)(bind_changed("{\"reference\":\"J1\",\"path\":\"/a/6\",\"kind\":\"omitted\",\"reason\":\"A connector.\"}", transistor)
                  && add_all() && write_deck(3U, report.tests[3].first_run)),
           "transistor", error.message);
     check_line("q_p4 n4 n1 0 bip");
+    check((bool)(strstr(note("ambiguous_pins"), "J1") != NULL), "transistor",
+          "each pin has the function Pin");
 }
 
 static void test_limits(void)
@@ -959,10 +1165,17 @@ int main(int argc, char **argv)
     test_parallel_pins();
     test_left_out();
     test_unlisted();
+    test_notes();
+    test_requirement_notes();
+    test_long_note();
+    test_connected();
+    test_terminal_names();
     test_problems();
     test_quantities();
     test_decks();
     test_powers();
+    test_shown_values();
+    test_bare_values();
     test_width();
     test_zero_ohm();
     test_semiconductors();

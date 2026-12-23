@@ -13,16 +13,18 @@
 enum {
     CP_DECK_CAP = 2097152,
     CP_DECK_MAX_NODES = 4096,
-    CP_DECK_NODE_CAP = 24
+    CP_DECK_NODE_CAP = 24,
+    CP_DECK_SEVERAL = 0x7FFFFFFF
 };
 
 /* component is the index in the snapshot. nets has the net of each terminal
  * of the model, in the order of the model. value is the nominal value of a
- * resistor, capacitor or inductor. used is false for a part that is not
- * fitted or that the bench omits. */
+ * resistor, capacitor or inductor, if has_value is true. used is false for a
+ * part that is not fitted or that the bench omits. */
 typedef struct {
     size_t component;
     bool used;
+    bool has_value;
     CpQuantity value;
     size_t first_net;
     size_t net_count;
@@ -38,7 +40,12 @@ typedef struct {
 } CpDeckEnds;
 
 /* problem is not empty if the circuit has a part without a usable model. Then
- * no test can run, and its reason is missing_model or unsupported. */
+ * no test can run, and its reason is missing_model or unsupported.
+ * simulated has the nets of the terminals of the simulated parts. touched has
+ * the nets of all their pins without the ground: a pin without a terminal of
+ * the model has no effect in the simulation, but it has one in the design.
+ * owner is the part of a net: 0, the index of a component plus one, or
+ * CP_DECK_SEVERAL. */
 typedef struct {
     CpDeckPart parts[CP_BENCH_MAX_PARTS];
     size_t nets[CP_DECK_MAX_NODES];
@@ -49,16 +56,36 @@ typedef struct {
     char problem[CP_SIM_DETAIL_CAP];
     size_t pin_order[CP_SNAP_MAX_PINS];
     size_t unit_order[CP_SNAP_MAX_UNITS];
+    bool simulated[CP_SNAP_MAX_NETS];
     bool touched[CP_SNAP_MAX_NETS];
+    size_t owner[CP_SNAP_MAX_NETS];
 } CpDeckCircuit;
 
 /* Bind the bench to the netlist, and add the ports, the notes and the
  * assumptions to the report. False is for a bench that does not agree with the
  * design: an unknown pin, another path, another pin function, a pin without a
- * statement, or terminals that are not those of the model. */
+ * statement, terminals that are not those of the model, or a stimulus or a
+ * measurement on a net that is not in the simulated circuit. */
 bool cp_deck_bind(const CpBench *bench, const CpSnapshot *snapshot,
                   const CpSpiceLibrary *library, CpDeckCircuit *circuit,
                   CpSimReport *report, CpError *error);
+/* Add the notes that follow from the pins: pins that the netlist cannot tell
+ * apart, pins without a terminal, and parts that are not fitted. cp_deck_bind
+ * calls it. False if the report has no room. */
+bool cp_deck_note_pins(const CpBench *bench, const CpSnapshot *snapshot,
+                       CpDeckCircuit *circuit, CpSimReport *report);
+/* Add the notes that follow from the operating points of the tests: a load
+ * mode, and parts without a tolerance. False if the report has no room. */
+bool cp_deck_note_requirements(const CpBench *bench,
+                               const CpDeckCircuit *circuit,
+                               const CpRequirementSet *set,
+                               CpSimReport *report);
+/* The function of a pin in the form that a bench states it: without the number
+ * that KiCad adds, and empty for ~. The result is out or found. */
+const char *cp_deck_function(const char *found, const char *number, // NOLINT(bugprone-easily-swappable-parameters)
+                             char out[CP_ERROR_CAP]);
+/* True for the same name of a terminal. The case has no effect. */
+bool cp_deck_same_name(const char *left, const char *right);
 /* The tolerance of a part, for the corners of a test. False for a part without
  * a value: call this only if the circuit has no problem. It is also false for
  * a value of more than about 9.2 Mohm, 9.2 F or 9.2 MH, which the comparison

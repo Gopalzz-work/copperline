@@ -186,7 +186,7 @@ This section records the additions of ticket #20. It does not claim approval.
 
 | Item | Inventory after ticket #20 | Notes |
 | --- | ---: | --- |
-| Owned production C sources | 102 | 89 before ticket #20 plus 13: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
+| Owned production C sources | 103 | 89 before ticket #20 plus 14: `engine/src/sim_result.c`, `sim_report.c`, `sim_tool.c`, `spice_model.c`, `spice_raw.c`, `spice_measure.c`, `spice_bench.c`, `spice_bench_check.c`, `spice_bind.c`, `spice_notes.c`, `spice_deck.c`, `simulate.c`, `simulate_run.c` and `simulate_cli.c`. |
 | Headers | 76 | 68 before ticket #20 plus 8: `sim_result.h`, `sim_tool.h`, `spice_model.h`, `spice_raw.h`, `spice_bench.h`, `spice_deck.h`, `simulate.h` and `simulate_cli.h`. |
 | Owned static and coverage sources | 101 | `platform/win32.c` stays in the Windows MSVC job. |
 

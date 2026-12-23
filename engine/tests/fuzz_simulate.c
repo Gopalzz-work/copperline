@@ -223,6 +223,11 @@ static void fuzz_bench(const char *text, size_t length, unsigned *sink)
             ? broken : *sink ^ (unsigned)error.status;
         return;
     }
+    if (!cp_deck_note_requirements(&bench, &circuit, &document.requirements,
+                                   &report)) {
+        *sink = broken;
+        return;
+    }
     if (circuit.problem[0] != '\0') {
         return;
     }
