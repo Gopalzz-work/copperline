@@ -1,0 +1,148 @@
+# Preview and apply a change
+
+`copperline eval` changes a KiCad project in two steps. The first step makes a preview: a complete project that KiCad can open, a report, and a digest. The project does not change. The second step applies exactly this preview, and only if nothing changed after it.
+
+```sh
+copperline eval <project> --edit-sheet <sheet-file> --edit-ref <REF> (--edit-value <VALUE> | --fitted yes|no)
+copperline eval <project> --baseline <project> --proposed <project> --scope all|<file>[:<REF>] ... [--keep <id>] ... [--take <id>] ...
+copperline eval <project> --apply <digest>
+```
+
+Each preview command also accepts `--preview <new-directory>`. `--apply` then needs the same option.
+
+**An applied change is a draft.** It is not an approval, and it carries no earlier approval over.
+
+## Change one part
+
+1. Run the first form with the sheet file, the reference and the new value.
+2. Read `summary`. Look at `design_changes.items` and `findings`.
+3. Run the command in `next`.
+
+A sheet file can be on more than one place. It has one value for all its places, so the change is in each of them, and the report lists each one. The rules for the target are those of the [lossless edit](roundtrip-cli.md#command).
+
+## Put a new design into an edited project
+
+Use this after a person worked in the project, and you made a new design from the changed plan. Keep the last accepted design: it is the baseline.
+
+1. Generate the new design in a new directory with [`generate schematic`](schematic-generation.md).
+2. Run the second form. `--scope` names each file that the new design can change, for example `--scope power.kicad_sch`.
+3. If the state is `needs_reconciliation`, read each item with `"result": "needs_decision"`, and each item in `changed_connections`. Decide it with a person.
+4. Run the command in `next`. It has `--keep` for each open item. Replace `--keep` with `--take` where the new design is correct.
+5. If the state is `ready_for_confirmation` or `needs_review`, read the report and look at the staged project in KiCad. Then run the command in `next`.
+6. Keep the new design as the baseline of the next change. State the decisions of the person in the plan if `plan_member` has a name.
+
+The position of each part, the wires, the notes, the fields and the references of the person stay. Only the statements that the new design changes get new bytes.
+
+## States
+
+| `state` | Exit | Meaning |
+| --- | ---: | --- |
+| `ready_for_confirmation` | 0 | The preview can be applied. |
+| `needs_review` | 3 | The same, but the rules check of KiCad has a new finding. The digest covers the report that shows it, so the apply with this digest is the statement that you saw it. |
+| `needs_reconciliation` | 3 | An item needs a decision. The preview cannot be applied. |
+| `blocked` | 3 | The result is not correct. `blocked_by` has the reason. The preview cannot be applied. |
+| `no_change` | 0 | The project already has the requested state. There is no preview directory. |
+| `applied` | 0 | The project has the files of the preview. `undo` has the command for the checkpoint. |
+| `incomplete` | 1 to 7 | The command was refused. `error` has the reason. The project did not change, except if the reason is `apply_not_verified`. |
+
+`next` is the exact next command. It is `null` if a person must first correct the project or the proposal.
+
+## Undo and recovery
+
+Each apply keeps the old files in a checkpoint. `copperline tx <project>` lists the checkpoints and can put the old files back. If a computer stops during an apply, each later `eval` gives `transaction_pending`. Run `copperline tx <project>`, and follow its `next`.
+
+## What the preview has
+
+The default directory is `<project>.copperline-preview`, next to the project.
+
+| File | Contents |
+| --- | --- |
+| `project/` | The complete project after the change. Open it in KiCad to look at it. Do not edit it. |
+| `report.json` | The report without the parts that depend on the place: `next`, the directory and the digest |
+| `preview.json` | The digest and what it covers. It is written last. |
+| `README.txt` | The proof that Copperline made the directory |
+
+A new preview replaces an earlier one only at the default place, and only if Copperline made it, nobody changed it, and no KiCad editor has it open. Each other existing directory, file or link gives `preview_exists` or `preview_in_use`, and it stays as it is. The directory cannot be in the project or in the libraries of KiCad (`invalid_preview`).
+
+The digest covers the bytes of all files of the project, of the baseline, of the proposal and of the staged project, the request with its scope and decisions, the report, the state, and the version, the commit and the libraries of KiCad. The files that only the KiCad window uses are not in it: `*.kicad_prl`, `*.lck`, `fp-info-cache` and the backups.
+
+## What can be refused at the apply
+
+| Reason | Exit | Cause |
+| --- | ---: | --- |
+| `digest_mismatch` | 4 | The digest is not that of the preview at this place. |
+| `stale_preview` | 4 | A file of the project changed after the preview. |
+| `already_applied` | 4 | The project already has the files of the preview. |
+| `preview_changed` | 4 | A file of the preview changed, or there is a link in it. |
+| `toolchain_changed` | 4 | The selected KiCad or its libraries are different. |
+| `other_preview` | 4 | The preview is for another project, or for an upgrade. |
+| `preview_blocked` | 3 | The state of the preview does not permit an apply. |
+| `transaction_pending` | 3 | An interrupted change waits for its recovery. |
+| `project_open` | 2 | There is a lock file of a KiCad editor. `open_file` names it. |
+| `locked_file` | 2 | A file is read-only, or another program keeps it open. |
+
+Close KiCad before the apply. KiCad keeps the earlier text in its window, and its next save would remove the change. A preview is possible while KiCad is open, but it has only the saved files.
+
+## How three revisions become one
+
+Copperline compares the baseline with the current project, and the baseline with the proposal.
+
+- **Only the proposal changed a file:** The result has the file of the proposal.
+- **Only the person changed a file:** The result has the file of the person, byte for byte.
+- **Both changed a sheet:** Copperline merges the statements of the sheet by the UUID of their objects. The comparison is by meaning, so a new save by KiCad is not a change. The line ends of the person stay.
+- **Both changed another file, or one side removed it:** The person decides about the complete file. The texts of this item are hashes.
+
+The files that the generator makes from the plan follow the proposal and need no scope: `copperline-schematic.json`, `copperline-pins.json`, `copperline-generated.kicad_sym` and `copperline-review/`.
+
+A change of the proposal outside `--scope` gives `outside_scope` with exit 4, and `outside_scope` lists each file or part. `<file>:<REF>` permits only the statements of this part in the file. The part can have a different reference in each place of the sheet, and you can use each of them. All three projects must record the same KiCad (`toolchain_differs`). To change KiCad, upgrade the project first.
+
+### Items
+
+`items` has one entry for each changed statement, and the open ones are first.
+
+| Member | Meaning |
+| --- | --- |
+| `id` | The name for `--keep` and `--take`. It is a hash of the object and its three texts, so a decision is never valid for other values. The same decision stays valid for the next change if these texts are the same. |
+| `source` | `current` (only the person), `proposed` (only the proposal), `agreed` (the same change in both) or `conflict` (different changes) |
+| `result` | What the result has: `current`, `proposed`, `same_in_both`, or `needs_decision`. An open item has the text of the person. |
+| `baseline`, `current`, `proposed` | The text of the statement in each revision, or `null` |
+| `class` | For example `geometry`, `note`, `field`, `reference`, `value`, `fitted`, `wiring` |
+| `position_kept` | The proposal also moved the object. The position of the person stays. |
+| `plan_member` | The member of the plan that can have the change of the person: `components.value`, `components.fitted`, `components.part`, `circuit` or `no_connects`. `null` means that the plan cannot state it. |
+| `both_sources_preserved` | `true` if the plan cannot state the change. The person's text stays in the project, and the plan keeps its own. Each regeneration of this sheet needs the decision again. |
+
+An item needs a decision if it is a conflict, or if the person changed something electrical: a value, a footprint, a part number, a fitted state, a use, a symbol or a sheet. Without a decision the plan and the project would say different things.
+
+### Connections
+
+The files do not show if a wire still has a connection. Therefore KiCad reads the baseline, the current project, the proposal and the result, and Copperline compares the nets. It uses the identity of each pin, so another reference or another net name is not a change.
+
+- If only one side changed connections, the result must have exactly the nets of this side.
+- If both sides changed connections, the result must have both changes. Two pins that a side joined must be on one net, and two pins that a side separated must not be.
+- If not, the state is `blocked`, with `merge_breaks_connections` or `connection_conflict`. `connections.first_wrong_pins` names pins. A usual cause is that the person moved a block, and the proposal has a new wire at the earlier place. Correct the wires in KiCad, and make a new preview.
+
+`changed_connections` lists what the person connected differently from the baseline. Each entry needs `--keep`. It does not accept `--take` (`invalid_decision`), because old wires cannot be put into a changed drawing. To remove such a change, correct it in KiCad.
+
+If you decided about a wire, a symbol or a complete file, a pin can also have the net of the current project or of the proposal.
+
+### Design changes and findings
+
+`design_changes` compares what KiCad reads from the current project and from the result. That is exactly what the apply changes. A change with `"requested": false` that nobody asked for blocks the preview (`unexpected_change`), and so does a requested change that KiCad does not read (`requested_change_missing`).
+
+`findings` compares the electrical rules check of the current project with that of the result: `new`, `fixed`, `unchanged` and `excluded`. A new finding, a new exclusion and a rule that is now ignored each give `needs_review`. KiCad can report a net with two names at a different label in each run. Copperline shows such a pair as one unchanged finding.
+
+## What is not checked
+
+`outstanding_checks` lists it. A preview does not examine if texts overlap, and it does not calculate voltages, power or temperatures. Run `copperline check schematic` and `copperline check requirements` on the changed project. If the project has a board, update the board from the schematic in KiCad.
+
+## Limits
+
+The limits of [the inspection CLI](inspect-cli.md) apply. One change can have 1024 items, 512 changed connections, 256 decisions, 64 scopes and 256 files. If the list of differences between the baseline and the current project is longer, the command stops (`limit_exceeded`), because a person must be able to decide about each one.
+
+## Tests
+
+| Test | Contents |
+| --- | --- |
+| `unit_eval` | The nets that two changes together give, the pairs of findings and the next command |
+| `installed_eval` | Recorded answers of KiCad: each refusal, conflicts with three values, decisions, line ends, links, places of the preview, and an apply that stops at each step with its recovery |
+| `installed_eval_real_kicad` | KiCad 10: a moved channel, a note, a field, a reference and a fitted state stay after a regeneration (H3), and one value in one of two similar channels changes one sheet only (H4) |

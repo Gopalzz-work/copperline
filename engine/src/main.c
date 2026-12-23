@@ -351,9 +351,24 @@ static int run_circuit_inspect(const char *path)
     return ok ? 0 : (int)g_circuit_inspect.error.status;
 }
 
+/* The commands with their own parser. False for another command. */
+static bool run_other(int argc, char **argv, CpContext *context, int *status)
+{
+    if (cp_text_is(argv[1], "eval")) {
+        *status = cp_eval_cli_run(argc, argv, context, stdout);
+        return true;
+    }
+    if (cp_text_is(argv[1], "mcp")) {
+        *status = cp_mcp_cli_run(argc, argv);
+        return true;
+    }
+    return false;
+}
+
 int copperline_main(int argc, char **argv)
 {
     CpContext *context = &g_context;
+    int status = 0;
     cp_context_init(context);
     if (argc >= 2 && cp_text_is(argv[1], "--version")) {
         if (fputs("copperline " COPPERLINE_VERSION "\n", stdout) == EOF
@@ -390,11 +405,8 @@ int copperline_main(int argc, char **argv)
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
     }
-    if (argc >= 2 && cp_text_is(argv[1], "eval")) {
-        return cp_eval_cli_run(argc, argv, context, stdout);
-    }
-    if (argc >= 2 && cp_text_is(argv[1], "mcp")) {
-        return cp_mcp_cli_run(argc, argv);
+    if (argc >= 2 && run_other(argc, argv, context, &status)) {
+        return status;
     }
     if (argc < 3 || !cp_text_is(argv[1], "inspect")) {
         return usage_error(context, "usage",
@@ -409,7 +421,7 @@ int copperline_main(int argc, char **argv)
     if (circuit_json != NULL) {
         return run_circuit_inspect(circuit_json);
     }
-    int status = cp_inspect_run(context, &request);
+    status = cp_inspect_run(context, &request);
     if (!cp_report_write(context, stdout) || fflush(stdout) != 0) {
         return 1;
     }

@@ -68,7 +68,7 @@ static CpKlibStatus read_symbol(CpSexprReader *r, size_t open, Fitted *f)
 }
 
 /* The symbol that has this byte. */
-static bool find_symbol(const char *text, size_t length, size_t at,
+static bool find_symbol(const char *text, size_t length, size_t at, // NOLINT(bugprone-easily-swappable-parameters)
                         Fitted *f)
 {
     CpSexprReader r;
@@ -82,16 +82,13 @@ static bool find_symbol(const char *text, size_t length, size_t at,
         if (cp_walk_child(&r, word) != CP_KLIB_OK) {
             return false;
         }
-        if (!cp_text_is(word, "symbol")) {
-            if (cp_walk_skip(&r, depth + 1U) != CP_KLIB_OK) {
-                return false;
-            }
-            continue;
-        }
-        if (read_symbol(&r, open, f) != CP_KLIB_OK) {
+        const bool symbol = cp_text_is(word, "symbol");
+        const CpKlibStatus status = symbol ? read_symbol(&r, open, f)
+                                           : cp_walk_skip(&r, depth + 1U);
+        if (status != CP_KLIB_OK) {
             return false;
         }
-        if (at > f->start && at < f->end) {
+        if (symbol && at > f->start && at < f->end) {
             return true;
         }
     }

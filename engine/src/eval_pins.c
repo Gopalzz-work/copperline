@@ -251,6 +251,16 @@ static void join_same(CpEvalPinWork *w)
     }
 }
 
+static void make_groups(CpEvalPinWork *w)
+{
+    join_same(w);
+    join_side(w, CP_REV_CURRENT);
+    join_side(w, CP_REV_PROPOSED);
+    for (size_t i = 0U; i < w->row_count; ++i) {
+        w->group[i] = find(w, i);
+    }
+}
+
 /* Two pins of one net of the baseline that a side separated cannot be on one
  * net because of the other side. */
 static void find_contradictions(CpEvalPinWork *w)
@@ -271,25 +281,27 @@ static void find_contradictions(CpEvalPinWork *w)
 
 /* Each expected net must be one net of the merged project, and each net of the
  * merged project must be one expected net. */
-static void find_differences(CpEvalPinWork *w)
+static void compare_neighbours(CpEvalPinWork *w, bool expected)
 {
-    static const CpEvalRevisionId orders[2][2] = {
-        {CP_REV_COUNT, CP_REV_MERGED}, {CP_REV_MERGED, CP_REV_COUNT}};
-    for (size_t k = 0U; k < 2U; ++k) {
-        sort_rows(w, orders[k][0], orders[k][1]);
-        for (size_t i = 1U; i < w->row_count; ++i) {
-            CpEvalRow *left = &w->rows[w->order[i - 1U]];
-            CpEvalRow *right = &w->rows[w->order[i]];
-            const bool expected = (bool)(w->group[w->order[i - 1U]]
-                                         == w->group[w->order[i]]);
-            if (stays(left) && stays(right)
-                && expected != same_net(left, right, CP_REV_MERGED)
-                && (k == 0U) == expected) {
-                left->wrong = true;
-                right->wrong = true;
-            }
+    for (size_t i = 1U; i < w->row_count; ++i) {
+        CpEvalRow *left = &w->rows[w->order[i - 1U]];
+        CpEvalRow *right = &w->rows[w->order[i]];
+        const bool one_net = (bool)(w->group[w->order[i - 1U]]
+                                    == w->group[w->order[i]]);
+        if (stays(left) && stays(right) && one_net == expected
+            && same_net(left, right, CP_REV_MERGED) != expected) {
+            left->wrong = true;
+            right->wrong = true;
         }
     }
+}
+
+static void find_differences(CpEvalPinWork *w)
+{
+    sort_rows(w, CP_REV_COUNT, CP_REV_MERGED);
+    compare_neighbours(w, true);
+    sort_rows(w, CP_REV_MERGED, CP_REV_COUNT);
+    compare_neighbours(w, false);
 }
 
 static bool is_wrong(const CpEvalRow *row, bool decided)
@@ -321,21 +333,15 @@ size_t cp_eval_broken(const CpEvalPins pins[CP_REV_COUNT], bool decided,
         return 1U;
     }
     const bool complete = make_rows(pins, w);
-    join_same(w);
-    join_side(w, CP_REV_CURRENT);
-    join_side(w, CP_REV_PROPOSED);
-    for (size_t i = 0U; i < w->row_count; ++i) {
-        w->group[i] = find(w, i);
-    }
+    make_groups(w);
     find_contradictions(w);
     find_differences(w);
     for (size_t i = 0U; i < w->row_count; ++i) {
-        if (is_wrong(&w->rows[i], decided)) {
-            if (count < (size_t)CP_EVAL_MAX_BROKEN) {
-                ids[count] = w->rows[i].id;
-            }
-            count++;
+        const bool wrong = is_wrong(&w->rows[i], decided);
+        if (wrong && count < (size_t)CP_EVAL_MAX_BROKEN) {
+            ids[count] = w->rows[i].id;
         }
+        count += wrong ? 1U : 0U;
     }
     return complete ? count : count + 1U;
 }

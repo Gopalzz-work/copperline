@@ -101,18 +101,21 @@ static void write_item(CpJsonWriter *w, const CpMergeItem *item)
     cp_json_write_end(w);
 }
 
+static void write_some(CpJsonWriter *w, const CpMergeList *list, bool decided)
+{
+    for (size_t i = 0U; i < list->count; ++i) {
+        if (cp_merge_needs_decision(&list->items[i]) == decided) {
+            write_item(w, &list->items[i]);
+        }
+    }
+}
+
 /* The items that need a decision are first. */
 static void write_items(CpJsonWriter *w, const CpEval *e)
 {
     cp_json_write_array(w, "items");
-    for (unsigned pass = 0U; pass < 2U; ++pass) {
-        for (size_t i = 0U; i < e->items.count; ++i) {
-            const CpMergeItem *item = &e->items.items[i];
-            if (cp_merge_needs_decision(item) == (bool)(pass == 0U)) {
-                write_item(w, item);
-            }
-        }
-    }
+    write_some(w, &e->items, true);
+    write_some(w, &e->items, false);
     cp_json_write_end(w);
 }
 
@@ -247,8 +250,11 @@ static void write_files(CpJsonWriter *w, const CpEval *e)
 {
     static const char *const actions[] = {"replace", "create", "delete"};
     size_t touched = 0U;
+    /* An apply that failed changed nothing. */
+    const size_t count = e->mode == CP_EVAL_APPLY
+        && e->state != CP_EVAL_APPLIED ? 0U : e->plan.count;
     cp_json_write_array(w, "changed_files");
-    for (size_t i = 0U; i < e->plan.count; ++i) {
+    for (size_t i = 0U; i < count; ++i) {
         const CpTxEntry *entry = &e->plan.entries[i];
         touched += entry->action == CP_TX_CREATE ? 0U : 1U;
         cp_json_write_object(w, NULL);

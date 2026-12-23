@@ -4,7 +4,7 @@ The second production slice adds `copperline roundtrip`. It copies a local KiCad
 
 `copperline` is portable ISO C11. Platform operations live in the Windows and POSIX adapters. The command needs no Python runtime, network connection, running KiCad GUI or board file for a copy or edit. Format conversion uses the selected tested `kicad-cli` build.
 
-For read-only inspection, see [the inspection CLI](inspect-cli.md). This slice does not provide preview digests, apply transactions, recovery journals, editor locks, project upgrade adoption or qualification. Those remain in issues #17 and #35.
+For read-only inspection, see [the inspection CLI](inspect-cli.md). This command always writes a new directory. To change a project in place with a preview, a digest and a recovery, use [`copperline eval`](edits.md). Qualification remains in issue #35.
 
 ## Command
 
@@ -179,5 +179,5 @@ The named cases are also added to the production evidence required case list and
 - An edit cannot change one instance of a sheet file that is used more than once. KiCad stores one `Value` for all of them.
 - The comparison after a conversion does not include the position of symbols, labels and sheet pins, so `semantic_identity_preserved` is not a complete proof of connectivity. For the complete comparison, use [`check upgrade`](schematic-check.md#upgrade-a-project) with the copy as `--target`.
 - An edit cannot change a power net, or a part with units in several symbols.
-- The command does not implement a preview digest, lock check, stale-input recheck, multi-file recovery journal or project upgrade adoption. Those belong to issue #17.
+- The command has no preview digest, lock check or recovery, because it never changes a project in place. [`copperline eval`](edits.md) has them.
 - The command does not qualify candidate builds or publish toolchain updates. Those belong to issue #35.

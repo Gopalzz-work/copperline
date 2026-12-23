@@ -19,7 +19,7 @@ static void check(bool condition, const char *label, const char *detail)
     }
 }
 
-static void add_pin(char name, size_t net)
+static void add_pin(char name, size_t net) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const char text[2] = {name, '\0'};
     CpSnapComponent *item = cp_snap_add_component(&snapshot);
@@ -93,10 +93,43 @@ static void test_nets(void)
         const size_t wrong = cp_eval_broken(pins, cases[i].decided, &work,
                                             ids);
         check((bool)(wrong == cases[i].wrong), "nets", cases[i].label);
-        if (wrong != cases[i].wrong) {
-            (void)fprintf(stderr, "  %lu wrong pins\n", (unsigned long)wrong);
-        }
     }
+}
+
+static void add_finding(CpDiffKind kind, const char *rule, const char *text) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const bool found = (bool)(kind == CP_DIFF_FINDING_NEW);
+    CpDifference *item = cp_compare_add(&eval.effect, kind, rule,
+                                        found ? "" : text, found ? text : "");
+    (void)cp_copy(item->path, sizeof item->path, "/sheet");
+    eval.effect.classes[found ? CP_FINDING_NEW : CP_FINDING_FIXED]++;
+}
+
+/* One finding of a net with two names can be at another label. A finding of
+ * another rule with the same text is a new error at another place. */
+static void test_findings(void)
+{
+    static const char names[] = "multiple_net_names";
+    CpComparison *c = &eval.effect;
+    cp_compare_reset(c, CP_COMPARE_DESIGN);
+    add_finding(CP_DIFF_FINDING_NEW, "pin_not_connected", "same");
+    add_finding(CP_DIFF_FINDING_NEW, names, "A and B");
+    add_finding(CP_DIFF_FINDING_NEW, names, "A and C");
+    add_finding(CP_DIFF_FINDING_FIXED, names, "A and D");
+    add_finding(CP_DIFF_FINDING_FIXED, names, "A and B");
+    add_finding(CP_DIFF_FINDING_FIXED, "pin_not_connected", "same");
+    cp_eval_pair_findings(c);
+    check((bool)(c->classes[CP_FINDING_NEW] == 2U
+                 && c->classes[CP_FINDING_FIXED] == 2U
+                 && c->classes[CP_FINDING_MOVED] == 1U && c->count == 4U
+                 && c->stored == 4U
+                 && c->part_differences[CP_PART_FINDINGS] == 4U),
+          "findings", "counts");
+    check((bool)(cp_text_is(c->items[0].actual, "same")
+                 && cp_text_is(c->items[1].actual, "A and C")
+                 && cp_text_is(c->items[2].expected, "A and D")
+                 && cp_text_is(c->items[3].expected, "same")),
+          "findings", "items");
 }
 
 /* The next command must keep each argument of the request. */
@@ -120,14 +153,14 @@ static void test_next(void)
     (void)cp_copy(eval.items.items[0].id, sizeof eval.items.items[0].id,
                   "0123456789abcdef");
     check(cp_eval_next(&eval, next, sizeof next), "next", "fits");
-    check(cp_text_is(next, "copperline eval \"/a b/\\$c\" --baseline /base"
+    check(cp_text_is(next, "copperline eval '/a b/$c' --baseline /base"
               " --proposed /new --scope bias.kicad_sch:R1"
               " --keep 0123456789abcdef"), "next", next);
     eval.state = CP_EVAL_READY;
     (void)cp_copy(eval.digest, sizeof eval.digest, "00ff");
     check((bool)(cp_eval_next(&eval, next, sizeof next)
                  && cp_text_is(next,
-                        "copperline eval \"/a b/\\$c\" --apply 00ff")),
+                        "copperline eval '/a b/$c' --apply 00ff")),
           "next", next);
     eval.state = CP_EVAL_BLOCKED;
     check((bool)(cp_eval_next(&eval, next, sizeof next) && next[0] == '\0'),
@@ -157,6 +190,7 @@ static void test_members(void)
 int main(void)
 {
     test_nets();
+    test_findings();
     test_next();
     test_members();
     if (failures > 0) {

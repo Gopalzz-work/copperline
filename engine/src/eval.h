@@ -213,6 +213,9 @@ void cp_eval_pins(const CpSnapshot *snapshot, CpEvalPinWork *work,
  * proposal, because a person decided about the wires. */
 size_t cp_eval_broken(const CpEvalPins pins[CP_REV_COUNT], bool decided,
                       CpEvalPinWork *work, uint64_t ids[CP_EVAL_MAX_BROKEN]);
+/* Remove the pairs of a new and a fixed finding that are one finding, in
+ * eval_finding.c. */
+void cp_eval_pair_findings(CpComparison *comparison);
 /* True when the request asks for this difference of the merged project. */
 bool cp_eval_is_requested(const CpEval *e, const CpDifference *item);
 

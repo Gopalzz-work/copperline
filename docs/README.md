@@ -10,6 +10,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | --- | --- |
 | How do I inspect a KiCad project and read the result? | [Inspection CLI](inspect-cli.md) |
 | How do I copy or edit a KiCad project without losing bytes? | [Round-trip CLI](roundtrip-cli.md) |
+| How do I change a KiCad project in place, and keep the edits of a person? | [Preview and apply a change](edits.md) |
 | How do I define, question and check engineering requirements? | [Requirements validation](requirements.md) |
 | How do I check a part, its pins and its footprint against the installed libraries? | [Part evidence](part-evidence.md) |
 | How do I generate an editable KiCad project from a circuit and part records? | [Schematic generation](schematic-generation.md) |

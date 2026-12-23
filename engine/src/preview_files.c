@@ -90,7 +90,7 @@ static bool known_entries(const char *path)
 {
     static const char *const known[] = {CP_PREVIEW_MARKER, CP_PREVIEW_FILE,
         CP_PREVIEW_REPORT, CP_PREVIEW_PROJECT,
-        CP_PREVIEW_PROJECT ".copperline-stage", "evidence.json"};
+        "project.copperline-stage", "evidence.json"};
     enum { KNOWN = sizeof known / sizeof known[0] };
     char names[KNOWN + 1][CP_NAME_CAP];
     size_t count = 0U;
@@ -192,7 +192,7 @@ bool cp_preview_discard(const char *path, CpError *error)
 /* Files */
 
 /* Make each directory of the name that does not exist. */
-static bool make_parents(const char *root, const char *name)
+static bool make_parents(const char *root, const char *name) // NOLINT(bugprone-easily-swappable-parameters)
 {
     char part[CP_SHEET_FILE_CAP];
     char path[CP_PATH_CAP];

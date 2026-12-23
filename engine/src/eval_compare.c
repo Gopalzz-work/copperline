@@ -146,20 +146,28 @@ static bool list_links(CpEval *e)
 
 /* The merged project */
 
+static bool is_one_of(uint64_t id, const uint64_t *ids, size_t count)
+{
+    for (size_t i = 0U; i < count; ++i) {
+        if (ids[i] == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void name_pins(CpEval *e, const CpSnapshot *s, const uint64_t *ids, // NOLINT(bugprone-easily-swappable-parameters)
                       size_t count, CpText *out)
 {
     cp_eval_pins(s, &e->pin_work, &e->pins[CP_REV_BASELINE]);
-    for (size_t i = 0U; i < s->pin_count; ++i) {
-        for (size_t k = 0U; k < count; ++k) {
-            const CpSnapPin *pin = &s->pins[i];
-            if (e->pin_work.ids[i] == ids[k] && out->len + 64U < out->cap) {
-                cp_text_add(out, out->len == 0U ? "" : ", ");
-                cp_text_add(out, cp_snap_text(s,
-                    s->components[pin->component].reference));
-                cp_text_char(out, ' ');
-                cp_text_add(out, cp_snap_text(s, pin->number));
-            }
+    for (size_t i = 0U; i < s->pin_count && out->len + 64U < out->cap; ++i) {
+        const CpSnapPin *pin = &s->pins[i];
+        if (is_one_of(e->pin_work.ids[i], ids, count)) {
+            cp_text_add(out, out->len == 0U ? "" : ", ");
+            cp_text_add(out, cp_snap_text(s,
+                s->components[pin->component].reference));
+            cp_text_char(out, ' ');
+            cp_text_add(out, cp_snap_text(s, pin->number));
         }
     }
 }
@@ -348,6 +356,7 @@ bool cp_eval_compare(CpEval *e)
     cp_compare_findings(&side_of(e, CP_REV_CURRENT)->snapshot,
                         &side_of(e, CP_REV_MERGED)->snapshot,
                         &e->check.compare_work, &e->effect);
+    cp_eval_pair_findings(&e->effect);
     e->compared = true;
     return true;
 }

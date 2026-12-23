@@ -137,10 +137,9 @@ bool cp_eval_apply(CpEval *e)
     if (!cp_copy(e->plan.kind, sizeof e->plan.kind, "edit")
         || !cp_copy(e->plan.preview, sizeof e->plan.preview, e->digest)
         || !cp_tx_apply(current->directory, merged->directory, &e->plan,
-                        e->checkpoint, &e->error)
-        || !check_result(e)) {
+                        e->checkpoint, &e->error)) {
         return false;
     }
     e->state = CP_EVAL_APPLIED;
-    return true;
+    return check_result(e);
 }

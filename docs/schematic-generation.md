@@ -170,7 +170,7 @@ File names use the letters, digits, `-` and `_` that all systems accept. Names t
 
 ## Later revisions
 
-Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new project** ([issue #17](https://github.com/Gopalzz-work/copperline/issues/17)).
+Use `--previous` with the directory of the earlier revision. Copperline reads its manifest and its project library. **It does not read the earlier sheets. Edits in them are not in the new directory.** To put the new design into the edited project and keep the edits, use [`copperline eval`](edits.md#put-a-new-design-into-an-edited-project).
 
 If nothing changed, the earlier local symbol stays as it is, also after an edit by hand. `edited_after_generation` is then `true`. The symbol must still agree with the part record.
 
