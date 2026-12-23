@@ -256,19 +256,21 @@ Then we removed all tracks and vias from 13 boards, and routed them with a limit
 | `pic_programmer` | 86 | 3 | 4 | None |
 | `complex_hierarchy` | 87 | 3 | 5 | Thermal 2 |
 | `RoyalBlue54L-Feather` | 128 | 78 | 92 | Hole to hole 1 |
-| `StickHub` | 128 | 5 | 7 | Mask 18, Thermal 1 |
+| `StickHub` | 128 | 5 | 7 | Mask 17, Thermal 1 |
 | `interf_u` | 161 | 0 | 4 | Thermal 7 |
 | `multichannel_mixer` | 173 | 0 | 2 | None |
-| `CM5_MINIMA_3` | 208 | 93 | 113 | None |
-| `One-Air-Max` | 279 | 17 | 52 | Mask 8 |
+| `CM5_MINIMA_3` | 208 | 93 | 114 | None |
+| `One-Air-Max` | 269 | 14 | 55 | Mask 7 |
 | `tinytapeout-demo` | 300 | 181 | 181 | None |
-| `kit-dev-coldfire-xilinx_5213` | 478 | 180 | 180 | Hole to hole 1 |
+| `kit-dev-coldfire-xilinx_5213` | 478 | 183 | 183 | Hole to hole 1 |
 
 All sessions were accepted. No new track or via had a clearance, short circuit, edge or hole clearance error. Five boards are complete. "Hole to hole" is two new vias of one net that are too close. "Thermal" is `starved_thermal`, a zone with too few connections to a pad. "Mask" is `solder_mask_bridge` at an opening that is not part of a pad.
 
 Each number is for the nets that the router gets. "Missing" does not include connections that only a zone makes. KiCad fills the zones around the new tracks, and then a zone can be in more than one part. This is the difference between the two numbers.
 
 The limit of 60 s is too short for boards with more than about 80 connections.
+
+On `One-Air-Max` the router drew 3 tracks in zones on power layers. They are not used.
 
 The router stops at its time limit, so these numbers change a little between two runs.
 
