@@ -70,7 +70,7 @@ static const CpToolParameter view_parameters[] = {
 
 static const CpToolMember view_members[] = {
     {"board", "object", "The file and its hash."},
-    {"picture", "object", "Size and hash of the picture. The picture is in content."},
+    {"picture", "object or null", "Size and hash of the picture. The picture is in content."},
     {"text", "object", "A page with the facts of the picture: lines, total_lines and next_line."}
 };
 

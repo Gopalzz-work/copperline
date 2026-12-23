@@ -12,8 +12,8 @@
  * first. All positions are in millimetres and exact. */
 
 enum {
-    /* One page is about 1,500 tokens, the limit for a normal reply. */
-    CP_VIEW_PAGE_BYTES = 4096,
+    /* One page is about 1,200 tokens. 1,500 is the limit for a normal reply. */
+    CP_VIEW_PAGE_BYTES = 2560,
     CP_VIEW_LINE_CAP = 2048
 };
 

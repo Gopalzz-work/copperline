@@ -26,8 +26,12 @@ typedef struct {
     const char *uuid;
     CpBoardTrack before;
     CpBoardTrack after;
-    /* The names for an error. The report adds the file. */
+    /* The names for an error. The report adds the file if it is NULL. table has
+     * the rules for the errors, or it is NULL for those of the board. */
     CpRefusalFacts refusal;
+    const CpRefusalTable *table;
+    /* The command did its work, but the board does not pass the check. */
+    bool rejected;
 } CpBoardResult;
 
 typedef struct {
@@ -36,7 +40,7 @@ typedef struct {
 } CpBoardHeading;
 
 /* Write the start of a report: the schema, the board and the error. Return
- * true when the command was successful. The caller closes the document. */
+ * true when there is no error. The caller closes the document. */
 bool cp_board_report_heading(CpBoardJson *json, const CpBoardHeading *heading,
                              const CpBoardResult *result);
 bool cp_board_inspect_report(const CpBoardResult *result, CpSink *out);

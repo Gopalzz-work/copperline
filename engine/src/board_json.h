@@ -38,4 +38,31 @@ void cp_board_json_field(CpBoardJson *json, const char *name);
 /* Write the end of the document. Return false if a write failed. */
 bool cp_board_json_finish(CpBoardJson *json);
 
+/* A list in pages. A page has at most max entries, and only entries for which it
+ * has the bytes. Its first entry always gets a place, so that the next page can
+ * start after it. */
+typedef struct {
+    size_t from;  /* The first entry of the page, from 0. */
+    size_t max;
+    size_t size;  /* The bytes of an empty page. */
+    size_t left;
+    size_t count; /* The entries of this page up to now. */
+    bool full;
+} CpBoardJsonPage;
+
+enum {
+    /* A reply without --limit has at most 1,500 tokens, and each reply has at
+     * most 8,000. The rest of the report needs less than 1,000 bytes. */
+    CP_BOARD_PAGE_SHORT = 2000,
+    CP_BOARD_PAGE_LONG = 12000
+};
+
+/* Start the page. limit is 0 if the user gave none. */
+void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const char *name,
+                             uint32_t from, uint32_t limit, size_t total);
+/* Reserve the bytes of the next entry. Return false if the page is full. */
+bool cp_board_json_page_take(CpBoardJson *json, CpBoardJsonPage *page, size_t bytes);
+void cp_board_json_page_close(CpBoardJson *json, const CpBoardJsonPage *page, size_t total);
+
+
 #endif

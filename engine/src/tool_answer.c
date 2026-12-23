@@ -165,7 +165,14 @@ static void write_input(CpJsonWriter *w, const CpTool *tool)
 static void write_member(CpJsonWriter *w, const CpToolMember *member)
 {
     cp_json_write_object(w, member->name);
-    cp_json_write_text(w, "type", member->type);
+    if (cp_text_is(member->type, "object or null")) {
+        cp_json_write_array(w, "type");
+        cp_json_write_text(w, NULL, "object");
+        cp_json_write_text(w, NULL, "null");
+        cp_json_write_end(w);
+    } else {
+        cp_json_write_text(w, "type", member->type);
+    }
     cp_json_write_text(w, "description", member->description);
     cp_json_write_end(w);
 }
@@ -208,7 +215,7 @@ static void write_output(CpJsonWriter *w, const CpTool *tool)
 {
     static const CpToolMember first[] = {
         {"schema", "string", "Name and version of the report."},
-        {"ok", "boolean", "False when the request was refused or failed. Then read error."},
+        {"ok", "boolean", "False after an error, and also when a check found a failure or is not complete."},
         {"operation", "string", "The command that made the report."}
     };
     static const CpToolMember last[] = {

@@ -29,7 +29,7 @@ The command does not need a KiCad installation. It writes one JSON document with
 | `--size` | The longest side of the picture, from 400 to 1280 pixels | 1024 |
 | `--line` | The first line of the text | 1 |
 
-A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 4,096 bytes, or about 1,500 tokens.
+A picture of 1024 × 1024 pixels costs an agent about 1,400 tokens. A page of text is at most 2,560 bytes, or about 1,200 tokens.
 
 ## Select a subject
 

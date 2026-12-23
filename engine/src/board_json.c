@@ -115,3 +115,49 @@ bool cp_board_json_finish(CpBoardJson *json)
     cp_board_json_raw(json, "}\n");
     return (bool)(!json->failed && cp_sink_flush(json->out));
 }
+
+void cp_board_json_page_open(CpBoardJson *json, CpBoardJsonPage *page, const char *name, // NOLINT(bugprone-easily-swappable-parameters)
+                             uint32_t from, uint32_t limit, size_t total)
+{
+    page->from = (size_t)from;
+    page->max = limit == 0U ? SIZE_MAX : (size_t)limit;
+    page->size = limit == 0U ? (size_t)CP_BOARD_PAGE_SHORT : (size_t)CP_BOARD_PAGE_LONG;
+    page->left = page->size;
+    page->count = 0U;
+    page->full = false;
+    cp_board_json_field(json, name);
+    cp_board_json_first(json, "total");
+    cp_board_json_uint(json, total);
+    cp_board_json_field(json, "from");
+    cp_board_json_uint(json, from);
+    cp_board_json_field(json, "items");
+    cp_board_json_raw(json, "[");
+}
+
+bool cp_board_json_page_take(CpBoardJson *json, CpBoardJsonPage *page, size_t bytes)
+{
+    page->full = (bool)(page->full || page->count >= page->max
+                        || (page->count > 0U && bytes > page->left));
+    if (page->full) {
+        return false;
+    }
+    if (page->count > 0U) {
+        cp_board_json_raw(json, ",");
+    }
+    page->left = bytes < page->left ? page->left - bytes : 0U;
+    page->count++;
+    return true;
+}
+
+void cp_board_json_page_close(CpBoardJson *json, const CpBoardJsonPage *page, size_t total)
+{
+    size_t next = page->from + page->count;
+    cp_board_json_raw(json, "]");
+    cp_board_json_field(json, "next");
+    if (next < total) {
+        cp_board_json_uint(json, next);
+    } else {
+        cp_board_json_raw(json, "null");
+    }
+    cp_board_json_raw(json, "}");
+}

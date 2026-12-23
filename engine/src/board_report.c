@@ -119,11 +119,14 @@ static void put_error(CpBoardJson *json, const CpBoardResult *result)
     CpText text;
     CpRefusalFacts facts = result->refusal;
     cp_text_init(&text, measured, sizeof measured);
-    facts.file = result->path;
+    if (facts.file == NULL) {
+        facts.file = result->path;
+    }
     if (facts.measured == NULL && measured_text(result, &text)) {
         facts.measured = measured;
     }
-    cp_refusal_write(json, &cp_board_refusals, &result->error, &facts);
+    cp_refusal_write(json, result->table == NULL ? &cp_board_refusals : result->table,
+                     &result->error, &facts);
     if (result->info.line > 0U) {
         cp_board_json_field(json, "line");
         cp_board_json_uint(json, result->info.line);
@@ -146,7 +149,7 @@ bool cp_board_report_heading(CpBoardJson *json, const CpBoardHeading *heading,
     cp_board_json_first(json, "schema");
     cp_board_json_string(json, heading->schema);
     cp_board_json_field(json, "ok");
-    cp_board_json_bool(json, ok);
+    cp_board_json_bool(json, (bool)(ok && !result->rejected));
     cp_board_json_field(json, "operation");
     cp_board_json_string(json, heading->operation);
     if (result->path != NULL) {
