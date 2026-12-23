@@ -17,6 +17,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I give an existing sheet a new layout without a change of its connections? | [Layout change](relayout-cli.md) |
 | How do I draw an overview with blocks and traceable paths? | [Schematic overview](schematic-overview.md) |
 | How do I check a schematic with KiCad, or compare a project with its upgrade? | [Schematic check and upgrade check](schematic-check.md) |
+| How do I make drawings for a review, and what does Copperline find in them? | [Review drawings](review-drawings.md) |
 | How does an AI agent use Copperline through MCP? | [MCP server](mcp-server.md) |
 | How do I change KiCad versions without risking a project? | [Upgrade check](schematic-check.md#upgrade-a-project), [upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |

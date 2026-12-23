@@ -101,6 +101,9 @@ sources=(
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_detail.c
   engine/src/schem_layout_bank.c
+  engine/src/schem_layout_sides.c
+  engine/src/schem_layout_index.c
+  engine/src/schem_layout_notes.c
   engine/src/schem_layout_check.c
   engine/src/schem_layout_overview.c
   engine/src/schem_overview.c
@@ -135,6 +138,22 @@ sources=(
   engine/src/check_files.c
   engine/src/check_side.c
   engine/src/kicad_run.c
+  engine/src/review_shape.c
+  engine/src/review_map.c
+  engine/src/review_scan.c
+  engine/src/review_contact.c
+  engine/src/review_overlap.c
+  engine/src/review_nets.c
+  engine/src/review_index.c
+  engine/src/review_facts.c
+  engine/src/review_draw.c
+  engine/src/review_report.c
+  engine/src/review_html.c
+  engine/src/review_tables.c
+  engine/src/review_page.c
+  engine/src/review_files.c
+  engine/src/review_run.c
+  engine/src/review_cli.c
   engine/src/schem_expect.c
   engine/src/expectation.c
   engine/src/sheet_marks.c

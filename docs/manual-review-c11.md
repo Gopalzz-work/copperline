@@ -194,8 +194,9 @@ This section records the additions of ticket #13. It does not claim approval.
 - **Integers:** positions are 64-bit integers in nanometres. The largest page is A0, so a sum of positions cannot overflow.
 - **Texts:** titles, roles and notes go through the same text checks as the other texts of a sheet. A long name makes its block wider, a long role gets more lines, and a list of ends that is too long for a note is in the index of the paths. A text that is too wide for the paper is refused. No function cuts one.
 - **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters`, on functions of the new sources that take two positions or two indexes, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects of the drawing, the index and the search, because one process runs one command.
-- **Known limit:** a drawing with more than 1024 texts is refused with `limit_exceeded`. A test with 8 blocks and 480 nets on A1 reaches this limit.
+- **Known limit:** a drawing with more than 8192 texts is refused with `limit_exceeded`. Ticket #15 raised the limit from 1024, because a pin index has many texts.
 - Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck 2.13 with zero findings, the KiCad 10.0.8 case with netlist, ERC and re-save, and random designs. AFL++, MSVC and the hosted jobs did not run locally. Human review is pending.
+
 ## Ticket #16 inventory and evidence
 
 This section records the additions of ticket #16. It does not claim approval.
@@ -217,6 +218,30 @@ This section records the additions of ticket #16. It does not claim approval.
 - **Accepted risk:** the hashes find accidental changes. They do not resist a person who makes a collision on purpose, and they do not show who reviewed an expectation.
 - Local evidence includes strict builds with GCC and Clang, ASan plus UBSan with both, clang-tidy and Cppcheck with zero findings, the 25-mode `fuzz_replay`, a libFuzzer run of one minute for each of the four new modes, and 23 deliberate errors in the guards of the check, each found by a test.
 - `platform/win32.c` was not compiled locally. AFL++ did not run locally. Human review is pending.
+
+## Ticket #15 inventory and evidence
+
+This section records the additions of ticket #15. It does not claim approval.
+
+| Item | Inventory after ticket #15 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 129 | 110 before ticket #15 plus 19: `engine/src/review_cli.c`, `review_contact.c`, `review_draw.c`, `review_facts.c`, `review_files.c`, `review_html.c`, `review_index.c`, `review_map.c`, `review_nets.c`, `review_overlap.c`, `review_page.c`, `review_report.c`, `review_run.c`, `review_scan.c`, `review_shape.c`, `review_tables.c`, `schem_layout_index.c`, `schem_layout_notes.c` and `schem_layout_sides.c`. |
+| New headers of ticket #15 | 7 | `review.h`, `review_cli.h`, `review_html.h`, `review_map.h`, `schem_layout_index.h`, `schem_layout_notes.h` and `schem_layout_sides.h`. |
+| Owned static and coverage sources | 128 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the private copy, the netlist, the rules check and the open pins are those of ticket #16. The drawings come from `kicad-cli sch export svg`. The review changes no byte of the project and does not make a drawing itself.
+- **Separate proof:** the review finds the contacts from the bytes of the sheets and has no code of the layout. The real KiCad case compares the contacts with the netlist of KiCad. The overview and detail cases find no fault in a generated drawing, before and after a save by KiCad.
+- **No score:** `cp_review_result` gives the worst of the electrical result and the drawing result. No function subtracts a finding. The exit status comes from the same result.
+- **Untrusted text:** each text of a sheet, of the netlist and of the facts file goes to a page through one function that escapes `<`, `>`, `&` and both quotes. The pages have no script, and their security policy permits only styles and images of the package. A drawing is shown as an image, so its content cannot run.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. The points of a sheet and the areas of its texts are sorted with `index_sort.c`, so a search uses only the neighbours. The number of findings and of items has a limit, and a full list gives `incomplete` or a refusal and never a clear result.
+- **Stack:** the largest frame of the new review sources has 5456 bytes, in `review_index.c`. The deepest path of the command has about 25300 bytes, in the round trip (GCC 13.3.0, `-O3 -fcallgraph-info=su`, without the C library). MSVC was not measured.
+- **Function pointers (rule 9):** `ReadItem` in `review_facts.c`, `WriteContent` in `review_files.c` and `UseComponent` in `review_index.c` have one level and a fixed set of static functions in the same source.
+- **Static storage:** the operation object of the command has about 190 MB of zero storage. The system gives memory only for the pages that a run uses.
+- **Integers:** positions are integers in nanometres. The reader refuses a coordinate above 1.25 m, so a product of two distances fits in 64 bits. The sum of two products does not, so `is_near` examines the range first.
+- **OS calls:** the new sources contain no OS call. The package uses the functions of `platform/` for the staged publication.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the static work objects.
+- **Accepted risks:** the areas of texts are estimates of the KiCad font. The text of a table cell that a person changes to another valid pin is compared with the netlist, but the path table and the notes of an overview are not.
+- Local evidence includes strict builds with GCC, ASan plus UBSan, clang-tidy and Cppcheck with zero findings in the new sources, the 28-mode `fuzz_replay`, a mutation run of 92,798 sheets and 8,206 facts files with the sanitizers, and the cases with KiCad 10. AFL++, MSVC and the hosted jobs did not run locally. The tracing exercise of a person and the human review are pending.
 
 ## Human review record
 

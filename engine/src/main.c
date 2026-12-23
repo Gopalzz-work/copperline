@@ -10,6 +10,7 @@
 #include "relayout.h"
 #include "report.h"
 #include "requirements_cli.h"
+#include "review_cli.h"
 #include "roundtrip.h"
 #include "schem_cli.h"
 #include "status.h"
@@ -47,12 +48,14 @@ static bool write_usage(FILE *out)
         "       copperline generate schematic <plan.json> --output <new-directory>\n"
         "       copperline relayout <project-dir-or-file> --sheet <file> --output <new-directory>\n"
         "       copperline generate expectation (<plan.json> | --project <project>) --output <new-file>\n"
+        "       copperline generate review <project> --output <new-directory> [--facts <review-facts.json>]\n"
         "       copperline mcp --root <directory>\n"
         "Read-only inspection and lossless copy of a local KiCad 10 project.\n"
         "Offline inspection of a prebuilt Circuit JSON file with --circuit-json.\n"
         "Read-only check of structured requirements with check requirements.\n"
         "Read-only check of a part record against the installed KiCad libraries with check part.\n"
         "Draft KiCad 10 project from Circuit JSON and part records with generate schematic.\n"
+        "Review package with drawings, a pin index and findings with generate review.\n"
         "New layout for one existing sheet, in a copy of the project, with relayout.\n"
         "Read-only check of a KiCad project against a reviewed expectation with check schematic.\n"
         "Read-only comparison of a project with its KiCad upgrade with check upgrade.\n"
@@ -389,6 +392,10 @@ int copperline_main(int argc, char **argv)
     if (argc >= 3 && cp_text_is(argv[1], "generate")
         && cp_text_is(argv[2], "schematic")) {
         return cp_schem_cli_run(argc, argv, stdout);
+    }
+    if (argc >= 3 && cp_text_is(argv[1], "generate")
+        && cp_text_is(argv[2], "review")) {
+        return cp_review_cli_run(argc, argv, context, stdout);
     }
     if (argc >= 2 && cp_text_is(argv[1], "relayout")) {
         return cp_relayout_cli_run(context, argc, argv, stdout);

@@ -100,6 +100,9 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/schem_layout_simple.c
   engine/src/schem_layout_detail.c
   engine/src/schem_layout_bank.c
+  engine/src/schem_layout_sides.c
+  engine/src/schem_layout_index.c
+  engine/src/schem_layout_notes.c
   engine/src/schem_layout_check.c
   engine/src/schem_layout_overview.c
   engine/src/schem_overview.c
@@ -141,6 +144,22 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/check_verdict.c
   engine/src/check_report.c
   engine/src/check_cli.c
+  engine/src/review_shape.c
+  engine/src/review_map.c
+  engine/src/review_scan.c
+  engine/src/review_contact.c
+  engine/src/review_overlap.c
+  engine/src/review_nets.c
+  engine/src/review_index.c
+  engine/src/review_facts.c
+  engine/src/review_draw.c
+  engine/src/review_report.c
+  engine/src/review_html.c
+  engine/src/review_tables.c
+  engine/src/review_page.c
+  engine/src/review_files.c
+  engine/src/review_run.c
+  engine/src/review_cli.c
   engine/src/sink.c
   engine/src/mcp_message.c
   engine/src/mcp_path.c
@@ -440,10 +459,12 @@ if(BUILD_TESTING)
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout schematic-overview relayout)
+      schematic-layout schematic-overview
+      schematic-index relayout)
     string(REPLACE "-" "_" _schematic_source "${_schematic_test}")
     add_executable(copperline-${_schematic_test}-tests
-      engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c)
+      engine/tests/test_${_schematic_source}.c engine/tests/schem_harness.c
+      engine/tests/index_rows.c)
     target_link_libraries(copperline-${_schematic_test}-tests
       PRIVATE copperline_core)
     set_target_properties(copperline-${_schematic_test}-tests PROPERTIES
@@ -463,6 +484,18 @@ if(BUILD_TESTING)
       TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
       LABELS "production;unit;mandatory")
   endforeach()
+
+  # This test writes its sheet files to a directory of its own.
+  set(_cp_review_work "${CMAKE_CURRENT_BINARY_DIR}/unit-review")
+  file(MAKE_DIRECTORY "${_cp_review_work}")
+  add_executable(copperline-review-tests engine/tests/test_review.c)
+  target_link_libraries(copperline-review-tests PRIVATE copperline_core)
+  set_target_properties(copperline-review-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_review
+    COMMAND $<TARGET_FILE:copperline-review-tests> "${_cp_review_work}")
+  set_tests_properties(unit_review PROPERTIES
+    TIMEOUT 60 LABELS "production;unit;mandatory")
 
   add_test(NAME unit_path_join COMMAND $<TARGET_FILE:copperline-unit-tests>)
   set_tests_properties(unit_path_join PROPERTIES
@@ -527,7 +560,8 @@ if(BUILD_TESTING)
     TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     LABELS "production;unit;mandatory")
   foreach(_schematic_test IN ITEMS schematic schematic-read schematic-random
-      schematic-layout schematic-overview relayout)
+      schematic-layout schematic-overview
+      schematic-index relayout)
     string(REPLACE "-" "_" _schematic_case "unit_${_schematic_test}")
     add_test(NAME ${_schematic_case}
       COMMAND $<TARGET_FILE:copperline-${_schematic_test}-tests>)
@@ -751,6 +785,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_schematic_review case_schematic_review.cmake)
   copperline_add_installed_case(installed_relayout case_relayout.cmake)
   copperline_add_installed_case(installed_schematic_check case_schematic_check.cmake)
+  copperline_add_installed_case(installed_review case_review.cmake)
   copperline_add_installed_case(installed_upgrade_check case_upgrade_check.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
@@ -828,7 +863,8 @@ if(BUILD_TESTING)
     set_tests_properties(installed_real_part_evidence PROPERTIES
       FIXTURES_REQUIRED installed_cli TIMEOUT 300
       LABELS "production;installed;mandatory;real-kicad")
-    foreach(_real_case IN ITEMS kicad local numbers detail overview check)
+    foreach(_real_case IN ITEMS kicad local numbers detail overview check
+        review)
       add_test(NAME installed_schematic_real_${_real_case}
         COMMAND ${CMAKE_COMMAND}
           "-DCLI=${COPPERLINE_INSTALLED_CLI}"
@@ -839,6 +875,7 @@ if(BUILD_TESTING)
           "-DREAL_KICAD_CLI=${COPPERLINE_KICAD_CLI}"
           "-DREAL_KICAD_SHARE=${COPPERLINE_KICAD_SHARE}"
           "-DNETS_EXE=$<TARGET_FILE:copperline-schematic-read-tests>"
+          "-DINDEX_EXE=$<TARGET_FILE:copperline-schematic-index-tests>"
           -P "${CMAKE_SOURCE_DIR}/engine/tests/case_schematic_real_${_real_case}.cmake")
       set_tests_properties(installed_schematic_real_${_real_case} PROPERTIES
         FIXTURES_REQUIRED installed_cli TIMEOUT 240
