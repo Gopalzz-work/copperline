@@ -1,7 +1,9 @@
 /* Tests for the heat of a current, for a board with different sides, and for boards
  * that are NOT CHECKED. */
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
-#include "test_calc_heat.h"
+#include "test_calc_heat_drawing.h"
 
 enum { MAX_PATCHES = 4096 };
 
@@ -164,6 +166,22 @@ static void test_board_losses(void)
     check(refused(&answer.peak, CP_CALC_REASON_MISSING_INPUT), "losses: missing scale");
 }
 
+/* A hole of 0.3 mm near the edge of the board, at x = 60 mm. */
+static void test_hole_at_edge(void)
+{
+    static const int32_t places[4] = {60160000, 60200000, 61000000, 60100000};
+    for (size_t i = 0U; i < 4U; ++i) {
+        draw_pad(IN_PAD);
+        const CpHeatBoard board = make_board(1U);
+        drawing.contacts[1].area.start.x = places[i];
+        cp_heat_solve(&work, &board, &answer);
+        check(i == 3U ? answer.peak.state == CP_CALC_CALCULATED
+                      : (bool)(refused(&answer.peak, CP_CALC_REASON_INVALID_INPUT)
+                               && strcmp(answer.peak.subject, "hole or copper beside the board")
+                                      == 0), "board: hole at the edge");
+    }
+}
+
 /* Holes and sources that are not usable. */
 static void test_board_contacts(void)
 {
@@ -259,6 +277,7 @@ int main(void)
     test_board_losses();
     test_board_inputs();
     test_board_contacts();
+    test_hole_at_edge();
     if (failures > 0) {
         printf("%d calc_heat_board checks failed\n", failures);
         return 1;

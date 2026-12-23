@@ -90,6 +90,9 @@ static const double window_error = 0.07;
 static const double hole_error = 1e-3;
 static const double default_target = 0.02;
 static const double sum_tolerance = 1e-6;
+/* The squares in a layer can be too large if its density is lower than this part of
+ * the highest one. */
+static const double quiet_part = 0.25;
 
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name)
 {
@@ -222,8 +225,8 @@ static bool examine_hole(CpCalcResult *result, const CpCopperNet *net,
     return true;
 }
 
-/* The current of the reference is the sum of the others. If it is given too, it
- * must agree: with a difference, a part of the net is missing. */
+/* The current of the reference is minus the sum of the others. If it is given too, the
+ * sum of all must be 0: with a difference, a part of the net is missing. */
 static bool examine_sum(CpCalcResult *result, const CpCopperNet *net)
 {
     double sum = 0.0;
@@ -443,22 +446,29 @@ static void finish_density(const CpCopperNet *net, CpCopperAnswer *answer)
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
         const CpSheetPeak *peak = &answer->sheet.density[i];
         const CpCopperRange *thickness = &net->sheets[i].thickness;
-        settled = (bool)(settled && (peak->settled || !peak->found));
-        if (peak->found && (!found || peak->high / thickness->low > high)) {
-            low = peak->low / thickness->high;
+        if (!peak->found) {
+            continue;
+        }
+        low = fmax(low, peak->low / thickness->high);
+        if (!found || peak->high / thickness->low > high) {
             high = peak->high / thickness->low;
             answer->density_at = peak->at;
             answer->density_layer = i;
             found = true;
         }
     }
-    if (!found) {
-        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
-        return;
+    for (uint32_t i = 0U; i < net->sheet_count; ++i) {
+        const CpSheetPeak *peak = &answer->sheet.density[i];
+        settled = (bool)(settled && (peak->settled || !peak->found
+            || peak->high / net->sheets[i].thickness.low < quiet_part * high));
     }
     if (!settled) {
         cp_calc_refuse(&answer->density, CP_CALC_REASON_NOT_CONVERGED,
                        "squares for the density window");
+        return;
+    }
+    if (!found) {
+        cp_calc_refuse(&answer->density, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
         return;
     }
     low *= 1.0 - window_error;

@@ -37,8 +37,9 @@ You must give these inputs, because a board file does not have them:
 
 The solver does not ignore an input that it cannot use. These inputs give NOT CHECKED:
 
-- a current for the reference terminal that is not the sum of the other currents (within 1e-6 of the sum of their sizes): a load is then missing,
-- a hole that touches no copper, and, for heat, a hole or a piece of copper that is fully beside the box around the board outline,
+- a current for the reference terminal that is not minus the sum of the other currents: the sum of all currents must be 0, within 1e-6 of the sum of their sizes. If not, a load is missing,
+- a hole that touches no copper in its layers, also if it is only 10 um beside the copper. The solver compares the drawn shapes for this, with the edge tolerance,
+- for heat, a hole that does not touch the board, and a piece of copper that is fully beside the box around the board outline,
 - losses in the board that you give to `cp_heat_joule`: that function calculates the losses of one net itself.
 
 The solver does not find copper that is drawn in a cut-out of the board. For heat, it calculates that copper as not present.
@@ -52,9 +53,11 @@ Current in copper and heat in a board are the same problem: a flow in a stack of
 
 By the principles of Dirichlet and Thomson, the real power is between the powers of the two networks. The range of each potential follows from the same two solutions. The solver divides the squares with the largest difference until the range is small enough or the memory is full. A larger range is not an error: it shows what the solver knows.
 
+The squares at the start are larger than most gaps in the copper. The first network then connects copper or pads that do not touch in the drawing. The flow takes the first of these false connections, so the other squares in the same gap seem to have no error. The solver finds these squares with the potentials of the second network: if copper on both sides of a square has a difference of more than 5 % of the highest potential, it divides the square.
+
 The solver calculates the difference in two ways: from the powers of the full networks, and as a sum over all triangles. If they do not agree, the result is NOT CHECKED. The limit is 1e-6 of the power, or 2e-3 if the drawing has the heat of a current as squares. If the power of the first network is higher than that of the second one, the result is also NOT CHECKED. The solver also stops with NOT CHECKED if a terminal has no copper path, if one of its pads has no copper, if there is copper on a layer without data, or if the only path is thinner than the edge tolerance.
 
-The memory of the solver (`CpSheetWork`, about 123 MB) comes from the caller. It has room for 131072 squares and 262144 nodes. A drawing that fills it takes 10 to 30 seconds. A board with 4 layers and many tracks can fill this memory, and its range is then wide. For the measured board below, the range of the hottest place is 53 % of its temperature rise, and the range of a transistor pad is 60 %.
+The memory of the solver (`CpSheetWork`, about 130 MB) comes from the caller. It has room for 131072 squares and 262144 nodes. A drawing that fills it takes 10 to 30 seconds. A board with 4 layers and many tracks can fill this memory, and its range is then wide. For the measured board below, the range of the hottest place is 53 % of its temperature rise, and the range of a transistor pad is 60 %.
 
 ## The highest current density
 
@@ -62,13 +65,15 @@ The density of an ideal sharp inner corner is infinite, so a limit for the densi
 
     density = integral of J^2 / integral of J
 
-The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again, until the squares there are not larger than 1/8 of the window. If the memory is full before the squares are small enough for the window, the density is NOT CHECKED.
+The solver moves the window in steps of a quarter of its side and reports the highest mean. The middle of the window must be at copper. Then the solver divides the squares at the highest places and calculates again, until the squares there are not larger than 1/8 of the window. If the memory is full before the squares are small enough for the window, the density is NOT CHECKED. A layer whose density is below a quarter of the highest one does not need small squares.
+
+The range goes from the highest lower value to the highest upper value of all windows and layers. The two values of a window come from the two networks. If a piece of copper is narrower than its squares, the second network has no current in it, and its lower value is 0. The solver then divides all squares of this piece. If they stay too large, the range is wide, but it still contains the density of this piece.
 
 - In a neck of 1.25 windows or longer, the result is the density of the neck. The width, the position and the angle of the neck do not matter. So use a window of at most 0.8 of the length of the shortest neck.
 - In a shorter neck, the result is lower than the density of the neck. For a neck with the length of the window, it can be up to 16 % lower, also with very small squares. For a neck of half the window, it is about half of the density of the neck or more.
 - If other copper of the net is in the same window, the result is the mean of both. A thin track with little current can then be hidden by a wide track beside it. Use a window that is smaller than the distance between the tracks.
 - The range includes 7 % for the position, the angle and the size of the squares.
-- A narrow piece of copper can have less power than the range of the total power. If the solution is coarse, its density can stay hidden. Use a smaller `target` if a net has long tracks and also small necks.
+- A small neck can have less power than the range of the total power. In large squares, the first network then shows a density that is too low, and the neck can stay hidden. Use a smaller `target` if a net has long tracks and also small necks.
 
 The tests compare the density with values that do not come from this solver:
 
@@ -91,7 +96,7 @@ The tests calculate each example with its printed input. Then they change one un
 | --- | --- | --- |
 | [TI SLYT273](https://www.ti.com/lit/pdf/slyt273): power plane with a source and loads, voltage at the load | 0.9929 V | 0.9934 to 0.9936 V |
 | The same, four corners | 0.9952, 0.9939, 0.9991, 0.9966 V | 0.9958, 0.9945, 0.9992, 0.9970 V |
-| [ROHM](https://techweb.rohm.com/?p=5048): track of 3 mm x 50 mm x 35 um at 25 degC | 8.17 mohm | 8.17 mohm |
+| [ROHM](https://techweb.rohm.com/?p=5048): track of 3 mm x 50 mm x 35 um at 25 degC | 8.17 mohm | 8.16 mohm |
 | Ganssle and others, Embedded Hardware: Know It All (2008), appendix C, as quoted in the [specification](specs/2026-12-22-phase-2-pcb.md): track of 0.25 mm in 1 oz copper at 25 degC | 19 mohm for 1 cm | 19.5 mohm for 1 cm |
 | [Chalmers, 2025](https://odr.chalmers.se/bitstreams/feaba1a8-7ebe-425c-ac44-2707e5485e9a/download), table 4.11: current density of 2 A in tracks of 0.5, 0.9 and 1.3 mm x 35 um | 114, 63.5, 44 A/mm2 | 106 to 141, 59 to 76, 41 to 52 A/mm2 |
 | [TI SNVA419](https://www.ti.com/lit/pdf/snva419): 1 cm square of 1 oz copper | 71.4 K/W | 71.4 K/W |

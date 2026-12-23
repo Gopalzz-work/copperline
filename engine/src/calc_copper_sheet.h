@@ -52,7 +52,7 @@ typedef struct {
     CpCopperShape area; /* Its layer has no meaning. */
     uint8_t top;
     uint8_t bottom;
-    uint32_t terminal; /* Or CP_SHEET_NO_TERMINAL for a via. */
+    uint32_t terminal; /* Or CP_SHEET_NO_TERMINAL for a via, which is a disc. */
     double barrel[CP_SHEET_KINDS]; /* Conductance of the hole for a length of
                                       1 m. A terminal joins its layers fully. */
 } CpSheetContact;
@@ -134,11 +134,21 @@ typedef struct {
     double square[CP_SHEET_KINDS];
 } CpSheetTile;
 
+/* A range of potentials. It is empty if low is higher than high. */
+typedef struct {
+    float low;
+    float high;
+} CpSheetSpan;
+
 /* The places of a layer where the squares must be smaller to know the highest
  * density. */
 typedef struct {
     CpBoardPoint at[CP_SHEET_SPOTS];
     uint32_t count;
+    double most;       /* The highest sum of both networks in a window. */
+    double upper;      /* The highest upper limit in a window, within a margin. */
+    CpBoardPoint top;  /* The place of that window. */
+    bool thin;         /* CP_SHEET_WORST has no flow there. */
     bool moved;        /* The first of them is the highest place. */
     CpBoardPoint last; /* The last highest place that got small squares. */
     bool settled;      /* There is such a place. */
@@ -156,6 +166,7 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
+    bool thin[CP_TREE_MAX_CELLS]; /* Narrow copper that needs smaller squares. */
     CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
     int32_t window_nm;
     double current[CP_NET_MAX_NODES];
@@ -163,13 +174,24 @@ typedef struct {
     double unit[CP_NET_MAX_NODES];
     uint32_t joint[CP_SHEET_MAX_CONTACTS]; /* First joint of each contact. */
     uint32_t parent[CP_SHEET_MAX_JOINTS];
+    uint32_t owner[CP_SHEET_MAX_JOINTS]; /* The contact of each joint. */
+    /* Two different joints that meet in a square of CP_SHEET_BEST, or twice the
+     * same number. */
+    uint32_t meeting[CP_TREE_MAX_CELLS][2];
+    /* Potentials of CP_SHEET_WORST near a point and near a square in this layer. */
+    CpSheetSpan point_span[CP_TREE_MAX_CELLS * CP_SHEET_BEST_SLOTS];
+    CpSheetSpan cell_span[CP_TREE_MAX_CELLS];
+    /* The largest difference of these potentials near a square that is copper only in
+     * CP_SHEET_BEST. */
+    float apart[CP_TREE_MAX_CELLS];
     uint32_t joint_node[CP_SHEET_KINDS][CP_SHEET_MAX_JOINTS];
     bool joint_used[CP_SHEET_KINDS][CP_SHEET_MAX_JOINTS]; /* It has a cell. */
     uint32_t joint_count;
     uint32_t first_node[CP_SHEET_KINDS]; /* After the nodes of the joints. */
     uint32_t node_count;
     bool lost; /* A patch is outside the sheets. */
-    bool hopeful; /* CP_SHEET_WORST has each square that smaller squares can fill. */
+    bool hopeful; /* CP_SHEET_WORST has each square that smaller squares can fill, */
+    bool smallest; /* and also the ones that cannot be smaller. */
 } CpSheetWork;
 
 /* False if the lower limit of a power is above the upper limit by more than the

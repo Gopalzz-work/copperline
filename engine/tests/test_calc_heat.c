@@ -1,6 +1,8 @@
 /* Tests for the heat in a board: exact answers, published examples (O9), and
  * thermal vias that move out of their pad (O4). */
-#include "test_calc_heat.h"
+#include <math.h>
+#include <stdio.h>
+#include "test_calc_heat_drawing.h"
 
 static CpHeatAnswer answer;
 

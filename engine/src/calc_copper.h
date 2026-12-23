@@ -47,8 +47,8 @@ typedef struct {
 typedef struct {
     bool given;
     double current;  /* Out of the copper into the part. Negative at a source. */
-    bool reference;  /* The voltage drops are from here. Its current is the sum
-                        of the others. If it is given, it must agree. */
+    bool reference;  /* The voltage drops are from here. Its current is minus the
+                        sum of the others. If it is given, it must agree. */
 } CpCopperTerminal;
 
 typedef struct {

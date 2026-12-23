@@ -1,6 +1,7 @@
 /* Tests for the highest current density in necks that are narrower or shorter than
  * the window. */
-#include "test_calc_copper.h"
+#include <stdio.h>
+#include "test_calc_copper_drawing.h"
 
 static CpCopperAnswer answer;
 

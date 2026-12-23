@@ -1,38 +1,15 @@
-#ifndef COPPERLINE_TEST_CALC_COPPER_H
-#define COPPERLINE_TEST_CALC_COPPER_H
+#include "test_calc_copper_drawing.h"
 
-/* Drawings for the tests of board current and heat. Lengths are in mm. A function
- * that not all programs use is inline. */
 #include <math.h>
 #include <stdio.h>
-#include "../src/calc_copper.h"
 
-enum {
-    MAX_SHAPES = 64,
-    MAX_POINTS = 4096,
-    MAX_CONTACTS = 64
-};
+const double test_pi = 3.14159265358979323846;
 
-static const double test_pi = 3.14159265358979323846;
+CpSheetWork work;
+Drawing drawing;
+int failures = 0;
 
-typedef struct {
-    CpCopperShape shapes[MAX_SHAPES];
-    CpBoardPoint points[MAX_POINTS];
-    CpCopperContact contacts[MAX_CONTACTS];
-    CpCopperTerminal terminals[CP_SHEET_MAX_TERMINALS];
-    CpCopperSheet sheets[4];
-    uint32_t shape_count;
-    uint32_t point_count;
-    uint32_t contact_count;
-    uint32_t terminal_count;
-    double turn; /* All points turn around 0, in radians. */
-} Drawing;
-
-static CpSheetWork work;
-static Drawing drawing;
-static int failures = 0;
-
-static void check(bool ok, const char *label)
+void check(bool ok, const char *label)
 {
     if (!ok) {
         failures++;
@@ -40,30 +17,30 @@ static void check(bool ok, const char *label)
     }
 }
 
-static CpCopperRange range(double low, double high) // NOLINT(bugprone-easily-swappable-parameters)
+CpCopperRange range(double low, double high) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpCopperRange made = {true, low, high};
     return made;
 }
 
-static CpCopperRange exactly(double value)
+CpCopperRange exactly(double value)
 {
     return range(value, value);
 }
 
-static bool contains(const CpCalcResult *result, double value)
+bool contains(const CpCalcResult *result, double value)
 {
     return (bool)(result->state == CP_CALC_CALCULATED && result->low <= value
                   && value <= result->high);
 }
 
-static inline bool refused(const CpCalcResult *result, CpCalcReason reason)
+bool refused(const CpCalcResult *result, CpCalcReason reason)
 {
     return (bool)(result->state == CP_CALC_NOT_CHECKED && result->reason == reason
                   && !result->has_value);
 }
 
-static CpBoardPoint place(double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
+CpBoardPoint place(double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const double c = cos(drawing.turn);
     const double s = sin(drawing.turn);
@@ -72,13 +49,13 @@ static CpBoardPoint place(double x, double y) // NOLINT(bugprone-easily-swappabl
     return point;
 }
 
-static void add_point(double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
+void add_point(double x, double y) // NOLINT(bugprone-easily-swappable-parameters)
 {
     drawing.points[drawing.point_count] = place(x, y);
     drawing.point_count++;
 }
 
-static CpCopperShape polygon(uint8_t layer, const double (*points)[2], uint32_t count) // NOLINT(bugprone-easily-swappable-parameters)
+CpCopperShape polygon(uint8_t layer, const double (*points)[2], uint32_t count) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpCopperShape shape = {CP_COPPER_POLYGON, layer, {0, 0}, {0, 0}, 0,
                                  drawing.point_count, count};
@@ -88,13 +65,13 @@ static CpCopperShape polygon(uint8_t layer, const double (*points)[2], uint32_t 
     return shape;
 }
 
-static CpCopperShape box(uint8_t layer, double left, double low, double right, double high) // NOLINT(bugprone-easily-swappable-parameters)
+CpCopperShape box(uint8_t layer, double left, double low, double right, double high) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const double points[4][2] = {{left, low}, {right, low}, {right, high}, {left, high}};
     return polygon(layer, points, 4U);
 }
 
-static CpCopperShape disc(uint8_t layer, double x, double y, double diameter) // NOLINT(bugprone-easily-swappable-parameters)
+CpCopperShape disc(uint8_t layer, double x, double y, double diameter) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpBoardPoint middle = place(x, y);
     const CpCopperShape shape = {CP_COPPER_DISC, layer, middle, middle,
@@ -102,20 +79,20 @@ static CpCopperShape disc(uint8_t layer, double x, double y, double diameter) //
     return shape;
 }
 
-static void add_shape(CpCopperShape shape)
+void add_shape(CpCopperShape shape)
 {
     drawing.shapes[drawing.shape_count] = shape;
     drawing.shape_count++;
 }
 
-static void add_pad(CpCopperShape area, uint8_t layer, uint32_t terminal) // NOLINT(bugprone-easily-swappable-parameters)
+void add_pad(CpCopperShape area, uint8_t layer, uint32_t terminal) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpCopperContact contact = {area, layer, layer, terminal, {false, 0.0, 0.0}};
     drawing.contacts[drawing.contact_count] = contact;
     drawing.contact_count++;
 }
 
-static inline void add_hole(double x, double y, double drill, uint8_t bottom, CpCopperRange plating) // NOLINT(bugprone-easily-swappable-parameters)
+void add_hole(double x, double y, double drill, uint8_t bottom, CpCopperRange plating) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const CpCopperContact contact = {disc(0U, x, y, drill), 0U, bottom, CP_SHEET_NO_TERMINAL,
                                      plating};
@@ -124,7 +101,7 @@ static inline void add_hole(double x, double y, double drill, uint8_t bottom, Cp
 }
 
 /* The first terminal is the reference. */
-static inline void add_terminal(double current)
+void add_terminal(double current)
 {
     const bool reference = (bool)(drawing.terminal_count == 0U);
     const CpCopperTerminal terminal = {!reference, current, reference};
@@ -132,7 +109,7 @@ static inline void add_terminal(double current)
     drawing.terminal_count++;
 }
 
-static void clear_drawing(double turn)
+void clear_drawing(double turn)
 {
     drawing.shape_count = 0U;
     drawing.point_count = 0U;
@@ -142,7 +119,7 @@ static void clear_drawing(double turn)
 }
 
 /* Copper with a sheet resistance of 1 mohm: 20 degC and 17.241 um. */
-static inline CpCopperNet make_net(uint32_t layers, double target)
+CpCopperNet make_net(uint32_t layers, double target)
 {
     CpCopperNet net = {0};
     for (uint32_t i = 0U; i < layers; ++i) {
@@ -166,5 +143,3 @@ static inline CpCopperNet make_net(uint32_t layers, double target)
     net.target = target;
     return net;
 }
-
-#endif

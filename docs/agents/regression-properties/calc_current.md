@@ -1,6 +1,6 @@
 # Regression properties of board current and heat
 
-The [rule](../regression-properties.md) applies to these rows. "Review 1" is the first independent review of ca8434a, "Review 2" is the second one, of df60c8f, and "Review 3" is the third one, of 1092163. The required check for each row is a CTest case of the part `calc_current`.
+The [rule](../regression-properties.md) applies to these rows. "Review 1" is the first independent review of ca8434a, "Review 2" is the second one, of df60c8f, "Review 3" is the third one, of 1092163, and "Review 4" is the fourth one, of 4712ff4. The required check for each row is a CTest case of the part `calc_current`.
 
 | Source | Invariant and variation | Required check |
 | --- | --- | --- |
@@ -35,3 +35,11 @@ The [rule](../regression-properties.md) applies to these rows. "Review 1" is the
 | Review 3, suspicion B | A hole without copper, and a hole or copper beside the board, give NOT CHECKED and have a name in the result. Reproduced for each one: it had no effect. | `unit_calc_copper_limits`, `test_ignored`; `unit_calc_heat_board`, `test_board_contacts` |
 | Review 3, suspicion C | A given current of the reference must be the sum of the others. Vary it: correct, wrong, not a number and not given. Reproduced with 2 A too much: it was CALCULATED. | `unit_calc_copper_limits`, `test_sum` |
 | Tests after review 3 | A density whose squares are larger than the window is NOT CHECKED. Use a bend with room for only 6000 squares. Reproduced: it was CALCULATED. | `unit_calc_copper_density`, `test_bends` |
+| Review 4, finding 1 | A hole that does not touch copper gives NOT CHECKED, also if it is in the same square as copper. Vary the distance (10 um to 1 mm), the diameter, the place, the angle and the target. The same hole 50 um over the edge has a result. Reproduced at 34 of 64 places, and for a hole in an opening of a plane: the hole had no effect. | [`unit_calc_copper_gaps`](../../../engine/tests/test_calc_copper_gaps.c), `test_hole_beside`, `test_hole_at_edge` and `test_hole_in_opening`; `unit_calc_copper_parts`, `test_distances`; `unit_calc_heat_board`, `test_hole_at_edge` |
+| Review 4, suspicion B | The range of the density contains the density of a narrow track on another layer, also if its squares are too large. Reproduced with 0 to 95 A/mm2 for a track with 97 to 100 A/mm2. The reference is the ratio of two resistances. | `unit_calc_copper_gaps`, `test_bridge` |
+| Tests after review 4 | Two pads or tracks that are close together, but do not touch, do not become one in the solution. Use a net with two long arms, vary the gap and the angle. Reproduced with "copper path to a terminal" for a net that has a path. The reference is the number of squares of the way, with the exact value for a square corner. | `unit_calc_copper_gaps`, `test_two_arms` |
+| Tests after review 4 | A net with a gap has the reason `INVALID_INPUT`, and not `NOT_CONVERGED`, at each angle. Vary the gap (0.1 and 0.3 mm) and the angle. Reproduced at 3 of 8 places. | `unit_calc_copper_gaps`, `test_no_path` |
+
+These findings have no row, because they were not defects of the code: review 1, finding 12 (examples and text of the page), review 2, findings 6 and 8 (wrong statements), review 3, findings 5 and 8 (evidence for random drawings, time of two tests), and review 4, findings 2, 3 and 4 (a rounded value, the sign of a current in a text, functions in test headers).
+
+Review 4, suspicion A was that a second sharp corner can stay hidden near the first one. 490 random drawings with 2 to 6 corners at small distances did not show it. In 4 of 1470 comparisons with a finer solution, the range ends up to 5.0 % too low. These four are the same without the rule in question.

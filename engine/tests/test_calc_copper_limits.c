@@ -1,7 +1,9 @@
 /* Tests at the limits of the current solver: a long track, holes of different sizes, few
  * places for the losses, and inputs that must give NOT CHECKED. */
+#include <math.h>
+#include <stdio.h>
 #include <string.h>
-#include "test_calc_copper.h"
+#include "test_calc_copper_drawing.h"
 
 enum { MAX_LOSSES = 4096 };
 

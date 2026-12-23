@@ -502,6 +502,43 @@ static void test_small_drawing(void)
                  && result.power[CP_SHEET_WORST] > 0.8e-3), "a drawing of 1600 nm");
 }
 
+/* Shapes with 2 um between them. Compare them in both directions. */
+static void test_distances(void)
+{
+    static const CpBoardPoint points[8] = {
+        {0, 0}, {10000, 0}, {10000, 10000}, {0, 10000},
+        {2000, 2000}, {8000, 2000}, {8000, 8000}, {2000, 8000}
+    };
+    static const CpCopperShape square = {CP_COPPER_POLYGON, 0U, {0, 0}, {0, 0}, 0, 0U, 4U};
+    static const CpCopperShape small = {CP_COPPER_POLYGON, 0U, {0, 0}, {0, 0}, 0, 4U, 4U};
+    static const CpCopperShape disc = {CP_COPPER_DISC, 0U, {5000, 13000}, {0, 0}, 2000, 0U, 0U};
+    static const CpCopperShape in = {CP_COPPER_DISC, 0U, {1000, 5000}, {0, 0}, 200, 0U, 0U};
+    static const CpCopperShape track = {CP_COPPER_TRACK, 0U, {5000, 17000}, {25000, 17000}, 2000,
+                                        0U, 0U};
+    static const CpCopperShape cross = {CP_COPPER_TRACK, 0U, {24000, 5000}, {15000, 30000}, 0,
+                                        0U, 0U};
+    static const CpCopperShape apart = {CP_COPPER_TRACK, 0U, {-3000, 0}, {-3000, 9000}, 2000,
+                                        0U, 0U};
+    const CpCopperDrawing shapes = {NULL, 0U, points, 8U};
+    static const struct {
+        const CpCopperShape *a;
+        const CpCopperShape *b;
+        bool touch;
+        bool within; /* With a gap of 2000 nm. */
+    } rows[8] = {
+        {&square, &small, true, true}, {&square, &disc, false, true}, {&square, &in, true, true},
+        {&small, &in, false, true}, {&disc, &track, false, true}, {&track, &cross, true, true},
+        {&square, &apart, false, true}, {&small, &disc, false, false}
+    };
+    for (size_t i = 0U; i < 8U; ++i) {
+        check((bool)(cp_shape_meets(&shapes, rows[i].a, rows[i].b, 0.0) == rows[i].touch
+                     && cp_shape_meets(&shapes, rows[i].b, rows[i].a, 0.0) == rows[i].touch
+                     && cp_shape_meets(&shapes, rows[i].a, rows[i].b, 2000.0) == rows[i].within
+                     && cp_shape_meets(&shapes, rows[i].b, rows[i].a, 1999.0)
+                            == (bool)(rows[i].touch || i == 3U)), "distance of two shapes");
+    }
+}
+
 int main(void)
 {
     test_small_network();
@@ -516,6 +553,7 @@ int main(void)
     test_invalid();
     test_special();
     test_small_drawing();
+    test_distances();
     if (failures > 0) {
         printf("%d calc_copper_parts checks failed\n", failures);
         return 1;

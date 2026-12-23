@@ -18,7 +18,7 @@
 | --- | --- |
 | Simple control flow, no recursion | No `goto`, `setjmp` or recursion. The trees of squares and joints use loops with a parent index. |
 | Fixed loop limits | Each loop has a limit from an array size or a constant: 64 rounds, 400 steps of the network solver, 2^20 moves in one cycle, 131072 squares. The end of a limit gives `NOT CHECKED`. |
-| No allocation | The caller supplies `CpSheetWork`, about 123 MB. On the stack, the largest object has 64 results of a terminal or 32 layers. |
+| No allocation | The caller supplies `CpSheetWork`, about 130 MB. On the stack, the largest object has 64 results of a terminal or 32 layers. |
 | Short functions | At most 60 lines and 3 levels, checked by clang-tidy. |
 | Checks of inputs and results | The functions in `calc_copper.h` and `calc_heat.h` check null pointers, counts, layers, finite numbers and coordinates before they use them. The functions in the other headers get data that `cp_sheet_solve` checked. The range is calculated in two ways and compared. |
 | Small scope, no hidden state | No static data that changes. Two calls with the same input give the same result. |

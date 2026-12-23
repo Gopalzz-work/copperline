@@ -1,6 +1,8 @@
 /* Tests for the highest current density: a published example (O9), inner corners,
  * and more than one layer. */
-#include "test_calc_copper.h"
+#include <math.h>
+#include <stdio.h>
+#include "test_calc_copper_drawing.h"
 
 static CpCopperAnswer answer;
 
@@ -71,7 +73,7 @@ static void solve_bend(const Bend *bend)
 static void test_bends(void)
 {
     static const Bend bends[] = {
-        {50.0, 300.0, 0.1, 9.525, 0.0, 0.1, 0U}, {50.0, 300.0, 0.1, 9.525, 0.4, 0.2, 0U},
+        {50.0, 300.0, 0.1, 9.525, 0.0, 0.1, 0U}, {50.0, 300.0, 0.1, 9.525, 0.4, 0.1, 0U},
         {1.0, 8.0, 0.3, 1.807, 0.0, 0.2, 0U}, {1.0, 8.0, 0.3, 1.807, 0.4, 0.1, 0U},
         {1.0, 8.0, 0.3, 1.807, 1.4827, 0.2, 0U}, {1.0, 8.0, 0.1, 2.596, 0.0, 0.1, 0U},
         {1.0, 8.0, 0.1, 2.596, 1.4827, 0.2, 0U}

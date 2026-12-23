@@ -109,8 +109,9 @@ double cp_mesh_part(const CpMeshTriangle *triangle)
 /* Smaller squares can find copper in a square that is not fully copper. */
 static bool can_fill(const CpSheetWork *work, const CpSheetProblem *problem, uint32_t cell)
 {
-    return (bool)(work->hopeful && work->tree.cells[cell].level < work->tree.max_level
-                  && cp_tree_size(&work->tree, cell) > problem->edge_nm);
+    return (bool)(work->hopeful
+                  && (work->smallest || (work->tree.cells[cell].level < work->tree.max_level
+                                         && cp_tree_size(&work->tree, cell) > problem->edge_nm)));
 }
 
 double cp_mesh_value(const CpSheetWork *work, const CpSheetProblem *problem,
@@ -149,14 +150,29 @@ static void unite(CpSheetWork *work, uint32_t a, uint32_t b) // NOLINT(bugprone-
     }
 }
 
-/* Give a slot to a joint. When it already has one, both are the same metal. */
-static void take_slot(CpSheetWork *work, uint32_t *slots, uint32_t slot, uint32_t joint)
+/* Give a slot to a joint. When it already has one, both are the same metal in this
+ * network. Return the joint of the slot. */
+static uint32_t take_slot(CpSheetWork *work, uint32_t *slots, uint32_t slot, uint32_t joint)
 {
     if (slots[slot] != CP_MESH_NO_NODE) {
         unite(work, slots[slot], joint);
-        return;
+    } else {
+        slots[slot] = joint;
     }
-    slots[slot] = joint;
+    return slots[slot];
+}
+
+/* Give the corners of a triangle to a joint. Keep the other joint that meets it. */
+static void take_corners(CpSheetWork *work, uint32_t cell, const CpMeshTriangle *triangle, // NOLINT(bugprone-easily-swappable-parameters)
+                         uint32_t joint, uint32_t *slots)
+{
+    for (size_t k = 0U; k < 3U; ++k) {
+        const uint32_t other = take_slot(work, slots, triangle->corner[k], joint);
+        if (other != joint) {
+            work->meeting[cell][0] = other;
+            work->meeting[cell][1] = joint;
+        }
+    }
 }
 
 static void take_cell(CpSheetWork *work, uint32_t cell, uint32_t joint, CpSheetKind kind, // NOLINT(bugprone-easily-swappable-parameters)
@@ -166,14 +182,12 @@ static void take_cell(CpSheetWork *work, uint32_t cell, uint32_t joint, CpSheetK
     const uint32_t count = cp_mesh_triangles(&work->tree, cell, triangles);
     for (uint32_t i = 0U; i < count; ++i) {
         if (kind == CP_SHEET_BEST) {
-            take_slot(work, slots, triangles[i].corner[0], joint);
-            take_slot(work, slots, triangles[i].corner[1], joint);
-            take_slot(work, slots, triangles[i].corner[2], joint);
+            take_corners(work, cell, &triangles[i], joint, slots);
             continue;
         }
-        take_slot(work, slots, triangles[i].node, joint);
+        (void)take_slot(work, slots, triangles[i].node, joint);
         if (triangles[i].across_cell[0] != cell) {
-            take_slot(work, slots, triangles[i].across[0], joint);
+            (void)take_slot(work, slots, triangles[i].across[0], joint);
         }
     }
 }
@@ -274,7 +288,14 @@ void cp_mesh_join(CpSheetWork *work, const CpSheetProblem *problem, CpSheetKind 
     for (uint32_t i = 0U; i < problem->contact_count; ++i) {
         const CpSheetContact *contact = &problem->contacts[i];
         work->joint[i] = work->joint_count;
-        work->joint_count += (uint32_t)contact->bottom - contact->top + 1U;
+        for (uint32_t k = contact->top; k <= contact->bottom; ++k) {
+            work->owner[work->joint_count] = i;
+            work->joint_count++;
+        }
+    }
+    for (uint32_t i = 0U; i < work->tree.count && kind == CP_SHEET_BEST; ++i) {
+        work->meeting[i][0] = 0U;
+        work->meeting[i][1] = 0U;
     }
     for (uint32_t i = 0U; i < work->joint_count; ++i) {
         work->parent[i] = i;

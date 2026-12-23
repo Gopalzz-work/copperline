@@ -3,6 +3,7 @@ copperline_part(calc_current
   SOURCES
     engine/src/calc_copper.c
     engine/src/calc_copper_flow.c
+    engine/src/calc_copper_join.c
     engine/src/calc_copper_mesh.c
     engine/src/calc_copper_net.c
     engine/src/calc_copper_peak.c
@@ -12,27 +13,50 @@ copperline_part(calc_current
     engine/src/calc_heat.c
 
   PROGRAM copperline-calc-copper-tests
-    FILES engine/tests/test_calc_copper.c
+    FILES
+      engine/tests/test_calc_copper.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-density-tests
-    FILES engine/tests/test_calc_copper_density.c
+    FILES
+      engine/tests/test_calc_copper_density.c
+      engine/tests/test_calc_copper_drawing.c
+  PROGRAM copperline-calc-copper-gaps-tests
+    FILES
+      engine/tests/test_calc_copper_gaps.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-layout-tests
-    FILES engine/tests/test_calc_copper_layout.c
+    FILES
+      engine/tests/test_calc_copper_layout.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-limits-tests
-    FILES engine/tests/test_calc_copper_limits.c
+    FILES
+      engine/tests/test_calc_copper_limits.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-necks-tests
-    FILES engine/tests/test_calc_copper_necks.c
+    FILES
+      engine/tests/test_calc_copper_necks.c
+      engine/tests/test_calc_copper_drawing.c
   PROGRAM copperline-calc-copper-parts-tests
     FILES engine/tests/test_calc_copper_parts.c
   PROGRAM copperline-calc-heat-tests
-    FILES engine/tests/test_calc_heat.c
+    FILES
+      engine/tests/test_calc_heat.c
+      engine/tests/test_calc_copper_drawing.c
+      engine/tests/test_calc_heat_drawing.c
   PROGRAM copperline-calc-heat-board-tests
-    FILES engine/tests/test_calc_heat_board.c
+    FILES
+      engine/tests/test_calc_heat_board.c
+      engine/tests/test_calc_copper_drawing.c
+      engine/tests/test_calc_heat_drawing.c
 
   CASE unit_calc_copper
     RUN copperline-calc-copper-tests
     TIMEOUT 60
   CASE unit_calc_copper_density
     RUN copperline-calc-copper-density-tests
+    TIMEOUT 60
+  CASE unit_calc_copper_gaps
+    RUN copperline-calc-copper-gaps-tests
     TIMEOUT 60
   CASE unit_calc_copper_layout
     RUN copperline-calc-copper-layout-tests

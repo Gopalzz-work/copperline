@@ -1,6 +1,8 @@
 /* Tests for the current in copper: exact answers, published examples (O9), and
  * the inputs of a trace that must give NOT CHECKED. */
-#include "test_calc_copper.h"
+#include <math.h>
+#include <stdio.h>
+#include "test_calc_copper_drawing.h"
 
 static CpCopperAnswer answer;
 /* A coarse solution keeps the test short. */

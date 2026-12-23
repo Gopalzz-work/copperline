@@ -1,6 +1,8 @@
 /* Tests for the current in copper with gaps and tolerances, for a narrowed pour
  * (O4), and for nets that must give NOT CHECKED. */
-#include "test_calc_copper.h"
+#include <math.h>
+#include <stdio.h>
+#include "test_calc_copper_drawing.h"
 
 static CpCopperAnswer answer;
 /* A coarse solution keeps the test short. */

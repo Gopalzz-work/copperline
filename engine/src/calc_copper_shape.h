@@ -88,6 +88,10 @@ void cp_shape_classify(CpShapeWork *work, const CpCopperDrawing *drawing,
 CpShapeFit cp_shape_fit(const CpCopperDrawing *drawing, const CpCopperShape *shape,
                         const CpTree *tree, uint32_t cell, int32_t edge_nm);
 
+/* True if the distance between two shapes is not more than the gap. */
+bool cp_shape_meets(const CpCopperDrawing *drawing, const CpCopperShape *a,
+                    const CpCopperShape *b, double gap_nm);
+
 void cp_shape_walk_box(CpShapeWalk *walk, CpBoardBox box, int32_t margin);
 /* The next leaf, or CP_TREE_NONE at the end. */
 uint32_t cp_shape_walk_next(CpShapeWalk *walk, const CpTree *tree);

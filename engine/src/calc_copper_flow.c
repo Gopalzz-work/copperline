@@ -1,6 +1,7 @@
 #include "calc_copper_flow.h"
 
 #include <math.h>
+#include "calc_copper_join.h"
 #include "calc_copper_mesh.h"
 #include "calc_copper_peak.h"
 
@@ -340,7 +341,7 @@ static void scan_layer(Scan *scan)
     if (scan->problem->board) {
         cp_mesh_heat(work, scan->problem, scan->layer, CP_SHEET_WORST);
     }
-    cp_peak_start(work);
+    cp_peak_start(work, scan->layer);
     for (uint32_t cell = 0U; cell < work->tree.count; ++cell) {
         if (!cp_tree_leaf(&work->tree, cell)) {
             continue;
@@ -466,6 +467,7 @@ void cp_flow_evaluate(CpSheetWork *work, const CpSheetProblem *problem, double m
         result->density[layer] = empty;
         step_layer(&scan, layer, CP_SHEET_BEST);
         step_layer(&scan, layer, CP_SHEET_WORST);
+        cp_join_compare(work, problem, layer, work->worst[HERE]);
         scan_layer(&scan);
     }
     scan_holes(&scan);

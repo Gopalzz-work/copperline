@@ -367,6 +367,79 @@ static double line_distance(const CpCopperShape *shape, double x, double y)
     return sqrt(square(x - ax - along * dx) + square(y - ay - along * dy));
 }
 
+/* A side of a polygon, the line of a track, or the middle of a disc. */
+static CpCopperShape line_of(const CpCopperDrawing *drawing, const CpCopperShape *shape,
+                             uint32_t index)
+{
+    CpCopperShape line = *shape;
+    if (shape->form == CP_COPPER_POLYGON) {
+        line.form = CP_COPPER_TRACK;
+        line.width = 0;
+        line.start = drawing->points[shape->first_point + index];
+        line.end = drawing->points[next_point(shape, index)];
+    } else if (shape->form == CP_COPPER_DISC) {
+        line.end = shape->start;
+    }
+    return line;
+}
+
+/* Positive if a point is on the left of a line, negative on the right. */
+static double side_of(const CpCopperShape *line, CpBoardPoint point)
+{
+    return ((double)line->end.x - (double)line->start.x)
+            * ((double)point.y - (double)line->start.y)
+        - ((double)line->end.y - (double)line->start.y)
+            * ((double)point.x - (double)line->start.x);
+}
+
+/* The distance between two lines. The nearest place is an end if they do not cross. */
+static double lines_apart(const CpCopperShape *a, const CpCopperShape *b)
+{
+    if (side_of(a, b->start) * side_of(a, b->end) < 0.0
+        && side_of(b, a->start) * side_of(b, a->end) < 0.0) {
+        return 0.0;
+    }
+    return fmin(fmin(line_distance(a, (double)b->start.x, (double)b->start.y),
+                     line_distance(a, (double)b->end.x, (double)b->end.y)),
+                fmin(line_distance(b, (double)a->start.x, (double)a->start.y),
+                     line_distance(b, (double)a->end.x, (double)a->end.y)));
+}
+
+static uint32_t line_count(const CpCopperShape *shape)
+{
+    return shape->form == CP_COPPER_POLYGON ? shape->point_count : 1U;
+}
+
+/* True if a line is at one of the lines of a shape, or not farther than the gap. */
+static bool line_meets(const CpCopperDrawing *drawing, const CpCopperShape *line, // NOLINT(bugprone-easily-swappable-parameters)
+                       const CpCopperShape *shape, double gap_nm)
+{
+    for (uint32_t i = 0U; i < line_count(shape); ++i) {
+        const CpCopperShape other = line_of(drawing, shape, i);
+        if (lines_apart(line, &other)
+            <= gap_nm + 0.5 * ((double)line->width + (double)other.width)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool cp_shape_meets(const CpCopperDrawing *drawing, const CpCopperShape *a,
+                    const CpCopperShape *b, double gap_nm)
+{
+    for (uint32_t i = 0U; i < line_count(a); ++i) {
+        const CpCopperShape line = line_of(drawing, a, i);
+        if (line_meets(drawing, &line, b, gap_nm)) {
+            return true;
+        }
+    }
+    /* One of them can be fully inside the other. */
+    const CpBoardPoint in_a = line_of(drawing, a, 0U).start;
+    const CpBoardPoint in_b = line_of(drawing, b, 0U).start;
+    return (bool)((a->form == CP_COPPER_POLYGON && in_polygon(drawing, a, in_b.x, in_b.y))
+                  || (b->form == CP_COPPER_POLYGON && in_polygon(drawing, b, in_a.x, in_a.y)));
+}
+
 static double box_distance(const Box *box, CpBoardPoint point)
 {
     const double x = fmax(fmax((double)(box->min_x - point.x), (double)(point.x - box->max_x)),
