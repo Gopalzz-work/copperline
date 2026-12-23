@@ -93,6 +93,10 @@ bool cp_platform_is_path_separator(char c);
 bool cp_platform_is_within(const char *root, const char *path);
 bool cp_platform_paths_equal(const char *left, const char *right);
 CpEnvResult cp_platform_env_get(const char *key, char *out, size_t cap);
+/* Set a variable for the child processes of this process. NULL removes it. */
+bool cp_platform_env_set(const char *key, const char *value);
+/* The canonical directory for temporary files. */
+bool cp_platform_temp_directory(char out[CP_PATH_CAP]);
 bool cp_platform_clock_ms(uint64_t *now);
 void cp_platform_sleep_ms(unsigned ms);
 size_t cp_platform_discover_kicad(CpDiscoveredCli *out, size_t max,
@@ -244,6 +248,11 @@ CpStreamStatus cp_platform_stdin_read(char *buffer, size_t cap, bool wait,
  * gone. On POSIX, also return false when a pipe takes no byte for
  * CP_STREAM_STALL_MS. */
 bool cp_platform_stdout_write(const char *data, size_t len);
+
+/* The limits of a child process where the platform has them: Linux limits the
+ * address space and the size of each file, and Windows the memory of the job.
+ * The size of the captured output and the time have a limit on each platform. */
+enum { CP_CHILD_MAX_MEMORY_MIB = 4095, CP_CHILD_MAX_FILE = 268435456 };
 
 /* Run argv[0] directly without a shell. Capture stdout into out. The caller
  * bounds argv[0] to an existing executable and timeout_ms to 100..60000.

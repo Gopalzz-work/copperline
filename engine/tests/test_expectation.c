@@ -1,0 +1,414 @@
+#include <stdio.h>
+#include <string.h>
+#include "../src/check.h"
+#include "../src/kicad_run.h"
+#include "../src/schem_symbol.h"
+#include "../src/text.h"
+
+/* The expectation file, the objects of a sheet file and the small functions of
+ * the adapters for a check. */
+static int failures; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSnapshot first; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpSnapshot second; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpExpectation origin; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpExpectWork work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpCompareWork compare_work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpComparison result; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMarks before; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpMarks after; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char file[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static char other[65536]; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void check(bool condition, const char *label, const char *detail)
+{
+    if (!condition) {
+        failures++;
+        if (fprintf(stderr, "FAIL %s: %s\n", label, detail) < 0) {
+            failures++;
+        }
+    }
+}
+
+static void build(CpSnapshot *s)
+{
+    cp_snap_reset(s);
+    s->all_fields = true;
+    s->has_findings = true;
+    CpSnapSheet *sheet = cp_snap_add_sheet(s);
+    sheet->path = cp_snap_store(s, "/r");
+    sheet->name = cp_snap_store(s, "Main \xc3\xa9");
+    sheet->file = cp_snap_store(s, "a.kicad_sch");
+    for (size_t i = 0U; i < 2U; ++i) {
+        CpSnapComponent *part = cp_snap_add_component(s);
+        CpSnapUnit *unit = cp_snap_add_unit(s);
+        CpSnapField *field = cp_snap_add_field(s);
+        part->reference = cp_snap_store(s, i == 0U ? "R1" : "R2");
+        part->value = cp_snap_store(s, "1\"k");
+        part->fitted = (bool)(i == 0U);
+        part->in_bom = true;
+        unit->path = cp_snap_store(s, i == 0U ? "/r/1" : "/r/2");
+        unit->number = 1U;
+        field->name = cp_snap_store(s, "MPN");
+        field->value = cp_snap_store(s, "X");
+        CpSnapNet *net = cp_snap_add_net(s);
+        net->name = cp_snap_store(s, i == 0U ? "/OUT \xc3\xa9" : "/GND");
+        for (size_t k = 0U; k < 2U; ++k) {
+            CpSnapPin *pin = cp_snap_add_pin(s);
+            pin->component = i;
+            pin->net = i;
+            pin->number = cp_snap_store(s, k == 0U ? "A1" : "2");
+            pin->type = cp_snap_store(s, "passive");
+            pin->no_connect = (bool)(k == 1U);
+            s->nets[i].pins++;
+        }
+    }
+    CpSnapFinding *finding = cp_snap_add_finding(s);
+    finding->rule = cp_snap_store(s, "pin_not_connected");
+    finding->severity = cp_snap_store(s, "error");
+    finding->sheet = cp_snap_store(s, "/r");
+    CpSnapItem *item = cp_snap_add_item(s);
+    item->uuid = cp_snap_store(s, "u1");
+    item->x = -1270100;
+    item->y = 2540000;
+    (void)cp_snap_add_ignored(s, "footprint_filter");
+    (void)cp_snap_add_drawing(s, "a.svg", "fnv1a64:0000000000000001");
+}
+
+static size_t write_file(void)
+{
+    size_t length = 0U;
+    cp_expect_reset(&origin);
+    (void)cp_copy(origin.kind, sizeof origin.kind, "project");
+    (void)cp_copy(origin.project, sizeof origin.project, "demo");
+    (void)cp_copy(origin.version, sizeof origin.version, "10.0.8");
+    check(cp_expect_add_input(&origin, "a.kicad_sch", "fnv1a64:0000000000000002"),
+          "expectation", "input");
+    check(cp_expect_write(&first, &origin, &work, file, sizeof file, &length),
+          "expectation", "write");
+    file[length] = '\0';
+    return length;
+}
+
+/* Every statement comes back. */
+static void test_round_trip(void)
+{
+    CpError error = {0};
+    build(&first);
+    const size_t length = write_file();
+    char digest[32];
+    (void)cp_copy(digest, sizeof digest, origin.digest);
+    check(cp_expect_read(file, length, &second, &origin, &work, &error),
+          "round trip", error.message);
+    check((bool)(cp_text_is(origin.digest, digest)
+                 && cp_text_is(origin.kind, "project")
+                 && origin.input_count == 1U && second.has_findings
+                 && second.all_fields && second.sheet_count == 1U
+                 && second.items[0].x == -1270100), "round trip", "members");
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_compare_design(&first, &second, &compare_work, &result);
+    cp_compare_findings(&first, &second, &compare_work, &result);
+    cp_compare_drawings(&first, &second, &compare_work, &result);
+    check((bool)(result.count == 0U
+                 && result.compared[CP_PART_CONNECTIVITY] == 4U
+                 && result.classes[CP_FINDING_UNCHANGED] == 1U),
+          "round trip", "comparison");
+    /* A statement without findings is not a statement of no findings. */
+    first.has_findings = false;
+    first.finding_count = 0U;
+    first.item_count = 0U;
+    const size_t next = write_file();
+    check((bool)(cp_expect_read(file, next, &second, &origin, &work, &error)
+                 && !second.has_findings), "round trip", "no findings");
+}
+
+/* Copy file to other with one change, and give the content its digest again,
+ * so that only the reader of the content can find the change. */
+static size_t change(const char *from, const char *to, bool seal)
+{
+    static const char mark[] = "\"content\":";
+    const char *at = strstr(file, from);
+    check((bool)(at != NULL), "change", from);
+    if (at == NULL) {
+        return 0U;
+    }
+    const int length = snprintf(other, sizeof other, "%.*s%s%s",
+                                (int)(at - file), file, to,
+                                at + strlen(from));
+    char *content = strstr(other, mark);
+    if (seal && content != NULL && length > 0) {
+        char digest[32];
+        content += sizeof mark - 1U;
+        const size_t start = (size_t)(content - other);
+        cp_symbol_hash(content, (size_t)length - start - 3U, digest);
+        memcpy(strstr(other, "fnv1a64:"), digest, 24U);
+    }
+    return length > 0 ? (size_t)length : 0U;
+}
+
+static void expect_reason(const char *from, const char *to, bool seal, // NOLINT(bugprone-easily-swappable-parameters)
+                          const char *reason)
+{
+    CpError error = {0};
+    const size_t length = change(from, to, seal);
+    check(!cp_expect_read(other, length, &second, &origin, &work, &error),
+          "refused", to);
+    check(cp_text_is(error.reason, reason), to, error.reason);
+}
+
+static void test_refused(void)
+{
+    static const char bad[] = "invalid_expectation";
+    static const char *const changes[][2] = {
+        {"\"reference\":\"R2\"", "\"reference\":\"R1\""},
+        {"\"part\":\"R2\"", "\"part\":\"R9\""},
+        {"\"number\":\"2\"", "\"number\":\"A1\""},
+        {"\"number\":\"2\"", "\"number\":\"\""},
+        {"\"fitted\":true", "\"fitted\":1"},
+        {"\"fitted\":true,", ""},
+        {"\"fitted\":true", "\"fitted\":true,\"fitted\":true"},
+        {"\"in_bom\"", "\"in_board\""},
+        {"\"unit\":1", "\"unit\":-1"},
+        {"\"kind\":\"project\"", "\"kind\":\"guess\""},
+        {"\"nets\":[", "\"nets\":{"},
+        {"\"findings\":[", "\"findings\":[7,"},
+        {"\"x\":-", "\"x\":\"-"},
+        {"copperline.expectation.v1", "copperline.expectation.v2"}};
+    CpError error = {0};
+    build(&first);
+    const size_t length = write_file();
+    const size_t same = change("\"R2\"", "\"R2\"", true);
+    check((bool)(same == length
+                 && cp_expect_read(other, same, &second, &origin, &work,
+                                   &error)), "refused", "the seal of the test");
+    for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
+        expect_reason(changes[i][0], changes[i][1], true, bad);
+    }
+    expect_reason("\"MPN\"", "\"MPM\"", false, "expectation_changed");
+    for (size_t cut = 0U; cut < length - 2U; cut += 7U) {
+        check(!cp_expect_read(file, cut, &second, &origin, &work, &error),
+              "refused", "a cut file");
+    }
+    size_t used = 0U;
+    check((bool)(!cp_expect_write(&first, &origin, &work, file, 200U, &used)
+                 && !cp_expect_write(&first, &origin, &work, file, 20U, &used)),
+          "write", "a small buffer");
+    first.overflow = true;
+    check(!cp_expect_write(&first, &origin, &work, file, sizeof file, &used),
+          "write", "an overflow");
+    cp_expect_reset(&origin);
+    bool good = true;
+    for (size_t i = 0U; i < (size_t)CP_EXPECT_MAX_INPUTS && good; ++i) {
+        good = cp_expect_add_input(&origin, "a", "b");
+    }
+    check((bool)(good && !cp_expect_add_input(&origin, "a", "b")), "input",
+          "the budget");
+}
+
+static void test_take_findings(void)
+{
+    build(&first);
+    build(&second);
+    second.finding_count = 0U;
+    second.item_count = 0U;
+    second.ignored_count = 0U;
+    second.has_findings = false;
+    check((bool)(cp_snap_take_findings(&second, &first)
+                 && second.has_findings && second.finding_count == 1U
+                 && second.ignored_count == 1U && second.items[0].x == -1270100
+                 && cp_text_is(cp_snap_text(&second, second.items[0].uuid),
+                               "u1")), "findings", "taken");
+}
+
+/* Objects of a sheet */
+
+#define ID(digit) "(uuid \"" digit "0000000-0000-4000-8000-000000000001\")"
+
+static const char sheet[] =
+    "(kicad_sch (version 20260306) (generator \"x\") " ID("a")
+    " (lib_symbols (symbol \"L:R\"))"
+    " (wire (pts (xy 1 2) (xy 3 2)) (stroke (width 0)) " ID("1") ")"
+    " (junction (at 3 2) (diameter 0) " ID("2") ")"
+    " (label \"OUT\" (at 3 2 90) (effects) " ID("3") ")"
+    " (no_connect (at 5 5) " ID("4") ")"
+    " (symbol (lib_id \"L:R\") (at 10 10 0) (mirror x) (unit 1) " ID("5")
+    " (property \"Reference\" \"R1\" (at 0 0 0)) (pin \"1\" " ID("6") "))"
+    " (sheet (at 20 20) (size 10 5) " ID("7")
+    " (property \"Sheetname\" \"A\" (at 0 0 0))"
+    " (pin \"IN\" input (at 20 22 180) " ID("8") "))"
+    " (text \"note\" (at 1 1 0) " ID("9") "))";
+
+/* The number of differences of one kind after one change of the text. */
+static size_t marks_after(const char *from, const char *to, CpDiffKind kind)
+{
+    const char *at = strstr(sheet, from);
+    size_t count = 0U;
+    check((bool)(at != NULL), "sheet", from);
+    if (at == NULL) {
+        return 0U;
+    }
+    const int length = snprintf(other, sizeof other, "%.*s%s%s",
+                                (int)(at - sheet), sheet, to,
+                                at + strlen(from));
+    check((bool)(cp_marks_read(&before, sheet, sizeof sheet - 1U) == CP_KLIB_OK
+                 && cp_marks_read(&after, other, (size_t)length)
+                     == CP_KLIB_OK), "sheet", "read");
+    cp_compare_reset(&result, CP_COMPARE_UPGRADE);
+    cp_marks_check(&after, "a", &result);
+    cp_marks_compare(&before, &after, "a", &result);
+    for (size_t i = 0U; i < result.stored; ++i) {
+        count += result.items[i].kind == kind ? 1U : 0U;
+    }
+    return count;
+}
+
+static void test_marks(void)
+{
+    static const struct {
+        const char *from;
+        const char *to;
+        CpDiffKind kind;
+    } changes[] = {
+        {"(at 3 2 90)", "(at 3 2 0)", CP_DIFF_OBJECT_MOVED},
+        {"\"OUT\"", "\"IN\"", CP_DIFF_OBJECT_TEXT},
+        {"(at 10 10 0)", "(at 10 10.0001 0)", CP_DIFF_OBJECT_MOVED},
+        {"(mirror x)", "(mirror y)", CP_DIFF_OBJECT_MOVED},
+        {"(unit 1)", "(unit 2)", CP_DIFF_OBJECT_TEXT},
+        {"(size 10 5)", "(size 10 6)", CP_DIFF_OBJECT_MOVED},
+        {"(at 20 22 180)", "(at 20 23 180)", CP_DIFF_OBJECT_MOVED},
+        {"(at 5 5)", "(at 5 6)", CP_DIFF_OBJECT_MOVED},
+        {"(xy 3 2)", "(xy 4 2)", CP_DIFF_LINES},
+        {"(text \"note\"", "(text \"other\"", CP_DIFF_OBJECT_TEXT},
+        {"(no_connect (at 5 5) " ID("4") ")", "", CP_DIFF_OBJECT_MISSING},
+        {"(no_connect (at 5 5) ", "(no_connect (at 6 6) " ID("b")
+            ") (no_connect (at 5 5) ", CP_DIFF_OBJECT_EXTRA},
+        {"(pin \"1\" " ID("6") ")", "", CP_DIFF_ID_MISSING},
+        {"(pin \"1\" " ID("6") ")", "(pin \"1\" " ID("6") ") (pin \"2\" "
+            ID("c") ")", CP_DIFF_ID_ADDED},
+        {ID("6"), ID("5"), CP_DIFF_ID_REPEATED},
+        {ID("6"), "(uuid \"none\")", CP_DIFF_ID_INVALID}};
+    for (size_t i = 0U; i < sizeof changes / sizeof changes[0]; ++i) {
+        check((bool)(marks_after(changes[i].from, changes[i].to,
+                                 changes[i].kind) == 1U), "one change",
+              changes[i].to);
+    }
+    check((bool)(marks_after("(at 5 5)", "(at 5.0 5.000)",
+                             CP_DIFF_OBJECT_MOVED) == 0U
+                 && result.count == 0U
+                 && result.compared[CP_PART_PLACEMENT] == 8U),
+          "marks", "the same numbers");
+    check((bool)(cp_marks_has_id(&before, "60000000-0000-4000-8000-000000000001")
+                 && !cp_marks_has_id(&before,
+                        "60000000-0000-4000-8000-000000000002")),
+          "marks", "search");
+    for (size_t cut = 0U; cut < sizeof sheet - 2U; ++cut) {
+        check((bool)(cp_marks_read(&after, sheet, cut) != CP_KLIB_OK),
+              "marks", "a cut sheet");
+    }
+}
+
+/* Notes do not take the place of a blocking difference. */
+static void test_note_budget(void)
+{
+    cp_compare_reset(&result, CP_COMPARE_DESIGN);
+    for (size_t i = 0U; i < 1000U; ++i) {
+        (void)cp_compare_add(&result, CP_DIFF_ID_ADDED, "a", NULL, "b");
+    }
+    (void)cp_compare_add(&result, CP_DIFF_PIN_MOVED, "R1 1", "a", "b");
+    check((bool)(result.count == 1001U && result.blocking == 1U
+                 && result.items[result.stored - 1U].kind
+                     == CP_DIFF_PIN_MOVED), "notes", "a blocking item is lost");
+}
+
+/* Drawings and the environment */
+
+static void test_drawing(void)
+{
+    char drawing[] = "<svg>\n<title>SVG Image date 2026-01-01 </title>\n</svg>\n";
+    char plain[] = "<svg><title>none</title></svg>";
+    check((bool)(cp_kicad_drawing_complete(drawing, sizeof drawing - 1U)
+                 && !cp_kicad_drawing_complete(drawing, sizeof drawing - 5U)
+                 && !cp_kicad_drawing_complete("", 0U)), "drawing", "complete");
+    const size_t length = cp_kicad_drawing_settle(drawing, sizeof drawing - 1U);
+    check((bool)(length < sizeof drawing - 1U
+                 && strstr(drawing, "2026") == NULL), "drawing", "time");
+    check((bool)(cp_kicad_drawing_settle(plain, sizeof plain - 1U)
+                 == sizeof plain - 1U), "drawing", "without a time");
+}
+
+static void test_environment(void)
+{
+    static const char name[] = "COPPERLINE_TEST_ENVIRONMENT";
+    char value[CP_PATH_CAP];
+    check((bool)(cp_platform_env_set(name, "a b")
+                 && cp_platform_env_get(name, value, sizeof value) == CP_ENV_OK
+                 && cp_text_is(value, "a b")), "environment", "set");
+    check((bool)(cp_platform_env_set(name, NULL)
+                 && cp_platform_env_get(name, value, sizeof value)
+                     != CP_ENV_OK), "environment", "removed");
+    check((bool)(!cp_platform_env_set("A=B", "1")
+                 && !cp_platform_env_set("", "1")), "environment", "bad name");
+    check((bool)(cp_platform_temp_directory(value)
+                 && cp_platform_entry_kind(value) == CP_ENTRY_DIR),
+          "environment", "temporary directory");
+}
+
+/* One finished check without a difference. */
+static CpStatus conclude(CpCheckMode mode, size_t absent, size_t parts,
+                         size_t pins)
+{
+    static CpCheck state;
+    cp_compare_reset(&state.comparison, mode == CP_CHECK_UPGRADE
+        ? CP_COMPARE_UPGRADE : CP_COMPARE_DESIGN);
+    cp_compare_reset(&state.resave, CP_COMPARE_DESIGN);
+    cp_error_clear(&state.error);
+    state.mode = mode;
+    state.basis = CP_SOURCE_RECORDED;
+    for (size_t i = 0U; i < (size_t)CP_PART_COUNT; ++i) {
+        state.done[i] = (bool)(i != absent);
+    }
+    state.comparison.compared[CP_PART_COMPONENTS] = parts;
+    state.comparison.compared[CP_PART_CONNECTIVITY] = pins;
+    const CpStatus status = cp_check_conclude(&state);
+    check(state.complete == (status == CP_STATUS_OK), "completion", "status");
+    check(state.complete == (state.verdict == CP_VERDICT_PASS), "completion",
+          "verdict");
+    return status;
+}
+
+/* A check without the result of one part, or without a common part and pin, is
+ * never complete. Only the design check has no result for the files. */
+static void test_completion(void)
+{
+    const size_t all = (size_t)CP_PART_COUNT;
+    for (size_t i = 0U; i < all; ++i) {
+        const char *part = cp_compare_part_name((CpComparePart)i);
+        check(conclude(CP_CHECK_UPGRADE, i, 1U, 1U) == CP_STATUS_GATE,
+              "completion", part);
+        check((conclude(CP_CHECK_DESIGN, i, 1U, 1U) == CP_STATUS_OK)
+              == (i == (size_t)CP_PART_FILES), "completion", part);
+    }
+    for (int mode = 0; mode < 2; ++mode) {
+        const CpCheckMode kind = mode == 0 ? CP_CHECK_DESIGN : CP_CHECK_UPGRADE;
+        check(conclude(kind, all, 1U, 1U) == CP_STATUS_OK, "completion", "all");
+        check(conclude(kind, all, 0U, 1U) == CP_STATUS_GATE, "completion",
+              "no part");
+        check(conclude(kind, all, 1U, 0U) == CP_STATUS_GATE, "completion",
+              "no pin");
+    }
+}
+
+int main(void)
+{
+    test_completion();
+    test_round_trip();
+    test_refused();
+    test_take_findings();
+    test_marks();
+    test_note_budget();
+    test_drawing();
+    test_environment();
+    if (failures > 0) {
+        return 1;
+    }
+    return puts("Expectation tests passed") < 0 ? 1 : 0;
+}

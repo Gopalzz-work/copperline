@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #ifdef COPPERLINE_TEST_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -1056,6 +1057,165 @@ static int run_readerless(const char *disposition, char **command)
 }
 #endif
 
+/* The commands of a schematic check. The directory "answers" next to the stub
+ * has the files that KiCad would write. A marker with the name of the command
+ * selects a failure. */
+static bool copy_answer(const char *from, const char *to, const char *source)
+{
+    char line[4096];
+    FILE *in = fopen(from, "rb");
+    FILE *out = in == NULL ? NULL : fopen(to, "wb");
+    bool good = (bool)(out != NULL);
+    while (good && fgets(line, (int)sizeof line, in) != NULL) {
+        good = (bool)(replace_text(line, sizeof line, "@SOURCE@", source)
+                      && fputs(line, out) != EOF);
+    }
+    if (in != NULL && fclose(in) != 0) {
+        good = false;
+    }
+    if (out != NULL && fclose(out) != 0) {
+        good = false;
+    }
+    return good;
+}
+
+/* The answer for this output name, or the one for each output. */
+static bool answer_path(const char *directory, const char *output, // NOLINT(bugprone-easily-swappable-parameters)
+                        const char *other, char out[CP_PATH_CAP])
+{
+    char folder[CP_PATH_CAP];
+    char name[CP_NAME_CAP];
+    if (!cp_path_join(folder, directory, "answers")
+        || cp_path_basename(name, output) != CP_PATH_NAME_OK
+        || !cp_path_join(out, folder, name)) {
+        return false;
+    }
+    if (cp_platform_path_kind(out) == CP_FS_FILE) {
+        return true;
+    }
+    return (bool)(cp_path_join(out, folder, other)
+                  && cp_platform_path_kind(out) == CP_FS_FILE);
+}
+
+static bool answer_failure(const char *directory, const char *command, // NOLINT(bugprone-easily-swappable-parameters)
+                           int *status)
+{
+    static const char *const modes[] = {"-fail", "-sleep", "-crash", "-flood",
+                                        "-silent"};
+    for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
+        char marker[CP_NAME_CAP] = "stub-";
+        if (!cp_append(marker, sizeof marker, command)
+            || !cp_append(marker, sizeof marker, modes[i])
+            || !marker_present(directory, marker)) {
+            continue;
+        }
+        *status = i == 0U ? 5 : 0;
+        if (i == 1U) {
+            cp_platform_sleep_ms(30000U);
+        }
+        if (i == 2U) {
+            abort();
+        }
+        if (i == 3U) {
+            for (unsigned k = 0U; k < 200000U; ++k) {
+                if (fputs("0123456789012345678901234567890123456789\n",
+                          stdout) == EOF) {
+                    return true;
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static int answer_drawings(const char *directory, const char *output) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    char list[CP_PATH_CAP];
+    char line[CP_NAME_CAP];
+    if (!answer_path(directory, output, "drawings.txt", list)) {
+        return 2;
+    }
+    FILE *in = fopen(list, "rb");
+    if (in == NULL) {
+        return 2;
+    }
+    int status = 0;
+    while (status == 0 && fgets(line, (int)sizeof line, in) != NULL) {
+        char path[CP_PATH_CAP];
+        if (!replace_text(line, sizeof line, "\n", "")
+            || !cp_path_join(path, output, line)) {
+            status = 2;
+            continue;
+        }
+        status = write_stub_text(path, marker_present(directory,
+                                                      "stub-svg-partial")
+            ? "<svg>\n<title>a date 2026-01-01</title>\n"
+            : "<svg>\n<title>a date 2026-01-01</title>\n</svg>\n");
+    }
+    return fclose(in) == 0 ? status : 2;
+}
+
+/* The settings that KiCad gets, for one test. */
+static bool record_settings(const char *directory)
+{
+    static const char *const names[] = {"LC_ALL", "LANGUAGE",
+                                        "KICAD10_SYMBOL_DIR"};
+    char path[CP_PATH_CAP];
+    if (!marker_present(directory, "stub-settings")
+        || !cp_path_join(path, directory, "settings.txt")) {
+        return true;
+    }
+    FILE *out = fopen(path, "wb");
+    if (out == NULL) {
+        return false;
+    }
+    bool good = true;
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        char value[CP_PATH_CAP] = "";
+        (void)cp_platform_env_get(names[i], value, sizeof value);
+        good = (bool)(fprintf(out, "%s=%s\n", names[i], value) > 0 && good);
+    }
+    return (bool)(fclose(out) == 0 && good);
+}
+
+/* sch export netlist FORMAT -o FILE SHEET, sch erc SEVERITY FORMAT -o FILE
+ * SHEET, sch export svg -o DIRECTORY SHEET, and sch upgrade --force SHEET. */
+static bool run_check_command(const char *directory, int argc, char **argv,
+                              int *status)
+{
+    char answer[CP_PATH_CAP];
+    if (argc < 5 || !cp_text_is(argv[1], "sch")
+        || !marker_present(directory, "stub-answers")) {
+        return false;
+    }
+    const bool export_file = cp_text_is(argv[2], "export");
+    const char *command = export_file ? argv[3] : argv[2];
+    const char *file = argv[argc - 1];
+    if (answer_failure(directory, command, status)) {
+        return true;
+    }
+    *status = record_settings(directory) ? 0 : 2;
+    if (cp_text_is(command, "upgrade")) {
+        if (answer_path(directory, file, "no-file", answer)
+            && !copy_answer(answer, file, file)) {
+            *status = 2;
+        }
+        return true;
+    }
+    if (cp_text_is(command, "svg")) {
+        *status = answer_drawings(directory, argv[argc - 2]);
+        return true;
+    }
+    const char *output = argv[argc - 2];
+    if (!answer_path(directory, output, export_file ? "netlist.xml"
+                                                    : "rules.json", answer)
+        || !copy_answer(answer, output, file)) {
+        *status = 2;
+    }
+    return true;
+}
+
 static int run_stub(const char *directory, int argc, char **argv)
 {
     int status = 0;
@@ -1068,6 +1228,9 @@ static int run_stub(const char *directory, int argc, char **argv)
         return status;
     }
     if (run_simple_modes(directory, &status)) {
+        return status;
+    }
+    if (run_check_command(directory, argc, argv, &status)) {
         return status;
     }
     if (marker_present(directory, "stub-upgrade") && argc >= 2

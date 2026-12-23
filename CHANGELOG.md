@@ -49,6 +49,8 @@
 - Corrected the simple placement: no part is in the title block.
 - Added `copperline relayout <project> --sheet <file> --output <new-directory>`. It gives the blocks of one existing sheet new places in a copy of the project, and it changes only coordinates. Each heading keeps its group, equal channels get equal distances, and `--lock <uuid>` keeps a block at its place. The command compares nets, identifiers, fields and all other bytes before publication. [Issue #14](https://github.com/Gopalzz-work/copperline/issues/14).
 - Raised the largest coordinate of the sheet reader from 1 m to 1.25 m, so the complete A0 page can be read.
+- Added `copperline generate expectation`, `copperline check schematic` and `copperline check upgrade`, and the MCP tool `check_schematic`. They run the verified KiCad on private copies and compare sheets, parts, fields, fitted states, sets of connected pins, findings, drawings and the result of a re-save with a reviewed file, or a project with its upgrade. An incomplete result never passes. [Issue #16](https://github.com/Gopalzz-work/copperline/issues/16).
+- The round trip and the start of KiCad use less stack. The deepest path has less than 32,768 bytes.
 
 ### Changed
 

@@ -1,5 +1,6 @@
 #include "mcp_tools.h"
 #include "copperline/copperline.h"
+#include "expectation.h"
 #include "part_record.h"
 #include "requirements.h"
 #include "text.h"
@@ -45,7 +46,13 @@ static const CpMcpTool tools[CP_MCP_TOOL_COUNT] = {
       {"reviewed", CP_MCP_ARG_OTHER_PATH, false,
        "Relative path of an earlier binding to compare."},
       {"open_symbols", CP_MCP_ARG_BOOLEAN, false,
-       "Set true to list each stock symbol that no proof rules out."}}, 3U}
+       "Set true to list each stock symbol that no proof rules out."}}, 3U},
+    {"check_schematic", "Check a schematic", CP_MCP_OP_CHECK_SCHEMATIC,
+     "Read a private copy of a KiCad 10 project with KiCad and compare its sheets, parts, fields, fitted states, connected pins and electrical rules findings with a reviewed expectation. The tool does not change the project and does not write an expectation. A pass does not prove that the circuit works.",
+     {PROJECT_PARAMETER,
+      {"expectation", CP_MCP_ARG_OTHER_PATH, true,
+       "Relative path of the expectation file, with the schema " CP_EXPECTATION_SCHEMA "."}},
+     2U}
 };
 
 const CpMcpTool *cp_mcp_tool_at(size_t index)
@@ -66,7 +73,8 @@ const CpMcpTool *cp_mcp_tool_find(const char *name)
 const char *cp_mcp_tool_kind(const CpMcpTool *tool)
 {
     return tool->operation == CP_MCP_OP_CHECK_REQUIREMENTS
-        || tool->operation == CP_MCP_OP_CHECK_PART ? "check" : "inspection";
+        || tool->operation == CP_MCP_OP_CHECK_PART
+        || tool->operation == CP_MCP_OP_CHECK_SCHEMATIC ? "check" : "inspection";
 }
 
 bool cp_mcp_tool_unsupported(const char *name)

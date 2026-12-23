@@ -150,6 +150,10 @@ typedef struct {
  * refusal, a failed comparison or a preview. */
 CpStatus cp_schem_run(const CpSchemRequest *request, CpSchemRun *run);
 
+/* Only join the plan, the circuit and the parts to run->design. Nothing is
+ * written, and request->output and request->previous have no effect. */
+CpStatus cp_schem_design(const CpSchemRequest *request, CpSchemRun *run);
+
 /* The previous revision. */
 bool cp_schem_old_load(const char *text, size_t length, CpJsonTree *tree,
                        CpSchemOld *old);

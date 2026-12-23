@@ -135,6 +135,19 @@ endfunction()
 cp_snapshot("${REAL_KICAD_SHARE}/template" templates)
 file(GLOB libraries "${REAL_KICAD_SHARE}/symbols/*")
 
+# Ticket #16: the plan states the intent, and KiCad reads the same from the
+# project. No note is permitted, so the names of the nets are equal too.
+function(intent_check directory project)
+  get_filename_component(label "${project}" NAME)
+  copperline("${label}: intent" 0 generate expectation "${directory}/plan.json"
+    --output "${directory}/expect.json")
+  copperline("${label}: check" 0 check schematic "${project}" --expect
+    "${directory}/expect.json")
+  cp_json_assert_eq("${out}" "pass" "${label}: intent" verdict)
+  cp_json_assert_eq("${out}" "0" "${label}: intent" differences count)
+  cp_json_assert_eq("${out}" "0" "${label}: save" resave_differences count)
+endfunction()
+
 function(check_installation)
   cp_snapshot("${REAL_KICAD_SHARE}/template" templates_after)
   cp_assert_unchanged("${templates}" "${templates_after}" "installed tables")

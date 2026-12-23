@@ -157,13 +157,15 @@ cp_read_root("${sbin_build}" sbin_root)
 if(NOT sbin_root_CLI MATCHES "/install/sbin/copperline")
   message(FATAL_ERROR "Installed CLI path does not use CMAKE_INSTALL_BINDIR: ${sbin_root_CLI}")
 endif()
-cp_run("${CMAKE_COMMAND};--build;${sbin_build}")
+# The main suite runs each target and each case. This part needs only the
+# command, the stub and one short installed case, two times in one build.
+cp_run("${CMAKE_COMMAND};--build;${sbin_build};--target;copperline;copperline-kicad-stub;copperline-fault-cli")
 cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^production_install$;--output-on-failure")
 if(NOT EXISTS "${sbin_root_CLI}")
   message(FATAL_ERROR "Installed sbin executable not found: ${sbin_root_CLI}")
 endif()
-cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_inspect_synthetic|production_cleanup)$;--output-on-failure")
-cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_inspect_synthetic|production_cleanup)$;--output-on-failure")
+cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_tested_builds|production_cleanup)$;--output-on-failure")
+cp_run("${CTEST_COMMAND};--test-dir;${sbin_build};-R;^(production_install|installed_tested_builds|production_cleanup)$;--output-on-failure")
 cp_remove_root("${sbin_root}")
 
 set(multi_build "${work}/multi-build")
