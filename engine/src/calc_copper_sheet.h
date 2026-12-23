@@ -32,6 +32,7 @@ enum {
     CP_SHEET_BEST_SLOTS = CP_TREE_POINTS,
     CP_SHEET_WORST_SLOTS = 8,
     CP_SHEET_MAX_ROUNDS = 64,
+    CP_SHEET_SPOTS = 4,
     CP_SHEET_MIN_WINDOW_NM = 1000
 };
 
@@ -114,7 +115,8 @@ typedef struct {
     /* The highest flow for each metre of width in a layer. An estimate. */
     CpSheetPeak density[CP_COPPER_MAX_LAYERS];
     CpSheetPeak potential; /* The highest one. An estimate. */
-    CpSheetPeak barrel;    /* The highest flow in one hole. An estimate. */
+    CpSheetPeak barrel;    /* The flow in the hole that has the most for each
+                              part of its plating. An estimate. */
     uint32_t barrel_contact;
     int32_t window_nm; /* The side of the squares that was used. */
     uint32_t loss_count;
@@ -122,10 +124,21 @@ typedef struct {
     uint32_t rounds;
 } CpSheetResult;
 
+/* The flow density in a square, and its square, both times the area. */
 typedef struct {
-    double sum[CP_SHEET_KINDS];
-    double area[CP_SHEET_KINDS];
+    double flow[CP_SHEET_KINDS];
+    double square[CP_SHEET_KINDS];
 } CpSheetTile;
+
+/* The places of a layer where the squares must be smaller to know the highest
+ * density. */
+typedef struct {
+    CpBoardPoint at[CP_SHEET_SPOTS];
+    uint32_t count;
+    bool moved;        /* The first of them is the highest place. */
+    CpBoardPoint last; /* The last highest place that got small squares. */
+    bool settled;      /* There is such a place. */
+} CpSheetSpots;
 
 typedef struct {
     CpTree tree;
@@ -139,6 +152,8 @@ typedef struct {
     double heat[CP_TREE_MAX_CELLS];
     double error[CP_TREE_MAX_CELLS]; /* Range of the power from each cell. */
     CpSheetTile tiles[CP_TREE_MAX_CELLS];
+    CpSheetSpots spots[CP_COPPER_MAX_LAYERS];
+    int32_t window_nm;
     double current[CP_NET_MAX_NODES];
     double solution[CP_SHEET_KINDS][CP_NET_MAX_NODES];
     double unit[CP_NET_MAX_NODES];
@@ -153,6 +168,9 @@ typedef struct {
     bool hopeful; /* CP_SHEET_WORST has each square that smaller squares can fill. */
 } CpSheetWork;
 
+/* False if the lower limit of a power is above the upper limit by more than the
+ * rounding. Then the solution is not usable. */
+bool cp_sheet_in_order(double best, double worst);
 void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem,
                     CpSheetResult *result);
 

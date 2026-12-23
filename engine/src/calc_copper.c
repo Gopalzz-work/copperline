@@ -63,11 +63,13 @@ static const CpCalcModel warm_drop_model = {
     CP_CALC_ERROR_ESTIMATE, trace_limits, 3U
 };
 static const CpCalcModel density_model = {
-    "copper.sheet_density.v1", "Highest mean current density of the copper in a square window",
+    "copper.sheet_density.v1",
+    "Highest mean current density in a square window: integral of J^2 / integral of J",
     source_text,
-    "An estimate: the difference between two solutions, the tolerances, and 5 % for the place "
-    "and the rotation of the window. At a sharp inner corner the density depends on the size of "
-    "the window. In a neck that is narrower and shorter than the window it is higher.",
+    "An estimate: the difference between two solutions, the tolerances, and 7 % for the place "
+    "and the rotation of the window and for the size of the squares. At a sharp inner corner the "
+    "density depends on the size of the window. The density of a neck is higher than the mean if "
+    "the neck is shorter than the window or if the window also has other copper of the net.",
     CP_CALC_ERROR_ESTIMATE, density_limits, sizeof density_limits / sizeof density_limits[0]
 };
 static const CpCalcModel hole_model = {
@@ -81,8 +83,9 @@ static const CpCalcModel hole_model = {
 static const double temperature_factor = 0.00393; /* For each K from 20 degC. */
 static const double pi = 3.14159265358979323846;
 static const double m_per_nm = 1e-9;
-/* The place and the rotation of the window change the density by up to 4 %. */
-static const double window_error = 0.05;
+/* For the place and the rotation of the window, and for the size of the squares.
+ * docs/calc-current-heat.md has the comparison. */
+static const double window_error = 0.07;
 /* The current in a hole is a small difference between two potentials. */
 static const double hole_error = 1e-3;
 static const double default_target = 0.02;
@@ -134,6 +137,27 @@ bool cp_copper_have_edge(CpCalcResult *result, const CpCopperRange *edge)
         return false;
     }
     return cp_calc_require_range(result, &edge_limit, edge->high);
+}
+
+bool cp_copper_have_target(CpCalcResult *result, double target)
+{
+    if (isfinite(target) && target >= 0.0) {
+        return true;
+    }
+    cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "target for the range of the power");
+    return false;
+}
+
+/* The squares of the solution start at the window, so all results need it. */
+static bool have_window(CpCalcResult *result, int32_t window_nm)
+{
+    if (window_nm >= (int32_t)CP_SHEET_MIN_WINDOW_NM
+        && window_nm < (int32_t)CP_COPPER_MAX_EXTENT_NM / 2) {
+        return true;
+    }
+    cp_calc_refuse(result, window_nm == 0 ? CP_CALC_REASON_MISSING_INPUT
+                                          : CP_CALC_REASON_INVALID_INPUT, "density window");
+    return false;
 }
 
 int32_t cp_copper_edge_nm(const CpCopperRange *edge)
@@ -244,6 +268,9 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
         cp_calc_refuse(result, CP_CALC_REASON_NOTHING_EXAMINED, "copper");
         return false;
     }
+    if (!cp_copper_have_target(result, net->target) || !have_window(result, net->window_nm)) {
+        return false;
+    }
     if (net->contacts == NULL || net->contact_count > (uint32_t)CP_SHEET_MAX_CONTACTS) {
         cp_calc_refuse(result, CP_CALC_REASON_INVALID_INPUT, "contacts");
         return false;
@@ -269,7 +296,7 @@ static bool examine_net(CpCalcResult *result, const CpCopperNet *net)
     return ok;
 }
 
-static void start_answer(const CpCopperNet *net, CpCopperAnswer *answer)
+void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer)
 {
     const CpCalcModel *drop = net != NULL && net->heats ? &warm_drop_model : &drop_model;
     for (uint32_t i = 0U; i < (uint32_t)CP_SHEET_MAX_TERMINALS; ++i) {
@@ -291,7 +318,7 @@ static void start_answer(const CpCopperNet *net, CpCopperAnswer *answer)
 /* The density is constant through the thickness only in a larger window. */
 static void examine_window(CpCalcResult *density, const CpCopperNet *net)
 {
-    if (!examine_net(density, net)) {
+    if (!examine_net(density, net) || net == NULL) {
         return;
     }
     for (uint32_t i = 0U; i < net->sheet_count; ++i) {
@@ -439,8 +466,8 @@ void cp_copper_solve(CpSheetWork *work, const CpCopperNet *net, CpCopperAnswer *
     if (answer == NULL) {
         return;
     }
-    start_answer(net, answer);
-    if (!examine_all(work == NULL ? NULL : net, answer)) {
+    cp_copper_start(net, answer);
+    if (!examine_all(work == NULL ? NULL : net, answer) || net == NULL) {
         return;
     }
     make_problem(net, layers, work->contacts, terminals, &problem);

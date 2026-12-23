@@ -1,5 +1,6 @@
 /* Tests for the heat in a board: exact answers, published examples (O9),
  * thermal vias that move out of their pad (O4), and NOT CHECKED. */
+#include <string.h>
 #include "test_calc_copper.h"
 #include "../src/calc_heat.h"
 
@@ -270,9 +271,17 @@ static void test_published_board(void)
           "SNVA419: another unit does not match");
 }
 
+/* The places of the vias. */
+typedef enum {
+    IN_PAD = 0,
+    BESIDE_PAD = 1, /* On its island. */
+    BESIDE_ISLAND = 2
+} Place;
+
 /* O4: a pad of 5 mm x 5 mm on an island of copper, 9 vias of 0.3 mm to a full
- * plane on the bottom. */
-static void draw_pad(double shift)
+ * plane on the bottom. The edge of the pad is at x = 32.5 mm, and the edge of the
+ * island at 33.5 mm. */
+static void draw_pad(Place at)
 {
     clear_drawing(0.0);
     add_shape(box((uint8_t)CP_COPPER_BOARD_LAYER, 0.0, 0.0, 60.0, 40.0));
@@ -280,8 +289,13 @@ static void draw_pad(double shift)
     add_shape(box(1U, 1.0, 1.0, 59.0, 39.0));
     add_pad(box(0U, 27.5, 17.5, 32.5, 22.5), 0U, 0U);
     for (int i = 0; i < 9; ++i) {
-        add_hole(28.8 + 1.2 * (double)(i % 3) + shift, 18.8 + 1.2 * (double)(i / 3), 0.3, 1U,
-                 range(18e-6, 25e-6));
+        if (at == IN_PAD) {
+            add_hole(28.8 + 1.2 * (double)(i % 3), 18.8 + 1.2 * (double)(i / 3), 0.3, 1U,
+                     range(18e-6, 25e-6));
+        } else {
+            add_hole(at == BESIDE_PAD ? 33.0 : 34.0, 17.0 + 0.75 * (double)i, 0.3, 1U,
+                     range(18e-6, 25e-6));
+        }
     }
     sources[0] = exactly(1.5);
 }
@@ -289,26 +303,40 @@ static void draw_pad(double shift)
 static void test_moved_vias(void)
 {
     const CpCalcBounds limit = {CP_CALC_DEGC, false, true, 0.0, 115.0};
-    draw_pad(0.0);
+    draw_pad(IN_PAD);
     const CpHeatBoard board = make_board(1U);
     cp_heat_solve(&work, &board, &answer);
     printf("vias in the pad: %.1f to %.1f degC\n", answer.source[0].low, answer.source[0].high);
     check(cp_calc_judge(&answer.source[0], &limit) == CP_CALC_VERDICT_PASS,
           "O4: vias in the pad pass");
-    draw_pad(6.0);
-    const CpHeatBoard moved = make_board(1U);
+    const double inside = answer.source[0].value;
+    draw_pad(BESIDE_PAD);
+    const CpHeatBoard beside = make_board(1U);
+    cp_heat_solve(&work, &beside, &answer);
+    printf("vias beside the pad, on its island: %.1f to %.1f degC\n", answer.source[0].low,
+           answer.source[0].high);
+    /* The island takes the heat to the vias: no check of a temperature finds this
+     * fault. The check of the layout must find it. */
+    check((bool)(cp_calc_judge(&answer.source[0], &limit) == CP_CALC_VERDICT_PASS
+                 && fabs(answer.source[0].value - inside) < 5.0),
+          "O4: vias beside the pad, on its island, still cool it");
+    draw_pad(BESIDE_ISLAND);
+    CpHeatBoard moved = make_board(1U);
+    moved.target = 0.1;
     cp_heat_solve(&work, &moved, &answer);
-    printf("vias out of the pad: %.1f to %.1f degC\n", answer.source[0].low,
+    printf("vias beside the island: %.1f to %.1f degC\n", answer.source[0].low,
            answer.source[0].high);
     check(cp_calc_judge(&answer.source[0], &limit) == CP_CALC_VERDICT_FAIL,
-          "O4: vias out of the pad fail");
+          "O4: vias just outside of the island fail");
     check(same_limits(1.5), "O4: limits of the power");
     check((bool)(answer.peak_layer == 0U && answer.peak_at.x > 27000000
                  && answer.peak_at.x < 33000000 && answer.peak_at.y > 17000000
                  && answer.peak_at.y < 23000000), "O4: the failure is at the pad");
     /* Four times the heat gives more than 300 degC, where no input is valid. */
+    draw_pad(IN_PAD);
+    const CpHeatBoard hot = make_board(1U);
     sources[0] = exactly(6.0);
-    cp_heat_solve(&work, &moved, &answer);
+    cp_heat_solve(&work, &hot, &answer);
     check((bool)(refused(&answer.source[0], CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
                  && refused(&answer.peak, CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
                  && answer.peak.given > 300.0), "a board that is too hot for the model");
@@ -365,6 +393,19 @@ static void test_joule(void)
                  && joule.copper.power.subject == joule.heat.peak.subject),
           "joule: a missing input of the board");
     board.top = exactly(10.0);
+    board.ambient.given = false;
+    cp_heat_joule(&work, &net, &board, &joule);
+    check((bool)(joule_refused(CP_CALC_REASON_MISSING_INPUT)
+                 && strcmp(joule.copper.power.subject, "ambient temperature") == 0
+                 && strcmp(joule.heat.peak.subject, "ambient temperature") == 0),
+          "joule: the ambient temperature is missing");
+    board.ambient = exactly(500.0);
+    cp_heat_joule(&work, &net, &board, &joule);
+    check((bool)(joule_refused(CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
+                 && joule.copper.power.given == 500.0
+                 && strcmp(joule.copper.power.limit.input, "ambient temperature") == 0),
+          "joule: the ambient temperature is outside of the model");
+    board.ambient = exactly(25.0);
     net.loss_capacity = 5U;
     cp_heat_joule(&work, &net, &board, &joule);
     check(joule_refused(CP_CALC_REASON_INVALID_INPUT), "joule: few places for the losses");
@@ -389,7 +430,7 @@ static void test_joule(void)
 static void test_board_losses(void)
 {
     static const CpSheetPatch loss = {{27500000, 17500000}, 5000000, 0U, 1.5};
-    draw_pad(0.0);
+    draw_pad(IN_PAD);
     CpHeatBoard board = make_board(0U);
     board.contacts = &drawing.contacts[1]; /* Only the holes. */
     board.contact_count = drawing.contact_count - 1U;
@@ -421,7 +462,7 @@ static void test_board_losses(void)
 /* Holes and sources that are not usable. */
 static void test_board_contacts(void)
 {
-    draw_pad(0.0);
+    draw_pad(IN_PAD);
     const CpHeatBoard good = make_board(1U);
     CpHeatBoard board = good;
     board.contacts = NULL;
@@ -449,7 +490,7 @@ static void test_board_contacts(void)
 
 static void test_board_inputs(void)
 {
-    draw_pad(0.0);
+    draw_pad(IN_PAD);
     const CpHeatBoard good = make_board(1U);
     CpHeatBoard board = good;
     board.top.given = false;

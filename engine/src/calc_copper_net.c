@@ -91,16 +91,26 @@ static void fill_rows(CpNet *net, const CpNetLevel *level)
     }
 }
 
-/* Add the parallel links of the row of one node, and move the row to start. */
+/* The conductance of all links of a row. */
+static double add_entries(const CpNet *net, uint32_t start, uint32_t end) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    double sum = 0.0;
+    for (uint32_t k = start; k < end; ++k) {
+        sum += (double)net->entries[k].conductance;
+    }
+    return sum;
+}
+
+/* Add the parallel links of the row of one node, and move the row to start. The
+ * diagonal comes from the rounded sums: with any other sum, the difference would
+ * be a conductance to the ground. */
 static void merge_row(CpNet *net, uint32_t at, uint32_t start) // NOLINT(bugprone-easily-swappable-parameters)
 {
     const uint32_t end = net->row[at] + net->row_size[at];
     uint32_t next = start;
-    double sum = net->ground[at];
     for (uint32_t k = net->row[at]; k < end; ++k) {
         const CpNetEntry entry = net->entries[k];
         const uint32_t seen = net->mark[entry.to];
-        sum += (double)entry.conductance;
         if (seen != none && seen >= start && seen < next) {
             net->entries[seen].conductance += entry.conductance;
         } else {
@@ -111,7 +121,7 @@ static void merge_row(CpNet *net, uint32_t at, uint32_t start) // NOLINT(bugpron
     }
     net->row[at] = start;
     net->row_size[at] = next - start;
-    net->diagonal[at] = sum;
+    net->diagonal[at] = net->ground[at] + add_entries(net, start, next);
 }
 
 /* Merge all rows and close the gaps between them. */

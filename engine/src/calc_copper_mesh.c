@@ -4,7 +4,8 @@
 
 enum {
     SIDES = CP_TREE_SIDES,
-    PATCH_REACH_NM = 1 << 20 /* About 1 mm. */
+    FIRST_MARGIN_NM = 1000,
+    LAST_MARGIN_NM = 512000 /* A patch that is farther from the sheets is lost. */
 };
 
 static const double m2_per_nm2 = 1e-18;
@@ -413,7 +414,7 @@ static void add_patch(CpSheetWork *work, const CpSheetProblem *problem,
                       const CpSheetPatch *patch, CpSheetKind kind)
 {
     int32_t margin = 0;
-    for (int32_t next = 1000; next <= PATCH_REACH_NM; next *= 2) {
+    for (int32_t next = FIRST_MARGIN_NM; margin <= LAST_MARGIN_NM; next *= 2) {
         const double covered = cover_patch(work, problem, patch, kind, margin, 0.0);
         if (covered > 0.0) {
             (void)cover_patch(work, problem, patch, kind, margin, patch->flow / covered);

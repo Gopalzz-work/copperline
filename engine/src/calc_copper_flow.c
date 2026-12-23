@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include "calc_copper_mesh.h"
+#include "calc_copper_peak.h"
 
 /* The flow in one triangle. An outflow is over a short side: to corner 1, then to
  * corner 2. */
@@ -36,9 +37,6 @@ typedef struct {
 } Scan;
 
 static const double m_per_nm = 1e-9;
-/* A window with less copper than this part has only a corner of the copper, if
- * the copper continues outside of it. It is taken as if it had this part. */
-static const double least_copper = 0.125;
 
 static double potential_at(const double *solution, uint32_t node)
 {
@@ -189,27 +187,15 @@ static void compare_leaving(Scan *scan, const CpMeshTriangle *triangle, const Fl
     }
 }
 
-/* The cell with half the size of the window, or the leaf itself if it is larger. */
-static uint32_t tile_of(const CpSheetWork *work, int32_t window_nm, uint32_t cell)
-{
-    for (int i = 0; i < CP_TREE_MAX_LEVEL && cp_tree_size(&work->tree, cell) < window_nm / 2;
-         ++i) {
-        cell = work->tree.cells[cell].parent;
-    }
-    return cell;
-}
-
 static void add_tile(const Scan *scan, const CpMeshTriangle *triangle, const Flow *flow)
 {
-    CpSheetTile *tile = &scan->work->tiles[tile_of(scan->work, scan->result->window_nm,
-                                                   scan->cell)];
     const double area = triangle_area(scan, triangle);
     const double side = sqrt(2.0 * area);
-    tile->sum[CP_SHEET_BEST] += hypot(flow->best[0], flow->best[1]) / side * area;
-    tile->area[CP_SHEET_BEST] += area;
+    cp_peak_add(scan->work, scan->cell, CP_SHEET_BEST, hypot(flow->best[0], flow->best[1]) / side,
+                area);
     if (scan->value[CP_SHEET_WORST] > 0.0) {
-        tile->sum[CP_SHEET_WORST] += hypot(flow->worst[0], flow->worst[1]) / side * area;
-        tile->area[CP_SHEET_WORST] += area;
+        cp_peak_add(scan->work, scan->cell, CP_SHEET_WORST,
+                    hypot(flow->worst[0], flow->worst[1]) / side, area);
     }
 }
 
@@ -230,91 +216,6 @@ static bool raise_peak(CpSheetPeak *peak, double a, double b)
     peak->high = fmax(a, b);
     peak->found = true;
     return true;
-}
-
-/* Add the flow in one quarter of a window. */
-static void add_quarter(const Scan *scan, int64_t x, int64_t y, CpSheetTile *window)
-{
-    const CpSheetWork *work = scan->work;
-    const uint32_t leaf = cp_tree_find(&work->tree, x, y);
-    if (leaf == CP_TREE_NONE) {
-        return;
-    }
-    const uint32_t cell = tile_of(work, scan->result->window_nm, leaf);
-    const double ratio = 0.5 * (double)scan->result->window_nm
-        / (double)cp_tree_size(&work->tree, cell);
-    for (size_t k = 0U; k < (size_t)CP_SHEET_KINDS; ++k) {
-        window->sum[k] += work->tiles[cell].sum[k] * ratio * ratio;
-        window->area[k] += work->tiles[cell].area[k] * ratio * ratio;
-    }
-}
-
-/* The flow and the copper in a window. x and y are its middle. */
-static CpSheetTile make_window(const Scan *scan, int64_t x, int64_t y)
-{
-    const int32_t quarter = scan->result->window_nm / 4;
-    CpSheetTile window = {{0.0, 0.0}, {0.0, 0.0}};
-    add_quarter(scan, x - quarter, y - quarter, &window);
-    add_quarter(scan, x + quarter, y - quarter, &window);
-    add_quarter(scan, x - quarter, y + quarter, &window);
-    add_quarter(scan, x + quarter, y + quarter, &window);
-    return window;
-}
-
-/* True if no window beside this one has much more copper: then the copper is
- * narrower than the window, and the window is not only at its corner. */
-static bool is_narrow(const Scan *scan, int64_t x, int64_t y, double area) // NOLINT(bugprone-easily-swappable-parameters)
-{
-    const int64_t half = scan->result->window_nm / 2;
-    double most = 0.0;
-    for (int64_t i = 0; i < 9; ++i) {
-        const CpSheetTile beside = make_window(scan, x + (i % 3 - 1) * half,
-                                               y + (i / 3 - 1) * half);
-        most = fmax(most, beside.area[CP_SHEET_BEST]);
-    }
-    return (bool)(2.0 * area >= most);
-}
-
-/* Compare the mean flow in a window with the highest one. */
-static void check_window(const Scan *scan, int64_t x, int64_t y)
-{
-    CpSheetPeak *peak = &scan->result->density[scan->layer];
-    const double side = (double)scan->result->window_nm * m_per_nm;
-    const CpSheetTile window = make_window(scan, x, y);
-    const double area = window.area[CP_SHEET_BEST];
-    const double other = window.area[CP_SHEET_WORST];
-    double least = least_copper * side * side;
-    if (area < least && is_narrow(scan, x, y, area)) {
-        least = 0.0;
-    }
-    if (!(area > 0.0)) {
-        return;
-    }
-    const double best = window.sum[CP_SHEET_BEST] / fmax(area, least);
-    const double worst = other > 0.0 ? window.sum[CP_SHEET_WORST] / fmax(other, least) : best;
-    if (raise_peak(peak, best, worst)) {
-        peak->at.x = (int32_t)x;
-        peak->at.y = (int32_t)y;
-        peak->layer = scan->layer;
-    }
-}
-
-/* Move the window over the copper in steps of half its size. */
-static void find_density(const Scan *scan)
-{
-    const CpSheetWork *work = scan->work;
-    for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        const int64_t size = cp_tree_size(&work->tree, i);
-        const int64_t x = work->tree.cells[i].x;
-        const int64_t y = work->tree.cells[i].y;
-        if (!(work->tiles[i].area[CP_SHEET_BEST] > 0.0)) {
-            continue;
-        }
-        check_window(scan, x, y);
-        check_window(scan, x + size, y);
-        check_window(scan, x, y + size);
-        check_window(scan, x + size, y + size);
-    }
 }
 
 static void find_potential(const Scan *scan, const CpMeshTriangle *triangles, uint32_t count)
@@ -439,10 +340,7 @@ static void scan_layer(Scan *scan)
     if (scan->problem->board) {
         cp_mesh_heat(work, scan->problem, scan->layer, CP_SHEET_WORST);
     }
-    for (uint32_t i = 0U; i < work->tree.count; ++i) {
-        const CpSheetTile empty = {{0.0, 0.0}, {0.0, 0.0}};
-        work->tiles[i] = empty;
-    }
+    cp_peak_start(work);
     for (uint32_t cell = 0U; cell < work->tree.count; ++cell) {
         if (!cp_tree_leaf(&work->tree, cell)) {
             continue;
@@ -457,7 +355,7 @@ static void scan_layer(Scan *scan)
         }
     }
     if (!scan->problem->board) {
-        find_density(scan);
+        cp_peak_find(work, scan->layer, &scan->result->density[scan->layer]);
     }
 }
 

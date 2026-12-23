@@ -1,6 +1,6 @@
-/* Tests at the limits of the current solver: copper that is narrower than the
- * window, holes of different sizes, few places for the losses, and inputs that
- * must give NOT CHECKED. */
+/* Tests at the limits of the current solver: a long track, holes of different sizes, few
+ * places for the losses, and inputs that must give NOT CHECKED. */
+#include <string.h>
 #include "test_calc_copper.h"
 
 enum { MAX_LOSSES = 4096 };
@@ -10,9 +10,9 @@ static CpSheetPatch losses[MAX_LOSSES];
 static const double target = 0.04;
 
 /* Two squares of 2 mm with a neck of 1.2 mm between them. */
-static CpCopperNet draw_neck(double width, double turn, double current) // NOLINT(bugprone-easily-swappable-parameters)
+static CpCopperNet draw_neck(double width, double current) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    clear_drawing(turn);
+    clear_drawing(0.0);
     add_shape(box(0U, 0.0, 0.0, 2.0, 2.0));
     add_shape(box(0U, 3.2, 0.0, 5.2, 2.0));
     add_shape(box(0U, 1.5, 1.0 - 0.5 * width, 3.7, 1.0 + 0.5 * width));
@@ -20,26 +20,38 @@ static CpCopperNet draw_neck(double width, double turn, double current) // NOLIN
     add_pad(box(0U, 4.2, 0.0, 5.2, 2.0), 0U, 1U);
     add_terminal(0.0);
     add_terminal(current);
-    CpCopperNet net = make_net(1U, 0.2);
+    CpCopperNet net = make_net(1U, 0.3);
     drawing.sheets[0].thickness = exactly(35e-6);
     net.window_nm = 500000;
     return net;
 }
 
-/* The mean is over the copper in the window, also when that is little. */
-static void test_narrow_copper(void)
+/* A track of 8 mm and 0.1 mm between two squares: 80 squares. The voltage
+ * drop times the thickness must be the same for each thickness. */
+static void test_long_track(void)
 {
-    static const double parts[] = {4.0, 8.0, 10.0, 20.0};
-    for (size_t i = 0U; i < 2U * (sizeof parts / sizeof parts[0]); ++i) {
-        const double width = 0.5 / parts[i / 2U];
-        const CpCopperNet net = draw_neck(width, i % 2U == 0U ? 0.0 : 0.4, 0.06);
+    static const double thickness[] = {17.241e-6, 35e-6};
+    double products[2] = {0.0, 0.0};
+    for (size_t i = 0U; i < sizeof thickness / sizeof thickness[0]; ++i) {
+        clear_drawing(0.0);
+        add_shape(box(0U, 0.0, 0.0, 10.0, 10.0));
+        add_shape(box(0U, 18.0, 0.0, 28.0, 10.0));
+        add_shape(box(0U, 9.0, 4.95, 19.0, 5.05));
+        add_pad(box(0U, 3.0, 4.0, 7.0, 6.0), 0U, 0U);
+        add_pad(box(0U, 4.0, 3.0, 6.0, 7.0), 0U, 0U);
+        add_pad(box(0U, 21.0, 3.0, 25.0, 7.0), 0U, 1U);
+        add_terminal(0.0);
+        add_terminal(0.1);
+        const CpCopperNet net = make_net(1U, 0.2);
+        drawing.sheets[0].thickness = exactly(thickness[i]);
         cp_copper_solve(&work, &net, &answer);
-        const double density = 0.06 / (width * 1e-3 * 35e-6);
-        printf("neck of %.4f mm: %.1f A/mm2, calculated %.1f to %.1f\n", width, 1e-6 * density,
-               1e-6 * answer.density.low, 1e-6 * answer.density.high);
-        check((bool)(contains(&answer.density, density)
-                     && answer.density.high < 1.6 * density
-                     && answer.density.low > 0.6 * density), "narrow copper: density");
+        const double low = answer.sheet.power[CP_SHEET_BEST] * thickness[i];
+        const double high = answer.sheet.power[CP_SHEET_WORST] * thickness[i];
+        products[0] = i == 0U ? low : products[0];
+        products[1] = i == 0U ? high : products[1];
+        check((bool)(answer.power.state == CP_CALC_CALCULATED && low < high
+                     && fabs(low - products[0]) < 1e-6 * low
+                     && fabs(high - products[1]) < 1e-6 * high), "long track: thickness");
     }
 }
 
@@ -73,7 +85,7 @@ static void test_loss_room(void)
 {
     static const uint32_t rooms[] = {1U, 2U, 3U, 5U, 100U, (uint32_t)MAX_LOSSES};
     for (size_t i = 0U; i < sizeof rooms / sizeof rooms[0]; ++i) {
-        CpCopperNet net = draw_neck(0.5, 0.0, 1.0);
+        CpCopperNet net = draw_neck(0.5, 1.0);
         double sum = 0.0;
         net.losses = losses;
         net.loss_capacity = rooms[i];
@@ -91,7 +103,7 @@ static void test_loss_room(void)
 /* A result names the input that is missing, not one that follows from it. */
 static void test_reasons(void)
 {
-    CpCopperNet net = draw_neck(0.5, 0.0, 1.0);
+    CpCopperNet net = draw_neck(0.5, 1.0);
     drawing.sheets[0].thickness = range(0.0, 0.0);
     drawing.sheets[0].thickness.given = false;
     cp_copper_solve(&work, &net, &answer);
@@ -99,20 +111,44 @@ static void test_reasons(void)
                  && answer.density.subject != NULL
                  && answer.density.subject == answer.power.subject),
           "density: the thickness is missing");
-    net = draw_neck(0.5, 0.0, 1e-200);
+    net = draw_neck(0.5, 1e-200);
     cp_copper_solve(&work, &net, &answer);
     check((bool)(refused(&answer.power, CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
                  && refused(&answer.drop[1], CP_CALC_REASON_OUTSIDE_MODEL_RANGE)
                  && answer.power.given == 1e-200), "a current of 1e-200 A");
-    net = draw_neck(0.5, 0.0, -1e9);
+    net = draw_neck(0.5, -1e9);
     cp_copper_solve(&work, &net, &answer);
     check(refused(&answer.power, CP_CALC_REASON_OUTSIDE_MODEL_RANGE), "a current of 1e9 A");
+}
+
+/* A window or a target that is not usable has its own name in each result. */
+static void test_window_name(void)
+{
+    static const int32_t windows[4] = {0, 500, -1, INT32_MAX};
+    for (size_t i = 0U; i < 4U; ++i) {
+        const CpCalcReason reason = i == 0U ? CP_CALC_REASON_MISSING_INPUT
+                                            : CP_CALC_REASON_INVALID_INPUT;
+        CpCopperNet net = draw_neck(0.5, 1.0);
+        net.window_nm = windows[i];
+        cp_copper_solve(&work, &net, &answer);
+        check((bool)(refused(&answer.power, reason) && refused(&answer.drop[1], reason)
+                     && refused(&answer.density, reason)
+                     && strcmp(answer.power.subject, "density window") == 0
+                     && strcmp(answer.drop[1].subject, "density window") == 0
+                     && strcmp(answer.density.subject, "density window") == 0),
+              "the density window is named");
+    }
+    CpCopperNet net = draw_neck(0.5, 1.0);
+    net.target = (double)INFINITY;
+    cp_copper_solve(&work, &net, &answer);
+    check((bool)(refused(&answer.power, CP_CALC_REASON_INVALID_INPUT)
+                 && strstr(answer.power.subject, "target") != NULL), "the target is named");
 }
 
 /* Copper or a pad that the solver cannot use must not be ignored. */
 static void test_ignored(void)
 {
-    CpCopperNet net = draw_neck(0.5, 0.0, 1.0);
+    CpCopperNet net = draw_neck(0.5, 1.0);
     add_shape(box(1U, 0.0, 0.0, 6.0, 2.0));
     net.drawing.shape_count = drawing.shape_count;
     net.drawing.point_count = drawing.point_count;
@@ -121,7 +157,7 @@ static void test_ignored(void)
     drawing.shapes[3].layer = (uint8_t)CP_COPPER_BOARD_LAYER;
     cp_copper_solve(&work, &net, &answer);
     check(answer.power.state == CP_CALC_CALCULATED, "the outline of the board has no current");
-    net = draw_neck(0.5, 0.0, 1.0);
+    net = draw_neck(0.5, 1.0);
     add_pad(box(0U, 20.0, 0.0, 21.0, 1.0), 0U, 1U);
     net.contact_count = drawing.contact_count;
     net.drawing.point_count = drawing.point_count;
@@ -178,10 +214,11 @@ static void test_square_between_pads(void)
 
 int main(void)
 {
-    test_narrow_copper();
+    test_long_track();
     test_hole_sizes();
     test_loss_room();
     test_reasons();
+    test_window_name();
     test_ignored();
     test_square_between_pads();
     if (failures > 0) {

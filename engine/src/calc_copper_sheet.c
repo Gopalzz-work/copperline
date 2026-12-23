@@ -3,6 +3,7 @@
 #include <math.h>
 #include "calc_copper_flow.h"
 #include "calc_copper_mesh.h"
+#include "calc_copper_peak.h"
 
 enum {
     START_LEVEL = 5,       /* Larger cells could reach the side of the tree. */
@@ -11,18 +12,21 @@ enum {
     ERROR_BINS = 64,
     CONTACT_PASSES = 2 * CP_TREE_MAX_LEVEL,
     IDLE_ROUNDS = 4,
-    EXTRA_ROUNDS = 4
+    EXTRA_ROUNDS = 8
 };
 
 /* Divide the cells with this part of the error, far from the target and near. */
 static const double part_far = 0.9;
 static const double part_near = 0.75;
-/* A hole with less than this part of the highest flow in a hole can wait. */
+/* A hole can wait if its flow is less than this part of the flow in the hole with
+ * the highest density. */
 static const double hole_share = 0.02;
 /* Rounding of the solution, as a part of the power. */
 static const double slack = 1e-6;
-/* Largest difference between two ways to find the same range. */
-static const double agreement = 2e-3;
+/* Largest difference between two ways to find the same range, as a part of the
+ * power. The heat of a patch at the edge of the board is not at the same place in
+ * both networks. */
+static const double patch_agreement = 2e-3;
 /* The tree is larger than the copper by this factor. */
 static const double spare = 1.25;
 
@@ -428,6 +432,21 @@ static void clear_worst(Run *run)
     }
 }
 
+bool cp_sheet_in_order(double best, double worst) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return (bool)(best >= 0.0 && worst >= best * (1.0 - slack));
+}
+
+/* True if the two powers can be the limits of the real one. The difference between
+ * them must be the same from the full networks and from each triangle. */
+static bool limits_agree(const Run *run)
+{
+    const double *power = run->result->power;
+    const double allowed = run->problem->patch_count > 0U ? patch_agreement : slack;
+    return (bool)(cp_sheet_in_order(power[CP_SHEET_BEST], power[CP_SHEET_WORST])
+                  && fabs(run->left - run->sum.error) <= allowed * power[CP_SHEET_WORST]);
+}
+
 static CpSheetStatus solve_round(Run *run)
 {
     CpSheetWork *work = run->work;
@@ -454,9 +473,7 @@ static CpSheetStatus solve_round(Run *run)
                      result, &run->sum);
     result->power[CP_SHEET_WORST] += run->sum.extra;
     run->left = result->power[CP_SHEET_WORST] - result->power[CP_SHEET_BEST] - run->sum.fixed;
-    /* Both are the same range, from the full networks and from each triangle. */
-    if (run->bounded && !(fabs(run->left - run->sum.error)
-                          <= agreement * fabs(result->power[CP_SHEET_WORST]))) {
+    if (run->bounded && !limits_agree(run)) {
         return CP_SHEET_NOT_CONVERGED;
     }
     return CP_SHEET_SOLVED;
@@ -506,44 +523,18 @@ static double find_threshold(const Run *run, double part)
     return 0.0;
 }
 
-/* Divide the cells at the highest density of a layer until they are small in the
- * window. */
-static void split_peak(Run *run, uint32_t layer)
-{
-    CpTree *tree = &run->work->tree;
-    const CpSheetPeak *peak = &run->result->density[layer];
-    const int64_t half = run->result->window_nm / 2;
-    for (uint32_t i = 0U; i < 16U && peak->found; ++i) {
-        const int64_t x = peak->at.x - half + half / 4 + (int64_t)(i % 4U) * (half / 2);
-        const int64_t y = peak->at.y - half + half / 4 + (int64_t)(i / 4U) * (half / 2);
-        const uint32_t cell = cp_tree_find(tree, x, y);
-        if (cell != CP_TREE_NONE && cp_tree_size(tree, cell) > run->result->window_nm / 4
-            && tree->count < run->max_cells) {
-            (void)cp_tree_split(tree, cell);
-        }
-    }
-}
-
-static void split_peaks(Run *run)
-{
-    for (uint32_t layer = 0U; layer < run->problem->layer_count && !run->problem->board;
-         ++layer) {
-        split_peak(run, layer);
-    }
-}
-
 /* Divide the cells with the most error. */
 static void refine(Run *run, bool rough)
 {
     CpSheetWork *work = run->work;
     const uint32_t count = work->tree.count;
     const double threshold = find_threshold(run, rough ? part_far : part_near);
-    if (run->bounded) {
-        split_peaks(run);
-    }
+    /* The search for the highest density needs a part of the room. */
+    const uint32_t most = run->problem->board ? run->max_cells
+                                              : run->max_cells - run->max_cells / 8U;
     for (uint32_t i = 0U; i < count && run->highest > 0.0; ++i) {
         if (work->error[i] >= threshold && work->error[i] > 0.0
-            && cp_tree_leaf(&work->tree, i) && work->tree.count < run->max_cells) {
+            && cp_tree_leaf(&work->tree, i) && work->tree.count < most) {
             (void)cp_tree_split(&work->tree, i);
         }
     }
@@ -606,8 +597,7 @@ static CpSheetStatus solve_rounds(Run *run)
         }
         if (enough) {
             extra++;
-            split_peaks(run);
-            classify_new(run, before);
+            cp_peak_divide(run->work, run->problem, run->max_cells);
         } else {
             refine(run, (bool)(part > 4.0 * run->problem->target));
         }
@@ -706,7 +696,7 @@ static CpSheetStatus find_ranges(Run *run)
         if (i == only) {
             continue;
         }
-        if (!unit_power(run, i, CP_SHEET_BEST, &low)) {
+        if (!unit_power(run, i, CP_SHEET_BEST, &low) || !cp_sheet_in_order(low, high[i])) {
             return CP_SHEET_NOT_CONVERGED;
         }
         const double half = 0.5 * sqrt(range * fmax(high[i] - low, 0.0)) + slack * fabs(middle);
@@ -737,6 +727,11 @@ void cp_sheet_solve(CpSheetWork *work, const CpSheetProblem *problem, CpSheetRes
         return;
     }
     work->hopeful = false;
+    work->window_nm = result->window_nm;
+    for (uint32_t i = 0U; i < (uint32_t)CP_COPPER_MAX_LAYERS; ++i) {
+        const CpSheetSpots none = {{{0, 0}}, 0U, false, {0, 0}, false};
+        work->spots[i] = none;
+    }
     Run run = {work, problem, result, {0.0, 0.0, 0.0}, 0.0, 0.0, 0.0, 0U, 0U, 0U, false};
     limit_cells(&run);
     start_cells(&run);

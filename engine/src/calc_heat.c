@@ -392,6 +392,7 @@ static bool examine_board(CpCalcResult *result, const CpHeatBoard *board)
     ok = (bool)(cp_copper_take(result, (size_t)BOARD_BOTTOM, &board->bottom) && ok);
     ok = (bool)(cp_copper_take(result, (size_t)BOARD_AMBIENT, &board->ambient) && ok);
     ok = (bool)(cp_copper_have_edge(result, &board->edge) && ok);
+    ok = (bool)(cp_copper_have_target(result, board->target) && ok);
     for (uint32_t i = 0U; i < board->sheet_count && ok; ++i) {
         ok = cp_copper_take(result, (size_t)BOARD_THICKNESS, &board->sheets[i].thickness);
         if (i + 1U < board->sheet_count) {
@@ -676,6 +677,13 @@ void cp_heat_joule(CpSheetWork *work, const CpCopperNet *net, const CpHeatBoard 
     warm.temperature = board->ambient;
     warm.heats = true;
     heated.loss_count = 1U; /* There is heat of a current, also before it is known. */
+    cp_copper_start(&warm, &answer->copper);
+    start_heat(&heated, &answer->heat);
+    /* The copper would give its own name to this temperature. */
+    if (!cp_copper_take(&answer->heat.peak, (size_t)BOARD_AMBIENT, &board->ambient)) {
+        withdraw_all(answer, &answer->heat.peak);
+        return;
+    }
     for (uint32_t i = 0U; i < (uint32_t)JOULE_ROUNDS; ++i) {
         answer->rounds = i + 1U;
         if (!solve_both(work, &warm, &heated, answer)) {

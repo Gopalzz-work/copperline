@@ -74,6 +74,38 @@ static void test_small_network(void)
                  && !cp_net_solve(net, current, NULL)), "network: nothing to solve");
 }
 
+/* Parallel links that are much stronger than the way to the ground. The rounding
+ * of their sum must not be a current to the ground. */
+static void test_strong_links(void)
+{
+    static const double sizes[] = {1000.0, 1999.9317, 2030.0447, 580011.6};
+    CpNet *net = &work.net;
+    clear_current();
+    current[0] = 1.0;
+    for (size_t i = 0U; i < sizeof sizes / sizeof sizes[0]; ++i) {
+        const double s = sizes[i];
+        cp_net_clear(net);
+        for (int k = 0; k < 6; ++k) {
+            cp_net_link(net, 0U, 1U, 0.5 * s);
+        }
+        cp_net_link(net, 1U, CP_NET_GROUND, s / 1500.0);
+        check((bool)(cp_net_prepare(net, 2U) && cp_net_solve(net, current, potential)
+                     && close_to(potential[0], (1500.0 + 1.0 / 3.0) / s)),
+              "network: strong links");
+    }
+}
+
+/* The rounding can change a limit a little. More than that is an error. */
+static void test_order(void)
+{
+    check((bool)(cp_sheet_in_order(1.0, 1.0) && cp_sheet_in_order(1.0, 2.0)
+                 && cp_sheet_in_order(1.0, 1.0 - 1e-7) && cp_sheet_in_order(0.0, 0.0)),
+          "limits in the right order");
+    check((bool)(!cp_sheet_in_order(1.0, 1.0 - 1e-5) && !cp_sheet_in_order((double)NAN, 1.0)
+                 && !cp_sheet_in_order(1.0, (double)NAN) && !cp_sheet_in_order(-1.0, 1.0)),
+          "limits in the wrong order");
+}
+
 static void test_network_limits(void)
 {
     CpNet *net = &work.net;
@@ -431,6 +463,8 @@ static void test_small_drawing(void)
 int main(void)
 {
     test_small_network();
+    test_strong_links();
+    test_order();
     test_network_limits();
     test_large_networks();
     test_tree();

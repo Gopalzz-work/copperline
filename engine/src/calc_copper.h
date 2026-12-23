@@ -67,9 +67,9 @@ typedef struct {
     CpCopperRange edge; /* Distance between the drawn and the real edge. Only the
                            high value has an effect, in both directions. At most
                            1 mm. */
-    int32_t window_nm;   /* The density is the mean over the copper in a square of
-                            this size. Use at most the width of the narrowest
-                            copper: a shorter neck looks less dense. */
+    int32_t window_nm;   /* The density is the mean in a square of this size, with
+                            the current as the weight. Use at most the length of
+                            the shortest neck and the distance between tracks. */
     double target;       /* Range of the power to stop at, or 0 for 2 %. */
     uint32_t max_cells;  /* 0 for the largest number. */
     CpSheetPatch *losses; /* Receives the places of the power, or NULL. Their sum
@@ -108,10 +108,15 @@ bool cp_copper_take(CpCalcResult *result, size_t limit, const CpCopperRange *inp
 bool cp_copper_have(CpCalcResult *result, const CpCopperRange *input, const char *name);
 /* The edge tolerance: refuse the result if it is missing or negative. */
 bool cp_copper_have_edge(CpCalcResult *result, const CpCopperRange *edge);
+/* The target for the range of the power: refuse the result if it is negative or
+ * not a number. */
+bool cp_copper_have_target(CpCalcResult *result, double target);
 int32_t cp_copper_edge_nm(const CpCopperRange *edge);
 /* The area of the plating of a drilled hole, in m2. */
 double cp_copper_plating_area(double drill, double plating);
 
+/* Start all results of an answer. They have no reason and no value yet. */
+void cp_copper_start(const CpCopperNet *net, CpCopperAnswer *answer);
 void cp_copper_trace(CpCalcResult *result, const CpCopperTrace *trace);
 void cp_copper_solve(CpSheetWork *work, const CpCopperNet *net, CpCopperAnswer *answer);
 
