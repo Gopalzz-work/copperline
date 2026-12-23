@@ -72,6 +72,8 @@ A check that measures an obligation gets its objects by role:
 
 ## Known limits
 
+The rules read names. If a pin, net or part has a name that the rules do not know, its circuit can be absent from the result, and no sentence says so. So an engineer must compare the list of matches with the schematic. The examples below are not complete.
+
 - **Not recognised:** flyback, forward and SEPIC converters, charge pumps, modules with a built-in inductor, fuses, RS-485 pairs with only the names A and B, and memory lanes with a series resistor in each line.
 - **Protection** counts only if the part is directly on the net of a connector. A part after a filter or resistor is a possible match. So is a varistor between line and neutral, because no rule applies without a ground.
 - **Memories with other names of data lines:** only lines with `DQ` or `D` and a number count. A flash with `SIO0` to `SIO7` gives no lane.
