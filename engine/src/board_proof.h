@@ -1,0 +1,232 @@
+#ifndef COPPERLINE_BOARD_PROOF_H
+#define COPPERLINE_BOARD_PROOF_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "board.h"
+#include "board_drc.h"
+#include "board_proof_copy.h"
+#include "board_rules.h"
+#include "json_pull.h"
+#include "sink.h"
+#include "status.h"
+
+/* The judge of the design rules checks of KiCad. It never says that a check
+ * passed if the check did not run, examined nothing or has an incomplete list.
+ * See docs/board-proof.md. */
+enum {
+    CP_PROOF_MAX_FINDINGS = 3 * CP_DRC_MAX_FINDINGS,
+    CP_PROOF_MAX_PROBLEMS = 4 * CP_DRC_MAX_CHECKS
+};
+
+typedef enum {
+    CP_PROOF_PASS = 0,
+    CP_PROOF_NOT_CHECKED = 1,
+    CP_PROOF_FAIL = 2
+} CpProofVerdict;
+
+/* The project file. */
+typedef struct {
+    /* Two objects can have the clearance 0. */
+    bool zero_clearance;
+    /* A net class has a tuning profile. */
+    bool tuning_profile;
+    /* The same, and the project has a profile for differential pairs. It has one
+     * gap for each layer. */
+    bool pair_profile;
+    /* A net class has a microvia diameter below the minimum of the board. KiCad
+     * then uses the smaller value. */
+    bool small_microvia;
+    CpRulesClasses classes;
+} CpProofProject;
+
+/* The stricter checks that a board needs. See docs/board-proof.md. */
+typedef struct {
+    bool limits;
+    bool strictest;
+    /* The checks whose strictest limit Copperline cannot prove for this board,
+     * also when all reports are complete. */
+    bool open[CP_DRC_MAX_CHECKS];
+    /* A profile replaces the width and clearance limits of a class. KiCad turns
+     * these limits off when the check of the profiles is ignored. */
+    bool tuning_profile;
+} CpProofNeeds;
+
+/* The reports of one board. limits and strictest are NULL if they did not
+ * run. */
+typedef struct {
+    const CpDrcReport *saved;
+    const CpDrcReport *limits;
+    const CpDrcReport *strictest;
+    CpProofNeeds needs;
+} CpProofReports;
+
+/* The number of objects on the board. */
+typedef struct {
+    size_t tracks;
+    size_t vias;
+    size_t pads;
+    size_t zones;
+    size_t footprints;
+    size_t others;
+    /* Vias and pads with a hole, and those of them with copper. */
+    size_t holes;
+    size_t plated;
+    /* Pads with copper, and filled areas. */
+    size_t copper_pads;
+    size_t fills;
+} CpProofObjects;
+
+typedef struct {
+    /* The file names in the result, without a directory. rules is "" if the
+     * board has no custom rules. */
+    const char *board_name;
+    const char *rules_name;
+    const char *version;
+    CpProofReports reports;
+    const CpRules *rules;
+    const CpRulesFacts *facts;
+    /* The facts of the board that KiCad saved after it filled the zones. */
+    const CpProofCopyFacts *copy;
+    CpProofObjects objects;
+    CpProofProject project;
+    /* An earlier state of the board, or saved is NULL. It has an effect on the
+     * comparison only, not on the verdict. */
+    CpProofReports baseline;
+} CpProofInput;
+
+typedef enum {
+    CP_PROOF_NO_COMPARISON = 0,
+    CP_PROOF_SAME = 1,
+    /* The same check and objects, with another text, for example another
+     * distance. */
+    CP_PROOF_CHANGED = 2,
+    CP_PROOF_NEW = 3,
+    CP_PROOF_RESOLVED = 4,
+    /* One of the two lists is not complete. */
+    CP_PROOF_UNKNOWN = 5
+} CpProofChange;
+
+typedef struct {
+    const CpDrcReport *report;
+    const CpDrcFinding *finding;
+    /* Only a stricter check found it: a weaker rule, a local clearance or a
+     * severity hides it in KiCad. */
+    bool hidden;
+    CpProofChange change;
+} CpProofFinding;
+
+typedef struct {
+    CpProofFinding items[CP_PROOF_MAX_FINDINGS];
+    size_t count;
+} CpProofList;
+
+typedef enum {
+    CP_PROOF_CHECK_PASSED = 0,
+    CP_PROOF_CHECK_WARNED = 1,
+    CP_PROOF_CHECK_FAILED = 2,
+    CP_PROOF_CHECK_IGNORED = 3,
+    CP_PROOF_CHECK_NO_OBJECTS = 4,
+    /* No custom rule starts this check. */
+    CP_PROOF_CHECK_NO_RULE = 5,
+    /* KiCad found nothing and does not say if it examined an object. */
+    CP_PROOF_CHECK_UNPROVEN = 6,
+    CP_PROOF_CHECK_NOT_CHECKED = 7
+} CpProofCheckState;
+
+typedef enum {
+    CP_PROOF_RULES_NOT_LOADED = 0,
+    CP_PROOF_MANDATORY_IGNORED,
+    CP_PROOF_VIOLATIONS,
+    CP_PROOF_EXCLUDED,
+    CP_PROOF_HIDDEN,
+    CP_PROOF_LIST_CUT,
+    CP_PROOF_NOTHING_TO_CHECK,
+    CP_PROOF_PARITY_NOT_RUN,
+    CP_PROOF_RULES_NOT_UNDERSTOOD,
+    CP_PROOF_RULE_ORDER,
+    CP_PROOF_STRICTER_NOT_RUN,
+    CP_PROOF_STRICTER_NOT_LOADED,
+    CP_PROOF_FILLS_NOT_COPIED,
+    CP_PROOF_ZONE_RULES,
+    CP_PROOF_ZERO_CLEARANCE,
+    CP_PROOF_TUNING_PROFILE,
+    CP_PROOF_CLASS_PRIORITY,
+    CP_PROOF_MICROVIA_SIZE,
+    CP_PROOF_PAIR_CLEARANCE,
+    CP_PROOF_UNKNOWN_CHECK
+} CpProofCode;
+
+/* One reason against a pass. subject is a check key, a constraint type, a file
+ * name or "". count and limit are 0 if they have no meaning. */
+typedef struct {
+    CpProofCode code;
+    CpProofVerdict verdict;
+    const char *subject;
+    size_t count;
+    size_t limit;
+} CpProofProblem;
+
+typedef struct {
+    CpProofVerdict verdict;
+    CpProofProblem problems[CP_PROOF_MAX_PROBLEMS];
+    size_t problem_count;
+    /* For each check of the saved report. */
+    CpProofCheckState states[CP_DRC_MAX_CHECKS];
+    size_t check_count;
+    CpProofList findings;
+    /* The findings of the earlier state, when there is one. */
+    CpProofList earlier;
+    size_t changes[CP_PROOF_UNKNOWN + 1];
+    bool compared;
+    /* False if one part of the comparison is not known. */
+    bool comparison_complete;
+    size_t order[CP_PROOF_MAX_FINDINGS];
+    CpProofFinding scratch[CP_PROOF_MAX_FINDINGS];
+} CpProofResult;
+
+/* copy has the facts of the board that KiCad saved after it filled the zones. */
+CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
+                            const CpProofCopyFacts *copy,
+                            const CpProofProject *project);
+/* The check of the tuning profiles. Its severity is that of their rules. */
+#define CP_PROOF_TUNING_CHECK "tuning_profile_track_geometries"
+/* The constraint type of the gap in a differential pair. */
+#define CP_PROOF_PAIR_GAP "diff_pair_gap"
+/* Count the objects of a board that cp_board_read accepted. */
+CpProofObjects cp_proof_objects(const CpBoardInfo *info,
+                                const CpProofCopyFacts *copy);
+/* Read the project file (.kicad_pro). */
+bool cp_proof_project_read(const char *text, size_t len, CpJsonPull *pull,
+                           CpProofProject *project, CpError *error);
+void cp_proof_judge(const CpProofInput *input, CpProofResult *result);
+/* The name of a code in the JSON result, for example "list_cut". */
+const char *cp_proof_code_name(CpProofCode code);
+
+/* The parts of the judge. */
+
+/* A clearance rule does not match the copies of the filled areas. */
+bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy);
+/* A net has two net classes, and KiCad uses the smaller limit, or Copperline
+ * cannot test this. limits can be NULL. */
+bool cp_proof_class_priority(const CpProofProject *project,
+                             const CpDrcReport *limits);
+/* KiCad turned the limits of the tuning profiles off. */
+bool cp_proof_profile_off(const CpDrcReport *report);
+
+/* Collect the findings of all reports without the canary, sorted by check and
+ * objects. */
+void cp_proof_collect(const CpProofReports *reports, CpProofList *list,
+                      CpProofResult *work);
+/* Compare the findings with the earlier state. */
+void cp_proof_compare(const CpProofInput *input, CpProofResult *result);
+/* True for a check that KiCad does together with "clearance". */
+bool cp_proof_with_clearance(const char *key);
+/* True when all needed reports are complete for this check. */
+bool cp_proof_complete(const CpProofReports *reports, const char *key);
+
+/* Write the result as copperline.board-proof.v1. */
+bool cp_proof_write(const CpProofInput *input, const CpProofResult *result,
+                    CpSink *sink);
+
+#endif

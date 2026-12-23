@@ -1,0 +1,54 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.1,
+        "min_track_width": 0.1
+      },
+      "rule_severities": {},
+      "drc_exclusions": []
+    }
+  },
+  "meta": {
+    "filename": "proof.kicad_pro",
+    "version": 3
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "microvia_diameter": 0.3,
+        "track_width": 0.25,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "priority": 2147483647
+      },
+      {
+        "name": "HV",
+        "clearance": 1.0,
+        "track_width": 0.25,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "priority": 0
+      }
+    ],
+    "meta": {
+      "version": 5
+    },
+    "netclass_patterns": [
+      {
+        "netclass": "HV",
+        "pattern": "IN"
+      }
+    ]
+  },
+  "sheets": [
+    [
+      "44444444-0000-4000-8000-000000000001",
+      "Root"
+    ]
+  ],
+  "text_variables": {}
+}

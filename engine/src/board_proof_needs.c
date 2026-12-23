@@ -1,0 +1,133 @@
+#include "board_proof.h"
+#include "text.h"
+
+/* The checks that use the limits of each constraint type. */
+static const struct {
+    const char *type;
+    const char *check;
+} uses[] = {
+    {"clearance", "clearance"}, {"physical_clearance", "clearance"},
+    {"hole_clearance", "hole_clearance"},
+    {"physical_hole_clearance", "hole_clearance"}, {"creepage", "creepage"},
+    {"edge_clearance", "copper_edge_clearance"},
+    {"hole_size", "drill_out_of_range"},
+    {"hole_size", "microvia_drill_out_of_range"}, {"hole_to_hole", "hole_to_hole"},
+    {"courtyard_clearance", "courtyards_overlap"},
+    {"courtyard_clearance", "pth_inside_courtyard"},
+    {"courtyard_clearance", "npth_inside_courtyard"},
+    {"silk_clearance", "silk_over_copper"}, {"silk_clearance", "silk_edge_clearance"},
+    {"silk_clearance", "silk_overlap"}, {"text_height", "text_height"},
+    {"text_thickness", "text_thickness"}, {"track_width", "track_width"},
+    {"track_angle", "track_angle"}, {"track_segment_length", "track_segment_length"},
+    {"connection_width", "connection_width"}, {"annular_width", "annular_width"},
+    {"via_diameter", "via_diameter"}, {"via_dangling", "via_dangling"},
+    {"min_resolved_spokes", "starved_thermal"},
+    {"solder_mask_sliver", "solder_mask_bridge"},
+    {"bridged_mask", "solder_mask_bridge"}, {"length", "length_out_of_range"},
+    {"skew", "skew_out_of_range"}, {"via_count", "too_many_vias"},
+    {"diff_pair_gap", "diff_pair_gap_out_of_range"},
+    {"diff_pair_uncoupled", "diff_pair_uncoupled_length_too_long"},
+    {"disallow", "items_not_allowed"}, {"assertion", "assertion_failure"}
+};
+
+bool cp_proof_zone_rules(const CpRulesFacts *facts, const CpProofCopyFacts *copy)
+{
+    return (bool)(facts->of_zones && facts->weaker && copy->fills > 1U);
+}
+
+bool cp_proof_class_priority(const CpProofProject *project,
+                             const CpDrcReport *limits)
+{
+    return (bool)(cp_rules_classes_use(&project->classes) == CP_RULES_CLASSES_UNKNOWN
+                  || (limits != NULL && limits->classes_fired));
+}
+
+bool cp_proof_profile_off(const CpDrcReport *report)
+{
+    return report->ignored[cp_drc_check_find(CP_PROOF_TUNING_CHECK)];
+}
+
+/* Mark the checks of one constraint type. */
+static void open_type(CpProofNeeds *needs, const char *type)
+{
+    for (size_t i = 0U; i < sizeof uses / sizeof uses[0]; ++i) {
+        if (cp_text_is(type, uses[i].type)) {
+            needs->open[cp_drc_check_find(uses[i].check)] = true;
+        }
+    }
+}
+
+/* Without the rules, each check that a rule can change is open. */
+static void open_checks(CpProofNeeds *needs, bool all)
+{
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        const CpDrcCheck *check = cp_drc_check_at(i);
+        needs->open[i] = (bool)(all && (check == NULL
+                                        || check->rule != CP_DRC_RULE_NONE));
+    }
+}
+
+CpProofNeeds cp_proof_needs(const CpRules *rules, const CpRulesFacts *facts,
+                            const CpProofCopyFacts *copy,
+                            const CpProofProject *project)
+{
+    const bool overrides = (bool)(copy->overrides > 0U);
+    CpProofNeeds needs;
+    needs.tuning_profile = project->tuning_profile;
+    needs.limits = (bool)(rules->understood
+        && (cp_rules_classes_use(&project->classes) == CP_RULES_CLASSES_TEST
+            || facts->limits || facts->weaker || overrides || copy->fills > 1U));
+    needs.strictest = (bool)(rules->understood
+        && (facts->weaker || (facts->limits && (overrides || copy->fills > 1U))));
+    open_checks(&needs, (bool)!rules->understood);
+    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
+        if (facts->unordered[i]) {
+            open_type(&needs, cp_rules_type_name(i));
+        }
+    }
+    if (project->zero_clearance || copy->other_fills > 0U
+        || cp_proof_zone_rules(facts, copy)) {
+        open_type(&needs, "clearance");
+    }
+    if (cp_proof_class_priority(project, NULL)) {
+        open_type(&needs, "clearance");
+        open_type(&needs, "via_diameter");
+        open_type(&needs, "track_width");
+        open_type(&needs, CP_PROOF_PAIR_GAP);
+    }
+    if (project->small_microvia && copy->microvias > 0U) {
+        open_type(&needs, "via_diameter");
+    }
+    if (project->pair_profile) {
+        open_type(&needs, CP_PROOF_PAIR_GAP);
+    }
+    return needs;
+}
+
+CpProofObjects cp_proof_objects(const CpBoardInfo *info,
+                                const CpProofCopyFacts *copy)
+{
+    CpProofObjects objects = {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U};
+    const size_t count = info->format == NULL ? 0U : info->format->count_total;
+    for (size_t i = 0U; i < count; ++i) {
+        const char *name = info->format->count_names[i];
+        size_t *target = &objects.others;
+        if (cp_text_is(name, "segment") || cp_text_is(name, "arc")) {
+            target = &objects.tracks;
+        } else if (cp_text_is(name, "via")) {
+            target = &objects.vias;
+        } else if (cp_text_is(name, "pad")) {
+            target = &objects.pads;
+        } else if (cp_text_is(name, "zone")) {
+            target = &objects.zones;
+        } else if (cp_text_is(name, "footprint")) {
+            target = &objects.footprints;
+        }
+        *target += info->counts[i];
+    }
+    objects.holes = objects.vias + copy->plain_holes + copy->plated_holes;
+    objects.plated = objects.vias + copy->plated_holes;
+    objects.copper_pads = copy->copper_pads;
+    objects.fills = copy->fills + copy->other_fills;
+    return objects;
+}

@@ -1,0 +1,416 @@
+#include <string.h>
+#include "board_drc.h"
+#include "board_lex.h"
+#include "board_proof_copy.h"
+#include "board_rules.h"
+#include "board_workspace.h"
+#include "text.h"
+
+enum {
+    /* A clearance of a pad is the fourth level. */
+    LEVELS = 5
+};
+
+typedef enum {
+    NODE_OTHER = 0,
+    NODE_BOARD,
+    NODE_FOOTPRINT,
+    NODE_PAD,
+    NODE_ZONE,
+    NODE_FILL,
+    NODE_CLEARANCE,
+    NODE_NET,
+    NODE_UUID,
+    NODE_LAYER,
+    NODE_POINTS,
+    NODE_LAYERS,
+    NODE_VIA
+} Node;
+
+typedef struct {
+    size_t start;
+    size_t len;
+} Span;
+
+/* A walk over the lists of a board. Each step ends a list. */
+typedef struct {
+    CpBoardLexer lexer;
+    CpBoardToken token;
+    size_t depth;
+    Node nodes[LEVELS];
+    size_t starts[LEVELS];
+    /* The list that ended. level 1 is the board. */
+    size_t level;
+    Node node;
+    Node parent;
+    Span span;
+} Walk;
+
+static bool span_is(const char *text, Span span, const char *word)
+{
+    const size_t len = strlen(word);
+    return (bool)(span.len == len && memcmp(text + span.start, word, len) == 0);
+}
+
+static Node find_node(const char *text, Span name)
+{
+    static const struct {
+        const char *name;
+        Node node;
+    } names[] = {{"kicad_pcb", NODE_BOARD}, {"footprint", NODE_FOOTPRINT},
+                 {"pad", NODE_PAD}, {"zone", NODE_ZONE},
+                 {"filled_polygon", NODE_FILL}, {"clearance", NODE_CLEARANCE},
+                 {"net", NODE_NET}, {"uuid", NODE_UUID}, {"layer", NODE_LAYER},
+                 {"pts", NODE_POINTS}, {"layers", NODE_LAYERS},
+                 {"via", NODE_VIA}};
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (span_is(text, name, names[i].name)) {
+            return names[i].node;
+        }
+    }
+    return NODE_OTHER;
+}
+
+static void open_list(Walk *w)
+{
+    const size_t start = w->token.start;
+    if (w->depth < (size_t)LEVELS) {
+        CpBoardLexer ahead = w->lexer;
+        CpBoardToken name;
+        cp_board_lex_next(&ahead, &name);
+        const Span span = {name.start, name.kind == CP_BOARD_SYMBOL ? name.len : 0U};
+        w->nodes[w->depth] = find_node(w->lexer.text, span);
+        w->starts[w->depth] = start;
+    }
+    w->depth++;
+}
+
+/* Return true if the walk keeps the start of the list that ends. */
+static bool close_list(Walk *w)
+{
+    w->depth--;
+    if (w->depth >= (size_t)LEVELS) {
+        return false;
+    }
+    w->level = w->depth + 1U;
+    w->node = w->nodes[w->depth];
+    w->parent = w->depth == 0U ? NODE_OTHER : w->nodes[w->depth - 1U];
+    w->span.start = w->starts[w->depth];
+    w->span.len = w->token.start + 1U - w->span.start;
+    return true;
+}
+
+/* Return false at the end of the text and after an error. */
+static bool next_list(Walk *w)
+{
+    for (size_t i = 0U; i <= w->lexer.len; ++i) {
+        cp_board_lex_next(&w->lexer, &w->token);
+        if (w->token.kind == CP_BOARD_END || w->token.kind == CP_BOARD_BAD
+            || (w->token.kind == CP_BOARD_CLOSE && w->depth == 0U)) {
+            return false;
+        }
+        if (w->token.kind == CP_BOARD_OPEN) {
+            open_list(w);
+        } else if (w->token.kind == CP_BOARD_CLOSE && close_list(w)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void begin_walk(Walk *w, const char *text, size_t len)
+{
+    static const Walk none = {0};
+    *w = none;
+    cp_board_lex_init(&w->lexer, text, len);
+}
+
+/* The walk must end at the end of the text, after one complete board. */
+static bool complete(const Walk *w, bool board, CpError *error)
+{
+    if (w->token.kind == CP_BOARD_END && w->depth == 0U && board) {
+        return true;
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "invalid_board",
+        "The board text is not one complete KiCad board.",
+        "Open and save the board in KiCad.");
+    return false;
+}
+
+static bool is_board(const Walk *w)
+{
+    return (bool)(w->level == 1U && w->node == NODE_BOARD);
+}
+
+static bool is_override(const Walk *w)
+{
+    return (bool)(w->node == NODE_CLEARANCE
+                  && ((w->level == 3U && w->parent == NODE_FOOTPRINT)
+                      || (w->level == 4U && w->parent == NODE_PAD
+                          && w->nodes[1] == NODE_FOOTPRINT)));
+}
+
+bool cp_proof_names_free(const char *text, size_t len, CpError *error)
+{
+    /* The last two digits of the UUID are different for the texts of the
+     * canary. */
+    if (!cp_rules_text_has(text, len, CP_DRC_CANARY_NAME,
+                           sizeof CP_DRC_CANARY_NAME - 1U)
+        && !cp_rules_text_has(text, len, CP_DRC_CANARY_UUID,
+                              sizeof CP_DRC_CANARY_UUID - 3U)) {
+        return true;
+    }
+    cp_error_set(error, CP_STATUS_INPUT, "invalid_input", "canary_name_used",
+        "The board or its rules use the name \"" CP_DRC_CANARY_NAME
+        "\" or the UUID of the test footprint.",
+        "Remove this object. Possibly the file is a test copy of Copperline.");
+    return false;
+}
+
+/* A pad can have only solder paste or solder mask. Its layers list ends before
+ * the pad. */
+static bool has_copper(const Walk *w)
+{
+    return (bool)(w->node == NODE_LAYERS && w->level == 4U
+                  && w->parent == NODE_PAD && w->nodes[1] == NODE_FOOTPRINT
+                  && cp_rules_text_has(w->lexer.text + w->span.start, w->span.len,
+                                       ".cu", 3U));
+}
+
+/* Count a pad: (pad "" np_thru_hole ...) has a hole without copper. */
+static void count_pad(const Walk *w, bool *copper, CpProofCopyFacts *facts)
+{
+    CpBoardLexer lexer;
+    CpBoardToken token;
+    if (w->node != NODE_PAD || w->level != 3U || w->parent != NODE_FOOTPRINT) {
+        *copper = (bool)(*copper || has_copper(w));
+        return;
+    }
+    cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
+    for (size_t i = 0U; i < 4U; ++i) {
+        cp_board_lex_next(&lexer, &token);
+    }
+    const Span type = {w->span.start + token.start, token.len};
+    const bool plain = span_is(w->lexer.text, type, "np_thru_hole");
+    facts->plain_holes += plain ? 1U : 0U;
+    facts->copper_pads += *copper && !plain ? 1U : 0U;
+    *copper = false;
+    facts->plated_holes += span_is(w->lexer.text, type, "thru_hole") ? 1U : 0U;
+}
+
+/* (via micro ...) */
+static bool is_microvia(const Walk *w)
+{
+    CpBoardLexer lexer;
+    CpBoardToken token;
+    if (w->node != NODE_VIA || w->level != 2U) {
+        return false;
+    }
+    cp_board_lex_init(&lexer, w->lexer.text + w->span.start, w->span.len);
+    for (size_t i = 0U; i < 3U; ++i) {
+        cp_board_lex_next(&lexer, &token);
+    }
+    const Span type = {w->span.start + token.start, token.len};
+    return span_is(w->lexer.text, type, "micro");
+}
+
+bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
+                   CpError *error)
+{
+    Walk w;
+    bool board = false;
+    bool copper = false;
+    cp_error_clear(error);
+    facts->overrides = 0U;
+    facts->fills = 0U;
+    facts->other_fills = 0U;
+    facts->plain_holes = 0U;
+    facts->plated_holes = 0U;
+    facts->copper_pads = 0U;
+    facts->microvias = 0U;
+    begin_walk(&w, text, len);
+    while (next_list(&w)) {
+        board = (bool)(board || is_board(&w));
+        facts->overrides += is_override(&w) ? 1U : 0U;
+        count_pad(&w, &copper, facts);
+        facts->microvias += is_microvia(&w) ? 1U : 0U;
+        if (w.node == NODE_FILL && w.parent == NODE_ZONE) {
+            facts->fills += w.level == 3U ? 1U : 0U;
+            facts->other_fills += w.level == 3U ? 0U : 1U;
+        }
+    }
+    return complete(&w, board, error);
+}
+
+/* Canary */
+
+static void put_property(CpSink *sink, const char *name, const char *value,
+                         const char *digit)
+{
+    cp_sink_text(sink, "\t\t(property \"");
+    cp_sink_text(sink, name);
+    cp_sink_text(sink, "\" \"");
+    cp_sink_text(sink, value);
+    cp_sink_text(sink, "\" (at 0 0) (layer \"F.Cu\") (hide yes) (uuid \"");
+    cp_sink_bytes(sink, CP_DRC_CANARY_UUID, sizeof CP_DRC_CANARY_UUID - 2U);
+    cp_sink_text(sink, digit);
+    cp_sink_text(sink,
+        "\") (effects (font (size 1 1) (thickness 0.15))))\n");
+}
+
+/* The footprint has no pad and no shape, so it changes no other check. */
+static void put_canary(CpSink *sink)
+{
+    cp_sink_text(sink, "\n\t(footprint \"" CP_DRC_CANARY_NAME
+        "\" (layer \"F.Cu\") (uuid \"" CP_DRC_CANARY_UUID "\") (at 0 0)\n");
+    put_property(sink, "Reference", CP_DRC_CANARY_NAME, "a");
+    put_property(sink, "Value", "", "b");
+    put_property(sink, "Datasheet", "", "c");
+    put_property(sink, "Description", "", "d");
+    cp_sink_text(sink, "\t)\n");
+}
+
+bool cp_proof_copy_canary(const char *text, size_t len, CpSink *sink,
+                          CpError *error)
+{
+    Walk w;
+    size_t end = 0U;
+    cp_error_clear(error);
+    begin_walk(&w, text, len);
+    while (next_list(&w)) {
+        end = is_board(&w) ? w.token.start : end;
+    }
+    if (!complete(&w, (bool)(end != 0U), error)) {
+        return false;
+    }
+    cp_sink_bytes(sink, text, end);
+    put_canary(sink);
+    cp_sink_bytes(sink, text + end, len - end);
+    return true;
+}
+
+/* Copies of the filled areas */
+
+typedef struct {
+    Span net;
+    Span uuid;
+    Span layer;
+    Span points;
+} Fill;
+
+/* A zone without a UUID is a teardrop. */
+static void put_uuid(const char *text, const Fill *fill, CpSink *sink)
+{
+    static const char hex[] = "0123456789abcdef";
+    uint64_t hash = cp_board_hash_start();
+    if (fill->uuid.len > 0U) {
+        cp_sink_bytes(sink, text + fill->uuid.start, fill->uuid.len);
+        return;
+    }
+    cp_hash_fnv1a_update(&hash, (const unsigned char *)text + fill->points.start,
+                         fill->points.len);
+    cp_sink_text(sink, "(uuid \"" CP_DRC_COPY_UUID);
+    for (unsigned i = 0U; i < 16U; ++i) {
+        if (i == 4U) {
+            cp_sink_char(sink, '-');
+        }
+        cp_sink_char(sink, hex[(hash >> (60U - 4U * i)) & 15U]);
+    }
+    cp_sink_text(sink, "\")");
+}
+
+static bool put_fill(const char *text, const Fill *fill, CpSink *sink)
+{
+    if (fill->layer.len == 0U || fill->points.len == 0U) {
+        return false;
+    }
+    cp_sink_text(sink, "\t(gr_poly ");
+    cp_sink_bytes(sink, text + fill->points.start, fill->points.len);
+    cp_sink_text(sink, "\n(stroke (width 0) (type solid)) (fill yes) ");
+    cp_sink_bytes(sink, text + fill->layer.start, fill->layer.len);
+    cp_sink_char(sink, ' ');
+    cp_sink_bytes(sink, text + fill->net.start, fill->net.len);
+    cp_sink_char(sink, ' ');
+    put_uuid(text, fill, sink);
+    cp_sink_text(sink, ")\n");
+    return true;
+}
+
+/* Keep one part of a filled area. */
+static void keep_area_part(const Walk *w, Fill *fill)
+{
+    if (w->node == NODE_LAYER) {
+        fill->layer = w->span;
+    } else if (w->node == NODE_POINTS) {
+        fill->points = w->span;
+    }
+}
+
+/* Keep one part of a zone, or write its filled area. Return false for an area
+ * with an unknown form. */
+static bool keep_zone_part(const Walk *w, Fill *fill, CpSink *sink)
+{
+    static const Span none = {0U, 0U};
+    bool good = true;
+    if (w->node == NODE_NET) {
+        fill->net = w->span;
+    } else if (w->node == NODE_UUID) {
+        fill->uuid = w->span;
+    } else if (w->node == NODE_FILL) {
+        good = put_fill(w->lexer.text, fill, sink);
+        fill->layer = none;
+        fill->points = none;
+    }
+    return good;
+}
+
+/* KiCad writes the net and the UUID of a zone before its filled areas. */
+static bool put_fills(const char *text, size_t len, CpSink *sink)
+{
+    static const Fill none = {{0U, 0U}, {0U, 0U}, {0U, 0U}, {0U, 0U}};
+    Fill fill = none;
+    bool good = true;
+    Walk w;
+    begin_walk(&w, text, len);
+    while (next_list(&w)) {
+        if (w.level == 2U) {
+            fill = none;
+        } else if (w.level == 3U && w.parent == NODE_ZONE) {
+            good = (bool)(keep_zone_part(&w, &fill, sink) && good);
+        } else if (w.level == 4U && w.parent == NODE_FILL
+                   && w.nodes[1] == NODE_ZONE) {
+            keep_area_part(&w, &fill);
+        }
+    }
+    return good;
+}
+
+bool cp_proof_copy_limits(const char *text, size_t len, CpSink *sink,
+                          CpError *error)
+{
+    Walk w;
+    size_t copied = 0U;
+    bool board = false;
+    bool fills = true;
+    cp_error_clear(error);
+    begin_walk(&w, text, len);
+    while (next_list(&w)) {
+        if (is_override(&w)) {
+            cp_sink_bytes(sink, text + copied, w.span.start - copied);
+            copied = w.span.start + w.span.len;
+        } else if (is_board(&w)) {
+            cp_sink_bytes(sink, text + copied, w.token.start - copied);
+            copied = w.token.start;
+            cp_sink_char(sink, '\n');
+            fills = put_fills(text, len, sink);
+            board = true;
+        }
+    }
+    cp_sink_bytes(sink, text + copied, len - copied);
+    if (complete(&w, board, error) && !fills) {
+        cp_error_set(error, CP_STATUS_TOOL, "external_tool_failure",
+            "zone_form", "A filled area in the board that KiCad saved has an unknown form.",
+            "Use a tested KiCad release.");
+    }
+    return (bool)(error->status == CP_STATUS_OK);
+}

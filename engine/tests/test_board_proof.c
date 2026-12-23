@@ -1,0 +1,1677 @@
+/* Unit tests for the design rules proof. They use written reports, so they do
+ * not need KiCad.
+ * Usage: copperline-board-proof-tests */
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/board_drc.h"
+#include "../src/board_proof.h"
+#include "../src/board_proof_copy.h"
+#include "../src/board_rules.h"
+#include "../src/text.h"
+
+enum { TEXT_CAP = 1048576, OUT_CAP = 4194304, MUTATIONS = 20000 };
+
+typedef struct {
+    char text[TEXT_CAP];
+    size_t len;
+    CpDrcReport report;
+} Sample;
+
+#define RULE(name, body) "(rule " name " " body ")\n"
+#define V "(version 1)\n"
+
+static int failures = 0;
+static Sample saved;
+static Sample limits;
+static Sample strictest;
+static Sample earlier;
+static Sample earlier_limits;
+static CpDrcWork work;
+static CpRules rules;
+static CpRulesFacts facts;
+static CpRulesWork rules_work;
+static CpProofCopyFacts copy;
+static CpProofProject project;
+static CpProofInput input;
+static CpProofResult result;
+static CpError error;
+static char out[OUT_CAP];
+static char scratch[TEXT_CAP];
+
+static void check(bool ok, const char *label)
+{
+    if (!ok) {
+        failures++;
+        printf("FAIL %s (reason %s: %s)\n", label, error.reason, error.message);
+    }
+}
+
+static void check_count(size_t got, size_t expected, const char *label)
+{
+    if (got != expected) {
+        failures++;
+        printf("FAIL %s: %zu, expected %zu\n", label, got, expected);
+    }
+}
+
+/* Reports */
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 2, 3)))
+#endif
+static void add(Sample *s, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int written = vsnprintf(s->text + s->len, TEXT_CAP - s->len, format, args);
+    va_end(args);
+    check(written >= 0 && (size_t)written < TEXT_CAP - s->len, "sample size");
+    s->len += written < 0 ? 0U : (size_t)written;
+}
+
+static const char *ignored_list = "";
+
+static void begin(Sample *s)
+{
+    s->len = 0U;
+    add(s, "{\"$schema\":\"https://schemas.kicad.org/drc.v1.json\","
+        "\"coordinate_units\":\"mm\",\"date\":\"2026-01-01T00:00:00\","
+        "\"ignored_checks\":[%s],"
+        "\"included_severities\":[\"error\",\"warning\",\"exclusion\"],"
+        "\"kicad_version\":\"10.0.9\",\"source\":\"a.kicad_pcb\",\"violations\":[",
+        ignored_list);
+}
+
+/* The test footprint of Copperline. */
+static void add_rule_canary(Sample *s)
+{
+    add(s, "{\"type\":\"assertion_failure\",\"severity\":\"error\",\"description\":"
+        "\"Assertion failure (rule '" CP_DRC_CANARY_NAME "')\",\"items\":["
+        "{\"description\":\"Footprint\",\"pos\":{\"x\":0,\"y\":0},\"uuid\":\""
+        CP_DRC_CANARY_UUID "\"}]}");
+}
+
+/* Two objects with the last digits a and b. */
+static void add_level(Sample *s, const char *type, const char *severity, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *more, unsigned a, unsigned b)
+{
+    add(s, ",{\"type\":\"%s\",\"severity\":\"%s\",%s\"description\":"
+        "\"%s\",\"items\":[{\"description\":\"A\",\"pos\":{\"x\":1.5,\"y\":-2},"
+        "\"uuid\":\"11111111-0000-4000-8000-%012u\"},{\"description\":\"B\","
+        "\"pos\":{\"x\":3,\"y\":4},\"uuid\":\"11111111-0000-4000-8000-%012u\"}]}",
+        type, severity, more, type, a, b);
+}
+
+static void add_pair(Sample *s, const char *type, const char *more, unsigned a, // NOLINT(bugprone-easily-swappable-parameters)
+                     unsigned b)
+{
+    add_level(s, type, "error", more, a, b);
+}
+
+static void finish(Sample *s, const char *nets, bool parity)
+{
+    add(s, "],\"unconnected_items\":[%s],\"schematic_parity\":[%s]}", nets,
+        parity ? "{\"type\":\"extra_footprint\",\"severity\":\"warning\","
+                 "\"description\":\"Extra footprint\",\"items\":[{\"description\":"
+                 "\"Footprint\",\"pos\":{\"x\":0,\"y\":0},\"uuid\":\""
+                 CP_DRC_CANARY_UUID "\"}]}" : "");
+}
+
+static bool read(Sample *s)
+{
+    static const CpDrcExpected expected = {"a.kicad_pcb", "10.0.9"};
+    return cp_drc_read(s->text, s->len, &expected, &s->report, &work, &error);
+}
+
+static void clean(Sample *s)
+{
+    begin(s);
+    add_rule_canary(s);
+    finish(s, "", true);
+    check(read(s), "clean report");
+}
+
+static void one_pair(Sample *s, const char *type, const char *more, unsigned a, // NOLINT(bugprone-easily-swappable-parameters)
+                     unsigned b)
+{
+    begin(s);
+    add_rule_canary(s);
+    add_pair(s, type, more, a, b);
+    finish(s, "", true);
+    check(read(s), type);
+}
+
+static void one_level(Sample *s, const char *type, const char *severity, // NOLINT(bugprone-easily-swappable-parameters)
+                      const char *more)
+{
+    begin(s);
+    add_rule_canary(s);
+    add_level(s, type, severity, more, 1U, 2U);
+    finish(s, "", true);
+    check(read(s), type);
+}
+
+/* Judge */
+
+static void set_rules(const char *text)
+{
+    check(cp_rules_read(text, strlen(text), &rules, &error), "read rules");
+    cp_rules_facts(&rules, &facts);
+}
+
+static void reset(void)
+{
+    ignored_list = "";
+    (void)memset(&input, 0, sizeof input);
+    (void)memset(&copy, 0, sizeof copy);
+    (void)memset(&project, 0, sizeof project);
+    set_rules("");
+    input.board_name = "a.kicad_pcb";
+    input.rules_name = "a.kicad_dru";
+    input.version = "10.0.9";
+    input.rules = &rules;
+    input.facts = &facts;
+    input.copy = &copy;
+    input.objects.tracks = 5U;
+    input.objects.pads = 2U;
+    input.objects.copper_pads = 2U;
+    input.objects.footprints = 1U;
+    input.reports.saved = &saved.report;
+    clean(&saved);
+}
+
+static const CpProofProblem *problem(CpProofCode code, const char *subject)
+{
+    for (size_t i = 0U; i < result.problem_count; ++i) {
+        if (result.problems[i].code == code
+            && (subject == NULL || cp_text_is(result.problems[i].subject, subject))) {
+            return &result.problems[i];
+        }
+    }
+    return NULL;
+}
+
+/* Judge the present rules, copy and project, as if the stricter checks found
+ * nothing. */
+static void judge_needs(void)
+{
+    input.reports.needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    input.project = project;
+    clean(&limits);
+    clean(&strictest);
+    input.reports.limits = input.reports.needs.limits ? &limits.report : NULL;
+    input.reports.strictest = input.reports.needs.strictest ? &strictest.report : NULL;
+    cp_proof_judge(&input, &result);
+}
+
+static CpProofCheckState state(const char *key)
+{
+    return result.states[cp_drc_check_find(key)];
+}
+
+static void expect(CpProofVerdict verdict, CpProofCode code, const char *subject,
+                   const char *label)
+{
+    cp_proof_judge(&input, &result);
+    check(result.verdict == verdict, label);
+    check(problem(code, subject) != NULL, label);
+}
+
+static void test_reader(void)
+{
+    static const char *const wrong[][2] = {
+        {"a.kicad_pcb", "drc_other_source"}, {"10.0.9", "drc_other_release"},
+        {"\"mm\"", "drc_schema"}, {"drc.v1", "drc_schema"},
+        {"exclusion\"]", "drc_partial"}, {"\"date\"", "drc_schema"},
+        {"\"severity\":\"error\"", "drc_invalid"}, {"\"items\"", "drc_invalid"},
+        {"\"y\"", "drc_invalid"}, {"4000", "drc_invalid"},
+        {"schematic_parity", "drc_schema"}, {"unconnected_items", "drc_schema"}};
+    reset();
+    one_pair(&saved, "clearance", "", 2U, 1U);
+    check_count(saved.report.count, 3U, "findings");
+    check(saved.report.rule_fired && saved.report.parity_fired, "canary found");
+    /* Change one character of each part. */
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        one_pair(&saved, "clearance", "", 2U, 1U);
+        char *at = strstr(saved.text, wrong[i][0]);
+        check(at != NULL, wrong[i][0]);
+        if (at != NULL) {
+            at[1] = '~';
+        }
+        check(!read(&saved) && cp_text_is(error.reason, wrong[i][1]), wrong[i][0]);
+    }
+}
+
+/* A new member can change the meaning of a finding. */
+static void test_unknown_member(void)
+{
+    reset();
+    begin(&saved);
+    add_rule_canary(&saved);
+    add_pair(&saved, "clearance", "\"waived\":true,", 1U, 2U);
+    finish(&saved, "", true);
+    check(!read(&saved), "unknown member of a finding");
+    begin(&saved);
+    add_rule_canary(&saved);
+    add_pair(&saved, "clearance", "\"severity\":\"error\",", 1U, 2U);
+    finish(&saved, "", true);
+    check(!read(&saved), "repeated member of a finding");
+    static const char *const ignored[] = {
+        "{\"key\":\"clearance\",\"description\":\"x\",\"count\":1}",
+        "{\"key\":\"clearance\",\"description\":\"x\",\"description\":\"x\"}",
+        "{\"description\":\"x\"}", "{\"key\":\"clearance\",\"description\":1}"};
+    for (size_t i = 0U; i < sizeof ignored / sizeof ignored[0]; ++i) {
+        ignored_list = ignored[i];
+        begin(&saved);
+        add_rule_canary(&saved);
+        finish(&saved, "", true);
+        check(!read(&saved), ignored[i]);
+    }
+    ignored_list = "";
+    clean(&saved);
+    saved.text[saved.len] = ' ';
+    saved.text[saved.len + 1U] = '1';
+    saved.len += 2U;
+    check(!read(&saved), "text after the report");
+}
+
+/* A teardrop has no UUID in the board file, so KiCad reports another one each
+ * time. The same is true for an object with the zero UUID. */
+static void test_unstable_uuid(void)
+{
+    static const char text[] = ",{\"type\":\"clearance\",\"severity\":\"error\","
+        "\"description\":\"c\",\"items\":[{\"description\":\"%s\",\"pos\":"
+        "{\"x\":%d,\"y\":4},\"uuid\":\"%s\"}]}";
+    static const char *const names[] = {"Teardrop [A] on F.Cu", "Board", "Polygon"};
+    static const char *const ids[][2] = {
+        {"11111111-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000002"},
+        {"00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000000"},
+        {CP_DRC_COPY_UUID "1111-111111111111", CP_DRC_COPY_UUID "1111-111111111111"}};
+    reset();
+    input.baseline.saved = &earlier.report;
+    for (size_t i = 0U; i < 3U; ++i) {
+        Sample *const samples[] = {&saved, &earlier};
+        for (size_t side = 0U; side < 2U; ++side) {
+            begin(samples[side]);
+            add_rule_canary(samples[side]);
+            add(samples[side], text, names[i], 3, ids[i][side]);
+            finish(samples[side], "", true);
+            check(read(samples[side]), names[i]);
+            check(!samples[side]->report.items[1].has_uuid, names[i]);
+        }
+        cp_proof_judge(&input, &result);
+        check_count(result.changes[CP_PROOF_SAME], 1U, names[i]);
+    }
+    begin(&saved);
+    add_rule_canary(&saved);
+    add(&saved, text, names[0], 5, ids[0][0]);
+    finish(&saved, "", true);
+    check(read(&saved), "another place");
+    cp_proof_judge(&input, &result);
+    check_count(result.changes[CP_PROOF_NEW], 1U, "a teardrop at another place");
+}
+
+static void test_damage(void)
+{
+    unsigned random = 1U;
+    size_t accepted = 0U;
+    reset();
+    one_pair(&saved, "clearance", "\"excluded\":true,\"comment\":\"c\",", 2U, 1U);
+    const size_t len = saved.len;
+    (void)memcpy(scratch, saved.text, len);
+    for (size_t cut = 0U; cut < len; ++cut) {
+        saved.len = cut;
+        accepted += read(&saved) ? 1U : 0U;
+    }
+    check_count(accepted, 0U, "a report that ends early");
+    saved.len = len;
+    for (size_t i = 0U; i < (size_t)MUTATIONS; ++i) {
+        random = random * 1103515245U + 12345U;
+        const size_t at = (random >> 8U) % len;
+        saved.text[at] = (char)(random >> 24U);
+        if (read(&saved)) {
+            cp_proof_judge(&input, &result);
+        }
+        saved.text[at] = scratch[at];
+    }
+    check(read(&saved), "the report after the damage test");
+}
+
+static void test_pass(void)
+{
+    reset();
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS && result.problem_count == 0U, "pass");
+    check(state("track_width") == CP_PROOF_CHECK_PASSED, "track width passed");
+    check(state("via_diameter") == CP_PROOF_CHECK_NO_OBJECTS, "no vias");
+    check(state("creepage") == CP_PROOF_CHECK_NO_RULE, "no creepage rule");
+    check(state("diff_pair_gap_out_of_range") == CP_PROOF_CHECK_UNPROVEN,
+          "differential pairs");
+    check(state("hole_to_hole") == CP_PROOF_CHECK_NO_OBJECTS, "only SMD pads");
+    check(state("annular_width") == CP_PROOF_CHECK_NO_OBJECTS, "only SMD pads");
+    check(state("text_height") == CP_PROOF_CHECK_UNPROVEN, "texts");
+    input.objects.tracks = 0U;
+    input.objects.pads = 0U;
+    input.objects.copper_pads = 0U;
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_NOTHING_TO_CHECK, "a.kicad_pcb",
+           "an empty board");
+    check(state("track_width") == CP_PROOF_CHECK_NO_OBJECTS, "no tracks");
+}
+
+/* Objects without copper: a rule area, a zone that is not filled, and holes. */
+static void test_no_copper(void)
+{
+    static const char *const checks[] = {"clearance", "shorting_items",
+                                         "unconnected_items", "zones_intersect"};
+    reset();
+    input.objects.tracks = 0U;
+    input.objects.pads = 3U;
+    input.objects.zones = 2U;
+    input.objects.copper_pads = 0U;
+    input.objects.holes = 3U;
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_NOTHING_TO_CHECK, "a.kicad_pcb",
+           "a board without copper");
+    for (size_t i = 0U; i < sizeof checks / sizeof checks[0]; ++i) {
+        check(state(checks[i]) == CP_PROOF_CHECK_NO_OBJECTS, checks[i]);
+    }
+    check(state("hole_to_hole") == CP_PROOF_CHECK_PASSED, "holes");
+    check(state("annular_width") == CP_PROOF_CHECK_NO_OBJECTS, "holes without copper");
+    input.objects.fills = 1U;
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS, "a filled area is copper");
+    input.objects.fills = 0U;
+    input.objects.copper_pads = 1U;
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS, "a pad is copper");
+}
+
+static void test_canary(void)
+{
+    reset();
+    begin(&saved);
+    finish(&saved, "", true);
+    check(read(&saved), "report without the canary");
+    expect(CP_PROOF_FAIL, CP_PROOF_RULES_NOT_LOADED, "a.kicad_dru",
+           "B5: the canary did not fire");
+    check(state("track_width") == CP_PROOF_CHECK_NOT_CHECKED,
+          "nothing passed without the canary");
+    /* A user assertion on the test footprint is not the canary. */
+    begin(&saved);
+    add_rule_canary(&saved);
+    char *name = strstr(saved.text, "rule '");
+    name[6] = 'x';
+    finish(&saved, "", true);
+    check(read(&saved), "report with another assertion");
+    expect(CP_PROOF_FAIL, CP_PROOF_RULES_NOT_LOADED, "a.kicad_dru",
+           "another rule is not the canary");
+    begin(&saved);
+    add_rule_canary(&saved);
+    finish(&saved, "", false);
+    check(read(&saved), "report without the schematic");
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_PARITY_NOT_RUN, NULL,
+           "the schematic was not compared");
+    check(state("net_conflict") == CP_PROOF_CHECK_NOT_CHECKED, "parity check");
+    check(state("track_width") == CP_PROOF_CHECK_PASSED, "rules without parity");
+}
+
+static void many(Sample *s, const char *type, size_t count)
+{
+    begin(s);
+    add_rule_canary(s);
+    for (size_t i = 0U; i < count; ++i) {
+        add_pair(s, type, "", (unsigned)i, (unsigned)i + 5000U);
+    }
+    finish(s, "", true);
+    check(read(s), type);
+}
+
+static void test_limits(void)
+{
+    static const struct {
+        const char *type;
+        size_t limit;
+    } cases[] = {{"track_width", 199U}, {"clearance", 499U},
+                 {"unconnected_items", 499U}, {"silk_overlap", 199U},
+                 {"future_check", 199U}};
+    reset();
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        many(&saved, cases[i].type, cases[i].limit - 1U);
+        cp_proof_judge(&input, &result);
+        check(problem(CP_PROOF_LIST_CUT, NULL) == NULL, "a list below its limit");
+        check(problem(CP_PROOF_VIOLATIONS, cases[i].type) != NULL, cases[i].type);
+        many(&saved, cases[i].type, cases[i].limit);
+        expect(CP_PROOF_NOT_CHECKED, CP_PROOF_LIST_CUT, cases[i].type,
+               "L2: a list at its limit");
+        const CpProofProblem *cut = problem(CP_PROOF_LIST_CUT, cases[i].type);
+        check(cut != NULL && cut->limit == cases[i].limit, "L2: the limit");
+        check_count(result.findings.count, cases[i].limit, "the findings stay visible");
+    }
+    /* The canary can be the finding that KiCad cuts. */
+    begin(&saved);
+    add_rule_canary(&saved);
+    char *name = strstr(saved.text, "rule '");
+    name[6] = 'x';
+    for (unsigned i = 0U; i < 198U; ++i) {
+        add_pair(&saved, "assertion_failure", "", i, i + 5000U);
+    }
+    finish(&saved, "", true);
+    check(read(&saved), "assertions");
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_LIST_CUT, "assertion_failure",
+           "a cut list without the canary");
+}
+
+static void test_ignored(void)
+{
+    reset();
+    ignored_list = "{\"key\":\"clearance\",\"description\":\"x\"},"
+                   "{\"key\":\"missing_courtyard\",\"description\":\"x\"},"
+                   "{\"key\":\"future_check\",\"description\":\"x\"}";
+    one_pair(&saved, "track_width", "\"excluded\":true,\"comment\":\"ok\",", 1U, 2U);
+    expect(CP_PROOF_FAIL, CP_PROOF_MANDATORY_IGNORED, "clearance",
+           "B6: a mandatory check is ignored");
+    check(problem(CP_PROOF_MANDATORY_IGNORED, "missing_courtyard") == NULL,
+          "an optional check is ignored");
+    check(problem(CP_PROOF_MANDATORY_IGNORED, "future_check") != NULL,
+          "a new check is mandatory");
+    check(problem(CP_PROOF_UNKNOWN_CHECK, "future_check") != NULL, "a new check");
+    check(state("clearance") == CP_PROOF_CHECK_IGNORED, "ignored is visible");
+    check(problem(CP_PROOF_EXCLUDED, "track_width") != NULL, "B6: an exclusion");
+    check(problem(CP_PROOF_VIOLATIONS, "track_width") == NULL, "B6: once");
+    check(state("track_width") == CP_PROOF_CHECK_FAILED, "B6: excluded fails");
+    ignored_list = "";
+    /* A project can change a mandatory check to a warning. */
+    one_level(&saved, "track_width", "warning", "");
+    expect(CP_PROOF_FAIL, CP_PROOF_VIOLATIONS, "track_width",
+           "a mandatory check as a warning");
+    one_level(&saved, "hole_to_hole", "warning", "");
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS
+          && state("hole_to_hole") == CP_PROOF_CHECK_WARNED, "a warning");
+    /* KiCad writes the severity of the project for an excluded finding, so an
+     * excluded error of a rule can look like a warning. */
+    one_level(&saved, "hole_to_hole", "warning", "\"excluded\":true,");
+    expect(CP_PROOF_FAIL, CP_PROOF_EXCLUDED, "hole_to_hole",
+           "B6: an excluded warning");
+    /* The canary cannot fire when its check is ignored. */
+    ignored_list = "{\"key\":\"assertion_failure\",\"description\":\"x\"}";
+    begin(&saved);
+    add(&saved, "{\"type\":\"track_dangling\",\"severity\":\"warning\","
+        "\"description\":\"d\",\"items\":[]}");
+    finish(&saved, "", true);
+    check(read(&saved), "an ignored canary");
+    expect(CP_PROOF_FAIL, CP_PROOF_MANDATORY_IGNORED, "assertion_failure",
+           "the check of the canary is ignored");
+    check(problem(CP_PROOF_RULES_NOT_LOADED, NULL) == NULL, "the correct cause");
+    check(state("track_width") == CP_PROOF_CHECK_NOT_CHECKED, "no pass");
+    /* KiCad does not do some checks if "clearance" is off. */
+    ignored_list = "{\"key\":\"clearance\",\"description\":\"x\"}";
+    clean(&saved);
+    cp_proof_judge(&input, &result);
+    check(state("tracks_crossing") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED, "with clearance");
+    check(state("track_width") == CP_PROOF_CHECK_PASSED, "without clearance");
+    ignored_list = "";
+}
+
+static void compare(size_t same, size_t changed, size_t new_count, size_t resolved, // NOLINT(bugprone-easily-swappable-parameters)
+                    const char *label)
+{
+    cp_proof_judge(&input, &result);
+    check(result.compared, label);
+    check_count(result.changes[CP_PROOF_SAME], same, label);
+    check_count(result.changes[CP_PROOF_CHANGED], changed, label);
+    check_count(result.changes[CP_PROOF_NEW], new_count, label);
+    check_count(result.changes[CP_PROOF_RESOLVED], resolved, label);
+}
+
+static void test_compare(void)
+{
+    reset();
+    input.baseline.saved = &earlier.report;
+    one_pair(&earlier, "clearance", "", 1U, 2U);
+    one_pair(&saved, "clearance", "", 2U, 1U);
+    compare(1U, 0U, 0U, 0U, "the order of the objects");
+    check(result.verdict == CP_PROOF_FAIL, "a baseline does not authorize a release");
+    one_pair(&saved, "clearance", "", 1U, 3U);
+    compare(0U, 0U, 1U, 1U, "B2: another violation, the same number");
+    one_pair(&saved, "clearance", "", 1U, 2U);
+    strstr(strstr(saved.text, "\"clearance\""), "description\":\"")[14] = 'X';
+    check(read(&saved), "another text");
+    compare(0U, 1U, 0U, 0U, "another distance");
+    /* The same objects two times. */
+    begin(&saved);
+    add_rule_canary(&saved);
+    add_pair(&saved, "clearance", "", 1U, 2U);
+    add_pair(&saved, "clearance", "", 1U, 2U);
+    finish(&saved, "", true);
+    check(read(&saved), "two findings");
+    compare(1U, 0U, 1U, 0U, "a second violation of the same objects");
+    many(&saved, "track_width", 199U);
+    many(&earlier, "track_width", 10U);
+    compare(10U, 0U, 0U, 0U, "a cut list");
+    check_count(result.changes[CP_PROOF_UNKNOWN], 189U, "unknown in a cut list");
+    check(!result.comparison_complete, "the comparison is not complete");
+    clean(&saved);
+    one_pair(&earlier, "clearance", "", 1U, 2U);
+    input.baseline.needs.limits = true;
+    compare(0U, 0U, 0U, 0U, "an earlier state without its stricter check");
+    check_count(result.changes[CP_PROOF_UNKNOWN], 1U, "an unknown change");
+    clean(&earlier_limits);
+    input.baseline.limits = &earlier_limits.report;
+    compare(0U, 0U, 0U, 1U, "a corrected violation");
+    check(result.comparison_complete, "the comparison is complete");
+    check(result.verdict == CP_PROOF_PASS, "a corrected board");
+    /* The rules of one state are not known, so a stricter check did not run. */
+    set_rules(V "(future)");
+    const CpProofNeeds unknown = cp_proof_needs(&rules, &facts, &copy, &project);
+    set_rules("");
+    input.baseline.limits = NULL;
+    input.baseline.needs = unknown;
+    compare(0U, 0U, 0U, 0U, "an earlier state with unknown rules");
+    check_count(result.changes[CP_PROOF_UNKNOWN], 1U, "an unknown change");
+    input.baseline.needs = input.reports.needs;
+    input.reports.needs = unknown;
+    compare(0U, 0U, 0U, 0U, "unknown rules");
+    check_count(result.changes[CP_PROOF_UNKNOWN], 1U, "an unknown change");
+}
+
+/* A finding without objects compares by its text. */
+static void test_no_objects(void)
+{
+    reset();
+    begin(&saved);
+    add_rule_canary(&saved);
+    add(&saved, ",{\"type\":\"missing_footprint\",\"severity\":\"warning\","
+        "\"description\":\"Missing footprint R1 (10k)\",\"items\":[]}");
+    finish(&saved, "", true);
+    check(read(&saved), "missing footprint");
+    begin(&earlier);
+    add_rule_canary(&earlier);
+    add(&earlier, ",{\"type\":\"missing_footprint\",\"severity\":\"warning\","
+        "\"description\":\"Missing footprint R2 (10k)\",\"items\":[]}");
+    finish(&earlier, "", true);
+    check(read(&earlier), "missing footprint");
+    input.baseline.saved = &earlier.report;
+    compare(0U, 0U, 1U, 1U, "another missing footprint");
+    check(problem(CP_PROOF_VIOLATIONS, "missing_footprint") != NULL,
+          "a missing footprint blocks a release");
+}
+
+static void test_hidden(void)
+{
+    reset();
+    input.reports.needs.limits = true;
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_STRICTER_NOT_RUN, NULL,
+           "L1: the stricter check did not run");
+    check(state("clearance") == CP_PROOF_CHECK_NOT_CHECKED, "clearance not checked");
+    check(state("tracks_crossing") == CP_PROOF_CHECK_NOT_CHECKED,
+          "a clearance rule can hide crossing tracks");
+    check(state("track_dangling") == CP_PROOF_CHECK_PASSED, "no rule use");
+    input.reports.limits = &limits.report;
+    input.reports.strictest = &strictest.report;
+    clean(&strictest);
+    begin(&limits);
+    add_rule_canary(&limits);
+    add_pair(&limits, "clearance", "", 1U, 2U);
+    add_pair(&limits, "clearance", "", 2U, 1U);
+    /* A copied area and its own zone. */
+    add_pair(&limits, "clearance", "", 7U, 7U);
+    add_pair(&limits, "items_not_allowed", "", 1U, 2U);
+    add_pair(&limits, "track_dangling", "", 1U, 2U);
+    finish(&limits, "", true);
+    check(read(&limits), "stricter report");
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "clearance", "L1: a hidden violation");
+    check_count(result.findings.count, 1U, "one hidden violation");
+    check(result.findings.items[0].hidden, "the violation is hidden");
+    one_pair(&saved, "clearance", "", 1U, 2U);
+    expect(CP_PROOF_FAIL, CP_PROOF_VIOLATIONS, "clearance", "a visible violation");
+    check(problem(CP_PROOF_HIDDEN, NULL) == NULL, "a violation is counted once");
+    /* A severity hides a finding of a rule that has no limit. */
+    clean(&saved);
+    one_pair(&strictest, "items_not_allowed", "", 1U, 2U);
+    clean(&limits);
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "items_not_allowed", "a hidden rule");
+    one_pair(&limits, "items_not_allowed", "", 1U, 2U);
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS, "a finding of the copied areas");
+    clean(&strictest);
+    begin(&limits);
+    finish(&limits, "", true);
+    check(read(&limits), "stricter report without the canary");
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_STRICTER_NOT_LOADED, NULL,
+           "the stricter rules did not load");
+    many(&limits, "clearance", 499U);
+    cp_proof_judge(&input, &result);
+    check(problem(CP_PROOF_LIST_CUT, "clearance") != NULL, "a cut stricter list");
+    one_pair(&saved, "clearance", "", 1U, 2U);
+    expect(CP_PROOF_FAIL, CP_PROOF_VIOLATIONS, "clearance",
+           "a violation with a cut stricter list");
+    check(problem(CP_PROOF_LIST_CUT, "clearance") != NULL, "the cut list is visible");
+    check(state("clearance") == CP_PROOF_CHECK_FAILED, "a failed check");
+    /* The stricter list can have another part of the same violations. */
+    many(&saved, "clearance", 499U);
+    one_pair(&limits, "clearance", "", 9000U, 9001U);
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_LIST_CUT, "clearance",
+           "L2: a cut list hides nothing");
+}
+
+/* A weaker rule can hide each of these checks. */
+static void test_hidden_shorts(void)
+{
+    static const char *const keys[] = {"tracks_crossing", "shorting_items",
+        "pth_inside_courtyard", "npth_inside_courtyard"};
+    reset();
+    input.reports.needs.limits = true;
+    input.reports.limits = &limits.report;
+    for (size_t i = 0U; i < sizeof keys / sizeof keys[0]; ++i) {
+        one_pair(&limits, keys[i], "", 1U, 2U);
+        expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, keys[i], keys[i]);
+    }
+}
+
+/* The rule with the strictest limit can have the lower severity. */
+static void test_hidden_severity(void)
+{
+    reset();
+    input.reports.needs.limits = true;
+    input.reports.needs.strictest = true;
+    input.reports.limits = &limits.report;
+    input.reports.strictest = &strictest.report;
+    one_level(&saved, "hole_to_hole", "warning", "");
+    one_level(&limits, "hole_to_hole", "error", "");
+    clean(&strictest);
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "hole_to_hole",
+           "an error behind a warning");
+    clean(&saved);
+    one_level(&limits, "hole_to_hole", "warning", "");
+    one_level(&strictest, "hole_to_hole", "error", "");
+    expect(CP_PROOF_FAIL, CP_PROOF_HIDDEN, "hole_to_hole",
+           "an error behind a hidden warning");
+    check_count(result.findings.count, 1U, "one finding for the two objects");
+    check(result.findings.items[0].finding->severity == CP_DRC_ERROR,
+          "the finding that blocks stays");
+    one_level(&strictest, "hole_to_hole", "warning", "");
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_PASS, "only warnings");
+}
+
+/* Rules */
+
+static size_t count_unordered(void)
+{
+    size_t count = 0U;
+    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
+        count += facts.unordered[i] ? 1U : 0U;
+    }
+    return count;
+}
+
+static void expect_facts(const char *text, bool has_limits, bool weaker, bool ordered, // NOLINT(bugprone-easily-swappable-parameters)
+                         size_t suppressing)
+{
+    set_rules(text);
+    if (!rules.understood || facts.limits != has_limits || facts.weaker != weaker
+        || (count_unordered() == 0U) != ordered
+        || facts.suppressing != suppressing) {
+        failures++;
+        printf("FAIL facts of %s: understood %d (line %zu) limits %d weaker %d"
+               " unordered %zu suppressing %zu\n", text, (int)rules.understood,
+               rules.problem_line, (int)facts.limits, (int)facts.weaker,
+               count_unordered(), facts.suppressing);
+    }
+}
+
+static void test_rule_facts(void)
+{
+    expect_facts("", false, false, true, 0U);
+    expect_facts("# only a comment\n", false, false, true, 0U);
+    expect_facts(V RULE("a", "(constraint clearance (min 0.2mm))"),
+                 true, false, true, 0U);
+    expect_facts(V RULE("a", "(constraint clearance (min 0.2mm))")
+                 RULE("b", "(constraint clearance (min 0.1mm))"),
+                 true, true, true, 0U);
+    /* 8 mil is 0.2032 mm, and a string can have the value. */
+    expect_facts(V RULE("a", "(constraint clearance (min 0.2mm))")
+                 RULE("b", "(constraint clearance (min \"8 mil\"))"),
+                 true, false, true, 0U);
+    expect_facts(V RULE("a", "(constraint clearance (min 8mil))")
+                 RULE("b", "(constraint clearance (min 0.2 mm))"),
+                 true, true, true, 0U);
+    expect_facts(V RULE("a", "(constraint track_width (max 1mm))")
+                 RULE("b", "(constraint track_width (min 2mm))"),
+                 true, false, true, 0U);
+    expect_facts(V RULE("a", "(constraint track_width (max 1mm))")
+                 RULE("b", "(constraint track_width (max 0.05in))"),
+                 true, true, true, 0U);
+    expect_facts(V RULE("a", "(constraint clearance (min \"1mm + 1mm\"))"),
+                 true, false, true, 0U);
+    expect_facts(V RULE("a", "(constraint clearance (min \"1mm + 1mm\"))")
+                 RULE("b", "(constraint clearance (min 1mm))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint length (max 100ps))")
+                 RULE("b", "(constraint length (max 20mm))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint skew (max 1mm) (within_diff_pairs))")
+                 RULE("b", "(constraint skew (max 1mm))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint min_resolved_spokes 2)")
+                 RULE("b", "(constraint min_resolved_spokes 1)"),
+                 true, true, true, 0U);
+    expect_facts(V RULE("a", "(severity ignore) (constraint disallow track)")
+                 RULE("\"b c\"", "(severity exclusion) (constraint assertion \"1\")")
+                 RULE("c", "(severity warning) (layer outer) (condition \"A\")"),
+                 false, true, true, 2U);
+    expect_facts(V RULE("a", "(constraint hole (min 1mm) (opt 2mm))")
+                 RULE("b", "(constraint hole_size (min 0.5mm))"),
+                 true, true, true, 0U);
+    /* Only for an optional check does the severity decide if it blocks. */
+    expect_facts(V RULE("a", "(severity error) (constraint hole_to_hole (min 0.4mm))")
+                 RULE("b", "(severity warning) (constraint hole_to_hole (min 0.5mm))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint via_dangling)")
+                 RULE("b", "(severity warning) (constraint via_dangling)"),
+                 true, false, false, 0U);
+    /* KiCad examines each of these rules as a group. */
+    expect_facts(V RULE("a", "(constraint length (min 20mm))")
+                 RULE("b", "(constraint length (max 60mm))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint skew (max 5mm))")
+                 RULE("b", "(constraint skew (max 1mm)) (constraint via_count (max 2))"),
+                 true, false, false, 0U);
+    expect_facts(V RULE("a", "(constraint length (min 20mm) (max 60mm))"
+                 " (constraint skew (max 1mm)) (constraint via_count (max 2))"),
+                 true, false, true, 0U);
+    expect_facts(V RULE("a", "(severity error) (constraint clearance (min 0.4mm))")
+                 RULE("b", "(severity warning) (constraint clearance (min 0.5mm))"),
+                 true, false, true, 0U);
+}
+
+/* KiCad uses one rule for all tracks of a pair, one path for a creepage, and one
+ * or two objects for a connection width. */
+static void test_rule_scope(void)
+{
+    static const struct {
+        const char *type;
+        const char *selection;
+        bool ordered;
+    } cases[] = {
+        {"diff_pair_gap", "", true}, {"diff_pair_gap", "(layer \"B.Cu\")", false},
+        {"diff_pair_gap", "(condition \"A.inDiffPair('USB') && A.NetClass=='X.1'\")", true},
+        {"diff_pair_gap", "(condition \"A.NetName == 'D_P'\")", false},
+        {"diff_pair_gap", "(condition \"A.intersectsArea('z')\")", false},
+        {"diff_pair_gap", "(condition \"A.Type == 'Track'\")", false},
+        {"diff_pair_gap", "(condition \"L == 'B.Cu'\")", false},
+        {"diff_pair_gap", "(condition \"A .Width > 1mm\")", false},
+        {"diff_pair_gap", "(condition \"A.hasNetclass('L')\") (layer outer)", false},
+        {"diff_pair_gap", "(condition \"A.NetClass == B.NetClass\")", false},
+        {"diff_pair_gap", "(condition \"AB.isCoupledDiffPair()\")", false},
+        {"diff_pair_gap", "(condition\n# don't\n\"A.inDiffPair('b.L')\"\n# it's\n)", true},
+        {"diff_pair_gap", "(condition\n# don't\n\"A.Width > 1mm\"\n# it's\n)", false},
+        {"diff_pair_uncoupled", "(condition \"A.NetClass == 'x' && B.NetClass == 'x'\")", false},
+        {"diff_pair_uncoupled", "(condition \"A.hasExactNetclass('L')\")", true},
+        {"diff_pair_uncoupled", "(layer inner)", false},
+        {"creepage", "", true}, {"creepage", "(layer \"F.Cu\")", true},
+        {"creepage", "(condition \"A.NetName == 'L' && B.hasNetclass('HV')\")", true},
+        {"creepage", "(condition \"A.enclosedByArea('z')\")", false},
+        {"creepage", "(condition \"A.Type == 'Pad'\")", false},
+        {"creepage", "(condition \"A\\x2eintersectsArea('z')\")", false},
+        {"creepage", "(condition \"A.NetClass != 'x\\'' && A.Width > 1 && A.NetClass != '\\''\")", false},
+        {"track_width", "(condition \"A.Width > 1mm && B.Width > 1mm\")", false},
+        {"track_width", "(condition \"A.NetName == 'B' && L == 'F.Cu'\")", true},
+        {"annular_width", "(condition \"A.Name == '\\\\B'\")", false},
+        {"hole_size", "(condition \"L == 'F.Cu'\")", false}, {"hole_size", "(layer outer)", true},
+        {"edge_clearance", "(condition \"A.Width > 1mm && L=='F.Cu'\")", false},
+        {"edge_clearance", "(condition \"A.Width > B.Width\")", true},
+        {"via_count", "(condition \"B.NetClass == 'x'\")", false},
+        {"connection_width", "(layer \"F.Cu\")", true},
+        {"connection_width", "(condition \"A.NetClass == 'HV'\")", false},
+        {"clearance", "(condition \"A.intersectsArea('z')\") (layer outer)", true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(scratch, sizeof scratch,
+                       V "(rule a %s (constraint %s (min 1mm)))\n",
+                       cases[i].selection, cases[i].type);
+        reset();
+        expect_facts(scratch, true, false, cases[i].ordered, 0U);
+        judge_needs();
+        check((problem(CP_PROOF_RULE_ORDER, cases[i].type) == NULL) == cases[i].ordered
+              && (result.verdict == CP_PROOF_PASS) == cases[i].ordered,
+              cases[i].selection);
+    }
+    check(state("connection_width") == CP_PROOF_CHECK_UNPROVEN, "a rule for clearance");
+    set_rules(V "(rule a (layer inner) (constraint diff_pair_gap (min 1mm)))\n");
+    judge_needs();
+    check(state("diff_pair_gap_out_of_range") == CP_PROOF_CHECK_NOT_CHECKED,
+          "the gap of a pair");
+    expect_facts(V "(rule a (condition \"A.NetClass == 'x'\")"
+                 " (constraint diff_pair_gap (min 1mm)) (constraint creepage (min 1mm)))\n"
+                 RULE("b", "(constraint diff_pair_gap (min 2mm))"
+                      " (constraint creepage (min 2mm))"), true, false, true, 0U);
+}
+
+/* These rules have no limit that KiCad can hide, but KiCad does not use them. */
+static void test_unused_rules(void)
+{
+    static const struct {
+        const char *rule;
+        const char *type;
+        const char *key;
+    } cases[] = {
+        {"(condition \"A.NetClass == B.NetClass\") (constraint disallow via)", "disallow",
+         "items_not_allowed"},
+        {"(condition \"L == 'F.Cu'\") (constraint disallow via)", "disallow",
+         "items_not_allowed"},
+        {"(condition \"B.Type == 'Pad'\") (constraint assertion \"A.Width > 1mm\")",
+         "assertion", "assertion_failure"}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        (void)snprintf(scratch, sizeof scratch, V "(rule a %s)\n", cases[i].rule);
+        reset();
+        set_rules(scratch);
+        judge_needs();
+        check(result.verdict == CP_PROOF_NOT_CHECKED && result.problem_count == 1U
+              && problem(CP_PROOF_RULE_ORDER, cases[i].type) != NULL
+              && state(cases[i].key) == CP_PROOF_CHECK_NOT_CHECKED, cases[i].rule);
+    }
+}
+
+#define BOARD(body) "(kicad_pcb (version 20260206)\n" body ")\n"
+
+static const char *write_file(const char *text, CpRulesFile file)
+{
+    CpSink sink;
+    set_rules(text);
+    cp_sink_buffer(&sink, out, sizeof out - 1U);
+    cp_rules_write(text, strlen(text), &rules, file, &project.classes, &rules_work,
+                   &sink);
+    out[sink.len] = '\0';
+    return out;
+}
+
+/* True if all words are in the text in this order. */
+static bool in_order(const char *text, const char *const *words, size_t count)
+{
+    const char *at = text;
+    for (size_t i = 0U; i < count; ++i) {
+        at = strstr(at, words[i]);
+        if (at == NULL) {
+            printf("missing: %s\n", words[i]);
+            return false;
+        }
+        at += strlen(words[i]);
+    }
+    return true;
+}
+
+/* KiCad replaces a text variable before it reads the rules. */
+static void test_variables(void)
+{
+    static const char *const texts[] = {
+        V "(rule a\n(condition \"${SEL}\") (constraint track_width (min 1mm)))\n",
+        V "(rule a (constraint track_width\n(min ${W})))\n",
+        V "# a comment\n# ${SEL}\n", V "(rule a\n (constraint assertion \"@{1}\"))\n"};
+    static const size_t lines[] = {3U, 3U, 3U, 3U};
+    for (size_t i = 0U; i < sizeof texts / sizeof texts[0]; ++i) {
+        reset();
+        set_rules(texts[i]);
+        judge_needs();
+        const CpProofProblem *found = problem(CP_PROOF_RULES_NOT_UNDERSTOOD, NULL);
+        check(!rules.understood && result.verdict == CP_PROOF_NOT_CHECKED
+              && found != NULL && found->count == lines[i]
+              && state("track_width") == CP_PROOF_CHECK_NOT_CHECKED, texts[i]);
+    }
+    set_rules(V "(rule \"$ { @\" (constraint track_width (min 1mm)))\n");
+    check(rules.understood, "no variable");
+}
+
+static void read_classes(const char *classes)
+{
+    const int len = snprintf(scratch, sizeof scratch, "{\"net_settings\":"
+        "{\"classes\":[{\"name\":\"Default\",\"clearance\":9,\"diff_pair_gap\":9,"
+        "\"microvia_diameter\":9,\"priority\":2147483647},%s]}}", classes);
+    check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                           &project, &error), classes);
+}
+
+/* A finding of a rule that Copperline adds for the net classes. */
+static void add_own_finding(Sample *s, const char *rule)
+{
+    begin(s);
+    add_rule_canary(s);
+    add(s, ",{\"type\":\"assertion_failure\",\"severity\":\"error\",\"description\":"
+        "\"Assertion failure (rule '%s')\",\"items\":["
+        "{\"description\":\"Track\",\"pos\":{\"x\":0,\"y\":0},"
+        "\"uuid\":\"11111111-0000-4000-8000-000000000001\"}]}", rule);
+    finish(s, "", true);
+    check(read(s), rule);
+}
+
+static void test_class_order(void)
+{
+    static const struct {
+        const char *classes;
+        CpRulesClassUse use;
+    } cases[] = {
+        {"{\"name\":\"A\",\"clearance\":0.2,\"priority\":0}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A\",\"clearance\":1.0,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A\",\"clearance\":1.0,\"priority\":10},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":9}", CP_RULES_CLASSES_TEST},
+        /* The name decides between equal priorities. */
+        {"{\"name\":\"A\",\"clearance\":0.2,\"priority\":1},"
+         "{\"name\":\"B\",\"clearance\":0.3,\"priority\":1}", CP_RULES_CLASSES_TEST},
+        {"{\"name\":\"A\",\"clearance\":0.3,\"priority\":1},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A\",\"clearance\":0.3},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_TEST},
+        {"{\"name\":\"A\",\"clearance\":0.3,\"priority\":-1},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":\"x\"}", CP_RULES_CLASSES_TEST},
+        /* A class without a value takes that of the other one. */
+        {"{\"name\":\"A\",\"clearance\":null,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A\",\"microvia_diameter\":0.1,\"priority\":0},"
+         "{\"name\":\"B\",\"microvia_diameter\":0.3,\"priority\":1}", CP_RULES_CLASSES_TEST},
+        /* A net has one tuning profile. */
+        {"{\"name\":\"A\",\"tuning_profile\":\"Z50\",\"priority\":0},"
+         "{\"name\":\"B\",\"tuning_profile\":\"Z90\",\"priority\":1}", CP_RULES_CLASSES_TEST},
+        {"{\"name\":\"A\",\"tuning_profile\":\"Z50\",\"priority\":0},"
+         "{\"name\":\"B\",\"tuning_profile\":\"Z50\",\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A\",\"tuning_profile\":\"\",\"priority\":0},"
+         "{\"name\":\"B\",\"tuning_profile\":\"Z90\",\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        /* An exponent is part of the number. */
+        {"{\"name\":\"A\",\"clearance\":2e-1,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":1E0,\"priority\":1}", CP_RULES_CLASSES_TEST},
+        {"{\"name\":\"A\",\"clearance\":0.02e+1,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":200e-3,\"priority\":1}", CP_RULES_CLASSES_SAFE},
+        {"{\"name\":\"A's\",\"clearance\":0.1,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_UNKNOWN},
+        {"{\"clearance\":0.1,\"priority\":0},"
+         "{\"name\":\"B\",\"clearance\":0.2,\"priority\":1}", CP_RULES_CLASSES_UNKNOWN}};
+    static const char *const defaults[] = {"0", "2147483646", "\"x\"", "1.5", "1e0", "-1"};
+    static const char *const words[] = {
+        "(rule \"" CP_DRC_CLASSES_NAME "\"",
+        "(condition \"A.hasNetclass('B') && A.hasNetclass('A')\")",
+        "(constraint assertion \"!A.hasNetclass('A')\")",
+        "(rule \"" CP_DRC_CANARY_NAME "\""};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        read_classes(cases[i].classes);
+        judge_needs();
+        check(cp_rules_classes_use(&project.classes) == cases[i].use, cases[i].classes);
+        check((input.reports.limits != NULL) == (cases[i].use == CP_RULES_CLASSES_TEST)
+              && (result.verdict == CP_PROOF_PASS)
+                     == (cases[i].use != CP_RULES_CLASSES_UNKNOWN), "the test rules");
+        if (cases[i].use == CP_RULES_CLASSES_UNKNOWN) {
+            check(problem(CP_PROOF_CLASS_PRIORITY, "clearance") != NULL
+                  && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED
+                  && state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED
+                  && state("track_width") == CP_PROOF_CHECK_NOT_CHECKED
+                  && state("diff_pair_gap_out_of_range") == CP_PROOF_CHECK_NOT_CHECKED,
+                  "classes without a test");
+        }
+        if (cases[i].use != CP_RULES_CLASSES_TEST) {
+            check(strstr(write_file("", CP_RULES_BOARD_LIMITS), CP_DRC_CLASSES_NAME)
+                  == NULL, "no rule for the classes");
+        }
+    }
+    /* A pattern can give a net the class Default and another one. */
+    for (size_t i = 0U; i < sizeof defaults / sizeof defaults[0]; ++i) {
+        static char text[256];
+        (void)snprintf(text, sizeof text, "{\"name\":\"Default\",\"clearance\":0.2,"
+            "\"diff_pair_gap\":9,\"priority\":%s},{\"name\":\"HV\",\"clearance\":1.0,"
+            "\"priority\":2147483646}", defaults[i]);
+        reset();
+        read_classes(text);
+        check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_TEST, text);
+    }
+    reset();
+    read_classes(cases[2].classes);
+    check(in_order(write_file("", CP_RULES_BOARD_LIMITS), words, 4U), "class rules");
+    check(strstr(write_file("", CP_RULES_AS_SAVED), CP_DRC_CLASSES_NAME) == NULL
+          && strstr(write_file("", CP_RULES_STRICTEST), CP_DRC_CLASSES_NAME) == NULL,
+          "the class rules are in one file only");
+    judge_needs();
+    add_own_finding(&limits, CP_DRC_CLASSES_NAME);
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_NOT_CHECKED && result.problem_count == 1U
+          && problem(CP_PROOF_CLASS_PRIORITY, "clearance") != NULL
+          && result.findings.count == 0U
+          && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("tracks_crossing") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("track_width") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("diff_pair_gap_out_of_range") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("track_dangling") == CP_PROOF_CHECK_PASSED, "a net with two classes");
+    static char many_classes[TEXT_CAP / 2U];
+    size_t len = 0U;
+    for (unsigned i = 0U; i <= (unsigned)CP_RULES_MAX_CLASSES; ++i) {
+        len += (size_t)snprintf(many_classes + len, sizeof many_classes - len,
+                                "%s{\"name\":\"C%u\"}", i == 0U ? "" : ",", i);
+    }
+    reset();
+    read_classes(many_classes);
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_UNKNOWN,
+          "too many classes");
+    (void)snprintf(many_classes, sizeof many_classes, "{\"name\":\"%0*d\"}",
+                   (int)CP_RULES_CLASS_NAME, 1);
+    read_classes(many_classes);
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_UNKNOWN,
+          "a long name");
+}
+
+/* KiCad takes V+ and V- as a pair, and the gap replaces a larger clearance. */
+static void test_pair_clearance(void)
+{
+    static const struct {
+        const char *classes;
+        bool test;
+    } cases[] = {
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1}", true},
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.0}", false},
+        {"{\"name\":\"HV\",\"diff_pair_gap\":1}", false},
+        /* A copy of the value of the class Default is not a decision. */
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1,\"diff_pair_gap\":9}", true},
+        {"{\"name\":\"HV\",\"priority\":0,\"clearance\":9.1,\"diff_pair_gap\":0.1}", false},
+        {"{\"name\":\"HV\",\"clearance\":2,\"priority\":0},"
+         "{\"name\":\"X\",\"diff_pair_gap\":1,\"priority\":1}", true},
+        {"{\"name\":\"Default\",\"clearance\":0.2}", true},
+        /* KiCad has this gap in each new project, so it is not a decision. */
+        {"{\"name\":\"Default\",\"clearance\":0.5,\"diff_pair_gap\":0.25}", true},
+        {"{\"name\":\"Default\",\"clearance\":9,\"diff_pair_gap\":9}", false},
+        /* The gap of the class Default also hides the clearance that a class
+         * takes from it. */
+        {"{\"name\":\"Default\",\"clearance\":0.5,\"diff_pair_gap\":0.25},"
+         "{\"name\":\"X\"}", true},
+        /* The class Default comes before the other class. */
+        {"{\"name\":\"Default\",\"clearance\":0.2,\"diff_pair_gap\":0.25,\"priority\":0},"
+         "{\"name\":\"X\",\"clearance\":0.3,\"diff_pair_gap\":0.3,\"priority\":1}", true}};
+    static const char *const standard_words[] = {
+        "(condition \"A.inDiffPair('*') && A.hasNetclass('Default') && !A.hasNetclass('X')\")",
+        "(constraint assertion \"!A.hasNetclass('Default')\")",
+        "(condition \"A.inDiffPair('*') && A.hasNetclass('X') && A.hasNetclass('X')\")"};
+    static const char *const words[] = {
+        "(rule \"" CP_DRC_PAIRS_NAME "\"",
+        "(condition \"A.inDiffPair('*') && A.hasNetclass('HV') && A.hasNetclass('HV')\")",
+        "(constraint assertion \"!A.hasNetclass('HV')\")",
+        "(rule \"" CP_DRC_CANARY_NAME "\""};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        read_classes(cases[i].classes);
+        check((cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_TEST)
+              == cases[i].test, cases[i].classes);
+    }
+    reset();
+    read_classes(cases[9].classes);
+    check(in_order(write_file("", CP_RULES_BOARD_LIMITS), standard_words, 3U),
+          "the rules for the class Default");
+    /* The rule for the class Default has the name of each class. */
+    reset();
+    read_classes("{\"name\":\"Default\",\"clearance\":0.5,\"diff_pair_gap\":0.25},"
+                 "{\"name\":\"X's\",\"clearance\":0.1}");
+    check(cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_UNKNOWN,
+          "the class Default and a name that is not plain");
+    reset();
+    read_classes(cases[0].classes);
+    const char *file = write_file("", CP_RULES_BOARD_LIMITS);
+    check(in_order(file, words, 4U) && strstr(file, CP_DRC_CLASSES_NAME) == NULL,
+          "the rule for pairs");
+    judge_needs();
+    check(result.verdict == CP_PROOF_PASS, "no pair");
+    add_own_finding(&limits, CP_DRC_PAIRS_NAME);
+    cp_proof_judge(&input, &result);
+    check(result.verdict == CP_PROOF_NOT_CHECKED && result.problem_count == 1U
+          && problem(CP_PROOF_PAIR_CLEARANCE, "clearance") != NULL
+          && result.findings.count == 0U
+          && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("via_diameter") != CP_PROOF_CHECK_NOT_CHECKED, "a pair");
+    /* The project without the class Default. KiCad has the gap 0.25 mm. */
+    static const char *const standards[] = {"0.26", "0.25"};
+    for (size_t i = 0U; i < 2U; ++i) {
+        const int len = snprintf(scratch, sizeof scratch, "{\"net_settings\":"
+            "{\"classes\":[{\"name\":\"A\",\"clearance\":%s}]}}", standards[i]);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error)
+              && (cp_rules_classes_use(&project.classes) == CP_RULES_CLASSES_TEST)
+                     == (i == 0U), standards[i]);
+    }
+}
+
+/* The microvia diameter of a class replaces a larger minimum of the board. */
+static void test_microvia(void)
+{
+    static const struct {
+        const char *minimum;
+        const char *value;
+        bool small;
+    } cases[] = {{"0.3", "0.1", true}, {"0.3", "0.3", false},
+                 {"0.3", "null},{\"name\":\"Default\"", true},
+                 {"null", "null},{\"name\":\"Default\",\"microvia_diameter\":null", true},
+                 {"0.3", "0.29999999999999999", false}, {"0.3", "0.299999", true},
+                 {"0.3", "null", false}, {"0.31", "null", true}, {"null", "0.1", true},
+                 {"null", "0.2", false}, {"999999999999999999999", "0.2", true}, {"1e-9", "0.2", false},
+                 {"2e-1", "1e-1", true}, {"2E-1", "0.02e1", false}, {"2.0e+2", "0.2", true},
+                 {"1e999", "0.2", true}, {"-1", "0.2", false}, {"0.2", "-0.3", true},
+                 {"0.2", "1e-99999999999", true}, {"0.0", "0.2", false}};
+    static const char board[] = BOARD("(via micro (at 0 0)) (via (at 1 1)) (via blind"
+        " (at 1 1)) (footprint \"via\" (pad \"1\" micro) (via micro))");
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        reset();
+        const int len = snprintf(scratch, sizeof scratch, "{\"board\":{\"design_settings\":"
+            "{\"rules\":{\"min_microvia_diameter\":%s}}},\"net_settings\":{\"classes\":["
+            "{\"name\":\"A\",\"clearance\":0.2,\"microvia_diameter\":%s}]}}",
+            cases[i].minimum, cases[i].value);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &project, &error)
+              && project.small_microvia == cases[i].small, cases[i].value);
+        judge_needs();
+        check(problem(CP_PROOF_MICROVIA_SIZE, NULL) == NULL
+              && state("via_diameter") != CP_PROOF_CHECK_NOT_CHECKED,
+              "a board without a microvia");
+        copy.microvias = 1U;
+        judge_needs();
+        check((problem(CP_PROOF_MICROVIA_SIZE, "via_diameter") != NULL) == cases[i].small
+              && (state("via_diameter") == CP_PROOF_CHECK_NOT_CHECKED) == cases[i].small,
+              "a microvia");
+    }
+    check(cp_proof_scan(board, sizeof board - 1U, &copy, &error), "scan vias");
+    check_count(copy.microvias, 1U, "microvias");
+}
+
+static void test_zone_rules(void)
+{
+    static const char weaker[] = RULE("z", "(constraint clearance (min 0.1mm))");
+    static const char *const zones[] = {"A.Type == 'ZONE'", "A.Name == 'x'",
+        "A.Priority > 1", "A.Type != 'Graphic' && B.Type != 'Graphic'",
+        "A.Type == 'T*'", "A.Type == 'Track", "A.Type == B.Type", "A.Type",
+        "A.Fill_Mode == 'x'", "A.NetName == 'x' && B.Locked", "A.NetNames == 'x'",
+        "A.Type != 'Track'", "A .Name == 'x'", "A. NetName == 'x'",
+        "A.NetName == 'x\\''", "A.NetName == '\\x41'"};
+    static const char *const others[] = {"A.NetName == 'x'", "A.Type == 'Pad'",
+        "a.type=='track' || B.hasNetclass('A.B')", "L == 'F.Cu' && 0.5 > .2",
+        "A.NetClass != B.NetClass && !A.intersectsArea('z.one')"};
+    const size_t zone_count = sizeof zones / sizeof zones[0];
+    for (size_t i = 0U; i < zone_count + sizeof others / sizeof others[0]; ++i) {
+        const bool zone = i < zone_count;
+        const char *condition = zone ? zones[i] : others[i - zone_count];
+        (void)snprintf(scratch, sizeof scratch, V "(rule a (condition \"%s\")"
+            " (constraint clearance (min 1mm)))\n%s", condition, weaker);
+        reset();
+        set_rules(scratch);
+        check(rules.understood && facts.weaker && facts.of_zones == zone, condition);
+        copy.fills = 2U;
+        judge_needs();
+        check((problem(CP_PROOF_ZONE_RULES, "a.kicad_dru") != NULL) == zone, condition);
+        check(state("shorting_items") == (zone ? CP_PROOF_CHECK_NOT_CHECKED
+                                               : CP_PROOF_CHECK_PASSED), condition);
+        check(result.verdict == (zone ? CP_PROOF_NOT_CHECKED : CP_PROOF_PASS), condition);
+        copy.fills = 1U;
+        judge_needs();
+        check(problem(CP_PROOF_ZONE_RULES, NULL) == NULL, "one filled area");
+    }
+}
+
+static void test_rule_forms(void)
+{
+    static const char *const unknown[] = {
+        RULE("a", ""), V V, V "(net a)", V "rule", V ")", V "(rule)", V "(rule a",
+        V RULE("a", "(constraint clearence (min 1mm))"),
+        V RULE("a", "(constraint clearance (mim 1mm))"),
+        V RULE("a", "(constraint clearance (min))"),
+        V RULE("a", "(constraint clearance (min 1mm) (min 2mm))"),
+        V RULE("a", "(constraint clearance 1mm)"),
+        V RULE("a", "(constraint min_resolved_spokes (min 2))"),
+        V RULE("a", "(severity none)"), V RULE("a", "(severity error) (severity error)"),
+        V RULE("a", "(condition)"), V RULE("a", "(layer outer) (layer inner)"),
+        V RULE("a", "b"), V RULE("a", "(future 1)"), V "(rule a \"open\n)",
+        "(version one)"};
+    for (size_t i = 0U; i < sizeof unknown / sizeof unknown[0]; ++i) {
+        set_rules(unknown[i]);
+        check(!rules.understood, unknown[i]);
+        check(rules.problem_line >= 1U, "problem line");
+    }
+    set_rules(V "\n(rule a\n(constraint clearence))");
+    check_count(rules.problem_line, 4U, "the line of an unknown form");
+    size_t len = strlen(strcpy(scratch, V));
+    for (size_t i = 0U; i <= (size_t)CP_RULES_MAX_RULES; ++i) {
+        len += strlen(strcpy(scratch + len, "(rule a)\n"));
+    }
+    check(!cp_rules_read(scratch, len, &rules, &error)
+          && cp_text_is(error.reason, "limit_exceeded"), "too many rules");
+    check(!cp_rules_read(scratch, (size_t)CP_RULES_MAX_BYTES + 1U, &rules, &error),
+          "a large rules file");
+}
+
+static void test_rule_files(void)
+{
+    static const char text[] = V
+        RULE("a", "(condition \"A\") (severity ignore) (constraint clearance (min 3mm) (max 9mm))")
+        RULE("b", "(constraint clearance (min 1mm) (max 5mm)) (constraint disallow via)")
+        RULE("c", "(constraint via_dangling) (constraint skew (max 1mm) (within_diff_pairs))")
+        "# end";
+    static const char *const as_saved[] = {
+        "(version 1)", "(rule a", "# end\n", ("(rule \"" CP_DRC_CANARY_NAME "\"")};
+    static const char *const board_limits[] = {
+        "(version 1)", "(rule b", "disallow via", CP_DRC_CANARY_NAME};
+    static const char *const strict[] = {
+        "disallow via", "via_dangling", "(constraint skew (max 1mm) (within_diff_pairs))",
+        "(rule b", "(min 1mm", "(rule a", "\"A\"",
+        "(min 3mm", "(max 9mm", "(max 5mm", CP_DRC_CANARY_NAME};
+    const char *got = write_file(text, CP_RULES_AS_SAVED);
+    check(in_order(got, as_saved, 4U), "the saved rules file");
+    check(strncmp(got, text, strlen(text)) == 0, "the user rules do not change");
+    got = write_file(text, CP_RULES_BOARD_LIMITS);
+    check(in_order(got, board_limits, 4U), "the file with the board limits");
+    check(strstr(got, "clearance") == NULL && strstr(got, "via_dangling") == NULL
+          && strstr(got, "skew") == NULL, "no custom limits");
+    got = write_file(text, CP_RULES_STRICTEST);
+    check(in_order(got, strict, sizeof strict / sizeof strict[0]),
+          "the strictest limit is last");
+    check(strstr(got, "ignore") == NULL, "no severity hides a violation");
+    check(strstr(strstr(got, "constraint skew") + 1, "constraint skew") == NULL,
+          "a group limit stays in one piece");
+    /* KiCad can read its own form again. */
+    (void)strcpy(scratch, got);
+    set_rules(scratch);
+    check(rules.understood && !facts.weaker, "the strictest file has no weaker rule");
+    got = write_file("# nothing\n", CP_RULES_AS_SAVED);
+    check(strncmp(got, V, strlen(V)) == 0, "a file without rules gets a version");
+}
+
+static void test_rule_damage(void)
+{
+    static const char text[] = V
+        RULE("\"a\"", "(condition \"A.b == 'c'\") (layer \"F.Cu\") (severity error)"
+             " (constraint clearance (min 3mm) (opt 4mm) (max 9mm))")
+        RULE("b", "(constraint min_resolved_spokes 2) (constraint disallow via track)");
+    const size_t len = sizeof text - 1U;
+    unsigned random = 7U;
+    for (size_t i = 0U; i < (size_t)MUTATIONS; ++i) {
+        CpSink sink;
+        (void)memcpy(scratch, text, len);
+        random = random * 1103515245U + 12345U;
+        scratch[(random >> 8U) % len] = (char)(random >> 24U);
+        const size_t cut = i % 2U == 0U ? len : (random >> 4U) % len;
+        if (cp_rules_read(scratch, cut, &rules, &error)) {
+            cp_rules_facts(&rules, &facts);
+            cp_sink_buffer(&sink, out, sizeof out);
+            cp_rules_write(scratch, cut, &rules, CP_RULES_STRICTEST, NULL, &rules_work,
+                           &sink);
+        }
+    }
+    check(true, "damaged rules");
+}
+
+/* Board copies */
+
+#define ZONE \
+    "(zone (net \"A\") (layer \"F.Cu\") (uuid \"22222222-0000-4000-8000-000000000001\")" \
+    " (connect_pads (clearance 0.5)) (polygon (pts (xy 0 0)))" \
+    " (filled_polygon (layer \"F.Cu\") (pts (xy 1 1) (xy 2 2)))" \
+    " (filled_polygon (layer \"B.Cu\") (island) (pts (xy 3 3))))\n"
+
+static const char *copy_board(const char *text, bool canary)
+{
+    CpSink sink;
+    cp_sink_buffer(&sink, out, sizeof out - 1U);
+    const bool good = canary
+        ? cp_proof_copy_canary(text, strlen(text), &sink, &error)
+        : cp_proof_copy_limits(text, strlen(text), &sink, &error);
+    out[good ? sink.len : 0U] = '\0';
+    return out;
+}
+
+static void test_copies(void)
+{
+    static const char text[] = BOARD(
+        "(footprint \"f\" (clearance 0.1) (pad \"1\" (clearance 0.2) (size 1 1))"
+        " (zone (filled_polygon (pts (xy 9 9)))))\n" ZONE
+        "(zone (net \"B\") (attr (teardrop (type padvia))) (filled_polygon"
+        " (layer \"F.Cu\") (pts (xy 5 5))))\n");
+    static const char *const canary[] = {"(xy 5 5)", ("(footprint \"" CP_DRC_CANARY_NAME),
+        CP_DRC_CANARY_UUID, "fca7a1a", "fca7a1d", ")\n)\n"};
+    static const char *const fills[] = {
+        "(footprint \"f\"  (pad \"1\"  (size 1 1))", "(gr_poly (pts (xy 1 1) (xy 2 2))",
+        "(layer \"F.Cu\") (net \"A\") (uuid \"22222222-0000-4000-8000-000000000001\"))",
+        "(gr_poly (pts (xy 3 3))", "(layer \"B.Cu\")", "(gr_poly (pts (xy 5 5))",
+        ("(uuid \"" CP_DRC_COPY_UUID), ")\n"};
+    check(cp_proof_scan(text, strlen(text), &copy, &error), "scan");
+    check_count(copy.overrides, 2U, "local clearances");
+    check_count(copy.fills, 3U, "filled areas");
+    check_count(copy.other_fills, 1U, "filled areas of a footprint");
+    check_count(copy.plain_holes + copy.plated_holes, 0U, "a pad without a type");
+    CpProofCopyFacts holes;
+    static const char hole[] = BOARD("(footprint \"f\" (pad \"\" np_thru_hole circle"
+        " (at 0 0)) (pad \"np_thru_hole\" thru_hole circle) (pad))");
+    check(cp_proof_scan(hole, sizeof hole - 1U, &holes, &error), "scan holes");
+    check_count(holes.plain_holes, 1U, "holes without copper");
+    check_count(holes.plated_holes, 1U, "holes with copper");
+    static const char pads[] = BOARD("(footprint \"f\" (pad \"1\" smd rect"
+        " (layers \"F.Paste\")) (pad \"2\" smd rect (layers \"F.Mask\" \"B.Cu\"))"
+        " (pad \"3\" smd rect (layers \"F.Mask\")) (pad \"\" np_thru_hole circle"
+        " (layers \"*.Cu\")) (pad \"4\" thru_hole circle (layers \"F&B.Cu\")))"
+        " (via (layers \"F.Cu\" \"B.Cu\"))");
+    check(cp_proof_scan(pads, sizeof pads - 1U, &holes, &error), "scan pads");
+    check_count(holes.copper_pads, 2U, "pads with copper");
+    check(in_order(copy_board(text, true), canary, 6U), "the test footprint");
+    const char *start = strstr(out, "\n\t(footprint \"" CP_DRC_CANARY_NAME);
+    check(start != NULL && strncmp(out, text, (size_t)(start - out)) == 0,
+          "the canary copy does not change the board");
+    check(in_order(copy_board(text, false), fills, 8U), "the copied areas");
+    check(strstr(out, "(connect_pads (clearance 0.5))") != NULL, "a zone clearance");
+    check(strstr(copy_board(text, false), "(clearance 0.1)") == NULL,
+          "no local clearance");
+    static const char *const bad[] = {"", "(kicad_pcb", BOARD("") ")", "(module)",
+        BOARD(ZONE) "(", "(kicad_pcb \"open", "x"};
+    for (size_t i = 0U; i < sizeof bad / sizeof bad[0]; ++i) {
+        check(copy_board(bad[i], true)[0] == '\0', "a wrong board");
+        check(copy_board(bad[i], false)[0] == '\0', "a wrong board");
+        check(!cp_proof_scan(bad[i], strlen(bad[i]), &copy, &error), "a wrong board");
+    }
+    check(copy_board(BOARD("(zone (filled_polygon (pts (xy 1 1))))"), false)[0] == '\0'
+          && cp_text_is(error.reason, "zone_form"), "a filled area without a layer");
+    check(cp_proof_names_free(text, strlen(text), &error), "free names");
+    (void)strcpy(scratch, "(property \"COPPERLINE_canary\")");
+    check(!cp_proof_names_free(scratch, strlen(scratch), &error)
+          && cp_text_is(error.reason, "canary_name_used"), "a used name");
+    (void)strcpy(scratch, "5C0BBE41-14e5-4a7e-9c1d-5a5e0fca7a00");
+    check(!cp_proof_names_free(scratch, strlen(scratch), &error), "a used UUID");
+}
+
+static void test_objects(void)
+{
+    static const char text[] = "(kicad_pcb (version 20260206) (generator \"pcbnew\")"
+        " (generator_version \"10.0\")"
+        " (segment (start 1 2) (end 3 4) (width 0.2) (layer \"F.Cu\"))"
+        " (arc (start 1 2) (mid 2 3) (end 3 4) (width 0.2) (layer \"F.Cu\"))"
+        " (via (at 1 2) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\"))"
+        " (footprint \"a:b\" (layer \"F.Cu\") (at 0 0) (pad \"1\" smd rect (at 0 0)"
+        " (size 1 1) (layers \"F.Cu\"))"
+        " (pad \"\" np_thru_hole circle (at 0 0) (size 1 1) (drill 1) (layers \"*.Cu\"))"
+        " (pad \"2\" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers \"*.Cu\")))"
+        " (gr_line (start 1 2) (end 3 4) (layer \"Edge.Cuts\"))"
+        " (zone (layer \"F.Cu\") (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))))\n";
+    static CpBoardInfo info;
+    check(cp_board_read(text, sizeof text - 1U, NULL, &info, &error), "small board");
+    check(cp_proof_scan(text, sizeof text - 1U, &copy, &error), "scan the board");
+    const CpProofObjects objects = cp_proof_objects(&info, &copy);
+    check(objects.holes == 3U && objects.plated == 2U && objects.copper_pads == 2U
+          && objects.fills == 0U, "the holes of a board");
+    check_count(copy.copper_pads, 2U, "the copper pads of a board");
+    check(objects.tracks == 2U && objects.vias == 1U && objects.pads == 3U
+          && objects.zones == 1U && objects.footprints == 1U && objects.others == 1U,
+          "the objects of a board");
+    cp_board_info_init(&info);
+    check_count(cp_proof_objects(&info, &copy).tracks, 0U, "no format");
+}
+
+static void test_needs(void)
+{
+    static const char weak[] = V RULE("a", "(constraint clearance (min 2mm))")
+        RULE("b", "(constraint clearance (min 1mm))");
+    CpProofNeeds needs;
+    reset();
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(!needs.limits && !needs.strictest, "no rules");
+    copy.fills = 2U;
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(needs.limits && !needs.strictest, "two filled areas");
+    set_rules(V RULE("a", "(constraint clearance (min 2mm))"));
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(needs.limits && needs.strictest, "two filled areas and a rule");
+    copy.fills = 0U;
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(needs.limits && !needs.strictest, "one rule");
+    copy.overrides = 1U;
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(needs.limits && needs.strictest, "one rule and a local clearance");
+    copy.overrides = 0U;
+    set_rules(weak);
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(needs.limits && needs.strictest
+          && !needs.open[cp_drc_check_find("clearance")], "a weaker rule");
+    set_rules(V "(future)");
+    needs = cp_proof_needs(&rules, &facts, &copy, &project);
+    check(!needs.limits && !needs.strictest
+          && needs.open[cp_drc_check_find("clearance")]
+          && !needs.open[cp_drc_check_find("unconnected_items")], "unknown rules");
+}
+
+/* Each limit that has no order must open at least one check. */
+static void test_open_types(void)
+{
+    reset();
+    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
+        const char *name = cp_rules_type_name(i);
+        const bool spokes = cp_text_is(name, "min_resolved_spokes");
+        size_t open = 0U;
+        (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint %s %s))\n",
+                       name, spokes ? "2" : "(min 1mm)");
+        set_rules(scratch);
+        if (rules.constraint_count == 0U || rules.constraints[0].kind == CP_RULE_OTHER) {
+            (void)snprintf(scratch, sizeof scratch, V "(rule a (constraint %s (min 1)))\n",
+                           name);
+            set_rules(scratch);
+        }
+        if (rules.constraint_count == 0U || rules.constraints[0].kind == CP_RULE_OTHER) {
+            continue;
+        }
+        facts.unordered[i] = true;
+        const CpProofNeeds needs = cp_proof_needs(&rules, &facts, &copy, &project);
+        for (size_t at = 0U; at < cp_drc_check_count(); ++at) {
+            open += needs.open[at] ? 1U : 0U;
+        }
+        check(open > 0U, name);
+        facts.unordered[i] = false;
+    }
+}
+
+/* A project that permits the clearance 0 for two objects. */
+static void test_project(void)
+{
+    static const struct {
+        const char *minimum;
+        const char *clearance;
+        bool zero;
+    } cases[] = {
+        {"\"min_clearance\":0.0", "0.0", true}, {"\"x\":1", "0", true},
+        {"\"min_clearance\":0.1", "0.0", false}, {"\"min_clearance\":0", "0.2", false},
+        {"\"min_clearance\":0", "null", false}, {"\"min_clearance\":0", "0.000001", false},
+        {"\"min_clearance\":0", "0.0000001", true}, {"\"min_clearance\":0", "1e-9", true},
+        {"\"min_clearance\":-1.0", "-0.2", true},
+        {"\"min_clearance\":0.1,\"min_clearance\":0", "0", true},
+        {"\"min_clearance\":0", "0.2,\"diff_pair_gap\":0.0", true},
+        {"\"min_clearance\":0.1", "0.2,\"diff_pair_gap\":0.0", false},
+        {"\"min_clearance\":0", "0.2,\"diff_pair_gap\":0.1", false},
+        /* The class Default must have the two values. */
+        {"\"min_clearance\":0", "1},{\"name\":\"Default\"", true},
+        {"\"min_clearance\":0", "1},{\"name\":\"Default\",\"clearance\":0.2", true},
+        {"\"min_clearance\":0", "1},{\"name\":\"Default\",\"diff_pair_gap\":0.2", true},
+        {"\"min_clearance\":0.1", "1},{\"name\":\"Default\"", false}};
+    static const char form[] = "{\"boards\":[],\"board\":{\"a\":[{}],"
+        "\"design_settings\":{\"b\":{\"min_clearance\":0},\"rules\":{%s}}},"
+        "\"net_settings\":{\"m\":{},\"classes\":[{\"name\":\"Default\","
+        "\"clearance\":0.2,\"diff_pair_gap\":0.2,\"c\":[1]},{\"clearance\":%s}]},"
+        "\"z\":null}";
+    CpProofProject got;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const int len = snprintf(scratch, sizeof scratch, form, cases[i].minimum,
+                                 cases[i].clearance);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull,
+                                               &got, &error), cases[i].minimum);
+        check(got.zero_clearance == cases[i].zero && !got.tuning_profile,
+              cases[i].clearance);
+        for (size_t cut = 0U; len > 0 && cut < (size_t)len; ++cut) {
+            check(!cp_proof_project_read(scratch, cut, &work.pull, &got, &error)
+                  && got.zero_clearance, "a project that ends early");
+        }
+    }
+    check(!cp_proof_project_read("[]", 2U, &work.pull, &got, &error), "a list");
+    check(cp_proof_project_read("{}", 2U, &work.pull, &got, &error)
+          && !got.zero_clearance,
+          "KiCad uses the clearance 0.2 mm without a value");
+    reset();
+    project.zero_clearance = true;
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED
+          && problem(CP_PROOF_ZERO_CLEARANCE, "clearance") != NULL,
+          "a project with the clearance 0");
+    check(state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED, "no short was searched");
+    check(state("track_width") == CP_PROOF_CHECK_PASSED, "another check");
+}
+
+/* KiCad turns the limits of a tuning profile off by default, and they replace
+ * those of the net class and the board. */
+/* 64 characters. A profile name can be longer than the space for it. */
+#define X64 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+static void test_tuning_profile(void)
+{
+    static const struct {
+        const char *value;
+        bool profile;
+        const char *type;
+        bool pair;
+    } cases[] = {{"\"\"", false, "1", false}, {"null", false, "1", false},
+                 {"\"50 Ohm\"", true, "0", false}, {"\"90 Ohm\"", true, "1", true},
+                 {"\"" X64 X64 X64 "\"", true, "1", true},
+                 {"\"90 Ohm\"", true, "10", true}, {"\"90 Ohm\"", true, "[1]", false}};
+    CpProofProject got;
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        const int len = snprintf(scratch, sizeof scratch, "{\"net_settings\":"
+            "{\"classes\":[{\"tuning_profile\":%s},{\"tuning_profile\":\"\"}]},"
+            "\"tuning_profiles\":{\"meta\":{\"version\":0},"
+            "\"tuning_profiles_impedance_geometric\":[{\"type\":0,\"x\":[{\"type\":1}]},"
+            "{\"type\":%s}]}}", cases[i].value, cases[i].type);
+        check(len > 0 && cp_proof_project_read(scratch, (size_t)len, &work.pull, &got,
+                                               &error)
+              && got.tuning_profile == cases[i].profile
+              && got.pair_profile == cases[i].pair, cases[i].type);
+    }
+    reset();
+    project.tuning_profile = true;
+    judge_needs();
+    check(result.verdict == CP_PROOF_PASS, "a profile with its limits on");
+    project.pair_profile = true;
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED && result.problem_count == 1U
+          && problem(CP_PROOF_RULE_ORDER, "diff_pair_gap") != NULL
+          && state("diff_pair_gap_out_of_range") == CP_PROOF_CHECK_NOT_CHECKED,
+          "a profile for pairs");
+    project.pair_profile = false;
+    ignored_list = "{\"key\":\"" CP_PROOF_TUNING_CHECK "\",\"description\":\"x\"}";
+    clean(&saved);
+    judge_needs();
+    check(result.verdict == CP_PROOF_NOT_CHECKED
+          && problem(CP_PROOF_TUNING_PROFILE, CP_PROOF_TUNING_CHECK) != NULL,
+          "a profile with its limits off");
+    check(state("track_width") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("tracks_crossing") == CP_PROOF_CHECK_NOT_CHECKED, "no pass");
+    project.tuning_profile = false;
+    judge_needs();
+    check(result.verdict == CP_PROOF_PASS, "no profile");
+}
+
+static void test_rule_problems(void)
+{
+    reset();
+    set_rules(V "(future)");
+    expect(CP_PROOF_NOT_CHECKED, CP_PROOF_RULES_NOT_UNDERSTOOD, "a.kicad_dru",
+           "rules that Copperline does not know");
+    check(state("track_width") == CP_PROOF_CHECK_NOT_CHECKED, "no pass");
+    set_rules(V RULE("a", "(constraint clearance (min \"1mm*2\"))"
+              " (constraint length (min 1mm) (max 2mm))")
+              RULE("b", "(constraint clearance (min 1mm)) (constraint length (max 9mm))"));
+    judge_needs();
+    check(problem(CP_PROOF_RULE_ORDER, "clearance") != NULL
+          && problem(CP_PROOF_RULE_ORDER, "length") != NULL
+          && result.verdict == CP_PROOF_NOT_CHECKED, "values without a known order");
+    check(state("clearance") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("shorting_items") == CP_PROOF_CHECK_NOT_CHECKED
+          && state("length_out_of_range") == CP_PROOF_CHECK_NOT_CHECKED, "no pass");
+    check(state("track_width") == CP_PROOF_CHECK_PASSED, "another limit");
+    set_rules("");
+    copy.other_fills = 2U;
+    judge_needs();
+    check(problem(CP_PROOF_FILLS_NOT_COPIED, NULL) != NULL
+          && result.verdict == CP_PROOF_NOT_CHECKED
+          && state("clearance") == CP_PROOF_CHECK_NOT_CHECKED,
+          "a filled zone of a footprint");
+}
+
+static void test_json(void)
+{
+    static const char *const words[] = {
+        "{\"schema\":\"copperline.board-proof.v1\",\"proof\":\"kicad\"",
+        "\"board\":\"a\\u0022\\ufffd.kicad_pcb\"", "\"verdict\":\"fail\"",
+        "\"as_saved\":true", "\"code\":\"excluded\"", "\"subject\":\"clearance\"",
+        "\"failed\":[\"clearance\"]", "\"excluded\":true,\"exclusion_comment\":\"ok\"",
+        "\"change\":\"new\",\"description\":\"clearance\",\"x_mm\":1.5",
+        "\"y_mm\":-2,\"objects\":[\"11111111-0000-4000-8000-000000000001\",",
+        "\"comparison\":{\"authorizes_release\":false,\"complete\":true",
+        "\"new\":1", "\"change\":\"resolved\""};
+    CpSink sink;
+    reset();
+    one_pair(&saved, "clearance", "\"excluded\":true,\"comment\":\"ok\",", 1U, 2U);
+    one_pair(&earlier, "track_width", "", 3U, 4U);
+    input.baseline.saved = &earlier.report;
+    input.board_name = "a\"\xff.kicad_pcb";
+    cp_proof_judge(&input, &result);
+    cp_sink_buffer(&sink, out, sizeof out - 1U);
+    check(cp_proof_write(&input, &result, &sink), "write the result");
+    out[sink.len] = '\0';
+    check(in_order(out, words, sizeof words / sizeof words[0]), "the JSON result");
+    cp_sink_buffer(&sink, out, 100U);
+    check(!cp_proof_write(&input, &result, &sink), "a full buffer is a failure");
+}
+
+static void test_catalog(void)
+{
+    check_count(cp_drc_check_count(), 67U, "the number of checks");
+    for (size_t i = 0U; i < cp_drc_check_count(); ++i) {
+        check_count(cp_drc_check_find(cp_drc_check_at(i)->key), i, "a repeated check");
+    }
+    check(cp_drc_mandatory(cp_drc_check_count()), "a new check is mandatory");
+    check(cp_drc_check_at(cp_drc_check_count()) == NULL, "no such check");
+}
+
+int main(void)
+{
+    test_catalog();
+    test_reader();
+    test_unknown_member();
+    test_unstable_uuid();
+    test_damage();
+    test_pass();
+    test_no_copper();
+    test_canary();
+    test_limits();
+    test_ignored();
+    test_compare();
+    test_no_objects();
+    test_hidden();
+    test_hidden_shorts();
+    test_hidden_severity();
+    test_rule_facts();
+    test_zone_rules();
+    test_rule_forms();
+    test_rule_files();
+    test_rule_damage();
+    test_copies();
+    test_objects();
+    test_needs();
+    test_open_types();
+    test_project();
+    test_tuning_profile();
+    test_rule_scope();
+    test_unused_rules();
+    test_variables();
+    test_class_order();
+    test_microvia();
+    test_pair_clearance();
+    test_rule_problems();
+    test_json();
+    if (failures == 0) {
+        printf("PASS board proof\n");
+    }
+    return failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,48 @@
+#ifndef COPPERLINE_BOARD_PROOF_COPY_H
+#define COPPERLINE_BOARD_PROOF_COPY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include "sink.h"
+#include "status.h"
+
+/* The board copies of the checks. These functions read the board text and
+ * write a new text. They never write to the board file. */
+
+typedef struct {
+    /* Pads and footprints with their own clearance. KiCad uses such a value in
+     * place of all other limits. */
+    size_t overrides;
+    /* Filled areas of the zones of the board. */
+    size_t fills;
+    /* Filled areas that Copperline cannot copy, because they are in a
+     * footprint. */
+    size_t other_fills;
+    /* Pads with a hole: without copper (np_thru_hole) and with it. */
+    size_t plain_holes;
+    size_t plated_holes;
+    /* Pads with copper, also those without a hole. */
+    size_t copper_pads;
+    size_t microvias;
+} CpProofCopyFacts;
+
+/* The board and its rules must not use a name of the canary. */
+bool cp_proof_names_free(const char *text, size_t len, CpError *error);
+
+/* Count the objects that the copies change. */
+bool cp_proof_scan(const char *text, size_t len, CpProofCopyFacts *facts,
+                   CpError *error);
+
+/* Write the board with the canary footprint. */
+bool cp_proof_copy_canary(const char *text, size_t len, CpSink *sink,
+                          CpError *error);
+
+/* Write the board of the second check. It has no local clearances, and each
+ * filled area has a copper polygon with the same shape, net and UUID, because
+ * KiCad compares the filled areas of two zones only if the rectangles around
+ * them have a common part. text is the board that
+ * KiCad saved after it filled the zones of the first copy. */
+bool cp_proof_copy_limits(const char *text, size_t len, CpSink *sink,
+                          CpError *error);
+
+#endif
