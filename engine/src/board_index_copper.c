@@ -118,6 +118,14 @@ static double ratio_limit(double ratio)
     return ratio > 0.0 ? ratio : 0.0;
 }
 
+/* KiCad then has a rectangle with round and cut corners, for each earlier form of the pad. */
+static void read_cut(CpBoardCopper *copper, bool cut)
+{
+    if (cut) {
+        copper->outline = CP_BOARD_OUTLINE_ROUNDRECT;
+    }
+}
+
 /* Read a field that a pad and a layer of its pad stack both have. */
 static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
 {
@@ -141,9 +149,11 @@ static void read_copper_field(CpBoardBuilder *builder, CpBoardCopper *copper)
         break;
     case 4U:
         cp_board_field_number(builder, &copper->chamfer_ratio);
+        read_cut(copper, (bool)(copper->chamfer_ratio > 0.0));
         break;
     case 5U:
         read_chamfer(builder, &copper->chamfer);
+        read_cut(copper, (bool)(copper->chamfer != 0U));
         break;
     case 6U:
         cp_board_field_point(builder, &copper->delta);

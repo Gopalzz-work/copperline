@@ -1,0 +1,344 @@
+#include "board_proof.h"
+#include "text.h"
+
+/* The verdict is correct also when the list of problems is full. */
+static void add_values(CpProofResult *result, CpProofCode code,
+                       CpProofVerdict verdict, const char *subject,
+                       size_t count, size_t limit) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (verdict > result->verdict) {
+        result->verdict = verdict;
+    }
+    if (result->problem_count == (size_t)CP_PROOF_MAX_PROBLEMS) {
+        return;
+    }
+    CpProofProblem *problem = &result->problems[result->problem_count];
+    problem->code = code;
+    problem->verdict = verdict;
+    problem->subject = subject;
+    problem->count = count;
+    problem->limit = limit;
+    result->problem_count++;
+}
+
+static void add_problem(CpProofResult *result, CpProofCode code,
+                        CpProofVerdict verdict, const char *subject)
+{
+    add_values(result, code, verdict, subject, 0U, 0U);
+}
+
+static void add_count(CpProofResult *result, CpProofCode code,
+                      CpProofVerdict verdict, const char *subject, size_t count) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    if (count > 0U) {
+        add_values(result, code, verdict, subject, count, 0U);
+    }
+}
+
+/* Whole board */
+
+static bool list_cut(const CpDrcReport *report, const char *key)
+{
+    return cp_drc_cut(report, cp_drc_check_find(key));
+}
+
+/* A profile for pairs is a gap rule for each layer. */
+static void judge_order(const CpProofInput *input, CpProofResult *result)
+{
+    for (size_t i = 0U; i < (size_t)CP_RULES_TYPES; ++i) {
+        const char *name = cp_rules_type_name(i);
+        if (input->facts->unordered[i]
+            || cp_proof_moved_rule(input->facts, input->copy, i)
+            || (input->project.pair_profile && cp_text_is(name, CP_PROOF_PAIR_GAP))
+            || (cp_text_is(name, "silk_clearance")
+                && cp_proof_silk_range(input->rules, &input->project))) {
+            add_problem(result, CP_PROOF_RULE_ORDER, CP_PROOF_NOT_CHECKED, name);
+        }
+    }
+}
+
+static void judge_rules(const CpProofInput *input, CpProofResult *result)
+{
+    const CpProofReports *reports = &input->reports;
+    if (!reports->saved->rule_fired) {
+        /* A cut or an ignored list possibly does not show the canary. Each of
+         * the two is a problem of its own. */
+        if (!list_cut(reports->saved, "assertion_failure")
+            && !reports->saved->ignored[cp_drc_check_find("assertion_failure")]) {
+            add_problem(result, CP_PROOF_RULES_NOT_LOADED, CP_PROOF_FAIL,
+                        input->rules_name);
+        }
+        return;
+    }
+    if (!input->rules->understood) {
+        add_values(result, CP_PROOF_RULES_NOT_UNDERSTOOD, CP_PROOF_NOT_CHECKED,
+                   input->rules_name, input->rules->problem_line, 0U);
+    }
+    judge_order(input, result);
+    if ((reports->needs.limits && reports->limits == NULL)
+        || (reports->needs.strictest && reports->strictest == NULL)) {
+        add_problem(result, CP_PROOF_STRICTER_NOT_RUN, CP_PROOF_NOT_CHECKED, "");
+    }
+    if ((reports->limits != NULL && !reports->limits->rule_fired)
+        || (reports->strictest != NULL && !reports->strictest->rule_fired)) {
+        add_problem(result, CP_PROOF_STRICTER_NOT_LOADED, CP_PROOF_NOT_CHECKED, "");
+    }
+}
+
+/* A rule area and a zone without a filled area have no copper. */
+static bool has_copper(const CpProofObjects *objects)
+{
+    return (bool)(objects->tracks + objects->vias + objects->copper_pads
+                  + objects->fills > 0U);
+}
+
+/* Objects that KiCad does not examine in one check. */
+static void judge_gaps(const CpProofInput *input, CpProofResult *result)
+{
+    const CpProofCopyFacts *copy = input->copy;
+    const struct {
+        const char *check;
+        size_t count;
+    } gaps[] = {
+        {"annular_width", copy->pad_stacks + copy->open_holes},
+        {"clearance", copy->text_boxes},
+        {"copper_edge_clearance", copy->hidden_rings},
+        {"hole_clearance", copy->loose_holes},
+        {"items_not_allowed", cp_proof_free_objects(input->rules, copy)}};
+    for (size_t i = 0U; i < sizeof gaps / sizeof gaps[0]; ++i) {
+        add_count(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, gaps[i].check,
+                  gaps[i].count);
+    }
+}
+
+static void judge_board(const CpProofInput *input, CpProofResult *result)
+{
+    if (!has_copper(&input->objects)) {
+        add_problem(result, CP_PROOF_NOTHING_TO_CHECK, CP_PROOF_NOT_CHECKED,
+                    input->board_name);
+    }
+    if (!input->reports.saved->parity_fired
+        && !list_cut(input->reports.saved, "extra_footprint")) {
+        add_problem(result, CP_PROOF_PARITY_NOT_RUN, CP_PROOF_NOT_CHECKED, "");
+    }
+    add_count(result, CP_PROOF_FILLS_NOT_COPIED, CP_PROOF_NOT_CHECKED, "",
+              input->copy->other_fills);
+    judge_gaps(input, result);
+    if (cp_proof_mask_range(input->rules, input->copy, &input->project)) {
+        add_problem(result, CP_PROOF_NOT_EXAMINED, CP_PROOF_NOT_CHECKED, "solder_mask_bridge");
+    }
+    /* The copy of a filled area is not a zone for a rule condition. */
+    if (cp_proof_zone_rules(input->facts, input->copy)) {
+        add_problem(result, CP_PROOF_ZONE_RULES, CP_PROOF_NOT_CHECKED,
+                    input->rules_name);
+    }
+    if (input->project.zero_clearance) {
+        add_problem(result, CP_PROOF_ZERO_CLEARANCE, CP_PROOF_NOT_CHECKED,
+                    "clearance");
+    }
+    if (cp_proof_class_priority(&input->project, input->reports.limits)) {
+        add_problem(result, CP_PROOF_CLASS_PRIORITY, CP_PROOF_NOT_CHECKED, "clearance");
+    }
+    if (input->reports.limits != NULL && input->reports.limits->pairs_fired) {
+        add_problem(result, CP_PROOF_PAIR_CLEARANCE, CP_PROOF_NOT_CHECKED, "clearance");
+    }
+    if (input->project.small_microvia && input->copy->microvias > 0U) {
+        add_problem(result, CP_PROOF_MICROVIA_SIZE, CP_PROOF_NOT_CHECKED,
+                    "via_diameter");
+    }
+    if (input->project.edge_off) {
+        add_problem(result, CP_PROOF_NEGATIVE_CLEARANCE, CP_PROOF_NOT_CHECKED,
+                    "copper_edge_clearance");
+    }
+    if (input->project.silk_off) {
+        add_problem(result, CP_PROOF_NEGATIVE_CLEARANCE, CP_PROOF_NOT_CHECKED,
+                    "silk_clearance");
+    }
+    if (input->project.tuning_profile && cp_proof_profile_off(input->reports.saved)) {
+        add_problem(result, CP_PROOF_TUNING_PROFILE, CP_PROOF_NOT_CHECKED,
+                    CP_PROOF_TUNING_CHECK);
+    }
+}
+
+/* One check */
+
+typedef struct {
+    size_t blocking;
+    size_t excluded;
+    size_t hidden;
+    size_t warnings;
+} Counts;
+
+static void count_findings(const CpProofList *list, Counts counts[CP_DRC_MAX_CHECKS])
+{
+    static const Counts none = {0U, 0U, 0U, 0U};
+    for (size_t i = 0U; i < (size_t)CP_DRC_MAX_CHECKS; ++i) {
+        counts[i] = none;
+    }
+    for (size_t i = 0U; i < list->count; ++i) {
+        const CpProofFinding *item = &list->items[i];
+        Counts *count = &counts[item->finding->check];
+        if (!cp_drc_blocks(item->finding)) {
+            count->warnings++;
+        } else if (item->hidden) {
+            count->hidden++;
+        } else if (item->finding->excluded) {
+            count->excluded++;
+        } else {
+            count->blocking++;
+        }
+    }
+}
+
+static bool has_objects(const CpProofObjects *objects, unsigned use)
+{
+    const unsigned copper = CP_DRC_OBJ_TRACK | CP_DRC_OBJ_VIA | CP_DRC_OBJ_PAD
+                            | CP_DRC_OBJ_ZONE;
+    const size_t counts[] = {objects->tracks, objects->vias, objects->pads,
+                             objects->fills, objects->footprints,
+                             objects->others, objects->holes, objects->plated};
+    if (use == copper) {
+        return has_copper(objects);
+    }
+    bool found = false;
+    for (unsigned i = 0U; i < 8U; ++i) {
+        found = (bool)(found || ((use & (1U << i)) != 0U && counts[i] > 0U));
+    }
+    return found;
+}
+
+/* A rule area can also forbid objects, and it is a zone. */
+static bool has_rule(const CpProofInput *input, const CpDrcCheck *check)
+{
+    return (bool)(check == NULL || check->constraint == NULL
+                  || (input->objects.zones > 0U
+                      && cp_text_is(check->constraint, "disallow"))
+                  || cp_proof_uses_type(input->rules, check->constraint));
+}
+
+/* The length of the longest cut list of all reports, or 0. */
+static size_t cut_length(const CpProofReports *reports, size_t check)
+{
+    const CpDrcReport *const all[] = {reports->saved, reports->limits,
+                                      reports->strictest};
+    size_t length = 0U;
+    for (size_t i = 0U; i < 3U; ++i) {
+        if (all[i] != NULL && (i == 0U || check < cp_drc_check_count())
+            && cp_drc_cut(all[i], check) && all[i]->listed[check] > length) {
+            length = all[i]->listed[check];
+        }
+    }
+    return length;
+}
+
+/* True if the board has objects, or the rules have thermal values, that KiCad
+ * does not examine in this check. Many usual boards have them, so this is not a
+ * problem of the board. */
+static bool with_gap(const CpProofInput *input, const char *key)
+{
+    const CpProofCopyFacts *copy = input->copy;
+    if (cp_text_is(key, "hole_to_hole") || cp_text_is(key, "holes_co_located")) {
+        return (bool)(copy->slots > 0U || copy->apart_vias);
+    }
+    /* KiCad can read 30 degrees at a T junction as 60 degrees. */
+    if (cp_text_is(key, "track_angle")) {
+        return true;
+    }
+    if (cp_text_is(key, "starved_thermal")) {
+        return (bool)(input->objects.fills > 0U
+                      && (cp_proof_uses_type(input->rules, "thermal_relief_gap")
+                          || cp_proof_uses_type(input->rules, "thermal_spoke_width")));
+    }
+    if (copy->no_courtyard == 0U) {
+        return false;
+    }
+    if (cp_text_is(key, "items_not_allowed")) {
+        return (bool)(copy->part_areas > 0U || cp_proof_uses_type(input->rules, "disallow"));
+    }
+    return (bool)(cp_text_is(key, "courtyards_overlap")
+                  || cp_text_is(key, "pth_inside_courtyard")
+                  || cp_text_is(key, "npth_inside_courtyard"));
+}
+
+static CpProofCheckState state_of(const CpProofInput *input, size_t check,
+                                  const Counts *count)
+{
+    const CpDrcCheck *known = cp_drc_check_at(check);
+    const char *key = cp_drc_key(input->reports.saved, check);
+    if (input->reports.saved->ignored[check]) {
+        return CP_PROOF_CHECK_IGNORED;
+    }
+    /* A cut list is not a result, also if it has violations. */
+    if (cp_drc_cut(input->reports.saved, check)) {
+        return CP_PROOF_CHECK_NOT_CHECKED;
+    }
+    if (count->blocking + count->excluded + count->hidden > 0U) {
+        return CP_PROOF_CHECK_FAILED;
+    }
+    if (cut_length(&input->reports, check) > 0U || !input->rules->understood
+        || !cp_proof_complete(&input->reports, key)) {
+        return CP_PROOF_CHECK_NOT_CHECKED;
+    }
+    if (count->warnings > 0U) {
+        return CP_PROOF_CHECK_WARNED;
+    }
+    if (!has_rule(input, known)) {
+        return CP_PROOF_CHECK_NO_RULE;
+    }
+    if (known == NULL || known->objects == 0U || with_gap(input, key)) {
+        return CP_PROOF_CHECK_UNPROVEN;
+    }
+    return has_objects(&input->objects, known->objects)
+        ? CP_PROOF_CHECK_PASSED : CP_PROOF_CHECK_NO_OBJECTS;
+}
+
+static void judge_check(const CpProofInput *input, size_t check,
+                        const Counts *count, CpProofResult *result)
+{
+    const char *key = cp_drc_key(input->reports.saved, check);
+    const size_t cut = cut_length(&input->reports, check);
+    result->states[check] = state_of(input, check, count);
+    if (input->reports.saved->ignored[check] && cp_drc_mandatory(check)) {
+        add_problem(result, CP_PROOF_MANDATORY_IGNORED, CP_PROOF_FAIL, key);
+    }
+    /* With a cut list the counts are not known, and a finding that only the
+     * stricter check shows is possibly not a hidden one. */
+    if (!cp_drc_cut(input->reports.saved, check)) {
+        add_count(result, CP_PROOF_VIOLATIONS, CP_PROOF_FAIL, key, count->blocking);
+        add_count(result, CP_PROOF_HIDDEN, CP_PROOF_FAIL, key, count->hidden);
+    }
+    add_count(result, CP_PROOF_EXCLUDED, CP_PROOF_FAIL, key, count->excluded);
+    if (cut > 0U) {
+        add_values(result, CP_PROOF_LIST_CUT, CP_PROOF_NOT_CHECKED, key, cut,
+                   cp_drc_limit(check));
+    }
+}
+
+/* The judge knows which checks a rule can change. It cannot know this for a
+ * new check. */
+static void judge_new_checks(const CpDrcReport *report, CpProofResult *result)
+{
+    if (report != NULL && report->new_count > 0U) {
+        add_problem(result, CP_PROOF_UNKNOWN_CHECK, CP_PROOF_NOT_CHECKED,
+                    report->new_keys[0]);
+    }
+}
+
+void cp_proof_judge(const CpProofInput *input, CpProofResult *result)
+{
+    Counts counts[CP_DRC_MAX_CHECKS];
+    result->verdict = CP_PROOF_PASS;
+    result->problem_count = 0U;
+    result->check_count = cp_drc_check_count() + input->reports.saved->new_count;
+    cp_proof_collect(&input->reports, &result->findings, result);
+    judge_rules(input, result);
+    judge_board(input, result);
+    count_findings(&result->findings, counts);
+    for (size_t i = 0U; i < result->check_count; ++i) {
+        judge_check(input, i, &counts[i], result);
+    }
+    judge_new_checks(input->reports.saved, result);
+    judge_new_checks(input->reports.limits, result);
+    judge_new_checks(input->reports.strictest, result);
+    cp_proof_compare(input, result);
+}
