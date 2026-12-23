@@ -260,6 +260,7 @@ static bool add_polygon(CpGeomMesh *mesh, const CpGeomShape *shape)
     return draw_polygon(mesh, shape, direction);
 }
 
+/* radius is that of the shape without the distance that the mesh adds. */
 static void make_round(Round *round, int32_t radius)
 {
     Vector point = {1.0, 0.0};
@@ -394,7 +395,7 @@ static bool is_hull(const CpGeomShape *shape, int direction)
 static bool add_round_shape(CpGeomMesh *mesh, const CpGeomShape *shape)
 {
     Round round;
-    make_round(&round, shape->radius);
+    make_round(&round, shape->radius - mesh->larger);
     if (shape->count == 1U) {
         return add_circle(mesh, shape, &round);
     }
@@ -419,16 +420,21 @@ CpGeomStatus cp_geom_mesh_add(CpGeomMesh *mesh, const CpGeomShape *shape)
     if (!mesh->building || mesh->status != CP_GEOM_NOT_READY) {
         return mesh->status == CP_GEOM_OK ? CP_GEOM_BAD_INPUT : mesh->status;
     }
-    CpGeomStatus status = cp_geom_shape_check(shape);
+    const bool possible =
+        (bool)(mesh->larger >= 0 && mesh->larger <= (int32_t)CP_GEOM_MAX_RADIUS_NM);
+    CpGeomStatus status = possible ? cp_geom_shape_check(shape) : CP_GEOM_BAD_INPUT;
+    CpGeomShape larger = *shape;
+    larger.radius += status == CP_GEOM_OK ? mesh->larger : 0;
+    status = status == CP_GEOM_OK ? cp_geom_shape_check(&larger) : status;
     if (status != CP_GEOM_OK) {
         (void)cp_geom_fail(mesh, status);
         return status;
     }
     mesh->shape_count++;
-    if (shape->radius > 0) {
-        (void)add_round_shape(mesh, shape);
-    } else if (shape->filled) {
-        (void)add_polygon(mesh, shape);
+    if (larger.radius > 0) {
+        (void)add_round_shape(mesh, &larger);
+    } else if (larger.filled) {
+        (void)add_polygon(mesh, &larger);
     }
     return mesh->status == CP_GEOM_NOT_READY ? CP_GEOM_OK : mesh->status;
 }
@@ -707,10 +713,27 @@ static bool split_corner(CpGeomMesh *mesh, CpGeomEdge edge)
     return true;
 }
 
+/* A split changes the corner next to the corners beside it. So join all corners again when
+ * each one is the start of only one edge. */
+static void join_again(CpGeomMesh *mesh)
+{
+    for (uint32_t i = 0U; i < mesh->vertex_count; ++i) {
+        mesh->vertices[i].before = CP_GEOM_NONE;
+        mesh->vertices[i].after = CP_GEOM_NONE;
+    }
+    for (uint32_t i = 0U; i < 3U * mesh->triangle_count; ++i) {
+        const CpGeomTriangle *triangle = &mesh->triangles[i / 3U];
+        if (triangle->part > 0) {
+            join_corners(mesh, triangle, (int32_t)(i % 3U));
+        }
+    }
+}
+
 /* Areas of copper can touch at one corner. No path goes from one to the other there, so
  * each area gets a vertex of its own. */
 static bool split_corners(CpGeomMesh *mesh)
 {
+    const uint32_t before = mesh->vertex_count;
     bool done = true;
     for (uint32_t i = 0U; done && i < 3U * mesh->triangle_count; ++i) {
         const CpGeomEdge edge = {(int32_t)(i / 3U), (int32_t)(i % 3U)};
@@ -719,6 +742,9 @@ static bool split_corners(CpGeomMesh *mesh)
             && mesh->vertices[triangle->vertex[edge.side]].after == CP_GEOM_MANY) {
             done = split_corner(mesh, edge);
         }
+    }
+    if (done && mesh->vertex_count > before) {
+        join_again(mesh);
     }
     return done;
 }

@@ -31,7 +31,7 @@ status = cp_geom_net_init(&geom);
 ```
 
 - For a path, take the ports of both pads from `cp_geom_board_ports`. They are in the middle of the pads.
-- For a neck, take them from `cp_geom_board_exits`. They are directly outside the edge of the pad, so a small pad does not limit the result. All shapes of a custom pad together are one pad. Each position also has the width of the contact there. Thus the result shows a track that touches the pad with only the end of its round part.
+- For a neck, take them from `cp_geom_board_exits`. They are directly outside the edge of the pad, so a small pad does not limit the result. All shapes of a custom pad together are one pad. Each position also has the width of the contact there. Thus the result shows a track that touches the pad with only the end of its round part. A gap between a pad and other copper of up to 50 nm is no gap, and one of more than 250 nm is always a gap.
 - Only `CP_GEOM_OK`, `CP_GEOM_OFF_COPPER` and `CP_GEOM_NOT_CONNECTED` are results. After any other status nothing was measured. This is never a pass.
 - Before a pass, read `hatched` and `unfilled` of each mesh, and `cp_board_unmeasured`. If one of them is not 0, the measurement does not have all copper. Fill the zones in KiCad first.
 
@@ -71,6 +71,7 @@ The comment at the start of `geom.h` has all errors. The most important ones are
 
 - Lines take the place of curves, with an error of 1 um. A distance between two shapes uses exact curves.
 - A corner of a mesh is a whole nanometre. An edge can move by up to 50 nm.
+- The end of a contact at a pad has the errors of both edges and 150 nm more. Where the other copper goes away from the pad at a small angle, this error is many times larger. The comment of `cp_geom_board_exits` in `geom_board.h` has the formula.
 - Where two curves cross, a small error of the curves moves the corner far. The comment has a formula.
 - When a value is nearer to its limit than its error, the measurement does not decide.
 
@@ -92,7 +93,7 @@ A change needs new meshes only for the nets and layers that it touches. On the p
 
 - **Second calculation**: the tests compare random copper with a simple calculation on samples and on a grid. They also have cases with values that a person can calculate.
 - **KiCad 10.0.9**: on 19 demonstration boards, pieces, holes and areas of all 43,320 net layers agree with the filled copper of KiCad. The largest mean distance between the edges was 0.41 um. On 17 boards, the connections of 4,974 of 4,975 pad pairs agree. In the other pair, one pad is on a separate island of a zone. The KiCad interface gives only the zone and not the island.
-- **Contacts at a pad**: 1,600 random pads of two to four shapes have the same neck as the same pad with one outline. The width of a contact differs by less than 5 um, and by up to 14 um where the other copper goes away from the pad at a small angle.
+- **Contacts at a pad**: 1,600 random pads of two to four shapes have the same neck as the same pad with one outline. The width of a contact differs by less than 5 um, and by up to 14 um where the other copper goes away from the pad at a small angle. Another 8,800 pads with random copper have the same contacts as in a calculation with Shapely.
 - **Removed copper**: 41,878 pads and vias at random positions have copper on the same layers as in KiCad. They have all kinds of holes, back drills and settings for unused copper. Another 9,437 with many slots that are longer than their copper also agree. With drills from both sides, 8,156 of 8,165 agree. In the other nine, the drill from the top is larger than the drill from the bottom, and Copperline can find less copper than KiCad: the board index keeps only the larger size.
 - **Deliberate faults**: about 90 changes were put into the code, one at a time. The tests find all except eight. Two of these change only the time, one the direction of a search, two a tolerance below 12 nm, and three remove a protection that no input could reach or that only a sanitizer sees.
 

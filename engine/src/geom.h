@@ -283,7 +283,12 @@ void cp_geom_memory_reset(CpGeomMemory *memory);
  * belongs to the last net with this mesh. Do not copy a mesh: the copy uses the
  * same triangles, and a net does not find that another net changed them. hatched
  * and unfilled are the objects of a board that are not completely in the mesh: see
- * cp_geom_board_mesh. They are 0 in a mesh from other shapes. */
+ * cp_geom_board_mesh. They are 0 in a mesh from other shapes.
+ *
+ * larger is normally 0. When you set it after cp_geom_mesh_begin, the edge of each shape is
+ * this distance farther out, up to CP_GEOM_MAX_RADIUS_NM. A curve has as many lines as
+ * without it, so each edge is parallel to the same edge in a mesh of the shapes
+ * themselves. */
 typedef struct {
     CpGeomMemory *memory;
     CpGeomVertex *vertices;
@@ -299,6 +304,7 @@ typedef struct {
     int32_t last;
     uint32_t stamp;
     bool building;
+    int32_t larger;
     uint32_t hatched;
     uint32_t unfilled;
 } CpGeomMesh;

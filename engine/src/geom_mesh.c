@@ -328,7 +328,6 @@ static bool improve(CpGeomMesh *mesh, CpGeomEdge edge, Pair *pair)
     return true;
 }
 
-/* The new vertex is corner 2 of each triangle in the queue, and stays it. */
 /* Improve at most one side of the triangle. */
 static void improve_one(CpGeomMesh *mesh, CpGeomQueue *queue, int32_t triangle)
 {
@@ -343,6 +342,7 @@ static void improve_one(CpGeomMesh *mesh, CpGeomQueue *queue, int32_t triangle)
     }
 }
 
+/* The new vertex is corner 2 of each triangle in the queue, and stays it. */
 static void improve_around(CpGeomMesh *mesh, CpGeomQueue *queue)
 {
     for (uint32_t i = 0U; i < (uint32_t)INT32_MAX; ++i) {

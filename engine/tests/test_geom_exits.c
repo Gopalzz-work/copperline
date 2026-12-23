@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../src/geom_math.h"
 #include "geom_board_testing.h"
 
 /* The exits of one pad. The first ones are the middles, one for each layer. */
@@ -324,10 +325,11 @@ static void check_wide_tracks(double off)
         gt_check(false, "open the board with wide tracks");
         return;
     }
-    /* The contact ends 0.302 mm from the middle of the pad, at 0.6 - sqrt(0.5^2 -
-     * (0.302 - off)^2) in the other direction. The far corner is at 0.502 mm. */
-    const double side = 0.302 - fabs(off);
-    const double expected = hypot(0.604, 0.502 - 0.6 + sqrt(0.25 - side * side)) * (double)GT_MM;
+    /* The contact ends 0.30015 mm from the middle of the pad, at 0.6 - sqrt(0.5^2 -
+     * (0.30015 - off)^2) in the other direction. The far corner is at 0.50015 mm. */
+    const double side = 0.30015 - fabs(off);
+    const double expected =
+        hypot(0.6003, 0.50015 - 0.6 + sqrt(0.25 - side * side)) * (double)GT_MM;
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         gt_check((bool)(exits_of(names[i]) == CP_GEOM_OK && count > 2U), names[i]);
         for (uint32_t j = 1U; j < count; ++j) {
@@ -521,14 +523,17 @@ static void check_corner(const Corner *corner)
         gt_check(false, "open the board with an inside corner");
         return;
     }
-    /* The line around the pad is 2 um outside its edge. The way has the width of the contact,
+    /* The line around the pad is 0.15 um outside its edge. The way has the width of the contact,
      * or less when the zone gets narrower beside it. */
-    const double width = corner->length - 0.002 * (corner->lean + hypot(1.0, corner->lean));
+    const double width = corner->length - 0.00015 * (corner->lean + hypot(1.0, corner->lean));
     const double lean = fmax(corner->lean + 0.0625, 0.0);
     const double neck = fmin(width, (corner->length - 0.02 * lean) / hypot(1.0, lean));
+    /* The zone goes away from the other leg at the angle 0.0625, so the contact has 2.4 um of
+     * this leg. */
+    const double error = 0.0003 + 0.0024 * fmax(-corner->lean, 0.0);
     gt_check((bool)(exits_of("left") == CP_GEOM_OK && count > 1U), "a contact at a corner");
     for (uint32_t i = 1U; i < count; ++i) {
-        gt_check((bool)(fabs((double)ports[i].width / (double)GT_MM - width) <= 0.002),
+        gt_check((bool)(fabs((double)ports[i].width / (double)GT_MM - width) <= error),
                  "the width of a contact at a corner");
     }
     const GtResult away = gt_measure("left", "right");
@@ -594,8 +599,198 @@ static void test_divided_plate(void)
 
 /* ---- Limits of a contact --------------------------------------------------------- */
 
+/* The width of the exits of the pad "left" and of its way to "right". All exits have the same
+ * width. */
+static void check_contact(const char *body, uint32_t exits, double width, double error)
+{
+    if (!gt_open(body) || gt_net_meshes("A") != CP_GEOM_OK) {
+        gt_check(false, "open the board with contacts");
+        return;
+    }
+    gt_check((bool)(exits_of("left") == CP_GEOM_OK && count == 1U + exits),
+             "the number of the exits");
+    for (uint32_t i = 1U; i < count; ++i) {
+        gt_check((bool)(fabs((double)ports[i].width - width) <= error), "the width of an exit");
+    }
+    const GtResult away = gt_measure("left", "right");
+    const GtResult back = gt_measure("right", "left");
+    gt_check((bool)(away.neck_status == CP_GEOM_OK && away.neck.width == back.neck.width
+                    && fabs((double)away.neck.width - width) <= error),
+             "the width of the way from a contact");
+    gt_close();
+}
+
+/* Two thin tracks go from the pad to the copper of a track that is beside it with a gap. They
+ * are two contacts, also if the gap is very small. */
+static void test_teeth(void)
+{
+    static const double gaps[] = {0.0003, 0.001, 0.0019, 0.0025, 0.1};
+    for (size_t i = 0U; i < sizeof gaps / sizeof gaps[0]; ++i) {
+        char body[1024];
+        const double x = 1.0 + gaps[i];
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu) (net A) (uuid left))\n"
+            "(pad 2 smd rect (at 9 0) (size 1 1) (layers F.Cu) (net A) (uuid right)))\n"
+            "(segment (start %.4f -3) (end %.4f 3) (width 1) (layer F.Cu) (net A))\n"
+            "(segment (start 1.5 0) (end 9 0) (width 1) (layer F.Cu) (net A))\n"
+            "(segment (start 0.4 -0.3) (end 1 -0.3) (width 0.1) (layer F.Cu) (net A))\n"
+            "(segment (start 0.4 0.3) (end 1 0.3) (width 0.1) (layer F.Cu) (net A))\n", x, x);
+        gt_check((bool)(written > 0 && (size_t)written < sizeof body), "the board with teeth");
+        check_contact(body, 2U, 1e5, 60.0);
+    }
+}
+
+/* A zone around the pad with a gap at all sides. Only one tooth, at the first corner of the
+ * pad or in the middle of a side, goes to the pad. */
+static void test_tooth_in_gap(void)
+{
+    static const double gaps[] = {0.0003, 0.001, 0.0019, 0.05};
+    static const double places[2][2] = {{-0.5, -0.4}, {0.123, 0.133}};
+    for (size_t i = 0U; i < 8U; ++i) {
+        char body[1024];
+        const double gap = gaps[i / 2U];
+        const double *place = places[i % 2U];
+        const double near = 0.5 + gap;
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd rect (at 0 0) (size 2 1) (layers F.Cu) (net A) (uuid left))\n"
+            "(pad 2 smd rect (at 9 0) (size 1 1) (layers F.Cu) (net A) (uuid right)))\n"
+            "(zone (net A) (layer F.Cu) (uuid pour) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))\n"
+            "(filled_polygon (layer F.Cu) (pts (xy -5 -5) (xy 12 -5) (xy 12 5) (xy -5 5)\n"
+            "(xy -5 %.4f) (xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f) (xy %.4f %.4f)\n"
+            "(xy %.4f -0.5) (xy %.4f -0.5) (xy %.4f %.4f) (xy %.4f %.4f) (xy -5 %.4f))))\n",
+            near, near + 0.5, near, near + 0.5, -near, place[1] + 0.5, -near, place[1] + 0.5,
+            -0.5, place[0] + 0.5, place[0] + 0.5, place[0] + 0.5, -near, -near - 0.5, -near,
+            near);
+        gt_check((bool)(written > 0 && (size_t)written < sizeof body), "the board with a tooth");
+        check_contact(body, 1U, (place[1] - place[0]) * 1e6, 160.0);
+    }
+}
+
+/* Two shapes of the pad touch only at one point when they are a little larger. The mesh of the
+ * pad comes after that of the net, and the other meshes do not change. */
+static void test_touching_shapes(void)
+{
+    static CpGeomVertex before[4096];
+    static const char body[] =
+        "(footprint a (layer F.Cu) (at 0 0)\n"
+        "(pad 1 smd custom (at 10 10) (size 1 1) (layers F.Cu) (net A) (uuid left)\n"
+        " (options (clearance outline) (anchor circle)) (primitives\n"
+        " (gr_circle (center 1.0003 0) (end 1.5003 0) (width 0) (fill yes))))\n"
+        "(pad 2 smd rect (at 35 10) (size 4 4) (layers F.Cu) (net A) (uuid right)))\n"
+        "(segment (start 11.3 10) (end 21 10) (width 0.1) (layer F.Cu) (net A))\n"
+        "(zone (net A) (layer F.Cu) (uuid pour) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))\n"
+        "(filled_polygon (layer F.Cu) (pts (xy 20 0) (xy 40 0) (xy 40 20) (xy 20 20))))\n"
+        "(zone (net A) (layer B.Cu) (uuid back) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))\n"
+        "(filled_polygon (layer B.Cu) (pts (xy 30 10) (xy 35 15) (xy 25 15))))\n";
+    if (!gt_open(body) || gt_net_meshes("A") != CP_GEOM_OK
+        || gt.memory.vertices_used > sizeof before / sizeof before[0]) {
+        gt_check(false, "open the board with shapes that touch");
+        return;
+    }
+    const uint32_t complete = gt.memory.vertex_capacity;
+    const uint32_t used = gt.memory.vertices_used;
+    memcpy(before, gt.memory.vertices, used * sizeof before[0]);
+    CpGeomStatus status = CP_GEOM_FULL;
+    for (uint32_t more = 0U; status == CP_GEOM_FULL && more < 1000U; ++more) {
+        gt.memory.vertex_capacity = used + more;
+        status = exits_of("left");
+        gt_check((bool)(memcmp(before, gt.memory.vertices, used * sizeof before[0]) == 0),
+                 "the finished meshes are the same");
+    }
+    gt.memory.vertex_capacity = complete;
+    gt_check((bool)(status == CP_GEOM_OK), "a memory that is sufficient");
+    gt_close();
+    check_contact(body, 1U, 1e5, 2.0 * 1050.0);
+}
+
+/* A band crosses the straight edge of the pad at an angle. */
+static void test_band_at_angle(void)
+{
+    static const double angles[] = {90.0, 45.0, 13.0, 5.0};
+    for (size_t i = 0U; i < sizeof angles / sizeof angles[0]; ++i) {
+        char body[1024];
+        const double angle = angles[i] * 3.14159265358979323846 / 180.0;
+        const double wide = 0.2 / sin(angle);
+        const double far = 0.5 / tan(angle);
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd rect (at 0 0) (size 20 2) (layers F.Cu) (net A) (uuid left)))\n"
+            "(zone (net A) (layer F.Cu) (uuid pour) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))\n"
+            "(filled_polygon (layer F.Cu) (pts (xy %.6f 0.5)\n"
+            "(xy %.6f 0.5) (xy %.6f 1.5) (xy %.6f 1.5))))\n", -far, wide - far, wide + far, far);
+        gt_check((bool)(written > 0 && (size_t)written < sizeof body && gt_open(body)
+                        && gt_net_meshes("A") == CP_GEOM_OK
+                        && exits_of("left") == CP_GEOM_OK && count > 1U), "a band");
+        for (uint32_t k = 1U; k < count; ++k) {
+            gt_check((bool)(fabs((double)ports[k].width - wide * 1e6)
+                            <= 2.0 * 200.0 / sin(angle)), "the width of a band");
+        }
+        gt_close();
+    }
+}
+
+/* The lines that take the place of a curve are at the same angles in the mesh of the net and in
+ * the line around the pad. So this line has no copper of the pad itself. The number of lines
+ * changes at each of these sizes, or is the same for a larger pad. */
+static void test_track_at_round_pad(void)
+{
+    int32_t radius = 300000;
+    for (int i = 0; i < 30; ++i) {
+        char body[512];
+        radius += 100;
+        for (int k = 0; i % 3 != 0 && k < 10000 && cp_geom_round_sides((double)radius)
+             == cp_geom_round_sides((double)radius + 100.0); ++k) {
+            radius += 100;
+        }
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd circle (at 0 0) (size %.4f %.4f) (layers F.Cu) (net A) (uuid left))\n"
+            "(pad 2 smd rect (at 9 0) (size 2 2) (layers F.Cu) (net A) (uuid right)))\n"
+            "(segment (start 0 0) (end 9 0) (width 0.2) (layer F.Cu) (net A))\n",
+            2e-6 * (double)radius, 2e-6 * (double)radius);
+        gt_check((bool)(written > 0 && (size_t)written < sizeof body), "a round pad");
+        check_contact(body, 1U, 200000.0, 2.0);
+    }
+}
+
+/* Copper along the edge of a pad of 2 mm x 2 mm, which is only 0.0005 mm to 0.003 mm outside it.
+ * A position is only where it is more than 0.002 mm outside, also when this is a small part of
+ * the contact, and not in its middle. */
+static void test_low_copper(void)
+{
+    static const struct {
+        double left; /* How far outside the edge the copper is at its left end, in mm. */
+        double right;
+        double from; /* The positions are to the right of this. */
+        bool found;
+    } cases[] = {
+        {0.0005, 0.003, 0.5, true}, {0.0005, 0.0023, 0.7, true}, {0.001, 0.001, 0.9, false},
+        {0.003, 0.003, 0.0, true}};
+    for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
+        char body[1024];
+        const int written = snprintf(body, sizeof body,
+            "(footprint a (layer F.Cu) (at 0 0)\n"
+            "(pad 1 smd rect (at 0 0) (size 2 2) (layers F.Cu) (net A) (uuid left)))\n"
+            "(zone (net A) (layer F.Cu) (uuid pour) (polygon (pts (xy 0 0) (xy 9 0) (xy 9 9)))\n"
+            "(filled_polygon (layer F.Cu) (pts (xy 0 0.5) (xy 0.9 0.5) (xy 0.9 %.4f)\n"
+            "(xy 0 %.4f))))\n", 1.0 + cases[i].right, 1.0 + cases[i].left);
+        gt_check((bool)(written > 0 && (size_t)written < sizeof body && gt_open(body)
+                        && gt_net_meshes("A") == CP_GEOM_OK && exits_of("left") == CP_GEOM_OK
+                        && (count > 1U) == cases[i].found), "the positions of low copper");
+        for (uint32_t k = 1U; k < count; ++k) {
+            gt_check((bool)(abs(ports[k].width - 900000) <= 1 && ports[k].at.y == 1002000
+                            && (double)ports[k].at.x >= cases[i].from * 1e6
+                            && ports[k].at.x <= 900000), "a position of low copper");
+        }
+        gt_close();
+    }
+}
+
 /* The other copper touches only one end of the pad and goes away from it at a very small
- * angle. The gap is smaller than 2 um at each place, so all of it is one contact. */
+ * angle. The gap is 0 at 0.05 mm from this end, 0.15 um at 0.125 mm and 1.9 um at the other
+ * end. */
 static void test_contact_at_one_end(void)
 {
     static const char body[] =
@@ -614,8 +809,8 @@ static void test_contact_at_one_end(void)
         gt_check((bool)(ports[i].at.y < -400000), "the position is where the copper touches");
     }
     const GtResult result = gt_measure("left", "right");
-    gt_check((bool)(result.neck_status == CP_GEOM_OK && result.neck.width >= 45000
-                    && result.neck.width <= 80000), "the width at the end");
+    gt_check((bool)(result.neck_status == CP_GEOM_OK && result.neck.width >= 100000
+                    && result.neck.width <= 151000), "the width at the end");
     gt_close();
 }
 
@@ -699,6 +894,12 @@ void test_geom_contacts(void)
     test_contact_around_corners();
     test_inside_corner();
     test_divided_plate();
+    test_teeth();
+    test_tooth_in_gap();
+    test_touching_shapes();
+    test_band_at_angle();
+    test_track_at_round_pad();
+    test_low_copper();
     test_contact_at_one_end();
     test_many_contacts();
     test_very_long_contact();

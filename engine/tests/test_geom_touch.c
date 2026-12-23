@@ -150,6 +150,23 @@ static uint32_t draw_cell(int32_t x, int32_t y, int32_t cut, CpBoardPoint *point
     return count;
 }
 
+/* From each corner of the edge, the corners after it go around an area and come back, also
+ * where two areas touch. */
+static bool corners_are_joined(const CpGeomMesh *mesh)
+{
+    for (uint32_t i = 0U; i < mesh->vertex_count; ++i) {
+        const CpGeomVertex *vertex = &mesh->vertices[i];
+        const int32_t end = (int32_t)mesh->vertex_count;
+        if ((vertex->after < 0) != (vertex->before < 0) || vertex->after < -1
+            || vertex->before < -1 || vertex->after >= end || vertex->before >= end
+            || (vertex->after >= 0 && (mesh->vertices[vertex->after].before != (int32_t)i
+                                       || mesh->vertices[vertex->before].after != (int32_t)i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool draw_cells(int32_t cut)
 {
     uint32_t count = 0U;
@@ -199,6 +216,7 @@ static void test_cells(void)
         uint32_t pieces[2] = {0U, 0U};
         for (int k = 0; k < 2; ++k) {
             CHECK(draw_cells(k * CUT), "random cells");
+            CHECK(corners_are_joined(&board.layers[0]), "the corners of touching areas");
             pieces[k] = board.layers[0].piece_count;
             found[k] = path_of(from, to, &lengths[k]);
             CHECK(cp_geom_neck(&board.net, &ends, &necks[k]) == found[k], "a neck and a path");

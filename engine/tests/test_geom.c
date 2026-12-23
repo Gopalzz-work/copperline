@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../src/geom_math.h"
 #include "geom_testing.h"
 
 enum {
@@ -361,6 +362,54 @@ static void test_cover(void)
     CHECK(board_layer(NULL, 0U) == CP_GEOM_OK
         && cp_geom_cover(&board.layers[1], across, 2U, &cover) == CP_GEOM_OK
         && cover.count == 1U && cover.open_length == 24 * MM, "a layer without copper");
+}
+
+/* The direction of an outline with an area of half a square nanometre, whose parts are
+ * 2 m2 each. */
+static void test_thin_direction(void)
+{
+    enum { FAR = CP_GEOM_MAX_NM };
+    CpBoardPoint points[4] = {{FAR, -FAR}, {FAR, FAR - 1}, {1 - FAR, FAR}, {FAR - 1, FAR}};
+    const int direction = cp_geom_direction(points, 4U);
+    const CpBoardPoint back[4] = {points[0], points[3], points[2], points[1]};
+    CHECK(direction != 0 && cp_geom_direction(back, 4U) == -direction,
+        "the direction of a very thin outline");
+    points[3] = points[1];
+    CHECK(cp_geom_direction(points, 4U) == 0, "an outline without an area");
+    /* Two parts of 2^32 - 1, and one of -2^32. */
+    static const CpBoardPoint sums[5] = {{0, 0}, {65535, 0}, {0, 65537}, {-65535, 1}, {1, 65537}};
+    CHECK(cp_geom_direction(sums, 5U) == 1, "a sum of more than 32 bits");
+}
+
+/* A mesh with a larger edge. */
+static void test_larger_mesh(void)
+{
+    static const int32_t wrong[] = {-1, CP_GEOM_MAX_RADIUS_NM + 1, INT32_MAX};
+    static const CpBoardPoint corners[4] = {
+        {0, 0}, {10 * MM, 0}, {10 * MM, 10 * MM}, {0, 10 * MM}};
+    const CpGeomShape shapes[2] = {{corners, 4U, 0, true}, {corners, 1U, MM, false}};
+    CpGeomMesh *mesh = &board.layers[0];
+    CpBoardBox box = {{0, 0}, {0, 0}};
+    for (size_t i = 0U; i < sizeof wrong / sizeof wrong[0]; ++i) {
+        board_reset();
+        CHECK(cp_geom_mesh_begin(mesh, &board.memory) == CP_GEOM_OK, "a new mesh");
+        mesh->larger = wrong[i];
+        CHECK(cp_geom_mesh_add(mesh, &shapes[1]) == CP_GEOM_BAD_INPUT
+            && cp_geom_mesh_finish(mesh) == CP_GEOM_BAD_INPUT, "a wrong distance");
+    }
+    for (int i = 0; i < 2; ++i) {
+        board_reset();
+        CHECK(cp_geom_mesh_begin(mesh, &board.memory) == CP_GEOM_OK && mesh->larger == 0,
+            "a new mesh is not larger");
+        mesh->larger = MM / 2;
+        CHECK(cp_geom_mesh_add(mesh, &shapes[i]) == CP_GEOM_OK
+            && cp_geom_mesh_finish(mesh) == CP_GEOM_OK, "a larger mesh");
+        box = mesh->box;
+        const int32_t out = i == 0 ? MM / 2 : 3 * MM / 2;
+        const int32_t end = i == 0 ? 21 * MM / 2 : out;
+        CHECK(abs(box.min.x + out) <= UM && abs(box.min.y + out) <= UM
+            && abs(box.max.x - end) <= UM && abs(box.max.y - end) <= UM, "the larger box");
+    }
 }
 
 static void test_mesh_status(void)
@@ -722,6 +771,8 @@ static void test_hand_cases(void)
     test_join();
     test_hole();
     test_cover();
+    test_thin_direction();
+    test_larger_mesh();
     test_mesh_status();
     test_split_pour();
     test_narrowed_pour();

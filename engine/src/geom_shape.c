@@ -52,12 +52,21 @@ CpGeomSide cp_geom_shape_side(const CpGeomShape *shape, uint32_t index)
 
 int cp_geom_direction(const CpBoardPoint *points, uint32_t count)
 {
-    double area = 0.0;
+    /* The sum of all parts can need more than 64 bits. So it has two sums, and is
+     * high * unit + low. */
+    const int64_t unit = (int64_t)1 << 32U;
+    int64_t high = 0;
+    int64_t low = 0;
     for (uint32_t i = 2U; i < count; ++i) {
-        CpGeomSide side = {points[0], points[i - 1U]};
-        area += (double)cp_geom_side_of(side, points[i]);
+        const CpGeomSide side = {points[0], points[i - 1U]};
+        const int64_t part = cp_geom_side_of(side, points[i]);
+        high += part / unit;
+        low += part % unit;
     }
-    return (area > 0.0) - (area < 0.0);
+    high += low / unit;
+    low %= unit;
+    const int64_t sign = high != 0 ? high : low;
+    return (sign > 0) - (sign < 0);
 }
 
 static Near nearest_on_side(CpBoardPoint point, CpGeomSide side)

@@ -206,6 +206,28 @@ static void test_unused_copper(void)
     gt_close();
 }
 
+/* A search for a connection adds the shapes of the other object to the list, and removes
+ * them again with their count of hatched shapes. */
+static void test_unused_hatched(void)
+{
+    static const char body[] =
+        "(via (at 0 0) (size 0.8) (drill 0.4) (layers F.Cu B.Cu) (remove_unused_layers yes)\n"
+        "  (keep_end_layers yes) (net A) (uuid via))\n"
+        "(footprint f (layer F.Cu) (at 0.5 0) (pad 1 thru_hole custom (at 0 0) (size 1 1)\n"
+        "  (drill 0.5) (layers *.Cu) (net A) (options (clearance outline) (anchor circle))\n"
+        "  (primitives (gr_poly (pts (xy 0 0) (xy 3 0) (xy 3 3)) (width 0.1) (fill hatch)))\n"
+        "  (uuid pad)))\n";
+    if (!gt_open(body)) {
+        gt_check(false, "open the board with a hatched pad");
+        return;
+    }
+    gt_check((bool)(gt_object_mesh("pad", 1U) == CP_GEOM_OK && gt.list.hatched == 1U),
+             "a pad with a hatched shape");
+    gt_check((bool)(gt_object_mesh("via", 1U) == CP_GEOM_OK && gt.list.hatched == 0U
+                    && gt.list.shape_count == 1U), "a via beside a hatched shape");
+    gt_close();
+}
+
 /* Two objects that can both lose copper. Vias touch with their holes, or with the
  * ring of a layer that keeps its copper. Two pads never keep the copper of each
  * other, also not when their holes overlap. A layer with a zone does not change
@@ -586,6 +608,26 @@ static void test_range(void)
 }
 
 /* Each list that is too short gives CP_GEOM_FULL. */
+/* A mesh of a net that gives a problem uses no memory after that. */
+static void test_failed_mesh(void)
+{
+    static CpGeomMesh mesh;
+    const uint32_t net = gt_net("GND");
+    const uint32_t shapes = gt.list.shape_capacity;
+    cp_geom_memory_reset(&gt.memory);
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        gt.list.shape_capacity = i == 0U ? 0U : shapes;
+        const CpGeomStatus status = cp_geom_board_mesh(
+            &gt.index, i == 1U ? gt.index.net_count : net,
+            i == 2U ? (CpBoardLayer)gt.index.copper_count : 0U, &gt.list, &gt.memory, &mesh);
+        gt_check((bool)(status == (i == 0U ? CP_GEOM_FULL : CP_GEOM_BAD_INPUT)
+                        && mesh.status == status), "a mesh with a problem");
+        gt_check((bool)(gt.memory.vertices_used == 0U && gt.memory.triangles_used == 0U
+                        && !gt.memory.building), "the memory of a mesh with a problem");
+    }
+    gt.list.shape_capacity = shapes;
+}
+
 static void test_full(void)
 {
     static const char *const names[] = {
@@ -615,6 +657,7 @@ static void test_full(void)
               "too few shapes");
         gt.list.shape_capacity = GT_SHAPES;
     }
+    test_failed_mesh();
     gt_close();
 }
 
@@ -661,6 +704,7 @@ int main(int argc, char **argv)
     test_pad_outlines();
     test_graphic_outlines();
     test_unused_copper();
+    test_unused_hatched();
     test_unused_pairs();
     test_unused_drills();
     test_unused_slots();

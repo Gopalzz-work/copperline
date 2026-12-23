@@ -5,21 +5,26 @@
  *
  * A mesh with all shapes of the pad, a little larger than they are, gives the closed
  * lines around the pad. So copper on such a line is never copper of the pad, also where
- * two shapes of the pad cross. Each part of a line with copper is one contact, and each
- * contact gets positions with equal distances. The contact limits the width of a way that
- * starts there: the end of a track can touch only the edge. */
+ * two shapes of the pad cross. Each part of a line with copper is one contact. The contact
+ * limits the width of a way that starts there: the end of a track can touch only the edge.
+ *
+ * Another shape can have the same round edge as the pad, for example the end of a track. The
+ * two edges have different lines, so a corner of one can be outside the other. A contact gets
+ * positions, with equal distances, only where the copper goes on farther than this. */
 
-/* The distance from the pad to the line. A round edge in a mesh is up to
- * CP_GEOM_ROUND_ERROR_NM smaller than it is. */
 enum {
+    /* The distance from the edge of the pad to the line. The edge in the mesh of the net and
+     * the line each have an error of up to CP_GEOM_GRID_ERROR_NM. */
+    CLOSE_NM = 3 * CP_GEOM_GRID_ERROR_NM,
+    /* The distance to a position. A round edge in a mesh is up to CP_GEOM_ROUND_ERROR_NM
+     * smaller than it is. */
     OUTSIDE_NM = 2 * CP_GEOM_ROUND_ERROR_NM,
     POSITIONS_MIN = 8,
     POSITIONS_MAX = 64,
     CONTACTS_MAX = 128,
     /* A contact through the first point of a line is two times in the list. */
     LIST_MAX = CONTACTS_MAX + 1,
-    OPENINGS_MAX = LIST_MAX + 1,
-    HALF_STEPS = 40
+    OPENINGS_MAX = LIST_MAX + 1
 };
 
 /* The length of a contact or of a gap is larger than this, in nanometres. */
@@ -79,17 +84,20 @@ static CpGeomStatus draw_pad(const CpGeomShapes *shapes, CpGeomMemory *memory, C
     if (status != CP_GEOM_OK) {
         return status;
     }
+    pad->larger = (int32_t)CLOSE_NM;
     for (uint32_t i = 0U; status == CP_GEOM_OK && i < shapes->shape_count; ++i) {
+        /* The positions must also be in the limits. */
         CpGeomShape larger = shapes->shapes[i];
-        if (has_copper(&larger)) {
-            larger.radius += (int32_t)OUTSIDE_NM;
-            status = cp_geom_mesh_add(pad, &larger);
+        larger.radius += (int32_t)OUTSIDE_NM;
+        status = cp_geom_shape_check(&larger);
+        if (status == CP_GEOM_OK && has_copper(&shapes->shapes[i])) {
+            status = cp_geom_mesh_add(pad, &shapes->shapes[i]);
         }
     }
-    status = cp_geom_mesh_finish(pad);
+    const CpGeomStatus last = cp_geom_mesh_finish(pad);
     memory->vertices_used = vertices;
     memory->triangles_used = triangles;
-    return status;
+    return status == CP_GEOM_OK ? last : status;
 }
 
 /* The side of the line that starts at a corner. */
@@ -126,8 +134,26 @@ static double width_of(const CpGeomMesh *pad)
     return length > 0.0 ? 2.0 * (double)pad->area / length : 0.0;
 }
 
+/* A point of the line, and the point farther out where the copper can go on. */
+typedef struct {
+    CpBoardPoint at;
+    CpBoardPoint out;
+} Place;
+
+/* The copper of the pad is to the left of the side. */
+static Place place_on(CpGeomSide side, double part)
+{
+    const double more = (double)(OUTSIDE_NM - CLOSE_NM) / fmax(cp_geom_span(side), 1.0);
+    const CpBoardPoint at = cp_geom_at(side, part);
+    const CpBoardPoint out = {
+        at.x + (int32_t)cp_geom_round(more * (double)((int64_t)side.to.y - side.from.y)),
+        at.y + (int32_t)cp_geom_round(more * (double)((int64_t)side.from.x - side.to.x))};
+    const Place place = {at, out};
+    return place;
+}
+
 /* The point at a length from the first point. */
-static CpBoardPoint point_on(const Line *line, double length)
+static Place point_on(const Line *line, double length)
 {
     double left = length < 0.0 ? length + line->length : length;
     int32_t corner = line->first;
@@ -136,12 +162,12 @@ static CpBoardPoint point_on(const Line *line, double length)
         const CpGeomSide side = side_at(line->pad, corner);
         const double size = cp_geom_span(side);
         if (left < size) {
-            return cp_geom_at(side, left / size);
+            return place_on(side, left / size);
         }
         left -= size;
         corner = line->pad->vertices[corner].after;
     }
-    return line->pad->vertices[line->first].at;
+    return place_on(side_at(line->pad, line->first), 0.0);
 }
 
 /* ---- Contacts ----------------------------------------------------------------- */
@@ -230,8 +256,8 @@ static CpGeomStatus find_contacts(Exits *exits, Contacts *contacts)
  * is not less than its width. 0 is a contact all around the pad. */
 static int32_t contact_width(const Line *line, Contact contact)
 {
-    const CpBoardPoint start = point_on(line, contact.start);
-    const CpBoardPoint end = point_on(line, contact.end);
+    const CpBoardPoint start = point_on(line, contact.start).at;
+    const CpBoardPoint end = point_on(line, contact.end).at;
     double width = distance_to(start, end);
     double before = 0.0;
     int32_t corner = line->first;
@@ -253,101 +279,48 @@ static int32_t contact_width(const Line *line, Contact contact)
 
 /* ---- Positions ---------------------------------------------------------------- */
 
-/* The point of the pad that is nearest. */
-static CpBoardPoint nearest_in_pad(const CpGeomShapes *shapes, CpBoardPoint point)
-{
-    const CpGeomShape one = {&point, 1U, 0, false};
-    CpBoardPoint nearest = point;
-    int64_t best = INT64_MAX;
-    for (uint32_t i = 0U; i < shapes->shape_count; ++i) {
-        CpGeomGap gap = {0, {0, 0}, {0, 0}};
-        if (has_copper(&shapes->shapes[i])
-            && cp_geom_distance(&one, &shapes->shapes[i], &gap) == CP_GEOM_OK
-            && gap.distance < best) {
-            best = gap.distance;
-            nearest = gap.to;
-        }
-    }
-    return nearest;
-}
-
-/* The copper goes on to the edge of the pad. It can also be beside the pad with a very
- * small gap. */
-static bool touches_pad(const Exits *exits, CpBoardPoint point)
+/* The other copper goes on from the line to the position. */
+static bool goes_on(const Exits *exits, Place place)
 {
     CpGeomCover cover = {.capacity = 0U};
-    const CpBoardPoint points[2] = {point, nearest_in_pad(exits->shapes, point)};
+    const CpBoardPoint points[2] = {place.at, place.out};
     const CpGeomStatus status = cp_geom_cover(&exits->mesh, points, 2U, &cover);
     return (bool)((status == CP_GEOM_OK || status == CP_GEOM_CUT)
                   && cover.open_length <= (int64_t)CP_GEOM_GRID_ERROR_NM);
 }
 
-/* Divide the contact in count equal parts, with a position in the middle of each one that
- * touches the pad. touching gets the first and the last of them. */
-static CpGeomStatus add_positions(Exits *exits, Contact contact, uint32_t count,
-                                  Contact *touching)
+/* Divide the contact in count equal parts, with a position in the middle of each one where the
+ * copper goes on. */
+static CpGeomStatus add_positions(Exits *exits, Contact contact, uint32_t count)
 {
+    const int32_t width = contact_width(&exits->line, contact);
     const double length = contact.end - contact.start;
-    const uint32_t before = exits->count;
     for (uint32_t i = 0U; i < count; ++i) {
         const double at = contact.start + length * ((double)i + 0.5) / (double)count;
-        const CpGeomPort port = {point_on(&exits->line, at), exits->layer, 0};
-        if (!touches_pad(exits, port.at)) {
+        const Place place = point_on(&exits->line, at);
+        const CpGeomPort port = {place.out, exits->layer, width};
+        if (!goes_on(exits, place)) {
             continue;
         }
         if (exits->count >= exits->capacity) {
             return CP_GEOM_FULL;
         }
-        touching->start = exits->count == before ? at : touching->start;
-        touching->end = at;
         exits->ports[exits->count] = port;
         exits->count++;
     }
     return CP_GEOM_OK;
 }
 
-/* The place between a touching position and the end of the contact where the other copper
- * does not touch the pad any more. */
-static double end_of_touch(const Exits *exits, double touching, double end)
-{
-    double good = touching;
-    double bad = end;
-    if (touches_pad(exits, point_on(&exits->line, end))) {
-        return end;
-    }
-    for (int i = 0; i < HALF_STEPS && fabs(bad - good) > 1.0; ++i) {
-        const double middle = 0.5 * (good + bad);
-        if (touches_pad(exits, point_on(&exits->line, middle))) {
-            good = middle;
-        } else {
-            bad = middle;
-        }
-    }
-    return good;
-}
-
 /* The other copper can go away from the pad at a very small angle. So look a second time
- * with more positions when no one touches the pad. Only the part that touches it has a
- * width. */
+ * with more positions when it goes on at no one. */
 static CpGeomStatus add_contact_exits(Exits *exits, Contact contact)
 {
     const uint32_t before = exits->count;
     const uint32_t count =
         (uint32_t)fmax(1.0, ceil((contact.end - contact.start) / exits->spacing));
-    Contact touching = contact;
-    CpGeomStatus status = add_positions(exits, contact, count, &touching);
-    if (status == CP_GEOM_OK && exits->count == before) {
-        status = add_positions(exits, contact, (uint32_t)POSITIONS_MAX, &touching);
-    }
-    if (status == CP_GEOM_OK && exits->count > before) {
-        const Contact part = {end_of_touch(exits, touching.start, contact.start),
-                              end_of_touch(exits, touching.end, contact.end)};
-        const int32_t width = contact_width(&exits->line, part);
-        for (uint32_t i = before; i < exits->count; ++i) {
-            exits->ports[i].width = width;
-        }
-    }
-    return status;
+    const CpGeomStatus status = add_positions(exits, contact, count);
+    return status == CP_GEOM_OK && exits->count == before
+        ? add_positions(exits, contact, (uint32_t)POSITIONS_MAX) : status;
 }
 
 static CpGeomStatus go_around(Exits *exits)

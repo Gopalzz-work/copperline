@@ -844,14 +844,13 @@ CpGeomStatus cp_geom_board_mesh(const CpBoardIndex *index, uint32_t net,
             status = cp_geom_mesh_add(mesh, &list->shapes[j]);
         }
     }
-    CpGeomStatus last = cp_geom_mesh_finish(mesh);
+    if (status != CP_GEOM_OK) {
+        mesh->status = status; /* The mesh then gives its memory back. */
+    }
+    status = cp_geom_mesh_finish(mesh);
     mesh->hatched = list->hatched;
     mesh->unfilled = list->unfilled;
-    if (status != CP_GEOM_OK) {
-        mesh->status = status;
-        return status;
-    }
-    return last;
+    return status;
 }
 
 /* A back drill removes the plating of the hole on its layers. */
