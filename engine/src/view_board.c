@@ -7,7 +7,6 @@ enum {
     OPACITY_ZONE = 110,
     OPACITY_NEAR = 235,
     OPACITY_FAR = 165,
-    OPACITY_LINE = 150,
     INNER_COLOURS = 6
 };
 
