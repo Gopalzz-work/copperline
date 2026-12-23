@@ -1503,9 +1503,11 @@ static void check_supply(TestState *state, int driver, const char *label)
             check_cond(state, (bool)(block->kind == (driver < 0
                 ? CP_BLOCK_PORTS_IN : CP_BLOCK_PORTS_OUT)), label);
         }
-        check_cond(state, (bool)(pin->source == source), label);
-        check_cond(state, (bool)(model.nets[pin->net
-            - d->sheets[model.sheet].net_start].known == (driver >= 0)), label);
+        check_text(state, pin->source ? "source" : "no source",
+                   source ? "source" : "no source", label);
+        size_t net = pin->net - d->sheets[model.sheet].net_start;
+        check_text(state, model.nets[net].known ? "known" : "not known",
+                   driver < 0 ? "not known" : "known", label);
     }
     check_cond(state, (bool)(ports == 1U), label);
 }
