@@ -22,6 +22,10 @@ enum {
     CP_DSN_TOLERANCE_NM = 200,
     /* The square of a distance must fit in 64 bits. */
     CP_DSN_MAX_NM = 1000000000,
+    /* Farther from its origin, Freerouting uses a coarser grid. */
+    CP_DSN_REACH_NM = 600000000,
+    /* Thinner copper has no meaning, and the tolerance would hide it. */
+    CP_DSN_MIN_WIDTH_NM = 1000,
     CP_DSN_MAX_LAYERS = 32,
     CP_DSN_MAX_RECORDS = 1000000,
     CP_DSN_MAX_SHAPE_POINTS = 65536
@@ -36,8 +40,9 @@ typedef struct {
     bool filled;
 } CpDsnShape;
 
-/* via is the via of the class, or CP_BOARD_NONE for tracks on one layer only.
- * The router must not add or change copper of a class with routed = false. */
+/* via is the via of the class. It is CP_BOARD_NONE only when the job has no via
+ * types, or for a class with routed = false: the router uses a via of its own
+ * choice for a class without one. The router must not add or change copper of a class with routed = false. */
 typedef struct {
     int32_t width;
     int32_t clearance;
@@ -75,8 +80,8 @@ typedef struct {
     CpDsnShape shape;
 } CpDsnCopper;
 
-/* A straight track. The router must keep a locked track. It can replace any
- * other track. All tracks and vias of a class with routed = false must be
+/* A straight track. The router must keep a locked track. It can keep, change or
+ * remove any other track. All tracks and vias of a class with routed = false must be
  * locked. An arc is a number of straight tracks. */
 typedef struct {
     CpBoardPoint ends[2];
@@ -120,6 +125,10 @@ typedef struct {
     uint32_t layer_count;
     /* The copper layers on which the router can add tracks. */
     CpBoardLayerSet routed_layers;
+    /* The zero point of the design file, in whole steps of the grid. All points
+     * must be at most CP_DSN_REACH_NM from it, in each direction. Use a point
+     * near the board. */
+    CpBoardPoint origin;
     int32_t edge_clearance;
     int32_t hole_clearance;
     int32_t hole_to_hole;

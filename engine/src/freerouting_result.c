@@ -1,13 +1,20 @@
 #include "freerouting_result.h"
 #include "status.h"
+#include <stdint.h>
 #include "text.h"
 
-/* key is the last text in the outer object that a colon followed. */
+enum {
+    MAX_DEPTH = 60
+};
+
+/* key is the last text in the outer object that a colon followed. arrays has one
+ * bit for each open level: 1 for an array and 0 for an object. */
 typedef struct {
     const char *text;
     size_t len;
     size_t pos;
     size_t depth;
+    uint64_t arrays;
     char key[CP_ROUTER_WORD_CAP];
     char word[CP_ROUTER_WORD_CAP];
     unsigned versions;
@@ -91,13 +98,21 @@ static bool step(Scan *scan, CpRouterResult *result)
     }
     char c = scan->text[scan->pos];
     if (c == '{' || c == '[') {
+        scan->arrays = scan->arrays * 2U + (c == '[' ? 1U : 0U);
         scan->depth++;
         scan->pos++;
-    } else if (c == '}' || c == ']') {
+        return (bool)(scan->depth <= (size_t)MAX_DEPTH);
+    }
+    if (c == '}' || c == ']') {
+        if ((scan->arrays % 2U == 1U) != (c == ']')) {
+            return false;
+        }
+        scan->arrays /= 2U;
         scan->pos++;
         scan->depth--;
         return (bool)(scan->depth > 0U);
-    } else if (c == ',') {
+    }
+    if (c == ',') {
         scan->pos++;
     } else if (c == '"') {
         if (!scan_string(scan)) {
@@ -119,7 +134,7 @@ static bool step(Scan *scan, CpRouterResult *result)
 
 bool cp_router_result_read(const char *text, size_t len, CpRouterResult *result)
 {
-    Scan scan = {text, len, 0U, 0U, {0}, {0}, 0U, 0U, 0U};
+    Scan scan = {text, len, 0U, 0U, 0U, {0}, {0}, 0U, 0U, 0U};
     CpRouterResult empty = {{0}, {0}, false};
     *result = empty;
     skip_space(&scan);

@@ -226,13 +226,22 @@ static bool read_steps(Reader *reader, int32_t *nm)
     return true;
 }
 
-/* Specctra has y up. */
+/* Specctra has y up, and its zero point is the origin of the job. */
 static bool read_point(Reader *reader, CpBoardPoint *point)
 {
-    if (!read_steps(reader, &point->x) || !read_steps(reader, &point->y)) {
+    int32_t right = 0;
+    int32_t up = 0;
+    if (!read_steps(reader, &right) || !read_steps(reader, &up)) {
         return false;
     }
-    point->y = -point->y;
+    int64_t x = (int64_t)reader->job->origin.x + (int64_t)right;
+    int64_t y = (int64_t)reader->job->origin.y - (int64_t)up;
+    if (x < -(int64_t)CP_DSN_MAX_NM || x > (int64_t)CP_DSN_MAX_NM
+        || y < -(int64_t)CP_DSN_MAX_NM || y > (int64_t)CP_DSN_MAX_NM) {
+        return bad_syntax(reader);
+    }
+    point->x = (int32_t)x;
+    point->y = (int32_t)y;
     return true;
 }
 
@@ -379,14 +388,16 @@ static bool read_path(Reader *reader, CpSesWire *wire)
     }
     while (!reader->failed) {
         size_t before = reader->pos;
+        uint32_t line = reader->line;
         if (next(reader) == TOKEN_CLOSE) {
             return points >= 2U ? true : bad_syntax(reader);
         }
         if (!is_number(reader)) {
             return bad_syntax(reader);
         }
-        reader->pos = before;
         wire->line = reader->line;
+        reader->pos = before;
+        reader->line = line;
         if (!read_point(reader, &wire->ends[1]) || !add_wire(reader, wire)) {
             return false;
         }

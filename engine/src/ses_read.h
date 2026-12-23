@@ -45,7 +45,9 @@ typedef struct {
 } CpSession;
 
 /* Read a complete Specctra session that Freerouting made from a file of
- * cp_dsn_write. The reader refuses every item that it does not know. A changed
+ * cp_dsn_write. The reader refuses every item that it does not know, except
+ * inside "parser" and "library_out": it skips these two parts, because nothing
+ * uses their content. A changed
  * footprint, a pin swap and an unknown net, layer or via are errors here. A
  * session is safe to use only after cp_ses_check accepted it too. */
 bool cp_ses_read(const char *text, size_t len, const CpDsnJob *job,

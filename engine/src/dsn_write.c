@@ -75,14 +75,13 @@ static void write_layers(const CpDsnJob *job, CpText *out)
 
 static void write_outline(const CpDsnJob *job, CpText *out)
 {
-    const CpBoardPoint origin = {0, 0};
     for (uint32_t i = 0U; i < job->contour_count; ++i) {
         const CpDsnContour *contour = &job->contours[i];
         const CpBoardPoint *points = &job->points[contour->first_point];
         cp_text_add(out, contour->hole ? "    (keepout (polygon signal 0"
                                        : "    (boundary (path pcb 0");
         for (uint32_t k = 0U; k <= contour->point_count; ++k) {
-            add_point(out, points[k % contour->point_count], origin);
+            add_point(out, points[k % contour->point_count], job->origin);
         }
         cp_text_add(out, "))\n");
     }
@@ -90,13 +89,12 @@ static void write_outline(const CpDsnJob *job, CpText *out)
 
 static void write_keepout(const CpDsnJob *job, const CpDsnKeepout *area, CpText *out)
 {
-    const CpBoardPoint origin = {0, 0};
     const char *name = area->tracks ? "    (wire_keepout " : "    (via_keepout ";
     name = area->tracks && area->vias ? "    (keepout " : name;
     for (uint32_t layer = 0U; layer < job->layer_count; ++layer) {
         if (cp_dsn_layer_has(&area->layers, layer)) {
             cp_text_add(out, name);
-            add_shape(out, job, &area->shape, layer, origin);
+            add_shape(out, job, &area->shape, layer, job->origin);
             cp_text_add(out, ")\n");
         }
     }
@@ -104,14 +102,13 @@ static void write_keepout(const CpDsnJob *job, const CpDsnKeepout *area, CpText 
 
 static void write_areas(const CpDsnJob *job, CpText *out)
 {
-    const CpBoardPoint origin = {0, 0};
     for (uint32_t i = 0U; i < job->plane_count; ++i) {
         const CpDsnPlane *plane = &job->planes[i];
         CpDsnShape shape = {plane->first_point, plane->point_count, 0, true};
         cp_text_add(out, "    (plane ");
         add_id(out, "n", plane->net);
         cp_text_char(out, ' ');
-        add_shape(out, job, &shape, plane->layer, origin);
+        add_shape(out, job, &shape, plane->layer, job->origin);
         cp_text_add(out, ")\n");
     }
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
@@ -195,7 +192,6 @@ static void write_via_type(const CpDsnJob *job, uint32_t index, CpText *out)
 /* Each pad has its own shape, because the pads are already rotated. */
 static void write_library(const CpDsnJob *job, CpText *out)
 {
-    const CpBoardPoint origin = {0, 0};
     cp_text_add(out, "  (library\n");
     for (uint32_t i = 0U; i < job->component_count; ++i) {
         const CpDsnComponent *item = &job->components[i];
@@ -203,7 +199,7 @@ static void write_library(const CpDsnJob *job, CpText *out)
         for (uint32_t k = item->first_pad; k < item->first_pad + item->pad_count; ++k) {
             add_id(out, "\n      (pin p", k);
             add_id(out, " ", k);
-            add_point(out, job->pads[k].position, origin);
+            add_point(out, job->pads[k].position, job->origin);
             cp_text_char(out, ')');
         }
         cp_text_add(out, ")\n");
@@ -297,15 +293,14 @@ static void write_classes(const CpDsnJob *job, CpText *out)
 
 static void write_wiring(const CpDsnJob *job, CpText *out)
 {
-    const CpBoardPoint origin = {0, 0};
     cp_text_add(out, "  (wiring\n");
     for (uint32_t i = 0U; i < job->wire_count; ++i) {
         const CpDsnWire *wire = &job->wires[i];
         cp_text_add(out, "    (wire (path ");
         add_layer(out, wire->layer);
         add_length(out, wire->width);
-        add_point(out, wire->ends[0], origin);
-        add_point(out, wire->ends[1], origin);
+        add_point(out, wire->ends[0], job->origin);
+        add_point(out, wire->ends[1], job->origin);
         add_id(out, ") (net n", wire->net);
         cp_text_char(out, ')');
         cp_text_add(out, wire->locked ? wire_type : "");
@@ -314,7 +309,7 @@ static void write_wiring(const CpDsnJob *job, CpText *out)
     for (uint32_t i = 0U; i < job->via_count; ++i) {
         const CpDsnVia *via = &job->vias[i];
         add_id(out, "    (via v", via->type);
-        add_point(out, via->position, origin);
+        add_point(out, via->position, job->origin);
         add_id(out, " (net n", via->net);
         cp_text_char(out, ')');
         cp_text_add(out, via->locked ? wire_type : "");

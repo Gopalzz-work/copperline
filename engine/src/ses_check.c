@@ -7,6 +7,7 @@ typedef struct {
     CpSesResult *result;
     CpError *error;
     uint32_t count;
+    bool zones;
 } Check;
 
 /* A straight track of the board or of the session. */
@@ -17,10 +18,22 @@ typedef struct {
     CpBoardLayer layer;
 } Track;
 
+/* The locked tracks of the board, its other tracks, or the locked tracks of the
+ * session. */
 typedef enum {
     FROM_BOARD = 0,
-    FROM_SESSION = 1
+    FROM_SESSION = 1,
+    FROM_UNLOCKED = 2
 } TrackSource;
+
+typedef enum {
+    FOR_TRACKS = 0,
+    FOR_VIAS = 1
+} KeepoutUse;
+
+enum {
+    LINE_SAMPLES = 32
+};
 
 static bool refuse(const Check *check, const char *reason, const char *message)
 {
@@ -41,18 +54,18 @@ static bool refuse_at(const Check *check, uint32_t line, uint32_t net, // NOLINT
 
 static uint32_t track_count(const Check *check, TrackSource source)
 {
-    return source == FROM_BOARD ? check->job->wire_count : check->session->wire_count;
+    return source == FROM_SESSION ? check->session->wire_count : check->job->wire_count;
 }
 
-/* Get a locked track. Return false for a track that is not locked. */
+/* Get a track. Return false for a track that does not belong to the source. */
 static bool track_at(const Check *check, TrackSource source, uint32_t index, // NOLINT(bugprone-easily-swappable-parameters)
                      Track *track)
 {
-    if (source == FROM_BOARD) {
+    if (source != FROM_SESSION) {
         const CpDsnWire *wire = &check->job->wires[index];
         Track found = {wire->ends, wire->net, wire->width, wire->layer};
         *track = found;
-        return wire->locked;
+        return (bool)(wire->locked == (source == FROM_BOARD));
     }
     const CpSesWire *wire = &check->session->wires[index];
     Track found = {wire->ends, wire->net, wire->width, wire->layer};
@@ -127,6 +140,40 @@ typedef struct {
     double resume;
 } Reach;
 
+static bool apart(int32_t a, int32_t b, int32_t c, int32_t d) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    int32_t low = a < b ? a : b;
+    int32_t high = a < b ? b : a;
+    int32_t gap = 2 * CP_DSN_TOLERANCE_NM;
+    return (bool)((c < low - gap && d < low - gap) || (c > high + gap && d > high + gap));
+}
+
+/* Do both tracks have the same net, layer and width, and can they touch? */
+static bool alike(const Track *left, const Track *right)
+{
+    return (bool)(left->net == right->net && left->layer == right->layer
+                  && near_width(left->width, right->width)
+                  && !apart(left->ends[0].x, left->ends[1].x, right->ends[0].x,
+                            right->ends[1].x)
+                  && !apart(left->ends[0].y, left->ends[1].y, right->ends[0].y,
+                            right->ends[1].y));
+}
+
+/* Is there one track of the source on which both points are? */
+static bool on_one(const Check *check, const Track *track, TrackSource source,
+                   const CpBoardPoint ends[2])
+{
+    uint32_t count = track_count(check, source);
+    for (uint32_t i = 0U; i < count; ++i) {
+        Track other;
+        if (track_at(check, source, i, &other) && alike(track, &other)
+            && on_track(ends[0], &other) && on_track(ends[1], &other)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Extend the reach with one track of the other side that is on this track. */
 static void extend(Reach *reach, const Track *track, const Track *other, double at)
 {
@@ -151,8 +198,7 @@ static Reach reach_from(const Check *check, const Track *track, TrackSource sour
     uint32_t count = track_count(check, source);
     for (uint32_t i = 0U; i < count; ++i) {
         Track other;
-        if (track_at(check, source, i, &other) && other.net == track->net
-            && other.layer == track->layer && near_width(other.width, track->width)) {
+        if (track_at(check, source, i, &other) && alike(track, &other)) {
             extend(&reach, track, &other, at);
         }
     }
@@ -166,13 +212,25 @@ static CpSesShape shape_of(const CpDsnJob *job, const CpDsnShape *shape)
     return result;
 }
 
-/* Are both points in the same copper of a pad or via of this net? */
-static bool in_shape(const CpSesShape *shape, const CpBoardPoint ends[2])
+/* Is the line from a pad centre in the copper of that pad or via? The line is
+ * examined at a number of points. */
+static bool line_in(const CpSesShape *shape, const CpBoardPoint ends[2])
 {
-    CpSesShape first = {&ends[0], 1U, 0.0, false, false};
-    CpSesShape second = {&ends[1], 1U, 0.0, false, false};
-    return (bool)(cp_ses_closer(&first, shape, (double)CP_DSN_TOLERANCE_NM)
-                  && cp_ses_closer(&second, shape, (double)CP_DSN_TOLERANCE_NM));
+    Track line = {ends, 0U, 0, 0U};
+    Direction along = direction_of(&line);
+    for (uint32_t i = 0U; i <= (uint32_t)LINE_SAMPLES; ++i) {
+        CpBoardPoint point = point_at(&line, &along, (double)i / (double)LINE_SAMPLES);
+        CpSesShape disc = {&point, 1U, 0.0, false, false};
+        if (!cp_ses_closer(&disc, shape, (double)CP_DSN_TOLERANCE_NM)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool from_centre(CpBoardPoint centre, const CpBoardPoint ends[2])
+{
+    return (bool)(near_points(centre, ends[0]) || near_points(centre, ends[1]));
 }
 
 static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
@@ -181,46 +239,58 @@ static bool pad_has(const CpDsnJob *job, const CpDsnPad *pad, uint32_t layer,
     for (uint32_t k = 0U; k < pad->copper_count; ++k) {
         const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
         CpSesShape shape = shape_of(job, &copper->shape);
-        if (cp_dsn_layer_has(&copper->layers, layer) && in_shape(&shape, ends)) {
+        if (cp_dsn_layer_has(&copper->layers, layer) && line_in(&shape, ends)) {
             return true;
         }
     }
     return false;
 }
 
-/* Freerouting connects a locked track that ends beside the centre of a pad: it
- * adds a short locked track to the centre. That track is in the pad, so it
- * changes nothing. */
+/* Freerouting connects a locked track that ends beside the centre of a pad or
+ * via: it adds a short locked track to the centre. That track is in the pad, so
+ * it changes nothing. */
 static bool in_pad(const Check *check, const Track *track, const CpBoardPoint ends[2])
 {
     const CpDsnJob *job = check->job;
-    for (uint32_t i = 0U; i < job->pad_count; ++i) {
-        if (job->pads[i].net == track->net
-            && pad_has(job, &job->pads[i], track->layer, ends)) {
-            return true;
-        }
+    const CpBoardPoint first[2] = {ends[0], ends[0]};
+    const CpBoardPoint second[2] = {ends[1], ends[1]};
+    bool found = false;
+    for (uint32_t i = 0U; i < job->pad_count && !found; ++i) {
+        found = (bool)(job->pads[i].net == track->net
+                       && from_centre(job->pads[i].position, ends)
+                       && pad_has(job, &job->pads[i], track->layer, ends));
     }
-    for (uint32_t i = 0U; i < job->via_count; ++i) {
+    for (uint32_t i = 0U; i < job->via_count && !found; ++i) {
         const CpDsnViaType *type = &job->via_types[job->vias[i].type];
         CpSesShape shape = {&job->vias[i].position, 1U, (double)type->size / 2.0,
                             false, false};
-        if (job->vias[i].net == track->net
-            && cp_dsn_layer_has(&type->layers, track->layer)
-            && in_shape(&shape, ends)) {
-            return true;
-        }
+        found = (bool)(job->vias[i].net == track->net
+                       && from_centre(job->vias[i].position, ends)
+                       && cp_dsn_layer_has(&type->layers, track->layer)
+                       && line_in(&shape, ends));
     }
-    return false;
+    return (bool)(found && (on_one(check, track, FROM_BOARD, first)
+                            || on_one(check, track, FROM_BOARD, second)));
 }
 
-/* Is every part of this track on a locked track of the other side? The router
- * can join tracks that are in line, and split a track at a connection. Parts
- * inside a pad are accepted only for a track of the session. A track that is
- * shorter than the tolerance has no place of its own. */
+/* A track without a length in the design file. */
+static bool is_dot(const Track *track)
+{
+    return (bool)(cp_dsn_grid(track->ends[0].x) == cp_dsn_grid(track->ends[1].x)
+                  && cp_dsn_grid(track->ends[0].y) == cp_dsn_grid(track->ends[1].y));
+}
+
+/* Is every part of this track on a track of the source? The router can join
+ * tracks that are in line, and split a track at a connection. A part between a
+ * locked track and the centre of its pad is accepted only for a track of the
+ * session. A dot is accepted only for a track of the board: the router does not
+ * return it. */
 static bool is_covered(const Check *check, const Track *track, TrackSource source)
 {
     if (near_points(track->ends[0], track->ends[1])) {
-        return true;
+        return (bool)(on_one(check, track, source, track->ends)
+                      || (source == FROM_SESSION && is_dot(track))
+                      || (source == FROM_BOARD && in_pad(check, track, track->ends)));
     }
     Direction along = direction_of(track);
     double at = 0.0;
@@ -339,21 +409,79 @@ static bool foreign_net(const Check *check, uint32_t line, uint32_t net) // NOLI
         "The router session changes a net that is not for the router.");
 }
 
+static bool in_keepout(const Check *check, const CpSesShape *shape,
+                       const CpBoardLayerSet *layers, KeepoutUse use)
+{
+    const CpDsnJob *job = check->job;
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        const CpDsnKeepout *area = &job->keepouts[i];
+        CpSesShape other = shape_of(job, &area->shape);
+        if ((use == FOR_TRACKS ? area->tracks : area->vias)
+            && cp_dsn_layers_overlap(&area->layers, layers)
+            && cp_ses_closer(&other, shape, -(double)CP_DSN_TOLERANCE_NM)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool kept_out(const Check *check, uint32_t line, uint32_t net) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    return refuse_at(check, line, net, "session_keepout",
+        "The router session has a track or via in an area where it is not permitted.");
+}
+
+/* The router returns an unlocked track or via of the board with its own size. */
+static bool old_width(const Check *check, const CpSesWire *wire)
+{
+    const CpDsnJob *job = check->job;
+    for (uint32_t i = 0U; i < job->wire_count; ++i) {
+        const CpDsnWire *old = &job->wires[i];
+        if (!old->locked && old->net == wire->net && near_width(old->width, wire->width)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool old_via(const Check *check, const CpSesVia *via, bool *same_place)
+{
+    const CpDsnJob *job = check->job;
+    bool found = false;
+    *same_place = false;
+    for (uint32_t i = 0U; i < job->via_count && !*same_place; ++i) {
+        const CpDsnVia *old = &job->vias[i];
+        if (!old->locked && old->net == via->net && old->type == via->type) {
+            found = true;
+            *same_place = near_points(old->position, via->position);
+        }
+    }
+    return found;
+}
+
 static bool check_wire(const Check *check, const CpSesWire *wire)
 {
     const CpDsnJob *job = check->job;
     const CpDsnClass *rule = &job->classes[job->nets[wire->net].net_class];
+    const Track track = {wire->ends, wire->net, wire->width, wire->layer};
+    CpBoardLayerSet layers = cp_dsn_layer_only(wire->layer);
     CpSesShape shape = {wire->ends, 2U, (double)wire->width / 2.0, false, false};
     if (!rule->routed) {
         return foreign_net(check, wire->line, wire->net);
+    }
+    if (is_covered(check, &track, FROM_UNLOCKED)) {
+        return true;
     }
     if (!cp_dsn_layer_has(&job->routed_layers, wire->layer)) {
         return refuse_at(check, wire->line, wire->net, "session_layer",
             "The router session has a track on a layer without routing.");
     }
-    if (wire->width < rule->width - CP_DSN_TOLERANCE_NM) {
+    if (wire->width < rule->width - CP_DSN_TOLERANCE_NM && !old_width(check, wire)) {
         return refuse_at(check, wire->line, wire->net, "session_width",
             "The router session has a track that is narrower than its net class.");
+    }
+    if (in_keepout(check, &shape, &layers, FOR_TRACKS)) {
+        return kept_out(check, wire->line, wire->net);
     }
     return in_board(check, &shape) ? true : outside(check, wire->line, wire->net);
 }
@@ -362,14 +490,21 @@ static bool check_via(const Check *check, const CpSesVia *via)
 {
     const CpDsnJob *job = check->job;
     const CpDsnClass *rule = &job->classes[job->nets[via->net].net_class];
-    CpSesShape shape = {&via->position, 1U, (double)job->via_types[via->type].size / 2.0,
-                        false, false};
+    const CpDsnViaType *type = &job->via_types[via->type];
+    CpSesShape shape = {&via->position, 1U, (double)type->size / 2.0, false, false};
+    bool same_place = false;
     if (!rule->routed) {
         return foreign_net(check, via->line, via->net);
     }
-    if (via->type != rule->via) {
+    if (!old_via(check, via, &same_place) && via->type != rule->via) {
         return refuse_at(check, via->line, via->net, "session_via",
             "The router session has a via that is not the via of its net class.");
+    }
+    if (same_place) {
+        return true;
+    }
+    if (in_keepout(check, &shape, &type->layers, FOR_VIAS)) {
+        return kept_out(check, via->line, via->net);
     }
     return in_board(check, &shape) ? true : outside(check, via->line, via->net);
 }
@@ -549,9 +684,11 @@ static uint32_t root_of(CpSesItem *items, uint32_t index)
     return at;
 }
 
-static bool boxes_touch(const CpSesItem *left, const CpSesItem *right)
+/* The zones are a second step, so that the connections by zones are known. */
+static bool can_touch(const Check *check, const CpSesItem *left, const CpSesItem *right)
 {
-    return (bool)(left->box.min.y <= right->box.max.y
+    bool zone = (bool)(left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE);
+    return (bool)(zone == check->zones && left->box.min.y <= right->box.max.y
                   && right->box.min.y <= left->box.max.y
                   && cp_dsn_layers_overlap(&left->layers, &right->layers));
 }
@@ -571,7 +708,7 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         }
         return true;
     }
-    if (!added || left->kind == CP_SES_PLANE || right->kind == CP_SES_PLANE
+    if (!added || check->zones
         || !cp_ses_closer(&left->shape, &right->shape, -(double)CP_DSN_TOLERANCE_NM)) {
         return true;
     }
@@ -592,7 +729,7 @@ static bool compare_from(const Check *check, uint32_t start)
     const CpSesItem *left = &items[order[start]];
     for (uint32_t k = start + 1U; k < check->count
          && items[order[k]].box.min.x <= left->box.max.x; ++k) {
-        if (boxes_touch(left, &items[order[k]])
+        if (can_touch(check, left, &items[order[k]])
             && !compare_items(check, order[start], order[k])) {
             return false;
         }
@@ -642,6 +779,23 @@ static uint32_t count_open(const Check *check)
     return total;
 }
 
+/* Join all copper that touches, and count the missing connections. */
+static bool connect(Check *check, uint32_t *missing)
+{
+    check->zones = false;
+    if (!compare_all(check)) {
+        return false;
+    }
+    uint32_t without_zones = count_open(check);
+    check->zones = true;
+    if (!compare_all(check)) {
+        return false;
+    }
+    *missing = count_open(check);
+    check->result->by_zones = without_zones - *missing;
+    return true;
+}
+
 static bool fits(const Check *check)
 {
     const CpDsnJob *job = check->job;
@@ -656,27 +810,32 @@ static bool fits(const Check *check)
 
 static bool start(Check *check)
 {
-    CpSesResult empty = {0U, 0U, 0U, 0U};
+    CpSesResult empty = {0U, 0U, 0U, 0U, 0U};
     *check->result = empty;
-    if (!fits(check)) {
+    if (fits(check)) {
+        return true;
+    }
+    if (check->session != NULL) {
         return refuse(check, "session_limit",
             "The board and the router session have more copper than the documented limit.");
     }
-    return true;
+    cp_error_set(check->error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+        "The board has more copper than the documented limit.",
+        "Route this board without the external router.");
+    return false;
 }
 
 bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    Check check = {job, NULL, work, result, error, 0U};
+    Check check = {job, NULL, work, result, error, 0U, false};
     if (!start(&check)) {
         return false;
     }
     add_board(&check);
-    if (!compare_all(&check)) {
+    if (!connect(&check, &result->connections)) {
         return false;
     }
-    result->connections = count_open(&check);
     result->unrouted = result->connections;
     return true;
 }
@@ -684,7 +843,7 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
 bool cp_ses_check(const CpDsnJob *job, CpSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    Check check = {job, session, work, result, error, 0U};
+    Check check = {job, session, work, result, error, 0U, false};
     session->line = 0U;
     session->net = CP_BOARD_NONE;
     if (!start(&check) || !cp_ses_count(job, work, result, error)
@@ -696,9 +855,5 @@ bool cp_ses_check(const CpDsnJob *job, CpSession *session, const CpSesWork *work
     }
     add_board(&check);
     add_session(&check);
-    if (!compare_all(&check)) {
-        return false;
-    }
-    result->unrouted = count_open(&check);
-    return true;
+    return connect(&check, &result->unrouted);
 }

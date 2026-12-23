@@ -42,13 +42,16 @@ typedef struct {
 /* connections is the number of missing connections on the nets that the router
  * can route, without its tracks. unrouted is the number that is still missing
  * with them. These counts are from the copper, not from the report of the
- * router. A zone counts as connected copper. KiCad must confirm the result
- * after the zones are filled again. */
+ * router. The outline of a zone counts as connected copper. by_zones is the
+ * number of connections that only a zone makes. A slot, or a zone of a
+ * different net, can cut a zone. So KiCad must confirm these connections after
+ * it fills the zones again. */
 typedef struct {
     uint32_t wires;
     uint32_t vias;
     uint32_t connections;
     uint32_t unrouted;
+    uint32_t by_zones;
 } CpSesResult;
 
 /* Compare a session with the board that the router got. The session is refused
@@ -60,9 +63,12 @@ typedef struct {
  *   - adds copper to a net that is not for the router (session_net),
  *   - uses a layer without routing (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
- *     session_width),
- *   - leaves the board outline (session_outline).
- * This is not a check of clearances: KiCad does that. After success, the field
+ *     session_width), and the net has no unlocked via or track like it,
+ *   - leaves the board outline (session_outline),
+ *   - goes through an area without tracks or vias (session_keepout).
+ * The last rules are not for an unlocked track or via that stays at its place.
+ * A locked track that has no length on the grid can be missing: the router
+ * cannot return it. It stays on the board. This is not a check of clearances: KiCad does that. After success, the field
  * added marks the new tracks and vias, and work->open has the missing
  * connections of each net. session->line and session->net say where a refused
  * item is. */

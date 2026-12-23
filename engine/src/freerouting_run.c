@@ -361,22 +361,27 @@ static bool route_in_stage(const Route *route)
     return routed;
 }
 
-/* These variables have priority over the settings file, or they change the
- * network settings of Java. The router must stay offline. */
+/* These variables have priority over the settings file and send data or files to
+ * a different place, or they change the network settings of Java. Freerouting
+ * accepts more spellings of these names. Only an empty environment for the
+ * process can stop all of them. */
 static bool environment_ok(const Route *route)
 {
     static const char *const names[] = {
-        "FREEROUTING__NETWORK__PROXY_URL", "FREEROUTING__NETWORK__NO_PROXY",
+        "FREEROUTING__NETWORK__PROXY_URL", "FREEROUTING__NETWORK__PROXYURL",
+        "FREEROUTING__NETWORK__NO_PROXY", "FREEROUTING__NETWORK__NOPROXY",
+        "FREEROUTING__LOGGING__FILE__LOCATION", "FREEROUTING__LOGGING__FILE__PATTERN",
+        "FREEROUTING__ROUTER__RESULT_JSON", "FREEROUTING__ROUTER__RESULTJSON",
+        "FREEROUTING__API_SERVER__ENABLED", "FREEROUTING__MCP_SERVER__ENABLED",
         "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS"
     };
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
         char value[2];
         if (cp_platform_env_get(names[i], value, sizeof value) != CP_ENV_ABSENT) {
             return fail(route, CP_STATUS_ENV, "router_environment",
-                "An environment variable changes the network settings of the router.",
-                "Remove the variables FREEROUTING__NETWORK__PROXY_URL, "
-                "FREEROUTING__NETWORK__NO_PROXY, JAVA_TOOL_OPTIONS, JDK_JAVA_OPTIONS "
-                "and _JAVA_OPTIONS, then route again.");
+                "An environment variable changes the network or file settings of the router.",
+                "Remove all variables that start with FREEROUTING__, and JAVA_TOOL_OPTIONS, "
+                "JDK_JAVA_OPTIONS and _JAVA_OPTIONS, then route again.");
         }
     }
     return true;
@@ -424,7 +429,7 @@ bool cp_freerouting_route(const CpDsnJob *job, const CpRouterRequest *request,
                           CpError *error)
 {
     Route route = {job, request, storage, report, error};
-    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U}, 0U, 0U, 0, false};
+    CpRouterReport empty = {CP_ROUTER_FAILED, {0U, 0U, 0U, 0U, 0U}, 0U, 0U, 0, false};
     uint64_t start = 0U;
     uint64_t total = 0U;
     *report = empty;

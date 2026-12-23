@@ -151,6 +151,7 @@ static void test_failures(void)
     expect_failure("version", CP_STATUS_TOOL, "router_version");
     expect_failure("broken", CP_STATUS_TOOL, "router_result");
     expect_failure("long", CP_STATUS_TOOL, "router_result_unreadable");
+    expect_failure("unwritten", CP_STATUS_TOOL, "router_result");
     expect_failure("cancelled", CP_STATUS_TOOL, "router_result");
     if (moved != NULL) {
         moved[3] = '9';
@@ -180,6 +181,7 @@ static void test_timeout(void)
     check((bool)(!routed && error.status == CP_STATUS_TIMEOUT
                  && cp_text_is(error.reason, "router_timeout")), "time limit");
     check((bool)(before > 0U && report.router_ms >= 1500U), "the child process was alive");
+    check(report.engine_ms < 1500U, "the time of the router is not in the time of the engine");
     cp_platform_sleep_ms(400U);
     check(alive_size() == before, "the child process ended");
     check(only(3U), "no file stays after the time limit");
@@ -270,7 +272,9 @@ static void test_result_file(void)
         "{\"app_version\":2.6,\"final_state\":\"COMPLETED\",\"output_written\":true}",
         ("{\"app_version\":\"2.6.0\",\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\","
          "\"output_written\":true}"),
-        "{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true} x"
+        "{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true} x",
+        "{\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true]",
+        "{\"a\":[1},\"app_version\":\"2.6.0\",\"final_state\":\"COMPLETED\",\"output_written\":true}"
     };
     check(result_ok(good), "a good result file");
     for (size_t i = 0U; i + 1U < sizeof good; ++i) {

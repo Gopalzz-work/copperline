@@ -79,7 +79,7 @@ static const CpDsnPlane job_planes[] = {{1U, 1U, 29U, 4U}};
 static CpDsnJob test_job(void)
 {
     CpDsnJob job = {
-        3U, {{5U, 0U}}, MM(0.5), MM(0.25), MM(0.25),
+        3U, {{5U, 0U}}, {0, 0}, MM(0.5), MM(0.25), MM(0.25),
         job_classes, COUNT_OF(job_classes), job_nets, COUNT_OF(job_nets),
         job_via_types, COUNT_OF(job_via_types),
         job_components, COUNT_OF(job_components), job_pads, COUNT_OF(job_pads),

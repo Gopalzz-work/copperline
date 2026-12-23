@@ -104,7 +104,8 @@ static bool inputs_ok(const char *design, const char *data)
         "\"version\":\"2.6.0\"", "\"allow_telemetry\":false", "\"disable_analytics\":true",
         "\"proxy_url\":\"http://127.0.0.1:9\"", "\"no_proxy\":\"localhost\"",
         "\"ignore_net_classes\":[\"k1\"]", "\"copper_to_edge_clearance_um\":500.000",
-        "\"automatic_neckdown\":false", "/copperline-route.stage"
+        "\"automatic_neckdown\":false", "\"api_server\":{\"enabled\":false}",
+        "\"mcp_server\":{\"enabled\":false}", "/copperline-route.stage"
     };
     char path[CP_PATH_CAP];
     if (load(design) == 0U || strstr(text, "(pcb copperline") != text
@@ -164,6 +165,9 @@ static int answer(const char *mode, const char *root, const char *data,
     const char *state = strcmp(mode, "stopped") == 0 ? "TIMED_OUT" : "COMPLETED";
     const char *written = "true";
     char path[CP_PATH_CAP];
+    if (strcmp(mode, "unwritten") == 0) {
+        written = "false";
+    }
     if (strcmp(mode, "cancelled") == 0) {
         state = "CANCELLED";
         written = "false";
