@@ -103,15 +103,33 @@ static bool save_files(CpCheck *c, const CpCheckSide *side)
     return true;
 }
 
+/* Copperline does not use a relative directory for temporary files, but KiCad
+ * does, and it reads these three variables on each system. */
+static bool has_temporary(const char *root)
+{
+    static const char *const names[] = {"TMPDIR", "TMP", "TEMP"};
+    char value[CP_PATH_CAP];
+    char path[CP_PATH_CAP];
+    if (cp_platform_temp_directory(path) && cp_guard_is_inside(root, path)) {
+        return true;
+    }
+    for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i) {
+        if (cp_platform_env_get(names[i], value, sizeof value) == CP_ENV_OK
+            && value[0] != '\0' && cp_platform_canonical(path, value)
+            && cp_guard_is_inside(root, path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool cp_check_temporary(const char *root, CpError *error)
 {
-    char temporary[CP_PATH_CAP];
-    if (cp_platform_temp_directory(temporary)
-        && cp_guard_is_inside(root, temporary)) {
+    if (has_temporary(root)) {
         cp_error_set(error, CP_STATUS_INPUT, "invalid_input",
             "temporary_in_project",
             "The directory for temporary files is in the project directory.",
-            "Set TMPDIR, or TEMP and TMP on Windows, to a directory outside the project.");
+            "Set TMPDIR, TMP and TEMP to a directory outside the project.");
         return false;
     }
     return true;
