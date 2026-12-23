@@ -86,7 +86,7 @@ Leave out an optional member if the provider does not state it. The report then 
 - An unknown, repeated or malformed member makes the file invalid (exit 2). `error.path` names the first one.
 - A whole number has digits only, and its largest value is 9007199254740991. A sign, a fraction and an exponent are refused. A requested quantity above this value is `quantity_overflow`.
 - A text has 1 to 127 bytes. A reference has at most 31 bytes.
-- A text has no control character (U+0000 to U+001F, U+007F to U+009F), no line or paragraph separator (U+2028, U+2029) and no character that sets the text direction (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069). They can make two different parts look the same. Other characters are accepted, for example `µ` and a no-break space.
+- A text has no control character (U+0000 to U+001F, U+007F to U+009F), no line or paragraph separator (U+2028, U+2029), no invisible character (U+00AD, U+200B to U+200D, U+2060 to U+206F, U+FEFF) and no character that sets the text direction (U+061C, U+200E, U+200F, U+202A to U+202E). They can make two different parts look the same. Other characters are accepted, for example `µ`, a no-break space and letters of other alphabets that look like Latin letters.
 - `unit_price` has 1 to 12 digits and optionally a point with 1 to 8 digits.
 - A time has the form `YYYY-MM-DDTHH:MM:SSZ` in UTC, for the years 1970 to 9999. A leap second is refused.
 - One file has at most 262144 bytes, 2048 references, 512 parts and 4096 price breaks. The [JSON budgets](../engine/src/json_tree.h) also apply.

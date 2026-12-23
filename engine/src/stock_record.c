@@ -107,35 +107,39 @@ static bool known_members(const Loader *l, int object, const char *const *keys,
 }
 
 /* True if the character at text is invisible or changes the order of the text
- * around it: U+0080 to U+009F, U+061C, U+200E, U+200F, U+2028 to U+202E and
- * U+2066 to U+2069. The JSON reader accepts only correct UTF-8, so each first
- * byte is a first byte here. A zero byte ends each comparison. */
+ * around it: U+0080 to U+009F, U+00AD, U+061C, U+200B to U+200F, U+2028 to
+ * U+202E, U+2060 to U+206F and U+FEFF. Others exist, for example the variation
+ * selectors. The JSON reader accepts only correct UTF-8, so each first byte is
+ * a first byte here. A zero byte ends each comparison. */
 static bool hidden_character(const char *text)
 {
     unsigned char lead = (unsigned char)text[0];
-    if (lead != 0xC2U && lead != 0xD8U && lead != 0xE2U) {
+    if (lead != 0xC2U && lead != 0xD8U && lead != 0xE2U && lead != 0xEFU) {
         return false;
     }
     unsigned char next = (unsigned char)text[1];
     if (lead == 0xC2U) {
-        return (bool)(next >= 0x80U && next <= 0x9FU);
+        return (bool)((next >= 0x80U && next <= 0x9FU) || next == 0xADU);
     }
     if (lead == 0xD8U) {
         return (bool)(next == 0x9CU);
+    }
+    if (lead == 0xEFU) {
+        return (bool)(next == 0xBBU && (unsigned char)text[2] == 0xBFU);
     }
     if (next != 0x80U && next != 0x81U) {
         return false;
     }
     unsigned char last = (unsigned char)text[2];
     if (next == 0x81U) {
-        return (bool)(last >= 0xA6U && last <= 0xA9U);
+        return (bool)(last >= 0xA0U && last <= 0xAFU);
     }
-    return (bool)(last == 0x8EU || last == 0x8FU
+    return (bool)((last >= 0x8BU && last <= 0x8FU)
                   || (last >= 0xA8U && last <= 0xAEU));
 }
 
-/* A text has at least one byte, no control character and no character that
- * hides a difference. */
+/* A text has at least one byte, no control character and no
+ * hidden_character. */
 static bool copy_text(const Loader *l, int node, char *out, size_t cap)
 {
     if (kind_of(l, node, CP_JSON_TOKEN_STRING) == NULL) {

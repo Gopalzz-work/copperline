@@ -135,11 +135,11 @@ bool cp_stock_time_format(int64_t seconds, char out[CP_STOCK_TIME_CAP])
 
 CpStockClock cp_stock_clock_from(int64_t seconds, bool from_argument)
 {
-    CpStockClock clock;
-    clock.known = (bool)(seconds >= 0 && seconds <= last_second);
-    clock.from_argument = from_argument;
-    clock.seconds = clock.known ? seconds : 0;
-    return clock;
+    CpStockClock at;
+    at.known = (bool)(seconds >= 0 && seconds <= last_second);
+    at.from_argument = from_argument;
+    at.seconds = at.known ? seconds : 0;
+    return at;
 }
 
 CpStockClock cp_stock_clock_now(void)
@@ -149,7 +149,7 @@ CpStockClock cp_stock_clock_now(void)
     return cp_stock_clock_from((int64_t)time(NULL), false);
 }
 
-CpStockFreshness cp_stock_freshness(const CpStockClock *clock,
+CpStockFreshness cp_stock_freshness(const CpStockClock *at,
                                     int64_t observed_at,
                                     unsigned max_age_hours, int64_t *age_s)
 {
@@ -157,12 +157,12 @@ CpStockFreshness cp_stock_freshness(const CpStockClock *clock,
         return CP_STOCK_TIME_UNKNOWN;
     }
     *age_s = 0;
-    if (clock == NULL || !clock->known || observed_at < 0
+    if (at == NULL || !at->known || observed_at < 0
         || observed_at > last_second || max_age_hours < 1U
         || max_age_hours > (unsigned)CP_STOCK_MAX_AGE_HOURS) {
         return CP_STOCK_TIME_UNKNOWN;
     }
-    int64_t age = clock->seconds - observed_at;
+    int64_t age = at->seconds - observed_at;
     if (age < -(int64_t)CP_STOCK_FUTURE_TOLERANCE_S) {
         return CP_STOCK_TIME_FUTURE;
     }

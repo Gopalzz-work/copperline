@@ -314,8 +314,8 @@ file(READ "${stock}/sufficient.json" text)
 string(REPLACE "\"stock\": 400" "\"stock\": -400" negative "${text}")
 file(WRITE "${stock}/negative.json" "${negative}")
 
-# References that do not agree with the quantity hide a shortage. Characters
-# that a person cannot see hide a difference between two parts.
+# References that do not agree with the quantity hide a shortage. A character
+# that a person cannot see can hide a difference between two parts.
 file(READ "${request}" text)
 string(REPLACE "\"quantity_per_board\": 4" "\"quantity_per_board\": 1" changed
   "${text}")
@@ -329,7 +329,8 @@ cp_stock_refuse("reference in two items" duplicate_reference
   "${stock}/reference-twice.json" ${sufficient} ${as_of})
 cp_json_assert_eq("${out}" "items[1].references[0]" "second reference"
   error path)
-foreach(code IN ITEMS 0080 009f 061c 200e 200f 2028 2029 202a 202e 2066 2069)
+foreach(code IN ITEMS 0080 009f 00ad 061c 200b 200d 200e 200f
+    2028 2029 202a 202e 2060 2066 2069 feff)
   string(REPLACE "CPR-0603-10K" "CPR-0603-10K\\u${code}" changed "${text}")
   file(WRITE "${stock}/hidden-request.json" "${changed}")
   file(READ "${stock}/sufficient.json" changed)

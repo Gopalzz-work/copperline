@@ -231,7 +231,7 @@ CpStockClock cp_stock_clock_now(void);
 CpStockClock cp_stock_clock_from(int64_t seconds, bool from_argument);
 /* Compare the time of the observation with the clock. age_s is 0 for an
  * observation inside the future tolerance and when the age is not known. */
-CpStockFreshness cp_stock_freshness(const CpStockClock *clock,
+CpStockFreshness cp_stock_freshness(const CpStockClock *at,
                                     int64_t observed_at,
                                     unsigned max_age_hours, int64_t *age_s);
 

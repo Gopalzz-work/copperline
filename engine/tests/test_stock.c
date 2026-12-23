@@ -117,17 +117,17 @@ static void test_time_calendar(TestState *state)
 
 static void test_clock(TestState *state)
 {
-    CpStockClock clock = cp_stock_clock_from(-1, false);
+    CpStockClock at = cp_stock_clock_from(-1, false);
     int64_t age = -1;
-    check_cond(state, !clock.known && !clock.from_argument, "failed clock");
-    check_cond(state, cp_stock_freshness(&clock, 0, 24U, &age)
+    check_cond(state, !at.known && !at.from_argument, "failed clock");
+    check_cond(state, cp_stock_freshness(&at, 0, 24U, &age)
                    == CP_STOCK_TIME_UNKNOWN && age == 0,
                "a failed clock is never fresh");
     check_cond(state, !cp_stock_clock_from(INT64_C(253402300800), true).known,
                "clock after 9999");
-    clock = cp_stock_clock_now();
-    check_cond(state, clock.known && !clock.from_argument
-                   && clock.seconds > INT64_C(1767225600),
+    at = cp_stock_clock_now();
+    check_cond(state, at.known && !at.from_argument
+                   && at.seconds > INT64_C(1767225600),
                "system clock after 2026-01-01");
     static const struct {
         int64_t age;
@@ -147,16 +147,16 @@ static void test_clock(TestState *state)
                  {0, 169U, CP_STOCK_TIME_UNKNOWN, 0}};
     const int64_t observed = 1000000;
     for (size_t i = 0U; i < sizeof cases / sizeof cases[0]; ++i) {
-        clock = cp_stock_clock_from(observed + cases[i].age, true);
-        check_cond(state, cp_stock_freshness(&clock, observed, cases[i].hours,
+        at = cp_stock_clock_from(observed + cases[i].age, true);
+        check_cond(state, cp_stock_freshness(&at, observed, cases[i].hours,
                                              &age) == cases[i].expected
                        && age == cases[i].reported, "age limit");
     }
-    check_cond(state, cp_stock_freshness(&clock, -1, 24U, &age)
+    check_cond(state, cp_stock_freshness(&at, -1, 24U, &age)
                    == CP_STOCK_TIME_UNKNOWN, "observation before 1970");
     check_cond(state, cp_stock_freshness(NULL, 0, 24U, &age)
                    == CP_STOCK_TIME_UNKNOWN, "null clock");
-    check_cond(state, cp_stock_freshness(&clock, 0, 24U, NULL)
+    check_cond(state, cp_stock_freshness(&at, 0, 24U, NULL)
                    == CP_STOCK_TIME_UNKNOWN, "null age");
 }
 
@@ -324,9 +324,10 @@ static void test_references(TestState *state)
 static bool shown(unsigned long code)
 {
     bool control = (bool)(code < 0x20UL || (code >= 0x7FUL && code <= 0x9FUL));
-    bool hidden = (bool)(code == 0x61CUL || code == 0x200EUL || code == 0x200FUL
+    bool hidden = (bool)(code == 0xADUL || code == 0x61CUL || code == 0xFEFFUL
+                         || (code >= 0x200BUL && code <= 0x200FUL)
                          || (code >= 0x2028UL && code <= 0x202EUL)
-                         || (code >= 0x2066UL && code <= 0x2069UL));
+                         || (code >= 0x2060UL && code <= 0x206FUL));
     return (bool)(!control && !hidden);
 }
 
@@ -387,10 +388,11 @@ static void test_characters(TestState *state)
 static void test_text_fields(TestState *state)
 {
     static const unsigned long codes[] = {0x7EUL, 0x7FUL, 0x80UL, 0x85UL,
-        0x9FUL, 0xA0UL, 0xB5UL, 0x61BUL, 0x61CUL, 0x61DUL, 0x200DUL, 0x200EUL,
+        0x9FUL, 0xA0UL, 0xACUL, 0xADUL, 0xAEUL, 0xB5UL, 0x61BUL, 0x61CUL,
+        0x61DUL, 0x200AUL, 0x200BUL, 0x200DUL, 0x200EUL,
         0x200FUL, 0x2010UL, 0x2027UL, 0x2028UL, 0x2029UL, 0x202AUL, 0x202EUL,
-        0x202FUL, 0x2065UL, 0x2066UL, 0x2069UL, 0x206AUL, 0x20ACUL, 0x3BCUL,
-        0xFF21UL};
+        0x202FUL, 0x205FUL, 0x2060UL, 0x2066UL, 0x206FUL, 0x2070UL, 0x20ACUL,
+        0x3BCUL, 0xFEBFUL, 0xFEFEUL, 0xFEFFUL, 0xFF21UL};
     static const char request[] = REQUEST("1", "{\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\",\"quantity_per_board\":1,\"provider_part_id\":\"C%s\",\"references\":[\"R%s\"]}");
     static const char response[] = RESPONSE("{\"query\":{\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\"},\"status\":\"ok\",\"parts\":[{\"provider_part_id\":\"C%s\",\"manufacturer\":\"M%s\",\"orderable_id\":\"P%s\",\"package\":\"K%s\",\"stock\":1,\"assembly_type\":\"b%s\"}]}");
     static const char *const request_paths[] = {"items[0].manufacturer",
@@ -1163,12 +1165,12 @@ static void test_output_failure(TestState *state)
     for (size_t i = 0U; i < 8U; ++i) {
         full[i] = words[i];
     }
-    char *shown[4] = {words[0], words[1], words[2], help};
+    char *help_words[4] = {words[0], words[1], words[2], help};
     static const int counts[] = {8, 4, 3};
     for (size_t i = 0U; i < 3U; ++i) {
         FILE *out = fopen(path, "rb");
         int status = out == NULL ? -1
-            : cp_stock_cli_run(counts[i], i == 1U ? shown : full, out);
+            : cp_stock_cli_run(counts[i], i == 1U ? help_words : full, out);
         check_cond(state, status == (int)CP_STATUS_INTERNAL,
                    "a refused write is an internal error");
         if (out != NULL) {
