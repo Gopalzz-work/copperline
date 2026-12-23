@@ -1,0 +1,268 @@
+(kicad_pcb
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(general
+		(thickness 1.6)
+		(legacy_teardrops no)
+	)
+	(paper "A4")
+	(layers
+		(0 "F.Cu" signal)
+		(2 "B.Cu" signal)
+		(5 "F.SilkS" user "F.Silkscreen")
+		(7 "B.SilkS" user "B.Silkscreen")
+		(1 "F.Mask" user)
+		(3 "B.Mask" user)
+		(25 "Edge.Cuts" user)
+	)
+	(setup
+		(pad_to_mask_clearance 0)
+	)
+	(footprint "Test:R1"
+		(layer "F.Cu")
+		(uuid "59000000-0000-4000-8000-000000000001")
+		(at 108 110)
+		(property "Reference" "R1"
+			(at 0 -3 0)
+			(layer "F.SilkS")
+			(uuid "59000000-0000-4000-8000-000000000002")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "10k"
+			(at 0 3 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "59000000-0000-4000-8000-000000000003")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(attr smd)
+		(pad "1" smd roundrect
+			(at -1.5 0)
+			(size 1.4 1.8)
+			(layers "F.Cu" "F.Mask")
+			(roundrect_rratio 0.25)
+			(net "VIN")
+			(uuid "59000000-0000-4000-8000-000000000004")
+		)
+		(pad "2" smd roundrect
+			(at 1.5 0)
+			(size 1.4 1.8)
+			(layers "F.Cu" "F.Mask")
+			(roundrect_rratio 0.25)
+			(net "~{OUT}")
+			(uuid "59000000-0000-4000-8000-000000000005")
+		)
+		(embedded_fonts no)
+	)
+	(footprint "Test:U1"
+		(layer "B.Cu")
+		(uuid "59000000-0000-4000-8000-000000000006")
+		(at 128 112 90)
+		(property "Reference" "U1"
+			(at 0 -3 90)
+			(layer "B.SilkS")
+			(uuid "59000000-0000-4000-8000-000000000007")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "LDO"
+			(at 0 3 90)
+			(layer "B.SilkS")
+			(hide yes)
+			(uuid "59000000-0000-4000-8000-000000000008")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(attr smd)
+		(pad "1" smd rect
+			(at -2 -2 90)
+			(size 1 1.6)
+			(layers "B.Cu" "B.Mask")
+			(net "~{OUT}")
+			(uuid "59000000-0000-4000-8000-000000000009")
+		)
+		(pad "2" smd rect
+			(at 0 -2 90)
+			(size 1 1.6)
+			(layers "B.Cu" "B.Mask")
+			(net "GND")
+			(uuid "59000000-0000-4000-8000-000000000010")
+		)
+		(pad "3" smd rect
+			(at 2 -2 90)
+			(size 1 1.6)
+			(layers "B.Cu" "B.Mask")
+			(net "VIN")
+			(uuid "59000000-0000-4000-8000-000000000011")
+		)
+		(pad "4" smd oval
+			(at 0 2 90)
+			(size 3.6 1.6)
+			(layers "B.Cu" "B.Mask")
+			(net "GND")
+			(uuid "59000000-0000-4000-8000-000000000012")
+		)
+		(embedded_fonts no)
+	)
+	(footprint "Test:J1"
+		(layer "F.Cu")
+		(uuid "59000000-0000-4000-8000-000000000013")
+		(at 106 122)
+		(property "Reference" "J1"
+			(at 0 -3 0)
+			(layer "F.SilkS")
+			(uuid "59000000-0000-4000-8000-000000000014")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "CONN"
+			(at 0 3 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "59000000-0000-4000-8000-000000000015")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(attr smd)
+		(pad "1" thru_hole rect
+			(at 0 0)
+			(size 2 2)
+			(drill 1)
+			(layers "*.Cu" "*.Mask")
+			(net "VIN")
+			(uuid "59000000-0000-4000-8000-000000000016")
+		)
+		(pad "2" thru_hole circle
+			(at 2.54 0)
+			(size 2 2)
+			(drill 1)
+			(layers "*.Cu" "*.Mask")
+			(net "GND")
+			(uuid "59000000-0000-4000-8000-000000000017")
+		)
+		(embedded_fonts no)
+	)
+	(gr_rect
+		(start 100 100)
+		(end 140 130)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill no)
+		(layer "Edge.Cuts")
+		(uuid "59000000-0000-4000-8000-000000000018")
+	)
+	(segment
+		(start 109.5 110)
+		(end 118 110)
+		(width 0.4)
+		(layer "F.Cu")
+		(net "~{OUT}")
+		(uuid "59000000-0000-4000-8000-000000000019")
+	)
+	(via
+		(at 118 110)
+		(size 1)
+		(drill 0.5)
+		(layers "F.Cu" "B.Cu")
+		(net "~{OUT}")
+		(uuid "59000000-0000-4000-8000-000000000020")
+	)
+	(segment
+		(start 118 110)
+		(end 122 114)
+		(width 0.4)
+		(layer "B.Cu")
+		(net "~{OUT}")
+		(uuid "59000000-0000-4000-8000-000000000021")
+	)
+	(segment
+		(start 122 114)
+		(end 126 114)
+		(width 0.4)
+		(layer "B.Cu")
+		(net "~{OUT}")
+		(uuid "59000000-0000-4000-8000-000000000022")
+	)
+	(segment
+		(start 106.5 110)
+		(end 106 122)
+		(width 0.4)
+		(layer "F.Cu")
+		(net "VIN")
+		(uuid "59000000-0000-4000-8000-000000000023")
+	)
+	(zone
+		(net "GND")
+		(layer "B.Cu")
+		(uuid "59000000-0000-4000-8000-000000000024")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0.5)
+		)
+		(min_thickness 0.25)
+		(fill yes
+			(thermal_gap 0.5)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 107 117) (xy 136 117) (xy 136 128) (xy 107 128)
+			)
+		)
+		(filled_polygon
+			(layer "B.Cu")
+			(pts
+				(xy 107 117) (xy 136 117) (xy 136 128) (xy 107 128)
+			)
+		)
+	)
+	(zone
+		(net "GND")
+		(layer "F.Cu")
+		(uuid "59000000-0000-4000-8000-000000000025")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0.5)
+		)
+		(min_thickness 0.25)
+		(fill
+			(thermal_gap 0.5)
+			(thermal_bridge_width 0.5)
+		)
+		(polygon
+			(pts
+				(xy 112 117) (xy 136 117) (xy 136 128) (xy 112 128)
+			)
+		)
+	)
+	(embedded_fonts no)
+)

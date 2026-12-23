@@ -11,6 +11,7 @@ Copperline is a proposed Python-free KiCad engine for AI agents. The first deliv
 | How do I inspect a KiCad project and read the result? | [Inspection CLI](inspect-cli.md) |
 | How do I copy or edit a KiCad project without losing bytes? | [Round-trip CLI](roundtrip-cli.md) |
 | How do I read, copy or edit a KiCad board file? | [KiCad board format](kicad-board-format.md#commands) |
+| How do I get a picture of a board, with the same facts as text? | [Board pictures](board-pictures.md) |
 | How do I add a KiCad board format to Copperline? | [Add a KiCad version](kicad-board-format.md#add-a-kicad-version) |
 | How do I change KiCad versions without risking a project? | [Upgrade workflow](specs/2026-12-17-copperline.md#changing-kicad-versions) and [release checks](architecture.md#kicad-compatibility) |
 | What runs today? | [Local verifier](../README.md#run-the-local-checks), [separate prototype](architecture.md#what-runs-on-the-prototype-branch) and [handoff](HANDOFF.md) |

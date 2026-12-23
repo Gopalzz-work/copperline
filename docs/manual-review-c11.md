@@ -10,6 +10,7 @@ Reviewed owned production C11 sources:
 - `engine/src/main.c`, `inspect.c`, `toolchain.c`, `kicad_adapter.c`, `sexpr.c`, `json_parse.c`, `report.c` and `text.c`.
 - `engine/src/platform/list_common.c`, `platform/posix.c` and `platform/win32.c`.
 - `engine/src/board_*.c` for ticket #53. See [the board reader](#board-reader-ticket-53).
+- `engine/src/view_*.c` and `engine/src/png_write.c` for ticket #59. See [board pictures](#board-pictures-ticket-59).
 - Public headers under `engine/include` and internal headers under `engine/src`.
 
 Excluded from production claims: tests, the fuzz harness, the bundled verifier, the prototype fixture and generated build output. The Windows adapter compiles and runs in the required Windows MSVC matrix; the POSIX adapter runs in the Linux hosted jobs and local WSL checks.
@@ -81,6 +82,21 @@ Reviewed files: `board_format.c`, `board_lex.c`, `board_number.c`, `board_read.c
 | Edits | A workspace that a refused edit changed is never written. The complete result is read with the same rules before a write, and the file is compared with the original after it. |
 | Test hooks | `COPPERLINE_TEST_BOARD_ALLOC_FAIL` and `COPPERLINE_TEST_BOARD_EDIT_TEXT` exist only with `COPPERLINE_TEST_FAULTS`. The installed program does not have them. |
 | Assertions | The board files have no `assert`. The desktop exception for rule 5 applies. |
+
+## Board pictures (ticket #59)
+
+Reviewed files: `png_write.c`, `view_board.c`, `view_canvas.c`, `view_cli.c`, `view_draw.c`, `view_facts.c`, `view_frame.c`, `view_label.c`, `view_names.c`, `view_report.c`, `view_scene.c`, `view_text.c` and their headers.
+
+| Subject | Finding |
+| --- | --- |
+| Memory | No allocation. One static picture of about 15 MB, below the 16 MiB limit for a separate object. A picture is at most 1,280 × 1,280 pixels, and a PNG file at most 3 MiB. |
+| Integer safety | Positions are 64-bit differences of 32-bit nanometres. The frame changes them to 1/64 pixel and limits them before the conversion to 32 bits. |
+| Floating point | Only the points of arcs, curves and rotated pads, and lengths, use binary64. Each statement has one multiplication or division, so a compiler in ISO C mode cannot join it with an addition. GCC in GNU mode can: keep `C_EXTENSIONS OFF`. The square root is Copperline code. No function of the C mathematics library is used, because its results are different between systems. |
+| Loops | Each loop has a bound from the board index, the canvas or a constant. |
+| Output | A picture goes to a new file. An existing file is refused. A file that is not complete is removed. |
+| Text from a board | The report escapes control characters and replaces bytes that are not valid. Letters without a shape are drawn as a box. |
+| Suppressions | None. |
+| Evidence | `unit_view` reads each PNG with a separate decoder and compares areas with calculated values. `installed_view` compares the picture hashes on each platform. |
 
 ## Tools and evidence
 
