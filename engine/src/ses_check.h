@@ -21,6 +21,9 @@ typedef struct {
     CpBoardBox box;
     CpBoardLayerSet layers;
     CpSesShape shape;
+    /* For the copper of a pad that KiCad removes when nothing connects to it: its
+     * hole. All others have no points here. */
+    CpSesShape hole;
     CpSesKind kind;
     uint32_t net;
     uint32_t parent;
@@ -76,7 +79,8 @@ typedef struct {
  *   - does not return each locked track and via at its place (session_locked),
  *   - has a locked track or via that is not on the board (session_locked),
  *   - puts copper on a locked track or via of a different net (session_locked),
- *   - connects two nets (session_short),
+ *   - connects two nets (session_short). An unlocked track or via that stays at its
+ *     place can go over the unused copper of a pad: KiCad removes that copper,
  *   - adds copper to a net that is not for the router (session_net),
  *   - uses a layer without routing where its net has no zone (session_layer),
  *   - uses a different via or a narrower track than the net class (session_via,
@@ -86,6 +90,8 @@ typedef struct {
  * A locked track that has no length on the grid can be missing: the router
  * cannot return it. It stays on the board.
  * This is not a check of clearances: KiCad does that.
+ * A session or board that needs too much work is refused (session_limit,
+ * limit_exceeded).
  *
  * After success the tracks and vias with added = true replace all unlocked
  * tracks and vias of the job. Remove those from the board first: the check looked

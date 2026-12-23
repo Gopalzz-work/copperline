@@ -7,7 +7,8 @@
 #include "dsn_job.h"
 
 /* Distances between copper shapes for the check of a router session. All
- * coordinates must be within CP_DSN_MAX_NM of the origin. */
+ * coordinates must be within CP_DSN_MAX_NM of the origin. With other coordinates, the
+ * result can be wrong, but the functions stay safe. */
 
 /* A disc (one point), a line with round ends (more points) or a polygon
  * (closed). radius is half of the width of the line. solid is false for a

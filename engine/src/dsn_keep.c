@@ -15,7 +15,7 @@ static uint64_t area_steps(const CpDsnJob *job)
 {
     uint64_t lines = 1U;
     for (uint32_t i = 0U; i < job->keepout_count; ++i) {
-        lines += (uint64_t)job->keepouts[i].shape.point_count + 1U;
+        lines += (uint64_t)job->keepouts[i].shape.point_count;
     }
     return lines * (uint64_t)STEPS_PER_LINE;
 }

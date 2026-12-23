@@ -8,7 +8,23 @@ typedef struct {
     CpError *error;
     uint32_t count;
     bool zones;
+    /* The work that is left, so that no board or session needs a very long time. */
+    uint64_t *steps;
 } Check;
+
+/* A step is about 4 nanoseconds. */
+static const uint64_t STEPS = 4294967296U;
+
+enum {
+    STEPS_PER_EDGE = 4
+};
+
+static bool spend(const Check *check, uint64_t steps)
+{
+    bool enough = (bool)(steps < *check->steps);
+    *check->steps = enough ? *check->steps - steps : 0U;
+    return enough;
+}
 
 /* A straight track of the board or of the session. */
 typedef struct {
@@ -202,6 +218,9 @@ static void add_tracks(const Check *check, const Track *track, TrackSource sourc
                        double *covered)
 {
     uint32_t count = track_count(check, source);
+    if (!spend(check, count)) {
+        return;
+    }
     for (uint32_t i = 0U; i < count; ++i) {
         Track other;
         if (track_at(check, source, i, &other) && alike(track, &other)) {
@@ -282,6 +301,9 @@ static bool stubs_from(const Check *check, const Track *track, uint32_t index,
     uint32_t net = CP_BOARD_NONE;
     CpBoardPoint ends[2] = {centre_of(job, index, &net), {0, 0}};
     bool found = false;
+    if (!spend(check, 2U * (uint64_t)job->wire_count)) {
+        return false;
+    }
     for (uint32_t k = 0U; k < 2U * job->wire_count; ++k) {
         Track other;
         if (!track_at(check, FROM_BOARD, k / 2U, &other) || !same_kind(track, &other)) {
@@ -310,6 +332,9 @@ static bool add_stubs(const Check *check, const Track *track, double *covered)
 {
     const CpDsnJob *job = check->job;
     bool found = false;
+    if (!spend(check, (uint64_t)job->pad_count + job->via_count)) {
+        return false;
+    }
     for (uint32_t i = 0U; i < job->pad_count + job->via_count; ++i) {
         uint32_t net = CP_BOARD_NONE;
         (void)centre_of(job, i, &net);
@@ -655,6 +680,19 @@ static bool check_via(const Check *check, CpSesVia *via)
 
 static bool check_added(const Check *check)
 {
+    const CpDsnJob *job = check->job;
+    /* Each new track and via is compared with the areas and with the outline. */
+    uint64_t points = 1U;
+    for (uint32_t i = 0U; i < job->keepout_count; ++i) {
+        points += job->keepouts[i].shape.point_count;
+    }
+    for (uint32_t i = 0U; i < job->contour_count; ++i) {
+        points += job->contours[i].point_count;
+    }
+    if (!spend(check, points * (uint64_t)STEPS_PER_EDGE
+                          * (check->result->wires + (uint64_t)check->result->vias))) {
+        return false;
+    }
     for (uint32_t i = 0U; i < check->session->wire_count; ++i) {
         CpSesWire *wire = &check->session->wires[i];
         if (wire->added && !check_wire(check, wire)) {
@@ -702,8 +740,8 @@ static void add_item(Check *check, const CpSesItem *item)
 
 static CpSesItem make_item(CpSesKind kind, uint32_t net, CpBoardLayerSet layers) // NOLINT(bugprone-easily-swappable-parameters)
 {
-    CpSesItem item = {{{0, 0}, {0, 0}}, layers, {NULL, 0U, 0.0, false, false},
-                      kind, net, 0U, 0U, false, false};
+    const CpSesShape none = {NULL, 0U, 0.0, false, false};
+    CpSesItem item = {{{0, 0}, {0, 0}}, layers, none, none, kind, net, 0U, 0U, false, false};
     return item;
 }
 
@@ -716,7 +754,10 @@ static void add_pads(Check *check)
         for (uint32_t k = 0U; k < pad->copper_count; ++k) {
             const CpDsnCopper *copper = &job->copper[pad->first_copper + k];
             CpSesItem item = make_item(CP_SES_PAD, pad->net, copper->layers);
-            item.shape = shape_of(job, copper->hole_only ? &pad->hole : &copper->shape);
+            item.shape = shape_of(job, &copper->shape);
+            if (copper->hole_only) {
+                item.hole = shape_of(job, &pad->hole);
+            }
             item.no_zone = pad->no_zone;
             add_item(check, &item);
             check->work->items[check->count - 1U].parent = first;
@@ -841,6 +882,53 @@ static bool can_touch(const Check *check, const CpSesItem *left, const CpSesItem
                   && cp_dsn_layers_overlap(&left->layers, &right->layers));
 }
 
+static uint64_t touch_steps(const CpSesItem *left, const CpSesItem *right)
+{
+    return (uint64_t)STEPS_PER_EDGE * left->shape.count * right->shape.count;
+}
+
+/* Is this track or via of the session an unlocked one of the board at its place? */
+static bool is_old(const Check *check, const CpSesItem *item)
+{
+    const CpDsnJob *job = check->job;
+    Track track = {item->shape.points, item->net, (int32_t)(2.0 * item->shape.radius), 0U};
+    if (item->shape.count == 1U) {
+        for (uint32_t i = 0U; i < job->via_count; ++i) {
+            const CpDsnVia *old = &job->vias[i];
+            if (!old->locked && old->net == item->net
+                && near_width(job->via_types[old->type].size, track.width)
+                && near_points(old->position, track.ends[0])) {
+                return true;
+            }
+        }
+        return false;
+    }
+    while (track.layer < job->layer_count && !cp_dsn_layer_has(&item->layers, track.layer)) {
+        track.layer++;
+    }
+    return is_covered(check, &track, FROM_UNLOCKED);
+}
+
+/* Is there a contact of two nets? KiCad removes the unused copper of a pad on a layer
+ * where nothing connects to it. So an old track can be there, but not a new one. */
+static bool is_short(const Check *check, const CpSesItem *left, const CpSesItem *right)
+{
+    const double overlap = -(double)CP_DSN_TOLERANCE_NM;
+    if (!cp_ses_closer(&left->shape, &right->shape, overlap)) {
+        return false;
+    }
+    const CpSesItem *pad = left->hole.count > 0U ? left : right;
+    const CpSesItem *other = pad == left ? right : left;
+    return (bool)(pad->hole.count == 0U || cp_ses_closer(&pad->hole, &other->shape, overlap)
+                  || !is_old(check, other));
+}
+
+/* The copper that connects: only the hole, when KiCad can remove the other copper. */
+static const CpSesShape *contact_of(const CpSesItem *item)
+{
+    return item->hole.count > 0U ? &item->hole : &item->shape;
+}
+
 /* Look at two pieces of copper that can touch. */
 static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bugprone-easily-swappable-parameters)
                           uint32_t right_index)
@@ -852,13 +940,14 @@ static bool compare_items(const Check *check, uint32_t left_index, // NOLINT(bug
         uint32_t left_root = root_of(check->work->items, left_index);
         uint32_t right_root = root_of(check->work->items, right_index);
         /* As in KiCad, copper that touches is connected. */
-        if (left_root != right_root && cp_ses_closer(&left->shape, &right->shape, 0.0)) {
+        if (left_root != right_root && spend(check, touch_steps(left, right))
+            && cp_ses_closer(contact_of(left), contact_of(right), 0.0)) {
             check->work->items[right_root].parent = left_root;
         }
         return true;
     }
-    if (!added || check->zones
-        || !cp_ses_closer(&left->shape, &right->shape, -(double)CP_DSN_TOLERANCE_NM)) {
+    if (!added || check->zones || !spend(check, touch_steps(left, right))
+        || !is_short(check, left, right)) {
         return true;
     }
     const CpSesItem *item = left->kind == CP_SES_ADDED ? left : right;
@@ -878,8 +967,9 @@ static bool compare_from(const Check *check, uint32_t start)
     const CpSesItem *left = &items[order[start]];
     for (uint32_t k = start + 1U; k < check->count
          && items[order[k]].box.min.x <= left->box.max.x; ++k) {
-        if (can_touch(check, left, &items[order[k]])
-            && !compare_items(check, order[start], order[k])) {
+        if (!spend(check, 1U)
+            || (can_touch(check, left, &items[order[k]])
+                && !compare_items(check, order[start], order[k]))) {
             return false;
         }
     }
@@ -966,6 +1056,20 @@ static bool connect(Check *check, uint32_t *missing)
     return true;
 }
 
+static bool too_large(const Check *check)
+{
+    cp_error_set(check->error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
+        "The board has more copper than the documented limit.",
+        "Route this board without the external router.");
+    return false;
+}
+
+static bool session_too_large(const Check *check)
+{
+    return refuse(check, "session_limit",
+        "The board and the router session have more copper than the documented limit.");
+}
+
 static bool fits(const Check *check)
 {
     const CpDsnJob *job = check->job;
@@ -986,14 +1090,7 @@ static bool start(Check *check)
         count_nets(check);
         return true;
     }
-    if (check->session != NULL) {
-        return refuse(check, "session_limit",
-            "The board and the router session have more copper than the documented limit.");
-    }
-    cp_error_set(check->error, CP_STATUS_INPUT, "invalid_input", "limit_exceeded",
-        "The board has more copper than the documented limit.",
-        "Route this board without the external router.");
-    return false;
+    return check->session != NULL ? session_too_large(check) : too_large(check);
 }
 
 /* Freerouting ends a track in the position of a pad. The end of the track must be
@@ -1022,12 +1119,17 @@ static bool pads_in_board(const Check *check)
 bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    Check check = {job, NULL, work, result, error, 0U, false};
+    uint64_t steps = STEPS;
+    Check check = {job, NULL, work, result, error, 0U, false, &steps};
     if (!start(&check) || !pads_in_board(&check)) {
         return false;
     }
     add_board(&check);
-    if (!connect(&check, &result->connections)) {
+    const bool connected = connect(&check, &result->connections);
+    if (steps == 0U) {
+        return too_large(&check);
+    }
+    if (!connected) {
         return false;
     }
     result->unrouted = result->connections;
@@ -1037,17 +1139,19 @@ bool cp_ses_count(const CpDsnJob *job, const CpSesWork *work,
 bool cp_ses_check(const CpDsnJob *job, CpRouterSession *session, const CpSesWork *work,
                   CpSesResult *result, CpError *error)
 {
-    Check check = {job, session, work, result, error, 0U, false};
+    uint64_t steps = STEPS;
+    Check check = {job, session, work, result, error, 0U, false, &steps};
     session->line = 0U;
     session->net = CP_BOARD_NONE;
-    if (!start(&check) || !cp_ses_count(job, work, result, error)
-        || !check_locked(&check)) {
+    if (!start(&check) || !cp_ses_count(job, work, result, error)) {
         return false;
     }
-    if (!mark_added(&check) || !check_added(&check)) {
-        return false;
+    bool good = (bool)(check_locked(&check) && mark_added(&check) && check_added(&check));
+    if (good) {
+        add_board(&check);
+        add_session(&check);
+        good = connect(&check, &result->unrouted);
     }
-    add_board(&check);
-    add_session(&check);
-    return connect(&check, &result->unrouted);
+    /* Without work that is left, no answer of these functions has a meaning. */
+    return steps == 0U ? session_too_large(&check) : good;
 }

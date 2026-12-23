@@ -9,10 +9,23 @@ typedef struct {
 /* The square of a distance that is smaller than one nanometre. */
 static const double TOUCHING = 0.25;
 
-/* The cross product of (b - a) and (c - a). It fits: each difference is at
- * most 2e9. */
+/* Each point that a job can have is so near that the differences fit. The points of
+ * a board that is refused later can be farther away. */
+static bool fits(int64_t difference)
+{
+    return (bool)(difference <= 2 * CP_DSN_MAX_NM && difference >= -2 * CP_DSN_MAX_NM);
+}
+
+/* The cross product of (b - a) and (c - a), or 1 or -1 for points that are too far
+ * away for a product. */
 static int64_t cross(CpBoardPoint a, CpBoardPoint b, CpBoardPoint c)
 {
+    if (!fits((int64_t)b.x - a.x) || !fits((int64_t)b.y - a.y) || !fits((int64_t)c.x - a.x)
+        || !fits((int64_t)c.y - a.y)) {
+        double first = ((double)b.x - (double)a.x) * ((double)c.y - (double)a.y);
+        double second = ((double)b.y - (double)a.y) * ((double)c.x - (double)a.x);
+        return first < second ? -1 : 1;
+    }
     int64_t left = ((int64_t)b.x - a.x) * ((int64_t)c.y - a.y);
     int64_t right = ((int64_t)b.y - a.y) * ((int64_t)c.x - a.x);
     return left - right;

@@ -43,7 +43,8 @@ typedef enum {
     FIELD_VIA,
     FIELD_DRILL,
     FIELD_PATTERN,
-    FIELD_CLASS_NAME
+    FIELD_CLASS_NAME,
+    FIELD_TUNING
 } Field;
 
 typedef struct {
@@ -111,6 +112,7 @@ static const FieldRow FIELDS[] = {
     {"track_width", PLACE_CLASS, FIELD_TRACK},
     {"via_diameter", PLACE_CLASS, FIELD_VIA},
     {"via_drill", PLACE_CLASS, FIELD_DRILL},
+    {"tuning_profile", PLACE_CLASS, FIELD_TUNING},
     {"pattern", PLACE_PATTERN, FIELD_PATTERN},
     {"netclass", PLACE_PATTERN, FIELD_CLASS_NAME}
 };
@@ -132,10 +134,10 @@ static const MinimumRow MINIMUMS[] = {
 };
 
 /* The class "Default" of a new project. */
-static const CpDsnNetRule STANDARD = {200000, 200000, 600000, 300000};
+static const CpDsnNetRule STANDARD = {200000, 200000, 600000, 300000, false};
 
 static const CpDsnNetRule NO_RULE = {CP_DSN_NO_VALUE, CP_DSN_NO_VALUE, CP_DSN_NO_VALUE,
-                                     CP_DSN_NO_VALUE};
+                                     CP_DSN_NO_VALUE, false};
 
 static bool refuse(CpError *error, const char *reason, const char *message, // NOLINT(bugprone-easily-swappable-parameters)
                    const char *recovery)
@@ -345,6 +347,10 @@ static bool take_string(Reader *reader, const CpJsonToken *token)
         reader->has_class = true;
         return keep_text(reader, token, &reader->open_link.class_name);
     }
+    if (reader->field == FIELD_TUNING) {
+        reader->open_class.rule.tuned = (bool)(token->decoded_len > 0U);
+        return true;
+    }
     if (place == PLACE_ASSIGNMENT || place == PLACE_ASSIGNMENTS) {
         CpDsnRuleLink link = {reader->net, 0U, false};
         /* Before version 4, a net without a class could have an empty name. */
@@ -412,6 +418,7 @@ static bool take_number(Reader *reader, const CpJsonToken *token)
     case FIELD_NAME:
     case FIELD_PATTERN:
     case FIELD_CLASS_NAME:
+    case FIELD_TUNING:
     default:
         return true;
     }
@@ -560,6 +567,7 @@ static void add_choice(const CpDsnRules *rules, Choice *choice, const char *name
         choose(rules, one, rule->track_width, &choice->track_width, &best->track_width);
         choose(rules, one, rule->via_size, &choice->via_size, &best->via_size);
         choose(rules, one, rule->via_drill, &choice->via_drill, &best->via_drill);
+        best->tuned = (bool)(best->tuned || rule->tuned);
     }
 }
 
@@ -626,6 +634,7 @@ static void complete(const CpDsnRules *rules, CpDsnNetRule *rule)
     rule->track_width = pick(rule->track_width, base->track_width, least->track_width);
     rule->via_size = pick(rule->via_size, base->via_size, least->via_size);
     rule->via_drill = pick(rule->via_drill, base->via_drill, least->hole_size);
+    rule->tuned = (bool)(rule->tuned || base->tuned);
     int64_t size = (int64_t)rule->via_drill + 2 * (int64_t)least->via_ring;
     rule->via_size = larger(rule->via_size, size > INT32_MAX ? INT32_MAX : (int32_t)size);
 }

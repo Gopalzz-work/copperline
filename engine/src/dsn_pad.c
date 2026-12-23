@@ -81,6 +81,22 @@ static void add_bare_hole(CpDsnBuild *build, const Hole *hole, CpBoardLayerSet b
     cp_dsn_path_lines(build, small);
 }
 
+/* New vias must have a distance between their hole and this one, also in the same net.
+ * The router knows only copper, so the hole is an area without vias. The router keeps
+ * the clearance of a net to the area. KiCad does not look at slots. */
+static void add_via_area(CpDsnBuild *build, CpBoardPoint center, int32_t drill)
+{
+    const double rest = (double)build->minimums.hole_to_hole - (double)build->via_space
+        + 2.0 * (double)CP_DSN_TOLERANCE_NM;
+    const int32_t width = cp_dsn_whole((double)drill + 2.0 * rest);
+    cp_dsn_path_start(build, center);
+    const CpDsnShape disc = {build->path.first, 1U,
+                             width > (int32_t)CP_DSN_MIN_WIDTH_NM
+                                 ? width : (int32_t)CP_DSN_MIN_WIDTH_NM, false};
+    const CpDsnKeepout area = {cp_dsn_all_layers(build), disc, false, true, 0};
+    cp_dsn_put(build, CP_DSN_LIST_KEEPOUTS, &area);
+}
+
 /* ---- Pads -------------------------------------------------------------- */
 
 static uint32_t net_slot(const CpDsnBuild *build, uint32_t net)
@@ -375,6 +391,9 @@ static bool add_body(CpDsnBuild *build, const CpBoardPad *pad, const Layers *lay
         needed = build->minimums.edge_clearance;
     }
     add_bare_hole(build, &hole, bare, needed);
+    if (hole.size.x > 0 && !pad->drill_oval) {
+        add_via_area(build, pad->position, hole.size.x);
+    }
     if (layers->present.bits[0] == 0U) {
         return true;
     }
@@ -518,8 +537,8 @@ void cp_dsn_far_tracks(CpDsnBuild *build)
     }
 }
 
-/* Reserve space for a track or via that can become an area. The first pass does
- * not know the outline. */
+/* Reserve space for a track or via that can become an area. A locked via has an area
+ * for its hole. The first pass does not know the outline and the locked vias. */
 static void count_track(CpDsnBuild *build, CpDsnListKind kind)
 {
     build->lists[kind].count += 1U;
@@ -612,6 +631,9 @@ static void put_via(CpDsnBuild *build, uint32_t index, CpDsnViaType type)
     } else if (!is_far(build, via->position)) {
         put_source(build, CP_DSN_LIST_VIAS, build->job_vias, index);
         cp_dsn_put(build, CP_DSN_LIST_VIAS, &record);
+        if (record.locked && via->drill > 0) {
+            add_via_area(build, via->position, via->drill);
+        }
     } else if (record.locked) {
         build->target = CP_DSN_TARGET_KEEPOUT;
         build->area_clearance = cp_dsn_net_clearance(build, net);

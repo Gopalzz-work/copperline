@@ -24,6 +24,8 @@ typedef struct {
     int32_t track_width;
     int32_t via_size;
     int32_t via_drill;
+    /* A class of the net has a tuning profile, with its own track widths. */
+    bool tuned;
 } CpDsnNetRule;
 
 /* name is an offset in the text of the rules. */

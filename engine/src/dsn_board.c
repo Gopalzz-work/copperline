@@ -91,7 +91,8 @@ static void first_uses(CpDsnBuild *build, const CpDsnBoardRequest *request)
     const CpBoardIndex *index = build->index;
     for (uint32_t i = 0U; i < index->net_count; ++i) {
         bool reserved = (bool)(request->reserved != NULL && request->reserved[i]);
-        build->uses[i] = reserved ? CP_DSN_NET_RESERVED : CP_DSN_NET_ROUTED;
+        build->uses[i] = build->rules[i].tuned ? CP_DSN_NET_TUNED : CP_DSN_NET_ROUTED;
+        build->uses[i] = reserved ? CP_DSN_NET_RESERVED : build->uses[i];
     }
     build->uses[index->net_count] = CP_DSN_NET_NONE;
     for (uint32_t i = 0U; i < index->counts.shapes; ++i) {
@@ -104,6 +105,32 @@ static void first_uses(CpDsnBuild *build, const CpDsnBoardRequest *request)
         const CpBoardFootprint *part = &index->footprints[i];
         for (uint32_t k = 0U; part->net_tie && k < part->pad_count; ++k) {
             close_net(build, index->pads[part->first_pad + k].net, CP_DSN_NET_TIED);
+        }
+    }
+}
+
+static void take_space(CpDsnBuild *build, uint32_t net, int32_t size, int32_t drill) // NOLINT(bugprone-easily-swappable-parameters)
+{
+    const double space = ((double)size - (double)drill) / 2.0
+        + (double)build->rules[net].clearance;
+    if (build->uses[net] == CP_DSN_NET_ROUTED && space < (double)build->via_space) {
+        build->via_space = cp_dsn_whole(space);
+    }
+}
+
+/* The router can put a via of the net class, or an old via of the board, at a new
+ * place. */
+static void measure_vias(CpDsnBuild *build)
+{
+    const CpBoardIndex *index = build->index;
+    build->via_space = INT32_MAX;
+    for (uint32_t i = 0U; i < index->net_count; ++i) {
+        take_space(build, i, build->rules[i].via_size, build->rules[i].via_drill);
+    }
+    for (uint32_t i = 0U; i < index->counts.vias; ++i) {
+        const CpBoardVia *via = &index->vias[i];
+        if (via->net < index->net_count) {
+            take_space(build, via->net, via->size, via->drill);
         }
     }
 }
@@ -159,6 +186,7 @@ static bool run_pass(CpDsnBuild *build, const CpDsnBoardRequest *request)
     build->via_type_count = 0U;
     build->left_out_zones = 0U;
     first_uses(build, request);
+    measure_vias(build);
     if (!cp_dsn_edges(build)) {
         return false;
     }

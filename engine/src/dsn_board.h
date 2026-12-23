@@ -19,8 +19,8 @@
  * can set it to false to refuse a session with copper over the edge. The job never
  * permits copper that the board or the net classes forbid, but it can forbid
  * more. It does not know the custom rules (.kicad_dru), the layer "Margin", the
- * openings of the solder mask and the distance between a new hole and another hole of
- * the same net, new or not. Thus always check the routed board with KiCad. */
+ * openings of the solder mask and the distance between the holes of two new vias.
+ * Thus always check the routed board with KiCad. */
 
 /* The reason that the router gets a net or not. The router never gets a net
  * that has copper which it cannot connect correctly. */
@@ -37,7 +37,10 @@ typedef enum {
      * or via of the net is outside the board. */
     CP_DSN_NET_PAD = 4,
     /* The last net of the job: the tracks and vias without a net. */
-    CP_DSN_NET_NONE = 5
+    CP_DSN_NET_NONE = 5,
+    /* A net class of the net has a tuning profile. The router has one track width
+     * for all layers, so it cannot obey the widths of the profile. */
+    CP_DSN_NET_TUNED = 6
 } CpDsnNetUse;
 
 typedef struct {

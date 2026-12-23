@@ -69,6 +69,9 @@ typedef struct {
     CpBoardBox outline;
     CpDsnMinimums minimums;
     CpDsnNetRule default_rule;
+    /* The smallest distance between an area and the hole of a new via: the copper ring
+     * of the via and the clearance of its net. */
+    int32_t via_space;
     /* The clearance of new areas. */
     int32_t area_clearance;
     /* The clearance of the open footprint, or 0. */
