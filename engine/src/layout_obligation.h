@@ -160,8 +160,9 @@ typedef enum {
  *   oscillator module: that trace belongs to the CP_OBL_CRITICAL rules. The
  *   obligation gives this output CP_OBL_ROLE_SERVES. If it does not name a net
  *   of these parts that is not the ground net or a supply net, the check is
- *   incomplete. "Beneath the oscillator" is beneath this copper or between the
- *   pads of one of these parts.
+ *   incomplete. A net without another pad needs no name. "Beneath the
+ *   oscillator" is beneath this copper or between the pads of one of these
+ *   parts.
  * - A ground via is a via or a plated hole that connects to a ground plane on
  *   another layer. A distance from a pad to it is along the copper of the layer
  *   of the pad, and never through another via. If a ground pad has such a hole
@@ -226,16 +227,18 @@ typedef enum {
     /* mm2, max: Copper area of the switch node on all layers. */
     CP_OBL_SWITCHING_NODE_AREA,
     /* mm, min: Smallest distance from the feedback trace to the switch node
-     * and the inductor, without the fan-out of the converter. It is 0 for a
-     * trace in the area of the inductor. Copper with a ground plane between it
-     * and the trace does not count. If there is no other copper of them, set
-     * none_found. */
+     * and the inductor, without the fan-out of the converter. Copper with a
+     * ground plane between it and the trace does not count, and also not an
+     * inductor pad on the net of the trace. It is 0 for a trace in the area of
+     * the inductor without a ground plane between them. If no copper counts,
+     * set none_found. */
     CP_OBL_SWITCHING_FEEDBACK_DISTANCE,
     /* mm, max: Longest straight distance from the copper of an oscillator pad
-     * to the copper of the nearest pin of the chip on the same net. If its net
-     * has no pin of the chip, because a resistor is in series, use the pin of
-     * the chip at the other end of this resistor. Pads of the ground net and
-     * of a supply net do not count. */
+     * to the copper of the nearest pin of the chip on the same net. The chip
+     * is the part of the objects with CP_OBL_ROLE_SERVES. If the net has no
+     * pin of the chip, because a resistor is in series, use the pin of the
+     * chip at the other end of this resistor. Pads of the ground net, of a
+     * supply net, and of a net without another pad do not count. */
     CP_OBL_OSCILLATOR_CHIP_DISTANCE,
     /* count, max: Oscillator parts that are not on the side of the chip. */
     CP_OBL_OSCILLATOR_OTHER_SIDE,
@@ -337,7 +340,9 @@ typedef enum {
     CP_OBL_STACKUP_PLANE_DISTANCE,
     /* count, max: Layers without an equal layer at the same distance from the
      * middle of the board. Two layers are equal if their copper has the same
-     * thickness, and both or none of them is a plane layer. */
+     * thickness, and both or none of them is a plane layer. An outer layer
+     * that also has a trace of a signal is no plane layer here. On a board
+     * with two layers, only the thickness counts. */
     CP_OBL_STACKUP_ASYMMETRY,
     /* mm, min: Smallest distance from a clock or another fast trace to the
      * board edge. */
@@ -384,9 +389,12 @@ typedef enum {
      * CP_OBL_ROLE_AWAY_FROM: electrolytic capacitors and precision parts. The
      * obligation lists them, because a board does not show what they are. */
     CP_OBL_HEAT_SENSITIVE_DISTANCE,
-    /* degC, max: Highest calculated temperature of the part, from the inputs
-     * of this obligation only. CP_OBL_INPUT_AMBIENT includes the heat of other
-     * parts. */
+    /* degC, max: Highest calculated temperature of the copper at the pads of
+     * the part, from the inputs of this obligation only. CP_OBL_INPUT_AMBIENT
+     * includes the heat of other parts. It is not the temperature of the chip
+     * or the case. A caller converts a limit for one of these to the pads
+     * first, with the power and the thermal resistance, and gives this
+     * calculation as evidence. If it cannot, it gives no limit. */
     CP_OBL_HEAT_TEMPERATURE,
     /* mm, max: Straight distance from the copper of the connector pin to the
      * copper of the pad of the protection part. */
@@ -408,15 +416,15 @@ typedef enum {
      * is none, and the distance is not 0 by the definition of a ground via,
      * set absent. */
     CP_OBL_PROTECTION_GROUND_VIA_DISTANCE,
-    /* count, max: Pieces of copper in the area of the filter or the choke, but
-     * without its courtyard. On each other layer, each area of filled copper,
-     * trace and via counts, but not the pads of other parts. On its own layer,
-     * those of a net that the part does not have count, and those of one side
-     * in the smallest rectangle, turned with the part, around the pads of the
-     * other side. The pins with CP_OBL_ROLE_SUBJECT are one side, such as the
-     * input, and those with CP_OBL_ROLE_SERVES are the other one. A ground pin
-     * has no side. If the obligation names the part and not its pins, the
-     * check is incomplete. */
+    /* count, max: Pieces of copper in the area of the filter or the choke. On
+     * each other layer, each area of filled copper, trace and via counts, but
+     * not the pads of other parts. On its own layer, those of a net that the
+     * part does not have count. Those of one side count there only in the
+     * smallest rectangle, turned with the part, around the pads of the other
+     * side. The pins with CP_OBL_ROLE_SUBJECT are one side, such as the input,
+     * and those with CP_OBL_ROLE_SERVES are the other one. A ground pin has no
+     * side. If the obligation names the part and not its pins, the check is
+     * incomplete. */
     CP_OBL_PROTECTION_FILTER_COUPLING,
     /* mm, min: Smallest distance in the plane of the board between copper of
      * the two sides, on the same layer or on two different layers. It is 0 if
@@ -429,7 +437,9 @@ typedef enum {
      * the sides belongs to CP_OBL_ISOLATION_CLEARANCE. */
     CP_OBL_ISOLATION_BRIDGES,
     /* count, max: Sense lines that do not start on the pad of the sense
-     * resistor. */
+     * resistor. A sense line goes from a pad with CP_OBL_ROLE_SUBJECT to a pin
+     * with CP_OBL_ROLE_SERVES, here and below, also through resistors in
+     * series. */
     CP_OBL_SENSE_OFF_PAD_STARTS,
     /* mm, max: Length of the sense lines that do not run side by side. "Side
      * by side" is as for CP_OBL_PAIR_UNCOUPLED_LENGTH, at any gap. Always use
@@ -448,14 +458,16 @@ typedef enum {
      * shapes. The area is for the sides of the board that its layers name. A
      * part in it without a known height counts as skipped. */
     CP_OBL_MECHANICS_HEIGHT,
-    /* count, max: Pairs of parts on the same side of the board with courtyards
-     * that overlap. Without a courtyard, use the pads of the part. */
+    /* count, max: Pairs of parts with courtyards that overlap on the same side
+     * of the board. Without a courtyard, use the pads of the part. */
     CP_OBL_MECHANICS_COURTYARD_OVERLAPS,
     /* count, max: Subjects without a mark for their polarity on the board. The
      * obligation lists the parts with a polarity. */
     CP_OBL_MECHANICS_POLARITY,
     /* count, max: Nodes that need a test point and that the test equipment
-     * cannot reach. */
+     * cannot reach. It can reach a pad or a via without solder mask that is
+     * not beneath a part. It works from one side of the board, so give the
+     * smaller count of the two sides. */
     CP_OBL_MECHANICS_TEST_ACCESS,
     /* mm, range: Smallest and largest routed length of the net. */
     CP_OBL_GENERAL_TRACE_LENGTH,
@@ -494,9 +506,13 @@ typedef enum {
                                   * The evidence says if it is the RMS or the
                                   * peak value. Heat needs the RMS value. */
     CP_OBL_INPUT_POWER = 1,      /* W, of the subject. */
-    CP_OBL_INPUT_AMBIENT = 2,    /* degC, at the subject, with the heat of all
-                                  * other parts and traces. The evidence says
-                                  * what it includes. */
+    CP_OBL_INPUT_AMBIENT = 2,    /* degC, at the subject: the air, and an upper
+                                  * bound for the heat of all other parts and
+                                  * traces that is valid for each placement of
+                                  * this design. The evidence names both. The
+                                  * bound is 0 only if nothing else gives heat.
+                                  * Do not give a value for one layout: an edit
+                                  * does not end it. */
     CP_OBL_INPUT_POSITION_X = 3, /* mm, in the coordinates of the board. */
     CP_OBL_INPUT_POSITION_Y = 4,
     CP_OBL_INPUT_COUNT = 5
@@ -558,16 +574,17 @@ typedef enum {
     CP_OBL_ROLE_COUNT = 4
 } CpOblRole;
 
-/* name is the net name, or a label for a person such as "U3.7". The label of
- * an object with a UUID or a path does not identify it, and it can be NULL. A
- * net name that is too long is refused. path is for the symbol kinds only: the
+/* name is the net name, or a label for a person such as "U3.7". The label of an
+ * object with a UUID or a path does not identify it, and it can be NULL. A net
+ * name that is too long is refused. path is for the symbol kinds only: the
  * "path" of the footprint, "/<sheet>/<symbol>" with all sheet UUIDs, and at
  * most 1023 bytes. It is NULL for the other kinds. rank is the place of a
  * capacitor in the order of CP_OBL_DECOUPLING_VALUE_ORDER: 1 is the nearest to
  * the pin, and two with the same rank have no order. Each subject of that rule
  * needs it. If a pair has more than two nets as subjects, their rank is the
  * line: 1 for the line with the net name that is first in byte order, and 2 for
- * the other one. It is 0 for all other objects.
+ * the other one. cp_obl_add refuses such a pair without these ranks. It is 0
+ * for all other objects.
  *
  * identity is a hash of what the object is in the current design, so that
  * another part in the same place ends the decisions about the old one. The data
@@ -615,8 +632,9 @@ typedef enum {
  * a calculation that read the stackup: CpOblBoardFacts.stackup_hash at that
  * time. CP_OBL_IMPEDANCE_TRACE_WIDTH always needs it. After a change of the
  * stackup, or if the stackup is not known, the limit is outdated. It is 0 for
- * all other limits. The set writes origin and withdrawn, so a caller leaves
- * them 0. */
+ * all other limits. A limit or an input never comes from a measurement of the
+ * current layout, because an edit does not end it. The set writes origin and
+ * withdrawn, so a caller leaves them 0. */
 typedef struct {
     CpOblSourceKind source;
     CpOblLimit limit;
@@ -740,7 +758,8 @@ typedef struct {
  * proves: an engineer signed this act for this project. The context knows the
  * project, because a profile has the same bytes in each project. It refuses a
  * record of another project, for other content, after its date or that a later
- * record replaced.
+ * record replaced. For a waiver, it also compares the cryptographic hash of the
+ * board in its record with that of the current board.
  *
  * has_all: the set has each signed decision to accept an obligation or to
  * adopt a profile that is still in force. Thus a release finds a decision that
@@ -1065,7 +1084,8 @@ typedef struct {
  * bounds, set both to the value. error is the largest error of low and high
  * that the method states, or 0 for an exact value. If the limit is inside this
  * error, the result is NOT CHECKED and undecided. Each reason not to trust the
- * value has its own field, so set each one that applies.
+ * value has its own field, so set each one that applies. A FAIL for something
+ * absent or outside the limit comes before incomplete.
  *
  * A violation of KiCad gives FAIL, also when the native value is good. A clean
  * verdict is no value, and it does not change a native FAIL.
