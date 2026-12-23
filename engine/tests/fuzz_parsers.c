@@ -5,7 +5,7 @@
  *   sheet sheet-header adapter
  *   library-sym-table library-fp-table library-symbol library-footprint
  *   part-record part-binding klib-table klib-symbol klib-footprint
- *   mcp-message
+ *   mcp-message part-import
  * json-scan drives the shared schema-neutral JSON scanner. circuit-json
  * drives the Circuit JSON importer within the documented 1 MiB limit.
  * requirements-json calls the bounded requirements JSON loader.
@@ -13,12 +13,15 @@
  * call the readers of the installed symbol and footprint libraries.
  * mcp-message calls the reader of one MCP message and the argument decoder of
  * the named tool.
+ * part-import converts one saved supplier response. A line --- starts the text
+ * of the data sheet. Each draft must be a part record that the loader accepts.
  * Library modes write the input under the supplied work directory and call the
  * public library validator, including its streaming lexer and read budgets.
  */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../src/circuit.h"
 #include "../src/cp_limits.h"
@@ -29,6 +32,8 @@
 #include "../src/mcp_message.h"
 #include "../src/mcp_tools.h"
 #include "../src/part_binding.h"
+#include "../src/part_import.h"
+#include "../src/part_import_report.h"
 #include "../src/part_match.h"
 #include "../src/part_record.h"
 #include "../src/requirements.h"
@@ -53,6 +58,9 @@ static CpKlibSymbol fuzz_symbol; // NOLINT(cppcoreguidelines-avoid-non-const-glo
 static CpKlibFootprint fuzz_footprint; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpSymbolMatch fuzz_match; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpFootprintMatch fuzz_land; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static CpImportWork fuzz_import_work; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static CpPartImport fuzz_import; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static CpMcpMessage fuzz_message; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static CpMcpArguments fuzz_arguments; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -316,6 +324,76 @@ static void fuzz_part_binding(size_t len, unsigned *sink)
     *sink ^= (unsigned)cp_part_binding_digest(&fuzz_binding, digest);
 }
 
+/* Return the offset of the text after a line of three hyphens, or len. */
+static size_t second_part(size_t len, size_t *first_len)
+{
+    for (size_t i = 0U; i + 5U <= len; ++i) {
+        if (memcmp(&fuzz_input[i], "\n---\n", 5U) == 0) {
+            *first_len = i;
+            return i + 5U;
+        }
+    }
+    *first_len = len;
+    return len;
+}
+
+static bool fuzz_import_convert(size_t len)
+{
+    size_t first = 0U;
+    size_t second = second_part(len, &first);
+    CpImportWork *work = &fuzz_import_work;
+    CpPartLoadError error;
+    clear_bytes(&fuzz_import, sizeof fuzz_import);
+    CpImportStatement *statement = &fuzz_import.statement;
+    if (cp_import_filter(fuzz_input, first, work->kept, sizeof work->kept,
+                         &work->kept_length) != NULL
+        || cp_json_tree_parse(&work->tree, work->kept, work->kept_length)
+               != CP_JSON_TREE_OK
+        || !cp_import_index(&fuzz_input[second], len - second, &work->index)) {
+        return false;
+    }
+    /* A request has the same fields as the first level of a response. */
+    fuzz_import.has_age = cp_import_statement_read(&work->tree, statement,
+                                                   &error);
+    (void)memcpy(statement->manufacturer, "Copperline Test Parts", 22U);
+    (void)memcpy(statement->part_number, "CPR330QN", 9U);
+    const CpImportSource source = {&work->tree, &fuzz_input[second],
+        len - second, &work->index, &work->other_pins};
+    return (bool)(cp_import_convert(&source, statement, &fuzz_import.part,
+                                    &fuzz_import.findings) == NULL);
+}
+
+static void fuzz_part_import(size_t len, unsigned *sink)
+{
+    CpImportWork *work = &fuzz_import_work;
+    CpPartLoadError error;
+    CpSink out;
+    *sink ^= (unsigned)cp_import_has_credential(fuzz_input, len);
+    if (!fuzz_import_convert(len)) {
+        return;
+    }
+    cp_sink_buffer(&out, work->draft, sizeof work->draft);
+    if (!cp_part_import_draft_write(&fuzz_import, &out)) {
+        abort();
+    }
+    if (cp_sink_overflowed(&out)) {
+        return;
+    }
+    fuzz_import.draft_length = out.len;
+    if (cp_part_record_load(work->draft, out.len, &fuzz_tree, &fuzz_record,
+                            &fuzz_issues, &error) != CP_PART_LOAD_OK) {
+        abort();
+    }
+    cp_import_compare(&fuzz_import.statement, &fuzz_import.part, &fuzz_record,
+                      &fuzz_import.comparison, &fuzz_import.findings);
+    fuzz_import.outcome = CP_IMPORT_DRAFT;
+    cp_sink_buffer(&out, work->response, sizeof work->response);
+    if (!cp_part_import_report_write(&fuzz_import, work->draft, &out)) {
+        abort();
+    }
+    *sink ^= (unsigned)(fuzz_import.findings.count & 0xFFU);
+}
+
 static void fuzz_klib_table(size_t len, unsigned *sink)
 {
     *sink ^= (unsigned)cp_klib_table_parse(fuzz_input, len, true, &fuzz_table);
@@ -380,7 +458,8 @@ static bool fuzz_part_mode(const char *mode, size_t len, unsigned *sink)
         {"klib-table", fuzz_klib_table},
         {"klib-symbol", fuzz_klib_symbol},
         {"klib-footprint", fuzz_klib_footprint},
-        {"mcp-message", fuzz_mcp_message}};
+        {"mcp-message", fuzz_mcp_message},
+        {"part-import", fuzz_part_import}};
     for (size_t i = 0U; i < sizeof modes / sizeof modes[0]; ++i) {
         if (mode_is(mode, modes[i].name)) {
             modes[i].run(len, sink);

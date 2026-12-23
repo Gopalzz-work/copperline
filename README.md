@@ -25,6 +25,8 @@ The `check part` command compares a reviewed part record with the installed offi
 
 The `mcp` command gives the same read-only operations to an AI agent through the Model Context Protocol on standard input and output: `copperline mcp --root <directory>`. It reads only below the root, cannot approve a design and changes no file. See [MCP server](docs/mcp-server.md) for the tools, the result and the limits.
 
+The `import part` command converts a saved response of the optional service datasheets.md to a draft part record. It works offline and needs no credential. A person must compare the draft with the manufacturer document and complete it. See [part evidence from datasheets.md](docs/datasheets-md.md).
+
 A configure step without `CMAKE_BUILD_TYPE` gives a `Release` build. Synthetic-only development builds can pass `-DCOPPERLINE_REAL_KICAD_TESTS=OFF`.
 
 ## Run the local checks

@@ -25,6 +25,7 @@
 - Changed the result of `copperline check requirements`. `complete` is true only if at least one requirement was in scope and each one has a result, and `incomplete_reason` says why a check is not complete. A check that failed or is not complete has `ok: false` and exit status 3, the same as `check part`. Before, each check that ran had `ok: true` and exit status 0. Invalid input keeps exit status 2.
 - Corrected the MCP server. The result and its report agree on completion for each tool. An omitted report keeps the verdict and is given in `report_omitted`. An absent part or net and an empty project are not a complete check. A notification never gets an answer, and an unknown member of a message has no effect. The server lists all supported protocol revisions.
 - Corrected the stop of a running `kicad-cli` on POSIX. The command repeats the kill until no process of the group runs, SIGQUIT also stops it, and no kill goes to a group after its end.
+- Added the offline `copperline import part` command. It converts a saved datasheets.md response to a draft part record with its source, revision, hash and page or table evidence. Missing, conflicting and expired evidence stays visible, and a denial, a timeout or a cache miss writes nothing. The command has no network access and refuses an input that contains a credential. It writes only a new file and never a reviewed record. [Issue #9](https://github.com/Gopalzz-work/copperline/issues/9).
 
 ### Changed
 

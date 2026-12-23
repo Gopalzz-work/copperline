@@ -55,6 +55,8 @@ set(CP_MANDATORY_CASES_COMMON
   unit_mcp_server
   installed_mcp
   installed_mcp_session
+  unit_part_import
+  installed_part_import
 )
 set(CP_MANDATORY_CASES_POSIX
   ${CP_MANDATORY_CASES_COMMON}

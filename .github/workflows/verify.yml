@@ -132,7 +132,9 @@ jobs:
             part_resolve.c part_report.c part_cli.c \
             requirements_input.c sink.c mcp_message.c mcp_path.c \
             mcp_tools.c mcp_run.c mcp_result.c mcp_server.c \
-            mcp_cli.c; do
+            mcp_cli.c part_import_input.c part_import_convert.c \
+            part_import_compare.c part_import.c part_import_report.c \
+            part_import_cli.c; do
             if ! grep -q "engine/src/$src" "$normal_log"; then
               print_failure_context \
                 "normal log is missing owned source entry: engine/src/$src"
@@ -165,7 +167,8 @@ jobs:
             unit_part_record unit_part_library installed_part_evidence \
             installed_part_review \
             unit_mcp unit_mcp_server installed_mcp \
-            installed_mcp_session; do
+            installed_mcp_session unit_part_import \
+            installed_part_import; do
             pattern="Test[[:space:]]+#[0-9]+:"
             pattern="${pattern}[[:space:]]+${case}[[:space:]].*Passed"
             if ! grep -Eq "$pattern" "$test_log"; then

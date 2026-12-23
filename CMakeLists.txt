@@ -85,6 +85,12 @@ set(COPPERLINE_CORE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/platform/interrupt.c
   engine/src/platform/list_common.c)
 
@@ -375,6 +381,17 @@ if(BUILD_TESTING)
   set_target_properties(copperline-part-library-tests PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+  add_executable(copperline-part-import-tests
+    engine/tests/test_part_import.c)
+  target_link_libraries(copperline-part-import-tests PRIVATE copperline_core)
+  set_target_properties(copperline-part-import-tests PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  add_test(NAME unit_part_import
+    COMMAND $<TARGET_FILE:copperline-part-import-tests>)
+  set_tests_properties(unit_part_import PROPERTIES
+    TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    LABELS "production;unit;mandatory")
+
   foreach(_cp_mcp_test IN ITEMS mcp mcp_server)
     string(REPLACE "_" "-" _cp_mcp_target "copperline-${_cp_mcp_test}-tests")
     add_executable(${_cp_mcp_target} engine/tests/test_${_cp_mcp_test}.c)
@@ -649,6 +666,7 @@ if(BUILD_TESTING)
   copperline_add_installed_case(installed_requirements_cli case_requirements_cli.cmake)
   copperline_add_installed_case(installed_part_evidence case_part_evidence.cmake)
   copperline_add_installed_case(installed_part_review case_part_review.cmake)
+  copperline_add_installed_case(installed_part_import case_part_import.cmake)
   copperline_add_installed_case(installed_mcp case_mcp.cmake)
   copperline_add_installed_case(installed_mcp_session case_mcp_session.cmake)
   if(NOT WIN32)

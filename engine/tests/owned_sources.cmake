@@ -43,6 +43,12 @@ set(CP_OWNED_ENGINE_SOURCES
   engine/src/mcp_result.c
   engine/src/mcp_server.c
   engine/src/mcp_cli.c
+  engine/src/part_import_input.c
+  engine/src/part_import_convert.c
+  engine/src/part_import_compare.c
+  engine/src/part_import.c
+  engine/src/part_import_report.c
+  engine/src/part_import_cli.c
   engine/src/platform/posix.c
   engine/src/platform/list_common.c
   engine/src/platform/interrupt.c

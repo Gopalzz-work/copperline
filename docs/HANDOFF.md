@@ -12,6 +12,7 @@
 - The [separate prototype run](https://github.com/Gopalzz-work/copperline/actions/runs/50038065462) passed all 15 jobs at `37a5dfb`. This is fixture evidence only.
 - Read-only `copperline check part` compares a part record with the installed KiCad libraries for ticket #8. See [part evidence](part-evidence.md).
 - Read-only `copperline mcp` gives the inspections and checks to an agent for ticket #24. See [MCP server](mcp-server.md). Hosted checks of the exact candidate and human review are pending.
+- Offline `copperline import part` converts a saved datasheets.md response to a draft part record for ticket #9. See [part evidence from datasheets.md](datasheets-md.md). The live check with an account is not done.
 
 ## In progress
 

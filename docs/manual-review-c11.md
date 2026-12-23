@@ -130,6 +130,25 @@ This section records the additions of ticket #24. It does not claim approval.
 - **Accepted risks:** see [the remaining path risks](mcp-server.md#paths), [the cancellation points](mcp-server.md#cancellation) and [the Windows notes](mcp-server.md#windows).
 - `platform/win32.c` was not compiled locally. The hosted Windows jobs compiled it at `513938a` and passed the MCP tests there. The exact candidate needs a new hosted run. AFL++ did not run locally. Human review is pending.
 
+## Ticket #9 inventory and evidence
+
+This section records the additions of ticket #9. It does not claim approval.
+
+| Item | Inventory after ticket #9 | Notes |
+| --- | ---: | --- |
+| Owned production C sources | 52 | 46 before ticket #9 plus 6: `engine/src/part_import.c`, `part_import_input.c`, `part_import_convert.c`, `part_import_compare.c`, `part_import_report.c` and `part_import_cli.c`. |
+| Headers | 41 | 38 before ticket #9 plus 3: `part_import.h`, `part_import_report.h` and `part_import_cli.h`. |
+| Owned static and coverage sources | 51 | `platform/win32.c` stays in the Windows MSVC job. |
+
+- **Reuse:** the new sources use the shared JSON scanner, JSON tree, JSON writer, quantity parser, FNV-1a hash, bounded file reader and part record loader. The loader reads each draft before the report shows it.
+- **Loops and storage:** the new sources have no recursion, `goto`, dynamic allocation or variable-length array. All loops use a fixed budget or the length of a bounded input. The work storage of the command is static and has about 12.5 MB, mostly for two input files of up to 4 MiB.
+- **Stack:** the largest frame of the new sources is 1088 bytes, in `pin_evidence` (GCC 13.3.0, `-O3 -fstack-usage`). The budget is 16384 bytes for one function.
+- **OS calls:** the new sources call the platform functions that create, write, close and remove one file. They contain no OS call. The create function accepts only a path that does not exist.
+- **Untrusted input:** each supplier text goes through one function that refuses control characters, invisible characters and characters that change the writing direction. The credential test runs on the bytes of each input, on the decoded JSON texts and on the draft.
+- **Analyzer annotations for reviewer acceptance:** `bugprone-easily-swappable-parameters` in the six new sources, and `cppcoreguidelines-avoid-non-const-global-variables` for the two static CLI buffers in `part_import_cli.c`.
+- **Accepted risks:** the credential test knows only some shapes of a secret. FNV-1a finds accidental changes and does not resist a collision on purpose. The caller states the date, the outcome and the hash of the manufacturer document, and the command cannot confirm them.
+- The live check with an account is not done. See [the steps](datasheets-md.md#live-check-with-an-account). Hosted jobs of the exact candidate and human review are pending.
+
 ## Human review record
 
 | Revision | Reviewer | Decision | Date | Notes |
